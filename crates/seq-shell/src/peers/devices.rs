@@ -20,7 +20,7 @@ use seq_peer::devblob::DeviceBlob;
 use seq_peer::id::{sha256_hex, KeyId};
 use seq_peer::read::{ReadGrant, ReadRefused, ReadReply, ReadScope, ReadWant};
 use seq_peer::roster::{Access, MemberOp};
-use seq_peer::social::{device_id_ok, DeviceKind, DeviceLink};
+use seq_peer::social::{device_id_ok, DeviceKind, DeviceLink, DevicePlace};
 use seq_peer::stream::{PeerOutcome, PeerOutcomeKind};
 use sequence_core::approval::Mode;
 use sequence_core::group::{AgentOrigin, ChatMember};
@@ -103,6 +103,9 @@ pub struct DeviceAskRecord {
     model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     effort: Option<String>,
+    /// Where it runs there (the asking thread, the folder picked there), sent with its mode.
+    #[serde(default, skip_serializing_if = "DevicePlace::is_none")]
+    place: DevicePlace,
 }
 
 /// What the person picked for a turn on a linked computer: the provider (`claude`, `codex`, ...) whose agent there runs
@@ -112,6 +115,16 @@ pub struct DevicePick {
     pub provider: String,
     pub model: Option<String>,
     pub effort: Option<String>,
+}
+
+/// On the runner: what a linked computer (`key`) asked for a prompt it is about to send: the mode, the model and effort
+/// picked there, and where it runs here.
+struct HeldAsk {
+    key: KeyId,
+    mode: Mode,
+    model: Option<String>,
+    effort: Option<String>,
+    place: DevicePlace,
 }
 
 /// The most addresses kept in memory (a person's own computers and the few being paired, not a directory).
@@ -148,8 +161,8 @@ pub struct DeviceState {
     read_replies: BTreeMap<String, ReadReply>,
     /// On the answerer: held reads this person allowed once, `(asker, req)`, until the store-owning layer answers.
     read_once: Vec<(KeyId, String)>,
-    /// On the runner: the mode a linked computer asked for each prompt id, until the prompt arrives.
-    asks: HashMap<String, (KeyId, Mode, Option<String>, Option<String>)>,
+    /// On the runner: what a linked computer asked for each prompt id, until the prompt arrives.
+    asks: HashMap<String, HeldAsk>,
     /// On the runner: approvals a linked computer answered, checked, for the hub (`(approval id, allow)`).
     answers: Vec<(String, bool)>,
     /// On the asker: runs it asked of a linked computer, by (chat, run).
@@ -958,6 +971,7 @@ impl Api {
     /// New thread on a computer (new-thread plan slice 1, T3 Code's environment pick): `create_thread`, then the same
     /// `run_on` pin Run here writes, so the thread's first turn goes there. No note line: nothing moved. `device` is a
     /// linked computer's key; none or empty is this computer. Refused, with no thread made, for a key with no Pilot here.
+    /// On a linked computer `project` is a folder there (picked from its projects or folders): its runs work there.
     pub fn create_thread_on(
         &self,
         title: String,
@@ -972,13 +986,14 @@ impl Api {
             device_pilot(&self.store.lock().unwrap(), key)
                 .ok_or("That computer has no Pilot here yet; pair it again.")?;
         }
-        let id = self.create_thread(title, agent, kind, project, worktree)?;
+        let id = self.create_thread(title, agent, kind, project.clone(), worktree)?;
         if let Some(key) = device {
-            self.store
-                .lock()
-                .unwrap()
-                .set_kv(&run_on_key(id), &key)
-                .map_err(|e| e.to_string())?;
+            let s = self.store.lock().unwrap();
+            s.set_kv(&run_on_key(id), &key).map_err(|e| e.to_string())?;
+            if let Some(folder) = project.filter(|p| !p.trim().is_empty()) {
+                (s.set_kv(&run_on_folder_key(id), &format!("{key}\t{folder}")))
+                    .map_err(|e| e.to_string())?;
+            }
         }
         Ok(id)
     }
@@ -1128,6 +1143,29 @@ pub enum RunRoute {
 
 fn run_on_key(thread_id: i64) -> String {
     format!("run_on:{thread_id}")
+}
+
+/// The folder a thread was started in on a linked computer (New on another computer): that computer's key and the
+/// path there, tab-separated. Sent with each of its asks to that computer only.
+fn run_on_folder_key(thread_id: i64) -> String {
+    format!("run_on_folder:{thread_id}")
+}
+
+/// Where thread `thread_id`'s asks run on the linked computer `key` ([`DevicePlace`]): a thread of its own there,
+/// named as it is here, and the folder it was started in there, when it was started there.
+pub fn device_place_of(s: &sequence_core::Store, thread_id: i64, key: &str) -> DevicePlace {
+    let folder = (s.kv(&run_on_folder_key(thread_id)).ok().flatten())
+        .and_then(|v| {
+            v.split_once('\t')
+                .map(|(k, f)| (k.to_string(), f.to_string()))
+        })
+        .filter(|(k, _)| k == key)
+        .map(|(_, f)| f);
+    DevicePlace {
+        thread: s.sync_uid("thread", &thread_id.to_string()).ok(),
+        title: s.thread(thread_id).ok().flatten().map(|t| t.title),
+        folder,
+    }
 }
 
 /// The pilot made for a linked computer when it paired (its `device` key).
@@ -2587,7 +2625,7 @@ impl Machine {
     fn end_link(&mut self, k: &KeyId) {
         let chat = self.device_chat(k);
         self.device_chat_ended(&chat);
-        self.dev.asks.retain(|_, (x, ..)| x != k);
+        self.dev.asks.retain(|_, a| a.key != *k);
         // Consent ends with the link: pairing the same computer again asks again.
         self.dev.read_grants.retain(|g| g.peer != *k);
         self.dev.read_held.retain(|h| h.from != *k);
@@ -2638,6 +2676,25 @@ impl Machine {
         bind: Option<(i64, String)>,
         project: Option<String>,
         pick: Option<&DevicePick>,
+        now: i64,
+    ) -> R<Value> {
+        let place = DevicePlace::default();
+        self.device_ask_placed(key, agent, text, mode, bind, project, pick, place, now)
+    }
+
+    /// [`Machine::device_ask_with`] with where it runs there ([`DevicePlace`]): the asking thread, so each of the
+    /// person's threads has its own thread and session on that computer, and the folder picked there.
+    #[allow(clippy::too_many_arguments)]
+    pub fn device_ask_placed(
+        &mut self,
+        key: &str,
+        agent: &str,
+        text: &str,
+        mode: Mode,
+        bind: Option<(i64, String)>,
+        project: Option<String>,
+        pick: Option<&DevicePick>,
+        place: DevicePlace,
         now: i64,
     ) -> R<Value> {
         let k = key_of(key)?;
@@ -2740,6 +2797,7 @@ impl Machine {
             last_mode_at: now,
             model: pick.and_then(|p| p.model.clone()),
             effort: pick.and_then(|p| p.effort.clone()),
+            place: place.clone(),
         });
         self.dev.asks_dirty = true;
         if let Err(e) = self.persist() {
@@ -2753,12 +2811,13 @@ impl Machine {
             self.restore_committed_member(&chat)?;
             return Err(e);
         }
-        self.social.device_ask_with(
+        self.social.device_ask_placed(
             k,
             &message_id,
             mode,
             pick.and_then(|p| p.model.as_deref()),
             pick.and_then(|p| p.effort.as_deref()),
+            &place,
         );
         self.dev.device_asks.sort_by_key(|a| a.created_at);
         self.prune_device_asks();
@@ -2767,7 +2826,15 @@ impl Machine {
 
     pub(crate) fn retry_device_modes(&mut self, now: i64) {
         let online: Vec<KeyId> = self.net.peers().into_iter().map(|p| p.key).collect();
-        type Due = (usize, KeyId, String, Mode, Option<String>, Option<String>);
+        type Due = (
+            usize,
+            KeyId,
+            String,
+            Mode,
+            Option<String>,
+            Option<String>,
+            DevicePlace,
+        );
         let due: Vec<Due> = self
             .dev
             .device_asks
@@ -2786,14 +2853,16 @@ impl Machine {
                             a.mode,
                             a.model.clone(),
                             a.effort.clone(),
+                            a.place.clone(),
                         )
                     })
             })
             .collect();
-        for (i, key, id, mode, model, effort) in due {
+        for (i, key, id, mode, model, effort, place) in due {
+            let (model, effort) = (model.as_deref(), effort.as_deref());
             if self
                 .social
-                .device_ask_with(key, &id, mode, model.as_deref(), effort.as_deref())
+                .device_ask_placed(key, &id, mode, model, effort, &place)
             {
                 if let Some(a) = self.dev.device_asks.get_mut(i) {
                     a.last_mode_at = now;
@@ -2837,7 +2906,7 @@ impl Machine {
         self.prune_device_asks();
     }
 
-    /// The runner: a linked computer says which mode it asks for a prompt it is about to send.
+    /// The runner: a linked computer says which mode it asks for a prompt it is about to send, and where it runs.
     pub(crate) fn on_device_ask(
         &mut self,
         key: KeyId,
@@ -2845,37 +2914,66 @@ impl Machine {
         mode: Mode,
         model: Option<String>,
         effort: Option<String>,
+        place: DevicePlace,
     ) {
         if self.dev.asks.len() >= MAX_ASKS {
             self.dev.asks.clear();
         }
-        self.dev.asks.insert(message_id, (key, mode, model, effort));
+        let asked = HeldAsk {
+            key,
+            mode,
+            model,
+            effort,
+            place,
+        };
+        self.dev.asks.insert(message_id, asked);
     }
 
     /// The runner, before a prompt of the link's chat runs: from a linked computer, the mode is the stricter of what this
-    /// computer set for it and what it asked for this prompt (Ask when that did not arrive). A prompt in a link's chat
-    /// from a key that is no longer linked does not run. Returns whether it runs.
-    pub(crate) fn device_cap(&mut self, p: &mut seq_peer::prompt::PeerPrompt) -> bool {
+    /// computer set for it and what it asked for this prompt (Ask when that did not arrive), and where it runs here
+    /// ([`DevicePlace`]: nothing asked for a prompt that is not a linked computer's). A prompt in a link's chat from a
+    /// key that is no longer linked does not run: `None`.
+    pub(crate) fn device_place(
+        &mut self,
+        p: &mut seq_peer::prompt::PeerPrompt,
+    ) -> Option<DevicePlace> {
         let Some(linked) = self.device_of_chat(&p.chat_id) else {
             // Not a link's chat; a chat id of that shape that is not one of this computer's links stays as it is.
-            return true;
+            return Some(DevicePlace::default());
         };
         if p.from_key == self.key() {
-            return true;
+            return Some(DevicePlace::default());
         }
         if p.from_key != linked {
-            return false;
+            return None;
         }
-        let (asked, model, effort) = match self.dev.asks.remove(&p.message_id) {
-            Some((k, m, model, effort)) if k == linked => (m, model, effort),
-            _ => (Mode::Ask, None, None),
+        let (asked, model, effort, place) = match self.dev.asks.remove(&p.message_id) {
+            Some(a) if a.key == linked => (a.mode, a.model, a.effort, a.place),
+            _ => (Mode::Ask, None, None, DevicePlace::default()),
         };
         p.settings.mode = seq_peer::roster::stricter(p.settings.mode, asked);
         // One person's own computer: the model picked there runs here; a friend's chat never reaches this.
         if model.is_some() {
             (p.settings.model, p.settings.effort) = (model, effort);
         }
-        true
+        Some(place)
+    }
+
+    /// The folder a linked computer's prompt asked to run in here (`DevicePlace::folder`), resolved, or why it cannot
+    /// be a work folder ([`vet_work_folder`]). The app also checks it is one this computer shares before the run starts.
+    ///
+    /// `None` when the ask named no folder, or named the link's own work folder `work` (New's one pick there before a
+    /// folder could be browsed): that runs as every ask does.
+    pub(crate) fn placed_folder(
+        &self,
+        folder: Option<&str>,
+        work: Option<&Path>,
+    ) -> Option<R<PathBuf>> {
+        let placed = vet_work_folder(Path::new(folder?), self.home.as_deref());
+        match (&placed, work.and_then(real_path)) {
+            (Ok(f), Some(w)) if *f == w => None,
+            _ => Some(placed),
+        }
     }
 
     /// The runner: a linked computer answers an approval. Taken only for a run in its link's chat that it started, and
@@ -4448,6 +4546,192 @@ mod tests {
         );
     }
 
+    /// Two threads started on the same linked computer shared one thread and one session there: the runner kept one
+    /// thread per link and agent, in the link's one work folder, so the second thread's turn ran inside the first one's
+    /// conversation and folder. Each asking thread now has a thread of its own there, named as it is here, in the
+    /// folder it was started in there; the first thread's next turn goes back to its own. A thread pinned with Run here
+    /// names no folder there: its folder here never crosses, and it runs in the link's work folder as before.
+    #[test]
+    fn two_threads_started_on_one_computer_get_their_own_thread_and_folder_there() {
+        let net = MemNetwork::new();
+        let Pair {
+            home,
+            laptop,
+            mut now,
+            dir,
+            ..
+        } = paired_on_the_real_clock(&net, Some(Mode::Ask));
+        let hk = home.key().to_hex();
+        let (site, app) = (dir.path().join("site"), dir.path().join("app"));
+        std::fs::create_dir_all(&site).unwrap();
+        std::fs::create_dir_all(&app).unwrap();
+        let api = api_with_peers(laptop, &dir);
+        super::super::commands::device_teammate(&api.store.lock().unwrap(), &hk, "Home").unwrap();
+        let on_home = |title: &str, folder: &Path| {
+            let f = folder.to_string_lossy().into_owned();
+            let kind = Some("chat".to_string());
+            (api.create_thread_on(
+                title.into(),
+                "claude".into(),
+                kind,
+                Some(f),
+                None,
+                Some(hk.clone()),
+            ))
+            .unwrap()
+        };
+        let (t_site, t_app) = (on_home("Site", &site), on_home("App", &app));
+        // A thread pinned with Run here keeps its folder here to itself.
+        let here = dir.path().join("laptop-only");
+        std::fs::create_dir_all(&here).unwrap();
+        let pinned = (api.create_thread(
+            "Notes".into(),
+            "claude".into(),
+            None,
+            Some(here.to_string_lossy().into()),
+            None,
+        ))
+        .unwrap();
+        api.device_run_turn(hk.clone(), pinned).unwrap();
+        let home = std::sync::Arc::new(super::super::commands::PeersApp::on(home));
+        let home_store = std::sync::Mutex::new(sequence_core::Store::memory_db().unwrap());
+        let laptop = api.live.get().unwrap().peers.get().unwrap().clone();
+        let mut ran = |thread: i64, text: &str| -> RunRequest {
+            crate::rt::block_on(api.run_agent(
+                thread,
+                text.into(),
+                "claude".into(),
+                Mode::Auto,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                std::sync::Arc::new(|_| true),
+            ))
+            .unwrap();
+            for _ in 0..500 {
+                now += 20;
+                laptop.with(|m| m.pump(now)).unwrap();
+                home.with(|m| m.pump(now)).unwrap();
+                if let Some(r) = home.with(|m| Ok(m.take_runs())).unwrap().pop() {
+                    return r;
+                }
+            }
+            panic!("{text:?} never reached Home");
+        };
+        let room = |r: &RunRequest| {
+            let folder = r.project.clone().unwrap();
+            let t = super::super::commands::run_thread(&home, &home_store, r, "claude", &folder);
+            (t.expect("a thread there"), folder)
+        };
+        let (site_there, site_folder) = room(&ran(t_site, "build the site"));
+        let (app_there, app_folder) = room(&ran(t_app, "fix the app"));
+        assert_ne!(site_there, app_there, "two threads here, two threads there");
+        assert_eq!(
+            (site_folder, app_folder),
+            (real_path(&site).unwrap(), real_path(&app).unwrap()),
+            "each in the folder it was started in there"
+        );
+        let (again, _) = room(&ran(t_site, "and the footer"));
+        assert_eq!(
+            again, site_there,
+            "the site's next turn goes back to its own thread"
+        );
+        let titles: Vec<String> = (home_store.lock().unwrap().threads().unwrap().into_iter())
+            .map(|t| t.title)
+            .collect();
+        assert!(
+            titles.contains(&"Site".to_string()) && titles.contains(&"App".to_string()),
+            "{titles:?}"
+        );
+        let (_, notes_folder) = room(&ran(pinned, "tidy the notes"));
+        assert_eq!(
+            Some(notes_folder),
+            real_path(dir.path()),
+            "Run here runs in the link's work folder; the laptop's folder never crossed"
+        );
+        // New's one pick there before folders could be browsed, the link's own work folder, is no placed folder: it
+        // runs as every ask does, with nothing more to allow.
+        let t_work = on_home("Work", dir.path());
+        let r = ran(t_work, "in the work folder");
+        assert_eq!(r.place.folder, None, "the link's work folder is not placed");
+        assert_eq!(r.project, real_path(dir.path()));
+    }
+
+    /// A placed ask queued on Home when Home quits runs where it was asked once Home starts again: its own thread and
+    /// the folder picked there. The ask that placed it was held only in memory, so the replay ran in the link's one
+    /// thread and work folder.
+    #[test]
+    fn a_placed_ask_queued_over_a_restart_runs_where_it_was_asked() {
+        let net = MemNetwork::new();
+        let Pair {
+            home,
+            laptop,
+            mut now,
+            dir,
+            ..
+        } = paired_on_the_real_clock(&net, Some(Mode::Ask));
+        let hk = home.key().to_hex();
+        let site = dir.path().join("site");
+        std::fs::create_dir_all(&site).unwrap();
+        let api = api_with_peers(laptop, &dir);
+        super::super::commands::device_teammate(&api.store.lock().unwrap(), &hk, "Home").unwrap();
+        let t_site = (api.create_thread_on(
+            "Site".into(),
+            "claude".into(),
+            Some("chat".to_string()),
+            Some(site.to_string_lossy().into_owned()),
+            None,
+            Some(hk.clone()),
+        ))
+        .unwrap();
+        let home = std::sync::Arc::new(super::super::commands::PeersApp::on(home));
+        let laptop = api.live.get().unwrap().peers.get().unwrap().clone();
+        crate::rt::block_on(api.run_agent(
+            t_site,
+            "build the site".into(),
+            "claude".into(),
+            Mode::Auto,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            std::sync::Arc::new(|_| true),
+        ))
+        .unwrap();
+        let mut asked = None;
+        for _ in 0..500 {
+            now += 20;
+            laptop.with(|m| m.pump(now)).unwrap();
+            home.with(|m| m.pump(now)).unwrap();
+            if let Some(r) = home.with(|m| Ok(m.take_runs())).unwrap().pop() {
+                asked = Some(r);
+                break;
+            }
+        }
+        let asked = asked.expect("the ask reached Home");
+        assert!(asked.place.thread.is_some(), "{:?}", asked.place);
+        assert_eq!(asked.project, real_path(&site));
+        // Home quits before the run shows anything and starts again on the same store.
+        now += 20;
+        home.with(|m| m.pump(now)).unwrap();
+        let again = (home.with(|m| {
+            restart(m, &net, now);
+            Ok(m.take_runs())
+        }))
+        .unwrap();
+        let r = (again.into_iter().find(|r| r.run == asked.run)).expect("the run starts again");
+        assert_eq!(
+            (&r.place, &r.project),
+            (&asked.place, &asked.project),
+            "where it was asked, not the link's thread and work folder"
+        );
+    }
+
     /// 650: the same delegate with the link down, or naming a Pilot placed on a computer that is not connected,
     /// refuses in one line and makes no thread here (never a local spawn instead, the fault 665 closed).
     #[test]
@@ -5589,6 +5873,7 @@ mod tests {
                 last_mode_at: T0,
                 model: None,
                 effort: None,
+                place: Default::default(),
             })
             .collect();
         let before = p
@@ -5643,6 +5928,7 @@ mod tests {
                 last_mode_at: T0,
                 model: None,
                 effort: None,
+                place: Default::default(),
             })
             .collect();
         let active = DeviceAskRecord {
@@ -5662,6 +5948,7 @@ mod tests {
             last_mode_at: T0,
             model: None,
             effort: None,
+            place: Default::default(),
         };
         p.laptop.dev.device_asks.push(active.clone());
         p.laptop.prune_device_asks();
@@ -5713,6 +6000,7 @@ mod tests {
                 last_mode_at: T0,
                 model: None,
                 effort: None,
+                place: Default::default(),
             });
         }
         p.laptop.prune_device_asks();
@@ -7784,11 +8072,11 @@ mod tests {
                 effort: None,
             },
         };
-        assert!(p.home.device_cap(&mut prompt));
+        assert!(p.home.device_place(&mut prompt).is_some());
         assert_eq!(prompt.settings.mode, Mode::Ask, "no mode asked for it: Ask");
         // Any other key in the link's chat: it does not run.
         prompt.from_key = seq_peer::id::Identity::from_seed(&[9; 32]).key();
-        assert!(!p.home.device_cap(&mut prompt));
+        assert!(p.home.device_place(&mut prompt).is_none());
         // The laptop removes the link.
         assert!(p.laptop.unlink(&hk.to_hex(), p.now).unwrap());
         assert!(p.laptop.devices()["devices"].as_array().unwrap().is_empty());

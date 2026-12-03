@@ -451,3 +451,48 @@ fn a_line_said_in_a_chat_is_not_copied_into_memory() {
         notes(&s).iter().map(|n| &n.entry.text).collect::<Vec<_>>()
     );
 }
+
+/// End to end through a turn's recall (`recall.rs`), on facts a chat left: a fact about the person, learned in one chat,
+/// is given to a turn in another chat, and the request the turn logged names that fact, so a page can say which facts
+/// recall used. The chat's own lines are given nowhere.
+#[test]
+fn a_turn_in_another_chat_recalls_the_facts_a_chat_left_and_logs_which() {
+    let s = Store::memory_db().unwrap();
+    let t = chat(&s);
+    say(&s, t, true, "Keep answers short and show the code first.");
+    say(&s, t, false, "Got it, short answers with the code first.");
+    let ask = s.mem_facts_ask(t).unwrap().unwrap();
+    let learned = s
+        .mem_facts_apply(
+            &ask,
+            "feedback | Short answers | The person wants short answers with the code first. | 1",
+        )
+        .unwrap();
+    let fact = learned.added[0].clone();
+    let other = s.create_thread("Pantry app", "claude", None).unwrap();
+    let block = s
+        .mem_recall_turn(
+            "write the code for the pantry list, short answers please",
+            8000,
+            other,
+            None,
+        )
+        .unwrap()
+        .block(None)
+        .0;
+    assert!(
+        block.contains("The person wants short answers with the code first."),
+        "{block}"
+    );
+    assert!(!block.contains("Got it, short answers"), "{block}");
+    let turn = s
+        .mem_requests(10)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.via == "turn" && r.thread == Some(other))
+        .expect("the turn's recall is logged");
+    assert!(
+        turn.notes.contains(&fact.uid),
+        "the fact is what recall used: {turn:?}"
+    );
+}
