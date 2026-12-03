@@ -336,7 +336,26 @@ pub fn head_ink(t: &crate::Theme) -> Hsla {
 /// (see `center`). Before, the box was the font size, which packed stacked lines tight; line height is always
 /// comfortable.
 pub fn label(s: impl Into<SharedString>, role: Role, color: Hsla) -> Div {
-    styled(role, color).child(s.into())
+    let s: SharedString = s.into();
+    WORDS.with(|w| {
+        if let Some(v) = w.borrow_mut().as_mut() {
+            v.push(s.clone());
+        }
+    });
+    styled(role, color).child(s)
+}
+
+thread_local! {
+    /// The words [`label`] drew while [`words_in`] listens; `None` the rest of the time.
+    static WORDS: std::cell::RefCell<Option<Vec<SharedString>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Every word [`label`] drew while `f` ran, so a screen's test can say what a frame shows and what it holds back.
+pub fn words_in<R>(f: impl FnOnce() -> R) -> (R, Vec<SharedString>) {
+    let outer = WORDS.with(|w| w.borrow_mut().replace(Vec::new()));
+    let out = f();
+    let got = WORDS.with(|w| std::mem::replace(&mut *w.borrow_mut(), outer)).unwrap_or_default();
+    (out, got)
 }
 
 /// A channel's name as it reads everywhere (header, mentions, search, places): "#" against the name, no space

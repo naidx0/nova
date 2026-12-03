@@ -231,14 +231,17 @@ fn a_pilots_chat_keeps_its_context_in_the_column_and_it_opens_details(cx: &mut T
     assert!(at(vcx, "details-pane").is_some() && at(vcx, "details-context").is_some(), "Context opens Details on the context");
 }
 
-/// The sample coding thread's side panel minimised: one icon per section, top to bottom, as its rows stand: where it
-/// runs, Changes, Outputs, its dev server and the sub-threads running, its plan's usage, and Context.
-const ICONS: [&str; 7] = ["side-rail-place", "side-rail-changes", "side-rail-outputs", "side-rail-servers", "side-rail-subthreads", "side-rail-usage", "side-rail-context"];
+/// The sample coding thread's side panel minimised: one icon per section, top to bottom, as its rows stand: the
+/// computer it runs on, its project, its scripts, Changes, its pull request, Outputs, its dev server and the
+/// sub-threads running, its plan's usage, and Context.
+const ICONS: [&str; 10] = ["side-rail-environment", "side-rail-project", "side-rail-scripts", "side-rail-changes", "side-rail-pr", "side-rail-outputs", "side-rail-servers", "side-rail-subthreads", "side-rail-usage", "side-rail-context"];
 
-/// At rest a coding thread's floating panel keeps what its card holds, condensed to one line each, top to bottom: where
-/// it runs (the device's glyph and its folder's name), Changes with the lines added and removed, Outputs, its dev
-/// server and the sub-threads running while something runs, one meter per plan window (a thin bar, its share and its
-/// pace mark), and Context (the same bar, its share and the mark where it compacts). Each is one row high, in the list.
+/// At rest a coding thread's floating panel keeps what its card holds, one line each in the rows' rhythm, top to
+/// bottom: the computer it runs on (its name and the device's glyph), its project (the folder's name), each script
+/// (dev, test), Changes with the lines added and removed, its pull request (its title and number), Outputs, its dev
+/// server where it listens and the sub-threads running as the card says it ("2 running") while something runs, one
+/// meter per plan window (a thin bar, its share and its pace mark), and Context (the same bar, its share and the mark
+/// where it compacts). Each is one row high, in the list.
 #[gpui::test]
 fn at_rest_the_panel_keeps_the_cards_items_one_line_each(cx: &mut TestAppContext) {
     use super::side_list::Meter;
@@ -246,17 +249,31 @@ fn at_rest_the_panel_keeps_the_cards_items_one_line_each(cx: &mut TestAppContext
     let view = vcx.update(|_, cx| super::thread(crate::pages::surfaces::SAMPLE_THREAD, cx));
     let (entries, run) = view.read_with(vcx, |v, cx| (super::side_list::entries(v, cx), super::obs::run(v, cx)));
     let keys: Vec<String> = entries.iter().map(|e| e.key.to_string()).collect();
+    let scripts: Vec<String> = (0..run.scripts.len()).map(|i| format!("script-{i}")).collect();
     let windows: Vec<String> = (0..run.windows.len()).map(|i| format!("usage-{i}")).collect();
-    assert!(!windows.is_empty(), "control: the sample plan has windows");
-    let want: Vec<String> = ["place", "changes", "outputs", "servers", "subthreads"].iter().map(|s| s.to_string()).chain(windows.clone()).chain(["context".to_string()]).collect();
+    assert!(scripts.len() == 2 && !windows.is_empty() && !run.prs.is_empty(), "control: the sample has two scripts, a pull request and plan windows");
+    let want: Vec<String> = ["environment", "project"]
+        .iter()
+        .map(|s| s.to_string())
+        .chain(scripts.clone())
+        .chain(["changes", "pr", "outputs", "servers", "subthreads"].iter().map(|s| s.to_string()))
+        .chain(windows.clone())
+        .chain(["context".to_string()])
+        .collect();
     assert_eq!(keys, want, "the card's items, in its order");
-    let place = view.read_with(vcx, |v, cx| super::obs::place_of(v, cx));
     let e = |k: &str| entries.iter().find(|e| e.key.as_ref() == k).cloned().unwrap_or_else(|| panic!("{k}"));
-    assert_eq!((e("place").words, e("place").glyph), (place.words(), place.icon), "where it runs: its folder's name and the device's glyph");
-    let (added, removed) = run.repo.as_ref().and_then(|r| r.diff).expect("control: the sample's diff");
+    assert_eq!((e("environment").words, e("environment").glyph), (run.computer.clone(), run.machine), "the computer it runs on: its name and the device's glyph");
+    let repo = run.repo.clone().expect("control: the sample's repository");
+    assert_eq!(e("project").words, repo.name, "its project: the folder's name");
+    for (i, s) in run.scripts.iter().enumerate() {
+        assert_eq!(e(&format!("script-{i}")).words, s.name, "each script by its name");
+    }
+    let (added, removed) = repo.diff.expect("control: the sample's diff");
     assert_eq!(e("changes").figure.as_deref(), Some(format!("+{added} \u{2212}{removed}").as_str()), "Changes says the lines added and removed");
+    let pr = &run.prs[0];
+    assert_eq!((e("pr").words, e("pr").figure.clone()), (pr.title.clone(), pr.number.map(|n| format!("#{n}").into())), "its pull request: its title and number");
     assert_eq!(e("servers").words, run.servers[0].at, "its dev server where it listens");
-    assert_eq!(e("subthreads").figure.as_deref(), Some(super::obs::running(&run).to_string().as_str()), "the sub-threads running");
+    assert_eq!(e("subthreads").figure.as_deref(), Some(format!("{} running", super::obs::running(&run)).as_str()), "the sub-threads running, as the card says it");
     assert!(matches!(e("context").meter, Some(Meter::Context(_))), "Context is a meter");
     let list = b(vcx, "side-list");
     let rows: Vec<Bounds<Pixels>> = want.iter().map(|k| b(vcx, &format!("side-list-{k}"))).collect();
@@ -277,6 +294,21 @@ fn at_rest_the_panel_keeps_the_cards_items_one_line_each(cx: &mut TestAppContext
         assert!((f32::from(tick.center().x) - at_).abs() < 1.5, "{k}: the pace mark: {tick:?} on {bar:?}, {at_}");
     }
     assert!(at(vcx, "side-list-context-tick").is_some(), "Context's mark where it compacts");
+}
+
+/// Nothing running (no server, no sub-thread at work): the panel has no Servers or Sub-threads row, and its column no
+/// icon for them. Control: the rest stand.
+#[gpui::test]
+fn with_nothing_running_the_panel_has_no_servers_or_sub_threads(cx: &mut TestAppContext) {
+    let vcx = scene(cx, "ob-side-idle");
+    for sel in ["side-list-servers", "side-list-subthreads"] {
+        assert!(at(vcx, sel).is_none(), "nothing running: no {sel}");
+    }
+    for sel in ["side-list-environment", "side-list-project", "side-list-changes", "side-list-context"] {
+        assert!(at(vcx, sel).is_some(), "control: {sel} stands");
+    }
+    press(vcx, "hdr-side");
+    assert!(at(vcx, "side-rail-servers").is_none() && at(vcx, "side-rail-subthreads").is_none() && at(vcx, "side-rail-context").is_some(), "the column likewise");
 }
 
 fn press(vcx: &mut VisualTestContext, sel: &str) {
@@ -372,6 +404,8 @@ fn the_context_row_is_a_bar_and_its_share_with_a_mark_where_it_compacts(cx: &mut
     assert!(bar.size.height <= px(super::side_list::GLYPH) && bar.size.width <= px(super::side_list::LIST_W / 4.), "a thin, short bar: {bar:?}");
     let want = f32::from(bar.left()) + at_ * f32::from(bar.size.width);
     assert!((f32::from(tick.center().x) - want).abs() < 1.5, "the mark where it compacts: {tick:?} on {bar:?}, {want}");
+    assert!(at(vcx, "side-list-changes-glyph").is_some(), "control: a plain row ends in its glyph");
+    assert!(at(vcx, "side-list-context-glyph").is_none() && at(vcx, "side-list-usage-0-glyph").is_none(), "Context, as a plan window, is the word, the bar and the share: no glyph");
 }
 
 /// Where the thread's CLI compacts is unknown (a CLI that never compacts by itself), the bar draws no mark rather than
@@ -411,24 +445,88 @@ fn with_no_known_compaction_point_the_context_bar_has_no_mark(cx: &mut TestAppCo
     }
 }
 
-/// At rest Context reads its bar and share, no token count; a pointer over it reveals the tokens used of the whole
-/// window ("124k of 200k tokens") on its row, the bar and share where they stood; away, they go again.
-#[gpui::test]
-fn the_tokens_show_only_on_hover_of_context(cx: &mut TestAppContext) {
-    let vcx = scene(cx, "ob-side");
-    assert!(at(vcx, "side-list-context-tokens").is_none(), "at rest no token numbers");
-    let (row, bar) = (b(vcx, "side-list-context"), b(vcx, "side-list-context-bar"));
-    vcx.simulate_mouse_move(row.center(), None, Modifiers::none());
+/// Hovers `sel` and waits out the tooltip's delay.
+fn hover_long(vcx: &mut VisualTestContext, sel: &str) {
+    let at_ = b(vcx, sel);
+    vcx.simulate_mouse_move(at_.center(), None, Modifiers::none());
     walk(vcx);
-    let tokens = at(vcx, "side-list-context-tokens").expect("a pointer over Context reveals its tokens");
-    assert!(row.contains(&tokens.center()) && tokens.right() <= bar.left(), "on its row, before the bar: {tokens:?} in {row:?}");
-    assert_eq!(b(vcx, "side-list-context-bar"), bar, "the bar stays where it stood");
+    vcx.executor().advance_clock(nova_kit::motion::overlay::TOOLTIP_DELAY + std::time::Duration::from_millis(50));
+    settle(vcx);
+}
+
+/// At rest Context reads its bar and share, no token count. The pointer on its word lifts the card but shows no count;
+/// on its bar it shows the tokens used of the whole window ("124k of 200k tokens"), the bar where it stood; away, they
+/// go again.
+#[gpui::test]
+fn the_tokens_show_only_on_hover_of_contexts_bar(cx: &mut TestAppContext) {
+    let vcx = scene(cx, "ob-side");
     let view = vcx.update(|_, cx| super::thread(crate::pages::surfaces::SAMPLE_THREAD, cx));
-    let fill = view.read_with(vcx, |v, cx| v.fill(cx)).expect("the sample thread's context");
+    let fill = view.read_with(vcx, |v, cx| super::obs::run(v, cx).context).expect("the sample thread's context");
     assert_eq!(super::side_list::tokens(fill), format!("{} tokens", fill.totals()), "the tokens used of the whole window");
+    let tip = format!("tooltip-{}", super::side_list::tokens(fill));
+    assert!(at(vcx, &tip).is_none(), "at rest no token numbers");
+    let (row, bar) = (b(vcx, "side-list-context"), b(vcx, "side-list-context-bar"));
+    vcx.simulate_mouse_move(gpui::point(row.left() + px(super::side_list::GLYPH), row.center().y), None, Modifiers::none());
+    walk(vcx);
+    vcx.executor().advance_clock(nova_kit::motion::overlay::TOOLTIP_DELAY + std::time::Duration::from_millis(50));
+    settle(vcx);
+    assert!(lifted() && at(vcx, &tip).is_none(), "the pointer on Context's word lifts the card, no count");
+    hover_long(vcx, "side-list-context-bar");
+    assert!(at(vcx, &tip).is_some(), "the pointer on the bar shows its tokens");
+    assert_eq!(b(vcx, "side-list-context-bar"), bar, "the bar stays where it stood");
     vcx.simulate_mouse_move(gpui::point(px(300.), px(400.)), None, Modifiers::none());
     walk(vcx);
-    assert!(at(vcx, "side-list-context-tokens").is_none(), "away, the tokens go");
+    assert!(at(vcx, &tip).is_none(), "away, the tokens go");
+}
+
+/// The words every label drew in one frame.
+fn drawn_words(vcx: &mut VisualTestContext) -> Vec<String> {
+    vcx.run_until_parked();
+    vcx.update(|w, cx| {
+        w.refresh();
+        let ((), words) = nova_kit::typeface::words_in(|| w.draw(cx).clear(cx));
+        words.into_iter().map(|s| s.to_string()).collect()
+    })
+}
+
+/// Whether any word drawn holds `f`'s token count, short ("122k") or whole ("122,000").
+fn counts(words: &[String], f: super::obs::Fill) -> Vec<String> {
+    let marks = [nova_kit::controls::composer::tokens(f.used), nova_kit::controls::composer::grouped(f.used as usize)];
+    words.iter().filter(|w| marks.iter().any(|m| w.contains(m.as_str()))).cloned().collect()
+}
+
+/// No token count is drawn anywhere until a Context bar is hovered: not at rest, not in the column (minimised or
+/// narrow), not in the open card, not in a Pilot's Details. The pointer on the side panel's Context bar or on the
+/// card's draws it. Control: every frame read drew words, Context among them where it is a row.
+#[gpui::test]
+fn no_token_count_is_drawn_anywhere_until_the_bar_is_hovered(cx: &mut TestAppContext) {
+    for id in ["ob-card", "ob-side", "ob-rail", "ob-narrow"] {
+        let vcx = scene(cx, id);
+        let view = vcx.update(|_, cx| super::thread(crate::pages::surfaces::SAMPLE_THREAD, cx));
+        let fill = view.read_with(vcx, |v, cx| super::obs::run(v, cx).context).expect("the sample thread's context");
+        let words = drawn_words(vcx);
+        assert!(words.len() > 10, "{id}: control: the frame drew its words");
+        assert_eq!(counts(&words, fill), Vec::<String>::new(), "{id}: no token count before a bar is hovered");
+        let bar = match id {
+            "ob-side" => "side-list-context-bar",
+            "ob-card" => "obs-context-bar",
+            _ => continue,
+        };
+        assert!(words.iter().any(|w| w == "Context"), "{id}: control: Context is drawn");
+        hover_long(vcx, bar);
+        assert!(!counts(&drawn_words(vcx), fill).is_empty(), "{id}: the pointer on the bar draws the count");
+    }
+    init(cx);
+    let (view, vcx) = cx.add_window_view(|_, cx| super::view::ThreadView::new(data::source(cx).thread("dm:Scout"), cx));
+    vcx.simulate_resize(size(px(1400.), px(900.)));
+    view.update(vcx, |v, cx| {
+        v.toggle_details(cx);
+        v.demo_event(serde_json::json!({ "type": "usage", "input_tokens": 10, "output_tokens": 5, "context_tokens": 124_000, "context_window": 200_000 }), cx);
+    });
+    settle(vcx);
+    let fill = view.read_with(vcx, |v, cx| v.fill(cx)).expect("the Pilot's context");
+    assert!(at(vcx, "details-context").is_some(), "control: Details reads the context");
+    assert_eq!(counts(&drawn_words(vcx), fill), Vec::<String>::new(), "Details: no token count before the bar is hovered");
 }
 
 /// At rest the panel floats: no border, no card fill, no shadow, in either theme. A pointer over it brings the border,
