@@ -1752,7 +1752,7 @@ impl Machine {
 
     fn queue_runs(&mut self, prompts: Vec<PeerPrompt>, hosted: bool) {
         for mut p in prompts {
-            let place = match hosted {
+            let mut place = match hosted {
                 true => match self.device_place(&mut p) {
                     Some(place) => place,
                     None => continue,
@@ -1762,7 +1762,10 @@ impl Machine {
             let run = run_id(&p.message_id, &p.agent);
             let mut project = self.chat_meta(&p.chat_id).and_then(|m| m.project.clone());
             // Started on this computer from another of the person's (New on another computer): in the folder picked here.
-            let placed = (place.folder.as_deref()).map(|f| self.placed_folder(f));
+            let placed = self.placed_folder(place.folder.as_deref(), project.as_deref());
+            if placed.is_none() {
+                place.folder = None;
+            }
             let fetch = self
                 .chat_meta(&p.chat_id)
                 .map(|m| m.fetch)

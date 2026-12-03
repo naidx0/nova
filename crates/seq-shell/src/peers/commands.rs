@@ -889,6 +889,21 @@ pub(crate) fn run_thread(
     }
 }
 
+/// Why a run another of the person's computers placed in `folder` here (New on another computer) may not run there: a
+/// folder this computer shares with its circle (its home and projects, never its own data or a secret), as the env
+/// channel lists them, or the refusal. A run with no placed folder works in the link's work folder, picked here.
+fn placed_refusal(
+    roots: impl FnOnce() -> sequence_core::envapi::Roots,
+    place: &seq_peer::social::DevicePlace,
+    folder: &Path,
+) -> Option<String> {
+    place.folder.as_ref()?;
+    roots()
+        .allows(&folder.to_string_lossy())
+        .err()
+        .map(|e| e.message)
+}
+
 /// A peer prompt for this machine's agent: the app's own run path (`start_turn`) in the chat agent's thread here,
 /// with this person's settings for it; its events go back to the chat through the glue.
 fn start_run(live: &Arc<crate::live::Live>, peers: Peers, req: RunRequest) {
@@ -918,17 +933,13 @@ fn start_run(live: &Arc<crate::live::Live>, peers: Peers, req: RunRequest) {
             });
             return;
         };
-        // A folder another of the person's computers started this thread in here: one this computer shares with them
-        // (its home and projects, never its own data or a secret), as the env channel lists them.
-        if req.place.folder.is_some() {
-            let roots = sequence_core::envapi::Roots::here(&app.store.lock().unwrap());
-            if let Err(e) = roots.allows(&plan.folder.to_string_lossy()) {
-                let _ = peers.with(|m| {
-                    m.run_failed(&chat, &run, &e.message, now_ms());
-                    Ok(())
-                });
-                return;
-            }
+        let roots = || sequence_core::envapi::Roots::here(&app.store.lock().unwrap());
+        if let Some(why) = placed_refusal(roots, &req.place, &plan.folder) {
+            let _ = peers.with(|m| {
+                m.run_failed(&chat, &run, &why, now_ms());
+                Ok(())
+            });
+            return;
         }
         let thread = run_thread(&peers, &app.store, &req, &plan.provider, &plan.folder);
         let Some(thread_id) = thread else {
@@ -1919,6 +1930,48 @@ fn seen_due(seen: &mut std::collections::HashMap<KeyId, i64>, key: KeyId, now: i
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A folder another of the person's computers placed a run in here runs only where the env channel shares: under
+    /// the home and the projects, never a secret place. A run with no placed folder is not asked (its folder is the
+    /// link's work folder, picked on this computer).
+    #[test]
+    fn a_placed_folder_runs_only_where_this_computer_shares() {
+        use seq_peer::social::DevicePlace;
+        let dir = tempfile::tempdir().unwrap();
+        let (home, work, elsewhere) = (
+            dir.path().join("home"),
+            dir.path().join("work").join("app"),
+            dir.path().join("elsewhere"),
+        );
+        let ssh = home.join(".ssh");
+        for d in [&home, &work, &elsewhere, &ssh] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let roots = || sequence_core::envapi::Roots::new(Some(&home), &[work.clone()], &[]);
+        let placed = DevicePlace {
+            folder: Some("picked there".into()),
+            ..Default::default()
+        };
+        assert_eq!(placed_refusal(roots, &placed, &work), None, "a project");
+        assert_eq!(
+            placed_refusal(roots, &placed, &home.join("..").join("home")),
+            None,
+            "the home"
+        );
+        for (folder, what) in [(&ssh, "a secret place"), (&elsewhere, "outside")] {
+            let why = placed_refusal(roots, &placed, folder);
+            assert!(
+                why.as_deref().is_some_and(|w| !w.is_empty()),
+                "{what}: {why:?}"
+            );
+        }
+        let unplaced = DevicePlace::default();
+        assert_eq!(
+            placed_refusal(roots, &unplaced, &elsewhere),
+            None,
+            "not placed"
+        );
+    }
 
     /// A linked computer's line and reply land in the thread that asked (the side thread's parent),
     /// each once; one with no asking thread here lands nowhere.

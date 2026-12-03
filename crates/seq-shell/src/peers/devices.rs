@@ -2961,8 +2961,19 @@ impl Machine {
 
     /// The folder a linked computer's prompt asked to run in here (`DevicePlace::folder`), resolved, or why it cannot
     /// be a work folder ([`vet_work_folder`]). The app also checks it is one this computer shares before the run starts.
-    pub(crate) fn placed_folder(&self, folder: &str) -> R<PathBuf> {
-        vet_work_folder(Path::new(folder), self.home.as_deref())
+    ///
+    /// `None` when the ask named no folder, or named the link's own work folder `work` (New's one pick there before a
+    /// folder could be browsed): that runs as every ask does.
+    pub(crate) fn placed_folder(
+        &self,
+        folder: Option<&str>,
+        work: Option<&Path>,
+    ) -> Option<R<PathBuf>> {
+        let placed = vet_work_folder(Path::new(folder?), self.home.as_deref());
+        match (&placed, work.and_then(real_path)) {
+            (Ok(f), Some(w)) if *f == w => None,
+            _ => Some(placed),
+        }
     }
 
     /// The runner: a linked computer answers an approval. Taken only for a run in its link's chat that it started, and
@@ -4641,6 +4652,12 @@ mod tests {
             real_path(dir.path()),
             "Run here runs in the link's work folder; the laptop's folder never crossed"
         );
+        // New's one pick there before folders could be browsed, the link's own work folder, is no placed folder: it
+        // runs as every ask does, with nothing more to allow.
+        let t_work = on_home("Work", dir.path());
+        let r = ran(t_work, "in the work folder");
+        assert_eq!(r.place.folder, None, "the link's work folder is not placed");
+        assert_eq!(r.project, real_path(dir.path()));
     }
 
     /// 650: the same delegate with the link down, or naming a Pilot placed on a computer that is not connected,
