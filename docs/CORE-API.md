@@ -4150,6 +4150,21 @@ listing leaves those entries out; naming one is `refused`. A relative path is `i
 (the network, a question from this computer). `EnvHandle::call(key, command, args, wait)` asks the linked computer `key`
 and waits for its answer (`{ code: "offline" }` when none comes in time).
 
+**A thread on another computer.** Each of the person's threads runs in a thread of its own on the computer it runs on,
+in the folder it was started in there. A device ask (`SocialFrame::DeviceAsk`, own linked computers only) carries an
+optional `place` (`seq_peer::social::DevicePlace`): `thread`, the asking thread's portable id (`Store::sync_uid("thread",
+id)`); `title`, its title; `folder`, a path on the computer that runs it, sent only for a thread started there (New on a
+computer: `create_thread_on` with a `device` keeps the folder picked there under `run_on_folder:<thread id>` as that
+computer's key and the path, tab-separated, and sends it to that computer only). Each part is checked when sent and when
+taken (an id; one plain line of at most 200 characters; a one-line path) and travels as none otherwise; no place sends
+no field, and a frame without one reads as none. The computer that runs it keeps one store thread per asking thread
+(the peer state's `threads` key `chat/agent/<thread uid>`, titled as on the asking computer; with no `thread`, the link's
+one thread `chat/agent`), so each keeps its own conversation and session. A `folder` is vetted as a work folder is (an
+existing absolute folder on its own drives; not a drive root, the home itself or a system folder) and must then be one
+this section shares (`envapi::Roots`); the link's own work folder counts as no placement. A refusal fails that run with
+its reason, never running it in another folder. A thread pinned with Run here sends no folder: it runs in the link's
+work folder.
+
 ## Sequence account (`seq-idd` + `crates/seq-shell/src/account.rs`)
 
 Settings > Account is the optional sign-in on top of the device-to-device model (`seq-id`, served by `seq-idd`;
