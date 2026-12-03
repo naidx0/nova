@@ -25,6 +25,8 @@ pub const COMMANDS: &[&str] = &[
 
 /// Entries one `dir_list` gives at most; `more` says the folder holds more.
 pub const DIR_MAX: usize = 500;
+/// Entries one `dir_list` looks at at most; past them `more` says there may be more.
+pub const SCAN_MAX: usize = 4 * DIR_MAX;
 /// Bytes of a file one `file_read` gives at most; `total` says how long it is.
 pub const READ_PAGE: usize = 64 * 1024;
 /// Threads one `threads_list` gives at most.
@@ -266,7 +268,13 @@ pub fn dir_list(roots: &Roots, path: Option<&str>) -> Result<EnvDir, ApiError> {
     let read = std::fs::read_dir(&dir)
         .map_err(|_| ApiError::invalid(format!("{path} is not a folder.")))?;
     let mut entries: Vec<EnvEntry> = vec![];
-    for e in read.flatten() {
+    let mut cut = false;
+    for (i, e) in read.enumerate() {
+        if i == SCAN_MAX {
+            cut = true;
+            break;
+        }
+        let Ok(e) = e else { continue };
         let p = e.path();
         // A link is shown as what it leads to, and only when that may be shown too.
         let Some(r) = real(&p) else { continue };
@@ -280,7 +288,7 @@ pub fn dir_list(roots: &Roots, path: Option<&str>) -> Result<EnvDir, ApiError> {
         });
     }
     crate::sort::by_key(&mut entries, |e| (!e.dir, e.name.to_lowercase()));
-    let more = entries.len() > DIR_MAX;
+    let more = cut || entries.len() > DIR_MAX;
     entries.truncate(DIR_MAX);
     let parent = (dir.parent()).filter(|p| roots.shows(p).is_ok()).map(shown);
     Ok(EnvDir {

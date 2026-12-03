@@ -295,3 +295,24 @@ fn a_listing_leaves_the_store_as_it_found_it() {
     assert!(row["uid"].is_null(), "no portable id yet: {row}");
     let _ = fresh;
 }
+
+/// A folder far larger than a listing is looked at only so far: the scan stops at [`SCAN_MAX`] entries and says there
+/// is more, so a huge folder cannot hold the channel. Here every entry is a link out of the roots, so none is shown,
+/// and only a bounded scan can tell there may be more.
+#[cfg(unix)]
+#[test]
+fn a_huge_folder_is_scanned_only_so_far() {
+    let p = pc();
+    let big = p.app.join("big");
+    std::fs::create_dir_all(&big).unwrap();
+    let away = p.elsewhere.join("plans.md");
+    for i in 0..SCAN_MAX + 10 {
+        std::os::unix::fs::symlink(&away, big.join(format!("l{i}"))).unwrap();
+    }
+    let d = dir_list(&p.roots, Some(&big.to_string_lossy())).unwrap();
+    assert_eq!(
+        (d.entries.len(), d.more),
+        (0, true),
+        "the scan stopped at the cap and says so"
+    );
+}
