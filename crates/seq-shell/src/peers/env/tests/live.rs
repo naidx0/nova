@@ -2548,9 +2548,14 @@ impl World {
                 let held = ids(&ledgers[a].held, self.key(b));
                 let served = ids(&ledgers[b].served, self.key(a));
                 if held != served {
+                    let last = |i: usize| Vec::from(ledgers[i].passes.clone()).join("\n    ");
                     return Err(format!(
-                        "the {} holds watches {held:?} on the {}, which serves it {served:?}",
-                        NAMES[a], NAMES[b]
+                        "the {} holds watches {held:?} on the {}, which serves it {served:?}; their last \
+                         passes:\n    {}\n  and\n    {}",
+                        NAMES[a],
+                        NAMES[b],
+                        last(a),
+                        last(b)
                     ));
                 }
             }
