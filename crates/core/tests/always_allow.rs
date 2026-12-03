@@ -410,11 +410,9 @@ async fn every_rule_answers_the_command_it_was_saved_for() {
         let network = c.contains("/dev/tcp/");
         secrets += usize::from(secret);
         networks += usize::from(network);
-        assert_eq!(
-            answered(&hub, tool, c).await,
-            !secret && !network,
-            "{tool}: {c:?}"
-        );
+        // Changed contract (Always allow scopes): a rule for the exact command that names a network connection answers
+        // that command (it used to answer none); a credential read stays one call only (AGENTS.md rule 6).
+        assert_eq!(answered(&hub, tool, c).await, !secret, "{tool}: {c:?}");
     }
     assert!(secrets > 0, "the lists still read a credential location");
     assert!(networks > 0, "the lists still name a network connection");
@@ -431,7 +429,9 @@ async fn an_always_allow_answer_saves_the_whole_command_the_card_showed() {
     let t = tokio::spawn(async move { h.request("chat", "Bash", cmd(card)).await });
     let q = asks.recv().await.unwrap();
     assert!(hub.respond(&q.id, Decision::AllowAlways));
-    assert_eq!(t.await.unwrap(), Decision::AllowAlways);
+    // Contract change (Always allow scopes): the hub keeps the rule and the agent hears a plain Allow, never the
+    // CLI's own grant for the session, which Remove in Settings could not take back.
+    assert_eq!(t.await.unwrap(), Decision::Allow);
     assert_eq!(hub.always_rules(), vec![format!("Bash:{card}")]);
     drop(asks);
     assert!(answered(&hub, "Bash", card).await);
@@ -464,7 +464,9 @@ async fn an_always_allow_answer_is_never_asked_again_across_restarts() {
         let t = tokio::spawn(async move { h.request("ada-run", "Bash", cmd(card)).await });
         let q = asks.recv().await.unwrap();
         assert!(hub.respond(&q.id, Decision::AllowAlways));
-        assert_eq!(t.await.unwrap(), Decision::AllowAlways);
+        // Contract change (Always allow scopes): the hub keeps the rule and the agent hears a plain Allow, never the
+        // CLI's own grant for the session, which Remove in Settings could not take back.
+        assert_eq!(t.await.unwrap(), Decision::Allow);
     }
     for _restart in 0..2 {
         let store = Store::open(&db).unwrap();
@@ -535,9 +537,11 @@ async fn rules_saved_before_still_answer_the_command_they_name() {
         "answered by an old row:\n{}",
         wrong.join("\n")
     );
-    // A row naming a delete never answers it: the delete set always asks.
+    // Changed contract (Always allow scopes): a row naming a delete answers that exact delete (the delete set used to
+    // ask whatever was saved), never one with more in it.
     hub.load_rules(["Bash:rm -rf".to_string()], |_| {});
-    assert!(!answered(&hub, "Bash", "rm -rf").await);
+    assert!(answered(&hub, "Bash", "rm -rf").await);
+    assert!(!answered(&hub, "Bash", "rm -rf src").await);
 }
 
 /// A routine re-run after the owner allowed one held call (`grant_once`, keyed like a rule) gets that call once, not a

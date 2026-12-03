@@ -2345,6 +2345,12 @@ impl Render for PeerView {
             }
             // Buttons only where the run lives and its person decides; anything else waits, never answers.
             let deciding = me && run.is_some_and(|(_, r)| r.local);
+            // What its "Always allow" may keep, as every card reads it (docs/CORE-API.md, Always allow scopes): offered
+            // only when the hub says a yes is kept; a yes for this call only says so instead (fail closed).
+            let terms = nova_data::api(cx).and_then(|api| api.approval_terms(&aid));
+            let keeps = terms.as_ref().is_some_and(|t| t.once.is_none());
+            // A card in a peer chat is asked for by another person's computer: with no terms to read it says so.
+            let once = terms.map_or(Some(nova_data::sequence_core::approval::ONCE_REMOTE), |t| t.once);
             approval_cards = approval_cards.child(
                 div()
                     .debug_selector(move || format!("peer-approval-{ai}"))
@@ -2366,7 +2372,7 @@ impl Render for PeerView {
                     .when(deciding, |d| {
                         d.child(nova_kit::controls::card::decision_row(
                             &format!("peer-approval-row-{ai}"),
-                            [("Allow", Decision::Allow, true), ("Always allow", Decision::AllowAlways, false), ("Deny", Decision::Deny, false)].into_iter().enumerate().map(|(bi, (word, decision, primary))| {
+                            [("Allow", Decision::Allow, true), ("Always allow", Decision::AllowAlways, false), ("Deny", Decision::Deny, false)].into_iter().filter(|(_, d, _)| keeps || *d != Decision::AllowAlways).enumerate().map(|(bi, (word, decision, primary))| {
                                 let v = v.clone();
                                 let aid = aid.clone();
                                 let b = Button::decision(gpui::ElementId::Name(format!("peer-approval-yes-{ai}-{bi}").into()), word, primary);
@@ -2374,6 +2380,7 @@ impl Render for PeerView {
                             }),
                         ))
                     })
+                    .when_some(once.filter(|_| deciding), |d, why| d.child(label(why, Role::META, t.text3).debug_selector(move || format!("peer-approval-once-{ai}:{why}"))))
                     .when(!deciding, |d| d.child(label(format!("Waiting for {decider}"), Role::META, t.text3)))
                     .children(notes.iter().map(|n| div().child(label(format!("{}: {}", n.from_name, n.text), Role::META, t.text2))))
                     .children(field.map(|f| {
@@ -3326,12 +3333,16 @@ mod tests {
             cx.run_until_parked();
             cx.update(|w, cx| w.draw(cx).clear(cx));
 
+            let once: &'static str = Box::leak(format!("peer-approval-once-0:{}", nova_data::sequence_core::approval::ONCE_REMOTE).into_boxed_str());
+            assert!(cx.debug_bounds(once).is_some(), "with no terms the card says a yes covers this call only");
             let pad = 2.0 * nova_kit::units::sp_6;
             let pill_h = nova_kit::controls::card::PILL_H;
             let gap = nova_kit::controls::card::PILL_GAP;
             for (card_sel, row_sel, cells) in [
                 ("peer-held-1", "peer-held-row-1", vec!["peer-held-row-1-0", "peer-held-row-1-1"]),
-                ("peer-approval-0", "peer-approval-row-0", vec!["peer-approval-row-0-0", "peer-approval-row-0-1", "peer-approval-row-0-2"]),
+                // Contract change (Always allow scopes): a card whose yes the hub does not keep (here no hub question
+                // at all) offers Allow and Deny only.
+                ("peer-approval-0", "peer-approval-row-0", vec!["peer-approval-row-0-0", "peer-approval-row-0-1"]),
             ] {
                 let card = cx.debug_bounds(card_sel).unwrap_or_else(|| panic!("{card_sel} drawn"));
                 let row = cx.debug_bounds(row_sel).unwrap_or_else(|| panic!("{row_sel} drawn"));
@@ -3349,12 +3360,59 @@ mod tests {
                         assert!((f32::from(bs[0].size.width) / sum - 0.60).abs() <= 0.02, "peer held row splits 60/40: {bs:?}");
                     }
                     "peer-approval-row-0" => {
-                        assert!((f32::from(bs[0].size.width) / sum - 60.0 / 140.0).abs() <= 0.02, "peer approval primary takes 60 of 140 parts: {bs:?}");
-                        assert!((f32::from(bs[1].size.width) - f32::from(bs[2].size.width)).abs() <= 1.5, "peer approval quiet actions match: {bs:?}");
+                        assert!((f32::from(bs[0].size.width) / sum - 0.60).abs() <= 0.02, "peer approval primary takes 60 of 100 parts: {bs:?}");
                     }
                     _ => {}
                 }
             }
+        }
+
+        /// A peer chat's approval card follows the hub's terms like every other card. A run a
+        /// peer asked for keeps no rule, so its card offers Allow and Deny, no Always allow, and says a yes covers this
+        /// call only.
+        #[gpui::test]
+        fn a_peer_cards_yes_covers_this_call_only_and_it_offers_no_always_allow(cx: &mut TestAppContext) {
+            use nova_data::sequence_core::approval::{Decision, Mode, ONCE_REMOTE};
+            init(cx);
+            cx.update(|cx| nova_data::install(nova_data::testing::boot_temp("peer-card-once"), cx));
+            let api = cx.update(|cx| nova_data::api(cx).unwrap());
+            let run = "aa00aa00-4-codex".to_string();
+            api.hub.set_run_peer(&run, Mode::Ask);
+            let (hub, r) = (api.hub.clone(), run.clone());
+            let (tx, answered) = std::sync::mpsc::channel();
+            nova_data::seq_shell::rt::spawn(async move {
+                let _ = tx.send(hub.request(&r, "Bash", nova_data::serde_json::json!({ "command": "rm -rf build" })).await);
+            });
+            let mut id = None;
+            for _ in 0..500 {
+                if let Some(q) = api.approvals_pending().into_iter().next() {
+                    id = Some(q.id().to_string());
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let id = id.expect("the peer's question waits");
+            let mut f = super::call_card_fixture();
+            f.role = "host";
+            for m in f.members.iter_mut().filter(|m| m.kind == "person") {
+                m.role = if m.me { "owner".into() } else { "member".into() };
+            }
+            f.runs[0].1.local = true;
+            f.runs[0].1.asks.push((id.clone(), "Bash: rm -rf build".into()));
+            super::stage(f);
+            let (view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
+            view.update(cx, |v, cx| {
+                v.approvals.push(peers::PeerApproval { run: run.clone(), id: id.clone(), agent: "codex".into(), notes: vec![] });
+                cx.notify();
+            });
+            cx.run_until_parked();
+            cx.update(|w, cx| w.draw(cx).clear(cx));
+            assert!(cx.debug_bounds("peer-approval-row-0-0").is_some() && cx.debug_bounds("peer-approval-row-0-1").is_some(), "Allow and Deny");
+            assert!(cx.debug_bounds("peer-approval-row-0-2").is_none(), "no third button: Always allow is gone");
+            let once: &'static str = Box::leak(format!("peer-approval-once-0:{ONCE_REMOTE}").into_boxed_str());
+            assert!(cx.debug_bounds(once).is_some(), "the card says a yes covers this call only");
+            assert!(api.respond_approval(id, Decision::Allow));
+            assert_eq!(answered.recv_timeout(Duration::from_secs(5)).unwrap(), Decision::Allow);
         }
 
         /// A shared file in a peer chat draws as the one attachment card (not the old 30 px 8-corner box), and
