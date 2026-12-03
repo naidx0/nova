@@ -1008,6 +1008,12 @@ fn apply(m: Moment, view: &Entity<ThreadView>, cx: &mut App) {
         if m == Computers101rc {
             COMPUTERS_OPEN.with(|o| o.set(true));
         }
+        if m == Remote101r {
+            // As the person gets there: a folder of this computer on the line, then Studio picked, which clears it.
+            v.new_kind = add::NewKind::Code;
+            v.new_folder = Some(("site".into(), "/work/site".into()));
+            v.set_new_computer(Some(("studio".into(), "Studio".into())), cx);
+        }
         if matches!(m, Remote101r | RemoteBrowse101rb) {
             v.new_computer = Some(("studio".into(), "Studio".into()));
             let step = if m == Remote101r { remote_folders::Step::Start } else { remote_folders::Step::Browse(Some("/Users/ana/code".into())) };

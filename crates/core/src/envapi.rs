@@ -231,9 +231,10 @@ pub fn threads_list(store: &Store, limit: Option<usize>) -> Result<Vec<EnvThread
     Ok(list)
 }
 
-/// This computer's project folders, with their git remote.
+/// This computer's project folders, with their git remote: the first [`DIR_MAX`].
 pub fn projects_list(store: &Store) -> Result<Vec<EnvProject>, ApiError> {
     Ok((store.projects()?.into_iter())
+        .take(DIR_MAX)
         .map(|p| {
             let key = crate::memlayers::project_key(&p.path);
             let remote = key

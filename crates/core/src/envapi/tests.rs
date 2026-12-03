@@ -231,6 +231,17 @@ fn threads_and_projects_are_listed_with_status_and_remote() {
     assert_eq!(d["os"], std::env::consts::OS);
 }
 
+/// A computer with more projects than one answer carries lists the first `DIR_MAX` of them.
+#[test]
+fn a_projects_list_is_bounded() {
+    let s = Store::memory_db().unwrap();
+    for i in 0..=DIR_MAX {
+        let path = format!("/srv/code/p{i}");
+        assert!(s.add_project(&path, &format!("p{i}"), &path).unwrap());
+    }
+    assert_eq!(projects_list(&s).unwrap().len(), DIR_MAX);
+}
+
 /// Every table's rows, in order: what a listing must leave as it found it.
 fn every_row(s: &Store) -> Vec<(String, Vec<String>)> {
     let tables: Vec<String> = (s

@@ -695,16 +695,22 @@ impl ThreadView {
         self.new_error = None;
         match self.new_computer.as_ref().map(|(k, _)| device_folder(k, cx)) {
             Some(Some((name, path))) => self.use_device_folder(name, path, cx),
-            // Off that computer's folder (back here, or to one that told none): this computer's first folder, as New
-            // starts, with this pick.
-            _ if on_theirs => match Self::api(cx).and_then(|api| api.projects_list().ok()).and_then(|l| l.into_iter().next()) {
+            // A linked computer that told no work folder: no folder of this computer's (or another's) either; the line
+            // asks for a project, picked in that computer's sheet, and the thread stays the kind it was.
+            Some(None) => {
+                let kind = self.new_kind;
+                self.clear_new_folder(cx);
+                self.new_kind = kind;
+            }
+            // Back here off another computer's folder: this computer's first folder, as New starts, with this pick.
+            None if on_theirs => match Self::api(cx).and_then(|api| api.projects_list().ok()).and_then(|l| l.into_iter().next()) {
                 Some(p) => {
                     remember(&p.path, cx);
                     self.set_new_folder(p.name, p.path, cx);
                 }
                 None => self.clear_new_folder(cx),
             },
-            _ => {}
+            None => {}
         }
         cx.refresh_windows();
     }

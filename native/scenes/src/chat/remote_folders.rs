@@ -3,7 +3,7 @@
 //! then its folders one level at a time. A folder shows its name; its full path is on hover.
 
 use gpui::{div, AnyElement, App, AppContext, Context, ElementId, Entity, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Task, WeakEntity, Window};
-use nova_data::sequence_core::envapi::{EnvDir, EnvProject};
+use nova_data::sequence_core::envapi::{EnvDir, EnvProject, DIR_MAX};
 use nova_kit::controls::menu::{GLYPH, ROW_H};
 use nova_kit::controls::{dialog, fade_listener, hover_mix, hover_state, mix, Button};
 use nova_kit::overlays::{KitTooltip, Overlay};
@@ -20,6 +20,12 @@ pub const SHEET: &str = "remote-folders";
 const TOP: f32 = 96.0;
 /// Rows the list shows before it scrolls.
 const LIST_ROWS: f32 = 8.0;
+/// The longest path a hover names: the longest a path can be on the systems that answer (Linux's `PATH_MAX`).
+const PATH_MAX: usize = 4096;
+/// A folder's full path as its hover names it, cut at [`PATH_MAX`] characters.
+fn tip(path: &str) -> String {
+    path.chars().take(PATH_MAX).collect()
+}
 /// What an answer this build cannot read is told.
 const UNREADABLE: &str = "That computer answered in a way this one cannot read. Update the app on both.";
 
@@ -93,20 +99,21 @@ impl Folders {
             Err(e) => return Answer::Failed(e),
         };
         match &self.step {
+            // As many rows as one `dir_list` gives, whatever the other computer sent; each path once.
             Step::Start => {
                 let Ok(projects) = serde_json::from_value::<Vec<EnvProject>>(v["projects"].clone()) else {
                     return Answer::Failed(UNREADABLE.into());
                 };
-                let mut folders: Vec<Folder> = super::add::device_folder(&self.key, cx).map(|(name, path)| Folder { name, path }).into_iter().collect();
-                for p in projects {
-                    if !folders.iter().any(|f| f.path == p.path) {
-                        folders.push(Folder { name: p.name, path: p.path });
-                    }
-                }
+                let work = super::add::device_folder(&self.key, cx).map(|(name, path)| Folder { name, path });
+                let mut seen = std::collections::HashSet::new();
+                let folders = (work.into_iter().chain(projects.into_iter().map(|p| Folder { name: p.name, path: p.path })))
+                    .filter(|f| seen.insert(f.path.clone()))
+                    .take(DIR_MAX)
+                    .collect();
                 Answer::Here { folders, parent: None }
             }
             Step::Browse(_) => match serde_json::from_value::<EnvDir>(v) {
-                Ok(d) => Answer::Here { folders: d.entries.into_iter().filter(|e| e.dir).map(|e| Folder { name: e.name, path: e.path }).collect(), parent: d.parent },
+                Ok(d) => Answer::Here { folders: d.entries.into_iter().filter(|e| e.dir).take(DIR_MAX).map(|e| Folder { name: e.name, path: e.path }).collect(), parent: d.parent },
                 Err(_) => Answer::Failed(UNREADABLE.into()),
             },
         }
@@ -163,7 +170,7 @@ fn sheet(state: &Entity<Folders>, window: &mut Window, cx: &mut App) -> AnyEleme
             for (i, f) in folders.iter().enumerate() {
                 let (s, f2) = (state.clone(), f.clone());
                 let pick = step == Step::Start;
-                list = list.child(row(format!("{SHEET}-row-{i}"), "folder", f.name.clone().into(), Some(f.path.clone()), move |w, cx| {
+                list = list.child(row(format!("{SHEET}-row-{i}"), "folder", f.name.clone().into(), Some(tip(&f.path)), move |w, cx| {
                     if pick {
                         choose(&s, &f2, w, cx);
                     } else {
@@ -222,12 +229,21 @@ fn row(sel: String, glyph: &'static str, words: SharedString, tip: Option<String
     }
 }
 
-/// `f` becomes the new thread's folder on the sheet's computer, and the sheet closes.
+/// `f` becomes the new thread's folder on the sheet's computer, and the sheet closes. New may have left that computer
+/// while the sheet was open (a folder's remembered computer came back): then nothing changes, so a path there never
+/// becomes a folder on another computer.
 fn choose(state: &Entity<Folders>, f: &Folder, window: &mut Window, cx: &mut App) {
-    let view = state.read(cx).view.clone();
+    let (view, key) = {
+        let s = state.read(cx);
+        (s.view.clone(), s.key.clone())
+    };
     let (name, path) = (f.name.clone(), f.path.clone());
     nova_kit::overlays::close(window, cx);
-    let _ = view.update(cx, |v, cx| v.use_device_folder(name, path, cx));
+    let _ = view.update(cx, |v, cx| {
+        if v.new_computer.as_ref().is_some_and(|(k, _)| *k == key) {
+            v.use_device_folder(name, path, cx);
+        }
+    });
 }
 
 /// Scenes and tests with nothing connected: a computer with two projects in a home of its own.

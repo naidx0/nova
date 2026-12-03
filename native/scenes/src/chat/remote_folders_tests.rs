@@ -159,3 +159,61 @@ fn the_computer_scene_lists_every_computer_first(cx: &mut TestAppContext) {
     click(vcx, "new-computer-menu-computer-2");
     assert_eq!(new_view(vcx).read_with(vcx, |v, _| v.new_computer.clone()), None, "Home PC is offline: not picked");
 }
+
+/// The view left the sheet's computer while the sheet was open (a folder's remembered computer came back on New): a
+/// pick there closes the sheet and changes nothing, so a path of that computer never becomes a folder on another.
+#[gpui::test]
+fn a_pick_after_new_left_the_sheets_computer_changes_nothing(cx: &mut TestAppContext) {
+    let vcx = scene(cx, "101r");
+    let view = new_view(vcx);
+    let before = view.read_with(vcx, |v, _| v.new_folder.clone());
+    view.update(vcx, |v, _| v.new_computer = None);
+    click(vcx, "remote-folders-row-1");
+    assert!(!open_sheet(vcx), "the sheet closes");
+    let after = view.read_with(vcx, |v, _| (v.new_folder.clone(), v.new_folder_there, v.new_computer.clone()));
+    assert_eq!(after, (before, false, None));
+}
+
+/// An answer past any real one is cut to size: at most as many folders as `dir_list` gives, each path once, and a hover
+/// that names at most what a path can be.
+#[gpui::test]
+fn an_oversized_answer_is_cut_to_size(cx: &mut TestAppContext) {
+    use nova_data::sequence_core::envapi::DIR_MAX;
+    let vcx = window(cx, Route::NewThread, 1200., 800.);
+    let view = new_view(vcx).downgrade();
+    let long = format!("/{}", "a".repeat(3 * PATH_MAX));
+    let projects: Vec<Value> = (0..DIR_MAX + 100).map(|i| json!({ "name": format!("p{i}"), "path": format!("{long}/p{}", i % (DIR_MAX + 50)), "remote": null })).collect();
+    let entries: Vec<Value> = (0..DIR_MAX + 100).map(|i| json!({ "name": format!("d{i}"), "path": format!("/d/{i}"), "dir": true })).collect();
+    let mut f = Folders { key: "studio".into(), name: "Studio".into(), view, step: Step::Start, answer: Answer::Asking, asked: 0 };
+    let rows = |a: Answer| match a {
+        Answer::Here { folders, .. } => folders,
+        other => panic!("{other:?}"),
+    };
+    let start = rows(vcx.update(|_, cx| f.read(Ok(json!({ "projects": projects })), cx)));
+    assert_eq!(start.len(), DIR_MAX, "the projects, cut");
+    let paths: std::collections::HashSet<&str> = start.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(paths.len(), start.len(), "each path once");
+    f.step = Step::Browse(Some("/d".into()));
+    let browse = rows(vcx.update(|_, cx| f.read(Ok(json!({ "path": "/d", "parent": null, "entries": entries, "more": true })), cx)));
+    assert_eq!(browse.len(), DIR_MAX, "the folders, cut");
+    assert_eq!(tip(&long).chars().count(), PATH_MAX, "the hover, cut");
+    assert_eq!(tip("/Users/ana/code"), "/Users/ana/code");
+}
+
+/// Picking a linked computer that told no work folder, with a folder of this computer on New's line, clears it: the
+/// line asks for a project there, and the thread stays a coding thread.
+#[gpui::test]
+fn a_linked_computer_with_no_work_folder_drops_this_computers_folder(cx: &mut TestAppContext) {
+    use super::super::add::NewKind;
+    let vcx = window(cx, Route::NewThread, 1200., 800.);
+    let view = new_view(vcx);
+    view.update(vcx, |v, _| {
+        v.new_kind = NewKind::Code;
+        v.new_folder = Some(("site".into(), "/work/site".into()));
+    });
+    view.update(vcx, |v, cx| v.set_new_computer(Some(("studio".into(), "Studio".into())), cx));
+    settle(vcx);
+    let (folder, kind) = view.read_with(vcx, |v, _| (v.new_folder.clone(), v.new_kind));
+    assert_eq!(folder, None, "no folder of this computer on Studio");
+    assert_eq!(kind, NewKind::Code, "still a coding thread");
+}
