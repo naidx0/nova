@@ -257,12 +257,18 @@ pub struct Stamped {
     pub ev: AgentEvent,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub uid: Option<String>,
+    /// The run that wrote it (`None`: a writer with no run id); local, like the thread.
+    #[serde(skip)]
+    pub run: Option<String>,
+    /// The thread it is in.
+    #[serde(skip)]
+    pub thread: i64,
 }
 
 /// One watcher of a thread's live run ([`Taps::watch`]).
 pub type Tap = Arc<dyn Fn(&Stamped) + Send + Sync>;
 
-/// The watchers of each thread's live run on this computer.
+/// The watchers of each thread's live run on this computer, and of every thread's ([`Taps::watch_all`]).
 #[derive(Default)]
 pub struct Taps {
     by_thread: Mutex<HashMap<i64, Vec<(u64, Tap)>>>,
@@ -302,6 +308,17 @@ impl Taps {
         }
     }
 
+    /// `tap` gets every event of every thread's runs from now on, until the [`Watch`] returned is dropped.
+    pub fn watch_all(self: &Arc<Self>, tap: Tap) -> Watch {
+        self.watch(EVERY_THREAD, tap)
+    }
+
+    /// Hand `ev`, an event of a run of thread `thread` stamped with `uid`, to that thread's watchers: what a run's pump
+    /// does with each event it stores.
+    pub fn tell(&self, thread: i64, ev: &AgentEvent, uid: Option<String>, run: Option<&str>) {
+        tap_out(&self.of(thread), thread, ev, uid, run);
+    }
+
     fn unwatch(&self, thread: i64, id: u64) {
         let mut by = self.by_thread.lock().unwrap();
         if let Some(taps) = by.get_mut(&thread) {
@@ -313,14 +330,16 @@ impl Taps {
     }
 
     fn of(&self, thread: i64) -> Vec<Tap> {
-        self.by_thread
-            .lock()
-            .unwrap()
-            .get(&thread)
-            .map(|t| t.iter().map(|(_, f)| f.clone()).collect())
-            .unwrap_or_default()
+        let by = self.by_thread.lock().unwrap();
+        (by.get(&thread).into_iter())
+            .chain(by.get(&EVERY_THREAD).filter(|_| thread != EVERY_THREAD))
+            .flat_map(|t| t.iter().map(|(_, f)| f.clone()))
+            .collect()
     }
 }
+
+/// The key a watcher of every thread is kept under (no thread has it).
+const EVERY_THREAD: i64 = i64::MIN;
 
 /// The uid an event stored as row `row` travels under, read in the lock its write held, so no other writer comes
 /// between: a piece of text its reply's, any other event its own row's.
@@ -334,14 +353,16 @@ fn stamp_of(s: &Store, ev: &AgentEvent, row: Option<i64>) -> Option<String> {
     .flatten()
 }
 
-/// Hand `ev` to `watchers` stamped with `uid`; called with no store lock held.
-fn tap_out(watchers: &[Tap], ev: &AgentEvent, uid: Option<String>) {
+/// Hand `ev`, of run `run` in thread `thread`, to `watchers` stamped with `uid`; called with no store lock held.
+fn tap_out(watchers: &[Tap], thread: i64, ev: &AgentEvent, uid: Option<String>, run: Option<&str>) {
     if watchers.is_empty() {
         return;
     }
     let stamped = Stamped {
         ev: ev.clone(),
         uid,
+        run: run.map(str::to_string),
+        thread,
     };
     for tap in watchers {
         tap(&stamped);
@@ -4824,7 +4845,7 @@ async fn pump_events_hiding_inner(
                 };
                 for ev in text_events {
                     let ev = sequence_core::proof::shared_step(ev);
-                    tap_out(&watchers, &ev, uid.clone());
+                    tap_out(&watchers, thread_id, &ev, uid.clone(), run_id.as_deref());
                     if viewer && !emit(ev) {
                         viewer = false;
                     }
@@ -5109,7 +5130,7 @@ fn process_live_event(
         let _ = store.lock().unwrap().drop_resume(thread_id);
     }
     let ev = sequence_core::proof::shared_step(ev);
-    tap_out(&watchers, &ev, uid);
+    tap_out(&watchers, thread_id, &ev, uid, run_id);
     if *viewer && !emit(ev) {
         *viewer = false;
     }
@@ -9087,6 +9108,42 @@ mod tests {
             taps.by_thread.lock().unwrap().is_empty(),
             "and the thread with its last watcher"
         );
+    }
+
+    /// A watcher of every thread hears each thread's runs, with the thread and run each event is of, until it drops.
+    #[test]
+    fn a_watcher_of_every_thread_hears_each_threads_runs() {
+        let taps = Arc::new(Taps::default());
+        let heard = Arc::new(Mutex::new(vec![]));
+        let h = heard.clone();
+        let all = taps.watch_all(Arc::new(move |s: &Stamped| {
+            h.lock()
+                .unwrap()
+                .push((s.thread, s.run.clone(), s.uid.clone()));
+        }));
+        let one = taps.watch(7, Arc::new(|_: &Stamped| {}));
+        let done = AgentEvent::Done {
+            summary: String::new(),
+        };
+        taps.tell(7, &done, Some("u7".into()), Some("run-a"));
+        taps.tell(9, &done, None, None);
+        assert_eq!(
+            *heard.lock().unwrap(),
+            [
+                (7, Some("run-a".into()), Some("u7".into())),
+                (9, None, None)
+            ]
+        );
+        assert_eq!(
+            taps.of(7).len(),
+            2,
+            "the thread's own watcher and the one of every thread"
+        );
+        drop(all);
+        taps.tell(9, &done, None, None);
+        assert_eq!(heard.lock().unwrap().len(), 2, "dropped, it hears no more");
+        drop(one);
+        assert!(taps.by_thread.lock().unwrap().is_empty());
     }
 
     /// Two runs can stream into one thread at once: nothing holds a thread to one run (a turn sent while a Pilot
