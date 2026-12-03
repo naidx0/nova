@@ -250,7 +250,7 @@ impl Endpoint {
     /// The answer to question `id`, once it is in (taken: asking again gives `None`). For a watch, where it starts.
     pub fn take(&mut self, id: u64) -> Option<Answer> {
         let a = self.done.remove(&id);
-        if matches!(a, Some(Answer::Refused(_) | Answer::TimedOut)) {
+        if matches!(a, Some(Answer::Refused(_))) {
             self.watching.remove(&id);
         }
         a
@@ -319,9 +319,14 @@ impl Endpoint {
         self.pending.remove(&id);
         self.done.remove(&id);
         if let Some(host) = self.watching.remove(&id) {
-            if send(t, host, &Frame::Unwatch { id }).is_err() {
-                self.stop_later(host, id);
-            }
+            self.stop(t, host, id);
+        }
+    }
+
+    /// Tell `host` this computer's watch `id` is over; a stop that does not go now goes when the link comes back.
+    fn stop(&mut self, t: &mut dyn Transport, host: KeyId, id: u64) {
+        if send(t, host, &Frame::Unwatch { id }).is_err() {
+            self.stop_later(host, id);
         }
     }
 
@@ -406,8 +411,9 @@ impl Endpoint {
         (self.pending.values().map(|p| p.at + TIMEOUT)).min()
     }
 
-    /// Give up on questions older than `after`: each becomes [`Answer::TimedOut`].
-    pub fn expire(&mut self, after: Duration) {
+    /// Give up on questions older than `after`: each becomes [`Answer::TimedOut`]. A watch given up on is stopped as
+    /// [`Endpoint::unwatch`] stops one: only its answer may have been lost, and the computer watched would serve it on.
+    pub fn expire(&mut self, t: &mut dyn Transport, after: Duration) {
         let late: Vec<u64> = (self.pending.iter())
             .filter(|(_, p)| p.at.elapsed() >= after)
             .map(|(id, _)| *id)
@@ -415,6 +421,9 @@ impl Endpoint {
         for id in late {
             self.pending.remove(&id);
             self.done.insert(id, Answer::TimedOut);
+            if let Some(host) = self.watching.remove(&id) {
+                self.stop(t, host, id);
+            }
         }
     }
 
@@ -613,7 +622,7 @@ impl Endpoint {
             let no = Refusal::new("forbidden", NOT_A_MEMBER);
             self.done.insert(id, Answer::Refused(no));
         }
-        self.expire(TIMEOUT);
+        self.expire(t, TIMEOUT);
     }
 
     /// A reply counts only for a question still waiting, from the computer it was sent to, while that one is a member.
@@ -758,7 +767,7 @@ mod tests {
         a.pump(&mut ta, &Echo::default(), &[kb]);
         assert_eq!(a.take(id), None);
         assert_eq!(a.stats().dropped, 2);
-        a.expire(Duration::ZERO);
+        a.expire(&mut ta, Duration::ZERO);
         assert_eq!(a.take(id), Some(Answer::TimedOut));
     }
 
@@ -1315,6 +1324,31 @@ mod tests {
         hub.disconnect(kb);
         c.pump(&mut tc, &serve, &[kb]);
         assert!(!c.waits_unheard(), "not while its link is down");
+    }
+
+    /// A watch whose answer was lost times out at the watcher while the computer watched serves it: the watcher stops
+    /// it as `unwatch` stops one, and it is served no more. Control: until then, it is served.
+    #[test]
+    fn a_watch_that_timed_out_is_stopped_where_it_is_served() {
+        let hub = MemHub::new(64);
+        let (ka, kb) = (key(1), key(2));
+        let (mut ta, mut tb) = (hub.connect(ka), hub.connect(kb));
+        let (mut a, mut b, none) = (Endpoint::new(), Endpoint::new(), Echo::default());
+        let id = a.watch(&mut ta, kb, "thread_watch", json!({})).unwrap();
+        b.pump(&mut tb, &none, &[ka]);
+        b.start(&mut tb, ka, id, Ok(json!({}))).unwrap();
+        while ta.try_recv().is_some() {}
+        let late = Instant::now().checked_sub(TIMEOUT).expect("up a while");
+        a.pending.get_mut(&id).expect("asked").at = late;
+        assert!(b.serves(ka, id), "control: served while the watcher waits");
+        a.pump(&mut ta, &none, &[kb]);
+        assert_eq!(a.take(id), Some(Answer::TimedOut));
+        b.pump(&mut tb, &none, &[ka]);
+        assert!(
+            b.notes().contains(&Note::Unwatched { from: ka, id }),
+            "the watch that timed out is stopped there"
+        );
+        assert!(!b.serves(ka, id));
     }
 
     /// A watch asked under an id served already (the watcher restarted) and refused: the old watch under that id is
