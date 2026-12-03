@@ -73,14 +73,14 @@ impl PeersApp {
     }
 
     /// The pump's own pass on the machine, without waking the pump. A circle it changed (one that came over the
-    /// network) wakes the device channel all the same: that reads the circle only on a pass of its own, and may have
-    /// made it just before, with nothing due after.
+    /// network) wakes the device channel all the same: that reads its gate (`answering_keys`) only on a pass of its
+    /// own, and may have made it just before, with nothing due after.
     pub(crate) fn with_pump<T>(&self, f: impl FnOnce(&mut Machine) -> R<T>) -> R<T> {
         let mut moved = false;
         let result = self.with_quiet(|m| {
-            let before = m.circle_keys();
+            let before = m.answering_keys();
             let result = f(m);
-            moved = m.circle_keys() != before;
+            moved = m.answering_keys() != before;
             result
         });
         if moved {
