@@ -6046,7 +6046,7 @@ mod tests {
             .collect();
         assert_eq!(
             travelled,
-            [uid.clone()],
+            std::slice::from_ref(&uid),
             "one operation, under the reply's uid"
         );
         let rows: Vec<(String, String)> = s
