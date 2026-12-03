@@ -660,19 +660,36 @@ pub fn keep_listed(v: &mut Value, allow: Option<&[(&str, Scope)]>) {
     }
 }
 
-/// A Web search reply that is an error result about credits or the rate (the server answered 200 with `isError`).
-/// Any other reply, and any other row's, is `None`.
+/// A Web search reply that is the service's own refusal for credits or the rate: an error result whose
+/// `structuredContent` carries Firecrawl's code (`insufficient_credits`, `rate_limited`), or, where that was left out,
+/// whose text is the server's failed-call line (`Tool '<name>' execution failed: `) followed by the API's own opening
+/// words for it. Never a word anywhere in a text that carries addresses and page content. Any other reply, and any
+/// other row's, is `None`.
 pub fn limit_in(c: &Connector, reply: &Value) -> Option<Limit> {
     allowlist(c)?;
     let r = &reply["result"];
     if r["isError"] != Value::Bool(true) {
         return None;
     }
-    let text = r["content"].to_string().to_ascii_lowercase();
-    let has = |w: &[&str]| w.iter().any(|w| text.contains(w));
-    if has(&["credit", "payment required", "402"]) {
+    let by_code = |code: &str| match code {
+        "insufficient_credits" => Some(Limit::Credits),
+        "rate_limited" => Some(Limit::Rate),
+        _ => None,
+    };
+    let err = &r["structuredContent"]["error"];
+    if r["structuredContent"]["success"] == Value::Bool(false) {
+        if let Some(l) = err["code"].as_str().and_then(by_code) {
+            return Some(l);
+        }
+    }
+    let text = r["content"][0]["text"].as_str()?;
+    let said = text
+        .strip_prefix("Tool '")?
+        .split_once("' execution failed: ")?
+        .1;
+    if said.starts_with("Insufficient credits") {
         Some(Limit::Credits)
-    } else if has(&["rate limit", "too many requests", "429"]) {
+    } else if said.starts_with("Rate limit exceeded") {
         Some(Limit::Rate)
     } else {
         None
