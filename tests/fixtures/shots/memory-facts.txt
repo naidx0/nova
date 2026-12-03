@@ -1,0 +1,24 @@
+# A real-app script for a pull request's `shots` block: a chat leaves facts, not copies of its lines. Two exchanges in
+# a channel with one Pilot; the fake cheap model keeps "we decided ..." as a project fact and "I prefer ..." as one
+# about the person. The Memory page's Recent rows show each with its type, chat and Pilot; a row opens the fact whole.
+# CI runs it once per theme and sets the theme itself.
+connect claude
+pilot Ada
+channel planner ada
+# The channel's chat box takes the keys once the chat has settled.
+wait 5000
+type @Ada we decided to ship the planner in March.
+send
+wait 8000
+type @Ada I prefer short answers with the code first.
+send
+wait 10000
+open page:memory
+wait memory-recent-row-1
+wait 300
+shot memory-recent
+click memory-recent-row-1
+wait memory-item-card
+wait 300
+shot memory-fact-open
+quit
