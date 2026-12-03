@@ -489,7 +489,9 @@ fn requests_list_who_asked_what_and_the_overview_counts_them(cx: &mut TestAppCon
     click(&mut vcx, "memory-part-seg0");
     draw(&mut vcx);
     assert!(drawn(&mut vcx, "memory-stat-3:1".into()), "one search this week (the turn's recall is the chart's)");
-    assert!(drawn(&mut vcx, "memory-latest-0".into()) && !drawn(&mut vcx, "memory-latest-1".into()), "the latest searches: the search, not the turn");
+    // Contract change: the Overview has no Latest searches list. A search's words with "1 note" told the person nothing
+    // about what was used; the Requests part lists every read with the notes it picked.
+    assert!(!drawn(&mut vcx, "memory-latest".into()), "no latest searches on the Overview");
     assert!(drawn(&mut vcx, "memory-sources".into()), "the sources line");
     assert!(drawn(&mut vcx, "memory-search-on".into()), "keyword search here, with the way to meaning search");
 }
@@ -963,7 +965,7 @@ fn the_top_bar_and_every_memory_part_fit_a_narrow_window(cx: &mut TestAppContext
                     let controls = gpui::px(w - chrome.header_right_inset());
                     assert!(switch.left() >= room.left() && switch.right() <= room.right() && switch.right() <= controls, "{chrome:?} {size:?} at {w}, part {part}: the view switch stands whole, clear of the window's controls: {switch:?} in {room:?}");
                     let edge = gpui::px(w);
-                    let parts: &[&str] = &["home-page-column", "memory-part", "memory-chart-card", "memory-stats", "memory-latest", "memory-recent", "memory-access-card", "memory-dream-line", "memory-sides", "memory-notes", "memory-graph", "memory-requests"];
+                    let parts: &[&str] = &["home-page-column", "memory-part", "memory-chart-card", "memory-stats", "memory-recent", "memory-access-card", "memory-dream-line", "memory-sides", "memory-notes", "memory-graph", "memory-requests"];
                     for &sel in parts {
                         if let Some(b) = vcx.debug_bounds(sel) {
                             assert!(b.right() <= edge, "{chrome:?} {size:?} at {w}, part {part}: {sel} ends inside the window: {b:?}");

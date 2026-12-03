@@ -434,28 +434,6 @@ fn chart_card(reqs: &[Request], cx: &mut App) -> Div {
         .child(div().pr(u(sp_8)).child(plot))
 }
 
-/// The latest searches: who asked, their words, when.
-fn latest(reqs: &[Request], cx: &mut App) -> Div {
-    let mut sec = list_section("Latest searches", None, cx).debug_selector(|| "memory-latest".into());
-    if reqs.is_empty() {
-        let t = cx.theme().clone();
-        return sec.child(row("memory-latest-none", "No searches yet").flush().role(Role::BODY).title_color(t.text3));
-    }
-    for (i, r) in reqs.iter().take(LATEST).enumerate() {
-        let lead = asker_face(r, super::READER_MARK, cx);
-        let words: SharedString = if r.query.is_empty() { "No words".into() } else { r.query.clone().into() };
-        sec = sec.child(
-            row(format!("memory-latest-{i}"), words)
-                .flush()
-                .role(Role::BODY)
-                .lead(lead, super::READER_MARK_X, super::READER_TITLE_X)
-                .detail_at(DETAIL_X + 160., hits_word(r))
-                .right(meta(real::when(r.at), cx)),
-        );
-    }
-    sec
-}
-
 /// The newest notes, either side: pressing one opens it.
 fn recent(notes: &[NoteRow], team: Option<&TeamRow>, cx: &mut App) -> Div {
     let mut sec = list_section("Recent notes", None, cx).debug_selector(|| "memory-recent".into());
@@ -558,7 +536,7 @@ pub struct Seen<'a> {
     pub access: &'a [AccessRow],
 }
 
-/// The Overview, top to bottom: counts, the chart, latest searches, newest notes, Setup, then Storage.
+/// The Overview, top to bottom: counts, the chart, newest notes, Setup, then Storage.
 pub fn overview(v: Seen, home_dir: &std::path::Path, cx: &mut App) -> Vec<AnyElement> {
     let reqs = requests(cx);
     let (sources, vectors) = match ui(cx).real.as_ref() {
@@ -569,8 +547,7 @@ pub fn overview(v: Seen, home_dir: &std::path::Path, cx: &mut App) -> Vec<AnyEle
     let now = requests_now(cx);
     let figures = counts(v.mine, v.shared, &reqs, now, reading);
     let stats = div().debug_selector(|| "memory-stats".into()).flex().flex_wrap().gap(u(STAT_GAP)).children((0..STATS.len()).map(|i| stat(i, figures[i], cx)));
-    let searches: Vec<Request> = reqs.iter().filter(|r| r.via == "search").cloned().collect();
-    let mut out: Vec<AnyElement> = vec![stats.into_any_element(), chart_card(&reqs, cx).into_any_element(), latest(&searches, cx).into_any_element(), recent(v.notes, v.team, cx).into_any_element()];
+    let mut out: Vec<AnyElement> = vec![stats.into_any_element(), chart_card(&reqs, cx).into_any_element(), recent(v.notes, v.team, cx).into_any_element()];
     out.extend(setup(v.told, v.access, &sources, vectors, cx).into_iter().map(IntoElement::into_any_element));
     out.extend(super::storage(v.told, home_dir, cx).map(IntoElement::into_any_element));
     out
