@@ -2064,3 +2064,45 @@ async fn a_watch_asked_as_its_link_comes_back_is_answered_and_kept() {
         .collect();
     assert_eq!(served, held, "the studio serves what the laptop holds");
 }
+
+/// The laptop holds the studio's thread open while its link to the studio is down, so the watch could not be asked; the
+/// link comes back and the first frames the laptop sends on it are lost, the thread's ask among them: the ask is let go
+/// and asked again PROBE_MS after the link came back, as a watch held then is, not after the ask's time out. Control:
+/// the frames were lost.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_watch_asked_as_its_link_comes_back_and_lost_is_asked_again_soon() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let _live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let lc = copy_of(&laptop, &uid);
+    until("the laptop watches the studio's shell", || {
+        here.ledger.lock().unwrap().held.len() == 1
+            && there.ledger.lock().unwrap().served.len() == 1
+    })
+    .await;
+
+    net.cut(laptop.key, studio.key);
+    let _held = here.watch_thread(lc);
+    two_passes(&here).await;
+    net.lose(laptop.key, studio.key, seq_peer::env::CHANNEL, 2);
+    let back = Instant::now();
+    assert!(net.mend(laptop.key, studio.key));
+    until("control: the laptop's first frames are lost", || {
+        net.losing(laptop.key, studio.key, seq_peer::env::CHANNEL) == 0
+    })
+    .await;
+    until("the studio serves the laptop's thread watch", || {
+        there.watched.load(SeqCst) == 1
+    })
+    .await;
+    let took = back.elapsed().as_millis();
+    assert!(
+        took < 2 * PROBE_MS as u128,
+        "the ask came again {took} ms after the link came back"
+    );
+}

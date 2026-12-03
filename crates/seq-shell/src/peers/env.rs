@@ -721,11 +721,11 @@ impl Viewing {
     }
 
     /// A computer's link came back (`Some`), or every link did (`None`): watches that failed start again, and each
-    /// open thread says again where it is, and shows again what its runs did so far. Each watch held must show a sign
-    /// of life in [`PROBE_MS`] (the shell sent whole again, a thread's answer to its cursor of no run, the answer of a
-    /// watch still asked, or the watch's end); until then the shell's view is not taken as what that computer says now.
-    /// A watch still asked says nothing: the computer watched may read its cursor before it has started the watch, and
-    /// would end it.
+    /// open thread says again where it is, and shows again what its runs did so far. Each watch held, or asked now,
+    /// must show a sign of life in [`PROBE_MS`] (the shell sent whole again, a thread's answer to its cursor of no run,
+    /// the answer of a watch asked, or the watch's end): the first frames on a link that comes back may be lost. Until
+    /// then the shell's view is not taken as what that computer says now. A watch still asked says nothing: the
+    /// computer watched may read its cursor before it has started the watch, and would end it.
     fn back(&mut self, ep: &mut Endpoint, t: &mut dyn Transport, k: Option<KeyId>, at: i64) {
         self.restatus = true;
         let asked = &self.starting;
@@ -735,13 +735,11 @@ impl Viewing {
             .filter(|(key, _)| k.is_none_or(|k| **key == k))
         {
             sh.retry_at = 0;
-            if let Some(id) = sh.watch {
-                if !asked.contains(&id) {
-                    let mut c = sh.view.cursor();
-                    c.resend = true;
-                    let _ = ep.ack(t, id, c);
-                }
-                sh.probe = Some(at + PROBE_MS);
+            sh.probe = Some(at + PROBE_MS);
+            if let Some(id) = sh.watch.filter(|id| !asked.contains(id)) {
+                let mut c = sh.view.cursor();
+                c.resend = true;
+                let _ = ep.ack(t, id, c);
             }
         }
         for o in self
@@ -750,11 +748,10 @@ impl Viewing {
             .filter(|o| k.is_none_or(|k| o.owner == k))
         {
             o.retry_at = 0;
-            let Some(id) = o.watch else { continue };
             o.probe = Some(at + PROBE_MS);
-            if asked.contains(&id) {
+            let Some(id) = o.watch.filter(|id| !asked.contains(id)) else {
                 continue;
-            }
+            };
             let going = o.view.going();
             // A cursor of no run says the watch is still wanted: the computer watched answers it with an empty item,
             // or, restarted and no longer serving it, with its end, so it is watched again.
