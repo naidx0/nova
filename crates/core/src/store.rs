@@ -3528,6 +3528,18 @@ impl Store {
             .flatten())
     }
 
+    /// This store's row of the message that travels under `uid`, logged or still waiting for the log; `None` when it is
+    /// not here (yet).
+    pub fn message_with_uid(&self, uid: &str) -> Result<Option<i64>> {
+        self.conn
+            .query_row(
+                "SELECT id FROM messages WHERE uid=?1 UNION ALL SELECT msg_id FROM sync_msg_uid WHERE uid=?1 LIMIT 1",
+                [uid],
+                |r| r.get(0),
+            )
+            .optional()
+    }
+
     /// The uid the newest reply streamed in thread `thread_id` is stored and logged under, bound when its first row was
     /// written; `None` once it is logged, and before any reply.
     pub fn reply_uid(&self, thread_id: i64) -> Result<Option<String>> {

@@ -12,8 +12,9 @@
 //!   (a write on the same topic replaces the older one, kept in history), its sentence the `text`. About the person or
 //!   how they want the work done: the person's own layer, read everywhere. About the work or where things are: the chat's
 //!   project, else the chat.
-//! - Provenance: the chat is the origin (`# title`), and the source names the line it came from and the Pilot of the
-//!   exchange (`fact:<message id>:<Pilot>`).
+//! - Provenance: the chat is the origin (`# title`), and the source names the line it came from, by the uid the line
+//!   travels under so the fact leads to it on the person's other computers too, and the Pilot of the exchange
+//!   (`fact:<message uid>:<Pilot>`; an older fact names the line by this store's id).
 //! - Trust: a fact the person's own line supports is trusted. One only a Pilot's line supports (it may quote a page it
 //!   read) is kept unverified until the person accepts it, and is never about the person or how they want the work done;
 //!   it never replaces a trusted fact, and only the person's line forgets one.
@@ -24,7 +25,7 @@ use crate::store::Store;
 use rusqlite::params;
 use std::collections::HashSet;
 
-/// Where a fact's source starts: `fact:<message id>:<Pilot>`.
+/// Where a fact's source starts: `fact:<message uid>:<Pilot>`.
 pub const SOURCE: &str = "fact:";
 /// The newest lines one ask reads; older unread ones are left (the chat and its summary keep them).
 pub const LINES_MAX: usize = 30;
@@ -86,13 +87,24 @@ pub fn is_fact(e: &MemEntry) -> bool {
 }
 
 /// The line a fact came from and the Pilot of that exchange, from its source.
-pub fn provenance(source: &str) -> Option<(i64, Option<String>)> {
+pub fn provenance(source: &str) -> Option<(FactLine, Option<String>)> {
     let rest = source.strip_prefix(SOURCE)?;
-    let (id, pilot) = rest.split_once(':').unwrap_or((rest, ""));
-    Some((
-        id.parse().ok()?,
-        Some(pilot.to_string()).filter(|p| !p.is_empty()),
-    ))
+    let (line, pilot) = rest.split_once(':').unwrap_or((rest, ""));
+    let line = match line.parse() {
+        Ok(id) => FactLine::Id(id),
+        Err(_) if !line.is_empty() => FactLine::Uid(line.to_string()),
+        Err(_) => return None,
+    };
+    Some((line, Some(pilot.to_string()).filter(|p| !p.is_empty())))
+}
+
+/// How a fact's source names its line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FactLine {
+    /// The uid the line travels under (32 hex), the same on every computer.
+    Uid(String),
+    /// This store's own id of it, as an older fact kept it.
+    Id(i64),
 }
 
 /// One line of the model's answer.
@@ -432,9 +444,18 @@ impl Store {
                     {
                         continue;
                     }
+                    // The uid the line travels under (a piece of a reply not folded yet: its reply's); a line of an
+                    // imported thread, which never travels, by its id here.
+                    let line = match self.message_uid(first.id) {
+                        Ok(Some(uid)) => uid,
+                        _ => match self.reply_uid_of(first.id) {
+                            Ok(Some(uid)) => uid,
+                            _ => first.id.to_string(),
+                        },
+                    };
                     let opts = MemOpts {
                         kind: kind.as_str().into(),
-                        source: format!("{SOURCE}{}:{pilot}", first.id),
+                        source: format!("{SOURCE}{line}:{pilot}"),
                         topic: old.as_ref().map_or(name, |o| o.topic.clone()),
                         origin: Origin {
                             kind: "chat".into(),
@@ -491,8 +512,25 @@ mod tests {
 
     #[test]
     fn a_facts_source_names_its_line_and_pilot() {
-        assert_eq!(provenance("fact:41:Rook"), Some((41, Some("Rook".into()))));
-        assert_eq!(provenance("fact:41:"), Some((41, None)));
+        let uid = "0123456789abcdef0123456789abcdef";
+        assert_eq!(
+            provenance(&format!("fact:{uid}:Rook")),
+            Some((FactLine::Uid(uid.into()), Some("Rook".into())))
+        );
+        // A uid that happens to be all digits is too long to be an id.
+        assert_eq!(
+            provenance("fact:01234567890123456789012345678901:"),
+            Some((
+                FactLine::Uid("01234567890123456789012345678901".into()),
+                None
+            ))
+        );
+        assert_eq!(
+            provenance("fact:41:Rook"),
+            Some((FactLine::Id(41), Some("Rook".into()))),
+            "an older fact's"
+        );
+        assert_eq!(provenance("fact::Rook"), None);
         assert_eq!(provenance("run:r1"), None);
     }
 

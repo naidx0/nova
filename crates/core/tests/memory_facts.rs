@@ -496,3 +496,55 @@ fn a_turn_in_another_chat_recalls_the_facts_a_chat_left_and_logs_which() {
         "the fact is what recall used: {turn:?}"
     );
 }
+
+/// A fact names the line it came from by the uid that line travels under: on the person's other computer, where the
+/// line has another id, the fact still leads to it.
+#[test]
+fn a_fact_leads_to_its_line_on_the_other_computer() {
+    let pc = Store::memory_db().unwrap();
+    let mac = Store::memory_db().unwrap();
+    // The Mac's own lines first, so the PC's land there under other ids.
+    let own = mac.create_thread("Mac's own", "claude", None).unwrap();
+    for i in 0..5 {
+        mac.add_message(own, "user", "text", &format!("line {i}"))
+            .unwrap();
+    }
+    let t = chat(&pc);
+    let (a, _) = exchange(&pc, t);
+    let ask = pc
+        .mem_facts_ask(t)
+        .unwrap()
+        .expect("a new exchange is read");
+    let raw = "project | Recipe planner research | The work is research for a recipe planner in Swift. | 1";
+    assert_eq!(pc.mem_facts_apply(&ask, raw).unwrap().added.len(), 1);
+    assert_eq!(notes(&pc)[0].from_turn, Some(a), "here: the line's own id");
+    let uid = pc.message_uid(a).unwrap().expect("the line's uid");
+    let device = pc.mem_device().unwrap();
+    mac.mem_apply(&pc.mem_ops_since(&device, 0).unwrap())
+        .unwrap();
+    let copy = mac
+        .threads()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.title == "Meal kit")
+        .expect("the chat on the Mac")
+        .id;
+    let line = mac
+        .messages(copy, 0, 100)
+        .unwrap()
+        .into_iter()
+        .find(|m| mac.message_uid(m.id).unwrap().as_deref() == Some(uid.as_str()))
+        .expect("the line on the Mac")
+        .id;
+    assert_ne!(line, a, "the line has another id on the Mac");
+    let fact = notes(&mac)
+        .into_iter()
+        .find(|n| n.entry.topic == "Recipe planner research")
+        .expect("the fact on the Mac");
+    assert_eq!(
+        fact.from_turn,
+        Some(line),
+        "the fact leads to the Mac's row of it"
+    );
+    assert_eq!(fact.from_pilot.as_deref(), Some("Rook"));
+}

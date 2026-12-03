@@ -4084,8 +4084,10 @@ pinned, uses, version, created_at, updated_at, valid_until, deleted_at, supersed
 (`"workspace"` for a note homed in a team workspace, which every member's Pilots read; `"personal"` for every other:
 the person's own layer, a Pilot's own notes, the Personal workspace), `workspace` (that team workspace's id, or null)
 and `added_by` (a `who`: the author of the note's first history row, so a move keeps it). A fact a conversation
-left (below) also has `from_turn` (the id of the chat line it came from) and `from_pilot` (the Pilot of that exchange,
-when there was one); other notes leave both out. A person with the Guest role
+left (below) also has `from_turn` (this computer's id of the chat line it came from; the fact's `source`,
+`fact:<message uid>:<Pilot>`, names the line by the uid it travels under, so the fact leads to it on each of the
+person's computers, and `from_turn` is null where the line has not arrived) and `from_pilot` (the Pilot of that
+exchange, when there was one); other notes leave both out. A person with the Guest role
 (`viewer`) reads a workspace's notes and can neither add, change nor move them. A card:
 `{ n, uid, text, kind, topic, origin, at }`, `n` the number the turn's block gave it.
 
@@ -4154,8 +4156,9 @@ The same chain carries the person's other state, each kind folded by its own rul
   and an error's entry in between stays as it was. An imported thread's messages never travel.
   A message's uid is bound when it is written (`sync_msg_uid`; a streamed reply's at its first row, carried onto the
   row it is folded into, and only within its own thread), so its live event carries it before the log takes it:
-  `Store::message_uid(id)` is the uid row `id` is or will be logged under, `Store::reply_uid_of(id)` the uid of the
-  streamed reply row `id` belongs to, `Store::reply_uid(thread)` the newest streamed reply's until it is logged.
+  `Store::message_uid(id)` is the uid row `id` is or will be logged under (`Store::message_with_uid(uid)` the row back),
+  `Store::reply_uid_of(id)` the uid of the streamed reply row `id` belongs to, `Store::reply_uid(thread)` the newest
+  streamed reply's until it is logged.
 - `thread` (uid: the thread's): `{ title, agent, kind, topic, created_at, settled_at, color, pinned, archived, parent,
   dm }`, the thread as the person sees it; the newest op of a thread wins. `parent` is its parent's uid (a side thread
   keeps the parent it was made under), `dm` as in `msg` (a plain copy of a DM an older build made folds into the
