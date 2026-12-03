@@ -904,6 +904,30 @@ fn placed_refusal(
         .map(|e| e.message)
 }
 
+/// Threads whose next turn is a run another of the person's computers placed in a folder here, marked by `start_run`:
+/// that turn's folder is vetted again just before its agent opens ([`vet_placed_start`]).
+static PLACED_TURNS: std::sync::LazyLock<Mutex<std::collections::HashSet<i64>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// The next turn on `thread` is a placed run ([`vet_placed_start`]).
+fn mark_placed_turn(thread: i64) {
+    PLACED_TURNS.lock().unwrap().insert(thread);
+}
+
+/// The turn on `thread` is about to open its agent in `folder`. A run another computer placed there opens only in a
+/// folder this computer still shares, as that folder is now ([`placed_refusal`]'s rule); any other turn goes ahead.
+pub(crate) fn vet_placed_start(
+    roots: impl FnOnce() -> sequence_core::envapi::Roots,
+    thread: i64,
+    folder: Option<&str>,
+) -> Result<(), String> {
+    if !PLACED_TURNS.lock().unwrap().remove(&thread) {
+        return Ok(());
+    }
+    let folder = folder.ok_or("A run placed in a folder here has no folder.")?;
+    roots().allows(folder).map(|_| ()).map_err(|e| e.message)
+}
+
 /// A peer prompt for this machine's agent: the app's own run path (`start_turn`) in the chat agent's thread here,
 /// with this person's settings for it; its events go back to the chat through the glue.
 fn start_run(live: &Arc<crate::live::Live>, peers: Peers, req: RunRequest) {
@@ -949,6 +973,9 @@ fn start_run(live: &Arc<crate::live::Live>, peers: Peers, req: RunRequest) {
             });
             return;
         };
+        if req.place.folder.is_some() {
+            mark_placed_turn(thread_id);
+        }
         let (account_paths, account_ids) = live.account_protection(&plan.provider);
         let _ = peers.with(|m| {
             m.protect_run_accounts(&chat, &run, &account_paths, &account_ids);
@@ -1971,6 +1998,51 @@ mod tests {
             placed_refusal(roots, &unplaced, &elsewhere),
             None,
             "not placed"
+        );
+    }
+
+    /// A placed run's folder is vetted again as its agent opens, not only when the run is taken: swapped for a link out
+    /// of what this computer shares in between, the run does not start. Only the marked turn is vetted; a turn that is
+    /// not a placed run goes ahead wherever it works.
+    #[cfg(unix)]
+    #[test]
+    fn a_placed_folder_swapped_before_the_agent_opens_stops_the_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let (home, elsewhere) = (dir.path().join("home"), dir.path().join("elsewhere"));
+        let (site, app) = (home.join("site"), home.join("app"));
+        for d in [&site, &app, &elsewhere] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let roots = || sequence_core::envapi::Roots::new(Some(&home), &[], &[]);
+        let s = |p: &Path| p.to_string_lossy().into_owned();
+        mark_placed_turn(7);
+        std::fs::remove_dir_all(&site).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &site).unwrap();
+        let why = vet_placed_start(roots, 7, Some(&s(&site)));
+        assert!(
+            why.as_ref().is_err_and(|w| !w.is_empty()),
+            "swapped out: {why:?}"
+        );
+        assert_eq!(
+            vet_placed_start(roots, 8, Some(&s(&elsewhere))),
+            Ok(()),
+            "not placed"
+        );
+        mark_placed_turn(9);
+        assert_eq!(
+            vet_placed_start(roots, 9, Some(&s(&app))),
+            Ok(()),
+            "still shared"
+        );
+        assert_eq!(
+            vet_placed_start(roots, 9, Some(&s(&elsewhere))),
+            Ok(()),
+            "the next turn on that thread is not the placed run"
+        );
+        mark_placed_turn(10);
+        assert!(
+            vet_placed_start(roots, 10, None).is_err(),
+            "a placed run with no folder"
         );
     }
 

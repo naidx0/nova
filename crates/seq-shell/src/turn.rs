@@ -1148,6 +1148,13 @@ pub async fn start_turn_inner(
         sequence_core::context::pack_turn(&history, &fresh_memory, &request)
     };
     let settlement_project = if peer { None } else { work.clone() };
+    // A run another of the person's computers placed in a folder here opens its agent only in a folder this computer
+    // still shares, as it is now: the folder may have changed since the run was taken.
+    crate::peers::commands::vet_placed_start(
+        || sequence_core::envapi::Roots::here(&app.store.lock().unwrap()),
+        thread_id,
+        work.as_deref(),
+    )?;
     let path_of = |k: &str| found.iter().find(|d| d.kind == k).map(|d| d.path.clone());
     // Real CLIs (Claude, Codex, and the ACP agents Sequence can start): provider sessions + harness MCP.
     if let (Some(lv), Some(prog)) = (app.live.get().cloned(), path_of(&agent)) {
