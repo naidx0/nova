@@ -499,8 +499,9 @@ const SQL_CLIENTS: &[&str] = &[
 /// The most commands one delete check judges; a script that needs more (one built to be slow to read) stops.
 const BUDGET: u32 = 10_000;
 
-/// Whether a shell command does what the destructive floor covers anywhere in it: the set Ask and Auto ask about, and
-/// a run nobody is at stops for in every mode, Skip included — an attended [`Mode::Skip`] runs all of it at once. This
+/// Whether a shell command does what the destructive floor covers anywhere in it: the set Ask and Auto ask about, and a
+/// run another computer or person started asks about in every mode. A [`Mode::Skip`] run of the person's own runs all of
+/// it at once, attended or not (a routine, a run nobody is at): `request_why` answers it before [`policy`]. This
 /// is the one definition of that set ([`Class::Destructive`]). Judged on every command the shell would run
 /// ([`commands`]): each command of every list and pipeline, on any separator (`;`, `&&`, `||`, `|`, `&`, new lines, a
 /// continued line), in every command and process substitution, backquoted command, subshell, group, function body,
