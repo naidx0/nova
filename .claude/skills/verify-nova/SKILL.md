@@ -111,6 +111,7 @@ A script is one step a line (`#` lines are comments). The full list is the doc c
 | `chrome off\|on` | stages the person's Chrome as installed, remote debugging off or listening |
 | `shot <name>` | the window as `<name>.png` in the run's `evidence/shots/` |
 | `quit` | end the run (every script ends with it) |
+| `restart` | ends the app there and starts it again on the same world (store, settings, profile) with the lines after it; each part is checked as its own run |
 
 Handles are the strings passed to `debug_selector` in `native/` (`rg 'debug_selector' native/scenes native/shell
 native/kit`). Prefer them to coordinates; there is no other addressing. `connect`, `pilot`, `work` and `channel` seed

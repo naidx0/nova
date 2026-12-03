@@ -233,6 +233,7 @@ pub struct Paused {
 pub fn apply(hub: &crate::approval::ApprovalHub, run_id: &str, t: &Teammate) {
     let read_only = t.pilot.permission == Some(Permission::ReadOnly);
     hub.set_run_pilot(run_id, read_only, &ask_before(t));
+    hub.set_run_pilot_id(run_id, &t.id, &t.name);
     // Full autonomy approves on its own (T55): the chat's Ask mode never raises a card for its runs.
     // Its own permission decides, whoever started it: a Full access lead's ask to an Ask first Pilot still asks.
     if t.pilot.permission == Some(Permission::FullAutonomy) {

@@ -98,6 +98,13 @@ fn all_rules(hub: &ApprovalHub, id: &str) {
     }
 }
 
+/// Every connector rule but the one for its sends.
+fn rules_but_send(hub: &ApprovalHub, id: &str) {
+    for r in ["", ":read", ":draft", ":write"] {
+        hub.add_always(format!("connector:{id}{r}"));
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 enum Seat {
     Attended,
@@ -217,12 +224,13 @@ fn never_ask_is_stamped_only_from_the_row() {
     assert!(on.never_ask_sends);
 }
 
-// ---------- Rule 6: a send asks in every mode and seat but full autonomy, whatever the rules ----------
+// ---------- Rule 6: a send asks until the person's own "Always allow" for its sends answers it ----------
 
-/// A send of a row without "Never ask for sends" asks in Ask and Auto, in every seat, through both doors, with every
-/// connector rule saved (old and per scope); "Always" on its card saves nothing and the next send asks again. A run that
-/// declines never runs it either. Changed contract (full autonomy never asks): a run of the person's own in Skip, and a
-/// Full access Pilot's run in any mode, send at once; a peer's run and an unattended one (judged as Ask) still ask.
+/// A send of a row without "Never ask for sends", with every connector rule saved (old and per scope), through both
+/// doors. Changed contract (Always allow scopes: "always allow means always allow"): the person's own "Always allow"
+/// for that connector's sends answers a run the person is at, so it runs; a held, unattended or peer run still asks,
+/// and its card keeps no rule. A run that declines never runs it either. Full autonomy (a run of the person's own in
+/// Skip, a Full access Pilot's run) sends at once.
 #[tokio::test]
 async fn a_send_asks_in_every_mode_seat_and_door_but_full_autonomy() {
     let row = gmail_row();
@@ -238,8 +246,11 @@ async fn a_send_asks_in_every_mode_seat_and_door_but_full_autonomy() {
                     let o = judge(&hub, &mut asks, door, "r", send, Decision::AllowAlways).await;
                     let full = matches!(s, Seat::OnItsOwn)
                         || (mode == Mode::Skip && !matches!(s, Seat::Peer | Seat::Unattended));
+                    let ruled = matches!(s, Seat::Attended | Seat::PilotNoWords);
                     match s {
-                        _ if full => assert_eq!(o, Out::Ran, "{mode:?} {s:?} {door:?} #{n}"),
+                        _ if full || ruled => {
+                            assert_eq!(o, Out::Ran, "{mode:?} {s:?} {door:?} #{n}")
+                        }
                         Seat::Declining => {
                             assert_eq!(o, Out::Refused, "{mode:?} {s:?} {door:?} #{n}")
                         }
@@ -260,14 +271,15 @@ async fn a_send_asks_in_every_mode_seat_and_door_but_full_autonomy() {
     }
 }
 
-/// A call whose row is gone (unknown id, deleted mid-run) is a send: it asks in attended Auto with every rule saved, and
-/// a forged scope does not change that. (Changed contract: Skip, full autonomy, runs a send, so Auto is where it shows.)
+/// A call whose row is gone (unknown id, deleted mid-run) is a send: it asks in attended Auto with every rule but the
+/// send one saved, and a forged scope does not change that. (Changed contract: Skip, full autonomy, runs a send, so
+/// Auto is where it shows; and the person's own send rule answers a send, so it is left out here.)
 #[tokio::test]
 async fn a_call_with_no_row_asks_as_a_send_in_auto() {
     for id in [GMAIL, "c-unknown", ""] {
         for door in DOORS {
             let (hub, mut asks) = ApprovalHub::new(Mode::Auto);
-            all_rules(&hub, id);
+            rules_but_send(&hub, id);
             hub.set_run_mode("r", Mode::Auto);
             let read = app(id, "read_email", None);
             let o = judge(&hub, &mut asks, door, "r", read, Decision::Allow).await;
@@ -281,7 +293,8 @@ async fn a_call_with_no_row_asks_as_a_send_in_auto() {
 }
 
 /// The hub's own reading of a scope it did not get from the stamp: anything but an exact scope name is a send, which
-/// asks in Auto with every rule saved. (Changed contract: Skip, full autonomy, runs a send, so Auto is where it shows.)
+/// asks in Auto with every rule but the send one saved. (Changed contract: Skip, full autonomy, runs a send, so Auto is
+/// where it shows; and the person's own send rule answers a send, so it is left out here.)
 #[tokio::test]
 async fn a_garbled_scope_reaching_the_hub_is_a_send() {
     for scope in [
@@ -295,7 +308,7 @@ async fn a_garbled_scope_reaching_the_hub_is_a_send() {
         json!(""),
     ] {
         let (hub, mut asks) = ApprovalHub::new(Mode::Auto);
-        all_rules(&hub, GMAIL);
+        rules_but_send(&hub, GMAIL);
         hub.set_run_mode("r", Mode::Auto);
         let mut i = approval_input(GMAIL, "Gmail", "read_email", &json!({}));
         i["scope"] = scope.clone();
