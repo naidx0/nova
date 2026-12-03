@@ -45,6 +45,7 @@ state, commands and proof. Each feature has a script in `../scripts/` that runs 
 
 - [Coding thread](./coding-thread.md) covers a chat with an agent: typing, sending, the live turn and its answer.
   Script: `scripts/coding-thread.txt`. Runs end to end on Windows.
+  A reply streaming word by word is in the same file. Script: `scripts/stream-reply.txt`.
 - [Pilots](./pilots.md) covers the Pilots list in Settings, the New Pilot form, and a Pilot's DM.
   Script: `scripts/pilots.txt`. Runs end to end on Windows.
 - [Requests and Needs you](./requests.md) covers what waits for the person: a Pilot's ask on Home and in the

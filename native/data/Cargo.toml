@@ -34,5 +34,7 @@ libc = "0.2"
 test-support = ["gpui/test-support"]
 
 [dev-dependencies]
+# Tests keep their secrets in a throwaway store, never the OS credential store (seq-vault `testing`).
+seq-vault = { path = "../../crates/seq-vault", features = ["testing"] }
 seq-providers = { path = "../../crates/seq-providers" }
 gpui = { workspace = true, features = ["test-support"] }

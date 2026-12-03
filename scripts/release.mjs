@@ -136,6 +136,7 @@ export function windowsSteps(sha, wt) {
     "node scripts/verify.mjs slot -- cargo build --locked --release -p sequence-daemon; if ($LASTEXITCODE) { exit $LASTEXITCODE }",
     "$env:VERIFY_NO_SCCACHE='1'; node scripts/verify.mjs slot -- cargo build --locked --release --manifest-path native/Cargo.toml -p sequence; if ($LASTEXITCODE) { exit $LASTEXITCODE }",
     `Remove-Item -Recurse -Force '${out}' -ErrorAction SilentlyContinue; New-Item -ItemType Directory '${out}' | Out-Null`,
+    "node scripts/test-switch-check.mjs target/release/seqd.exe native/target/release/sequence.exe; if ($LASTEXITCODE) { exit $LASTEXITCODE }",
     `Compress-Archive -Path target/release/seqd.exe, native/target/release/sequence.exe -DestinationPath '${out}/${archive(WIN)}'`,
   ];
 }

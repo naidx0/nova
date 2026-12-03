@@ -102,6 +102,15 @@ test("the public repository's CI is one workflow, ci.yml, beside release.yml, wh
   assert.deepEqual(caches.jobs.prune.steps.filter((s) => s.run).map((s) => s.run), ["node scripts/ci-caches.mjs prune"]);
   assert.deepEqual(caches.jobs.prune.steps.find((s) => s.uses).with, { "sparse-checkout": "scripts/ci-caches.mjs", "sparse-checkout-cone-mode": false, "persist-credentials": false });
   assert.deepEqual(Object.keys(loadPublic("release.yml").on), ["workflow_dispatch"], "a release is published by hand");
+  // Every binary a release packs is checked for seq-vault's test switch after it is built and before it is packed.
+  const rel = loadPublic("release.yml");
+  for (const [j, bins] of [["build", ["seqd", "sequence"]], ["node", ["seq-node"]]]) {
+    const steps = rel.jobs[j].steps;
+    const at = (re) => steps.findIndex((st) => re.test(st.run ?? ""));
+    const check = at(/node scripts\/test-switch-check\.mjs/);
+    assert.ok(check > steps.findLastIndex((st) => /cargo build --locked --release/.test(st.run ?? "")) && check < steps.findIndex((st) => st.name === "Pack"), `${j}: checked between build and pack`);
+    for (const b of bins) assert.match(steps[check].run, new RegExp(`release/${b}`), `${j}: ${b} is checked`);
+  }
 });
 
 /** Whether a `permissions` value lets a token write. None given is the repository's default, which may. */
@@ -217,10 +226,13 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.match(runner("rust-macos"), /macos/);
   assert.match(run("rust-macos"), /cargo nextest run --locked -p seq-shell --no-fail-fast -E "\$MACOS_TESTS"/, "macOS runs exactly them");
   // There they run against the real OS keyring on purpose, asked for by name; every other test run keeps its secrets in a
-  // throwaway store (seq-shell's OS_KEYRING_TEST_VAR), so a local run never reaches the person's keychain.
+  // throwaway store (seq-vault's test switch), so a local run never reaches the person's keychain.
   const macTests = job("rust-macos").steps.find((s) => /-E "\$MACOS_TESTS"/.test(s.run ?? ""));
   assert.equal(macTests?.env?.SEQUENCE_TEST_OS_KEYRING, "1", "the macOS tests ask for the real keyring");
-  assert.ok(!JSON.stringify(job("rust")).includes("SEQUENCE_TEST_OS_KEYRING"), "Linux keeps the throwaway store");
+  for (const name of Object.keys(doc.jobs).filter((n) => n !== "rust-macos")) {
+    assert.ok(!JSON.stringify(job(name)).includes("SEQUENCE_TEST_OS_KEYRING"), `${name} keeps the throwaway store`);
+  }
+  assert.ok(!JSON.stringify(doc.env ?? {}).includes("SEQUENCE_TEST_OS_KEYRING"), "no workflow-wide ask for the real keyring");
   for (const [j, re] of [["linux", /ubuntu/], ["macos", /macos/], ["windows", /windows/]]) {
     assert.match(runner(j), re);
     const at = (r) => job(j).steps.findIndex((s) => r.test(s.run ?? ""));
