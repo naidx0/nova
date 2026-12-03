@@ -4,7 +4,8 @@ use crate::peers::commands::{now_ms, PeersApp};
 use crate::peers::machine::{Machine, NetFactory};
 use crate::peers::net::{MemNetwork, Net};
 use crate::peers::testing::MemVault;
-use seq_peer::circle::Circle;
+use seq_peer::circle::{Circle, Via};
+use seq_peer::id::Identity;
 use seq_peer::social::Friend;
 use sequence_core::corpus::{Adapter, Document, Pull};
 
@@ -243,4 +244,59 @@ fn a_computer_alone_answers_from_its_own_corpus_and_a_lone_empty_one_answers_not
         .search_circle("refund", 500, Duration::from_millis(300))
         .unwrap();
     assert_eq!(hits.len(), 2, "{hits:?}");
+}
+
+/// A server searching its circle asks only the computers it answers: one the account added that the person has not
+/// seen gives it no hits, so no run on the server reads words from a computer nobody confirmed. Once the person sees
+/// it, its hits come (the control: the channel and the laptop's corpus were there all along).
+#[test]
+fn a_server_takes_no_search_hits_from_a_computer_it_holds_back_until_it_is_seen() {
+    let net = MemNetwork::new();
+    let (server, laptop) = (Pc::new("held-server", &net), Pc::new("held-laptop", &net));
+    let key = |p: &Pc| p.peers.with_quiet(|m| Ok(m.key())).unwrap();
+    let id = |p: &Pc| p.peers.with_quiet(|m| Ok(m.identity().clone())).unwrap();
+    // A studio with a screen founds the circle, links the server by a typed code and the laptop by the account.
+    let studio = Identity::generate().unwrap();
+    let mut c = Circle::found(&studio, "Studio", 1);
+    c.add(&studio, key(&server), "Server", 2).unwrap();
+    c.add_as(&studio, key(&laptop), "Laptop", Via::Account, false, 2)
+        .unwrap();
+    for p in [&server, &laptop] {
+        assert!(c.bind(&id(p), &p.device(), 2).unwrap());
+    }
+    for (p, headless) in [(&server, true), (&laptop, false)] {
+        p.peers
+            .with_quiet(|m| {
+                m.set_headless(headless);
+                assert!(m.social.set_circle(c.entries()));
+                m.go_online()?;
+                m.sync_links();
+                Ok(())
+            })
+            .unwrap();
+    }
+    put_corpus(&laptop.dir);
+    let _lh = spawn(laptop.dir.clone(), laptop.peers.clone()).unwrap();
+    let sh = spawn(server.dir.clone(), server.peers.clone()).unwrap();
+    let lk = key(&laptop);
+    assert!(server.peers.with_quiet(|m| Ok(m.held_back(&lk))).unwrap());
+    let hits = || {
+        sh.search_circle("refund budget", 800, Duration::from_millis(500))
+            .unwrap()
+            .len()
+    };
+    for _ in 0..4 {
+        assert_eq!(hits(), 0, "no hits from a computer the server holds back");
+    }
+    assert!(server
+        .peers
+        .with_quiet(|m| Ok(m.see(&lk, now_ms())))
+        .unwrap());
+    let end = Instant::now() + Duration::from_secs(20);
+    let mut n = 0;
+    while Instant::now() < end && n < 2 {
+        n = hits();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(n, 2, "seen: the laptop's hits come");
 }

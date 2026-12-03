@@ -86,11 +86,12 @@ pub struct CorpusHandle {
 }
 
 impl CorpusHandle {
-    /// Search this computer's corpus and every other computer of the circle at once, fused and cut to `budget`
-    /// tokens. A computer that does not answer within `wait` is left out; the answer says nothing about it.
+    /// Search this computer's corpus and every other computer of the circle it answers at once (on a server, not one
+    /// the person has not seen yet), fused and cut to `budget` tokens. A computer that does not answer within `wait`
+    /// is left out; the answer says nothing about it.
     pub fn search_circle(&self, q: &str, budget: usize, wait: Duration) -> R<Vec<WireHit>> {
         let budget = budget.clamp(100, BUDGET_MAX);
-        let hosts = self.peers.with_quiet(|m| Ok(m.circle_keys()))?;
+        let hosts = self.peers.with_quiet(|m| Ok(m.answering_keys()))?;
         let (tx, rx) = channel();
         if !hosts.is_empty() {
             self.asks
