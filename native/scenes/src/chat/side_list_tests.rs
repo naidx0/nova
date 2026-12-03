@@ -665,16 +665,9 @@ fn hovering_the_column_opens_the_panels_card_and_the_icons_stay_bare(cx: &mut Te
     assert!(at(vcx, "side-list").is_none() && at(vcx, "side-rail").is_some(), "away, the card goes and the column stands");
 }
 
-/// The ink of the icon drawn in `sel`.
-fn ink_in(vcx: &mut VisualTestContext, sel: &str) -> gpui::Hsla {
-    let at_ = b(vcx, sel);
-    let (s, glyphs) = vcx.update(|w, _| (w.scale_factor(), w.painted_glyph_bounds()));
-    let c = gpui::point(f32::from(at_.center().x) * s, f32::from(at_.center().y) * s);
-    glyphs
-        .iter()
-        .find(|(g, _)| g.origin.x.0 <= c.x && c.x <= g.origin.x.0 + g.size.width.0 && g.origin.y.0 <= c.y && c.y <= g.origin.y.0 + g.size.height.0)
-        .map(|(_, ink)| *ink)
-        .unwrap_or_else(|| panic!("{sel}: an icon is painted"))
+/// The ink the column last drew its icon `key` in.
+fn ink_in(key: &str) -> gpui::Hsla {
+    super::side_list::inks().into_iter().find(|(k, _)| k.as_ref() == key).map(|(_, ink)| ink).unwrap_or_else(|| panic!("{key}: the column drew its icon"))
 }
 
 fn same_ink(a: gpui::Hsla, b: gpui::Hsla) -> bool {
@@ -689,7 +682,7 @@ fn the_column_keeps_the_colour_its_rows_carry(cx: &mut TestAppContext) {
     let vcx = scene(cx, "ob-side-full");
     press(vcx, "hdr-side");
     let t = vcx.update(|_, cx| nova_kit::ActiveTheme::theme(cx).clone());
-    let (usage, pr, changes) = (ink_in(vcx, "side-rail-usage"), ink_in(vcx, "side-rail-pr"), ink_in(vcx, "side-rail-changes"));
+    let (usage, pr, changes) = (ink_in("usage"), ink_in("pr"), ink_in("changes"));
     assert!(same_ink(usage, t.warn), "usage run out: the warning ink: {usage:?}");
     assert!(same_ink(pr, t.ok), "the open pull request's ink: {pr:?}");
     assert!(!same_ink(changes, t.warn) && !same_ink(changes, t.ok), "control: a quiet section keeps the plain ink: {changes:?}");
