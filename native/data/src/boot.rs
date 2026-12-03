@@ -173,6 +173,9 @@ pub(crate) fn wake_peers(api: &Api, data: &Path, start: &PeerStart, need: Need, 
         seq_shell::peers::github_link::spawn(p.clone());
         // The company corpus: served to the circle, kept current from its sources (peers/corpus.rs).
         seq_shell::peers::corpus::spawn(data.to_path_buf(), p);
+        // The window may have looked before the node was up (a GitHub session starts it on its own thread): a
+        // computer the account linked that the person was not told of is said now.
+        live.events.emit("devices://changed", serde_json::json!({}));
     }
     Ok(live.peers.get().cloned())
 }

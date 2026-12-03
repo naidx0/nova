@@ -301,6 +301,32 @@ fn a_machine_signed_in_to_github_starts_its_node_at_boot() {
     }
 }
 
+/// A computer the account linked before this launch and the person was not yet told of is said once the node is up,
+/// even when the node starts after the window first looked for it (a GitHub session starts it on its own thread at
+/// launch): the start says the devices changed, and the record is there to read.
+#[test]
+fn a_joined_record_kept_from_before_launch_is_said_once_the_node_is_up() {
+    let net = MemNetwork::new();
+    let root = fresh("gh-joined-kept");
+    let vault = Arc::new(MemVault::default());
+    recorded(&root, &net, &vault, false, true);
+    let mut db = PeerDb::open(&Paths::under(&root).data.join("peers").join("peers.db")).unwrap();
+    let rows: serde_json::Value = db.get("devices").unwrap().unwrap();
+    let laptop = rows[0]["key"].as_str().unwrap().to_string();
+    db.write(|t| t.put("account_joined", &serde_json::json!([laptop]))).unwrap();
+    drop(db);
+    let start = super::testing::mem_peers(&net, vault, Arc::default());
+    let booted = boot_with(Paths::under(&root), no_clis(), start, false).unwrap();
+    assert!(booted.api.devices_joined().is_empty(), "no node yet: nothing to read");
+    while booted.events.try_recv().is_ok() {}
+    assert!(super::boot::wake_if_github(&booted, || true).join().unwrap());
+    let said: Vec<String> = std::iter::from_fn(|| booted.events.try_recv().ok()).map(|(t, _)| t).collect();
+    assert!(said.iter().any(|t| t == "devices://changed"), "the start says the devices changed: {said:?}");
+    let keys: Vec<String> = booted.api.devices_joined().into_iter().map(|j| j.key).collect();
+    assert_eq!(keys, [laptop], "and the record is there to read");
+    booted.api.live.get().unwrap().peers.get().unwrap().shutdown();
+}
+
 /// A signed-in machine that accepted the notice but never paired starts its node at boot too: an approval on another
 /// computer may have left a circle waiting on the registry, and only a running node can take it. Consent still gates
 /// the start, and the boot record's answers without a session are unchanged.
