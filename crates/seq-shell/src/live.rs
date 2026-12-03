@@ -2993,6 +2993,17 @@ impl Live {
             }
         };
         spec.keepalive.push(Arc::new(slot));
+        // A run another of the person's computers placed in a folder here starts only in a folder this computer still
+        // shares, checked now that the slot is held (`peers::commands::vet_placed_open`).
+        if let Err(error) =
+            crate::peers::commands::vet_placed_open(&self.store, thread_id, &spec.cwd)
+        {
+            drop(unclaimed);
+            if let Some(guard) = open_guard {
+                guard.finish().await;
+            }
+            return Err(error);
+        }
         let (session, resumed) = match open_native_session(spec).await {
             Ok(opened) => opened,
             Err(error) => {

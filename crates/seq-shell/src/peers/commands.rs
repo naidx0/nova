@@ -898,28 +898,41 @@ fn placed_refusal(
         .map(|e| e.message)
 }
 
-/// Threads whose next turn is a run another of the person's computers placed in a folder here, marked by `start_run`:
-/// that turn's folder is vetted again just before its agent opens ([`vet_placed_start`]).
-static PLACED_TURNS: std::sync::LazyLock<Mutex<std::collections::HashSet<i64>>> =
-    std::sync::LazyLock::new(Default::default);
-
-/// The next turn on `thread` is a placed run ([`vet_placed_start`]).
-fn mark_placed_turn(thread: i64) {
-    PLACED_TURNS.lock().unwrap().insert(thread);
+/// The store key that says `thread`'s current run is one another of the person's computers placed in a folder here:
+/// `start_run` sets it for a placed run and removes it for one that is not, and it outlasts a restart, so the resume
+/// after a usage limit is covered too ([`vet_placed_open`]).
+fn placed_key(thread: i64) -> String {
+    format!("placed_run:{thread}")
 }
 
-/// The turn on `thread` is about to open its agent in `folder`. A run another computer placed there opens only in a
-/// folder this computer still shares, as that folder is now ([`placed_refusal`]'s rule); any other turn goes ahead.
-pub(crate) fn vet_placed_start(
-    roots: impl FnOnce() -> sequence_core::envapi::Roots,
+/// An agent process for `thread` is about to start in `cwd`, its slot held. When the thread's current run is a placed
+/// one, `cwd` must still be a folder this computer shares, as it is now ([`placed_refusal`]'s rule): the wait for a slot
+/// can last minutes. Any other thread's agent starts where it works. An unreadable mark refuses.
+pub(crate) fn vet_placed_open(
+    store: &Mutex<sequence_core::Store>,
     thread: i64,
-    folder: Option<&str>,
+    cwd: &Path,
 ) -> Result<(), String> {
-    if !PLACED_TURNS.lock().unwrap().remove(&thread) {
-        return Ok(());
+    let s = store.lock().unwrap();
+    match s.kv(&placed_key(thread)) {
+        Ok(None) => Ok(()),
+        Ok(Some(_)) => (sequence_core::envapi::Roots::here(&s))
+            .allows(&cwd.to_string_lossy())
+            .map(|_| ())
+            .map_err(|e| e.message),
+        Err(e) => Err(format!("Could not read where this run was placed: {e}")),
     }
-    let folder = folder.ok_or("A run placed in a folder here has no folder.")?;
-    roots().allows(folder).map(|_| ()).map_err(|e| e.message)
+}
+
+/// Marks `thread`'s current run as placed or not ([`placed_key`]).
+fn mark_placed(store: &Mutex<sequence_core::Store>, thread: i64, placed: bool) -> R<()> {
+    let s = store.lock().unwrap();
+    let key = placed_key(thread);
+    match placed {
+        true => s.set_kv(&key, "1"),
+        false => s.delete_kv(&key),
+    }
+    .map_err(|e| format!("Could not keep where this run was placed: {e}"))
 }
 
 /// A peer prompt for this machine's agent: the app's own run path (`start_turn`) in the chat agent's thread here,
@@ -969,8 +982,12 @@ fn start_run(live: &Arc<crate::live::Live>, peers: Peers, req: RunRequest) {
                 return;
             }
         };
-        if req.place.folder.is_some() {
-            mark_placed_turn(thread_id);
+        if let Err(why) = mark_placed(&app.store, thread_id, req.place.folder.is_some()) {
+            let _ = peers.with(|m| {
+                m.run_failed(&chat, &run, &why, now_ms());
+                Ok(())
+            });
+            return;
         }
         let (account_paths, account_ids) = live.account_protection(&plan.provider);
         let _ = peers.with(|m| {
@@ -1951,6 +1968,9 @@ fn seen_due(seen: &mut std::collections::HashMap<KeyId, i64>, key: KeyId, now: i
 }
 
 #[cfg(test)]
+mod placed_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1994,51 +2014,6 @@ mod tests {
             placed_refusal(roots, &unplaced, &elsewhere),
             None,
             "not placed"
-        );
-    }
-
-    /// A placed run's folder is vetted again as its agent opens, not only when the run is taken: swapped for a link out
-    /// of what this computer shares in between, the run does not start. Only the marked turn is vetted; a turn that is
-    /// not a placed run goes ahead wherever it works.
-    #[cfg(unix)]
-    #[test]
-    fn a_placed_folder_swapped_before_the_agent_opens_stops_the_run() {
-        let dir = tempfile::tempdir().unwrap();
-        let (home, elsewhere) = (dir.path().join("home"), dir.path().join("elsewhere"));
-        let (site, app) = (home.join("site"), home.join("app"));
-        for d in [&site, &app, &elsewhere] {
-            std::fs::create_dir_all(d).unwrap();
-        }
-        let roots = || sequence_core::envapi::Roots::new(Some(&home), &[], &[]);
-        let s = |p: &Path| p.to_string_lossy().into_owned();
-        mark_placed_turn(7);
-        std::fs::remove_dir_all(&site).unwrap();
-        std::os::unix::fs::symlink(&elsewhere, &site).unwrap();
-        let why = vet_placed_start(roots, 7, Some(&s(&site)));
-        assert!(
-            why.as_ref().is_err_and(|w| !w.is_empty()),
-            "swapped out: {why:?}"
-        );
-        assert_eq!(
-            vet_placed_start(roots, 8, Some(&s(&elsewhere))),
-            Ok(()),
-            "not placed"
-        );
-        mark_placed_turn(9);
-        assert_eq!(
-            vet_placed_start(roots, 9, Some(&s(&app))),
-            Ok(()),
-            "still shared"
-        );
-        assert_eq!(
-            vet_placed_start(roots, 9, Some(&s(&elsewhere))),
-            Ok(()),
-            "the next turn on that thread is not the placed run"
-        );
-        mark_placed_turn(10);
-        assert!(
-            vet_placed_start(roots, 10, None).is_err(),
-            "a placed run with no folder"
         );
     }
 

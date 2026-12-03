@@ -4185,8 +4185,10 @@ computers the env channel answers: a remote link's ask runs as one with none. Th
 one thread `chat/agent`), so each keeps its own conversation and session. One link opens at most 256 such threads
 (`MAX_ASKED_THREADS`, as many as the asks held at once); a run for a new asking thread past that fails with the reason. A `folder` is vetted as a work folder is (an
 existing absolute folder on its own drives; not a drive root, the home itself or a system folder) and must then be one
-this section shares (`envapi::Roots`), when the run is taken and again just before its agent opens; the link's own
-work folder counts as no placement. A refusal fails that run with
+this section shares (`envapi::Roots`), when the run is taken and again on every start of an agent process for its
+thread, once its agent slot is held (the resume after a usage limit and a failover take-over too; a warm session that
+is reused starts none). Whether a thread's current run is placed is kept in the store (`placed_run:<thread id>`) and
+outlasts a restart. The link's own work folder counts as no placement. A refusal fails that run with
 its reason, never running it in another folder. A placed run still queued when the app quits keeps its place with it
 (the peer state's `runs_placed`, by `chat/run`) and runs there when the app starts again. A thread pinned with Run here
 sends no folder: it runs in the link's work folder.
