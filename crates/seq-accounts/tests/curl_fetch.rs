@@ -101,7 +101,16 @@ fn a_sign_in_over_curl_keeps_the_code_the_verifier_and_the_token_out_of_argv() {
         ("oauth-authorization-server", &asm),
         ("token", &token),
     ]);
-    let p = mcp::start(&CurlExchange, "c-linear", URL, Some(PRM), None, Some("cid")).unwrap();
+    let p = mcp::start(
+        &CurlExchange,
+        "c-linear",
+        URL,
+        Some(PRM),
+        None,
+        Some("cid"),
+        None,
+    )
+    .unwrap();
     let state = p
         .auth_url
         .split("state=")
@@ -359,7 +368,7 @@ fn only_a_400_or_a_401_deletes_the_refresh_token_and_a_429_a_503_or_a_proxy_refu
         let store = MemStore::default();
         seq_vault::connector_store_in(&store, "c-linear", "Authorization-refresh", &item).unwrap();
         let item = mcp::load(&store, "c-linear").unwrap();
-        let e = mcp::refresh(&CurlExchange, item, "c-linear", URL, Some(PRM))
+        let e = mcp::refresh(&CurlExchange, item, "c-linear", URL, Some(PRM), None)
             .and_then(|c| c.run(&store))
             .unwrap_err()
             .to_string();
@@ -369,4 +378,44 @@ fn only_a_400_or_a_401_deletes_the_refresh_token_and_a_429_a_503_or_a_proxy_refu
         let said = if deleted { "new sign-in" } else { "try again" };
         assert!(e.contains(said) && !e.contains(TOKEN), "HTTP {code}: {e}");
     }
+}
+
+/// A discovery GET answered with a redirect is refused, and its body (here, metadata naming another issuer) is never
+/// read: curl follows no redirect, and the sign-in does not take a 3xx's answer as the document asked for. Nothing is
+/// posted and no browser opens.
+#[test]
+fn a_redirected_discovery_is_refused_before_anything_is_posted_or_opened() {
+    let a = "https://auth.example.test";
+    let prm = format!(
+        r#"{{"resource":"{URL}","authorization_servers":["https://elsewhere.example.test"]}}"#
+    );
+    let asm = format!(
+        r#"{{"issuer":"{a}","authorization_endpoint":"{a}/authorize","token_endpoint":"{a}/token","code_challenge_methods_supported":["S256"]}}"#
+    );
+    let (_g, dir) = fake(&[
+        ("mcp", &prm),
+        ("mcp.code", "302"),
+        ("oauth-authorization-server", &asm),
+    ]);
+    let e = mcp::start(
+        &CurlExchange,
+        "c-linear",
+        URL,
+        Some(PRM),
+        None,
+        Some("cid"),
+        None,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(e.contains("sign-in refused"), "{e}");
+    let seen = calls(dir.path());
+    assert_eq!(seen.len(), 1, "only the redirected GET: {seen:?}");
+    assert!(
+        Fetch::get_url(&CurlExchange, PRM)
+            .unwrap_err()
+            .to_string()
+            .contains("redirect"),
+        "the fetch says why"
+    );
 }

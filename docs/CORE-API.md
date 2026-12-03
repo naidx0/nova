@@ -2671,6 +2671,26 @@ is not kept, a kept 401, or a last answer that asked for a sign-in) or `broken` 
 failed): `why` then carries that answer (`connectors::broken_reason`, the row's `last_error`). A server the agent's own
 CLI reports as connected still reads `connected`.
 
+**Web search** (catalogue id `web-search`, served by Firecrawl, opt in). Connect signs in by browser at
+`https://mcp.firecrawl.dev/v2/mcp-oauth` (the MCP sign-in, as Linear's), pinned to the issuer
+`https://www.firecrawl.dev`: metadata that names another authorization server is refused before anything is read from
+it, posted or opened, at sign-in and at a refresh; a discovery answer that is a redirect is never read, for any
+connector. A key pasted under Advanced (`tools_connect` with a token) moves the connector to
+`https://mcp.firecrawl.dev/v2/mcp`, sent as `Authorization: Bearer <key>` by the app's bridge; Connect without one, or a
+sign-in from anywhere (`connector_sign_in`: Tools, a chat's Connect card), moves it back. Either move forgets the old
+address's bridges and what the other way kept (the key, or the sign-in's token and refresh); the row is stored at its new
+address before a pasted key is kept. The row has an allowlist (`connectors::allowlist`, on any spelling of either address
+that reaches the same server, or on the catalogue's mark; only the exact two vet it): `firecrawl_search`,
+`firecrawl_scrape`, `firecrawl_parse`, each `read`. Only these are shown to the agent, counted (`tool_count` 3 whatever
+the server lists, and a row stored with more counts its listed ones) and called; a call to another tool is answered
+`isError` ("<tool> is not one of the Web search connector's tools in Nova, so it was not called.") and never sent, with
+no Denied card. An HTTP 402 or 429, or an `isError` result that is the service's own refusal (`structuredContent.error.code`
+`insufficient_credits` or `rate_limited`, or the text `Tool '<name>' execution failed: Insufficient credits` or `... Rate
+limit exceeded`), is answered `isError` in Nova's words (`connectors::limit_words`), with `_meta.connector` the row's id
+and none of the server's text; nothing is retried. The row, and the agent's `agent_tools` server, read `broken` with
+those words until a call goes through, a new key or sign-in lands, or the limit lapses (a rate limit after a minute,
+credits when the month turns, UTC); listing tools (Try again) clears nothing, and a change sends `connectors://changed`.
+
 **What one agent gets** (`connectors::agent_servers`; the app command `agent_tools`, agent id, which a provider's page
 draws under Tools). One `AgentServer` per server in that agent's run config, Nova's own first:
 `{ "server": "seqc_github", "name": "GitHub", "from": "connector", "connector": "c-github", "answer": "ok", "tools":

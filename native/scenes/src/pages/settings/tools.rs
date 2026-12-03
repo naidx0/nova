@@ -422,6 +422,7 @@ pub fn sample_catalogue(cx: &mut App) -> Vec<CatalogRow> {
             let why = NOT_RENEWED.with(|m| m.borrow().get(k.id).cloned());
             let staged = sign_in_line(k.id).is_some() || why.is_some();
             let state = states.get(k.id).copied().or_else(|| staged.then_some(ToolState::NeedsSignIn)).unwrap_or(ToolState::Available);
+            let (state, why) = STAGED_ROW.with(|m| m.borrow().get(k.id).cloned()).unwrap_or((state, why));
             CatalogRow { known: k.clone(), state, connector: (state != ToolState::Available).then(|| k.id.to_string()), brought_by: None, why }
         })
         .collect()
@@ -462,6 +463,14 @@ thread_local! {
     static SIGN_IN_RUN: RefCell<HashMap<String, u64>> = RefCell::default();
     /// Scenes: why a catalogue connector's saved sign-in was not renewed (`CatalogRow::why`), by id.
     static NOT_RENEWED: RefCell<HashMap<String, String>> = RefCell::default();
+    /// Scenes: a catalogue connector's state and why, by id, over the sample's.
+    static STAGED_ROW: RefCell<HashMap<String, (ToolState, Option<String>)>> = RefCell::default();
+}
+
+/// Scenes: catalogue connector `id` reads `state`, saying `why`.
+#[cfg(any(test, feature = "catalog"))]
+pub fn stage_row(id: &str, state: ToolState, why: Option<String>) {
+    STAGED_ROW.with(|m| m.borrow_mut().insert(id.to_string(), (state, why)));
 }
 
 /// Scenes: catalogue connector `id` waits for its sign-in because its saved one was not renewed, for `why`.
@@ -1023,6 +1032,9 @@ fn connector_row(r: &CatalogRow, last: bool, cx: &mut App) -> Div {
     let open = token_form(id, cx).filter(|_| !waits || advanced_open(id, cx)).or_else(|| (waits && advanced_open(id, cx)).then(|| token_field(id, cx)));
     let fold = waits && !busy;
     let renew = r.why.as_deref().filter(|_| waits && line.is_none()).map(|why| renew_line(id, why, cx));
+    // What to know before connecting it (a search's cost), until it is connected.
+    let before = matches!(r.state, ToolState::Available | ToolState::NeedsSignIn) && !k.note.is_empty();
+    let note = before.then(|| under().debug_selector(move || format!("connector-{id}-note")).child(label(k.note, Role::META, cx.theme().text3)));
     // A broken row says what its server last answered, where the row says what it does.
     let sub: SharedString = match (&r.state, &r.why) {
         (ToolState::Broken, Some(why)) => why.clone().into(),
@@ -1031,8 +1043,8 @@ fn connector_row(r: &CatalogRow, last: bool, cx: &mut App) -> Div {
     let row = list_row(ElementId::Name(format!("connector-{id}").into()), k.name, brand(k.logo, ROW_ICON, cx))
         .sub(sub)
         .right(right)
-        .last(last && open.is_none() && line.is_none() && renew.is_none() && !fold);
-    let mut d = div().debug_selector(move || format!("connector-{id}")).child(row);
+        .last(last && open.is_none() && line.is_none() && renew.is_none() && !fold && note.is_none());
+    let mut d = div().debug_selector(move || format!("connector-{id}")).child(row).children(note);
     if let Some(l) = &line {
         // Under the row's text, as the token field is.
         let mut l2 = super::providers::connect_line(id, l, cx).pl(u(SUB_X));
@@ -1220,6 +1232,7 @@ pub fn revoke_page(catalog: &str) -> Option<&'static str> {
         "linear" => Some("https://linear.app/settings/account/security"),
         "notion" => Some("https://www.notion.so/profile/integrations"),
         "supermemory" => Some("https://console.supermemory.ai"),
+        "web-search" => Some("https://www.firecrawl.dev/app/api-keys"),
         _ => None,
     }
 }
