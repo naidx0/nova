@@ -665,6 +665,11 @@ impl ThreadView {
         let mut b = Builder::new(dm, base);
         b.names = super::real::mention_names(&api);
         let before = self.model.items.len();
+        // A model answers: a send that calls nobody (a line to a person) runs no agent, so it hands nothing over.
+        let calls = here && group.as_ref().is_none_or(|g| !g.callees.is_empty());
+        if calls {
+            self.push_switch(&shown, cx);
+        }
         b.person(&mut self.model.items, shown.trim(), nova_data::now_ms());
         let sent = self.model.items.len() - 1;
         if let (Some(Item::Message { quote: at, .. }), Some(q)) = (self.model.items.last_mut(), quote) {
@@ -673,9 +678,8 @@ impl ThreadView {
         b.live = true;
         self.live = Some(b);
         self.sent_arrival(sent, cx.reduce_motion());
-        // A model answers: when the app's tools program is missing, the turn says so once (B6). The
-        // line is about this computer's app, so only a turn that runs here says it (a turn sent to Studio did).
-        let calls = here && group.as_ref().is_none_or(|g| !g.callees.is_empty());
+        // When the app's tools program is missing, the turn says so once (B6). The line is about this computer's
+        // app, so only a turn that runs here says it (a turn sent to Studio did).
         if let Some(line) = super::real::tools_missing_on(&api).filter(|l| calls && !self.model.items.contains(&Item::System(l.clone()))) {
             self.model.items.push(Item::System(line));
         }
@@ -871,6 +875,17 @@ impl ThreadView {
         };
         if let Ok(s) = api.store.lock() {
             let _ = s.set_member_model(&super::real::chat_id(id), member, &pick);
+        }
+        // A thread from New runs this one agent: its own record follows, as when the pick moves the agent, so the next
+        // send's divider and a reopened box read this pick.
+        if super::real::sole_agent(&api, id).is_some_and(|(m, ..)| m == member) {
+            if let Err(e) = api.turn_switch_model(id, &a.agent, &pick.model, pick.effort.as_deref()) {
+                crate::pages::home::backend::fail(e.message, cx);
+            }
+            if let Some(r) = self.model.real.as_mut() {
+                r.model = Some(pick.model.clone());
+                r.effort = pick.effort.clone();
+            }
         }
         self.show_agent_model(member, pick.label(&a.agent));
         cx.notify();
@@ -1454,6 +1469,7 @@ impl ThreadView {
             self.new_count += self.model.items[before.min(self.model.items.len())..].iter().filter(|i| Arrival::of(i) == Arrival::Agent).count();
         }
         cx.notify();
+        self.settle_switch(false, cx);
     }
 
     /// T10 (a reply stopped at "Hi! You're in the Personal workspace, in the Shipper c"): the run settled
@@ -1527,6 +1543,7 @@ impl ThreadView {
                 if !busy && !std::mem::replace(&mut settled, true) {
                     cx.update(|cx| announce("pilots://status", id, cx));
                 }
+                this.update(cx, |v, cx| v.settle_switch(!busy, cx)).ok();
                 if !busy {
                     idle += 1;
                     if !resume_noted {
@@ -1933,6 +1950,7 @@ impl ThreadView {
         let r = self.model.real.as_ref()?;
         r.effort.clone().or_else(|| {
             let (api, id) = (Self::api(cx)?, r.thread_id?);
+            super::switch::read();
             api.turn_next_get(id).ok().filter(|n| n.model == r.model).and_then(|n| n.effort)
         })
     }

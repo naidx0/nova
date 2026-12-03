@@ -1,0 +1,32 @@
+# A real-app script for a pull request's `shots` block: a turn on Claude, then the picker on Codex. The box says the
+# handoff before the send; the send draws one "Context handoff" divider over the message, Codex answers, and a press on
+# the divider opens what was handed. CI runs it once per theme and sets the theme itself. The fake ACP agent's version
+# (Antigravity, both themes, the smallest window) is .claude/skills/verify-nova/scripts/context-handoff.txt.
+connect claude
+connect codex
+wait 1500
+click nav-slot-0
+wait composer-new-model-name
+key escape
+click composer-new-box
+type make the signup form keep the email when the password is wrong
+send
+wait 12000
+click composer-new-model
+wait model-menu
+click model-menu-tab-Codex
+wait model-menu-row-GPT 6 Luna
+click model-menu-row-GPT 6 Luna
+wait switch-hint
+wait 300
+shot handoff-hint
+click composer-new-box
+type explain what the reset settings do
+send
+wait 9000
+shot handoff-divider
+click switch-line-2
+wait switch-handed-2
+wait 400
+shot handoff-open
+quit

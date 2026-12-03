@@ -68,8 +68,16 @@ fn clis(dir: &Path) -> Vec<DetectedCli> {
 
 /// One app run on `dir`'s data folder; a second call after the first pair dropped is a restart.
 fn boot(dir: &Path) -> (Arc<Live>, Arc<seq_shell::Api>) {
+    boot_without(dir, &[])
+}
+
+/// [`boot`] on a computer where the agents `missing` are not installed.
+fn boot_without(dir: &Path, missing: &[&str]) -> (Arc<Live>, Arc<seq_shell::Api>) {
     let (hub, _questions) = ApprovalHub::new(Mode::Skip);
-    let detected = clis(dir);
+    let detected: Vec<DetectedCli> = clis(dir)
+        .into_iter()
+        .filter(|c| !missing.contains(&c.kind.as_str()))
+        .collect();
     std::fs::create_dir_all(dir.join("data")).unwrap();
     let store = Arc::new(Mutex::new(
         Store::open(dir.join("data").join("sequence.db")).unwrap(),
@@ -761,6 +769,367 @@ async fn a_handoff_that_cannot_be_built_once_open_leaves_the_ledger_and_the_next
     assert!(
         last.contains("<handoff>") && last.contains("explain bravo settings?"),
         "{last}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What the composer says before a send is what the send then does, and asking writes nothing: no row, no ledger
+/// change, no handoff settled.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_preview_says_what_the_next_send_does_and_writes_nothing() {
+    use seq_shell::context_handoff::Preview;
+    let dir = scratch("seq-handoff-preview");
+    let (_live, api) = boot(&dir);
+    let t = thread(&api, &dir);
+    let side = |agent: &str, model: &str| Side {
+        agent: agent.into(),
+        model: model.into(),
+        effort: None,
+    };
+    assert_eq!(
+        api.handoff_preview(t, "gemini", None, None).unwrap(),
+        Preview::Same,
+        "an empty thread hands nothing over"
+    );
+    send(
+        &api,
+        &dir,
+        t,
+        "claude",
+        Some("opus"),
+        "fix the failing alpha test",
+    )
+    .await
+    .unwrap();
+    let (rows_before, ledger_before) = (rows(&api, t).len(), ledger(&api, t));
+    assert_eq!(
+        api.handoff_preview(t, "claude", Some("opus"), None)
+            .unwrap(),
+        Preview::Same
+    );
+    assert_eq!(
+        api.handoff_preview(t, "claude", Some("sonnet"), None)
+            .unwrap(),
+        Preview::ModelChange {
+            from: side("claude", "opus"),
+            to: side("claude", "sonnet"),
+        }
+    );
+    assert_eq!(
+        api.handoff_preview(t, "gemini", None, None).unwrap(),
+        Preview::Handoff {
+            from: vec![side("claude", "opus")],
+            to: side("gemini", ""),
+        }
+    );
+    assert_eq!(rows(&api, t).len(), rows_before, "asking wrote no row");
+    assert_eq!(ledger(&api, t), ledger_before, "asking moved no seat");
+    send(&api, &dir, t, "gemini", None, "explain bravo settings?")
+        .await
+        .unwrap();
+    let handed = records(&api, t);
+    assert_eq!(handed.len(), 1, "{handed:?}");
+    assert_eq!(
+        (handed[0].from.clone(), handed[0].to.clone()),
+        (vec![side("claude", "opus")], side("gemini", ""))
+    );
+    assert_eq!(
+        api.handoff_preview(t, "gemini", None, None).unwrap(),
+        Preview::Same,
+        "the seat that took it holds it now"
+    );
+}
+
+/// A thread made from New, as the app makes one: a chat of the person and Claude on Opus, in the project.
+fn new_thread(api: &seq_shell::Api, dir: &Path) -> i64 {
+    use sequence_core::group::{AgentOrigin, ChatMember};
+    let s = api.store.lock().unwrap();
+    let t = s
+        .create_thread_as("t", "claude", None, "chat", Some(&project(dir)))
+        .unwrap();
+    let chat = s.ensure_thread_chat(t).unwrap();
+    s.add_chat_member(&chat, &ChatMember::person("me", "Ana Ruiz"))
+        .unwrap();
+    let by = AgentOrigin::AddedBy { by: "me".into() };
+    s.add_chat_member(
+        &chat,
+        &ChatMember::agent("claude", "Claude Code", "claude", by),
+    )
+    .unwrap();
+    s.set_member_model(&chat, "claude", &member_model("opus"))
+        .unwrap();
+    t
+}
+
+fn member_model(model: &str) -> sequence_core::groupchat::MemberModel {
+    sequence_core::groupchat::MemberModel {
+        model: model.into(),
+        effort: None,
+    }
+}
+
+/// The picker moves a thread from New to `agent` on `model`, as the app's model menu does: the chat's agent gives its
+/// place to the new one, and the thread's own record follows.
+fn move_to(api: &seq_shell::Api, t: i64, from: &str, agent: &str, model: &str) {
+    use sequence_core::group::{AgentOrigin, ChatMember};
+    {
+        let s = api.store.lock().unwrap();
+        let chat = sequence_core::groupchat::chat_id_of(t);
+        s.remove_chat_member(&chat, from).unwrap();
+        let by = AgentOrigin::AddedBy { by: "me".into() };
+        s.add_chat_member(&chat, &ChatMember::agent(agent, agent, agent, by))
+            .unwrap();
+        s.set_member_model(&chat, agent, &member_model(model))
+            .unwrap();
+    }
+    api.turn_switch_model(t, agent, model, None).unwrap();
+}
+
+/// One send in a thread from New, as the app sends it: the chat's one agent answers (a group turn), to the end.
+async fn chat_send(
+    api: &seq_shell::Api,
+    dir: &Path,
+    t: i64,
+    agent: &str,
+    text: &str,
+) -> Result<(), String> {
+    let folder = project(dir);
+    api.group_chat_turn(
+        sequence_core::groupchat::chat_id_of(t),
+        t,
+        "me".into(),
+        text.into(),
+        vec![agent.into()],
+        Arc::new(|_, _| {}),
+        move || Some(folder.clone()),
+    )
+    .await
+    .map(|_| ())
+}
+
+/// A thread made from New is a chat of the person and one agent, and its turns are that chat's: moving its agent in the
+/// picker hands the earlier turns over as a one-to-one turn does, with the divider before the message, and the preview
+/// says so first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_thread_from_new_hands_off_when_the_picker_moves_its_agent() {
+    use seq_shell::context_handoff::Preview;
+    let dir = scratch("seq-handoff-new");
+    let (_live, api) = boot(&dir);
+    let t = new_thread(&api, &dir);
+    chat_send(&api, &dir, t, "claude", "fix the failing alpha test")
+        .await
+        .unwrap();
+    move_to(&api, t, "claude", "antigravity", "gemini-3-pro");
+    assert!(
+        matches!(
+            api.handoff_preview(t, "antigravity", Some("gemini-3-pro"), None)
+                .unwrap(),
+            Preview::Handoff { .. }
+        ),
+        "the box says the handoff before the send"
+    );
+    chat_send(&api, &dir, t, "antigravity", "explain bravo settings?")
+        .await
+        .unwrap();
+
+    let handed = records(&api, t);
+    assert_eq!(handed.len(), 1, "one handoff: {handed:?}");
+    let h = &handed[0];
+    assert_eq!(h.state, State::Delivered, "{h:?}");
+    assert_eq!(
+        (h.from[0].agent.as_str(), h.from[0].model.as_str()),
+        ("claude", "opus")
+    );
+    assert_eq!(h.to.agent, "antigravity");
+    let all = rows(&api, t);
+    let at = |id: i64| all.iter().position(|m| m.id == id).unwrap();
+    let typed = all
+        .iter()
+        .find(|m| m.role == "user" && m.body == "explain bravo settings?")
+        .expect("the person's message is stored exactly as typed");
+    assert_eq!(
+        at(h.msg_id) + 1,
+        at(typed.id),
+        "the divider sits right before the person's message"
+    );
+
+    let got = prompts(&dir, "antigravity");
+    assert_eq!(got.len(), 1, "{got:?}");
+    let first = &got[0];
+    let block = &first
+        [first.find("<handoff>").expect("the handed turns")..first.find("</handoff>").unwrap()];
+    assert!(
+        block.contains("fix the failing alpha test"),
+        "the earlier ask: {block}"
+    );
+    assert!(
+        block.contains("All 42 tests pass now."),
+        "the earlier answer: {block}"
+    );
+    assert!(block.contains("npm test"), "the earlier command: {block}");
+    assert!(!first.contains(KEY), "{first}");
+    assert!(first.contains(
+        &h.delivered
+            .as_ref()
+            .expect("the handed text is on the record")
+            .text
+    ));
+    assert_eq!(
+        api.handoff_preview(t, "antigravity", Some("gemini-3-pro"), None)
+            .unwrap(),
+        Preview::Same,
+        "the seat that took it holds it now"
+    );
+
+    // Back on Claude: it gets what it missed since its own turn.
+    move_to(&api, t, "antigravity", "claude", "opus");
+    chat_send(&api, &dir, t, "claude", "now fix the charlie test")
+        .await
+        .unwrap();
+    let handed = records(&api, t);
+    assert_eq!(handed.len(), 2, "{handed:?}");
+    assert_eq!(
+        (handed[1].state, handed[1].to.agent.as_str()),
+        (State::Delivered, "claude")
+    );
+    // A chat's turns also run the memory pass on Claude, beside the turns and in any order, so the turn's prompt is
+    // the one that carries handed text, not the last one.
+    let handed_in: Vec<String> = prompts(&dir, "claude")
+        .into_iter()
+        .filter(|p| p.contains("<handoff>"))
+        .collect();
+    assert_eq!(handed_in.len(), 1, "{handed_in:?}");
+    assert!(
+        handed_in[0].contains("explain bravo settings?")
+            && handed_in[0].contains("now fix the charlie test"),
+        "{}",
+        handed_in[0]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// In a thread from New too, a message that leaves no room for the frame fails the send in one sentence, is kept whole
+/// under the divider that says why, and reaches no agent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_thread_from_new_keeps_a_message_too_long_to_hand_off_and_sends_nothing() {
+    let dir = scratch("seq-handoff-new-small");
+    let (_live, api) = boot(&dir);
+    let t = new_thread(&api, &dir);
+    chat_send(&api, &dir, t, "claude", "fix the failing alpha test")
+        .await
+        .unwrap();
+    // Antigravity's registry lists no models: the 128k assumed leaves no room beside a ~105k-token message.
+    move_to(&api, t, "claude", "antigravity", "deep-2");
+    let long = "word ".repeat(84_000);
+    let err = chat_send(&api, &dir, t, "antigravity", &long)
+        .await
+        .unwrap_err();
+    assert!(err.contains("Antigravity"), "one plain sentence: {err}");
+    let handed = records(&api, t);
+    assert_eq!(handed.len(), 1, "{handed:?}");
+    assert_eq!(
+        (handed[0].state, handed[0].reason.as_deref()),
+        (State::Failed, Some(err.as_str()))
+    );
+    let all = rows(&api, t);
+    let kept = all.iter().rfind(|m| m.role == "user").unwrap();
+    assert_eq!(kept.body, long, "the message is stored whole");
+    let at = |id: i64| all.iter().position(|m| m.id == id).unwrap();
+    assert_eq!(at(handed[0].msg_id) + 1, at(kept.id), "under the divider");
+    assert!(prompts(&dir, "antigravity").is_empty(), "nothing was sent");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A thread from New: the person stops a handed turn while its agent is still opening (the app's Stop aborts the turn's
+/// task, so nothing after the open runs). The divider's record says the turn was stopped before it reached the agent,
+/// never stays pending until a restart says the app closed on it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_thread_from_new_stopped_while_its_agent_opens_settles_its_handoff() {
+    let dir = scratch("seq-handoff-new-stop");
+    let (_live, api) = boot(&dir);
+    let t = new_thread(&api, &dir);
+    chat_send(&api, &dir, t, "claude", "fix the failing alpha test")
+        .await
+        .unwrap();
+    move_to(&api, t, "claude", "antigravity", "gemini-3-pro");
+    // Antigravity starts, says so, and never answers its start-up: the turn waits in the open until the test stops it.
+    let opened = dir.join("antigravity-opened");
+    env_for(
+        &dir,
+        "antigravity",
+        &format!(
+            "export FAKE_ACP_INIT_HANG=1\necho $$ > '{}'\n",
+            opened.display()
+        ),
+    );
+    let run = {
+        let (api, dir) = (api.clone(), dir.clone());
+        tokio::spawn(async move {
+            chat_send(&api, &dir, t, "antigravity", "explain bravo settings?").await
+        })
+    };
+    wait_for("Antigravity to be opening", || {
+        std::fs::read_to_string(&opened).is_ok_and(|p| !p.trim().is_empty())
+    })
+    .await;
+    let pending = records(&api, t);
+    assert_eq!(
+        pending.iter().map(|r| r.state).collect::<Vec<_>>(),
+        vec![State::Pending],
+        "control: the handoff is planned and not yet delivered"
+    );
+    run.abort();
+    assert!(run.await.unwrap_err().is_cancelled());
+    wait_for("the stopped handoff to settle", || {
+        records(&api, t).iter().all(|r| r.state != State::Pending)
+    })
+    .await;
+    let h = &records(&api, t)[0];
+    assert_eq!(
+        (h.state, h.reason.as_deref()),
+        (
+            State::Failed,
+            Some("The turn was stopped before it reached Antigravity.")
+        )
+    );
+    let pid = std::fs::read_to_string(&opened).unwrap();
+    let mut kill = std::process::Command::new("kill");
+    sequence_core::process::hide_console(&mut kill);
+    let _ = kill.arg(pid.trim()).status();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The preview says what the send does by the send's own rule: an agent not installed on this computer takes no handoff
+/// at the send, so the box says none before it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_preview_of_an_agent_not_on_this_computer_says_no_handoff() {
+    use seq_shell::context_handoff::Preview;
+    let dir = scratch("seq-handoff-missing");
+    let (_live, api) = boot_without(&dir, &["codex"]);
+    let t = thread(&api, &dir);
+    send(
+        &api,
+        &dir,
+        t,
+        "claude",
+        Some("opus"),
+        "fix the failing alpha test",
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(
+            api.handoff_preview(t, "antigravity", Some("gemini-3-pro"), None)
+                .unwrap(),
+            Preview::Handoff { .. }
+        ),
+        "control: an agent on this computer is handed the thread"
+    );
+    assert_eq!(
+        api.handoff_preview(t, "codex", Some("gpt-6.1-sol"), None)
+            .unwrap(),
+        Preview::Same,
+        "Codex is not on this computer: its send hands nothing over"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
