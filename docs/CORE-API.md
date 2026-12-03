@@ -2691,10 +2691,12 @@ no Denied card. An HTTP 402 or 429, or an `isError` result that is the service's
 limit exceeded`), is answered `isError` in Nova's words (`connectors::limit_words`; out of credits is one sentence naming
 the day they come back, the first of the next month, UTC: "Firecrawl's free credits are used up until January 1."), with
 `_meta.connector` the row's id and none of the server's text; nothing is retried. The row, and the agent's `agent_tools`
-server, read `broken` with those words until a call goes through (a reply that is not an error result; an error result of
-another kind neither sets nor clears it), a new key or sign-in lands, or the limit lapses (a rate limit after a minute,
-credits when the month turns, UTC; a rate limit never replaces credits that still hold); listing tools (Try again)
-clears nothing, and a change sends `connectors://changed`. Out of credits, the Tools row offers Sign in and a key under
+server, read `broken` with those words until a call sent after the limit was met goes through (a reply that is not an
+error result; an error result of another kind neither sets nor clears it, and a call still in flight when the limit was
+met clears nothing), a new key, sign-in or Remove lands, or the limit lapses (a rate limit after a minute, credits when
+the month turns, UTC; a rate limit never replaces credits that still hold); listing tools (Try again) clears nothing,
+and a change sends `connectors://changed`. Out of credits outlives a restart: the store keeps when they ran out (app
+key `connectors.spent.<id>`, seconds since 1970) until one of those ends it. Out of credits, the Tools row offers Sign in and a key under
 Advanced, not Try again. A failed step that is a call of the Web search connector (`connectors::web_search_step`: its
 kind and label, never its output) and whose first line starts with that sentence (`connectors::credits_sentence`) shows
 the sentence and opens Tools.

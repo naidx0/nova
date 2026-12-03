@@ -1086,6 +1086,114 @@ fn a_rate_limit_never_replaces_credits_that_still_hold() {
     lock(&SPENT).remove(&d.id);
 }
 
+/// A call sent before the credits ran out, whose answer lands after, says nothing about them now: only a call sent after
+/// they ran out and went through clears them.
+#[test]
+fn a_call_sent_before_the_credits_ran_out_does_not_clear_them() {
+    let at = |s: u64| UNIX_EPOCH + Duration::from_secs(s);
+    let t = 1_797_335_999; // 2026-12-15 11:59:59 UTC
+    let mut c = row_at("https://mcp.firecrawl.dev/v2/mcp");
+    c.id = "c-web_search-in-flight".into();
+    let words = Some(cx::limit_words(cx::Limit::Credits, at(t)));
+    spent(&c, cx::Limit::Credits, at(t));
+    forget_spent_since(&c.id, at(t - 1));
+    assert_eq!(
+        spent_why_at(&c.id, at(t + 2)),
+        words,
+        "a call sent a second before they ran out"
+    );
+    forget_spent_since(&c.id, at(t + 1));
+    assert_eq!(
+        spent_why_at(&c.id, at(t + 2)),
+        None,
+        "control: a call sent after went through"
+    );
+}
+
+/// A store with the Web search row in it, kept as where out of credits outlives a restart.
+fn kept_store() -> (Arc<Mutex<Store>>, Arc<MemStore>, Connector) {
+    let (store, v, c) = at_loopback("http://127.0.0.1:9/mcp");
+    keep_in(&store);
+    (store, v, c)
+}
+
+fn kept(store: &Mutex<Store>) -> Option<String> {
+    lock(store).kv(&kept_key(CONNECTOR)).unwrap()
+}
+
+/// Waits (up to 2 s) for the kept out of credits to go: a clear under the store lock lets go of it once the lock does.
+fn gone(store: &Mutex<Store>) -> bool {
+    (0..200).any(|_| {
+        let none = kept(store).is_none();
+        if !none {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        none
+    })
+}
+
+/// Out of credits outlives a restart (the app forgets what it held in memory) until the month turns, UTC, which clears
+/// it without any call.
+#[test]
+fn out_of_credits_outlives_a_restart_until_the_month_turns() {
+    let at = |s: u64| UNIX_EPOCH + Duration::from_secs(s);
+    let (mid_december, jan1) = (1_797_335_999, 1_798_761_600);
+    let (store, _v, c) = kept_store();
+    spent(&c, cx::Limit::Credits, at(mid_december));
+    lock(&SPENT).remove(&c.id);
+    recall(&store, at(mid_december + 3600));
+    let words = Some(cx::limit_words(cx::Limit::Credits, at(mid_december)));
+    assert_eq!(
+        spent_why_at(&c.id, at(mid_december + 3600)),
+        words,
+        "after a restart"
+    );
+    lock(&SPENT).remove(&c.id);
+    recall(&store, at(jan1));
+    assert_eq!(spent_why_at(&c.id, at(jan1)), None, "the month turned");
+    assert_eq!(kept(&store), None, "and nothing is kept");
+    // A rate limit lapses in a minute: nothing to keep.
+    spent(&c, cx::Limit::Rate, at(jan1));
+    assert_eq!(kept(&store), None, "a rate limit is not kept");
+    lock(&SPENT).remove(&c.id);
+}
+
+/// What ends out of credits ends what was kept of it too: a sign-in, a new key, removing the row.
+#[test]
+fn a_sign_in_a_new_key_or_removing_the_row_clears_what_was_kept() {
+    let ways: [(&str, fn(&Arc<Mutex<Store>>, &MemStore)); 3] = [
+        // The sign-in's commit: the limit forgotten under the store lock, as `sign_in_with` does.
+        ("a sign-in", |store, _| {
+            let _held = lock(store);
+            forget_401(CONNECTOR);
+        }),
+        ("a new key", |store, v| {
+            connect(
+                &lock(store),
+                &In(v),
+                ID,
+                Some("fc-ANOTHER0123456789"),
+                PROVIDERS,
+            )
+            .unwrap();
+        }),
+        ("removing the row", |store, v| {
+            remove(&lock(store), &In(v), CONNECTOR).unwrap();
+        }),
+    ];
+    for (way, end) in ways {
+        let (store, v, c) = kept_store();
+        spent(&c, cx::Limit::Credits, SystemTime::now());
+        assert!(
+            kept(&store).is_some(),
+            "{way}: control, out of credits is kept"
+        );
+        end(&store, &v);
+        assert!(gone(&store), "{way} clears what was kept");
+        lock(&SPENT).remove(&c.id);
+    }
+}
+
 struct Heard(Mutex<Vec<String>>);
 impl crate::Events for Heard {
     fn emit(&self, topic: &str, _: Value) {

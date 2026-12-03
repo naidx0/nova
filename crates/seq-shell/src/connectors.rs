@@ -1373,6 +1373,7 @@ where
     let bridge = BRIDGES.get_or_make(&key, || {
         seq_http_bridge::Bridge::new(&c.url, &headers()?, seq_http_bridge::REQUEST_TIMEOUT)
     })?;
+    let sent = SystemTime::now();
     let got = bridge.send(&message).await;
     let got = once_more(c, &bridge, got, renew, || bridge.send(&message)).await;
     let call = (message["method"] == "tools/call").then(|| message["id"].clone());
@@ -1406,7 +1407,7 @@ where
                     None if v.get("result").is_some()
                         && v["result"]["isError"] != serde_json::Value::Bool(true) =>
                     {
-                        forget_spent(&c.id);
+                        forget_spent_since(&c.id, sent);
                         v
                     }
                     None => v,
@@ -1554,11 +1555,13 @@ const RATE_FOR: Duration = Duration::from_secs(60);
 static TELL: LazyLock<Mutex<Option<std::sync::Weak<dyn crate::Events>>>> =
     LazyLock::new(Default::default);
 
-/// Remembers `app`'s events as where a changed limit is told ([`TELL`]).
+/// Remembers `app`'s events as where a changed limit is told ([`TELL`]), and its store as where out of credits is kept
+/// ([`keep_in`]).
 fn listen(app: &Api) {
     if let Some(lv) = app.live.get() {
         *lock(&TELL) = Some(Arc::downgrade(&lv.events));
     }
+    keep_in(&app.store);
 }
 
 fn tell() {
@@ -1581,6 +1584,9 @@ fn spent(c: &Connector, l: cx::Limit, at: SystemTime) {
     }
     let was = held.insert(c.id.clone(), (l, at));
     drop(held);
+    if let Some(store) = kept_store() {
+        keep(&store, &c.id);
+    }
     if was.map(|(w, _)| w) != Some(l) {
         tell();
     }
@@ -1589,6 +1595,87 @@ fn spent(c: &Connector, l: cx::Limit, at: SystemTime) {
 fn forget_spent(id: &str) {
     if lock(&SPENT).remove(id).is_some() {
         tell();
+        let_go(id);
+    }
+}
+
+/// [`forget_spent`] for a call sent at `sent` that went through: a call sent before the limit was met (still in flight
+/// when another ran into it) says nothing about it now.
+fn forget_spent_since(id: &str, sent: SystemTime) {
+    let mut held = lock(&SPENT);
+    if held.get(id).is_some_and(|&(_, at)| at <= sent) {
+        held.remove(id);
+        drop(held);
+        tell();
+        let_go(id);
+    }
+}
+
+/// The store where out of credits outlives a restart ([`kept_key`]): the app's, set when it reads Tools.
+static KEPT: LazyLock<Mutex<Option<std::sync::Weak<Mutex<sequence_core::Store>>>>> =
+    LazyLock::new(Default::default);
+
+/// Keeps out of credits in `store` from now on, and reads back what it kept ([`recall`]).
+fn keep_in(store: &Arc<Mutex<sequence_core::Store>>) {
+    *lock(&KEPT) = Some(Arc::downgrade(store));
+    recall(store, SystemTime::now());
+}
+
+fn kept_store() -> Option<Arc<Mutex<sequence_core::Store>>> {
+    lock(&KEPT).as_ref().and_then(std::sync::Weak::upgrade)
+}
+
+/// The store key that keeps connector `id`'s out of credits: when they ran out, in seconds since 1970.
+fn kept_key(id: &str) -> String {
+    format!("connectors.spent.{id}")
+}
+
+/// Writes what is held of connector `id` to `store`: out of credits and when, or nothing (a rate limit lapses in a
+/// minute and is not kept). The one lock order: the store's, then SPENT.
+fn keep(store: &Mutex<sequence_core::Store>, id: &str) {
+    let s = lock(store);
+    let _ = match lock(&SPENT).get(id) {
+        Some(&(cx::Limit::Credits, at)) => {
+            let secs = at
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            s.set_kv(&kept_key(id), &secs.to_string())
+        }
+        _ => s.delete_kv(&kept_key(id)),
+    };
+}
+
+/// Lets go of what was kept of connector `id` once nothing holds it. A clear can come under the store lock (a sign-in, a
+/// Remove), so the write waits for the lock on a thread of its own; it reads what is held then, so a limit met again
+/// since stays kept.
+fn let_go(id: &str) {
+    if let Some(store) = kept_store() {
+        let id = id.to_string();
+        std::thread::spawn(move || keep(&store, &id));
+    }
+}
+
+/// Reads back, at `now`, what `store` kept of each row: out of credits that still holds is held again, and what the
+/// month turning ended is let go of.
+fn recall(store: &Mutex<sequence_core::Store>, now: SystemTime) {
+    let s = lock(store);
+    for c in s.connectors().unwrap_or_default() {
+        let key = kept_key(&c.id);
+        let Some(secs) = s
+            .kv(&key)
+            .ok()
+            .flatten()
+            .and_then(|v| v.parse::<u64>().ok())
+        else {
+            continue;
+        };
+        let at = std::time::UNIX_EPOCH + Duration::from_secs(secs);
+        if holds(cx::Limit::Credits, at, now) {
+            lock(&SPENT).entry(c.id).or_insert((cx::Limit::Credits, at));
+        } else {
+            let _ = s.delete_kv(&key);
+        }
     }
 }
 
