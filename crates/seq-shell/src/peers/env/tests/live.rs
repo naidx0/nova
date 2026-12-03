@@ -1893,3 +1893,42 @@ async fn a_runs_end_held_for_its_messages_waits_on_the_device_sync_and_wakes_not
     sync(&studio, &laptop);
     until("control: the sync's rows tell the end", || lw.ended(lc)).await;
 }
+
+/// A window opens the studio's thread and its ask is lost on the way: the laptop waits for the ask to time out, making
+/// no pass meanwhile. Controls: the ask was lost, and the laptop holds the watch asked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_watch_whose_ask_was_lost_waits_on_its_time_out_and_wakes_nothing() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let _live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let lc = copy_of(&laptop, &uid);
+    until("the laptop watches the studio's shell", || {
+        here.ledger.lock().unwrap().held.len() == 1
+            && there.ledger.lock().unwrap().served.len() == 1
+    })
+    .await;
+    quiet(&here).await;
+
+    net.lose(laptop.key, studio.key, seq_peer::env::CHANNEL, 1);
+    let _held = here.watch_thread(lc);
+    until("control: the ask is lost", || {
+        net.losing(laptop.key, studio.key, seq_peer::env::CHANNEL) == 0
+    })
+    .await;
+    two_passes(&here).await;
+    assert_eq!(
+        here.ledger.lock().unwrap().held.len(),
+        2,
+        "control: the laptop holds the watch asked"
+    );
+    let idle = passes_in_a_second(&here).await;
+    assert!(
+        idle <= 1,
+        "the laptop waits for the ask's time out: {idle} passes"
+    );
+}

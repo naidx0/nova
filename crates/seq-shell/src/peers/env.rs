@@ -34,8 +34,6 @@ use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-/// While a question of this computer is out, the thread looks again after this long.
-const BUSY: Duration = Duration::from_millis(100);
 /// What the window hears when a watched computer's threads change their status, or its link comes or goes.
 pub const LIVE_EVENT: &str = "threads://live";
 /// The status a thread reads when it was busy on a computer whose link dropped.
@@ -1077,18 +1075,14 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
         ];
         let next = (waits.iter().filter_map(|w| w.1).min())
             .map(|d| Duration::from_millis((d - now_ms()).clamp(1, 60_000) as u64));
-        let busy = (!waiting.is_empty() || !view.starting.is_empty()).then_some(BUSY);
+        // A question or watch asked waits on its answer, which wakes the channel, or on its time out.
+        let expiry =
+            (ep.next_expiry()).map(|e| e.saturating_duration_since(std::time::Instant::now()));
         #[cfg(test)]
         {
             let said: Vec<String> = (waits.iter())
                 .filter_map(|&(what, d)| Some(format!("{what} in {} ms", d? - at)))
-                .chain(busy.map(|_| {
-                    format!(
-                        "{} asks and {} watches asked",
-                        waiting.len(),
-                        view.starting.len()
-                    )
-                }))
+                .chain(expiry.map(|e| format!("a time out in {} ms", e.as_millis())))
                 .collect();
             let mut l = lock(&h.ledger);
             if l.passes.len() >= 8 {
@@ -1096,7 +1090,8 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
             }
             l.passes.push_back(format!("{at}: {}", said.join(", ")));
         }
-        h.wake.wait(seen, [next, busy].into_iter().flatten().min());
+        h.wake
+            .wait(seen, [next, expiry].into_iter().flatten().min());
     }
 }
 

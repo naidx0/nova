@@ -378,6 +378,11 @@ impl Endpoint {
         }
     }
 
+    /// When the oldest question or watch still waiting on its answer times out ([`TIMEOUT`]), if any is.
+    pub fn next_expiry(&self) -> Option<Instant> {
+        (self.pending.values().map(|p| p.at + TIMEOUT)).min()
+    }
+
     /// Give up on questions older than `after`: each becomes [`Answer::TimedOut`].
     pub fn expire(&mut self, after: Duration) {
         let late: Vec<u64> = (self.pending.iter())
