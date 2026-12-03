@@ -56,7 +56,8 @@ wait 12000
 shot 05-bo-not-asked-after-restart-light
 open settings:privacy
 wait rule-for-0:Every Pilot
-wait 300
+scroll settings-scroll -4000
+wait 600
 shot 06-always-allowed-light
 theme dark
 wait 300
@@ -64,6 +65,8 @@ shot 07-always-allowed-dark
 click rule-remove-0
 wait 800
 shot 08-removed-dark
+key escape
+wait 800
 coding bo After the removal
 wait 1500
 type Clean the build
