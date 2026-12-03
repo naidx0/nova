@@ -1,7 +1,9 @@
 //! The app's network (feature `peers`): `seq_peer::iroh::IrohNode`, one endpoint per machine keyed by the machine key.
 //! QUIC with hole punching; n0's public relays only so two machines can meet (or the team's own, or none); no DNS
 //! lookup and no LAN discovery unless the person turns them on; strangers closed at the handshake. Every frame the
-//! glue sends is sealed for its one recipient before it gets here (iroh only moves ciphertext).
+//! glue sends is sealed for its one recipient before it gets here (iroh only moves ciphertext). The endpoint asks for
+//! the same UDP port at every start ([`seq_peer::iroh::home_ports`]), so its other computers' remembered addresses still
+//! reach it.
 use super::machine::{PeersSettings, RelaysSetting, R};
 use super::net::{CodeOpen, Net, NetStats, PeerLinkView, RedeemCall, RedeemPoll};
 use seq_peer::code::Code;

@@ -27,8 +27,18 @@
 //!
 //! Port mapping (`port_mapping`, off by default): the home router is asked to forward the endpoint's port
 //! (NAT-PMP or PCP, [`crate::portmap`]), the mapped address joins this machine's direct addresses, and the mapping is
-//! deleted when the node is dropped (or its lease of 10 minutes runs out). docs/PEER-CHATS-PLAN.md section 10d. Codes get their
-//! own throwaway endpoint (ALPN `seq-peer/join/1`, key derived from the code, see [`crate::code`]) that accepts anyone
+//! deleted when the node is dropped (or its lease of 10 minutes runs out).
+//!
+//! Its port (`IrohOptions::ports`, which the app fills with [`home_ports`]): the endpoint asks for the same UDP port at
+//! every start, the first free one of three derived from the machine key, and takes any port when all three are taken,
+//! so the direct addresses its other computers remember still reach it after a restart. The port tells a relay nothing
+//! the key does not, but whoever watches this computer's traffic on two networks can tell by the port (one of 10,000)
+//! that it is probably the same computer. Back from sleep (the wall clock ran ahead of the monotonic one, or a tick came
+//! late) or on a new network (its own direct addresses changed), it redials every machine it wants at once and tells
+//! iroh the network moved, instead of waiting out the backoff: it sends sooner what it would have sent later, nothing
+//! new.
+//!
+//! Codes get their own throwaway endpoint (ALPN `seq-peer/join/1`, key derived from the code, see [`crate::code`]) that accepts anyone
 //! holding the code and answers only through the app's [`crate::codes::CodeBook`].
 //!
 //! The endpoint lives on its own thread with a small tokio runtime; the app talks to it through bounded queues, so the
