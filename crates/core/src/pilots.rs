@@ -1723,14 +1723,32 @@ mod tests {
         let chat = s.create_thread("Launch", "claude", None).unwrap();
         s.add_thread_person(chat, "ana", "Ana").unwrap();
         s.add_thread_teammate(chat, "ada", "ana").unwrap().unwrap();
-        s.pilot_pause("ada", true).unwrap();
         // A run would fail to start: the program does not exist. A paused pilot is never started.
         let spec = |_: &Teammate, _: &str| crate::AgentSpec::new("no-such-agent-binary");
+        // Control: called on while not paused, Ada is started, and her failed start is her reply.
+        let replies = crate::groupchat::group_turn(&s, chat, "ana", "@ada hello", spec)
+            .await
+            .unwrap();
+        let who: Vec<&str> = replies.iter().map(|r| r.member_id.as_str()).collect();
+        assert_eq!(who, ["mate:ada"], "control: an Ada not paused is started");
+        s.pilot_pause("ada", true).unwrap();
         // Models answer only when called on: the message names Ada, who is paused.
         let replies = crate::groupchat::group_turn(&s, chat, "ana", "@ada hello", spec)
             .await
             .unwrap();
         assert!(replies.is_empty());
+        // Pinned to the pause, not to any other reason for silence: the stored line says why nobody answered.
+        let last = s
+            .messages(chat, 0, 100)
+            .unwrap()
+            .into_iter()
+            .last()
+            .map(|m| (m.role, m.kind, m.body));
+        assert_eq!(
+            last,
+            Some(("system".into(), "system".into(), "Ada is paused.".into())),
+            "the paused call says why"
+        );
     }
 
     fn step(s: &Store, tid: i64, kind: &str, status: &str) {
