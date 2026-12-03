@@ -2106,3 +2106,442 @@ async fn a_watch_asked_as_its_link_comes_back_and_lost_is_asked_again_soon() {
         "the ask came again {took} ms after the link came back"
     );
 }
+
+// Generated sequences: what holds whenever nothing is happening.
+
+/// A fixed random source (splitmix64): one seed, one sequence.
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, n: u64) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        (z ^ (z >> 31)) % n
+    }
+}
+
+/// The computers of a generated sequence, by index.
+const NAMES: [&str; 3] = ["laptop", "studio", "phone"];
+/// The threads, each by the computer that runs it and the mark each of its words starts with.
+const RUNS_ON: [(usize, &str); 2] = [(1, "S"), (2, "P")];
+/// The windows: the computer each is on and the thread it shows.
+const SLOTS: [(usize, usize); 4] = [(0, 0), (0, 1), (1, 1), (2, 0)];
+const PAIRS: [(usize, usize); 3] = [(0, 1), (0, 2), (1, 2)];
+
+/// One generated sequence's computers: the laptop only watches; the studio and the phone each run a thread and watch
+/// the other's; the laptop (which founded the circle) may remove the phone, the studio taking the new circle too.
+struct World {
+    net: MemNetwork,
+    pcs: Vec<Pc>,
+    envs: Vec<EnvHandle>,
+    windows: Vec<Arc<Window>>,
+    lives: Vec<Arc<Live>>,
+    threads: [i64; 2],
+    /// Each window's copy of its thread, and its hold while open.
+    copies: [i64; 4],
+    holds: Vec<Option<ThreadWatch>>,
+    runs: [u32; 2],
+    words: u32,
+    cut: BTreeSet<(usize, usize)>,
+    left: bool,
+    /// When a link last dropped or came back.
+    moved: Instant,
+}
+
+impl World {
+    fn new() -> World {
+        let net = MemNetwork::new();
+        let pcs = vec![pc("Laptop", &net), pc("Studio", &net), pc("Phone", &net)];
+        circle(&[&pcs[0], &pcs[1], &pcs[2]]);
+        let made = RUNS_ON.map(|(at, _)| thread_on(&pcs[at]));
+        for (a, b) in [(1, 0), (2, 0), (2, 1), (1, 2)] {
+            sync(&pcs[a], &pcs[b]);
+        }
+        let envs: Vec<EnvHandle> = pcs.iter().map(start).collect();
+        let windows: Vec<Arc<Window>> = (0..3).map(|_| Arc::default()).collect();
+        let lives: Vec<Arc<Live>> = (RUNS_ON.iter().zip(&made))
+            .map(|(&(at, _), (t, _))| runs_on(&pcs[at], *t))
+            .collect();
+        for (i, env) in envs.iter().enumerate() {
+            let taps = (RUNS_ON.iter().position(|r| r.0 == i))
+                .map_or_else(Arc::default, |k| lives[k].taps.clone());
+            env.attach(Side {
+                taps,
+                events: windows[i].clone(),
+                waiting: Box::new(Vec::new),
+            });
+        }
+        let copies = SLOTS.map(|(at, k)| copy_of(&pcs[at], &made[k].1));
+        World {
+            net,
+            pcs,
+            envs,
+            windows,
+            lives,
+            threads: [made[0].0, made[1].0],
+            copies,
+            holds: (0..SLOTS.len()).map(|_| None).collect(),
+            runs: [0; 2],
+            words: 0,
+            cut: BTreeSet::new(),
+            left: false,
+            moved: Instant::now(),
+        }
+    }
+
+    fn key(&self, i: usize) -> KeyId {
+        self.pcs[i].key
+    }
+
+    /// The device sync along each link that is up, between members: each computer takes the others' rows, and its
+    /// channel hears that rows came.
+    fn device_sync(&self) {
+        for (a, b) in [(1, 0), (2, 0), (2, 1), (1, 2)] {
+            let pair = (a.min(b), a.max(b));
+            if self.cut.contains(&pair) || (self.left && (a == 2 || b == 2)) {
+                continue;
+            }
+            sync(&self.pcs[a], &self.pcs[b]);
+        }
+    }
+
+    /// One generated event, done; what it was.
+    fn act(&mut self, rng: &mut Rng) -> String {
+        let r = rng.below(20);
+        if matches!(r, 6..=10 | 18) {
+            self.moved = Instant::now();
+        }
+        match r {
+            0..=5 => {
+                let i = rng.below(SLOTS.len() as u64) as usize;
+                let (at, k) = SLOTS[i];
+                match self.holds[i].take() {
+                    Some(h) => {
+                        drop(h);
+                        format!(
+                            "the {} closes the {}'s thread",
+                            NAMES[at], NAMES[RUNS_ON[k].0]
+                        )
+                    }
+                    None => {
+                        self.holds[i] = Some(self.envs[at].watch_thread(self.copies[i]));
+                        format!(
+                            "the {} opens the {}'s thread",
+                            NAMES[at], NAMES[RUNS_ON[k].0]
+                        )
+                    }
+                }
+            }
+            6 | 7 => {
+                let (a, b) = PAIRS[rng.below(3) as usize];
+                if !self.cut.insert((a, b)) {
+                    return self.mend(rng, (a, b));
+                }
+                self.net.cut(self.key(a), self.key(b));
+                format!("the {}-{} link drops", NAMES[a], NAMES[b])
+            }
+            8 | 9 => match self.cut.iter().next().copied() {
+                Some(pair) => self.mend(rng, pair),
+                None => self.device_sync_said(),
+            },
+            10 => {
+                let p = rng.below(3) as usize;
+                let up: Vec<(usize, usize)> = (PAIRS.iter().copied())
+                    .filter(|&(a, b)| (a == p || b == p) && !self.cut.contains(&(a, b)))
+                    .collect();
+                for &(a, b) in &up {
+                    self.net.cut(self.key(a), self.key(b));
+                }
+                restart(&self.pcs[p]);
+                for &(a, b) in &up {
+                    self.net.mend(self.key(a), self.key(b));
+                }
+                format!("the {}'s network starts again", NAMES[p])
+            }
+            11..=17 => {
+                let k = rng.below(2) as usize;
+                let run = format!("run-{}", self.runs[k]);
+                let (ev, what) = match rng.below(6) {
+                    0 => {
+                        self.runs[k] += 1;
+                        (end(), "ends".to_string())
+                    }
+                    1 => (step(), "takes a step".to_string()),
+                    _ => {
+                        self.words += 1;
+                        let w = format!("{}{} ", RUNS_ON[k].1, self.words);
+                        (text(&w), format!("says {w:?}"))
+                    }
+                };
+                (self.lives[k].keep_member_event(self.threads[k], &run, "mate:ada", &ev)).unwrap();
+                format!("the {}'s {run} {what}", NAMES[RUNS_ON[k].0])
+            }
+            18 if !self.left => {
+                self.left = true;
+                let phone = self.key(2);
+                let entries = (self.pcs[0].peers.with(|m| {
+                    let me = m.identity().clone();
+                    let mut c = m.social.circle().unwrap().clone();
+                    assert!(c.remove(&me, &phone, vec![], 3).unwrap());
+                    assert!(m.social.set_circle(c.entries()));
+                    m.sync_links();
+                    Ok(c.entries().to_vec())
+                }))
+                .unwrap();
+                (self.pcs[1].peers.with(|m| {
+                    assert!(m.social.set_circle(&entries));
+                    m.sync_links();
+                    Ok(())
+                }))
+                .unwrap();
+                "the phone leaves the circle".into()
+            }
+            _ => self.device_sync_said(),
+        }
+    }
+
+    fn device_sync_said(&self) -> String {
+        self.device_sync();
+        "the device sync runs".into()
+    }
+
+    /// The link `pair` comes back, at times losing its first frames one way.
+    fn mend(&mut self, rng: &mut Rng, (a, b): (usize, usize)) -> String {
+        self.cut.remove(&(a, b));
+        let lost = match rng.below(3) {
+            0 => {
+                let (from, to) = if rng.below(2) == 0 { (a, b) } else { (b, a) };
+                let n = 1 + rng.below(2) as usize;
+                self.net
+                    .lose(self.key(from), self.key(to), seq_peer::env::CHANNEL, n);
+                format!(
+                    ", losing the {}'s first {n} frames to the {}",
+                    NAMES[from], NAMES[to]
+                )
+            }
+            _ => String::new(),
+        };
+        self.net.mend(self.key(a), self.key(b));
+        format!("the {}-{} link comes back{lost}", NAMES[a], NAMES[b])
+    }
+
+    /// Frames a link was to lose as it came back and did not: a link that holds loses nothing.
+    fn lose_no_more(&self) {
+        for a in 0..3 {
+            for b in (0..3).filter(|&b| b != a) {
+                self.net
+                    .lose(self.key(a), self.key(b), seq_peer::env::CHANNEL, 0);
+            }
+        }
+    }
+
+    /// The computers watched serve exactly the watches their watchers hold, between members; members serve nothing to,
+    /// and hold nothing on, a computer that left.
+    fn served_as_held(&self) -> Result<(), String> {
+        let ledgers: Vec<Ledger> = (self.envs.iter())
+            .map(|e| e.ledger.lock().unwrap().clone())
+            .collect();
+        let members = self.members();
+        for &a in members {
+            for &b in members.iter().filter(|&&b| b != a) {
+                let ids = |s: &BTreeSet<(KeyId, u64)>, k: KeyId| -> BTreeSet<u64> {
+                    s.iter()
+                        .filter(|(x, _)| *x == k)
+                        .map(|(_, id)| *id)
+                        .collect()
+                };
+                let held = ids(&ledgers[a].held, self.key(b));
+                let served = ids(&ledgers[b].served, self.key(a));
+                if held != served {
+                    return Err(format!(
+                        "the {} holds watches {held:?} on the {}, which serves it {served:?}",
+                        NAMES[a], NAMES[b]
+                    ));
+                }
+            }
+        }
+        if self.left {
+            let phone = self.key(2);
+            for &a in members {
+                let l = &ledgers[a];
+                if l.held.iter().chain(&l.served).any(|(k, _)| *k == phone) {
+                    return Err(format!(
+                        "the {} still watches with the phone that left: {:?}",
+                        NAMES[a], l
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Each window shows runs of its own thread only: each word it heard carries its thread's mark.
+    fn own_runs_only(&self) -> Result<(), String> {
+        for (i, &(at, k)) in SLOTS.iter().enumerate() {
+            let mark = RUNS_ON[k].1;
+            for (_, e) in self.windows[at].of(self.copies[i]) {
+                if let AgentEvent::Text { delta } = e {
+                    if !delta.starts_with(mark) {
+                        return Err(format!(
+                            "the {}'s window on the {}'s thread shows {delta:?}",
+                            NAMES[at], NAMES[RUNS_ON[k].0]
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The computers of the circle now (a computer that left is not counted: what it does no longer reaches them).
+    fn members(&self) -> &'static [usize] {
+        if self.left {
+            &[0, 1]
+        } else {
+            &[0, 1, 2]
+        }
+    }
+
+    fn passes(&self) -> Vec<u64> {
+        (self.envs.iter()).map(|e| e.passes.load(SeqCst)).collect()
+    }
+
+    /// Waits until no channel made a pass for 250 ms (at most 3 s): what the last event set going is done.
+    async fn settle(&self) {
+        let end = Instant::now() + Duration::from_secs(3);
+        loop {
+            let before = self.passes();
+            // wait: a channel's quiet is a stretch of real time with no pass in it.
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            if self.passes() == before || Instant::now() > end {
+                return;
+            }
+        }
+    }
+
+    /// Each computer's channel makes at most one pass in a second, once nothing is happening: no event for a while, and
+    /// no watch waiting on a sign of life since its link came back.
+    async fn idle(&self) -> Result<(), String> {
+        let probed = self.moved + Duration::from_millis(PROBE_MS as u64 + 200);
+        // wait: a watch whose link came back is let go PROBE_MS after if nothing of it was heard, and asked again.
+        tokio::time::sleep(probed.saturating_duration_since(Instant::now())).await;
+        self.settle().await;
+        let before = self.passes();
+        // wait: what is counted is what the channels do while nothing happens, so a real second has to pass.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let after = self.passes();
+        match self.members().iter().find(|&&i| after[i] - before[i] > 1) {
+            Some(&i) => {
+                let l = self.envs[i].ledger.lock().unwrap().clone();
+                Err(format!(
+                    "the {}'s channel made {} passes in a second; its last:\n    {}",
+                    NAMES[i],
+                    after[i] - before[i],
+                    Vec::from(l.passes).join("\n    ")
+                ))
+            }
+            None => Ok(()),
+        }
+    }
+}
+
+impl std::fmt::Debug for Ledger {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let short = |s: &BTreeSet<(KeyId, u64)>| -> Vec<String> {
+            s.iter()
+                .map(|(k, id)| format!("{}:{id}", &k.to_hex()[..6]))
+                .collect()
+        };
+        write!(
+            f,
+            "served {:?} held {:?}",
+            short(&self.served),
+            short(&self.held)
+        )
+    }
+}
+
+/// One generated sequence: its events with short gaps, then what must hold with the links as they are, then with every
+/// link back. The sequence, if a check fails.
+async fn sequence(seed: u64) -> Result<(), String> {
+    let mut rng = Rng(seed);
+    let mut w = World::new();
+    let mut said = vec![];
+    let fail = |said: &[String], why: String| {
+        Err(format!(
+            "seed {seed}: {why}\n  after: {}",
+            said.join("\n         ")
+        ))
+    };
+    for _ in 0..16 {
+        said.push(w.act(&mut rng));
+        let gap = rng.below(120);
+        // wait: what the computers do between two events is part of the sequence (each gap under 120 ms).
+        tokio::time::sleep(Duration::from_millis(gap)).await;
+        w.lose_no_more();
+    }
+    if let Err(why) = w.idle().await {
+        return fail(&said, format!("with the links as they are, {why}"));
+    }
+    if let Err(why) = w.own_runs_only() {
+        return fail(&said, why);
+    }
+    for (a, b) in std::mem::take(&mut w.cut) {
+        w.net.mend(w.key(a), w.key(b));
+    }
+    w.moved = Instant::now();
+    w.device_sync();
+    said.push("every link comes back, the device sync runs".into());
+    if let Err(why) = w.idle().await {
+        return fail(&said, format!("with every link back, {why}"));
+    }
+    let end = Instant::now() + Duration::from_secs(20);
+    while let Err(why) = w.served_as_held() {
+        if Instant::now() > end {
+            return fail(&said, why);
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    w.own_runs_only().or_else(|why| fail(&said, why))
+}
+
+/// Seeds the generated sequences run, each a different mix of windows opening and closing, links dropping and coming
+/// back (some losing their first frames), networks starting again, runs' events, the device sync and the phone
+/// leaving the circle.
+const SEEDS: [u64; 32] = [
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
+    27, 28, 29, 30, 31, 32,
+];
+
+/// Whatever happened before, whenever nothing is happening: the computer watched serves exactly the watches its
+/// watcher holds (once every link is back), no channel makes more than one pass in a second (with the links as the
+/// sequence left them, and with every link back), and a window shows runs of its own thread only. Over generated
+/// sequences, one per seed, all at once (well under a minute in all). A failure prints its seed and its sequence.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn whatever_happened_nothing_is_served_unheld_nothing_spins_and_no_window_shows_another_thread(
+) {
+    let began = Instant::now();
+    let runs: Vec<_> = (SEEDS.iter())
+        .map(|&s| {
+            tokio::spawn(async move {
+                let r = sequence(s).await;
+                eprintln!("seed {s}: {} ms", began.elapsed().as_millis());
+                r
+            })
+        })
+        .collect();
+    let mut failed = vec![];
+    for r in runs {
+        if let Err(why) = r.await.unwrap() {
+            failed.push(why);
+        }
+    }
+    eprintln!(
+        "generated: {} sequences in {} ms",
+        SEEDS.len(),
+        began.elapsed().as_millis()
+    );
+    assert!(failed.is_empty(), "{}", failed.join("\n\n"));
+}
