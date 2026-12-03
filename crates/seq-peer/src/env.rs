@@ -37,6 +37,10 @@ pub const FRAME_MAX: usize = 512 * 1024;
 pub const WATCHES_MAX: usize = 64;
 /// What a watch past [`WATCHES_MAX`] is told.
 pub const TOO_MANY: &str = "This computer is already watched as much as it can be.";
+/// What a question is told when the computer it went to left the circle before its answer.
+pub const NOT_A_MEMBER: &str = "That is not one of your computers.";
+/// Watches this end stopped itself that it still knows of: a push for one on its way is not answered.
+const LET_GO_MAX: usize = 256;
 
 /// One frame on the channel (JSON inside the sealed envelope).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -165,6 +169,8 @@ pub struct Endpoint {
     served: HashSet<(KeyId, u64)>,
     /// Watches this computer holds on others: its id and the computer watched.
     watching: HashMap<u64, KeyId>,
+    /// The newest watches this computer stopped itself, by id.
+    let_go: VecDeque<u64>,
     notes: VecDeque<Note>,
 }
 
@@ -179,6 +185,15 @@ fn send(t: &mut dyn Transport, to: KeyId, f: &Frame) -> Result<(), TransportErro
 impl Endpoint {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A new endpoint for a network that started again: questions and watches of this one are lost, and its ids are
+    /// not used again (a computer that has not heard a watch of this one is gone may still push to it).
+    pub fn restarted(&self) -> Self {
+        Self {
+            next: self.next,
+            ..Self::default()
+        }
     }
 
     pub fn stats(&self) -> Stats {
@@ -286,6 +301,10 @@ impl Endpoint {
         self.done.remove(&id);
         if let Some(host) = self.watching.remove(&id) {
             let _ = send(t, host, &Frame::Unwatch { id });
+            if self.let_go.len() >= LET_GO_MAX {
+                self.let_go.pop_front();
+            }
+            self.let_go.push_back(id);
         }
     }
 
@@ -360,10 +379,11 @@ impl Endpoint {
     }
 
     /// Read what arrived: answer the calls of the computers in `members` (the device circle, this one left out) from
-    /// `serve`, refuse every other caller before any method runs, and file the replies to this computer's questions.
-    /// A watch asked by a member, a member watcher's cursor or stop, an item or end of this computer's own watch from
-    /// the member it is on, and a link change are filed for the app ([`Endpoint::notes`]); anything else of a watch is
-    /// dropped. Watches either way with a computer no longer in `members` end here.
+    /// `serve`, refuse every other caller before any method runs, and file the replies of members to this computer's
+    /// questions. A watch asked by a member, a member watcher's cursor or stop, an item or end of this computer's own
+    /// watch from the member it is on, and a link change are filed for the app ([`Endpoint::notes`]); anything else of
+    /// a watch is dropped, and a member feeding a watch this end does not hold is told it is over. Watches either way
+    /// with a computer no longer in `members` end here, and questions to it fail.
     pub fn pump(&mut self, t: &mut dyn Transport, serve: &dyn Serve, members: &[KeyId]) {
         while let Some(r) = t.try_recv() {
             let (from, bytes) = match r {
@@ -417,12 +437,12 @@ impl Endpoint {
                     }
                 }
                 Frame::Reply { id, value } => {
-                    if self.accept(id, &from) {
+                    if self.accept(id, &from, members) {
                         self.done.insert(id, Answer::Value(value));
                     }
                 }
                 Frame::Refused { id, code, message } => {
-                    if self.accept(id, &from) {
+                    if self.accept(id, &from, members) {
                         self.done
                             .insert(id, Answer::Refused(Refusal { code, message }));
                     }
@@ -449,9 +469,16 @@ impl Endpoint {
                     );
                 }
                 Frame::Push { id, item } => {
-                    match self.watching.get(&id) == Some(&from) && members.contains(&from) {
-                        true => self.notes.push_back(Note::Pushed { id, item }),
-                        false => self.stats.dropped += 1,
+                    let member = members.contains(&from);
+                    if member && self.watching.get(&id) == Some(&from) {
+                        self.notes.push_back(Note::Pushed { id, item });
+                        continue;
+                    }
+                    self.stats.dropped += 1;
+                    // A member feeding a watch this end does not hold (it restarted, and the watch went with no word):
+                    // told it is over, so it stops. A watch this end stopped itself was told so already.
+                    if member && !self.let_go.contains(&id) {
+                        let _ = send(t, from, &Frame::Unwatch { id });
                     }
                 }
                 Frame::Ack { id, cursor } => {
@@ -495,13 +522,22 @@ impl Endpoint {
             self.done.remove(&id);
             self.notes.push_back(Note::Ended { id });
         }
+        let left: Vec<u64> = (self.pending.iter())
+            .filter(|(_, p)| !members.contains(&p.to))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in left {
+            self.pending.remove(&id);
+            let no = Refusal::new("forbidden", NOT_A_MEMBER);
+            self.done.insert(id, Answer::Refused(no));
+        }
         self.expire(TIMEOUT);
     }
 
-    /// A reply counts only for a question still waiting, from the computer it was sent to.
-    fn accept(&mut self, id: u64, from: &KeyId) -> bool {
+    /// A reply counts only for a question still waiting, from the computer it was sent to, while that one is a member.
+    fn accept(&mut self, id: u64, from: &KeyId, members: &[KeyId]) -> bool {
         match self.pending.get(&id) {
-            Some(p) if p.to == *from => {
+            Some(p) if p.to == *from && members.contains(from) => {
                 self.pending.remove(&id);
                 true
             }
@@ -882,5 +918,144 @@ mod tests {
             !ids.iter().any(|id| b.serves(ka, *id)),
             "the laptop left the circle: none of its watches is served"
         );
+    }
+
+    /// Whether only link events wait on `t` (no frame came back).
+    fn nothing_back(t: &mut dyn Transport) -> bool {
+        std::iter::from_fn(|| t.try_recv()).all(|r| matches!(r, Received::Link(_)))
+    }
+
+    /// The computer watched pushes for a watch the watcher does not hold (the watcher restarted, and its watch went with
+    /// no word): the watcher answers with that watch's end, so the computer watched stops feeding nobody. Controls: a
+    /// stranger's push gets no answer, and neither does a push still on its way for a watch the watcher stopped itself
+    /// (its stop went already; a second would read there as the end of a watch of its own with the same id).
+    #[test]
+    fn a_push_for_a_watch_the_watcher_does_not_hold_is_answered_with_its_end() {
+        let hub = MemHub::new(64);
+        let (ka, kb, friend) = (key(1), key(2), key(3));
+        let (mut ta, mut tb, mut tf) = (hub.connect(ka), hub.connect(kb), hub.connect(friend));
+        let (mut a, mut b, none) = (Endpoint::new(), Endpoint::new(), Echo::default());
+        let id = a.watch(&mut ta, kb, "thread_watch", json!({})).unwrap();
+        b.pump(&mut tb, &none, &[ka]);
+        b.start(&mut tb, ka, id, Ok(json!({}))).unwrap();
+        a.pump(&mut ta, &none, &[kb]);
+        assert_eq!(a.take(id), Some(Answer::Value(json!({}))));
+
+        let mut a = Endpoint::new();
+        b.push(&mut tb, ka, id, json!({ "seq": 1 })).unwrap();
+        a.pump(&mut ta, &none, &[kb]);
+        assert!(!a.notes().iter().any(|n| matches!(n, Note::Pushed { .. })));
+        b.pump(&mut tb, &none, &[ka]);
+        assert!(
+            b.notes().contains(&Note::Unwatched { from: ka, id }),
+            "the studio hears the watch is over"
+        );
+        assert!(!b.serves(ka, id));
+
+        send(
+            &mut tf,
+            ka,
+            &Frame::Push {
+                id: 5,
+                item: json!("stray"),
+            },
+        )
+        .unwrap();
+        a.pump(&mut ta, &none, &[kb]);
+        assert!(nothing_back(&mut tf), "nothing goes back to a stranger");
+
+        let id = a.watch(&mut ta, kb, "thread_watch", json!({})).unwrap();
+        b.pump(&mut tb, &none, &[ka]);
+        b.start(&mut tb, ka, id, Ok(json!({}))).unwrap();
+        b.push(&mut tb, ka, id, json!({ "seq": 1 })).unwrap();
+        a.unwatch(&mut ta, id);
+        a.pump(&mut ta, &none, &[kb]);
+        let dropped = b.stats().dropped;
+        b.pump(&mut tb, &none, &[ka]);
+        assert!(b.notes().contains(&Note::Unwatched { from: ka, id }));
+        assert_eq!(
+            b.stats().dropped,
+            dropped,
+            "one stop, not a second for the push on its way"
+        );
+    }
+
+    /// The endpoint made when the network starts again uses no id of the one before: a computer still feeding an old
+    /// watch (it has not heard the watch is gone) never feeds a new one by mistake.
+    #[test]
+    fn an_endpoint_made_again_for_a_new_network_uses_no_id_twice() {
+        let hub = MemHub::new(64);
+        let (ka, kb) = (key(1), key(2));
+        let mut ta = hub.connect(ka);
+        let _tb = hub.connect(kb);
+        let mut a = Endpoint::new();
+        let old: Vec<u64> = (0..3)
+            .map(|_| a.watch(&mut ta, kb, "shell_watch", json!({})).unwrap())
+            .collect();
+        let mut a = a.restarted();
+        assert_eq!(a.watches(), 0, "the watches of the old network are gone");
+        let new = a.watch(&mut ta, kb, "shell_watch", json!({})).unwrap();
+        assert!(!old.contains(&new), "{new} was used before: {old:?}");
+    }
+
+    /// The computer asked leaves the asker's circle while the question waits: its reply is not taken, and the question
+    /// fails at once instead of waiting out its time. Control: a member's reply is taken.
+    #[test]
+    fn a_reply_from_a_computer_that_left_the_circle_is_not_taken() {
+        let hub = MemHub::new(64);
+        let (ka, kb) = (key(1), key(2));
+        let (mut ta, mut tb) = (hub.connect(ka), hub.connect(kb));
+        let (mut a, mut b, serve) = (Endpoint::new(), Endpoint::new(), Echo::default());
+        let id = a.ask(&mut ta, kb, "env_describe", json!({})).unwrap();
+        b.pump(&mut tb, &serve, &[ka]);
+        assert_eq!(serve.0.get(), 1, "the studio answered");
+        a.pump(&mut ta, &Echo::default(), &[]);
+        let got = a.take(id);
+        assert!(
+            matches!(&got, Some(Answer::Refused(r)) if r.code == "forbidden"),
+            "{got:?}"
+        );
+
+        let id = a.ask(&mut ta, kb, "env_describe", json!({})).unwrap();
+        let got = answer((&mut a, &mut ta), (&mut b, &mut tb, &serve, &[ka]), id);
+        assert!(
+            matches!(got, Some(Answer::Value(_))),
+            "control: a member's reply is taken"
+        );
+    }
+
+    /// The watching side's gate: once the computer watched leaves the watcher's circle, the watch ends there (the app
+    /// hears it), and a push or a stop from that computer is dropped with no answer. Control: before, its push came in.
+    #[test]
+    fn a_computer_that_left_the_watchers_circle_is_heard_no_more() {
+        let hub = MemHub::new(64);
+        let (ka, kb) = (key(1), key(2));
+        let (mut ta, mut tb) = (hub.connect(ka), hub.connect(kb));
+        let (mut a, mut b, none) = (Endpoint::new(), Endpoint::new(), Echo::default());
+        let id = a.watch(&mut ta, kb, "thread_watch", json!({})).unwrap();
+        b.pump(&mut tb, &none, &[ka]);
+        b.start(&mut tb, ka, id, Ok(json!({}))).unwrap();
+        b.push(&mut tb, ka, id, json!(1)).unwrap();
+        a.pump(&mut ta, &none, &[kb]);
+        assert_eq!(a.take(id), Some(Answer::Value(json!({}))));
+        assert!(
+            a.notes().contains(&Note::Pushed { id, item: json!(1) }),
+            "control: a member's push comes in"
+        );
+
+        b.push(&mut tb, ka, id, json!(2)).unwrap();
+        a.pump(&mut ta, &none, &[]);
+        let notes = a.notes();
+        assert!(notes.contains(&Note::Ended { id }), "the watch ends here");
+        assert!(
+            !notes.iter().any(|n| matches!(n, Note::Pushed { .. })),
+            "its push is dropped"
+        );
+        assert_eq!((a.watched(id), a.watches()), (None, 0));
+        b.push(&mut tb, ka, id, json!(3)).unwrap();
+        send(&mut tb, ka, &Frame::Unwatch { id }).unwrap();
+        a.pump(&mut ta, &none, &[]);
+        assert_eq!(a.notes(), vec![], "nothing more of it is heard");
+        assert!(nothing_back(&mut tb), "and nothing goes back to it");
     }
 }
