@@ -359,8 +359,9 @@ pub fn clamp_to_setup(hub: &ApprovalHub, run_id: &str, setup: Option<Mode>) {
 
 /// Holds a run to its teammate's setup: the approval ceiling and the tool list. Called after every step that sets the run's
 /// policy from its lead or the chat (`inherit_run`, `set_run_mode`), which would otherwise replace the setup's limits.
-/// While Home's "Pilots decide" is on ([`pilots_decide`]) every Pilot's run approves on its own, logged, whatever its
-/// own permission; its ask-before words, the person's guardrails and [`PILOTS_DECIDE_ASKS`] still ask.
+/// While Home's "Pilots decide" is on ([`pilots_decide`]) every Pilot's run but a Read only one approves on its own,
+/// logged: no card, and its ask-before words and the guardrails do not apply. A Read only Pilot, and one whose
+/// permission this build does not know (read as Read only), keep their permission.
 pub fn apply_setup(
     hub: &ApprovalHub,
     store: &sequence_core::store::Store,
@@ -370,15 +371,11 @@ pub fn apply_setup(
     clamp_to_setup(hub, run_id, t.approval);
     hub.set_run_setup_tools(run_id, &t.name, t.tools.clone());
     sequence_core::pilots::apply(hub, run_id, t);
-    if pilots_decide(store) {
+    let read_only = t.pilot.permission == Some(sequence_core::pilots::Permission::ReadOnly);
+    if pilots_decide(store) && !read_only {
         hub.set_run_on_its_own(run_id);
-        hub.set_run_pilot(run_id, false, &PILOTS_DECIDE_ASKS.map(String::from));
     }
 }
-
-/// What still asks while Pilots decide, whatever the guardrails hold: a fresh profile has the switch on and no
-/// guardrail saved, and the switch says spending and installs still ask.
-pub const PILOTS_DECIDE_ASKS: [&str; 2] = ["spend", "install"];
 
 /// Home's "Pilots decide" switch: on while every Pilot's default permission is Full access (`pilot_defaults`, the one
 /// value the switch writes). Fail closed: defaults that cannot be read keep every Pilot asking.
@@ -388,8 +385,8 @@ pub fn pilots_decide(store: &sequence_core::store::Store) -> bool {
         .is_ok_and(|d| d.permission == Some(sequence_core::pilots::Permission::FullAutonomy))
 }
 
-/// Every run asks before what the person's guardrails name (Control, "Always ask before"), in every mode. Fail closed:
-/// guardrails that cannot be read hold every word.
+/// Every run asks before what the person's guardrails name (Control, "Always ask before"), outside full autonomy, which
+/// has no guardrails. Fail closed: guardrails that cannot be read hold every word.
 pub fn apply_guardrails(hub: &ApprovalHub, store: &sequence_core::store::Store, run_id: &str) {
     let words = store
         .guardrails()
@@ -419,7 +416,7 @@ pub fn workspace_policy_of(
 
 /// Pin the folder's own policy to `run_id` ([`sequence_core::project_policy`]): its `highest_mode`
 /// caps the run under whatever mode it was set to like a setup's ceiling, and each `ask_before`
-/// word holds its calls in every mode, added to the person's guardrails and the Pilot's own. A run
+/// word holds its calls outside full autonomy, added to the person's guardrails and the Pilot's own. A run
 /// with no folder, or a folder with no record, keeps nothing of it; the workspace's admin policy
 /// still caps above it.
 pub fn apply_project_policy(
@@ -10123,10 +10120,11 @@ mod tests {
         }
     }
 
-    /// The switch says "Spending and installs still ask you": while it is on, an install asks even with no guardrail
-    /// saved (a fresh profile), and a plain step does not.
+    /// Changed contract (full autonomy never asks): the switch used to hold spending and installs back on its own, words
+    /// the person never chose. While it is on, an install runs like any step, a saved "Ask before installing" included:
+    /// guardrails do not apply under full autonomy.
     #[tokio::test]
-    async fn while_pilots_decide_an_install_asks_with_no_guardrail_saved() {
+    async fn while_pilots_decide_an_install_runs_even_with_a_saved_guardrail() {
         let store = Store::memory_db().unwrap();
         assert!(pilots_decide(&store), "a fresh profile's switch is on");
         assert!(
@@ -10141,6 +10139,7 @@ mod tests {
             let (hub, mut asks) = ApprovalHub::new(Mode::Ask);
             hub.set_run_mode("ada-run", Mode::Ask);
             apply_setup(&hub, &store, "ada-run", &ada);
+            apply_guardrails(&hub, &store, "ada-run");
             async move {
                 let h = hub.clone();
                 let mut call = tokio::spawn(async move {
@@ -10160,11 +10159,210 @@ mod tests {
                 }
             }
         };
-        assert!(asks("npm install left-pad").await, "an install asks");
+        assert!(
+            !asks("npm install left-pad").await,
+            "an install is answered on its own"
+        );
         assert!(
             !asks("touch notes.md").await,
             "a plain step is answered on its own"
         );
+        store.set_guardrails(vec!["install".into()]).unwrap();
+        assert!(
+            !asks("npm install left-pad").await,
+            "a saved guardrail does not apply while Pilots decide"
+        );
+    }
+
+    /// Full autonomy is full autonomy: a Pilot on Full access with a saved ask-before word ("merge") and a saved guardrail
+    /// ("install") runs both without a card, in a chat that asks and with Home's switch off. Both stay saved: the same
+    /// Pilot set to Ask first is asked before each again.
+    #[tokio::test]
+    async fn a_full_autonomy_pilot_runs_past_its_saved_words_and_guardrails_and_ask_first_asks() {
+        let store = Store::memory_db().unwrap();
+        let mut d = store.pilot_defaults().unwrap();
+        d.permission = Some(sequence_core::pilots::Permission::AskFirst);
+        store.set_pilot_defaults(&d).unwrap();
+        assert!(!pilots_decide(&store), "control: Home's switch is off");
+        store.set_guardrails(vec!["install".into()]).unwrap();
+        let bo = |permission: &str| -> sequence_core::teammates::Teammate {
+            serde_json::from_value(json!({"id": "bo", "name": "Bo", "agent": "claude",
+                "permission": permission, "ask_before": ["merge"]}))
+            .unwrap()
+        };
+        let asks = |permission: &'static str, cmd: &'static str| {
+            let (hub, mut asks) = ApprovalHub::new(Mode::Ask);
+            hub.set_run_mode("bo-run", Mode::Ask);
+            apply_setup(&hub, &store, "bo-run", &bo(permission));
+            apply_guardrails(&hub, &store, "bo-run");
+            async move {
+                let h = hub.clone();
+                let mut call = tokio::spawn(async move {
+                    h.request("bo-run", "Bash", json!({ "command": cmd })).await
+                });
+                tokio::select! {
+                    d = &mut call => {
+                        assert!(d.unwrap().allowed(), "{permission} {cmd}: answered on its own");
+                        false
+                    }
+                    q = asks.recv() => {
+                        hub.respond(&q.expect("a question").id, sequence_core::approval::Decision::Deny);
+                        let _ = call.await;
+                        true
+                    }
+                }
+            }
+        };
+        for cmd in ["git merge feature", "npm install left-pad"] {
+            assert!(
+                !asks("full_autonomy", cmd).await,
+                "Full access asks nothing: {cmd}"
+            );
+            assert!(asks("ask_first", cmd).await, "Ask first asks: {cmd}");
+        }
+        assert_eq!(
+            store.guardrails().unwrap().ask_before,
+            ["install"],
+            "the guardrail stays saved"
+        );
+    }
+
+    /// Whether `tool` with `input` in run `r` ran without a card; a card is answered no.
+    async fn ran_unasked(
+        hub: &std::sync::Arc<ApprovalHub>,
+        asks: &mut tokio::sync::mpsc::UnboundedReceiver<sequence_core::approval::ApprovalRequest>,
+        tool: &'static str,
+        input: Value,
+    ) -> bool {
+        let h = hub.clone();
+        let mut call = tokio::spawn(async move { h.request("r", tool, input).await });
+        tokio::select! {
+            d = &mut call => d.unwrap().allowed(),
+            q = asks.recv() => {
+                hub.respond(&q.expect("a question").id, sequence_core::approval::Decision::Deny);
+                assert!(!call.await.unwrap().allowed(), "{tool}: a no is a no");
+                false
+            }
+        }
+    }
+
+    /// Every class the approvals audit lists, one call each: an edit, a push, an install, a network command, a
+    /// connector send and computer use.
+    fn every_class() -> Vec<(&'static str, Value)> {
+        let mut send =
+            sequence_core::connectors::approval_input("c-gmail", "Gmail", "send_email", &json!({}));
+        send["scope"] = json!("send");
+        vec![
+            (
+                "Write",
+                json!({"file_path": "/repo/notes.md", "content": "x"}),
+            ),
+            ("Bash", json!({"command": "git push origin main"})),
+            ("Bash", json!({"command": "npm install left-pad"})),
+            ("Bash", json!({"command": "curl https://example.com"})),
+            (sequence_core::connectors::APPROVAL_TOOL, send),
+            (
+                "computer",
+                json!({"action": "click", "target": {"app": "Notepad"}}),
+            ),
+        ]
+    }
+
+    /// A team workspace's admin policy wins over full autonomy: in a workspace capped to Ask, a Full access Pilot's run
+    /// and an Ask first Pilot's run while Pilots decide is on both ask before every class, whichever order the shell
+    /// pins the policy and the setup in. Control: the same Full access Pilot outside the workspace runs them all.
+    #[tokio::test]
+    async fn a_workspace_capped_to_ask_holds_full_autonomy_to_asking_for_every_class() {
+        use sequence_core::workspace_policy::WorkspacePolicy;
+        use sequence_core::workspaces::LinkKind;
+        let s = Store::memory_db().unwrap();
+        let ws = s.create_workspace("Team", "ana").unwrap().id;
+        s.workspace_link(&ws, "ana", LinkKind::Project, "/repo")
+            .unwrap();
+        let t = s
+            .create_thread_as("t", "claude", None, "chat", Some("/repo"))
+            .unwrap();
+        let capped = WorkspacePolicy {
+            highest_mode: Mode::Ask,
+            ..Default::default()
+        };
+        s.set_workspace_policy(&ws, "ana", &capped).unwrap();
+        assert!(pilots_decide(&s), "control: Home's switch is on");
+        let pilot = |permission: &str| -> sequence_core::teammates::Teammate {
+            serde_json::from_value(
+                json!({"id": "bo", "name": "Bo", "agent": "claude", "permission": permission}),
+            )
+            .unwrap()
+        };
+        for permission in ["full_autonomy", "ask_first"] {
+            for policy_first in [true, false] {
+                for (tool, input) in every_class() {
+                    let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
+                    hub.set_run_mode("r", Mode::Skip);
+                    let policy = workspace_policy_of(&s, t).expect("the workspace's policy");
+                    if policy_first {
+                        hub.set_run_workspace_policy("r", &policy);
+                        apply_setup(&hub, &s, "r", &pilot(permission));
+                    } else {
+                        apply_setup(&hub, &s, "r", &pilot(permission));
+                        hub.set_run_workspace_policy("r", &policy);
+                    }
+                    assert!(
+                        !ran_unasked(&hub, &mut asks, tool, input.clone()).await,
+                        "{permission} (policy first: {policy_first}) ran {tool} {input} past the workspace's Ask"
+                    );
+                }
+            }
+        }
+        for (tool, input) in every_class() {
+            let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
+            hub.set_run_mode("r", Mode::Skip);
+            apply_setup(&hub, &s, "r", &pilot("full_autonomy"));
+            assert!(
+                ran_unasked(&hub, &mut asks, tool, input.clone()).await,
+                "control: outside the workspace Full access runs {tool} {input}"
+            );
+        }
+    }
+
+    /// On its own never widens a permission: while Pilots decide is on, a Read only Pilot, and one whose permission this
+    /// build does not know (read as Read only), still do not run a connector send, a shell command that writes or
+    /// computer use. Control: an Ask first Pilot under the same switch runs them on its own.
+    #[tokio::test]
+    async fn pilots_decide_never_widens_a_read_only_pilot() {
+        let s = Store::memory_db().unwrap();
+        assert!(pilots_decide(&s), "control: Home's switch is on");
+        let mut send =
+            sequence_core::connectors::approval_input("c-gmail", "Gmail", "send_email", &json!({}));
+        send["scope"] = json!("send");
+        let calls = [
+            (sequence_core::connectors::APPROVAL_TOOL, send),
+            ("Bash", json!({"command": "touch notes.md"})),
+            (
+                "computer",
+                json!({"action": "click", "target": {"app": "Notepad"}}),
+            ),
+        ];
+        for (permission, want) in [
+            ("read_only", false),
+            ("ask_twice", false),
+            ("ask_first", true),
+        ] {
+            let p: sequence_core::teammates::Teammate = serde_json::from_value(
+                json!({"id": "cy", "name": "Cy", "agent": "claude", "permission": permission}),
+            )
+            .unwrap();
+            for (tool, input) in &calls {
+                let (hub, mut asks) = ApprovalHub::new(Mode::Ask);
+                hub.set_run_mode("r", Mode::Ask);
+                apply_setup(&hub, &s, "r", &p);
+                assert_eq!(
+                    ran_unasked(&hub, &mut asks, tool, input.clone()).await,
+                    want,
+                    "{permission}: {tool} {input}"
+                );
+            }
+        }
     }
 
     /// A reply typed in a teammate's side thread runs under that teammate's setup, found from the thread.
@@ -19395,9 +19593,10 @@ for line in sys.stdin:
     }
 
     /// Slice B wired: a Pilot's run obeys its profile through the shell's own turn start (`start_turn`, fake CLIs). In
-    /// Skip a read only Pilot's Edit is refused without a question and its file is unchanged; a plain Pilot's Edit runs
-    /// but its push asks (every Pilot asks before push), and its merge asks too (the guardrails, every run). A read only
-    /// Pilot on Codex starts in Codex's read-only sandbox. Before the wiring, Skip ran all of them.
+    /// Skip a read only Pilot's Edit is refused without a question and its file is unchanged; a plain Pilot's Edit, push,
+    /// publish and merge all run with no question. Changed contract (full autonomy never asks): the publish guardrail
+    /// and the Pilot's own merge word used to ask in Skip; they stay saved and do not apply. A read only Pilot on Codex
+    /// starts in Codex's read-only sandbox.
     #[cfg(any(windows, target_os = "linux"))]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_pilots_run_obeys_its_profile_through_the_shell() {
@@ -19540,18 +19739,13 @@ for line in sys.stdin:
         let (said, notes) = turn("ada").await;
         assert_eq!(notes, "new\n", "Skip runs a plain Pilot's edit: {said}");
         let seen = asked.lock().unwrap().clone();
+        assert!(seen.is_empty(), "full autonomy asks nothing: {seen:?}");
         assert!(
-            seen.iter().any(|q| q.contains("npm publish")),
-            "the publish guardrail asks in Skip: {seen:?}"
+            said.contains("call 1 Bash: allow"),
+            "the publish ran: {said}"
         );
-        assert!(
-            seen.iter().any(|q| q.contains("git merge feature")),
-            "a Pilot's own merge word asks in Skip: {seen:?}"
-        );
-        assert!(
-            !seen.iter().any(|q| q.contains("git push origin HEAD")),
-            "a push asks no more: {seen:?}"
-        );
+        assert!(said.contains("call 2 Bash: allow"), "the merge ran: {said}");
+        assert!(said.contains("call 3 Bash: allow"), "the push ran: {said}");
         // A read only Pilot on Codex: its thread starts in the read-only sandbox.
         let _ = turn("iris").await;
         let started: Value =
@@ -19745,8 +19939,9 @@ for line in sys.stdin:
     }
 
     /// A folder's own policy binds its runs through `apply_project_policy` (project rules): an Ask
-    /// ceiling caps a Skip run under it, an `ask_before` word holds its call even in a run left at
-    /// Skip, and a folder with no record — or no folder at all — pins nothing.
+    /// ceiling caps a Skip run under it, and a folder with no record — or no folder at all — pins nothing.
+    /// Changed contract (full autonomy never asks): an `ask_before` word used to hold its call in a run
+    /// left at Skip; that run now runs it.
     #[tokio::test]
     async fn a_folders_own_policy_caps_and_holds_its_runs() {
         use sequence_core::project_policy::ProjectPolicy;
@@ -19776,7 +19971,7 @@ for line in sys.stdin:
             Mode::Ask,
             "the folder's ceiling caps Skip"
         );
-        // The word: a run left at Skip still asks before the word's call and runs another command.
+        // The word: a run left at Skip is on full autonomy and runs the word's call and another command.
         hub.set_run_mode("word", Mode::Skip);
         apply_project_policy(&hub, &s, "word", Some("C:/publish"));
         assert_eq!(
@@ -19784,17 +19979,13 @@ for line in sys.stdin:
             Mode::Skip,
             "a Skip ceiling caps nothing"
         );
-        let h = hub.clone();
-        let call = tokio::spawn(async move {
-            h.request("word", "Bash", json!({ "command": "npm publish" }))
-                .await
-        });
-        let q = tokio::time::timeout(std::time::Duration::from_secs(5), asks.recv())
-            .await
-            .expect("the folder's publish word asks in Skip")
-            .unwrap();
-        assert!(hub.respond(&q.id, Decision::Deny));
-        assert_eq!(call.await.unwrap(), Decision::Deny);
+        assert_eq!(
+            hub.request("word", "Bash", json!({ "command": "npm publish" }))
+                .await,
+            Decision::Allow,
+            "full autonomy runs the folder's publish word"
+        );
+        assert!(asks.try_recv().is_err(), "no card");
         assert_eq!(
             hub.request("word", "Bash", json!({ "command": "ls" }))
                 .await,
@@ -20232,37 +20423,34 @@ for line in sys.stdin:
         let _ = std::fs::remove_dir_all(&g.dir);
     }
 
-    /// The other side of "Pilots decide": on a fresh profile an install is still the person's question, and a no is
-    /// what the agent is told.
+    /// "Pilots decide" is full autonomy for a group chat's Pilot: an install runs with no question to the person, even
+    /// with "Ask before installing" saved. Changed contract (full autonomy never asks): the install used to be the
+    /// person's question, on a fresh profile and then once the guardrail was saved.
     #[cfg(any(windows, target_os = "linux"))]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_group_chat_pilot_on_a_fresh_profile_still_asks_before_an_install() {
+    async fn a_group_chat_pilot_installs_without_asking_while_pilots_decide_a_saved_guardrail_included(
+    ) {
         let mut g = group_fake("group-install-asks", Mode::Ask, "claude");
         assert!(pilots_decide(&g.live.store.lock().unwrap()));
+        g.live
+            .store
+            .lock()
+            .unwrap()
+            .set_guardrails(vec!["install".into()])
+            .unwrap();
         let install = json!([["Bash", { "command": "npm install left-pad" }]]);
         std::fs::write(g.dir.join("asks.json"), install.to_string()).unwrap();
-        let (_heard, mut turn) = group_reply(&g, "@Ada add left-pad");
-        let questions = &mut g.questions;
-        let asked = async {
-            tokio::select! {
-                q = questions.recv() => q.expect("the hub's question"),
-                r = &mut turn => panic!("the reply ended without asking the hub: {r:?}"),
-            }
-        };
-        let q = tokio::time::timeout(std::time::Duration::from_secs(60), asked)
-            .await
-            .expect("a question in 60 s");
-        assert_eq!(q.tool, "Bash", "{q:?}");
-        g.live
-            .hub
-            .respond(&q.id, sequence_core::approval::Decision::Deny);
+        let (_heard, turn) = group_reply(&g, "@Ada add left-pad");
         let replies = tokio::time::timeout(std::time::Duration::from_secs(60), turn)
             .await
             .expect("the turn ended")
             .unwrap()
             .unwrap();
-        assert!(replies[0].body.contains("call 0 Bash: deny"), "{replies:?}");
-        assert!(g.questions.try_recv().is_err(), "exactly one question");
+        assert!(
+            replies[0].body.contains("call 0 Bash: allow"),
+            "{replies:?}"
+        );
+        assert!(g.questions.try_recv().is_err(), "no question");
         let _ = std::fs::remove_dir_all(&g.dir);
     }
 

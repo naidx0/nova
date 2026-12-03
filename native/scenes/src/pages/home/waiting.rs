@@ -492,17 +492,40 @@ pub fn on_home(s: &HomeState, window: &mut Window, cx: &mut App) -> Option<Div> 
     (!s.waiting.is_empty()).then(|| deck(&s.waiting, s.autonomy(), window, cx))
 }
 
-/// What Home says under the start box while Pilots decide and nothing waits: what still asks.
+/// What Home shows under the start box while nothing waits, since then the deck that carries the switch never shows: the
+/// switch, on or off, and one line under it saying what that means.
 pub fn quiet_on_home(s: &HomeState, cx: &App) -> Option<Div> {
     let t = cx.theme();
-    (s.waiting.is_empty() && s.autonomy()).then(|| label(PILOTS_DECIDE_EMPTY, Role::META, meta_ink(t)).debug_selector(|| "home-pilots-decide-empty".into()))
+    let on = s.autonomy();
+    let line = if on {
+        label(PILOTS_DECIDE_EMPTY, Role::META, meta_ink(t)).debug_selector(|| "home-pilots-decide-empty".into())
+    } else {
+        label(PILOTS_DECIDE_OFF, Role::META, meta_ink(t)).debug_selector(|| "home-pilots-decide-off".into())
+    };
+    // The switch first and one line under it in both states, so it stays where it is when it turns.
+    s.waiting.is_empty().then(|| div().flex().flex_col().items_center().gap(u(sp_4)).child(pilots_decide_switch(on, t)).child(line))
+}
+
+/// One switch sets every Pilot's default mode. It says what it does (a bare Autonomy tag did not): on, Pilots answer
+/// their own approvals and nothing asks.
+fn pilots_decide_switch(autonomy: bool, t: &nova_kit::Theme) -> gpui::Stateful<Div> {
+    div()
+        .id("home-pilots-decide")
+        .debug_selector(|| "home-pilots-decide".into())
+        .tooltip(Tooltip::text(PILOTS_DECIDE_TIP))
+        .flex()
+        .items_center()
+        .gap(u(sp_4))
+        .child(label(PILOTS_DECIDE, Role::META, meta_ink(t)))
+        .child(div().debug_selector(|| "home-autonomy".into()).child(nova_kit::controls::Toggle::new("home-autonomy", autonomy).on_change(super::set_autonomy)))
 }
 
 /// The Needs you head's switch (every Pilot on Full access): its label, its hover line, and what Home says in the deck's
 /// place while it is on and nothing waits.
 pub const PILOTS_DECIDE: &str = "Pilots decide";
-pub const PILOTS_DECIDE_TIP: &str = "Pilots answer their own approvals. Spending and installs still ask you.";
-pub const PILOTS_DECIDE_EMPTY: &str = "Only spending and installs will ask you.";
+pub const PILOTS_DECIDE_TIP: &str = "Pilots answer their own approvals and never stop to ask you.";
+pub const PILOTS_DECIDE_EMPTY: &str = "Pilots act on their own.";
+pub const PILOTS_DECIDE_OFF: &str = "Each Pilot follows its own permission.";
 
 /// The deck's space between its parts, and its actions' height (BRAND 6: 16 inside a card).
 const DECK_GAP: f32 = 16.;
@@ -721,18 +744,7 @@ fn deck(rows: &[WaitItem], autonomy: bool, window: &mut Window, cx: &mut App) ->
     }
     let shown = held.unwrap_or((at, n));
     let page = label(format!("{} of {}", shown.0 + 1, shown.1), Role::META, meta_ink(&t)).debug_selector(|| "home-deck-page".into());
-    // One switch at the head's right sets every Pilot's default mode. It says what it does (a bare Autonomy tag
-    // did not): on, Pilots answer their own approvals; spending and
-    // installs still ask.
-    let switch = div()
-        .id("home-pilots-decide")
-        .debug_selector(|| "home-pilots-decide".into())
-        .tooltip(Tooltip::text(PILOTS_DECIDE_TIP))
-        .flex()
-        .items_center()
-        .gap(u(sp_4))
-        .child(label(PILOTS_DECIDE, Role::META, meta_ink(&t)))
-        .child(div().debug_selector(|| "home-autonomy".into()).child(nova_kit::controls::Toggle::new("home-autonomy", autonomy).on_change(super::set_autonomy)));
+    let switch = pilots_decide_switch(autonomy, &t);
     let right = div().flex().items_center().gap(u(sp_5)).child(switch).child(page).into_any_element();
     let focus = window.use_keyed_state("home-deck-focus", cx, |_, cx| cx.focus_handle()).read(cx).clone();
     let keys = {

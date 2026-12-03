@@ -38,10 +38,10 @@ pub enum Mode {
     #[default]
     Auto,
     /// Full access, in any run of the person's own (one they are at, a routine, a run nobody is at): every classified call
-    /// runs at once — a delete, a push, a send — no card, no second pass. The run's own holds still fire (a Pilot's
-    /// `ask_before` words, computer use under a workspace policy), and what is denied stays denied (a setup or workspace
-    /// tool list, a read-only Pilot). A run another machine started keeps the floor: a destructive call still asks, the
-    /// person's own data is never written, and no "Always allow" rule answers.
+    /// runs at once — a delete, a push, a send — no card, no second pass, and a Pilot's `ask_before` words and the
+    /// guardrails do not apply. A team workspace's policy below Skip caps it; what is denied stays denied (a setup or
+    /// workspace tool list, a read-only Pilot). A run another machine started keeps the floor: a destructive call still
+    /// asks, the person's own data is never written, and no "Always allow" rule answers.
     Skip,
 }
 
@@ -100,7 +100,7 @@ pub enum Class {
     /// A tool of one of the person's own MCP servers (Settings > Connectors), asked by `seqd connector-run` before the
     /// call reaches the server. Judged like a network or terminal call (Ask and Auto ask, Skip runs it), except that the
     /// first call of each connector and scope in a run asks in Ask and Auto; "Always allow" is per connector and scope
-    /// (`connector:<id>:<scope>`), and a send asks in every mode ([`send_asks`]).
+    /// (`connector:<id>:<scope>`), and a send asks in every mode but full autonomy ([`send_asks`]).
     Connector,
 }
 
@@ -3486,9 +3486,9 @@ pub const READ_ONLY_PILOT: &str =
     "This Pilot is read only, so it did not run: it may read, search and run the \
 project's checks, never change files. Say what should change instead.";
 
-/// The calls each Pilot `ask_before` word holds back in every mode, Skip included: a shell command or connector call
+/// The calls each Pilot `ask_before` word holds back outside full autonomy: a shell command or connector call
 /// of the class that names one of the words (none listed: any of the class). The one table ([`ApprovalHub::set_run_pilot`]).
-/// A connector send holds the same way in every run, with no word ([`send_asks`], #1051 rule 6).
+/// A connector send holds the same way with no word, in every run but one on full autonomy ([`send_asks`], #1051 rule 6).
 pub const ASK_BEFORE_CALLS: [(&str, Class, &[&str]); 12] = [
     ("email", Class::Destructive, SENDS),
     (
@@ -3538,14 +3538,15 @@ fn never_asks_sends(input: &Value) -> bool {
 }
 
 /// #1051 rule 6 (slice 5b): a connector send holds like an [`ASK_BEFORE_CALLS`] row that needs no Pilot word. It
-/// asks in every mode, Skip included, and no rule answers it, unless its row has "Never ask for sends" on.
+/// asks in Ask, Edits and Auto, and no rule answers it, unless its row has "Never ask for sends" on. Full autonomy (a
+/// Skip run of the person's own, a Full access Pilot's run) never asks it ([`ApprovalHub::pilot_hold`]).
 fn send_asks(tool: &str, input: &Value) -> bool {
     let send = connector_scope(input) == crate::connectors::Scope::Send && !never_asks_sends(input);
     tool == crate::connectors::APPROVAL_TOOL && (send || cut_before(input))
 }
 
 /// The app's stamp on a call that a turn cut in the middle had begun (`crate::steps`): nobody knows whether it went
-/// through, so it holds like a send, in every mode and under every rule.
+/// through, so it holds like a send, under every rule, in every mode but full autonomy.
 fn cut_before(input: &Value) -> bool {
     input.get("repeat") == Some(&Value::Bool(true))
 }
@@ -4975,8 +4976,9 @@ impl ApprovalHub {
         self.states.lock().unwrap().remove(run_id);
     }
     /// The run's Pilot has full autonomy (T55): what would ask the person is approved on its own and logged as one
-    /// quiet activity row ([`ON_ITS_OWN`]). Its Pilot's ask-before words, [`crate::pilots::ALWAYS_ASK_BEFORE`], a
-    /// credential read and a peer's run still ask.
+    /// quiet activity row ([`ON_ITS_OWN`]), a connector send and its first call included. Its Pilot's ask-before words
+    /// and the person's guardrails do not apply. A peer's run, a team workspace's policy below Skip
+    /// ([`run_on_its_own`](Self::run_on_its_own)) and a credential read in a chat that asks still ask.
     pub fn set_run_on_its_own(&self, run_id: &str) {
         self.states
             .lock()
@@ -4992,17 +4994,20 @@ impl ApprovalHub {
             st.on_its_own = false;
         }
     }
-    /// Whether the run approves on its own ([`set_run_on_its_own`](Self::set_run_on_its_own)).
+    /// Whether the run approves on its own ([`set_run_on_its_own`](Self::set_run_on_its_own)). Never under a team
+    /// workspace's policy that caps below Skip: the admin's cap wins over a Pilot's full autonomy, for every class.
     pub fn run_on_its_own(&self, run_id: &str) -> bool {
-        self.states
-            .lock()
-            .unwrap()
-            .get(run_id)
-            .is_some_and(|st| st.on_its_own)
+        self.states.lock().unwrap().get(run_id).is_some_and(|st| {
+            st.on_its_own
+                && st
+                    .ws_policy
+                    .as_ref()
+                    .is_none_or(|p| p.highest_mode == Mode::Skip)
+        })
     }
     /// The run runs as a Pilot: `read_only` refuses every call that changes files in every mode, Skip included
-    /// ([`READ_ONLY_PILOT`]), and each `ask_before` word asks before its calls in every mode ([`ASK_BEFORE_CALLS`]). A
-    /// second call, and a child's inherited limits, only add to them.
+    /// ([`READ_ONLY_PILOT`]), and each `ask_before` word asks before its calls outside full autonomy
+    /// ([`ASK_BEFORE_CALLS`]). A second call, and a child's inherited limits, only add to them.
     pub fn set_run_pilot(&self, run_id: &str, read_only: bool, ask_before: &[String]) {
         let mut states = self.states.lock().unwrap();
         let e = states
@@ -5044,9 +5049,14 @@ impl ApprovalHub {
             .get(run_id)
             .is_some_and(|st| st.pilot.as_ref().is_some_and(|e| e.0))
     }
-    /// What holds a call back in every mode: its Pilot's limits, and a connector send in any run ([`send_asks`]).
+    /// What holds a call back: a read-only Pilot's refusal in every mode; outside full autonomy, the `ask_before` words
+    /// (the Pilot's own, the person's guardrails, the folder's) and a connector send ([`send_asks`]). Full autonomy (a
+    /// Skip run of the person's own, or a Full access Pilot's) never asks: the words stay saved and apply again once
+    /// the run is not on full autonomy.
     fn pilot_hold(&self, run_id: &str, tool: &str, input: &Value) -> Option<Hold> {
-        let send = send_asks(tool, input).then_some(Hold::AskBefore);
+        let full = self.skips_asking(run_id)
+            || (!self.policy_of(run_id).seat.remote() && self.run_on_its_own(run_id));
+        let send = (send_asks(tool, input) && !full).then_some(Hold::AskBefore);
         let Some((read_only, words)) = self
             .states
             .lock()
@@ -5063,6 +5073,9 @@ impl ApprovalHub {
         };
         if read_only && changes_files(tool, input, place) {
             return Some(Hold::ReadOnly);
+        }
+        if full {
+            return None;
         }
         send.or_else(|| asks_before(&words, tool, input, place).map(|_| Hold::AskBefore))
     }
@@ -5605,6 +5618,12 @@ impl ApprovalHub {
                 || (scope == Scope::Send && never_asks_sends(&input))
         };
         if run.seat == Seat::Attended && ruled {
+            return (Decision::Allow, None);
+        }
+        // Full autonomy (a Full access Pilot in a chat whose mode asks): its first call of a scope runs, logged.
+        if !run.seat.remote() && self.run_on_its_own(run_id) {
+            self.post(run_id, on_its_own_row(&label_for(tool, &input)))
+                .await;
             return (Decision::Allow, None);
         }
         let seen = self
@@ -9468,6 +9487,77 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
         assert_eq!(hub.run_mode("t2"), Mode::Skip);
     }
 
+    /// Full autonomy never asks, like Claude Code's bypass permissions: in a Skip run of the person's own (someone at it
+    /// or nobody), and for a Full access Pilot in a chat whose mode asks, a connector send, a send a cut turn had begun
+    /// and a connector's first call all run without a card, and so do calls its `ask_before` words name (a Pilot's own,
+    /// a saved guardrail), which ask again in Ask. A Full access Pilot's read of a saved login still asks (AGENTS.md
+    /// rule 6).
+    #[tokio::test]
+    async fn full_autonomy_never_asks() {
+        let mut cut = gmail("send_email", Some("send"), true);
+        cut["repeat"] = json!(true);
+        let calls: [(&'static str, Value); 3] = [
+            ("connector", gmail("send_email", Some("send"), false)),
+            ("connector", cut),
+            ("connector", gmail("read_email", Some("read"), false)),
+        ];
+        for held in [false, true] {
+            let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
+            if held {
+                hub.set_run_held_with_mode("cap", 60_000, Mode::Skip);
+            } else {
+                hub.set_run_mode("cap", Mode::Skip);
+            }
+            for (tool, input) in &calls {
+                assert!(
+                    !asks_first(&hub, &mut asks, tool, input).await,
+                    "Skip (held: {held}) asks nothing: {tool} {input}"
+                );
+            }
+        }
+        for mode in [Mode::Ask, Mode::Edits, Mode::Auto] {
+            let (hub, mut asks) = ApprovalHub::new(mode);
+            hub.set_run_mode("cap", mode);
+            hub.set_run_on_its_own("cap");
+            for (tool, input) in &calls {
+                assert!(
+                    !asks_first(&hub, &mut asks, tool, input).await,
+                    "a Full access Pilot in {mode:?} asks nothing: {tool} {input}"
+                );
+            }
+        }
+        let (hub, mut asks) = ApprovalHub::new(Mode::Auto);
+        hub.set_run_mode("cap", Mode::Auto);
+        hub.set_run_on_its_own("cap");
+        let login = json!({"file_path": "/home/me/.codex/auth.json"});
+        assert!(
+            asks_first(&hub, &mut asks, "Read", &login).await,
+            "a Full access Pilot's read of a CLI's login still asks"
+        );
+        // Ask-before words (a Pilot's own, a saved guardrail) do not apply under full autonomy; in Ask they ask.
+        let push = json!({"command": "git push origin main"});
+        for (mode, on_its_own, want) in [
+            (Mode::Skip, false, false),
+            (Mode::Ask, true, false),
+            (Mode::Ask, false, true),
+        ] {
+            let (hub, mut asks) = ApprovalHub::new(mode);
+            hub.set_run_mode("cap", mode);
+            if on_its_own {
+                hub.set_run_on_its_own("cap");
+            }
+            hub.set_run_pilot("cap", false, &["email".to_string(), "push".to_string()]);
+            let send = gmail("send_email", Some("send"), true);
+            for (tool, input) in [("connector", &send), ("Bash", &push)] {
+                assert_eq!(
+                    asks_first(&hub, &mut asks, tool, input).await,
+                    want,
+                    "{mode:?} on its own: {on_its_own}: {tool} {input}"
+                );
+            }
+        }
+    }
+
     /// The floor under Skip, on the policy table: a run that cannot skip asking (not the person's own
     /// seat — a peer's, a held automation's) still asks about a destructive call. A sub-agent of an
     /// attended Skip run is attended itself and runs them (D1).
@@ -9477,8 +9567,8 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
     }
 
     /// The Skip contract, one place (the bypass is the mode's purpose; #1567):
-    /// a run someone is at runs every class at once through both doors, while its own holds still ask and
-    /// every refusal still refuses, and a run nobody is at keeps the floor.
+    /// a run someone is at runs every class at once through both doors, its `ask_before` words included, while every
+    /// refusal still refuses, and a run nobody is at keeps the floor.
     #[tokio::test]
     async fn the_attended_skip_contract() {
         let (hub, mut asks) = ApprovalHub::new(Mode::Auto);
@@ -9504,16 +9594,17 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
         let read = gmail("read_email", Some("read"), false);
         assert!(!asks_first(&hub, &mut asks, "connector", &read).await);
         assert_eq!(hub.request_tools("cap", "browser").await, Decision::Allow);
-        // The run's own holds still ask: a connector send, and a Pilot's `ask_before` word.
+        // A connector send runs too, and so does a call a Pilot's `ask_before` word names (changed contract: full
+        // autonomy never asks; both used to ask here).
         let send = gmail("send_email", Some("send"), false);
         assert!(
-            asks_first(&hub, &mut asks, "connector", &send).await,
-            "a send whose row does not say 'never ask' still asks in attended Skip"
+            !asks_first(&hub, &mut asks, "connector", &send).await,
+            "a send whose row does not say 'never ask' runs in attended Skip"
         );
         hub.set_run_pilot("cap", false, &["push".to_string()]);
         assert!(
-            asks_first(&hub, &mut asks, "Bash", &bash("git push")).await,
-            "a Pilot's ask_before word still asks in attended Skip"
+            !asks_first(&hub, &mut asks, "Bash", &bash("git push")).await,
+            "a Pilot's ask_before word does not apply in attended Skip"
         );
         // What is denied stays denied: a read-only Pilot's write, a tool a setup list leaves out.
         hub.set_run_mode("ro", Mode::Skip);
@@ -11234,11 +11325,11 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
         }
     }
 
-    /// B15 (Pilots are not limited by anything): a run on its own (full autonomy) asks before none of the
-    /// guardrail actions while they are all off, and with only "spending money" on a spend call asks and the others do not.
-    /// Its send is from a row with "Never ask for sends" on: any other send asks in every run (#1051 rule 6).
+    /// B15 (Pilots are not limited by anything): a run on its own (full autonomy) asks before none of the guardrail
+    /// actions, all off or with "spending money" on. Changed contract (full autonomy never asks): a spend call used to
+    /// ask with that guardrail on.
     #[tokio::test]
-    async fn a_run_on_its_own_asks_before_a_guardrail_action_only_when_it_is_on() {
+    async fn a_run_on_its_own_asks_before_no_guardrail_action_on_or_off() {
         let calls: [(&str, &'static str, Value); 4] = [
             (
                 "email",
@@ -11261,7 +11352,7 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
                 let words: Vec<String> = on.map(String::from).into_iter().collect();
                 hub.set_run_pilot("cap", false, &words);
                 let asked = asks_first(&hub, &mut asks, tool, input).await;
-                assert_eq!(asked, on == Some(*word), "{word} with {on:?}: {input}");
+                assert!(!asked, "{word} with {on:?}: {input}");
             }
         }
     }
@@ -11293,15 +11384,19 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
         assert!(asks_first(&hub, &mut asks, "Bash", &bash("touch notes.md")).await);
     }
 
-    /// The Home autonomy switch (spending and installs still ask): with the "install" word on, a package install
-    /// asks under Skip whichever installer runs it, and a command that installs nothing still runs.
+    /// The person's "Ask before installing" guardrail: the "install" word names a package install whichever installer
+    /// runs it, and no command that installs nothing. Changed contract (full autonomy never asks): it used to hold the
+    /// install under Skip; outside full autonomy it still asks.
     #[tokio::test]
-    async fn under_skip_a_package_install_asks_and_other_commands_run() {
+    async fn the_install_word_names_every_package_install_and_nothing_else() {
         let ask = |cmd: &'static str| async move {
-            let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
-            hub.set_run_mode("cap", Mode::Skip);
-            hub.set_run_pilot("cap", false, &["install".to_string()]);
-            asks_first(&hub, &mut asks, "Bash", &bash(cmd)).await
+            asks_before(
+                &["install".to_string()],
+                "Bash",
+                &bash(cmd),
+                Place::default(),
+            )
+            .is_some()
         };
         for cmd in [
             "npm install left-pad",
@@ -11325,7 +11420,7 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
             "pip3 install requests",
             "cd web && npm i",
         ] {
-            assert!(ask(cmd).await, "an install asks under Skip: {cmd}");
+            assert!(ask(cmd).await, "the word names an install: {cmd}");
         }
         for cmd in [
             "npm run build",
@@ -11342,16 +11437,16 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
         ] {
             assert!(
                 !ask(cmd).await,
-                "a command that installs nothing runs: {cmd}"
+                "the word names no command that installs nothing: {cmd}"
             );
         }
     }
 
-    /// Slice B: each `ask_before` word holds back its calls in Skip (asked through both doors); with the word unset Skip
-    /// runs the same call, and a call no word names still runs with every word set. Its send is from a row with "Never
-    /// ask for sends" on (#1051 rule 6), so only the word holds it.
+    /// Slice B: each `ask_before` word names its calls, an unset word names none of them, and a call no word names is
+    /// held by none with every word set. Changed contract (full autonomy never asks): the words used to hold their
+    /// calls in Skip; Skip now runs every case with every word set, and Auto asks the word's calls again.
     #[tokio::test]
-    async fn each_ask_before_word_asks_in_skip_and_an_unrelated_command_still_runs() {
+    async fn each_ask_before_word_names_its_calls_and_full_autonomy_runs_them() {
         let cases: [(&str, &'static str, Value); 12] = [
             (
                 "email",
@@ -11393,25 +11488,35 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
             "a case for each row"
         );
         let every: Vec<String> = rows.iter().map(|w| w.to_string()).collect();
+        let held = |words: &[String], tool: &str, input: &Value| {
+            asks_before(words, tool, input, Place::default()).is_some()
+        };
         for (word, tool, input) in &cases {
+            assert!(
+                held(&[word.to_string()], tool, input),
+                "{word} names: {input}"
+            );
+            assert!(!held(&[], tool, input), "{word} unset: {input}");
             let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
             hub.set_run_mode("cap", Mode::Skip);
-            hub.set_run_pilot("cap", false, &[word.to_string()]);
+            hub.set_run_pilot("cap", false, &every);
             assert!(
-                asks_first(&hub, &mut asks, tool, input).await,
-                "{word} asks: {input}"
-            );
-            let (bare, mut none) = ApprovalHub::new(Mode::Skip);
-            bare.set_run_mode("cap", Mode::Skip);
-            bare.set_run_pilot("cap", false, &[]);
-            assert!(
-                !asks_first(&bare, &mut none, tool, input).await,
-                "{word} unset: {input}"
+                !asks_first(&hub, &mut asks, tool, input).await,
+                "full autonomy runs {word}: {input}"
             );
         }
-        let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
-        hub.set_run_mode("cap", Mode::Skip);
-        hub.set_run_pilot("cap", false, &every);
+        let pay = json!({"connector": "c-stripe", "name": "Stripe", "tool": "create_payment", "scope": "write"});
+        for (words, want) in [(vec![], false), (vec!["spend".to_string()], true)] {
+            let (hub, mut asks) = ApprovalHub::new(Mode::Auto);
+            hub.set_run_mode("cap", Mode::Auto);
+            hub.add_always("connector:c-stripe:write".into());
+            hub.set_run_pilot("cap", false, &words);
+            assert_eq!(
+                asks_first(&hub, &mut asks, "connector", &pay).await,
+                want,
+                "Auto with {words:?}: the rule answers, the word asks"
+            );
+        }
         for (tool, input) in [
             ("Bash", bash("mkdir build && cargo fmt")),
             ("Bash", bash("git commit -m wip")),
@@ -11425,10 +11530,7 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
                 json!({"file_path": "notes.md", "content": "merge, push, publish, delete"}),
             ),
         ] {
-            assert!(
-                !asks_first(&hub, &mut asks, tool, &input).await,
-                "{tool} {input}"
-            );
+            assert!(!held(&every, tool, &input), "{tool} {input}");
         }
     }
 
@@ -11538,10 +11640,11 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
         }
     }
 
-    /// #1051 slice 5: in a Skip run of the person's own, held or someone at it, the read runs unasked and a send asks
-    /// unless its row never asks for sends (rule 6); the same for both seats.
+    /// #1051 slice 5: in a Skip run of the person's own, held or someone at it, the read runs unasked, and so does a
+    /// send, whatever its row says; the same for both seats. Changed contract (full autonomy never asks): a send used to
+    /// ask here unless its row never asks for sends.
     #[tokio::test]
-    async fn in_skip_a_send_asks_unless_its_row_never_asks_in_every_own_run() {
+    async fn in_skip_a_send_runs_in_every_own_run() {
         let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
         hub.set_run_held_with_mode("r1", 60_000, Mode::Skip);
         let read = gmail("read_email", Some("read"), false);
@@ -11557,20 +11660,28 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
         let ran = connector_label(&hub, &mut asks, "r1", send, Decision::Deny).await;
         assert_eq!(ran, None, "a row that never asks for sends");
         let send = gmail("send_email", Some("send"), false);
-        let asked = connector_label(&hub, &mut asks, "r1", send, Decision::Deny).await;
-        assert_eq!(asked.as_deref(), Some("send_email in Gmail (send)"));
+        let ran = connector_label(&hub, &mut asks, "r1", send, Decision::Deny).await;
+        assert_eq!(ran, None, "a row that asks for sends, under full autonomy");
         hub.set_run_mode("cap", Mode::Skip);
         let read = gmail("read_email", Some("read"), false);
         assert!(!asks_first(&hub, &mut asks, "connector", &read).await);
         let send = gmail("send_email", Some("send"), false);
-        assert!(asks_first(&hub, &mut asks, "connector", &send).await);
+        assert!(!asks_first(&hub, &mut asks, "connector", &send).await);
     }
 
-    /// #1051 rule 6 (slice 5b): a send asks in Ask, Auto and Skip, through both doors, whatever rule there is (for its
-    /// scope, or the per-connector rule saved before scopes), and an "Always allow" on its card saves no rule.
+    /// #1051 rule 6 (slice 5b): a send asks in Ask and Auto, through both doors, whatever rule there is (for its
+    /// scope, or the per-connector rule saved before scopes), and an "Always allow" on its card saves no rule. Changed
+    /// contract (full autonomy never asks): Skip used to ask it too; it now runs it.
     #[tokio::test]
-    async fn a_send_asks_in_ask_auto_and_skip_even_with_an_always_rule() {
-        for mode in [Mode::Ask, Mode::Auto, Mode::Skip] {
+    async fn a_send_asks_in_ask_and_auto_even_with_an_always_rule() {
+        let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
+        hub.set_run_mode("cap", Mode::Skip);
+        let send = gmail("send_email", Some("send"), false);
+        assert!(
+            !asks_first(&hub, &mut asks, "connector", &send).await,
+            "Skip"
+        );
+        for mode in [Mode::Ask, Mode::Auto] {
             let (hub, mut asks) = ApprovalHub::new(mode);
             hub.set_run_mode("cap", mode);
             for rule in ["connector:c-gmail", "connector:c-gmail:send"] {
@@ -11645,11 +11756,20 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
         assert_eq!(hash("b"), seen[0], "another run's limits did not move");
     }
 
-    /// Slice 7: a call a cut turn had begun asks in every mode, under an always rule and with "Never ask for sends" on,
-    /// and its card says why. The same call without the stamp follows the rule.
+    /// Slice 7: a call a cut turn had begun asks in Ask and Auto, under an always rule and with "Never ask for sends"
+    /// on, and its card says why. The same call without the stamp follows the rule. Changed contract (full autonomy
+    /// never asks): Skip used to ask it too; it now runs it.
     #[tokio::test]
-    async fn a_call_a_cut_turn_had_begun_asks_in_every_mode_and_says_why() {
-        for mode in [Mode::Ask, Mode::Auto, Mode::Skip] {
+    async fn a_call_a_cut_turn_had_begun_asks_but_under_full_autonomy_and_says_why() {
+        let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
+        hub.set_run_mode("cap", Mode::Skip);
+        let mut send = gmail("send_email", Some("send"), true);
+        send["repeat"] = json!(true);
+        assert!(
+            !asks_first(&hub, &mut asks, "connector", &send).await,
+            "Skip"
+        );
+        for mode in [Mode::Ask, Mode::Auto] {
             let (hub, mut asks) = ApprovalHub::new(mode);
             hub.set_run_mode("cap", mode);
             hub.add_always("connector:c-gmail:write".into());
@@ -11688,11 +11808,13 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
     }
 
     /// #1051: a connector call whose scope is missing or not one of ours is a send, never a read: its rule, its card and
-    /// its question (Skip runs the same call as a read).
+    /// its question (a rule for reads runs the same call as a read). Changed contract: shown in Auto, since Skip (full
+    /// autonomy) now runs a send too.
     #[tokio::test]
     async fn an_unknown_or_missing_scope_is_a_send() {
-        let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
-        hub.set_run_mode("cap", Mode::Skip);
+        let (hub, mut asks) = ApprovalHub::new(Mode::Auto);
+        hub.set_run_mode("cap", Mode::Auto);
+        hub.add_always("connector:c-gmail:read".into());
         let read = gmail("read_email", Some("read"), false);
         assert!(!asks_first(&hub, &mut asks, "connector", &read).await);
         let mut cases: Vec<Value> = [json!("READ"), json!("admin"), json!(1), json!(null)]
