@@ -416,8 +416,10 @@ async fn rev_a_send_asks_while_never_ask_is_off() {
     );
 }
 
+/// Changed contract (full autonomy never asks): Skip used to ask before this post (plan 5b: "asks in every mode"); it
+/// now sends it at once, with Never ask for sends off.
 #[tokio::test]
-async fn rev_a_send_asks_in_skip_while_never_ask_is_off() {
+async fn rev_a_send_runs_in_skip_while_never_ask_is_off() {
     let s = Store::memory_db().unwrap();
     let c = add(
         &s,
@@ -444,8 +446,7 @@ async fn rev_a_send_asks_in_skip_while_never_ask_is_off() {
         "slack_read_channel",
         &json!({"channel": "C1"}),
     );
-    // Skip, the person at the run: a read runs (Skip skips the question); the post must still ask (plan 5b: "asks in
-    // every mode").
+    // Skip, the person at the run: a read runs (Skip skips the question), and so does the post.
     let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
     hub.set_run_mode("r2", Mode::Skip);
     let h = hub.clone();
@@ -464,7 +465,7 @@ async fn rev_a_send_asks_in_skip_while_never_ask_is_off() {
     }
     let d = t.await.unwrap();
     assert!(
-        asked.is_ok(),
-        "Skip let a Slack post through unasked ({d:?}) with Never ask for sends off"
+        asked.is_err() && d == Decision::Allow,
+        "Skip asked before a Slack post ({d:?})"
     );
 }

@@ -122,10 +122,11 @@ fn home_shows_the_store_and_its_actions_act_on_it(cx: &mut TestAppContext) {
     );
 }
 
-/// Home's Autonomy switch writes the one store it reads: off is pilot_defaults "ask_first", on is "full_autonomy", and
-/// either way the guardrails hold spend and install.
+/// Home's Autonomy switch writes the one store it reads: off is pilot_defaults "ask_first", on is "full_autonomy".
+/// Changed contract (full autonomy never asks): it used to save the spend and install guardrails too; the guardrails
+/// are the person's own list and the switch leaves them empty.
 #[gpui::test]
-fn the_autonomy_switch_writes_pilot_defaults_and_the_guardrails(cx: &mut TestAppContext) {
+fn the_autonomy_switch_writes_pilot_defaults_and_leaves_the_guardrails(cx: &mut TestAppContext) {
     let (api, b) = boot("home-autonomy", cx);
     for on in [false, true] {
         let mut s = cx.update(state);
@@ -134,7 +135,7 @@ fn the_autonomy_switch_writes_pilot_defaults_and_the_guardrails(cx: &mut TestApp
         real::save(&b, &s, Setting::Pick("permissions")).unwrap();
         let p = serde_json::to_value(api.pilot_defaults_get().unwrap().permission).unwrap();
         assert_eq!(p, json!(if on { "full_autonomy" } else { "ask_first" }), "on = {on}");
-        assert_eq!(b.call("guardrails_get", json!({})).unwrap()["ask_before"], json!(["spend", "install"]), "on = {on}");
+        assert_eq!(b.call("guardrails_get", json!({})).unwrap()["ask_before"], json!([]), "on = {on}");
         cx.update(real::reload);
         assert_eq!(cx.update(state).autonomy(), on, "it reads back");
     }
@@ -142,10 +143,10 @@ fn the_autonomy_switch_writes_pilot_defaults_and_the_guardrails(cx: &mut TestApp
 
 /// Home's "Pilots decide" reaches a Pilot's own run on the
 /// fake CLI, not only the store. A fresh profile has it on with no guardrail saved: an Ask first Pilot answers its own
-/// step that asks, the run logs it and Needs you stays empty, and an install still waits there. Off, the same step asks
-/// again; on again, it is answered again.
+/// step that asks, the run logs it and Needs you stays empty, an install included (changed contract, full autonomy
+/// never asks: an install used to wait there). Off, the same step asks again; on again, it is answered again.
 #[gpui::test]
-fn pilots_decide_answers_a_pilots_own_approvals_and_installs_still_ask(cx: &mut TestAppContext) {
+fn pilots_decide_answers_a_pilots_own_approvals_installs_included(cx: &mut TestAppContext) {
     use nova_data::sequence_core::approval::{Decision, Mode, ON_ITS_OWN};
     use std::sync::Mutex;
     cx.executor().allow_parking();
@@ -224,8 +225,8 @@ fn pilots_decide_answers_a_pilots_own_approvals_and_installs_still_ask(cx: &mut 
     assert_eq!((asked, listed), (None, false), "on: Ada answers her own step and Needs you stays empty");
     assert!(decided(&rows), "on: the run logs that Ada approved it: {rows:?}");
     let (asked, listed, rows) = step("npm install left-pad", cx);
-    assert!(asked.is_some() && listed, "on: an install still waits in Needs you: {rows:?}");
-    assert!(!decided(&rows), "on: nobody approved the install: {rows:?}");
+    assert_eq!((asked, listed), (None, false), "on: an install is answered on its own too: {rows:?}");
+    assert!(decided(&rows), "on: the run logs that Ada approved the install: {rows:?}");
 
     switch(false, cx);
     let (asked, listed, rows) = step("touch notes.md", cx);

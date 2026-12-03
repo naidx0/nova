@@ -924,8 +924,9 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
     }
     tools_card = tools_card.child(super::ui::add_row("ws-connect-tool", CONNECT_TOOL, super::go("tools"), window, cx));
 
-    // The guardrails are one global set: Main draws them under its Defaults, as it draws Permissions.
-    let guards = is_main.then(|| super::guardrails::card(cx));
+    // The guardrails are one global set: Main draws them under its Defaults, as it draws Permissions, unless every
+    // Pilot is on Full access, where they never apply.
+    let guards = (is_main && super::guardrails::shown(cx)).then(|| super::guardrails::card(cx));
     let right = div()
         .debug_selector(|| "ws-detail".into())
         .flex_1()
@@ -1061,6 +1062,7 @@ mod tests {
 
     /// The workspace controls: Main's page holds the guardrails ("Ask before") beside Permissions and the spend
     /// limit; a switch saves the store's set, the same one Needs you's Controls card edits. Another workspace draws none.
+    /// While every Pilot is on Full access (a fresh profile), which never asks, Main draws none either.
     #[gpui::test]
     fn mains_settings_hold_the_guardrails_and_a_switch_saves_them(cx: &mut TestAppContext) {
         let (vcx, ids) = on_store(cx, "ws-guardrails", &["Studio"]);
@@ -1070,6 +1072,17 @@ mod tests {
         vcx.update(|w, cx| super::super::navigate(Route::SettingsPage(format!("workspaces/{MAIN}").into()), w, cx));
         vcx.run_until_parked();
         vcx.update(|w, cx| w.draw(cx).clear(cx));
+        assert!(vcx.debug_bounds("ws-detail").is_some() && vcx.debug_bounds("ws-guardrails").is_none(), "Full access: no guardrails");
+        vcx.update(|_, cx| {
+            let api = nova_data::api(cx).unwrap();
+            let mut d = api.pilot_defaults_get().unwrap();
+            d.permission = Some(nova_data::sequence_core::pilots::Permission::AskFirst);
+            api.pilot_defaults_set(&d).unwrap();
+        });
+        vcx.update(|w, cx| {
+            w.refresh();
+            w.draw(cx).clear(cx);
+        });
         assert!(vcx.debug_bounds("ws-guardrails").is_some(), "Main draws the guardrails");
         assert!(!asked(vcx).contains(&"spend".to_string()), "control: spending does not ask yet");
         click(vcx, "ws-guardrail-1");

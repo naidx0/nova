@@ -173,30 +173,30 @@ async fn held_and_declining_runs_in_skip_still_refuse_computer_use() {
     );
 }
 
-/// With the "install" guardrail on under Skip, a compound command that combines a delete with a
-/// package install (`rm -rf node_modules && npm install`) classifies as Destructive and must still
-/// ask, never slip through Skip unasked.
+/// With the "install" guardrail on, a compound command that combines a delete with a package install
+/// (`rm -rf node_modules && npm install`) classifies as Destructive: Auto asks it, and Skip (full autonomy, which never
+/// asks) runs it. Changed contract: the guardrail used to hold it under Skip too.
 #[tokio::test]
-async fn install_guard_word_holds_a_compound_destructive_install_under_skip() {
-    let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
-    hub.set_run_mode("cap", Mode::Skip);
+async fn install_guard_word_and_a_compound_destructive_install_ask_in_auto_and_run_under_skip() {
+    let compound = || json!({ "command": "rm -rf node_modules && npm install left-pad" });
+    let (hub, mut asks) = ApprovalHub::new(Mode::Auto);
+    hub.set_run_mode("cap", Mode::Auto);
     hub.set_run_pilot("cap", false, &["install".into()]);
     let h = hub.clone();
-    let call = tokio::spawn(async move {
-        h.request(
-            "cap",
-            "Bash",
-            json!({ "command": "rm -rf node_modules && npm install left-pad" }),
-        )
-        .await
-    });
+    let call = tokio::spawn(async move { h.request("cap", "Bash", compound()).await });
     let q = tokio::time::timeout(Duration::from_secs(2), asks.recv())
         .await
-        .expect("compound destructive install must ask under Skip when install guardrail is on")
+        .expect("a compound destructive install asks in Auto")
         .unwrap();
     assert!(hub.respond(&q.id, Decision::Deny));
     assert_eq!(call.await.unwrap(), Decision::Deny);
-    // Negative control: a delete without install still runs under Skip when only "install" is on.
+    let (hub, _asks) = ApprovalHub::new(Mode::Skip);
+    hub.set_run_mode("cap", Mode::Skip);
+    hub.set_run_pilot("cap", false, &["install".into()]);
+    assert_eq!(
+        hub.request("cap", "Bash", compound()).await,
+        Decision::Allow
+    );
     assert_eq!(
         hub.request("cap", "Bash", json!({ "command": "rm -rf build" }))
             .await,

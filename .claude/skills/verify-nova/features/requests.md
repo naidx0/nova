@@ -27,10 +27,11 @@ Preconditions:
 - `connect claude`, `pilot Bo ask_first` (seed): a Pilot whose own permission is Ask first.
 - `work bo Add left-pad | ASK Bash npm install left-pad` (seed): Bo starts a chat of its own in the world's `work/`
   folder; the fake asks to run `npm install left-pad` with Bash.
-- The ask must be an install (or spending). A fresh world has Home's "Pilots decide" on, and while it is on every
-  Pilot's run approves a plain command on its own whatever its own permission, logging "approved on its own"
-  (`apply_setup` and `PILOTS_DECIDE_ASKS` in `crates/seq-shell/src/live.rs`). A plain command such as `touch notes.md`
-  never reaches Needs you, the run ends at once and `wait sb-working` times out.
+- Home's "Pilots decide" off: `open home`, `wait home-autonomy`, `click home-autonomy`, `wait 500`. A fresh world has
+  it on, and while it is on every Pilot is on full autonomy: its run approves every step on its own whatever its own
+  permission, logging "approved on its own", and saved guardrails do not apply (`apply_setup` in
+  `crates/seq-shell/src/live.rs`). Nothing waits then, so Home keeps the switch beside its quiet line. With it on the
+  install never reaches Needs you, the run ends at once and `wait sb-working` times out.
 
 - **Running.** `wait sb-working`, `wait 4000`. The sidebar's foot shows the working line.
 - **Home.** `open home`, `wait home-needs`, `wait 300`, `shot 01-home-needs-light`, `theme dark`, `wait 300`,
@@ -44,6 +45,11 @@ Preconditions:
 - **Whole journey.** `run .claude/skills/verify-nova/scripts/requests.txt --run req-1`: exit 0, four shots (Windows 11,
   2026-12-02: Home's card reads Bo, Bash: npm install left-pad, with Allow, Deny and Later; the sidebar foot says 1
   needs you).
+
+- **Both modes.** `run .claude/skills/verify-nova/scripts/autonomy.txt --run auto-1`: exit 0, twelve shots. With the
+  switch off, Ada (Full access) pushes with no card and only Bo (Ask first) waits in Needs you; Ada's page has no
+  "Always ask before" line, Bo's does; Main's "Ask before" card shows only once the switch is off. Settings opens as a
+  sheet over Home: `key escape` closes it before the next Home click.
 
 ## Gotchas
 
