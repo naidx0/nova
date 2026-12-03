@@ -25,6 +25,7 @@ use seq_peer::id::KeyId;
 use seq_peer::stream::is_boundary;
 use seq_peer::transport::{LinkEvent, Transport, Wake};
 use sequence_core::envapi::{self, EnvShell, Here, Roots, ShellApproval};
+use sequence_core::store::ThreadStatus;
 use sequence_core::{AgentEvent, Store};
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap, VecDeque};
@@ -498,7 +499,7 @@ impl Viewing {
                 let Some(copy) = s.thread_with_uid(&t.uid).ok().flatten() else {
                     continue;
                 };
-                let busy = matches!(t.status.as_str(), "running" | "queued" | "waiting");
+                let busy = ThreadStatus::parse(&t.status).is_some_and(ThreadStatus::is_working);
                 match (sh.up, busy) {
                     (true, _) => {
                         seen.status.insert(copy, t.status.clone());
