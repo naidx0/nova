@@ -11,8 +11,9 @@ use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Map, Value};
 
 /// The keys an agent changes only with the person's yes on a card, whatever its own permission.
-pub const ASK_FIRST: [&str; 10] = [
+pub const ASK_FIRST: [&str; 11] = [
     "permission",
+    "rules",
     "sandbox",
     "daily_spend_limit",
     "tools_enabled",
@@ -537,6 +538,8 @@ mod tests {
                 "permission",
                 "daily_spend_limit",
                 "tools_enabled",
+                // A workspace's rules widen or hold what runs: a Pilot never changes them without a yes.
+                "rules",
                 "source_control_hosts",
                 "commit_writing",
                 "writing_instructions",

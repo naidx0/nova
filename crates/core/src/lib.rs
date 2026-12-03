@@ -116,6 +116,7 @@ pub mod whereami;
 pub mod workspace_md;
 pub mod workspace_metrics;
 pub mod workspace_policy;
+pub mod workspace_rules;
 pub mod workspaces;
 pub mod worktree;
 pub mod writing;
