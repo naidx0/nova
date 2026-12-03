@@ -11,6 +11,7 @@ use sequence_core::pilot_morning::Morning;
 use sequence_core::pilots::{Paused, PilotDefaults, PilotState, PilotStatus, PilotsWatch};
 use sequence_core::slash::{self, Aside, Slash, SlashCommand};
 use sequence_core::store::ThreadStatus;
+use sequence_core::teamfile::{self, Imported, Plan};
 use sequence_core::teammates::{Draft, Teammate};
 use sequence_core::turnqueue::{QueueItem, Retry, TurnNext};
 use sequence_core::unread::{Replies, Unread};
@@ -186,6 +187,61 @@ impl Api {
         folder: &std::path::Path,
     ) -> C<sequence_core::chatapi::Exported> {
         sequence_core::chatapi::pilot_export(&self.store.lock().unwrap(), id, folder)
+    }
+
+    /// Settings > Pilots, Export team: this profile's team file at `path`, named for the file, written whole through
+    /// `<path>.part`. `home` is the profile's home folder, which no field may hold. Errors are the core's sentence.
+    pub fn team_export(
+        &self,
+        path: &std::path::Path,
+        home: &std::path::Path,
+    ) -> Result<(), String> {
+        let file = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let name = file.strip_suffix(teamfile::EXTENSION).unwrap_or(&file);
+        let text = self.store.lock().unwrap().team_export(name, Some(home))?;
+        let part = path.with_file_name(format!("{file}.part"));
+        let wrote = std::fs::write(&part, text).and_then(|()| std::fs::rename(&part, path));
+        wrote.map_err(|e| {
+            let _ = std::fs::remove_file(&part);
+            e.to_string()
+        })
+    }
+
+    /// Settings > Pilots, Import team: what importing the file at `path` would do, writing nothing. The file's size is
+    /// checked before it is read, and a file that is not UTF-8 is not a team file.
+    pub fn team_plan(
+        &self,
+        path: &std::path::Path,
+        home: &std::path::Path,
+    ) -> Result<Plan, String> {
+        use std::io::Read;
+        let f = std::fs::File::open(path).map_err(|_| teamfile::say::NOT_A_TEAM.to_string())?;
+        if f.metadata().map_err(|e| e.to_string())?.len() > teamfile::MAX_BYTES as u64 {
+            return Err(teamfile::say::TOO_BIG.into());
+        }
+        let mut bytes = vec![];
+        f.take(teamfile::MAX_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        let text = String::from_utf8(bytes).map_err(|_| teamfile::say::NOT_A_TEAM.to_string())?;
+        let file = teamfile::read(&text)?;
+        self.store.lock().unwrap().team_plan(&file, Some(home))
+    }
+
+    /// Import the plan the person confirmed, the same value the sheet showed: all of it or nothing.
+    pub fn team_import(
+        &self,
+        plan: &Plan,
+        home: &std::path::Path,
+        person: &str,
+    ) -> Result<Imported, String> {
+        self.store
+            .lock()
+            .unwrap()
+            .team_import(plan, Some(home), person)
     }
 
     /// The "Own computer" Bot card's live screen (native/scenes `chat/bot_cards`): the newest frame

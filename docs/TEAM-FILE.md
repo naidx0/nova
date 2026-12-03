@@ -3,8 +3,10 @@
 A team file holds a person's Pilots, the channels they are in and their routines, so the set can be handed to someone
 else or to another profile. The core writes and reads one (`crates/core/src/teamfile.rs`): export writes
 `<team name>.nova-team.json`; import reads one, makes a plan that lists every Pilot with its instructions and the name it
-will get, and writes only when the plan is confirmed. **Export team and Import team are not in the app yet**: no screen,
-command or menu reaches this code until the next change adds them to Settings > Pilots.
+will get, and writes only when the plan is confirmed. The app's calls are `Api::team_export` (writes `<file>.part`,
+then renames it; the team is named for the file), `Api::team_plan` (sizes the file before reading it; a file that is
+not UTF-8 is not a team file) and `Api::team_import` (the plan it is handed, or nothing). **Export team and Import team
+are not in the app yet**: no screen reaches these calls until the next change adds them to Settings > Pilots.
 
 ## The file
 

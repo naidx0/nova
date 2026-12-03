@@ -56,3 +56,6 @@ mod ssh_config;
 
 #[path = "subscription.rs"]
 mod subscription;
+
+#[path = "team_file.rs"]
+mod team_file;

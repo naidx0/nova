@@ -311,7 +311,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-shell/src/canvas.rs` | Canvas commands: a project's items in order, add, remove, reorder |
 | `crates/seq-shell/src/capture.rs` | screenshot settings: chords, the hidden-window list, masking and cropping a picture (the hotkey and the grab are the shell's) |
 | `crates/seq-shell/src/catalog.rs` | the shipped plugin catalog: `{id, name, url, note}` entries `plugin_preview`/`plugin_install` resolve, `Api::plugin_catalog` lists them for the picker |
-| `crates/seq-shell/src/chat.rs` | the Pilots chat commands on Api (pilots, the "Takes initiative" card's `pilot_morning`, the "Own computer" card's `computer_frame`, unread and replies, goals, the turn queue, slash commands, retry and resume) and their change events |
+| `crates/seq-shell/src/chat.rs` | the Pilots chat commands on Api (pilots, the "Takes initiative" card's `pilot_morning`, the "Own computer" card's `computer_frame`, unread and replies, goals, the turn queue, slash commands, retry and resume, Export team and Import team's file) and their change events |
 | `crates/seq-shell/src/check_fix.rs` | a team check that fails at settle goes back to the agent as its next turn, at most FIX_TURNS in a row |
 | `crates/seq-shell/src/cli_job.rs` | the CLI update job: runs seq-clis updates in the background and emits events |
 | `crates/seq-shell/src/commands.rs` | the app's commands with no screen module of their own: threads, chats, projects, memory, approvals and Stop, failover, worktrees, automations, `run_agent` |

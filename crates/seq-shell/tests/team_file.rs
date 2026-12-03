@@ -1,0 +1,245 @@
+//! Export team and Import team's calls (docs/TEAM-FILE.md): the file is written through a `.part` and renamed, a file
+//! is sized before it is read, and every refusal is the core's sentence with nothing written. An in-memory store and a
+//! folder each test owns; every key below is an obviously fake test value.
+
+use seq_shell::Api;
+use sequence_core::approval::{ApprovalHub, Mode};
+use sequence_core::teamfile::{self, say};
+use sequence_core::teammates::Draft;
+use serde_json::json;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+const FAKE_KEY: &str = "sk-test-0000000000000000";
+
+fn api() -> Api {
+    let (hub, _) = ApprovalHub::new(Mode::Ask);
+    Api {
+        store: Arc::new(Mutex::new(sequence_core::Store::memory_db().unwrap())),
+        trace_db_path: None,
+        hub,
+        socket: PathBuf::new(),
+        runs: Arc::default(),
+        events: Arc::new(seq_shell::NoEvents),
+        live: Default::default(),
+    }
+}
+
+/// A folder the test owns, gone when the test ends.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(tag: &str) -> Self {
+        let p = std::env::temp_dir().join(format!("seq-team-file-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        Folder(p)
+    }
+
+    fn names(&self) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(&self.0)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn pilot(api: &Api, name: &str) -> String {
+    api.pilot_create(&Draft {
+        name: name.into(),
+        agent: "claude".into(),
+        ..Default::default()
+    })
+    .unwrap()
+    .id
+}
+
+fn pilots(api: &Api) -> Vec<String> {
+    let mut v: Vec<String> = api
+        .store
+        .lock()
+        .unwrap()
+        .teammates()
+        .unwrap()
+        .into_iter()
+        .map(|t| t.name)
+        .collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn export_writes_one_file_named_for_the_team_and_no_part() {
+    let api = api();
+    pilot(&api, "Scout");
+    let dir = Folder::new("export");
+    let path = dir.0.join("Studio.nova-team.json");
+    api.team_export(&path, &dir.0).unwrap();
+    assert_eq!(
+        dir.names(),
+        ["Studio.nova-team.json"],
+        "the file alone, its .part renamed"
+    );
+    let file = teamfile::read(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(
+        (file.name.as_str(), file.pilots.len()),
+        ("Studio", 1),
+        "named for the file, with the Pilot"
+    );
+    // An older file of that name is replaced whole.
+    std::fs::write(&path, "old").unwrap();
+    api.team_export(&path, &dir.0).unwrap();
+    assert!(teamfile::read(&std::fs::read_to_string(&path).unwrap()).is_ok());
+    assert_eq!(dir.names(), ["Studio.nova-team.json"]);
+}
+
+#[test]
+fn a_refused_export_says_the_cores_sentence_and_leaves_no_file_and_no_part() {
+    let api = api();
+    let id = pilot(&api, "Scout");
+    let dir = Folder::new("export-refused");
+    let path = dir.0.join("Studio.nova-team.json");
+    api.pilot_set(&id, &json!({ "instructions": format!("Use {FAKE_KEY}.") }))
+        .unwrap();
+    assert_eq!(
+        api.team_export(&path, &dir.0),
+        Err(say::key("Scout's instructions"))
+    );
+    assert!(
+        dir.names().is_empty(),
+        "no file and no .part: {:?}",
+        dir.names()
+    );
+    // The profile's own home folder is caught because the call passes it.
+    let home = dir.0.join("home");
+    std::fs::create_dir(&home).unwrap();
+    api.pilot_set(
+        &id,
+        &json!({ "instructions": format!("Notes live in {}/notes.", home.display()) }),
+    )
+    .unwrap();
+    assert_eq!(
+        api.team_export(&path, &home),
+        Err(say::home("Scout's instructions"))
+    );
+    assert_eq!(dir.names(), ["home"], "still no file and no .part");
+    // Control: the same team with a clean instruction exports.
+    api.pilot_set(&id, &json!({ "instructions": "Cite every claim." }))
+        .unwrap();
+    api.team_export(&path, &home).unwrap();
+    assert_eq!(dir.names(), ["Studio.nova-team.json", "home"]);
+}
+
+#[test]
+fn an_export_that_cannot_be_written_leaves_no_part() {
+    let api = api();
+    pilot(&api, "Scout");
+    let dir = Folder::new("export-unwritable");
+    let path = dir.0.join("Studio.nova-team.json");
+    std::fs::create_dir(&path).unwrap();
+    assert!(
+        api.team_export(&path, &dir.0).is_err(),
+        "a folder in the way"
+    );
+    assert_eq!(dir.names(), ["Studio.nova-team.json"], "the .part is gone");
+}
+
+#[test]
+fn a_refused_file_says_the_cores_sentence_and_writes_nothing() {
+    let api = api();
+    pilot(&api, "Scout");
+    let dir = Folder::new("plan-refused");
+    let one = |extra: serde_json::Value| {
+        let mut p = json!({ "name": "Ana", "agent": "claude" });
+        p.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        json!({ "nova_team": 1, "name": "Studio", "pilots": [p] }).to_string()
+    };
+    let file = |name: &str, bytes: &[u8]| {
+        let p = dir.0.join(name);
+        std::fs::write(&p, bytes).unwrap();
+        p
+    };
+    let cases = [
+        (
+            file(
+                "key.nova-team.json",
+                one(json!({ "instructions": format!("Use {FAKE_KEY}.") })).as_bytes(),
+            ),
+            say::key("Ana's instructions"),
+        ),
+        (
+            file(
+                "command.nova-team.json",
+                one(json!({ "command": "rm" })).as_bytes(),
+            ),
+            say::runnable("command"),
+        ),
+        (
+            file(
+                "latin.nova-team.json",
+                b"{\"nova_team\":1,\"name\":\"Caf\xe9\",\"pilots\":[]}",
+            ),
+            say::NOT_A_TEAM.to_string(),
+        ),
+        (
+            dir.0.join("missing.nova-team.json"),
+            say::NOT_A_TEAM.to_string(),
+        ),
+    ];
+    // One byte over the limit (sparse): refused by its size.
+    let huge = dir.0.join("huge.nova-team.json");
+    std::fs::File::create(&huge)
+        .unwrap()
+        .set_len(teamfile::MAX_BYTES as u64 + 1)
+        .unwrap();
+    let before = pilots(&api);
+    for (path, sentence) in cases
+        .iter()
+        .chain([(huge, say::TOO_BIG.to_string())].iter())
+    {
+        assert_eq!(
+            api.team_plan(path, &dir.0).map(|_| ()),
+            Err(sentence.clone()),
+            "{path:?}"
+        );
+    }
+    assert_eq!(pilots(&api), before, "nothing written");
+    // Control: the same Pilot with nothing wrong plans.
+    let good = file("good.nova-team.json", one(json!({})).as_bytes());
+    assert_eq!(api.team_plan(&good, &dir.0).unwrap().pilots[0].name, "Ana");
+}
+
+#[test]
+fn import_writes_the_plan_it_is_handed_and_nothing_when_the_profile_changed() {
+    let api = api();
+    pilot(&api, "Scout");
+    let dir = Folder::new("import");
+    let path = dir.0.join("Studio.nova-team.json");
+    std::fs::write(&path, json!({ "nova_team": 1, "name": "Studio", "pilots": [{ "name": "Scout", "agent": "claude" }, { "name": "Bo", "agent": "claude" }] }).to_string()).unwrap();
+    let plan = api.team_plan(&path, &dir.0).unwrap();
+    // The file changes on disk after the plan was made: the plan, not the file, is imported.
+    std::fs::write(&path, json!({ "nova_team": 1, "name": "Studio", "pilots": [{ "name": "Zed", "agent": "claude" }] }).to_string()).unwrap();
+    api.team_import(&plan, &dir.0, "Jordan Lee").unwrap();
+    assert_eq!(
+        pilots(&api),
+        ["Bo", "Scout", "Scout-2"],
+        "the plan's two Pilots, Scout renamed; never Zed"
+    );
+    // The same plan again: the profile now has Scout-2 and Bo, so the names it showed are not the ones it would get.
+    let now = pilots(&api);
+    assert_eq!(
+        api.team_import(&plan, &dir.0, "Jordan Lee").map(|_| ()),
+        Err(say::CHANGED.to_string())
+    );
+    assert_eq!(pilots(&api), now, "nothing written");
+}
