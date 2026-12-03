@@ -30,10 +30,18 @@ const HANDED_AT: Placement = Placement::new(Edge::Bottom, Align::Center).gap(sp_
 /// A divider: the model the thread ran on, the one it runs on now, and what the new agent was handed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Switch {
-    pub from: SharedString,
-    pub to: SharedString,
+    pub from: Side,
+    pub to: Side,
     /// `None`: the same agent on another model.
     pub handed: Option<Handed>,
+}
+
+impl Switch {
+    /// Both sides' names, read when drawn: stored rows are built off the window's thread, where the models an agent
+    /// reported are not known.
+    pub fn names(&self) -> (SharedString, SharedString) {
+        (name(&self.from, &self.to), name(&self.to, &self.from))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -51,7 +59,9 @@ fn name(side: &Side, other: &Side) -> SharedString {
     let model = if side.model.is_empty() {
         nova_data::sequence_core::failover::agent_label(&side.agent).into()
     } else {
-        crate::pages::foundations::model_menu::model_label(&side.model).unwrap_or_else(|| side.model.clone().into())
+        let named = crate::pages::foundations::model_menu::model_label(&side.model).unwrap_or_else(|| side.model.clone().into());
+        // The agent's default entry reads as its model, as the picker's row does.
+        named.strip_suffix(super::dm::DEFAULT_TAIL).map_or(named.clone(), |n| n.to_string().into())
     };
     match side.effort.as_deref().filter(|_| side.model == other.model && side.effort != other.effort) {
         Some(e) => format!("{model} {}", capital(e)).into(),
@@ -73,7 +83,7 @@ pub fn of_row(v: &Value) -> Option<Switch> {
     match v.get("type").and_then(Value::as_str)? {
         "model_change" => {
             let (from, to) = (side(&v["from"])?, side(&v["to"])?);
-            Some(Switch { from: name(&from, &to), to: name(&to, &from), handed: None })
+            Some(Switch { from, to, handed: None })
         }
         "context_handoff" => {
             let to = side(&v["to"])?;
@@ -81,7 +91,7 @@ pub fn of_row(v: &Value) -> Option<Switch> {
             let state = serde_json::from_value(v["state"].clone()).unwrap_or(State::Pending);
             let reason = v["reason"].as_str().map(|r| SharedString::from(r.to_string()));
             let run = v["run"].as_str().unwrap_or_default().to_string().into();
-            Some(Switch { from: name(&from, &to), to: name(&to, &from), handed: Some(Handed { run, state, reason, delivered: None }) })
+            Some(Switch { from, to, handed: Some(Handed { run, state, reason, delivered: None }) })
         }
         _ => None,
     }
@@ -156,14 +166,15 @@ pub fn row(ix: usize, s: &Switch, again: bool, view: &Entity<ThreadView>, window
     } else {
         label(word, Role::META, t.text3).into_any_element()
     };
+    let (from, to) = s.names();
     let names = div()
         .flex()
         .items_center()
         .gap(u(sp_2))
         .min_w(px(0.))
-        .child(label(s.from.clone(), Role::META, t.text2).debug_selector(move || format!("switch-from-{ix}")))
+        .child(label(from, Role::META, t.text2).debug_selector(move || format!("switch-from-{ix}")))
         .child(label(ARROW, Role::META, t.text3))
-        .child(label(s.to.clone(), Role::META, t.text2).debug_selector(move || format!("switch-to-{ix}")));
+        .child(label(to.clone(), Role::META, t.text2).debug_selector(move || format!("switch-to-{ix}")));
     let line = div()
         .min_h(u(sp_10))
         .flex()
@@ -182,7 +193,7 @@ pub fn row(ix: usize, s: &Switch, again: bool, view: &Entity<ThreadView>, window
                 .debug_selector(move || format!("switch-line-{ix}"))
                 .relative()
                 .child(slot.probe())
-                .tooltip(overlays::Tooltip::text(tip(h, &s.to)))
+                .tooltip(overlays::Tooltip::text(tip(h, &to)))
                 .when_opens(opens)
                 .on_click(move |_, window, cx| {
                     if overlays::is_open(HANDED, cx) {
@@ -324,7 +335,7 @@ impl ThreadView {
 
     /// The composer's quiet line: the model the next send hands the thread to.
     pub(crate) fn switch_hint(&self, cx: &App) -> Option<SharedString> {
-        self.switch_next(cx).filter(|s| s.handed.is_some()).map(|s| hint(&s.to).into())
+        self.switch_next(cx).filter(|s| s.handed.is_some()).map(|s| hint(&s.names().1).into())
     }
 
     /// A send draws its divider before the person's message at once; the stored rows then settle it. A handoff restarts
@@ -514,7 +525,8 @@ mod tests {
         let row = |run: &str| serde_json::json!({ "type": "context_handoff", "run": run, "from": [{ "agent": "claude", "model": "opus" }], "to": { "agent": "antigravity" }, "state": "pending" });
         let mut items = vec![Item::Switch(of_row(&row("a")).unwrap()), Item::Switch(of_row(&row("b")).unwrap())];
         let Item::Switch(first) = &items[0] else { unreachable!() };
-        assert_eq!((first.from.as_ref(), first.to.as_ref()), ("Opus 5.5", "Antigravity"), "a model reads by its registry name, a model nothing named as its agent");
+        let (from, to) = first.names();
+        assert_eq!((from.as_ref(), to.as_ref()), ("Opus 5.5", "Antigravity"), "a model reads by its registry name, a model nothing named as its agent");
         settle(&mut items, &serde_json::json!({ "type": "context_handoff_state", "run": "a", "state": "failed", "reason": "Antigravity could not start." }));
         settle(&mut items, &serde_json::json!({ "type": "context_handoff_state", "run": "b", "state": "delivered", "delivered": built(vec![1], vec![], 0) }));
         let state = |i: &Item| match i {
@@ -524,8 +536,11 @@ mod tests {
         assert_eq!(state(&items[0]), (State::Failed, Some("Antigravity could not start.".into()), None));
         assert_eq!(state(&items[1]), (State::Delivered, None, Some(vec![1])));
         let changed = of_row(&serde_json::json!({ "type": "model_change", "from": { "agent": "claude", "model": "opus", "effort": "medium" }, "to": { "agent": "claude", "model": "opus", "effort": "high" } })).unwrap();
-        assert_eq!((changed.from.as_ref(), changed.to.as_ref(), changed.handed), ("Opus 5.5 Medium", "Opus 5.5 High", None), "an effort change names the efforts");
+        let (from, to) = changed.names();
+        assert_eq!((from.as_ref(), to.as_ref(), changed.handed), ("Opus 5.5 Medium", "Opus 5.5 High", None), "an effort change names the efforts");
         let unknown = of_row(&serde_json::json!({ "type": "model_change", "from": { "agent": "claude", "model": "opus" }, "to": { "agent": "claude", "model": "claude-test-9" } })).unwrap();
-        assert_eq!(unknown.to.as_ref(), "claude-test-9", "a model the registry does not know reads as its id");
+        assert_eq!(unknown.names().1.as_ref(), "claude-test-9", "a model the registry does not know reads as its id");
+        let default = of_row(&serde_json::json!({ "type": "context_handoff", "run": "c", "from": [{ "agent": "claude", "model": "default" }], "to": { "agent": "antigravity" }, "state": "pending" })).unwrap();
+        assert_eq!(default.names().0.as_ref(), "Opus 5.5", "the agent's default entry reads as its model, as the picker's row does");
     }
 }

@@ -72,8 +72,8 @@ fn a_model_change_and_a_handoff_are_one_quiet_divider_row_each(cx: &mut TestAppC
     assert_eq!(rows.len(), 2, "{rows:?}");
     let (change, handoff) = (&rows[0], &rows[1]);
     assert!(change.1.handed.is_none(), "the same agent on another model");
-    assert_eq!((change.1.from.as_ref(), change.1.to.as_ref()), ("Opus 5.5", "Sonnet 5.5"));
-    assert_eq!((handoff.1.from.as_ref(), handoff.1.to.as_ref()), ("Sonnet 5.5", "Gemini 3 Pro"), "the model that held the thread last");
+    assert_eq!(change.1.names(), ("Opus 5.5".into(), "Sonnet 5.5".into()));
+    assert_eq!(handoff.1.names(), ("Sonnet 5.5".into(), "Gemini 3 Pro".into()), "the model that held the thread last");
     assert_eq!(handed(&handoff.1).state, State::Delivered);
     for (ix, _) in &rows {
         let line = at(vcx, format!("switch-line-{ix}")).unwrap_or_else(|| panic!("divider {ix} is drawn"));
@@ -185,7 +185,7 @@ fn stored_rows_draw_the_dividers_and_their_state() {
     let rows: Vec<_> = items.iter().filter_map(|i| match i { Item::Switch(s) => Some(s.clone()), _ => None }).collect();
     assert_eq!(rows.len(), 2, "{items:?}");
     assert!(rows[0].handed.is_none());
-    assert_eq!((rows[1].to.as_ref(), handed(&rows[1]).state, handed(&rows[1]).reason.as_deref()), ("Codex", State::Failed, Some("Codex could not start.")));
+    assert_eq!((rows[1].names().1.as_ref(), handed(&rows[1]).state, handed(&rows[1]).reason.as_deref()), ("Codex", State::Failed, Some("Codex could not start.")));
 }
 
 /// On the person's data, through the fakes: a turn on Claude, then the picker on Codex. The composer says the handoff
@@ -266,7 +266,7 @@ fn changing_the_agent(cx: &mut TestAppContext, chat: bool) {
         let at = v.model.items.iter().position(|i| matches!(i, Item::Switch(_))).expect("the divider, drawn at the send");
         match &v.model.items[at] {
             // The chat's Claude ran on Opus, its model by name; the older thread's on the agent's default, its agent by name.
-            Item::Switch(s) => assert_eq!((s.from.as_ref(), s.to.as_ref(), handed(s).state), (if chat { "Opus 5.5" } else { "Claude" }, "GPT-6.1 Sol", State::Pending)),
+            Item::Switch(s) => assert_eq!((s.names(), handed(s).state), ((if chat { "Opus 5.5" } else { "Claude" }.into(), "GPT-6.1 Sol".into()), State::Pending)),
             _ => unreachable!(),
         }
         assert!(matches!(&v.model.items[at + 1], Item::Message { who: data::Who::Person { .. }, .. }), "right before the message: {:?}", v.model.items);
