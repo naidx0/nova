@@ -623,3 +623,332 @@ fn the_cut_reads_past_fields_raw_strings_and_lifetimes() {
     let inside = format!("#[cfg(test)]\nfn t() {{\n    let _ = '}}';\n    {planted}\n}}\n");
     assert!(removed_google_in(&inside).is_empty(), "{inside}");
 }
+
+/// The trees the `.unwrap()` ratchet reads. Under them a folder named here is skipped: build output, upstream code we
+/// only patch (`native/vendor`), integration tests and benches.
+const UNWRAP_ROOTS: [&str; 2] = ["native", "crates/seq-shell"];
+const UNWRAP_SKIP: [&str; 5] = ["target", "vendor", "tests", "benches", "node_modules"];
+const UNWRAP_BASELINE: &str = "crates/seq-guards/tests/unwrap_baseline.txt";
+
+/// Every `.rs` under the ratchet's roots, keyed by its repo-relative path with `/`.
+fn unwrap_sources() -> std::collections::BTreeMap<String, String> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            let name = e.file_name();
+            if p.is_dir() {
+                if !UNWRAP_SKIP.iter().any(|s| name == *s) {
+                    walk(&p, out);
+                }
+            } else if p.extension().and_then(|x| x.to_str()) == Some("rs") {
+                out.push(p);
+            }
+        }
+    }
+    let root = root();
+    let mut files = Vec::new();
+    for r in UNWRAP_ROOTS {
+        walk(&root.join(r), &mut files);
+    }
+    files
+        .into_iter()
+        .map(|p| {
+            let rel = p.strip_prefix(&root).expect("under the root");
+            let key = rel
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
+            (key, std::fs::read_to_string(&p).unwrap_or_default())
+        })
+        .collect()
+}
+
+/// `#[cfg(all(test, ...))]` is test-only too: spelled as `#[cfg(test)]` so the cut takes it.
+fn test_cfgs_as_one(src: &str) -> String {
+    let mut s = src.to_string();
+    while let Some(p) = s.find("#[cfg(all(test,") {
+        let end = s[p..].find(']').map_or(s.len(), |e| p + e + 1);
+        s.replace_range(p..end, "#[cfg(test)]");
+    }
+    s
+}
+
+/// `a/b/../c` as `a/c`.
+fn joined(dir: &str, rel: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for p in dir.split('/').chain(rel.split('/')) {
+        match p {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            p => parts.push(p),
+        }
+    }
+    parts.join("/")
+}
+
+/// The outline modules `path` declares (`mod x;`), as the files they may live in, each with whether a test-only cfg
+/// gates it. A `#[path]` is read from the declaring file's folder.
+fn mod_decls(path: &str, text: &str) -> Vec<(String, bool)> {
+    let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
+    let stem = file.trim_end_matches(".rs");
+    let base = if matches!(file, "mod.rs" | "lib.rs" | "main.rs") {
+        dir.to_string()
+    } else {
+        format!("{dir}/{stem}")
+    };
+    let text = test_cfgs_as_one(text);
+    let (mut gated, mut at) = (false, None::<String>);
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let mut l = line.trim();
+        while l.starts_with("#[") {
+            let end = l.find(']').map_or(l.len(), |e| e + 1);
+            let attr = &l[..end];
+            if attr == "#[cfg(test)]" {
+                gated = true;
+            } else if let Some(p) = attr.strip_prefix("#[path = \"") {
+                at = Some(p.trim_end_matches("\"]").to_string());
+            }
+            l = l[end..].trim_start();
+        }
+        if l.is_empty() {
+            continue;
+        }
+        let decl = ["pub(crate) mod ", "pub(super) mod ", "pub mod ", "mod "]
+            .iter()
+            .find_map(|v| l.strip_prefix(v))
+            .and_then(|r| r.strip_suffix(';'))
+            .filter(|n| n.chars().all(|c| c == '_' || c.is_ascii_alphanumeric()));
+        if let Some(name) = decl {
+            match at.take() {
+                Some(p) => out.push((joined(dir, &p), gated)),
+                None => {
+                    out.push((format!("{base}/{name}.rs"), gated));
+                    out.push((format!("{base}/{name}/mod.rs"), gated));
+                }
+            }
+        }
+        (gated, at) = (false, None);
+    }
+    out
+}
+
+/// The files that only build for tests: a file that says `#![cfg(test)]`, a module a test-only cfg declares, and every
+/// module such a file declares in turn.
+fn test_only_files(
+    src: &std::collections::BTreeMap<String, String>,
+) -> std::collections::BTreeSet<String> {
+    let mut test: std::collections::BTreeSet<String> = src
+        .iter()
+        .filter(|(_, t)| t.lines().any(|l| l.trim() == "#![cfg(test)]"))
+        .map(|(p, _)| p.clone())
+        .collect();
+    loop {
+        let mut grew = false;
+        for (path, text) in src {
+            let whole = test.contains(path);
+            for (child, gated) in mod_decls(path, text) {
+                if (gated || whole) && src.contains_key(&child) && test.insert(child) {
+                    grew = true;
+                }
+            }
+        }
+        if !grew {
+            return test;
+        }
+    }
+}
+
+/// The `.unwrap()` calls in `text` outside its test items, comments and string literals; `None` when the cut lost its
+/// place (an item still open at the end would hide the rest of the file).
+fn unwraps_outside_tests(text: &str) -> Option<usize> {
+    let (product, open) = cut_test_items(&test_cfgs_as_one(text));
+    if open {
+        return None;
+    }
+    let b = product.as_bytes();
+    let (mut i, mut n) = (0, 0);
+    while i < b.len() {
+        let k = literal_len(b, i);
+        if k > 0 {
+            i += k;
+        } else if b[i..].starts_with(b".unwrap()") {
+            n += 1;
+            i += 9;
+        } else {
+            i += 1;
+        }
+    }
+    Some(n)
+}
+
+/// Each product file's count, and the files the cut could not read.
+fn unwrap_counts(
+    src: &std::collections::BTreeMap<String, String>,
+) -> (std::collections::BTreeMap<String, usize>, Vec<String>) {
+    let test = test_only_files(src);
+    let (mut counts, mut unread) = (std::collections::BTreeMap::new(), Vec::new());
+    for (path, text) in src.iter().filter(|(p, _)| !test.contains(*p)) {
+        match unwraps_outside_tests(text) {
+            Some(0) => {}
+            Some(n) => {
+                counts.insert(path.clone(), n);
+            }
+            None => unread.push(path.clone()),
+        }
+    }
+    (counts, unread)
+}
+
+/// `count path` lines; `#` starts a comment.
+fn unwrap_baseline(text: &str) -> std::collections::BTreeMap<String, usize> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| {
+            let (n, p) = l.split_once(' ').expect("`count path`");
+            (p.trim().to_string(), n.parse().expect("a count"))
+        })
+        .collect()
+}
+
+/// What differs between the tree's counts and the baseline, one sentence per file.
+fn unwrap_drift(
+    counts: &std::collections::BTreeMap<String, usize>,
+    base: &std::collections::BTreeMap<String, usize>,
+) -> Vec<String> {
+    let mut paths: std::collections::BTreeSet<&String> = counts.keys().collect();
+    paths.extend(base.keys());
+    paths
+        .into_iter()
+        .filter_map(|p| {
+            let now = counts.get(p).copied().unwrap_or(0);
+            let was = base.get(p).copied().unwrap_or(0);
+            match now.cmp(&was) {
+                std::cmp::Ordering::Greater => Some(format!(
+                    "{p} has {now} `.unwrap()` outside tests, {was} allowed: return the error, or name why it cannot \
+                     fail with `.expect(\"...\")`"
+                )),
+                std::cmp::Ordering::Less if now == 0 => Some(format!(
+                    "{p} has no `.unwrap()` outside tests now: delete its line from {UNWRAP_BASELINE}"
+                )),
+                std::cmp::Ordering::Less => Some(format!(
+                    "{p} has {now} `.unwrap()` outside tests now: lower its line in {UNWRAP_BASELINE} from {was} \
+                     to {now}"
+                )),
+                std::cmp::Ordering::Equal => None,
+            }
+        })
+        .collect()
+}
+
+/// A panic in product code closes the app (the release build aborts on panic). The count of `.unwrap()` outside tests
+/// in the app (`native/`) and its logic (`crates/seq-shell/`) never rises: each file's count is in
+/// `unwrap_baseline.txt`, and a file that drops below its line fails too until the line is lowered, so the ratchet
+/// keeps no slack.
+#[test]
+fn unwraps_outside_tests_never_rise_in_the_app() {
+    let src = unwrap_sources();
+    assert!(
+        src.keys()
+            .all(|p| !p.split('/').any(|s| UNWRAP_SKIP.contains(&s))),
+        "a skipped folder was read"
+    );
+    let (counts, unread) = unwrap_counts(&src);
+    assert!(
+        unread.is_empty(),
+        "the test cut lost its place in: {unread:?}"
+    );
+    let base = unwrap_baseline(
+        &std::fs::read_to_string(root().join(UNWRAP_BASELINE)).expect("the baseline"),
+    );
+    let drift = unwrap_drift(&counts, &base);
+    assert!(drift.is_empty(), "{}", drift.join("\n"));
+}
+
+/// The ratchet's controls on the real tree: one more `.unwrap()` in a product file is named with its new count; one
+/// inside a `#[cfg(test)]` item or in a test-only file is not counted.
+#[test]
+fn the_unwrap_ratchet_sees_a_planted_unwrap_and_not_one_in_test_code() {
+    let src = unwrap_sources();
+    let (counts, _) = unwrap_counts(&src);
+    let test = test_only_files(&src);
+    let planted = "\nfn planted() -> u8 {\n    None::<u8>.unwrap()\n}\n";
+    let (target, n) = counts.iter().next().expect("a product file with an unwrap");
+    let mut more = src.clone();
+    more.get_mut(target).expect("the file").push_str(planted);
+    let drift = unwrap_drift(&unwrap_counts(&more).0, &counts);
+    assert_eq!(drift.len(), 1, "{drift:?}");
+    assert!(
+        drift[0].starts_with(&format!("{target} has {} ", n + 1)),
+        "{}",
+        drift[0]
+    );
+
+    let mut gated = src.clone();
+    gated
+        .get_mut(target)
+        .expect("the file")
+        .push_str(&format!("\n#[cfg(test)]\nmod planted {{{planted}}}\n"));
+    let file = test
+        .iter()
+        .find(|p| !src[*p].contains("#![cfg(test)]"))
+        .expect("a file a test-only cfg declares");
+    gated.get_mut(file).expect("the file").push_str(planted);
+    assert!(unwrap_drift(&unwrap_counts(&gated).0, &counts).is_empty());
+}
+
+/// Which files are test-only, and what is counted, on a small tree of every shape the real one uses.
+#[test]
+fn the_unwrap_ratchet_reads_test_modules_paths_comments_and_strings() {
+    let u = "fn u() { Some(1).unwrap(); }\n";
+    let src: std::collections::BTreeMap<String, String> = [
+        (
+            "x/src/lib.rs",
+            format!(
+                "#[cfg(test)]\nmod tests;\nmod a;\n#[cfg(test)]\n#[path = \"b_tests.rs\"]\nmod b;\n{u}"
+            ),
+        ),
+        ("x/src/tests.rs", format!("mod deep;\n{u}")),
+        ("x/src/tests/deep.rs", u.to_string()),
+        (
+            "x/src/a.rs",
+            format!(
+                "#[cfg(all(test, unix))]\nmod c;\n#[cfg(test)] mod d;\nmod e;\n// x.unwrap()\nconst S: &str = \".unwrap()\";\n{u}"
+            ),
+        ),
+        ("x/src/a/c.rs", u.to_string()),
+        ("x/src/a/d/mod.rs", u.to_string()),
+        ("x/src/a/e.rs", format!("{u}{u}")),
+        ("x/src/b_tests.rs", u.to_string()),
+        ("x/src/whole.rs", format!("#![cfg(test)]\n{u}")),
+    ]
+    .into_iter()
+    .map(|(p, t)| (p.to_string(), t))
+    .collect();
+    let (counts, unread) = unwrap_counts(&src);
+    assert!(unread.is_empty());
+    let want: std::collections::BTreeMap<String, usize> = [
+        ("x/src/lib.rs".to_string(), 1),
+        ("x/src/a.rs".to_string(), 1),
+        ("x/src/a/e.rs".to_string(), 2),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(counts, want);
+    assert_eq!(
+        unwrap_drift(&counts, &[("x/src/a.rs".to_string(), 3), ("gone.rs".to_string(), 1)].into_iter().collect()),
+        vec![
+            "gone.rs has no `.unwrap()` outside tests now: delete its line from crates/seq-guards/tests/unwrap_baseline.txt".to_string(),
+            "x/src/a.rs has 1 `.unwrap()` outside tests now: lower its line in crates/seq-guards/tests/unwrap_baseline.txt from 3 to 1".to_string(),
+            "x/src/a/e.rs has 2 `.unwrap()` outside tests, 0 allowed: return the error, or name why it cannot fail with `.expect(\"...\")`".to_string(),
+            "x/src/lib.rs has 1 `.unwrap()` outside tests, 0 allowed: return the error, or name why it cannot fail with `.expect(\"...\")`".to_string(),
+        ]
+    );
+}
