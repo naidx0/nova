@@ -1,0 +1,45 @@
+# team-file: Settings > Pilots, Export team and Import team. Run with --seed .claude/skills/verify-nova/fixtures/team
+# (the files land in ~/Documents/Agent Work). A Scout is here already, so the file's Scout comes in as Scout-2.
+connect claude
+pilot Scout
+wait 1500
+theme light
+open settings:pilots
+wait export-team
+wait 500
+shot 01-pilots-light
+pick ~/Exported.nova-team.json
+click export-team
+wait 1500
+shot 02-exported
+pick ~/Documents/Agent Work/Studio.nova-team.json
+click import-team
+wait team-sheet
+wait 500
+shot 03-sheet-light
+theme dark
+wait 500
+shot 04-sheet-dark
+theme light
+click team-import-yes
+wait 1500
+shot 05-imported
+pick ~/Documents/Agent Work/Command.nova-team.json
+click import-team
+wait team-said
+wait 500
+shot 06-refused-light
+window 720 480
+wait 500
+shot 07-refused-720
+pick ~/Documents/Agent Work/Studio.nova-team.json
+click import-team
+wait team-sheet
+wait 500
+shot 08-sheet-720
+theme dark
+wait 500
+shot 09-sheet-720-dark
+key escape
+wait 500
+quit

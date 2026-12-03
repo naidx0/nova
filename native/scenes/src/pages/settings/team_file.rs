@@ -147,14 +147,16 @@ fn import(cx: &mut App) {
     .detach();
 }
 
-/// Opens the sheet on `plan` over the settings sheet.
+/// Opens the sheet on `plan` over the settings sheet, in the window in front.
 fn show(plan: Plan, cx: &mut App) {
-    cx.set_global(Open(Some((plan, None))));
     let Some(w) = cx.active_window().or_else(|| cx.windows().first().copied()) else { return };
-    let _ = w.update(cx, |_, w, cx| {
-        let o = crate::pages::modal::overlay_plain(md::DIALOG_W, false, |w, cx| sheet(w, cx).into_any_element());
-        overlays::open_over(o.on_close(|_, cx| cx.set_global(Open(None))), w, cx);
-    });
+    let _ = w.update(cx, |_, w, cx| show_in(plan, w, cx));
+}
+
+fn show_in(plan: Plan, window: &mut Window, cx: &mut App) {
+    cx.set_global(Open(Some((plan, None))));
+    let o = crate::pages::modal::overlay_plain(md::DIALOG_W, false, |w, cx| sheet(w, cx).into_any_element());
+    overlays::open_over(o.on_close(|_, cx| cx.set_global(Open(None))), window, cx);
 }
 
 /// Import: the plan the sheet shows, as the core made it. A profile that changed since gives the core's sentence on
@@ -261,9 +263,9 @@ pub fn stage_refused() {
 /// Scenes: opens what was staged, once (the Pilots page calls it with its window).
 pub fn open_staged(window: &mut Window, cx: &mut App) {
     match STAGE.with(|s| s.replace(0)) {
-        1 => window.defer(cx, |_, cx| {
+        1 => window.defer(cx, |w, cx| {
             if let Some(plan) = sample_plan() {
-                show(plan, cx);
+                show_in(plan, w, cx);
             }
         }),
         2 => cx.set_global(Said(Some(teamfile::say::runnable("command")))),
@@ -286,3 +288,16 @@ const SAMPLE: &str = r#"{"nova_team":1,"name":"Studio","pilots":[
 {"name":"Bo","job":"Checks every number before it goes out.","agent":"claude","model":"no-such-model"},
 {"name":"Scout","job":"Finds what changed.","agent":"claude","instructions":"Read the sources first and cite each one. Say what is new since the last report, what is only rumour, and what you could not check. Keep it to the five changes that matter most to the launch, each in two sentences, and end with the questions you would ask the team.","routine":{"prompt":"Check the news and report what changed.","every_minutes":60,"paused":true}}],
 "channels":[{"name":"Launch","pilots":["Ana","Scout"]}]}"#;
+
+#[cfg(test)]
+mod tests {
+    /// The scenes' sample is the team the sheet's shots promise: a rename, a default model and a left-out tool.
+    #[test]
+    fn the_sample_team_has_a_rename_a_default_model_and_a_left_out_tool() {
+        let plan = super::sample_plan().expect("the sample plans");
+        let names: Vec<&str> = plan.pilots.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Ana", "Bo", "Scout-2"]);
+        assert_eq!(plan.defaulted, ["Bo"]);
+        assert_eq!(plan.dropped, [("Ana".to_string(), "mcp__linear__create_issue".to_string())]);
+    }
+}
