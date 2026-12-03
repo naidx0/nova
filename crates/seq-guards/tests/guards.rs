@@ -385,6 +385,8 @@ fn cut_test_items(src: &str) -> (String, bool) {
     let mut out = Vec::with_capacity(b.len());
     // `Some((depth, angle))` inside a test item: its ( [ { depth, and its < > depth outside them.
     let mut item: Option<(usize, usize)> = None;
+    // Where the last generic `<` opened.
+    let mut opened = usize::MAX;
     let mut i = 0;
     while i < b.len() {
         let n = literal_len(b, i);
@@ -424,13 +426,18 @@ fn cut_test_items(src: &str) -> (String, bool) {
             }
             b';' => *depth == 0,
             b',' => *depth == 0 && *angle == 0,
-            // A generic's `<` follows a name or `::`; a comparison or a shift (`1 < 2`, `1 << 2`) is no bracket.
+            // A generic's `<` follows a name, `::` or another generic's `<` (`Name<<T as X>::Y>`); a comparison or a
+            // shift (`1 < 2`, `1 << 2`) is no bracket.
             b'<' if *depth == 0
                 && i > 0
-                && (b[i - 1] == b':' || b[i - 1] == b'_' || b[i - 1].is_ascii_alphanumeric())
-                && !matches!(b.get(i + 1), Some(b'<' | b'=')) =>
+                && (b[i - 1] == b':'
+                    || b[i - 1] == b'_'
+                    || b[i - 1].is_ascii_alphanumeric()
+                    || (b[i - 1] == b'<' && opened == i - 1))
+                && b.get(i + 1) != Some(&b'=') =>
             {
                 *angle += 1;
+                opened = i;
                 false
             }
             b'>' if *depth == 0 && i > 0 && !matches!(b[i - 1], b'-' | b'=') => {
@@ -736,41 +743,67 @@ fn cfg_in_app(pred: &str) -> Option<bool> {
 }
 
 /// `src` with every `#[cfg(..)]` and `#![cfg(..)]` whose predicate never holds in the app spelled `#[cfg(test)]` and
-/// `#![cfg(test)]`, so the cut and the declaration reader see one form.
+/// `#![cfg(test)]`, so the cut and the declaration reader see one form. Attributes are read only from code, and a
+/// comment inside one is not part of its predicate.
 fn test_cfgs_as_one(src: &str) -> String {
-    let mut out = String::with_capacity(src.len());
-    let mut rest = src;
-    while let Some(at) = rest.find("cfg(") {
-        let head = &rest[..at];
-        let inner = head.ends_with("#[") || head.ends_with("#![");
-        let body = &rest[at + 4..];
-        let mut depth = 1;
-        let close = body.char_indices().find_map(|(i, c)| {
-            match c {
-                '(' => depth += 1,
-                ')' => depth -= 1,
+    let b = src.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let n = literal_len(b, i);
+        if n > 0 {
+            out.extend_from_slice(&b[i..i + n]);
+            i += n;
+            continue;
+        }
+        let open = [&b"#[cfg("[..], &b"#![cfg("[..]]
+            .into_iter()
+            .find(|o| b[i..].starts_with(o));
+        let Some(open) = open else {
+            out.push(b[i]);
+            i += 1;
+            continue;
+        };
+        let (mut j, mut depth, mut pred) = (i + open.len(), 1, Vec::new());
+        while j < b.len() && depth > 0 {
+            let k = literal_len(b, j);
+            if k > 0 {
+                if !b[j..].starts_with(b"//") && !b[j..].starts_with(b"/*") {
+                    pred.extend_from_slice(&b[j..j + k]);
+                }
+                j += k;
+                continue;
+            }
+            match b[j] {
+                b'(' => depth += 1,
+                b')' => depth -= 1,
                 _ => {}
             }
-            (depth == 0).then_some(i)
-        });
-        match close {
-            Some(c)
-                if inner
-                    && body[c + 1..].starts_with(']')
-                    && cfg_in_app(&body[..c]) == Some(false) =>
-            {
-                out.push_str(head);
-                out.push_str("cfg(test)");
-                rest = &body[c + 1..];
+            if depth > 0 {
+                pred.push(b[j]);
             }
-            _ => {
-                out.push_str(&rest[..at + 4]);
-                rest = body;
-            }
+            j += 1;
+        }
+        let close = j + b[j..]
+            .iter()
+            .take_while(|c| c.is_ascii_whitespace())
+            .count();
+        let never = depth == 0
+            && b.get(close) == Some(&b']')
+            && cfg_in_app(&String::from_utf8_lossy(&pred)) == Some(false);
+        if never {
+            out.extend_from_slice(if open.len() == 6 {
+                b"#[cfg(test)]"
+            } else {
+                b"#![cfg(test)]"
+            });
+            i = close + 1;
+        } else {
+            out.push(b[i]);
+            i += 1;
         }
     }
-    out.push_str(rest);
-    out
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// `src` with its comments blanked (their line breaks kept), its char literals emptied, and every string that spans
@@ -850,15 +883,17 @@ fn mod_decls(path: &str, text: &str) -> Vec<(String, bool)> {
         if l.is_empty() {
             continue;
         }
-        let named = ["pub(crate) mod ", "pub(super) mod ", "pub mod ", "mod "]
-            .iter()
-            .find_map(|v| l.strip_prefix(v))
-            .map(|r| {
-                let n = r
-                    .find(|c: char| c != '_' && !c.is_ascii_alphanumeric())
-                    .unwrap_or(r.len());
-                (&r[..n], r[n..].trim_start())
-            });
+        let unvis = match l.strip_prefix("pub") {
+            Some(r) if r.starts_with('(') => r.find(')').map_or(l, |e| r[e + 1..].trim_start()),
+            Some(r) if r.starts_with(' ') => r.trim_start(),
+            _ => l,
+        };
+        let named = unvis.strip_prefix("mod ").map(|r| {
+            let n = r
+                .find(|c: char| c != '_' && !c.is_ascii_alphanumeric())
+                .unwrap_or(r.len());
+            (&r[..n], r[n..].trim_start())
+        });
         let outer = inline.iter().any(|m| m.1);
         let here: String = inline.iter().map(|m| format!("/{}", m.0)).collect();
         match named {
@@ -906,7 +941,14 @@ fn test_only_files(
     }
     let mut test: std::collections::BTreeSet<String> = src
         .iter()
-        .filter(|(_, t)| code_only(&test_cfgs_as_one(t)).contains("#![cfg(test)]"))
+        .filter(|(_, t)| {
+            code_only(&test_cfgs_as_one(t))
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .take_while(|l| l.starts_with("#!["))
+                .any(|l| l == "#![cfg(test)]")
+        })
         .map(|(p, _)| p.clone())
         .collect();
     loop {
@@ -1262,8 +1304,14 @@ fn the_cut_ends_a_test_item_after_a_comparison_or_a_shift() {
         let src = format!("const X: [bool; 2] = [\n    #[cfg(test)]\n    {test_item},\n    maybe().unwrap(),\n];\n");
         assert_eq!(unwraps_outside_tests(&src), Some(1), "{src}");
     }
-    let generic = "struct S {\n    #[cfg(test)]\n    a: HashMap<u8, Vec<u8>>,\n    b: u8,\n}\nfn f() { g().unwrap(); }\n";
-    assert_eq!(unwraps_outside_tests(generic), Some(1));
+    for ty in [
+        "HashMap<u8, Vec<u8>>",
+        "Result<<T as Trait>::Item, E>",
+        "Vec<<T as Trait>::Item>",
+    ] {
+        let src = format!("fn f() {{\n    #[cfg(test)]\n    let a: {ty} = g(1, 2).unwrap();\n    h().unwrap();\n}}\n");
+        assert_eq!(unwraps_outside_tests(&src), Some(1), "{src}");
+    }
 }
 
 /// A path listed twice in the baseline is a mistake, not the later number.
@@ -1271,4 +1319,48 @@ fn the_cut_ends_a_test_item_after_a_comparison_or_a_shift() {
 #[should_panic(expected = "listed twice")]
 fn a_path_listed_twice_in_the_unwrap_baseline_fails() {
     unwrap_baseline("1 a.rs\n2 a.rs\n");
+}
+
+/// A file is test code by its own inner attribute only: one inside an inline module covers that module, not the file.
+#[test]
+fn an_inner_cfg_inside_an_inline_module_leaves_the_file_counted() {
+    let ship = "pub fn ship(x: Option<u8>) -> u8 {\n    x.unwrap()\n}\n";
+    let inside = tree_of(&[(
+        "y/src/lib.rs",
+        format!("{ship}mod tests {{\n    #![cfg(test)]\n    fn t() {{}}\n}}\n"),
+    )]);
+    assert_eq!(unwrap_counts(&inside).0.get("y/src/lib.rs"), Some(&1));
+    let top = tree_of(&[(
+        "y/src/lib.rs",
+        format!("//! Doc.\n#![allow(dead_code)]\n#![cfg(test)]\n{ship}"),
+    )]);
+    assert!(unwrap_counts(&top).0.is_empty());
+}
+
+/// A cfg is read only from code: one that a comment opens and a later comment closes takes nothing out, and a comment
+/// inside a real cfg does not stop it reading as test code.
+#[test]
+fn a_cfg_is_read_only_from_code() {
+    let ship = "pub fn ship(x: Option<u8>) -> u8 {\n    x.unwrap()\n}\n";
+    let commented = format!("// e.g. #[cfg(all(test,\n{ship}// ))]\n");
+    assert_eq!(unwraps_outside_tests(&commented), Some(1));
+    let real = format!("#[cfg(all(\n    unix,\n    // only in tests\n    test,\n))]\n{ship}");
+    assert_eq!(unwraps_outside_tests(&real), Some(0));
+}
+
+/// Any visibility before `mod` declares the module: a product `pub(in crate::a) mod x;` keeps `x` counted.
+#[test]
+fn a_module_declared_with_any_visibility_is_read() {
+    let u = "fn u() { Some(1).unwrap(); }\n";
+    for vis in ["pub(in crate::a) ", "pub(self) "] {
+        let src = tree_of(&[
+            (
+                "y/src/lib.rs",
+                format!("mod a;\n#[cfg(test)]\n#[path = \"a/x.rs\"]\nmod again;\n"),
+            ),
+            ("y/src/a.rs", format!("{vis}mod x;\n")),
+            ("y/src/a/x.rs", u.to_string()),
+        ]);
+        assert_eq!(unwrap_counts(&src).0.get("y/src/a/x.rs"), Some(&1), "{vis}");
+    }
 }
