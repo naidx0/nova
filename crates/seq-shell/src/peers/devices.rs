@@ -1852,9 +1852,13 @@ impl Machine {
         let links = self.social.devices().to_vec();
         // A removed computer linked here again as one of the person's computers (only the person's yes does it) is no
         // longer removed; one linked as a server over SSH still is.
-        (self.dev.removed)
-            .retain(|k| !(links.iter()).any(|d| d.key == *k && d.kind == DeviceKind::Computer));
-        let removed = self.dev.removed.clone();
+        let (linked, removed): (Vec<KeyId>, Vec<KeyId>) = std::mem::take(&mut self.dev.removed)
+            .into_iter()
+            .partition(|k| (links.iter()).any(|d| d.key == *k && d.kind == DeviceKind::Computer));
+        self.dev.removed = removed.clone();
+        if !linked.is_empty() {
+            super::github_link::forget_removals(self, &linked);
+        }
         let keys = self.social.device_keys();
         self.dev.ended.retain(|(k, _)| !keys.contains(k));
         // Only a link with another of the person's computers ends it (made by a yes: one removed links no other way);
@@ -2448,12 +2452,16 @@ impl Machine {
         Ok(())
     }
 
-    /// The person's own yes or no to a computer whose yes is held here, as [`Machine::confirm_pairing`]: a yes also
-    /// answers the computer's removals on the person's account list (`github_link`), which the account's own yeses never
-    /// do.
+    /// The person's own yes or no to a computer whose yes is held here, as [`Machine::confirm_pairing`]: a yes that
+    /// confirms a live hold of a link as one of the person's computers, said while this computer is not out, also
+    /// answers that computer's removals on the person's account list (`github_link`), which the account's own yeses
+    /// never do. A server's link, or a yes with nothing held, answers none.
     pub fn confirm_pairing_by_person(&mut self, key: &str, yes: bool, now: i64) -> R<()> {
+        let k = key_of(key)?;
+        let held = (self.dev.held.iter()).any(|h| h.key == k && h.live(now) && h.joins);
+        let counts = yes && held && self.rejoin().is_none();
         self.confirm_pairing(key, yes, now)?;
-        if let Some(k) = KeyId::from_hex(key).filter(|_| yes) {
+        if counts {
             super::github_link::note_yes(self, k);
         }
         Ok(())

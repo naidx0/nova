@@ -2342,6 +2342,9 @@ impl Machine {
         self.sync_codes(now);
         self.ask_waiting(now);
         self.end_held(now);
+        if let Err(e) = super::github_link::end_ask(self, |_, _| false, now) {
+            self.note_error(e);
+        }
         // Act on what happened.
         for c in self.hosted_ids() {
             self.after_host_events(&c);
@@ -3111,7 +3114,8 @@ impl Machine {
                     self.emit("devices://changed", json!({}));
                 }
                 SocialEvent::Joined { key } => super::github_link::note_joined(self, key),
-                SocialEvent::EndedThere { key, name } => {
+                SocialEvent::EndedThere { key, name, took } => {
+                    super::github_link::note_heard(self, key, took);
                     if let Err(e) = self.on_ended_there(key, name) {
                         self.note_error(e);
                     }

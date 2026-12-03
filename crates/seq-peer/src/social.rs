@@ -580,12 +580,14 @@ pub enum SocialEvent {
     Joined {
         key: KeyId,
     },
-    /// `key` removed this computer from the circle, under the name this one knew it by: the link has ended there. When
-    /// another computer's removal took it out but none can be named (two removals at once, one of them of its signer),
-    /// `key` is this computer's own and `name` is empty.
+    /// `key` removed this computer from the circle, under the name this one knew it by: the link has ended there.
+    /// `took` is what that removal took out of this computer's membership ([`Circle::taken_by`]). When another
+    /// computer's removal took it out but none can be named (two removals at once, one of them of its signer), `key` is
+    /// this computer's own, `name` is empty and `took` names nothing.
     EndedThere {
         key: KeyId,
         name: String,
+        took: Vec<String>,
     },
     /// A linked computer says which mode it asks for the prompt `message_id` (see [`SocialFrame::DeviceAsk`]).
     DeviceAsk {
@@ -1172,11 +1174,17 @@ impl Social {
                         })
                         .or_else(|| c.members().find(|m| m.key == by).map(|m| m.name.clone()))
                         .unwrap_or_else(|| by.short());
-                    self.events.push(SocialEvent::EndedThere { key: by, name });
+                    let took = c.taken_by(&by, &me);
+                    self.events.push(SocialEvent::EndedThere {
+                        key: by,
+                        name,
+                        took,
+                    });
                 } else if c.removed_by_another(&me) {
                     self.events.push(SocialEvent::EndedThere {
                         key: me,
                         name: String::new(),
+                        took: vec![],
                     });
                 }
                 self.devices.clear()
@@ -2939,7 +2947,7 @@ mod tests {
             s.handle(h.key(), &circle_frame(c.entries()), 10);
             let ended: Vec<(KeyId, String)> = (s.take_events().into_iter())
                 .filter_map(|e| match e {
-                    SocialEvent::EndedThere { key, name } => Some((key, name)),
+                    SocialEvent::EndedThere { key, name, .. } => Some((key, name)),
                     _ => None,
                 })
                 .collect();

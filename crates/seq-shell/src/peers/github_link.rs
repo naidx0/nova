@@ -468,6 +468,41 @@ fn direct(m: &Machine, key: &str) -> bool {
 /// from and what that took out ([`RemovalLine::adds`]).
 const REMOVALS: &str = "account_removals";
 
+/// The person linked these keys (hex) here again: the removals of them this computer kept are over, so one made again,
+/// even before the next read of the list, is a new line whatever the clock or the circle says.
+pub(crate) fn forget_removals(m: &mut Machine, keys: &[KeyId]) {
+    let was: Vec<Written> = m.db.get(REMOVALS).ok().flatten().unwrap_or_default();
+    let kept: Vec<Written> = (was.iter())
+        .filter(|w| !keys.iter().any(|k| k.to_hex() == w.0))
+        .cloned()
+        .collect();
+    if kept != was {
+        let _ = m.save(REMOVALS, &kept);
+    }
+}
+
+/// Where a removed computer keeps each removal of it it heard in the circle: the remover (hex) and what it took out of
+/// this computer's membership. The line that removal writes on the account's list carries the same, whenever it is
+/// written and read, so it is behind a yes that links this computer again; a removal made after that yes took out
+/// what the yes added, never the same.
+const HEARD: &str = "account_heard";
+
+/// `by` removed this computer, and the circle said so: `took` is what it took out. Nothing when it names nothing (a
+/// line with no entries is never matched by them).
+pub(crate) fn note_heard(m: &mut Machine, by: KeyId, took: Vec<String>) {
+    if took.is_empty() || took.len() > MAX_ADDS {
+        return;
+    }
+    let mut heard: Vec<(String, Vec<String>)> = m.db.get(HEARD).ok().flatten().unwrap_or_default();
+    let it = (by.to_hex(), took);
+    if !heard.contains(&it) {
+        heard.push(it);
+        let over = heard.len().saturating_sub(MAX_REMOVALS);
+        heard.drain(..over);
+        let _ = m.save(HEARD, &heard);
+    }
+}
+
 /// Where a computer keeps the keys (hex) its person said yes to, each with the circle entries that made it a member
 /// here right after the yes and the lines of its removals this computer had read on the account's list before the yes:
 /// every read of the list answers the removals of the key those entries outlive, and those lines.
@@ -493,6 +528,26 @@ type Yes = (String, Vec<String>, Vec<Stamp>);
 /// was out, before its person asked again, or acted on: once its person's yes links it again they are behind it.
 const SEEN_OUT: &str = "account_seen_out";
 
+/// An ask to link again that waits is over once the computer it was made on left a newer code for this one (`newer`:
+/// the person there said no, or the code's life ended) or a code's life passed since it was made, by this computer's
+/// own clock, unless a yes from there waits here: then it is out again, where its person can ask again. The pump asks
+/// with no list read (signed out too), so the code's life ends it all the same.
+pub(crate) fn end_ask(m: &mut Machine, newer: impl Fn(&str, &str) -> bool, now: i64) -> R<()> {
+    if m.rejoin() != Some(Rejoin::Asked) {
+        return Ok(());
+    }
+    let ask: Option<(String, String, i64)> = m.db.get(ASKED).ok().flatten();
+    let yes = m.device_list().confirm;
+    let over = ask.is_none_or(|(from, code, at)| {
+        let life = now - at >= seq_peer::codes::DEVICE_TTL_MS;
+        (newer(&from, &code) || life) && !yes.iter().any(|c| c.request == from)
+    });
+    match over {
+        true => m.set_rejoin(Rejoin::Out),
+        false => Ok(()),
+    }
+}
+
 /// Where a computer asking to link again keeps the code it asked on (the hex key of the computer that left it, the code,
 /// and when it asked by its own clock): its ask is held there until that computer leaves it a newer code or the code's
 /// life has passed.
@@ -509,12 +564,13 @@ fn refused_here(m: &Machine, code: &str) -> bool {
 /// The person said yes here to `key` linking as one of their computers (a device code's ask, or a held yes): the
 /// circle entries that make it a member here now are kept, with its removal lines this computer last read on the
 /// account's list, and each read of the list answers the removals of it those entries outlive and those lines
-/// ([`answers`]). Nothing while this computer is out: a removed computer's yes answers nothing.
+/// ([`answers`]). The callers note only a yes said while this computer was not out (asked before the yes linked
+/// anything, which ends that state): a removed computer's yes answers nothing, then or once it is back in.
 pub(crate) fn note_yes(m: &mut Machine, key: KeyId) {
     let adds = (m.social.circle()).map_or(vec![], |c| c.adds_of(&key));
     let listed: Vec<Stamp> = m.db.get(LISTED).ok().flatten().unwrap_or_default();
     let read: Vec<Stamp> = listed.into_iter().filter(|s| s.0 == key.to_hex()).collect();
-    if m.rejoin().is_some() || (adds.is_empty() && read.is_empty()) {
+    if adds.is_empty() && read.is_empty() {
         return;
     }
     let mut keys: Vec<Yes> = m.db.get(YES).ok().flatten().unwrap_or_default();
@@ -558,9 +614,12 @@ fn keep_removals(m: &mut Machine, board: &mut Board, now: i64) -> R<bool> {
     let mut changed = false;
     let me = m.key().to_hex();
     let circle = m.social.circle();
-    let out = m.rejoin().is_some() || (board.removed.iter()).any(|r| r.key == me && !r.yes);
+    // Out, it answers nothing and writes no removal: its own word counts again once a yes lets it back in.
+    if m.rejoin().is_some() || (board.removed.iter()).any(|r| r.key == me && !r.yes) {
+        return Ok(false);
+    }
     let yes: Vec<Yes> = m.db.get(YES).ok().flatten().unwrap_or_default();
-    for r in board.removed.iter_mut().filter(|r| !r.yes && !out) {
+    for r in board.removed.iter_mut().filter(|r| !r.yes) {
         if answers(circle, &yes, r) {
             r.yes = true;
             changed = true;
@@ -781,9 +840,10 @@ impl Linker {
         let me_hex = me.to_hex();
         let mut changed = keep_removals(m, board, now)?;
         // Removed by another computer while it was off, or in a circle that started after: the list says so, unless a
-        // yes linked it again since. A line it read while it was out, before its person asked again (or acted on), is
-        // behind it once it links again. A removal of its circle took out the entries that make it a member, or it is
-        // behind them: a yes added it again since. No clock is weighed: the times are two computers'.
+        // yes linked it again since. A line it read while it was out, before its person asked again (or acted on), or
+        // of a removal it heard in the circle ([`HEARD`]), is behind it once it links again. A removal of its circle
+        // took out the entries that make it a member, or it is behind them: a yes added it again since. No clock is
+        // weighed: the times are two computers'.
         type Seen = (String, i64, Vec<String>);
         let mut seen: Vec<Seen> = m.db.get(SEEN_OUT).ok().flatten().unwrap_or_default();
         let saw = |r: &RemovalLine| (r.by.clone(), r.at, r.adds.clone());
@@ -800,12 +860,16 @@ impl Linker {
         } else {
             let circle = m.social.circle();
             let counts = circle.map_or(vec![], |c| c.adds_of(&me));
+            let heard: Vec<(String, Vec<String>)> =
+                m.db.get(HEARD).ok().flatten().unwrap_or_default();
             let behind = |r: &RemovalLine| {
                 let ours = circle.is_some_and(|c| r.adds.iter().any(|h| c.holds(h)));
                 let since = !counts.is_empty() && !r.adds.iter().any(|h| counts.contains(h));
-                seen.contains(&saw(r)) || (ours && since)
+                let was_heard = heard.contains(&(r.by.clone(), r.adds.clone()));
+                seen.contains(&saw(r)) || was_heard || (ours && since)
             };
-            let act = own.into_iter().find(|r| !r.yes && !behind(r));
+            // Nothing from a list kept from an earlier read: an answer may be on it since.
+            let act = (own.into_iter()).find(|r| fresh && !r.yes && !behind(r));
             (act.iter().map(saw).collect(), act)
         };
         if !new.is_empty() {
@@ -827,22 +891,12 @@ impl Linker {
         let name = m.device_name();
         let relay = m.net.relay().filter(|r| relay_ok(r));
         // Removed by another computer, this one links by the account no more until the person at it asks again; then
-        // its line says so until it links, it only uses a code, and once that ask is made it only takes the yes. An ask
-        // is over once the computer it was made on left a newer code for this one (the person there said no, or the
-        // code's life ended) or a code's life passed since it was made, by this computer's own clock, unless a yes from
-        // there waits here: then it is out again, where its person can ask again.
-        if fresh && m.rejoin() == Some(Rejoin::Asked) {
-            let ask: Option<(String, String, i64)> = m.db.get(ASKED).ok().flatten();
-            let yes = m.device_list().confirm;
-            let over = ask.is_none_or(|(from, code, at)| {
-                let newer = (board.invites.iter())
-                    .any(|i| i.from == from && i.to == me_hex && i.code != code);
-                let life = now - at >= seq_peer::codes::DEVICE_TTL_MS;
-                (newer || life) && !yes.iter().any(|c| c.request == from)
-            });
-            if over {
-                m.set_rejoin(Rejoin::Out)?;
-            }
+        // its line says so until it links, it only uses a code, and once that ask is made it only takes the yes.
+        if fresh {
+            let newer = |from: &str, code: &str| {
+                (board.invites.iter()).any(|i| i.from == from && i.to == me_hex && i.code != code)
+            };
+            end_ask(m, newer, now)?;
         }
         let state = m.rejoin();
         let again = matches!(state, Some(Rejoin::Asking | Rejoin::Asked));
@@ -2440,10 +2494,18 @@ mod tests {
     }
 
     /// The home PC links the laptop again by a typed code and removes it again before it next reads the list: that is
-    /// a new removal, on the list unanswered, though the desk's yes answered the first one. Before, the home PC wrote
-    /// the second with the first's time, the same line as the first, and the answer the desk kept answered it for good.
+    /// a new removal, on the list unanswered, though the desk's yes answered the first one, and so it is with the home
+    /// PC's clock set back between the two. Before, the home PC wrote the second with the first's time, the same line
+    /// as the first, and the answer the desk kept answered it for good; with the clock set back, the circle named the
+    /// first removal as the newer one and the home PC wrote the first's line again.
     #[test]
     fn a_second_removal_before_the_remover_reads_the_list_is_a_new_one() {
+        for set_back in [false, true] {
+            second_removal(set_back);
+        }
+    }
+
+    fn second_removal(set_back: bool) {
         let net = MemNetwork::new();
         let gh = FakeGitHub::new(&[
             ("tok_home", "octo"),
@@ -2454,8 +2516,8 @@ mod tests {
         let (home, laptop, desk) = (0, 1, 2);
         let gone = w.m[laptop].key();
         let home_key = w.m[home].key();
-        let now = w.now;
-        assert!(w.m[home].unlink(&gone.to_hex(), now).unwrap());
+        let first = w.now;
+        assert!(w.m[home].unlink(&gone.to_hex(), first).unwrap());
         let heard = |w: &World| {
             w.m[laptop].rejoin() == Some(Rejoin::Out) && line_on(&gh, gone, home_key).is_some()
         };
@@ -2491,22 +2553,22 @@ mod tests {
         );
         // Past the yeses' ten minutes: only what the desk kept of its answer could answer it.
         w.now += 11 * 60_000;
-        let now = w.now;
+        let now = if set_back { first - 60_000 } else { w.now };
         assert!(w.m[home].unlink(&gone.to_hex(), now).unwrap());
         let new = |gh: &FakeGitHub| line_on(gh, gone, home_key).filter(|r| !r.yes);
         assert!(
             w.until(&gh, &[], 20, |_| new(&gh).is_some()),
-            "the second removal is on the list"
+            "set back: {set_back}: the second removal is on the list"
         );
         for i in 0..100 {
             w.round(&gh, &[]);
             assert!(
                 new(&gh).is_some(),
-                "the first one's answer answered the second in round {i}"
+                "set back: {set_back}: the first one's answer answered the second in round {i}"
             );
             assert!(
                 w.m[home].removed_keys().contains(&gone),
-                "let go in round {i}"
+                "set back: {set_back}: let go in round {i}"
             );
         }
     }
@@ -2571,8 +2633,9 @@ mod tests {
     }
 
     /// Two removed computers linked to each other by a code typed by hand answer neither's removal: a removed computer
-    /// answers nothing on the account's list. Before, each one's yes to the other answered the other's removal there,
-    /// and the home PC let both go.
+    /// answers nothing on the account's list, then or once it is back in. Before, each one's yes to the other answered
+    /// the other's removal there, and the home PC let both go; then the yes the desk said while out answered the
+    /// laptop's removal once the home PC's person let the desk back in.
     #[test]
     fn two_removed_computers_linked_by_hand_answer_neither_removal() {
         let net = MemNetwork::new();
@@ -2631,13 +2694,185 @@ mod tests {
                 assert!(w.m[home].removed_keys().contains(&k), "let go in round {i}");
             }
         }
+        // The home PC's person links the desk again by a code typed there: the desk is back in.
+        w.by_hand(home, desk);
+        let back = |w: &World| w.both(home, desk) && line_on(&gh, desk_key, home_key).is_none();
+        assert!(w.until(&gh, &[], 400, back), "control: the desk is back in");
+        for i in 0..100 {
+            w.round(&gh, &[]);
+            assert!(
+                line_on(&gh, gone, home_key).is_some_and(|r| !r.yes),
+                "the yes the desk said while out answered the laptop's removal in round {i}"
+            );
+            assert!(
+                w.m[home].removed_keys().contains(&gone),
+                "let go in round {i}"
+            );
+        }
+    }
+
+    /// A computer that is out writes no removal on the account's list: the laptop removed the desk while it read no
+    /// list, the person's yes on the home PC let the desk back in, and the home PC then removed the laptop. Back on the
+    /// list and out, the laptop writes nothing, and the desk stays in. Before, it wrote its old removal of the desk with
+    /// no entries, which the desk could place nowhere, and the desk put itself out.
+    #[test]
+    fn a_computer_that_is_out_writes_no_removal() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[
+            ("tok_home", "octo"),
+            ("tok_laptop", "octo"),
+            ("tok_desk", "octo"),
+        ]);
+        let mut w = three_linked(&net, &gh, &[]);
+        let (home, laptop, desk) = (0, 1, 2);
+        let (gone, desk_key, laptop_key) = (w.m[laptop].key(), w.m[desk].key(), w.m[laptop].key());
+        // From here the laptop reads no list until it is out.
+        let now = w.now;
+        assert!(w.m[laptop].unlink(&desk_key.to_hex(), now).unwrap());
+        let heard = |w: &World| w.m[desk].rejoin() == Some(Rejoin::Out);
+        assert!(w.until(&gh, &[laptop], 200, heard), "the desk heard");
+        assert!(w.m[desk].link_by_account_again().unwrap());
+        let asked = |w: &World| w.ask_of(home, desk_key).is_some();
+        assert!(
+            w.until(&gh, &[laptop], 400, asked),
+            "the desk asked the home PC"
+        );
+        let id = w.ask_of(home, desk_key).unwrap_or_default();
+        let now = w.now;
+        (w.m[home])
+            .approve_join_by_person(&id, true, None, now)
+            .unwrap();
+        let back = |w: &World| w.both(home, desk) && w.m[desk].rejoin().is_none();
+        assert!(
+            w.until(&gh, &[laptop], 400, back),
+            "the yes lets the desk back in"
+        );
+        let now = w.now;
+        assert!(w.m[home].unlink(&gone.to_hex(), now).unwrap());
+        let out = |w: &World| w.m[laptop].rejoin() == Some(Rejoin::Out);
+        assert!(w.until(&gh, &[laptop], 200, out), "the laptop is out");
+        for i in 0..100 {
+            w.round(&gh, &[]);
+            assert!(
+                line_on(&gh, desk_key, laptop_key).is_none(),
+                "the laptop, out, wrote its removal of the desk in round {i}"
+            );
+            assert!(
+                w.both(home, desk) && w.m[desk].rejoin().is_none(),
+                "the desk put itself out in round {i}"
+            );
+        }
+        let home_key = w.m[home].key();
+        assert!(
+            line_on(&gh, gone, home_key).is_some(),
+            "control: the home PC's removal is on the list"
+        );
+    }
+
+    /// Remove, ask again, yes, in a row: the home PC's line goes on the list only once the laptop's ask is made, so the
+    /// laptop first reads it while the ask waits, and the desk's yes links it. Neither the step on the list kept from
+    /// the round that took the yes, nor a fresh read before the desk's answer is on the list and before the circle has
+    /// come, puts it out again. Before, either one did. Control: a removal made after the yes still puts it out
+    /// ([`a_yes_answers_no_removal_made_after_it`]).
+    #[test]
+    fn a_computer_a_yes_just_linked_is_not_put_out_by_the_removal_before_it() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[
+            ("tok_home", "octo"),
+            ("tok_laptop", "octo"),
+            ("tok_desk", "octo"),
+        ]);
+        let mut w = three_linked(&net, &gh, &[]);
+        let (home, laptop, desk) = (0, 1, 2);
+        let (gone, home_key) = (w.m[laptop].key(), w.m[home].key());
+        let now = w.now;
+        assert!(w.m[home].unlink(&gone.to_hex(), now).unwrap());
+        // The home PC reads no list until the laptop's ask is made.
+        let heard = |w: &World| w.m[laptop].rejoin() == Some(Rejoin::Out);
+        assert!(w.until(&gh, &[home], 200, heard), "the laptop heard");
+        assert!(w.m[laptop].link_by_account_again().unwrap());
+        let asked = |w: &World| {
+            w.m[laptop].rejoin() == Some(Rejoin::Asked) && w.ask_of(desk, gone).is_some()
+        };
+        assert!(w.until(&gh, &[home], 400, asked), "asked");
+        assert!(
+            line_on(&gh, gone, home_key).is_none(),
+            "control: not on the list yet"
+        );
+        let on = |_: &World| line_on(&gh, gone, home_key).is_some();
+        assert!(
+            w.until(&gh, &[laptop, desk], 4, on),
+            "the home PC writes it"
+        );
+        w.round(&gh, &[]);
+        assert_eq!(
+            w.m[laptop].rejoin(),
+            Some(Rejoin::Asked),
+            "read while it asks"
+        );
+        let id = w.ask_of(desk, gone).unwrap_or_default();
+        let now = w.now;
+        (w.m[desk])
+            .approve_join_by_person(&id, true, None, now)
+            .unwrap();
+        // From here the home PC and the desk read no list (the line stays as it is), and the laptop runs its own
+        // background round.
+        let mut lp = Looper {
+            linker: std::mem::take(&mut w.l[laptop]),
+            ..Looper::default()
+        };
+        let pass = |w: &mut World, lp: &mut Looper| {
+            let now = w.now;
+            let m = &mut w.m[laptop];
+            let tok = || Some("tok_laptop".to_string());
+            lp.pass(&gh, &tok, &gone.to_hex(), now, |l, b, fresh| {
+                l.step_read(m, b, fresh, now)
+            })
+        };
+        let mut took = false;
+        for _ in 0..400 {
+            w.now += BUSY_MS;
+            pass(&mut w, &mut lp);
+            if w.m[laptop].rejoin().is_none() {
+                took = true;
+                break;
+            }
+            w.round(&gh, &[home, laptop, desk]);
+        }
+        assert!(took && w.direct(laptop, desk), "the yes links it");
+        let linked = |w: &World| w.direct(laptop, desk) && w.m[laptop].rejoin().is_none();
+        w.now += BUSY_MS;
+        assert!(
+            pass(&mut w, &mut lp).is_none(),
+            "control: a step on the kept list"
+        );
+        assert!(linked(&w), "the step on the kept list put it out");
+        w.now += ROUND_MS;
+        assert!(pass(&mut w, &mut lp).is_some(), "control: a fresh read");
+        assert!(
+            w.m[laptop].social.circle().is_none()
+                && line_on(&gh, gone, home_key).is_some_and(|r| !r.yes),
+            "control: before the circle and the answer"
+        );
+        assert!(linked(&w), "a fresh read before the answer put it out");
+        w.l[laptop] = std::mem::take(&mut lp.linker);
+        for i in 0..100 {
+            w.round(&gh, &[]);
+            assert!(linked(&w), "put out in round {i}");
+        }
+        assert!(
+            !w.m[home].removed_keys().contains(&gone),
+            "the desk's yes answers the removal"
+        );
     }
 
     /// Only the person's yes to a computer link answers a removal: a yes on the desk to the removed laptop's ask to be a
-    /// friend (to join a chat or a team of the person's own, the laptop's person is in already), or on the home PC to
-    /// its ask to link as a server over SSH, answers none, and the home PC holds it. Before, a yes to any ask from the key
-    /// answered it, and a server's link let the removal go on the computer that made it. Control: the yes on the desk
-    /// to its ask to link again answers it.
+    /// friend, on the home PC to its ask to link as a server over SSH, or on the desk to the server link the laptop
+    /// offers (held there, then said again with nothing held) answers none, and the home PC holds it. Before, a yes to
+    /// any ask from the key answered it, a server's link let the removal go on the computer that made it, and a confirm
+    /// answered whatever it confirmed. An ask to join a chat or a team of the person's own is refused before any yes (the
+    /// laptop's person is in it already), so it is not here. Control: the yes on the desk to its ask to link again
+    /// answers it.
     #[test]
     fn only_a_yes_to_a_computer_link_answers_a_removal() {
         let net = MemNetwork::new();
@@ -2655,9 +2890,6 @@ mod tests {
             w.m[laptop].rejoin() == Some(Rejoin::Out) && line_on(&gh, gone, home_key).is_some()
         };
         assert!(w.until(&gh, &[], 200, heard), "removed, and on the list");
-        w.m[desk].team_create("t-studio", "Studio", now).unwrap();
-        let mode = sequence_core::approval::Mode::Auto;
-        (w.m[desk].host_chat("c-studio", "Studio", None, &[], mode, None, now)).unwrap();
         // Each ask, and the computer whose person says yes to it; the server's last, on the home PC, after the control
         // (that link ends the laptop's own word that it was removed, so it would ask nothing more).
         let says = |w: &mut World, at: usize, kind: &str, into: &Value| {
@@ -2671,10 +2903,7 @@ mod tests {
             assert_eq!(r["reply"], "pending", "{into}: {r}");
             let id = w.ask_of(at, gone).unwrap_or_else(|| gone.to_hex());
             let said = (w.m[at]).approve_join_by_person(&id, true, None, now);
-            // The person's own chat and team have the laptop's person in them already: no yes to say there.
-            let theirs = matches!(into["into"].as_str(), Some("chat" | "team"));
-            let refused = said.as_ref().is_err_and(|e| e.contains("AlreadyMember"));
-            assert!(said.is_ok() || (theirs && refused), "{into}: {said:?}");
+            assert!(said.is_ok(), "{into}: {said:?}");
         };
         let holds = |w: &mut World, into: &Value| {
             for i in 0..50 {
@@ -2689,19 +2918,8 @@ mod tests {
                 );
             }
         };
-        for into in [
-            Value::Null,
-            json!({ "into": "chat", "chat_id": "c-studio" }),
-            json!({ "into": "team", "team_id": "t-studio", "role": "member" }),
-        ] {
-            let kind = if into.is_null() {
-                "friend"
-            } else {
-                "invitation"
-            };
-            says(&mut w, desk, kind, &into);
-            holds(&mut w, &into);
-        }
+        says(&mut w, desk, "friend", &Value::Null);
+        holds(&mut w, &Value::Null);
         assert!(w.m[laptop].link_by_account_again().unwrap());
         assert!(w.until(&gh, &[home], 400, |w| w.ask_of(desk, gone).is_some()));
         let id = w.ask_of(desk, gone).unwrap_or_default();
@@ -2724,6 +2942,35 @@ mod tests {
         let server = json!({ "into": "device", "kind": "remote" });
         says(&mut w, home, "invitation", &server);
         holds(&mut w, &server);
+        // The laptop offers a server link; the desk's person types its code, the laptop's says yes, and the desk's
+        // person says yes to the link held there, then again with nothing held.
+        let now = w.now;
+        let made =
+            (w.m[laptop].create_invite("invitation", Some(server.clone()), false, None, now))
+                .unwrap();
+        let code = made["code"].as_str().unwrap_or_default().to_string();
+        let (lo, hi) = w.m.split_at_mut(desk);
+        let r =
+            (hi[0].redeem_blocking(&code, true, now, || lo[laptop].pump(now).unwrap())).unwrap();
+        assert_eq!(r["reply"], "pending", "{r}");
+        let id = w.ask_of(laptop, w.m[desk].key()).unwrap_or_default();
+        (w.m[laptop])
+            .approve_join_by_person(&id, true, None, now)
+            .unwrap();
+        let held = |w: &World| {
+            (w.m[desk].device_list().confirm.iter()).any(|c| c.request == gone.to_hex())
+        };
+        assert!(
+            w.until(&gh, &[], 200, held),
+            "the laptop's yes waits on the desk"
+        );
+        for again in [false, true] {
+            let now = w.now;
+            (w.m[desk])
+                .confirm_pairing_by_person(&gone.to_hex(), true, now)
+                .unwrap();
+            holds(&mut w, &json!({ "confirmed": "server", "again": again }));
+        }
     }
 
     /// An ask to link again that ended (the home PC's person said no, or nobody answered in the code's life) is not
@@ -2772,6 +3019,19 @@ mod tests {
                 "refused: {refused}: the laptop still says its ask waits"
             );
         }
+        // Signed out of GitHub while the ask waits: no list is read, and the code's life ends it all the same.
+        assert!(w.m[laptop].link_by_account_again().unwrap());
+        let asked = |w: &World| {
+            w.ask_of(home, gone).is_some() && w.m[laptop].rejoin() == Some(Rejoin::Asked)
+        };
+        assert!(w.until(&gh, &[], 400, asked), "signed out: asked");
+        w.tok[laptop] = None;
+        w.now += seq_peer::codes::DEVICE_TTL_MS;
+        assert!(
+            w.until(&gh, &[], 4, out),
+            "signed out: the laptop still says its ask waits"
+        );
+        w.tok[laptop] = Some("tok_laptop");
         // What the row's ask does: the ask reaches the home PC, and its yes links.
         assert!(w.m[laptop].link_by_account_again().unwrap());
         assert!(w.until(&gh, &[], 400, |w| w.ask_of(home, gone).is_some()));
