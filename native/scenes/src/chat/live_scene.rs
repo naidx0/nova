@@ -1,7 +1,7 @@
 //! 616w, 616e and 616o: a thread another of the person's computers runs, open here on a back end the shot boots for
 //! them (throwaway folders, whatever `SEQUENCE_SHOT_FAKES` says): its reply arriving as that computer's run writes it
 //! (616w); the run ended, the reply read from the store the device sync filled (616e); and the link to that computer
-//! dropped while it worked (616o, Off). The shot puts a second computer, Studio, in this computer's circle, copies
+//! dropped while it worked (616o, Off): what the run showed stays, and the thread says Studio is off. The shot puts a second computer, Studio, in this computer's circle, copies
 //! Studio's thread in as the device sync does, and hands the window the run's events on the bus as the channel to
 //! Studio does (`thread://event`); the channel itself is proven in-process (`seq_shell::peers::env` tests). Read as
 //! routes alone (no shot), the scenes show the sample thread.
@@ -66,9 +66,6 @@ pub fn prepare(id: &str, cx: &mut App) {
     let key = crate::real::thread_key(copy);
     ROUTE.with(|r| *r.borrow_mut() = Some(Route::Channel(key.clone().into())));
     let _ = super::thread(&key, cx);
-    if id == OFF {
-        return;
-    }
     let Some(bus) = nova_data::bus(cx) else { return };
     let words: Vec<String> = SO_FAR.split_inclusive(' ').map(String::from).collect();
     let mut run = vec![step("running"), step("done")];
@@ -78,6 +75,10 @@ pub fn prepare(id: &str, cx: &mut App) {
     }
     for ev in run {
         bus.update(cx, |_, cx| cx.emit(nova_data::AppEvent { topic: "thread://event".into(), payload: json!({ "thread_id": copy, "event": ev }) }));
+    }
+    // The link dropped mid-run: the channel says a status moved, and the copy reads off.
+    if id == OFF {
+        bus.update(cx, |_, cx| cx.emit(nova_data::AppEvent { topic: nova_data::seq_shell::peers::env::LIVE_EVENT.into(), payload: json!({}) }));
     }
 }
 

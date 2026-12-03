@@ -2018,6 +2018,19 @@ impl ThreadView {
         self.on_turn(Msg::Ev(v.clone()), cx);
     }
 
+    /// A thread another of the person's computers runs, shown live here, whose computer went off (`peers/env.rs`):
+    /// what its run showed stays, and the live row under it says so in one line.
+    fn off_line(&mut self, id: i64, cx: &mut Context<Self>) {
+        let (Some(api), Some(ix)) = (Self::api(cx), self.thinking_ix().filter(|_| self.following)) else { return };
+        let Some(t) = super::real::ui_read(&api, |s| s.thread(id).ok().flatten()) else { return };
+        if crate::real::with_live_status(&api, vec![t]).first().is_none_or(|t| t.status != seq_shell::peers::env::OFF) {
+            return;
+        }
+        let name = crate::computers::elsewhere_of_thread(&api, id).unwrap_or_else(|| "That computer".into());
+        self.model.items[ix] = Item::System(format!("{name} is off.").into());
+        cx.notify();
+    }
+
     pub(crate) fn on_app_event(&mut self, ev: &AppEvent, cx: &mut Context<Self>) {
         if ev.topic == super::PROVIDERS_CHANGED {
             return self.reread_start_model(cx);
@@ -2041,6 +2054,9 @@ impl ThreadView {
                     return self.refresh_subthreads(cx);
                 }
             }
+        }
+        if ev.topic == seq_shell::peers::env::LIVE_EVENT {
+            return self.off_line(id, cx);
         }
         if ev.payload["thread_id"].as_i64() != Some(id) {
             return;
@@ -3333,6 +3349,62 @@ mod tests {
         assert!(answer.as_deref().is_some_and(|a| a.contains("You are Ada") && a.contains("do not change anything")), "{answer:?}");
         let posted = api.store.lock().unwrap().messages(id, 0, 100).unwrap().into_iter().filter(|m| m.kind == "aside").count();
         assert_eq!(posted, 1, "the answer is posted in the channel for its people");
+    }
+
+    /// Wait (at most 20 s) until `done` holds of the thread view, the app's events handled on the way.
+    fn until_view(view: &gpui::Entity<ThreadView>, vcx: &mut VisualTestContext, what: &str, done: impl Fn(&ThreadView) -> bool) {
+        let end = std::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            vcx.run_until_parked();
+            if view.read_with(vcx, |v, _| done(v)) {
+                return;
+            }
+            assert!(std::time::Instant::now() < end, "timed out: {what}: {:?}", view.read_with(vcx, |v, _| v.model.items.clone()));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Laptop's thread `t` running, its copy on Studio open in a window there and held live, Laptop serving the
+    /// watch: Laptop's booted app, Studio's api and the window.
+    fn a_thread_from_the_laptop<'a>(tag: &str, cx: &'a mut TestAppContext) -> (nova_data::Booted, Arc<Api>, i64, i64, gpui::Entity<ThreadView>, &'a mut VisualTestContext) {
+        init(cx);
+        let pair = nova_data::testing::two_computers(tag).expect("two computers boot");
+        let t = pair.laptop.api.create_thread("Fix the form".into(), "claude".into(), None, None, None).unwrap();
+        pair.laptop.api.store.lock().unwrap().add_message(t, "user", "text", "fix the form").unwrap();
+        pair.laptop.api.store.lock().unwrap().set_status(t, "running").unwrap();
+        let copy = pair.copy_of(&pair.laptop, t, Duration::from_secs(20)).expect("the studio has the laptop's thread");
+        let nova_data::testing::Pair { laptop, studio, .. } = pair;
+        let api = studio.api.clone();
+        cx.update(|cx| nova_data::install(studio, cx));
+        let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&crate::real::thread_key(copy)), cx));
+        (laptop, api, t, copy, view, vcx)
+    }
+
+    /// A thread another of the person's computers runs, its run streaming into the window here when that computer goes
+    /// off: what the run showed stays, and the thread says in one line that the computer is off. Control: no such line
+    /// while it is on.
+    #[gpui::test]
+    fn a_thread_whose_computer_goes_off_mid_run_keeps_its_words_and_says_so(cx: &mut TestAppContext) {
+        use std::sync::atomic::Ordering::SeqCst;
+        let (laptop, api, t, copy, view, vcx) = a_thread_from_the_laptop("chat-off-line", cx);
+        let env = nova_data::peers::env(&api).expect("the studio's channel runs");
+        let _held = env.watch_thread(copy);
+        let there = nova_data::peers::env(&laptop.api).expect("the laptop's channel runs");
+        until_view(&view, vcx, "the laptop serves the studio's watch", |_| there.watched.load(SeqCst) > 0);
+        until_view(&view, vcx, "the studio reads the thread as running", |_| env.live_status(copy).as_deref() == Some("running"));
+        laptop.api.live.get().unwrap().taps.tell(t, &AgentEvent::Text { delta: "Reading the form.".into() }, None, Some("run-1"));
+        let said = |v: &ThreadView| v.model.items.iter().map(text_of).collect::<String>();
+        let off = |v: &ThreadView| v.model.items.iter().filter(|i| matches!(i, Item::System(s) if s.as_ref() == "Laptop is off.")).count();
+        until_view(&view, vcx, "the run's words show", |v| said(v).contains("Reading the form."));
+        assert_eq!(view.read_with(vcx, |v, _| off(v)), 0, "control: no off line while the laptop is on");
+
+        nova_data::testing::Pair::stop(&laptop);
+        until_view(&view, vcx, "the thread says the laptop is off", |v| off(v) == 1);
+        view.read_with(vcx, |v, _| {
+            assert!(said(v).contains("Reading the form."), "what the run showed stays: {:?}", v.model.items);
+            assert!(!v.model.items.iter().any(|i| matches!(i, Item::Thinking { .. })), "nothing says it is still at work: {:?}", v.model.items);
+        });
+        api.live.get().unwrap().peers.get().unwrap().shutdown();
     }
 
     /// A thread with the person and Claude Code, a plain agent with no model picked in it yet.

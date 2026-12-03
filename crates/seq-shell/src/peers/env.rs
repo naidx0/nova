@@ -701,9 +701,10 @@ impl Viewing {
         }
     }
 
-    /// A computer's link dropped (`Some`), or every link did: its busy threads read as off, and an open thread's live
-    /// run ends on screen (the window reads the thread as stored).
-    fn down(&mut self, side: Option<&Side>, k: Option<KeyId>) {
+    /// A computer's link dropped (`Some`), or every link did: its busy threads read as off. What an open thread's runs
+    /// showed live stays on screen (the store has none of a reply still being written), and shows again from where it
+    /// is when the link comes back ([`Viewing::back`]).
+    fn down(&mut self, k: Option<KeyId>) {
         self.restatus = true;
         for (_, sh) in self
             .shells
@@ -711,16 +712,6 @@ impl Viewing {
             .filter(|(key, _)| k.is_none_or(|k| **key == k))
         {
             sh.up = false;
-        }
-        for o in self
-            .threads
-            .values_mut()
-            .filter(|o| k.is_none_or(|k| o.owner == k))
-        {
-            if !o.view.going().is_empty() || !o.held.is_empty() {
-                o.held.clear();
-                ended(side, o.copy);
-            }
         }
     }
 }
@@ -1179,11 +1170,11 @@ fn note(
             true
         }
         Note::Link(LinkEvent::PeerDown(k)) => {
-            view.down(side, Some(k));
+            view.down(Some(k));
             true
         }
         Note::Link(LinkEvent::Down) => {
-            view.down(side, None);
+            view.down(None);
             true
         }
     }

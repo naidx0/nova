@@ -700,9 +700,13 @@ pub mod testing {
         let mut c = Circle::found(&ids[0], "Laptop", now);
         c.add(&ids[0], ids[1].key(), "Studio", now).map_err(|e| format!("{e:?}"))?;
         let mut booted = vec![];
-        for (root, vault) in boots {
+        for ((root, vault), name) in boots.into_iter().zip(["Laptop", "Studio"]) {
             let paths = Paths::under(&root);
-            seq_shell::peers::store::PeerDb::open(&paths.data.join("peers").join("peers.db"))?.write(|t| t.put("circle", &c.entries()))?;
+            // Each named as the circle names it, never after the machine the test runs on.
+            seq_shell::peers::store::PeerDb::open(&paths.data.join("peers").join("peers.db"))?.write(|t| {
+                t.put("circle", &c.entries())?;
+                t.put("device_name", &Some(name.to_string()))
+            })?;
             let detect: Option<Box<dyn Fn() -> Vec<sequence_core::detect::DetectedCli> + Send + Sync>> = Some(Box::new(Vec::new));
             let seqd = root.join("no-seqd").join("seqd");
             let mut b = super::boot::boot_with_seqd(paths, detect, mem_peers(&net, vault, Arc::default()), seqd, false).map_err(|e| format!("{e:?}"))?;
