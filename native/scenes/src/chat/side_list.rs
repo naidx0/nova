@@ -1,15 +1,15 @@
 //! The side panel at a thread's right: what the run card holds, one line each, floating on the page's ground with no
-//! border, no card and no line between it and the chat. A coding thread's, in groups with air between them: where it
-//! runs (the computer and its project), its scripts, its work (Changes, the lines added and removed, and its pull
-//! request), what it made (Outputs, the files and its dev server), the run (the sub-threads running while something
-//! runs, and Context), then one meter per plan window. A row is its name in second text and a small glyph at its end;
-//! a meter row ends in the usage meter's thin bar and its share instead, a plan window's bar marked where its clock
-//! stands and Context's where the thread's CLI compacts by itself, the count on the bar's hover alone. A pointer over
-//! the panel, the keyboard in it or a menu it opened brings in one floating card (corners 12, the popover's hairline
-//! and the raised fill, no shadow, as the run card), lights the row under the pointer and adds a quiet "More" row last,
-//! which opens what the panel can add. Moving away settles it back. Nothing moves while it lifts or settles: the rows
-//! keep their places and the card's padding is there at rest too, so the thread beside it never shifts. The lift
-//! fades on the menu's tokens and lands at once under reduced motion.
+//! border, no card and no line between it and the chat. A coding thread's, in three groups with air between them: where
+//! it runs (the computer, its project and its setup scripts), what the run did (Changes with the lines added and
+//! removed, its pull request, Outputs, the files, its dev server and the sub-threads running while something runs),
+//! then its meters (Context, and one per plan window, Usage last). A row is its name in second text and a small glyph
+//! at its end; a meter row ends in the usage meter's thin bar and its share instead, a plan window's bar marked where
+//! its clock stands and Context's where the thread's CLI compacts by itself, the count on the bar's hover alone. A
+//! pointer over the panel, the keyboard in it or a menu it opened brings in one floating card (corners 12, the
+//! popover's hairline and the raised fill, no shadow, as the run card), lights the row under the pointer and adds a
+//! quiet "More" row last, which opens what the panel can add. Moving away settles it back. Nothing moves while it lifts
+//! or settles: the rows keep their places and the card's padding is there at rest too, so the thread beside it never
+//! shifts. The lift fades on the menu's tokens and lands at once under reduced motion.
 //!
 //! One treatment for every thread that has a side panel: a coding thread on its page, a coding sub-thread opened beside
 //! a chat, and a Pilot's chat. Minimised by the header's toggle, or short of room beside the thread (a narrow window, a
@@ -120,13 +120,11 @@ impl Entry {
     }
 }
 
-/// The groups, top to bottom: where it runs, its scripts, its work, what it made, the run, the plan's usage.
+/// The groups, top to bottom: where it runs (with its setup scripts), what the run did, and its meters. Three, so the
+/// usual panel (the computer, the folder, Changes, Outputs, Context and the plan's windows) has no row alone.
 const WHERE: u8 = 0;
-const SCRIPTS: u8 = 1;
-const WORK: u8 = 2;
-const MADE: u8 = 3;
-const RUN: u8 = 4;
-const USAGE: u8 = 5;
+const WORK: u8 = 1;
+const METERS: u8 = 2;
 
 /// The files the run made, newest first, each once, at most [`FILES`].
 pub fn made(items: &[Item]) -> Vec<super::data::DocChip> {
@@ -143,16 +141,16 @@ pub fn made(items: &[Item]) -> Vec<super::data::DocChip> {
     out
 }
 
-/// The rows of a thread's list, in groups. A coding thread's are its run card's items: where it runs (the computer and
-/// the project), each script, its work (Changes and the pull request), what it made (Outputs, the files it made and
-/// the dev server), the run (the sub-threads running while something runs, and Context), then one meter per plan
-/// window. A Pilot's chat has Context once a run said how full it is, then the files its runs made.
+/// The rows of a thread's list, in groups. A coding thread's are its run card's items: where it runs (the computer, the
+/// project and each script), what the run did (Changes, the pull request, Outputs, the files it made, the dev server
+/// and the sub-threads running while something runs), then its meters (Context, and one per plan window). A Pilot's
+/// chat has Context once a run said how full it is, then the files its runs made.
 pub fn entries(v: &ThreadView, cx: &App) -> Vec<Entry> {
     let coding = super::obs::coding_room(v);
     let mut out = Vec::new();
     let files = |out: &mut Vec<Entry>| {
         for (i, c) in made(&v.model.items).into_iter().enumerate() {
-            let mut e = Entry::new(&format!("file-{i}"), c.name.clone(), c.glyph, MADE, Act::File(c.open.clone()));
+            let mut e = Entry::new(&format!("file-{i}"), c.name.clone(), c.glyph, WORK, Act::File(c.open.clone()));
             e.tint = (c.kind.as_ref() == "PDF").then(|| cx.theme().bad);
             // A coding thread's Outputs stands for its files in the column; a Pilot's chat has no Outputs.
             if coding {
@@ -163,7 +161,7 @@ pub fn entries(v: &ThreadView, cx: &App) -> Vec<Entry> {
     };
     if !coding {
         if let Some(f) = v.fill(cx) {
-            let mut e = Entry::new("context", "Context", "gauge", RUN, Act::Context);
+            let mut e = Entry::new("context", "Context", "gauge", METERS, Act::Context);
             e.meter = Some(Meter::Context(f));
             out.push(e);
         }
@@ -182,7 +180,7 @@ pub fn entries(v: &ThreadView, cx: &App) -> Vec<Entry> {
             out.push(e);
         }
         for (i, s) in r.scripts.iter().enumerate() {
-            let mut e = Entry::new(&format!("script-{i}"), s.name.clone(), "play", SCRIPTS, Act::Card);
+            let mut e = Entry::new(&format!("script-{i}"), s.name.clone(), "play", WHERE, Act::Card);
             e.tip = Some(format!("Run {}", s.command).into());
             e.column = (i == 0).then(|| "scripts".into());
             out.push(e);
@@ -200,25 +198,25 @@ pub fn entries(v: &ThreadView, cx: &App) -> Vec<Entry> {
             e.tip = Some(format!("{}{SEP}{}", p.title, p.state.word()).into());
             out.push(e);
         }
-        out.push(Entry::new("outputs", "Outputs", "layers", MADE, Act::Outputs));
+        out.push(Entry::new("outputs", "Outputs", "layers", WORK, Act::Outputs));
         files(&mut out);
         if let Some(s) = r.servers.first() {
-            let mut e = Entry::new("servers", s.at.clone(), "globe", MADE, Act::Url(format!("http://{}", s.at).into()));
+            let mut e = Entry::new("servers", s.at.clone(), "globe", WORK, Act::Url(format!("http://{}", s.at).into()));
             e.figure = (r.servers.len() > 1).then(|| format!("+{}", r.servers.len() - 1).into());
             e.tip = Some(format!("{}{SEP}{}", s.at, s.what).into());
             out.push(e);
         }
         let n = super::obs::running(&r);
         if n > 0 {
-            let mut e = Entry::new("subthreads", "Sub-threads", "agent", RUN, Act::Card);
+            let mut e = Entry::new("subthreads", "Sub-threads", "agent", WORK, Act::Card);
             e.figure = Some(format!("{n} running").into());
             out.push(e);
         }
-        let mut e = Entry::new("context", "Context", "gauge", RUN, Act::Context);
+        let mut e = Entry::new("context", "Context", "gauge", METERS, Act::Context);
         e.meter = r.context.map(Meter::Context);
         out.push(e);
         for (i, w) in r.windows.iter().enumerate() {
-            let mut e = Entry::new(&format!("usage-{i}"), super::details::window_words(&w.label).replace(SEP, " "), "bar-chart", USAGE, Act::Card);
+            let mut e = Entry::new(&format!("usage-{i}"), super::details::window_words(&w.label).replace(SEP, " "), "bar-chart", METERS, Act::Card);
             e.meter = Some(Meter::Usage(w.clone()));
             e.column = (i == 0).then(|| "usage".into());
             out.push(e);
