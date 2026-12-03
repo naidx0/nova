@@ -201,7 +201,11 @@ impl Api {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let name = file.strip_suffix(teamfile::EXTENSION).unwrap_or(&file);
-        let text = self.store.lock().unwrap().team_export(name, Some(home))?;
+        let text = self
+            .store
+            .lock()
+            .map_err(|e| e.to_string())?
+            .team_export(name, Some(home))?;
         let part = path.with_file_name(format!("{file}.part"));
         let wrote = std::fs::write(&part, text).and_then(|()| std::fs::rename(&part, path));
         wrote.map_err(|e| {
@@ -228,7 +232,10 @@ impl Api {
             .map_err(|e| e.to_string())?;
         let text = String::from_utf8(bytes).map_err(|_| teamfile::say::NOT_A_TEAM.to_string())?;
         let file = teamfile::read(&text)?;
-        self.store.lock().unwrap().team_plan(&file, Some(home))
+        self.store
+            .lock()
+            .map_err(|e| e.to_string())?
+            .team_plan(&file, Some(home))
     }
 
     /// Import the plan the person confirmed, the same value the sheet showed: all of it or nothing.
@@ -240,7 +247,7 @@ impl Api {
     ) -> Result<Imported, String> {
         self.store
             .lock()
-            .unwrap()
+            .map_err(|e| e.to_string())?
             .team_import(plan, Some(home), person)
     }
 
