@@ -19453,9 +19453,10 @@ for line in sys.stdin:
     }
 
     /// Slice B wired: a Pilot's run obeys its profile through the shell's own turn start (`start_turn`, fake CLIs). In
-    /// Skip a read only Pilot's Edit is refused without a question and its file is unchanged; a plain Pilot's Edit runs
-    /// but its push asks (every Pilot asks before push), and its merge asks too (the guardrails, every run). A read only
-    /// Pilot on Codex starts in Codex's read-only sandbox. Before the wiring, Skip ran all of them.
+    /// Skip a read only Pilot's Edit is refused without a question and its file is unchanged; a plain Pilot's Edit, push,
+    /// publish and merge all run with no question. Changed contract (full autonomy never asks): the publish guardrail
+    /// and the Pilot's own merge word used to ask in Skip; they stay saved and do not apply. A read only Pilot on Codex
+    /// starts in Codex's read-only sandbox.
     #[cfg(any(windows, target_os = "linux"))]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_pilots_run_obeys_its_profile_through_the_shell() {
@@ -19598,18 +19599,10 @@ for line in sys.stdin:
         let (said, notes) = turn("ada").await;
         assert_eq!(notes, "new\n", "Skip runs a plain Pilot's edit: {said}");
         let seen = asked.lock().unwrap().clone();
-        assert!(
-            seen.iter().any(|q| q.contains("npm publish")),
-            "the publish guardrail asks in Skip: {seen:?}"
-        );
-        assert!(
-            seen.iter().any(|q| q.contains("git merge feature")),
-            "a Pilot's own merge word asks in Skip: {seen:?}"
-        );
-        assert!(
-            !seen.iter().any(|q| q.contains("git push origin HEAD")),
-            "a push asks no more: {seen:?}"
-        );
+        assert!(seen.is_empty(), "full autonomy asks nothing: {seen:?}");
+        assert!(said.contains("call 1 Bash: allow"), "the publish ran: {said}");
+        assert!(said.contains("call 2 Bash: allow"), "the merge ran: {said}");
+        assert!(said.contains("call 3 Bash: allow"), "the push ran: {said}");
         // A read only Pilot on Codex: its thread starts in the read-only sandbox.
         let _ = turn("iris").await;
         let started: Value =
