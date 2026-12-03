@@ -10,7 +10,7 @@ use crate::{proc, AgentEvent, Decision, Error, Result, Session, SessionSpec};
 use async_trait::async_trait;
 use process_wrap::tokio::ChildWrapper;
 use sequence_core::connectors::{self as cx, BroughtServer};
-use sequence_core::event::{edit_patch, plan_items, PlanItem, PlanStatus};
+use sequence_core::event::{edit_patch, name_words, plan_items, PlanItem, PlanStatus};
 use sequence_core::failover::is_limit_message;
 use sequence_core::{StepKind, StepStatus};
 use serde_json::{json, Value};
@@ -1304,143 +1304,6 @@ fn agent_name(id: &str) -> Option<String> {
     )
 }
 
-/// Past tense for the first word of an MCP tool name: `get_design_context` reads "Got design context".
-pub(crate) const MCP_VERBS: &[(&str, &str)] = &[
-    ("add", "Added"),
-    ("analyze", "Analyzed"),
-    ("append", "Appended"),
-    ("apply", "Applied"),
-    ("archive", "Archived"),
-    ("ask", "Asked"),
-    ("assign", "Assigned"),
-    ("attach", "Attached"),
-    ("batch", "Batched"),
-    ("call", "Called"),
-    ("cancel", "Cancelled"),
-    ("check", "Checked"),
-    ("clear", "Cleared"),
-    ("click", "Clicked"),
-    ("clone", "Cloned"),
-    ("close", "Closed"),
-    ("comment", "Commented on"),
-    ("compare", "Compared"),
-    ("convert", "Converted"),
-    ("copy", "Copied"),
-    ("create", "Created"),
-    ("delete", "Deleted"),
-    ("describe", "Described"),
-    ("download", "Downloaded"),
-    ("edit", "Edited"),
-    ("execute", "Ran"),
-    ("export", "Exported"),
-    ("extract", "Extracted"),
-    ("fetch", "Fetched"),
-    ("fill", "Filled"),
-    ("find", "Found"),
-    ("generate", "Generated"),
-    ("get", "Got"),
-    ("import", "Imported"),
-    ("insert", "Inserted"),
-    ("inspect", "Inspected"),
-    ("install", "Installed"),
-    ("invoke", "Called"),
-    ("list", "Listed"),
-    ("load", "Loaded"),
-    ("lookup", "Looked up"),
-    ("mark", "Marked"),
-    ("merge", "Merged"),
-    ("move", "Moved"),
-    ("navigate", "Opened"),
-    ("open", "Opened"),
-    ("pin", "Pinned"),
-    ("post", "Posted"),
-    ("publish", "Published"),
-    ("query", "Queried"),
-    ("react", "Reacted to"),
-    ("read", "Read"),
-    ("remove", "Removed"),
-    ("rename", "Renamed"),
-    ("render", "Rendered"),
-    ("replace", "Replaced"),
-    ("reply", "Replied to"),
-    ("request", "Requested"),
-    ("resolve", "Resolved"),
-    ("run", "Ran"),
-    ("save", "Saved"),
-    ("schedule", "Scheduled"),
-    ("search", "Searched"),
-    ("send", "Sent"),
-    ("set", "Set"),
-    ("share", "Shared"),
-    ("show", "Showed"),
-    ("start", "Started"),
-    ("stop", "Stopped"),
-    ("submit", "Submitted"),
-    ("suggest", "Suggested"),
-    ("switch", "Switched"),
-    ("sync", "Synced"),
-    ("take", "Took"),
-    ("trash", "Trashed"),
-    ("type", "Typed"),
-    ("unpin", "Unpinned"),
-    ("update", "Updated"),
-    ("upload", "Uploaded"),
-    ("use", "Used"),
-    ("validate", "Validated"),
-    ("verify", "Verified"),
-    ("view", "Viewed"),
-    ("write", "Wrote"),
-];
-
-/// Words of a tool or server name: split at `_`, `-` and lower-to-upper case changes, lower-cased.
-fn name_words(s: &str) -> Vec<String> {
-    let mut words: Vec<String> = vec![];
-    let mut cur = String::new();
-    let mut prev_lower = false;
-    for c in s.chars() {
-        if c == '_' || c == '-' || c == ' ' {
-            if !cur.is_empty() {
-                words.push(std::mem::take(&mut cur));
-            }
-            prev_lower = false;
-            continue;
-        }
-        if c.is_uppercase() && prev_lower && !cur.is_empty() {
-            words.push(std::mem::take(&mut cur));
-        }
-        prev_lower = c.is_lowercase() || c.is_ascii_digit();
-        cur.extend(c.to_lowercase());
-    }
-    if !cur.is_empty() {
-        words.push(cur);
-    }
-    words
-}
-
-/// A server name a person reads: `claude_ai_Figma` is "Figma", `plugin_design_google_calendar` is "Google Calendar".
-/// A server registered under an id (a UUID) has no name worth showing, so it is empty.
-fn mcp_server_name(raw: &str) -> String {
-    let s = raw.strip_prefix("claude_ai_").unwrap_or(raw);
-    let s = match s.strip_prefix("plugin_") {
-        Some(rest) => rest.split_once('_').map_or(rest, |(_, server)| server),
-        None => s,
-    };
-    let hex = s.chars().filter(char::is_ascii_hexdigit).count();
-    if hex >= 16 && s.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
-        return String::new();
-    }
-    s.split(['_', '-'])
-        .filter(|w| !w.is_empty())
-        .map(|w| {
-            let mut c = w.chars();
-            c.next()
-                .map(|f| f.to_uppercase().chain(c).collect::<String>())
-                .unwrap_or_default()
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 /// `mcp__<server>__<tool>` as a sentence: "Got design context in Figma", "Created issue in Linear" plus what it acted on.
 /// The harness server (`seq`) names its calls by what they are for ("Recalled", "Started a thread").
 fn mcp_step(name: &str, input: &Value) -> (StepKind, String, String) {
@@ -1541,21 +1404,7 @@ fn mcp_step(name: &str, input: &Value) -> (StepKind, String, String) {
             },
         };
     }
-    let words = name_words(tool);
-    let phrase = match words.split_first() {
-        Some((verb, rest)) => match MCP_VERBS.iter().find(|(w, _)| w == verb) {
-            Some((_, past)) if rest.is_empty() => past.to_string(),
-            Some((_, past)) => format!("{past} {}", rest.join(" ")),
-            None => format!("Used {}", words.join(" ")),
-        },
-        None => "Used a tool".to_string(),
-    };
-    let server = mcp_server_name(server);
-    let label = if server.is_empty() {
-        phrase
-    } else {
-        format!("{phrase} in {server}")
-    };
+    let label = sequence_core::event::mcp_tool_label(server, tool);
     // What it acted on, when the input names it plainly.
     let target = [
         "title",
@@ -2968,6 +2817,28 @@ mod tests {
     fn label(name: &str, input: Value) -> (String, String) {
         let (_, l, t) = tool_step(name, &input);
         (l, t)
+    }
+
+    /// The chat marks a step out of Web search's credits by its kind and label alone
+    /// (`connectors::web_search_step`): the words this driver gives each allow-listed tool on the row's server are
+    /// those, and another connector's are not.
+    #[test]
+    fn a_web_search_call_reads_as_the_chat_knows_it() {
+        let tools = cx::allowlist_at(cx::WEB_SEARCH_KEY_URL).unwrap();
+        for (tool, _) in tools {
+            let (kind, label, _) = tool_step(
+                &format!("mcp__seqc_web_search__{tool}"),
+                &json!({"query": "q"}),
+            );
+            assert!(cx::web_search_step(kind, &label), "{tool}: {label}");
+        }
+        let (kind, label, _) = tool_step("mcp__seqc_github__search_issues", &json!({"query": "q"}));
+        assert!(
+            !cx::web_search_step(kind, &label),
+            "another connector: {label}"
+        );
+        let (kind, label, _) = tool_step("Bash", &json!({"command": "echo"}));
+        assert!(!cx::web_search_step(kind, &label), "a command: {label}");
     }
 
     /// A harness thread tool reads as the same phrase Codex and ACP calls get, never its raw name
