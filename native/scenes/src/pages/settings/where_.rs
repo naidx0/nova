@@ -2683,22 +2683,48 @@ mod devices_tests {
         assert_eq!(notices, 1, "one notice for the one computer: {:?}", cx.update(|_, cx| overlays::layer(cx).read(cx).toast_texts()));
     }
 
-    /// A computer signed in to GitHub on an older build, whose launch starts it linking by the account, says so once
-    /// in a notice when the start says so (`devices://account_start`).
+    /// A computer signed in to GitHub on an older build, whose launch starts it linking by the account, says so in a
+    /// notice that waits to be read, though the launch said it before there was a window to hear it. Other toasts and a
+    /// clearing leave it; not read when the app quits, the next window says it again; once read, never again.
+    /// Contract change: the notice came from the event alone, so a window that was not there yet never said it, and it
+    /// was a plain toast newer ones pushed out; it is now kept until it is read.
     #[gpui::test]
-    fn an_older_sign_in_that_starts_linking_at_launch_says_so(cx: &mut TestAppContext) {
+    fn an_older_sign_in_that_starts_linking_at_launch_says_so_until_read(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
-        let booted = nova_data::testing::boot_temp("settings-devices-account-start");
+        let peers = nova_data::testing::mem_peers(&MemNetwork::new(), Arc::new(MemVault::default()), Arc::default());
+        let booted = nova_data::testing::boot_temp_with("settings-devices-account-start", peers);
+        let api = booted.api.clone();
+        let woke = nova_data::testing::wake_if_github(&booted, || true);
         cx.update(|cx| {
             nova_kit::theme::init(cx);
             nova_data::install(booted, cx);
         });
-        let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::Home, nova_shell::Chrome::Mac));
+        assert!(woke.join().unwrap(), "the launch started the node");
+        // The launch said it with no window there to hear it.
         cx.run_until_parked();
-        assert_eq!(told(cx, ACCOUNT_START), 0);
-        cx.update(|_, cx| nova_data::bus(cx).unwrap().update(cx, |_, cx| cx.emit(AppEvent { topic: "devices://account_start".into(), payload: json!({}) })));
-        cx.run_until_parked();
-        assert_eq!(told(cx, ACCOUNT_START), 1, "said in a notice");
+        let home = || crate::Nova::new(nova_shell::Route::Home, nova_shell::Chrome::Mac);
+        let (_nova, vcx) = cx.add_window_view(|_, _| home());
+        vcx.run_until_parked();
+        assert_eq!(told(vcx, ACCOUNT_START), 1, "the window says it");
+        for i in 0..5 {
+            vcx.update(|_, cx| overlays::toast(Toast::done(format!("Saved {i}")), cx));
+        }
+        vcx.update(|_, cx| overlays::clear_toasts(&[overlays::ToastKind::Error, overlays::ToastKind::Warn, overlays::ToastKind::Info], cx));
+        vcx.run_until_parked();
+        assert_eq!(told(vcx, ACCOUNT_START), 1, "five other toasts and a clearing leave it");
+        // The app quits before the person reads it.
+        vcx.update(overlays::reset);
+        let (_nova, vcx) = cx.add_window_view(|_, _| home());
+        vcx.run_until_parked();
+        assert_eq!(told(vcx, ACCOUNT_START), 1, "not read: the next window says it again");
+        let notice = toast_handles(vcx, "-text")[0];
+        click(vcx, notice);
+        assert_eq!(told(vcx, ACCOUNT_START), 0, "a click on it reads it");
+        vcx.update(overlays::reset);
+        let (_nova, vcx) = cx.add_window_view(|_, _| home());
+        vcx.run_until_parked();
+        assert_eq!(told(vcx, ACCOUNT_START), 0, "read: never again");
+        api.live.get().unwrap().peers.get().unwrap().shutdown();
     }
 
     /// `m` pumped on its own thread (the async preview and join wait on it) until stopped; the machine comes back.
