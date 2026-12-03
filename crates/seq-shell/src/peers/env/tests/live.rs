@@ -989,11 +989,7 @@ async fn an_end_told_to_the_window_comes_after_what_it_leaves_out_moved() {
     let there = start(&studio);
     let live = engine(&studio, &there, t);
     // The studio's channel passed with its engine attached: its every-thread tap hears the run.
-    let passes = there.passes.load(SeqCst);
-    until("the studio's channel passes", || {
-        there.passes.load(SeqCst) > passes + 1
-    })
-    .await;
+    two_passes(&there).await;
     (live.keep_member_event(t, "run-1", "mate:ada", &text("Reading the form."))).unwrap();
     // A step after the words: they are no longer the reply being written, so the device sync carries them.
     let step = json!({ "type": "step", "kind": "read", "label": "Read", "target": "form.tsx", "status": "done" });
@@ -1541,11 +1537,8 @@ async fn a_thread_opened_with_two_runs_going_shows_both() {
     sync(&studio, &laptop);
     let there = start(&studio);
     let live = engine(&studio, &there, t);
-    let passes = there.passes.load(SeqCst);
-    until("the studio's channel passes with its engine", || {
-        there.passes.load(SeqCst) > passes + 1
-    })
-    .await;
+    // The studio's channel passed with its engine attached: its every-thread tap hears both runs.
+    two_passes(&there).await;
     (live.keep_member_event(t, "run-ada", "mate:ada", &text("Ada says "))).unwrap();
     (live.keep_member_event(t, "run-bo", "mate:bo", &text("Bo says "))).unwrap();
     let here = start(&laptop);
