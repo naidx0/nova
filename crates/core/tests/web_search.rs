@@ -328,6 +328,17 @@ fn out_of_credits_names_the_first_of_the_next_month_utc() {
         cx::credits_used_up(&words(dec1)),
         "the sentence is the one the row and the step know"
     );
+    let answer = format!("{} So this search did not run.", words(dec1));
+    assert_eq!(
+        cx::credits_sentence(&answer),
+        Some(words(dec1).as_str()),
+        "the first sentence, through its full stop"
+    );
+    assert_eq!(
+        cx::credits_sentence("Firecrawl's free credits are used up"),
+        None,
+        "no full stop, no sentence"
+    );
     assert!(
         !cx::credits_used_up(&cx::limit_words(Limit::Rate, at(dec1))),
         "control: the rate limit is not"

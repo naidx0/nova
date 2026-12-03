@@ -706,7 +706,14 @@ const CREDITS_USED_UP: &str = "Firecrawl's free credits are used up";
 
 /// Whether `words` (a row's why, a failed step's first line) are out of credits as [`limit_words`] says it.
 pub fn credits_used_up(words: &str) -> bool {
-    words.starts_with(CREDITS_USED_UP)
+    credits_sentence(words).is_some()
+}
+
+/// The out-of-credits sentence that `words` start with, through its full stop and nothing after it.
+pub fn credits_sentence(words: &str) -> Option<&str> {
+    let rest = words.strip_prefix(CREDITS_USED_UP)?;
+    let end = CREDITS_USED_UP.len() + rest.find('.')? + 1;
+    Some(&words[..end])
 }
 
 /// The year and month (1 to 12) of `t` in UTC.

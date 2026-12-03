@@ -12,7 +12,11 @@ use super::real::Builder;
 
 /// A Web search call's step event as the agent's driver sends it, failed with `detail` (its result's first line).
 fn search_step(id: &str, status: &str, detail: Option<&str>) -> Value {
-    let args = json!({"query": "release notes"});
+    search_for(id, status, detail, "release notes")
+}
+
+fn search_for(id: &str, status: &str, detail: Option<&str>, query: &str) -> Value {
+    let args = json!({"query": query});
     let (label, target) = nova_data::sequence_core::event::mcp_call_phrase("seqc_web_search", "firecrawl_search", &args);
     let mut v = json!({"type": "step", "kind": "tool", "label": label, "target": target, "status": status, "id": id});
     if let Some(d) = detail {
@@ -21,10 +25,14 @@ fn search_step(id: &str, status: &str, detail: Option<&str>) -> Value {
     v
 }
 
+/// The one sentence out of credits reads, on December 15 (UTC).
+fn sentence() -> String {
+    limit_words(Limit::Credits, std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_797_292_800))
+}
+
 /// What Nova answers a search the credits stopped (`connectors::limited`), as its first line reaches the step.
 fn spent_words() -> String {
-    let dec15 = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_797_292_800);
-    format!("{} So this search did not run. Web search in Settings > Tools has the row.", limit_words(Limit::Credits, dec15))
+    format!("{} So this search did not run. Web search in Settings > Tools has the row.", sentence())
 }
 
 fn steps_of(items: &[Item]) -> Vec<Step> {
@@ -36,8 +44,8 @@ fn steps_of(items: &[Item]) -> Vec<Step> {
     steps.flatten().collect()
 }
 
-fn spent(s: &Step) -> bool {
-    s.call.as_ref().is_some_and(|c| c.out_of_credits)
+fn spent(s: &Step) -> Option<String> {
+    s.call.as_ref().and_then(|c| c.out_of_credits.as_ref()).map(|w| w.to_string())
 }
 
 #[test]
@@ -57,27 +65,35 @@ fn a_search_stopped_by_the_credits_is_marked_and_another_failure_is_not() {
     }
     let steps = steps_of(&items);
     assert_eq!(steps.len(), 3, "{items:?}");
-    assert!(steps[0].failed && spent(&steps[0]), "the credits stopped it: {:?}", steps[0]);
-    assert!(steps[1].failed && !spent(&steps[1]), "another failure: {:?}", steps[1]);
-    assert!(!spent(&steps[2]), "a call that went through is not out of credits: {:?}", steps[2]);
+    assert!(steps[0].failed, "{:?}", steps[0]);
+    assert_eq!(spent(&steps[0]), Some(sentence()), "the credits stopped it: the sentence alone, nothing after its full stop");
+    assert!(steps[1].failed && spent(&steps[1]).is_none(), "another failure: {:?}", steps[1]);
+    assert_eq!(spent(&steps[2]), None, "a call that went through is not out of credits: {:?}", steps[2]);
 }
 
 #[gpui::test]
-fn the_step_says_out_of_credits_and_its_one_action_opens_tools_at_web_search(cx: &mut TestAppContext) {
+fn the_step_says_the_sentence_and_its_one_action_opens_tools_at_web_search(cx: &mut TestAppContext) {
     cx.update(|cx| {
         nova_kit::init(cx);
         nova_kit::controls::text_area::bind_keys(cx);
     });
     let (nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::Dm("Lead".into()), nova_shell::Chrome::Mac));
+    // The narrowest window the app opens at: the sentence and its action stay whole and inside the window.
+    let narrow = nova_kit::units::WINDOW_MIN_W;
+    cx.simulate_resize(gpui::size(gpui::px(narrow), gpui::px(720.)));
     let mut b = Builder::new(true, Mark::Lead);
     let mut items = vec![];
     let words = spent_words();
-    let events = [search_step("s1", "running", None), search_step("s1", "failed", Some(&words))];
+    let query = "release notes for every version shipped this year and the year before, with dates";
+    let events = [search_for("s1", "running", None, query), search_for("s1", "failed", Some(&words), query)];
     for (i, v) in events.iter().enumerate() {
         b.event(&mut items, v, 10_000 + i as i64 * 500);
     }
     let mut steps = steps_of(&items);
-    steps.push(Step { glyph: "wrench", text: "Ran a check".into(), meta: None, running: false, failed: true, opens: None, call: None });
+    let title = steps[0].text.clone();
+    // Control: another failed call keeps its plain row, with no sentence and no action.
+    let call = super::data::Call { id: "s9".into(), ..Default::default() };
+    steps.push(Step { glyph: "wrench", text: "Ran a check".into(), meta: None, running: false, failed: true, opens: None, call: Some(call) });
     let activity = Item::Activity { mark: Mark::Lead, verb: "worked".into(), duration: "4s".into(), steps, closing: None, collapsed: false, turn: None };
     let view = cx.update(|_, cx| super::thread("dm:Lead", cx));
     view.update(cx, |v, cx| {
@@ -88,8 +104,25 @@ fn the_step_says_out_of_credits_and_its_one_action_opens_tools_at_web_search(cx:
     for _ in 0..2 {
         cx.update(|w, cx| w.draw(cx).clear(cx));
     }
-    assert!(cx.debug_bounds("step-credits-s1").is_some(), "the step says it ran out of credits");
+    let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+    let said = cx.debug_bounds(leak(format!("step-credits-words-{}", sentence()))).expect("the step draws the sentence itself");
     let open = cx.debug_bounds("step-credits-open-s1").expect("one action on the step");
+    let named = cx.debug_bounds(leak(format!("step-words-{title}"))).expect("the step's title");
+    // The chat column at the narrowest window is narrower than the sentence: it goes under the title, whole.
+    assert!(said.top() >= named.bottom(), "the sentence has its own line under the title: {named:?} {said:?}");
+    assert!(said.right() <= gpui::px(narrow) && open.right() <= gpui::px(narrow), "nothing runs out of the window: {said:?} {open:?}");
+    let gap = gpui::px(nova_kit::units::sp::sp_7);
+    assert!(open.left() - said.right() >= gap || open.top() >= said.bottom(), "a real gap before the action, or its own line: {said:?} {open:?}");
+    // In a wide window the action sits on the sentence's line, a real gap after its full stop.
+    cx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(864.)));
+    for _ in 0..2 {
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+    }
+    let said = cx.debug_bounds(leak(format!("step-credits-words-{}", sentence()))).unwrap();
+    let open = cx.debug_bounds("step-credits-open-s1").unwrap();
+    assert!(open.top() < said.bottom() && open.left() - said.right() >= gap, "one line, a real gap: {said:?} {open:?}");
+    assert!(cx.debug_bounds("step-words-Ran a check").is_some(), "control: the other failed step is drawn");
+    assert!(cx.debug_bounds("step-credits-open-s9").is_none(), "control: the other failed step has no action");
     assert!(cx.debug_bounds("connector-web-search").is_none(), "control: Tools is not open yet");
     cx.simulate_click(open.center(), Modifiers::none());
     cx.run_until_parked();
