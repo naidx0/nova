@@ -3361,6 +3361,12 @@ impl Machine {
         }
     }
 
+    /// The computers this one answers as the person's own (their searches, environment questions and mailbox): the
+    /// circle's other members, however each was added. The one gate those answers read.
+    pub fn answering_keys(&self) -> Vec<KeyId> {
+        self.circle_keys()
+    }
+
     /// The other computers of the circle (not this one).
     pub fn circle_keys(&self) -> Vec<KeyId> {
         let me = self.key();

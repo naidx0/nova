@@ -148,7 +148,7 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
                 true => None,
                 false => Some(m.env_channel()?),
             };
-            Ok((fresh, m.circle_keys(), m.device_name()))
+            Ok((fresh, m.answering_keys(), m.device_name()))
         });
         let Ok((fresh, circle, name)) = state else {
             // The node is not up (yet): look again on the next event.
