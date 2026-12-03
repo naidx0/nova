@@ -23100,8 +23100,8 @@ for line in sys.stdin:
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// Lane 29: a fork is a run of the thread, in its workspace: while the fork waits at the vendor, its run is Auto
-    /// and a delete there asks.
+    /// Lane 29: a cold fork is a run of the thread, in its workspace: while the fork waits at the vendor, its run is
+    /// Auto and a delete there asks.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_fork_runs_in_its_threads_workspace_on_auto_with_its_rules() {
         let dir = scratch("ws-rules-fork");
@@ -23117,21 +23117,30 @@ for line in sys.stdin:
         let thread = thread_of(&live, "codex");
         let first = chat_turn(&live, thread, "codex", &codex, "first ask", vec![]).await;
         assert_eq!(first.outcome, fo::Outcome::Finished, "{}", first.text);
+        // Cold: a warm session forks in place and starts no run; a cold fork reopens the thread's session in a run.
+        live.close_sessions();
         workspace_on_auto_asking_deletes(&live.store.lock().unwrap(), thread);
-        // The fork's run id is the registry's next one.
-        let probe = live.run_ids.run_id(thread, "codex");
-        let (head, n) = probe.rsplit_once('-').unwrap();
-        let run = format!("{head}-{}", n.parse::<u64>().unwrap() + 1);
-        assert_eq!(live.hub.run_mode(&run), Mode::Skip, "control: not started yet");
+        // The fork's run is one the registry hands out after `before`: each probe takes the next id, so every id the
+        // fork may hold lies between `before` and the latest probe.
+        let id = |probe: String| {
+            let (head, n) = probe.rsplit_once('-').unwrap();
+            (head.to_string(), n.parse::<u64>().unwrap())
+        };
+        let (head, before) = id(live.run_ids.run_id(thread, "codex"));
         let lv = live.clone();
         let fork = tokio::spawn(async move { lv.fork_thread(thread).await });
-        for _ in 0..500 {
-            if live.hub.run_mode(&run) == Mode::Auto {
+        let mut run = None;
+        for _ in 0..400 {
+            let (_, now) = id(live.run_ids.run_id(thread, "codex"));
+            run = (before + 1..now)
+                .map(|n| format!("{head}-{n}"))
+                .find(|r| live.hub.run_mode(r) == Mode::Auto);
+            if run.is_some() || fork.is_finished() {
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
-        assert_eq!(live.hub.run_mode(&run), Mode::Auto);
+        let run = run.expect("the fork's run is Auto while it waits at the vendor");
         assert!(a_delete_asks(&live.hub, &run).await);
         let _ = fork.await;
         live.close_sessions();
