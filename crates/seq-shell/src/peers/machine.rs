@@ -2342,6 +2342,9 @@ impl Machine {
         self.sync_codes(now);
         self.ask_waiting(now);
         self.end_held(now);
+        if let Err(e) = super::github_link::end_ask(self, |_, _| false, now) {
+            self.note_error(e);
+        }
         // Act on what happened.
         for c in self.hosted_ids() {
             self.after_host_events(&c);
@@ -3110,6 +3113,13 @@ impl Machine {
                     }
                     self.emit("devices://changed", json!({}));
                 }
+                SocialEvent::Joined { key } => super::github_link::note_joined(self, key),
+                SocialEvent::EndedThere { key, name, took } => {
+                    super::github_link::note_heard(self, key, took);
+                    if let Err(e) = self.on_ended_there(key, name) {
+                        self.note_error(e);
+                    }
+                }
                 SocialEvent::Unlinked { key } => {
                     if let Err(e) = self.on_unlinked(key, now) {
                         self.note_error(e);
@@ -3353,6 +3363,12 @@ impl Machine {
             j.s.set_policy(p);
             j.dirty = true;
         }
+    }
+
+    /// The computers this one answers as the person's own (their searches, environment questions and mailbox): the
+    /// circle's other members, however each was added. The one gate those answers read.
+    pub fn answering_keys(&self) -> Vec<KeyId> {
+        self.circle_keys()
     }
 
     /// The other computers of the circle (not this one).

@@ -2721,7 +2721,7 @@ mod tests {
         };
         let list = DeviceList {
             devices: vec![row("", "Here", true, true, None), row("aa11", "Studio", false, true, None), row("bb22", "Home PC", false, false, None), row("cc33", "Waiting", false, true, Some("12 34"))],
-            waiting: vec![], confirm: vec![], ended: vec![],
+            waiting: vec![], confirm: vec![], ended: vec![], ended_there: vec![],
         };
         let got: Vec<(String, String, String)> = super::device_mentions(&list).into_iter().map(|m| (m.name.to_string(), m.hint.to_string(), m.detail.to_string())).collect();
         // Online is just a green status, a little status blob styled like the blue ones: an online computer has no
