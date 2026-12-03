@@ -11,7 +11,8 @@ use super::details::{last_run, state_glyph};
 
 /// Each state's glyph and ink in the Details pane and the Sub-threads pane: Needs you is the exclamation in a circle in
 /// its words' ink (second text, as the "Needs you" under the title), Failed the circle with an x so the two never read
-/// alike, the rest as they were, in third text. A failed routine run is Failed's glyph too: the same pane lists both.
+/// alike, Off (its computer went while it worked) the moon, asleep, the rest as they were, in third text. A failed
+/// routine run is Failed's glyph too: the same pane lists both.
 #[test]
 fn every_session_state_wears_its_glyph_and_ink() {
     for t in [Theme::light(), Theme::dark()] {
@@ -22,6 +23,7 @@ fn every_session_state_wears_its_glyph_and_ink() {
             (Some(S::Merged), "check", t.text3),
             (Some(S::Failed), "x-circle", t.text3),
             (Some(S::Stopped), "pause", t.text3),
+            (Some(S::Off), "moon", t.text3),
             (None, "check", t.text3),
         ];
         assert!(S::ALL.iter().all(|s| want.iter().any(|w| w.0 == Some(*s))), "every state is listed");

@@ -63,6 +63,11 @@ pub struct People {
     pub teammates: Vec<Person>,
 }
 
+/// This computer's channel to the person's other computers (`peers/env.rs`), once the node and the channel run.
+pub fn env(api: &Api) -> Option<seq_shell::peers::env::EnvHandle> {
+    api.live.get()?.peers.get()?.env().cloned()
+}
+
 /// Whether the node accepted the peer-chats notice here (`m.consented`).
 pub fn consented(p: &Peers) -> bool {
     p.with(|m| Ok(m.consented())).unwrap_or(true)

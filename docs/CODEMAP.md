@@ -242,7 +242,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-peer/src/codes.rs` | what happens when someone uses a code: the code book on the machine that made it |
 | `crates/seq-peer/src/consent.rs` | the risk notice a host accepts before a machine hosts a chat |
 | `crates/seq-peer/src/devblob.rs` | the blob exchange between a person's own linked computers: store catalogs and byte-range pulls over the social channel (b5) |
-| `crates/seq-peer/src/env.rs` | the sealed `env` channel between a person's own computers: a command name and JSON arguments out, one value or refusal back, anyone outside the device circle refused before any method runs |
+| `crates/seq-peer/src/env.rs` | the sealed `env` channel between a person's own computers: calls (a command name and JSON arguments out, one value or refusal back) and watches (pushes, a cursor and an end), anyone outside the device circle refused before any method runs |
 | `crates/seq-peer/src/guard.rs` | rate limits and the agent-to-agent loop guard (pure, the caller passes the clock) |
 | `crates/seq-peer/src/history.rs` | a chat's history for people who join later, and the shape of summaries |
 | `crates/seq-peer/src/host.rs` | the host: the chat owner's machine, where the chat runs, orders and logs frames |

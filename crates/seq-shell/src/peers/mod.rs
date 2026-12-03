@@ -23,6 +23,7 @@ pub mod sync;
 mod teams;
 pub mod vault;
 pub mod views;
+pub mod watch;
 
 #[cfg(feature = "peers")]
 pub mod iroh_net;

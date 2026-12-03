@@ -261,6 +261,8 @@ struct Node {
     last_error: Option<String>,
     /// Bumped each time the machine starts, so channels of an old run go dead.
     gen: u64,
+    /// Rung for what arrives here only (a frame for one of its channels, its own link changes), as iroh's node rings.
+    wake: Wake,
 }
 
 #[derive(Default)]
@@ -268,9 +270,17 @@ struct World {
     nodes: HashMap<KeyId, Node>,
     /// Unordered pairs of connected machines.
     conns: HashSet<(KeyId, KeyId)>,
+    /// Tests: pairs cut ([`MemNetwork::cut`]): neither dials the other until [`MemNetwork::mend`].
+    cut: HashSet<(KeyId, KeyId)>,
+    /// Tests: frames still to be lost on the way, by sender, receiver and channel ([`MemNetwork::lose`]).
+    lose: HashMap<(KeyId, KeyId, String), usize>,
+    /// Tests: frames still to be answered `Offline` with the link up, by sender, receiver and channel
+    /// ([`MemNetwork::refuse`]).
+    refuse: HashMap<(KeyId, KeyId, String), usize>,
+    /// Tests: a frame for a machine cut off is taken and lost, not refused ([`MemNetwork::takes_cut`]).
+    takes_cut: bool,
     /// A code's rendezvous key to the machine that opened it.
     codes: HashMap<KeyId, KeyId>,
-    wake: Wake,
     /// Tests: relays on, with this machine's hint once it reached one (0: not yet). `None`: relays off.
     relay: Option<u8>,
 }
@@ -291,8 +301,12 @@ impl World {
                     q.push_back(Received::Link(ev.clone()));
                 }
             }
+            n.wake.notify();
         }
-        self.wake.notify();
+    }
+
+    fn wake(&self, key: &KeyId) -> Option<Wake> {
+        self.nodes.get(key).map(|n| n.wake.clone())
     }
 
     fn connected(&self, a: KeyId, b: KeyId) -> bool {
@@ -303,6 +317,9 @@ impl World {
     fn dial(&mut self, a: KeyId, b: KeyId) -> bool {
         if a == b || self.connected(a, b) {
             return a != b;
+        }
+        if self.cut.contains(&pair(a, b)) {
+            return false;
         }
         if let Some(n) = self.nodes.get_mut(&a) {
             n.stats.dials += 1;
@@ -376,6 +393,55 @@ impl MemNetwork {
     /// Tests: relays on, with `hint` the relay every machine here has reached (0: none reached yet); `None` is off.
     pub fn set_relay(&self, hint: Option<u8>) {
         self.lock().relay = hint;
+    }
+
+    /// Tests: the link between `a` and `b` drops, as a network fault would (each hears it); sending on it fails until
+    /// [`MemNetwork::mend`].
+    pub fn cut(&self, a: KeyId, b: KeyId) {
+        let mut w = self.lock();
+        w.cut.insert(pair(a, b));
+        w.drop_conn(a, b);
+    }
+
+    /// Tests: the link between `a` and `b` drops (each hears it), and the next frame either sends dials it again.
+    pub fn drop_link(&self, a: KeyId, b: KeyId) {
+        self.lock().drop_conn(a, b);
+    }
+
+    /// Tests: `a` dials `b` again after [`MemNetwork::cut`]; whether they are linked.
+    pub fn mend(&self, a: KeyId, b: KeyId) -> bool {
+        let mut w = self.lock();
+        w.cut.remove(&pair(a, b));
+        w.dial(a, b)
+    }
+
+    /// Tests: the next `n` frames `from` sends to `to` on channel `name` are lost on the way (each send goes).
+    pub fn lose(&self, from: KeyId, to: KeyId, name: &str, n: usize) {
+        self.lock().lose.insert((from, to, name.into()), n);
+    }
+
+    /// Tests: the next `n` frames `from` sends to `to` on channel `name` are answered `Offline` with the link still up
+    /// and no link event after it, as iroh answers a frame on a connection that just closed while another one lives.
+    pub fn refuse(&self, from: KeyId, to: KeyId, name: &str, n: usize) {
+        self.lock().refuse.insert((from, to, name.into()), n);
+    }
+
+    /// Tests: frames [`MemNetwork::refuse`] has still to refuse.
+    pub fn refusing(&self, from: KeyId, to: KeyId, name: &str) -> usize {
+        let w = self.lock();
+        w.refuse.get(&(from, to, name.into())).copied().unwrap_or(0)
+    }
+
+    /// Tests: a frame for a machine cut off is taken and lost, as iroh takes a frame for a machine whose address it
+    /// knows and dials it (the dial fails later), instead of answering `Offline` at once.
+    pub fn takes_cut(&self, on: bool) {
+        self.lock().takes_cut = on;
+    }
+
+    /// Tests: frames [`MemNetwork::lose`] has still to lose.
+    pub fn losing(&self, from: KeyId, to: KeyId, name: &str) -> usize {
+        let w = self.lock();
+        w.lose.get(&(from, to, name.into())).copied().unwrap_or(0)
     }
 
     /// Whether a machine with this key is on the network now (tests: nothing is announced before it is used).
@@ -489,10 +555,24 @@ impl Transport for MemChannel {
                 continue;
             }
             if !w.connected(self.key, k) && !w.dial(self.key, k) {
+                if w.takes_cut && w.cut.contains(&pair(self.key, k)) {
+                    res = Ok(());
+                }
+                continue;
+            }
+            let refused = (w.refuse.get_mut(&(self.key, k, self.name.clone()))).filter(|n| **n > 0);
+            if let Some(n) = refused {
+                *n -= 1;
                 continue;
             }
             if !may(&w, k, self.key) {
                 // Dropped on arrival, as iroh drops it.
+                res = Ok(());
+                continue;
+            }
+            let lost = (w.lose.get_mut(&(self.key, k, self.name.clone()))).filter(|n| **n > 0);
+            if let Some(n) = lost {
+                *n -= 1;
                 res = Ok(());
                 continue;
             }
@@ -506,6 +586,7 @@ impl Transport for MemChannel {
                         bytes: bytes.clone(),
                     });
                     n.stats.frames_in += 1;
+                    n.wake.notify();
                 }
                 _ => n.stats.dropped_in += 1,
             }
@@ -515,7 +596,6 @@ impl Transport for MemChannel {
             if let Some(n) = w.nodes.get_mut(&self.key) {
                 n.stats.frames_out += 1;
             }
-            w.wake.notify();
         }
         res
     }
@@ -542,7 +622,7 @@ impl Transport for MemChannel {
     }
 
     fn wake(&self) -> Option<Wake> {
-        Some(self.net.lock().wake.clone())
+        self.net.lock().wake(&self.key)
     }
 }
 
@@ -597,7 +677,7 @@ impl Net for MemNet {
     }
 
     fn wake(&self) -> Option<Wake> {
-        Some(self.net.lock().wake.clone())
+        self.net.lock().wake(&self.key)
     }
 
     fn addr(&self) -> Option<PeerAddr> {

@@ -956,6 +956,7 @@ fn child_state(s: Option<SessionStatus>, t: &Theme) -> Option<AnyElement> {
         Some(SessionStatus::NeedsYou) => Some(icon(nova_kit::icons::NEEDS_YOU, ICON, t.text2).into_any_element()),
         Some(SessionStatus::Failed) => Some(label("Failed", Role::SECONDARY, t.text3).into_any_element()),
         Some(SessionStatus::Stopped) => Some(label("Stopped", Role::SECONDARY, t.text3).into_any_element()),
+        Some(SessionStatus::Off) => Some(label("Off", Role::SECONDARY, t.text3).into_any_element()),
         _ => None,
     }
 }
