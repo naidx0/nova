@@ -2793,6 +2793,101 @@ mod devices_tests {
         assert_eq!(api.devices_rejoin(), None);
     }
 
+    /// Up to `n` rounds on the person's GitHub account (a fake one, never github.com) for this computer (`tok_0`) and
+    /// the desk PC (`tok_1`), until `done`; whether it came.
+    #[allow(clippy::too_many_arguments)]
+    fn account_rounds(n: usize, cx: &mut VisualTestContext, gh: &nova_data::seq_shell::peers::github_link::fake::FakeGitHub, linkers: &mut [nova_data::seq_shell::peers::github_link::Linker; 2], home: &Peers, desk: &mut Machine, clock: &mut i64, done: impl Fn(&mut VisualTestContext, &Machine) -> bool) -> bool {
+        use nova_data::seq_shell::peers::github_link::{fetch, store};
+        for _ in 0..n {
+            if done(cx, desk) {
+                return true;
+            }
+            *clock += 500;
+            let [l0, l1] = linkers;
+            let mut r = fetch(gh, "tok_0").unwrap();
+            if home.with(|m| l0.step(m, &mut r.board, *clock)).unwrap() {
+                store(gh, "tok_0", &mut r).unwrap();
+            }
+            let mut r = fetch(gh, "tok_1").unwrap();
+            if l1.step(desk, &mut r.board, *clock).unwrap() {
+                store(gh, "tok_1", &mut r).unwrap();
+            }
+            desk.pump(*clock).unwrap();
+            home.with(|m| m.pump(nova_data::now_ms())).unwrap();
+            cx.run_until_parked();
+        }
+        done(cx, desk)
+    }
+
+    /// An ask to link again the desk PC's person said no to is offered again on the removed row: Ask to link again, and
+    /// the ask made there reaches the desk PC, whose person's yes links this computer and ends the row. Control: while
+    /// the ask is held there, the row says it waits, with Dismiss only. Before, the row said the ask waited for good.
+    #[gpui::test]
+    fn an_ask_to_link_again_the_other_computer_refused_is_offered_again_on_the_row(cx: &mut TestAppContext) {
+        ended_ask_is_offered_again(cx, true);
+    }
+
+    /// [`an_ask_to_link_again_the_other_computer_refused_is_offered_again_on_the_row`] when a device code's life passed
+    /// with no answer. The ask made again waits for the desk PC's person; the test stops there: it steps this computer
+    /// on its own clock, now ten minutes ahead, and pumps it on the real one, so a yes held here would be past its life.
+    #[gpui::test]
+    fn an_ask_to_link_again_whose_code_ran_out_is_offered_again_on_the_row(cx: &mut TestAppContext) {
+        ended_ask_is_offered_again(cx, false);
+    }
+
+    fn ended_ask_is_offered_again(cx: &mut TestAppContext, refused: bool) {
+        use nova_data::seq_shell::peers::github_link::{fake::FakeGitHub, Linker};
+        let (api, home, net, mut clock) = joined_world(cx, &format!("settings-devices-removed-ask-ended-{refused}"));
+        let mut desk = machine(&net, "Desk PC", clock);
+        let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::SettingsPage("devices".into()), nova_shell::Chrome::Mac));
+        cx.run_until_parked();
+        let gh = FakeGitHub::new(&[("tok_0", "octo"), ("tok_1", "octo")]);
+        let mut linkers = [Linker::default(), Linker::default()];
+        let here = home.with(|m| Ok(m.key().to_hex())).unwrap();
+        let there = desk.key().to_hex();
+        let calm = |l: DeviceList| l.confirm.is_empty() && l.devices.iter().all(|d| d.pair_number.is_none());
+        let linked = |d: &Machine| d.is_linked(&here) && calm(d.device_list()) && home.with(|m| Ok(m.is_linked(&there) && calm(m.device_list()))).unwrap();
+        assert!(account_rounds(4000, cx, &gh, &mut linkers, &home, &mut desk, &mut clock, |_, d| linked(d)), "linked by the account");
+        assert!(desk.unlink(&here, clock).unwrap());
+        let out = |cx: &mut VisualTestContext| cx.debug_bounds("device-gone-0").is_some() && api.devices_rejoin() == Some(Rejoin::Out);
+        assert!(account_rounds(200, cx, &gh, &mut linkers, &home, &mut desk, &mut clock, |cx, _| out(cx)), "removed");
+        // Signed in to GitHub here: the sample's sign-in, so no GitHub is reached.
+        cx.update(|_, cx| {
+            super::super::github::sample_flow(true, cx);
+            super::super::github::set_sample_signed_in(true, cx);
+        });
+        cx.run_until_parked();
+        let waiting = |d: &Machine| d.device_list().waiting.into_iter().map(|w| w.request).collect::<Vec<_>>();
+        // The ask made on the row: a new one waits at the desk PC, and this computer says it is asked.
+        let ask = |cx: &mut VisualTestContext, linkers: &mut [Linker; 2], desk: &mut Machine, clock: &mut i64| {
+            assert_eq!(gone_said(cx), ["Removed this computer."], "refused: {refused}");
+            let before = waiting(desk);
+            click(cx, "device-gone-ask-0");
+            let asked = |d: &Machine| api.devices_rejoin() == Some(Rejoin::Asked) && waiting(d).iter().any(|r| !before.contains(r));
+            assert!(account_rounds(400, cx, &gh, linkers, &home, desk, clock, |_, d| asked(d)), "refused: {refused}: the ask reaches the desk PC");
+            let new = waiting(desk).into_iter().find(|r| !before.contains(r));
+            new.unwrap_or_default()
+        };
+        let request = ask(cx, &mut linkers, &mut desk, &mut clock);
+        let left = account_rounds(20, cx, &gh, &mut linkers, &home, &mut desk, &mut clock, |_, _| api.devices_rejoin() != Some(Rejoin::Asked));
+        assert!(!left, "control: held");
+        assert_eq!(gone_said(cx), ["Your ask to link again waits for a yes on one of your other computers."], "control: held");
+        assert!(cx.debug_bounds("device-gone-ask-0").is_none(), "control: held, Dismiss only");
+        match refused {
+            true => desk.approve_join_by_person(&request, false, None, clock).unwrap(),
+            // A device code's life.
+            false => clock += 10 * 60_000,
+        }
+        let offered = |cx: &mut VisualTestContext| out(cx) && cx.debug_bounds("device-gone-ask-0").is_some();
+        assert!(account_rounds(100, cx, &gh, &mut linkers, &home, &mut desk, &mut clock, |cx, _| offered(cx)), "refused: {refused}: the row still says the ask waits");
+        let request = ask(cx, &mut linkers, &mut desk, &mut clock);
+        if refused {
+            desk.approve_join_by_person(&request, true, None, clock).unwrap();
+            let ended = |cx: &mut VisualTestContext| cx.debug_bounds("device-gone-0").is_none() && api.devices_rejoin().is_none();
+            assert!(account_rounds(400, cx, &gh, &mut linkers, &home, &mut desk, &mut clock, |cx, _| ended(cx)), "the desk PC's yes links it and ends the row");
+        }
+    }
+
     /// A computer another one added is said once here, where it was heard of in the circle: it joined the person's
     /// devices, with the start of its key and Remove, never "through your GitHub account" (a code typed on the other
     /// computer may have added it). The computer this one linked by a typed code is not said.
