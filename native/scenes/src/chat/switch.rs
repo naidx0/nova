@@ -406,7 +406,7 @@ fn scene_row(kind: &str, state: &str) -> Value {
     }
 }
 
-/// 201h, 201ho, 201hf and 201hp: the sample thread's first turn, a model change and a second turn, then the handoff.
+/// 201g, 201go, 201gf and 201gp: the sample thread's first turn, a model change and a second turn, then the handoff.
 pub fn scene_items(m: super::Moment, first: Vec<Item>) -> Vec<Item> {
     use super::data::{t, Item as I};
     use super::Moment::*;
@@ -417,8 +417,8 @@ pub fn scene_items(m: super::Moment, first: Vec<Item>) -> Vec<Item> {
     items.push(I::message(Who::me(), "10:58", vec![t("Send the reset email from the same form.")]));
     items.push(I::message(claude, "11:02", vec![t("Forgot password now posts to /api/reset and says so under the field.")]));
     let state = match m {
-        HandoffFailed201hf => "failed",
-        HandoffLive201hp => "pending",
+        HandoffFailed201gf => "failed",
+        HandoffLive201gp => "pending",
         _ => "delivered",
     };
     let mut handoff = of_row(&scene_row("context_handoff", "pending")).map(I::Switch);
@@ -437,24 +437,24 @@ pub fn scene_items(m: super::Moment, first: Vec<Item>) -> Vec<Item> {
     items.extend(handoff);
     items.push(I::message(Who::me(), "11:06", vec![t("Explain what the reset settings do.")]));
     match m {
-        HandoffLive201hp => items.push(I::Thinking { mark: crate::real::agent_mark("gemini"), state: nova_kit::MarkState::Thinking, label: "Thinking".into(), subs: vec![] }),
-        HandoffFailed201hf => {}
+        HandoffLive201gp => items.push(I::Thinking { mark: crate::real::agent_mark("gemini"), state: nova_kit::MarkState::Thinking, label: "Thinking".into(), subs: vec![] }),
+        HandoffFailed201gf => {}
         _ => items.push(I::message(gemini, "11:07", vec![t("The reset link lasts 30 minutes and works once. The form keeps the email it was sent to, so a second request reuses it.")])),
     }
     items
 }
 
-/// After its items: 201ho opens the handed text; 201hf's composer says the next send hands the thread over.
+/// After its items: 201go opens the handed text; 201gf's composer says the next send hands the thread over.
 pub fn stage(m: super::Moment, v: &mut ThreadView) {
     use super::Moment::*;
     v.model.goal = None;
     let at = v.model.items.iter().rposition(|i| matches!(i, Item::Switch(Switch { handed: Some(_), .. })));
-    if let (HandoffOpen201ho, Some(ix)) = (m, at) {
+    if let (HandoffOpen201go, Some(ix)) = (m, at) {
         if let Some(Item::Switch(Switch { handed: Some(h), .. })) = v.model.items.get_mut(ix) {
             h.open = true;
         }
     }
-    if m == HandoffFailed201hf {
+    if m == HandoffFailed201gf {
         *v.switch_next.borrow_mut() = Some((None, of_row(&scene_row("context_handoff", "pending"))));
     }
     v.list.reset(v.model.items.len());

@@ -52,11 +52,11 @@ fn handed(s: &Switch) -> &Handed {
     s.handed.as_ref().expect("a handoff's divider")
 }
 
-/// 201h: the model change and the handoff each draw one divider row, nothing else at rest, right above the message the
+/// 201g: the model change and the handoff each draw one divider row, nothing else at rest, right above the message the
 /// change came with.
 #[gpui::test]
 fn a_model_change_and_a_handoff_are_one_quiet_divider_row_each(cx: &mut TestAppContext) {
-    let (view, vcx) = scene(cx, "201h");
+    let (view, vcx) = scene(cx, "201g");
     let rows = dividers(&view, vcx);
     assert_eq!(rows.len(), 2, "{rows:?}");
     let (change, handoff) = (&rows[0], &rows[1]);
@@ -82,12 +82,12 @@ fn a_model_change_and_a_handoff_are_one_quiet_divider_row_each(cx: &mut TestAppC
     assert!(at(vcx, "switch-hint".into()).is_none(), "the picker is on the agent that holds the thread: no hint");
 }
 
-/// 201h then a press: the handoff's divider opens what was handed (turns, tokens, what was left out) and the handed text
+/// 201g then a press: the handoff's divider opens what was handed (turns, tokens, what was left out) and the handed text
 /// read-only. At the tail the opened text keeps its x in the body and the x closes it; up the thread a second press on
 /// the divider closes it.
 #[gpui::test]
 fn a_press_on_the_handoff_opens_what_was_handed_and_the_handed_text(cx: &mut TestAppContext) {
-    let (view, vcx) = scene(cx, "201h");
+    let (view, vcx) = scene(cx, "201g");
     let ix = dividers(&view, vcx)[1].0;
     let rows = at(vcx, "thread-rows".into()).expect("the body");
     let line = at(vcx, format!("switch-line-{ix}")).expect("the divider");
@@ -118,18 +118,18 @@ fn a_press_on_the_handoff_opens_what_was_handed_and_the_handed_text(cx: &mut Tes
 }
 
 #[gpui::test]
-fn scene_201ho_is_the_handoff_opened(cx: &mut TestAppContext) {
-    let (view, vcx) = scene(cx, "201ho");
+fn scene_201go_is_the_handoff_opened(cx: &mut TestAppContext) {
+    let (view, vcx) = scene(cx, "201go");
     let ix = dividers(&view, vcx)[1].0;
     assert!(at(vcx, format!("switch-handed-{ix}")).is_some());
     assert!(at(vcx, format!("code-card-{ix}-0")).is_some());
 }
 
-/// 201hf: a failed handoff says why in one sentence and offers Send again; the picker still points at that agent, so
+/// 201gf: a failed handoff says why in one sentence and offers Send again; the picker still points at that agent, so
 /// the composer says, quietly over the box, that the next send hands the thread over.
 #[gpui::test]
 fn a_failed_handoff_says_why_and_offers_to_send_again(cx: &mut TestAppContext) {
-    let (view, vcx) = scene(cx, "201hf");
+    let (view, vcx) = scene(cx, "201gf");
     let (ix, s) = dividers(&view, vcx)[1].clone();
     assert_eq!((handed(&s).state, handed(&s).reason.as_deref()), (State::Failed, Some("Gemini CLI could not start.")));
     let line = at(vcx, format!("switch-line-{ix}")).expect("the divider");
@@ -142,10 +142,10 @@ fn a_failed_handoff_says_why_and_offers_to_send_again(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(vcx, |v, cx| v.switch_hint(cx)).as_deref(), Some("Context handoff to Gemini 3 Pro when you send"));
 }
 
-/// 201hp: the send that hands the thread over draws its divider at once, its word shimmering while it is pending.
+/// 201gp: the send that hands the thread over draws its divider at once, its word shimmering while it is pending.
 #[gpui::test]
 fn a_pending_handoff_draws_its_divider_at_once(cx: &mut TestAppContext) {
-    let (view, vcx) = scene(cx, "201hp");
+    let (view, vcx) = scene(cx, "201gp");
     let (ix, s) = dividers(&view, vcx)[1].clone();
     assert_eq!(handed(&s).state, State::Pending);
     assert!(at(vcx, format!("switch-line-{ix}")).is_some());
