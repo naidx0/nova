@@ -9,7 +9,10 @@
 //! find each other again (the network has no address lookup of its own).
 //!
 //! A computer the account linked becomes a full member of the person's device circle, the same as one linked by a
-//! typed code, and each side records it ([`joined`]) until its person has been told once, with Remove.
+//! typed code, and each side records it ([`joined`]) until its person has been told once, with Remove. A computer the
+//! person removed stays removed while the account still lists it: the circle keeps the removal in every member's
+//! store, and no round asks, answers, leaves or takes a code for it; only a link made by hand in Devices brings it
+//! back.
 //!
 //! The token is the GitHub App session from the OS credential store (`github_app::token`), or `seq-node`'s own memory
 //! when the computer has none, never a file, and it reaches curl on its standard input, never its command line. The
@@ -392,6 +395,13 @@ pub fn store(api: &dyn GhApi, token: &str, remote: &mut Remote) -> Result<(), St
     Ok(())
 }
 
+/// The person removed `key` (here, or on another of their computers: the circle carries the removal to every member and
+/// keeps it in each one's store) and it is not linked now. The account never links it again on its own; a link the
+/// person makes by hand in Devices brings it back, and a removal of that link holds again.
+fn removed(m: &Machine, key: &KeyId) -> bool {
+    (m.social.circle()).is_some_and(|c| c.was_removed(key)) && !m.is_linked(&key.to_hex())
+}
+
 /// Where a computer keeps the computers its account linked that its person has not been told of yet.
 const JOINED: &str = "account_joined";
 
@@ -542,7 +552,7 @@ impl Linker {
         // waits for its person, as `was_removed` says). A yes the machine refuses stays for the person to answer.
         let asks: Vec<(String, KeyId)> = (m.book.pending().iter())
             .filter(|r| matches!(r.target, Some(Target::Device { .. })))
-            .filter(|r| !r.was_removed && listed.contains(&r.key))
+            .filter(|r| !r.was_removed && !removed(m, &r.key) && listed.contains(&r.key))
             .map(|r| (r.id.clone(), r.key))
             .collect();
         for (id, key) in asks {
@@ -554,7 +564,7 @@ impl Linker {
         // The joiner's yes for the listed computer whose yes it holds.
         let held: Vec<KeyId> = (m.device_list().confirm.iter())
             .filter_map(|c| KeyId::from_hex(&c.request))
-            .filter(|k| listed.contains(k))
+            .filter(|k| listed.contains(k) && !removed(m, k))
             .collect();
         for key in held {
             if m.confirm_pairing(&key.to_hex(), true, now).is_ok() {
@@ -567,7 +577,10 @@ impl Linker {
         let mine = (board.devices.iter()).find(|e| e.key == me_hex).cloned();
         for e in board.devices.clone() {
             let Some(mine) = &mine else { break };
-            if e.key == me_hex || KeyId::from_hex(&e.key).is_none() || m.is_linked(&e.key) {
+            let Some(key) = KeyId::from_hex(&e.key) else {
+                continue;
+            };
+            if key == me || m.is_linked(&e.key) || removed(m, &key) {
                 continue;
             }
             let hosts = (mine.linked, &e.key) > (e.linked, &mine.key);
@@ -588,6 +601,9 @@ impl Linker {
             }
         }
         // The code a listed computer left for this one: the preview, then (when its maker is that computer) the join.
+        if (self.redeem.as_ref()).is_some_and(|p| removed(m, &p.from)) {
+            self.redeem = None;
+        }
         self.drive(m, now)?;
         if self.redeem.is_none() {
             let next = (board.invites.iter()).find(|i| {
@@ -595,18 +611,21 @@ impl Linker {
                     && i.expires_at > now + MARGIN_MS
                     && !self.used.contains(&i.code)
                     && !m.is_linked(&i.from)
-                    && KeyId::from_hex(&i.from).is_some_and(|k| listed.contains(&k))
+                    && KeyId::from_hex(&i.from)
+                        .is_some_and(|k| listed.contains(&k) && !removed(m, &k))
             });
             if let Some(i) = next.cloned() {
                 let from = KeyId::from_hex(&i.from).ok_or("not a key")?;
                 self.begin(m, i.code, from, false, now)?;
             }
         }
-        // Codes that ended, and this computer's codes for computers it has linked, leave the list.
+        // Codes that ended, and this computer's codes for computers it has linked or the person removed, leave the list.
         let before = board.invites.len();
+        let gone =
+            |to: &str| m.is_linked(to) || KeyId::from_hex(to).is_some_and(|k| removed(m, &k));
         board
             .invites
-            .retain(|i| i.expires_at > now && !(i.from == me_hex && m.is_linked(&i.to)));
+            .retain(|i| i.expires_at > now && !(i.from == me_hex && gone(&i.to)));
         changed |= board.invites.len() != before;
         Ok(changed)
     }
@@ -1314,6 +1333,193 @@ mod tests {
             "the stranger's ask still waits for a yes"
         );
         assert!(!w.linked(host, 2) && !w.linked(2, host));
+    }
+
+    /// Remove holds while the account still lists the computer. After the person removes a computer the account
+    /// linked, no round links it again: the remover leaves it no code and takes none from it, not when the removed
+    /// computer leaves a code of its own on the list and claims to host every link, and not after the remover starts
+    /// again from its store. Linking it by hand in Devices brings it back and clears the removal.
+    #[test]
+    fn a_computer_the_person_removed_stays_removed_while_the_account_lists_it() {
+        use super::super::machine::NetFactory;
+        use super::super::net::Net;
+        use super::super::testing::MemVault;
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_home", "octo"), ("tok_laptop", "octo")]);
+        let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+        let vaults = [MemVault::default(), MemVault::default()];
+        let names = ["Home PC", "Rae's laptop"];
+        let open = |i: usize| {
+            let n = net.clone();
+            let f: NetFactory =
+                Box::new(move |id, _| Ok(Box::new(n.join(id.key())) as Box<dyn Net>));
+            let mut m = Machine::open(dirs[i].path(), &vaults[i], "Rae", f, T0).unwrap();
+            m.acknowledge(T0).unwrap();
+            m.set_device_name(names[i]);
+            m
+        };
+        let mut w = World {
+            m: vec![open(0), open(1)],
+            l: vec![Linker::default(), Linker::default()],
+            tok: vec![Some("tok_home"), Some("tok_laptop")],
+            now: T0,
+        };
+        for _ in 0..2000 {
+            if w.linked(0, 1) && w.linked(1, 0) {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert!(w.linked(0, 1) && w.linked(1, 0), "linked by the account");
+        // The remover is the computer that hosts the account's links (the lower key), so it is the one that would leave
+        // the other a code.
+        let (host, gone) = if w.m[0].key().to_hex() < w.m[1].key().to_hex() {
+            (0, 1)
+        } else {
+            (1, 0)
+        };
+        let (host_hex, gone_hex) = (w.m[host].key().to_hex(), w.m[gone].key().to_hex());
+        let now = w.now;
+        assert!(w.m[host].unlink(&gone_hex, now).unwrap(), "removed");
+        for _ in 0..50 {
+            if !w.linked(host, gone) && !w.linked(gone, host) {
+                break;
+            }
+            w.now += 500;
+            for m in w.m.iter_mut() {
+                m.pump(w.now).unwrap();
+            }
+        }
+        assert!(
+            !w.linked(host, gone) && !w.linked(gone, host),
+            "the removal reached both"
+        );
+        let leaves_code = |gh: &FakeGitHub| {
+            (gh.board_of("octo").invites.iter()).any(|i| i.from == host_hex && i.to == gone_hex)
+        };
+        // The removed computer leaves the remover a code and claims more links than anyone, so the remover would be
+        // the one to take its code; and it asks on a code the remover made (one left for another of the person's
+        // computers, read off the list).
+        let tempt = |w: &mut World| {
+            let now = w.now;
+            let code = w.m[gone].device_code(now).unwrap();
+            let mut r = fetch(&gh, w.tok[gone].unwrap()).unwrap();
+            for e in r.board.devices.iter_mut().filter(|e| e.key == gone_hex) {
+                e.linked = 99;
+            }
+            r.board.invites.retain(|i| i.from != gone_hex);
+            r.board.invites.push(Invite {
+                from: gone_hex.clone(),
+                to: host_hex.clone(),
+                code: code.code,
+                expires_at: code.expires_at,
+            });
+            store(&gh, w.tok[gone].unwrap(), &mut r).unwrap();
+            let theirs = w.m[host].device_code(now).unwrap().code;
+            let (lo, hi) = w.m.split_at_mut(1);
+            let (maker, asker) = if host == 0 {
+                (&mut lo[0], &mut hi[0])
+            } else {
+                (&mut hi[0], &mut lo[0])
+            };
+            let r = asker
+                .redeem_blocking(&theirs, true, now, || maker.pump(now).unwrap())
+                .unwrap();
+            assert_eq!(r["reply"], "pending", "the ask waits: {r}");
+        };
+        let (host_key, gone_key) = (w.m[host].key(), w.m[gone].key());
+        let stays_removed = |w: &mut World, what: &str| {
+            for i in 0..300 {
+                if i % 50 == 0 {
+                    tempt(w);
+                }
+                w.round(&gh, &[]);
+                assert!(
+                    !w.linked(host, gone) && !w.linked(gone, host),
+                    "{what}: linked again in round {i}"
+                );
+                assert!(
+                    !leaves_code(&gh),
+                    "{what}: the remover left the removed computer a code in round {i}"
+                );
+                assert!(
+                    !(w.l[host].redeem.as_ref()).is_some_and(|p| p.from == gone_key)
+                        && !(w.m[gone].book.pending().iter()).any(|r| r.key == host_key),
+                    "{what}: the remover took the removed computer's code in round {i}"
+                );
+                assert!(
+                    !(w.m[host].device_list().confirm.iter()).any(|c| c.request == gone_hex),
+                    "{what}: the remover holds the removed computer's yes in round {i}"
+                );
+            }
+        };
+        stays_removed(&mut w, "after Remove");
+        // The remover starts again from its store: nothing it kept only in memory says the computer was removed.
+        drop(w.m.remove(host));
+        w.m.insert(host, open(host));
+        w.l[host] = Linker::default();
+        assert_eq!(w.m[host].key().to_hex(), host_hex, "the same computer");
+        stays_removed(&mut w, "after a restart");
+        // The asks the removed computer made on the remover's codes waited for the person all along; they say no.
+        let asked: Vec<String> = (w.m[host].book.pending().iter())
+            .filter(|r| r.key == gone_key)
+            .map(|r| r.id.clone())
+            .collect();
+        assert!(!asked.is_empty(), "control: the removed computer did ask");
+        for ask in asked {
+            let now = w.now;
+            w.m[host].approve_join(&ask, false, now).unwrap();
+        }
+        // Its own waits on those codes end with the codes' life.
+        w.now += 11 * 60_000;
+        for _ in 0..10 {
+            w.round(&gh, &[]);
+        }
+        // The remover's person types a code the other computer shows: the other says yes, and the yes waits for this
+        // person's own, never the account's.
+        let now = w.now;
+        let pair = w.m[gone].device_code(now).unwrap();
+        let (lo, hi) = w.m.split_at_mut(1);
+        let (typer, shower) = if host == 0 {
+            (&mut lo[0], &mut hi[0])
+        } else {
+            (&mut hi[0], &mut lo[0])
+        };
+        let r = typer
+            .redeem_blocking(&pair.code, true, now, || shower.pump(now).unwrap())
+            .unwrap();
+        assert_eq!(r["reply"], "pending", "{r}");
+        for _ in 0..200 {
+            w.round(&gh, &[]);
+            let asks: Vec<String> = (w.m[gone].book.pending().iter())
+                .filter(|r| r.key == host_key)
+                .map(|r| r.id.clone())
+                .collect();
+            for ask in asks {
+                let now = w.now;
+                w.m[gone].approve_join(&ask, true, now).unwrap();
+            }
+        }
+        let held =
+            |w: &World| (w.m[host].device_list().confirm.iter()).any(|c| c.request == gone_hex);
+        assert!(held(&w), "the other computer's yes waits for this person's");
+        assert!(!w.linked(host, gone), "the account did not say it");
+        let now = w.now;
+        w.m[host].confirm_pairing(&gone_hex, true, now).unwrap();
+        for _ in 0..50 {
+            if w.linked(host, gone) && w.linked(gone, host) {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert!(
+            w.linked(host, gone) && w.linked(gone, host),
+            "linked again by hand"
+        );
+        assert!(
+            !removed(&w.m[host], &gone_key),
+            "and no longer counts as removed"
+        );
     }
 
     /// A refused token reads as signed out, an app without the Gists permission says so, and the curl config carries
