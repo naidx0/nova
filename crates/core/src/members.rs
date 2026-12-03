@@ -121,6 +121,8 @@ pub enum MemberError {
     AlreadyMember(String),
     NoSuchMember(String),
     LastOwner,
+    /// The invite did not leave this computer, and why.
+    NotSent(NotSent),
     Transport(String),
     Store(String),
 }
@@ -138,6 +140,7 @@ impl std::fmt::Display for MemberError {
             MemberError::AlreadyMember(m) => write!(f, "{m} is already a member"),
             MemberError::NoSuchMember(m) => write!(f, "{m} is not a member"),
             MemberError::LastOwner => write!(f, "a project keeps at least one owner"),
+            MemberError::NotSent(n) => write!(f, "not sent: {n}"),
             MemberError::Transport(s) => write!(f, "could not deliver: {s}"),
             MemberError::Store(s) => write!(f, "store: {s}"),
         }
@@ -152,13 +155,38 @@ impl From<rusqlite::Error> for MemberError {
 
 type R<T> = std::result::Result<T, MemberError>;
 
+/// Why an invite did not reach the other person, decided where it is known: by the app (no relay) or the transport.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "reason", content = "detail", rename_all = "snake_case")]
+pub enum NotSent {
+    /// No relay is set: nothing carries an invite off this computer.
+    NoRelay,
+    /// The invitee is no contact this computer can send to: no contact by that name, or no box or key on their card.
+    NotAContact,
+    /// The relay could not be reached (the error, for whoever looks closer).
+    Unreachable(String),
+    /// The relay answered and did not take it (its status).
+    Refused(u16),
+}
+
+impl std::fmt::Display for NotSent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NotSent::NoRelay => write!(f, "no relay is set"),
+            NotSent::NotAContact => write!(f, "not a contact with a relay box and key"),
+            NotSent::Unreachable(e) => write!(f, "the relay could not be reached: {e}"),
+            NotSent::Refused(c) => write!(f, "the relay refused it ({c})"),
+        }
+    }
+}
+
 /// How long an invite stays open.
 pub const INVITE_TTL_MS: i64 = 7 * 24 * 3600 * 1000;
 
 /// Carries invites and shared profiles between people: [`Loopback`] on one machine, `memberrelay::RelayTransport` between two.
 pub trait MemberTransport {
     /// Hand the invite to the invitee. TODO(D2-net): over seq-peer / seq-relay to the invitee's machine.
-    fn send_invite(&self, invite: &Invite) -> std::result::Result<(), String>;
+    fn send_invite(&self, invite: &Invite) -> std::result::Result<(), NotSent>;
     /// Tell the inviter's machine the invite was accepted, with the profiles shared. TODO(D2-net).
     fn send_accept(
         &self,
@@ -177,7 +205,7 @@ pub struct Loopback {
 }
 
 impl MemberTransport for Loopback {
-    fn send_invite(&self, invite: &Invite) -> std::result::Result<(), String> {
+    fn send_invite(&self, invite: &Invite) -> std::result::Result<(), NotSent> {
         self.invites.lock().unwrap().push(invite.clone());
         Ok(())
     }
@@ -348,7 +376,7 @@ impl Store {
                 "UPDATE project_invites SET state='revoked', decided_at=?2 WHERE code=?1",
                 params![inv.code, now()],
             )?;
-            return Err(MemberError::Transport(e));
+            return Err(MemberError::NotSent(e));
         }
         Ok(inv)
     }

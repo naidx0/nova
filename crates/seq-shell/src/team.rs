@@ -7,14 +7,16 @@ use sequence_core::approval::Mode;
 use sequence_core::chatinvites::ChatInvite;
 use sequence_core::group::ChatMember;
 use sequence_core::groupchat::{self as gc, Reply};
-use sequence_core::members::{Invite, Loopback, Member, MemberTransport, Role, SharedAgent};
+use sequence_core::members::{
+    Invite, Loopback, Member, MemberError, MemberTransport, NotSent, Role, SharedAgent,
+};
 use sequence_core::teammates::Teammate;
 use sequence_core::{AgentSpec, Store};
 use serde_json::{json, Value};
 use std::sync::{LazyLock, Mutex};
 
-/// Invites and accepts are delivered on this machine until the network transport exists (TODO(D2-net) in
-/// `sequence_core::members`).
+/// Accepts with no relay set are delivered on this machine (TODO(D2-net) in `sequence_core::members`). An invite never
+/// takes it: one that stays here reaches nobody (`Api::members_invite`).
 pub static NET: LazyLock<Loopback> = LazyLock::new(Loopback::default);
 
 fn coded(x: impl serde::Serialize + std::fmt::Display) -> String {
@@ -39,6 +41,11 @@ pub fn members_invite_in(
         s.ensure_owner(project, by, by).map_err(coded)?;
     }
     s.invite(t, project, by, invitee, role).map_err(coded)
+}
+
+/// An invite that never left this computer: `{"code":"not_sent","detail":{"reason":..}}`.
+pub fn not_sent(why: NotSent) -> String {
+    coded(MemberError::NotSent(why))
 }
 
 pub fn members_accept_in(
@@ -70,18 +77,6 @@ fn with<T>(app: &Api, f: impl FnOnce(&Store) -> R<T>) -> R<T> {
 impl Api {
     pub fn members_list(&self, project: String) -> R<Vec<Member>> {
         with(self, |s| members_list_in(s, &project))
-    }
-
-    pub fn members_invite(
-        &self,
-        project: String,
-        by: String,
-        invitee: String,
-        role: Option<String>,
-    ) -> R<Invite> {
-        with(self, |s| {
-            members_invite_in(s, &*NET, &project, &by, &invitee, role.as_deref())
-        })
     }
 
     pub fn members_accept(
