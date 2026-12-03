@@ -39,7 +39,8 @@ pub const SIGNATURE: &str = "nova.json.sig";
 pub const SIGNED_PREFIX: &[u8] = b"nova-release-manifest-v1\n";
 /// The public keys (hex) whose signature makes a manifest Nova's. Rotation lists the old and the new key for a release
 /// signed by the old one (docs/SIGNING.md).
-pub const RELEASE_KEYS: &[&str] = &[];
+pub const RELEASE_KEYS: &[&str] =
+    &["685b4b4a2295300866d2088ab5897988487f585b9da27a5c03cc6cf742339f22"];
 /// The first release published signed: an older release that does not verify is history, dropped without a word.
 pub const FIRST_SIGNED: &str = "0.2.3";
 /// The one sentence for a check that found a release it could not verify.
