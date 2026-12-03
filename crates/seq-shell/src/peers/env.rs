@@ -540,18 +540,17 @@ impl Hosting {
         }
     }
 
-    /// Send each watcher what is due. An item counts as sent only when its push went; a watch no longer served goes,
-    /// and a feed whose watcher's link is down waits for it to come back. The runs are locked (each run's tap waits on
-    /// them) only for the threads' feeds.
+    /// Send each watcher what is due. An item counts as sent only when its push went, and one that did not is tried
+    /// again after a while (a push answered offline with the link up, on a connection that just closed while another
+    /// lives, goes on the next); a watch no longer served goes. The runs are locked (each run's tap waits on them) only
+    /// for the threads' feeds.
     fn push(&mut self, ep: &mut Endpoint, t: &mut dyn Transport, at: i64) {
         use seq_peer::transport::TransportError;
-        let (mut gone, mut away) = (vec![], vec![]);
+        let mut gone = vec![];
         let mut send = |to, id, item: Value| {
             let sent = ep.push(t, to, id, item);
-            match sent {
-                Err(TransportError::Closed) => gone.push((to, id)),
-                Err(TransportError::Offline) => away.push((to, id)),
-                _ => {}
+            if let Err(TransportError::Closed) = sent {
+                gone.push((to, id));
             }
             sent.is_ok()
         };
@@ -568,14 +567,6 @@ impl Hosting {
             });
         }
         drop(runs);
-        for k in away {
-            if let Some(f) = self.shells.get_mut(&k) {
-                f.away();
-            }
-            if let Some(f) = self.threads.get_mut(&k) {
-                f.away();
-            }
-        }
         for k in gone {
             self.shells.remove(&k);
             self.threads.remove(&k);

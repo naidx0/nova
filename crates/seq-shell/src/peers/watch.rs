@@ -210,7 +210,7 @@ impl ShellFeed {
         self.away = false;
     }
 
-    /// A push did not go for want of the watcher's link: wait for it to come back.
+    /// The watcher's link is down: wait for it to come back.
     pub fn away(&mut self) {
         self.away = true;
     }
@@ -533,7 +533,7 @@ impl ThreadFeed {
         }
     }
 
-    /// A push did not go for want of the watcher's link: wait for it to come back.
+    /// The watcher's link is down: wait for it to come back.
     pub fn away(&mut self) {
         self.away = true;
     }
