@@ -14,16 +14,16 @@ send
 wait 6000
 click work-row-1
 wait step-credits-open-tu_toolfail_1_0
-wait 300
+wait 500
 shot 01-step-light
 theme dark
-wait 300
+wait 500
 shot 02-step-dark
 window 720 720
 wait 600
 shot 05-step-narrow-dark
 theme light
-wait 300
+wait 500
 shot 06-step-narrow-light
 theme dark
 window 1404 864
@@ -33,6 +33,6 @@ wait connector-web-search
 wait 600
 shot 03-tools-dark
 theme light
-wait 300
+wait 500
 shot 04-tools-light
 quit

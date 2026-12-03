@@ -5,18 +5,18 @@ connect claude
 pilot Ada
 wait 1500
 theme light
-wait 300
+wait 500
 shot 00-dm-light
 type Write the release notes for this week
 send
 wait 2500
 shot 01-mid-reply-light
 theme dark
-wait 300
+wait 500
 shot 02-mid-reply-dark
 wait 9000
 shot 03-reply-dark
 theme light
-wait 300
+wait 500
 shot 04-reply-light
 quit

@@ -15,10 +15,10 @@ send
 wait 10000
 open page:memory
 wait memory-recent-row-1
-wait 300
+wait 500
 shot memory-recent
 click memory-recent-row-1
 wait memory-item-card
-wait 300
+wait 500
 shot memory-fact-open
 quit

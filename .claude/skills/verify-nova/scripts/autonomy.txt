@@ -9,15 +9,15 @@ wait 1500
 theme light
 open home
 wait home-autonomy
-wait 300
+wait 500
 shot 01-home-pilots-decide-light
 theme dark
-wait 300
+wait 500
 shot 02-home-pilots-decide-dark
 open settings:workspaces/main
 wait ws-detail
 theme light
-wait 300
+wait 500
 shot 03-main-no-guardrails-light
 key escape
 wait 500
@@ -27,7 +27,7 @@ click home-autonomy
 wait 800
 shot 03b-home-switch-off-light
 theme dark
-wait 300
+wait 500
 shot 03c-home-switch-off-dark
 work ada Push the branch | ASK Bash git push origin main
 work bo Push the branch | ASK Bash git push origin main
@@ -36,29 +36,29 @@ wait 4000
 open home
 wait home-needs
 theme light
-wait 300
+wait 500
 shot 04-home-needs-light
 theme dark
-wait 300
+wait 500
 shot 05-home-needs-dark
 open settings:pilots/ada
 wait 1500
 theme light
-wait 300
+wait 500
 shot 06-ada-full-access-light
 theme dark
-wait 300
+wait 500
 shot 07-ada-full-access-dark
 open settings:pilots/bo
 wait 1500
 theme light
-wait 300
+wait 500
 shot 08-bo-ask-first-light
 open settings:workspaces/main
 wait ws-guardrails
-wait 300
+wait 500
 shot 09-main-guardrails-light
 theme dark
-wait 300
+wait 500
 shot 10-main-guardrails-dark
 quit

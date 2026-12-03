@@ -19,12 +19,12 @@ send
 wait 12000
 wait side-list-environment
 wait side-list-context
-wait 300
+wait 500
 shot throwaway
 shot 01-rest-light
 # The pointer over Changes brings in the card; nothing moves.
 hover side-list-changes
-wait 300
+wait 500
 shot throwaway
 wait 300
 shot 02-hover-light
@@ -36,13 +36,13 @@ wait 300
 shot 03-context-tokens-light
 # Away, it settles back to its lines.
 hover nav-slot-0
-wait 300
+wait 500
 shot throwaway
 wait 300
 shot 04-settled-light
 # Tab from the chat box reaches the panel's first row: the card comes in with that row lit.
 key tab
-wait 300
+wait 500
 shot throwaway
 wait 300
 shot throwaway
@@ -52,12 +52,12 @@ shot 05-keyboard-light
 click hdr-side
 wait 300
 hover nav-slot-0
-wait 300
+wait 500
 shot throwaway
 wait 300
 shot 06-minimised-light
 hover side-rail-changes
-wait 300
+wait 500
 shot throwaway
 wait 300
 shot 07-column-hover-light
@@ -66,19 +66,19 @@ click hdr-side
 wait side-list-context
 # Too narrow for the rows: the column. The smallest window keeps it too.
 window 900 720
-wait 300
+wait 500
 shot throwaway
 wait 300
 shot 08-narrow-light
 # The column's card stands beside it; Context's icon, pressed with the card open, opens the run card.
 hover side-rail-changes
-wait 300
+wait 500
 shot throwaway
 wait 300
 shot 08b-narrow-card-light
 click side-rail-context
 wait obs-card
-wait 300
+wait 500
 shot throwaway
 wait 300
 shot 08c-narrow-icon-press-light
@@ -86,12 +86,12 @@ click obs-minimize
 hover nav-slot-0
 wait 300
 window 720 480
-wait 300
+wait 500
 shot throwaway
 wait 300
 shot 09-smallest-light
 hover side-rail-changes
-wait 300
+wait 500
 shot throwaway
 wait 300
 shot 09b-smallest-card-light
@@ -100,12 +100,12 @@ wait 300
 window 1404 864
 wait side-list-context
 theme dark
-wait 300
+wait 500
 shot throwaway
 wait 300
 shot 10-rest-dark
 hover side-list-changes
-wait 300
+wait 500
 shot throwaway
 wait 300
 shot 11-hover-dark
@@ -117,7 +117,7 @@ shot 12-context-tokens-dark
 hover nav-slot-0
 wait 300
 key tab
-wait 300
+wait 500
 shot throwaway
 wait 300
 shot throwaway
@@ -126,12 +126,12 @@ shot 13-keyboard-dark
 click hdr-side
 wait 300
 hover nav-slot-0
-wait 300
+wait 500
 shot throwaway
 wait 300
 shot 14-minimised-dark
 hover side-rail-changes
-wait 300
+wait 500
 shot throwaway
 wait 300
 shot 15-column-hover-dark
@@ -139,24 +139,24 @@ hover nav-slot-0
 click hdr-side
 wait side-list-context
 window 900 720
-wait 300
+wait 500
 shot throwaway
 wait 300
 shot 16-narrow-dark
 hover side-rail-changes
-wait 300
+wait 500
 shot throwaway
 wait 300
 shot 16b-narrow-card-dark
 hover nav-slot-0
 wait 300
 window 720 480
-wait 300
+wait 500
 shot throwaway
 wait 300
 shot 17-smallest-dark
 hover side-rail-changes
-wait 300
+wait 500
 shot throwaway
 wait 300
 shot 17b-smallest-card-dark

@@ -23,6 +23,6 @@ wait thread-panel-replies
 wait 600
 shot 03-side-panel-light
 theme dark
-wait 300
+wait 500
 shot 04-side-panel-dark
 quit

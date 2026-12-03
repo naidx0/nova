@@ -34,10 +34,10 @@ Preconditions:
   install never reaches Needs you, the run ends at once and `wait sb-working` times out.
 
 - **Running.** `wait sb-working`, `wait 4000`. The sidebar's foot shows the working line.
-- **Home.** `open home`, `wait home-needs`, `wait 300`, `shot 01-home-needs-light`, `theme dark`, `wait 300`,
+- **Home.** `open home`, `wait home-needs`, `wait 500`, `shot 01-home-needs-light`, `theme dark`, `wait 500`,
   `shot 02-home-needs-dark`. A card asks to run `npm install left-pad`, naming Bo.
-- **Working line.** `theme light`, `click sb-working`, `wait sb-working-menu-working-0`, `wait 300`,
-  `shot 03-working-light`, `theme dark`, `wait 300`, `shot 04-working-dark`. The line says how many need the person; its menu lists Bo's run,
+- **Working line.** `theme light`, `click sb-working`, `wait sb-working-menu-working-0`, `wait 500`,
+  `shot 03-working-light`, `theme dark`, `wait 500`, `shot 04-working-dark`. The line says how many need the person; its menu lists Bo's run,
   which opens the chat. A tool ask is answered on Home or in the chat, not in the sidebar inbox.
 - **Answer.** `click sb-inbox-0-yes` (Accept) or `click sb-inbox-0-no` (Decline) when the ask is a request row; then
   Bo's chat says ` ask 0 Bash: allow` after an Accept and ` ask 0 Bash: deny` after a Decline (the fake runs

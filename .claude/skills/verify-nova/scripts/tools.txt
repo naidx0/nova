@@ -3,17 +3,17 @@ wait 1500
 theme light
 open settings:tools
 wait tools-connectors
-wait 300
+wait 500
 shot 01-tools-light
 theme dark
-wait 300
+wait 500
 shot 02-tools-dark
 theme light
 click add-mcp
 wait mcp-add-card
-wait 300
+wait 500
 shot 03-add-server-light
 theme dark
-wait 300
+wait 500
 shot 04-add-server-dark
 quit

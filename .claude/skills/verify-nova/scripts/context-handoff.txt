@@ -19,30 +19,30 @@ click composer-new-model
 wait model-menu
 click model-menu-tab-Antigravity
 wait model-menu-row-Deep 2
-wait 300
+wait 500
 shot 02-picker-light
 click model-menu-row-Deep 2
 wait switch-hint
-wait 300
+wait 500
 shot 03-hint-light
 click composer-new-box
 type explain what the reset settings do
 send
-wait 300
+wait 500
 shot 04-sent-light
 # The result: the divider over the message, Antigravity's answer, in both themes.
 wait 9000
 shot 05-handed-light
 theme dark
-wait 300
+wait 500
 shot 06-handed-dark
 # What was handed: a press on the divider opens it; Escape closes it.
 click switch-line-2
 wait switch-handed-2
-wait 400
+wait 500
 shot 07-open-dark
 theme light
-wait 300
+wait 500
 shot 08-open-light
 key escape
 wait 400
