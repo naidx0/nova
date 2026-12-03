@@ -4952,9 +4952,9 @@ fn process_live_event(
         }
     }
     // Native continuation: a finished turn keeps its vendor session; a failed one drops it, so a session that
-    // cannot be resumed is never tried twice.
+    // cannot be resumed is never tried twice. The sessions other seats set aside are theirs and stay.
     if matches!(&ev, AgentEvent::Error { .. }) {
-        let _ = store.lock().unwrap().clear_resume(thread_id);
+        let _ = store.lock().unwrap().drop_resume(thread_id);
     }
     if *viewer && !emit(sequence_core::proof::shared_step(ev)) {
         *viewer = false;

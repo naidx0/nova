@@ -79,7 +79,7 @@ impl Store {
     /// Keep `r` as the session the thread's next turn may resume.
     pub fn record_resume(&self, thread_id: i64, r: &Resumable) -> Result<()> {
         if r.session_id.is_empty() {
-            return self.clear_resume(thread_id);
+            return self.drop_resume(thread_id);
         }
         let line = [&r.agent, &r.account_id, &r.cwd, &r.config_id, &r.session_id]
             .map(|s| s.replace(['\t', '\n'], " "));
@@ -238,8 +238,14 @@ impl Store {
         })
     }
 
-    /// Forget the thread's session (a resumed turn failed, or the person cleared the thread), and the sessions other
-    /// seats set aside.
+    /// Forget the thread's current session only (its turn failed, or it ended without an id): the sessions other seats
+    /// set aside stay, so switching back still resumes theirs.
+    pub fn drop_resume(&self, thread_id: i64) -> Result<()> {
+        self.set_kv(&key(thread_id), "")
+    }
+
+    /// Forget the thread's session and the sessions other seats set aside (the person cleared the thread, restored a
+    /// checkpoint, or turned resume off).
     pub fn clear_resume(&self, thread_id: i64) -> Result<()> {
         self.conn.execute(
             "DELETE FROM app_kv WHERE key LIKE ?1",

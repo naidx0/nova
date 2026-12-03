@@ -18,32 +18,52 @@ pub fn too_small(agent: &str) -> String {
     )
 }
 
-/// Settle the thread's newest handoff as failed when it is still pending: its turn ended before the new agent got it.
-pub fn unsent(store: &Mutex<Store>, thread_id: i64, agent: &str, stopped: bool) {
-    let why = if stopped {
-        format!(
+/// Why a handoff never reached its agent.
+pub enum Unsent<'a> {
+    /// The person stopped the turn first.
+    Stopped,
+    /// The agent's CLI could not start.
+    NoStart,
+    /// Failover started the turn on, or moved it to, this agent before the handed prompt went out.
+    Moved(&'a str),
+    /// Rebuilt once the session was open, it no longer fit.
+    TooSmall,
+}
+
+/// Settle the handoff of run `run` as failed when it is still pending: its turn ended before `agent` got it.
+pub fn unsent(store: &Mutex<Store>, thread_id: i64, run: &str, agent: &str, why: Unsent) {
+    let why = match why {
+        Unsent::Stopped => format!(
             "The turn was stopped before it reached {}.",
             agent_label(agent)
-        )
-    } else {
-        format!("{} could not start.", agent_label(agent))
+        ),
+        Unsent::NoStart => format!("{} could not start.", agent_label(agent)),
+        Unsent::Moved(to) => format!(
+            "The turn moved to {} before it reached {}.",
+            agent_label(to),
+            agent_label(agent)
+        ),
+        Unsent::TooSmall => too_small(agent),
     };
     let s = store.lock().unwrap();
-    if s.context_handoffs(thread_id)
+    let pending = s
+        .context_handoffs(thread_id)
         .ok()
-        .and_then(|all| all.last().map(|r| r.state == State::Pending))
-        .unwrap_or(false)
-    {
-        let _ = s.settle_context_handoff(thread_id, &Settled::Failed(why));
+        .and_then(|all| all.into_iter().rfind(|r| r.run == run))
+        .is_some_and(|r| r.state == State::Pending);
+    if pending {
+        let _ = s.settle_context_handoff(thread_id, run, &Settled::Failed(why));
     }
 }
 
 /// A handed turn's session: its first prompt carries the handoff; when the agent takes it, the seat holds the thread up
-/// to the person's message `mark` and the record says delivered, else failed. Every later call passes straight through.
+/// to the person's message `mark` and the record of run `run` says delivered, else failed. Every later call passes
+/// straight through.
 pub struct Handing {
     pub inner: Box<dyn Session>,
     pub store: Arc<Mutex<Store>>,
     pub thread_id: i64,
+    pub run: String,
     pub seat: Seat,
     pub side: Side,
     pub mark: i64,
@@ -74,7 +94,7 @@ impl Session for Handing {
                     agent_label(&self.side.agent)
                 )),
             };
-            let _ = s.settle_context_handoff(self.thread_id, &how);
+            let _ = s.settle_context_handoff(self.thread_id, &self.run, &how);
         }
         sent
     }

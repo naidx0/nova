@@ -1138,7 +1138,7 @@ pub async fn start_turn_inner(
                             .map_err(e)?;
                         if handoff::build(&turns, &plan.from, plan.since > 0, budget).is_none() {
                             let why = context_handoff::too_small(&agent);
-                            s.record_context_handoff(thread_id, &plan, Some(&why))
+                            s.record_context_handoff(thread_id, &plan, &run_id, Some(&why))
                                 .map_err(e)?;
                             record_turn_by(&s, thread_id, &agent, &prompt, &run_id, who)
                                 .map_err(e)?;
@@ -1148,7 +1148,7 @@ pub async fn start_turn_inner(
                             }
                             return Err(why);
                         }
-                        s.record_context_handoff(thread_id, &plan, None)
+                        s.record_context_handoff(thread_id, &plan, &run_id, None)
                             .map_err(e)?;
                         Some((plan, budget))
                     }
@@ -1175,11 +1175,9 @@ pub async fn start_turn_inner(
                 None => record_turn_by(&s, thread_id, &agent, &prompt, &run_id, who).map_err(e)?,
             },
         }
-        // The seat's session holds the thread up to this message once it has it: now, or when a handed prompt lands.
+        // The seat's session holds the thread up to this message once it has it: when its CLI opened, or when a handed
+        // prompt lands.
         let mark = s.handoff_mark(thread_id).map_err(e)?;
-        if let (Some((seat, _)), None) = (&seat, &handing) {
-            s.handoff_begin(thread_id, seat, &side, mark).map_err(e)?;
-        }
         // What governs this turn goes in its log, after its prompt: the receipt carries the hash (slice 8).
         if let (Some(root), Some(p)) = (s.runlog_root(), app.hub.effective_policy(&run_id)) {
             let rec = sequence_core::runlog::policy_record(&agent, &p);
@@ -1276,7 +1274,13 @@ pub async fn start_turn_inner(
                 Ok(opened) => opened,
                 Err(error) if error == live::OPEN_STOPPED => {
                     if handing.is_some() {
-                        context_handoff::unsent(&app.store, thread_id, &agent, true);
+                        context_handoff::unsent(
+                            &app.store,
+                            thread_id,
+                            &run_id,
+                            &agent,
+                            context_handoff::Unsent::Stopped,
+                        );
                     }
                     let day = format!(
                         "d{}",
@@ -1316,7 +1320,13 @@ pub async fn start_turn_inner(
                 Err(error) => {
                     app.runs.finish(&run_id);
                     if handing.is_some() {
-                        context_handoff::unsent(&app.store, thread_id, &agent, false);
+                        context_handoff::unsent(
+                            &app.store,
+                            thread_id,
+                            &run_id,
+                            &agent,
+                            context_handoff::Unsent::NoStart,
+                        );
                     }
                     let (failure, notice) = finalize_open_failure(
                         app.store.clone(),
@@ -1432,6 +1442,23 @@ pub async fn start_turn_inner(
                     .ok()?;
                 handoff::build(&turns, &plan.from, after > 0, *budget)
             });
+            if handing.is_some() && handed.is_none() {
+                context_handoff::unsent(
+                    &app.store,
+                    thread_id,
+                    &run_id,
+                    &agent,
+                    context_handoff::Unsent::TooSmall,
+                );
+            }
+            // Its CLI is open and takes this message as it is: the seat holds the thread up to it.
+            if let (Some((seat, _)), None) = (&seat, &handed) {
+                let _ = app
+                    .store
+                    .lock()
+                    .unwrap()
+                    .handoff_begin(thread_id, seat, &side, mark);
+            }
             let (body, cursor) = if let Some(built) = &handed {
                 let (memory, cursor) = recall.block(since.as_ref().filter(|_| resumed));
                 let open = if resumed {
@@ -1482,11 +1509,13 @@ pub async fn start_turn_inner(
                 );
             }
             let failover = failover_on.then(|| lv.failover(thread_id, mem, hist, user));
+            let started_on = seat.as_ref().map(|(s, _)| s.clone());
             let session = match (seat, handed) {
                 (Some((seat, _)), Some(built)) => Box::new(context_handoff::Handing {
                     inner: session,
                     store: app.store.clone(),
                     thread_id,
+                    run: run_id.clone(),
                     seat,
                     side,
                     mark,
@@ -1507,12 +1536,41 @@ pub async fn start_turn_inner(
                         session, keep, &agent2, thread_id, run_id, prompt, failover, tx, krx,
                     )
                     .await;
-                if handing.is_some() {
-                    context_handoff::unsent(&lv2.store, thread_id, &agent2, true);
-                }
                 // Every event the run sent is stored before the thread's status is settled (the pump ends when the run's
                 // channel closes), so a late `Exit { code: 0 }` cannot turn a failed run back into a done one.
                 let pump_result = pumped.await.unwrap_or_else(|e| Err(e.to_string()));
+                // The agent failover last moved this chat turn to, from the run's stored rows: it finished the turn.
+                let moved = started_on.as_ref().and_then(|_| {
+                    lv2.store
+                        .lock()
+                        .unwrap()
+                        .handoff_run_moved_to(thread_id, &id)
+                        .ok()
+                        .flatten()
+                });
+                if handing.is_some() {
+                    let why = match &moved {
+                        Some(to) => context_handoff::Unsent::Moved(to),
+                        None => context_handoff::Unsent::Stopped,
+                    };
+                    context_handoff::unsent(&lv2.store, thread_id, &id, &agent2, why);
+                }
+                // That seat holds the thread now; the model its session ran is not known here.
+                if let (Some(from), Some(to)) = (&started_on, moved) {
+                    let seat = handoff::Seat {
+                        account: lv2.account_for(thread_id, &to).account_id,
+                        agent: to.clone(),
+                    };
+                    let side = handoff::Side {
+                        agent: to,
+                        ..handoff::Side::default()
+                    };
+                    let _ = lv2
+                        .store
+                        .lock()
+                        .unwrap()
+                        .handoff_moved(thread_id, from, &seat, &side, mark);
+                }
                 if pump_result.is_err() {
                     runs.stop_run(&id);
                 }

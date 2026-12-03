@@ -12,7 +12,7 @@ use crate::compact::{cut_middle, defang};
 use crate::context::estimate_tokens;
 use crate::event::{AgentEvent, PlanItem, PlanStatus, StepKind, StepStatus};
 use crate::store::{Message, Store};
-use rusqlite::{params, Result};
+use rusqlite::{params, OptionalExtension, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -30,6 +30,8 @@ const LEFT_OUT_ROOM: usize = 160;
 pub const KIND: &str = "context_handoff";
 pub const STATE_KIND: &str = "context_handoff_state";
 pub const MODEL_KIND: &str = "model_change";
+/// The CLI's own compaction as the person types it (`seq_providers::COMPACT`): a command to that CLI, never handed.
+const COMPACT: &str = "/compact";
 
 /// An agent under one account home: a session one seat made, only that seat can resume.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,10 +134,12 @@ pub enum Settled {
     Failed(String),
 }
 
-/// A handoff as its rows say, the newest state row folded in.
+/// A handoff as its rows say, the newest state row of its run folded in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Record {
     pub msg_id: i64,
+    /// The turn's run: its state rows name the same one (message ids differ on the person's other computers).
+    pub run: String,
     pub from: Vec<Side>,
     pub to: Side,
     pub state: State,
@@ -147,6 +151,8 @@ pub struct Record {
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Row {
     ContextHandoff {
+        #[serde(default)]
+        run: String,
         from: Vec<Side>,
         to: Side,
         state: State,
@@ -154,6 +160,8 @@ enum Row {
         reason: Option<String>,
     },
     ContextHandoffState {
+        #[serde(default)]
+        run: String,
         state: State,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
@@ -293,9 +301,14 @@ fn head_tail(out: &str) -> (String, bool) {
     )
 }
 
-/// One turn as text, scrubbed of secrets the way memory is (`proof::redact`) and unable to close the prompt's blocks.
-/// `ask_only`: the person's message alone (the first turn when the whole turn does not fit). Returns the text and how
-/// many command outputs were cut.
+/// Text scrubbed of secrets the way memory is (`proof::redact`), whole: before any cut, so a key or a private key block
+/// across a cut is found in full and nothing after it in the turn is lost.
+fn scrub(s: &str) -> String {
+    crate::proof::redact(s.trim())
+}
+
+/// One turn as text, each field scrubbed then cut, unable to close the prompt's blocks. `ask_only`: the person's
+/// message alone (a turn whose whole does not fit). Returns the text and how many command outputs were cut.
 fn render(t: &Turn, ask_only: bool) -> (String, usize) {
     let mut s = String::new();
     let mut cut = 0;
@@ -304,30 +317,33 @@ fn render(t: &Turn, ask_only: bool) -> (String, usize) {
     } else {
         s.push_str(&format!("[Turn {}]\n", t.n));
     }
-    s.push_str(&format!("Person: {}\n", cut_middle(t.ask.trim(), TEXT_MAX)));
+    s.push_str(&format!(
+        "Person: {}\n",
+        cut_middle(&scrub(&t.ask), TEXT_MAX)
+    ));
     if ask_only {
-        return (finish(&s), 0);
+        return (defang(&s), 0);
     }
-    let reply = t.reply.trim();
+    let reply = scrub(&t.reply);
     s.push_str(&format!(
         "Agent: {}\n",
         if reply.is_empty() {
             "(no reply)".to_string()
         } else {
-            cut_middle(reply, TEXT_MAX)
+            cut_middle(&reply, TEXT_MAX)
         }
     ));
     if !t.plan.is_empty() {
         s.push_str("Plan:\n");
         for p in &t.plan {
-            s.push_str(&format!("- {}: {}\n", plan_word(p.status), p.text.trim()));
+            s.push_str(&format!("- {}: {}\n", plan_word(p.status), scrub(&p.text)));
         }
     }
     for c in &t.commands {
         let exit = c.exit.map(|e| format!(" (exit {e})")).unwrap_or_default();
-        s.push_str(&format!("Command: {}{exit}\n", c.command.trim()));
+        s.push_str(&format!("Command: {}{exit}\n", scrub(&c.command)));
         if let Some(out) = c.output.as_deref().filter(|o| !o.trim().is_empty()) {
-            let (kept, was_cut) = head_tail(out.trim_end());
+            let (kept, was_cut) = head_tail(crate::proof::redact(out).trim_end());
             cut += usize::from(was_cut);
             s.push_str(&kept);
             s.push('\n');
@@ -337,18 +353,14 @@ fn render(t: &Turn, ask_only: bool) -> (String, usize) {
         let files: Vec<String> = t
             .files
             .iter()
-            .map(|f| format!("{} (+{} -{})", f.path, f.added, f.removed))
+            .map(|f| format!("{} (+{} -{})", scrub(&f.path), f.added, f.removed))
             .collect();
         s.push_str(&format!("Files changed: {}\n", files.join(", ")));
     }
     for e in &t.errors {
-        s.push_str(&format!("Error: {}\n", crate::recall::cut(e.trim(), 400)));
+        s.push_str(&format!("Error: {}\n", crate::recall::cut(&scrub(e), 400)));
     }
-    (finish(&s), cut)
-}
-
-fn finish(s: &str) -> String {
-    defang(&crate::proof::redact(s))
+    (defang(&s), cut)
 }
 
 const OPEN: &str = "<handoff>\n";
@@ -373,9 +385,9 @@ fn header(from: &[Side], delta: bool, first: usize, last: usize, left_out: &[usi
     h
 }
 
-/// The handed text for `turns` (oldest first) within `budget` tokens, or `None` when not even its frame fits. Whole turns
-/// only: the latest, then the first (its message alone when the whole turn does not fit), then newest to oldest until
-/// one does not fit. What was left out is named.
+/// The handed text for `turns` (oldest first) within `budget` tokens, or `None` when not even its frame and the newest
+/// person's message fit (an empty frame is never sent). Whole turns only: the latest, then the first (each its message
+/// alone when the whole turn does not fit), then newest to oldest until one does not fit. What was left out is named.
 pub fn build(turns: &[Turn], from: &[Side], delta: bool, budget: usize) -> Option<Built> {
     let (first, last) = (turns.first()?.n, turns.last()?.n);
     let frame = estimate_tokens(&header(from, delta, first, last, &[]))
@@ -394,7 +406,9 @@ pub fn build(turns: &[Turn], from: &[Side], delta: bool, budget: usize) -> Optio
         true
     };
     let n = turns.len();
-    take(n - 1, rendered[n - 1].clone(), &mut room);
+    if !take(n - 1, rendered[n - 1].clone(), &mut room) {
+        take(n - 1, render(&turns[n - 1], true), &mut room);
+    }
     if n > 1 && !take(0, rendered[0].clone(), &mut room) {
         take(0, render(&turns[0], true), &mut room);
     }
@@ -402,6 +416,9 @@ pub fn build(turns: &[Turn], from: &[Side], delta: bool, budget: usize) -> Optio
         if !take(i, rendered[i].clone(), &mut room) {
             break;
         }
+    }
+    if kept.iter().all(Option::is_none) {
+        return None;
     }
     let sent: Vec<usize> = turns
         .iter()
@@ -506,11 +523,26 @@ impl Store {
                 effort: None,
             });
         }
+        let since = ledger.seen.get(&seat.key()).copied().unwrap_or(0);
+        // Nothing this seat missed is left (a person's message deleted since): an ordinary send, not a handoff.
+        if !self.handoff_has_turns(thread_id, since)? {
+            return Ok(Next::Same);
+        }
         Ok(Next::Handoff(Plan {
             from,
             to: side.clone(),
-            since: ledger.seen.get(&seat.key()).copied().unwrap_or(0),
+            since,
         }))
+    }
+
+    /// Whether `thread_id` has a person's message after `after` that a handoff carries (the CLI's own compaction is not).
+    fn handoff_has_turns(&self, thread_id: i64, after: i64) -> Result<bool> {
+        self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages WHERE thread_id=?1 AND role='user' AND kind='text' AND id>?2
+             AND trim(body, char(32,9,10,13))<>?3)",
+            params![thread_id, after, COMPACT],
+            |r| r.get(0),
+        )
     }
 
     /// A chat turn on `seat` with `side` began at the person's message `user_msg`: that seat now holds the thread, and
@@ -544,6 +576,46 @@ impl Store {
         )
     }
 
+    /// Failover moved the turn that began at the person's message `user_msg` from `from` to `to`, which finished it: `to`
+    /// holds the thread now (its session got the thread and the message from failover). `from`'s session never saw how
+    /// that turn ended, so a handoff back to it carries the turn again.
+    pub fn handoff_moved(
+        &self,
+        thread_id: i64,
+        from: &Seat,
+        to: &Seat,
+        side: &Side,
+        user_msg: i64,
+    ) -> Result<()> {
+        self.handoff_begin(thread_id, to, side, user_msg)?;
+        let mut ledger = self.ledger(thread_id)?;
+        if let Some(seen) = ledger.seen.get_mut(&from.key()).filter(|s| **s >= user_msg) {
+            *seen = user_msg - 1;
+            self.set_kv(
+                &ledger_key(thread_id),
+                &crate::json_to_string(&ledger).unwrap_or_default(),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// The agent failover last moved run `run` of `thread_id` to (its newest `provider_switch` row), when it moved.
+    pub fn handoff_run_moved_to(&self, thread_id: i64, run: &str) -> Result<Option<String>> {
+        let body: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT m.body FROM messages m JOIN run_messages r ON r.msg_id=m.id AND r.thread_id=m.thread_id
+                 WHERE m.thread_id=?1 AND r.run_id=?2 AND m.kind='provider_switch' ORDER BY m.id DESC LIMIT 1",
+                params![thread_id, run],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(match body.map(|b| crate::json_from_str::<AgentEvent>(&b)) {
+            Some(Ok(AgentEvent::ProviderSwitch { to, .. })) => Some(to),
+            _ => None,
+        })
+    }
+
     /// The person's newest message in `thread_id` (0 when none): where the turn it starts hands over up to.
     pub fn handoff_mark(&self, thread_id: i64) -> Result<i64> {
         self.conn.query_row(
@@ -553,7 +625,8 @@ impl Store {
         )
     }
 
-    /// The turns of `thread_id` whose person's message is after `after` and before `before`, oldest first.
+    /// The turns of `thread_id` whose person's message is after `after` and before `before`, oldest first, numbered by
+    /// their place in the thread. A turn that was the CLI's own compaction is not one.
     pub fn handoff_turns(&self, thread_id: i64, after: i64, before: i64) -> Result<Vec<Turn>> {
         let starts = self.turn_starts(thread_id, 0)?;
         let mut out = vec![];
@@ -562,7 +635,10 @@ impl Store {
                 continue;
             }
             let end = starts.get(i + 1).map_or(before, |s| s.id.min(before));
-            out.push(self.handoff_turn(thread_id, i + 1, start.id, end)?);
+            let t = self.handoff_turn(thread_id, i + 1, start.id, end)?;
+            if t.ask.trim() != COMPACT {
+                out.push(t);
+            }
         }
         Ok(out)
     }
@@ -692,15 +768,17 @@ impl Store {
         Ok(t)
     }
 
-    /// The `context_handoff` row a send writes before the person's message: pending, or failed with `failed` as the
-    /// reason when it could not even be built.
+    /// The `context_handoff` row the send of run `run` writes before the person's message: pending, or failed with
+    /// `failed` as the reason when it could not even be built.
     pub fn record_context_handoff(
         &self,
         thread_id: i64,
         plan: &Plan,
+        run: &str,
         failed: Option<&str>,
     ) -> Result<i64> {
         let row = Row::ContextHandoff {
+            run: run.to_string(),
             from: plan.from.clone(),
             to: plan.to.clone(),
             state: if failed.is_some() {
@@ -718,16 +796,18 @@ impl Store {
         )
     }
 
-    /// The state row for the thread's newest handoff. Delivered also restarts the thread's context meter: the new
-    /// session reports its own.
-    pub fn settle_context_handoff(&self, thread_id: i64, how: &Settled) -> Result<i64> {
+    /// The state row for the handoff of run `run`. Delivered also restarts the thread's context meter: the new session
+    /// reports its own.
+    pub fn settle_context_handoff(&self, thread_id: i64, run: &str, how: &Settled) -> Result<i64> {
         let row = match how {
             Settled::Delivered(b) => Row::ContextHandoffState {
+                run: run.to_string(),
                 state: State::Delivered,
                 reason: None,
                 delivered: Some(b.clone()),
             },
             Settled::Failed(why) => Row::ContextHandoffState {
+                run: run.to_string(),
                 state: State::Failed,
                 reason: Some(why.clone()),
                 delivered: None,
@@ -744,24 +824,33 @@ impl Store {
         )
     }
 
-    /// Settle the thread's newest handoff as failed when it is still pending: its turn is gone (the app closed between
-    /// the record and the send), so its text was never built and nothing was sent. Returns how many it settled.
+    /// Settle the thread's handoffs still pending as failed when no turn of the thread is working: their turns are gone
+    /// (the app closed between the record and the send), so their text was never built and nothing was sent. A turn
+    /// still opening its agent keeps its own. Returns how many it settled.
     pub fn settle_orphan_context_handoffs(&self, thread_id: i64) -> Result<usize> {
-        let Some(last) = self.context_handoffs(thread_id)?.pop() else {
-            return Ok(0);
-        };
-        if last.state != State::Pending {
+        let working = self.thread(thread_id)?.is_some_and(|t| {
+            crate::threadstatus::ThreadStatus::parse(&t.status)
+                .is_some_and(crate::threadstatus::ThreadStatus::is_working)
+        });
+        if working {
             return Ok(0);
         }
-        let why = format!(
-            "The app closed before the thread reached {}.",
-            crate::failover::agent_label(&last.to.agent)
-        );
-        self.settle_context_handoff(thread_id, &Settled::Failed(why))?;
-        Ok(1)
+        let pending: Vec<Record> = self
+            .context_handoffs(thread_id)?
+            .into_iter()
+            .filter(|r| r.state == State::Pending)
+            .collect();
+        for r in &pending {
+            let why = format!(
+                "The app closed before the thread reached {}.",
+                crate::failover::agent_label(&r.to.agent)
+            );
+            self.settle_context_handoff(thread_id, &r.run, &Settled::Failed(why))?;
+        }
+        Ok(pending.len())
     }
 
-    /// Every handoff of `thread_id`, oldest first, each with the newest state row after it.
+    /// Every handoff of `thread_id`, oldest first, each with the newest state row of its run.
     pub fn context_handoffs(&self, thread_id: i64) -> Result<Vec<Record>> {
         let rows: Vec<(i64, String)> = self
             .conn
@@ -776,12 +865,14 @@ impl Store {
         for (id, body) in rows {
             match crate::json_from_str::<Row>(&body) {
                 Ok(Row::ContextHandoff {
+                    run,
                     from,
                     to,
                     state,
                     reason,
                 }) => out.push(Record {
                     msg_id: id,
+                    run,
                     from,
                     to,
                     state,
@@ -789,11 +880,12 @@ impl Store {
                     delivered: None,
                 }),
                 Ok(Row::ContextHandoffState {
+                    run,
                     state,
                     reason,
                     delivered,
                 }) => {
-                    if let Some(r) = out.last_mut() {
+                    if let Some(r) = out.iter_mut().rev().find(|r| r.run == run) {
                         r.state = state;
                         r.reason = reason;
                         r.delivered = delivered;
@@ -842,6 +934,36 @@ mod tests {
             let row: Row = crate::json_from_str(line).unwrap_or_else(|e| panic!("{line}: {e}"));
             assert_eq!(crate::json_to_string(&row).unwrap(), line);
         }
+    }
+
+    /// Turns the target seat missed that are gone (a person's message deleted since) leave nothing to hand: the send is
+    /// an ordinary one, never a failure.
+    #[test]
+    fn an_empty_delta_is_no_handoff() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "claude", None).unwrap();
+        let seat = |a: &str| Seat {
+            agent: a.into(),
+            account: format!("{a}-home"),
+        };
+        let side = |a: &str| Side {
+            agent: a.into(),
+            ..Side::default()
+        };
+        let first = s.add_message(t, "user", "text", "hello").unwrap();
+        s.handoff_begin(t, &seat("claude"), &side("claude"), first)
+            .unwrap();
+        let second = s.add_message(t, "user", "text", "on gemini").unwrap();
+        s.handoff_begin(t, &seat("gemini"), &side("gemini"), second)
+            .unwrap();
+        s.conn
+            .execute("DELETE FROM messages WHERE id=?1", [second])
+            .unwrap();
+        assert_eq!(
+            s.handoff_next(t, &seat("claude"), &side("claude"), |_| String::new())
+                .unwrap(),
+            Next::Same
+        );
     }
 
     #[test]

@@ -310,3 +310,31 @@ fn a_failover_open_still_consumes_another_seats_session() {
         None
     );
 }
+
+/// A seat's session that ended without an id (or failed) is forgotten alone: the session another seat set aside still
+/// resumes when the person picks that seat again.
+#[test]
+fn a_seats_lost_session_is_forgotten_alone_and_the_ones_set_aside_stay() {
+    let s = Store::memory_db().unwrap();
+    let t = s.create_thread("t", "claude", None).unwrap();
+    s.record_resume(t, &rec("claude", "a1", "/p", "sid-claude"))
+        .unwrap();
+    s.take_seat_resume(t, "gemini", "g1", "/p", "persona-a")
+        .unwrap();
+    s.record_resume(t, &rec("gemini", "g1", "/p", "sid-gemini"))
+        .unwrap();
+    s.record_resume(t, &rec("gemini", "g1", "/p", "")).unwrap();
+    assert_eq!(
+        s.take_seat_resume(t, "gemini", "g1", "/p", "persona-a")
+            .unwrap(),
+        None,
+        "its own session is forgotten"
+    );
+    assert_eq!(
+        s.take_seat_resume(t, "claude", "a1", "/p", "persona-a")
+            .unwrap()
+            .as_deref(),
+        Some("sid-claude"),
+        "the first seat's session stays"
+    );
+}
