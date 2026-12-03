@@ -15,8 +15,9 @@ pub struct IrohNet {
     relays_on: bool,
 }
 
-/// The endpoint's options from the person's settings: the most private that still works unless they chose more.
-pub fn options(s: &PeersSettings) -> IrohOptions {
+/// The endpoint's options for the machine `key` from the person's settings: the most private that still works unless
+/// they chose more.
+pub fn options(key: &KeyId, s: &PeersSettings) -> IrohOptions {
     IrohOptions {
         relays: match &s.relays {
             RelaysSetting::Public => Relays::Public,
@@ -27,6 +28,7 @@ pub fn options(s: &PeersSettings) -> IrohOptions {
         dns_discovery: s.dns_discovery,
         accept_strangers: false,
         port_mapping: s.port_mapping,
+        ports: seq_peer::iroh::home_ports(key).to_vec(),
         ..IrohOptions::default()
     }
 }
@@ -34,7 +36,7 @@ pub fn options(s: &PeersSettings) -> IrohOptions {
 impl IrohNet {
     pub fn start(id: &Identity, s: &PeersSettings) -> R<IrohNet> {
         s.check()?;
-        IrohNet::with_options(id, options(s))
+        IrohNet::with_options(id, options(&id.key(), s))
     }
 
     /// An endpoint with these options (tests: bound to 127.0.0.1, relays off).
@@ -169,24 +171,41 @@ impl Net for IrohNet {
 mod tests {
     use super::*;
 
+    /// The endpoint asks for the same port on every start (its key's home ports), so the addresses this computer's
+    /// others remember still reach it after a restart.
+    #[test]
+    fn the_endpoint_asks_for_its_keys_own_port_on_every_start() {
+        let key = Identity::from_seed(&[3; 32]).key();
+        let o = options(&key, &PeersSettings::default());
+        assert_eq!(o.ports, seq_peer::iroh::home_ports(&key).to_vec());
+        assert_eq!(o.bind, None, "on every interface");
+    }
+
     #[test]
     fn the_default_options_are_the_most_private_that_still_connect_friends() {
-        let o = options(&PeersSettings::default());
+        let key = Identity::from_seed(&[3; 32]).key();
+        let o = options(&key, &PeersSettings::default());
         assert_eq!(o.relays, Relays::Public);
         assert!(!o.lan_discovery && !o.dns_discovery && !o.accept_strangers);
         assert!(
             !o.port_mapping,
             "no port is mapped unless the person turns it on"
         );
-        let on = options(&PeersSettings {
-            port_mapping: true,
-            ..PeersSettings::default()
-        });
+        let on = options(
+            &key,
+            &PeersSettings {
+                port_mapping: true,
+                ..PeersSettings::default()
+            },
+        );
         assert!(on.port_mapping && !on.accept_strangers);
-        let off = options(&PeersSettings {
-            relays: RelaysSetting::Off,
-            ..PeersSettings::default()
-        });
+        let off = options(
+            &key,
+            &PeersSettings {
+                relays: RelaysSetting::Off,
+                ..PeersSettings::default()
+            },
+        );
         assert_eq!(off.relays, Relays::Off);
     }
 }

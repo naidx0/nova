@@ -262,7 +262,7 @@ mod main_loop {
                 s.relays = r.clone();
             }
             s.check()?;
-            let mut o = crate::peers::iroh_net::options(&s);
+            let mut o = crate::peers::iroh_net::options(&id.key(), &s);
             tune(&mut o);
             let net = crate::peers::iroh_net::IrohNet::with_options(id, o)?;
             Ok(Box::new(net) as Box<dyn crate::peers::net::Net>)

@@ -149,8 +149,11 @@ impl Relays {
 #[derive(Debug, Clone)]
 pub struct IrohOptions {
     pub relays: Relays,
-    /// Bind to this address only (tests: `127.0.0.1:0`). `None`: every interface, a random port.
+    /// Bind to this address only (tests: `127.0.0.1:0`). `None`: every interface.
     pub bind: Option<SocketAddr>,
+    /// The ports to try first, in order ([`home_ports`] in the app): the first one free is bound, else any free port.
+    /// Empty: any free port, a new one each start.
+    pub ports: Vec<u16>,
     /// Find machines on the same network by mDNS (feature `iroh-mdns`). Off: it would tell everyone on the network
     /// this machine's key and addresses.
     pub lan_discovery: bool,
@@ -186,6 +189,7 @@ impl Default for IrohOptions {
         IrohOptions {
             relays: Relays::Public,
             bind: None,
+            ports: vec![],
             lan_discovery: false,
             dns_discovery: false,
             accept_strangers: false,
@@ -202,6 +206,18 @@ impl Default for IrohOptions {
             handshakes_total: 240,
         }
     }
+}
+
+/// The UDP ports a machine tries first, in order, derived from its key: the same on every start with nothing stored, so
+/// the addresses its other computers remember still reach it after a restart. They lie in 20000 to 29999, below the
+/// range every system draws random ports from, so a short-lived connection rarely holds one.
+pub fn home_ports(k: &KeyId) -> [u16; 3] {
+    use sha2::{Digest, Sha256};
+    let h = Sha256::new()
+        .chain_update(b"seq-peer/v1/home-port")
+        .chain_update(k.0)
+        .finalize();
+    std::array::from_fn(|i| 20_000 + u16::from_le_bytes([h[2 * i], h[2 * i + 1]]) % 10_000)
 }
 
 const LIMIT_WINDOW: Duration = Duration::from_secs(60);
@@ -1128,7 +1144,24 @@ fn system_dns() -> ::iroh::dns::DnsResolver {
         .build()
 }
 
+/// The main endpoint on the first of `ports` that is free, else on any free port.
 async fn bind_main(secret: SecretKey, shared: &Arc<Shared>) -> Result<Endpoint, String> {
+    let mut why = String::new();
+    for port in (shared.opts.ports.iter().copied().map(Some)).chain([None]) {
+        match main_builder(secret.clone(), shared, port)?.bind().await {
+            Ok(ep) => return Ok(ep),
+            Err(e) => why = format!("cannot open the iroh endpoint: {e}"),
+        }
+    }
+    Err(why)
+}
+
+/// The main endpoint's builder, its IP sockets on `port` (`None`: `bind`'s port, or any free port).
+fn main_builder(
+    secret: SecretKey,
+    shared: &Arc<Shared>,
+    port: Option<u16>,
+) -> Result<::iroh::endpoint::Builder, String> {
     let opts = &shared.opts;
     let mut b = Endpoint::builder(presets::Minimal)
         .secret_key(secret)
@@ -1145,10 +1178,21 @@ async fn bind_main(secret: SecretKey, shared: &Arc<Shared>) -> Result<Endpoint, 
     if opts.relay_only {
         b = b.clear_ip_transports();
     } else if let Some(a) = opts.bind {
+        let a = SocketAddr::new(a.ip(), port.unwrap_or(a.port()));
         b = b
             .clear_ip_transports()
             .bind_addr(a)
             .map_err(|e| format!("cannot bind {a}: {e}"))?;
+    } else if let Some(p) = port {
+        // IPv6 may be missing on the machine, so only the IPv4 socket decides whether this port is taken.
+        let v6 = ::iroh::endpoint::BindOpts::default().set_is_required(false);
+        b = b
+            .clear_ip_transports()
+            .bind_addr(SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, p)))
+            .and_then(|b| {
+                b.bind_addr_with_opts(SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, p)), v6)
+            })
+            .map_err(|e| format!("cannot bind port {p}: {e}"))?;
     }
     if opts.dns_discovery {
         b = b
@@ -1159,9 +1203,7 @@ async fn bind_main(secret: SecretKey, shared: &Arc<Shared>) -> Result<Endpoint, 
     if opts.lan_discovery {
         b = b.address_lookup(iroh_mdns_address_lookup::MdnsAddressLookup::builder());
     }
-    b.bind()
-        .await
-        .map_err(|e| format!("cannot open the iroh endpoint: {e}"))
+    Ok(b)
 }
 
 async fn bind_rendezvous(
@@ -1659,6 +1701,83 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(node.mapping().is_none(), "no mapper, no router asked");
+    }
+
+    fn bound_port(node: &IrohNode) -> u16 {
+        let t = Instant::now();
+        loop {
+            let port = (node.addr().into_iter().flat_map(|a| a.direct))
+                .filter_map(|d| d.parse::<SocketAddr>().ok())
+                .find(|d| d.ip().is_loopback())
+                .map(|d| d.port());
+            if let Some(p) = port {
+                return p;
+            }
+            assert!(t.elapsed() < Duration::from_secs(10), "never bound");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// The next launch: the closed node's port is free again.
+    fn closed(port: u16) {
+        let t = Instant::now();
+        while std::net::UdpSocket::bind(("127.0.0.1", port)).is_err() {
+            assert!(t.elapsed() < Duration::from_secs(10), "{port} never freed");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// A restarted node listens on the port it had, so the addresses the person's other computers remember still
+    /// reach it; with that port taken it binds its next one, and with every one of them taken, any free port.
+    #[test]
+    fn a_restarted_node_keeps_its_port_and_moves_only_when_it_is_taken() {
+        let id = Identity::from_seed(&[11; 32]);
+        let ports = home_ports(&id.key());
+        assert_eq!(ports, home_ports(&id.key()), "the same on every start");
+        assert_ne!(ports, home_ports(&Identity::from_seed(&[12; 32]).key()));
+        assert!(
+            ports.iter().all(|p| (20_000..30_000).contains(p)),
+            "{ports:?}"
+        );
+        let start = || {
+            let o = IrohOptions {
+                relays: Relays::Off,
+                bind: Some("127.0.0.1:0".parse().unwrap()),
+                ports: ports.to_vec(),
+                ..IrohOptions::default()
+            };
+            IrohNode::start(&id, o).unwrap()
+        };
+        let node = start();
+        let first = bound_port(&node);
+        assert!(
+            ports.contains(&first),
+            "a port of its own: {first} of {ports:?}"
+        );
+        drop(node);
+        closed(first);
+        let node = start();
+        assert_eq!(bound_port(&node), first, "the same port after a restart");
+        drop(node);
+        closed(first);
+        let held = std::net::UdpSocket::bind(("127.0.0.1", first)).unwrap();
+        let node = start();
+        let moved = bound_port(&node);
+        assert!(
+            moved != first && ports.contains(&moved),
+            "its next port: {moved}"
+        );
+        drop(node);
+        closed(moved);
+        let all: Vec<_> = (ports.iter())
+            .filter_map(|p| std::net::UdpSocket::bind(("127.0.0.1", *p)).ok())
+            .collect();
+        let node = start();
+        assert!(
+            !ports.contains(&bound_port(&node)),
+            "any free port when all are taken"
+        );
+        drop((held, all));
     }
 
     #[test]
