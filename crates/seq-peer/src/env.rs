@@ -448,7 +448,14 @@ impl Endpoint {
                 },
                 Frame::Ack { id, cursor } => match self.served.contains(&(from, id)) {
                     true => self.notes.push_back(Note::Ack { from, id, cursor }),
-                    false => self.stats.dropped += 1,
+                    false => {
+                        self.stats.dropped += 1;
+                        // A member's watch this end no longer serves (it restarted): told it is over, so it watches
+                        // again instead of waiting on a watch nobody serves.
+                        if members.contains(&from) {
+                            let _ = send(t, from, &Frame::Unwatch { id });
+                        }
+                    }
                 },
                 Frame::Unwatch { id } => {
                     if self.served.remove(&(from, id)) {
@@ -696,7 +703,8 @@ mod tests {
         );
     }
 
-    /// The computer watched ends a watch: the watcher hears it, and the watch is no longer its.
+    /// The computer watched ends a watch: the watcher hears it, and the watch is no longer its. A computer that no longer
+    /// serves a watch (it restarted) answers the watcher's next cursor with that watch's end.
     #[test]
     fn the_computer_watched_ends_a_watch_and_the_watcher_hears_it() {
         let hub = MemHub::new(64);
@@ -710,6 +718,35 @@ mod tests {
         a.pump(&mut ta, &none, &[]);
         assert!(a.notes().contains(&Note::Ended { id }));
         assert_eq!(a.watched(id), None);
+        // The studio restarts and no longer serves a watch the laptop holds: the laptop's cursor is answered with its
+        // end, so the laptop watches again.
+        let id = a.watch(&mut ta, kb, "shell_watch", json!({})).unwrap();
+        b.pump(&mut tb, &none, &[ka]);
+        b.start(&mut tb, ka, id, Ok(json!({}))).unwrap();
+        a.pump(&mut ta, &none, &[]);
+        let mut b = Endpoint::new();
+        a.ack(&mut ta, id, cursor(1)).unwrap();
+        b.pump(&mut tb, &none, &[ka]);
+        a.pump(&mut ta, &none, &[]);
+        assert!(a.notes().contains(&Note::Ended { id }));
+        assert_eq!(a.watched(id), None);
+        // A key outside the circle sending a cursor is told nothing.
+        let friend = key(3);
+        let mut tf = hub.connect(friend);
+        send(
+            &mut tf,
+            kb,
+            &Frame::Ack {
+                id: 5,
+                cursor: cursor(1),
+            },
+        )
+        .unwrap();
+        b.pump(&mut tb, &none, &[ka]);
+        assert!(
+            std::iter::from_fn(|| tf.try_recv()).all(|r| matches!(r, Received::Link(_))),
+            "no frame goes back to a stranger"
+        );
     }
 
     /// A key outside the circle cannot watch: it is refused before the app hears of it. A push from a computer the
