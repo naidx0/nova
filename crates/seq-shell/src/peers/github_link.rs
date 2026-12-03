@@ -461,10 +461,37 @@ fn note_joined(m: &mut Machine, key: KeyId) {
     }
 }
 
-/// The computers the account linked here that the person has not been told of, while they stay linked.
+/// The members this computer may say are the person's: on a computer with a screen that the person has seen, every
+/// other member that waits to be seen (the account added it, or a computer that waits did).
+fn waiting(m: &Machine) -> Vec<KeyId> {
+    let me = m.key();
+    if m.social.is_headless() || !m.social.is_seen(&me) {
+        return vec![];
+    }
+    (m.social.circle().into_iter())
+        .flat_map(|c| {
+            c.members()
+                .map(|x| x.key)
+                .filter(|k| *k != me && !c.is_seen(k))
+        })
+        .collect()
+}
+
+/// The computers the person's GitHub account linked here that the person has not been told of, and every member that
+/// waits for the person to see it, while they stay linked. Once the person saw both this computer and that one, it is
+/// not said.
 pub fn joined(m: &Machine) -> Vec<Joined> {
     let rows = m.device_list().devices;
-    (untold(m).iter())
+    let mut keys = untold(m);
+    for k in waiting(m) {
+        if !keys.contains(&k) {
+            keys.push(k);
+        }
+    }
+    // Seen here and there: the person confirmed it on one of their computers, so none says it again.
+    let me = m.key();
+    keys.retain(|k| !(m.social.is_seen(&me) && m.social.is_seen(k)));
+    (keys.iter())
         .filter_map(|k| rows.iter().find(|d| !d.this && d.key == k.to_hex()))
         .map(|d| Joined {
             key: d.key.clone(),
@@ -473,11 +500,29 @@ pub fn joined(m: &Machine) -> Vec<Joined> {
         .collect()
 }
 
-/// The person was told that `key` joined: it is not said again.
+/// The person was told that `key` joined: it is not said again. One that waits to be seen is the person's now: a
+/// `Seen` signed here clears it on every computer and a server takes its requests.
 pub fn joined_seen(m: &mut Machine, key: &str) -> R<()> {
     let mut keys = untold(m);
     keys.retain(|k| k.to_hex() != key);
-    m.save(JOINED, &keys)
+    m.save(JOINED, &keys)?;
+    if let Some(k) = KeyId::from_hex(key).filter(|k| waiting(m).contains(k)) {
+        m.see(&k, now_ms());
+    }
+    Ok(())
+}
+
+/// This computer waits to be seen and a server of the person's is in its circle: the server takes no request from it
+/// until the person confirms it on another computer.
+pub fn waits_on_server(m: &Machine) -> bool {
+    let me = m.key();
+    !m.social.is_headless()
+        && (m.social.circle()).is_some_and(|c| {
+            c.is_member(&me)
+                && !c.is_seen(&me)
+                && c.members()
+                    .any(|x| x.key != me && m.social.form_of(&x.key) == Some("server"))
+        })
 }
 
 impl crate::Api {
@@ -491,6 +536,13 @@ impl crate::Api {
     /// The person was told that the computer `key` joined.
     pub fn devices_joined_seen(&self, key: String) -> R<()> {
         self.peers()?.with(|m| joined_seen(m, &key))
+    }
+
+    /// This computer waits for the person to confirm it on another computer before their server takes its requests.
+    pub fn devices_waits_on_server(&self) -> bool {
+        (self.peers())
+            .and_then(|p| p.with_quiet(|m| Ok(waits_on_server(m))))
+            .unwrap_or(false)
     }
 
     /// Whether this computer's launch started it linking by the account and the person has not read that notice yet.
@@ -624,6 +676,12 @@ impl Linker {
         // devices linked, else the lower key. Never a server; a computer with a screen hosts a server that is new, or one
         // of its circle it has no direct link with.
         let mine = (board.devices.iter()).find(|e| e.key == me_hex).cloned();
+        // A new server is hosted by one screen only, so it joins one circle: the one with the most devices linked, else
+        // the lower key, of those that wrote their line lately.
+        let first_screen = (board.devices.iter())
+            .filter(|e| !e.headless && now - e.at < 2 * REFRESH_MS)
+            .max_by(|a, b| (a.linked, &b.key).cmp(&(b.linked, &a.key)))
+            .map(|e| e.key.clone());
         for e in board.devices.clone() {
             let Some(mine) = &mine else { break };
             let Some(key) = KeyId::from_hex(&e.key) else {
@@ -634,7 +692,10 @@ impl Linker {
             }
             let hosts = match (mine.headless, e.headless) {
                 (true, _) => false,
-                (false, true) => !direct(m, &key) && (e.linked == 0 || member(m, &key)),
+                (false, true) => {
+                    let first = first_screen.as_deref() == Some(me_hex.as_str());
+                    !direct(m, &key) && ((e.linked == 0 && first) || member(m, &key))
+                }
                 (false, false) => {
                     !m.is_linked(&e.key) && (mine.linked, &e.key) > (e.linked, &mine.key)
                 }
@@ -1239,6 +1300,89 @@ mod tests {
             .filter(|e| e.key == server_key && e.body.contains("\"op\":\"add\""))
             .count();
         assert_eq!(signed_by_server, 0, "the server added nobody");
+    }
+
+    /// Every computer with a screen the person has seen lists a computer that waits to be seen, until one of them reads
+    /// its notice: that signs `Seen`, the others stop listing it, and the server takes its requests. The new laptop says
+    /// it waits on the server until then. A computer that waits itself lists only what linked it (it cannot say
+    /// another is the person's).
+    #[test]
+    fn every_seen_screen_lists_a_waiting_computer_until_one_of_them_sees_it() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[
+            ("tok_home", "octo"),
+            ("tok_studio", "octo"),
+            ("tok_server", "octo"),
+            ("tok_laptop", "octo"),
+        ]);
+        let mut w = World::new(
+            &net,
+            &[
+                ("Home PC", Some("tok_home")),
+                ("Studio Mac", Some("tok_studio")),
+                ("Build Box", Some("tok_server")),
+                ("Bo's laptop", None),
+            ],
+        );
+        w.m[2].set_headless(true);
+        let direct = |w: &World, a: usize, b: usize| {
+            (w.m[a].social.devices().iter()).any(|d| d.key == w.m[b].key())
+        };
+        let all = |w: &World, n: usize| (0..n).all(|a| (0..n).all(|b| a == b || direct(w, a, b)));
+        let rounds = |w: &mut World, n: usize| {
+            for _ in 0..6000 {
+                if all(w, n) {
+                    return;
+                }
+                w.round(&gh, &[]);
+            }
+            panic!("{n} computers never all linked");
+        };
+        rounds(&mut w, 3);
+        let keys = |m: &Machine| joined(m).into_iter().map(|j| j.key).collect::<Vec<_>>();
+        let hex = |w: &World, i: usize| w.m[i].key().to_hex();
+        // The founder is seen; the other screen came by the account and waits.
+        let (a, b) = match w.m[0].social.is_seen(&w.m[0].key()) {
+            true => (0, 1),
+            false => (1, 0),
+        };
+        assert!(!w.m[a].social.is_seen(&w.m[b].key()));
+        assert!(keys(&w.m[a]).contains(&hex(&w, b)) && keys(&w.m[a]).contains(&hex(&w, 2)));
+        let (bk, server) = (hex(&w, b), hex(&w, 2));
+        joined_seen(&mut w.m[a], &bk).unwrap();
+        joined_seen(&mut w.m[a], &server).unwrap();
+        for _ in 0..20 {
+            w.round(&gh, &[]);
+        }
+        assert!(
+            w.m[b].social.is_seen(&w.m[b].key()),
+            "the person saw the second screen"
+        );
+        w.tok[3] = Some("tok_laptop");
+        rounds(&mut w, 4);
+        let laptop = hex(&w, 3);
+        assert!(
+            keys(&w.m[a]).contains(&laptop) && keys(&w.m[b]).contains(&laptop),
+            "both screens say it"
+        );
+        assert!(waits_on_server(&w.m[3]) && w.m[2].held_back(&w.m[3].key()));
+        assert!(
+            !waits_on_server(&w.m[a]),
+            "control: a seen screen waits on nothing"
+        );
+        joined_seen(&mut w.m[b], &laptop).unwrap();
+        for _ in 0..20 {
+            w.round(&gh, &[]);
+        }
+        assert!(
+            !keys(&w.m[a]).contains(&laptop) && !keys(&w.m[b]).contains(&laptop),
+            "seen on one: said on none"
+        );
+        assert!(
+            !w.m[2].held_back(&w.m[3].key()),
+            "the server takes its requests"
+        );
+        assert!(!waits_on_server(&w.m[3]));
     }
 
     /// Both directions of hosting: a computer that signs in after two others linked joins each of them, though the

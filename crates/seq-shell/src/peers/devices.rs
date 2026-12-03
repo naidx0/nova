@@ -1932,6 +1932,9 @@ impl Machine {
     /// the person has not seen gets presence only here.
     pub fn set_headless(&mut self, on: bool) {
         self.social.set_headless(on);
+        if on {
+            self.social.set_form(Some("server"));
+        }
     }
 
     /// On a computer with no screen, a member of the circle the person has not seen yet (the account added it, or a
