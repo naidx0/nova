@@ -6290,7 +6290,7 @@ mod tests {
         };
         assert_eq!(
             reply(b),
-            [bee.clone()],
+            std::slice::from_ref(&bee),
             "b's reply travels under its own uid"
         );
         let mine = reply(a);
