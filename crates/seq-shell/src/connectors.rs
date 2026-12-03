@@ -167,6 +167,9 @@ pub struct Known {
     pub command: &'static str,
     pub args: &'static [&'static str],
     pub url: &'static str,
+    /// Where a pasted key connects when it is not `url` (the sign-in's address): the connector's address follows the way
+    /// it is connected. Empty: a pasted token goes to `url`.
+    pub key_url: &'static str,
     pub auth: Auth,
     /// The env var or header the token goes into, and what is written before it.
     pub secret: &'static str,
@@ -176,6 +179,8 @@ pub struct Known {
     pub sign_in: &'static str,
     /// What it lets Pilots do, as Tools says it under the name (brand rule 18: a name and one plain line).
     pub does: &'static str,
+    /// What the person should know before connecting it (a cost), said under the row until it is connected.
+    pub note: &'static str,
     /// A memory source (`sequence_core::memsource`): its search tool and its save tool. Every turn's recall asks it
     /// once it is connected.
     pub memory: Option<(&'static str, &'static str)>,
@@ -196,12 +201,14 @@ const fn known(
         command: "",
         args: &[],
         url: "",
+        key_url: "",
         auth,
         secret: "Authorization",
         place: cx::Place::Header,
         prefix: "Bearer ",
         sign_in,
         does,
+        note: "",
         memory: None,
     }
 }
@@ -227,6 +234,10 @@ const fn npx(k: Known, args: &'static [&'static str], secret: &'static str) -> K
 
 const fn at(k: Known, url: &'static str) -> Known {
     Known { url, ..k }
+}
+
+const fn keyed(k: Known, key_url: &'static str, note: &'static str) -> Known {
+    Known { key_url, note, ..k }
 }
 
 /// The connectors Tools offers (`tools_catalog`).
@@ -299,6 +310,22 @@ pub const CATALOG: &[Known] = &[
         ),
         "search_memory",
         "add_memory",
+    ),
+    // Firecrawl's MCP server signs in on its own, as Linear's does; a key pasted under Advanced goes to its other address
+    // as a bearer header. Its tools are only the three in `sequence_core::connectors::allowlist`.
+    keyed(
+        at(
+            known(
+                cx::WEB_SEARCH,
+                "Web search",
+                Auth::OAuth,
+                "https://www.firecrawl.dev/app/api-keys",
+                "Pilots search and read the web with Firecrawl.",
+            ),
+            cx::WEB_SEARCH_URL,
+        ),
+        cx::WEB_SEARCH_KEY_URL,
+        "A search can cost more than 2 of its free credits.",
     ),
     npx(
         known(
@@ -519,7 +546,7 @@ fn catalog_from(
                     for x in &c.secrets {
                         have &= vault.get(&c.id, &x.key)?.is_some();
                     }
-                    match (have, broken_reason(c)) {
+                    match (have, broken_reason(c).or_else(|| spent_why(&c.id))) {
                         (false, _) => ToolState::NeedsSignIn,
                         (true, Some(_)) => ToolState::Broken,
                         (true, None) => ToolState::Connected,
@@ -538,7 +565,7 @@ fn catalog_from(
             }
             let why = match (&c, state) {
                 (Some(c), ToolState::NeedsSignIn) => lock(&NOT_RENEWED).get(&c.id).cloned(),
-                (Some(c), ToolState::Broken) => broken_reason(c),
+                (Some(c), ToolState::Broken) => broken_reason(c).or_else(|| spent_why(&c.id)),
                 _ => None,
             };
             Ok(CatalogRow {
@@ -803,7 +830,14 @@ pub fn connect_with(
         ));
     }
     let all = google_rows_moved(s, vault, s.connectors().map_err(e)?)?;
+    let url = match token {
+        Some(_) if !k.key_url.is_empty() => k.key_url,
+        _ => k.url,
+    };
     let mut c = match installed(&all, id) {
+        Some(c) if c.kind == cx::Kind::Http && !k.key_url.is_empty() && c.url != url => {
+            moved(vault, c, url)?
+        }
         Some(c) => c,
         None => {
             let d = Draft {
@@ -811,7 +845,7 @@ pub fn connect_with(
                 kind: k.kind,
                 command: k.command.into(),
                 args: k.args.iter().map(|a| a.to_string()).collect(),
-                url: k.url.into(),
+                url: url.into(),
             };
             let mut c = cx::validate(&d, &[], &all)?;
             cx::forget_sign_in(vault, &c)?;
@@ -860,6 +894,26 @@ pub fn connect_with(
         c.providers.insert(a.to_string(), true);
     }
     s.put_connector(&c).map_err(e)?;
+    Ok(c)
+}
+
+/// Connector `c` moved to `url` because the way it connects changed (a pasted key, or a sign-in): the old address's
+/// bridges go, and so does what the other way kept (a key never rides the sign-in's address, a sign-in's token and
+/// refresh never the key's). A sign-in open for the old address keeps nothing ([`still`]).
+fn moved(vault: &dyn cx::Secrets, mut c: Connector, url: &str) -> R<Connector> {
+    BRIDGES.forget(&format!("{}\n{}\n", c.id, c.url));
+    cx::forget_sign_in(vault, &c)?;
+    for k in &c.secrets {
+        vault.delete(&c.id, &k.key)?;
+    }
+    forget_401(&c.id);
+    stop_sign_in(&c.id);
+    forget_spent(&c.id);
+    c.url = url.into();
+    c.tool_count = None;
+    c.tools.clear();
+    c.checked_at = None;
+    c.last_error = None;
     Ok(c)
 }
 
@@ -1281,7 +1335,39 @@ where
         seq_http_bridge::Bridge::new(&c.url, &headers()?, seq_http_bridge::REQUEST_TIMEOUT)
     })?;
     let got = bridge.send(&message).await;
-    let got = once_more(c, &bridge, got, renew, || bridge.send(&message)).await?;
+    let got = once_more(c, &bridge, got, renew, || bridge.send(&message)).await;
+    let call = (message["method"] == "tools/call").then(|| message["id"].clone());
+    let got = match (got, &call) {
+        (Err(why), Some(id)) if cx::allowlist(c).is_some() => match status_limit(&why) {
+            Some(l) => {
+                spent(c, l);
+                return Ok(vec![
+                    crate::json_from_str(&cx::limited(c, id, l)).map_err(e)?
+                ]);
+            }
+            None => return Err(why),
+        },
+        (got, _) => got?,
+    };
+    let got: Vec<serde_json::Value> = got
+        .into_iter()
+        .map(|mut v| {
+            cx::keep_listed(&mut v, cx::allowlist(c));
+            match call.as_ref().filter(|id| v["id"] == **id) {
+                Some(id) => match cx::limit_in(c, &v) {
+                    Some(l) => {
+                        spent(c, l);
+                        crate::json_from_str(&cx::limited(c, id, l)).unwrap_or(v)
+                    }
+                    None => {
+                        forget_spent(&c.id);
+                        v
+                    }
+                },
+                None => v,
+            }
+        })
+        .collect();
     // The wrapper scrubs only the headers it started with, not a renewed, signed-in or pasted token.
     let all = bridge.secrets();
     let bare = all
@@ -1400,6 +1486,35 @@ fn scrubbed(v: serde_json::Value, secrets: &[String]) -> serde_json::Value {
     }
 }
 
+/// The limit a failed send of a call ran into: the bridge's 402 or 429.
+fn status_limit(why: &str) -> Option<cx::Limit> {
+    match why {
+        seq_http_bridge::PAYMENT_REQUIRED => Some(cx::Limit::Credits),
+        seq_http_bridge::TOO_MANY_REQUESTS => Some(cx::Limit::Rate),
+        _ => None,
+    }
+}
+
+/// The rows whose last call ran into a limit ([`cx::Limit`]), and when: the row reads broken with Nova's words for it
+/// until a call goes through. A rate limit lasts a minute.
+static SPENT: LazyLock<Mutex<HashMap<String, (cx::Limit, Instant)>>> =
+    LazyLock::new(Default::default);
+const RATE_FOR: Duration = Duration::from_secs(60);
+
+fn spent(c: &Connector, l: cx::Limit) {
+    lock(&SPENT).insert(c.id.clone(), (l, Instant::now()));
+}
+
+fn forget_spent(id: &str) {
+    lock(&SPENT).remove(id);
+}
+
+/// Why connector `id` cannot search now, in Nova's words, while a limit holds.
+fn spent_why(id: &str) -> Option<String> {
+    let (l, at) = *lock(&SPENT).get(id)?;
+    (l == cx::Limit::Credits || at.elapsed() < RATE_FOR).then(|| cx::limit_words(l).to_string())
+}
+
 /// Called under the store lock: the one lock order is the store's, then BRIDGES.
 fn give_bridges(c: &Connector, headers: &[(String, String)]) {
     for b in BRIDGES.with_prefix(&format!("{}\n{}\n", c.id, c.url)) {
@@ -1460,6 +1575,7 @@ fn keep_401(c: &Connector, ch: Challenge) {
 /// Forgets connector `id`'s kept 401, its server's last refusal of a renewed token and its shown Connect cards: the
 /// connector is new, gone, or has a new token.
 fn forget_401(id: &str) {
+    forget_spent(id);
     lock(&CHALLENGES).remove(id);
     lock(&REFUSED).remove(id);
     lock(&NOT_RENEWED).remove(id);
@@ -1865,9 +1981,10 @@ where
         lv.release_connector_probe(&probe_run);
         got
     };
-    cx::record_tools(&app.store.lock().unwrap(), id, &got)?;
+    let kept = cx::record_tools(&app.store.lock().unwrap(), id, &got)?;
     changed(app);
-    Ok(got.map(|p| p.tools.into_iter().map(|(n, _)| n).collect()))
+    // What was recorded: a row with a list counts only the tools on it.
+    Ok(got.map(|_| kept.tools))
 }
 
 /// [`http_call`] with no Denied card, for the tests that are not about one.
@@ -5343,6 +5460,10 @@ mod github_app_tests;
 #[cfg(test)]
 #[path = "connectors_rev1259_tests.rs"]
 mod rev1259;
+
+#[cfg(test)]
+#[path = "connectors_web_search_tests.rs"]
+mod web_search_tests;
 
 #[cfg(test)]
 /// #1051: dedup keys on the connector, a failed post is forgotten, a re-attached

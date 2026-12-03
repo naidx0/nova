@@ -2649,6 +2649,18 @@ is not kept, a kept 401, or a last answer that asked for a sign-in) or `broken` 
 failed): `why` then carries that answer (`connectors::broken_reason`, the row's `last_error`). A server the agent's own
 CLI reports as connected still reads `connected`.
 
+**Web search** (catalogue id `web-search`, served by Firecrawl, opt in). Connect signs in by browser at
+`https://mcp.firecrawl.dev/v2/mcp-oauth` (the MCP sign-in, as Linear's). A key pasted under Advanced (`tools_connect`
+with a token) moves the connector to `https://mcp.firecrawl.dev/v2/mcp`, sent as `Authorization: Bearer <key>` by the app's
+bridge; Connect without one moves it back. Either move forgets the old address's bridges and what the other way kept (the
+key, or the sign-in's token and refresh). The row has an allowlist (`connectors::allowlist`, matched on either address or
+on the catalogue's mark): `firecrawl_search`, `firecrawl_scrape`, `firecrawl_parse`, each `read`. Only these are shown to
+the agent, counted (`tool_count` 3 whatever the server lists) and called; a call to another tool is answered `isError`
+("<tool> is not one of the Web search connector's tools in Nova, so it was not called.") and never sent, with no Denied
+card. An HTTP 402 or 429, or a 200 `isError` result about credits or the rate, is answered `isError` in Nova's words
+(`connectors::limit_words`), with `_meta.connector` the row's id and none of the server's text; nothing is retried, and
+the row reads `broken` with those words until a call goes through (a rate limit for a minute).
+
 **What one agent gets** (`connectors::agent_servers`; the app command `agent_tools`, agent id, which a provider's page
 draws under Tools). One `AgentServer` per server in that agent's run config, Nova's own first:
 `{ "server": "seqc_github", "name": "GitHub", "from": "connector", "connector": "c-github", "answer": "ok", "tools":
