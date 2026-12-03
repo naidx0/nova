@@ -601,8 +601,10 @@ impl Endpoint {
             }
         }
         // A computer that left the circle watches nothing here any more, and nothing of it is watched from here: each
-        // watch this computer held on it ends now (the app hears the end), and what it sends for one is dropped.
+        // watch this computer held on it ends now (the app hears the end), what it sends for one is dropped, and a stop
+        // for it that did not go is dropped too.
         self.served.retain(|(k, _)| members.contains(k));
+        self.unsent.retain(|(k, _)| members.contains(k));
         let gone: Vec<u64> = (self.watching.iter())
             .filter(|(_, k)| !members.contains(k))
             .map(|(id, _)| *id)
@@ -1349,6 +1351,30 @@ mod tests {
             "the watch that timed out is stopped there"
         );
         assert!(!b.serves(ka, id));
+    }
+
+    /// A stop that did not go, of a watch on a computer that then left the circle, is dropped: it is not tried at every
+    /// link that comes back. Control: while that computer is a member, the stop waits.
+    #[test]
+    fn a_stop_that_did_not_go_to_a_computer_that_left_the_circle_is_dropped() {
+        let hub = MemHub::new(64);
+        let (ka, kb) = (key(1), key(2));
+        let (mut ta, mut tb) = (hub.connect(ka), hub.connect(kb));
+        let (mut a, mut b, none) = (Endpoint::new(), Endpoint::new(), Echo::default());
+        let id = a.watch(&mut ta, kb, "thread_watch", json!({})).unwrap();
+        b.pump(&mut tb, &none, &[ka]);
+        b.start(&mut tb, ka, id, Ok(json!({}))).unwrap();
+        a.pump(&mut ta, &none, &[kb]);
+        assert_eq!(a.take(id), Some(Answer::Value(json!({}))));
+        hub.disconnect(kb);
+        a.unwatch(&mut ta, id);
+        a.pump(&mut ta, &none, &[kb]);
+        assert_eq!(a.unsent.len(), 1, "control: it waits while a member");
+        a.pump(&mut ta, &none, &[]);
+        assert!(
+            a.unsent.is_empty(),
+            "the computer left: its stop is dropped"
+        );
     }
 
     /// A watch asked under an id served already (the watcher restarted) and refused: the old watch under that id is
