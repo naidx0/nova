@@ -8,11 +8,12 @@
 //! - Each pair of machines agrees a fresh session with an ephemeral X25519 exchange, authenticated by their machine
 //!   keys: each side signs both ephemeral keys and the other side's identity with its ed25519 machine key (a signed
 //!   Diffie-Hellman). The machine key only ever signs. Traffic recorded today stays sealed if a machine key leaks
-//!   later (forward secrecy), and a replayed handshake gives an attacker nothing: it makes no new session, and the
-//!   answer sent again is the one that already went over the wire.
+//!   later (forward secrecy), and a replayed handshake gives an attacker nothing: while its session stands the
+//!   answer sent again is the one that already went over the wire, and it never replaces a newer session.
 //! - A handshake with no answer yet is sent again as it was, never replaced: the other machine may have answered it
 //!   and sealed frames under that session already, and the answer, read late, still opens them. That machine answers
-//!   the same handshake again with the same answer while its session stands, and anew once a reset ended it.
+//!   the same handshake again with the same answer while its session stands, and anew once a reset ended it, until a
+//!   newer session with that machine is agreed.
 //! - Frames are sealed with XChaCha20-Poly1305 under one key per direction (HKDF-SHA256 over the exchange), with a
 //!   random 24-byte nonce and the header (sender, recipient, session, counter) as associated data.
 //! - Replay protection by sequence: each frame carries a counter and the receiver keeps a window of the last 1024,
@@ -226,6 +227,8 @@ struct Link {
     seen: VecDeque<[u8; 16]>,
     /// The handshake the current session answered (its nonce), that session's id and the answer as sent.
     answered: Option<([u8; 16], [u8; 8], Vec<u8>)>,
+    /// A handshake whose session a reset ended: answered anew once, until a newer session with this machine stands.
+    reopen: Option<[u8; 16]>,
     used: u64,
 }
 
@@ -459,7 +462,7 @@ impl<T: Transport> Sealed<T> {
             return self.drop_frame();
         }
         let link = self.link(from);
-        if link.seen.contains(&nonce) {
+        if link.seen.contains(&nonce) && link.reopen != Some(nonce) {
             // Its answer was lost, or this is a replay: the same answer again while its session stands, nothing new.
             let again = (link.answered.as_ref())
                 .filter(|(n, sid, _)| {
@@ -497,10 +500,12 @@ impl<T: Transport> Sealed<T> {
         let reply = encode(&reply);
         let _ = self.inner.send(&Route::Peer(from), reply.clone());
         let link = self.link(from);
-        if link.seen.len() >= SEEN_INITS {
-            link.seen.pop_front();
+        if link.reopen.take() != Some(nonce) {
+            if link.seen.len() >= SEEN_INITS {
+                link.seen.pop_front();
+            }
+            link.seen.push_back(nonce);
         }
-        link.seen.push_back(nonce);
         link.answered = Some((nonce, session.sid, reply));
         link.prev = link.cur.take();
         link.cur = Some(session);
@@ -528,6 +533,7 @@ impl<T: Transport> Sealed<T> {
         };
         let session = derive(&me, &from, &ei, &er, &shared, true);
         let link = self.link(from);
+        link.reopen = None;
         link.prev = link.cur.take();
         link.cur = Some(session);
         self.flush(from);
@@ -603,9 +609,9 @@ impl<T: Transport> Sealed<T> {
         };
         if l.cur.as_ref().is_some_and(|s| s.sid == sid) {
             // The next frame for this machine starts a new session. The other machine lacks this one: the handshake
-            // it answered, sent again, is answered anew.
+            // it answered, sent again, is answered anew (once, and not after a newer session).
             if let Some((nonce, ..)) = l.answered.take_if(|(_, s, _)| *s == sid) {
-                l.seen.retain(|n| *n != nonce);
+                l.reopen = Some(nonce);
             }
             l.cur = l.prev.take();
         } else if l.prev.as_ref().is_some_and(|s| s.sid == sid) {
@@ -1050,6 +1056,48 @@ mod tests {
         let (_, at_b) = settle(&mut a, &mut b);
         assert_eq!(at_b, vec![b"hello b".to_vec()]);
         assert!(a.has_session(&b.local()) && b.has_session(&a.local()));
+    }
+
+    /// A reset lets the handshake its session answered be answered anew only until a newer session with that machine
+    /// is agreed. Here the starter restarts and agrees a session from a new handshake; the old one, delivered again,
+    /// then changes nothing and gets no answer.
+    #[test]
+    fn a_handshake_whose_session_was_reset_makes_no_session_once_a_newer_one_stands() {
+        let (mut a, mut b) = (machine(1), machine(2));
+        a.send(&Route::Peer(b.local()), b"hello b".to_vec())
+            .unwrap();
+        let old = a.inner.sent[0].1.clone();
+        carry(&mut a, &mut b, Some);
+        take(&mut b);
+        b.send(&Route::Peer(a.local()), b"lost".to_vec()).unwrap();
+        let mut first = true;
+        carry(&mut b, &mut a, |f| {
+            (!std::mem::take(&mut first)).then_some(f)
+        });
+        assert!(take(&mut a).is_empty(), "a has no session for it");
+        carry(&mut a, &mut b, Some);
+        take(&mut b);
+        assert!(!b.has_session(&a.local()), "the reset ended b's session");
+        // a restarts: same key, a new handshake, and both agree a session from it.
+        let mut a = machine(1);
+        a.send(&Route::Peer(b.local()), b"after".to_vec()).unwrap();
+        let (_, at_b) = settle(&mut a, &mut b);
+        assert_eq!(at_b, vec![b"after".to_vec()]);
+        let sid = b.links[&a.local()].cur.as_ref().unwrap().sid;
+        b.inner.inbox.push_back(Received::Frame {
+            from: a.local(),
+            bytes: old,
+        });
+        take(&mut b);
+        assert_eq!(
+            b.links[&a.local()].cur.as_ref().unwrap().sid,
+            sid,
+            "the old handshake makes no session"
+        );
+        assert!(b.inner.sent.is_empty(), "and gets no answer");
+        a.send(&Route::Peer(b.local()), b"still".to_vec()).unwrap();
+        let (_, at_b) = settle(&mut a, &mut b);
+        assert_eq!(at_b, vec![b"still".to_vec()]);
     }
 
     #[test]
