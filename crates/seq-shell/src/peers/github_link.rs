@@ -23,13 +23,14 @@
 //! of the person's computers, and each of them then says so once, with Remove: the account is the person's circle,
 //! which is what linking by account means.
 use super::commands::{now_ms, Peers};
+use super::devices::Rejoin;
 use super::machine::{Machine, RedeemTicket, Redeemed, R};
 use seq_peer::code::Code;
-use seq_peer::codes::Target;
+use seq_peer::codes::{CodeState, Target};
 use seq_peer::id::KeyId;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// GitHub's REST API.
 pub const API: &str = "https://api.github.com";
@@ -43,9 +44,13 @@ pub const SIGNED_OUT: &str = "GitHub refused the sign-in. Sign in again.";
 /// The app's sign-in has no gist access: the app's owner adds the Gists permission and the person approves it.
 pub const NO_GISTS: &str =
     "GitHub did not let the app keep your device list. The app needs the Gists permission.";
-/// How many listed computers and codes a board keeps (a person's own computers, not a directory).
+/// How many listed computers, codes and removals a board keeps (a person's own computers, not a directory; the newest
+/// removals).
 const MAX_DEVICES: usize = 32;
 const MAX_INVITES: usize = 64;
+const MAX_REMOVALS: usize = 64;
+/// The most circle entries one removal line names.
+const MAX_ADDS: usize = 32;
 /// A computer's line is written again at least this often, so a gone computer's age shows.
 const REFRESH_MS: i64 = 6 * 60 * 60 * 1000;
 /// A code with less life than this left is not used; a new one is left instead.
@@ -66,6 +71,31 @@ pub struct Board {
     /// The person's "Friends can find me by my GitHub name" (`github_friend`): the newest of their computers' choices.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub findable: Option<Findable>,
+    /// The computers the person removed, each written here by the computer that removed it while it holds the removal,
+    /// so a computer whose circle never heard of a removal holds that computer out too. An older build reads the list
+    /// without it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<RemovalLine>,
+}
+
+/// A removal on the account's list: the removed computer's key, the key of the computer that removed it, when it first
+/// wrote it (by its own clock, never weighed against another's) and what it took out of the circle (hex keys and
+/// hashes); the four name the removal. `yes` once the person said yes to the key since.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RemovalLine {
+    pub key: String,
+    pub by: String,
+    pub at: i64,
+    /// The circle entries that added the computer which this removal took out and the remover's earlier removals of it
+    /// did not ([`seq_peer::circle::Circle::taken_by`]). An add made after the removal, which only a yes makes, is not
+    /// among them: that is how a yes and a removal are put in order without a clock. Empty when the remover's circle had
+    /// no removal of it (it started again without it): then no yes answers the line.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adds: Vec<String>,
+    /// The person's yes to the key answers the removal: it holds no one out, and the computer that wrote it lets it go
+    /// and takes it off (it writes a removal it holds again whenever it is missing, so the answer stays on the line).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub yes: bool,
 }
 
 /// One computer's "Friends can find me by my GitHub name" and when it was set (on by default, set at 0).
@@ -87,6 +117,10 @@ pub struct Entry {
     /// address dials it there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay: Option<String>,
+    /// Another computer removed this one, and the person at it asked to link again (until it links): the computers that
+    /// know the removal leave it a code, and its ask on any computer waits for the person's yes there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub again: bool,
 }
 
 /// A device code `from` left for `to`.
@@ -119,6 +153,12 @@ impl Board {
         self.invites
             .retain(|i| key(&i.from) && key(&i.to) && i.code.len() <= 256);
         self.invites.truncate(MAX_INVITES);
+        let hash = |h: &String| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit());
+        (self.removed).retain(|r| {
+            key(&r.key) && key(&r.by) && r.adds.len() <= MAX_ADDS && r.adds.iter().all(hash)
+        });
+        let over = self.removed.len().saturating_sub(MAX_REMOVALS);
+        self.removed.drain(..over);
         self
     }
 
@@ -359,7 +399,12 @@ pub(super) fn gist_id_ok(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
-/// Reads the account's list: its secret gist holding [`GIST_FILE`], or an empty list when there is none yet.
+/// A list that is on the account but does not read: the round ends there, since writing over it would lose what it
+/// holds (a removal among it).
+pub const UNREADABLE: &str = "GitHub handed back a device list Nova could not read.";
+
+/// Reads the account's list: its secret gist holding [`GIST_FILE`], or an empty list when there is none yet; one that
+/// is there but does not read is [`UNREADABLE`].
 pub fn fetch(api: &dyn GhApi, token: &str) -> Result<Remote, String> {
     let gists: Vec<Gist> = ok_json(api.call("GET", "/gists?per_page=100", token, None))?;
     let Some(found) =
@@ -372,7 +417,7 @@ pub fn fetch(api: &dyn GhApi, token: &str) -> Result<Remote, String> {
     let board = (full.files.get(GIST_FILE))
         .and_then(|f| f.content.as_deref())
         .and_then(|c| serde_json::from_str::<Board>(c).ok())
-        .unwrap_or_default()
+        .ok_or(UNREADABLE)?
         .clean();
     Ok(Remote {
         gist: Some(found.id.clone()),
@@ -404,13 +449,246 @@ pub fn store(api: &dyn GhApi, token: &str, remote: &mut Remote) -> Result<(), St
 /// The person removed `key` (here, or on another of their computers: the circle carries the removal to every member and
 /// keeps it in each one's store; this computer also keeps its own removals, which outlive a circle started again) and
 /// it is not linked now. The account never links it again on its own; a link the person makes by hand in Devices
-/// brings it back, and a removal of that link holds again.
+/// brings it back, and a removal of that link holds again. A removal made here holds while a circle says the computer
+/// is in it (one that never heard of the removal may), until the person says yes to it: here, which links it, or on
+/// another computer, which answers the removal on the account's list.
 fn removed(m: &Machine, key: &KeyId) -> bool {
     let circle = (m.social.circle()).is_some_and(|c| c.was_removed(key));
-    (circle || m.removed_here(key)) && !m.is_linked(&key.to_hex())
+    m.removed_here(key) || (circle && !m.is_linked(&key.to_hex()))
 }
 
-/// Where a computer keeps the computers its account linked that its person has not been told of yet.
+/// This computer has its own link with `key` (hex): the link's chat, where its turns run. A member of the circle it
+/// has not linked with itself is linked by the circle's word only.
+fn direct(m: &Machine, key: &str) -> bool {
+    KeyId::from_hex(key).is_some_and(|k| m.social.devices().iter().any(|d| d.key == k))
+}
+
+/// Where a computer keeps the removals it wrote on the account's list: each removed key (hex), the time it first wrote
+/// it (a removal written again after another computer's write lost it is the same removal), the circle it removed it
+/// from and what that took out ([`RemovalLine::adds`]).
+const REMOVALS: &str = "account_removals";
+
+/// The person linked these keys (hex) here again: the removals of them this computer kept are over, so one made again,
+/// even before the next read of the list, is a new line whatever the clock or the circle says.
+pub(crate) fn forget_removals(m: &mut Machine, keys: &[KeyId]) {
+    let was: Vec<Written> = m.db.get(REMOVALS).ok().flatten().unwrap_or_default();
+    let kept: Vec<Written> = (was.iter())
+        .filter(|w| !keys.iter().any(|k| k.to_hex() == w.0))
+        .cloned()
+        .collect();
+    if kept != was {
+        let _ = m.save(REMOVALS, &kept);
+    }
+}
+
+/// Where a removed computer keeps each removal of it it heard in the circle: the remover (hex) and what it took out of
+/// this computer's membership. The line that removal writes on the account's list carries the same, whenever it is
+/// written and read, so it is behind a yes that links this computer again; a removal made after that yes took out
+/// what the yes added, never the same.
+const HEARD: &str = "account_heard";
+
+/// `by` removed this computer, and the circle said so: `took` is what it took out. Nothing when it names nothing (a
+/// line with no entries is never matched by them).
+pub(crate) fn note_heard(m: &mut Machine, by: KeyId, took: Vec<String>) {
+    if took.is_empty() || took.len() > MAX_ADDS {
+        return;
+    }
+    let mut heard: Vec<(String, Vec<String>)> = m.db.get(HEARD).ok().flatten().unwrap_or_default();
+    let it = (by.to_hex(), took);
+    if !heard.contains(&it) {
+        heard.push(it);
+        let over = heard.len().saturating_sub(MAX_REMOVALS);
+        heard.drain(..over);
+        let _ = m.save(HEARD, &heard);
+    }
+}
+
+/// Where a computer keeps the keys (hex) its person said yes to, each with the circle entries that made it a member
+/// here right after the yes and the lines of its removals this computer had read on the account's list before the yes:
+/// every read of the list answers the removals of the key those entries outlive, and those lines.
+const YES: &str = "account_yes";
+
+/// Where a computer keeps the removal lines on the account's list as it last read it: a yes said here before its next
+/// read comes after each of them.
+const LISTED: &str = "account_listed";
+
+/// A removal line as written: the key (hex), the remover (hex), its time and what it took out. Two computers' times
+/// are never compared: a removal made again is a new stamp ([`keep_removals`]).
+type Stamp = (String, String, i64, Vec<String>);
+
+fn stamp(r: &RemovalLine) -> Stamp {
+    (r.key.clone(), r.by.clone(), r.at, r.adds.clone())
+}
+
+/// One yes kept here: the key (hex), the circle entries that made it a member here right after the yes, and the lines
+/// of its removals read on the list before the yes.
+type Yes = (String, Vec<String>, Vec<Stamp>);
+
+/// Where a removed computer keeps the lines for its own key (remover, time, adds) it read on the account's list while it
+/// was out, before its person asked again, or acted on: once its person's yes links it again they are behind it.
+const SEEN_OUT: &str = "account_seen_out";
+
+/// An ask to link again that waits is over once the computer it was made on left a newer code for this one (`newer`:
+/// the person there said no, or the code's life ended) or a code's life passed since it was made, by this computer's
+/// own clock, unless a yes from there waits here: then it is out again, where its person can ask again. The pump asks
+/// with no list read (signed out too), so the code's life ends it all the same.
+pub(crate) fn end_ask(m: &mut Machine, newer: impl Fn(&str, &str) -> bool, now: i64) -> R<()> {
+    if m.rejoin() != Some(Rejoin::Asked) {
+        return Ok(());
+    }
+    let ask: Option<(String, String, i64)> = m.db.get(ASKED).ok().flatten();
+    let yes = m.device_list().confirm;
+    let over = ask.is_none_or(|(from, code, at)| {
+        let life = now - at >= seq_peer::codes::DEVICE_TTL_MS;
+        (newer(&from, &code) || life) && !yes.iter().any(|c| c.request == from)
+    });
+    match over {
+        true => m.set_rejoin(Rejoin::Out),
+        false => Ok(()),
+    }
+}
+
+/// Where a computer asking to link again keeps the code it asked on (the hex key of the computer that left it, the code,
+/// and when it asked by its own clock): its ask is held there until that computer leaves it a newer code or the code's
+/// life has passed.
+const ASKED: &str = "account_asked";
+
+/// The person here said no to an ask on this code: it is over, so the computer it was left for gets a fresh one and
+/// can ask again at once (it never uses a code twice).
+fn refused_here(m: &Machine, code: &str) -> bool {
+    (Code::parse(code).ok())
+        .and_then(|c| m.book.code_at(&c.rendezvous_key()))
+        .is_some_and(|o| matches!(o.state, CodeState::Declined { .. }))
+}
+
+/// The person said yes here to `key` linking as one of their computers (a device code's ask, or a held yes): the
+/// circle entries that make it a member here now are kept, with its removal lines this computer last read on the
+/// account's list, and each read of the list answers the removals of it those entries outlive and those lines
+/// ([`answers`]). The callers note only a yes said while this computer was not out (asked before the yes linked
+/// anything, which ends that state): a removed computer's yes answers nothing, then or once it is back in.
+pub(crate) fn note_yes(m: &mut Machine, key: KeyId) {
+    let adds = (m.social.circle()).map_or(vec![], |c| c.adds_of(&key));
+    let listed: Vec<Stamp> = m.db.get(LISTED).ok().flatten().unwrap_or_default();
+    let read: Vec<Stamp> = listed.into_iter().filter(|s| s.0 == key.to_hex()).collect();
+    if adds.is_empty() && read.is_empty() {
+        return;
+    }
+    let mut keys: Vec<Yes> = m.db.get(YES).ok().flatten().unwrap_or_default();
+    keys.retain(|(x, ..)| *x != key.to_hex());
+    keys.push((key.to_hex(), adds, read));
+    let over = keys.len().saturating_sub(MAX_REMOVALS);
+    keys.drain(..over);
+    let _ = m.save(YES, &keys);
+}
+
+/// A yes kept here answers removal `r`: this computer read `r` on the list before the yes, or `r` is of this circle (it
+/// names entries this circle holds) and an entry the yes made its key a member by still counts here and is not one `r`
+/// took out (the yes came after `r`, or beside it, and the circle keeps the computer in). A line it never read and that
+/// names no entry of its circle is one it cannot place: never.
+fn answers(c: Option<&seq_peer::circle::Circle>, yes: &[Yes], r: &RemovalLine) -> bool {
+    let Some(key) = KeyId::from_hex(&r.key) else {
+        return false;
+    };
+    let mine = || yes.iter().filter(|(k, ..)| *k == r.key);
+    let read = mine().any(|(.., read)| read.contains(&stamp(r)));
+    read || c.is_some_and(|c| {
+        let counts = c.adds_of(&key);
+        let mut made = mine().flat_map(|(_, a, _)| a);
+        r.adds.iter().any(|h| c.holds(h)) && made.any(|a| counts.contains(a) && !r.adds.contains(a))
+    })
+}
+
+/// One removal this computer wrote on the account's list: the key (hex), when it first wrote it, the circle it removed
+/// it from, and what that took out ([`RemovalLine::adds`]).
+type Written = (String, i64, Option<String>, Vec<String>);
+
+/// This computer's part in the account's list of removals, before it reads the list for anything else. The keys its
+/// person said yes to answer the removals of them made before the yes ([`answers`]), unless this computer is out
+/// itself. Each removal it holds is written, the same each time, until it is answered there or the circle it was
+/// removed from has the computer again (which only a yes does); then it lets the removal go and takes the line off, as
+/// it does its own line for a removal it holds no more (the person linked that computer here again). A removal made
+/// again after a link by hand is a new one (it took out a new add), whether or not the list was read between. The
+/// newest it holds go first while the list has room; one past [`MAX_REMOVALS`] lines is held here (and in the circle)
+/// alone, so the list comes to rest.
+fn keep_removals(m: &mut Machine, board: &mut Board, now: i64) -> R<bool> {
+    let mut changed = false;
+    let me = m.key().to_hex();
+    let circle = m.social.circle();
+    // Out, it answers nothing and writes no removal: its own word counts again once a yes lets it back in.
+    if m.rejoin().is_some() || (board.removed.iter()).any(|r| r.key == me && !r.yes) {
+        return Ok(false);
+    }
+    let yes: Vec<Yes> = m.db.get(YES).ok().flatten().unwrap_or_default();
+    for r in board.removed.iter_mut().filter(|r| !r.yes) {
+        if answers(circle, &yes, r) {
+            r.yes = true;
+            changed = true;
+        }
+    }
+    let held: Vec<String> = m.removed_keys().iter().map(|k| k.to_hex()).collect();
+    let was: Vec<Written> = m.db.get(REMOVALS).ok().flatten().unwrap_or_default();
+    let id = circle.map(|c| c.id().to_string());
+    let taken = |k: &str| {
+        let adds =
+            (circle.zip(KeyId::from_hex(k))).map_or(vec![], |(c, k)| c.taken_by(&m.key(), &k));
+        Some(adds)
+            .filter(|a| a.len() <= MAX_ADDS)
+            .unwrap_or_default()
+    };
+    // The same removal while this circle names no other removal of it by this computer: one made again (after a link
+    // by hand, here or in a circle taken since) took out other entries, so it is a new line no earlier yes answers.
+    let same_one = |w: &&Written| {
+        let now = taken(&w.0);
+        held.contains(&w.0) && (now.is_empty() || now == w.3)
+    };
+    let mut mine: Vec<Written> = was.iter().filter(same_one).cloned().collect();
+    for k in &held {
+        if !mine.iter().any(|(x, ..)| x == k) {
+            mine.push((k.clone(), now, id.clone(), taken(k)));
+        }
+    }
+    let line = |w: &Written| RemovalLine {
+        key: w.0.clone(),
+        by: me.clone(),
+        at: w.1,
+        adds: w.3.clone(),
+        yes: false,
+    };
+    let same = |a: &RemovalLine, r: &RemovalLine| {
+        (&a.key, &a.by, a.at, &a.adds) == (&r.key, &r.by, r.at, &r.adds)
+    };
+    let back = |(k, _, from, _): &Written| {
+        circle.is_some_and(|c| Some(c.id()) == from.as_deref())
+            && KeyId::from_hex(k).is_some_and(|k| circle.is_some_and(|c| c.is_member(&k)))
+    };
+    let mut took = vec![];
+    for w in mine.iter().rev() {
+        match board.removed.iter().find(|r| same(r, &line(w))) {
+            Some(r) if r.yes => took.push(w.0.clone()),
+            _ if back(w) => took.push(w.0.clone()),
+            Some(_) => {}
+            None if board.removed.len() < MAX_REMOVALS => {
+                board.removed.push(line(w));
+                changed = true;
+            }
+            None => {}
+        }
+    }
+    mine.retain(|(k, ..)| !took.contains(k));
+    let n = board.removed.len();
+    (board.removed).retain(|r| r.by != me || mine.iter().any(|w| same(r, &line(w))));
+    changed |= board.removed.len() != n;
+    if mine != was {
+        m.save(REMOVALS, &mine)?;
+    }
+    for k in took.iter().filter_map(|k| KeyId::from_hex(k)) {
+        m.let_removal_go(&k)?;
+    }
+    Ok(changed)
+}
+
+/// Where a computer keeps the computers that joined its person's devices (linked here by the account, or heard of in
+/// the circle as added on another computer) that its person has not been told of yet.
 const JOINED: &str = "account_joined";
 
 /// Where a computer keeps that its launch started it linking by the person's GitHub account and the person has not
@@ -425,11 +703,14 @@ pub fn account_start_unread(m: &Machine) -> bool {
         .unwrap_or(false)
 }
 
-/// A computer the person's GitHub account linked to this one, not yet told: the app says so once, with Remove.
+/// A computer that joined the person's devices, not yet told: the app says so once, with Remove.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Joined {
     pub key: String,
     pub name: String,
+    /// This computer linked it through the person's GitHub account itself. One heard of in the circle may have come
+    /// by a code typed on another computer, so only these say the account.
+    pub account: bool,
 }
 
 fn untold(m: &Machine) -> Vec<KeyId> {
@@ -447,8 +728,9 @@ fn prune_joined(m: &mut Machine) {
     }
 }
 
-/// The account linked `key` here: kept until the person is told.
-fn note_joined(m: &mut Machine, key: KeyId) {
+/// `key` joined: the account linked it here, or another computer added it to the circle. Kept until the person is
+/// told.
+pub(crate) fn note_joined(m: &mut Machine, key: KeyId) {
     let mut keys = untold(m);
     if !keys.contains(&key) {
         keys.push(key);
@@ -457,7 +739,17 @@ fn note_joined(m: &mut Machine, key: KeyId) {
     }
 }
 
-/// The computers the account linked here that the person has not been told of, while they stay linked.
+/// What this computer says once of another that joined the person's devices, in the app's notice and at a server's
+/// terminal: through the GitHub account only when this computer linked it by the account itself (`account`). One heard
+/// of in the circle may have come by a code typed on another computer.
+pub fn joined_words(name: &str, account: bool) -> String {
+    match account {
+        true => format!("{name} linked through your GitHub account"),
+        false => format!("{name} joined your devices"),
+    }
+}
+
+/// The computers that joined that the person has not been told of, while they stay linked.
 pub fn joined(m: &Machine) -> Vec<Joined> {
     let rows = m.device_list().devices;
     (untold(m).iter())
@@ -465,6 +757,7 @@ pub fn joined(m: &Machine) -> Vec<Joined> {
         .map(|d| Joined {
             key: d.key.clone(),
             name: d.name.clone(),
+            account: d.account,
         })
         .collect()
 }
@@ -477,7 +770,7 @@ pub fn joined_seen(m: &mut Machine, key: &str) -> R<()> {
 }
 
 impl crate::Api {
-    /// The computers the person's GitHub account linked to this one that the person has not been told of yet.
+    /// The computers that joined the person's devices that the person has not been told of yet.
     pub fn devices_joined(&self) -> Vec<Joined> {
         (self.peers())
             .and_then(|p| p.with_quiet(|m| Ok(joined(m))))
@@ -517,6 +810,11 @@ pub struct Linker {
     redeem: Option<Pending>,
     /// Codes this computer has used (or found not to be what the list said): never redeemed twice.
     used: HashSet<String>,
+    /// A yes waits for a list read in its own round: the next round reads the list first.
+    reread: bool,
+    /// This computer's asks on another's code that wait for that one's yes, until the code's life ends: it leaves no
+    /// code of its own for that computer meanwhile.
+    asked: HashMap<KeyId, i64>,
 }
 
 impl Linker {
@@ -524,13 +822,93 @@ impl Linker {
     /// computers, leaves codes for listed computers this one hosts and redeems the codes left for it. `true` when the
     /// board changed and should be written back.
     pub fn step(&mut self, m: &mut Machine, board: &mut Board, now: i64) -> R<bool> {
+        self.step_read(m, board, true, now)
+    }
+
+    /// [`Linker::step`] on a list read in this round (`fresh`) or kept from an earlier one. On a kept one it says no yes,
+    /// takes none and leaves no code, and [`Looper::pass`] does not write it: another computer's line, or a removal, may
+    /// have changed since it was read.
+    fn step_read(&mut self, m: &mut Machine, board: &mut Board, fresh: bool, now: i64) -> R<bool> {
         prune_joined(m);
+        if fresh {
+            let listed: Vec<Stamp> = board.removed.iter().map(stamp).collect();
+            if m.db.get::<Vec<Stamp>>(LISTED).ok().flatten() != Some(listed.clone()) {
+                m.save(LISTED, &listed)?;
+            }
+        }
         let me = m.key();
         let me_hex = me.to_hex();
+        let mut changed = keep_removals(m, board, now)?;
+        // Removed by another computer while it was off, or in a circle that started after: the list says so, unless a
+        // yes linked it again since. A line it read while it was out, before its person asked again (or acted on), or
+        // of a removal it heard in the circle ([`HEARD`]), is behind it once it links again. A removal of its circle
+        // took out the entries that make it a member, or it is behind them: a yes added it again since. No clock is
+        // weighed: the times are two computers'.
+        type Seen = (String, i64, Vec<String>);
+        let mut seen: Vec<Seen> = m.db.get(SEEN_OUT).ok().flatten().unwrap_or_default();
+        let saw = |r: &RemovalLine| (r.by.clone(), r.at, r.adds.clone());
+        let own: Vec<RemovalLine> = (board.removed.iter())
+            .filter(|r| r.key == me_hex)
+            .cloned()
+            .collect();
+        let (new, act): (Vec<Seen>, _) = if m.rejoin().is_some() {
+            // Only while it is out, before its person asks again: a line read then was there before any yes to the
+            // ask. One read while the ask waits may be of a removal made after the yes, before this computer took it.
+            let out = m.rejoin() == Some(Rejoin::Out);
+            let new = own.iter().map(saw).filter(|x| out && !seen.contains(x));
+            (new.collect(), None)
+        } else {
+            let circle = m.social.circle();
+            let counts = circle.map_or(vec![], |c| c.adds_of(&me));
+            let heard: Vec<(String, Vec<String>)> =
+                m.db.get(HEARD).ok().flatten().unwrap_or_default();
+            let behind = |r: &RemovalLine| {
+                let ours = circle.is_some_and(|c| r.adds.iter().any(|h| c.holds(h)));
+                let since = !counts.is_empty() && !r.adds.iter().any(|h| counts.contains(h));
+                let was_heard = heard.contains(&(r.by.clone(), r.adds.clone()));
+                seen.contains(&saw(r)) || was_heard || (ours && since)
+            };
+            // Nothing from a list kept from an earlier read: an answer may be on it since.
+            let act = (own.into_iter()).find(|r| fresh && !r.yes && !behind(r));
+            (act.iter().map(saw).collect(), act)
+        };
+        if !new.is_empty() {
+            seen.extend(new);
+            let over = seen.len().saturating_sub(MAX_REMOVALS);
+            seen.drain(..over);
+            m.save(SEEN_OUT, &seen)?;
+        }
+        if let Some(r) = act {
+            let by = KeyId::from_hex(&r.by).ok_or("not a key")?;
+            let row = (m.device_list().devices.into_iter()).find(|d| d.key == r.by);
+            let line = (board.devices.iter()).find(|e| e.key == r.by);
+            let name = (row.map(|d| d.name))
+                .or(line.map(|e| e.name.clone()))
+                .unwrap_or_else(|| by.short());
+            m.removed_on_the_list(by, name)?;
+        }
         let linked = m.social.devices().len();
         let name = m.device_name();
         let relay = m.net.relay().filter(|r| relay_ok(r));
-        let mut changed = false;
+        // Removed by another computer, this one links by the account no more until the person at it asks again; then
+        // its line says so until it links, it only uses a code, and once that ask is made it only takes the yes.
+        if fresh {
+            let newer = |from: &str, code: &str| {
+                (board.invites.iter()).any(|i| i.from == from && i.to == me_hex && i.code != code)
+            };
+            end_ask(m, newer, now)?;
+        }
+        let state = m.rejoin();
+        let again = matches!(state, Some(Rejoin::Asking | Rejoin::Asked));
+        // The round its line first says so, it uses no code: the line goes out before any ask on it.
+        let said = (board.devices.iter()).any(|e| e.key == me_hex && e.again);
+        // Removed, here or on another computer by the list: no code for it, none of its codes used, no yes for its ask
+        // or to it without the person.
+        let listed_out: Vec<String> = (board.removed.iter())
+            .filter(|r| !r.yes)
+            .map(|r| r.key.clone())
+            .collect();
+        let out = |m: &Machine, k: &KeyId| removed(m, k) || listed_out.contains(&k.to_hex());
         // "Friends can find me by my GitHub name" is the person's: the newer choice wins on every computer (a tie
         // goes to off).
         let here = m.github_findable();
@@ -547,9 +925,10 @@ impl Linker {
                 if e.name == name
                     && e.linked == linked
                     && e.relay == relay
+                    && e.again == again
                     && now - e.at < REFRESH_MS => {}
             Some(e) => {
-                (e.name, e.linked, e.at, e.relay) = (name, linked, now, relay);
+                (e.name, e.linked, e.at, e.relay, e.again) = (name, linked, now, relay, again);
                 changed = true;
             }
             None => {
@@ -559,6 +938,7 @@ impl Linker {
                     linked,
                     at: now,
                     relay,
+                    again,
                 });
                 changed = true;
             }
@@ -581,43 +961,73 @@ impl Linker {
             }
         }
         // The maker's yes for a listed computer's ask on a device code (one removed or blocked here before still
-        // waits for its person, as `was_removed` says). A yes the machine refuses stays for the person to answer.
+        // waits for its person, as `was_removed` says, and so does one whose line says another computer removed it,
+        // which a computer whose circle started after the removal does not know). A yes the machine refuses stays for
+        // the person to answer.
+        let again_of = |to: &str| (board.devices.iter()).any(|e| e.key == to && e.again);
         let asks: Vec<(String, KeyId)> = (m.book.pending().iter())
+            .filter(|_| state.is_none())
             .filter(|r| matches!(r.target, Some(Target::Device { .. })))
-            .filter(|r| !r.was_removed && !removed(m, &r.key) && listed.contains(&r.key))
+            .filter(|r| !r.was_removed && !out(m, &r.key) && listed.contains(&r.key))
+            .filter(|r| !again_of(&r.key.to_hex()))
             .map(|r| (r.id.clone(), r.key))
             .collect();
+        self.reread = !fresh && !asks.is_empty();
+        let asks = asks.into_iter().filter(|_| fresh);
         for (id, key) in asks {
             if m.approve_join_as(&id, true, None, now).is_ok() {
                 m.mark_account_link(key);
                 note_joined(m, key);
             }
         }
-        // The joiner's yes for the listed computer whose yes it holds.
+        // The joiner's yes for the listed computer whose yes it holds. One asking to link again takes the yes its
+        // person's ask was given there.
         let held: Vec<KeyId> = (m.device_list().confirm.iter())
+            .filter(|_| state != Some(Rejoin::Out))
             .filter_map(|c| KeyId::from_hex(&c.request))
-            .filter(|k| listed.contains(k) && !removed(m, k))
+            .filter(|k| listed.contains(k) && !out(m, k) && !again_of(&k.to_hex()))
             .collect();
-        for key in held {
+        self.reread |= !fresh && !held.is_empty();
+        for key in held.into_iter().filter(|_| fresh) {
             if m.confirm_pairing(&key.to_hex(), true, now).is_ok() {
                 m.mark_account_link(key);
                 note_joined(m, key);
             }
         }
-        // A code for each listed computer not linked yet, left by the side that hosts the link: the one with more
-        // devices linked, else the lower key.
-        let mine = (board.devices.iter()).find(|e| e.key == me_hex).cloned();
-        for e in board.devices.clone() {
+        // A code for each listed computer this one has no link of its own with yet (one it knows only through the
+        // circle, a server admitted it while this one was off, has none), left by the side that hosts the link: the
+        // one with more devices linked, else the lower key. A removed computer whose person asked to link again is left
+        // a code by every one that knows the removal, and its ask waits for the person's yes there. None while this
+        // computer's own ask on that computer's code is under way or waits: the other's line can be older than its
+        // links, and a pair with a code each way said yes twice and kept a number to compare on both rows.
+        let mine = (board.devices.iter())
+            .find(|e| e.key == me_hex)
+            .filter(|_| state.is_none())
+            .cloned();
+        self.asked
+            .retain(|k, until| *until > now && !direct(m, &k.to_hex()));
+        // None on a list kept from an earlier read: it is not written back.
+        for e in board.devices.clone().into_iter().filter(|_| fresh) {
             let Some(mine) = &mine else { break };
             let Some(key) = KeyId::from_hex(&e.key) else {
                 continue;
             };
-            if key == me || m.is_linked(&e.key) || removed(m, &key) {
+            let asks_again = out(m, &key) && e.again;
+            if key == me || direct(m, &e.key) || (out(m, &key) && !asks_again) {
                 continue;
             }
-            let hosts = (mine.linked, &e.key) > (e.linked, &mine.key);
-            let left = (board.invites.iter())
-                .any(|i| i.from == me_hex && i.to == e.key && i.expires_at > now + MARGIN_MS);
+            let asking = (self.redeem.as_ref()).is_some_and(|p| p.from == key)
+                || self.asked.contains_key(&key);
+            if asking {
+                continue;
+            }
+            let hosts = asks_again || (mine.linked, &e.key) > (e.linked, &mine.key);
+            let left = (board.invites.iter()).any(|i| {
+                i.from == me_hex
+                    && i.to == e.key
+                    && i.expires_at > now + MARGIN_MS
+                    && !refused_here(m, &i.code)
+            });
             if hosts && !left && board.invites.len() < MAX_INVITES {
                 let pair = m.device_code(now)?;
                 board
@@ -633,28 +1043,42 @@ impl Linker {
             }
         }
         // The code a listed computer left for this one: the preview, then (when its maker is that computer) the join.
-        if (self.redeem.as_ref()).is_some_and(|p| removed(m, &p.from)) {
+        // Only from one that hosts by the rule as this computer reads the lines (one that read this computer's line
+        // before it was new may have left a code where this one hosts), and not while its ask on this computer's code
+        // waits here.
+        let hosts_for = |e: &str| {
+            let line = (board.devices.iter()).find(|x| x.key == e);
+            (mine.as_ref().zip(line))
+                .is_some_and(|(mine, e)| (mine.linked, &e.key) > (e.linked, &mine.key))
+        };
+        let uses = matches!(state, None | Some(Rejoin::Asking)) && (!again || said);
+        if !uses || (self.redeem.as_ref()).is_some_and(|p| out(m, &p.from)) {
             self.redeem = None;
         }
         self.drive(m, now)?;
-        if self.redeem.is_none() {
+        if uses && self.redeem.is_none() {
             let next = (board.invites.iter()).find(|i| {
                 i.to == me_hex
                     && i.expires_at > now + MARGIN_MS
                     && !self.used.contains(&i.code)
-                    && !m.is_linked(&i.from)
-                    && KeyId::from_hex(&i.from)
-                        .is_some_and(|k| listed.contains(&k) && !removed(m, &k))
+                    && !direct(m, &i.from)
+                    && !hosts_for(&i.from)
+                    && !(m.book.pending().iter()).any(|r| r.key.to_hex() == i.from)
+                    && KeyId::from_hex(&i.from).is_some_and(|k| listed.contains(&k) && !out(m, &k))
             });
             if let Some(i) = next.cloned() {
                 let from = KeyId::from_hex(&i.from).ok_or("not a key")?;
                 self.begin(m, i.code, from, false, now)?;
             }
         }
-        // Codes that ended, and this computer's codes for computers it has linked or the person removed, leave the list.
+        // Codes that ended, and this computer's codes for computers it has linked or the person removed (unless it asks
+        // again), leave the list; all of them once another computer removed this one.
         let before = board.invites.len();
-        let gone =
-            |to: &str| m.is_linked(to) || KeyId::from_hex(to).is_some_and(|k| removed(m, &k));
+        let gone = |to: &str| {
+            state.is_some()
+                || direct(m, to)
+                || KeyId::from_hex(to).is_some_and(|k| out(m, &k) && !again_of(to))
+        };
         board
             .invites
             .retain(|i| i.expires_at > now && !(i.from == me_hex && gone(&i.to)));
@@ -714,6 +1138,16 @@ impl Linker {
                 if !join && v.get("offer").is_some() && maker == Some(from) {
                     return self.begin(m, code, from, true, now);
                 }
+                if join && v["reply"] == "pending" {
+                    self.asked
+                        .insert(from, now + seq_peer::codes::DEVICE_TTL_MS);
+                    // The ask of a computer whose person asked to link again is made: it waits for the yes while
+                    // the code it was made on is on the list.
+                    if m.rejoin() == Some(Rejoin::Asking) {
+                        m.save(ASKED, &(from.to_hex(), code.clone(), now))?;
+                        m.set_rejoin(Rejoin::Asked)?;
+                    }
+                }
                 self.used.insert(code);
             }
         }
@@ -736,8 +1170,8 @@ pub fn token_in(store: &dyn seq_vault::Store) -> Option<String> {
 
 /// Runs linking by account in the background while the node runs. Every [`ROUND_MS`] it reads the list with the kept
 /// GitHub App token and steps the machine, writing the list back when it changed; while a link involving this computer
-/// is under way it steps every [`BUSY_MS`] on the list it read (no call to GitHub), so the yeses follow each other
-/// quickly. Signed out it reads the credential store once a round and does nothing else. Each full round also keeps the
+/// is under way it steps every [`BUSY_MS`] on the list it read (no call to GitHub, and nothing written: a change there
+/// reads the list again first), so the yeses follow each other quickly. Signed out it reads the credential store once a round and does nothing else. Each full round also keeps the
 /// person's public friend card (`github_friend`).
 pub fn spawn(peers: Peers) {
     spawn_with(peers, Box::new(app_token), true);
@@ -749,53 +1183,84 @@ pub fn spawn_with(peers: Peers, source: Box<dyn Fn() -> Option<String> + Send>, 
     let _ = std::thread::Builder::new()
         .name("github-link".into())
         .spawn(move || {
-            let mut linker = Linker::default();
+            let mut looper = Looper::default();
             let mut friend = super::github_friend::Publisher::default();
-            let mut last: Option<(i64, Remote)> = None;
-            let mut busy = false;
             loop {
-                let wait = if busy { BUSY_MS } else { ROUND_MS };
-                std::thread::sleep(std::time::Duration::from_millis(wait as u64));
+                std::thread::sleep(std::time::Duration::from_millis(looper.wait() as u64));
                 let Ok(me) = peers.with_quiet(|m| Ok(m.key().to_hex())) else {
                     continue;
                 };
                 let now = now_ms();
-                let (read_at, mut remote, token) = match last.take() {
-                    Some((at, r)) if now - at < ROUND_MS => (at, r, None),
-                    _ => {
-                        let Some(token) = source() else {
-                            busy = false;
-                            continue;
-                        };
-                        match fetch(&CurlGh, &token) {
-                            Ok(r) => (now, r, Some(token)),
-                            Err(_) => {
-                                busy = false;
-                                continue;
-                            }
-                        }
-                    }
-                };
-                let Ok(changed) = peers.with_quiet(|m| linker.step(m, &mut remote.board, now))
-                else {
-                    continue;
-                };
-                if changed {
-                    let Some(token) = token.clone().or_else(&source) else {
-                        continue;
-                    };
-                    if store(&CurlGh, &token, &mut remote).is_err() {
-                        continue;
-                    }
-                }
+                let token = looper.pass(&CurlGh, &*source, &me, now, |l, board, fresh| {
+                    peers.with_quiet(|m| l.step_read(m, board, fresh, now))
+                });
                 if let Some(token) = token.as_ref().filter(|_| card) {
                     let _ = friend.step(&peers, &CurlGh, token, now);
                 }
-                busy = linker.redeem.is_some()
-                    || (remote.board.invites.iter()).any(|i| i.from == me || i.to == me);
-                last = Some((read_at, remote));
             }
         });
+}
+
+/// The background round between passes: the linker, the list it read last and when, and whether a link is under way.
+#[derive(Default)]
+pub struct Looper {
+    pub linker: Linker,
+    last: Option<(i64, Remote)>,
+    busy: bool,
+}
+
+impl Looper {
+    /// How long until the next pass.
+    pub fn wait(&self) -> i64 {
+        if self.busy {
+            BUSY_MS
+        } else {
+            ROUND_MS
+        }
+    }
+
+    /// One pass at `now` for the computer `me` (hex): the list is read once a round, and in between (a link under way)
+    /// stepped as read then; read again at once when a yes, or a change, waits for a read of its own. `step` runs the
+    /// linker on the machine. What changed on a list read in this pass is written back. The token, when this pass read
+    /// the list and all went well.
+    pub fn pass(
+        &mut self,
+        gh: &dyn GhApi,
+        source: &dyn Fn() -> Option<String>,
+        me: &str,
+        now: i64,
+        step: impl FnOnce(&mut Linker, &mut Board, bool) -> R<bool>,
+    ) -> Option<String> {
+        let (read_at, mut remote, token) = match self.last.take() {
+            Some((at, r)) if now - at < ROUND_MS && !self.linker.reread => (at, r, None),
+            _ => {
+                let Some(token) = source() else {
+                    self.busy = false;
+                    return None;
+                };
+                match fetch(gh, &token) {
+                    Ok(r) => (now, r, Some(token)),
+                    Err(_) => {
+                        self.busy = false;
+                        return None;
+                    }
+                }
+            }
+        };
+        let fresh = token.is_some();
+        let changed = step(&mut self.linker, &mut remote.board, fresh).ok()?;
+        // Only a list read in this pass is written: a write replaces the whole list, and one kept from an earlier read
+        // lacks what another computer wrote since (a removal). A change on it waits for a read, next pass.
+        self.linker.reread |= changed && !fresh;
+        if let Some(token) = token.as_ref().filter(|_| changed) {
+            store(gh, token, &mut remote).ok()?;
+        }
+        self.busy = self.linker.redeem.is_some()
+            || self.linker.reread
+            || (remote.board.invites.iter()).any(|i| i.from == me || i.to == me);
+        self.last = Some((read_at, remote));
+        token
+    }
 }
 
 /// A GitHub in memory for tests, here and in other crates' (`testing`): tokens to logins, each login's gists, and
@@ -1008,6 +1473,7 @@ mod tests {
     use super::super::net::MemNetwork;
     use super::fake::{machine, FakeGitHub, T0};
     use super::*;
+    use crate::peers::devices::DevicePick;
 
     /// A GitHub call runs the system's curl by its fixed path, the one a sign-in runs, never a `curl` found on PATH
     /// (a planted one would get the token).
@@ -1043,9 +1509,33 @@ mod tests {
         /// One round: each signed-in computer reads its account's list, steps and writes back; then every machine
         /// pumps. `skip` computers sit this round out.
         fn round(&mut self, gh: &FakeGitHub, skip: &[usize]) {
+            self.round_at(gh, skip, &[]);
+        }
+        /// [`World::round`] with computer `i`'s clock `behind[i]` ms behind the others' (none past the slice's end).
+        fn round_at(&mut self, gh: &FakeGitHub, skip: &[usize], behind: &[i64]) {
             self.now += 500;
+            let clock = |i: usize, now: i64| now - behind.get(i).copied().unwrap_or(0);
             for i in 0..self.m.len() {
                 let Some(tok) = self.tok[i].filter(|_| !skip.contains(&i)) else {
+                    continue;
+                };
+                let mut r = fetch(gh, tok).unwrap();
+                if self.l[i]
+                    .step(&mut self.m[i], &mut r.board, clock(i, self.now))
+                    .unwrap()
+                {
+                    store(gh, tok, &mut r).unwrap();
+                }
+            }
+            for (i, m) in self.m.iter_mut().enumerate() {
+                m.pump(clock(i, self.now)).unwrap();
+            }
+        }
+        /// A round with the `off` computers switched off: they neither read the list nor pump.
+        fn round_off(&mut self, gh: &FakeGitHub, off: &[usize]) {
+            self.now += 500;
+            for i in (0..self.m.len()).filter(|i| !off.contains(i)) {
+                let Some(tok) = self.tok[i] else {
                     continue;
                 };
                 let mut r = fetch(gh, tok).unwrap();
@@ -1056,13 +1546,204 @@ mod tests {
                     store(gh, tok, &mut r).unwrap();
                 }
             }
-            for m in self.m.iter_mut() {
-                m.pump(self.now).unwrap();
+            for i in (0..self.m.len()).filter(|i| !off.contains(i)) {
+                self.m[i].pump(self.now).unwrap();
             }
         }
         fn linked(&self, a: usize, b: usize) -> bool {
             self.m[a].is_linked(&self.m[b].key().to_hex())
         }
+        /// `a` has its own link with `b` (not only the circle's word for it).
+        fn direct(&self, a: usize, b: usize) -> bool {
+            let k = self.m[b].key();
+            self.m[a].social.devices().iter().any(|d| d.key == k)
+        }
+        /// `a` and `b` each have their own link with the other.
+        fn both(&self, a: usize, b: usize) -> bool {
+            self.direct(a, b) && self.direct(b, a)
+        }
+        /// Rounds with `skip` sitting out until `done`, at most `n`: whether it came.
+        fn until(
+            &mut self,
+            gh: &FakeGitHub,
+            skip: &[usize],
+            n: usize,
+            done: impl Fn(&World) -> bool,
+        ) -> bool {
+            for _ in 0..n {
+                if done(self) {
+                    return true;
+                }
+                self.round(gh, skip);
+            }
+            done(self)
+        }
+        /// The ask from `from` that waits for the person on computer `at`.
+        fn ask_of(&self, at: usize, from: KeyId) -> Option<String> {
+            (self.m[at].book.pending().iter())
+                .find(|r| r.key == from)
+                .map(|r| r.id.clone())
+        }
+    }
+
+    impl World {
+        /// The person at `joiner` types a code of `maker`'s: its ask waits there.
+        fn ask_by_hand(&mut self, maker: usize, joiner: usize) {
+            let now = self.now;
+            let code = self.m[maker].device_code(now).unwrap().code;
+            let (lo, hi) = self.m.split_at_mut(maker.max(joiner));
+            let (m, j) = match maker < joiner {
+                true => (&mut lo[maker], &mut hi[0]),
+                false => (&mut hi[0], &mut lo[joiner]),
+            };
+            let r = (j.redeem_blocking(&code, true, now, || m.pump(now).unwrap())).unwrap();
+            assert_eq!(r["reply"], "pending", "{r}");
+        }
+
+        /// The person at `maker` links `joiner` by a code typed there and says yes to its ask.
+        fn by_hand(&mut self, maker: usize, joiner: usize) {
+            self.ask_by_hand(maker, joiner);
+            let now = self.now;
+            let id = (self.ask_of(maker, self.m[joiner].key())).unwrap_or_default();
+            (self.m[maker])
+                .approve_join_by_person(&id, true, None, now)
+                .unwrap();
+        }
+    }
+
+    /// The line on the account's list that says `by` removed `key`.
+    fn line_on(gh: &FakeGitHub, key: KeyId, by: KeyId) -> Option<RemovalLine> {
+        (gh.board_of("octo").removed.into_iter())
+            .find(|r| r.key == key.to_hex() && r.by == by.to_hex())
+    }
+
+    /// Home PC and Laptop on one account, linked, then Desk PC signed in and linked with both, the three in one circle;
+    /// and `more` computers not signed in.
+    fn three_linked(net: &MemNetwork, gh: &FakeGitHub, more: &[&str]) -> World {
+        let mut who = vec![
+            ("Home PC", Some("tok_home")),
+            ("Laptop", Some("tok_laptop")),
+            ("Desk PC", None),
+        ];
+        who.extend(more.iter().map(|n| (*n, None)));
+        let mut w = World::new(net, &who);
+        assert!(w.until(gh, &[], 2000, |w| w.both(0, 1)), "the two link");
+        w.tok[2] = Some("tok_desk");
+        let one = |w: &World| {
+            let id = |i: usize| {
+                w.m[i]
+                    .social
+                    .circle()
+                    .map(|c| (c.id().to_string(), c.members().count()))
+            };
+            id(0).is_some_and(|c| c.1 == 3) && id(0) == id(1) && id(0) == id(2)
+        };
+        let all = |w: &World| w.both(0, 1) && w.both(0, 2) && w.both(2, 1) && one(w);
+        assert!(w.until(gh, &[], 3000, all), "the three link, in one circle");
+        w
+    }
+
+    /// The laptop is off and the server is on when a new computer signs in: the server links it with nothing typed.
+    /// The laptop comes back, learns the new computer through the circle, links with it itself, and runs a turn on it.
+    #[test]
+    fn a_computer_the_server_linked_while_the_laptop_was_off_runs_the_laptop_s_turns() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[
+            ("tok_laptop", "octo"),
+            ("tok_server", "octo"),
+            ("tok_desk", "octo"),
+        ]);
+        let mut w = World::new(
+            &net,
+            &[
+                ("Rae's laptop", Some("tok_laptop")),
+                ("Build Box", Some("tok_server")),
+                ("Desk PC", None),
+            ],
+        );
+        // A turn runs on the computer that hosts the link's chat. At one link each the lower key hosts, so the desk
+        // is the one of the two with the lower key.
+        let (laptop, server, desk) = if w.m[0].key().to_hex() > w.m[2].key().to_hex() {
+            (0, 1, 2)
+        } else {
+            (2, 1, 0)
+        };
+        w.m[laptop].set_device_name("Rae's laptop");
+        w.m[desk].set_device_name("Desk PC");
+        (w.tok[laptop], w.tok[desk]) = (Some("tok_laptop"), None);
+        let dir = tempfile::tempdir().unwrap();
+        w.m[desk].set_runner(true);
+        (w.m[desk]).set_device_agents(vec![(
+            "claude".into(),
+            "Claude Code".into(),
+            "claude".into(),
+        )]);
+        (w.m[desk])
+            .choose_device_folder(dir.path().into(), T0)
+            .unwrap();
+        for _ in 0..2000 {
+            if w.linked(laptop, server) && w.linked(server, laptop) {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert!(w.linked(laptop, server) && w.linked(server, laptop));
+        w.tok[desk] = Some("tok_desk");
+        for _ in 0..4000 {
+            if w.direct(server, desk) && w.direct(desk, server) {
+                break;
+            }
+            w.round_off(&gh, &[laptop]);
+        }
+        assert!(
+            w.direct(server, desk) && w.direct(desk, server),
+            "the server linked the desk while the laptop was off"
+        );
+        assert!(!w.linked(laptop, desk), "control: the laptop was off");
+        // Back on, the laptop hears the circle from the server before its next read of the list.
+        for _ in 0..400 {
+            if w.linked(laptop, desk) {
+                break;
+            }
+            w.round(&gh, &[laptop]);
+        }
+        assert!(
+            w.linked(laptop, desk),
+            "the laptop knows the desk through the circle"
+        );
+        let to = w.m[desk].key().to_hex();
+        let pick = DevicePick {
+            provider: "claude".into(),
+            model: None,
+            effort: None,
+        };
+        let mut sent = Err(String::new());
+        for _ in 0..4000 {
+            sent = (w.m[laptop]).device_ask_with(
+                &to,
+                "claude",
+                "hello",
+                sequence_core::approval::Mode::Ask,
+                None,
+                None,
+                Some(&pick),
+                w.now,
+            );
+            if sent.is_ok() {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert!(sent.is_ok(), "the laptop runs a turn there: {sent:?}");
+        let mut ran = false;
+        for _ in 0..400 {
+            w.round(&gh, &[]);
+            if !w.m[desk].take_runs().is_empty() {
+                ran = true;
+                break;
+            }
+        }
+        assert!(ran, "the turn reached the desk");
     }
 
     /// Sign in to the GitHub account on a phone, a Mac or another device, and you're in.
@@ -1259,6 +1940,82 @@ mod tests {
         );
     }
 
+    /// Three computers sign in to one account at once: in every order of their keys, and with any one of them reading
+    /// the list only every other round (the app reuses a list it read for a while), all three link with nothing typed,
+    /// each pair once (one hosts), and every link settles (no number left to compare, no yes held) well within a device
+    /// code's life. A computer whose ask on another's code still waited left that one a code too, once it had more
+    /// links than the other's line said: each said yes to the other's ask, and each kept a number on the other's row
+    /// for the code's whole life (the macOS check, 16 runs of 100, with the home computer's key the highest).
+    #[test]
+    fn three_computers_signing_in_at_once_link_once_in_every_order_of_their_keys() {
+        let mut failed = vec![];
+        for order in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            for late in [None, Some(0), Some(1), Some(2)] {
+                failed.extend(three_at_once(order, late).err());
+            }
+        }
+        assert!(failed.is_empty(), "{failed:#?}");
+    }
+
+    /// `order[i]`: where computer i's key falls among the three, 0 the lowest. `late`: the computer that reads the
+    /// list only every other round.
+    fn three_at_once(order: [usize; 3], late: Option<usize>) -> Result<(), String> {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_0", "octo"), ("tok_1", "octo"), ("tok_2", "octo")]);
+        let mut by_key: Vec<Option<Machine>> =
+            (0..3).map(|_| Some(machine(&net, "Desk PC"))).collect();
+        by_key.sort_by_key(|m| m.as_ref().unwrap().key().to_hex());
+        let mut m: Vec<Machine> = order.iter().map(|&r| by_key[r].take().unwrap()).collect();
+        m[0].set_device_name("Studio");
+        let mut w = World {
+            m,
+            l: (0..3).map(|_| Linker::default()).collect(),
+            tok: vec![Some("tok_0"), Some("tok_1"), Some("tok_2")],
+            now: T0,
+        };
+        let calm = |m: &Machine| {
+            let l = m.device_list();
+            l.confirm.is_empty() && l.devices.iter().all(|d| d.pair_number.is_none())
+        };
+        let pairs = [(0, 1), (1, 0), (0, 2), (2, 0), (1, 2), (2, 1)];
+        let mut slow = false;
+        // Within a device code's life: a number held until the code ends is a number the person sees for that long.
+        while w.now < T0 + seq_peer::codes::DEVICE_TTL_MS {
+            if pairs.iter().all(|&(a, b)| w.linked(a, b)) && w.m.iter().all(calm) {
+                for (a, b) in pairs {
+                    let hosts = |x: usize, y: usize| {
+                        let k = w.m[y].key();
+                        (w.m[x].social.devices().iter()).any(|d| d.key == k && d.host)
+                    };
+                    if hosts(a, b) && hosts(b, a) {
+                        return Err(format!(
+                            "keys {order:?}, late {late:?}: {a} and {b} each host the other"
+                        ));
+                    }
+                }
+                return Ok(());
+            }
+            slow = !slow;
+            let skip: Vec<usize> = late.filter(|_| slow).into_iter().collect();
+            w.round(&gh, &skip);
+        }
+        let unlinked: Vec<_> = pairs
+            .into_iter()
+            .filter(|&(a, b)| !w.linked(a, b))
+            .collect();
+        let restless: Vec<_> = (0..3).filter(|&i| !calm(&w.m[i])).collect();
+        Err(format!(
+            "keys {order:?}, late {late:?}: not linked {unlinked:?}, not settled {restless:?}"
+        ))
+    }
+
     /// When the account links two computers, each one says so once: the other is listed as joined until its person
     /// has been told, a later round does not list it again, and a removed one is not listed. Nothing is listed before
     /// a link.
@@ -1360,6 +2117,1663 @@ mod tests {
             "the stranger's ask still waits for a yes"
         );
         assert!(!w.linked(host, 2) && !w.linked(2, host));
+    }
+
+    /// A computer another one removed does not link by the account again on its own: not with a computer new to the
+    /// account, which knows nothing of the removal, and not after it starts again from its store. Control: the remover,
+    /// never removed, links with the new computer with nothing typed. Once the person at the removed computer asks
+    /// again, its ask waits for a yes on another computer, and that yes links it. That holds when the new computer
+    /// hosts its link with the remover, so the circle they share starts there and does not know the removal.
+    #[test]
+    fn a_removed_computer_links_by_the_account_again_only_when_the_person_at_it_asks() {
+        for desk_hosts in [true, false] {
+            removed_asks_again(desk_hosts);
+        }
+    }
+
+    fn removed_asks_again(desk_hosts: bool) {
+        use super::super::machine::NetFactory;
+        use super::super::net::Net;
+        use super::super::testing::MemVault;
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[
+            ("tok_home", "octo"),
+            ("tok_laptop", "octo"),
+            ("tok_desk", "octo"),
+        ]);
+        let (dir, vault) = (tempfile::tempdir().unwrap(), MemVault::default());
+        let open = || {
+            let n = net.clone();
+            let f: NetFactory =
+                Box::new(move |id, _| Ok(Box::new(n.join(id.key())) as Box<dyn Net>));
+            let mut m = Machine::open(dir.path(), &vault, "Rae", f, T0).unwrap();
+            m.acknowledge(T0).unwrap();
+            m.set_device_name("Rae's laptop");
+            m
+        };
+        let mut w = World::new(&net, &[("Home PC", None), ("Desk PC", None)]);
+        // Neither has linked anything when they meet, so the lower key hosts their link.
+        let (home, desk) = match (w.m[1].key() < w.m[0].key()) == desk_hosts {
+            true => (0, 1),
+            false => (1, 0),
+        };
+        w.m[home].set_device_name("Home PC");
+        w.m[desk].set_device_name("Desk PC");
+        w.tok[home] = Some("tok_home");
+        w.m.push(open());
+        w.l.push(Linker::default());
+        w.tok.push(Some("tok_laptop"));
+        let laptop = 2;
+        for _ in 0..2000 {
+            if w.linked(home, laptop) && w.linked(laptop, home) {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert!(w.linked(home, laptop) && w.linked(laptop, home));
+        let gone = w.m[laptop].key();
+        let now = w.now;
+        assert!(w.m[home].unlink(&gone.to_hex(), now).unwrap());
+        let ended = |w: &World| {
+            (w.m[laptop].device_list().ended_there.into_iter())
+                .map(|e| e.name)
+                .collect::<Vec<_>>()
+        };
+        for _ in 0..200 {
+            if !ended(&w).is_empty() {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert_eq!(ended(&w), ["Home PC"], "the laptop heard it was removed");
+        // The home PC stops reading the account; the desk signs in, new to it.
+        w.tok[home] = None;
+        w.tok[desk] = Some("tok_desk");
+        let stays_out = |w: &mut World, what: &str| {
+            for i in 0..400 {
+                w.round(&gh, &[]);
+                assert!(
+                    !w.linked(laptop, desk) && !w.linked(desk, laptop),
+                    "{what}: the removed laptop linked the new desk in round {i}"
+                );
+            }
+        };
+        stays_out(&mut w, "removed");
+        drop(w.m.remove(laptop));
+        w.m.push(open());
+        w.l[laptop] = Linker::default();
+        assert_eq!(w.m[laptop].key(), gone, "the same computer");
+        stays_out(&mut w, "after a restart");
+        w.tok[home] = Some("tok_home");
+        for _ in 0..4000 {
+            if w.linked(home, desk) && w.linked(desk, home) {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert!(
+            w.linked(home, desk) && w.linked(desk, home),
+            "control: the home PC and the desk link with nothing typed"
+        );
+        assert!(w.m[laptop].link_by_account_again().unwrap());
+        let asked =
+            |w: &World| (0..2).find(|&i| (w.m[i].book.pending().iter()).any(|r| r.key == gone));
+        for _ in 0..4000 {
+            if asked(&w).is_some() {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        let at = asked(&w).expect("the laptop asked one of the person's computers");
+        for i in 0..200 {
+            w.round(&gh, &[]);
+            assert!(
+                !w.linked(laptop, home) && !w.linked(laptop, desk),
+                "desk hosts: {desk_hosts}, linked with no yes in round {i}"
+            );
+        }
+        assert_eq!(
+            (0..2)
+                .map(|i| (w.m[i].book.pending().iter())
+                    .filter(|r| r.key == gone)
+                    .count())
+                .sum::<usize>(),
+            1,
+            "one ask, waiting"
+        );
+        let id = (w.m[at].book.pending().iter())
+            .find(|r| r.key == gone)
+            .map(|r| r.id.clone())
+            .unwrap();
+        let now = w.now;
+        w.m[at].approve_join_as(&id, true, None, now).unwrap();
+        for _ in 0..4000 {
+            if w.linked(laptop, at) && w.linked(at, laptop) {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert!(
+            w.linked(laptop, at) && w.linked(at, laptop),
+            "the person's yes links it again"
+        );
+        assert_eq!(w.m[laptop].rejoin(), None);
+    }
+
+    /// A removed computer's ask that the person refused can be made again at once: the refusal ends the code it came on,
+    /// so the computer that refused leaves a fresh one, and the next ask waits for the person there again. Before, the
+    /// refused code stayed on the list for the rest of its ten minutes, and the asker never uses a code twice.
+    #[test]
+    fn a_refused_ask_to_link_again_can_be_made_again_at_once() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_home", "octo"), ("tok_laptop", "octo")]);
+        let mut w = World::new(
+            &net,
+            &[
+                ("Home PC", Some("tok_home")),
+                ("Laptop", Some("tok_laptop")),
+            ],
+        );
+        let (home, laptop) = (0, 1);
+        for _ in 0..2000 {
+            if w.linked(home, laptop) && w.linked(laptop, home) {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert!(w.linked(home, laptop) && w.linked(laptop, home));
+        let gone = w.m[laptop].key();
+        let now = w.now;
+        assert!(w.m[home].unlink(&gone.to_hex(), now).unwrap());
+        for _ in 0..200 {
+            if w.m[laptop].rejoin() == Some(Rejoin::Out) {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert_eq!(w.m[laptop].rejoin(), Some(Rejoin::Out));
+        let ask = |w: &World| {
+            (w.m[home].book.pending().iter())
+                .find(|r| r.key == gone)
+                .map(|r| r.id.clone())
+        };
+        for refused in [false, true] {
+            assert!(w.m[laptop].link_by_account_again().unwrap());
+            // Well inside the refused code's ten minutes.
+            for _ in 0..200 {
+                if ask(&w).is_some() {
+                    break;
+                }
+                w.round(&gh, &[]);
+            }
+            let id = ask(&w).unwrap_or_else(|| {
+                panic!("refused before: {refused}, the laptop's ask never reached the home PC")
+            });
+            let now = w.now;
+            if !refused {
+                w.m[home]
+                    .approve_join_by_person(&id, false, None, now)
+                    .unwrap();
+                w.round(&gh, &[]);
+                assert!(!w.linked(laptop, home), "a no links nothing");
+                continue;
+            }
+            w.m[home]
+                .approve_join_by_person(&id, true, None, now)
+                .unwrap();
+        }
+        for _ in 0..2000 {
+            if w.linked(laptop, home) && w.linked(home, laptop) {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert!(w.linked(laptop, home) && w.linked(home, laptop));
+        assert_eq!(w.m[laptop].rejoin(), None);
+    }
+
+    /// A removed computer whose clock runs behind the remover's keeps the link its person's yes made, while the account's
+    /// list still holds its removal unanswered (the computer that said yes has not read the list since). It read that
+    /// line while it was out, so the line is behind it whatever its clock says. Before, it weighed the line's time, on
+    /// the remover's clock, against the new link's, on its own, and dropped the link the yes had just made.
+    #[test]
+    fn a_removed_computer_whose_clock_runs_behind_keeps_the_link_its_person_s_yes_made() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_home", "octo"), ("tok_laptop", "octo")]);
+        let mut w = World::new(
+            &net,
+            &[
+                ("Home PC", Some("tok_home")),
+                ("Laptop", Some("tok_laptop")),
+            ],
+        );
+        let (home, laptop) = (0, 1);
+        // Five minutes behind: inside the device code's life the links allow a clock to be behind.
+        let behind = [0, 5 * 60 * 1000];
+        for _ in 0..2000 {
+            if w.linked(home, laptop) && w.linked(laptop, home) {
+                break;
+            }
+            w.round_at(&gh, &[], &behind);
+        }
+        assert!(w.linked(home, laptop) && w.linked(laptop, home));
+        let gone = w.m[laptop].key();
+        let unanswered = |gh: &FakeGitHub| {
+            (fetch(gh, "tok_home").unwrap().board.removed.iter())
+                .any(|r| r.key == gone.to_hex() && !r.yes)
+        };
+        let now = w.now;
+        assert!(w.m[home].unlink(&gone.to_hex(), now).unwrap());
+        for _ in 0..200 {
+            if w.m[laptop].rejoin() == Some(Rejoin::Out) && unanswered(&gh) {
+                break;
+            }
+            w.round_at(&gh, &[], &behind);
+        }
+        assert_eq!(w.m[laptop].rejoin(), Some(Rejoin::Out));
+        assert!(unanswered(&gh), "the home PC wrote the removal");
+        assert!(w.m[laptop].link_by_account_again().unwrap());
+        let ask = |w: &World| {
+            (w.m[home].book.pending().iter())
+                .find(|r| r.key == gone)
+                .map(|r| r.id.clone())
+        };
+        for _ in 0..400 {
+            if ask(&w).is_some() {
+                break;
+            }
+            w.round_at(&gh, &[], &behind);
+        }
+        let id = ask(&w).expect("the laptop asked the home PC");
+        let now = w.now;
+        (w.m[home])
+            .approve_join_by_person(&id, true, None, now)
+            .unwrap();
+        // The home PC reads the list no more for now, so its yes is not on it yet.
+        for _ in 0..400 {
+            if w.direct(laptop, home) && w.direct(home, laptop) {
+                break;
+            }
+            w.round_at(&gh, &[home], &behind);
+        }
+        assert!(
+            w.direct(laptop, home) && w.direct(home, laptop),
+            "the yes links it"
+        );
+        for i in 0..100 {
+            w.round_at(&gh, &[home], &behind);
+            assert!(
+                w.direct(laptop, home) && w.m[laptop].rejoin().is_none(),
+                "the laptop dropped the link its person's yes made, in round {i}"
+            );
+        }
+        assert!(
+            unanswered(&gh),
+            "control: the removal is still on the list, unanswered"
+        );
+        for _ in 0..400 {
+            if !unanswered(&gh) {
+                break;
+            }
+            w.round_at(&gh, &[], &behind);
+        }
+        assert!(!unanswered(&gh), "the home PC's yes answers it there");
+        assert!(w.direct(laptop, home) && w.m[laptop].rejoin().is_none());
+    }
+
+    /// A yes answers only the removals made before it, whatever the clocks say: the person says yes on the home PC to
+    /// the removed laptop's ask, the link is made, and the laptop is removed again inside the device code's life, once
+    /// by the home PC and once by the desk. That removal stays on the list unanswered, its remover holds it, and a
+    /// computer new to the account holds the laptop out. Before, the home PC kept its yes for ten minutes and answered
+    /// every removal of the key in that time, a later one too.
+    #[test]
+    fn a_yes_answers_no_removal_made_after_it() {
+        for by_desk in [false, true] {
+            removed_again_after_a_yes(by_desk);
+        }
+    }
+
+    fn removed_again_after_a_yes(by_desk: bool) {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[
+            ("tok_home", "octo"),
+            ("tok_laptop", "octo"),
+            ("tok_desk", "octo"),
+            ("tok_new", "octo"),
+        ]);
+        let mut w = three_linked(&net, &gh, &["Build Box"]);
+        let (home, laptop, desk, new) = (0, 1, 2, 3);
+        let gone = w.m[laptop].key();
+        let home_key = w.m[home].key();
+        let now = w.now;
+        assert!(w.m[home].unlink(&gone.to_hex(), now).unwrap());
+        let heard = |w: &World| {
+            w.m[laptop].rejoin() == Some(Rejoin::Out) && line_on(&gh, gone, home_key).is_some()
+        };
+        assert!(w.until(&gh, &[], 200, heard), "removed, and on the list");
+        // The desk sits the rounds out, so the laptop's ask goes to the home PC.
+        assert!(w.m[laptop].link_by_account_again().unwrap());
+        assert!(w.until(&gh, &[desk], 400, |w| w.ask_of(home, gone).is_some()));
+        let id = w.ask_of(home, gone).unwrap_or_default();
+        let yes_at = w.now;
+        (w.m[home])
+            .approve_join_by_person(&id, true, None, yes_at)
+            .unwrap();
+        // The desk has it again by the circle's word.
+        let back = |w: &World| {
+            w.both(home, laptop) && w.linked(desk, laptop) && line_on(&gh, gone, home_key).is_none()
+        };
+        assert!(w.until(&gh, &[], 600, back), "the yes links it again");
+        let remover = if by_desk { desk } else { home };
+        let by = w.m[remover].key();
+        let now = w.now;
+        assert!(
+            now - yes_at < seq_peer::codes::DEVICE_TTL_MS,
+            "inside the code's life"
+        );
+        assert!(w.m[remover].unlink(&gone.to_hex(), now).unwrap());
+        w.tok[new] = Some("tok_new");
+        assert!(w.until(&gh, &[], 20, |_| line_on(&gh, gone, by).is_some()));
+        for i in 0..100 {
+            w.round(&gh, &[]);
+            assert!(
+                line_on(&gh, gone, by).is_some_and(|r| !r.yes),
+                "by the desk: {by_desk}: the yes answered the later removal in round {i}"
+            );
+            assert!(
+                w.m[remover].removed_keys().contains(&gone),
+                "by the desk: {by_desk}: the remover let it go in round {i}"
+            );
+            assert!(!w.linked(new, laptop), "by the desk: {by_desk}: round {i}");
+        }
+        assert!(
+            w.until(&gh, &[], 400, |w| w.both(new, home)),
+            "control: the new computer links with the home PC"
+        );
+        assert!(!w.linked(new, laptop) && !w.linked(laptop, new));
+    }
+
+    /// The home PC links the laptop again by a typed code and removes it again before it next reads the list: that is
+    /// a new removal, on the list unanswered, though the desk's yes answered the first one, and so it is with the home
+    /// PC's clock set back between the two. Before, the home PC wrote the second with the first's time, the same line
+    /// as the first, and the answer the desk kept answered it for good; with the clock set back, the circle named the
+    /// first removal as the newer one and the home PC wrote the first's line again.
+    #[test]
+    fn a_second_removal_before_the_remover_reads_the_list_is_a_new_one() {
+        for set_back in [false, true] {
+            second_removal(set_back);
+        }
+    }
+
+    fn second_removal(set_back: bool) {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[
+            ("tok_home", "octo"),
+            ("tok_laptop", "octo"),
+            ("tok_desk", "octo"),
+        ]);
+        let mut w = three_linked(&net, &gh, &[]);
+        let (home, laptop, desk) = (0, 1, 2);
+        let gone = w.m[laptop].key();
+        let home_key = w.m[home].key();
+        let first = w.now;
+        assert!(w.m[home].unlink(&gone.to_hex(), first).unwrap());
+        let heard = |w: &World| {
+            w.m[laptop].rejoin() == Some(Rejoin::Out) && line_on(&gh, gone, home_key).is_some()
+        };
+        assert!(w.until(&gh, &[], 200, heard), "removed, and on the list");
+        // From here the home PC reads the list no more (it still pumps): the laptop's ask goes to the desk.
+        assert!(w.m[laptop].link_by_account_again().unwrap());
+        assert!(w.until(&gh, &[home], 400, |w| w.ask_of(desk, gone).is_some()));
+        let id = w.ask_of(desk, gone).unwrap_or_default();
+        let now = w.now;
+        (w.m[desk])
+            .approve_join_by_person(&id, true, None, now)
+            .unwrap();
+        let answered =
+            |w: &World| w.both(desk, laptop) && line_on(&gh, gone, home_key).is_some_and(|r| r.yes);
+        assert!(
+            w.until(&gh, &[home], 600, answered),
+            "the desk's yes answers the first"
+        );
+        // The home PC's person links the laptop again by a code typed there, and removes it again.
+        let now = w.now;
+        let pair = w.m[home].device_code(now).unwrap();
+        let (lo, hi) = w.m.split_at_mut(1);
+        let r =
+            (hi[0].redeem_blocking(&pair.code, true, now, || lo[0].pump(now).unwrap())).unwrap();
+        assert_eq!(r["reply"], "pending", "{r}");
+        let id = w.ask_of(home, gone).unwrap_or_default();
+        (w.m[home])
+            .approve_join_by_person(&id, true, None, now)
+            .unwrap();
+        assert!(
+            w.until(&gh, &[home], 400, |w| w.both(home, laptop)),
+            "linked by hand"
+        );
+        // Past the yeses' ten minutes: only what the desk kept of its answer could answer it.
+        w.now += 11 * 60_000;
+        let now = if set_back { first - 60_000 } else { w.now };
+        assert!(w.m[home].unlink(&gone.to_hex(), now).unwrap());
+        let new = |gh: &FakeGitHub| line_on(gh, gone, home_key).filter(|r| !r.yes);
+        assert!(
+            w.until(&gh, &[], 20, |_| new(&gh).is_some()),
+            "set back: {set_back}: the second removal is on the list"
+        );
+        for i in 0..100 {
+            w.round(&gh, &[]);
+            assert!(
+                new(&gh).is_some(),
+                "set back: {set_back}: the first one's answer answered the second in round {i}"
+            );
+            assert!(
+                w.m[home].removed_keys().contains(&gone),
+                "set back: {set_back}: let go in round {i}"
+            );
+        }
+    }
+
+    /// A remover that was off writes its removal when it is back, long after the person's yes on another computer linked
+    /// the removed one again: the line is behind that link, and the laptop keeps it whatever the times say. Before, the
+    /// line's time (that of the write) was newer than the link, and the laptop dropped the link the yes made.
+    #[test]
+    fn a_removal_written_long_after_a_yes_leaves_the_link_the_yes_made() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[
+            ("tok_home", "octo"),
+            ("tok_laptop", "octo"),
+            ("tok_desk", "octo"),
+        ]);
+        let mut w = three_linked(&net, &gh, &[]);
+        let (home, laptop, desk) = (0, 1, 2);
+        let gone = w.m[laptop].key();
+        let home_key = w.m[home].key();
+        let now = w.now;
+        assert!(w.m[home].unlink(&gone.to_hex(), now).unwrap());
+        // The circle tells the others; the home PC goes off before it writes the list.
+        let heard = |w: &World| w.m[laptop].rejoin() == Some(Rejoin::Out);
+        assert!(w.until(&gh, &[home], 200, heard), "the laptop heard");
+        assert!(
+            line_on(&gh, gone, home_key).is_none(),
+            "not on the list yet"
+        );
+        assert!(w.m[laptop].link_by_account_again().unwrap());
+        for _ in 0..400 {
+            if w.ask_of(desk, gone).is_some() {
+                break;
+            }
+            w.round_off(&gh, &[home]);
+        }
+        let id = w.ask_of(desk, gone).expect("the laptop asked the desk");
+        let now = w.now;
+        (w.m[desk])
+            .approve_join_by_person(&id, true, None, now)
+            .unwrap();
+        for _ in 0..400 {
+            if w.both(desk, laptop) {
+                break;
+            }
+            w.round_off(&gh, &[home]);
+        }
+        assert!(w.both(desk, laptop), "the yes links it again");
+        w.now += 11 * 60_000;
+        let mut written = false;
+        for i in 0..100 {
+            w.round(&gh, &[]);
+            written |= line_on(&gh, gone, home_key).is_some();
+            assert!(
+                w.both(desk, laptop) && w.m[laptop].rejoin().is_none(),
+                "the laptop dropped the link the yes made, in round {i}"
+            );
+        }
+        assert!(
+            written,
+            "control: the home PC wrote its removal when it came back"
+        );
+    }
+
+    /// Two removed computers linked to each other by a code typed by hand answer neither's removal: a removed computer
+    /// answers nothing on the account's list, then or once it is back in. Before, each one's yes to the other answered
+    /// the other's removal there, and the home PC let both go; then the yes the desk said while out answered the
+    /// laptop's removal once the home PC's person let the desk back in.
+    #[test]
+    fn two_removed_computers_linked_by_hand_answer_neither_removal() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[
+            ("tok_home", "octo"),
+            ("tok_laptop", "octo"),
+            ("tok_desk", "octo"),
+        ]);
+        let mut w = three_linked(&net, &gh, &[]);
+        let (home, laptop, desk) = (0, 1, 2);
+        let (gone, desk_key, home_key) = (w.m[laptop].key(), w.m[desk].key(), w.m[home].key());
+        let now = w.now;
+        assert!(w.m[home].unlink(&gone.to_hex(), now).unwrap());
+        assert!(w.m[home].unlink(&desk_key.to_hex(), now).unwrap());
+        let out = |w: &World, i: usize, k: KeyId| {
+            w.m[i].rejoin() == Some(Rejoin::Out) && line_on(&gh, k, home_key).is_some()
+        };
+        let heard = |w: &World| out(w, laptop, gone) && out(w, desk, desk_key);
+        assert!(
+            w.until(&gh, &[], 300, heard),
+            "both removed, and on the list"
+        );
+        // The desk shows a code, the laptop's person types it, and the person says yes on both.
+        let now = w.now;
+        let pair = w.m[desk].device_code(now).unwrap();
+        let (lo, hi) = w.m.split_at_mut(2);
+        let r =
+            (lo[1].redeem_blocking(&pair.code, true, now, || hi[0].pump(now).unwrap())).unwrap();
+        assert_eq!(r["reply"], "pending", "{r}");
+        let id = w.ask_of(desk, gone).unwrap_or_default();
+        (w.m[desk])
+            .approve_join_by_person(&id, true, None, now)
+            .unwrap();
+        let held = |w: &World| {
+            (w.m[laptop].device_list().confirm.iter()).any(|c| c.request == desk_key.to_hex())
+        };
+        assert!(
+            w.until(&gh, &[], 200, held),
+            "the desk's yes waits on the laptop"
+        );
+        let now = w.now;
+        (w.m[laptop])
+            .confirm_pairing_by_person(&desk_key.to_hex(), true, now)
+            .unwrap();
+        assert!(
+            w.until(&gh, &[], 200, |w| w.both(desk, laptop)),
+            "linked by hand"
+        );
+        for i in 0..100 {
+            w.round(&gh, &[]);
+            for k in [gone, desk_key] {
+                assert!(
+                    line_on(&gh, k, home_key).is_some_and(|r| !r.yes),
+                    "a removed computer answered another's removal in round {i}"
+                );
+                assert!(w.m[home].removed_keys().contains(&k), "let go in round {i}");
+            }
+        }
+        // The home PC's person links the desk again by a code typed there: the desk is back in.
+        w.by_hand(home, desk);
+        let back = |w: &World| w.both(home, desk) && line_on(&gh, desk_key, home_key).is_none();
+        assert!(w.until(&gh, &[], 400, back), "control: the desk is back in");
+        for i in 0..100 {
+            w.round(&gh, &[]);
+            assert!(
+                line_on(&gh, gone, home_key).is_some_and(|r| !r.yes),
+                "the yes the desk said while out answered the laptop's removal in round {i}"
+            );
+            assert!(
+                w.m[home].removed_keys().contains(&gone),
+                "let go in round {i}"
+            );
+        }
+    }
+
+    /// A computer that is out writes no removal on the account's list: the laptop removed the desk while it read no
+    /// list, the person's yes on the home PC let the desk back in, and the home PC then removed the laptop. Back on the
+    /// list and out, the laptop writes nothing, and the desk stays in. Before, it wrote its old removal of the desk with
+    /// no entries, which the desk could place nowhere, and the desk put itself out.
+    #[test]
+    fn a_computer_that_is_out_writes_no_removal() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[
+            ("tok_home", "octo"),
+            ("tok_laptop", "octo"),
+            ("tok_desk", "octo"),
+        ]);
+        let mut w = three_linked(&net, &gh, &[]);
+        let (home, laptop, desk) = (0, 1, 2);
+        let (gone, desk_key, laptop_key) = (w.m[laptop].key(), w.m[desk].key(), w.m[laptop].key());
+        // From here the laptop reads no list until it is out.
+        let now = w.now;
+        assert!(w.m[laptop].unlink(&desk_key.to_hex(), now).unwrap());
+        let heard = |w: &World| w.m[desk].rejoin() == Some(Rejoin::Out);
+        assert!(w.until(&gh, &[laptop], 200, heard), "the desk heard");
+        assert!(w.m[desk].link_by_account_again().unwrap());
+        let asked = |w: &World| w.ask_of(home, desk_key).is_some();
+        assert!(
+            w.until(&gh, &[laptop], 400, asked),
+            "the desk asked the home PC"
+        );
+        let id = w.ask_of(home, desk_key).unwrap_or_default();
+        let now = w.now;
+        (w.m[home])
+            .approve_join_by_person(&id, true, None, now)
+            .unwrap();
+        let back = |w: &World| w.both(home, desk) && w.m[desk].rejoin().is_none();
+        assert!(
+            w.until(&gh, &[laptop], 400, back),
+            "the yes lets the desk back in"
+        );
+        let now = w.now;
+        assert!(w.m[home].unlink(&gone.to_hex(), now).unwrap());
+        let out = |w: &World| w.m[laptop].rejoin() == Some(Rejoin::Out);
+        assert!(w.until(&gh, &[laptop], 200, out), "the laptop is out");
+        for i in 0..100 {
+            w.round(&gh, &[]);
+            assert!(
+                line_on(&gh, desk_key, laptop_key).is_none(),
+                "the laptop, out, wrote its removal of the desk in round {i}"
+            );
+            assert!(
+                w.both(home, desk) && w.m[desk].rejoin().is_none(),
+                "the desk put itself out in round {i}"
+            );
+        }
+        let home_key = w.m[home].key();
+        assert!(
+            line_on(&gh, gone, home_key).is_some(),
+            "control: the home PC's removal is on the list"
+        );
+    }
+
+    /// Remove, ask again, yes, in a row: the home PC's line goes on the list only once the laptop's ask is made, so the
+    /// laptop first reads it while the ask waits, and the desk's yes links it. Neither the step on the list kept from
+    /// the round that took the yes, nor a fresh read before the desk's answer is on the list and before the circle has
+    /// come, puts it out again. Before, either one did. Control: a removal made after the yes still puts it out
+    /// ([`a_yes_answers_no_removal_made_after_it`]).
+    #[test]
+    fn a_computer_a_yes_just_linked_is_not_put_out_by_the_removal_before_it() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[
+            ("tok_home", "octo"),
+            ("tok_laptop", "octo"),
+            ("tok_desk", "octo"),
+        ]);
+        let mut w = three_linked(&net, &gh, &[]);
+        let (home, laptop, desk) = (0, 1, 2);
+        let (gone, home_key) = (w.m[laptop].key(), w.m[home].key());
+        let now = w.now;
+        assert!(w.m[home].unlink(&gone.to_hex(), now).unwrap());
+        // The home PC reads no list until the laptop's ask is made.
+        let heard = |w: &World| w.m[laptop].rejoin() == Some(Rejoin::Out);
+        assert!(w.until(&gh, &[home], 200, heard), "the laptop heard");
+        assert!(w.m[laptop].link_by_account_again().unwrap());
+        let asked = |w: &World| {
+            w.m[laptop].rejoin() == Some(Rejoin::Asked) && w.ask_of(desk, gone).is_some()
+        };
+        assert!(w.until(&gh, &[home], 400, asked), "asked");
+        assert!(
+            line_on(&gh, gone, home_key).is_none(),
+            "control: not on the list yet"
+        );
+        let on = |_: &World| line_on(&gh, gone, home_key).is_some();
+        assert!(
+            w.until(&gh, &[laptop, desk], 4, on),
+            "the home PC writes it"
+        );
+        w.round(&gh, &[]);
+        assert_eq!(
+            w.m[laptop].rejoin(),
+            Some(Rejoin::Asked),
+            "read while it asks"
+        );
+        let id = w.ask_of(desk, gone).unwrap_or_default();
+        let now = w.now;
+        (w.m[desk])
+            .approve_join_by_person(&id, true, None, now)
+            .unwrap();
+        // From here the home PC and the desk read no list (the line stays as it is), and the laptop runs its own
+        // background round.
+        let mut lp = Looper {
+            linker: std::mem::take(&mut w.l[laptop]),
+            ..Looper::default()
+        };
+        let pass = |w: &mut World, lp: &mut Looper| {
+            let now = w.now;
+            let m = &mut w.m[laptop];
+            let tok = || Some("tok_laptop".to_string());
+            lp.pass(&gh, &tok, &gone.to_hex(), now, |l, b, fresh| {
+                l.step_read(m, b, fresh, now)
+            })
+        };
+        let mut took = false;
+        for _ in 0..400 {
+            w.now += BUSY_MS;
+            pass(&mut w, &mut lp);
+            if w.m[laptop].rejoin().is_none() {
+                took = true;
+                break;
+            }
+            w.round(&gh, &[home, laptop, desk]);
+        }
+        assert!(took && w.direct(laptop, desk), "the yes links it");
+        let linked = |w: &World| w.direct(laptop, desk) && w.m[laptop].rejoin().is_none();
+        w.now += BUSY_MS;
+        assert!(
+            pass(&mut w, &mut lp).is_none(),
+            "control: a step on the kept list"
+        );
+        assert!(linked(&w), "the step on the kept list put it out");
+        w.now += ROUND_MS;
+        assert!(pass(&mut w, &mut lp).is_some(), "control: a fresh read");
+        assert!(
+            w.m[laptop].social.circle().is_none()
+                && line_on(&gh, gone, home_key).is_some_and(|r| !r.yes),
+            "control: before the circle and the answer"
+        );
+        assert!(linked(&w), "a fresh read before the answer put it out");
+        w.l[laptop] = std::mem::take(&mut lp.linker);
+        for i in 0..100 {
+            w.round(&gh, &[]);
+            assert!(linked(&w), "put out in round {i}");
+        }
+        assert!(
+            !w.m[home].removed_keys().contains(&gone),
+            "the desk's yes answers the removal"
+        );
+    }
+
+    /// Only the person's yes to a computer link answers a removal: a yes on the desk to the removed laptop's ask to be a
+    /// friend, on the home PC to its ask to link as a server over SSH, or on the desk to the server link the laptop
+    /// offers (held there, then said again with nothing held) answers none, and the home PC holds it. Before, a yes to
+    /// any ask from the key answered it, a server's link let the removal go on the computer that made it, and a confirm
+    /// answered whatever it confirmed. An ask to join a chat or a team of the person's own is refused before any yes (the
+    /// laptop's person is in it already), so it is not here. Control: the yes on the desk to its ask to link again
+    /// answers it.
+    #[test]
+    fn only_a_yes_to_a_computer_link_answers_a_removal() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[
+            ("tok_home", "octo"),
+            ("tok_laptop", "octo"),
+            ("tok_desk", "octo"),
+        ]);
+        let mut w = three_linked(&net, &gh, &[]);
+        let (home, laptop, desk) = (0, 1, 2);
+        let (gone, home_key) = (w.m[laptop].key(), w.m[home].key());
+        let now = w.now;
+        assert!(w.m[home].unlink(&gone.to_hex(), now).unwrap());
+        let heard = |w: &World| {
+            w.m[laptop].rejoin() == Some(Rejoin::Out) && line_on(&gh, gone, home_key).is_some()
+        };
+        assert!(w.until(&gh, &[], 200, heard), "removed, and on the list");
+        // Each ask, and the computer whose person says yes to it; the server's last, on the home PC, after the control
+        // (that link ends the laptop's own word that it was removed, so it would ask nothing more).
+        let says = |w: &mut World, at: usize, kind: &str, into: &Value| {
+            let now = w.now;
+            let made = (w.m[at].create_invite(kind, Some(into.clone()), false, None, now)).unwrap();
+            let code = made["code"].as_str().unwrap_or_default().to_string();
+            let (lo, hi) = w.m.split_at_mut(laptop + 1);
+            let (h, l) = lo.split_at_mut(laptop);
+            let maker = if at == home { &mut h[0] } else { &mut hi[0] };
+            let r = (l[0].redeem_blocking(&code, true, now, || maker.pump(now).unwrap())).unwrap();
+            assert_eq!(r["reply"], "pending", "{into}: {r}");
+            let id = w.ask_of(at, gone).unwrap_or_else(|| gone.to_hex());
+            let said = (w.m[at]).approve_join_by_person(&id, true, None, now);
+            assert!(said.is_ok(), "{into}: {said:?}");
+        };
+        let holds = |w: &mut World, into: &Value| {
+            for i in 0..50 {
+                w.round(&gh, &[]);
+                assert!(
+                    line_on(&gh, gone, home_key).is_some_and(|r| !r.yes),
+                    "{into}: the yes answered the removal in round {i}"
+                );
+                assert!(
+                    w.m[home].removed_keys().contains(&gone),
+                    "{into}: let go in round {i}"
+                );
+            }
+        };
+        says(&mut w, desk, "friend", &Value::Null);
+        holds(&mut w, &Value::Null);
+        assert!(w.m[laptop].link_by_account_again().unwrap());
+        assert!(w.until(&gh, &[home], 400, |w| w.ask_of(desk, gone).is_some()));
+        let id = w.ask_of(desk, gone).unwrap_or_default();
+        let now = w.now;
+        (w.m[desk])
+            .approve_join_by_person(&id, true, None, now)
+            .unwrap();
+        let let_go = |w: &World| !w.m[home].removed_keys().contains(&gone);
+        assert!(
+            w.until(&gh, &[], 400, let_go),
+            "control: the yes to its link answers it"
+        );
+        // Removed again, and a yes on the home PC to its ask to link as a server.
+        let now = w.now;
+        assert!(w.m[home].unlink(&gone.to_hex(), now).unwrap());
+        assert!(
+            w.until(&gh, &[], 200, heard),
+            "removed again, and on the list"
+        );
+        let server = json!({ "into": "device", "kind": "remote" });
+        says(&mut w, home, "invitation", &server);
+        holds(&mut w, &server);
+        // The laptop offers a server link; the desk's person types its code, the laptop's says yes, and the desk's
+        // person says yes to the link held there, then again with nothing held.
+        let now = w.now;
+        let made =
+            (w.m[laptop].create_invite("invitation", Some(server.clone()), false, None, now))
+                .unwrap();
+        let code = made["code"].as_str().unwrap_or_default().to_string();
+        let (lo, hi) = w.m.split_at_mut(desk);
+        let r =
+            (hi[0].redeem_blocking(&code, true, now, || lo[laptop].pump(now).unwrap())).unwrap();
+        assert_eq!(r["reply"], "pending", "{r}");
+        let id = w.ask_of(laptop, w.m[desk].key()).unwrap_or_default();
+        (w.m[laptop])
+            .approve_join_by_person(&id, true, None, now)
+            .unwrap();
+        let held = |w: &World| {
+            (w.m[desk].device_list().confirm.iter()).any(|c| c.request == gone.to_hex())
+        };
+        assert!(
+            w.until(&gh, &[], 200, held),
+            "the laptop's yes waits on the desk"
+        );
+        for again in [false, true] {
+            let now = w.now;
+            (w.m[desk])
+                .confirm_pairing_by_person(&gone.to_hex(), true, now)
+                .unwrap();
+            holds(&mut w, &json!({ "confirmed": "server", "again": again }));
+        }
+    }
+
+    /// An ask to link again that ended (the home PC's person said no, or nobody answered in the code's life) is not
+    /// said to wait: the laptop is back to removed, where its row offers the ask again, and that ask reaches the home
+    /// PC, whose yes links it. Before, it said its ask waited for good, with nothing to press. Control: while the ask
+    /// is held, it still says it waits.
+    #[test]
+    fn an_ask_to_link_again_that_ended_is_offered_again() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_home", "octo"), ("tok_laptop", "octo")]);
+        let mut w = World::new(
+            &net,
+            &[
+                ("Home PC", Some("tok_home")),
+                ("Laptop", Some("tok_laptop")),
+            ],
+        );
+        let (home, laptop) = (0, 1);
+        assert!(w.until(&gh, &[], 2000, |w| w.both(home, laptop)), "linked");
+        let gone = w.m[laptop].key();
+        let now = w.now;
+        assert!(w.m[home].unlink(&gone.to_hex(), now).unwrap());
+        let out = |w: &World| w.m[laptop].rejoin() == Some(Rejoin::Out);
+        assert!(w.until(&gh, &[], 200, out));
+        for refused in [true, false] {
+            assert!(w.m[laptop].link_by_account_again().unwrap());
+            let asked = |w: &World| {
+                w.ask_of(home, gone).is_some() && w.m[laptop].rejoin() == Some(Rejoin::Asked)
+            };
+            assert!(w.until(&gh, &[], 400, asked), "refused: {refused}: asked");
+            for i in 0..20 {
+                w.round(&gh, &[]);
+                let state = w.m[laptop].rejoin();
+                assert_eq!(state, Some(Rejoin::Asked), "control: held, round {i}");
+            }
+            let now = w.now;
+            match refused {
+                true => {
+                    let id = w.ask_of(home, gone).unwrap_or_default();
+                    (w.m[home].approve_join_by_person(&id, false, None, now)).unwrap();
+                }
+                false => w.now += seq_peer::codes::DEVICE_TTL_MS,
+            }
+            assert!(
+                w.until(&gh, &[], 100, out),
+                "refused: {refused}: the laptop still says its ask waits"
+            );
+        }
+        // Signed out of GitHub while the ask waits: no list is read, and the code's life ends it all the same.
+        assert!(w.m[laptop].link_by_account_again().unwrap());
+        let asked = |w: &World| {
+            w.ask_of(home, gone).is_some() && w.m[laptop].rejoin() == Some(Rejoin::Asked)
+        };
+        assert!(w.until(&gh, &[], 400, asked), "signed out: asked");
+        w.tok[laptop] = None;
+        w.now += seq_peer::codes::DEVICE_TTL_MS;
+        assert!(
+            w.until(&gh, &[], 4, out),
+            "signed out: the laptop still says its ask waits"
+        );
+        w.tok[laptop] = Some("tok_laptop");
+        // What the row's ask does: the ask reaches the home PC, and its yes links.
+        assert!(w.m[laptop].link_by_account_again().unwrap());
+        assert!(w.until(&gh, &[], 400, |w| w.ask_of(home, gone).is_some()));
+        let id = w.ask_of(home, gone).unwrap_or_default();
+        let now = w.now;
+        (w.m[home])
+            .approve_join_by_person(&id, true, None, now)
+            .unwrap();
+        assert!(
+            w.until(&gh, &[], 400, |w| w.both(home, laptop)),
+            "the yes links it"
+        );
+    }
+
+    /// A list kept from an earlier read is never written back: the desk, busy with a code of its own, read the list
+    /// before the home PC wrote a removal on it, and its own line changes on the kept list; the removal is still on the
+    /// list after the desk's pass, and for 100 rounds with the home PC off. Before, the desk wrote its older copy over
+    /// the removal. Control: a change on a list read in the pass is written as before.
+    #[test]
+    fn a_list_kept_from_an_earlier_read_is_never_written() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[
+            ("tok_home", "octo"),
+            ("tok_laptop", "octo"),
+            ("tok_desk", "octo"),
+        ]);
+        let mut w = three_linked(&net, &gh, &[]);
+        let (home, laptop, desk) = (0, 1, 2);
+        let (gone, home_key, desk_hex) =
+            (w.m[laptop].key(), w.m[home].key(), w.m[desk].key().to_hex());
+        let mut lp = Looper {
+            linker: std::mem::take(&mut w.l[desk]),
+            ..Looper::default()
+        };
+        // A code of the desk's that ends in a second keeps it busy: it steps on the list it read. Its own line is off
+        // the list, so its first pass changes the list.
+        let mut r = fetch(&gh, "tok_desk").unwrap();
+        r.board.devices.retain(|e| e.key != desk_hex);
+        let other = seq_peer::id::Identity::from_seed(&[9; 32]).key().to_hex();
+        r.board.invites.push(Invite {
+            from: desk_hex.clone(),
+            to: other,
+            code: "code".into(),
+            expires_at: w.now + 1_000,
+        });
+        store(&gh, "tok_desk", &mut r).unwrap();
+        let writes = |gh: &FakeGitHub| {
+            (gh.calls.lock().unwrap().iter())
+                .filter(|c| c.starts_with("PATCH"))
+                .count()
+        };
+        let pass = |w: &mut World, lp: &mut Looper| {
+            let now = w.now;
+            let m = &mut w.m[desk];
+            let tok = || Some("tok_desk".to_string());
+            lp.pass(&gh, &tok, &desk_hex, now, |l, b, fresh| {
+                l.step_read(m, b, fresh, now)
+            })
+        };
+        let before = writes(&gh);
+        assert!(pass(&mut w, &mut lp).is_some(), "a pass that read the list");
+        assert_eq!(
+            writes(&gh),
+            before + 1,
+            "control: its change on a fresh read is written"
+        );
+        assert!(lp.busy, "busy with its code");
+        w.now += 1_000;
+        let now = w.now;
+        assert!(w.m[home].unlink(&gone.to_hex(), now).unwrap());
+        let mut r = fetch(&gh, "tok_home").unwrap();
+        assert!(w.l[home].step(&mut w.m[home], &mut r.board, now).unwrap());
+        store(&gh, "tok_home", &mut r).unwrap();
+        assert!(
+            line_on(&gh, gone, home_key).is_some(),
+            "the removal is on the list"
+        );
+        w.now += 1_000;
+        assert!(
+            pass(&mut w, &mut lp).is_none(),
+            "a pass on the list it kept"
+        );
+        assert!(
+            line_on(&gh, gone, home_key).is_some(),
+            "the desk wrote its older copy over the removal"
+        );
+        let mut due = w.now;
+        for i in 0..100 {
+            w.round_off(&gh, &[home, desk]);
+            if w.now >= due {
+                pass(&mut w, &mut lp);
+                due = w.now + lp.wait();
+            }
+            let now = w.now;
+            w.m[desk].pump(now).unwrap();
+            assert!(line_on(&gh, gone, home_key).is_some(), "lost in round {i}");
+        }
+    }
+
+    /// A list that is there but does not read is left as it is: the round ends, nothing is written over it and nothing
+    /// links on it. Before, it read as an empty list and was written back as one. Control: with no list yet, a round
+    /// makes one.
+    #[test]
+    fn a_list_that_does_not_read_is_left_as_it_is() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_0", "octo"), ("tok_1", "octo"), ("tok_ana", "ana")]);
+        let bad = "{\"devices\": [";
+        gh.gists.lock().unwrap().push(fake::FakeGist {
+            id: "g1".into(),
+            owner: "octo".into(),
+            public: false,
+            files: [(GIST_FILE.to_string(), bad.to_string())].into(),
+        });
+        let mut m = [machine(&net, "Home PC"), machine(&net, "Desk PC")];
+        let mut loops = [Looper::default(), Looper::default()];
+        let mut now = T0;
+        for _ in 0..30 {
+            now += ROUND_MS;
+            for (i, tok) in ["tok_0", "tok_1"].into_iter().enumerate() {
+                let me = m[i].key().to_hex();
+                let mi = &mut m[i];
+                let read = loops[i].pass(&gh, &|| Some(tok.into()), &me, now, |l, b, fresh| {
+                    l.step_read(mi, b, fresh, now)
+                });
+                assert!(read.is_none(), "a round on a list that does not read");
+            }
+            for x in m.iter_mut() {
+                x.pump(now).unwrap();
+            }
+        }
+        assert_eq!(
+            gh.gists_of("octo"),
+            vec![(false, bad.to_string())],
+            "written over"
+        );
+        assert!(m[0].social.devices().is_empty() && m[1].social.devices().is_empty());
+        let mut ana = machine(&net, "Studio Mac");
+        let me = ana.key().to_hex();
+        let read =
+            Looper::default().pass(&gh, &|| Some("tok_ana".into()), &me, now, |l, b, fresh| {
+                l.step_read(&mut ana, b, fresh, now)
+            });
+        assert!(read.is_some());
+        assert_eq!(
+            gh.gists_of("ana").len(),
+            1,
+            "control: a list is made where there was none"
+        );
+    }
+
+    /// The account's list of removals is read with at most [`MAX_REMOVALS`] lines, the newest written, and with no line
+    /// whose keys are not keys. Control: a list under the cap reads whole.
+    #[test]
+    fn the_list_of_removals_reads_its_newest_lines_up_to_its_cap() {
+        let key = |i: u8| seq_peer::id::Identity::from_seed(&[i; 32]).key().to_hex();
+        let line = |i: u8| RemovalLine {
+            key: key(i),
+            by: key(255),
+            at: i64::from(i),
+            adds: vec![],
+            yes: false,
+        };
+        let read = |removed: Vec<RemovalLine>| {
+            let b = Board {
+                removed,
+                ..Board::default()
+            };
+            let s = serde_json::to_string(&b).unwrap();
+            (serde_json::from_str::<Board>(&s).unwrap().clean()).removed
+        };
+        let few: Vec<RemovalLine> = (0..3).map(line).collect();
+        assert_eq!(read(few.clone()), few, "control: under the cap");
+        let mut many: Vec<RemovalLine> = (0..MAX_REMOVALS as u8 + 6).map(line).collect();
+        many.insert(
+            9,
+            RemovalLine {
+                key: "not a key".into(),
+                ..line(200)
+            },
+        );
+        let kept = read(many);
+        assert_eq!(kept.len(), MAX_REMOVALS);
+        assert_eq!(kept.first().map(|r| r.at), Some(6), "the oldest go");
+        assert_eq!(kept.last().map(|r| r.at), Some(MAX_REMOVALS as i64 + 5));
+        assert!(kept.iter().all(|r| KeyId::from_hex(&r.key).is_some()));
+    }
+
+    /// A computer that holds more removals than the list has room for writes up to the cap and then leaves the list
+    /// alone: the removals made once the list is full are held here, and in the circle, only. Before, it wrote every
+    /// one each round, the read cut the oldest, and the next round wrote them again.
+    #[test]
+    fn removals_past_the_list_s_cap_are_held_by_their_remover_and_the_list_comes_to_rest() {
+        use super::super::machine::NetFactory;
+        use super::super::net::Net;
+        use super::super::store::PeerDb;
+        use super::super::testing::MemVault;
+        use seq_peer::id::KeyVault as _;
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_home", "octo")]);
+        let mut w = World::new(&net, &[("Home PC", Some("tok_home"))]);
+        let key = |i: u8| seq_peer::id::Identity::from_seed(&[i; 32]).key();
+        // Removed while this computer was another build (or its circle carried them): kept in its store.
+        let hold = |w: &mut World, keys: Vec<KeyId>| {
+            let m = &mut w.m[0];
+            m.save("devices_removed", &keys).unwrap();
+            let vault = MemVault::default();
+            (vault.store(seq_peer::id::MACHINE_KEY_LABEL, &m.id.secret_seed())).unwrap();
+            let db = std::mem::replace(&mut m.db, PeerDb::memory().unwrap());
+            let n = net.clone();
+            let f: NetFactory =
+                Box::new(move |id, _| Ok(Box::new(n.join(id.key())) as Box<dyn Net>));
+            *m = Machine::with_db(db, &vault, "Rae", f, w.now).unwrap();
+            w.l[0] = Linker::default();
+        };
+        let first: Vec<KeyId> = (1..=MAX_REMOVALS as u8).map(key).collect();
+        hold(&mut w, first.clone());
+        let listed = |gh: &FakeGitHub| {
+            (gh.board_of("octo").removed.into_iter())
+                .map(|r| r.key)
+                .collect::<Vec<_>>()
+        };
+        w.round(&gh, &[]);
+        assert_eq!(
+            listed(&gh).len(),
+            MAX_REMOVALS,
+            "control: up to the cap, written"
+        );
+        let later: Vec<KeyId> = (100..106).map(key).collect();
+        hold(&mut w, [first.clone(), later.clone()].concat());
+        let writes = |gh: &FakeGitHub| {
+            (gh.calls.lock().unwrap().iter())
+                .filter(|c| c.starts_with("PATCH"))
+                .count()
+        };
+        w.round(&gh, &[]);
+        let before = writes(&gh);
+        for i in 0..20 {
+            w.round(&gh, &[]);
+            assert_eq!(writes(&gh), before, "the list was written in round {i}");
+        }
+        let on = listed(&gh);
+        assert_eq!(on.len(), MAX_REMOVALS);
+        assert!(
+            first.iter().all(|k| on.contains(&k.to_hex())),
+            "the first stay"
+        );
+        assert!(
+            later
+                .iter()
+                .all(|k| !on.contains(&k.to_hex()) && w.m[0].removed_here(k)),
+            "the later ones are held here only"
+        );
+    }
+
+    /// A computer removed while it was off never hears it, and the remover, alone after the removal, takes the circle of
+    /// a computer new to the account, which never knew the removal. The removal is on the account's list, so the new
+    /// computer holds the removed one out in either host order between them, and across a restart of each computer;
+    /// the removed one reads its own key there and says who removed it. Its ask, once its person makes it, waits for a
+    /// yes on another computer; that yes links it and takes the key off the list. Control: the remover and the new
+    /// computer link with nothing typed.
+    #[test]
+    fn a_computer_removed_while_it_was_off_stays_out_where_the_circle_never_heard() {
+        for laptop_hosts in [true, false] {
+            removed_while_off(laptop_hosts, false);
+        }
+    }
+
+    /// After the desk's yes there (which answers the home PC's removal: the desk read it on the list before), the home
+    /// PC's person links the laptop by a code typed there and removes it again before the home PC next reads the list.
+    /// The home PC took the desk's circle since its first removal; the second is a new one all the same, on the list
+    /// unanswered, and the home PC holds it. Before, it wrote the second with the first's time and stamp, the line the
+    /// desk's yes answered.
+    #[test]
+    fn a_removal_made_again_in_a_circle_taken_since_is_a_new_one() {
+        removed_while_off(true, true);
+    }
+
+    fn removed_while_off(laptop_hosts: bool, again: bool) {
+        use super::super::machine::NetFactory;
+        use super::super::net::Net;
+        use super::super::testing::MemVault;
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[
+            ("tok_home", "octo"),
+            ("tok_laptop", "octo"),
+            ("tok_desk", "octo"),
+        ]);
+        let stores: Vec<_> = (0..3)
+            .map(|_| (tempfile::tempdir().unwrap(), MemVault::default()))
+            .collect();
+        let open = |i: usize| {
+            let n = net.clone();
+            let f: NetFactory =
+                Box::new(move |id, _| Ok(Box::new(n.join(id.key())) as Box<dyn Net>));
+            let mut m = Machine::open(stores[i].0.path(), &stores[i].1, "Rae", f, T0).unwrap();
+            m.acknowledge(T0).unwrap();
+            m
+        };
+        let mut m: Vec<Machine> = (0..3).map(open).collect();
+        // The new desk has the lower key than the home PC, so it hosts their link and the home PC takes its circle;
+        // the laptop's key is below the desk's when the laptop hosts theirs.
+        let mut order: Vec<usize> = (0..3).collect();
+        order.sort_by_key(|&i| m[i].key());
+        let (laptop, desk, home) = match laptop_hosts {
+            true => (order[0], order[1], order[2]),
+            false => (order[2], order[0], order[1]),
+        };
+        for (i, name) in [
+            (home, "Home PC"),
+            (laptop, "Rae's laptop"),
+            (desk, "Desk PC"),
+        ] {
+            m[i].set_device_name(name);
+        }
+        let mut w = World {
+            m,
+            l: (0..3).map(|_| Linker::default()).collect(),
+            tok: vec![None; 3],
+            now: T0,
+        };
+        w.tok[home] = Some("tok_home");
+        w.tok[laptop] = Some("tok_laptop");
+        let what = format!("laptop hosts: {laptop_hosts}");
+        for _ in 0..2000 {
+            if w.direct(home, laptop) && w.direct(laptop, home) {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert!(w.direct(home, laptop) && w.direct(laptop, home), "{what}");
+        let gone = w.m[laptop].key();
+        // The laptop is off: the home PC removes it, and the desk signs in, new to the account.
+        let now = w.now;
+        assert!(w.m[home].unlink(&gone.to_hex(), now).unwrap());
+        w.tok[desk] = Some("tok_desk");
+        let met = |w: &World| {
+            let id = |m: &Machine| m.social.circle().map(|c| c.id().to_string());
+            w.direct(home, desk) && w.direct(desk, home) && id(&w.m[home]) == id(&w.m[desk])
+        };
+        for _ in 0..2000 {
+            if met(&w) {
+                break;
+            }
+            w.round_off(&gh, &[laptop]);
+        }
+        assert!(
+            met(&w),
+            "{what}: control: the home PC and the desk link with nothing typed"
+        );
+        let knows = (w.m[desk].social.circle()).is_some_and(|c| c.was_removed(&gone));
+        assert!(
+            !knows,
+            "{what}: the desk's circle never heard of the removal"
+        );
+        // The laptop comes back from its store; what was sent to it while it was off is gone.
+        let restart = |w: &mut World, i: usize| {
+            drop(std::mem::replace(&mut w.m[i], machine(&net, "spare")));
+            w.m[i] = open(i);
+            w.l[i] = Linker::default();
+        };
+        restart(&mut w, laptop);
+        let stays_out = |w: &mut World, when: &str| {
+            for i in 0..300 {
+                w.round(&gh, &[]);
+                assert!(
+                    !w.linked(laptop, desk) && !w.linked(desk, laptop) && !w.direct(home, laptop),
+                    "{what}, {when}: the removed laptop linked again in round {i}"
+                );
+            }
+        };
+        stays_out(&mut w, "back");
+        let said = |w: &World| {
+            let names = (w.m[laptop].device_list().ended_there.into_iter()).map(|e| e.name);
+            (names.collect::<Vec<_>>(), w.m[laptop].rejoin())
+        };
+        assert_eq!(
+            said(&w),
+            (vec!["Home PC".to_string()], Some(Rejoin::Out)),
+            "{what}: it says so"
+        );
+        for i in [home, desk, laptop] {
+            restart(&mut w, i);
+            stays_out(&mut w, "after a restart");
+        }
+        assert_eq!(
+            said(&w).1,
+            Some(Rejoin::Out),
+            "{what}: kept across its restart"
+        );
+        let lines = |gh: &FakeGitHub| {
+            let b = gh.board_of("octo");
+            (b.removed.into_iter())
+                .filter(|r| r.key == gone.to_hex())
+                .collect::<Vec<_>>()
+        };
+        let unanswered = |gh: &FakeGitHub| lines(gh).iter().any(|r| !r.yes);
+        assert!(
+            unanswered(&gh),
+            "{what}: the removal is on the account's list"
+        );
+        // Its person asks again. The home PC sits the ask out, so the desk, whose circle never heard of the removal,
+        // is the one asked: the ask waits there for the person's yes.
+        assert!(w.m[laptop].link_by_account_again().unwrap());
+        let asked = |w: &World| (w.m[desk].book.pending().iter()).any(|r| r.key == gone);
+        for _ in 0..4000 {
+            if asked(&w) {
+                break;
+            }
+            w.round(&gh, &[home]);
+        }
+        assert!(asked(&w), "{what}: the laptop asked the desk");
+        for i in 0..100 {
+            w.round(&gh, &[]);
+            assert!(
+                !w.direct(desk, laptop) && !w.direct(home, laptop),
+                "{what}: linked with no yes in round {i}"
+            );
+        }
+        let id = (w.m[desk].book.pending().iter())
+            .find(|r| r.key == gone)
+            .map(|r| r.id.clone())
+            .unwrap();
+        let now = w.now;
+        w.m[desk].approve_join(&id, true, now).unwrap();
+        // The laptop takes the yes. Then neither it nor the desk reads the list, so the answer is not there yet: the
+        // home PC hears of the laptop from its circle, which never heard of the removal, and still holds it out.
+        for _ in 0..200 {
+            if w.direct(laptop, desk) {
+                break;
+            }
+            w.round(&gh, &[home, desk]);
+        }
+        assert!(
+            w.direct(laptop, desk) && w.direct(desk, laptop),
+            "{what}: the yes links it"
+        );
+        if again {
+            w.by_hand(home, laptop);
+            let by_hand = w.until(&gh, &[home], 400, |w| w.both(home, laptop));
+            assert!(by_hand, "{what}: linked by hand");
+            let now = w.now;
+            assert!(w.m[home].unlink(&gone.to_hex(), now).unwrap());
+            let by = w.m[home].key();
+            let new = |gh: &FakeGitHub| line_on(gh, gone, by).filter(|r| !r.yes);
+            for i in 0..100 {
+                w.round(&gh, &[]);
+                assert!(
+                    new(&gh).is_some(),
+                    "{what}: the desk's yes answered the removal made after it in round {i}"
+                );
+                assert!(
+                    w.m[home].removed_keys().contains(&gone),
+                    "{what}: let go in round {i}"
+                );
+            }
+            return;
+        }
+        for i in 0..100 {
+            w.round(&gh, &[desk, laptop]);
+            assert!(
+                !w.direct(home, laptop),
+                "{what}: the home PC took it back on the circle's word in round {i}"
+            );
+        }
+        assert!(
+            w.linked(home, laptop),
+            "{what}: control: the circle told the home PC of it"
+        );
+        assert!(unanswered(&gh), "{what}: control: no answer yet");
+        for _ in 0..4000 {
+            if w.direct(home, laptop) && w.direct(laptop, home) && lines(&gh).is_empty() {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert!(
+            w.direct(home, laptop) && w.direct(laptop, home),
+            "{what}: the answer on the list lets the home PC's removal go, and the account links them"
+        );
+        assert!(lines(&gh).is_empty(), "{what}: the key is off the list");
+        for _ in 0..50 {
+            w.round(&gh, &[]);
+        }
+        assert_eq!(w.m[laptop].rejoin(), None, "{what}: linked, not out again");
+        assert!(
+            w.m[laptop].device_list().ended_there.is_empty(),
+            "{what}: the new link clears its row"
+        );
+    }
+
+    /// The whole list is one file each computer writes back, so a write from a list read before a removal drops the
+    /// removal; the computer that made it writes it again at its next read, the same removal.
+    #[test]
+    fn a_removal_a_stale_write_dropped_is_back_after_the_remover_s_next_read() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_home", "octo"), ("tok_laptop", "octo")]);
+        let mut w = World::new(
+            &net,
+            &[
+                ("Home PC", Some("tok_home")),
+                ("Rae's laptop", Some("tok_laptop")),
+            ],
+        );
+        for _ in 0..2000 {
+            if w.direct(0, 1) && w.direct(1, 0) {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert!(w.direct(0, 1) && w.direct(1, 0), "linked");
+        let mut before = fetch(&gh, "tok_laptop").unwrap();
+        let gone = w.m[1].key().to_hex();
+        let now = w.now;
+        assert!(w.m[0].unlink(&gone, now).unwrap());
+        w.round_off(&gh, &[1]);
+        let line =
+            |gh: &FakeGitHub| (gh.board_of("octo").removed.into_iter()).find(|r| r.key == gone);
+        let written = line(&gh).expect("the removal is on the list");
+        assert_eq!(written.by, w.m[0].key().to_hex());
+        store(&gh, "tok_laptop", &mut before).unwrap();
+        assert!(
+            line(&gh).is_none(),
+            "control: the older read's write dropped it"
+        );
+        w.round_off(&gh, &[1]);
+        assert_eq!(line(&gh), Some(written), "written again, the same removal");
+    }
+
+    /// A computer new to the account holds a key the list says was removed out both ways, whatever its circle knows,
+    /// while the computer that removed it is off: it uses no code that key left (a removed computer on an older build,
+    /// still in its old circle with a link, hosts and leaves one), leaves it none, and its ask waits for the person.
+    /// Control: the desk hosts their link by the lines (the laptop's says no link, and its key is the higher), and with
+    /// the removal off the list it leaves the laptop a code.
+    #[test]
+    fn a_computer_new_to_the_account_holds_a_listed_removal_out_both_ways() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[
+            ("tok_home", "octo"),
+            ("tok_laptop", "octo"),
+            ("tok_desk", "octo"),
+        ]);
+        let mut w = World::new(
+            &net,
+            &[("Home PC", Some("tok_home")), ("", None), ("", None)],
+        );
+        let home = 0;
+        let (laptop, desk) = match w.m[1].key() > w.m[2].key() {
+            true => (1, 2),
+            false => (2, 1),
+        };
+        w.m[laptop].set_device_name("Rae's laptop");
+        w.m[desk].set_device_name("Desk PC");
+        w.tok[laptop] = Some("tok_laptop");
+        for _ in 0..2000 {
+            if w.direct(home, laptop) && w.direct(laptop, home) {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert!(w.direct(home, laptop) && w.direct(laptop, home), "linked");
+        // The laptop is off; the home PC removes it, writes that on the list, and goes off too.
+        let gone = w.m[laptop].key();
+        let now = w.now;
+        assert!(w.m[home].unlink(&gone.to_hex(), now).unwrap());
+        w.round_off(&gh, &[laptop]);
+        assert!((gh.board_of("octo").removed.iter()).any(|r| r.key == gone.to_hex()));
+        // The desk signs in. The laptop comes back on a build that reads no removal on the list (its rounds are not
+        // run here): still linked as it thinks, it leaves the desk a code.
+        w.tok[desk] = Some("tok_desk");
+        w.tok[laptop] = None;
+        let desk_key = w.m[desk].key();
+        let code = w.m[laptop].device_code(w.now).unwrap();
+        let mut r = fetch(&gh, "tok_laptop").unwrap();
+        r.board.invites.push(Invite {
+            from: gone.to_hex(),
+            to: desk_key.to_hex(),
+            code: code.code,
+            expires_at: code.expires_at,
+        });
+        for e in r
+            .board
+            .devices
+            .iter_mut()
+            .filter(|e| e.key == gone.to_hex())
+        {
+            e.linked = 0;
+        }
+        store(&gh, "tok_laptop", &mut r).unwrap();
+        for i in 0..300 {
+            w.round_off(&gh, &[home]);
+            assert!(
+                !(w.m[laptop].book.pending().iter()).any(|r| r.key == desk_key),
+                "the desk used the removed laptop's code in round {i}"
+            );
+            assert!(!w.linked(desk, laptop) && !w.linked(laptop, desk));
+        }
+        assert!(
+            !(gh.board_of("octo").invites.iter()).any(|i| i.to == gone.to_hex()),
+            "the desk leaves it no code"
+        );
+        let mut b = gh.board_of("octo");
+        b.removed.retain(|r| r.key != gone.to_hex());
+        let now = w.now;
+        (Linker::default())
+            .step(&mut w.m[desk], &mut b, now)
+            .unwrap();
+        assert!(
+            (b.invites.iter()).any(|i| i.from == desk_key.to_hex() && i.to == gone.to_hex()),
+            "control: with the removal off the list, the desk leaves the laptop a code"
+        );
+        // The laptop asks on a code of the desk's anyway: the ask waits for the person.
+        w.ask_by_hand(desk, laptop);
+        for i in 0..300 {
+            w.round_off(&gh, &[home]);
+            assert!(
+                !w.linked(desk, laptop),
+                "the desk said yes with no person in round {i}"
+            );
+        }
+        assert!(
+            (w.m[desk].book.pending().iter()).any(|r| r.key == gone),
+            "the ask still waits for the person"
+        );
+    }
+
+    /// The background round reads the account's list once a round and steps on that read in between while a link is
+    /// under way. A yes, and a held yes taken, is said only in a round that read the list: another computer's line, or
+    /// a removal, may have changed since. The computers still link.
+    #[test]
+    fn the_background_round_says_yes_only_on_a_list_it_read_that_round() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_0", "octo"), ("tok_1", "octo")]);
+        let mut m = [machine(&net, "Home PC"), machine(&net, "Desk PC")];
+        let mut loops = [Looper::default(), Looper::default()];
+        let toks = ["tok_0", "tok_1"];
+        let mut due = [T0, T0 + 700];
+        let mut now = T0;
+        let mut said = vec![];
+        let linked = |m: &[Machine; 2]| {
+            let k = |i: usize| m[i].key();
+            (m[0].social.devices().iter()).any(|d| d.key == k(1))
+                && (m[1].social.devices().iter()).any(|d| d.key == k(0))
+        };
+        while now < T0 + seq_peer::codes::DEVICE_TTL_MS && !linked(&m) {
+            now += 100;
+            for i in 0..2 {
+                if now < due[i] {
+                    continue;
+                }
+                let me = m[i].key().to_hex();
+                let tok = toks[i];
+                let mi = &mut m[i];
+                let said = &mut said;
+                loops[i].pass(
+                    &gh,
+                    &|| Some(tok.to_string()),
+                    &me,
+                    now,
+                    |l, board, fresh| {
+                        let held =
+                            |m: &Machine| (m.book.pending().len(), m.device_list().confirm.len());
+                        let before = held(mi);
+                        let changed = l.step_read(mi, board, fresh, now);
+                        let after = held(mi);
+                        if after.0 < before.0 || after.1 < before.1 {
+                            said.push(fresh);
+                        }
+                        changed
+                    },
+                );
+                due[i] = now + loops[i].wait();
+            }
+            for x in m.iter_mut() {
+                x.pump(now).unwrap();
+            }
+        }
+        assert!(linked(&m), "control: the two link");
+        assert!(!said.is_empty() && said.iter().all(|f| *f), "{said:?}");
+    }
+
+    /// A removed computer whose person asks again lists the ask on its line before it uses a code: the round that turns
+    /// its line's `again` on uses none, though a code for it is on the list; the next round does.
+    #[test]
+    fn the_round_that_says_it_asks_again_uses_no_code() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_home", "octo"), ("tok_laptop", "octo")]);
+        let mut w = World::new(
+            &net,
+            &[
+                ("Home PC", Some("tok_home")),
+                ("Rae's laptop", Some("tok_laptop")),
+            ],
+        );
+        for _ in 0..2000 {
+            if w.direct(0, 1) && w.direct(1, 0) {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        let gone = w.m[1].key().to_hex();
+        let now = w.now;
+        assert!(w.m[0].unlink(&gone, now).unwrap());
+        for _ in 0..200 {
+            if w.m[1].rejoin() == Some(Rejoin::Out) {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert_eq!(w.m[1].rejoin(), Some(Rejoin::Out), "the laptop heard");
+        let code = w.m[0].device_code(w.now).unwrap();
+        let mut r = fetch(&gh, "tok_home").unwrap();
+        r.board.invites.push(Invite {
+            from: w.m[0].key().to_hex(),
+            to: gone.clone(),
+            code: code.code,
+            expires_at: code.expires_at,
+        });
+        store(&gh, "tok_home", &mut r).unwrap();
+        assert!(w.m[1].link_by_account_again().unwrap());
+        let step = |w: &mut World| {
+            w.now += 500;
+            let mut r = fetch(&gh, "tok_laptop").unwrap();
+            if w.l[1].step(&mut w.m[1], &mut r.board, w.now).unwrap() {
+                store(&gh, "tok_laptop", &mut r).unwrap();
+            }
+        };
+        step(&mut w);
+        let line = (gh.board_of("octo").devices.into_iter()).find(|e| e.key == gone);
+        assert!(line.is_some_and(|e| e.again), "its line says it asks again");
+        assert!(w.l[1].redeem.is_none(), "and that round used no code");
+        step(&mut w);
+        assert!(w.l[1].redeem.is_some(), "the next one does");
+    }
+
+    /// A list an older build wrote has no removals, and reads as before; a list with none writes none, so an older
+    /// build reads the same list it wrote.
+    #[test]
+    fn a_list_with_no_removals_reads_and_writes_as_before() {
+        let old = r#"{"devices":[],"invites":[]}"#;
+        let b: Board = serde_json::from_str(old).unwrap();
+        assert!(b.removed.is_empty());
+        assert_eq!(serde_json::to_string(&b).unwrap(), old);
     }
 
     /// Remove holds while the account still lists the computer. After the person removes a computer the account
@@ -1597,7 +4011,9 @@ mod tests {
         assert!(held(&w), "the other computer's yes waits for this person's");
         assert!(!w.linked(host, gone), "the account did not say it");
         let now = w.now;
-        w.m[host].confirm_pairing(&gone_hex, true, now).unwrap();
+        w.m[host]
+            .confirm_pairing_by_person(&gone_hex, true, now)
+            .unwrap();
         for _ in 0..50 {
             if w.linked(host, gone) && w.linked(gone, host) {
                 break;
