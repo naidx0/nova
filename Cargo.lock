@@ -5080,7 +5080,6 @@ name = "seq-sync"
 version = "0.2.2"
 dependencies = [
  "getrandom 0.4.3",
- "libc",
  "seq-peer",
  "sequence-core",
  "serde",

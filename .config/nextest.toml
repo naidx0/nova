@@ -21,5 +21,5 @@ filter = 'test(recall_at_5000_notes_holds_its_budget_and_its_time)'
 threads-required = "num-cpus"
 
 [[profile.default.overrides]]
-filter = 'test(recall_at_500_notes_holds_its_budget_and_its_time) | test(search_answers_in_under_50_ms_over_50k_messages) | test(two_hundred_notes_each_way_one_at_a_time_sync_in_under_a_second) | test(a_token_line_is_checked_within_a_time_and_a_size)'
+filter = 'test(recall_at_500_notes_holds_its_budget_and_its_time) | test(search_answers_in_under_50_ms_over_50k_messages) | test(a_token_line_is_checked_within_a_time_and_a_size)'
 threads-required = "num-cpus"
