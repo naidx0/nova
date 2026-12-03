@@ -170,6 +170,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/workspace_md.rs` | the `.sequence/WORKSPACE.md` every session worktree carries: the where-you-are card, the checkout's repo commands and the map pointer, plus the marked AGENTS.md section pointing at it; kept out of git status |
 | `crates/core/src/workspace_metrics.rs` | the workspace Metrics read: spend, runs and their outcomes, held approvals and refusals per member and per Pilot over a window |
 | `crates/core/src/workspace_policy.rs` | a workspace's admin policy: a highest-mode ceiling and allow lists for agents, plugins and connectors, enforced in the approval hub |
+| `crates/core/src/workspace_rules.rs` | a workspace's own access: a mode that only narrows its runs and the Rules card's Ask or Allow per kind of act, read once per turn |
 | `crates/core/src/workspaces.rs` | workspaces linking many projects and repos, many-to-many |
 | `crates/core/src/worktree.rs` | git worktrees for writing side threads, outside the repository |
 | `crates/core/src/writing.rs` | the prompt and answer cleaning for a model-written commit message and pull request (Settings, Source control) |

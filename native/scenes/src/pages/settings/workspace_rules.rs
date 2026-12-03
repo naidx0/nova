@@ -103,7 +103,8 @@ fn read(ws: &str, cx: &mut App) -> (Mode, WorkspaceAccess) {
     match ui(cx).real.as_ref().map(|r| r.api.clone()) {
         Some(api) => {
             let main = crate::chat::turn::mode(cx);
-            let access = api.ui_store().lock().unwrap().workspace_access(ws);
+            // A store that cannot be read shows the narrowest answer, as core fails closed.
+            let access = api.ui_store().lock().map(|s| s.workspace_access(ws)).unwrap_or(WorkspaceAccess { cap: Some(Mode::Ask), ..Default::default() });
             (main, access)
         }
         None => (Mode::Skip, cx.default_global::<Sample>().0.get(ws).cloned().unwrap_or_default()),

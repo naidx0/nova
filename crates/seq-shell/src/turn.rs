@@ -959,7 +959,7 @@ pub async fn start_turn_inner(
     }
     // The thread's workspace narrows the run to its own mode and holds its rules (Settings, Workspaces).
     {
-        let s = app.store.lock().unwrap();
+        let s = app.store.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(ws) = s.thread_workspace(thread_id).ok().flatten() {
             app.hub
                 .set_run_workspace_access(&run_id, &s.workspace_access(&ws));
