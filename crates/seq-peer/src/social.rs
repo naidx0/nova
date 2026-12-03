@@ -15,7 +15,7 @@
 //! teammates see only the chat's display name: a member's chat presence carries no activity unless everyone there may
 //! see it (`MemberSession::set_share_activity`).
 use crate::blob::BlobPersistence;
-use crate::circle::{Circle, CircleError, Mark};
+use crate::circle::{Circle, CircleError, Mark, Via};
 use crate::devblob::{DevBlob, DevBlobs, DevOut, DeviceBlob};
 use crate::id::{sha256_hex, Identity, KeyId};
 use crate::team::{Signed, Team};
@@ -671,6 +671,9 @@ pub struct Social {
     name: Option<String>,
     /// The name each linked computer last told this one.
     names: HashMap<KeyId, String>,
+    /// This computer has no screen (`seq-node`): it adds nobody by the account, and what the account added and the
+    /// person has not seen gets presence only here.
+    headless: bool,
 }
 
 impl Social {
@@ -717,7 +720,34 @@ impl Social {
             forms: HashMap::new(),
             name: None,
             names: HashMap::new(),
+            headless: false,
         })
+    }
+
+    /// This computer has no screen (`seq-node`): the circle adds it signs say so.
+    pub fn set_headless(&mut self, on: bool) {
+        self.headless = on;
+    }
+
+    pub fn is_headless(&self) -> bool {
+        self.headless
+    }
+
+    /// The computer `key` is a member the person has seen ([`Circle::is_seen`]); false with no circle.
+    pub fn is_seen(&self, key: &KeyId) -> bool {
+        self.circle.as_ref().is_some_and(|c| c.is_seen(key))
+    }
+
+    /// The person saw the computer the account added: a `Seen` of it, signed here, goes to every member online. False
+    /// when nothing changed (no member, seen already, or this computer may not say it).
+    pub fn see(&mut self, key: &KeyId, now: i64) -> bool {
+        let before = self.device_keys();
+        let id = self.id.clone();
+        if !(self.circle.as_mut()).is_some_and(|c| c.see(&id, key, now) == Ok(true)) {
+            return false;
+        }
+        self.circle_changed(before);
+        true
     }
 
     /// A team code of `host` was accepted: take that team's chain from `host` (only the chain, and only from it),
@@ -1084,6 +1114,15 @@ impl Social {
     /// named `me`, when there is none). Every member online hears the circle. A remote is linked with its expiry
     /// (30 days from the yes) and never a circle entry.
     pub fn admit_device(&mut self, d: DeviceLink, me: &str, now: i64) -> bool {
+        self.admit_device_via(d, me, Via::Pair, now)
+    }
+
+    /// [`Social::admit_device`], saying how the computer came in: the account's add of a computer with no screen is
+    /// refused (`false`, nothing linked).
+    pub fn admit_device_via(&mut self, d: DeviceLink, me: &str, via: Via, now: i64) -> bool {
+        if via == Via::Account && self.headless {
+            return false;
+        }
         if d.kind == DeviceKind::Remote {
             if self.circle.as_ref().is_some_and(|c| c.is_member(&d.key)) {
                 return false;
@@ -1103,7 +1142,7 @@ impl Social {
         let c = self
             .circle
             .get_or_insert_with(|| Circle::found(&id, me, now));
-        if c.add(&id, key, &name, now).is_err() {
+        if c.add_as(&id, key, &name, via, self.headless, now).is_err() {
             return false;
         }
         self.circle_changed(before);
@@ -3232,5 +3271,88 @@ mod tests {
         let c = m.circle().unwrap();
         assert!(c.id() == new && c.members().count() == 2, "(3) M joined");
         assert!(!c.is_member(&tk) && !m.is_device(&tk), "(3) T at M");
+    }
+
+    /// A computer with no screen adds nobody by the account: the add is refused and nothing is linked. A code typed on
+    /// it still links, and its circle entry says it was signed on a computer with no screen.
+    #[test]
+    fn a_server_adds_nobody_by_the_account_and_its_typed_code_add_says_it_has_no_screen() {
+        let new = |seed: u8, name: &str| {
+            Social::new(
+                Identity::from_seed(&[seed; 32]),
+                Profile::new(name, 1_000),
+                None,
+            )
+            .unwrap()
+        };
+        let (mut node, desk, studio) = (new(1, "Node"), new(2, "Desk PC"), new(3, "Studio Mac"));
+        node.set_headless(true);
+        assert!(node.is_headless());
+        assert!(!node.admit_device_via(
+            computer(desk.key(), "Desk PC", 1_001),
+            "Node",
+            Via::Account,
+            1_001
+        ));
+        assert!(
+            !node.is_device(&desk.key()) && node.circle().is_none(),
+            "the account's add links nothing"
+        );
+        assert!(node.admit_device(computer(studio.key(), "Studio Mac", 1_002), "Node", 1_002));
+        let c = node.circle().unwrap();
+        assert!(
+            c.is_member(&studio.key()) && c.is_seen(&studio.key()),
+            "a typed code's add stands and is seen"
+        );
+        let headless = c
+            .entries()
+            .iter()
+            .filter(|e| e.body.contains("\"headless\":true"))
+            .count();
+        assert_eq!(headless, 1, "the add says it was signed with no screen");
+
+        // Control: a computer with a screen adds by the account, and the computer it added is not yet seen.
+        let mut home = new(4, "Home");
+        assert!(home.admit_device_via(
+            computer(desk.key(), "Desk PC", 1_003),
+            "Home",
+            Via::Account,
+            1_003
+        ));
+        let c = home.circle().unwrap();
+        assert!(c.is_member(&desk.key()) && !c.is_seen(&desk.key()));
+        assert!(!c.entries().iter().any(|e| e.body.contains("\"headless\"")));
+    }
+
+    /// Seeing the computer the account added signs a `Seen` here, shares the circle and says so once.
+    #[test]
+    fn seeing_the_account_s_computer_shares_the_circle_once() {
+        let mut home = Social::new(
+            Identity::from_seed(&[1; 32]),
+            Profile::new("Home", 1_000),
+            None,
+        )
+        .unwrap();
+        let laptop = Identity::from_seed(&[2; 32]).key();
+        assert!(home.admit_device_via(
+            computer(laptop, "Laptop", 1_001),
+            "Home",
+            Via::Account,
+            1_001
+        ));
+        home.take_events();
+        assert!(!home.is_seen(&laptop));
+        assert!(home.see(&laptop, 1_002));
+        assert!(home.is_seen(&laptop));
+        assert!(home
+            .take_events()
+            .iter()
+            .any(|e| matches!(e, SocialEvent::Circle)));
+        assert!(!home.see(&laptop, 1_003), "seen already");
+        assert!(home.take_events().is_empty());
+        assert!(
+            !home.see(&Identity::from_seed(&[9; 32]).key(), 1_004),
+            "not a member"
+        );
     }
 }
