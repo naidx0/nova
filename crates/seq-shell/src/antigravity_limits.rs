@@ -123,9 +123,14 @@ pub fn keychain_for(opted: bool) -> Keychain<'static> {
 }
 
 /// The CLI's go-keyring entry, through macOS's own `security` tool (which raises the allow-access prompt). Only
-/// [`keychain_for`] hands this out; a test build never reads the real entry.
+/// [`keychain_for`] hands this out; a test build never reads the real entry (`cfg(test)` here, seq-vault's test switch
+/// for integration tests and crates downstream).
 #[cfg(not(test))]
 fn read_real_keychain() -> Option<String> {
+    // A test build of any crate (seq-vault's test switch) never reads the person's keychain.
+    if seq_vault::TEST_SWITCH {
+        return None;
+    }
     if !cfg!(target_os = "macos") {
         return None;
     }
@@ -793,6 +798,18 @@ mod tests {
                 "fn read_real_keychain() -> Option<String> {"
             ],
             "used only inside keychain_for"
+        );
+        // Outside `cfg(test)` (seq-shell's integration tests, crates downstream) a build with seq-vault's test switch
+        // refuses before it runs `security`: `cfg(not(test))` alone holds only for this crate's own unit tests.
+        let real = &body[body
+            .find("#[cfg(not(test))]\nfn read_real_keychain")
+            .expect("the real reader")..];
+        let refuse = real
+            .find("if seq_vault::TEST_SWITCH {")
+            .expect("a test-switch refusal");
+        assert!(
+            refuse < real.find("/usr/bin/security").unwrap(),
+            "the refusal comes before the keychain tool"
         );
         let shell = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         for f in std::fs::read_dir(&shell).unwrap().flatten() {

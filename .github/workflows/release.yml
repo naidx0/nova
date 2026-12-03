@@ -44,6 +44,12 @@ jobs:
         run: |
           cargo build --locked --release --target ${{ matrix.triple }} -p sequence-daemon
           cargo build --locked --release --manifest-path native/Cargo.toml --target ${{ matrix.triple }} -p sequence
+      # A shipped binary never has seq-vault's test switch (a dev-dependency feature that keeps secrets in a throwaway store).
+      - name: no test switch in the binaries
+        shell: bash
+        run: |
+          ext=""; if [ "${{ runner.os }}" = "Windows" ]; then ext=".exe"; fi
+          node scripts/test-switch-check.mjs "target/${{ matrix.triple }}/release/seqd$ext" "native/target/${{ matrix.triple }}/release/sequence$ext"
       # The app size against 24 MiB, reported only (scripts/check-footprint.mjs --app: performance
       # over size). Node is preinstalled on the macOS runner image.
       - name: App size report (macOS)
@@ -99,6 +105,8 @@ jobs:
       - name: Build (macOS)
         if: runner.os == 'macOS'
         run: cargo build --locked --release --target ${{ matrix.triple }} -p seq-shell --features peers --bin seq-node
+      - name: no test switch in seq-node
+        run: node scripts/test-switch-check.mjs "target/${{ matrix.triple }}/release/seq-node"
       - name: Pack
         shell: bash
         run: |

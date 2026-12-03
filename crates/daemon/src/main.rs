@@ -41,6 +41,13 @@ fn day() -> String {
     format!("d{}", secs / 86_400) // epoch-day key; formatting into a date is a UI concern
 }
 
+// A shipped build never has seq-vault's test switch, which keeps secrets in a throwaway store (CONTRIBUTING.md).
+#[cfg(not(debug_assertions))]
+const _: () = assert!(
+    !seq_vault::TEST_SWITCH,
+    "a release build linked seq-vault's test switch (`testing`, a dev-dependency feature)"
+);
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

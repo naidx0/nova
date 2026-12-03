@@ -139,6 +139,8 @@ objc2 = "0.6"
 enigo = { version = "0.6.1", default-features = false }
 
 [dev-dependencies]
+# Tests keep their secrets in a throwaway store, never the OS credential store (seq-vault `testing`).
+seq-vault = { path = "../seq-vault", features = ["testing"] }
 seq-providers = { path = "../seq-providers", features = ["test-support"] }
 # A paused clock (`start_paused`) for the profile removal test in browser/chrome.rs.
 tokio = { workspace = true, features = ["test-util"] }
