@@ -1,5 +1,5 @@
 # CI: every pull request to main and every push to main. The `checks` job at the end is the one to require: it is green
-# only when every job above it is. CONTRIBUTING.md lists the local commands that run the same checks.
+# only when every job above it is, windows-tests aside. CONTRIBUTING.md lists the local commands that run the same checks.
 #   changes    which of the long jobs the pull request reaches (scripts/ci-changes.mjs): the native jobs run only when
 #              it reaches what they build or read, and the two macOS jobs only when it reaches macOS-only code
 #   lint       fmt and clippy of the root workspace (Linux)
@@ -8,7 +8,8 @@
 #   rust-macos the root tests that need macOS: the browser, the keyring, the hub's asks (MACOS_TESTS)
 #   linux      the native app: build, tests with no display, and clippy (Linux)
 #   macos      the native app: build, tests and the bundle test (macOS)
-#   windows    the native app: build and tests (Windows)
+#   windows    the native app: build, and the tests type-checked (Windows)
+#   windows-tests the native tests on Windows, in two parts; `checks` does not wait for them (they cannot fail yet)
 #   secrets    the secret scan (gitleaks)
 # Only main saves a cache; a pull request restores main's. caches.yml keeps main to one target dir per family.
 # Fake binaries only (tests/fixtures): no real CLI, account or network in tests. Actions are pinned to a commit.
@@ -355,17 +356,13 @@ jobs:
           path: native/target
           key: ${{ steps.target.outputs.cache-primary-key }}
 
+  # The native app on Windows: built, and its tests type-checked. `checks` waits for this one.
   windows:
-    name: native app (Windows, ${{ matrix.part }}/2)
+    name: native app (Windows)
     needs: changes
     if: needs.changes.outputs.native == 'true'
     runs-on: windows-latest
     timeout-minutes: 35
-    # The tests split over two runners (nextest --partition); each builds, from the same cache, and runs half.
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # The build runs on a Dev Drive (ReFS, trusted, so Defender does not scan every object file), a copy of the checkout.
@@ -398,6 +395,72 @@ jobs:
       - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
         with:
           tool: cargo-nextest
+      # The app, and every test type-checked but not linked: the test binaries' link was most of this build, and the tests
+      # run in windows-tests. On main it builds them too, so the target it saves is the one windows-tests builds on.
+      - name: build (the app), type-check the tests
+        id: build
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        shell: bash
+        run: |
+          cargo build --locked --manifest-path native/Cargo.toml -p sequence
+          test -f native/target/debug/sequence.exe
+          cargo check --locked --manifest-path native/Cargo.toml --workspace --tests
+          if [ "$GITHUB_REF" = refs/heads/main ]; then cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run; fi
+          node scripts/ci-mtimes.mjs stamp native/target
+      # Only main saves, and only a target whose build finished: every pull request restores main's. The repository's
+      # caches are capped at 10 GB, and a gigabyte per pull request evicted main's own. caches.yml then deletes main's
+      # older entry of the family.
+      - name: save the target dir
+        if: always() && github.ref == 'refs/heads/main' && steps.build.outcome == 'success'
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ env.DEV_DRIVE_WORKSPACE }}/native/target
+          key: ${{ steps.target.outputs.cache-primary-key }}
+
+  # The Windows native tests, on two runners (nextest --partition), each building from main's target and running half.
+  # `checks` does not wait for them: they cannot fail their job until the Windows reds are fixed, and their reds show on
+  # the pull request.
+  windows-tests:
+    name: native app tests (Windows, ${{ matrix.part }}/2)
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # The build runs on a Dev Drive (ReFS, trusted, so Defender does not scan every object file), a copy of the checkout.
+      - uses: samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0 # v4.1.0
+        with:
+          drive-size: 25GB
+          workspace-copy: true
+          trusted-dev-drive: true
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: ${{ env.DEV_DRIVE_WORKSPACE }}/native -> target
+          cache-targets: false
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # The target dir the windows job saves on main.
+      - name: restore the target dir
+        id: target
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ env.DEV_DRIVE_WORKSPACE }}/native/target
+          key: native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}-
+            native-${{ runner.os }}-
+      - name: date the unchanged sources back
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        run: node scripts/ci-mtimes.mjs restore native/target
+      - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
+        with:
+          tool: cargo-nextest
       # One build for the app and the tests (see the macOS job).
       - name: build (the app and the test binaries)
         id: build
@@ -406,7 +469,6 @@ jobs:
         run: |
           cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run
           test -f native/target/debug/sequence.exe
-          node scripts/ci-mtimes.mjs stamp native/target
       # Windows' "Animation effects" setting is the kit's reduce motion (motion::os_reduce_motion): turn animations on, as on
       # a desktop, and check it took.
       - name: Animation effects on
@@ -426,16 +488,6 @@ jobs:
         continue-on-error: true
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
         run: cargo nextest run --locked --manifest-path native/Cargo.toml --workspace -j 4 --no-fail-fast --partition count:${{ matrix.part }}/2
-      # Only main saves, and only a target whose build finished: every pull request restores main's. The repository's
-      # caches are capped at 10 GB, and a gigabyte per pull request evicted main's own. caches.yml then deletes main's
-      # older entry of the family.
-      # Both halves build the same target: the first saves it.
-      - name: save the target dir
-        if: always() && matrix.part == 1 && github.ref == 'refs/heads/main' && steps.build.outcome == 'success'
-        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: ${{ env.DEV_DRIVE_WORKSPACE }}/native/target
-          key: ${{ steps.target.outputs.cache-primary-key }}
 
   secrets:
     name: secret scan
