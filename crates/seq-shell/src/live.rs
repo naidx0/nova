@@ -3823,7 +3823,7 @@ impl Live {
         let uid = match ev {
             AgentEvent::Error { .. } | AgentEvent::Paused { .. } => None,
             _ => {
-                let s = self.store.lock().unwrap();
+                let s = self.store.lock().map_err(|e| e.to_string())?;
                 let row = s
                     .keep_event_by(thread, ev, Some(by))
                     .map_err(|e| e.to_string())?;

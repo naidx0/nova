@@ -53,7 +53,7 @@ pub fn prepare(id: &str, cx: &mut App) {
     }
     let Ok(uid) = studio.store.sync_uid("thread", &t.to_string()) else { return };
     let copy = {
-        let s = api.store.lock().unwrap();
+        let Ok(s) = api.store.lock() else { return };
         if studio.sync_to(&s).is_err() {
             return;
         }
