@@ -152,6 +152,9 @@ pub struct DeviceState {
     /// The computers that removed this one, by the name this one knew each by: each keeps its row, saying the link
     /// ended there, until Remove here or a new link with it. Stored.
     ended: Vec<(KeyId, String)>,
+    /// Removed by another computer, how this one stands with linking by the account ([`Rejoin`]); none once it is
+    /// linked again. Stored.
+    again: Option<Rejoin>,
     /// Where each computer said it can be reached (its relay and direct addresses). The linked computers' are stored:
     /// the network forgets every address when it stops, and after both sides restart neither could dial the other.
     pub(crate) addrs: BTreeMap<KeyId, seq_peer::transport::PeerAddr>,
@@ -445,6 +448,21 @@ pub struct DeviceList {
     /// Computers that removed this one: the link has ended there. Each stays until Remove here (`devices_remove`
     /// with its key) or a new link with it.
     pub ended_there: Vec<DeviceEnded>,
+}
+
+/// A computer that another one removed, and linking by the person's GitHub account (`github_link`). It does not link by
+/// the account again on its own: only the person at it asks again, and that ask waits for a yes on another computer,
+/// since the others know its key was removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Rejoin {
+    /// It heard it was removed: it hosts, uses and answers no code by the account.
+    Out,
+    /// The person at it asked to link again (a new GitHub sign-in here, or `link` typed on a server): its line on the
+    /// account says so, and the first code it uses there makes the ask.
+    Asking,
+    /// That ask is made: it waits for a yes on another computer, and takes that yes when it comes.
+    Asked,
 }
 
 /// A computer that removed this one, by its key and the name this computer knew it by.
@@ -1570,6 +1588,7 @@ impl Machine {
         self.dev.accounts = self.db.get("device_accounts")?.unwrap_or_default();
         self.dev.removed = self.db.get("devices_removed")?.unwrap_or_default();
         self.dev.ended = self.db.get("device_ended")?.unwrap_or_default();
+        self.dev.again = self.db.get("device_rejoin")?.flatten();
         let stored: Vec<StoredParting> = self.db.get("parting")?.unwrap_or_default();
         let mut parting: Vec<(KeyId, i64, bool)> = (stored.into_iter())
             .map(|p| match p {
@@ -1807,6 +1826,10 @@ impl Machine {
         let keys = self.social.device_keys();
         self.dev.ended.retain(|(k, _)| !keys.contains(k));
         let ended = self.dev.ended.clone();
+        if !keys.is_empty() {
+            self.dev.again = None;
+        }
+        let again = self.dev.again;
         let addrs = self.linked_addrs();
         let parting = self.dev.parting.clone();
         let asks = self.dev.device_asks.clone();
@@ -1842,6 +1865,7 @@ impl Machine {
                 t.put("device_asks", &asks)?;
                 t.put("devices_removed", &removed)?;
                 t.put("device_ended", &ended)?;
+                t.put("device_rejoin", &again)?;
                 // The circle is written: no removal is left half done.
                 t.put(UNLINKING, &None::<KeyId>)
             })
@@ -1853,6 +1877,29 @@ impl Machine {
     /// The person removed `key` here (Remove, or starting again without it) and has not linked it again since.
     pub(crate) fn removed_here(&self, key: &KeyId) -> bool {
         self.dev.removed.contains(key)
+    }
+
+    /// Removed by another computer, how this one stands with linking by the account; `None` while it links as any
+    /// computer does.
+    pub fn rejoin(&self) -> Option<Rejoin> {
+        self.dev.again
+    }
+
+    /// The person at this computer asks to link again by the account: once it was removed, a new GitHub sign-in here
+    /// or `link` typed on a server. True when it was out and now asks.
+    pub fn link_by_account_again(&mut self) -> R<bool> {
+        if !matches!(self.dev.again, Some(Rejoin::Out | Rejoin::Asked)) {
+            return Ok(false);
+        }
+        self.set_rejoin(Rejoin::Asking)?;
+        Ok(true)
+    }
+
+    pub(crate) fn set_rejoin(&mut self, r: Rejoin) -> R<()> {
+        self.dev.again = Some(r);
+        let saved = self.save_devices();
+        self.emit("devices://changed", json!({}));
+        saved
     }
 
     /// The removed computers with `k` added, newest last.
@@ -2737,6 +2784,7 @@ impl Machine {
     pub(crate) fn on_ended_there(&mut self, key: KeyId, name: String) -> R<()> {
         self.dev.ended.retain(|(k, _)| *k != key);
         self.dev.ended.push((key, name));
+        self.dev.again = Some(Rejoin::Out);
         let saved = self.save_devices();
         self.emit("devices://changed", json!({}));
         saved

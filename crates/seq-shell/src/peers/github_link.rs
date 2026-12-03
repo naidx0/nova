@@ -23,6 +23,7 @@
 //! of the person's computers, and each of them then says so once, with Remove: the account is the person's circle,
 //! which is what linking by account means.
 use super::commands::{now_ms, Peers};
+use super::devices::Rejoin;
 use super::machine::{Machine, RedeemTicket, Redeemed, R};
 use seq_peer::code::Code;
 use seq_peer::codes::Target;
@@ -87,6 +88,10 @@ pub struct Entry {
     /// address dials it there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay: Option<String>,
+    /// Another computer removed this one, and the person at it asked to link again: the computers that know the removal
+    /// leave it a code, and its ask on one waits for the person's yes there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub again: bool,
 }
 
 /// A device code `from` left for `to`.
@@ -536,6 +541,10 @@ impl Linker {
         let linked = m.social.devices().len();
         let name = m.device_name();
         let relay = m.net.relay().filter(|r| relay_ok(r));
+        // Removed by another computer, this one links by the account no more until the person at it asks again; then
+        // its line says so and it only uses a code, and once that ask is made it only takes the yes.
+        let state = m.rejoin();
+        let again = state == Some(Rejoin::Asking);
         let mut changed = false;
         // "Friends can find me by my GitHub name" is the person's: the newer choice wins on every computer (a tie
         // goes to off).
@@ -553,9 +562,10 @@ impl Linker {
                 if e.name == name
                     && e.linked == linked
                     && e.relay == relay
+                    && e.again == again
                     && now - e.at < REFRESH_MS => {}
             Some(e) => {
-                (e.name, e.linked, e.at, e.relay) = (name, linked, now, relay);
+                (e.name, e.linked, e.at, e.relay, e.again) = (name, linked, now, relay, again);
                 changed = true;
             }
             None => {
@@ -565,6 +575,7 @@ impl Linker {
                     linked,
                     at: now,
                     relay,
+                    again,
                 });
                 changed = true;
             }
@@ -589,6 +600,7 @@ impl Linker {
         // The maker's yes for a listed computer's ask on a device code (one removed or blocked here before still
         // waits for its person, as `was_removed` says). A yes the machine refuses stays for the person to answer.
         let asks: Vec<(String, KeyId)> = (m.book.pending().iter())
+            .filter(|_| state.is_none())
             .filter(|r| matches!(r.target, Some(Target::Device { .. })))
             .filter(|r| !r.was_removed && !removed(m, &r.key) && listed.contains(&r.key))
             .map(|r| (r.id.clone(), r.key))
@@ -601,6 +613,7 @@ impl Linker {
         }
         // The joiner's yes for the listed computer whose yes it holds.
         let held: Vec<KeyId> = (m.device_list().confirm.iter())
+            .filter(|_| state != Some(Rejoin::Out))
             .filter_map(|c| KeyId::from_hex(&c.request))
             .filter(|k| listed.contains(k) && !removed(m, k))
             .collect();
@@ -612,17 +625,22 @@ impl Linker {
         }
         // A code for each listed computer this one has no link of its own with yet (one it knows only through the
         // circle, a server admitted it while this one was off, has none), left by the side that hosts the link: the
-        // one with more devices linked, else the lower key.
-        let mine = (board.devices.iter()).find(|e| e.key == me_hex).cloned();
+        // one with more devices linked, else the lower key. A removed computer whose person asked to link again is left
+        // a code by every one that knows the removal, and its ask waits for the person's yes there.
+        let mine = (board.devices.iter())
+            .find(|e| e.key == me_hex)
+            .filter(|_| state.is_none())
+            .cloned();
         for e in board.devices.clone() {
             let Some(mine) = &mine else { break };
             let Some(key) = KeyId::from_hex(&e.key) else {
                 continue;
             };
-            if key == me || direct(m, &e.key) || removed(m, &key) {
+            let asks_again = removed(m, &key) && e.again;
+            if key == me || direct(m, &e.key) || (removed(m, &key) && !asks_again) {
                 continue;
             }
-            let hosts = (mine.linked, &e.key) > (e.linked, &mine.key);
+            let hosts = asks_again || (mine.linked, &e.key) > (e.linked, &mine.key);
             let left = (board.invites.iter())
                 .any(|i| i.from == me_hex && i.to == e.key && i.expires_at > now + MARGIN_MS);
             if hosts && !left && board.invites.len() < MAX_INVITES {
@@ -640,11 +658,12 @@ impl Linker {
             }
         }
         // The code a listed computer left for this one: the preview, then (when its maker is that computer) the join.
-        if (self.redeem.as_ref()).is_some_and(|p| removed(m, &p.from)) {
+        let uses = matches!(state, None | Some(Rejoin::Asking));
+        if !uses || (self.redeem.as_ref()).is_some_and(|p| removed(m, &p.from)) {
             self.redeem = None;
         }
         self.drive(m, now)?;
-        if self.redeem.is_none() {
+        if uses && self.redeem.is_none() {
             let next = (board.invites.iter()).find(|i| {
                 i.to == me_hex
                     && i.expires_at > now + MARGIN_MS
@@ -658,9 +677,15 @@ impl Linker {
                 self.begin(m, i.code, from, false, now)?;
             }
         }
-        // Codes that ended, and this computer's codes for computers it has linked or the person removed, leave the list.
+        // Codes that ended, and this computer's codes for computers it has linked or the person removed (unless it asks
+        // again), leave the list; all of them once another computer removed this one.
         let before = board.invites.len();
-        let gone = |to: &str| direct(m, to) || KeyId::from_hex(to).is_some_and(|k| removed(m, &k));
+        let again_of = |to: &str| (board.devices.iter()).any(|e| e.key == to && e.again);
+        let gone = |to: &str| {
+            state.is_some()
+                || direct(m, to)
+                || KeyId::from_hex(to).is_some_and(|k| removed(m, &k) && !again_of(to))
+        };
         board
             .invites
             .retain(|i| i.expires_at > now && !(i.from == me_hex && gone(&i.to)));
@@ -719,6 +744,10 @@ impl Linker {
                 let maker = Code::parse(&code).ok().and_then(|c| m.offered_by(&c));
                 if !join && v.get("offer").is_some() && maker == Some(from) {
                     return self.begin(m, code, from, true, now);
+                }
+                // The ask of a computer whose person asked to link again is made: it waits for the yes.
+                if join && v["reply"] == "pending" && m.rejoin() == Some(Rejoin::Asking) {
+                    m.set_rejoin(Rejoin::Asked)?;
                 }
                 self.used.insert(code);
             }
@@ -1494,6 +1523,132 @@ mod tests {
             "the stranger's ask still waits for a yes"
         );
         assert!(!w.linked(host, 2) && !w.linked(2, host));
+    }
+
+    /// A computer another one removed does not link by the account again on its own: not with a computer new to the
+    /// account, which knows nothing of the removal, and not after it starts again from its store. Control: the remover,
+    /// never removed, links with the new computer with nothing typed. Once the person at the removed computer asks
+    /// again, its ask waits for a yes on another computer (they know its key was removed), and that yes links it.
+    #[test]
+    fn a_removed_computer_links_by_the_account_again_only_when_the_person_at_it_asks() {
+        use super::super::machine::NetFactory;
+        use super::super::net::Net;
+        use super::super::testing::MemVault;
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[
+            ("tok_home", "octo"),
+            ("tok_laptop", "octo"),
+            ("tok_desk", "octo"),
+        ]);
+        let (dir, vault) = (tempfile::tempdir().unwrap(), MemVault::default());
+        let open = || {
+            let n = net.clone();
+            let f: NetFactory =
+                Box::new(move |id, _| Ok(Box::new(n.join(id.key())) as Box<dyn Net>));
+            let mut m = Machine::open(dir.path(), &vault, "Rae", f, T0).unwrap();
+            m.acknowledge(T0).unwrap();
+            m.set_device_name("Rae's laptop");
+            m
+        };
+        let mut w = World::new(&net, &[("Home PC", Some("tok_home")), ("Desk PC", None)]);
+        w.m.push(open());
+        w.l.push(Linker::default());
+        w.tok.push(Some("tok_laptop"));
+        let (home, desk, laptop) = (0, 1, 2);
+        for _ in 0..2000 {
+            if w.linked(home, laptop) && w.linked(laptop, home) {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert!(w.linked(home, laptop) && w.linked(laptop, home));
+        let gone = w.m[laptop].key();
+        let now = w.now;
+        assert!(w.m[home].unlink(&gone.to_hex(), now).unwrap());
+        let ended = |w: &World| {
+            (w.m[laptop].device_list().ended_there.into_iter())
+                .map(|e| e.name)
+                .collect::<Vec<_>>()
+        };
+        for _ in 0..200 {
+            if !ended(&w).is_empty() {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert_eq!(ended(&w), ["Home PC"], "the laptop heard it was removed");
+        // The home PC stops reading the account; the desk signs in, new to it.
+        w.tok[home] = None;
+        w.tok[desk] = Some("tok_desk");
+        let stays_out = |w: &mut World, what: &str| {
+            for i in 0..400 {
+                w.round(&gh, &[]);
+                assert!(
+                    !w.linked(laptop, desk) && !w.linked(desk, laptop),
+                    "{what}: the removed laptop linked the new desk in round {i}"
+                );
+            }
+        };
+        stays_out(&mut w, "removed");
+        drop(w.m.remove(laptop));
+        w.m.push(open());
+        w.l[laptop] = Linker::default();
+        assert_eq!(w.m[laptop].key(), gone, "the same computer");
+        stays_out(&mut w, "after a restart");
+        w.tok[home] = Some("tok_home");
+        for _ in 0..4000 {
+            if w.linked(home, desk) && w.linked(desk, home) {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert!(
+            w.linked(home, desk) && w.linked(desk, home),
+            "control: the home PC and the desk link with nothing typed"
+        );
+        assert!(w.m[laptop].link_by_account_again().unwrap());
+        let asked =
+            |w: &World| (0..2).find(|&i| (w.m[i].book.pending().iter()).any(|r| r.key == gone));
+        for _ in 0..4000 {
+            if asked(&w).is_some() {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        let at = asked(&w).expect("the laptop asked one of the person's computers");
+        for i in 0..200 {
+            w.round(&gh, &[]);
+            assert!(
+                !w.linked(laptop, home) && !w.linked(laptop, desk),
+                "linked with no yes in round {i}"
+            );
+        }
+        assert_eq!(
+            (0..2)
+                .map(|i| (w.m[i].book.pending().iter())
+                    .filter(|r| r.key == gone)
+                    .count())
+                .sum::<usize>(),
+            1,
+            "one ask, waiting"
+        );
+        let id = (w.m[at].book.pending().iter())
+            .find(|r| r.key == gone)
+            .map(|r| r.id.clone())
+            .unwrap();
+        let now = w.now;
+        w.m[at].approve_join_as(&id, true, None, now).unwrap();
+        for _ in 0..4000 {
+            if w.linked(laptop, at) && w.linked(at, laptop) {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert!(
+            w.linked(laptop, at) && w.linked(at, laptop),
+            "the person's yes links it again"
+        );
+        assert_eq!(w.m[laptop].rejoin(), None);
     }
 
     /// Remove holds while the account still lists the computer. After the person removes a computer the account
