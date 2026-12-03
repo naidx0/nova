@@ -25,6 +25,8 @@ pub const COMMANDS: &[&str] = &[
 
 /// Entries one `dir_list` gives at most; `more` says the folder holds more.
 pub const DIR_MAX: usize = 500;
+/// Entries one `dir_list` looks at at most; past them `more` says there may be more.
+pub const SCAN_MAX: usize = 4 * DIR_MAX;
 /// Bytes of a file one `file_read` gives at most; `total` says how long it is.
 pub const READ_PAGE: usize = 64 * 1024;
 /// Threads one `threads_list` gives at most.
@@ -137,8 +139,9 @@ fn out(v: impl Serialize) -> Result<Value, ApiError> {
 /// One thread this computer runs.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct EnvThread {
-    /// Its portable id (`Store::sync_uid`): the same thread on every computer that holds a copy.
-    pub uid: String,
+    /// Its portable id (`Store::sync_uid`), the same thread on every computer that holds a copy, once it has one: the
+    /// device sync or an ask to run it elsewhere gives it one, a listing never does.
+    pub uid: Option<String>,
     pub title: String,
     pub agent: String,
     pub kind: String,
@@ -209,9 +212,7 @@ pub fn threads_list(store: &Store, limit: Option<usize>) -> Result<Vec<EnvThread
         {
             continue;
         }
-        let uid = store
-            .sync_uid("thread", &t.id.to_string())
-            .map_err(ApiError::invalid)?;
+        let uid = store.thread_uid(t.id).map_err(ApiError::invalid)?;
         list.push(EnvThread {
             uid,
             title: t.title,
@@ -267,7 +268,13 @@ pub fn dir_list(roots: &Roots, path: Option<&str>) -> Result<EnvDir, ApiError> {
     let read = std::fs::read_dir(&dir)
         .map_err(|_| ApiError::invalid(format!("{path} is not a folder.")))?;
     let mut entries: Vec<EnvEntry> = vec![];
-    for e in read.flatten() {
+    let mut cut = false;
+    for (i, e) in read.enumerate() {
+        if i == SCAN_MAX {
+            cut = true;
+            break;
+        }
+        let Ok(e) = e else { continue };
         let p = e.path();
         // A link is shown as what it leads to, and only when that may be shown too.
         let Some(r) = real(&p) else { continue };
@@ -281,7 +288,7 @@ pub fn dir_list(roots: &Roots, path: Option<&str>) -> Result<EnvDir, ApiError> {
         });
     }
     crate::sort::by_key(&mut entries, |e| (!e.dir, e.name.to_lowercase()));
-    let more = entries.len() > DIR_MAX;
+    let more = cut || entries.len() > DIR_MAX;
     entries.truncate(DIR_MAX);
     let parent = (dir.parent()).filter(|p| roots.shows(p).is_ok()).map(shown);
     Ok(EnvDir {
@@ -294,25 +301,42 @@ pub fn dir_list(roots: &Roots, path: Option<&str>) -> Result<EnvDir, ApiError> {
 
 /// A page of the file `path` names ([`READ_PAGE`] bytes from `offset`); only a regular file.
 pub fn file_read(roots: &Roots, path: &str, offset: usize) -> Result<EnvFile, ApiError> {
+    read_allowed(&roots.allows(path)?, path, offset)
+}
+
+/// [`file_read`] of `real`, the file `path` names, once [`Roots::allows`] passed it.
+fn read_allowed(real: &Path, path: &str, offset: usize) -> Result<EnvFile, ApiError> {
     use std::io::{Read, Seek, SeekFrom};
-    let real = roots.allows(path)?;
-    let meta = std::fs::metadata(&real)
-        .map_err(|_| ApiError::not_found(format!("{path} is not there.")))?;
+    let real = real.to_path_buf();
+    let unreadable = |e: std::io::Error| ApiError::invalid(format!("Could not read {path}: {e}"));
+    let mut f = match open_unlinked(&real) {
+        Ok(f) => f,
+        Err(_) if is_link(&real) => return Err(ApiError::refused(OUTSIDE)),
+        Err(_) => return Err(ApiError::not_found(format!("{path} is not there."))),
+    };
+    // What was opened, not the name again: a link swapped in after the check is not followed.
+    let meta = f.metadata().map_err(unreadable)?;
+    if meta.file_type().is_symlink() {
+        return Err(ApiError::refused(OUTSIDE));
+    }
     if !meta.is_file() {
         return Err(ApiError::invalid(format!("{path} is not a file.")));
     }
     let total = meta.len();
-    let mut f = std::fs::File::open(&real)
-        .map_err(|e| ApiError::invalid(format!("Could not read {path}: {e}")))?;
+    // Text or not is the file's first 8 KiB, whatever page is asked for.
+    let mut head = Vec::new();
+    f.by_ref()
+        .take(TEXT_PROBE as u64)
+        .read_to_end(&mut head)
+        .map_err(unreadable)?;
     let start = (offset as u64).min(total);
-    f.seek(SeekFrom::Start(start))
-        .map_err(|e| ApiError::invalid(format!("Could not read {path}: {e}")))?;
+    f.seek(SeekFrom::Start(start)).map_err(unreadable)?;
     // Three bytes more than a page, so a character cut at the end can be finished.
     let mut buf = Vec::new();
     f.take(READ_PAGE as u64 + 3)
         .read_to_end(&mut buf)
-        .map_err(|e| ApiError::invalid(format!("Could not read {path}: {e}")))?;
-    if buf[..buf.len().min(8192)].contains(&0) {
+        .map_err(unreadable)?;
+    if head.contains(&0) {
         return Ok(EnvFile {
             path: shown(&real),
             offset: start as usize,
@@ -338,6 +362,28 @@ pub fn file_read(roots: &Roots, path: &str, offset: usize) -> Result<EnvFile, Ap
         total,
         binary: false,
     })
+}
+
+/// The bytes from a file's start that say whether it is text: none of them is a zero byte.
+const TEXT_PROBE: usize = 8192;
+
+/// `real` opened to read, never through a link at its last part (a link there is refused on Unix and opened as the
+/// link itself on Windows, which [`read_allowed`] then refuses).
+fn open_unlinked(real: &Path) -> std::io::Result<std::fs::File> {
+    let mut o = std::fs::OpenOptions::new();
+    o.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut o, libc::O_NOFOLLOW);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::custom_flags(
+        &mut o,
+        windows::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT.0,
+    );
+    o.open(real)
+}
+
+fn is_link(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
 }
 
 /// Run one command for another of the person's computers. The store is locked only for what it holds: a folder is
