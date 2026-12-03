@@ -4660,29 +4660,52 @@ mod tests {
         assert_eq!(r.project, real_path(dir.path()));
     }
 
-    /// One linked computer opens at most so many threads here by naming the threads it asks from: past that a new one is
-    /// refused in words and nothing is kept, while a thread it has goes on and another link has room of its own.
+    /// One linked computer has at most so many threads open here for the threads it asks from: past that a new one is
+    /// refused in words and nothing is kept, while a thread it has goes on, the link's own thread is not counted, one
+    /// archived here (`shut`) or forgotten gives its place back, and another link has room of its own.
     #[test]
     fn a_link_opens_at_most_so_many_threads_here() {
         use super::super::machine::MAX_ASKED_THREADS;
+        use std::collections::BTreeSet;
         let net = MemNetwork::new();
         let mut m = machine(&net, "Home");
+        let none = BTreeSet::new();
         for i in 0..MAX_ASKED_THREADS {
             let uid = format!("u{i}");
-            m.set_thread_asked("dev-a", "claude", Some(&uid), i as i64 + 1)
+            m.set_thread_asked("dev-a", "claude", Some(&uid), i as i64 + 1, &none)
                 .unwrap();
         }
-        let why = m.asked_thread_room("dev-a").unwrap_err();
+        let why = m.asked_thread_room("dev-a", &none).unwrap_err();
         assert!(why.contains(&MAX_ASKED_THREADS.to_string()), "{why}");
         assert!(
-            m.set_thread_asked("dev-a", "claude", Some("one-more"), 999)
+            m.set_thread_asked("dev-a", "claude", Some("one-more"), 999, &none)
                 .is_err(),
             "nothing is kept past it"
         );
         assert_eq!(m.thread_asked("dev-a", "claude", Some("one-more")), None);
-        assert!(m.set_thread_asked("dev-a", "claude", Some("u3"), 4).is_ok());
-        assert!(m.set_thread_asked("dev-a", "claude", None, 1000).is_ok());
-        assert!(m.asked_thread_room("dev-b").is_ok(), "another link's room");
+        assert!(m
+            .set_thread_asked("dev-a", "claude", Some("u3"), 4, &none)
+            .is_ok());
+        assert!(m
+            .set_thread_asked("dev-a", "claude", None, 1000, &none)
+            .is_ok());
+        assert!(
+            m.asked_thread_room("dev-b", &none).is_ok(),
+            "another link's room"
+        );
+        assert!(
+            m.asked_thread_room("dev-a", &BTreeSet::from([2])).is_ok(),
+            "one archived"
+        );
+        m.forget_asked_threads("dev-a", &BTreeSet::from([1]))
+            .unwrap();
+        assert_eq!(
+            m.thread_asked("dev-a", "claude", Some("u0")),
+            None,
+            "forgotten"
+        );
+        assert!(m.asked_thread_room("dev-a", &none).is_ok(), "one forgotten");
+        assert_eq!(m.thread_asked("dev-a", "claude", None), Some(1000));
     }
 
     /// A placed ask queued on Home when Home quits runs where it was asked once Home starts again: its own thread and

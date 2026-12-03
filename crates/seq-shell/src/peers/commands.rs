@@ -848,7 +848,7 @@ pub(crate) fn share_tap(
 /// for a linked computer's thread, a thread of its own here named as it is there (`place.thread`), so each of the
 /// person's threads keeps its own conversation and session; else the chat agent's thread. Made once (in `folder`, with
 /// `provider`); a new thread for a linked computer's asking thread only while it has room
-/// ([`super::machine::MAX_ASKED_THREADS`]), else the words why not.
+/// ([`super::machine::MAX_ASKED_THREADS`] open here), else the words why not.
 pub(crate) fn run_thread(
     peers: &Peers,
     store: &Mutex<sequence_core::Store>,
@@ -861,12 +861,32 @@ pub(crate) fn run_thread(
     if let Some(t) = store.lock().ok().and_then(|s| guest_thread(&s, chat)) {
         return Ok(t);
     }
+    // The threads that computer opened here as they are now: one deleted here is forgotten (its place back, and a new
+    // thread if its asking thread asks again), and one archived here gives its place back.
+    let mut shut = std::collections::BTreeSet::new();
+    if asked.is_some() {
+        let mine = peers.with(|m| Ok(m.asked_threads(chat)))?;
+        let mut gone = std::collections::BTreeSet::new();
+        {
+            let s = store.lock().unwrap();
+            for t in mine {
+                match s.thread(t).map_err(|e| e.to_string())? {
+                    None => gone.insert(t),
+                    Some(row) if row.archived => shut.insert(t),
+                    Some(_) => false,
+                };
+            }
+        }
+        if !gone.is_empty() {
+            peers.with(|m| m.forget_asked_threads(chat, &gone))?;
+        }
+    }
     if let Ok(Some(t)) = peers.with(|m| Ok(m.thread_asked(chat, agent, asked))) {
         return Ok(t);
     }
     // A thread it asks from that is new here: only while that computer has room for one more.
     if asked.is_some() {
-        peers.with(|m| m.asked_thread_room(chat))?;
+        peers.with(|m| m.asked_thread_room(chat, &shut))?;
     }
     let title = match (asked, req.place.title.as_deref()) {
         (Some(_), Some(title)) => title.to_string(),
@@ -879,7 +899,11 @@ pub(crate) fn run_thread(
     let t = (store.lock().unwrap())
         .create_thread_as(&title, provider, None, "member", Some(&folder))
         .map_err(|_| "no thread for the run".to_string())?;
-    let _ = peers.with(|m| m.set_thread_asked(chat, agent, asked, t));
+    // Not kept, the thread goes again: another ask may have taken the last place meanwhile.
+    if let Err(why) = peers.with(|m| m.set_thread_asked(chat, agent, asked, t, &shut)) {
+        let _ = store.lock().unwrap().discard_thread(t);
+        return Err(why);
+    }
     Ok(t)
 }
 
@@ -2283,6 +2307,88 @@ mod tests {
         let n = p.with(|m| Ok(m.notice())).unwrap();
         assert_eq!(n["text"], seq_peer::RISK_NOTICE);
         assert_eq!(n["given"], Value::Null);
+    }
+
+    /// One linked computer has at most so many threads open here for the threads it asks from. Past that a new asking
+    /// thread is refused in words that say what to do and nothing is made; one deleted here gives its place back, and so
+    /// does one archived here; a known asking thread still runs; another link has room of its own.
+    #[test]
+    fn a_link_has_at_most_so_many_threads_open_here() {
+        use super::super::machine::MAX_ASKED_THREADS;
+        let net = super::super::net::MemNetwork::new();
+        let factory: super::super::machine::NetFactory = Box::new(move |id, _| {
+            Ok(Box::new(net.join(id.key())) as Box<dyn super::super::net::Net>)
+        });
+        let m = Machine::with_db(
+            super::super::store::PeerDb::memory().unwrap(),
+            &super::super::testing::MemVault::default(),
+            "Home",
+            factory,
+            1,
+        )
+        .unwrap();
+        let peers: Peers = Arc::new(PeersApp::on(m));
+        let store = Mutex::new(sequence_core::Store::memory_db().unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        let from = |chat: &str, uid: &str| RunRequest {
+            chat_id: chat.into(),
+            run: format!("r-{uid}"),
+            provider: "claude".into(),
+            pilot: None,
+            prompt: seq_peer::PeerPrompt {
+                chat_id: chat.into(),
+                message_id: format!("m-{uid}"),
+                agent: "claude".into(),
+                from: "bo".into(),
+                from_name: "Bo".into(),
+                from_key: seq_peer::id::Identity::from_seed(&[2; 32]).key(),
+                billed_to: "bo".into(),
+                text: "hi".into(),
+                hops: 0,
+                own: true,
+                chain: vec!["bo".into()],
+                origin_unknown: false,
+                root_run: String::new(),
+                settings: RunSettings::default(),
+            },
+            project: Some(dir.path().to_path_buf()),
+            place: seq_peer::social::DevicePlace {
+                thread: Some(uid.into()),
+                title: Some(uid.into()),
+                folder: None,
+            },
+            fetch: FetchConfig::default(),
+            hosted: true,
+        };
+        let open = |chat: &str, uid: &str| {
+            run_thread(&peers, &store, &from(chat, uid), "claude", dir.path())
+        };
+        let count = || store.lock().unwrap().threads().unwrap().len();
+        let threads: Vec<i64> = (0..MAX_ASKED_THREADS)
+            .map(|i| open("dev-a", &format!("u{i}")).unwrap())
+            .collect();
+        assert!(open("dev-a", "one-more").is_err(), "full");
+        assert_eq!(count(), MAX_ASKED_THREADS, "nothing made past it");
+        store.lock().unwrap().discard_thread(threads[0]).unwrap();
+        let more = open("dev-a", "one-more").expect("a deleted thread gives its place back");
+        let why = open("dev-a", "two-more").unwrap_err();
+        assert!(why.contains(&MAX_ASKED_THREADS.to_string()), "{why}");
+        assert!(why.contains("Archive or delete one of them there"), "{why}");
+        (store.lock().unwrap())
+            .set_archived(threads[1], true, sequence_core::store::ArchiveSource::Menu)
+            .unwrap();
+        assert!(
+            open("dev-a", "two-more").is_ok(),
+            "an archived thread gives its place back"
+        );
+        assert_eq!(open("dev-a", "three-more").unwrap_err(), why, "full again");
+        assert_eq!(
+            open("dev-a", "u3"),
+            Ok(threads[3]),
+            "a known asking thread still runs"
+        );
+        assert_eq!(open("dev-a", "one-more"), Ok(more));
+        assert!(open("dev-b", "u0").is_ok(), "another link's room");
     }
 
     // Changed contract (#1676): the answer used to send every message kind unscrubbed and filtered a memory scope

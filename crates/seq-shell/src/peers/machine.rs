@@ -29,7 +29,7 @@ use sequence_core::group::EnvelopeBody;
 use sequence_core::AgentEvent;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -147,21 +147,26 @@ impl ChatMeta {
 
 /// Where a chat agent's runs are kept here: `chat/agent`, and `chat/agent/<asking thread>` for a linked computer's
 /// thread, so each of its threads has a thread here.
-/// The most threads one linked computer opens here by naming the threads it asks from (`chat/agent/<thread uid>`), as
-/// many as the asks held at once; past it a new one is refused ([`Machine::asked_thread_room`]).
+/// The most threads one linked computer has open here at once for the threads it asks from (`chat/agent/<thread
+/// uid>`), as many as the asks held at once; past it a new one is refused ([`Machine::asked_thread_room`]). One archived
+/// or deleted here gives its place back.
 pub const MAX_ASKED_THREADS: usize = 256;
 
-/// Why the chat `chat` may not open another thread for a thread it asks from, among the kept threads `all`.
-fn asked_full(all: &BTreeMap<String, i64>, chat: &str) -> Option<String> {
-    let prefix = format!("{chat}/");
-    let asked = (all.keys())
-        .filter(|k| {
-            k.strip_prefix(&prefix)
-                .is_some_and(|rest| rest.contains('/'))
-        })
+/// Whether `key` among the kept threads is one `chat` opened for a thread it asks from (`chat/agent/<thread uid>`).
+fn asked_by(key: &str, chat: &str) -> bool {
+    key.strip_prefix(chat)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .is_some_and(|rest| rest.contains('/'))
+}
+
+/// Why the chat `chat` may not open another thread for a thread it asks from, among the kept threads `all`: as many as
+/// [`MAX_ASKED_THREADS`] are open here. A thread in `shut` (archived here) does not count.
+fn asked_full(all: &BTreeMap<String, i64>, chat: &str, shut: &BTreeSet<i64>) -> Option<String> {
+    let open = (all.iter())
+        .filter(|(k, t)| asked_by(k, chat) && !shut.contains(t))
         .count();
-    (asked >= MAX_ASKED_THREADS).then(|| {
-        format!("That computer has started {MAX_ASKED_THREADS} threads here, the most it may. Continue in one of them.")
+    (open >= MAX_ASKED_THREADS).then(|| {
+        format!("it already has {MAX_ASKED_THREADS} threads open from your computer, the most it allows. Archive or delete one of them there to start another.")
     })
 }
 
@@ -1162,29 +1167,52 @@ impl Machine {
         Some((parts.next()?.into(), parts.next()?.into()))
     }
 
+    /// The store threads the chat `chat` opened here for the threads it asks from.
+    pub fn asked_threads(&self, chat: &str) -> Vec<i64> {
+        let all: BTreeMap<String, i64> = self.db.get("threads").ok().flatten().unwrap_or_default();
+        (all.into_iter())
+            .filter(|(k, _)| asked_by(k, chat))
+            .map(|(_, t)| t)
+            .collect()
+    }
+
+    /// Forget the threads the chat `chat` opened here for threads it asks from that are `gone` (deleted here): each
+    /// gives its place back, and its asking thread gets a new thread if it asks again.
+    pub fn forget_asked_threads(&mut self, chat: &str, gone: &BTreeSet<i64>) -> R<()> {
+        let mut all: BTreeMap<String, i64> = self.db.get("threads")?.unwrap_or_default();
+        let before = all.len();
+        all.retain(|k, t| !(asked_by(k, chat) && gone.contains(t)));
+        match all.len() == before {
+            true => Ok(()),
+            false => self.save("threads", &all),
+        }
+    }
+
     /// Whether the chat `chat` may open one more thread here for a thread it asks from: fewer than
-    /// [`MAX_ASKED_THREADS`] so far, or the words to say why not.
-    pub fn asked_thread_room(&self, chat: &str) -> R<()> {
+    /// [`MAX_ASKED_THREADS`] open (a thread in `shut`, archived here, does not count), or the words to say why not.
+    pub fn asked_thread_room(&self, chat: &str, shut: &BTreeSet<i64>) -> R<()> {
         let all: BTreeMap<String, i64> = self.db.get("threads")?.unwrap_or_default();
-        asked_full(&all, chat).map_or(Ok(()), Err)
+        asked_full(&all, chat, shut).map_or(Ok(()), Err)
     }
 
     pub fn set_thread_for(&mut self, chat: &str, agent: &str, thread: i64) -> R<()> {
-        self.set_thread_asked(chat, agent, None, thread)
+        self.set_thread_asked(chat, agent, None, thread, &BTreeSet::new())
     }
 
-    /// [`Machine::set_thread_for`] for the thread `asked` from ([`Machine::thread_asked`]).
+    /// [`Machine::set_thread_for`] for the thread `asked` from ([`Machine::thread_asked`]); a new one only while
+    /// [`Machine::asked_thread_room`] says so, checked again here so two asks at the limit cannot both get one.
     pub fn set_thread_asked(
         &mut self,
         chat: &str,
         agent: &str,
         asked: Option<&str>,
         thread: i64,
+        shut: &BTreeSet<i64>,
     ) -> R<()> {
         let mut all: BTreeMap<String, i64> = self.db.get("threads")?.unwrap_or_default();
         let key = thread_key(chat, agent, asked);
         if asked.is_some() && !all.contains_key(&key) {
-            if let Some(why) = asked_full(&all, chat) {
+            if let Some(why) = asked_full(&all, chat, shut) {
                 return Err(why);
             }
         }
