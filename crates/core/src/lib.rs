@@ -102,6 +102,7 @@ pub mod sort;
 pub mod steps;
 pub mod store;
 pub mod team;
+pub mod teamfile;
 pub mod teammates;
 pub mod teamview;
 pub mod threadstatus;

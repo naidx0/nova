@@ -155,6 +155,8 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/steps.rs` | two-phase steps: an outside action is written down before and after it runs, so a cut turn never repeats it unasked |
 | `crates/core/src/store.rs` | SQLite store (WAL): threads, messages, notes, usage, approval rules and the migrations (schema 28) |
 | `crates/core/src/team.rs` | a lead's team: the side threads it started with delegate, listed, read and messaged |
+| `crates/core/src/teamfile.rs` | a team in one file: export Pilots, their channels and paused routines, read a stranger's file, import it in one transaction |
+| `crates/core/src/teamfile_tests.rs` | team file tests: every field placed, every text field scanned, a stop halfway leaves nothing, the round trip is byte for byte |
 | `crates/core/src/teammates.rs` | AI teammate profiles (name, role, colour, head shape, model) that a chat treats like people |
 | `crates/core/src/teamview.rs` | the team admin read model: a workspace roster with roles, presence (online, last seen) and each member's shared AI teammates, from rows the machine already holds |
 | `crates/core/src/threadstatus.rs` | thread status vocabulary and allowed transitions |
