@@ -2349,7 +2349,8 @@ impl Render for PeerView {
             // only when the hub says a yes is kept; a yes for this call only says so instead (fail closed).
             let terms = nova_data::api(cx).and_then(|api| api.approval_terms(&aid));
             let keeps = terms.as_ref().is_some_and(|t| t.once.is_none());
-            let once = terms.and_then(|t| t.once);
+            // A card in a peer chat is asked for by another person's computer: with no terms to read it says so.
+            let once = terms.map_or(Some(nova_data::sequence_core::approval::ONCE_REMOTE), |t| t.once);
             approval_cards = approval_cards.child(
                 div()
                     .debug_selector(move || format!("peer-approval-{ai}"))
@@ -3332,6 +3333,8 @@ mod tests {
             cx.run_until_parked();
             cx.update(|w, cx| w.draw(cx).clear(cx));
 
+            let once: &'static str = Box::leak(format!("peer-approval-once-0:{}", nova_data::sequence_core::approval::ONCE_REMOTE).into_boxed_str());
+            assert!(cx.debug_bounds(once).is_some(), "with no terms the card says a yes covers this call only");
             let pad = 2.0 * nova_kit::units::sp_6;
             let pill_h = nova_kit::controls::card::PILL_H;
             let gap = nova_kit::controls::card::PILL_GAP;
