@@ -293,11 +293,12 @@ fn files(dir: &Path, out: &mut Vec<PathBuf>) {
         let p = e.path();
         let name = e.file_name().to_string_lossy().into_owned();
         // A worktree's `.git` is a file naming the main checkout's path, which is the machine's, not the tree's.
-        if name == ".git" {
+        // A link may lead out of the tree (a checkout's `.venv-dev`); what it names inside the tree is read there.
+        if name == ".git" || e.file_type().is_ok_and(|t| t.is_symlink()) {
             continue;
         }
         if p.is_dir() {
-            if !SKIP_DIRS.contains(&name.as_str()) {
+            if !SKIP_DIRS.contains(&name.as_str()) && !p.join("pyvenv.cfg").exists() {
                 files(&p, out);
             }
         } else if !p
@@ -453,4 +454,40 @@ fn the_private_word_hashes_are_fnv_1a() {
     assert_eq!(fnv("a"), 0xaf63_dc4c_8601_ec8c);
     assert_eq!(fnv("foobar"), 0x8594_4171_f739_67e8);
     assert!(PRIVATE.contains(&fnv("zzprivatecontrol")));
+}
+
+#[test]
+fn the_tree_walk_skips_a_virtual_environment_and_links_out_of_the_tree() {
+    let base = std::env::temp_dir().join(format!("guard-walk-{}", std::process::id()));
+    let (tree, outside) = (base.join("tree"), base.join("outside"));
+    let _ = std::fs::remove_dir_all(&base);
+    let plant = "the zzPrivateControl workspace\n";
+    for dir in [
+        tree.join("src"),
+        tree.join(".venv-dev/lib"),
+        outside.clone(),
+    ] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::write(tree.join("src/a.rs"), plant).unwrap();
+    std::fs::write(tree.join(".venv-dev/pyvenv.cfg"), "home = /usr/bin\n").unwrap();
+    std::fs::write(tree.join(".venv-dev/lib/b.py"), plant).unwrap();
+    std::fs::write(outside.join("c.py"), plant).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, tree.join(".venv-link")).unwrap();
+    let mut all = vec![];
+    files(&tree, &mut all);
+    let found: Vec<String> = all
+        .iter()
+        .filter(|f| !hits(&std::fs::read_to_string(f).unwrap()).is_empty())
+        .map(|f| {
+            f.strip_prefix(&tree)
+                .unwrap()
+                .display()
+                .to_string()
+                .replace('\\', "/")
+        })
+        .collect();
+    std::fs::remove_dir_all(&base).unwrap();
+    assert_eq!(found, ["src/a.rs"]);
 }

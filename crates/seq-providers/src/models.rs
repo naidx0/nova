@@ -1140,18 +1140,24 @@ impl Cache {
     /// Encode first, then write a temp file beside the cache and rename it over it: a failed encode never touches the
     /// file, and a reader sees the old cache or the new one, never an empty or half-written file (ticket 1163).
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        static SAVES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let body = crate::json_to_vec_pretty(self).map_err(std::io::Error::other)?;
         if let Some(d) = path.parent() {
             std::fs::create_dir_all(d)?;
         }
-        let n = SAVES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        static TEMPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = TEMPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut name = path.file_name().unwrap_or_default().to_os_string();
         name.push(format!(".{}-{n}.tmp", std::process::id()));
         let tmp = path.with_file_name(name);
         let done = std::fs::write(&tmp, body).and_then(|()| std::fs::rename(&tmp, path));
-        if done.is_err() {
-            let _ = std::fs::remove_file(&tmp);
+        match done {
+            // Counted once the file is in place: a reader at the new count reads the new cache.
+            Ok(()) => {
+                SAVES.fetch_add(1, std::sync::atomic::Ordering::Release);
+            }
+            Err(_) => {
+                let _ = std::fs::remove_file(&tmp);
+            }
         }
         done
     }
@@ -1186,6 +1192,14 @@ pub fn merged(base: &Registry, cache: &Cache, versions: &BTreeMap<String, String
         providers,
     }
     .with_exact_labels()
+}
+
+static SAVES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// How many models caches this process saved, each counted once its file was in place: a name read from the models
+/// stays right until it moves.
+pub fn saves() -> u64 {
+    SAVES.load(std::sync::atomic::Ordering::Acquire)
 }
 
 /// Where the cache lives under an app data directory.
@@ -1295,6 +1309,26 @@ mod tests {
         assert_eq!(claude_context("claude-sonnet-5-5", "sonnet"), 1_000_000);
         assert_eq!(claude_context("claude-haiku-4-5", "haiku"), 200_000);
         assert_eq!(claude_context("claude-fable-5-1", "fable"), 1_000_000);
+    }
+
+    /// The save count moves only once the new cache is in place, so a reader at the new count reads the new file: a
+    /// save whose file never lands (the rename fails) moves nothing.
+    #[test]
+    fn the_save_count_moves_once_the_file_is_in_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = cache_path(tmp.path());
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join("held"), "").unwrap();
+        let before = saves();
+        assert!(
+            Cache::default().save(&path).is_err(),
+            "control: a folder where the file goes"
+        );
+        assert_eq!(saves(), before, "a save that never landed");
+        std::fs::remove_dir_all(&path).unwrap();
+        Cache::default().save(&path).unwrap();
+        assert!(path.is_file());
+        assert_eq!(saves(), before + 1, "the save that landed");
     }
 
     /// 1163: a picker that reads the cache while a refresh saves it never sees an empty or half-written file (which

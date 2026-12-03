@@ -193,6 +193,10 @@ pub struct WorkspaceFacts {
     pub pr: Option<(SharedString, SharedString)>,
 }
 
+/// A model window as read ([`ThreadView::fill`] before a run reported): the agent, model and models cache save count it
+/// was read for, and the window when the registry knows it.
+type WindowRead = Option<((String, Option<String>, u64), Option<u64>)>;
+
 pub struct ThreadView {
     pub model: ThreadModel,
     /// The live first run is this thread: it starts at the top and its lines take no hover actions.
@@ -399,6 +403,9 @@ pub struct ThreadView {
     pub failover_note: Option<SharedString>,
     /// The picker's next send as last read ([`super::switch`]): the pick and the divider that send draws.
     pub(crate) switch_next: std::cell::RefCell<super::switch::Next>,
+    /// The window of the model the thread runs on, as last read, with the agent and model it was read for: what Context
+    /// reads before a run said how full it is.
+    window_read: std::cell::RefCell<WindowRead>,
     /// A divider a send drew that its stored rows have not settled yet: its row and the thread's newest message then.
     pub(crate) switch_live: Option<(usize, i64)>,
     /// Where each handoff divider drew its line, for the popover a press opens.
@@ -979,6 +986,7 @@ impl ThreadView {
             replying: None,
             failover_note: None,
             switch_next: Default::default(),
+            window_read: Default::default(),
             switch_live: None,
             switch_anchors: Default::default(),
             switch_pop: None,
@@ -3163,7 +3171,7 @@ impl ThreadView {
     /// A scene's thread reads Claude Code's default; a thread on a linked computer its CLI's default, since that
     /// computer's settings are not read from here.
     pub(crate) fn fill(&self, cx: &App) -> Option<super::obs::Fill> {
-        let c = self.context?;
+        let c = self.context.or_else(|| self.known_window())?;
         let default = |agent: &str| seq_providers::compact_at(agent, c.window, &|_| None);
         let compact_at = match self.model.real.as_ref() {
             None => default("claude"),
@@ -3173,6 +3181,24 @@ impl ThreadView {
             },
         };
         Some(super::obs::Fill { used: c.used, window: c.window, compact_at })
+    }
+
+    /// Before a run said how full the context is: the window of the model the thread runs on, nothing used. A room and a
+    /// person's DM have no one model, so no window. Read once per agent and model and again when an agent reports its
+    /// models, never per frame.
+    fn known_window(&self) -> Option<super::strip::ContextUse> {
+        if self.room() || (self.model.kind == Kind::Dm && self.model.pilot.is_none()) {
+            return None;
+        }
+        let r = self.model.real.as_ref().filter(|r| !r.agent.is_empty())?;
+        let pick = (r.agent.clone(), r.model.clone(), seq_providers::models::saves());
+        let mut kept = self.window_read.borrow_mut();
+        if kept.as_ref().is_none_or(|(at, _)| *at != pick) {
+            let list = crate::pages::foundations::model_menu::list_models();
+            let window = list.provider(&r.agent).and_then(|p| r.model.as_deref().and_then(|id| p.model(id)).or_else(|| p.models.first())).map(|m| m.context).filter(|w| *w > 0);
+            *kept = Some((pick, window));
+        }
+        kept.as_ref().and_then(|(_, w)| *w).map(|window| super::strip::ContextUse { used: 0, window })
     }
 
     /// The linked computer this thread runs on, by name; `None` is this one.

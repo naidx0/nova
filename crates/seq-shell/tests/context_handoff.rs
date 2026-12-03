@@ -1133,3 +1133,125 @@ async fn the_preview_of_an_agent_not_on_this_computer_says_no_handoff() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// How a chat's memory pass, which quotes the turn it read, opens its prompt.
+const MEMORY_PASS: &str = "You keep a memory";
+
+/// The part of a prompt between `<handoff>` and `</handoff>`.
+fn handed_block(prompt: &str) -> &str {
+    let open = prompt.find("<handoff>").expect("the handed turns");
+    &prompt[open..prompt[open..].find("</handoff>").unwrap() + open]
+}
+
+/// Send again on a failed handoff: the person's message is stored once for the failed attempt and once for the new
+/// send, and the `context_handoff_again` row names the failed run. The new send hands the turns before the message,
+/// never the failed attempt's copy of it, and a later handoff lists the message once.
+async fn send_again_lists_the_message_once(chat: bool) {
+    let dir = scratch(if chat {
+        "seq-handoff-again-chat"
+    } else {
+        "seq-handoff-again"
+    });
+    let (_live, api) = boot(&dir);
+    let t = if chat {
+        new_thread(&api, &dir)
+    } else {
+        thread(&api, &dir)
+    };
+    let ask = "explain bravo settings?";
+    let go = |agent: &'static str, text: &'static str| {
+        let (api, dir) = (api.clone(), dir.clone());
+        async move {
+            if chat {
+                chat_send(&api, &dir, t, agent, text).await
+            } else {
+                send(&api, &dir, t, agent, None, text).await
+            }
+        }
+    };
+    if chat {
+        go("claude", "fix the failing alpha test").await.unwrap();
+        move_to(&api, t, "claude", "antigravity", "gemini-3-pro");
+    } else {
+        send(
+            &api,
+            &dir,
+            t,
+            "claude",
+            Some("opus"),
+            "fix the failing alpha test",
+        )
+        .await
+        .unwrap();
+    }
+    let to = if chat { "antigravity" } else { "gemini" };
+    env_for(&dir, to, "export FAKE_ACP_INIT_ERROR=1\n");
+    let _ = go(to, ask).await;
+    std::fs::remove_file(dir.join(format!("{to}.env"))).unwrap();
+    let failed = records(&api, t);
+    assert_eq!(
+        failed.iter().map(|r| r.state).collect::<Vec<_>>(),
+        [State::Failed],
+        "control: the handoff failed: {failed:?}"
+    );
+    // Send again, as the app does it.
+    api.store
+        .lock()
+        .unwrap()
+        .context_handoff_again(t, &failed[0].run)
+        .unwrap();
+    go(to, ask).await.unwrap();
+    let handed = records(&api, t);
+    assert_eq!(handed[1].state, State::Delivered, "{handed:?}");
+    let got: Vec<String> = prompts(&dir, to)
+        .into_iter()
+        .filter(|p| p.contains("<handoff>") && !p.starts_with(MEMORY_PASS))
+        .collect();
+    assert_eq!(got.len(), 1, "{got:?}");
+    let block = handed_block(&got[0]);
+    assert!(block.contains("fix the failing alpha test"), "{block}");
+    assert!(
+        !block.contains(ask),
+        "the message is the new one, not a turn before it: {block}"
+    );
+    assert_eq!(got[0].matches(ask).count(), 1, "{}", got[0]);
+
+    // Back on Claude: what it missed lists the message once, with its answer.
+    if chat {
+        move_to(&api, t, to, "claude", "opus");
+        go("claude", "now fix the charlie test").await.unwrap();
+    } else {
+        send(
+            &api,
+            &dir,
+            t,
+            "claude",
+            Some("opus"),
+            "now fix the charlie test",
+        )
+        .await
+        .unwrap();
+    }
+    let back: Vec<String> = prompts(&dir, "claude")
+        .into_iter()
+        .filter(|p| {
+            p.contains("<handoff>")
+                && p.contains("now fix the charlie test")
+                && !p.starts_with(MEMORY_PASS)
+        })
+        .collect();
+    assert_eq!(back.len(), 1, "{back:?}");
+    let block = handed_block(&back[0]);
+    assert_eq!(block.matches(ask).count(), 1, "{block}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn send_again_hands_the_failed_message_once() {
+    send_again_lists_the_message_once(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn send_again_in_a_thread_from_new_hands_the_failed_message_once() {
+    send_again_lists_the_message_once(true).await;
+}

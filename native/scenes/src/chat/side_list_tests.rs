@@ -1480,7 +1480,7 @@ fn the_toggle_asks_whether_there_are_rows_without_building_them(cx: &mut TestApp
         let v = view.read(cx);
         assert!(v.fill(cx).is_none() && !super::side_list::made(&v.model.items).is_empty(), "control: no context, and files its runs made");
         let built = super::side_list::built();
-        assert!(super::side_list::has_rows(v, cx), "the panel has rows");
+        assert!(super::side_list::has_rows(v), "the panel has rows");
         assert_eq!(super::side_list::built(), built, "asked without building the list");
     });
 }
