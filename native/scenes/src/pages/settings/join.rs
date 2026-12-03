@@ -1,6 +1,7 @@
-//! Join a workspace with the code or the link someone sent: the row under New workspace in Settings, Workspaces. A
-//! link's code admits through `workspace_join`; an invitation made for one person is accepted through the relay when
-//! one is set, else on this computer. A refusal is said in a sentence and the sheet stays open.
+//! Join a workspace with the invitation code someone sent (Team's Invite copies it): the row under New workspace in
+//! Settings, Workspaces. The invitation is accepted through the relay when one is set, else on this computer. There are
+//! no join links: a link's code was known only to the store that made it. A refusal is said in a sentence and the sheet
+//! stays open.
 
 use gpui::{App, Window};
 use nova_data::sequence_core::workspaces::member_key;
@@ -10,14 +11,10 @@ use super::real::ME;
 use super::state::ui;
 
 pub const TITLE: &str = "Join a workspace";
-pub const HINT: &str = "The code or link they sent you";
+/// The row's words and the sheet field's hint: one sentence, the same in both.
+pub const HINT: &str = "Join with the invitation code they sent you";
 pub const ACTION: &str = "Join";
 pub const SHEET: &str = "ws-join-sheet";
-
-/// The code in what was pasted: a link's part after its `#`, else the text itself.
-pub fn code_of(text: &str) -> String {
-    text.trim().rsplit('#').next().unwrap_or_default().trim().to_string()
-}
 
 /// The core's refusal (`{"code":..,"detail":..}`) as a sentence.
 pub fn refusal(e: &str) -> String {
@@ -39,26 +36,19 @@ pub struct Joined {
     pub name: String,
 }
 
-/// Joins with the code in `text`. A link's code is tried first; a code no link has is tried as an invitation made for
-/// one person.
+/// Accepts the invitation whose code is `text`.
 pub fn join(text: &str, cx: &mut App) -> Result<Joined, String> {
-    let code = code_of(text);
+    let code = text.trim().to_string();
     if code.is_empty() {
-        return Err("Paste the code or the link.".into());
+        return Err("Paste the invitation code.".into());
     }
     let api = ui(cx).real.as_ref().map(|r| r.api.clone()).ok_or("The sample workspaces cannot be changed")?;
     let me = nova_data::seq_shell::Api::user_name();
-    let key = match api.workspace_join(code.clone(), ME.into(), me.clone()) {
-        Ok(m) => m.project,
-        Err(e) if e.contains("no_such_invite") => {
-            let accepted = match api.relay_url().ok().flatten() {
-                Some(_) => api.members_accept_relay(code, ME.into(), Some(me), None),
-                None => api.members_accept(code, ME.into(), Some(me), None),
-            };
-            accepted.map_err(|e| refusal(&e))?["member"]["project"].as_str().unwrap_or_default().to_string()
-        }
-        Err(e) => return Err(refusal(&e)),
+    let accepted = match api.relay_url().ok().flatten() {
+        Some(_) => api.members_accept_relay(code, ME.into(), Some(me), None),
+        None => api.members_accept(code, ME.into(), Some(me), None),
     };
+    let key = accepted.map_err(|e| refusal(&e))?["member"]["project"].as_str().unwrap_or_default().to_string();
     let all = api.workspaces_list(None).unwrap_or_default();
     Ok(match all.into_iter().find(|w| member_key(&w.id) == key) {
         Some(w) => Joined { workspace: Some(w.id), name: w.name },
@@ -114,15 +104,8 @@ pub fn field(cx: &App) -> Option<gpui::Entity<nova_kit::controls::TextField>> {
 mod tests {
     use super::*;
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
-    use nova_data::sequence_core::members::{Role, JOIN_URL};
+    use nova_data::sequence_core::members::Role;
     use nova_shell::{Chrome, Route};
-
-    #[test]
-    fn the_code_is_read_from_a_link_or_as_typed() {
-        assert_eq!(code_of(&format!("  {JOIN_URL}inv_abc123 ")), "inv_abc123");
-        assert_eq!(code_of("inv_abc123\n"), "inv_abc123");
-        assert_eq!(code_of("   "), "");
-    }
 
     #[test]
     fn a_refusal_reads_as_a_sentence() {
@@ -150,11 +133,22 @@ mod tests {
         vcx.update(|_, cx| overlays::layer(cx).read(cx).toast_texts()).into_iter().map(|t| t.to_string()).collect()
     }
 
-    /// The row under New workspace opens the sheet. A wrong code is refused in a sentence and joins nothing; a link
-    /// joins its workspace as the link's role; an invitation made for one person is accepted by its code; a code
-    /// used twice says so.
+    /// The words every label drew in one frame.
+    fn drawn_words(vcx: &mut VisualTestContext) -> Vec<String> {
+        vcx.run_until_parked();
+        vcx.update(|w, cx| {
+            w.refresh();
+            let ((), words) = nova_kit::typeface::words_in(|| w.draw(cx).clear(cx));
+            words.into_iter().map(|s| s.to_string()).collect()
+        })
+    }
+
+    /// The row under New workspace says what it takes in one sentence, the same one the sheet's field shows, and
+    /// opens the sheet. A wrong code is refused in a sentence and joins nothing. A join link's code (links are gone:
+    /// only the store that made one knew its code) joins nothing either. An invitation made for one person is
+    /// accepted by its code, and a code used twice says so.
     #[gpui::test]
-    fn a_link_or_an_invitation_code_joins_its_workspace(cx: &mut TestAppContext) {
+    fn an_invitation_code_joins_its_workspace_and_a_link_does_not(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         let booted = nova_data::testing::boot_temp("ws-join");
         cx.update(|cx| {
@@ -175,29 +169,31 @@ mod tests {
         vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1000.)));
         vcx.run_until_parked();
 
+        assert!(drawn_words(vcx).iter().any(|w| w == HINT), "the row says {HINT:?}");
         click(vcx, "ws-join");
         assert!(vcx.debug_bounds("ws-join-sheet-ok").is_some(), "the sheet opens");
+        let f = vcx.update(|_, cx| field(cx).expect("the sheet's field"));
+        assert_eq!(vcx.update(|_, cx| f.read(cx).placeholder().to_string()), HINT, "the sheet's field says the same sentence");
         submit(vcx, "inv_nothing");
         assert!(toasts(vcx).iter().any(|t| t == "No invitation has that code. Check it and try again."), "{:?}", toasts(vcx));
         assert_eq!(mine(&api, &theirs), None, "a wrong code joins nothing");
         assert!(vcx.debug_bounds("ws-join-sheet-ok").is_some(), "and the sheet stays to try again");
 
         submit(vcx, &link);
-        assert_eq!(mine(&api, &theirs), Some(Role::Viewer), "the link admits as its role");
-        assert!(toasts(vcx).iter().any(|t| t == "Joined Theirs"), "{:?}", toasts(vcx));
+        assert_eq!(mine(&api, &theirs), None, "a join link admits nobody");
+        assert!(toasts(vcx).iter().all(|t| t != "Joined Theirs"), "{:?}", toasts(vcx));
+
+        submit(vcx, &invite);
+        assert_eq!(mine(&api, &other), Some(Role::Member), "an invitation for one person is accepted by its code");
+        assert!(toasts(vcx).iter().any(|t| t == "Joined Other"), "{:?}", toasts(vcx));
         vcx.update(|_, cx| overlays::settle(cx));
         vcx.run_until_parked();
         assert!(vcx.debug_bounds("ws-join-sheet-ok").is_none(), "the sheet closes");
-        assert!(vcx.debug_bounds(Box::leak(format!("ws-more-{theirs}").into_boxed_str())).is_some(), "the workspace is in the list");
+        assert!(vcx.debug_bounds(Box::leak(format!("ws-more-{other}").into_boxed_str())).is_some(), "the workspace is in the list");
 
         click(vcx, "ws-join");
         submit(vcx, &invite);
-        assert_eq!(mine(&api, &other), Some(Role::Member), "an invitation for one person is accepted by its code");
-
-        vcx.update(|_, cx| overlays::settle(cx));
-        click(vcx, "ws-join");
-        submit(vcx, &link);
         let said = toasts(vcx);
-        assert!(said.iter().any(|t| t == "That invitation has already been used." || t == "You are already in that workspace."), "a used link says so: {said:?}");
+        assert!(said.iter().any(|t| t == "That invitation has already been used." || t == "You are already in that workspace."), "a used code says so: {said:?}");
     }
 }
