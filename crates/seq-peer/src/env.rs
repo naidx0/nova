@@ -936,9 +936,9 @@ mod tests {
     }
 
     /// The computer watched pushes for a watch the watcher does not hold (the watcher restarted, and its watch went with
-    /// no word): the watcher answers with that watch's end, so the computer watched stops feeding nobody. Controls: a
-    /// stranger's push gets no answer, and neither does a push still on its way for a watch the watcher stopped itself
-    /// (its stop went already; a second would read there as the end of a watch of its own with the same id).
+    /// no word): the watcher answers with that watch's end, so the computer watched stops feeding nobody. A push still on
+    /// its way for a watch the watcher stopped itself is answered so too: its first stop may not have got there, and a
+    /// second one is dropped by a computer that serves the watch no more. Control: a stranger's push gets no answer.
     #[test]
     fn a_push_for_a_watch_the_watcher_does_not_hold_is_answered_with_its_end() {
         let hub = MemHub::new(64);
@@ -982,11 +982,20 @@ mod tests {
         a.pump(&mut ta, &none, &[kb]);
         let dropped = b.stats().dropped;
         b.pump(&mut tb, &none, &[ka]);
-        assert!(b.notes().contains(&Note::Unwatched { from: ka, id }));
+        // Rewritten when the two directions got frames of their own (`end` from the computer watched): a second stop
+        // can no longer read as the end of a watch held under the same id, so the push on its way is answered too.
+        let stops = (b.notes().into_iter())
+            .filter(|n| matches!(n, Note::Unwatched { .. }))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            stops,
+            vec![Note::Unwatched { from: ka, id }],
+            "the watch stops once there"
+        );
         assert_eq!(
             b.stats().dropped,
-            dropped,
-            "one stop, not a second for the push on its way"
+            dropped + 1,
+            "the stop that answers the push on its way is dropped there"
         );
     }
 
