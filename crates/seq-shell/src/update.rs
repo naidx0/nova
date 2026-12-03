@@ -1605,14 +1605,15 @@ mod tests {
             (*s, carry) = (t as u8, t >> 8);
         }
         let (cut, extra) = (&sig[..126], format!("{sig}00"));
-        for bad in [
+        let bad = [
             &sig[..127],
             cut,
             &extra,
             &format!("g{}", &sig[1..]),
             "",
             &hex(&high),
-        ] {
+        ];
+        for bad in bad {
             assert!(!ok(FIXTURE, bad, &[&test_key()]), "{bad}");
         }
         assert!(
@@ -1732,6 +1733,7 @@ mod tests {
 
     type Get<'a> = &'a dyn Fn(&Release, &Path, &mut dyn FnMut(u64, u64)) -> R<PathBuf>;
     type Put<'a> = &'a dyn Fn(&Path, &Path) -> R<PathBuf>;
+    type Gate<'a> = (Get<'a>, Put<'a>);
 
     /// What the app did with a feed.
     struct Seen {
@@ -1743,16 +1745,9 @@ mod tests {
     }
 
     /// The app with a check's answer: it downloads and stages what the card offers; then a window hands back every
-    /// release the feed's manifests name (`hand_back`), and a whole app folder nobody downloaded.
-    fn act(
-        f: &Feed,
-        checked: R<Checked>,
-        data: &Path,
-        stray: &Path,
-        get: Get,
-        stage: Put,
-        hand_back: bool,
-    ) -> Seen {
+    /// release the feed's manifests name (`all`), and a whole app folder nobody downloaded.
+    fn act(f: &Feed, c: R<Checked>, data: &Path, stray: &Path, gate: Gate, all: bool) -> Seen {
+        let ((get, stage), checked) = (gate, c);
         let state = checked
             .as_ref()
             .ok()
@@ -1764,7 +1759,7 @@ mod tests {
         let (mut moved, mut staged) = (Vec::new(), Vec::new());
         for r in offered
             .into_iter()
-            .chain(f.named.iter().filter(|_| hand_back).cloned())
+            .chain(f.named.iter().filter(|_| all).cloned())
         {
             let mut began = false;
             let got = get(&r, data, &mut |_, _| began = true);
@@ -1788,29 +1783,20 @@ mod tests {
     /// Every way `seen` breaks what must hold whatever the feed says.
     fn violations(f: &Feed, seen: &Seen) -> Vec<String> {
         let mut v = Vec::new();
-        for r in seen
-            .moved
-            .iter()
-            .chain(&seen.staged)
-            .filter(|r| !f.good.contains(r))
-        {
-            v.push(format!(
-                "{} ({}) downloaded or staged without verifying",
-                r.version, r.notes
-            ));
+        let unverified = |r: &&Release| !f.good.contains(r);
+        for r in seen.moved.iter().chain(&seen.staged).filter(unverified) {
+            let what = "downloaded or staged without verifying";
+            v.push(format!("{} ({}) {what}", r.version, r.notes));
         }
         if seen.stray_staged {
             v.push("a folder no verified download made was staged".into());
         }
-        let refused = seen.state == Some(UpdateState::Refused);
+        let (state, refused) = (&seen.state, seen.state == Some(UpdateState::Refused));
         if f.unreadable && seen.checked.is_ok() {
             v.push("an unreadable feed answered".into());
         }
         if f.failing && !f.unreadable && !refused {
-            v.push(format!(
-                "a failing release, and the state is {:?}",
-                seen.state
-            ));
+            v.push(format!("a failing release, and the state is {state:?}"));
         }
         let c = seen.checked.as_ref().ok();
         if c.is_some_and(|c| c.refused.is_some() && (c.newer.is_some() || !c.releases.is_empty())) {
@@ -1853,13 +1839,9 @@ mod tests {
             let f = feed(seed, &d, &archive);
             let checked = check_with(&f.url, RUNNING, &[keys[0].as_str()]);
             let data = d.join(format!("data-{seed}"));
-            let seen = act(&f, checked, &data, &stray, &download, &stage, true);
-            assert_eq!(
-                violations(&f, &seen),
-                Vec::<String>::new(),
-                "seed {seed}: {:?}",
-                f.kinds
-            );
+            let seen = act(&f, checked, &data, &stray, (&download, &stage), true);
+            let v = violations(&f, &seen);
+            assert!(v.is_empty(), "seed {seed}: {v:?} {:?}", f.kinds);
             refused += (seen.state == Some(UpdateState::Refused)) as u32;
             offered += matches!(seen.state, Some(UpdateState::Available { .. })) as u32;
             let bad_history = f
@@ -1882,11 +1864,7 @@ mod tests {
     #[test]
     fn the_feed_property_catches_each_fix_removed() {
         let d = tmp("feeds-control");
-        let (archive, stray, keys) = (
-            zip(&d, "control"),
-            build(&d, "stray"),
-            [key_hex(&test_key())],
-        );
+        let (archive, stray, keys) = (zip(&d, "ctl"), build(&d, "stray"), [key_hex(&test_key())]);
         let (mut unverified, mut hidden, mut kept_offer) = (0, 0, 0);
         let above = |r: &&Release| cmp_versions(&r.version, RUNNING) == std::cmp::Ordering::Greater;
         for seed in 0..SEEDS {
@@ -1900,7 +1878,7 @@ mod tests {
                 releases: all,
                 refused: None,
             };
-            let seen = act(&f, Ok(old), &data, &stray, &fetch, &mark_pending, false);
+            let seen = act(&f, Ok(old), &data, &stray, (&fetch, &mark_pending), false);
             unverified += found(&f, &seen, "without verifying") as u32;
             let Ok((releases, failed)) = read_feed(&f.url, platform(), &[keys[0].as_str()]) else {
                 continue;
@@ -1912,7 +1890,7 @@ mod tests {
                 newer: newer.clone(),
                 refused: None,
             };
-            let seen = act(&f, Ok(ignored), &data, &stray, &download, &stage, false);
+            let seen = act(&f, Ok(ignored), &data, &stray, (&download, &stage), false);
             hidden += found(&f, &seen, "a failing release") as u32;
             // The offer kept while refused.
             let kept = Checked {
@@ -1920,7 +1898,7 @@ mod tests {
                 newer,
                 refused: failed.then_some(REFUSED),
             };
-            let seen = act(&f, Ok(kept), &data, &stray, &download, &stage, false);
+            let seen = act(&f, Ok(kept), &data, &stray, (&download, &stage), false);
             kept_offer += found(&f, &seen, "still offers") as u32;
         }
         assert!(
