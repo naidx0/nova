@@ -496,3 +496,202 @@ fn a_turn_in_another_chat_recalls_the_facts_a_chat_left_and_logs_which() {
         "the fact is what recall used: {turn:?}"
     );
 }
+
+/// A fact names the line it came from by the uid that line travels under: on the person's other computer, where the
+/// line has another id, the fact still leads to it.
+#[test]
+fn a_fact_leads_to_its_line_on_the_other_computer() {
+    let pc = Store::memory_db().unwrap();
+    let mac = Store::memory_db().unwrap();
+    // The Mac's own lines first, so the PC's land there under other ids.
+    let own = mac.create_thread("Mac's own", "claude", None).unwrap();
+    for i in 0..5 {
+        mac.add_message(own, "user", "text", &format!("line {i}"))
+            .unwrap();
+    }
+    let t = chat(&pc);
+    let (a, _) = exchange(&pc, t);
+    let ask = pc
+        .mem_facts_ask(t)
+        .unwrap()
+        .expect("a new exchange is read");
+    let raw = "project | Recipe planner research | The work is research for a recipe planner in Swift. | 1";
+    assert_eq!(pc.mem_facts_apply(&ask, raw).unwrap().added.len(), 1);
+    assert_eq!(notes(&pc)[0].from_turn, Some(a), "here: the line's own id");
+    let uid = pc.message_uid(a).unwrap().expect("the line's uid");
+    let device = pc.mem_device().unwrap();
+    mac.mem_apply(&pc.mem_ops_since(&device, 0).unwrap())
+        .unwrap();
+    let copy = mac
+        .threads()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.title == "Meal kit")
+        .expect("the chat on the Mac")
+        .id;
+    let line = mac
+        .messages(copy, 0, 100)
+        .unwrap()
+        .into_iter()
+        .find(|m| mac.message_uid(m.id).unwrap().as_deref() == Some(uid.as_str()))
+        .expect("the line on the Mac")
+        .id;
+    assert_ne!(line, a, "the line has another id on the Mac");
+    let fact = notes(&mac)
+        .into_iter()
+        .find(|n| n.entry.topic == "Recipe planner research")
+        .expect("the fact on the Mac");
+    assert_eq!(
+        fact.from_turn,
+        Some(line),
+        "the fact leads to the Mac's row of it"
+    );
+    assert_eq!(fact.from_pilot.as_deref(), Some("Rook"));
+}
+
+/// A line with no uid (a row an older build wrote, before rows were given one) names no line in its fact: a local id
+/// in a source that syncs would lead, on the person's other computer, to whatever row has that id there.
+#[test]
+fn a_fact_from_a_line_with_no_uid_names_no_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pc.db");
+    let pc = Store::open(&path).unwrap();
+    let mac = Store::memory_db().unwrap();
+    let own = mac.create_thread("Mac's own", "claude", None).unwrap();
+    for i in 0..40 {
+        mac.add_message(own, "user", "text", &format!("line {i}"))
+            .unwrap();
+    }
+    let t = chat(&pc);
+    let (a, _) = exchange(&pc, t);
+    let raw = rusqlite::Connection::open(&path).unwrap();
+    raw.execute("DELETE FROM sync_msg_uid WHERE msg_id=?1", [a])
+        .unwrap();
+    raw.execute("UPDATE messages SET uid=NULL WHERE id=?1", [a])
+        .unwrap();
+    assert_eq!(
+        pc.message_uid(a).unwrap(),
+        None,
+        "a row an older build wrote"
+    );
+    let ask = pc
+        .mem_facts_ask(t)
+        .unwrap()
+        .expect("a new exchange is read");
+    let raw_answer =
+        "project | Recipe planner research | The work is research for a recipe planner in Swift. | 1";
+    assert_eq!(pc.mem_facts_apply(&ask, raw_answer).unwrap().added.len(), 1);
+    let fact = |s: &Store| {
+        notes(s)
+            .into_iter()
+            .find(|n| n.entry.topic == "Recipe planner research")
+            .expect("the fact")
+    };
+    assert_eq!(fact(&pc).entry.source, "fact::Rook", "it names no line");
+    assert_eq!(fact(&pc).from_turn, None);
+    assert_eq!(fact(&pc).from_pilot.as_deref(), Some("Rook"));
+    let device = pc.mem_device().unwrap();
+    mac.mem_apply(&pc.mem_ops_since(&device, 0).unwrap())
+        .unwrap();
+    assert_eq!(fact(&mac).from_turn, None, "it leads nowhere on the Mac");
+    assert_eq!(fact(&mac).from_pilot.as_deref(), Some("Rook"));
+}
+
+/// A line of a thread imported from a past session never travels, but it has a uid of its own here, given when it was
+/// written. Its fact names that uid: it leads to the line here and nowhere on the person's other computer.
+#[test]
+fn a_fact_from_an_imported_line_leads_to_it_only_here() {
+    let pc = Store::memory_db().unwrap();
+    let mac = Store::memory_db().unwrap();
+    let own = mac.create_thread("Mac's own", "claude", None).unwrap();
+    for i in 0..40 {
+        mac.add_message(own, "user", "text", &format!("line {i}"))
+            .unwrap();
+    }
+    let session = sequence_core::history_import::Session {
+        key: "claude:past".into(),
+        title: "Past session".into(),
+        at: 1,
+        lines: vec![sequence_core::history_import::Line {
+            role: "user",
+            at: 1,
+            text: "you are working on research for a recipe planner, built in Swift".into(),
+        }],
+        long_lines: 0,
+    };
+    assert!(pc.import_session("claude", &session).unwrap());
+    let t = pc
+        .threads()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.title == "Past session")
+        .unwrap()
+        .id;
+    let ask = pc.mem_facts_ask(t).unwrap().expect("its line is read");
+    let a = ask.lines[0].id;
+    let raw = "project | Recipe planner research | The work is research for a recipe planner in Swift. | 1";
+    assert_eq!(pc.mem_facts_apply(&ask, raw).unwrap().added.len(), 1);
+    let fact = |s: &Store| {
+        notes(s)
+            .into_iter()
+            .find(|n| n.entry.topic == "Recipe planner research")
+            .expect("the fact")
+    };
+    let uid = pc.message_uid(a).unwrap().expect("its own uid here");
+    assert!(
+        fact(&pc).entry.source.starts_with(&format!("fact:{uid}:")),
+        "named by its uid, never by its id: {}",
+        fact(&pc).entry.source
+    );
+    assert_eq!(fact(&pc).from_turn, Some(a), "it leads to the line here");
+    let device = pc.mem_device().unwrap();
+    mac.mem_apply(&pc.mem_ops_since(&device, 0).unwrap())
+        .unwrap();
+    assert_eq!(fact(&mac).from_turn, None, "it leads nowhere on the Mac");
+}
+
+/// An older fact names its line by the id of the computer that wrote it. It leads to that line there; on the person's
+/// other computer, where the id is some other row's, it leads nowhere. The op that first carried the source says which
+/// computer wrote it.
+#[test]
+fn an_older_facts_line_id_leads_to_it_only_on_the_computer_that_wrote_it() {
+    let pc = Store::memory_db().unwrap();
+    let mac = Store::memory_db().unwrap();
+    let own = mac.create_thread("Mac's own", "claude", None).unwrap();
+    for i in 0..40 {
+        mac.add_message(own, "user", "text", &format!("line {i}"))
+            .unwrap();
+    }
+    let t = chat(&pc);
+    let (a, _) = exchange(&pc, t);
+    let place = Place {
+        chat: Some(t),
+        ..Default::default()
+    };
+    let opts = MemOpts {
+        kind: "project".into(),
+        source: format!("fact:{a}:Rook"),
+        topic: "Recipe planner research".into(),
+        ..Default::default()
+    };
+    pc.mem_remember(
+        &Who::Person("me".into()),
+        &place,
+        Layer::Chat,
+        "The work is research for a recipe planner in Swift.",
+        &opts,
+    )
+    .unwrap();
+    let fact = |s: &Store| {
+        notes(s)
+            .into_iter()
+            .find(|n| n.entry.topic == "Recipe planner research")
+            .expect("the fact")
+    };
+    assert_eq!(fact(&pc).from_turn, Some(a), "here: the line it named");
+    let device = pc.mem_device().unwrap();
+    mac.mem_apply(&pc.mem_ops_since(&device, 0).unwrap())
+        .unwrap();
+    assert_eq!(fact(&mac).from_turn, None, "on the Mac: nowhere");
+    assert_eq!(fact(&mac).from_pilot.as_deref(), Some("Rook"));
+}
