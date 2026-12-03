@@ -6,10 +6,10 @@ wait devices-add
 wait 300
 click devices-add
 wait devices-add-card
-wait 300
+wait 500
 shot devices-add-notice
 click devices-add-accept
 wait add-device
-wait 300
+wait 500
 shot devices-add-code
 quit

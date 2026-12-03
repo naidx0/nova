@@ -95,10 +95,11 @@ test("every step the driver parses is classed for the shot check, and only those
   assert.throws(() => vn.unsettledShots("teleport home\nwait 500\nshot a\n"), /teleport is not a step the driver knows/, "an unclassed step fails the check");
 });
 
-test("every script beside the skill waits before each shot", () => {
-  const dir = path.join(path.dirname(new URL(import.meta.url).pathname), "..", ".claude", "skills", "verify-nova", "scripts");
-  const files = fs.readdirSync(dir).filter((f) => f.endsWith(".txt"));
-  assert.ok(files.length > 10, `the scripts are found (${files.length})`);
-  const bad = files.flatMap((f) => vn.unsettledShots(fs.readFileSync(path.join(dir, f), "utf8"), f).map((b) => b.why));
+test("every script beside the skill and every pull request shot script waits before each shot", () => {
+  const root = path.join(path.dirname(new URL(import.meta.url).pathname), "..");
+  const files = [path.join(".claude", "skills", "verify-nova", "scripts"), path.join("tests", "fixtures", "shots")]
+    .flatMap((d) => fs.readdirSync(path.join(root, d)).filter((f) => f.endsWith(".txt")).map((f) => path.join(d, f)));
+  assert.ok(files.length > 20, `the scripts are found (${files.length})`);
+  const bad = files.flatMap((f) => vn.unsettledShots(fs.readFileSync(path.join(root, f), "utf8"), f).map((b) => b.why));
   assert.deepEqual(bad, []);
 });
