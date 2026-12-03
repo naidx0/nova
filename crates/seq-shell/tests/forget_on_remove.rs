@@ -112,3 +112,40 @@ async fn a_tool_removed_and_added_again_asks_its_first_write() {
         "the removed tool's rule answered the new one's first write"
     );
 }
+
+/// Review of #128, item 5: removing a Pilot removes its own "Always allow" rules (`@<id>/...`) from the hub and the
+/// store, so a new Pilot of the same name (which gets the same id) inherits none. A rule for every Pilot stays.
+#[tokio::test]
+async fn removing_a_pilot_removes_its_own_always_allow_rules() {
+    use sequence_core::approval::pilot_rule;
+    use sequence_core::teammates::Draft;
+    let (api, _asks) = api();
+    let draft = || Draft {
+        name: "Ada".into(),
+        agent: "claude".into(),
+        ..Default::default()
+    };
+    let ada = api.teammate_save(draft(), None, None).unwrap();
+    let own = pilot_rule(&ada.id, "Bash:rm -rf build");
+    for r in [own.clone(), "Bash:rm -rf dist".to_string()] {
+        api.hub.add_always(r.clone());
+        api.store.lock().unwrap().add_rule(&r).unwrap();
+    }
+    assert!(api.teammate_remove(ada.id.clone()).unwrap());
+    let again = api.teammate_save(draft(), None, None).unwrap();
+    assert_eq!(
+        again.id, ada.id,
+        "control: the new Ada has the old one's id"
+    );
+    let kept = api.store.lock().unwrap().rules().unwrap();
+    assert_eq!(
+        kept,
+        vec!["Bash:rm -rf dist".to_string()],
+        "the store keeps only the rule for every Pilot"
+    );
+    assert_eq!(
+        api.hub.always_rules(),
+        vec!["Bash:rm -rf dist".to_string()],
+        "and so does the hub"
+    );
+}
