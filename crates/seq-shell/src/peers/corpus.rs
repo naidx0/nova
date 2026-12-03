@@ -214,7 +214,7 @@ fn serve(h: CorpusHandle) {
                 true => None,
                 false => Some(m.corpus_channel()?),
             };
-            Ok((fresh, m.circle_keys()))
+            Ok((fresh, m.answering_keys()))
         });
         let Ok((fresh, circle)) = state else {
             // The node is not up (yet): look again on the next event.

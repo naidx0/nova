@@ -2305,6 +2305,7 @@ impl Machine {
             j.s.set_trusted(trusted.clone());
         }
         self.apply_tiers(None);
+        self.release_seen(now);
         let mut host_prompts = vec![];
         let mut member_prompts = vec![];
         for (c, h) in self.hosted.iter_mut() {
@@ -3318,6 +3319,7 @@ impl Machine {
             .chain(self.social.teammates().iter().map(|t| t.key))
             .chain(self.social.devices().iter().map(|d| d.key))
             .chain(self.circle_keys())
+            .filter(|k| !self.held_back(k))
             .collect()
     }
 
@@ -3362,6 +3364,14 @@ impl Machine {
             .circle()
             .map(|c| c.members().map(|m| m.key).filter(|k| *k != me).collect())
             .unwrap_or_default()
+    }
+
+    /// The other computers of the circle this one answers on the circle's channels: every one, but on a computer
+    /// with no screen only those the person has seen ([`Machine::held_back`]).
+    pub fn answering_keys(&self) -> Vec<KeyId> {
+        let mut keys = self.circle_keys();
+        keys.retain(|k| !self.held_back(k));
+        keys
     }
 
     /// The device circle as it is now (no circle: nobody).

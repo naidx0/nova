@@ -14,7 +14,7 @@ use super::views;
 use crate::Api;
 use icu_properties::props::{DefaultIgnorableCodePoint, GeneralCategory, GeneralCategoryGroup};
 use icu_properties::{CodePointMapData, CodePointSetData};
-use seq_peer::circle::{Circle, Mark};
+use seq_peer::circle::{Circle, Mark, Via};
 use seq_peer::codes::{pair_number, Admission, Target};
 use seq_peer::devblob::DeviceBlob;
 use seq_peer::id::{sha256_hex, KeyId};
@@ -22,6 +22,7 @@ use seq_peer::read::{ReadGrant, ReadRefused, ReadReply, ReadScope, ReadWant};
 use seq_peer::roster::{Access, MemberOp};
 use seq_peer::social::{device_id_ok, DeviceKind, DeviceLink, DevicePlace};
 use seq_peer::stream::{PeerOutcome, PeerOutcomeKind};
+use seq_peer::wire::HoldWhy;
 use sequence_core::approval::Mode;
 use sequence_core::group::{AgentOrigin, ChatMember};
 use sequence_core::AgentEvent;
@@ -216,6 +217,8 @@ pub struct DeviceState {
     /// On the member: the (chat, agent id) offers already sent into a link's chat, so a refused or lost one is not
     /// resent every pump; the roster check does the real "already there" work (in memory only).
     agents_sent: std::collections::HashSet<(String, String)>,
+    /// How the yes being said now brings a computer in ([`Machine::approve_by_account`]); a code's otherwise.
+    admit_via: Via,
 }
 
 /// A remote read parked for this person's answer: the asking computer, its want, and when it was held. Held wants
@@ -1916,6 +1919,91 @@ impl Machine {
         KeyId::from_hex(key).is_some_and(|k| self.social.is_device(&k))
     }
 
+    /// [`Machine::approve_join_as`] for a computer the person's account listed: the circle's add says the account
+    /// brought it in, so a server waits for the person to see it.
+    pub fn approve_by_account(&mut self, request: &str, now: i64) -> R<()> {
+        self.dev.admit_via = Via::Account;
+        let done = self.approve_join_as(request, true, None, now);
+        self.dev.admit_via = Via::Pair;
+        done
+    }
+
+    /// This computer has no screen (`seq-node`): it adds nobody by the account, and a computer the account added that
+    /// the person has not seen gets presence only here.
+    pub fn set_headless(&mut self, on: bool) {
+        self.social.set_headless(on);
+    }
+
+    /// On a computer with no screen, a member of the circle the person has not seen yet (the account added it, or a
+    /// computer that waits added it): presence only, no runs, no reads and no answers on the circle's channels, until a
+    /// seen computer, the paper key or this one's `seen` says it is the person's.
+    pub fn held_back(&self, key: &KeyId) -> bool {
+        self.social.is_headless()
+            && (self.social.circle()).is_some_and(|c| c.is_member(key) && !c.is_seen(key))
+    }
+
+    /// The person says the computer `key` is theirs: a `Seen` signed here goes to every member. False when nothing
+    /// changed (not a member, seen already, or this computer is not seen itself).
+    pub fn see(&mut self, key: &KeyId, now: i64) -> bool {
+        self.social.see(key, now)
+    }
+
+    /// A server, once the person saw a computer: the turns it kept for that computer start and its reads under a grant
+    /// go on. A computer the person holds by its own tier stays held.
+    pub(crate) fn release_seen(&mut self, now: i64) {
+        if !self.social.is_headless() {
+            return;
+        }
+        let ready: Vec<KeyId> = (self.social.devices().iter())
+            .map(|d| d.key)
+            .filter(|k| !self.held_back(k) && !self.tiers.contains_key(k))
+            .collect();
+        for k in &ready {
+            let chat = self.device_chat(k);
+            if let Some(h) = self.hosted(&chat) {
+                let ids: Vec<u64> = (h.held().iter())
+                    .filter(|p| p.why == HoldWhy::AwaitingOwner && p.prompt.from_key == *k)
+                    .map(|p| p.id)
+                    .collect();
+                if !ids.is_empty() {
+                    let _ = self.with_host(&chat, |s, sink| {
+                        for id in ids {
+                            let _ = s.release(id, sink, now);
+                        }
+                    });
+                }
+            } else if let Some(j) = self.joined_session(&chat) {
+                let ids: Vec<u64> = (j.held().iter())
+                    .filter(|(id, p)| p.from_key == *k && j.held_why(*id) == HoldWhy::AwaitingOwner)
+                    .map(|(id, _)| *id)
+                    .collect();
+                for id in ids {
+                    let _ = self.release_member(&chat, id);
+                }
+            }
+        }
+        let go = |m: &Machine, h: &HeldRead| {
+            ready.contains(&h.from)
+                && now - h.at < HELD_READ_TTL_MS
+                && m.read_grant_for(&h.from, h.want.scope()) == Some(true)
+        };
+        let (out, kept): (Vec<HeldRead>, Vec<HeldRead>) = std::mem::take(&mut self.dev.read_held)
+            .into_iter()
+            .partition(|h| go(self, h));
+        self.dev.read_held = kept;
+        if out.is_empty() {
+            return;
+        }
+        for h in out {
+            let chat = self.device_chat(&h.from);
+            self.emit(
+                "peer://read_want",
+                json!({ "chat_id": chat, "to": h.from.to_hex(), "want": h.want }),
+            );
+        }
+        let _ = self.save_devices();
+    }
+
     /// The pairing number of this computer and `other` (both screens show it).
     pub fn pair_number_with(&self, other: &KeyId) -> String {
         pair_number(&self.key(), other)
@@ -2231,7 +2319,10 @@ impl Machine {
             expires_at: None,
         };
         let me = self.device_name();
-        if !self.social.admit_device(link, &me, now) {
+        if !self
+            .social
+            .admit_device_via(link, &me, self.dev.admit_via, now)
+        {
             return Err("that computer cannot be linked (too many, or a bad name)".into());
         }
         self.dev.parting.retain(|(k, ..)| *k != a.key);
@@ -3717,7 +3808,12 @@ impl Machine {
         if !self.social.is_device(&peer) {
             return;
         }
-        match self.read_grant_for(&peer, want.scope()) {
+        // A server keeps a waiting computer's read, grant or not, until the person sees it (`release_seen`).
+        let grant = match self.read_grant_for(&peer, want.scope()) {
+            Some(true) if self.held_back(&peer) => None,
+            g => g,
+        };
+        match grant {
             Some(true) => self.emit(
                 "peer://read_want",
                 json!({ "chat_id": chat, "to": peer.to_hex(), "want": want }),
@@ -3841,7 +3937,7 @@ impl Machine {
     /// standing grant or this person's Allow once for exactly this read (spent here). A revoke or an unlink that
     /// landed after the want was routed wins.
     pub fn read_may_answer(&mut self, peer: &KeyId, want: &ReadWant) -> bool {
-        if !self.social.is_device(peer) {
+        if !self.social.is_device(peer) || self.held_back(peer) {
             return false;
         }
         let once = (self.dev.read_once.iter()).position(|(x, r)| x == peer && r == want.req());
@@ -5674,6 +5770,98 @@ mod tests {
             }
         }
         panic!("the laptop's prompt never reached the home computer's runner");
+    }
+
+    /// Home's yes on the laptop's code as the account gives it (the account listed the laptop; nobody compared a
+    /// number on home), then the laptop's own yes; then home turns out to be a server (no screen).
+    fn account_paired_server(net: &MemNetwork) -> Pair {
+        let mut p = redeemed(net);
+        let req = p.home.pending_joins()[0]["request"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        p.home.approve_by_account(&req, p.now).unwrap();
+        p.now += REDEEM_RETRY_MS;
+        p.until("the laptop hears home's yes", |p| {
+            !p.laptop.device_list().confirm.is_empty()
+        });
+        let home = p.home.key().to_hex();
+        p.laptop.confirm_pairing(&home, true, p.now).unwrap();
+        p.until("the laptop is linked and in the link's chat", |p| {
+            let chat = p.chat();
+            p.laptop.devices()["devices"].as_array().unwrap().len() == 1
+                && (p.laptop.joined_session(&chat)).is_some_and(|s| s.roster().is_some())
+        });
+        p.home.set_headless(true);
+        p
+    }
+
+    /// A server gives a computer the account added, and the person has not seen yet, presence only: it is not trusted,
+    /// the circle's channels do not answer it, its turn is kept (never run, never dropped) and its read waits under a
+    /// grant. Once the person says it is theirs (here the server's own `seen`), the kept turn and the read go on. The
+    /// same laptop added by a typed code runs at once (`ask`, every other test here).
+    #[test]
+    fn a_server_keeps_a_waiting_computer_s_turn_until_the_person_sees_it() {
+        let mut p = account_paired_server(&MemNetwork::new());
+        let (hk, lk) = (p.home.key().to_hex(), p.laptop.key());
+        let chat = p.chat();
+        assert!(p.home.held_back(&lk) && !p.laptop.held_back(&p.home.key()));
+        assert!(!p.home.trusted_keys().contains(&lk));
+        assert!(!p.home.answering_keys().contains(&lk));
+        assert!(
+            p.laptop.answering_keys().contains(&p.home.key()),
+            "control: the laptop has a screen"
+        );
+        p.laptop
+            .device_ask(
+                &hk,
+                "claude",
+                "look at the build",
+                Mode::Ask,
+                Some((7, "task-7".into())),
+                Some("/project/demo".into()),
+                p.now,
+            )
+            .unwrap();
+        p.run(300);
+        assert!(p.home.take_runs().is_empty(), "kept, not run");
+        let kept = |p: &Pair| (p.home.hosted(&p.chat()).map(|s| s.held().len())).unwrap_or(0);
+        assert_eq!(kept(&p), 1, "the turn is kept for later");
+        let now = p.now;
+        p.home.remote_access_set(&lk, ReadScope::Brain, true, now);
+        let want = ReadWant::Brain {
+            req: "rr-waits".into(),
+            query: "notes".into(),
+            limit: 5,
+        };
+        p.eh.clear();
+        p.home.take_events();
+        p.home.device_read_want(&chat, want.clone(), now);
+        let asked = |p: &mut Pair| {
+            let mut seen = std::mem::take(&mut p.eh);
+            seen.extend(p.home.take_events());
+            (seen.iter()).any(|(n, v)| n == "peer://read_want" && v["want"] == json!(want))
+        };
+        assert!(!asked(&mut p), "the read waits");
+        assert!(!p.home.read_may_answer(&lk, &want));
+        assert!(p.home.see(&lk, now), "the person says it is theirs");
+        assert!(!p.home.held_back(&lk) && p.home.trusted_keys().contains(&lk));
+        p.run(1);
+        assert!(asked(&mut p), "the read goes on");
+        assert!(p.home.read_may_answer(&lk, &want));
+        for _ in 0..500 {
+            p.run(1);
+            if let Some(r) = p.home.take_runs().into_iter().next() {
+                assert!(
+                    r.prompt.text.contains("look at the build"),
+                    "{}",
+                    r.prompt.text
+                );
+                assert_eq!(kept(&p), 0);
+                return;
+            }
+        }
+        panic!("the kept turn never ran once the laptop was seen");
     }
 
     #[test]
