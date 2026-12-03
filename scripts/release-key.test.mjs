@@ -237,7 +237,7 @@ test("release-key --item keeps a second key beside the first, and takes only a p
   assert.equal(run.code, 0, run.stderr.toString());
   assert.deepEqual(s.calls()[0].argv, ["find-generic-password", "-s", "nova-release-key-2", "-a", ITEM.account]);
   assert.match(s.calls()[1].stdin, /^add-generic-password -a nova -s nova-release-key-2 -w <seed> -j [0-9a-f]{64} -T ""\n$/);
-  for (const bad of [["--item"], ["--item", "a b"], ["--item", "x\"; rm"], ["--other"]]) {
+  for (const bad of [["--item"], ["--item", "a b"], ["--item", "x\"; rm"], ["--other"], ["--item", "--replace"], ["--item", "-x"]]) {
     const r = caught(dir, () => main(bad, { tool: s.tool }));
     assert.equal(r.code, 1, bad.join(" "));
     assert.match(r.stderr.toString(), /^release-key: usage/);

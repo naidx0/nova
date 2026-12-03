@@ -8,8 +8,9 @@
 // standard input only, as one generic-password item in the login keychain whose comment is the public key, and prints
 // the public key, which goes into RELEASE_KEYS in crates/seq-shell/src/update.rs. The seed is never an argument, an
 // environment variable, a file or a line on the terminal. It refuses when the item exists, unless --replace; --item
-// names another item, for a rotation. It prints the public key only once the keychain's item carries it (read from the
-// item's attributes, never its secret, so macOS shows no dialog), and never the keychain tool's own words.
+// names another item (letters, digits, `_`, `.` and `-`, never first a `-`), for a rotation. It prints the public key
+// only once the keychain's item carries it (read from the item's attributes, never its secret, so macOS shows no
+// dialog), and never the keychain tool's own words.
 import { generateKeyPairSync } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
@@ -34,7 +35,7 @@ export function main(argv, opts = {}) {
   let [replace, service] = [false, ITEM.service];
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--replace") replace = true;
-    else if (argv[i] === "--item" && /^[\w.-]+$/.test(argv[i + 1] ?? "")) service = argv[++i];
+    else if (argv[i] === "--item" && /^\w[\w.-]*$/.test(argv[i + 1] ?? "")) service = argv[++i];
     else return fail("usage: node scripts/release-key.mjs [--replace] [--item <name>]");
   }
   // The item's attributes only (no -w): its secret is never read, so macOS asks nothing.
