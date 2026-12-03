@@ -64,6 +64,11 @@ const PROBE: &[&str] = &[
     "scripts/keychain-probe.test.mjs",
 ];
 const INTERPOSE: &str = "__DATA,__interpose";
+/// The maintainer's one command that keeps Nova's release key in the login keychain (docs/SIGNING.md), and its test,
+/// which hands it a stand-in tool. It is run by hand, never by the app or a debug-profile run, so it is exempt from
+/// rule 1 for its one call only, and only while it calls the tool by absolute path and reads no environment.
+const RELEASE_KEY: &[&str] = &["scripts/release-key.mjs", "scripts/release-key.test.mjs"];
+const RELEASE_KEY_CALL: &str = "add-generic-password";
 const VAULT_MANIFEST: &str = "crates/seq-vault/Cargo.toml";
 const SCAN: &[&str] = &[
     "crates",
@@ -215,6 +220,7 @@ fn os_api_violations(rel: &str, text: &str) -> Vec<&'static str> {
     os_calls_outside(&c, &allowed)
         .into_iter()
         .map(|(a, _)| a)
+        .filter(|a| !(RELEASE_KEY.contains(&rel) && *a == RELEASE_KEY_CALL))
         .collect()
 }
 
@@ -354,6 +360,27 @@ fn the_keychain_probe_intercepts_and_its_exemption_is_its_own() {
         ["SecItemDelete"]
     );
     assert!(os_api_violations(PROBE[0], "SecItemDelete(q)").is_empty());
+}
+
+#[test]
+fn the_release_key_script_is_exempt_for_its_one_call_only() {
+    let script =
+        std::fs::read_to_string(root().join(RELEASE_KEY[0])).expect("the release key script");
+    assert!(
+        script.contains("\"/usr/bin/security\"") && !script.contains("process.env"),
+        "{}: not by absolute path, or it reads the environment, so no exemption",
+        RELEASE_KEY[0]
+    );
+    let call = "spawnSync(tool, [\"-i\"], { input: \"add-generic-password -a a -s s\" })";
+    assert_eq!(
+        os_api_violations("scripts/other.mjs", call),
+        [RELEASE_KEY_CALL]
+    );
+    assert!(os_api_violations(RELEASE_KEY[0], call).is_empty());
+    assert_eq!(
+        os_api_violations(RELEASE_KEY[0], "run(\"delete-generic-password\")"),
+        ["delete-generic-password"]
+    );
 }
 
 #[test]
