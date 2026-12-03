@@ -1161,7 +1161,7 @@ pub(crate) fn header_secrets(
     if by_github_app(c) {
         let gh = crate::github_app::token(
             vault,
-            &oauth::CurlExchange,
+            &crate::github_app::Site::here(),
             &crate::github_app::client_id(),
             crate::github_app::now_ms(),
         );

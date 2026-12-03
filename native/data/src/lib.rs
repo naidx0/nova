@@ -585,6 +585,12 @@ pub mod testing {
         })
     }
 
+    /// The launch's GitHub start as [`super::boot::boot`] runs it beside the window, with the session `signed_in` says
+    /// (a test's answer, never the OS credential store).
+    pub fn wake_if_github(booted: &Booted, signed_in: impl FnOnce() -> bool + Send + 'static) -> std::thread::JoinHandle<bool> {
+        super::boot::wake_if_github(booted, signed_in)
+    }
+
     /// [`boot_temp`] whose peer node starts with `peers` (see [`mem_peers`]).
     pub fn boot_temp_with(tag: &str, peers: PeerStart) -> Booted {
         boot_in(tag, Vec::new(), peers)

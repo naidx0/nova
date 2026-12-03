@@ -29,7 +29,7 @@ pub mod picture;
 pub(crate) mod providers;
 pub use people::{sample_ask, sample_github, sample_inbox, sample_preview};
 pub(crate) use account::github_now;
-pub use where_::{sample_confirm, sample_sandbox_add, sample_sandbox_setup};
+pub use where_::{sample_confirm, sample_joined, sample_sandbox_add, sample_sandbox_setup};
 #[cfg(any(test, feature = "catalog"))]
 pub use account::stage_acct;
 pub use providers::{checked_picks as provider_checks, reads as provider_reads};
@@ -76,6 +76,7 @@ use super::Page;
 pub use ui::{glyph, PAGE_INSET};
 pub use account::{import_all, import_new, import_report, import_words, importable, IMPORT_LINE_H, SAMPLE_IMPORT};
 pub use system::SYNC_NOTE;
+pub(crate) use where_::{tell_account_start, tell_joined};
 
 /// New Pilot, as the card over the current screen (Home, Settings: the route stays).
 pub use describe_body::stage as stage_describe;

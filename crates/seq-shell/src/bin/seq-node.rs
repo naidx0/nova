@@ -1,9 +1,11 @@
 //! `seq-node`: run this computer as a linked environment with no window. See `seq_shell::node`.
 //!
 //! ```text
-//! seq-node --work <folder> [--name <this computer's name>] [--relays public|off|<url>,...] --accept-notice
+//! seq-node --work <folder> [--name <this computer's name>] [--relays public|off|<url>,...] [--join <code> | --github]
+//!          --accept-notice
 //! ```
-//! Run it once in a terminal to link (it shows a device code and asks for your yes), then keep it running as a service.
+//! Run it once in a terminal to link (it shows a device code and asks for your yes, or with `--github` signs in to your
+//! GitHub account and links to your computers signed in to it), then keep it running as a service.
 // A shipped build never has seq-vault's test switch, which keeps secrets in a throwaway store (CONTRIBUTING.md).
 #[cfg(not(debug_assertions))]
 const _: () = assert!(

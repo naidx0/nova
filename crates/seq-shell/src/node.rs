@@ -1,7 +1,9 @@
 //! `seq-node`: this computer as a linked environment with no window (a server, a VPS, a build box). It opens the same
 //! store, approval hub, run engine and peer node the app does, links to the person's other computers with a device
-//! code the person types into their laptop (the same yes on both sides, with the same pairing number), and then runs
-//! the turns its linked computers send it, in its work folder, on the agent CLIs installed there. `seqd` stays free of
+//! code the person types into their laptop (the same yes on both sides, with the same pairing number), or with
+//! `--github` by their GitHub account (the device flow in the terminal, beside the node so the start never waits on it,
+//! then the account's list says the yeses, `peers::github_link`; no agent CLI's sign-in is read or carried), and then
+//! runs the turns its linked computers send it, in its work folder, on the agent CLIs installed there. `seqd` stays free of
 //! network code (`crates/seq-guards`); this binary is where a server's network lives.
 use crate::peers::commands::{spawn_pump, Peers};
 use crate::peers::machine::Machine;
@@ -10,6 +12,7 @@ use sequence_core::approval::ApprovalHub;
 use sequence_core::store::Store;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// What the node has shown and asked so far.
@@ -21,10 +24,22 @@ pub struct Linking {
     asking: Option<String>,
     /// The computer whose code this one used (`--join`) and that said yes, waiting for this side's typed yes.
     confirming: Option<String>,
-    /// Joined with another computer's code: this one shows no code of its own.
-    pub joining: bool,
+    /// How this computer links.
+    pub by: By,
     /// "Linked." is on screen already (this side's typed yes), so `--until-linked` does not say it twice.
     said_linked: bool,
+}
+
+/// How a node links to the person's other computers.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub enum By {
+    /// With a device code of its own, shown in the terminal.
+    #[default]
+    OwnCode,
+    /// With another computer's code (`--join`): it shows none of its own.
+    TheirCode,
+    /// By the person's GitHub account (`--github`): the account's list says the yeses; it shows no code and asks nothing.
+    Account,
 }
 
 /// The device code as text a terminal shows as a QR code (two characters per module, dark as full blocks).
@@ -39,9 +54,10 @@ pub fn qr_text(rows: &[Vec<bool>]) -> String {
     s
 }
 
-/// One pass of linking: a device code while no computer is linked (a new one when it runs out, none after `--join`), a
-/// question for each computer that asks to link or whose code this one used and that said yes, and the typed answer
-/// to it (`yes` links once the pairing numbers match; anything else says no).
+/// One pass of linking: a device code while no computer is linked (a new one when it runs out, none after `--join` or
+/// `--github`), a question for each computer that asks to link or whose code this one used and that said yes, and the
+/// typed answer to it (`yes` links once the pairing numbers match; anything else says no). Each computer the account
+/// linked is said once.
 pub fn link_step(
     m: &mut Machine,
     l: &mut Linking,
@@ -49,6 +65,13 @@ pub fn link_step(
     out: &mut dyn Write,
     now: i64,
 ) -> R<()> {
+    for j in crate::peers::github_link::joined(m) {
+        // Told only once the line is written: one a closed or full terminal never took is said at the next step.
+        if writeln!(out, "Linked {} through your GitHub account.", j.name).is_ok() {
+            crate::peers::github_link::joined_seen(m, &j.key)?;
+            l.said_linked = true;
+        }
+    }
     let list = m.device_list();
     if let (Some(req), Some(a)) = (l.asking.clone(), answer.clone()) {
         let yes = a.trim().eq_ignore_ascii_case("yes");
@@ -71,7 +94,9 @@ pub fn link_step(
         l.said_linked = yes;
         return Ok(());
     }
-    if l.asking.is_none() && l.confirming.is_none() {
+    // Signed in to the account, the account's list says the yeses; an ask from anyone else came from a code read off
+    // the list, so nothing is asked here.
+    if l.asking.is_none() && l.confirming.is_none() && l.by != By::Account {
         if let Some(c) = list.confirm.first() {
             let _ = writeln!(
                 out,
@@ -100,7 +125,7 @@ pub fn link_step(
     let on_relay = relays
         .as_array()
         .is_none_or(|l| l.is_empty() || l.iter().any(|r| r["state"] == "connected"));
-    let idle = l.asking.is_none() && l.confirming.is_none() && !l.joining;
+    let idle = l.asking.is_none() && l.confirming.is_none() && l.by == By::OwnCode;
     if !linked && on_relay && idle && (l.code.is_none() || expired) {
         let c = m.device_code(now)?;
         let _ = writeln!(
@@ -114,6 +139,88 @@ pub fn link_step(
         l.code = Some((c.code, c.expires_at));
     }
     Ok(())
+}
+
+/// How often (seconds) the GitHub keeper looks whether the sign-in still holds.
+pub const KEEP_CHECK_S: u64 = 60;
+
+/// `seq-node --github`, beside the node while it runs: keeps this computer signed in to GitHub in `store`. With no
+/// session it prints the device code and where to enter it once and waits for the person's yes on github.com; the
+/// linker's token source picks the session up when it lands, so nothing waits on it. A sign-in that cannot start yet
+/// (GitHub not reached: a server that boots before its network) is said once and tried again each [`KEEP_CHECK_S`]; one
+/// that cannot start as things are (GitHub refused it, or this run may not reach GitHub), a code that runs out, or a
+/// sign-in that fails, is said in one line and the node carries on with the links it has. A session that ends while the
+/// node runs (GitHub refused to renew it: its refresh token was revoked or ran out, and `github_app::token` signed out)
+/// is said in one line and the code is offered again the same way. `stop` ends it between checks.
+pub fn keep_github_session(
+    fetch: &dyn seq_accounts::oauth::mcp::Fetch,
+    store: &dyn seq_vault::Store,
+    out: &mut dyn Write,
+    sleep: &dyn Fn(u64),
+    now: &dyn Fn() -> u64,
+    stop: &dyn Fn() -> bool,
+) -> R<()> {
+    use crate::github_app as app;
+    let id = app::client_id();
+    let carry = "This computer carries on with the links it has.";
+    if app::signed_in(store) {
+        let _ = writeln!(out, "Signed in to GitHub.");
+    }
+    // Whether a start GitHub did not answer was said: once, until one starts.
+    let mut told = false;
+    loop {
+        if !app::signed_in(store) {
+            let p = match app::start(fetch, &id, now()) {
+                Ok(p) => p,
+                Err(why) if app::may_start_later(&why) => {
+                    if !std::mem::replace(&mut told, true) {
+                        let _ = writeln!(
+                            out,
+                            "The GitHub sign-in did not start: {why} It tries again each minute. {carry}"
+                        );
+                    }
+                    sleep(KEEP_CHECK_S);
+                    if stop() {
+                        return Ok(());
+                    }
+                    continue;
+                }
+                Err(why) => {
+                    let _ = writeln!(out, "The GitHub sign-in did not start: {why} {carry}");
+                    return Ok(());
+                }
+            };
+            told = false;
+            let _ = writeln!(
+                out,
+                "To link this computer by your GitHub account, open {} and enter:\n\n    {}\n",
+                p.verification_uri, p.user_code
+            );
+            match app::wait(fetch, store, &id, &p, &AtomicBool::new(false), sleep, now) {
+                Ok(()) => {
+                    let _ = writeln!(out, "Signed in to GitHub.");
+                }
+                Err(why) if why == app::EXPIRED => {
+                    let _ = writeln!(out, "The GitHub code ran out. {carry}");
+                    return Ok(());
+                }
+                Err(why) => {
+                    let _ = writeln!(out, "The GitHub sign-in stopped: {why} {carry}");
+                    return Ok(());
+                }
+            }
+        }
+        sleep(KEEP_CHECK_S);
+        if stop() {
+            return Ok(());
+        }
+        if !app::signed_in(store) {
+            let _ = writeln!(
+                out,
+                "GitHub ended this computer's sign-in (revoked or run out). To keep linking by your account, sign in again."
+            );
+        }
+    }
 }
 
 /// The app's back end without a window: the store in `store_dir`, the run engine and harness socket beside it, and
@@ -195,7 +302,7 @@ pub fn host_mailbox(addr: &str) -> R<std::net::SocketAddr> {
 /// The pieces only the `seq-node` binary needs: its arguments and its loop.
 #[cfg(feature = "peers")]
 mod main_loop {
-    use super::{boot, link_step, Linking};
+    use super::{boot, keep_github_session, link_step, By, Linking};
     use crate::peers::commands::{now_ms, redeem_invite, start_with, Peers};
     use crate::peers::machine::NetFactory;
     use crate::peers::RelaysSetting;
@@ -221,7 +328,7 @@ mod main_loop {
     pub fn run(args: &[String], tune: fn(&mut IrohOptions)) -> R<()> {
         if args.iter().any(|a| a == "--help" || a == "-h") {
             println!(
-                "seq-node --work <folder> [--name <name>] [--relays public|off|<url>,...] [--join <code>] \
+                "seq-node --work <folder> [--name <name>] [--relays public|off|<url>,...] [--join <code> | --github] \
                  [--until-linked] [--host-mailbox <addr>] --accept-notice"
             );
             return Ok(());
@@ -229,6 +336,12 @@ mod main_loop {
         if args.iter().any(|a| a == "--version") {
             println!("seq-node {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
+        }
+        let github = args.iter().any(|a| a == "--github");
+        if github && arg(args, "--join").is_some() {
+            return Err(
+                "--github links by your GitHub account and --join by a code: use one".into(),
+            );
         }
         let work = PathBuf::from(
             arg(args, "--work").ok_or("--work <folder> is where linked computers' runs happen")?,
@@ -262,7 +375,7 @@ mod main_loop {
                 s.relays = r.clone();
             }
             s.check()?;
-            let mut o = crate::peers::iroh_net::options(&s);
+            let mut o = crate::peers::iroh_net::options(&id.key(), &s);
             tune(&mut o);
             let net = crate::peers::iroh_net::IrohNet::with_options(id, o)?;
             Ok(Box::new(net) as Box<dyn crate::peers::net::Net>)
@@ -271,7 +384,14 @@ mod main_loop {
         // The OS credential store when this computer has one; a key file only this user can read when it does not.
         let user = crate::Api::user_name();
         let os = crate::peers::vault::OsVault;
-        let app = match os.load("machine") {
+        let kept = os.load("machine");
+        // The GitHub sign-in lives where the key does; with no credential store, only while seq-node runs (never a file).
+        let session: Arc<dyn seq_vault::Store + Send + Sync> = match kept {
+            Ok(_) => Arc::from(seq_vault::default_store()),
+            Err(_) => Arc::new(seq_vault::MemStore::default()),
+        };
+        let on_os = kept.is_ok();
+        let app = match kept {
             Ok(_) => start_with(&dir, &os, factory, &user, Some(home.clone())),
             #[cfg(unix)]
             Err(_) => {
@@ -307,7 +427,7 @@ mod main_loop {
         let mut l = Linking::default();
         // A code made on the laptop (Devices, Link a server): this computer joins with it and shows none of its own.
         if let Some(code) = arg(args, "--join").filter(|_| !linked(&peers).unwrap_or(false)) {
-            l.joining = true;
+            l.by = By::TheirCode;
             let go = |join| {
                 crate::rt::block_on(redeem_invite(&peers, code.clone(), Some(join), None, None))
             };
@@ -328,6 +448,29 @@ mod main_loop {
                     ))
                 }
             }
+        }
+        if github {
+            l.by = By::Account;
+            if !on_os {
+                println!(
+                    "No credential store on this computer: the GitHub sign-in lasts while seq-node runs. The link stays."
+                );
+            }
+            // The sign-in waits beside the node, never in front of it: the linker picks the session up when it lands.
+            let kept = session.clone();
+            std::thread::spawn(move || {
+                let sleep = |s: u64| std::thread::sleep(std::time::Duration::from_secs(s));
+                let _ = keep_github_session(
+                    &crate::github_app::Site::here(),
+                    &*kept,
+                    &mut std::io::stdout(),
+                    &sleep,
+                    &crate::github_app::now_ms,
+                    &|| false,
+                );
+            });
+            let token = move || crate::peers::github_link::token_in(&*session);
+            crate::peers::github_link::spawn_with(peers.clone(), Box::new(token), false);
         }
         let until = args.iter().any(|a| a == "--until-linked");
         loop {
@@ -458,7 +601,7 @@ mod tests {
         assert_eq!(r["reply"], "pending", "{r}");
         let (mut l, mut out) = (
             Linking {
-                joining: true,
+                by: By::TheirCode,
                 ..Linking::default()
             },
             Vec::<u8>::new(),
@@ -506,6 +649,452 @@ mod tests {
             .devices
             .iter()
             .any(|d| !d.this && d.name == "Rae's laptop"));
+    }
+
+    /// A GitHub device flow that answers each POST from a queue and counts them.
+    struct DeviceFlow(Mutex<Vec<&'static str>>, std::sync::atomic::AtomicUsize);
+
+    impl seq_accounts::oauth::mcp::Fetch for DeviceFlow {
+        fn get_url(&self, _: &str) -> Result<String, seq_accounts::oauth::mcp::Failed> {
+            Err(seq_accounts::oauth::mcp::Failed::Other("no GET".into()))
+        }
+        fn post_form(&self, _: &str, _: &str) -> Result<String, seq_accounts::oauth::mcp::Failed> {
+            self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            (self.0.lock().unwrap().pop().map(String::from)).ok_or(
+                seq_accounts::oauth::mcp::Failed::Other("no answer left".into()),
+            )
+        }
+        fn post_json(&self, _: &str, _: &str) -> Result<String, seq_accounts::oauth::mcp::Failed> {
+            Err(seq_accounts::oauth::mcp::Failed::Other("no JSON".into()))
+        }
+    }
+
+    const CODE: &str = r#"{"device_code":"dc1","user_code":"WDJB-MJHT","verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}"#;
+    const CODE_2: &str = r#"{"device_code":"dc2","user_code":"QRST-2345","verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}"#;
+    const PENDING: &str = r#"{"error":"authorization_pending"}"#;
+
+    /// `seq-node --github` signs in with GitHub's device flow in the terminal: the code and where to enter it, then the
+    /// wait for the person's yes on github.com. The session is kept in the node's store, never a file; signed in
+    /// already, it asks GitHub nothing.
+    /// Contract change: the sign-in ran before the node started and held it until the person said yes; the keeper now
+    /// runs beside the node (`keep_github_session`), so these lines come from it.
+    #[test]
+    fn a_server_signs_in_to_github_in_the_terminal() {
+        let gh = DeviceFlow(
+            Mutex::new(vec![
+                r#"{"access_token":"tok_node","expires_in":28800}"#,
+                PENDING,
+                CODE,
+            ]),
+            Default::default(),
+        );
+        let store = seq_vault::MemStore::default();
+        let mut out = Vec::new();
+        keep_github_session(&gh, &store, &mut out, &|_| {}, &|| 2_000, &|| true).unwrap();
+        let shown = String::from_utf8(out).unwrap();
+        assert!(
+            shown.contains("WDJB-MJHT") && shown.contains("https://github.com/login/device"),
+            "the code and where to enter it: {shown}"
+        );
+        assert!(
+            crate::github_app::signed_in(&store),
+            "kept in the node's store"
+        );
+        let mut again = Vec::new();
+        keep_github_session(&gh, &store, &mut again, &|_| {}, &|| 3_000, &|| true).unwrap();
+        assert_eq!(
+            gh.1.load(std::sync::atomic::Ordering::SeqCst),
+            3,
+            "nothing asked when signed in"
+        );
+        assert!(!String::from_utf8(again).unwrap().contains("WDJB-MJHT"));
+    }
+
+    /// A terminal several threads write to.
+    #[derive(Clone, Default)]
+    struct Screen(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Screen {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Screen {
+        fn text(&self) -> String {
+            String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+        }
+    }
+
+    /// A GitHub that keeps the code pending until the person says yes.
+    #[derive(Default)]
+    struct Later {
+        yes: std::sync::atomic::AtomicBool,
+    }
+
+    impl seq_accounts::oauth::mcp::Fetch for Later {
+        fn get_url(&self, _: &str) -> Result<String, seq_accounts::oauth::mcp::Failed> {
+            Err(seq_accounts::oauth::mcp::Failed::Other("no GET".into()))
+        }
+        fn post_form(
+            &self,
+            url: &str,
+            _: &str,
+        ) -> Result<String, seq_accounts::oauth::mcp::Failed> {
+            let yes = self.yes.load(std::sync::atomic::Ordering::SeqCst);
+            Ok(match () {
+                _ if url.ends_with("/login/device/code") => CODE,
+                _ if yes => r#"{"access_token":"tok_node","expires_in":28800}"#,
+                _ => PENDING,
+            }
+            .into())
+        }
+        fn post_json(&self, _: &str, _: &str) -> Result<String, seq_accounts::oauth::mcp::Failed> {
+            Err(seq_accounts::oauth::mcp::Failed::Other("no JSON".into()))
+        }
+    }
+
+    /// On a server with no credential store, the node does not wait for the code: the keeper prints it once and waits
+    /// beside the node, and the linker's token source picks the session up when the person's yes lands.
+    #[test]
+    fn a_server_signs_in_beside_the_node_and_the_linker_picks_the_session_up() {
+        use crate::github_app as app;
+        let (gh, store) = (
+            Arc::new(Later::default()),
+            Arc::new(seq_vault::MemStore::default()),
+        );
+        let (screen, stop) = (
+            Screen::default(),
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        );
+        let keeper = {
+            let (gh, store, mut screen, stop) =
+                (gh.clone(), store.clone(), screen.clone(), stop.clone());
+            std::thread::spawn(move || {
+                let sleep = |_| std::thread::sleep(std::time::Duration::from_millis(2));
+                let stop = || stop.load(std::sync::atomic::Ordering::SeqCst);
+                keep_github_session(&*gh, &*store, &mut screen, &sleep, &|| 2_000, &stop)
+            })
+        };
+        let soon = |what: &str, done: &dyn Fn() -> bool| {
+            let t = std::time::Instant::now();
+            while !done() {
+                assert!(t.elapsed() < std::time::Duration::from_secs(5), "{what}");
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        };
+        soon("the code is shown", &|| screen.text().contains("WDJB-MJHT"));
+        let token = || app::token(&*store, &*gh, &app::client_id(), 2_000);
+        assert_eq!(token(), None, "no session yet, and nothing waits on it");
+        gh.yes.store(true, std::sync::atomic::Ordering::SeqCst);
+        soon("the session lands", &|| app::signed_in(&*store));
+        assert_eq!(
+            token().as_deref(),
+            Some("tok_node"),
+            "the linker's token source has it"
+        );
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        keeper.join().unwrap().unwrap();
+        assert_eq!(
+            screen.text().matches("WDJB-MJHT").count(),
+            1,
+            "the code shown once"
+        );
+    }
+
+    /// GitHub not reached for its first `down` calls (the network is not up yet), then answered by `then`.
+    struct Offline(std::sync::atomic::AtomicUsize, DeviceFlow);
+
+    impl seq_accounts::oauth::mcp::Fetch for Offline {
+        fn get_url(&self, url: &str) -> Result<String, seq_accounts::oauth::mcp::Failed> {
+            self.1.get_url(url)
+        }
+        fn post_form(
+            &self,
+            url: &str,
+            form: &str,
+        ) -> Result<String, seq_accounts::oauth::mcp::Failed> {
+            use std::sync::atomic::Ordering::SeqCst;
+            if self
+                .0
+                .try_update(SeqCst, SeqCst, |n| n.checked_sub(1))
+                .is_ok()
+            {
+                return Err(seq_accounts::oauth::mcp::Failed::Other(
+                    "curl: (6) Could not resolve host: github.com".into(),
+                ));
+            }
+            self.1.post_form(url, form)
+        }
+        fn post_json(
+            &self,
+            url: &str,
+            body: &str,
+        ) -> Result<String, seq_accounts::oauth::mcp::Failed> {
+            self.1.post_json(url, body)
+        }
+    }
+
+    /// A server that boots before its network is up cannot start the sign-in: it says so once, looks again each
+    /// [`KEEP_CHECK_S`], and signs in once GitHub answers.
+    #[test]
+    fn a_server_that_boots_before_its_network_signs_in_once_it_is_up() {
+        use crate::github_app as app;
+        let gh = Offline(
+            3.into(),
+            DeviceFlow(
+                Mutex::new(vec![
+                    r#"{"access_token":"tok_node","expires_in":28800}"#,
+                    CODE,
+                ]),
+                Default::default(),
+            ),
+        );
+        let store = seq_vault::MemStore::default();
+        let checks = std::cell::Cell::new(0);
+        let sleep = |s: u64| checks.set(checks.get() + usize::from(s == KEEP_CHECK_S));
+        let mut out = Vec::new();
+        let stop = || app::signed_in(&store) || checks.get() > 10;
+        keep_github_session(&gh, &store, &mut out, &sleep, &|| 2_000, &stop).unwrap();
+        let shown = String::from_utf8(out).unwrap();
+        assert!(
+            app::signed_in(&store),
+            "signed in once the network was up: {shown}"
+        );
+        assert_eq!(
+            shown.matches("did not start").count(),
+            1,
+            "said once: {shown}"
+        );
+        assert_eq!(shown.matches("WDJB-MJHT").count(), 1, "{shown}");
+        assert!(
+            checks.get() >= 3,
+            "it waited between tries: {}",
+            checks.get()
+        );
+    }
+
+    /// An answer that cannot change stops the keeper after one line, with no wait: a run that may not reach GitHub,
+    /// and GitHub refusing the sign-in.
+    #[test]
+    fn a_server_whose_sign_in_cannot_start_says_so_once_and_stops() {
+        let refused =
+            crate::github_app::Site::on(&seq_vault::Backend::Profile(std::env::temp_dir()));
+        let disabled = DeviceFlow(
+            Mutex::new(vec![
+                r#"{"error":"device_flow_disabled","error_description":"Device flow is disabled for this app."}"#,
+            ]),
+            Default::default(),
+        );
+        let gates: [&dyn seq_accounts::oauth::mcp::Fetch; 2] = [&refused, &disabled];
+        for gh in gates {
+            let store = seq_vault::MemStore::default();
+            let waits = std::cell::Cell::new(0);
+            let mut out = Vec::new();
+            let sleep = |_| waits.set(waits.get() + 1);
+            keep_github_session(gh, &store, &mut out, &sleep, &|| 2_000, &|| false).unwrap();
+            let shown = String::from_utf8(out).unwrap();
+            assert_eq!(
+                shown.lines().filter(|l| !l.trim().is_empty()).count(),
+                1,
+                "{shown}"
+            );
+            assert!(shown.contains("did not start"), "{shown}");
+            assert_eq!(waits.get(), 0, "no wait: {shown}");
+        }
+    }
+
+    /// A code nobody enters runs out: the node says so in one line and carries on with the links it has.
+    #[test]
+    fn a_server_whose_code_runs_out_says_so_once_and_carries_on() {
+        let gh = DeviceFlow(Mutex::new(vec![CODE]), Default::default());
+        let store = seq_vault::MemStore::default();
+        let t = std::cell::Cell::new(0u64);
+        let now = || {
+            t.set(t.get() + 600_000);
+            t.get()
+        };
+        let mut out = Vec::new();
+        let kept = keep_github_session(&gh, &store, &mut out, &|_| {}, &now, &|| false);
+        let shown = String::from_utf8(out).unwrap();
+        assert!(kept.is_ok(), "the node carries on: {kept:?}");
+        assert_eq!(shown.matches("WDJB-MJHT").count(), 1, "{shown}");
+        let after: Vec<&str> = shown
+            .split("WDJB-MJHT")
+            .nth(1)
+            .unwrap()
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .collect();
+        assert_eq!(after.len(), 1, "one line: {shown}");
+        assert!(
+            after[0].contains("ran out") && after[0].contains("links it has"),
+            "{shown}"
+        );
+    }
+
+    /// A session GitHub stops renewing while the node runs (its refresh token revoked): the node says so in one line
+    /// and offers the code again the same way, beside the node.
+    #[test]
+    fn a_server_whose_github_session_is_revoked_says_so_and_offers_the_code_again() {
+        use crate::github_app as app;
+        let gh = DeviceFlow(
+            Mutex::new(vec![
+                r#"{"access_token":"tok_new","expires_in":28800}"#,
+                CODE_2,
+                r#"{"error":"bad_refresh_token"}"#,
+                r#"{"access_token":"tok_old","expires_in":1,"refresh_token":"ghr_old","refresh_token_expires_in":15897600}"#,
+                CODE,
+            ]),
+            Default::default(),
+        );
+        let store = seq_vault::MemStore::default();
+        keep_github_session(&gh, &store, &mut Vec::new(), &|_| {}, &|| 2_000, &|| true).unwrap();
+        assert!(app::signed_in(&store));
+        // Between checks the linker asks for a token: GitHub refuses to renew it, which signs this computer out.
+        let linker = |s: u64| {
+            if s == KEEP_CHECK_S {
+                let _ = app::token(&store, &gh, &app::client_id(), 2_000);
+            }
+        };
+        let checks = std::cell::Cell::new(0);
+        let stop = || {
+            checks.set(checks.get() + 1);
+            checks.get() > 1
+        };
+        let mut out = Vec::new();
+        keep_github_session(&gh, &store, &mut out, &linker, &|| 2_000, &stop).unwrap();
+        let shown = String::from_utf8(out).unwrap();
+        assert_eq!(
+            shown.matches("GitHub ended").count(),
+            1,
+            "said once: {shown}"
+        );
+        assert!(shown.contains("QRST-2345"), "the code again: {shown}");
+        assert!(app::signed_in(&store), "signed in again");
+        assert_eq!(
+            app::token(&store, &gh, &app::client_id(), 2_000).as_deref(),
+            Some("tok_new")
+        );
+    }
+
+    /// A server signed in to the person's GitHub account links to their other computers by the account: it shows no
+    /// device code and asks no typed yes, and says once which computer it linked.
+    #[test]
+    fn a_server_signed_in_to_github_links_by_the_account_and_shows_no_code() {
+        use crate::peers::github_link::{fake::FakeGitHub, fetch, store, Linker};
+        let net = MemNetwork::default();
+        let (mut node, mut laptop) = (machine(&net, "Rae"), machine(&net, "Rae"));
+        node.set_device_name("build-box");
+        laptop.set_device_name("Rae's laptop");
+        let gh = FakeGitHub::new(&[("tok_node", "octo"), ("tok_laptop", "octo")]);
+        let (mut on_node, mut on_laptop) = (Linker::default(), Linker::default());
+        let mut l = Linking {
+            by: By::Account,
+            ..Linking::default()
+        };
+        let (mut out, mut now) = (Vec::<u8>::new(), T0);
+        let both = |a: &Machine, b: &Machine| {
+            a.is_linked(&b.key().to_hex()) && b.is_linked(&a.key().to_hex())
+        };
+        for _ in 0..2000 {
+            now += 500;
+            for (m, li, tok) in [
+                (&mut node, &mut on_node, "tok_node"),
+                (&mut laptop, &mut on_laptop, "tok_laptop"),
+            ] {
+                let mut r = fetch(&gh, tok).unwrap();
+                if li.step(m, &mut r.board, now).unwrap() {
+                    store(&gh, tok, &mut r).unwrap();
+                }
+                m.pump(now).unwrap();
+            }
+            link_step(&mut node, &mut l, None, &mut out, now).unwrap();
+            if both(&node, &laptop) && l.said_linked {
+                break;
+            }
+        }
+        let shown = String::from_utf8(out).unwrap();
+        assert!(both(&node, &laptop), "linked by the account: {shown}");
+        assert!(
+            l.code.is_none() && !shown.contains("enter:"),
+            "no device code: {shown}"
+        );
+        assert!(!shown.contains("type yes"), "no typed yes: {shown}");
+        assert_eq!(
+            shown
+                .matches("Linked Rae's laptop through your GitHub account.")
+                .count(),
+            1,
+            "said once: {shown}"
+        );
+    }
+
+    /// A line the terminal never took (a closed or full pipe) did not tell the person: the computer stays to be said
+    /// at the next step, and is marked told only once its line was written.
+    #[cfg(feature = "peers")]
+    #[test]
+    fn a_server_marks_a_computer_told_only_once_its_line_is_written() {
+        use crate::peers::github_link::{fake::FakeGitHub, fetch, joined, store, Linker};
+        struct Closed;
+        impl Write for Closed {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+        }
+        let net = MemNetwork::default();
+        let (mut node, mut laptop) = (machine(&net, "Rae"), machine(&net, "Rae"));
+        laptop.set_device_name("Rae's laptop");
+        let gh = FakeGitHub::new(&[("tok_node", "octo"), ("tok_laptop", "octo")]);
+        let (mut on_node, mut on_laptop) = (Linker::default(), Linker::default());
+        let mut now = T0;
+        for _ in 0..2000 {
+            if !joined(&node).is_empty() {
+                break;
+            }
+            now += 500;
+            for (m, li, tok) in [
+                (&mut node, &mut on_node, "tok_node"),
+                (&mut laptop, &mut on_laptop, "tok_laptop"),
+            ] {
+                let mut r = fetch(&gh, tok).unwrap();
+                if li.step(m, &mut r.board, now).unwrap() {
+                    store(&gh, tok, &mut r).unwrap();
+                }
+                m.pump(now).unwrap();
+            }
+        }
+        assert_eq!(joined(&node).len(), 1, "the account linked the laptop");
+        let mut l = Linking {
+            by: By::Account,
+            ..Linking::default()
+        };
+        link_step(&mut node, &mut l, None, &mut Closed, now).unwrap();
+        assert_eq!(joined(&node).len(), 1, "a line not written is still to say");
+        assert!(!l.said_linked);
+        let mut out = Vec::<u8>::new();
+        link_step(&mut node, &mut l, None, &mut out, now).unwrap();
+        let shown = String::from_utf8(out).unwrap();
+        assert_eq!(shown, "Linked Rae's laptop through your GitHub account.\n");
+        assert!(joined(&node).is_empty() && l.said_linked, "written: told");
+    }
+
+    /// The account and a typed code are two ways to link; asked for both, the node says so before it starts anything.
+    #[cfg(feature = "peers")]
+    #[test]
+    fn a_server_links_by_the_account_or_by_a_code_not_both() {
+        let args: Vec<String> = ["--github", "--join", "ABCD-EFGH"]
+            .map(String::from)
+            .to_vec();
+        let e = run(&args, |_| {}).unwrap_err();
+        assert!(e.contains("--github") && e.contains("--join"), "{e}");
     }
 
     #[test]

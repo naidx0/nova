@@ -733,7 +733,7 @@ fn github_row(cx: &mut App) -> gpui::Div {
     let mut row = ItemRow::new("first-github:off", lead(), "GitHub");
     if signed_in == Some(false) {
         let word = if starting { "Starting" } else if failed.is_some() { "Try again" } else { "Sign in" };
-        let go = Button::setting(ElementId::Name("first-github-sign-in-btn".into()), word, ButtonKind::Secondary).on_click(|_, _, cx| github::app_start_linking(cx));
+        let go = Button::setting(ElementId::Name("first-github-sign-in-btn".into()), word, ButtonKind::Secondary).on_click(|_, _, cx| github::app_start(cx));
         row = row.end_named("first-github-sign-in", End::Buttons(vec![go]));
     }
     glass_row(match failed {

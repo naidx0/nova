@@ -35,9 +35,6 @@ struct App_ {
     waiting: Option<nova_data::seq_shell::github_app::Prompt>,
     cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     failed: Option<String>,
-    /// Started from the first run's computer step, which turns peer chats on: once GitHub says yes, the
-    /// notice is accepted so the node runs and this computer links to the person's others.
-    link: bool,
 }
 
 /// What the page knows: `None` until the first scan is in.
@@ -274,11 +271,11 @@ pub(crate) fn sampled(cx: &App) -> bool {
     nova_data::api(cx).is_none() || cx.try_global::<ScGlobal>().is_some_and(|g| g.0.sample_flow)
 }
 
-/// GitHub answered the code: signed in (and, from the first run, peer chats on so the account links this computer),
-/// or why not. A cancel says nothing.
+/// GitHub answered the code: signed in, with peer chats on so the account links this computer to the person's others
+/// wherever the sign-in started (Profile or the first run), or why not. A cancel says nothing.
 pub(crate) fn app_finish(done: Result<(), String>, cx: &mut App) {
     let sample = sampled(cx);
-    let link = {
+    {
         let g = &mut cx.default_global::<ScGlobal>().0;
         g.app.waiting = None;
         g.app.cancel = None;
@@ -287,9 +284,8 @@ pub(crate) fn app_finish(done: Result<(), String>, cx: &mut App) {
             Err(e) if e != nova_data::seq_shell::github_app::CANCELLED => g.app.failed = Some(e.clone()),
             _ => {}
         }
-        std::mem::take(&mut g.app.link)
-    };
-    if done.is_ok() && link && nova_data::api(cx).is_some() {
+    }
+    if done.is_ok() && nova_data::api(cx).is_some() {
         if let Err(e) = nova_data::accept_peers(cx) {
             nova_kit::overlays::toast(nova_kit::overlays::Toast::error("Your computers did not link").detail(e), cx);
         }
@@ -297,12 +293,6 @@ pub(crate) fn app_finish(done: Result<(), String>, cx: &mut App) {
     super::account::github_changed(cx);
     refresh(cx);
     cx.refresh_windows();
-}
-
-/// The first run's Sign in with GitHub: [`app_start`], and once GitHub says yes, peer chats on.
-pub(crate) fn app_start_linking(cx: &mut App) {
-    cx.default_global::<ScGlobal>().0.app.link = true;
-    app_start(cx);
 }
 
 /// Whether the Nova GitHub App is signed in: the scan's in the app, the sample's in the scenes.
@@ -361,7 +351,6 @@ fn sample_prompt() -> nova_data::seq_shell::github_app::Prompt {
 /// Cancel: stops the wait; nothing is kept.
 pub(crate) fn app_cancel(cx: &mut App) {
     let g = &mut cx.default_global::<ScGlobal>().0.app;
-    g.link = false;
     if let Some(c) = g.cancel.take() {
         c.store(true, std::sync::atomic::Ordering::SeqCst);
     }
