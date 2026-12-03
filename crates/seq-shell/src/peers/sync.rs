@@ -154,6 +154,8 @@ impl Syncer {
         let (pumped, heads) = {
             let s = self.store.lock().unwrap_or_else(|e| e.into_inner());
             let pumped = eng.pump(&mut **t, &*s, &*members);
+            // A copy of another computer's thread keeps that computer's key as the circle names its device.
+            s.key_thread_owners(|d| members.device_key(d).map(|k| k.to_hex()))?;
             let old = std::mem::take(&mut self.heads_old) || pumped.applied > 0;
             (pumped, old.then(|| s.mem_heads()).transpose()?)
         };

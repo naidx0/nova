@@ -403,16 +403,36 @@ fn handle_cmd(
                 .map_err(|e| e.to_string());
             reply(id, r);
         }
-        // A thread of this computer's, for the other computer to list.
+        // A thread of this computer's, for the other computer to list; with `text`, a first message in it and the uid
+        // that message was written under.
         "make_thread" => {
             let title = v["title"].as_str().unwrap_or("two-computers check");
-            let r = store
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .create_thread(title, AGENT, None)
-                .map(|t| json!({ "thread": t }))
-                .map_err(|e| e.to_string());
-            reply(id, r);
+            let s = store.lock().unwrap_or_else(|e| e.into_inner());
+            let r = s.create_thread(title, AGENT, None).and_then(|t| {
+                let Some(text) = v["text"].as_str() else {
+                    return Ok(json!({ "thread": t }));
+                };
+                let msg = s.add_message(t, "user", "text", text)?;
+                Ok(json!({ "thread": t, "uid": s.message_uid(msg)? }))
+            });
+            reply(id, r.map_err(|e| e.to_string()));
+        }
+        // This computer's copy of the other's thread titled `title`: its owner's key and its messages' uids.
+        "copy_of" => {
+            let title = v["title"].as_str().unwrap_or_default();
+            let s = store.lock().unwrap_or_else(|e| e.into_inner());
+            let copy = s.threads().map_err(|e| e.to_string()).and_then(|ts| {
+                for t in ts.into_iter().filter(|t| t.title == title) {
+                    if let Some(owner) = s.thread_owner(t.id)? {
+                        let uids = (s.messages(t.id, 0, 100).map_err(|e| e.to_string())?.iter())
+                            .map(|m| s.message_uid(m.id).map_err(|e| e.to_string()))
+                            .collect::<Result<Vec<_>, _>>()?;
+                        return Ok(json!({ "key": owner.key, "uids": uids }));
+                    }
+                }
+                Ok(json!({ "key": null, "uids": [] }))
+            });
+            reply(id, copy);
         }
         // Ask the linked computer one env command (`method`, `args`); answered from its own thread, so the loop pumps on.
         "env" => {
@@ -1087,6 +1107,31 @@ fn env_both_ways(a: &Proc, b: &Proc) {
     }
 }
 
+/// A thread made on either computer reaches the other as a copy that names its owner by key, and its message keeps the
+/// uid it was written under there.
+fn copies_both_ways(a: &Proc, b: &Proc) {
+    for (from, to) in [(a, b), (b, a)] {
+        let title = format!("a copy from {}", from.name);
+        let made = from.json(
+            json!({ "cmd": "make_thread", "title": title, "text": "one uid on both computers" }),
+        );
+        let uid = made["uid"].clone();
+        assert!(uid.is_string(), "{made}");
+        let key = from.json(json!({ "cmd": "key" }))["key"].clone();
+        assert!(
+            wait(90, || {
+                let copy = to.cmd(json!({ "cmd": "copy_of", "title": title }));
+                copy["key"] == key && copy["uids"].as_array().is_some_and(|u| u.contains(&uid))
+            }),
+            "{} never held {title:?} as {}'s, with its message's uid: {}\n{}",
+            to.name,
+            from.name,
+            to.cmd(json!({ "cmd": "copy_of", "title": title })),
+            to.tail()
+        );
+    }
+}
+
 /// A shared doc edited on both computers, one after the other and then at the same moment, reads the same on both.
 fn doc_both_ways(a: &Proc, b: &Proc) {
     let text = |p: &Proc| p.cmd(json!({ "cmd": "doc_text", "uid": "doc-net" }))["text"].clone();
@@ -1157,6 +1202,7 @@ fn two_processes_link_and_sync_both_ways() {
     chat_both_ways(&home, &laptop);
     memory_both_ways(&home, &laptop);
     env_both_ways(&home, &laptop);
+    copies_both_ways(&home, &laptop);
     doc_both_ways(&home, &laptop);
     let _ = std::fs::remove_dir_all(&dir);
 }

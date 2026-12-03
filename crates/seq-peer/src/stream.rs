@@ -1,8 +1,10 @@
 //! Streaming one agent run's events to remote members.
 //!
 //! - **Batching.** Events coalesce (adjacent text deltas join, a running step's update replaces it) and are cut
-//!   into a batch when the window ([`StreamConfig::window_ms`], 50 ms) passes, when the batch reaches its size or
-//!   event cap, or at once for an event a reader should not wait for (a finished step, an approval, the end).
+//!   into a batch a window ([`StreamConfig::window_ms`], 50 ms) after the last batch, when the batch reaches its size
+//!   or event cap, or at once for an event a reader should not wait for (a finished step, an approval, the end). An
+//!   event that comes a window or more after the last batch goes at once: a source that holds its own text for a
+//!   window is not held a second time.
 //! - **Backpressure.** Each receiver has a [`Flow`]: at most `in_flight` unacknowledged batches. A slow receiver
 //!   never slows the run: batches keep being cut into a bounded log, and a receiver that falls behind the log gets
 //!   one [`StreamSnapshot`] (the run so far, folded) instead of the batches it missed. With a single consumer (a
@@ -233,6 +235,8 @@ pub struct Streamer {
     pending: Vec<AgentEvent>,
     pending_bytes: usize,
     pending_since: Option<i64>,
+    /// When the last batch was cut by a push or a tick.
+    cut_at: Option<i64>,
     next_seq: u64,
     log: VecDeque<StreamBatch>,
     folded: Vec<AgentEvent>,
@@ -256,6 +260,7 @@ impl Streamer {
             pending: vec![],
             pending_bytes: 0,
             pending_since: None,
+            cut_at: None,
             next_seq: 1,
             log: VecDeque::new(),
             folded: vec![],
@@ -327,7 +332,9 @@ impl Streamer {
     }
     /// Absolute time when a pending batch must be cut, if any.
     pub fn next_deadline(&self) -> Option<i64> {
+        // A window after the last batch; what a full single consumer left pending, a window after it first waited.
         self.pending_since
+            .map(|at| self.cut_at.map_or(at, |cut| cut.min(at)))
             .map(|at| at.saturating_add(self.cfg.window_ms))
     }
     /// Every cut batch folded: what a receiver that applied them all holds.
@@ -360,16 +367,29 @@ impl Streamer {
             return;
         }
         for e in fit(e) {
+            let quiet = self.pending.is_empty()
+                && self
+                    .cut_at
+                    .is_none_or(|cut| now - cut >= self.cfg.window_ms);
             let boundary = is_boundary(&e);
             self.pending_bytes += size(&e);
             self.pending_since.get_or_insert(now);
             coalesce(&mut self.pending, e);
-            if boundary
+            if quiet
+                || boundary
                 || self.pending_bytes >= self.cfg.max_bytes
                 || self.pending.len() >= self.cfg.max_events
             {
-                self.cut(false);
+                self.cut_now(now);
             }
+        }
+    }
+
+    fn cut_now(&mut self, now: i64) {
+        let head = self.head();
+        self.cut(false);
+        if self.head() != head {
+            self.cut_at = Some(now);
         }
     }
 
@@ -377,11 +397,8 @@ impl Streamer {
     pub fn tick(&mut self, now: i64) {
         if self.finishing {
             self.cut(true);
-        } else if self
-            .pending_since
-            .is_some_and(|t| now - t >= self.cfg.window_ms)
-        {
-            self.cut(false);
+        } else if self.next_deadline().is_some_and(|due| now >= due) {
+            self.cut_now(now);
         }
     }
 
@@ -768,7 +785,10 @@ mod tests {
     fn exposed_deadlines_match_batch_window_and_resend_timer() {
         let mut s = Streamer::new("r", "a", StreamConfig::default());
         assert_eq!(s.next_deadline(), None);
+        // The first piece goes at once (no batch before it); the next waits a window after that batch.
         s.push(AgentEvent::Text { delta: "x".into() }, 100);
+        assert_eq!(s.next_deadline(), None);
+        s.push(AgentEvent::Text { delta: "y".into() }, 110);
         assert_eq!(s.next_deadline(), Some(150));
         s.tick(150);
         assert_eq!(s.next_deadline(), None);
@@ -805,6 +825,32 @@ mod tests {
             output: None,
             output_bytes: None,
         }
+    }
+
+    /// A source that already holds its text for a window (Claude's reader, 50 ms) is not held a second time: an event
+    /// that comes a window or more after the last batch goes at once, so a watcher on a direct link is one window
+    /// behind, not two. What comes faster (a CLI's per-token deltas) still waits, until a window after that batch.
+    #[test]
+    fn text_after_a_quiet_window_goes_at_once_and_faster_text_waits_for_it() {
+        let mut s = Streamer::new("r", "a", StreamConfig::default());
+        s.push(text("a"), 0);
+        assert_eq!(s.head(), 1, "the first piece goes as it comes");
+        s.push(text("b"), 20);
+        s.push(text("c"), 30);
+        assert_eq!(s.head(), 1, "faster pieces wait");
+        assert_eq!(s.next_deadline(), Some(50), "a window after the last batch");
+        s.tick(49);
+        assert_eq!(s.head(), 1);
+        s.tick(50);
+        assert_eq!(s.head(), 2);
+        assert_eq!(s.batch(2).unwrap().events, vec![text("bc")]);
+        // A source's own window: its next flush, a window later, goes as it comes, and one a moment early waits only for
+        // the rest of the window.
+        s.push(text("d"), 100);
+        assert_eq!(s.head(), 3);
+        s.push(text("e"), 149);
+        assert_eq!(s.head(), 3);
+        assert_eq!(s.next_deadline(), Some(150));
     }
 
     #[test]
@@ -867,23 +913,26 @@ mod tests {
     #[test]
     fn the_window_cuts_quiet_text_and_boundaries_cut_at_once() {
         let mut s = Streamer::new("r", "claude", StreamConfig::default());
-        s.push(text("a"), 0);
-        s.push(text("b"), 10);
-        s.tick(49);
-        assert_eq!(s.head(), 0, "still inside the 50 ms window");
-        s.tick(50);
+        // The opening piece goes at once (no batch before it); what follows within the window waits for it.
+        s.push(text("go"), 0);
         assert_eq!(s.head(), 1);
-        assert_eq!(s.batch(1).unwrap().events, vec![text("ab")]);
+        s.push(text("a"), 10);
+        s.push(text("b"), 20);
+        s.tick(49);
+        assert_eq!(s.head(), 1, "still inside the 50 ms window");
+        s.tick(50);
+        assert_eq!(s.head(), 2);
+        assert_eq!(s.batch(2).unwrap().events, vec![text("ab")]);
         s.push(text("c"), 60);
         s.push(step("t", StepStatus::Done, ""), 61);
-        assert_eq!(s.head(), 2, "a finished step does not wait");
-        assert_eq!(s.batch(2).unwrap().events.len(), 2);
+        assert_eq!(s.head(), 3, "a finished step does not wait");
+        assert_eq!(s.batch(3).unwrap().events.len(), 2);
         s.push(text("end"), 70);
         s.finish();
         assert!(s.finished());
-        assert!(s.batch(3).unwrap().last);
+        assert!(s.batch(4).unwrap().last);
         s.push(text("after"), 80);
-        assert_eq!(s.head(), 3, "nothing after the end");
+        assert_eq!(s.head(), 4, "nothing after the end");
     }
 
     #[test]
@@ -893,21 +942,27 @@ mod tests {
             max_events: 3,
             ..StreamConfig::default()
         };
+        // Each stream opens with a piece that goes at once (no batch before it), so the caps are what cut inside the
+        // window after it.
         let mut s = Streamer::new("r", "a", cfg);
-        s.push(text(&"x".repeat(90)), 0);
-        assert_eq!(s.head(), 1, "90 bytes plus overhead is over 100");
+        s.push(text("go"), 0);
+        assert_eq!(s.head(), 1);
+        s.push(text(&"x".repeat(90)), 10);
+        assert_eq!(s.head(), 2, "90 bytes plus overhead is over 100");
         let by_count = StreamConfig {
             max_bytes: 100_000,
             ..cfg
         };
         let mut s = Streamer::new("r", "a", by_count);
+        s.push(text("go"), 0);
+        assert_eq!(s.head(), 1);
         for i in 0..2 {
-            s.push(step(&format!("s{i}"), StepStatus::Running, ""), 0);
+            s.push(step(&format!("s{i}"), StepStatus::Running, ""), 10);
         }
-        assert_eq!(s.head(), 0, "two running steps wait for the window");
-        s.push(step("s2", StepStatus::Running, ""), 0);
-        assert_eq!(s.head(), 1, "the third hits the count cap");
-        assert_eq!(s.batch(1).unwrap().events.len(), 3);
+        assert_eq!(s.head(), 1, "two running steps wait for the window");
+        s.push(step("s2", StepStatus::Running, ""), 10);
+        assert_eq!(s.head(), 2, "the third hits the count cap");
+        assert_eq!(s.batch(2).unwrap().events.len(), 3);
     }
 
     #[test]
@@ -1068,9 +1123,13 @@ mod tests {
             reason: None,
         });
         sender.finish();
-        assert!(sender.batch(1).unwrap().last);
+        // The text went at once as the opening batch; the outcome rides only the terminal one.
+        assert!(!sender.batch(1).unwrap().last);
+        assert_eq!(sender.batch(1).unwrap().outcome, None);
+        let end = sender.batch(sender.head()).unwrap();
+        assert!(end.last);
         assert_eq!(
-            sender.batch(1).unwrap().outcome.as_ref().unwrap().kind,
+            end.outcome.as_ref().unwrap().kind,
             PeerOutcomeKind::Finished
         );
         assert_eq!(
