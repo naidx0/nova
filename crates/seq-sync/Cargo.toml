@@ -16,5 +16,7 @@ serde_json.workspace = true
 getrandom = "0.4"
 
 [dev-dependencies]
+# Store::count_steps for the sync's cost test (src/tests.rs).
+sequence-core = { path = "../core", features = ["sync", "testing"] }
 # Two real endpoints on 127.0.0.1 with relays off (tests/iroh_sync_e2e.rs).
 seq-peer = { path = "../seq-peer", features = ["iroh"] }

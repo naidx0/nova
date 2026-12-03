@@ -41,6 +41,29 @@ pub struct Head {
     pub hash: String,
 }
 
+/// The steps [`Store::count_steps`] counted so far. Counting ends when this drops, a panic in the counted block
+/// included: the handler stays on the connection and counts nothing until the next `count_steps` replaces it.
+#[cfg(any(test, feature = "testing"))]
+#[derive(Default)]
+pub struct Steps {
+    n: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    on: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[cfg(any(test, feature = "testing"))]
+impl Steps {
+    pub fn get(&self) -> u64 {
+        self.n.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+#[cfg(any(test, feature = "testing"))]
+impl Drop for Steps {
+    fn drop(&mut self) {
+        self.on.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// What [`Store::mem_provenance`] found for one note: its newest operation and whether the log proves the text.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Provenance {
@@ -2454,25 +2477,26 @@ impl Store {
             .map_err(db)
     }
 
-    /// Count into `steps` every step SQLite runs on this connection (its progress handler), or stop counting with
-    /// `None`: what the statements cost, which no other job on the machine stretches the way it stretches the clock.
-    /// For the sync's cost tests; with the `sync` feature only. `&mut` is rusqlite's (0.41).
-    #[cfg(any(test, feature = "sync"))]
-    pub fn count_steps(
-        &mut self,
-        steps: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
-    ) -> Result<(), String> {
-        match steps {
-            Some(n) => self.conn.progress_handler(
+    /// Count every step SQLite runs on this connection (its progress handler) while the returned [`Steps`] is held:
+    /// what the statements cost, which no other job on the machine stretches the way it stretches the clock. For cost
+    /// tests; with the `testing` feature only, which no shipped build turns on. `&mut` is rusqlite's (0.41).
+    #[cfg(any(test, feature = "testing"))]
+    pub fn count_steps(&mut self) -> Result<Steps, String> {
+        let steps = Steps::default();
+        let (n, on) = (steps.n.clone(), steps.on.clone());
+        on.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.conn
+            .progress_handler(
                 1,
                 Some(move || {
-                    n.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if on.load(std::sync::atomic::Ordering::Relaxed) {
+                        n.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
                     false
                 }),
-            ),
-            None => self.conn.progress_handler(1, None::<fn() -> bool>),
-        }
-        .map_err(db)
+            )
+            .map_err(db)?;
+        Ok(steps)
     }
 
     /// The tables again from the log ([`rebuild`]), in one transaction.
@@ -2598,5 +2622,7 @@ impl Store {
     }
 }
 
+#[cfg(test)]
+mod heads_tests;
 #[cfg(test)]
 mod threads_tests;

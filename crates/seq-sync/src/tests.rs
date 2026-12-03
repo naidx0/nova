@@ -289,7 +289,6 @@ fn two_devices_take_each_others_notes_and_end_with_the_same_export() {
 /// `n` notes written on each of two computers one at a time, each synced before the next: the steps SQLite ran on
 /// both computers for the syncs (the writes themselves not counted) and the bytes the syncs put on the wire.
 fn one_at_a_time(n: usize) -> (u64, usize) {
-    use std::sync::atomic::{AtomicU64, Ordering};
     let w = Wire::default();
     let mut d = devs(&w, 2, Config::default());
     w.link(d[0].key(), d[1].key());
@@ -300,15 +299,12 @@ fn one_at_a_time(n: usize) -> (u64, usize) {
             remember(&d[k].store, &format!("note {i} from {k}"), false);
             d[k].eng.nudge();
             let sent = w.w().sent.len();
-            let counted = Arc::new(AtomicU64::new(0));
-            for dev in d.iter_mut() {
-                dev.store.count_steps(Some(counted.clone())).unwrap();
-            }
+            let counted: Vec<_> = d
+                .iter_mut()
+                .map(|dev| dev.store.count_steps().unwrap())
+                .collect();
             settle(&w, &mut d);
-            for dev in d.iter_mut() {
-                dev.store.count_steps(None).unwrap();
-            }
-            steps += counted.load(Ordering::Relaxed);
+            steps += counted.iter().map(|c| c.get()).sum::<u64>();
             bytes += w.w().sent[sent..]
                 .iter()
                 .map(|(_, _, f)| f.len())
