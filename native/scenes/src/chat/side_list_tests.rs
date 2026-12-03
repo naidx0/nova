@@ -7,10 +7,11 @@
 //! the same column, whose hover opens the panel's card over it, and a Pilot's chat and a sub-thread beside a chat get
 //! the same panel.
 #![cfg(test)]
-use gpui::{px, size, Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext};
+use gpui::{div, px, size, AppContext, Bounds, Entity, InteractiveElement, Modifiers, ParentElement, Pixels, Styled, TestAppContext, VisualTestContext};
 use nova_shell::{Chrome, Route};
 
 use super::data::{self, DocChip, Item};
+use super::view::ThreadView;
 
 
 fn init(cx: &mut TestAppContext) {
@@ -70,6 +71,18 @@ fn lifted() -> bool {
 
 fn lit(key: &str) -> bool {
     lift().1.iter().any(|k| k == key)
+}
+
+/// A surface drawn with nothing of the card: no border, no fill, no shadow.
+const BARE: (f32, f32, bool) = (0.0, 0.0, false);
+
+fn ground(of: &str) -> Option<(f32, f32, bool)> {
+    super::side_list::ground(of)
+}
+
+/// The pane this window shows beside the thread.
+fn shows(vcx: &mut VisualTestContext) -> Option<crate::pages::surfaces::panels::Panel> {
+    vcx.update(|w, cx| crate::pages::surfaces::frame::shown_pane(w).and_then(|st| crate::pages::surfaces::panels::showing(st.read(cx))))
 }
 
 const ROWS: [&str; 3] = ["side-list-context", "side-list-changes", "side-list-outputs"];
@@ -663,7 +676,8 @@ fn no_token_count_is_drawn_anywhere_until_the_bar_is_hovered(cx: &mut TestAppCon
 
 /// At rest the panel floats: no border, no card fill, no shadow, in either theme. A pointer over it brings the border
 /// and the card's fill, still no shadow, as the run card has none. The same for the column of icons, where the keyboard
-/// brings them too.
+/// brings them too, the column itself staying bare. Each surface is read on its own (the column's strip and its card
+/// were one record, the card's overwriting the strip's).
 ///
 /// Contract change: the hover once brought the popover's shadow too. It drew at 0.6% (its alpha applied twice), so
 /// the look the person accepted had none; at its real 8% the chat's own ground, painted after it, cut its tail into a
@@ -676,21 +690,22 @@ fn at_rest_the_panel_floats_and_hover_brings_the_card(cx: &mut TestAppContext) {
     for mode in [Mode::Light, Mode::Dark] {
         vcx.update(|_, cx| nova_kit::theme::set_mode(mode, cx));
         walk(vcx);
-        assert_eq!(super::side_list::ground(), (0.0, 0.0, false), "{mode:?}: at rest no border, no card, no shadow");
+        assert_eq!(ground("card"), Some(BARE), "{mode:?}: at rest no border, no card, no shadow");
         let row = b(vcx, "side-list-changes");
         vcx.simulate_mouse_move(row.center(), None, Modifiers::none());
         walk(vcx);
-        let (line, fill, shadow) = super::side_list::ground();
+        let (line, fill, shadow) = ground("card").expect("the card");
         assert!(line > 0.05 && fill > 0.99 && !shadow, "{mode:?}: the hover brings the card, no shadow: {line} {fill} {shadow}");
         press(vcx, "hdr-side");
         vcx.simulate_mouse_move(away, None, Modifiers::none());
         walk(vcx);
-        assert_eq!(super::side_list::ground(), (0.0, 0.0, false), "{mode:?}: the column at rest: no border, no card, no shadow");
+        assert_eq!((ground("rail"), ground("card")), (Some(BARE), None), "{mode:?}: the column at rest: bare, and no card");
         let icon = b(vcx, "side-rail-changes");
         vcx.simulate_mouse_move(icon.center(), None, Modifiers::none());
         walk(vcx);
-        let (line, fill, shadow) = super::side_list::ground();
+        let (line, fill, shadow) = ground("card").expect("the column's card");
         assert!(line > 0.05 && fill > 0.99 && !shadow && lifted(), "{mode:?}: the hover brings the column's card, no shadow: {line} {fill} {shadow}");
+        assert_eq!(ground("rail"), Some(BARE), "{mode:?}: the column under it stays bare");
         press(vcx, "hdr-side");
         vcx.simulate_mouse_move(away, None, Modifiers::none());
         walk(vcx);
@@ -712,7 +727,7 @@ fn keyboard_focus_in_the_column_brings_its_card(cx: &mut TestAppContext) {
         }
     }
     let sel = reached.expect("Tab reaches an icon of the column");
-    assert!(lifted() && super::side_list::ground().0 > 0.05 && at(vcx, "side-list").is_some(), "focus in the column brings the panel's card");
+    assert!(lifted() && ground("card").is_some_and(|g| g.0 > 0.05) && at(vcx, "side-list").is_some(), "focus in the column brings the panel's card");
     let row = match sel.trim_start_matches("side-rail-") {
         "scripts" => "script-0",
         "usage" => "usage-0",
@@ -721,16 +736,18 @@ fn keyboard_focus_in_the_column_brings_its_card(cx: &mut TestAppContext) {
     assert!(lit(row), "the focused section's row is lit: {sel}");
 }
 
-/// Hovering the column opens the panel's own card over it, as the rows' hover does: the rows in their groups, More
-/// last, the card's right edge at the column's. The icons stay bare under it (the column never lifts into a card of
-/// its own, with no More of its own), and nothing of the thread moves; away, the card goes and the column stands.
-/// Contract change (the column lifted into a slim card of its icons, More's plus last): the person asked for no outline
-/// round the icons, the hover opening the panel.
+/// Hovering the column opens the panel's own card beside it, to its left and touching it, so the pointer never falls
+/// through a gap on its way over: the rows in their groups, More last, the row of the icon under the pointer lit. The
+/// card covers none of the icons, which stay bare (the column never lifts into a card of its own), and nothing of the
+/// thread moves; away, the card goes and the column stands. Contract change (the card's right edge was the column's, so
+/// it stood over the icons and put its own rows under the pointer): the icons stay in sight and stay what a press
+/// reaches.
 #[gpui::test]
-fn hovering_the_column_opens_the_panels_card_and_the_icons_stay_bare(cx: &mut TestAppContext) {
+fn hovering_the_column_opens_the_panels_card_beside_it_covering_no_icon(cx: &mut TestAppContext) {
     let vcx = scene(cx, "ob-narrow");
     let boxed_sel = format!("composer-{}-box", crate::pages::surfaces::SAMPLE_THREAD);
     let (column, boxed) = (b(vcx, "side-rail"), b(vcx, &boxed_sel));
+    let icons: Vec<Bounds<Pixels>> = ICONS.iter().map(|s| b(vcx, s)).collect();
     assert!(at(vcx, "side-list").is_none(), "control: at rest no card");
     let icon = b(vcx, "side-rail-changes");
     vcx.simulate_mouse_move(icon.center(), None, Modifiers::none());
@@ -741,12 +758,151 @@ fn hovering_the_column_opens_the_panels_card_and_the_icons_stay_bare(cx: &mut Te
         let r = b(vcx, &format!("side-list-{k}"));
         assert!(card.contains(&r.center()), "{k} is in the card: {r:?} in {card:?}");
     }
-    assert!((card.right() - column.right()).abs() < px(0.5), "the card's right edge is the column's: {card:?} {column:?}");
+    assert!(lit("changes"), "the row of the icon under the pointer is lit");
+    assert!(!lit("context"), "control: another row is not");
+    assert!((card.right() - column.left()).abs() < px(0.5), "the card stands beside the column, touching it: {card:?} {column:?}");
+    assert!((card.top() - column.top()).abs() < px(0.5), "level with it: {card:?} {column:?}");
+    for (s, i) in ICONS.iter().zip(&icons) {
+        assert!(!card.intersects(i), "{s} stays in sight, the card beside it: {i:?} {card:?}");
+    }
     assert!(at(vcx, "side-rail-more").is_none(), "the column never lifts into a card of its own");
     assert_eq!((b(vcx, "side-rail"), b(vcx, &boxed_sel)), (column, boxed), "nothing moved: the icons and the chat box");
+    assert_eq!(ground("rail"), Some(BARE), "the icons stay bare");
     vcx.simulate_mouse_move(gpui::point(px(300.), px(400.)), None, Modifiers::none());
     walk(vcx);
     assert!(at(vcx, "side-list").is_none() && at(vcx, "side-rail").is_some(), "away, the card goes and the column stands");
+}
+
+/// The column's card open beside it, each icon takes its own press, as its row does in the full panel: Context opens
+/// the run card, a sub-thread its thread (the sample's have none of their own, so the run card), Changes the Changes
+/// panel. The card stood over the icons, and a press on an icon reached the row under it.
+#[gpui::test]
+fn with_the_columns_card_open_each_icon_takes_its_own_press(cx: &mut TestAppContext) {
+    use crate::pages::surfaces::panels::Panel;
+    let vcx = scene(cx, "ob-narrow");
+    let away = gpui::point(px(300.), px(400.));
+    for icon in ["side-rail-context", "side-rail-subthreads", "side-rail-changes"] {
+        let spot = b(vcx, icon).center();
+        vcx.simulate_mouse_move(spot, None, Modifiers::none());
+        walk(vcx);
+        assert!(lifted() && at(vcx, "side-list").is_some(), "{icon}: control: the column's card is open");
+        assert!(at(vcx, "obs-card").is_none() && shows(vcx) != Some(Panel::Changes), "{icon}: control: nothing open yet");
+        vcx.simulate_click(spot, Modifiers::none());
+        walk(vcx);
+        if icon == "side-rail-changes" {
+            assert_eq!(shows(vcx), Some(Panel::Changes), "{icon}: the Changes panel opens");
+        } else {
+            assert!(at(vcx, "obs-card").is_some() && shows(vcx) != Some(Panel::Changes), "{icon}: the run card opens");
+            let shut = b(vcx, "obs-minimize");
+            vcx.simulate_click(shut.center(), Modifiers::none());
+            vcx.simulate_mouse_move(away, None, Modifiers::none());
+            walk(vcx);
+            assert!(at(vcx, "obs-card").is_none(), "{icon}: control: the run card is put away");
+        }
+    }
+}
+
+/// The column is one set of tab stops: Tab walks its icons, one stop each in their order, and the card they open holds
+/// none (its rows were stops too, under the card: 24 for one panel, 10 of them hidden). Enter on an icon opens its
+/// section, as its press does.
+#[gpui::test]
+fn the_column_is_one_set_of_tab_stops(cx: &mut TestAppContext) {
+    let vcx = scene(cx, "ob-narrow");
+    let view = vcx.update(|_, cx| super::thread(crate::pages::surfaces::SAMPLE_THREAD, cx));
+    let entries = view.read_with(vcx, super::side_list::entries);
+    let icons: Vec<String> = entries.iter().filter_map(|e| e.column.as_ref()).map(|k| format!("side-rail-{k}")).collect();
+    let rows: Vec<String> = entries.iter().map(|e| format!("side-list-{}", e.key)).chain(["side-list-more".to_string()]).collect();
+    let mut stops: Vec<String> = Vec::new();
+    let mut first = None;
+    for _ in 0..200 {
+        vcx.simulate_keystrokes("tab");
+        walk(vcx);
+        let now = vcx.update(|w, cx| w.focused(cx));
+        if first.is_none() {
+            first = now.clone();
+        } else if now.is_some() && now == first {
+            break;
+        }
+        stops.extend(icons.iter().chain(&rows).filter(|s| at(vcx, &format!("{s}-focus-ring")).is_some()).cloned());
+    }
+    assert!(first.is_some(), "control: Tab reaches the window's controls");
+    assert_eq!(stops, icons, "once round the window, the panel's stops are its icons, each once, in order");
+    let mut reached = false;
+    for _ in 0..200 {
+        vcx.simulate_keystrokes("tab");
+        walk(vcx);
+        if at(vcx, "side-rail-context-focus-ring").is_some() {
+            reached = true;
+            break;
+        }
+    }
+    assert!(reached, "control: Tab reaches Context's icon");
+    vcx.simulate_keystrokes("enter");
+    walk(vcx);
+    assert!(at(vcx, "obs-card").is_some(), "Enter on Context's icon opens the run card");
+}
+
+/// The column's card goes down once the panel expands with the pointer on it: by the header's toggle (from the
+/// keyboard, the pointer never moving) or a window wide enough for the rows, the pointer then away leaves the rows at
+/// rest. The column's card kept its hover when it went, and the rows' card read it and stood lifted.
+#[gpui::test]
+fn the_columns_card_goes_down_once_the_panel_expands(cx: &mut TestAppContext) {
+    let away = gpui::point(px(300.), px(400.));
+    for how in ["toggle", "wider"] {
+        let vcx = scene(cx, if how == "toggle" { "ob-side" } else { "ob-narrow" });
+        if how == "toggle" {
+            press(vcx, "hdr-side");
+        }
+        let icon = b(vcx, "side-rail-changes");
+        vcx.simulate_mouse_move(icon.center(), None, Modifiers::none());
+        walk(vcx);
+        let row = b(vcx, "side-list-environment");
+        vcx.simulate_mouse_move(row.center(), None, Modifiers::none());
+        walk(vcx);
+        assert!(lifted() && at(vcx, "side-rail").is_some(), "{how}: control: the pointer on the column's card holds it");
+        if how == "toggle" {
+            let view = vcx.update(|_, cx| super::thread(crate::pages::surfaces::SAMPLE_THREAD, cx));
+            view.update(vcx, |v, cx| {
+                super::obs::toggle_collapsed(v);
+                cx.notify();
+            });
+        } else {
+            vcx.simulate_resize(size(px(1404.), px(864.)));
+        }
+        walk(vcx);
+        assert!(at(vcx, "side-rail").is_none() && at(vcx, "side-list-context").is_some(), "{how}: control: the rows stand");
+        vcx.simulate_mouse_move(away, None, Modifiers::none());
+        walk(vcx);
+        assert_eq!(lift(), (0.0, Vec::new()), "{how}: the pointer away, the rows are at rest");
+        vcx.update(|w, _| w.remove_window());
+        cx.run_until_parked();
+    }
+}
+
+/// The column's card goes down after Context's run card opens from it and is put away: the pointer on the card's
+/// Context, its press opens the run card (the card goes under it), the run card's minimise puts it away, and with the
+/// pointer then away the column stands bare. It held before too: GPUI checks a hover again where it paints, and the run
+/// card stands where the card stood, so the card's hover ended under it; it guards the clearing the expand case needs.
+#[gpui::test]
+fn the_columns_card_goes_down_after_the_run_card_opens_and_is_put_away(cx: &mut TestAppContext) {
+    let vcx = scene(cx, "ob-narrow");
+    let icon = b(vcx, "side-rail-changes");
+    vcx.simulate_mouse_move(icon.center(), None, Modifiers::none());
+    walk(vcx);
+    let row = b(vcx, "side-list-context");
+    vcx.simulate_mouse_move(row.center(), None, Modifiers::none());
+    walk(vcx);
+    assert!(lifted() && lit("context"), "control: the pointer on the card's Context");
+    vcx.simulate_click(row.center(), Modifiers::none());
+    walk(vcx);
+    assert!(at(vcx, "obs-card").is_some() && at(vcx, "side-list").is_none(), "control: the run card opens and the card goes");
+    let shut = b(vcx, "obs-minimize");
+    vcx.simulate_click(shut.center(), Modifiers::none());
+    walk(vcx);
+    vcx.simulate_mouse_move(gpui::point(px(300.), px(400.)), None, Modifiers::none());
+    walk(vcx);
+    assert!(at(vcx, "obs-card").is_none(), "control: the run card is put away");
+    assert!(at(vcx, "side-list").is_none() && lift() == (0.0, Vec::new()), "the column stands bare, its card down");
 }
 
 /// The ink the column last drew its icon `key` in.
@@ -813,4 +969,301 @@ fn the_files_the_run_made_list_newest_first_once_each() {
     ];
     let names: Vec<String> = super::side_list::made(&items).into_iter().map(|c| c.name.to_string()).collect();
     assert_eq!(names, ["c.csv", "b.csv", "a.csv", "brief.md"], "newest first, each once, four at most");
+}
+
+/// Each half of [`Page`]: a thread's view, its own panel at its right.
+const HALF: f32 = 1400.;
+
+/// Two threads side by side in one window (a thread and a sub-thread beside it), each in its own view with its own
+/// panel, under a bar of their header toggles as a page's header draws them; Tab moves the focus, as on Nova's root.
+struct Page(Entity<ThreadView>, Option<Entity<ThreadView>>, gpui::FocusHandle);
+
+impl gpui::Render for Page {
+    fn render(&mut self, _: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+        let views: Vec<Entity<ThreadView>> = std::iter::once(self.0.clone()).chain(self.1.clone()).collect();
+        let toggles: Vec<gpui::Stateful<gpui::Div>> = views.iter().enumerate().filter_map(|(i, v)| super::side_toggle(v, cx).map(|t| div().id(("page-toggle", i)).child(t))).collect();
+        let halves = views.into_iter().map(|v| div().w(px(HALF)).h_full().relative().child(v));
+        div()
+            .id("page")
+            .track_focus(&self.2)
+            .on_key_down(|ev, w, cx| {
+                if nova_kit::controls::focus::tab_keys(ev, w, cx) {
+                    cx.stop_propagation();
+                }
+            })
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(div().flex().children(toggles))
+            .child(div().flex_1().flex().children(halves))
+    }
+}
+
+/// `views` side by side in a window of their own, its root holding the keyboard.
+fn page_of(cx: &mut TestAppContext, views: impl FnOnce(&mut gpui::App) -> (Entity<ThreadView>, Option<Entity<ThreadView>>) + 'static) -> (Entity<Page>, &mut VisualTestContext) {
+    let (page, vcx) = cx.add_window_view(move |_, cx| {
+        let (a, b) = views(cx);
+        Page(a, b, cx.focus_handle())
+    });
+    vcx.update(|w, cx| page.read(cx).2.clone().focus(w, cx));
+    (page, vcx)
+}
+
+/// A coding thread's view of the sample, under `key`.
+fn sample_view(key: &str, cx: &mut gpui::App) -> Entity<ThreadView> {
+    let mut model = data::source(cx).thread(crate::pages::surfaces::SAMPLE_THREAD);
+    model.key = key.to_string().into();
+    let view = cx.new(|cx| ThreadView::new(model, cx));
+    view.update(cx, |v, _| v.coding = true);
+    view
+}
+
+/// The side panel's scene staged, then two coding threads of its sample side by side, the second `beside` the first
+/// (or held back, to swap in later).
+fn pair(cx: &mut TestAppContext, beside: bool) -> (&mut VisualTestContext, Entity<Page>, Entity<ThreadView>, Entity<ThreadView>) {
+    init(cx);
+    let s = crate::registry::find("ob-side").expect("the side panel's scene");
+    let _ = (s.route)();
+    let (page, vcx) = page_of(cx, move |cx| {
+        let (a, b) = (sample_view("side-a", cx), sample_view("side-b", cx));
+        (a, beside.then_some(b))
+    });
+    vcx.simulate_resize(size(px(2. * HALF), px(864.)));
+    settle(vcx);
+    let (a, b) = page.read_with(vcx, |p, _| (p.0.clone(), p.1.clone()));
+    let b = b.unwrap_or_else(|| vcx.update(|_, cx| sample_view("side-b", cx)));
+    (vcx, page, a, b)
+}
+
+fn drawn_in(view: &Entity<ThreadView>) -> super::side_list::Drawn {
+    super::side_list::drawn_in(view.entity_id()).unwrap_or_else(|| panic!("the panel of {:?} is drawn", view.entity_id()))
+}
+
+/// Settled: not lifted, nothing lit.
+fn settled(d: &super::side_list::Drawn) -> bool {
+    d.lift < 0.001 && d.lit.is_empty()
+}
+
+/// Two panels side by side (a thread and a sub-thread beside it) keep their own hover and focus: the pointer or the
+/// keyboard on one's Changes lifts that panel and lights that row, and the other stays at rest. Each thread draws in
+/// its own view, and GPUI keeps every element id and kept state under its view's id, so `side-list-changes` in one is
+/// not the other's.
+#[gpui::test]
+fn two_panels_side_by_side_light_and_lift_on_their_own(cx: &mut TestAppContext) {
+    let (vcx, _page, a, z) = pair(cx, true);
+    let right = b(vcx, "side-list-changes");
+    let left = Bounds::new(gpui::point(right.origin.x - px(HALF), right.origin.y), right.size);
+    for (on, off, spot, what) in [(&a, &z, left, "the left"), (&z, &a, right, "the right")] {
+        vcx.simulate_mouse_move(spot.center(), None, Modifiers::none());
+        walk(vcx);
+        let (d_on, d_off) = (drawn_in(on), drawn_in(off));
+        assert!(d_on.lift > 0.999 && d_on.lit == ["changes"], "{what}: its card, Changes lit: {d_on:?}");
+        assert!(settled(&d_off), "{what}: the other panel stays at rest: {d_off:?}");
+    }
+    vcx.simulate_mouse_move(gpui::point(px(300.), px(400.)), None, Modifiers::none());
+    walk(vcx);
+    let mut seen = Vec::new();
+    for _ in 0..200 {
+        vcx.simulate_keystrokes("tab");
+        walk(vcx);
+        let (da, db) = (drawn_in(&a), drawn_in(&z));
+        assert!(settled(&da) || settled(&db), "the keyboard is in one panel at a time: {da:?} {db:?}");
+        let held = if !settled(&da) { "left" } else if !settled(&db) { "right" } else { continue };
+        if seen.last() != Some(&held) {
+            seen.push(held);
+        }
+        if seen.len() == 2 {
+            break;
+        }
+    }
+    assert_eq!(seen, ["left", "right"], "Tab lifts the left panel, then the right, one at a time");
+}
+
+/// A row focused in one thread leaves the next thread's panel at rest: the keyboard on the left thread's row, the page
+/// switches to the other thread, whose card is down with nothing of it focused.
+#[gpui::test]
+fn a_row_focused_in_one_thread_leaves_the_next_threads_panel_at_rest(cx: &mut TestAppContext) {
+    let (vcx, page, a, b) = pair(cx, false);
+    let mut reached = false;
+    for _ in 0..200 {
+        vcx.simulate_keystrokes("tab");
+        walk(vcx);
+        if drawn_in(&a).lift > 0.999 {
+            reached = true;
+            break;
+        }
+    }
+    assert!(reached, "control: Tab reaches the first thread's rows");
+    let keys: Vec<String> = b.read_with(vcx, super::side_list::entries).iter().map(|e| e.key.to_string()).collect();
+    page.update(vcx, |p, cx| {
+        p.0 = b.clone();
+        cx.notify();
+    });
+    walk(vcx);
+    let d = drawn_in(&b);
+    assert!(settled(&d), "the next thread's card is down: {d:?}");
+    for k in &keys {
+        assert!(at(vcx, &format!("side-list-{k}-focus-ring")).is_none(), "nothing of its panel is focused: {k}");
+    }
+}
+
+/// More's menu holds the card it was opened from alone: with the menu open from the thread's panel, a sub-thread
+/// opening beside it keeps its own panel at rest. Which panel opened the menu was one flag for the whole app, so every
+/// panel drawn while it stood open lifted.
+#[gpui::test]
+fn mores_menu_holds_only_the_card_it_was_opened_from(cx: &mut TestAppContext) {
+    let vcx = scene(cx, "ob-side");
+    let main = vcx.update(|_, cx| super::thread(crate::pages::surfaces::SAMPLE_THREAD, cx));
+    let changes = b(vcx, "side-list-changes");
+    vcx.simulate_mouse_move(changes.center(), None, Modifiers::none());
+    walk(vcx);
+    press(vcx, "side-list-more");
+    assert!(vcx.update(|_, cx| nova_kit::overlays::is_open(crate::pages::surfaces::panels::MENU, cx)), "control: More opens the menu of panels");
+    vcx.simulate_mouse_move(gpui::point(px(300.), px(400.)), None, Modifiers::none());
+    walk(vcx);
+    let child = vcx.update(|_, cx| sample_view("side-sub", cx));
+    main.update(vcx, |v, cx| {
+        let host = cx.entity();
+        let p = v.model.items.iter().position(|i| matches!(i, Item::Message { .. } | Item::PilotLine { .. })).unwrap_or(0);
+        v.reply_panel = Some(super::thread_panel::Panel::new(p, child.clone(), &host, cx));
+        cx.notify();
+    });
+    walk(vcx);
+    assert!(vcx.update(|_, cx| nova_kit::overlays::is_open(crate::pages::surfaces::panels::MENU, cx)), "control: the menu is still open");
+    assert!(drawn_in(&main).lift > 0.999, "the menu holds the card it was opened from");
+    let d = drawn_in(&child);
+    assert!(settled(&d), "the sub-thread's panel beside it stays at rest: {d:?}");
+}
+
+/// An unchanged side panel reads the store when it first draws, not every frame: two stored coding threads side by side
+/// (a thread and a sub-thread beside it, each with its context, under their header toggles) draw frame after frame
+/// with no read after the first. Each frame read each thread's computer twice (the header's toggle built every row to
+/// ask whether there was one), and the two threads took turns over one remembered plan and one compaction point.
+#[gpui::test]
+fn an_unchanged_side_panel_reads_the_store_only_when_it_first_draws(cx: &mut TestAppContext) {
+    use nova_kit::controls::composer::ContextUse;
+    init(cx);
+    cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes("side-reads"), cx));
+    cx.executor().allow_parking();
+    let api = cx.update(|cx| nova_data::api(cx).unwrap());
+    let dir = nova_data::testing::TestDir::new("side-reads");
+    let folder = dir.path().join("demo");
+    std::fs::create_dir_all(&folder).unwrap();
+    let ids: Vec<i64> = ["Fix the header", "Check the footer"]
+        .iter()
+        .map(|title| {
+            let s = api.store.lock().unwrap();
+            let id = s.create_thread_as(title, "claude", None, "chat", Some(&folder.to_string_lossy())).unwrap();
+            s.add_message(id, "user", "text", "Make the header stay put.").unwrap();
+            id
+        })
+        .collect();
+    let (page, vcx) = page_of(cx, move |cx| {
+        let mut views = ids.iter().map(|id| cx.new(|cx| ThreadView::new(data::source(cx).thread(&crate::real::thread_key(*id)), cx)));
+        let a = views.next().unwrap();
+        (a, views.next())
+    });
+    vcx.simulate_resize(size(px(2. * HALF), px(900.)));
+    let views = page.read_with(vcx, |p, _| std::iter::once(p.0.clone()).chain(p.1.clone()).collect::<Vec<_>>());
+    for v in &views {
+        v.update(vcx, |v, cx| {
+            v.context = Some(ContextUse { used: 24_000, window: 200_000 });
+            cx.notify();
+        });
+    }
+    settle(vcx);
+    for v in &views {
+        let d = drawn_in(v);
+        assert!(d.grounds.iter().any(|(n, _)| *n == "card"), "control: each thread's panel is drawn: {d:?}");
+    }
+    let first = super::obs::reads();
+    assert!(first > 0, "control: the first draw read the store");
+    for _ in 0..6 {
+        vcx.update(|w, cx| {
+            w.refresh();
+            w.draw(cx).clear(cx);
+        });
+    }
+    assert_eq!(super::obs::reads(), first, "six frames of the unchanged panels: no read after the first");
+}
+
+/// A script's row promises what its press does. Nova knows no project's scripts yet (a real thread's run has none;
+/// they stand in the samples alone), so the press opens the run card where they read whole, and the tip says that,
+/// never "Run".
+#[gpui::test]
+fn a_scripts_row_says_its_press_opens_the_run_card(cx: &mut TestAppContext) {
+    use super::side_list::Act;
+    let vcx = scene(cx, "ob-side");
+    let view = vcx.update(|_, cx| super::thread(crate::pages::surfaces::SAMPLE_THREAD, cx));
+    let (entries, run, real) = view.read_with(vcx, |v, cx| (super::side_list::entries(v, cx), super::obs::run(v, cx), super::obs::real(v, cx)));
+    assert!(real.scripts.is_empty(), "a real thread's run knows no scripts yet");
+    assert_eq!(run.scripts.len(), 2, "control: the sample's two scripts");
+    for (i, s) in run.scripts.iter().enumerate() {
+        let e = entries.iter().find(|e| e.key.as_ref() == format!("script-{i}")).expect("the script's row");
+        let tip = e.tip.clone().unwrap_or_default();
+        assert_eq!(e.act, Act::Card, "{tip}: the press opens the run card");
+        assert!(!tip.starts_with("Run") && tip.contains(s.command.as_ref()) && tip.contains("run card"), "the tip names the command and where the press goes: {tip}");
+    }
+    press(vcx, "side-list-script-0");
+    assert!(at(vcx, "obs-card").is_some(), "the press opens the run card");
+}
+
+/// A stored sub-thread's row is keyed by its session's index, which a sub-thread ending never moves: when the first one
+/// ends just before a press, the second keeps its key (and so its own hover and its own press), and the press opens
+/// that thread beside the chat. Keyed by place, the second took the first's key and its hover.
+#[gpui::test]
+fn a_stored_sub_threads_row_keeps_its_key_and_opens_its_thread(cx: &mut TestAppContext) {
+    use super::side_list::Act;
+    let vcx = scene(cx, "ob-side");
+    let view = vcx.update(|_, cx| super::thread(crate::pages::surfaces::SAMPLE_THREAD, cx));
+    let mut run = view.read_with(vcx, super::obs::run);
+    let live: Vec<usize> = run.children.iter().enumerate().filter(|(_, c)| super::obs::current(c)).map(|(i, _)| i).collect();
+    assert_eq!(live.len(), 2, "control: two sub-threads at work");
+    run.children[live[0]].ix = Some(4);
+    run.children[live[1]].ix = Some(7);
+    let subs = |run: &super::obs::Run, vcx: &mut VisualTestContext| -> Vec<(String, Act)> {
+        view.read_with(vcx, |v, cx| super::side_list::coding_rows(v, run, cx)).into_iter().filter(|e| e.key.starts_with("subthread-") && e.key.as_ref() != "subthreads-more").map(|e| (e.key.to_string(), e.act)).collect()
+    };
+    assert_eq!(subs(&run, vcx), [("subthread-4".to_string(), Act::Open(4)), ("subthread-7".to_string(), Act::Open(7))], "each opens its own thread, keyed by its session");
+    run.children[live[0]].status = Some(nova_shell::SessionStatus::Merged);
+    assert_eq!(subs(&run, vcx), [("subthread-7".to_string(), Act::Open(7))], "the first ended: the second keeps its key and its press");
+}
+
+/// A meter says how full only when it can: at 0 and at 100 it reads its share and fills its bar to it, but a Context
+/// with no window, or a plan window whose share is not a number or below zero, reads no figure and fills nothing, and
+/// never wins the column's Usage ring over a real share. Before, they read "NaN%" and "-0%", Context's bar divided by a
+/// window of 0, and a NaN won the ring.
+#[gpui::test]
+fn a_meter_that_cannot_say_how_full_reads_nothing_and_fills_nothing(cx: &mut TestAppContext) {
+    use super::obs::Fill;
+    use super::side_list::{Act, Entry, Meter};
+    let vcx = scene(cx, "ob-side");
+    let view = vcx.update(|_, cx| super::thread(crate::pages::surfaces::SAMPLE_THREAD, cx));
+    let base = view.read_with(vcx, super::obs::run).windows.first().cloned().expect("control: a plan window");
+    let context = |used: u64, window: u64| Meter::Context(Fill { used, window, compact_at: None });
+    let usage = |pct: f64| {
+        let mut w = base.clone();
+        w.used_pct = pct;
+        Meter::Usage(w)
+    };
+    for (m, want, what) in [
+        (context(0, 200_000), Some("0%"), "Context empty"),
+        (context(200_000, 200_000), Some("100%"), "Context full"),
+        (context(5_000, 0), None, "Context with no window"),
+        (usage(0.), Some("0%"), "a window unused"),
+        (usage(100.), Some("100%"), "a window used up"),
+        (usage(f64::NAN), None, "a window whose share is not a number"),
+        (usage(-0.2), None, "a window below zero"),
+    ] {
+        assert_eq!(m.share().as_deref(), want, "{what}");
+    }
+    for (used, window, want) in [(0, 200_000, 0.), (200_000, 200_000, 1.), (5_000, 0, 0.)] {
+        assert_eq!(Fill { used, window, compact_at: None }.bar(), want, "Context's bar at {used} of {window}");
+    }
+    let row = |key: &str, column: Option<&str>, meter: Meter| Entry { key: key.to_string().into(), words: key.to_string().into(), glyph: "bar-chart", tint: None, figure: None, meter: Some(meter), tip: None, column: column.map(|c| c.to_string().into()), group: (2, 0), act: Act::Card };
+    let rows = [row("usage-0", Some("usage"), usage(f64::NAN)), row("usage-1", None, usage(80.)), row("context", Some("context"), context(5_000, 0))];
+    let t = vcx.update(|_, cx| nova_kit::ActiveTheme::theme(cx).clone());
+    let ring = |e: &Entry| super::side_list::meter_ring(e, &rows, &t).map(|(share, _)| share);
+    assert_eq!(ring(&rows[0]), Some(0.8), "the Usage ring is the real 80%, not the NaN");
+    assert_eq!(ring(&rows[2]), Some(0.), "Context with no window: an empty ring");
 }
