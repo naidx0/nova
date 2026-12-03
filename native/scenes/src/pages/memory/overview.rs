@@ -283,7 +283,7 @@ pub fn requests(cx: &mut App) -> Vec<Request> {
 /// one Pilot recalling, searching or tidying notes from one chat, a few requests on their own, one write that waits
 /// for the person, and one change with what it replaced.
 fn sample_requests() -> Vec<Request> {
-    use crate::pages::settings::data::MEMORY_NOTES;
+    use crate::pages::settings::data::{MEMORY_NOTES, MEMORY_NOTES_TYPED as TYPED};
     const MIN: i64 = 60_000;
     let end = sample_end();
     let asked = ["deploy checklist for the web app", "how do we name release branches", "pricing page copy tone", "staging reset schedule", "design review screenshots", "which package manager", "standup time", "linter before push"];
@@ -340,7 +340,7 @@ fn sample_requests() -> Vec<Request> {
                 continue;
             }
             let hits = (i % 4) as i64;
-            let notes = (0..hits as usize).map(|j| format!("sample-{}", (i + j) % 4)).collect();
+            let notes = (0..hits as usize).map(|j| format!("sample-{}", TYPED + (i + j) % 4)).collect();
             let kind = if hits == 0 { MatchKind::None } else { kinds[i % kinds.len()] };
             all.push(Request { id, at, asker: by(p), query: asked[i % asked.len()].into(), hits, remote: (hits == 3) as i64, kind, via: via.into(), note: None, thread, place, notes, unverified: false });
         }
@@ -350,8 +350,8 @@ fn sample_requests() -> Vec<Request> {
         let (thread, place) = from(chat);
         Request { id, at: end - back * MIN, asker: by(p), query: MEMORY_NOTES[note].0.into(), hits: 1, remote: 0, kind: MatchKind::None, via: via.into(), note: Some(format!("sample-{note}")), thread, place, notes: vec![], unverified }
     };
-    all.push(note(SAMPLE_WAITS, "scout", "write", 2, 0, 5, true));
-    all.push(note(SAMPLE_CHANGE, "atlas", "update", 3, 2, 240, false));
+    all.push(note(SAMPLE_WAITS, "scout", "write", TYPED + 2, 0, 5, true));
+    all.push(note(SAMPLE_CHANGE, "atlas", "update", TYPED + 3, 2, 240, false));
     // Newest first, as the store gives them.
     nova_data::sequence_core::sort::by_key(&mut all, |r| std::cmp::Reverse((r.at, r.id)));
     all
@@ -434,45 +434,28 @@ fn chart_card(reqs: &[Request], cx: &mut App) -> Div {
         .child(div().pr(u(sp_8)).child(plot))
 }
 
-/// The latest searches: who asked, their words, when.
-fn latest(reqs: &[Request], cx: &mut App) -> Div {
-    let mut sec = list_section("Latest searches", None, cx).debug_selector(|| "memory-latest".into());
-    if reqs.is_empty() {
-        let t = cx.theme().clone();
-        return sec.child(row("memory-latest-none", "No searches yet").flush().role(Role::BODY).title_color(t.text3));
-    }
-    for (i, r) in reqs.iter().take(LATEST).enumerate() {
-        let lead = asker_face(r, super::READER_MARK, cx);
-        let words: SharedString = if r.query.is_empty() { "No words".into() } else { r.query.clone().into() };
-        sec = sec.child(
-            row(format!("memory-latest-{i}"), words)
-                .flush()
-                .role(Role::BODY)
-                .lead(lead, super::READER_MARK_X, super::READER_TITLE_X)
-                .detail_at(DETAIL_X + 160., hits_word(r))
-                .right(meta(real::when(r.at), cx)),
-        );
-    }
-    sec
-}
-
-/// The newest notes, either side: pressing one opens it.
+/// The newest notes, either side: each says under its words what it is and where it came from; pressing one opens it.
 fn recent(notes: &[NoteRow], team: Option<&TeamRow>, cx: &mut App) -> Div {
     let mut sec = list_section("Recent notes", None, cx).debug_selector(|| "memory-recent".into());
     if notes.is_empty() {
         let t = cx.theme().clone();
-        return sec.child(row("memory-recent-none", "No notes yet").flush().role(Role::BODY).title_color(t.text3));
+        return sec.child(row("memory-recent-none", "Facts your chats leave will show up here.").flush().role(Role::BODY).title_color(t.text3));
     }
-    for n in notes.iter().take(LATEST) {
+    for (i, n) in notes.iter().take(LATEST).enumerate() {
         let uid = n.uid.clone();
         let lead = super::author_face(n, team, super::READER_MARK, cx);
+        let at = format!("memory-recent-row-{i}");
         sec = sec.child(
-            row(format!("memory-recent-{}", n.uid), n.text.clone())
-                .flush()
-                .role(Role::BODY)
-                .lead(lead, super::READER_MARK_X, super::READER_TITLE_X)
-                .right(meta(n.when.clone(), cx))
-                .on_click(move |_, w, cx| super::open_item(&uid, w, cx)),
+            div().debug_selector(move || at).child(
+                row(format!("memory-recent-{}", n.uid), n.text.clone())
+                    .flush()
+                    .role(Role::BODY)
+                    .lead(lead, super::READER_MARK_X, super::READER_TITLE_X)
+                    .sub(super::byline(n, team, cx))
+                    .sub_meta()
+                    .right(meta(n.when.clone(), cx))
+                    .on_click(move |_, w, cx| super::open_item(&uid, w, cx)),
+            ),
         );
     }
     sec
@@ -558,7 +541,7 @@ pub struct Seen<'a> {
     pub access: &'a [AccessRow],
 }
 
-/// The Overview, top to bottom: counts, the chart, latest searches, newest notes, Setup, then Storage.
+/// The Overview, top to bottom: counts, the chart, newest notes, Setup, then Storage.
 pub fn overview(v: Seen, home_dir: &std::path::Path, cx: &mut App) -> Vec<AnyElement> {
     let reqs = requests(cx);
     let (sources, vectors) = match ui(cx).real.as_ref() {
@@ -569,8 +552,7 @@ pub fn overview(v: Seen, home_dir: &std::path::Path, cx: &mut App) -> Vec<AnyEle
     let now = requests_now(cx);
     let figures = counts(v.mine, v.shared, &reqs, now, reading);
     let stats = div().debug_selector(|| "memory-stats".into()).flex().flex_wrap().gap(u(STAT_GAP)).children((0..STATS.len()).map(|i| stat(i, figures[i], cx)));
-    let searches: Vec<Request> = reqs.iter().filter(|r| r.via == "search").cloned().collect();
-    let mut out: Vec<AnyElement> = vec![stats.into_any_element(), chart_card(&reqs, cx).into_any_element(), latest(&searches, cx).into_any_element(), recent(v.notes, v.team, cx).into_any_element()];
+    let mut out: Vec<AnyElement> = vec![stats.into_any_element(), chart_card(&reqs, cx).into_any_element(), recent(v.notes, v.team, cx).into_any_element()];
     out.extend(setup(v.told, v.access, &sources, vectors, cx).into_iter().map(IntoElement::into_any_element));
     out.extend(super::storage(v.told, home_dir, cx).map(IntoElement::into_any_element));
     out
