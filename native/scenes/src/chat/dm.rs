@@ -1056,7 +1056,7 @@ mod tests {
         });
         let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::Fixtures.thread("site-launch"), cx));
         let step = |t: &str| Step { glyph: "file", text: t.to_string().into(), meta: None, running: false, failed: false, opens: None, call: None };
-        let turn = |d: &str, t: &str| Item::Activity { mark: Mark::Lead, verb: "worked".into(), duration: d.into(), steps: vec![step(t)], closing: None, collapsed: true };
+        let turn = |d: &str, t: &str| Item::Activity { mark: Mark::Lead, verb: "worked".into(), duration: d.into(), steps: vec![step(t)], closing: None, collapsed: true, turn: None };
         view.update(cx, |v, cx| {
             v.model.kind = Kind::Dm;
             v.coding = true;

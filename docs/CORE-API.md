@@ -666,7 +666,7 @@ Members of a group chat are people or agents. Who pays for an agent's tokens is 
 | `project_remove` (v9) | `{ id }` | `ProjectRow[]` after the removal. The folder and its chats are untouched. |
 | `audit_log` | `{ limit? }` (default 20) | `AuditRow[]` |
 | `chats_list` | | `Chat[]` |
-| `thread_messages` (v6) | `{ thread_id, limit? }` (default 2000) | `Message[]` oldest first, and the NEWEST `limit` messages when the thread has more (`Store::messages(thread, 0, n)`; with a cursor `after_id > 0` it pages forward as before): `{ id, thread_id, role, kind, body, created_at }`. `role` "user" bodies are the prompt text; "agent" bodies are the `AgentEvent` JSON whose `type` is `kind` (text, step, approval, approval_resolved, error, widget, failover, done; v11 also `who`, the agent a mentioned turn ran on, which is a marker and not an `AgentEvent`). The Overview opens a stored thread with it. |
+| `thread_messages` (v6) | `{ thread_id, limit? }` (default 2000) | `Message[]` oldest first, and the NEWEST `limit` messages when the thread has more (`Store::messages(thread, 0, n)`; with a cursor `after_id > 0` it pages forward as before): `{ id, thread_id, role, kind, body, created_at, run_id? }`. `run_id` is the turn that wrote the row (its run's id from `run_messages`; a prompt several runs answered names the first by id), absent for a row no run wrote (a thread tool's row, an older writer's); a reader groups a turn's work by it, and a `step` body's own `id` is the agent's call id (Claude's `tool_use` id, Codex's item id, ACP's `toolCallId`). `role` "user" bodies are the prompt text; "agent" bodies are the `AgentEvent` JSON whose `type` is `kind` (text, step, approval, approval_resolved, error, widget, failover, done; v11 also `who`, the agent a mentioned turn ran on, which is a marker and not an `AgentEvent`). The Overview opens a stored thread with it. |
 | `chat_create` | `{ id, title }` | `null` (no-op when the id exists) |
 | `chat_add_member` | `{ chat_id, member: ChatMember }` | `null` (the same id replaces the member in place; an id already used by a member of the other kind is an error, so a person typing "Claude" cannot overwrite the agent or take its bill. A stored kind other than person or agent reads back as an agent with no origin, i.e. unattributed) |
 | `chat_members` | `{ chat_id }` | `ChatMember[]` in join order |
@@ -3994,12 +3994,31 @@ emits `memory://changed` (`memapi::EVENT`, `memapi::writes`). `who` is `{ "kind"
 
 **The app's dream** (the app only, not a `seqd memory` command: `seq_shell::dream::due` on the schedule `memory_dream_settings` describes, for the local person) -> `Dream`. The rules of `memory_dream`, then one short session on a cheap model of a connected agent (`naming::cheap_model`: Claude Haiku, GPT-6 Luna at low effort, else Devin's SWE 2 or Gemini 4 Hydrogen from the ids the CLI listed; none connected means the rules alone). The model is shown at most 150 of the notes `by` may change, numbered and tagged by place, and answers with numbers only: notes that say the same thing (the first is kept, the others in the same place are forgotten, `why: "same_meaning"`) and a run's notes about one finished task (`"finished"`). It writes no note, never forgets a pinned note or calls a typed note finished, and an answer that would forget more than a quarter of the notes it read is refused whole. It is not asked again until a note changes. `model` is the model's label ("Haiku 5.5"). The session is the one that names a chat: an empty folder, every tool request denied, 90 s at most. One dream runs at a time: a second call while one runs is refused. Emits `memory://changed` `{ dream }`.
 
+**Facts from a conversation** (`memfacts`; the app only, not a `seqd memory` command: `seq_shell::facts::learn`
+after each group chat turn). Memory holds facts worked out from a chat, never copies of its lines (the lines stay in
+the chat, its run log and search; the copies older builds kept, source `said:<who>`, are forgotten once when the store
+opens, restorable for 30 days). The new exchange (at most 30 lines since the last read, each redacted and cut to
+1,500 B) and the facts already kept there (at most 60, by name) go to the dream's cheap model in the session a chat is
+named in, 60 s at most; with no cheap model connected nothing is asked. It answers one fact per line, `kind | name |
+fact | line numbers`, or `forget | name | | line numbers`, or `none`. `kind` is the entry's `kind`: `user` (who the
+person is, what they prefer) and `feedback` (how they want the Pilots to work) on the person's own layer; `project`
+(decisions, constraints, goals) and `reference` (links, files, tools) on the chat's project, else its chat. The name is
+the `topic` (at most 60 characters), the fact the `text` (at most 300). The `origin` is the chat (`{ kind: "chat", ref:
+<thread id>, label: "# <title>" }`) and the `source` `fact:<line id>:<Pilot>`, the line a person's one when one is
+cited. A fact on a known name replaces it (`supersede`, kept in history); one whose words are nearly a kept note's is
+nothing new; one a person's line supports is trusted, one only a Pilot's line supports is `reviewed: false` and is
+never `user` or `feedback`, never replaces a trusted fact and never forgets one. A temporary chat, a bot's thread or an
+exchange with no line from a person is not read; an exchange is read once. A Pilot the person turned off for writing
+on a side adds no fact there. Emits `memory://changed` `{ facts: <thread id> }` when a fact changed.
+
 A note (`Note`): the layered entry `{ id, uid, owner, layer, key, home, text, kind, source, topic, aliases, origin,
 pinned, uses, version, created_at, updated_at, valid_until, deleted_at, superseded_by, reviewed, local_only }` plus
 `source_label` ("# nova-pricing", "DM", "Pricing v2 doc"), `pilot` (the Pilot that owns it, or null), `scope`
 (`"workspace"` for a note homed in a team workspace, which every member's Pilots read; `"personal"` for every other:
 the person's own layer, a Pilot's own notes, the Personal workspace), `workspace` (that team workspace's id, or null)
-and `added_by` (a `who`: the author of the note's first history row, so a move keeps it). A person with the Guest role
+and `added_by` (a `who`: the author of the note's first history row, so a move keeps it). A fact a conversation
+left (below) also has `from_turn` (the id of the chat line it came from) and `from_pilot` (the Pilot of that exchange,
+when there was one); other notes leave both out. A person with the Guest role
 (`viewer`) reads a workspace's notes and can neither add, change nor move them. A card:
 `{ n, uid, text, kind, topic, origin, at }`, `n` the number the turn's block gave it.
 

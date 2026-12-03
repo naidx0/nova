@@ -64,6 +64,7 @@ mod message_files_tests;
 mod live_run_fold_tests;
 mod live_run_stage_tests;
 mod steady_run_tests;
+mod turn_ids_tests;
 mod side_thread_panel_tests;
 mod side_list_tests;
 mod spacing_tests;
@@ -732,7 +733,7 @@ pub(crate) fn items_107_live() -> Vec<data::Item> {
     let Some(data::Item::Message { work: Some(w), .. }) = items.pop() else {
         return items;
     };
-    items.push(data::Item::Activity { mark: Mark::Lead, verb: "worked".into(), duration: w.duration, steps: w.steps, closing: None, collapsed: true });
+    items.push(data::Item::Activity { mark: Mark::Lead, verb: "worked".into(), duration: w.duration, steps: w.steps, closing: None, collapsed: true, turn: w.turn });
     items.push(data::Item::Thinking { mark: Mark::Lead, state: nova_kit::MarkState::Working, label: "Lead is working".into(), subs: vec![] });
     items
 }
@@ -7059,6 +7060,7 @@ and pages"));
             steps: vec![step("Read src/app.rs", "file"), step("Searched the docs", "search")],
             closing: None,
             collapsed: false,
+            turn: None,
         };
         view.update(cx, |v, _| v.set_items(vec![run]));
         for _ in 0..3 {
@@ -7094,6 +7096,7 @@ and pages"));
                 steps: vec![step("Used thread_child", "wrench"), step(&heredoc, "play"), step("Used workspace", "wrench")],
                 closing: None,
                 collapsed: false,
+                turn: None,
             },
             data::Item::message(data::Who::Pilot(Mark::Lead), "11:41", vec![data::t("Started a coding thread.")]),
         ];
@@ -7126,7 +7129,7 @@ and pages"));
         let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::Fixtures.thread("site-launch"), cx));
         let step = data::Step { glyph: "arrow-right", text: "Opened a sub-thread".into(), meta: None, running: false, failed: false, opens: Some(7), call: None };
         view.update(cx, |v, _| {
-            v.set_items(vec![data::Item::Activity { mark: Mark::Lead, verb: "worked".into(), duration: "9s".into(), steps: vec![step], closing: None, collapsed: false }])
+            v.set_items(vec![data::Item::Activity { mark: Mark::Lead, verb: "worked".into(), duration: "9s".into(), steps: vec![step], closing: None, collapsed: false, turn: None }])
         });
         view.update(cx, |v, cx| v.child_pulse(&serde_json::json!({"parent": 1, "thread_id": 7, "state": "running", "step": {"kind": "term", "label": "Ran", "target": "cargo test"}}), cx));
         let (live, meta) = view.read_with(cx, |v, _| {
@@ -7160,6 +7163,7 @@ and pages"));
                     // thread: "'Worked for Xs' collapsed"): a coding thread's runs start closed too, so the flag
                     // reads the other way only where the person's Steps choice opens runs (it read `coding`).
                     collapsed: crate::pages::settings::appearance::steps_open(coding),
+                    turn: None,
                 }])
             });
             for _ in 0..3 {
@@ -8349,6 +8353,7 @@ name: old
                     duration: "14s".into(),
                     steps: steps.clone(),
                     collapsed: true,
+                    turn: None,
                 });
             }
             v.set_items(vec![reply]);

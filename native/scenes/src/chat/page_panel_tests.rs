@@ -856,3 +856,99 @@ fn a_file_link_opens_in_the_pane_at_the_file_the_run_meant(cx: &mut TestAppConte
     assert_eq!(opened(vcx), log, "the log, in the pane");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// "Cannot read brief.md" in a coding thread: another thread of the same project had written the
+/// brief, and a bare name resolved only against the thread's own runs. A bare name resolves against the thread's folder,
+/// its own runs, then what the threads of its project and the side threads it started wrote, the newest write when two
+/// did; never a thread elsewhere.
+#[gpui::test]
+fn a_bare_file_name_finds_what_another_thread_of_the_project_wrote(cx: &mut TestAppContext) {
+    let api = boot("file-link-shared", cx);
+    let dir = std::env::temp_dir().join(format!("file-link-shared-{}", std::process::id()));
+    let (folder, docs, side, old, new, away) =
+        (dir.join("Studio"), dir.join("Drafts"), dir.join("Side"), dir.join("Old"), dir.join("New"), dir.join("Elsewhere"));
+    for d in [&folder, &docs, &side, &old, &new, &away] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    for (d, name) in [(&docs, "brief.md"), (&side, "notes.md"), (&old, "plan.md"), (&new, "plan.md"), (&away, "budget.md")] {
+        std::fs::write(d.join(name), "# x\n").unwrap();
+    }
+    let wrote = |p: std::path::PathBuf| nova_data::serde_json::json!({"type": "step", "kind": "edit", "label": "Wrote", "target": p.to_string_lossy(), "status": "done"}).to_string();
+    let project = folder.to_string_lossy().into_owned();
+    let id = {
+        let s = api.store.lock().unwrap();
+        let id = s.create_thread_as("Site", "claude", None, "chat", Some(&project)).unwrap();
+        s.add_message(id, "user", "text", "open the brief").unwrap();
+        let other = s.create_thread_as("Brief", "claude", None, "chat", Some(&project)).unwrap();
+        s.add_message(other, "assistant", "step", &wrote(docs.join("brief.md"))).unwrap();
+        s.add_message(other, "assistant", "step", &wrote(old.join("plan.md"))).unwrap();
+        let child = s.create_thread_as("Notes", "claude", Some(id), "chat", None).unwrap();
+        s.add_message(child, "assistant", "step", &wrote(side.join("notes.md"))).unwrap();
+        s.add_message(child, "assistant", "step", &wrote(new.join("plan.md"))).unwrap();
+        let elsewhere = s.create_thread_as("Budget", "claude", None, "chat", Some(&away.to_string_lossy())).unwrap();
+        s.add_message(elsewhere, "assistant", "step", &wrote(away.join("budget.md"))).unwrap();
+        id
+    };
+    let start = crate::pages::surfaces::real_route(id, &crate::pages::surfaces::Open::Changes);
+    let (nova, vcx) = cx.add_window_view({
+        let r = start.clone();
+        move |_, _| Nova::new(r, Chrome::Mac)
+    });
+    for _ in 0..3 {
+        frame(&nova, vcx);
+    }
+    let view = view_of(id, vcx);
+    let whole = |p: std::path::PathBuf| p.to_string_lossy().replace('\\', "/");
+    let open =|name: &str, vcx: &mut VisualTestContext| {
+        let key = format!("file/{name}");
+        vcx.update(|window, cx| super::items::open_link(super::items::Link::Chip(&key), &view.downgrade(), window, cx));
+        frame(&nova, vcx);
+        match nova.read_with(vcx, |n, _| n.route.clone()) {
+            Route::Surface(_, key) => key.to_string(),
+            r => format!("{r:?}"),
+        }
+    };
+    assert_eq!(open("brief.md", vcx), format!("file/{}", whole(docs.join("brief.md"))), "what a thread of the project wrote");
+    assert_eq!(open("notes.md", vcx), format!("file/{}", whole(side.join("notes.md"))), "what a side thread it started wrote");
+    assert_eq!(open("plan.md", vcx), format!("file/{}", whole(new.join("plan.md"))), "two wrote it: the newest write");
+    assert_eq!(open("budget.md", vcx), "file/budget.md", "control: a thread elsewhere is never asked");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An open page kept the scheme it opened in after the app's theme changed: its tokens were put in
+/// once, when its web view was made. A theme change gives the open page the new theme's tokens in the same web view
+/// (a web view is never made again inside a draw).
+#[cfg(feature = "webview")]
+#[gpui::test]
+fn an_open_page_follows_the_apps_theme_in_its_own_web_view(cx: &mut TestAppContext) {
+    use nova_surfaces::webview::Source;
+    let api = boot("page-panel-theme", cx);
+    let mate = api.teammate_save(Draft { name: "Scout".into(), agent: "claude".into(), ..Draft::default() }, None, None).unwrap();
+    let dm = api.teammate_dm(mate.id.clone(), None).unwrap()["thread_id"].as_i64().unwrap();
+    api.store.lock().unwrap().add_message(dm, "user", "text", "show my usage").unwrap();
+    api.store.lock().unwrap().add_artifact(dm, "usage", "Your usage", "", "html", "html", "<h1>Usage</h1>").unwrap();
+    let start = Route::Dm(mate.id.clone().into());
+    let (nova, vcx) = cx.add_window_view(move |_, _| Nova::new(start, Chrome::Mac));
+    for _ in 0..3 {
+        frame(&nova, vcx);
+    }
+    let view = view_of(dm, vcx);
+    chip(&view, "artifact/usage", vcx);
+    for _ in 0..3 {
+        frame(&nova, vcx);
+    }
+    let scheme = |s: &Source| match s {
+        Source::Html(h) if h.contains("color-scheme:dark;") => "dark",
+        Source::Html(h) if h.contains("color-scheme:light;") => "light",
+        _ => "none",
+    };
+    let (slot, src) = crate::pages::surfaces::web::drawn(&format!("page-web:{dm}:")).expect("the page's web view");
+    assert_eq!(scheme(&src), "light", "control: the page opens in the light app's tokens");
+    vcx.update(|_, cx| nova_kit::theme::open_in(nova_kit::theme::Mode::Dark, cx));
+    for _ in 0..2 {
+        frame(&nova, vcx);
+    }
+    let (again, src) = crate::pages::surfaces::web::drawn(&format!("page-web:{dm}:")).expect("the page's web view");
+    assert_eq!(scheme(&src), "dark", "the open page takes the dark app's tokens");
+    assert_eq!(again, slot, "in the web view it had");
+}

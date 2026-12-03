@@ -175,8 +175,9 @@ fn your_computers_list_each_others_threads_and_projects_and_browse_a_folder() {
         let no = ask("dir_list", json!({ "path": s(&path) })).unwrap_err();
         assert_eq!(no.code, "refused", "{}: {no:?}", path.display());
     }
-    assert!(
-        there.served.load(SeqCst) >= 8,
+    assert_eq!(
+        there.served.load(SeqCst),
+        9,
         "the studio answered every call"
     );
     // The laptop's own folders were never asked for.

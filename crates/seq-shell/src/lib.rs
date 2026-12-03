@@ -29,6 +29,7 @@ pub mod control;
 pub mod dm;
 pub mod docs;
 pub mod dream;
+pub mod facts;
 pub mod first_run;
 pub mod flows;
 pub mod github_app;

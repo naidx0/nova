@@ -334,6 +334,11 @@ pub enum Item {
         steps: Vec<Step>,
         closing: Option<(SharedString, Option<DocChip>)>,
         collapsed: bool,
+        /// The turn this is the work of: the run that wrote its rows (core `Message::run_id`), or a live run's own key.
+        /// Each of the turn's steps lands here, whatever came between them, and each step keeps the agent's id for its
+        /// call ([`Step::call`]). `None` for rows no run wrote (Nova's own tool rows, a store from before turns were
+        /// kept): those join a neighbouring row by position (`real::fold_work`).
+        turn: Option<SharedString>,
     },
     /// `thread`: on the person's data, the stored thread of the two Pilots' exchange (the row's glyph opens it beside).
     Handoff {
@@ -501,6 +506,8 @@ pub struct Work {
     pub duration: SharedString,
     pub steps: Vec<Step>,
     pub collapsed: bool,
+    /// The turn it is the work of ([`Item::Activity`]'s `turn`): the turn's later steps find it by this.
+    pub turn: Option<SharedString>,
 }
 
 /// The small card that asks a plain agent's model: its models, the picked one's efforts.
@@ -1109,6 +1116,7 @@ pub fn scout_activity() -> Item {
             Some(sheet_checklist()),
         )),
         collapsed: true,
+        turn: None,
     }
 }
 
@@ -1338,6 +1346,7 @@ pub fn items_working() -> Vec<Item> {
                 step("Building the launch checklist", true),
             ],
             collapsed: true,
+            turn: None,
         });
     }
     items.push(peer);
@@ -1354,6 +1363,7 @@ pub fn items_230r() -> Vec<Item> {
             duration: "18s".into(),
             steps: vec![step("wrench", "Delegated to Reviewer: check the peer plan", false), step("wrench", "Waited for a thread", true)],
             collapsed: true,
+            turn: None,
         });
     }
     vec![
@@ -1408,6 +1418,7 @@ pub fn items_104() -> Vec<Item> {
                 None,
             )),
             collapsed: true,
+            turn: None,
         },
         // R10o: Shipper works in the thread the hand-off opened, in the website project, which names it with its tile.
         Item::Handoff {
@@ -1432,6 +1443,7 @@ pub fn items_104() -> Vec<Item> {
             }],
             closing: Some(("Done.".into(), Some(sheet_checklist()))),
             collapsed: true,
+            turn: None,
         },
         Item::Handoff {
             from: Mark::Shipper,
@@ -1455,6 +1467,7 @@ pub fn items_104() -> Vec<Item> {
             }],
             closing: None,
             collapsed: true,
+            turn: None,
         },
     ]
 }
@@ -1785,6 +1798,7 @@ pub fn mcp_activity(mark: Mark, rows: &[&str]) -> Item {
         steps: rows.iter().map(|r| mcp_step(r)).collect(),
         closing: None,
         collapsed: false,
+        turn: None,
     }
 }
 
@@ -2215,6 +2229,7 @@ pub fn items_107_settings() -> Vec<Item> {
                 step("check", "Checking alt text on the home hero", None, true),
             ],
             collapsed: true,
+            turn: None,
         });
     }
     items.push(reply);
@@ -2344,6 +2359,7 @@ pub fn items_212() -> Vec<Item> {
             ],
             closing: None,
             collapsed: false,
+            turn: None,
         },
     ]
 }
@@ -2373,6 +2389,7 @@ pub fn items_leave() -> Vec<Item> {
             steps: vec![step("file", "Read src/signup/SignupForm.tsx", None), step("code", "Edited src/signup/SignupForm.tsx", Some("+9 -1")), step("code", "Edited src/signup/useSignup.ts", Some("+4")), step("play", "Ran npm test", Some("12 passed"))],
             closing: None,
             collapsed: true,
+            turn: None,
         },
         Item::line(Mark::Lead, "The checkbox is in, off by default, and the form's tests pass."),
         Item::PilotLine {
@@ -2461,6 +2478,7 @@ pub fn items_105w() -> Vec<Item> {
             ],
             closing: None,
             collapsed: true,
+            turn: None,
         },
         Item::line(
             Mark::Lead,
@@ -2495,6 +2513,7 @@ pub fn items_105w() -> Vec<Item> {
             ],
             closing: None,
             collapsed: true,
+            turn: None,
         },
     ]
 }
@@ -2802,6 +2821,7 @@ fn coding_thread(key: &str) -> ThreadModel {
             duration: duration.to_string().into(),
             steps,
             collapsed: true,
+            turn: None,
         }),
         products: vec![],
         joined: false,

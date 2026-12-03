@@ -40,7 +40,7 @@ pub struct EnvHandle {
     wake: Wake,
     /// Passes the thread made.
     pub passes: Arc<AtomicU64>,
-    /// Calls of other computers a method answered.
+    /// Calls of other computers a method answered, each counted before its answer is sent.
     pub served: Arc<AtomicU64>,
 }
 
@@ -81,10 +81,12 @@ struct Answering<'a> {
     store: &'a Mutex<Store>,
     name: String,
     roots: &'a RootsOf,
+    served: &'a AtomicU64,
 }
 
 impl Serve for Answering<'_> {
     fn call(&self, method: &str, args: &Value) -> Result<Value, Refusal> {
+        self.served.fetch_add(1, SeqCst);
         let roots = (self.roots)(&self.store.lock().unwrap_or_else(|e| e.into_inner()));
         let here = Here {
             name: &self.name,
@@ -152,10 +154,9 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
                 store: &store,
                 name,
                 roots: &roots,
+                served: &h.served,
             };
-            let before = ep.stats().served;
             ep.pump(&mut **t, &answering, &circle);
-            h.served.fetch_add(ep.stats().served - before, SeqCst);
             let asks: Vec<Ask> = (h.asks.lock().unwrap_or_else(|e| e.into_inner()))
                 .drain(..)
                 .collect();

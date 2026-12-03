@@ -271,6 +271,7 @@ pub fn pack_handoff_at(
         kind: "text".into(),
         body,
         created_at: 0,
+        run_id: None,
     };
     let mut add = vec![tail("user", user.into())];
     if !partial.trim().is_empty() {
@@ -304,6 +305,7 @@ pub fn pack_continue_at(
         kind: "text".into(),
         body: user.into(),
         created_at: 0,
+        run_id: None,
     });
     pack(
         memory,

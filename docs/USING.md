@@ -74,8 +74,10 @@ approvals also show in Home's **Needs you** card and as a dot on the sidebar row
 
 ## Memory
 
-Pilots keep notes as they work: what you prefer, how a project runs, what was decided. Open **Home > Memory** to see
-them.
+Pilots keep notes as they work: what you prefer, how a project runs, what was decided. After each turn in a chat,
+Nova also works out what is worth remembering from it: facts about you, how you want the Pilots to work, the project
+and where things are. A fact changes when you say something new about it; the chat's own lines stay in the chat. A
+fact only a Pilot said is marked unverified until you accept it. Open **Home > Memory** to see them.
 
 ![The Memory page: counts of notes, requests over the last 30 days, the latest searches and recent notes](images/memory.png#gh-light-mode-only)
 ![The Memory page: counts of notes, requests over the last 30 days, the latest searches and recent notes](images/memory-dark.png#gh-dark-mode-only)

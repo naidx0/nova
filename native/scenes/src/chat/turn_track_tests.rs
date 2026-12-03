@@ -87,7 +87,7 @@ fn t7_a_thread_opened_from_a_post_shows_its_whole_reply(cx: &mut TestAppContext)
         vec![data::t("I'll take this to be `codeforge`.\n\nConfirmed it has no changes.\n\n- `README.md`\n- `MISSION.md`")],
     );
     if let Item::Message { work, products, .. } = &mut post {
-        *work = Some(Work { duration: "15s".into(), steps: vec![step("file", "Read README.md", false)], collapsed: true });
+        *work = Some(Work { duration: "15s".into(), steps: vec![step("file", "Read README.md", false)], collapsed: true, turn: None });
         products.push(super::products::file_chip("/tmp/site/brief.html").expect("a page"));
     }
     view.update(cx, |v, _| v.set_items(vec![post]));
