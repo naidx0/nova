@@ -2547,7 +2547,7 @@ mod devices_tests {
             cx.run_until_parked();
             link_by_account(cx, &home, &mut [&mut desk], &mut clock, |cx| told(cx, &said) > 0);
             // The app quits before the person reads it: its toasts go with it.
-            cx.update(|w, cx| overlays::reset(w, cx));
+            cx.update(overlays::reset);
             assert_eq!(told(cx, &said), 0);
         }
         let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::Home, nova_shell::Chrome::Mac));
@@ -2558,7 +2558,7 @@ mod devices_tests {
         click(cx, first);
         assert!(api.devices_joined().is_empty(), "a click on it reads it");
         assert_eq!(told(cx, &said), 0, "and puts it away");
-        cx.update(|w, cx| overlays::reset(w, cx));
+        cx.update(overlays::reset);
         let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::SettingsPage("devices".into()), nova_shell::Chrome::Mac));
         cx.run_until_parked();
         assert_eq!(told(cx, &said), 0, "a notice read is not said again");
@@ -2601,7 +2601,8 @@ mod devices_tests {
         let shown: Vec<String> = cx.update(|_, cx| overlays::layer(cx).read(cx).toast_texts_with_details()).iter().filter(|t| t.starts_with(&said)).map(|t| t.to_string()).collect();
         let mut want = vec![format!("{said}\n{}", tail(&one)), format!("{said}\n{}", tail(&two))];
         let mut got = shown.clone();
-        (want.sort(), got.sort());
+        want.sort();
+        got.sort();
         assert_eq!(got, want, "each says the start of its computer's key");
         // The newest is in front, the older tucked behind it with its top showing.
         let key_of = |t: &str| if t.ends_with(&tail(&one)) { one.key().to_hex() } else { two.key().to_hex() };
