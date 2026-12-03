@@ -659,9 +659,20 @@ pub(crate) fn tell_joined(cx: &mut App) {
                 overlays::toast(Toast::error(e), cx);
             }
         };
-        overlays::toast(Toast::info(joined_line(&j.name)).ttl(None).action("Remove", None, remove), cx);
+        say_joined(&j.name, remove, cx);
         let _ = api.devices_joined_seen(j.key);
     }
+}
+
+/// The notice for one computer the account linked here; `remove` unlinks it.
+fn say_joined(name: &str, remove: impl Fn(&mut Window, &mut App) + 'static, cx: &mut App) {
+    overlays::toast(Toast::info(joined_line(name)).ttl(None).action("Remove", None, remove), cx);
+}
+
+/// The scenes' notice for the sample's second computer, linked through the account.
+pub fn sample_joined(cx: &mut App) {
+    let name = super::data::devices().get(1).map(|d| d.name.clone()).unwrap_or_default();
+    say_joined(&name, |_, _| {}, cx);
 }
 
 fn show_code(api: &Arc<Api>, c: PairCode, server: bool, cx: &mut App) {
