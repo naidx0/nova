@@ -929,7 +929,11 @@ fn codex_item(item: &Value) -> Option<AgentEvent> {
 /// What a Codex MCP call's item says about how it ended: its error (an object's `message`, or words), else its
 /// result's text (MCP content blocks, or words).
 fn codex_mcp_said(item: &Value) -> String {
-    let words = |v: Option<&Value>| v.and_then(Value::as_str).map(str::to_string);
+    let words = |v: Option<&Value>| {
+        v.and_then(Value::as_str)
+            .filter(|w| !w.trim().is_empty())
+            .map(str::to_string)
+    };
     let error = item.get("error");
     let result = item.get("result");
     let content = || {
@@ -1253,8 +1257,10 @@ pub fn mcp_tool_label(server: &str, tool: &str) -> String {
 }
 
 /// The first line of a failed tool's output that says something, without Claude's `<tool_use_error>` wrapper and past
-/// a bare "Exit code 1" when a reason follows; "failed" when there is none.
+/// a bare "Exit code 1" when a reason follows; "failed" when there is none. It is plain text ([`plain_text`]): the words
+/// come from a server or a command.
 pub fn first_error_line(text: &str) -> String {
+    let text = plain_text(text);
     let lines: Vec<&str> = text
         .lines()
         .map(|l| {
@@ -1279,6 +1285,46 @@ pub fn first_error_line(text: &str) -> String {
         Some(l) => format!("{}...", l.chars().take(160).collect::<String>()),
         None => "failed".into(),
     }
+}
+
+/// `text` without what a terminal or a renderer would act on: escape sequences (CSI, OSC and two-character ones),
+/// bidirectional controls and every other control character but a line break; a tab reads as a space.
+fn plain_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut it = text.chars().peekable();
+    while let Some(c) = it.next() {
+        match c {
+            '\u{1b}' => match it.next() {
+                // CSI: parameters and intermediates, then one final byte.
+                Some('[') => {
+                    for c in it.by_ref() {
+                        if ('@'..='~').contains(&c) {
+                            break;
+                        }
+                    }
+                }
+                // OSC: to a bell or a string terminator (ESC \\).
+                Some(']') => {
+                    while let Some(c) = it.next() {
+                        if c == '\u{7}' || (c == '\u{1b}' && it.next_if_eq(&'\\').is_some()) {
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            },
+            '\t' => out.push(' '),
+            '\n' => out.push('\n'),
+            '\u{200e}'
+            | '\u{200f}'
+            | '\u{061c}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}' => {}
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// A `browser_*` harness call as a sentence: "Opened" plus the address, "Clicked on the page", "Pressed" plus the key.
@@ -1767,7 +1813,9 @@ mod tests {
             with(json!({"status": "failed", "error": {"message": words}})),
             with(json!({"status": "failed", "error": words})),
             with(json!({"status": "failed", "result": said(words)})),
-            with(json!({"status": "completed", "result": stopped})),
+            with(json!({"status": "completed", "result": stopped.clone()})),
+            // An empty message is no words: the result's text says why.
+            with(json!({"status": "failed", "error": {"message": ""}, "result": stopped})),
         ] {
             assert_eq!(
                 parse(&item),
@@ -1781,6 +1829,30 @@ mod tests {
             (StepStatus::Done, None),
             "control: a call that went through"
         );
+    }
+
+    /// A server's words reach the step's detail as plain text: an escape sequence, a bidirectional override and any
+    /// other control character are dropped, a tab reads as a space. Control: words with none are unchanged.
+    #[test]
+    fn a_failed_tools_first_line_carries_no_control_characters() {
+        let plain = "Firecrawl's free credits are used up until January 1.";
+        assert_eq!(first_error_line(plain), plain, "control");
+        for (raw, want) in [
+            (
+                "\u{1b}[31mOut of credits\u{1b}[0m now",
+                "Out of credits now",
+            ),
+            (
+                "\u{1b}]8;;https://x.test\u{7}link\u{1b}]8;;\u{7} here",
+                "link here",
+            ),
+            ("pay \u{202e}moc.live\u{202c} now", "pay moc.live now"),
+            ("a\u{2066}b\u{2069}c\u{200f}d", "abcd"),
+            ("bell\u{7}\u{0}\u{8}s", "bells"),
+            ("tab\there", "tab here"),
+        ] {
+            assert_eq!(first_error_line(raw), want, "{raw:?}");
+        }
     }
 
     #[test]

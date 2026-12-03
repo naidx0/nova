@@ -1,7 +1,7 @@
-# web search on Codex: a Codex thread's Web search call that the month's free credits stopped reads in plain words
-# ("Searched the web for release notes") and says the one sentence with the day under its step, as Claude's does; its
-# one action, Web search settings, opens Settings > Tools. The fake Codex reports the call failed with Nova's own
-# answer for it (a TOOLFAIL line). Settings > Chats' default is a Codex model, so New starts on Codex.
+# web search on Codex: a Codex thread's Web search call that the month's free credits stopped says the one sentence
+# with the day under its step, as Claude's does; its one action, Web search settings, opens Settings > Tools. The fake
+# Codex reports the call failed with Nova's own answer for it (a TOOLFAIL line: `TOOLFAIL <server> <tool> <json>
+# <words>`, whose JSON takes no nested object). Settings > Chats' default is a Codex model, so New starts on Codex.
 connect codex
 wait 1500
 theme light
