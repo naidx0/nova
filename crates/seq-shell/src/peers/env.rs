@@ -582,6 +582,19 @@ impl Hosting {
         }
     }
 
+    /// A watcher's link went down (`Some`), or every link did: its feeds send nothing until it comes back. The shipped
+    /// transport takes a frame for a computer it can dial and loses it if the dial fails, so a push that went says
+    /// nothing of the link.
+    fn down(&mut self, k: Option<KeyId>) {
+        let of = |w: &KeyId| k.is_none_or(|k| *w == k);
+        for (_, f) in (self.shells.iter_mut()).filter(|((w, _), _)| of(w)) {
+            f.away();
+        }
+        for (_, f) in (self.threads.iter_mut()).filter(|((w, _), _)| of(w)) {
+            f.away();
+        }
+    }
+
     /// A watcher's link came back (`Some`), or every link did: what was in flight may be gone, so its feeds go on from
     /// what it acked and its shell goes whole, and each thread watch of it is told once that it is still served. A
     /// watcher that let one go answers with its stop, so a stop lost on the way ends the watch here all the same.
@@ -1346,10 +1359,12 @@ fn note(
             true
         }
         Note::Link(LinkEvent::PeerDown(k)) => {
+            host.down(Some(k));
             view.down(Some(k));
             true
         }
         Note::Link(LinkEvent::Down) => {
+            host.down(None);
             view.down(None);
             true
         }
