@@ -1206,6 +1206,50 @@ fn step() -> AgentEvent {
     serde_json::from_value(step).unwrap()
 }
 
+/// The laptop reads the studio's shell through several changes; the studio restarts and its thread's status moves
+/// while it is away: back, the laptop reads at once what the studio says now, not what it said before the restart.
+/// Control: the laptop read each change before the restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_computer_that_restarts_is_read_as_it_is_after_the_restart() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let lc = copy_of(&laptop, &uid);
+    for status in ["waiting", "done", "failed"] {
+        studio.store.lock().unwrap().set_status(t, status).unwrap();
+        (live.keep_member_event(t, "run-1", "mate:ada", &step())).unwrap();
+        until(&format!("control: the laptop reads {status}"), || {
+            here.live_status(lc).as_deref() == Some(status)
+        })
+        .await;
+    }
+
+    let reads = there.reads.load(SeqCst);
+    restart(&studio);
+    until(
+        "the studio, restarted, reads the laptop's shell again",
+        || there.reads.load(SeqCst) > reads,
+    )
+    .await;
+    studio
+        .store
+        .lock()
+        .unwrap()
+        .set_status(t, "running")
+        .unwrap();
+    net.cut(laptop.key, studio.key);
+    assert!(net.mend(laptop.key, studio.key));
+    until("back, the laptop reads what the studio says now", || {
+        here.live_status(lc).as_deref() == Some("running")
+    })
+    .await;
+}
+
 /// Two changes of the studio's shell, the second inside the window after the item that carried the first: the laptop
 /// reads the second when the window ends, not at the studio's next reread of its shell. Control: it read the first.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

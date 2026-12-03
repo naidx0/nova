@@ -1037,6 +1037,9 @@ fn view_started(
             Answer::Value(v) => {
                 sh.up = true;
                 let item: ShellItem = serde_json::from_value(v).unwrap_or_default();
+                // Where a watch starts replaces what an earlier one held (kept till now, so a computer away reads off):
+                // the computer watched numbers the items of each watch from the start.
+                sh.view = ShellView::default();
                 sh.view.accept(item);
                 let _ = ep.ack(t, id, sh.view.cursor());
                 view.restatus = true;
