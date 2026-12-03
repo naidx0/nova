@@ -6,7 +6,7 @@ pilot Ada
 coding ada Release notes
 wait 1500
 theme light
-type TOOLFAIL mcp__seqc_web_search__firecrawl_search {"query":"release notes"} Firecrawl's free credits for this month are used up. So this search did not run. Web search in Settings > Tools has the row.
+type TOOLFAIL mcp__seqc_web_search__firecrawl_search {"query":"release notes"} Firecrawl's free credits are used up until January 1. So this search did not run. Web search in Settings > Tools has the row.
 send
 wait 6000
 click work-row-1
