@@ -144,6 +144,9 @@ impl ThreadView {
             super::obs::forget(id);
         }
         self.run_on = to;
+        // The agent's mode is this computer's: away it is not said, back here it is read again.
+        let mode = super::agent_menu::opened_mode(&self.model, self.run_on.is_some(), cx);
+        self.composer.update(cx, |c, cx| c.set_agent_mode_of(mode, cx));
         cx.notify();
     }
 
@@ -330,6 +333,35 @@ mod tests {
 
         view.update(cx, |v, cx| v.set_run_on(None, cx));
         assert!(pinned(&api, t).is_none(), "this computer again: the pin is cleared");
+    }
+
+    /// The agent's mode is this computer's: moving the thread to a linked computer takes it off the chip, and back here
+    /// it is read again.
+    #[gpui::test]
+    fn moving_the_thread_takes_this_computers_mode_away_and_back_reads_it(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            nova_kit::init(cx);
+            nova_data::install(nova_data::testing::boot_temp("j7-run-on-mode"), cx);
+        });
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let key = pair_studio(&api);
+        let t = {
+            let s = api.store.lock().unwrap();
+            let t = s.create_thread("Launch", "gemini", None).unwrap();
+            s.add_message(t, "user", "text", "go").unwrap();
+            s.agent_mode_note(t, "gemini", "architect", Some("Architect")).unwrap();
+            t
+        };
+        let (root, cx) = cx.add_window_view(|_, cx| Root(cx.new(|cx| coding(t, cx))));
+        let view = root.read_with(cx, |r, _| r.0.clone());
+        frames(cx);
+        let mode = |cx: &mut gpui::VisualTestContext| view.read_with(cx, |v, cx| v.composer.read(cx).agent_mode().map(|m| m.to_string()));
+        assert_eq!(mode(cx).as_deref(), Some("Architect"), "control: here");
+        view.update(cx, |v, cx| v.set_run_on(Some((key.clone(), "Studio".into())), cx));
+        assert_eq!(mode(cx), None, "on Studio, this computer's mode is not said");
+        view.update(cx, |v, cx| v.set_run_on(None, cx));
+        assert_eq!(mode(cx).as_deref(), Some("Architect"), "back here, read again");
     }
 
     /// A New thread sent while a linked computer is chosen is made pinned there, and a thread is not a channel: its
