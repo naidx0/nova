@@ -1490,19 +1490,24 @@ fn card_body(r: &Run, sel: &'static str, end: Option<AnyElement>, view: &Entity<
 /// Side: the chat in `root`, `area` wide, with its side panel at its right: the rows where there is room beside the
 /// chat, else their glyph at the edge; nothing while the person hid it. Its Context row's run card stands over the chat
 /// until put away.
-pub fn wrap(v: &ThreadView, view: &Entity<ThreadView>, root: AnyElement, area: f32, window: &mut Window, cx: &mut App) -> AnyElement {
+pub fn wrap(v: &ThreadView, view: &Entity<ThreadView>, root: AnyElement, area: f32, panes: bool, window: &mut Window, cx: &mut App) -> AnyElement {
     // A sub-thread opened in a panel beside another chat has the panel's width, not the page's: rows there would leave
     // its words a sliver, so it shows the column of icons.
-    // A Pilot's chat never gives the panel its room: the rows stand only where the column's gutter holds them, else
-    // the column floats over the gutter (or the chat's top right, with no gutter), so a run's first usage never moves
-    // its chat and the box keeps its width beside a page.
+    // A Pilot's chat never gives the rows their room: they stand only where the column's gutter holds them, else the
+    // column over the gutter; with no gutter for even the column, the column takes its strip (over the chat it covered
+    // the chat's words), unless panes stand beside the chat (`panes`): they take the panel's place, as Details does,
+    // and the chat keeps the room its box has beside them.
     let coding = coding(v);
     let gutter = (area - nova_kit::units::chat_column(false)) / 2.;
     let room = on_page(v) && if coding { fits(area) } else { gutter >= CARD_ROOM };
     let full = room && !collapsed(v);
     let chat = div().flex_1().min_w_0().h_full().child(root);
     let out = div().relative().flex().flex_1().min_w_0().size_full().child(chat);
-    let Some(list) = super::side_list::list(v, view, full, coding, window, cx) else {
+    let strip = gutter < RAIL_W;
+    if !coding && strip && panes {
+        return out.into_any_element();
+    }
+    let Some(list) = super::side_list::list(v, view, full, coding || strip, window, cx) else {
         return out.into_any_element();
     };
     let out = if full && coding { out.child(div().flex_none().w(u(card_pad(area, true))).h_full()).child(list) } else { out.child(list) };
