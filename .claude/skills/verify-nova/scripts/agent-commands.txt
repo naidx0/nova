@@ -19,18 +19,19 @@ click composer-new-box
 type look at the signup form
 send
 wait 9000
+# The thread keeps New's box. Waiting for it draws the page, whose fade starts at that first frame.
+wait composer-new-box
+wait 500
 shot 01-after-turn-light
-# "/s" narrows the list so the agent's own group shows under Nova's matches. An idle window does not draw the menu's
-# fade-in, so a theme change makes it draw each time before a shot.
+# "/s" narrows the list so the agent's own group shows under Nova's matches. The menu fades in from the first frame
+# drawn after "/", and macOS does not draw this quiet window by itself: waiting for the menu draws that frame, and the
+# wait after it is longer than the 160 ms fade, so each shot draws the menu whole.
 type /s
-wait 1000
-theme dark
-wait 1000
-theme light
-wait 1000
+wait composer-new-slash-menu
+wait 500
 shot 02-slash-light
 theme dark
-wait 1000
+wait 500
 shot 03-slash-dark
 key backspace
 key backspace
@@ -54,13 +55,10 @@ click model-menu-row-Opus 5.5
 wait 400
 click composer-new-box
 type /s
-wait 1000
-theme dark
-wait 1000
-theme light
-wait 1000
+wait composer-new-slash-menu
+wait 500
 shot 06-claude-slash-light
 theme dark
-wait 1000
+wait 500
 shot 07-claude-slash-dark
 quit
