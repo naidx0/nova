@@ -242,6 +242,25 @@ fn a_projects_list_is_bounded() {
     assert_eq!(projects_list(&s).unwrap().len(), DIR_MAX);
 }
 
+/// The roots of a computer with more project folders than one answer carries: the first `DIR_MAX`, and `more` says so.
+#[test]
+fn the_roots_listing_is_bounded() {
+    let dir = tempfile::tempdir().unwrap();
+    let projects: Vec<PathBuf> = (0..=DIR_MAX)
+        .map(|i| {
+            let p = dir.path().join(format!("p{i}"));
+            std::fs::create_dir_all(&p).unwrap();
+            p
+        })
+        .collect();
+    let roots = Roots::new(None, &projects, &[]);
+    let listed = dir_list(&roots, None).unwrap();
+    assert_eq!(listed.entries.len(), DIR_MAX);
+    assert!(listed.more, "the answer says it was cut");
+    let few = dir_list(&Roots::new(None, &projects[..2], &[]), None).unwrap();
+    assert_eq!((few.entries.len(), few.more), (2, false));
+}
+
 /// Every table's rows, in order: what a listing must leave as it found it.
 fn every_row(s: &Store) -> Vec<(String, Vec<String>)> {
     let tables: Vec<String> = (s

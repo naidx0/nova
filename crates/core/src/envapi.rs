@@ -253,7 +253,9 @@ pub fn projects_list(store: &Store) -> Result<Vec<EnvProject>, ApiError> {
 /// folders, secrets) are left out.
 pub fn dir_list(roots: &Roots, path: Option<&str>) -> Result<EnvDir, ApiError> {
     let Some(path) = path.filter(|p| !p.trim().is_empty()) else {
-        let entries = (roots.list().into_iter())
+        let all = roots.list();
+        let more = all.len() > DIR_MAX;
+        let entries = (all.into_iter().take(DIR_MAX))
             .map(|r| EnvEntry {
                 name: (r.file_name())
                     .map(|n| n.to_string_lossy().into_owned())
@@ -266,7 +268,7 @@ pub fn dir_list(roots: &Roots, path: Option<&str>) -> Result<EnvDir, ApiError> {
             path: None,
             parent: None,
             entries,
-            more: false,
+            more,
         });
     };
     let dir = roots.allows(path)?;
