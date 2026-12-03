@@ -8,7 +8,8 @@
 //! curve, out at 0.7x on `in` while it slides right and its slot closes, so the rest glide down.
 //! Done, info and warnings dwell for their reading time ([`dwell`]), errors until their action runs or they are clicked;
 //! the dwell pauses while the pointer rests on a toast. At most three show; a fourth pushes the
-//! oldest out. The newest is at the bottom, nearest the corner. A toast about a control keeps the stack clear of
+//! oldest out. A notice that waits to be read ([`Toast::until_read`]) stays apart from that: it leaves only when the
+//! person reads it. The newest is at the bottom, nearest the corner. A toast about a control keeps the stack clear of
 //! it (`clear_of`): the stack rises above the control instead of covering it.
 //!
 //! Errors are one short line in plain words; the raw error text goes in `detail`, shown only in the
@@ -109,6 +110,8 @@ pub struct Toast {
     raised: u32,
     /// Its height as last drawn at rest (CSS px): a leaving toast's slot closes from it, wrapped or not.
     drawn_h: Rc<Cell<f32>>,
+    /// Waits to be read ([`Toast::until_read`]): what runs when the person reads it.
+    read: Option<Handler>,
 }
 
 /// A core refusal reaches a toast as its JSON body (`{"code":"not_allowed","detail":"Personal cannot be shared"}`): a
@@ -131,7 +134,7 @@ fn words(text: SharedString) -> SharedString {
 impl Toast {
     pub fn new(kind: ToastKind, text: impl Into<SharedString>) -> Self {
         let text: SharedString = words(text.into());
-        Self { id: 0, kind, ttl: kind.ttl(&text), text, detail: None, action: None, later: None, born: None, leaving: None, paused: Duration::ZERO, pause_since: None, clear_of: None, raised: 1, drawn_h: Rc::new(Cell::new(HEIGHT)) }
+        Self { id: 0, kind, ttl: kind.ttl(&text), text, detail: None, action: None, later: None, born: None, leaving: None, paused: Duration::ZERO, pause_since: None, clear_of: None, raised: 1, drawn_h: Rc::new(Cell::new(HEIGHT)), read: None }
     }
     /// The control (layer CSS px) this toast speaks about: while it shows, the stack never covers it.
     pub fn clear_of(mut self, r: super::Rect) -> Self {
@@ -163,6 +166,13 @@ impl Toast {
     /// The raw cause (an OS error, a status code), shown in the hover tooltip only.
     pub fn detail(mut self, text: impl Into<SharedString>) -> Self {
         self.detail = Some(words(text.into()));
+        self
+    }
+    /// Waits to be read: it stays until the person clicks it or runs its action, newer toasts never push it out, and the
+    /// same words raised again are another notice. `read` runs when the person reads it (the click or the action).
+    pub fn until_read(mut self, read: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.read = Some(Rc::new(read));
+        self.ttl = None;
         self
     }
     /// Overrides how long it stays (`None` = until dismissed).
@@ -206,7 +216,8 @@ impl ToastStack {
     pub fn push_at(&mut self, now: Instant, mut t: Toast) -> u64 {
         // 1031: the same toast again while it shows is that one toast, its dwell restarted (no second row, no replayed
         // entrance); the newer action and control replace the old.
-        if let Some(old) = self.items.iter_mut().find(|o| o.leaving.is_none() && o.kind == t.kind && o.text == t.text && o.detail == t.detail) {
+        let fold = |o: &Toast| o.leaving.is_none() && o.read.is_none() && t.read.is_none() && o.kind == t.kind && o.text == t.text && o.detail == t.detail;
+        if let Some(old) = self.items.iter_mut().find(|o| fold(o)) {
             old.paused = old.born.map_or(Duration::ZERO, |b| now.saturating_duration_since(b));
             old.pause_since = old.pause_since.map(|_| now);
             old.ttl = t.ttl;
@@ -220,9 +231,10 @@ impl ToastStack {
         t.id = self.next_id;
         t.born.get_or_insert(now);
         self.items.push(t);
-        let shown = self.items.iter().filter(|t| t.leaving.is_none()).count();
+        // A notice that waits to be read neither counts nor goes.
+        let shown = self.items.iter().filter(|t| t.leaving.is_none() && t.read.is_none()).count();
         if shown > MAX_SHOWN {
-            if let Some(old) = self.items.iter_mut().find(|t| t.leaving.is_none()) {
+            if let Some(old) = self.items.iter_mut().find(|t| t.leaving.is_none() && t.read.is_none()) {
                 old.leaving = Some(now);
             }
         }
@@ -242,7 +254,7 @@ impl ToastStack {
     /// Starts the exit of every live toast of one of `kinds` (leaving a page clears its errors).
     pub fn clear_kinds_at(&mut self, now: Instant, kinds: &[ToastKind]) {
         for t in &mut self.items {
-            if t.leaving.is_none() && kinds.contains(&t.kind) {
+            if t.leaving.is_none() && t.read.is_none() && kinds.contains(&t.kind) {
                 t.leaving = Some(now);
             }
         }
@@ -381,11 +393,20 @@ fn row(t: &Toast, cx: &App) -> gpui::Stateful<Div> {
         ToastKind::Info => ("spark", th.text1),
     };
     let id = t.id;
+    // Read: the person clicked it or ran its action or its quiet answer.
+    let read = t.read.clone();
+    let done = move |window: &mut Window, cx: &mut App| {
+        if let Some(r) = &read {
+            r(window, cx);
+        }
+        super::dismiss_toast(id, cx);
+    };
+    let (done_a, done_l) = (done.clone(), done.clone());
     let action = t.action.clone().map(|(text, ic, f)| {
         let mut b = GlyphButton::secondary(ElementId::Name(format!("toast-{id}-action").into()), text).pill().on_click(move |_, window, cx| {
             cx.stop_propagation();
             f(window, cx);
-            super::dismiss_toast(id, cx);
+            done_a(window, cx);
         });
         if let Some(ic) = ic {
             b = b.glyph(ic);
@@ -397,7 +418,7 @@ fn row(t: &Toast, cx: &App) -> gpui::Stateful<Div> {
         let b = crate::controls::Button::new(ElementId::Name(format!("toast-{id}-later").into()), crate::controls::ButtonKind::Quiet).label(text).pill().on_click(move |_, window, cx| {
             cx.stop_propagation();
             f(window, cx);
-            super::dismiss_toast(id, cx);
+            done_l(window, cx);
         });
         div().flex_none().debug_selector(move || format!("toast-{id}-later")).child(b)
     });
@@ -427,7 +448,7 @@ fn row(t: &Toast, cx: &App) -> gpui::Stateful<Div> {
                 cx.notify();
             });
         })
-        .on_click(move |_, _, cx| super::dismiss_toast(id, cx))
+        .on_click(move |_, window, cx| done(window, cx))
         // The icon in a 15 px column and a 10 px gap: the text starts at inset 37.
         .child(div().flex_none().w(u(15.)).flex().items_center().debug_selector(move || format!("toast-{id}-icon")).child(toast_icon(glyph_name, color)))
         .child(label(t.text.clone(), Role::CONTROL, th.text1).debug_selector(move || format!("toast-{id}-text")).flex_1().min_w_0().whitespace_normal().py(u(TEXT_PAD_Y)))
@@ -462,6 +483,31 @@ mod tests {
         assert_eq!(Toast::done("Pricing editor merged").ttl, Some(Duration::from_millis(2_720)), "a done toast reads its own text");
         assert_eq!(Toast::warn(words(50)).ttl, Some(Duration::from_millis(14_000)), "so does a warning");
         assert_eq!(Toast::error(words(3)).ttl, None, "an error still stays until acted on");
+    }
+
+    /// A notice that waits to be read (a computer the person's account linked) stays until the person reads it: newer
+    /// toasts never push it out, a page's clearing passes it by, and the same words twice are two notices, each its own.
+    #[test]
+    fn a_notice_that_waits_to_be_read_is_never_pushed_out_folded_or_cleared() {
+        let t0 = Instant::now();
+        let mut s = ToastStack::default();
+        let line = "Desk PC linked through your GitHub account";
+        let a = s.push_at(t0, Toast::info(line).until_read(|_, _| {}));
+        let b = s.push_at(at(t0, 1), Toast::info(line).until_read(|_, _| {}));
+        assert_ne!(a, b, "two computers, two notices");
+        for i in 0..5 {
+            s.push_at(at(t0, 10 + i), Toast::done(format!("Saved {i}")));
+        }
+        let waiting = |s: &ToastStack| s.texts().iter().filter(|t| t.as_ref() == line).count();
+        assert_eq!(waiting(&s), 2, "not pushed out: {:?}", s.texts());
+        assert_eq!(s.texts().len(), 2 + MAX_SHOWN, "the others still show three at most: {:?}", s.texts());
+        s.clear_kinds_at(at(t0, 20), &[ToastKind::Done, ToastKind::Warn, ToastKind::Error, ToastKind::Info]);
+        s.prune(at(t0, 120_000));
+        assert_eq!(s.texts(), vec![SharedString::from(line); 2], "nor cleared, nor timed out");
+        s.dismiss_at(at(t0, 120_001), a);
+        assert_eq!(waiting(&s), 1, "read, it goes");
+        let plain = s.push_at(at(t0, 120_002), Toast::info("Saved"));
+        assert_eq!(s.push_at(at(t0, 120_003), Toast::info("Saved")), plain, "control: plain toasts still fold");
     }
 
     #[test]
