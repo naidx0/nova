@@ -430,3 +430,218 @@ fn a_binary_file_is_binary_at_any_offset() {
         );
     }
 }
+
+/// Another computer reads a thread's finished messages after the one it holds, in bounded pages: from the start (no
+/// `after`) it gets the newest page; after a message, the ones that follow, with `more` while others follow; a reply
+/// still streaming is not finished and is left out until it is; a long body is cut and says so. A copy of another
+/// computer's thread is that computer's to answer, and a thread not here is not found.
+#[test]
+fn a_threads_finished_messages_come_in_pages_after_a_uid() {
+    let p = pc();
+    let m = std::sync::Mutex::new(Store::memory_db().unwrap());
+    let s = || m.lock().unwrap();
+    let t = s().create_thread("Fix the build", "claude", None).unwrap();
+    let uid = s().sync_uid("thread", &t.to_string()).unwrap();
+    s().add_message(t, "user", "text", "Why does it fail?")
+        .unwrap();
+    s().add_message(t, "agent", "text", "The lockfile.")
+        .unwrap();
+    s().add_message(t, "user", "text", "Fix it.").unwrap();
+    // A run's reply streams as pieces, as a live turn writes it.
+    s().add_run_text_events_as("run-1", t, "claude", &["On ".into(), "it.".into()])
+        .unwrap();
+    let here = Here {
+        name: "Studio",
+        roots: &p.roots,
+    };
+    let page = |after: Option<&str>| {
+        call(
+            &m,
+            &here,
+            "thread_messages",
+            &json!({ "thread": uid, "after": after }),
+        )
+        .map(|v| serde_json::from_value::<EnvMessages>(v).unwrap())
+    };
+    let all = page(None).unwrap();
+    let words: Vec<&str> = all.messages.iter().map(|m| m.body.as_str()).collect();
+    assert_eq!(
+        words,
+        ["Why does it fail?", "The lockfile.", "Fix it."],
+        "the streaming reply is not finished"
+    );
+    assert!(!all.more);
+    let first = all.messages[0].uid.clone();
+    let rest = page(Some(&first)).unwrap();
+    assert_eq!(
+        rest.messages
+            .iter()
+            .map(|m| m.body.as_str())
+            .collect::<Vec<_>>(),
+        ["The lockfile.", "Fix it."]
+    );
+    assert_eq!(
+        rest.messages[0].uid, all.messages[1].uid,
+        "each carries the uid the sync carries it under"
+    );
+    // The reply ends (a row that is not its text follows it): it is one finished message now.
+    s().add_message(t, "user", "text", "Thanks.").unwrap();
+    let last = all.messages[2].uid.clone();
+    let after = page(Some(&last)).unwrap();
+    // A reply's body is the text event it was stored as, as the sync carries it.
+    let said = |m: &EnvMessage| match serde_json::from_str::<Value>(&m.body) {
+        Ok(v) if v["type"] == "text" => v["delta"].as_str().unwrap_or_default().to_string(),
+        _ => m.body.clone(),
+    };
+    assert_eq!(
+        after.messages.iter().map(said).collect::<Vec<_>>(),
+        ["On it.", "Thanks."]
+    );
+    // Pages: one page of the first MESSAGES_PAGE after a message, with more after it.
+    for n in 0..MESSAGES_PAGE + 5 {
+        s().add_message(t, "user", "text", &format!("Note {n}."))
+            .unwrap();
+    }
+    let long = page(Some(&first)).unwrap();
+    assert_eq!(long.messages.len(), MESSAGES_PAGE);
+    assert!(long.more, "others follow");
+    // A body past MESSAGE_MAX is cut; a page holds at most MESSAGES_BYTES of bodies, and always its first message.
+    let big = "x".repeat(MESSAGE_MAX + 10);
+    let newest = page(None).unwrap().messages.last().unwrap().uid.clone();
+    for _ in 0..5 {
+        s().add_message(t, "agent", "text", &big).unwrap();
+    }
+    let cut = page(Some(&newest)).unwrap();
+    assert!(cut.messages[0].cut && cut.messages[0].body.len() == MESSAGE_MAX);
+    assert_eq!(cut.messages.len(), MESSAGES_BYTES / MESSAGE_MAX);
+    assert!(cut.more, "the rest follow in the next page");
+
+    let copy = s().create_thread("Studio's", "claude", None).unwrap();
+    let copy_uid = s().sync_uid("thread", &copy.to_string()).unwrap();
+    s().conn
+        .execute(
+            "INSERT INTO sync_thread_owner(id,device) VALUES(?1,'other-device')",
+            [copy],
+        )
+        .unwrap();
+    let e = call(&m, &here, "thread_messages", &json!({ "thread": copy_uid })).unwrap_err();
+    assert_eq!((e.code, e.message.as_str()), ("refused", NOT_OWNED));
+    let e = call(&m, &here, "thread_messages", &json!({ "thread": "f00d" })).unwrap_err();
+    assert_eq!((e.code, e.message.as_str()), ("not_found", NO_THREAD));
+}
+
+/// An imported thread's lines never travel: each has a uid of its own here, but no other computer reads them, even when
+/// something here gave the thread a portable id.
+#[test]
+fn an_imported_threads_lines_are_never_answered() {
+    let p = pc();
+    let m = std::sync::Mutex::new(Store::memory_db().unwrap());
+    let session = crate::history_import::Session {
+        key: "claude:past".into(),
+        title: "Past session".into(),
+        at: 1,
+        lines: vec![crate::history_import::Line {
+            role: "user",
+            at: 1,
+            text: "an old question".into(),
+        }],
+        long_lines: 0,
+    };
+    assert!(m
+        .lock()
+        .unwrap()
+        .import_session("claude", &session)
+        .unwrap());
+    let t = (m.lock().unwrap().threads().unwrap().into_iter())
+        .find(|t| t.title == "Past session")
+        .unwrap()
+        .id;
+    let uid = m
+        .lock()
+        .unwrap()
+        .sync_uid("thread", &t.to_string())
+        .unwrap();
+    let here = Here {
+        name: "Studio",
+        roots: &p.roots,
+    };
+    let e = call(&m, &here, "thread_messages", &json!({ "thread": uid })).unwrap_err();
+    assert_eq!((e.code, e.message.as_str()), ("not_found", NO_THREAD));
+}
+
+/// A computer's shell names the threads it owns that its other computers know (a portable id), each with its status,
+/// and the questions its runs wait on by the thread's portable id; a thread with no portable id, a copy of another
+/// computer's thread and a question in such a thread are left out.
+#[test]
+fn the_shell_names_this_computers_threads_with_their_status_and_its_questions() {
+    let s = Store::memory_db().unwrap();
+    let a = s.create_thread("Fix the build", "claude", None).unwrap();
+    s.set_status(a, "running").unwrap();
+    let a_uid = s.sync_uid("thread", &a.to_string()).unwrap();
+    let quiet = s.create_thread("Never synced", "claude", None).unwrap();
+    let copy = s.create_thread("Studio's", "claude", None).unwrap();
+    s.sync_uid("thread", &copy.to_string()).unwrap();
+    s.conn
+        .execute(
+            "INSERT INTO sync_thread_owner(id,device) VALUES(?1,'other-device')",
+            [copy],
+        )
+        .unwrap();
+    let ask = |id: &str| ShellApproval {
+        id: id.into(),
+        thread: String::new(),
+        label: "Run cargo test".into(),
+        tool: "Bash".into(),
+    };
+    let sh = shell(&s, &[(a, ask("q1")), (quiet, ask("q2"))]).unwrap();
+    assert_eq!(
+        sh.threads
+            .iter()
+            .map(|t| (t.uid.as_str(), t.title.as_str(), t.status.as_str()))
+            .collect::<Vec<_>>(),
+        [(a_uid.as_str(), "Fix the build", "running")]
+    );
+    assert_eq!(
+        sh.approvals,
+        vec![ShellApproval {
+            thread: a_uid.clone(),
+            ..ask("q1")
+        }]
+    );
+}
+
+/// However many threads and questions there are and however long their text, a whole shell fits one item of a watch
+/// ([`SHELL_BYTES`]): titles, statuses, labels, tools and question ids are cut, and the questions are the first
+/// [`APPROVALS_MAX`]. Each character here takes six bytes as JSON, the most one can. Control: a short title goes whole.
+#[test]
+fn a_whole_shell_always_fits_one_item() {
+    let s = Store::memory_db().unwrap();
+    let long = "\u{1}".repeat(10_000);
+    for _ in 0..THREADS_MAX {
+        let t = s.create_thread(&long, "claude", None).unwrap();
+        s.sync_uid("thread", &t.to_string()).unwrap();
+    }
+    let short = s.create_thread("Fix the build", "claude", None).unwrap();
+    s.sync_uid("thread", &short.to_string()).unwrap();
+    let asked: Vec<(i64, ShellApproval)> = (0..4 * APPROVALS_MAX)
+        .map(|_| {
+            let a = ShellApproval {
+                id: long.clone(),
+                thread: String::new(),
+                label: long.clone(),
+                tool: long.clone(),
+            };
+            (short, a)
+        })
+        .collect();
+    let sh = shell(&s, &asked).unwrap();
+    let bytes = serde_json::to_vec(&sh).unwrap().len();
+    assert!(bytes <= SHELL_BYTES, "a whole shell is {bytes} bytes");
+    assert_eq!(
+        (sh.threads.len(), sh.approvals.len()),
+        (THREADS_MAX, APPROVALS_MAX)
+    );
+    let _ = (sh.threads.iter())
+        .find(|t| t.title == "Fix the build")
+        .expect("control: a short title goes whole");
+}

@@ -257,16 +257,24 @@ pub struct Stamped {
     pub ev: AgentEvent,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub uid: Option<String>,
+    /// The run that wrote it (`None`: a writer with no run id); local, like the thread.
+    #[serde(skip)]
+    pub run: Option<String>,
+    /// The thread it is in.
+    #[serde(skip)]
+    pub thread: i64,
 }
 
 /// One watcher of a thread's live run ([`Taps::watch`]).
 pub type Tap = Arc<dyn Fn(&Stamped) + Send + Sync>;
 
-/// The watchers of each thread's live run on this computer.
+/// The watchers of each thread's live run on this computer, and of every thread's ([`Taps::watch_all`]).
 #[derive(Default)]
 pub struct Taps {
     by_thread: Mutex<HashMap<i64, Vec<(u64, Tap)>>>,
     next: AtomicU64,
+    /// Uids looked up for watchers: a run nobody watches looks up none.
+    pub lookups: AtomicU64,
 }
 
 /// One watcher's hold on a thread ([`Taps::watch`]): dropping it stops the watching.
@@ -302,6 +310,26 @@ impl Taps {
         }
     }
 
+    /// `tap` gets every event of every thread's runs from now on, until the [`Watch`] returned is dropped.
+    pub fn watch_all(self: &Arc<Self>, tap: Tap) -> Watch {
+        self.watch(EVERY_THREAD, tap)
+    }
+
+    /// Hand `ev`, an event of a run of thread `thread` stamped with `uid`, to that thread's watchers: what a run's pump
+    /// does with each event it stores.
+    pub fn tell(&self, thread: i64, ev: &AgentEvent, uid: Option<String>, run: Option<&str>) {
+        tap_out(&self.of(thread), thread, ev, uid, run);
+    }
+
+    /// The uid of an event just stored (`f`, in the lock its write held), looked up only when it has watchers.
+    fn stamp(&self, watchers: &[Tap], f: impl FnOnce() -> Option<String>) -> Option<String> {
+        if watchers.is_empty() {
+            return None;
+        }
+        self.lookups.fetch_add(1, Ordering::Relaxed);
+        f()
+    }
+
     fn unwatch(&self, thread: i64, id: u64) {
         let mut by = self.by_thread.lock().unwrap();
         if let Some(taps) = by.get_mut(&thread) {
@@ -313,14 +341,16 @@ impl Taps {
     }
 
     fn of(&self, thread: i64) -> Vec<Tap> {
-        self.by_thread
-            .lock()
-            .unwrap()
-            .get(&thread)
-            .map(|t| t.iter().map(|(_, f)| f.clone()).collect())
-            .unwrap_or_default()
+        let by = self.by_thread.lock().unwrap();
+        (by.get(&thread).into_iter())
+            .chain(by.get(&EVERY_THREAD).filter(|_| thread != EVERY_THREAD))
+            .flat_map(|t| t.iter().map(|(_, f)| f.clone()))
+            .collect()
     }
 }
+
+/// The key a watcher of every thread is kept under (no thread has it).
+const EVERY_THREAD: i64 = i64::MIN;
 
 /// The uid an event stored as row `row` travels under, read in the lock its write held, so no other writer comes
 /// between: a piece of text its reply's, any other event its own row's.
@@ -334,14 +364,16 @@ fn stamp_of(s: &Store, ev: &AgentEvent, row: Option<i64>) -> Option<String> {
     .flatten()
 }
 
-/// Hand `ev` to `watchers` stamped with `uid`; called with no store lock held.
-fn tap_out(watchers: &[Tap], ev: &AgentEvent, uid: Option<String>) {
+/// Hand `ev`, of run `run` in thread `thread`, to `watchers` stamped with `uid`; called with no store lock held.
+fn tap_out(watchers: &[Tap], thread: i64, ev: &AgentEvent, uid: Option<String>, run: Option<&str>) {
     if watchers.is_empty() {
         return;
     }
     let stamped = Stamped {
         ev: ev.clone(),
         uid,
+        run: run.map(str::to_string),
+        thread,
     };
     for tap in watchers {
         tap(&stamped);
@@ -3774,6 +3806,46 @@ impl Live {
         }
     }
 
+    /// A group member's event of its run `run`, which answers in thread `thread` under member `by`: kept there (its
+    /// failure or limit is the turn's own card row, `groupchat::end_row`, stored once elsewhere), and told to the
+    /// thread's watchers stamped with the uid its row travels under, read in the lock its write held, as a turn's pump
+    /// does (a step as it may leave the proof store, `proof::shared_step`).
+    pub fn keep_member_event(
+        &self,
+        thread: i64,
+        run: &str,
+        by: &str,
+        ev: &AgentEvent,
+    ) -> Result<(), String> {
+        // As a turn's pump keeps and tells it: a step that is not a command leaves without its output's hash.
+        let ev = &sequence_core::proof::shared_step(ev.clone());
+        let watchers = self.taps.of(thread);
+        let uid = match ev {
+            AgentEvent::Error { .. } | AgentEvent::Paused { .. } => None,
+            _ => {
+                let s = self.store.lock().map_err(|e| e.to_string())?;
+                let row = s
+                    .keep_event_by(thread, ev, Some(by))
+                    .map_err(|e| e.to_string())?;
+                self.taps.stamp(&watchers, || stamp_of(&s, ev, row))
+            }
+        };
+        tap_out(&watchers, thread, ev, uid, Some(run));
+        Ok(())
+    }
+
+    /// A group member's run `run` in thread `thread` is over, however it ended: its watchers hear its end, as they hear
+    /// a turn's process exit.
+    pub fn member_run_ended(&self, thread: i64, run: &str) {
+        let exit = AgentEvent::Exit {
+            code: None,
+            duration_ms: 0,
+            stderr_tail: String::new(),
+            termination: None,
+        };
+        self.taps.tell(thread, &exit, None, Some(run));
+    }
+
     /// The end of a group chat member's turn on its thread: done when it finished (or was stopped, as a stopped run's
     /// exit reads), failed when it failed or hit its limit. Finished on the Usage page counts done threads.
     pub fn note_member_end(&self, thread_id: i64, outcome: &fo::Outcome) {
@@ -4798,10 +4870,12 @@ async fn pump_events_hiding_inner(
                             .add_text_events_as(thread_id, &agent, &deltas)
                             .map(|_| None),
                     }
-                    .map(|first| match first {
-                        _ if watchers.is_empty() => None,
-                        Some(row) => s.reply_uid_of(row).ok().flatten(),
-                        None => s.reply_uid(thread_id).ok().flatten(),
+                    .map(|first| {
+                        let t = taps.as_ref()?;
+                        t.stamp(&watchers, || match first {
+                            Some(row) => s.reply_uid_of(row).ok().flatten(),
+                            None => s.reply_uid(thread_id).ok().flatten(),
+                        })
                     })
                 };
                 let uid = match write {
@@ -4824,7 +4898,7 @@ async fn pump_events_hiding_inner(
                 };
                 for ev in text_events {
                     let ev = sequence_core::proof::shared_step(ev);
-                    tap_out(&watchers, &ev, uid.clone());
+                    tap_out(&watchers, thread_id, &ev, uid.clone(), run_id.as_deref());
                     if viewer && !emit(ev) {
                         viewer = false;
                     }
@@ -5097,11 +5171,7 @@ fn process_live_event(
             }
         }
         // Stamped in the lock its write held.
-        if watchers.is_empty() {
-            None
-        } else {
-            stamp_of(&s, &ev, kept.ok().flatten())
-        }
+        taps.and_then(|t| t.stamp(&watchers, || stamp_of(&s, &ev, kept.ok().flatten())))
     };
     // Native continuation: a finished turn keeps its vendor session; a failed one drops it, so a session that
     // cannot be resumed is never tried twice. The sessions other seats set aside are theirs and stay.
@@ -5109,7 +5179,7 @@ fn process_live_event(
         let _ = store.lock().unwrap().drop_resume(thread_id);
     }
     let ev = sequence_core::proof::shared_step(ev);
-    tap_out(&watchers, &ev, uid);
+    tap_out(&watchers, thread_id, &ev, uid, run_id);
     if *viewer && !emit(ev) {
         *viewer = false;
     }
@@ -9087,6 +9157,42 @@ mod tests {
             taps.by_thread.lock().unwrap().is_empty(),
             "and the thread with its last watcher"
         );
+    }
+
+    /// A watcher of every thread hears each thread's runs, with the thread and run each event is of, until it drops.
+    #[test]
+    fn a_watcher_of_every_thread_hears_each_threads_runs() {
+        let taps = Arc::new(Taps::default());
+        let heard = Arc::new(Mutex::new(vec![]));
+        let h = heard.clone();
+        let all = taps.watch_all(Arc::new(move |s: &Stamped| {
+            h.lock()
+                .unwrap()
+                .push((s.thread, s.run.clone(), s.uid.clone()));
+        }));
+        let one = taps.watch(7, Arc::new(|_: &Stamped| {}));
+        let done = AgentEvent::Done {
+            summary: String::new(),
+        };
+        taps.tell(7, &done, Some("u7".into()), Some("run-a"));
+        taps.tell(9, &done, None, None);
+        assert_eq!(
+            *heard.lock().unwrap(),
+            [
+                (7, Some("run-a".into()), Some("u7".into())),
+                (9, None, None)
+            ]
+        );
+        assert_eq!(
+            taps.of(7).len(),
+            2,
+            "the thread's own watcher and the one of every thread"
+        );
+        drop(all);
+        taps.tell(9, &done, None, None);
+        assert_eq!(heard.lock().unwrap().len(), 2, "dropped, it hears no more");
+        drop(one);
+        assert!(taps.by_thread.lock().unwrap().is_empty());
     }
 
     /// Two runs can stream into one thread at once: nothing holds a thread to one run (a turn sent while a Pilot
@@ -21199,6 +21305,169 @@ for line in sys.stdin:
         let _ = std::fs::remove_dir_all(&g.dir);
     }
 
+    /// A Pilot answering in a coding thread streams its reply to the thread's watchers (another computer watching the
+    /// thread), as a turn's pump does: its pieces in order, each under its run and the uid its row travels under, then
+    /// the end of its run. The rows it keeps are what they were: its words under Ada, under the uids the watcher was
+    /// told.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_group_pilots_reply_reaches_the_threads_watchers_as_it_is_kept() {
+        let g = group_fake("group-taps", Mode::Skip, "claude");
+        let heard: Arc<Mutex<Vec<Stamped>>> = Default::default();
+        let into = heard.clone();
+        let _tap = g.live.taps.watch(
+            g.thread,
+            Arc::new(move |s: &Stamped| into.lock().unwrap().push(s.clone())),
+        );
+        let (_, turn) = group_reply(&g, "@Ada write the file");
+        let replies = tokio::time::timeout(std::time::Duration::from_secs(60), turn)
+            .await
+            .expect("the turn ended")
+            .unwrap()
+            .unwrap();
+        let (said, uids) = {
+            let s = g.live.store.lock().unwrap();
+            let by: HashMap<i64, String> =
+                s.message_authors(g.thread).unwrap().into_iter().collect();
+            let ada: Vec<_> = (s.messages(g.thread, 0, 1000).unwrap().into_iter())
+                .filter(|m| {
+                    m.kind == "text" && by.get(&m.id).map(String::as_str) == Some("mate:ada")
+                })
+                .collect();
+            // A piece not yet folded keeps its text event as its body.
+            let said: String = (ada.iter())
+                .map(|m| match serde_json::from_str::<AgentEvent>(&m.body) {
+                    Ok(AgentEvent::Text { delta }) => delta,
+                    _ => m.body.clone(),
+                })
+                .collect();
+            let uids: std::collections::BTreeSet<String> = (ada.iter())
+                .map(|m| s.message_uid(m.id).unwrap().expect("a kept row travels"))
+                .collect();
+            (said, uids)
+        };
+        assert!(
+            said.contains("call 0 Write: allow") && said == replies[0].body,
+            "the reply is kept in the thread under Ada: {said:?} {replies:?}"
+        );
+        let heard = heard.lock().unwrap().clone();
+        let pieces: Vec<&Stamped> = (heard.iter())
+            .filter(|s| matches!(s.ev, AgentEvent::Text { .. }))
+            .collect();
+        let told: String = (pieces.iter())
+            .map(|s| match &s.ev {
+                AgentEvent::Text { delta } => delta.as_str(),
+                _ => "",
+            })
+            .collect();
+        assert_eq!(told, said, "the watcher hears the words kept, in order");
+        let run = pieces[0].run.clone();
+        assert!(run.is_some(), "under the Pilot's run");
+        assert!(
+            pieces.iter().all(|s| s.run == run && s.thread == g.thread),
+            "{pieces:?}"
+        );
+        let told_uids: std::collections::BTreeSet<String> =
+            pieces.iter().filter_map(|s| s.uid.clone()).collect();
+        assert_eq!(
+            told_uids, uids,
+            "each piece under the uid its row travels under"
+        );
+        assert!(
+            (heard.iter()).any(|s| s.run == run && crate::peers::watch::ends_run(&s.ev)),
+            "the run ends for the watcher: {heard:?}"
+        );
+        let _ = std::fs::remove_dir_all(&g.dir);
+    }
+
+    /// A group member's step reaches the thread's watchers, and is kept, as a turn's is (`proof::shared_step`): a file
+    /// read's output hash stays in this computer's proof record. Control: a command's hash goes with its step.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_group_members_step_reaches_watchers_without_a_reads_output_hash() {
+        let g = group_fake("group-hash", Mode::Skip, "claude");
+        let heard: Arc<Mutex<Vec<Stamped>>> = Default::default();
+        let into = heard.clone();
+        let _tap = g.live.taps.watch(
+            g.thread,
+            Arc::new(move |s: &Stamped| into.lock().unwrap().push(s.clone())),
+        );
+        let step = |kind: &str| -> AgentEvent {
+            serde_json::from_value(serde_json::json!({
+                "type": "step", "kind": kind, "label": "Read", "target": "src/a.rs", "status": "done",
+                "output_hash": "ab12"
+            }))
+            .unwrap()
+        };
+        for kind in ["read", "term"] {
+            (g.live
+                .keep_member_event(g.thread, "run-1", "mate:ada", &step(kind)))
+            .unwrap();
+        }
+        let hash = |ev: &AgentEvent| match ev {
+            AgentEvent::Step { output_hash, .. } => output_hash.clone(),
+            _ => None,
+        };
+        let told: Vec<Option<String>> = (heard.lock().unwrap().iter())
+            .map(|s| hash(&s.ev))
+            .collect();
+        let kept: Vec<Option<String>> = {
+            let s = g.live.store.lock().unwrap();
+            (s.messages(g.thread, 0, 1000).unwrap().into_iter())
+                .filter(|m| m.kind == "step")
+                .filter_map(|m| serde_json::from_str::<AgentEvent>(&m.body).ok())
+                .map(|e| hash(&e))
+                .collect()
+        };
+        let want = vec![None, Some("ab12".to_string())];
+        assert_eq!(
+            told, want,
+            "told: the read's hash stays here, the command's goes"
+        );
+        assert_eq!(kept, want, "kept: the same");
+        let _ = std::fs::remove_dir_all(&g.dir);
+    }
+
+    /// A Pilot answering in a coding thread nobody watches looks up no uid for what it keeps; watched, it looks them up
+    /// for its watcher, as a turn's pump does. Control: the watched reply is told under uids.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_group_pilots_reply_looks_up_uids_only_for_a_watcher() {
+        let lookups = |g: &GroupFake| {
+            g.live
+                .taps
+                .lookups
+                .load(std::sync::atomic::Ordering::Relaxed)
+        };
+        let reply = |g: &GroupFake| {
+            let (_, turn) = group_reply(g, "@Ada write the file");
+            async move {
+                tokio::time::timeout(std::time::Duration::from_secs(60), turn)
+                    .await
+                    .expect("the turn ended")
+                    .unwrap()
+                    .unwrap()
+            }
+        };
+        let alone = group_fake("group-unwatched", Mode::Skip, "claude");
+        reply(&alone).await;
+        assert_eq!(lookups(&alone), 0, "nobody watches: no uid is looked up");
+
+        let watched = group_fake("group-watched", Mode::Skip, "claude");
+        let heard: Arc<Mutex<Vec<Stamped>>> = Default::default();
+        let into = heard.clone();
+        let _tap = watched.live.taps.watch(
+            watched.thread,
+            Arc::new(move |s: &Stamped| into.lock().unwrap().push(s.clone())),
+        );
+        reply(&watched).await;
+        assert!(
+            (heard.lock().unwrap().iter()).any(|s| s.uid.is_some()),
+            "control: the watcher is told uids"
+        );
+        assert!(lookups(&watched) > 0, "a watcher's uids are looked up");
+        for g in [alone, watched] {
+            let _ = std::fs::remove_dir_all(&g.dir);
+        }
+    }
+
     /// #568: a session's own server list (the init line's `mcp_servers`) lands on the account's `brought`
     /// record — names and statuses only, replaced on each session start — and reaches the catalogue as
     /// `brought_by` "claude" only with the "Through Claude" guard on. A key account reports none.
@@ -21646,7 +21915,8 @@ for line in sys.stdin:
     }
 
     /// #1042: the lead messaging an earlier side thread of a Pilot at or over its spend limit gets
-    /// the limit line on its tool call; the thread takes no prompt and no turn starts.
+    /// the limit line on its tool call; the thread takes no prompt and no turn starts. Control: on the same host, a
+    /// Pilot with the same limit and nothing spent takes the prompt and starts a turn.
     #[tokio::test]
     async fn thread_message_to_an_over_cap_pilots_side_thread_is_refused() {
         let dir = scratch("cap-thread-message");
@@ -21678,9 +21948,14 @@ for line in sys.stdin:
             json!({ "id": "atlas", "name": "Atlas", "agent": "claude", "spend_cap_month_usd": 1.0 }),
         )
         .unwrap();
-        let (lead, side) = {
+        let under: sequence_core::teammates::Teammate = serde_json::from_value(
+            json!({ "id": "birch", "name": "Birch", "agent": "claude", "spend_cap_month_usd": 1.0 }),
+        )
+        .unwrap();
+        let (lead, side, birch) = {
             let s = live.store.lock().unwrap();
             s.put_teammate(&t).unwrap();
+            s.put_teammate(&under).unwrap();
             let lead = s.create_thread("lead", "claude", None).unwrap();
             let side = s
                 .create_thread_as("side", "claude", Some(lead), "chat", None)
@@ -21688,21 +21963,49 @@ for line in sys.stdin:
             s.add_message(side, "agent", "teammate", &crate::teammates::marker(&t))
                 .unwrap();
             let _ = s.set_status(side, "done");
-            (lead, side)
+            let birch = s
+                .create_thread_as("under", "claude", Some(lead), "chat", None)
+                .unwrap();
+            s.add_message(
+                birch,
+                "agent",
+                "teammate",
+                &crate::teammates::marker(&under),
+            )
+            .unwrap();
+            let _ = s.set_status(birch, "done");
+            (lead, side, birch)
         };
         live.runs.lock().unwrap().insert("cap-lead".into(), lead);
         live.hub.set_run_mode("cap-lead", Mode::Ask);
-        let before = live
-            .store
-            .lock()
-            .unwrap()
-            .messages(side, 0, 1000)
-            .unwrap()
-            .len();
+        let count = |thread: i64| {
+            live.store
+                .lock()
+                .unwrap()
+                .messages(thread, 0, 1000)
+                .unwrap()
+                .len()
+        };
+        let started = |thread: i64| {
+            live.tasks
+                .lock()
+                .unwrap()
+                .contains_key(&sequence_core::team::task_id(thread))
+        };
         let caller = Caller {
             run_id: "cap-lead".into(),
             depth: 0,
         };
+        let before = count(birch);
+        let got = AppHarness(live.clone())
+            .thread_message(&caller, birch, "check it")
+            .await;
+        assert_eq!(
+            (got.ok(), count(birch), started(birch)),
+            (Some(sequence_core::team::task_id(birch)), before + 1, true),
+            "control: a Pilot under its limit takes the prompt and starts a turn"
+        );
+        let before = count(side);
         let got = AppHarness(live.clone())
             .thread_message(&caller, side, "check it again")
             .await;
@@ -21712,18 +22015,9 @@ for line in sys.stdin:
             }
             other => panic!("an over-cap Pilot's side thread must be refused: {other:?}"),
         }
-        assert_eq!(
-            live.store
-                .lock()
-                .unwrap()
-                .messages(side, 0, 1000)
-                .unwrap()
-                .len(),
-            before,
-            "nothing written"
-        );
+        assert_eq!(count(side), before, "nothing written");
         assert!(
-            !live.child_runs.lock().unwrap().contains_key(&side),
+            !started(side) && !live.child_runs.lock().unwrap().contains_key(&side),
             "no turn started"
         );
         let _ = std::fs::remove_dir_all(&dir);

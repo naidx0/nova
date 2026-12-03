@@ -536,19 +536,8 @@ impl SessionRunner<'_> {
                     );
                 }
             }
-            // Kept here, its failure or limit is the turn's own card row (`groupchat::end_row`), stored once.
-            let ends = matches!(
-                ev,
-                sequence_core::AgentEvent::Error { .. } | sequence_core::AgentEvent::Paused { .. }
-            );
-            if let (Some(by), false) = (here, ends) {
-                let kept = self
-                    .api
-                    .store
-                    .lock()
-                    .unwrap()
-                    .keep_event_by(self.thread, ev, Some(by));
-                if let Err(x) = kept {
+            if let Some(by) = here {
+                if let Err(x) = lv.keep_member_event(self.thread, run_id, by, ev) {
                     eprintln!("[team] {agent}: a step of its run was not kept in the thread: {x}");
                 }
             }
@@ -564,6 +553,9 @@ impl SessionRunner<'_> {
             seen(&ev);
         }
         guard.finish().await;
+        if here.is_some() {
+            lv.member_run_ended(self.thread, run_id);
+        }
         lv.note_member_end(self.thread, &outcome);
         text
     }

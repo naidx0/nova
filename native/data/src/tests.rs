@@ -498,6 +498,66 @@ fn a_message_sent_on_one_computer_reaches_the_other_through_the_sync() {
     }
 }
 
+/// A thread running on one computer streams to the other's window through what boot starts: the node, the device sync
+/// that copies the thread and names its owner, and the channel with the run engine attached. Nothing else is wired here.
+#[test]
+fn a_run_on_one_computer_streams_to_the_others_window_through_what_boot_starts() {
+    use seq_peer::circle::Circle;
+    let net = MemNetwork::new();
+    let roots = [fresh("live-laptop"), fresh("live-studio")];
+    let vaults = [Arc::new(MemVault::default()), Arc::new(MemVault::default())];
+    let keys: Vec<String> = roots.iter().zip(&vaults).map(|(r, v)| recorded(r, &net, v, true, false)).collect();
+    let laptop = seq_peer::id::machine_identity(&*vaults[0]).unwrap();
+    let mut c = Circle::found(&laptop, "Laptop", now_ms());
+    c.add(&laptop, machine_key(&keys[1]), "Studio", now_ms()).unwrap();
+    for r in &roots {
+        PeerDb::open(&Paths::under(r).data.join("peers").join("peers.db")).unwrap().write(|t| t.put("circle", &c.entries())).unwrap();
+    }
+    let booted: Vec<Booted> = roots
+        .iter()
+        .zip(&vaults)
+        .map(|(r, v)| boot_with(Paths::under(r), no_clis(), super::testing::mem_peers(&net, v.clone(), Arc::default()), false).unwrap())
+        .collect();
+    let t = booted[0].api.create_thread("Fix the form".into(), "claude".into(), None, None, None).unwrap();
+    booted[0].api.store.lock().unwrap().add_message(t, "user", "text", "fix the form").unwrap();
+    let uid = booted[0].api.store.lock().unwrap().sync_uid("thread", &t.to_string()).unwrap();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let studio = &booted[1].api;
+    let copy = loop {
+        let s = studio.store.lock().unwrap();
+        let copy = s.thread_with_uid(&uid).unwrap().filter(|c| s.thread_owner(*c).ok().flatten().is_some_and(|o| o.key.is_some()));
+        drop(s);
+        if let Some(c) = copy {
+            break c;
+        }
+        assert!(std::time::Instant::now() < end, "the studio has the laptop's thread and knows whose it is");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    let _open = super::peers::env(studio).expect("the studio's channel runs").watch_thread(copy);
+    let live = booted[0].api.live.get().unwrap();
+    booted[0].api.store.lock().unwrap().set_status(t, "running").unwrap();
+    let there = super::peers::env(&booted[0].api).expect("the laptop's channel runs");
+    while there.watched.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+        assert!(std::time::Instant::now() < end, "the laptop serves the studio's watch");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    // Told once: a first event lost on the way is not hidden by telling it again.
+    live.taps.tell(t, &sequence_core::AgentEvent::Text { delta: "Reading the form.".into() }, None, Some("run-1"));
+    let mut words = String::new();
+    while !words.contains("Reading the form.") {
+        while let Ok((topic, payload)) = booted[1].events.try_recv() {
+            if topic == "thread://event" && payload["thread_id"] == copy {
+                words.push_str(payload["event"]["delta"].as_str().unwrap_or_default());
+            }
+        }
+        assert!(std::time::Instant::now() < end, "the studio's window heard the laptop's run");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    for b in &booted {
+        b.api.live.get().unwrap().peers.get().unwrap().shutdown();
+    }
+}
+
 fn machine_key(hex: &str) -> seq_peer::id::KeyId {
     seq_peer::id::KeyId::from_hex(hex).unwrap()
 }

@@ -80,6 +80,7 @@ mod workspace_chats_tests;
 pub mod obs;
 pub mod r4_scene;
 pub mod gb_scene;
+pub mod live_scene;
 pub mod run_on;
 pub mod search;
 pub mod send_to;

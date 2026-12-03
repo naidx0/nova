@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 pub const COMMANDS: &[&str] = &[
     "env_describe",
     "threads_list",
+    "thread_messages",
     "projects_list",
     "dir_list",
     "file_read",
@@ -29,8 +30,33 @@ pub const DIR_MAX: usize = 500;
 pub const SCAN_MAX: usize = 4 * DIR_MAX;
 /// Bytes of a file one `file_read` gives at most; `total` says how long it is.
 pub const READ_PAGE: usize = 64 * 1024;
-/// Threads one `threads_list` gives at most.
+/// Threads one `threads_list` gives at most, and a computer's shell holds at most.
 pub const THREADS_MAX: usize = 200;
+/// Questions a computer's shell holds at most (there are few).
+pub const APPROVALS_MAX: usize = 32;
+/// Bytes a whole shell takes as JSON at most, so it always fits one item of a watch: what bounds it is the counts
+/// above and the characters below (each at most six bytes as JSON).
+pub const SHELL_BYTES: usize = 320 * 1024;
+/// Characters of a thread's title, and of a question's label, a shell gives at most.
+const SHELL_TEXT_MAX: usize = 120;
+/// Characters of a status, a question's id and its tool a shell gives at most.
+const SHELL_WORD_MAX: usize = 64;
+
+/// `s`, cut to its first `max` characters.
+fn clip(s: &str, max: usize) -> String {
+    s.chars().take(max).collect()
+}
+/// Finished messages one `thread_messages` gives at most.
+pub const MESSAGES_PAGE: usize = 100;
+/// Bytes of message bodies one `thread_messages` gives at most (the first message always goes), so a page fits a frame.
+pub const MESSAGES_BYTES: usize = 256 * 1024;
+/// Bytes of one message's body a page gives at most; a longer one is cut and says so (`cut`).
+pub const MESSAGE_MAX: usize = 64 * 1024;
+
+/// What a thread this computer does not hold is told.
+pub const NO_THREAD: &str = "That thread is not on this computer.";
+/// What a copy of another computer's thread is told: its owner answers for it.
+pub const NOT_OWNED: &str = "That thread runs on another of your computers.";
 
 /// What a path outside the roots is told.
 pub const OUTSIDE: &str =
@@ -157,6 +183,55 @@ pub struct EnvThread {
     pub archived: bool,
 }
 
+/// One finished message of a thread, as the device sync carries it: its portable uid, so a computer that holds it already
+/// knows it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EnvMessage {
+    pub uid: String,
+    pub role: String,
+    pub kind: String,
+    pub body: String,
+    pub created_at: i64,
+    /// The body was longer than [`MESSAGE_MAX`] and is cut.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
+}
+
+/// A page of a thread's finished messages, oldest first; `more`: others follow the last.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EnvMessages {
+    pub messages: Vec<EnvMessage>,
+    pub more: bool,
+}
+
+/// One thread of a computer's shell: what the person's other computers show of it without opening it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShellThread {
+    pub uid: String,
+    pub title: String,
+    /// `running`, `queued`, `waiting`, `idle`, `done`, `failed`, ...
+    pub status: String,
+    pub updated_at: i64,
+}
+
+/// A question a run on this computer waits on the person for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShellApproval {
+    pub id: String,
+    /// The thread it is asked in, by its portable id.
+    pub thread: String,
+    pub label: String,
+    pub tool: String,
+}
+
+/// A computer's shell: the threads it owns that its other computers know (each with a portable id), newest first and at
+/// most [`THREADS_MAX`], and the questions its runs wait on.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnvShell {
+    pub threads: Vec<ShellThread>,
+    pub approvals: Vec<ShellApproval>,
+}
+
 /// One project folder of this computer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EnvProject {
@@ -229,6 +304,99 @@ pub fn threads_list(store: &Store, limit: Option<usize>) -> Result<Vec<EnvThread
         });
     }
     Ok(list)
+}
+
+/// The finished messages of thread `uid`, one this computer owns, after the message `after` (its uid): the first
+/// [`MESSAGES_PAGE`] and at most [`MESSAGES_BYTES`] of bodies, `more` when others follow; with no `after`, or one the
+/// thread does not hold, its newest page. A reply still streaming is not finished (the live watch carries it).
+pub fn thread_messages(
+    store: &Store,
+    uid: &str,
+    after: Option<&str>,
+) -> Result<EnvMessages, ApiError> {
+    let id = (store.thread_with_uid(uid).map_err(ApiError::invalid)?)
+        .ok_or_else(|| ApiError::not_found(NO_THREAD))?;
+    // An imported thread's lines never travel (each has a uid of its own here, never logged).
+    if store.imported_key(id)?.is_some() {
+        return Err(ApiError::not_found(NO_THREAD));
+    }
+    if store.thread_owner(id).map_err(ApiError::invalid)?.is_some() {
+        return Err(ApiError::refused(NOT_OWNED));
+    }
+    let (rows, mut more) = store
+        .finished_messages(id, after, MESSAGES_PAGE)
+        .map_err(ApiError::invalid)?;
+    let mut messages = vec![];
+    let mut bytes = 0;
+    let total = rows.len();
+    for m in rows {
+        let cut = m.body.len() > MESSAGE_MAX;
+        let body = match cut {
+            true => {
+                let mut end = MESSAGE_MAX;
+                while !m.body.is_char_boundary(end) {
+                    end -= 1;
+                }
+                m.body[..end].to_string()
+            }
+            false => m.body,
+        };
+        if !messages.is_empty() && bytes + body.len() > MESSAGES_BYTES {
+            break;
+        }
+        bytes += body.len();
+        messages.push(EnvMessage {
+            uid: m.uid,
+            role: m.role,
+            kind: m.kind,
+            body,
+            created_at: m.created_at,
+            cut,
+        });
+    }
+    more |= messages.len() < total;
+    Ok(EnvMessages { messages, more })
+}
+
+/// This computer's shell ([`EnvShell`]): its own threads that have a portable id, and the questions `waiting` (each
+/// with the thread it is asked in, by local id) whose thread has one; bounded to [`SHELL_BYTES`].
+pub fn shell(store: &Store, waiting: &[(i64, ShellApproval)]) -> Result<EnvShell, ApiError> {
+    let mut threads = vec![];
+    for t in store.threads()? {
+        if threads.len() >= THREADS_MAX {
+            break;
+        }
+        if store
+            .thread_owner(t.id)
+            .map_err(ApiError::invalid)?
+            .is_some()
+        {
+            continue;
+        }
+        if let Some(uid) = store.thread_uid(t.id).map_err(ApiError::invalid)? {
+            threads.push(ShellThread {
+                uid,
+                title: clip(&t.title, SHELL_TEXT_MAX),
+                status: clip(&t.status, SHELL_WORD_MAX),
+                updated_at: t.updated_at,
+            });
+        }
+    }
+    let mut approvals = vec![];
+    for (thread, a) in waiting {
+        if approvals.len() >= APPROVALS_MAX {
+            break;
+        }
+        if let Some(uid) = store.thread_uid(*thread).map_err(ApiError::invalid)? {
+            approvals.push(ShellApproval {
+                id: clip(&a.id, SHELL_WORD_MAX),
+                thread: uid,
+                label: clip(&a.label, SHELL_TEXT_MAX),
+                tool: clip(&a.tool, SHELL_WORD_MAX),
+            });
+        }
+    }
+    Ok(EnvShell { threads, approvals })
 }
 
 /// This computer's project folders, with their git remote: the first [`DIR_MAX`].
@@ -460,6 +628,11 @@ pub fn call(
         "threads_list" => {
             let limit = arg(args, "limit")?;
             out(json!({ "threads": threads_list(&store(), limit)? }))
+        }
+        "thread_messages" => {
+            let thread: String = arg(args, "thread")?;
+            let after: Option<String> = arg(args, "after")?;
+            out(thread_messages(&store(), &thread, after.as_deref())?)
         }
         "projects_list" => out(json!({ "projects": projects_list(&store())? })),
         "dir_list" => {
