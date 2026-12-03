@@ -658,7 +658,11 @@ async fn two_sends_at_once_each_settle_their_own_handoff() {
         )
     };
     let (a, b) = tokio::join!(go("explain bravo settings?"), go("explain delta settings?"));
-    let _ = (a, b);
+    assert_eq!(
+        (&a, &b),
+        (&Ok(()), &Ok(())),
+        "both sends started their turns"
+    );
     wait_for("both turns to end", || {
         let s = api.store.lock().unwrap();
         let settled = s
@@ -673,13 +677,15 @@ async fn two_sends_at_once_each_settle_their_own_handoff() {
     })
     .await;
     let handed = records(&api, t);
-    assert!(!handed.is_empty(), "{handed:?}");
+    assert_eq!(handed.len(), 2, "one handoff per send: {handed:?}");
+    assert_ne!(handed[0].run, handed[1].run, "{handed:?}");
     for h in &handed {
-        assert_ne!(
-            h.reason.as_deref(),
-            Some("The app closed before the thread reached Gemini CLI."),
-            "a live turn's handoff is not an orphan: {handed:?}"
+        assert_eq!(
+            h.state,
+            State::Delivered,
+            "each run's handoff reached Gemini, none ends as an orphan: {handed:?}"
         );
+        assert_eq!(h.reason, None, "{handed:?}");
     }
     // Every handoff that says delivered holds text a prompt Gemini got carried, and no prompt got two.
     let got = prompts(&dir, "gemini");
@@ -693,6 +699,68 @@ async fn two_sends_at_once_each_settle_their_own_handoff() {
     assert!(
         got.iter().all(|p| p.matches("<handoff>").count() <= 1),
         "{got:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_handoff_that_cannot_be_built_once_open_leaves_the_ledger_and_the_next_send_plans_it_again(
+) {
+    let dir = scratch("seq-handoff-rebuild");
+    let (_live, api) = boot(&dir);
+    let t = thread(&api, &dir);
+    send(
+        &api,
+        &dir,
+        t,
+        "claude",
+        Some("opus"),
+        "fix the failing alpha test",
+    )
+    .await
+    .unwrap();
+    let before = ledger(&api, t);
+    let first = rows(&api, t)
+        .into_iter()
+        .find(|m| m.role == "user")
+        .unwrap()
+        .id;
+    // Gemini starts slowly; while it opens, the person's first message goes, so nothing is left to hand once it is open.
+    env_for(&dir, "gemini", "sleep 1\n");
+    let db = dir.join("data").join("sequence.db");
+    let gone = async {
+        wait_for("the planned handoff", || !records(&api, t).is_empty()).await;
+        let c = rusqlite::Connection::open(&db).unwrap();
+        c.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+        c.execute("DELETE FROM messages WHERE id=?1", [first])
+            .unwrap();
+    };
+    let (sent, ()) = tokio::join!(
+        send(&api, &dir, t, "gemini", None, "explain bravo settings?"),
+        gone
+    );
+    std::fs::remove_file(dir.join("gemini.env")).unwrap();
+    sent.unwrap();
+    let handed = records(&api, t);
+    assert_eq!(handed.len(), 1, "{handed:?}");
+    assert_eq!(handed[0].state, State::Failed, "{handed:?}");
+    assert_eq!(
+        ledger(&api, t),
+        before,
+        "nothing was handed, so no seat moved"
+    );
+
+    send(&api, &dir, t, "gemini", None, "explain delta settings?")
+        .await
+        .unwrap();
+    let handed = records(&api, t);
+    assert_eq!(handed.len(), 2, "the next send plans it again: {handed:?}");
+    assert_eq!(handed[1].state, State::Delivered, "{handed:?}");
+    let got = prompts(&dir, "gemini");
+    let last = got.last().unwrap();
+    assert!(
+        last.contains("<handoff>") && last.contains("explain bravo settings?"),
+        "{last}"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

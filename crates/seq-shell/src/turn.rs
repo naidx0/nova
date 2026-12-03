@@ -1451,8 +1451,9 @@ pub async fn start_turn_inner(
                     context_handoff::Unsent::TooSmall,
                 );
             }
-            // Its CLI is open and takes this message as it is: the seat holds the thread up to it.
-            if let (Some((seat, _)), None) = (&seat, &handed) {
+            // Its CLI is open and takes this message as it is: the seat holds the thread up to it. A planned handoff that
+            // could not be built moves nothing, so the next send plans it again.
+            if let (Some((seat, _)), None) = (&seat, &handing) {
                 let _ = app
                     .store
                     .lock()

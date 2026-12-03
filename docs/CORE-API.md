@@ -272,9 +272,10 @@ Decided at the send, never when the picker moves; there is no handoff button.
 - The ledger, `app_kv context_handoff.<thread>` on this computer only: `{holder: {seat: {agent, account}, side, models},
   seen: {"<agent>\t<account>": <message id>}}`, the seat that ran the last chat turn and, per seat, the last person's
   message its session holds. A seat takes the thread when its CLI opened for the turn (a handed turn: when the CLI took
-  the handed prompt), so a CLI that could not start or a stopped open moves nothing. A thread from before it takes its
-  holder from its last turn's agent. When failover finished a turn on another agent, that agent's seat holds the
-  thread at the turn's message, and the seat it started on is marked as not having seen that turn.
+  the handed prompt), so a CLI that could not start, a stopped open or a planned handoff that could not be built once
+  the session opened moves nothing (the next send plans it again). A thread from before it takes its holder from its
+  last turn's agent. When failover finished a turn on another agent, that agent's seat holds the thread at the turn's
+  message, and the seat it started on, unless failover ended back on it, is marked as not having seen that turn.
 - What is handed: per turn the person's message, the agent's reply (each cut in the middle past 6000 bytes), its last
   plan, each command with its exit code and its output (from this computer's proof store; past 2400 bytes its first
   and last 1200 with `[N bytes cut]` between), the files it edited with added and removed lines, and its error lines.

@@ -880,3 +880,30 @@ fn a_turn_failover_moved_belongs_to_the_agent_that_finished_it() {
         other => panic!("{other:?}"),
     }
 }
+
+/// Failover that ends on the seat the turn started on (Claude, Codex, back to Claude): that seat finished the turn and
+/// holds it whole.
+#[test]
+fn a_turn_failover_brought_back_to_its_own_seat_stays_seen_by_it() {
+    let s = Store::memory_db().unwrap();
+    let t = thread(&s);
+    let claude = seat("claude", "acc-c");
+    let first = turn(&s, t, "hello", "hi");
+    s.handoff_begin(t, &claude, &side("claude", "opus"), first)
+        .unwrap();
+    let second = turn(&s, t, "and now?", "finished by claude again");
+    s.handoff_begin(t, &claude, &side("claude", "opus"), second)
+        .unwrap();
+    s.handoff_moved(t, &claude, &claude, &side("claude", "opus"), second)
+        .unwrap();
+    let third = turn(&s, t, "on gemini", "ok");
+    s.handoff_begin(t, &seat("gemini", "acc-g"), &side("gemini", "pro"), third)
+        .unwrap();
+    match s
+        .handoff_next(t, &claude, &side("claude", "opus"), |_| String::new())
+        .unwrap()
+    {
+        Next::Handoff(plan) => assert_eq!(plan.since, second, "its own turn is not handed back"),
+        other => panic!("{other:?}"),
+    }
+}

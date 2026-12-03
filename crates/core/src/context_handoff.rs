@@ -578,7 +578,7 @@ impl Store {
 
     /// Failover moved the turn that began at the person's message `user_msg` from `from` to `to`, which finished it: `to`
     /// holds the thread now (its session got the thread and the message from failover). `from`'s session never saw how
-    /// that turn ended, so a handoff back to it carries the turn again.
+    /// that turn ended, so a handoff back to it carries the turn again (unless it is `to`: back on its own seat).
     pub fn handoff_moved(
         &self,
         thread_id: i64,
@@ -588,9 +588,12 @@ impl Store {
         user_msg: i64,
     ) -> Result<()> {
         self.handoff_begin(thread_id, to, side, user_msg)?;
+        if from == to {
+            return Ok(());
+        }
         let mut ledger = self.ledger(thread_id)?;
         if let Some(seen) = ledger.seen.get_mut(&from.key()).filter(|s| **s >= user_msg) {
-            *seen = user_msg - 1;
+            *seen = user_msg.saturating_sub(1);
             self.set_kv(
                 &ledger_key(thread_id),
                 &crate::json_to_string(&ledger).unwrap_or_default(),
