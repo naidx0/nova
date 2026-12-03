@@ -1165,7 +1165,7 @@ pub fn reset(api: &Api, ws: &str, key: &str) -> Result<(), String> {
             settings(api, "app_settings_set", json!({ "workspace": ws, "patch": { "permission": Value::Null } }))?;
             if ws == MAIN {
                 let mut s = agent_settings(api);
-                s.permission = core::approval::Mode::default();
+                s.permission = core::router::AgentSettings::default().permission;
                 api.agent_settings_set(s).map(drop)?;
             }
             Ok(())
@@ -1184,7 +1184,7 @@ pub fn reset_workspace(api: &Api, ws: &str) -> Result<(), String> {
 pub fn reset_all(api: &Api) -> Result<(), String> {
     settings(api, "settings_reset", json!({}))?;
     let mut s = agent_settings(api);
-    s.permission = core::approval::Mode::default();
+    s.permission = core::router::AgentSettings::default().permission;
     api.agent_settings_set(s).map(drop)
 }
 
@@ -1421,6 +1421,12 @@ pub fn hire_from(api: &Api, preset: Option<&core::teammates::Teammate>, mark: &M
     let mut profile = serde_json::to_value(&p.pilot).unwrap_or_else(|_| json!({}));
     let id = t.id;
     profile["mark"] = mark_json(&allocate_mark(api, mark, Some(&id)));
+    // The access chosen for new Pilots, not the preset's own, none when that is a stored `null` (as a blank Pilot); a
+    // preset whose job is to read stays read only.
+    let chosen = api.pilot_defaults_get().map_err(|e| undo(api, &id, e.message))?.permission;
+    if p.pilot.permission != Some(core::pilots::Permission::ReadOnly) {
+        profile["permission"] = json!(chosen);
+    }
     let mut t = api.pilot_set(&id, &profile).map_err(|e| undo(api, &id, e.message))?;
     t.job = p.job.clone();
     let put = api.store.lock().unwrap().put_teammate(&t).map_err(|e| e.to_string());

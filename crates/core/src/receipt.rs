@@ -199,6 +199,44 @@ mod tests {
         assert_eq!(r.files_written, ["src/a.rs", "src/b.rs"]);
     }
 
+    /// Two different tools never read as the Web search connector's call: Nova's own browser reading a page ("Read the
+    /// page"), Claude's search ("Searched the web for", kind `Web`) and an ACP agent's tool titled "Read the page" are no
+    /// connector call in the receipt or in the chat's check. Control: the connector's own step, by its label, is one.
+    #[test]
+    fn a_step_that_only_reads_like_web_search_is_not_the_connectors() {
+        let connector = [
+            "Used firecrawl search in Seqc Web Search",
+            "Used firecrawl_search in seqc_web_search",
+        ];
+        let records = [
+            call("claude", "Read the page", ""),
+            call("claude", "Searched the web for", "release notes"),
+            call("acp", "Read the page", ""),
+            call("claude", connector[0], "release notes"),
+        ];
+        let r = from_records(&records);
+        let s = r.scopes;
+        assert_eq!(s.read + s.draft + s.write + s.send, 1, "{s:?}");
+        assert!(!connectors::web_search_step(
+            StepKind::Tool,
+            "Read the page"
+        ));
+        assert!(!connectors::web_search_step(
+            StepKind::Web,
+            "Searched the web for"
+        ));
+        assert!(!connectors::web_search_step(
+            StepKind::Tool,
+            "Searched the web for"
+        ));
+        for label in connector {
+            assert!(
+                connectors::web_search_step(StepKind::Tool, label),
+                "{label}"
+            );
+        }
+    }
+
     /// Slice 8: the receipt names each policy that governed the run, in order and once; a log with none has none,
     /// and the field is then left out of the bytes.
     #[test]

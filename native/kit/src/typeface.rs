@@ -311,10 +311,23 @@ pub fn text_width(text: &str, role: Role, window: &gpui::Window) -> f32 {
     if text.is_empty() {
         return 0.0;
     }
-    let font = gpui::Font { family: UI.into(), features: ui_features(), fallbacks: None, weight: role.weight, style: gpui::FontStyle::Normal };
-    let run = gpui::TextRun { len: text.len(), font, color: gpui::black(), background_color: None, underline: None, strikethrough: None, font_size: None };
-    let shaped = window.text_system().shape_line(text.to_string().into(), u(scaled(role.size)), &[run], None);
+    let shaped = window.text_system().shape_line(text.to_string().into(), u(scaled(role.size)), &[shaping_run(text, role)], None);
     f32::from(shaped.width) / crate::units::zoom()
+}
+
+/// `text` as one run in [`label`]'s face at `role`, for measuring: the ink is never drawn.
+fn shaping_run(text: &str, role: Role) -> gpui::TextRun {
+    let font = gpui::Font { family: UI.into(), features: ui_features(), fallbacks: None, weight: role.weight, style: gpui::FontStyle::Normal };
+    gpui::TextRun { len: text.len(), font, color: gpui::black(), background_color: None, underline: None, strikethrough: None, font_size: None }
+}
+
+/// How many lines `text` takes at `role` wrapped at `width` CSS px, as a wrapping [`label`] lays it out.
+pub fn wrapped_lines(text: &str, role: Role, width: f32, window: &gpui::Window) -> usize {
+    if text.is_empty() {
+        return 0;
+    }
+    let shaped = window.text_system().shape_text(text.to_string().into(), u(scaled(role.size)), &[shaping_run(text, role)], Some(u(width)), None);
+    shaped.map(|lines| lines.iter().map(|l| l.wrap_boundaries.len() + 1).sum()).unwrap_or(1)
 }
 
 /// A section head's ink, as a share of the full ink: Reason's section names are its ink at 40%, lighter than its rows'
