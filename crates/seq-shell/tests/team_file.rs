@@ -271,11 +271,9 @@ fn a_path_that_is_not_a_regular_file_is_not_a_team_file() {
     #[cfg(unix)]
     {
         let fifo = dir.0.join("pipe.nova-team.json");
-        assert!(std::process::Command::new("mkfifo")
-            .arg(&fifo)
-            .status()
-            .unwrap()
-            .success());
+        let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        // SAFETY: a valid C string naming a path inside the test's own folder.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
         paths.push(fifo);
     }
     for path in paths {
