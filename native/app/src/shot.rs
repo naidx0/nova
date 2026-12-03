@@ -191,6 +191,10 @@ pub fn run(args: &Args, cx: &mut App) {
             nova_scenes::chat::gb_scene::prepare(job.scene.id, cx);
         }
     }
+    // 616w-616o draw a thread from another computer on a back end of their own (two computers' stores), in any shot run.
+    for job in &jobs {
+        nova_scenes::chat::live_scene::prepare(job.scene.id, cx);
+    }
     // The clock is frozen, so anything a scene opens on the overlay layer is drawn at rest.
     nova_kit::overlays::settle(cx);
     nova_kit::platform::set_clock_24(Some(false));

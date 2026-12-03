@@ -582,11 +582,13 @@ pub enum SessionStatus {
     Failed,
     /// Its run was stopped before it finished.
     Stopped,
+    /// It was at work on another of the person's computers when the link to that computer dropped.
+    Off,
 }
 
 impl SessionStatus {
     /// Every status, in the order a tray ranks them most urgent first.
-    pub const ALL: [SessionStatus; 6] = [SessionStatus::NeedsYou, SessionStatus::Failed, SessionStatus::Working, SessionStatus::PrReady, SessionStatus::Stopped, SessionStatus::Merged];
+    pub const ALL: [SessionStatus; 7] = [SessionStatus::NeedsYou, SessionStatus::Failed, SessionStatus::Working, SessionStatus::Off, SessionStatus::PrReady, SessionStatus::Stopped, SessionStatus::Merged];
 
     /// The state a status line names in its first part ("PR ready", "Merged | 3 files"), when it names one.
     pub fn from_line(line: &str) -> Option<SessionStatus> {
@@ -602,12 +604,13 @@ impl SessionStatus {
             SessionStatus::Merged => "Merged",
             SessionStatus::Failed => "Failed",
             SessionStatus::Stopped => "Stopped",
+            SessionStatus::Off => "Off",
         }
     }
 
     /// The one place a stored thread status (core `ThreadStatus` text) becomes a session's state: queued and running
-    /// work, waiting (or an approval asked of the person, `needs`) needs you, failed fails, stopped stops; idle and done
-    /// say nothing of their own (PR ready and Merged come from the PR, not the run).
+    /// work, waiting (or an approval asked of the person, `needs`) needs you, failed fails, stopped stops, off (its computer
+    /// went while it worked, `peers::env::OFF`) is off; idle and done say nothing of their own (PR ready and Merged come from the PR, not the run).
     pub fn from_thread(status: &str, needs: bool) -> Option<SessionStatus> {
         if needs {
             return Some(SessionStatus::NeedsYou);
@@ -617,6 +620,7 @@ impl SessionStatus {
             "waiting" => Some(SessionStatus::NeedsYou),
             "failed" => Some(SessionStatus::Failed),
             "stopped" => Some(SessionStatus::Stopped),
+            "off" => Some(SessionStatus::Off),
             _ => None,
         }
     }
@@ -4217,7 +4221,7 @@ mod tests {
     #[test]
     fn every_thread_status_maps_to_one_session_state() {
         use super::SessionStatus as S;
-        let cases = [("idle", None), ("queued", Some(S::Working)), ("running", Some(S::Working)), ("waiting", Some(S::NeedsYou)), ("done", None), ("failed", Some(S::Failed)), ("stopped", Some(S::Stopped)), ("", None)];
+        let cases = [("idle", None), ("queued", Some(S::Working)), ("running", Some(S::Working)), ("waiting", Some(S::NeedsYou)), ("done", None), ("failed", Some(S::Failed)), ("stopped", Some(S::Stopped)), ("off", Some(S::Off)), ("", None)];
         for (status, want) in cases {
             assert_eq!(S::from_thread(status, false), want, "{status:?}");
             assert_eq!(S::from_thread(status, true), Some(S::NeedsYou), "{status:?} with an approval waiting");

@@ -4344,6 +4344,10 @@ op log (`msg`), so a computer that watched the run knows each message when the l
 reply carries the reply's, a stored event its own row's. An event stored as no message (a session, usage, an artifact)
 and an imported thread's carry none. The events are stored before a watcher gets them, and the uid is read in the store
 lock that wrote them, once per batch of text, so no other write comes between; nothing is read when nobody watches.
+`Live.taps.watch_all(tap)` hands `tap` every thread's (the channel to the person's other computers takes one such tap);
+each `Stamped` names its thread and its run there, which stay out of its JSON. A Pilot answering in a coding group
+thread is a run of that thread too: each of its events is kept and told to the thread's watchers as it comes
+(`Live::keep_member_event`, under the member run's id), and its end is told (`Live::member_run_ended`).
 
 The one window for a watched run is the source's. Claude's reader holds text for 50 ms (`TEXT_EVERY` in
 `seq_providers::claude`); the peer stream (`seq_peer::stream::Streamer`, `window_ms` 50) holds only what comes faster
@@ -4369,6 +4373,7 @@ A call is a command name and a JSON argument object, as `chatapi::call` takes th
 |---|---|---|
 | `env_describe` | none | `{ name, os, online: true }`: the computer's name as its devices list it and `std::env::consts::OS`. |
 | `threads_list` | `limit?` (at most 200) | `{ threads: [{ uid, title, agent, kind, status, project, updated_at, archived }] }`: the threads this computer owns, newest first; `uid` is the thread's portable id (`Store::sync_uid("thread", id)`) once it has one (the device sync or an ask to run it elsewhere gives it one), else null: a listing writes nothing. `project` is its folder there. A copy of another computer's thread is not listed. |
+| `thread_messages` | `thread`, `after?` | `{ messages: [{ uid, role, kind, body, created_at, cut? }], more }`: the finished messages of the thread this computer owns whose portable id is `thread`, oldest first, as the device sync carries them (each under its message uid): the first 100 after the message `after` (its uid), within 256 KiB of bodies (the first always goes), `more` when others follow; with no `after`, or one the thread does not hold, its newest page. A body past 64 KiB is cut (`cut: true`). A reply still streaming is not finished and is left out (a watch carries it). Messages written since the last offer join the log first, as an offer would. A thread not here is `not_found`; a copy of another computer's thread is `refused` (its owner answers). |
 | `projects_list` | none | `{ projects: [{ name, path, remote }] }`: its project folders, the first 500 (`DIR_MAX`); `remote` is the git remote as `host/owner/repo`, `null` without one. |
 | `dir_list` | `path?` | `{ path, parent, entries: [{ name, path, dir }], more }`: the folder's entries, folders first, at most 500 of the first 2000 looked at (`more` when there are others, or may be). With no `path`, the roots: the home folder, then each project folder outside it, the first 500 (`more` when there are others; `path` and `parent` null). `parent` is null where the folder above is not shared. |
 | `file_read` | `path`, `offset?` | `{ path, offset, text, total, binary }`: at most 64 KiB of a regular file from byte `offset`, cut on a character boundary; `total` is the file's size; a file that is not text (a zero byte in its first 8 KiB, whatever the `offset`) answers `binary: true` and no text. The file read is the one checked: a link at the path's last part is `refused`, never followed, and the file opened is checked again by its own path (from the open handle), so a folder above it swapped for a link is `refused` too; anything but a regular file (a folder, a named pipe) is `invalid` at once, never waited on. |
@@ -4412,6 +4417,63 @@ usage limit keeps it). The link's own work folder counts as no placement. A refu
 its reason, never running it in another folder. A placed run still queued when the app quits keeps its place with it
 (the peer state's `runs_placed`, by `chat/run`) and runs there when the app starts again. A thread pinned with Run here
 sends no folder: it runs in the link's work folder.
+
+**A run watched from another computer.** Besides calls, the `env` channel carries watches (`seq_peer::env::Frame`):
+`watch { id, method, args }` is answered under its id by `reply` (where the watch starts) or `refused`; then the computer
+watched sends `push { id, item }`, the watcher answers `ack { id, cursor }` (a `seq_peer::stream::StreamCursor`: how far
+it has every item, `resend` for what it lost). The watcher stops it with `unwatch { id }`, the computer watched ends it
+with `end { id }`: two frames, as each end numbers its own watches, so the end of a watch held is never read as the stop
+of one served under the same id. A watch from a key outside the circle is refused `forbidden` like a call, and its acks
+and unwatches are dropped; an ack for a watch this end no longer serves (it restarted) is answered `end`, so the watcher
+watches again instead of waiting, and a push for a watch the watcher does not hold is answered `unwatch`, so the
+computer watched stops feeding nobody. An item counts only once its watch is answered (before that, the computer asked
+may still feed an older watch under the same id), and a `watch` under an id served already replaces that watch, refused
+or not. An `unwatch` that cannot go (the link is down) goes when a link to that computer comes back, and is dropped if
+that computer leaves the circle first; a network that starts again stops the watches of the old one the same way, and
+tells each watch the old one served its `end` (its watcher may hold it on: the old network may have answered its
+cursor just before). A question or watch asked waits on its answer or its time out (`TIMEOUT`, 15 s); a watch that
+times out is stopped as an `unwatch` stops one, as only its answer may have been lost. While one waits on a computer
+whose link is up and that nothing came from since, the channel is read again at `seal::INIT_RETRY` (500 ms), twice as
+long each time nothing came, up to 8 s: a sealed handshake that was lost goes again only when the channel is read. A
+`push` goes only to a watch this end serves now; replies, pushes and ends count only from a member of the circle, and a
+question to a computer that left fails at once. The watches (`seq_shell::peers::watch`):
+
+| Watch | Arguments | Start | Items |
+|---|---|---|---|
+| The shell (`shell_watch`) | none | the first item | `{ seq, full?, threads?, gone?, approvals }`: the computer's own threads and their status, and the questions its runs wait on (`envapi::EnvShell`: at most 200 threads and 32 questions, titles and labels cut to 120 characters, so a whole shell fits one item, `envapi::SHELL_BYTES`); after the first (`full`), only what changed. A watcher that missed an item (a gap in `seq`, a dropped link), or said nothing for `RESEND_MS`, gets the whole shell again. |
+| A thread (`thread_watch`) | `thread` (its portable id), `after?` (a message uid) | `thread_messages`'s answer for the same arguments | `{ batches?, snapshot?, uids? }`: one run's stream batches in order (`seq_peer::stream`; items coalesce 50 ms on a direct link, 250 ms on a relayed one), or the run so far as one snapshot for a watcher that opened mid-turn or fell behind its cursor; `uids` names the messages the events are. Every item fits one frame (`watch::ITEM_MAX`, under `seq_peer::env::FRAME_MAX`): batches past it wait for the next item, and a run so far too big for one goes as a note at a recent batch, the batches after it following (`uids` then names only theirs, so the window shows the earlier rows from the store). A push that does not go is not counted as sent and goes again after `RESEND_MS`. `unavailable` before the run engine is attached. |
+
+One gate: each pass of the engine reads the circle's keys once, and every answer (a call, a watch, each push to a
+watcher) and every watch this computer makes takes its keys from that read. A pass runs on every circle change (one
+that comes over the network wakes the engine from the pump's pass that takes it), so a computer removed from the circle
+gets nothing more from the next pass on, and its watches end then, not at its next reconnect.
+
+In the app, boot attaches the run engine to the channel (`EnvHandle::attach(Side::of(&live))`): its taps feed the runs
+the person's other computers watch, and the window's events take what this computer watches. Every computer watches
+each other's shell. A window holds `EnvHandle::watch_thread(copy)` (a `ThreadWatch`, dropped to stop) while it shows a
+copy of a thread another computer runs, and lets it go when the route leaves that thread or the window closes
+(`EnvHandle::watching()` counts the holds; the holds on one copy share one watch). The run's events reach the window as
+`thread://event { thread_id: copy, event }`, as a run here does; the run's end is held until the device sync brings the
+run's messages (at most `HOLD_MS`, 10 s; the channel looks again when the sync brings rows, `EnvHandle::synced`), so the
+thread read again at the end shows them. A thread opened mid-turn, or
+shown again, is told an end first (the window reads the thread again, even before anything of the run showed there),
+then the run so far. `EnvHandle::live_uids(copy)` names the messages of the runs shown live: the window leaves their
+stored rows out when it reads the thread, so a row the device sync already brought shows once, and the channel tells
+the window an end only after these moved. `EnvHandle::live_status(copy)` is the status its computer says now, and `off`
+(`peers::env::OFF`) when the link to that computer dropped while the thread was busy or a run of it showed live here
+(whatever that computer's shell last said of it): what the window showed of the run stays, one line under it says
+that computer is off, and the sidebar shows Off. `threads://live {}` says such a status moved; the sidebar repaints and
+the window looks for Off. A watch back after a dropped link goes on from its cursor and shows what was missed once.
+While a watcher's link is down (from its `PeerDown` until it is back, whatever its sends said: the shipped transport
+takes a frame for a computer it can dial and loses it if the dial fails), the computer watched sends it nothing and does
+not look at its feeds; a send that fails with the link up goes again after `RESEND_MS`. Back, it sends the
+shell whole again and pushes `{}` once on each thread watch, so a watch the watcher let go meanwhile is answered with
+its `unwatch`. Back, each watch held sends its cursor (a thread's also a cursor of no run, which the computer watched
+answers with an empty item `{}`); a watch still asked sends nothing (the computer watched could read the cursor before
+it has started the watch, and end it). Each watch held or asked then must show a sign of life within `PROBE_MS` (3 s:
+an item, its answer, or its `end`), else it is let go and started again, as the first frames on a link that comes back
+may be lost; the shell's statuses count as what that computer says only once its watch is heard from. A shell watch
+that starts again replaces what the one before held.
 
 ## Sequence account (`seq-idd` + `crates/seq-shell/src/account.rs`)
 

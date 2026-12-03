@@ -72,6 +72,23 @@ impl PeersApp {
         }
     }
 
+    /// The pump's own pass on the machine, without waking the pump. A circle it changed (one that came over the
+    /// network) wakes the device channel all the same: that reads its gate (`answering_keys`) only on a pass of its
+    /// own, and may have made it just before, with nothing due after.
+    pub(crate) fn with_pump<T>(&self, f: impl FnOnce(&mut Machine) -> R<T>) -> R<T> {
+        let mut moved = false;
+        let result = self.with_quiet(|m| {
+            let before = m.answering_keys();
+            let result = f(m);
+            moved = m.answering_keys() != before;
+            result
+        });
+        if moved {
+            self.wake.notify();
+        }
+        result
+    }
+
     fn pump_wake(&self) -> (Wake, u64) {
         (self.wake.clone(), self.wake.generation())
     }
@@ -207,7 +224,7 @@ pub fn spawn_pump(live: Arc<crate::live::Live>, peers: Peers) {
         .spawn(move || loop {
             let (wake, observed) = peers.pump_wake();
             let now = now_ms();
-            let Ok((events, runs, git, answers, deadline, links)) = peers.with_quiet(|m| {
+            let Ok((events, runs, git, answers, deadline, links)) = peers.with_pump(|m| {
                 m.pump(now)?;
                 Ok((
                     m.take_events(),

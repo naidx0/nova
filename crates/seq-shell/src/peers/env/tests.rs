@@ -196,10 +196,20 @@ fn a_friend_is_refused_before_any_method_runs() {
     let asks = start(&friend);
     let there = start(&studio);
     let _here = start(&laptop);
-    // A friend whose node does not keep the channel to a circle (as an honest one does) still reaches nothing.
+    // Rewritten when the asking side began to ask and hear only its own circle: a friend that does not claim the
+    // studio now has its ask end on its own side, so the studio's two gates below are reached by one that does.
+    // A friend whose node claims the studio (a circle of its own naming it) and does not keep the channel to a circle
+    // (as an honest one does) still reaches nothing.
+    let me = friend
+        .peers
+        .with_quiet(|m| Ok(m.identity().clone()))
+        .unwrap();
+    let mut claim = Circle::found(&me, "Ana", 1);
+    claim.add(&me, studio.key, "Studio", 2).unwrap();
     friend
         .peers
         .with_quiet(|m| {
+            assert!(m.social.set_circle(claim.entries()));
             m.net.restrict(seq_peer::env::CHANNEL, vec![studio.key]);
             Ok(())
         })
@@ -299,3 +309,5 @@ fn the_app_asks_another_of_your_computers_through_its_api() {
         "only the studio's key was asked"
     );
 }
+
+mod live;

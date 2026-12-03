@@ -47,7 +47,7 @@
 3 crates/seq-shell/src/sidebar.rs
 3 crates/seq-shell/src/slides.rs
 5 crates/seq-shell/src/subscription.rs
-28 crates/seq-shell/src/team.rs
+27 crates/seq-shell/src/team.rs
 20 crates/seq-shell/src/teammates.rs
 8 crates/seq-shell/src/teamrelay.rs
 6 crates/seq-shell/src/thread_sessions.rs
