@@ -2,12 +2,12 @@
 //! store's `workspace_overview` (the roster the machine holds, no network); the sample draws three members.
 
 use gpui::{div, App, AppContext, Div, Entity, InteractiveElement, ParentElement, SharedString, Styled, Window};
-use nova_data::sequence_core::members::Role;
+use nova_data::sequence_core::members::{NotSent, Role};
 use nova_data::sequence_core::workspaces::member_key;
 use nova_kit::controls::{pill_host_h, pill_tag, Button, ButtonKind, TextField};
 use nova_kit::overlays::{self, Toast};
-use nova_kit::typeface::Role as Type;
-use nova_kit::u;
+use nova_kit::typeface::{label, Role as Type};
+use nova_kit::{u, ActiveTheme};
 
 use super::real::ME;
 use super::state::ui;
@@ -69,18 +69,65 @@ pub fn can_remove(v: &View, m: &Member) -> bool {
     v.can_admin && m.id != ME && m.role != capital(Role::Owner.as_str())
 }
 
+/// What the last Invite came to: it left this computer for the person named, or it did not, and why.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Said {
+    Sent(String),
+    NotSent(String, NotSent),
+}
+
+pub const NOT_SENT: &str = "Not sent.";
+
+/// The line under Invite for `said`: its first words in their own colour when it was not sent, then what is true and
+/// what to do now, in the words People shows. The relay's own error stays out of it.
+pub fn said_line(said: &Said) -> (Option<&'static str>, String) {
+    let rest = match said {
+        Said::Sent(who) => return (None, format!("Sent to {who}. Their code is copied: they join with it.")),
+        Said::NotSent(_, NotSent::NoRelay) => "Nothing left this computer. In People, choose Show advanced, set a Relay URL and add their card, then invite again.".into(),
+        Said::NotSent(who, NotSent::NotAContact) => format!("{who} is not a contact you can send to. In People, choose Show advanced and add their card, then invite again."),
+        Said::NotSent(_, NotSent::Unreachable(_)) => "The relay could not be reached. Check the Relay URL in People under Show advanced, or try again later.".into(),
+        Said::NotSent(_, NotSent::Refused(_)) => "The relay turned it down. Try again later.".into(),
+    };
+    (Some(NOT_SENT), rest)
+}
+
+/// Why the invite did not leave this computer, when that is the core's refusal (`not_sent`).
+fn not_sent(e: &str) -> Option<NotSent> {
+    let v: nova_data::serde_json::Value = crate::json_from_str(e).unwrap_or_default();
+    if v["code"] != "not_sent" {
+        return None;
+    }
+    nova_data::serde_json::from_value(v["detail"].clone()).ok()
+}
+
 struct State {
     invitee: Entity<TextField>,
+    /// The workspace the last Invite was pressed on, and what it came to: drawn on that workspace's page only.
+    said: Option<(String, Said)>,
 }
 impl gpui::Global for State {}
 
-fn invitee(cx: &mut App) -> Entity<TextField> {
-    if let Some(s) = cx.try_global::<State>() {
-        return s.invitee.clone();
+thread_local! {
+    /// Scenes: the page draws as the last Invite left it.
+    static STAGE: std::cell::RefCell<Option<Said>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Scenes: the Invite row reads `said`, as a press of Invite leaves it.
+#[cfg(any(test, feature = "catalog"))]
+pub fn stage(said: Said) {
+    STAGE.with(|s| *s.borrow_mut() = Some(said));
+}
+
+fn state(cx: &mut App) -> &mut State {
+    if cx.try_global::<State>().is_none() {
+        let invitee = cx.new(|cx| TextField::new("Name or email", Type::BODY, cx));
+        cx.set_global(State { invitee, said: None });
     }
-    let invitee = cx.new(|cx| TextField::new("Name or email", Type::BODY, cx));
-    cx.set_global(State { invitee: invitee.clone() });
-    invitee
+    cx.global_mut::<State>()
+}
+
+fn invitee(cx: &mut App) -> Entity<TextField> {
+    state(cx).invitee.clone()
 }
 
 fn bad(e: impl Into<SharedString>, detail: impl Into<SharedString>, cx: &mut App) {
@@ -91,21 +138,39 @@ fn do_invite(ws: &str, cx: &mut App) {
     let field = invitee(cx);
     let who = field.read(cx).text().trim().to_string();
     if who.is_empty() {
+        state(cx).said = None;
         return bad("Could not invite", "Write who to invite.", cx);
     }
     let Some(api) = nova_data::api(cx) else { return overlays::toast(Toast::done("Sample team"), cx) };
-    let key = member_key(ws);
-    // The hosted relay delivers it when one is set; otherwise the loopback keeps it on this machine.
-    let sent = if api.relay_url().ok().flatten().is_some() { api.members_invite_relay(key, ME.into(), who, None) } else { api.members_invite(key, ME.into(), who, None) };
-    match sent {
+    // Only the relay carries an invite to the other person; with none, or one that does not take it, it is not sent.
+    let said = match api.members_invite(member_key(ws), ME.into(), who.clone(), None) {
         Ok(inv) => {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(inv.code));
             field.update(cx, |f, cx| f.set_text("", cx));
-            overlays::toast(Toast::done("Invite code copied"), cx);
+            Some(Said::Sent(who))
         }
-        Err(e) => bad("Could not invite", e, cx),
-    }
+        Err(e) => match not_sent(&e) {
+            Some(why) => Some(Said::NotSent(who, why)),
+            None => {
+                bad("Could not invite", e, cx);
+                None
+            }
+        },
+    };
+    state(cx).said = said.map(|s| (ws.to_string(), s));
     cx.refresh_windows();
+}
+
+/// The line under the Invite row, the card's width and wrapping, so the field keeps its room at any window size.
+fn said_el(said: &Said, cx: &App) -> Div {
+    let t = cx.theme();
+    let (lead, rest) = said_line(said);
+    let sel = if matches!(said, Said::Sent(_)) { "team-invite-sent" } else { "team-invite-not-sent" };
+    let mut d = div().debug_selector(move || sel.into()).px(u(super::ui::ROW_PAD)).pb(u(nova_kit::units::sp_8)).flex().gap(u(nova_kit::units::sp_2));
+    if let Some(l) = lead {
+        d = d.child(label(l, super::ui::ROW_DETAIL, t.warn));
+    }
+    d.child(div().flex_1().min_w_0().child(label(rest, super::ui::ROW_DETAIL, t.text2).whitespace_normal().flex_shrink(1.)))
 }
 
 fn do_remove(ws: &str, id: &str, cx: &mut App) {
@@ -165,6 +230,10 @@ pub fn page(arg: &str, _window: &mut Window, cx: &mut App) -> Div {
 
     if v.can_admin {
         let field = invitee(cx);
+        if let Some(staged) = STAGE.with(|s| s.borrow_mut().take()) {
+            state(cx).said = Some((v.id.clone(), staged));
+        }
+        let said = state(cx).said.clone().filter(|(on, _)| *on == v.id).map(|(_, s)| said_el(&s, cx));
         let ws2 = ws.clone();
         let invite = open_section("Invite", None, cx).debug_selector(|| "team-invite-section".into()).child(
             row("team-invite-row", "Invite someone").flush()
@@ -173,6 +242,10 @@ pub fn page(arg: &str, _window: &mut Window, cx: &mut App) -> Div {
                 .right(div().debug_selector(|| "team-invite-go".into()).flex_none().child(Button::setting("team-invite-go", "Invite", ButtonKind::Secondary).on_click(move |_, _, cx| do_invite(&ws2, cx))))
                 .last(true),
         );
+        let invite = match said {
+            Some(said) => invite.child(said),
+            None => invite,
+        };
         page = page.child(super::ui::gap(super::ui::SECTION_GAP, invite));
     }
 
@@ -229,6 +302,184 @@ mod tests {
         assert!(vcx.debug_bounds("team-invite-go").is_some(), "an owner has Invite");
         assert!(vcx.debug_bounds("team-remove-cy").is_some(), "an owner can remove Cy");
         assert!(vcx.debug_bounds("team-remove-me").is_none(), "never offered on oneself");
+    }
+
+    /// Types `who` into Invite and presses it on the admin's workspace; the page after it.
+    fn invite<'a>(who: &str, mine: &str, cx: &'a mut TestAppContext) -> &'a mut gpui::VisualTestContext {
+        let vcx = open(format!("team/{mine}"), cx);
+        let field = vcx.update(|_, cx| invitee(cx));
+        vcx.update(|w, cx| field.update(cx, |f, cx| { let _ = w; f.set_text(who, cx) }));
+        let go = vcx.debug_bounds("team-invite-go").expect("Invite draws");
+        vcx.simulate_click(go.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        vcx
+    }
+
+    fn toasts(vcx: &mut gpui::VisualTestContext) -> Vec<SharedString> {
+        vcx.update(|_, cx| nova_kit::overlays::layer(cx).read(cx).toast_texts())
+    }
+
+    /// No pending invite and no member for Bo: nothing on this computer reads as invited.
+    fn nobody_invited(mine: &str, cx: &mut gpui::VisualTestContext) {
+        let api = cx.update(|_, cx| nova_data::api(cx).unwrap());
+        let s = api.store.lock().unwrap();
+        assert!(s.invites(&member_key(mine)).unwrap().iter().all(|i| i.state != "pending"), "no open invite");
+        assert!(s.workspace_members(mine).unwrap().iter().all(|m| m.name != "Bo"), "Bo is no member");
+        drop(s);
+        assert!(cx.debug_bounds("team-member-Bo").is_none());
+    }
+
+    /// Bo's contact card, on the relay at `url`: this computer's own card under Bo's name (a real key to seal to).
+    fn bo_on(url: &str, cx: &mut gpui::VisualTestContext) {
+        let api = cx.update(|_, cx| nova_data::api(cx).unwrap());
+        api.relay_set_url(Some(url.into())).unwrap();
+        let mut card = api.relay_card().unwrap();
+        card["name"] = "Bo".into();
+        api.relay_add_contact(card).unwrap();
+    }
+
+    /// The words every label drew in one frame.
+    fn words(vcx: &mut gpui::VisualTestContext) -> Vec<String> {
+        vcx.run_until_parked();
+        vcx.update(|w, cx| {
+            w.refresh();
+            let ((), words) = nova_kit::typeface::words_in(|| w.draw(cx).clear(cx));
+            words.into_iter().map(|s| s.to_string()).collect()
+        })
+    }
+
+    /// The line under Invite reads `lead` then `rest`, word for word, and nothing of the relay's own error.
+    fn reads(vcx: &mut gpui::VisualTestContext, lead: Option<&str>, rest: &str) {
+        let w = words(vcx);
+        assert!(w.iter().any(|x| x == rest), "{rest:?} is drawn: {w:?}");
+        assert_eq!(w.iter().any(|x| x == "Not sent."), lead.is_some(), "{w:?}");
+        assert!(w.iter().all(|x| !x.contains("127.0.0.1") && !x.contains("refused") && !x.contains("relay box")), "{w:?}");
+    }
+
+    /// A relay on this computer that answers every request with `status`.
+    fn answering(status: u16) -> String {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for c in l.incoming().flatten() {
+                use std::io::{Read, Write};
+                let mut c = c;
+                let _ = c.read(&mut [0u8; 65536]);
+                let _ = write!(c, "HTTP/1.1 {status} No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                // Read what is left before closing, so the close is not a reset the client reads as unreachable.
+                let _ = c.shutdown(std::net::Shutdown::Write);
+                let _ = c.read_to_end(&mut Vec::new());
+            }
+        });
+        url
+    }
+
+    /// A relay address nothing listens on.
+    fn closed() -> String {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}", l.local_addr().unwrap())
+    }
+
+    /// With no relay nothing leaves this computer: Invite says so and what to do now, copies no code and invites nobody.
+    #[gpui::test]
+    fn an_invite_with_no_relay_reads_not_sent(cx: &mut TestAppContext) {
+        let (mine, _) = two(cx);
+        let vcx = invite("Bo", &mine, cx);
+        assert!(vcx.debug_bounds("team-invite-not-sent").is_some(), "the page says it was not sent");
+        assert!(vcx.debug_bounds("team-invite-sent").is_none());
+        reads(vcx, Some(NOT_SENT), "Nothing left this computer. In People, choose Show advanced, set a Relay URL and add their card, then invite again.");
+        assert!(vcx.read_from_clipboard().is_none(), "no code that works nowhere is copied");
+        assert!(toasts(vcx).iter().all(|t| !t.contains("copied")), "{:?}", toasts(vcx));
+        nobody_invited(&mine, vcx);
+    }
+
+    /// A relay is set but Bo is no contact: the relay is never asked, and the page says Bo is not a contact.
+    #[gpui::test]
+    fn an_invite_to_someone_not_a_contact_reads_not_sent(cx: &mut TestAppContext) {
+        let (mine, _) = two(cx);
+        let vcx = open(format!("team/{mine}"), cx);
+        let api = vcx.update(|_, cx| nova_data::api(cx).unwrap());
+        api.relay_set_url(Some(closed())).unwrap();
+        let vcx = invite("Bo", &mine, cx);
+        reads(vcx, Some(NOT_SENT), "Bo is not a contact you can send to. In People, choose Show advanced and add their card, then invite again.");
+        assert!(vcx.read_from_clipboard().is_none());
+        nobody_invited(&mine, vcx);
+    }
+
+    /// A relay that cannot be reached: not sent, said in plain words with what to do, nothing copied, nobody invited.
+    #[gpui::test]
+    fn an_invite_the_relay_cannot_take_reads_not_sent(cx: &mut TestAppContext) {
+        let (mine, _) = two(cx);
+        let vcx = open(format!("team/{mine}"), cx);
+        bo_on(&closed(), vcx);
+        let vcx = invite("Bo", &mine, cx);
+        assert!(vcx.debug_bounds("team-invite-not-sent").is_some(), "the page says it was not sent");
+        reads(vcx, Some(NOT_SENT), "The relay could not be reached. Check the Relay URL in People under Show advanced, or try again later.");
+        assert!(vcx.read_from_clipboard().is_none());
+        nobody_invited(&mine, vcx);
+    }
+
+    /// A relay that answers and refuses it: not sent, and the page says the relay turned it down.
+    #[gpui::test]
+    fn an_invite_the_relay_refuses_reads_not_sent(cx: &mut TestAppContext) {
+        let (mine, _) = two(cx);
+        let vcx = open(format!("team/{mine}"), cx);
+        bo_on(&answering(503), vcx);
+        let vcx = invite("Bo", &mine, cx);
+        reads(vcx, Some(NOT_SENT), "The relay turned it down. Try again later.");
+        assert!(vcx.read_from_clipboard().is_none());
+        nobody_invited(&mine, vcx);
+    }
+
+    /// The relay (a mailbox on this computer) takes it: the page says it was sent and copies the code Bo joins with.
+    #[gpui::test]
+    fn an_invite_the_relay_takes_reads_sent(cx: &mut TestAppContext) {
+        let (mine, _) = two(cx);
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || nova_data::sequence_core::memberrelay::serve(l));
+        let vcx = open(format!("team/{mine}"), cx);
+        bo_on(&url, vcx);
+        let vcx = invite("Bo", &mine, cx);
+        assert!(vcx.debug_bounds("team-invite-sent").is_some(), "the page says it was sent");
+        assert!(vcx.debug_bounds("team-invite-not-sent").is_none());
+        reads(vcx, None, "Sent to Bo. Their code is copied: they join with it.");
+        let api = vcx.update(|_, cx| nova_data::api(cx).unwrap());
+        let open: Vec<_> = api.store.lock().unwrap().invites(&member_key(&mine)).unwrap().into_iter().filter(|i| i.state == "pending").collect();
+        assert_eq!(open.len(), 1, "one invite is out");
+        assert_eq!(vcx.read_from_clipboard().and_then(|c| c.text()), Some(open[0].code.clone()), "its code is copied");
+        assert!(vcx.debug_bounds("team-member-Bo").is_none(), "Bo is invited, not a member, until Bo joins");
+    }
+
+    /// What an Invite came to shows on the workspace it was pressed on, never on another; an empty Invite clears it.
+    #[gpui::test]
+    fn the_invite_line_belongs_to_its_workspace(cx: &mut TestAppContext) {
+        let (mine, _) = two(cx);
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let other = api.workspaces_create("Other".into(), ME.into()).unwrap().id;
+        let vcx = invite("Bo", &mine, cx);
+        assert!(vcx.debug_bounds("team-invite-not-sent").is_some());
+        let vcx = open(format!("team/{other}"), cx);
+        assert!(vcx.debug_bounds("team-invite-section").is_some(), "the other workspace has Invite");
+        assert!(vcx.debug_bounds("team-invite-not-sent").is_none() && vcx.debug_bounds("team-invite-sent").is_none(), "nothing was pressed here");
+        let vcx = open(format!("team/{mine}"), cx);
+        assert!(vcx.debug_bounds("team-invite-not-sent").is_some(), "the first workspace still says it");
+        let vcx = invite("", &mine, cx);
+        assert!(vcx.debug_bounds("team-invite-not-sent").is_none(), "an empty Invite clears the last outcome");
+    }
+
+    /// Each reason in its own words; the core's other refusals are not a `not_sent`.
+    #[test]
+    fn the_invite_line_says_sent_or_not_and_why() {
+        assert_eq!(said_line(&Said::Sent("Bo".into())), (None, "Sent to Bo. Their code is copied: they join with it.".into()));
+        for why in [NotSent::NoRelay, NotSent::NotAContact, NotSent::Unreachable("x".into()), NotSent::Refused(503)] {
+            let (lead, rest) = said_line(&Said::NotSent("Bo".into(), why.clone()));
+            assert_eq!(lead, Some(NOT_SENT));
+            assert!(!rest.contains(':') && !rest.contains(" x") && !rest.contains("503"), "{why:?}: {rest}");
+        }
+        assert_eq!(not_sent(r#"{"code":"not_sent","detail":{"reason":"refused","detail":503}}"#), Some(NotSent::Refused(503)));
+        assert_eq!(not_sent(r#"{"code":"not_sent","detail":{"reason":"no_relay"}}"#), Some(NotSent::NoRelay));
+        assert_eq!(not_sent(r#"{"code":"not_allowed","detail":"x"}"#), None);
     }
 
     /// Roles and the admin flag come from the store; Remove is never offered for oneself or an owner.

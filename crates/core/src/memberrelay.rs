@@ -9,7 +9,7 @@
 //! A box id is a long random string its holder keeps; their contact card gives out its post address, so friends can
 //! post to it and only the holder can read it. The relay keeps messages in memory only (for [`MSG_TTL`] at most), reads no bodies, has no accounts. Run it
 //! behind TLS (docs/TEAMMATES_SERVER.md). `seqd member-relay --listen <addr>` runs it.
-use crate::members::{Invite, Member, MemberTransport};
+use crate::members::{Invite, Member, MemberTransport, NotSent};
 use crate::people::Envelope;
 use crate::teammates::Teammate;
 use std::collections::{HashMap, VecDeque};
@@ -365,24 +365,19 @@ impl RelayTransport {
         }
     }
 
-    fn post(&self, to: &str, env: &Envelope) -> Result<(), String> {
-        let to_box = self
-            .boxes
-            .get(to)
-            .ok_or_else(|| format!("{to} has no relay box: add them as a contact with one"))?;
+    /// Post `env` to `to`'s box. Not a contact with a box (and, sealed, a key that seals) is [`NotSent::NotAContact`]
+    /// before any request; a relay that cannot be reached or answers other than 204 says so.
+    fn post(&self, to: &str, env: &Envelope) -> Result<(), NotSent> {
+        let to_box = self.boxes.get(to).ok_or(NotSent::NotAContact)?;
         let (addr, b) = box_at(to_box, &self.addr);
+        let plain = crate::json_to_vec(env).map_err(|e| NotSent::Unreachable(e.to_string()))?;
         let body = match &self.seal {
             Some(seal) => {
-                let key = self.keys.get(to).ok_or_else(|| {
-                    format!("{to} has no key on their contact card: nothing sealed can reach them")
-                })?;
-                let plain = crate::json_to_vec(env).map_err(|e| e.to_string())?;
-                format!(
-                    "{{\"v\":1,\"sealed\":\"{}\"}}",
-                    to_hex(&seal.seal(key, &plain)?)
-                )
+                let key = self.keys.get(to).ok_or(NotSent::NotAContact)?;
+                let sealed = seal.seal(key, &plain).map_err(|_| NotSent::NotAContact)?;
+                format!("{{\"v\":1,\"sealed\":\"{}\"}}", to_hex(&sealed))
             }
-            None => crate::json_to_string(env).map_err(|e| e.to_string())?,
+            None => String::from_utf8_lossy(&plain).into_owned(),
         };
         match request(
             self.http.as_ref(),
@@ -390,9 +385,11 @@ impl RelayTransport {
             "POST",
             &format!("/box/{b}"),
             &body,
-        )? {
+        )
+        .map_err(NotSent::Unreachable)?
+        {
             (204, _) => Ok(()),
-            (c, b) => Err(format!("relay said {c}: {b}")),
+            (c, _) => Err(NotSent::Refused(c)),
         }
     }
 
@@ -433,7 +430,7 @@ impl RelayTransport {
 }
 
 impl MemberTransport for RelayTransport {
-    fn send_invite(&self, invite: &Invite) -> Result<(), String> {
+    fn send_invite(&self, invite: &Invite) -> Result<(), NotSent> {
         self.post(
             &invite.invitee,
             &Envelope::Invite {
@@ -456,6 +453,7 @@ impl MemberTransport for RelayTransport {
                 agents: agents.to_vec(),
             },
         )
+        .map_err(|e| e.to_string())
     }
 }
 
@@ -641,7 +639,7 @@ mod tests {
         let http = Arc::new(Fake::default());
         let t = transport(Some(Arc::new(Flip)), &[], http.clone());
         let e = t.send_invite(&invite("c")).unwrap_err();
-        assert!(e.contains("key"), "{e}");
+        assert_eq!(e, NotSent::NotAContact);
         assert!(
             http.posts.lock().unwrap().is_empty(),
             "no plaintext fallback"
