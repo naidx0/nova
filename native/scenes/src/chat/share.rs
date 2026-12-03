@@ -28,7 +28,7 @@ pub const NO_ONE: &str = "Everyone you know is here";
 /// The modes a person's prompts can run with, in the order the segmented control shows them, with the line each says.
 pub const MODES: [(Mode, &str, &str); 3] = [
     (Mode::Ask, "Ask", "Each of their prompts waits for your yes on every change."),
-    (Mode::Auto, "Auto", "Reads, edits in this folder and known-safe commands run; the rest asks."),
+    (Mode::Auto, "Auto", nova_data::sequence_core::approval::AUTO_ASKS),
     (Mode::Skip, "Skip", "Everything runs, except what stays denied for another computer's run."),
 ];
 
@@ -200,7 +200,7 @@ fn body(state: &Entity<Share>, window: &mut Window, cx: &mut App) -> gpui::AnyEl
     col = col
         .child(label("Their prompts", Role::SECONDARY, t.text2).debug_selector(|| "share-mode-label".into()))
         .child(div().debug_selector(|| "share-mode".into()).child(seg))
-        .child(label(line, Role::CAPTION, t.text3).whitespace_normal());
+        .child(label(line, Role::CAPTION, t.text3).whitespace_normal().debug_selector(|| "share-mode-line".into()));
 
     // Who.
     let list = state.read(cx).candidates();

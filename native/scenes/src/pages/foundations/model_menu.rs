@@ -1050,7 +1050,7 @@ fn provider_lead(p: &ModelProvider, size: f32, t: &nova_kit::Theme) -> gpui::Any
 pub fn access_note(level: &AccessLevel) -> &'static str {
     match level.id {
         "skip" => "Runs commands and edits without asking.",
-        "auto" => "Asks before risky commands and network calls.",
+        "auto" => nova_data::sequence_core::approval::AUTO_ASKS,
         "edits" => "Edits files in the folder, asks before commands.",
         "plan" => "Reads and plans, asks before it changes anything.",
         "read-only" => "Reads, asks before each edit or command.",
@@ -1226,7 +1226,7 @@ impl ModelMenu {
     /// column: the target's agent's own levels, each its icon and word with its one line under the word, "Default" on
     /// the level the agent's runs take with nothing picked (the box's mode on that agent), a check on the level it runs
     /// at. A press sets it at once and keeps the popover open.
-    fn access_popover(&self, providers: &[ModelProvider], menu_h: f32, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    fn access_popover(&self, providers: &[ModelProvider], menu_h: f32, window: &Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         if !self.pop || self.hooks.access.is_none() || self.providers_off(providers, self.target.0, cx) {
             return None;
         }
@@ -1262,12 +1262,27 @@ impl ModelMenu {
         // Over the button inside the menu, its right edge on the button's, its foot a step over it: never past the menu,
         // so never over what the menu stands clear of; as tall as the menu over the bar at most, its levels scrolling.
         let foot = (BAR_H + BAR_BTN_H) / 2.0 + sp_2;
-        // Whole rows only where the room is short: a level's row is its word's line and its own line under it.
-        let row_h = 2.0 * nova_kit::controls::menu::GROW_PAD + nova_kit::typeface::line_px(nova_kit::controls::menu::TEXT) + nova_kit::controls::card::DETAIL_GAP + nova_kit::typeface::line_px(HINT);
+        // Whole rows only where the room is short: a level's row is its word's line and its own line under it, as many
+        // lines as that wraps to in the row's text column (the popover less its padding, the glyph's start and the end).
+        use nova_kit::controls::menu::{GROW_PAD, HINT_R, TEXT, TEXT_X};
+        let column = POP_W - 2.0 * PAD - TEXT_X - HINT_R;
+        let row_h = |l: &AccessLevel| {
+            let lines = nova_kit::typeface::wrapped_lines(access_note(l), HINT, column, window) as f32;
+            let note = if lines > 0.0 { nova_kit::controls::card::DETAIL_GAP + lines * nova_kit::typeface::line_px(HINT) } else { 0.0 };
+            2.0 * GROW_PAD + nova_kit::typeface::line_px(TEXT) + note
+        };
         let room = menu_h - foot - PAD - 2.0 * PAD - ACCESS_HEAD_H;
-        let whole = (room / row_h).floor().max(1.0);
-        let n = levels_of(&kind).len() as f32;
-        let cut = whole < n;
+        let heights: Vec<f32> = levels_of(&kind).iter().map(row_h).collect();
+        let mut shown = 0.0;
+        let mut whole = 0;
+        for h in &heights {
+            if whole > 0 && shown + h > room {
+                break;
+            }
+            shown += h;
+            whole += 1;
+        }
+        let cut = whole < heights.len();
         let close = me.clone();
         let panel = nova_kit::controls::popover(cx)
             .id("model-menu-access-pop")
@@ -1293,7 +1308,7 @@ impl ModelMenu {
                 div()
                     .relative()
                     .flex_none()
-                    .when(cut, |d| d.h(u(whole * row_h)))
+                    .when(cut, |d| d.h(u(shown)))
                     .child(div().id("model-menu-access-scroll").debug_selector(|| "model-menu-access-scroll".into()).size_full().overflow_y_scroll().track_scroll(&self.access_scroll).child(list))
                     .children((cut && more(&self.access_scroll)).then(|| fade(&t, "model-menu-more-fade:access"))),
             );
@@ -1609,7 +1624,7 @@ impl Render for ModelMenu {
             let row = if alone { row.justify_center() } else if actions.len() > 1 { row.justify_between() } else { row.justify_end() };
             div().flex_none().child(rule_h(cx)).child(row.children(els))
         });
-        let pop = self.access_popover(&providers, h, cx);
+        let pop = self.access_popover(&providers, h, window, cx);
         let zone = format!("model-menu-zone:{}", self.zone.word());
         div()
             .relative()

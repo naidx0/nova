@@ -239,8 +239,8 @@ fn chosen_mode(cx: &App) -> Option<Mode> {
             }
         }
     }
-    let path = agent_settings(cx);
-    path.exists().then(|| nova_data::sequence_core::router::load(&path).permission)
+    // `router` alone says whether the person never chose: an entry that is there but cannot be read asks.
+    nova_data::sequence_core::router::saved_mode(&agent_settings(cx))
 }
 
 fn agent_settings(cx: &App) -> std::path::PathBuf {
@@ -2286,6 +2286,41 @@ mod tests {
             nova_kit::theme::init(cx);
             nova_kit::controls::text_area::bind_keys(cx);
         });
+    }
+
+    /// A profile that never chose (no agent settings file, nothing saved for every chat) runs on Full access, the mode its
+    /// Settings shows: a chat's turns and the approval hub's own default (a fork, Ship, a sandbox's setup) both start
+    /// there. They started on Auto under a Settings row that said Full access.
+    #[gpui::test]
+    fn a_profile_that_never_chose_runs_on_full_access(cx: &mut TestAppContext) {
+        use nova_data::sequence_core::approval::Mode;
+        init(cx);
+        cx.update(|cx| nova_data::install(nova_data::testing::boot_temp("never-chose"), cx));
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let data = cx.update(|cx| cx.global::<nova_data::Data>().paths.data.clone());
+        assert!(!data.join("agent-settings.json").exists(), "control: nothing saved");
+        assert_eq!(api.store.lock().unwrap().app_settings_explicit_permission(None), None, "control: nothing chosen");
+        assert_eq!(cx.update(|cx| mode(cx)), Mode::Skip, "a chat's turns");
+        assert_eq!(api.hub.mode(), Mode::Skip, "the hub's default");
+    }
+
+    /// A settings entry that is there but cannot be read (a dangling symlink a dotfiles tool left) is not "never chose":
+    /// a coding thread's, New's and a chat's turns all ask, as the hub does. Controls: no entry is Full access, and a
+    /// saved Auto is Auto, for both.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn a_settings_entry_that_cannot_be_read_asks_in_every_box(cx: &mut TestAppContext) {
+        use nova_data::sequence_core::approval::Mode;
+        init(cx);
+        cx.update(|cx| nova_data::install(nova_data::testing::boot_temp("unreadable-entry"), cx));
+        let file = cx.update(|cx| cx.global::<nova_data::Data>().paths.data.join("agent-settings.json"));
+        let both = |cx: &mut TestAppContext| cx.update(|cx| (box_mode(cx), mode(cx)));
+        assert_eq!(both(cx), (Mode::Skip, Mode::Skip), "control: no entry is Full access");
+        std::os::unix::fs::symlink(file.with_extension("gone"), &file).unwrap();
+        assert_eq!(both(cx), (Mode::Ask, Mode::Ask), "a dangling symlink asks");
+        std::fs::remove_file(&file).unwrap();
+        std::fs::write(&file, r#"{"permission":"auto"}"#).unwrap();
+        assert_eq!(both(cx), (Mode::Auto, Mode::Auto), "control: a saved Auto");
     }
 
     /// Rewritten (there is no plan mode, so a Plan control had no reason to be there): a

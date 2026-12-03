@@ -414,9 +414,6 @@ pub struct ThreadView {
     pub(crate) switch_pop: Option<usize>,
     /// Where the thread's rows draw, under its header: a handoff's popover keeps inside it.
     pub(crate) switch_area: nova_kit::overlays::AnchorSlot,
-    /// Whether the chat box asks for access ([`super::access_strip`]): read once when typing starts, `None` while the
-    /// box is empty.
-    access_ask: Option<bool>,
     /// The live turn's stream (T10): a settled run shows what had arrived and was not shown yet.
     pub(crate) flow: Option<std::rc::Rc<super::turn::Flow>>,
     /// The live turn's clock: one wake a second while the turn runs ([`Self::tick_run`]), none at rest.
@@ -997,7 +994,6 @@ impl ThreadView {
             switch_anchors: Default::default(),
             switch_pop: None,
             switch_area: Default::default(),
-            access_ask: None,
             flow: None,
             run_clock: None,
             run_from: None,
@@ -1155,7 +1151,6 @@ impl ThreadView {
                 }
             }
         }
-        self.access_ask = None;
         cx.notify();
     }
 
@@ -1370,51 +1365,6 @@ impl ThreadView {
         self.turn.is_running() || self.thinking_ix().is_some()
     }
 
-    /// Whether the chat box asks for access now, as soon as the person starts typing in it: words are in the box, no
-    /// turn runs, and the thread's turns would stop to ask.
-    fn access_question(&mut self, cx: &App) -> bool {
-        if self.composer.read(cx).area.read(cx).is_empty() {
-            self.access_ask = None;
-            return false;
-        }
-        let ask = match self.access_ask {
-            Some(a) => a,
-            None => *self.access_ask.insert(self.asks_for_access(cx)),
-        };
-        ask && !self.running()
-    }
-
-    /// A Pilot's chat or a coding thread that has not answered the access question, whose turns would not run in
-    /// full access; never the first run, a demo, a group or an imported session, nor a read-only Pilot.
-    fn asks_for_access(&self, cx: &App) -> bool {
-        use nova_data::sequence_core::{approval::Mode, pilots::Permission};
-        let Some(r) = self.model.real.as_ref().filter(|r| !r.imported && r.group.is_none()) else { return false };
-        let Some(id) = r.thread_id.filter(|_| !self.setup && self.model.kind == Kind::Dm && !super::demo::is(&self.model)) else { return false };
-        let Some(api) = nova_data::api(cx) else { return false };
-        let mode = super::turn::mode(cx);
-        let Ok(s) = api.store.lock() else { return false };
-        if s.thread_access(id).is_some() {
-            return false;
-        }
-        let mate = r.teammate.as_deref().and_then(|t| s.teammate(t).ok().flatten());
-        if mate.as_ref().is_some_and(|m| m.pilot.permission == Some(Permission::ReadOnly)) {
-            return false;
-        }
-        nova_data::seq_shell::turn::thread_turn_mode(&s, id, &r.agent, mode, mate.as_ref()) != Mode::Skip
-    }
-
-    /// The access question's answer, kept for the thread: its next turns start with it.
-    pub(crate) fn answer_access(&mut self, full: bool, cx: &mut Context<Self>) {
-        if let (Some(api), Some(id)) = (nova_data::api(cx), self.real_thread()) {
-            let saved = api.store.lock().map_err(|e| e.to_string()).and_then(|s| s.set_thread_access(id, full).map_err(|e| e.message));
-            if let Err(e) = saved {
-                nova_kit::overlays::toast(nova_kit::overlays::Toast::error(e), cx);
-            }
-        }
-        self.access_ask = Some(false);
-        cx.notify();
-    }
-
     /// Nothing in flight: no turn, no run followed, no draft waiting to be kept. The chat store may let it go.
     pub(super) fn at_rest(&self) -> bool {
         !self.running() && self.live.is_none() && !self.following && self.draft_write.is_none()
@@ -1453,11 +1403,6 @@ impl ThreadView {
             if attachments.is_empty() && !text.contains("[[file:") && self.answer_from_box(ix, text.trim(), cx) {
                 return;
             }
-        }
-        // Sent past the access question: the turn runs as it is, and the question is answered (keep asking), not asked
-        // again.
-        if matches!(ev, ComposerEvent::Send { .. }) && self.access_ask == Some(true) && !self.running() {
-            self.answer_access(false, cx);
         }
         if self.model.real.is_some() {
             use super::turn::GoalOp;
@@ -3712,7 +3657,6 @@ impl Render for ThreadView {
             self.reread_start_model(cx);
         }
         self.setup = first_run_live;
-        let access = self.access_question(cx);
         // Audit r2 #54: the rows end over the goal tray at rest; opened (and while it moves) it rises over them, so the
         // thread never moves.
         let tray_rest = self.shown_goal().map(|g| tray::visible_height(&g, false, self.bare_tray(&g), false));
@@ -3918,7 +3862,6 @@ impl Render for ThreadView {
                                         .as_ref()
                                         .map(|q| super::reactions::reply_bar(q, cx.entity(), window, cx)),
                                 )
-                                .children(access.then(|| super::access_strip(cx.entity(), cx)))
                                 .children(super::connect_strip(&self.model, cx))
                                 .children(
                                     self.failover_note

@@ -2237,30 +2237,6 @@ pub(crate) fn too_long_strip(excess: usize, cx: &App) -> AnyElement {
     .into_any_element()
 }
 
-/// The access question on the chat box as the person starts typing (it asks for access when the
-/// person starts typing, where it once asked mid-turn). Full access gives this chat's turns full access before
-/// they run; Keep asking leaves them as they are. Either answer is kept for the thread.
-pub(crate) fn access_strip(view: gpui::Entity<ThreadView>, cx: &App) -> AnyElement {
-    let (keep_v, full_v) = (view.clone(), view);
-    let keep = Button::new("access-keep", nova_kit::controls::ButtonKind::Text)
-        .label("Keep asking")
-        .pill()
-        .on_shelf()
-        .on_click(move |_, _, cx| keep_v.update(cx, |v, cx| v.answer_access(false, cx)));
-    let full = Button::primary("access-full", crate::pages::settings::data::FULL_ACCESS_WORD)
-        .pill()
-        .on_click(move |_, _, cx| full_v.update(cx, |v, cx| v.answer_access(true, cx)));
-    let actions = notice_actions()
-        .child(div().debug_selector(|| "access-keep".into()).child(keep))
-        .child(div().debug_selector(|| "access-full".into()).child(full));
-    notice("zap", ACCESS_LINE, "access-line", actions, cx)
-        .debug_selector(|| "access-strip".into())
-        .into_any_element()
-}
-
-/// The access question's line.
-pub(crate) const ACCESS_LINE: &str = "Give full access for this chat, so it never stops to ask?";
-
 /// Whether the thread draws the notice above its composer: always on the demo, else once the check found no agent.
 pub(crate) fn strip_shown(m: &ThreadModel, cx: &mut App) -> bool {
     demo::is(m) || !crate::pages::settings::clis::any_ready(cx).unwrap_or(true)
