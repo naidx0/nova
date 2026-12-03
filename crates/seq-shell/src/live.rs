@@ -11424,6 +11424,8 @@ mod tests {
             .unwrap()
             .add_message(thread, "agent", "text", "legacy")
             .unwrap();
+        // Changed with the one-reply rule: the row with no run ends run-a's reply, so its two pieces are folded into
+        // one row as its own end would have folded them. The run keeps its prompt and that row, never the other.
         assert_eq!(
             store
                 .lock()
@@ -11432,7 +11434,7 @@ mod tests {
                 .unwrap()
                 .messages
                 .len(),
-            3
+            2
         );
     }
 
