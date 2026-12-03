@@ -747,7 +747,8 @@ mod tests {
         );
         let v = serde_json::to_value(view(s, false)).unwrap();
         assert_eq!(v["saved"], false);
-        assert_eq!(v["permission"], "auto");
+        // Changed contract (one starting mode): settings never saved start on Full access, was Auto.
+        assert_eq!(v["permission"], "skip");
         assert_eq!(v["auto_mode"], "saves");
         assert_eq!(v["table"]["saves"]["basic"]["provider"], "codex");
         assert_eq!(v["effective"]["saves"]["basic"][0]["provider"], "codex");
@@ -1256,5 +1257,8 @@ mod registry_tests {
         assert_eq!(run(&["bo"]), FALLBACK_MODE, "a friend's prompt");
         assert_eq!(run(&["ana", "bo"]), FALLBACK_MODE, "a chain with the owner and a friend");
         assert_eq!(run(&["ana"]), saved, "control: the owner's own prompt runs at the saved mode");
+        // A routine of a plain agent, which nobody is at, keeps Ask whatever the saved mode is.
+        let routine = crate::turn::automation_turn(1, "tidy".into(), "claude".into(), None, None);
+        assert_eq!((routine.mode, routine.unattended), (sequence_core::approval::Mode::Ask, true));
     }
 }
