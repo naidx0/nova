@@ -1,9 +1,9 @@
-# context-handoff: a turn on Claude, then the picker on Gemini CLI (the fake ACP agent). The box says the handoff before
-# the send; the send draws one "Context handoff" divider over the message, Gemini answers, and a press on the divider
+# context-handoff: a turn on Claude, then the picker on Antigravity (the fake ACP agent). The box says the handoff before
+# the send; the send draws one "Context handoff" divider over the message, Antigravity answers, and a press on the divider
 # opens what was handed. Light and dark, then the smallest window.
-# Seed: Claude and Gemini CLI signed in (the world links the fake ACP agent as gemini).
+# Seed: Claude and Antigravity connected (the world links the fake ACP agent as agy; it offers Fast 1 and Deep 2).
 connect claude
-connect gemini
+connect antigravity
 wait 1500
 theme light
 click nav-slot-0
@@ -14,22 +14,23 @@ type make the signup form keep the email when the password is wrong
 send
 wait 12000
 shot 01-claude-turn-light
-# The action: the picker moves to Gemini CLI; the box says what the send will do.
-click composer-t1-model
+# The action: the picker moves to Antigravity; the box says what the send will do.
+click composer-new-model
 wait model-menu
-type gemini
+click model-menu-tab-Antigravity
+wait model-menu-row-Deep 2
 wait 300
 shot 02-picker-light
-key enter
+click model-menu-row-Deep 2
 wait switch-hint
 wait 300
 shot 03-hint-light
-click composer-t1-box
+click composer-new-box
 type explain what the reset settings do
 send
 wait 300
 shot 04-sent-light
-# The result: the divider over the message, Gemini's answer, in both themes.
+# The result: the divider over the message, Antigravity's answer, in both themes.
 wait 9000
 shot 05-handed-light
 theme dark

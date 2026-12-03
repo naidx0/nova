@@ -25,17 +25,17 @@ test("the app is given a neutral computer name, never this one's", () => {
   fs.rmSync(base, { recursive: true, force: true });
 });
 
-test("the world runs the fake ACP agent as Gemini CLI, signed in by an empty marker, so the picker can hand a thread to it", () => {
+test("the world runs the fake ACP agent as Antigravity, so the picker can hand a thread to it", () => {
   const base = tmp("acp");
   const run = { world: path.join(base, "world"), evidence: path.join(base, "evidence") };
   const script = path.join(base, "script.txt");
   fs.writeFileSync(script, "quit\n");
-  vn.makeWorld(run, { env: [] }, script);
-  const bin = path.join(run.world, "bin", process.platform === "win32" ? "gemini.cmd" : "gemini");
-  assert.ok(fs.existsSync(bin), "gemini is on the world's PATH");
+  const env = vn.makeWorld(run, { env: [] }, script);
+  const bin = path.join(run.world, "bin", process.platform === "win32" ? "agy.cmd" : "agy");
+  assert.ok(fs.existsSync(bin), "agy is on the world's PATH");
   const target = process.platform === "win32" ? fs.readFileSync(bin, "utf8") : fs.readlinkSync(bin);
   assert.match(target, /fake-acp/, "and it is the fake ACP agent");
-  assert.equal(fs.readFileSync(path.join(run.world, "home", ".gemini", "oauth_creds.json"), "utf8"), "", "signed in by the file's existence, no token in it");
+  assert.equal(env.FAKE_ACP_MODELS, "1", "it offers its models, as an ACP agent does, so the picker has a row to pick");
   fs.rmSync(base, { recursive: true, force: true });
 });
 

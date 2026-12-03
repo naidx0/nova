@@ -50,7 +50,8 @@ node .claude/skills/verify-nova/verify-nova.mjs launch .claude/skills/verify-nov
 ```
 
 - Makes `<root>/ct-1/world/` (`<root>` is `$VERIFY_NOVA_ROOT`, else `target/verify-nova/`): `bin/` with the fake
-  `claude` and `codex` from `tests/fixtures/fake-bins/` (a `.cmd` wrapper on Windows, a symlink elsewhere), `home/`
+  `claude` and `codex` from `tests/fixtures/fake-bins/` and the fake ACP agent as `agy` (Antigravity) (a `.cmd` wrapper
+  on Windows, a symlink elsewhere), `home/`
   where both fakes read as signed in (an empty `.signed-in` file, no token), `data/ui-settings.json` with
   `{"onboarded":true}` (pass `--first-run` to start at the first-run screens instead), `Studio/` (a sample project
   folder) and `tmp/`.
@@ -96,7 +97,7 @@ A script is one step a line (`#` lines are comments). The full list is the doc c
 
 | Step | What it does |
 |---|---|
-| `connect claude` | an agent account added with its own sign-in, as Settings > Providers does |
+| `connect claude` | an agent account added with its own sign-in and its models asked for, as Settings > Providers does |
 | `pilot Ada` / `pilot Bo ask_first` | a Claude Pilot (Full access, or `ask_first`, `act_then_tell`, `read_only`) and its DM opened |
 | `work <pilot id> <prompt>` | that Pilot works on the prompt in its own chat; what it asks waits in Needs you |
 | `channel <name> <pilot id>` | a channel with you and that Pilot, opened |

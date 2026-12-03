@@ -31,8 +31,8 @@ const FAKES = path.join(REPO, "tests", "fixtures", "fake-bins");
 // [command, server file]: on the run's PATH, so Add MCP server can name them (fake-gmail-mcp: a made-up mailbox).
 const FAKE_SERVERS = [["fake-gmail-mcp", "gmail.mjs"]];
 const CLIS = ["claude", "codex"];
-// [command, fake, the file whose existence reads as signed in]: an ACP agent the picker offers (Gemini CLI).
-const ACP = [["gemini", "fake-acp", "oauth_creds.json"]];
+// [command, fake]: an ACP agent the picker offers (Antigravity, the Google entry; Gemini CLI is never listed).
+const ACP = [["agy", "fake-acp"]];
 // The words a run's chat answers with while the fakes in this checkout have no shot mode (FAKE_SHOT): their default
 // answer echoes the whole prompt and the fake's config folder, which no screenshot should show.
 const NEUTRAL_REPLY = "Done. The header now stays put when the page scrolls, and the tests pass.";
@@ -152,11 +152,7 @@ export function makeWorld(run, o, script) {
     else fs.symlinkSync(fake, path.join(world, "bin", c));
   };
   for (const c of CLIS) link(c, path.join(FAKES, `fake-${c}`));
-  for (const [c, fake, marker] of ACP) {
-    link(c, path.join(FAKES, fake));
-    fs.mkdirSync(path.join(world, "home", `.${c}`), { recursive: true });
-    fs.writeFileSync(path.join(world, "home", `.${c}`, marker), "");
-  }
+  for (const [c, fake] of ACP) link(c, path.join(FAKES, fake));
   // The fake MCP servers a journey adds on Tools by command name (tests/fixtures/fake-mcp), run by this node.
   for (const [name, file] of FAKE_SERVERS) {
     const js = path.join(REPO, "tests", "fixtures", "fake-mcp", file);
@@ -182,6 +178,8 @@ export function makeWorld(run, o, script) {
     SEQUENCE_SCRIPT: path.join(evidence, "script.txt"), SEQUENCE_SCRIPT_OUT: path.join(evidence, "shots"),
     NOVA_CRASH_DIR: path.join(evidence, "crash"),
     FAKE_SHOT: "1",
+    // The fake ACP agent offers its models in `session/new`, as an ACP agent does: the picker lists them once asked.
+    FAKE_ACP_MODELS: "1",
     // One line per agent session the app started, with its argv (`--model`, `--resume`): which model a turn ran on.
     FAKE_SPAWN_LOG: path.join(evidence, "spawns.jsonl"),
     COMPUTERNAME: DEVICE_NAME,
