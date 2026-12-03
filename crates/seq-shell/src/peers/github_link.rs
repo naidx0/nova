@@ -384,6 +384,74 @@ pub fn store(api: &dyn GhApi, token: &str, remote: &mut Remote) -> Result<(), St
     Ok(())
 }
 
+/// Where a computer keeps the computers its account linked that its person has not been told of yet.
+const JOINED: &str = "account_joined";
+
+/// A computer the person's GitHub account linked to this one, not yet told: the app says so once, with Remove.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Joined {
+    pub key: String,
+    pub name: String,
+}
+
+fn untold(m: &Machine) -> Vec<KeyId> {
+    m.db.get(JOINED).ok().flatten().unwrap_or_default()
+}
+
+/// A computer removed before its person was told is not kept: it may link again later by a typed code.
+fn prune_joined(m: &mut Machine) {
+    let keys = untold(m);
+    let kept: Vec<KeyId> = (keys.iter().copied())
+        .filter(|k| m.is_linked(&k.to_hex()))
+        .collect();
+    if kept.len() != keys.len() {
+        let _ = m.save(JOINED, &kept);
+    }
+}
+
+/// The account linked `key` here: kept until the person is told.
+fn note_joined(m: &mut Machine, key: KeyId) {
+    let mut keys = untold(m);
+    if !keys.contains(&key) {
+        keys.push(key);
+        let _ = m.save(JOINED, &keys);
+        m.emit("devices://changed", json!({}));
+    }
+}
+
+/// The computers the account linked here that the person has not been told of, while they stay linked.
+pub fn joined(m: &Machine) -> Vec<Joined> {
+    let rows = m.device_list().devices;
+    (untold(m).iter())
+        .filter_map(|k| rows.iter().find(|d| !d.this && d.key == k.to_hex()))
+        .map(|d| Joined {
+            key: d.key.clone(),
+            name: d.name.clone(),
+        })
+        .collect()
+}
+
+/// The person was told that `key` joined: it is not said again.
+pub fn joined_seen(m: &mut Machine, key: &str) -> R<()> {
+    let mut keys = untold(m);
+    keys.retain(|k| k.to_hex() != key);
+    m.save(JOINED, &keys)
+}
+
+impl crate::Api {
+    /// The computers the person's GitHub account linked to this one that the person has not been told of yet.
+    pub fn devices_joined(&self) -> Vec<Joined> {
+        (self.peers())
+            .and_then(|p| p.with_quiet(|m| Ok(joined(m))))
+            .unwrap_or_default()
+    }
+
+    /// The person was told that the computer `key` joined.
+    pub fn devices_joined_seen(&self, key: String) -> R<()> {
+        self.peers()?.with(|m| joined_seen(m, &key))
+    }
+}
+
 /// A redeem on its way: the code, the listed computer that left it, and whether this is the join (else the preview).
 struct Pending {
     code: String,
@@ -406,6 +474,7 @@ impl Linker {
     /// computers, leaves codes for listed computers this one hosts and redeems the codes left for it. `true` when the
     /// board changed and should be written back.
     pub fn step(&mut self, m: &mut Machine, board: &mut Board, now: i64) -> R<bool> {
+        prune_joined(m);
         let me = m.key();
         let me_hex = me.to_hex();
         let linked = m.social.devices().len();
@@ -471,6 +540,7 @@ impl Linker {
         for (id, key) in asks {
             if m.approve_join_as(&id, true, None, now).is_ok() {
                 m.mark_account_link(key);
+                note_joined(m, key);
             }
         }
         // The joiner's yes for the listed computer whose yes it holds.
@@ -481,6 +551,7 @@ impl Linker {
         for key in held {
             if m.confirm_pairing(&key.to_hex(), true, now).is_ok() {
                 m.mark_account_link(key);
+                note_joined(m, key);
             }
         }
         // A code for each listed computer not linked yet, left by the side that hosts the link: the one with more
@@ -1076,6 +1147,62 @@ mod tests {
             "a typed code is not the account"
         );
         assert!(!rows[0].account, "this computer's own row");
+    }
+
+    /// When the account links two computers, each one says so once: the other is listed as joined until its person
+    /// has been told, a later round does not list it again, and a removed one is not listed. Nothing is listed before
+    /// a link.
+    #[test]
+    fn each_computer_the_account_links_is_told_once() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_home", "octo"), ("tok_laptop", "octo")]);
+        let mut w = World::new(
+            &net,
+            &[
+                ("Home PC", Some("tok_home")),
+                ("Rae's laptop", Some("tok_laptop")),
+            ],
+        );
+        w.round(&gh, &[]);
+        assert!(
+            joined(&w.m[0]).is_empty() && joined(&w.m[1]).is_empty(),
+            "control: nothing before a link"
+        );
+        for _ in 0..2000 {
+            if w.linked(0, 1) && w.linked(1, 0) {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert!(w.linked(0, 1) && w.linked(1, 0), "linked");
+        let names = |m: &Machine| joined(m).into_iter().map(|j| j.name).collect::<Vec<_>>();
+        assert_eq!(
+            names(&w.m[0]),
+            ["Rae's laptop"],
+            "the home PC says the laptop joined"
+        );
+        assert_eq!(
+            names(&w.m[1]),
+            ["Home PC"],
+            "and the laptop says the home PC did"
+        );
+        let laptop = w.m[1].key().to_hex();
+        assert_eq!(joined(&w.m[0])[0].key, laptop);
+        joined_seen(&mut w.m[0], &laptop).unwrap();
+        w.round(&gh, &[]);
+        assert!(joined(&w.m[0]).is_empty(), "said once");
+        let home = w.m[0].key().to_hex();
+        let now = w.now;
+        w.m[1].unlink(&home, now).unwrap();
+        assert!(
+            joined(&w.m[1]).is_empty(),
+            "a removed computer is not listed"
+        );
+        w.round(&gh, &[]);
+        assert!(
+            untold(&w.m[1]).is_empty(),
+            "nor kept, should it link again by a typed code"
+        );
     }
 
     /// A device code read from the account's list by a computer the account does not list (a leaked gist address)
