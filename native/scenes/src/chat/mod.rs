@@ -1015,6 +1015,7 @@ fn apply(m: Moment, view: &Entity<ThreadView>, cx: &mut App) {
         }
         if matches!(m, Handoff201g | HandoffOpen201go | HandoffFailed201gf | HandoffLive201gp) {
             switch::stage(m, v);
+            v.composer.update(cx, |c, _| c.config.model = "Gemini 3 Pro".into());
         }
         if matches!(m, RoomReports104g | RoomLive104w) {
             for (id, ms) in ROOM_RUNS {
