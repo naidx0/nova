@@ -689,7 +689,7 @@ fn an_invite_without_a_relay_says_it_was_not_sent() {
         ),
     ] {
         let o = run(&cmd).output().unwrap();
-        assert!(!o.status.success(), "{cmd:?} exits 1");
+        assert_eq!(o.status.code(), Some(1), "{cmd:?} exits 1");
         let e: Value = serde_json::from_slice(&o.stdout).unwrap();
         assert_eq!(e["error"]["code"], "not_sent", "{cmd:?}: {e}");
         assert_eq!(e["error"]["detail"]["reason"], "no_relay", "{cmd:?}: {e}");

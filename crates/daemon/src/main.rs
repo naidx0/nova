@@ -14,7 +14,7 @@
 //!   seqd gate-hook --project <dir> --gate <id> --event push|merge --branch <name> --sha <commit>
 //!   seqd demo delegation --bins <dir>          fake lead delegates to a fake sub-agent through seq-mcp
 //!   seqd connector-run --id <id> ... (-- <command> | --url <url>)   one of the person's MCP servers (connector.rs)
-//!   seqd members <init|invite|accept|list|invites|remove|agents> ...   D2 project members (loopback transport)
+//!   seqd members <init|invite|accept|list|invites|remove|agents> ...   D2 project members (invite needs --relay; accept also on this computer)
 //!   seqd session location <thread> [local|cloud]   where a session runs (cloud: coming_soon)
 //!   seqd chat <command> ['<json args>']        one chat back-end command (pilots, unread, goals, queue, /btw)
 //!   seqd home <command> ['<json args>']        one Home or Factory back-end command (overview, waiting, control, tickets)
