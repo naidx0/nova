@@ -1,7 +1,7 @@
 //! D: contacts vs project members vs AI teammates, access scope, and invites between two machines over the mailbox
 //! relay (two stores, two transports, one relay on 127.0.0.1). Fakes only; nothing leaves this machine.
 use sequence_core::memberrelay::{new_box, post_address, serve, RelayTransport};
-use sequence_core::members::{Loopback, MemberError, Role};
+use sequence_core::members::{Loopback, MemberError, NotSent, Role};
 use sequence_core::people::Envelope;
 use sequence_core::teammates::Teammate;
 use sequence_core::Store;
@@ -174,7 +174,7 @@ fn two_machines_invite_and_accept_over_the_relay() {
     // An invite to someone with no box fails and leaves no open code.
     assert!(matches!(
         ana.invite(&ana_net, "launch", "ana", "nobody", Role::Member),
-        Err(MemberError::Transport(_))
+        Err(MemberError::NotSent(NotSent::NotAContact))
     ));
     assert!(ana
         .invites("launch")
