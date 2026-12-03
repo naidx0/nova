@@ -648,31 +648,46 @@ pub(crate) fn joined_line(name: &str) -> String {
     format!("{name} linked through your GitHub account")
 }
 
-/// Says once each computer the person's GitHub account linked to this one, in a notice that waits to be read, with
-/// Remove. The app calls it at launch and on `devices://changed`.
+/// The start of a computer's key under its notice, so two computers of one name are told apart.
+fn joined_detail(key: &str) -> String {
+    super::people::short_key(&nova_data::peers::fingerprint(key))
+}
+
+/// Says each computer the person's GitHub account linked to this one, wherever the app is, in a notice that waits to be
+/// read, with Remove. The record stays until the person reads the notice (a click on it, or Remove): one not read when
+/// the app quits is said again at the next launch, and one on screen is not said twice. The app calls it at launch, when
+/// the node starts and on `devices://changed`.
 pub(crate) fn tell_joined(cx: &mut App) {
     let Some(api) = nova_data::api(cx) else { return };
+    let showing = overlays::layer(cx).read(cx).toast_texts_with_details();
     for j in api.devices_joined() {
+        let detail = joined_detail(&j.key);
+        if showing.iter().any(|t| *t == format!("{}\n{detail}", joined_line(&j.name))) {
+            continue;
+        }
         let (key, a) = (j.key.clone(), api.clone());
         let remove = move |_: &mut Window, cx: &mut App| {
             if let Err(e) = a.devices_remove(key.clone()) {
                 overlays::toast(Toast::error(e), cx);
             }
         };
-        say_joined(&j.name, remove, cx);
-        let _ = api.devices_joined_seen(j.key);
+        let (key, a) = (j.key, api.clone());
+        let read = move |_: &mut Window, _: &mut App| {
+            let _ = a.devices_joined_seen(key.clone());
+        };
+        say_joined(&j.name, detail, remove, read, cx);
     }
 }
 
-/// The notice for one computer the account linked here; `remove` unlinks it.
-fn say_joined(name: &str, remove: impl Fn(&mut Window, &mut App) + 'static, cx: &mut App) {
-    overlays::toast(Toast::info(joined_line(name)).ttl(None).action("Remove", None, remove), cx);
+/// The notice for one computer the account linked here: `remove` unlinks it, `read` marks it told.
+fn say_joined(name: &str, detail: String, remove: impl Fn(&mut Window, &mut App) + 'static, read: impl Fn(&mut Window, &mut App) + 'static, cx: &mut App) {
+    overlays::toast(Toast::info(joined_line(name)).detail(detail).action("Remove", None, remove).until_read(read), cx);
 }
 
 /// The scenes' notice for the sample's second computer, linked through the account.
 pub fn sample_joined(cx: &mut App) {
     let name = super::data::devices().get(1).map(|d| d.name.clone()).unwrap_or_default();
-    say_joined(&name, |_, _| {}, cx);
+    say_joined(&name, joined_detail(&"a1".repeat(32)), |_, _| {}, |_, _| {}, cx);
 }
 
 fn show_code(api: &Arc<Api>, c: PairCode, server: bool, cx: &mut App) {

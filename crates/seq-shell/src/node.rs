@@ -66,9 +66,11 @@ pub fn link_step(
     now: i64,
 ) -> R<()> {
     for j in crate::peers::github_link::joined(m) {
-        let _ = writeln!(out, "Linked {} through your GitHub account.", j.name);
-        crate::peers::github_link::joined_seen(m, &j.key)?;
-        l.said_linked = true;
+        // Told only once the line is written: one a closed or full terminal never took is said at the next step.
+        if writeln!(out, "Linked {} through your GitHub account.", j.name).is_ok() {
+            crate::peers::github_link::joined_seen(m, &j.key)?;
+            l.said_linked = true;
+        }
     }
     let list = m.device_list();
     if let (Some(req), Some(a)) = (l.asking.clone(), answer.clone()) {

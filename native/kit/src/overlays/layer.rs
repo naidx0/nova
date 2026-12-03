@@ -359,7 +359,8 @@ impl OverlayLayer {
         self.toasts.raised(text)
     }
 
-    /// Every toast's title and detail, one leaving too ([`ToastStack::texts_with_details`]; tests).
+    /// Every toast's title and detail, one leaving too ([`ToastStack::texts_with_details`]; tests, and a notice that is
+    /// said once while it shows).
     pub fn toast_texts_with_details(&self) -> Vec<SharedString> {
         self.toasts.texts_with_details()
     }
