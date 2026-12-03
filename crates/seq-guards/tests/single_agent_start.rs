@@ -578,6 +578,47 @@ fn pin_misses(file: &str, source: &str) -> Vec<String> {
     out
 }
 
+/// What starts a run on the hub: a function that sets a run's mode.
+const RUN_START: &str = ".set_run_mode(";
+/// The functions that set a run's mode and pin no workspace, each with why the run is in no thread's workspace.
+/// Shrink only; a new run start calls `pin_workspace`.
+const UNPINNED: &[(&str, &str, &str)] = &[
+    // A sandbox's setup script, run from Settings for this computer: it belongs to no thread, so to no thread's
+    // workspace; it is judged as the person's own call in their saved mode, in the sandbox's folder.
+    ("crates/seq-shell/src/home.rs", "sandbox_setup", "no thread"),
+    // The Gmail import's probe of the mail connector, started from Settings: it belongs to no thread, and the grant
+    // the person's yes gave holds it to the reads they agreed to.
+    ("crates/seq-shell/src/gmail_import.rs", "open", "no thread"),
+];
+
+/// Test code by its file: a `tests/` folder, a `tests.rs` or a `*_tests.rs` (each reached through `#[cfg(test)] mod`).
+fn test_file(rel: &str) -> bool {
+    rel.contains("/tests/") || rel.ends_with("/tests.rs") || rel.ends_with("_tests.rs")
+}
+
+/// Each product function in `source` that sets a run's mode ([`RUN_START`]) and does not call `pin_workspace`, as
+/// `file:function`, leaving out [`UNPINNED`].
+fn unpinned_starts(file: &str, source: &str) -> Vec<String> {
+    let code = product_code(source);
+    let fns = function_bodies(&code);
+    let mut out: Vec<String> = vec![];
+    for (at, _) in code.match_indices(RUN_START) {
+        let Some(f) = function_at(&fns, at) else {
+            out.push(format!("{file}:"));
+            continue;
+        };
+        let body = &code[f.start..f.end];
+        let known = UNPINNED
+            .iter()
+            .any(|(uf, un, _)| *uf == file && *un == f.name);
+        let entry = format!("{file}:{}", f.name);
+        if !body.contains(WS_DOOR_CALL) && !known && !out.contains(&entry) {
+            out.push(entry);
+        }
+    }
+    out
+}
+
 #[test]
 fn a_run_start_pins_its_workspace_through_one_function() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -586,7 +627,7 @@ fn a_run_start_pins_its_workspace_through_one_function() {
         rust_files(&entry.path().join("src"), &mut files);
     }
     rust_files(&root.join("native"), &mut files);
-    let (mut misses, mut callers) = (vec![], vec![]);
+    let (mut misses, mut callers, mut unpinned) = (vec![], vec![], vec![]);
     for f in &files {
         let rel = f
             .strip_prefix(&root)
@@ -595,6 +636,9 @@ fn a_run_start_pins_its_workspace_through_one_function() {
             .replace('\\', "/");
         let source = std::fs::read_to_string(f).unwrap();
         misses.extend(pin_misses(&rel, &source));
+        if !test_file(&rel) {
+            unpinned.extend(unpinned_starts(&rel, &source));
+        }
         let code = product_code(&source);
         let fns = function_bodies(&code);
         for (at, _) in code.match_indices(WS_DOOR_CALL) {
@@ -608,6 +652,11 @@ fn a_run_start_pins_its_workspace_through_one_function() {
         misses,
         Vec::<String>::new(),
         "a run start pins a workspace's policy or access itself: call sequence_core::workspace_rules::pin_workspace"
+    );
+    assert_eq!(
+        unpinned,
+        Vec::<String>::new(),
+        "a run start sets a mode and pins no workspace: call sequence_core::workspace_rules::pin_workspace after the mode"
     );
     // The scan reached every run start this lane wired (derived from the source, so a new start is counted too).
     for start in [
@@ -650,4 +699,43 @@ mod tests {
         2,
         "the door's name in another file is no door"
     );
+}
+
+/// The planted control for run starts: a function that sets a mode and pins nothing is found, once; one that pins, one
+/// on [`UNPINNED`], a definition and a test module are not; and a test file is told apart from product code.
+#[test]
+fn the_start_scan_finds_a_planted_start_that_pins_nothing() {
+    let planted = r#"
+fn bare_start() {
+    hub.set_run_mode(&run, mode);
+    hub.set_run_mode(&other, mode);
+}
+fn pinned_start() {
+    hub.set_run_mode(&run, mode);
+    sequence_core::workspace_rules::pin_workspace(&hub, &s, tid, &run);
+}
+pub fn set_run_mode(&self, run: &str, mode: Mode) {}
+fn sandbox_setup() {
+    self.hub.set_run_mode(&run, mode);
+}
+#[cfg(test)]
+mod tests {
+    fn t() { hub.set_run_mode("r", Mode::Skip); }
+}
+"#;
+    assert_eq!(
+        unpinned_starts("crates/seq-shell/src/home.rs", planted),
+        ["crates/seq-shell/src/home.rs:bare_start".to_string()]
+    );
+    assert_eq!(
+        unpinned_starts("crates/seq-shell/src/other.rs", planted),
+        [
+            "crates/seq-shell/src/other.rs:bare_start".to_string(),
+            "crates/seq-shell/src/other.rs:sandbox_setup".to_string()
+        ],
+        "a listed name in another file is not listed"
+    );
+    assert!(test_file("crates/seq-shell/src/live/tests/rev1259.rs"));
+    assert!(test_file("crates/core/src/connectors_rev1259_tests.rs"));
+    assert!(!test_file("crates/seq-shell/src/live.rs"));
 }
