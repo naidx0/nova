@@ -204,6 +204,42 @@ fn a_note_remembered_on_one_computer_appears_on_the_other_on_events_only() {
     assert!(kept.heads.get(&b.device()).is_some_and(|h| !h.is_empty()));
 }
 
+/// A thread made on one computer is held on the other with the key of the computer that owns it, as the circle names
+/// that computer's device.
+#[test]
+fn a_thread_from_the_other_computer_keeps_that_computers_key() {
+    let net = MemNetwork::new();
+    let (a, b) = (Pc::new("own-a", mem(&net)), Pc::new("own-b", mem(&net)));
+    circle(&[&a, &b]);
+    {
+        let s = a.store.lock().unwrap();
+        let t = s.create_thread("Fix the build", "claude", None).unwrap();
+        s.add_message(t, "user", "text", "fix it").unwrap();
+    }
+    let ha = spawn(a.store.clone(), a.heard.clone(), a.peers.clone()).unwrap();
+    let hb = spawn(b.store.clone(), b.heard.clone(), b.peers.clone()).unwrap();
+    let owner = || {
+        let s = b.store.lock().unwrap();
+        let copy = s
+            .threads()
+            .unwrap()
+            .into_iter()
+            .find(|t| t.title == "Fix the build")?;
+        s.thread_owner(copy.id).unwrap()
+    };
+    assert!(
+        wait(10, || owner().is_some()),
+        "{:?} {:?}",
+        ha.stats(),
+        hb.stats()
+    );
+    assert!(
+        wait(10, || owner().and_then(|o| o.key) == Some(a.key.to_hex())),
+        "{:?}",
+        owner()
+    );
+}
+
 #[test]
 fn a_computer_removed_from_the_circle_gets_no_more_notes() {
     let net = MemNetwork::new();

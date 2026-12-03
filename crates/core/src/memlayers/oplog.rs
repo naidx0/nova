@@ -308,7 +308,7 @@ BEGIN INSERT OR IGNORE INTO sync_threads_dirty(id) VALUES(NEW.id); END;
 CREATE TRIGGER IF NOT EXISTS threads_sync_changed
 AFTER UPDATE OF title, agent, kind, topic, settled_at, color, pinned, archived, parent_id ON threads
 BEGIN INSERT OR IGNORE INTO sync_threads_dirty(id) VALUES(NEW.id); END;
-CREATE TABLE IF NOT EXISTS sync_thread_owner(id INTEGER PRIMARY KEY, device TEXT NOT NULL, project TEXT);
+CREATE TABLE IF NOT EXISTS sync_thread_owner(id INTEGER PRIMARY KEY, device TEXT NOT NULL, project TEXT, key TEXT);
 CREATE TRIGGER IF NOT EXISTS threads_sync_gone AFTER DELETE ON threads
 BEGIN DELETE FROM sync_thread_owner WHERE id=OLD.id; DELETE FROM sync_threads_dirty WHERE id=OLD.id; END;
 CREATE TRIGGER IF NOT EXISTS messages_reply_uid AFTER INSERT ON messages
@@ -706,7 +706,8 @@ fn thread_fold(c: &rusqlite::Connection, uid: &str, body: &str) -> rusqlite::Res
         (None, Some(o)) if *o != device(c)? => {
             c.execute(
                 "INSERT INTO sync_thread_owner(id,device,project) VALUES(?1,?2,?3)
-                 ON CONFLICT(id) DO UPDATE SET device=excluded.device, project=excluded.project",
+                 ON CONFLICT(id) DO UPDATE SET device=excluded.device, project=excluded.project,
+                   key=CASE WHEN sync_thread_owner.device=excluded.device THEN sync_thread_owner.key END",
                 params![id, o, b.project],
             )?;
         }
@@ -1761,6 +1762,8 @@ pub struct ThreadOwner {
     pub device: String,
     /// The thread's project by its portable key ([`project_key`]), when it has one.
     pub project: Option<String>,
+    /// Its machine key (hex), as the device circle named `device` when the sync first saw it; kept after.
+    pub key: Option<String>,
 }
 
 impl Store {
@@ -1774,17 +1777,47 @@ impl Store {
     pub fn thread_owner(&self, id: i64) -> Result<Option<ThreadOwner>, String> {
         self.conn
             .query_row(
-                "SELECT device, project FROM sync_thread_owner WHERE id=?1",
+                "SELECT device, project, key FROM sync_thread_owner WHERE id=?1",
                 [id],
                 |r| {
                     Ok(ThreadOwner {
                         device: r.get(0)?,
                         project: r.get(1)?,
+                        key: r.get(2)?,
                     })
                 },
             )
             .optional()
             .map_err(db)
+    }
+
+    /// Give each copy whose owner has no key yet the key `key_of` names for its device (the device circle's); how many
+    /// copies took one.
+    pub fn key_thread_owners(
+        &self,
+        key_of: impl Fn(&str) -> Option<String>,
+    ) -> Result<usize, String> {
+        let devices: Vec<String> = self
+            .conn
+            .prepare("SELECT DISTINCT device FROM sync_thread_owner WHERE key IS NULL")
+            .map_err(db)?
+            .query_map([], |r| r.get(0))
+            .map_err(db)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(db)?;
+        let mut keyed = 0;
+        for device in devices {
+            if let Some(key) = key_of(&device) {
+                keyed += self
+                    .conn
+                    .execute(
+                        "UPDATE sync_thread_owner SET key=?2 WHERE device=?1 AND key IS NULL",
+                        params![device, key],
+                    )
+                    .map_err(db)?;
+            }
+        }
+        Ok(keyed)
     }
 
     /// The portable id of a local `workspace`, `chat`, `pilot` or `thread` (its id), or the key of a `project` folder.

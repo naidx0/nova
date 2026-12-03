@@ -404,6 +404,44 @@ fn a_thread_from_the_other_computer_names_the_computer_that_owns_it_and_its_proj
     );
 }
 
+/// A copy of another computer's thread keeps that computer's key once the device circle names it: the key stays when
+/// the circle no longer names that device, and when the thread changes on either computer.
+#[test]
+fn a_copy_keeps_the_key_of_the_computer_that_owns_it() {
+    let pc = Store::memory_db().unwrap();
+    let mac = Store::memory_db().unwrap();
+    let pc_dev = pc.mem_device().unwrap();
+    let t = pc.create_thread("Fix the build", "claude", None).unwrap();
+    pc.add_message(t, "user", "text", "fix it").unwrap();
+    sync(&pc, &mac);
+    let copy = titled(&mac, "Fix the build");
+    let key = |s: &Store| s.thread_owner(copy).unwrap().and_then(|o| o.key);
+    assert_eq!(key(&mac), None, "not before the circle names it");
+    let circle = |d: &str| (d == pc_dev).then(|| "ab12".to_string());
+    assert_eq!(mac.key_thread_owners(circle).unwrap(), 1);
+    assert_eq!(key(&mac).as_deref(), Some("ab12"));
+    assert_eq!(mac.key_thread_owners(|_| None).unwrap(), 0);
+    assert_eq!(
+        key(&mac).as_deref(),
+        Some("ab12"),
+        "kept once the circle forgets the device"
+    );
+    mac.rename_thread(copy, "Fix the CI build").unwrap();
+    pc.add_message(t, "user", "text", "and the tests").unwrap();
+    sync(&mac, &pc);
+    sync(&pc, &mac);
+    assert_eq!(
+        key(&mac).as_deref(),
+        Some("ab12"),
+        "kept through changes on both"
+    );
+    assert_eq!(
+        pc.thread_owner(t).unwrap(),
+        None,
+        "the PC's own thread names no owner"
+    );
+}
+
 /// A Mac took the PC's threads before thread state travelled. A copy made from the PC's messages alone, and one the
 /// Mac held from then, are the PC's; the Mac logs no state of its own for them.
 #[test]

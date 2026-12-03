@@ -1187,6 +1187,13 @@ fn init(conn: &Connection) -> Result<()> {
     }
     // After the migration: its triggers name thread columns older stores gain there.
     conn.execute_batch(crate::memlayers::oplog::THREADS_SCHEMA)?;
+    // A copy's owner keeps its machine key (`ThreadOwner::key`): a column older stores gain on open.
+    if !conn
+        .prepare("SELECT 1 FROM pragma_table_info('sync_thread_owner') WHERE name='key'")?
+        .exists([])?
+    {
+        conn.execute_batch("ALTER TABLE sync_thread_owner ADD COLUMN key TEXT")?;
+    }
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS native_gate_queue(
            sequence INTEGER PRIMARY KEY AUTOINCREMENT,
