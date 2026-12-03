@@ -80,6 +80,8 @@ webview = ["nova-surfaces/webview"]
 catalog = []
 
 [dev-dependencies]
+# Tests keep their secrets in a throwaway store, never the OS credential store (seq-vault `testing`).
+seq-vault = { path = "../../crates/seq-vault", features = ["testing"] }
 # The integration tests walk the scene catalog (tests/menu_anchor.rs).
 nova-scenes = { path = ".", features = ["catalog"] }
 gpui = { workspace = true, features = ["test-support"] }
