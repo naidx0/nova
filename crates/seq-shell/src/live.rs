@@ -19600,7 +19600,10 @@ for line in sys.stdin:
         assert_eq!(notes, "new\n", "Skip runs a plain Pilot's edit: {said}");
         let seen = asked.lock().unwrap().clone();
         assert!(seen.is_empty(), "full autonomy asks nothing: {seen:?}");
-        assert!(said.contains("call 1 Bash: allow"), "the publish ran: {said}");
+        assert!(
+            said.contains("call 1 Bash: allow"),
+            "the publish ran: {said}"
+        );
         assert!(said.contains("call 2 Bash: allow"), "the merge ran: {said}");
         assert!(said.contains("call 3 Bash: allow"), "the push ran: {said}");
         // A read only Pilot on Codex: its thread starts in the read-only sandbox.
