@@ -880,7 +880,8 @@ mod tests {
     }
 
     /// Control for the test above: on the same back end, a new thread with only Codex picked holds its first message for
-    /// Codex's model, and Start runs it to a stored reply, so the person's presence is what keeps that one from running.
+    /// Codex's model, and Start runs it to Codex's own stored answer, so the person's presence is what keeps that one from
+    /// running.
     #[gpui::test]
     fn a_new_thread_with_only_an_agent_picked_runs_it(cx: &mut TestAppContext) {
         init(cx);
@@ -904,17 +905,22 @@ mod tests {
             v.model.items.iter().position(|i| matches!(i, data::Item::ModelPick(_))).expect("the model card shows")
         });
         view.update(cx, |v, cx| v.start_card(card, cx));
-        // The fake answers on its own process: wait for its reply in real time.
-        let mut kinds: Vec<String> = Vec::new();
-        for _ in 0..500 {
+        // The fake answers on its own process: wait (at most 60 s, as `turn.rs`'s `wait`) until the turn is over.
+        let rows = || api.thread_messages(id, None, None).unwrap();
+        for _ in 0..600 {
             cx.run_until_parked();
-            kinds = api.thread_messages(id, None, None).unwrap().into_iter().map(|m| m.kind).collect();
-            if kinds.len() > 1 {
+            if rows().len() > 1 && view.read_with(cx, |v, cx| v.turn.is_idle() && !v.composer.read(cx).running()) {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        assert!(kinds.len() > 1, "the first message runs Codex and its reply is stored: {kinds:?}");
+        // The reply itself, not any second row (a failed start stores an `event` error row): fake-codex echoes the prompt
+        // after its home, stored as the agent's text.
+        let stored: Vec<(String, String, String)> = rows().into_iter().map(|m| (m.role, m.kind, m.body)).collect();
+        let replied = stored.iter().any(|(role, kind, body)| {
+            role == "agent" && kind == "text" && body.contains("codex_home=") && body.contains("got: ") && body.contains("Kickoff: signup page")
+        });
+        assert!(replied, "Codex ran the first message and its reply is stored: {stored:?}");
     }
 
     /// The first message of a new thread makes what was picked over the composer: `kind` with `folder`, with Priya in

@@ -179,11 +179,11 @@ fn on_the_persons_board_close_and_delete_go_through_the_store(cx: &mut TestAppCo
         c["cards"].as_array().unwrap().iter().find(|k| k["ticket"]["id"] == id).map(|k| k["ticket"]["status"].as_str().unwrap().to_string())
     });
     // Control: this back end has no agent program, so a ticket that tried to run would already read failed.
-    assert!(status(&api, a).is_some_and(|s| s != "failed"), "open before Close: {:?}", status(&api, a));
+    assert_eq!(status(&api, a).as_deref(), Some("queued"), "queued before Close");
     right_click(cx, &format!("ticket-card-{a}"));
     click(cx, "factory-card-menu-close");
     assert_eq!(status(&api, a).as_deref(), Some("failed"), "the store closed it");
-    assert!(status(&api, b).is_some(), "on the board before Delete");
+    assert_eq!(status(&api, b).as_deref(), Some("queued"), "queued on the board before Delete");
     right_click(cx, &format!("ticket-card-{b}"));
     click(cx, "factory-card-menu-delete");
     click(cx, "factory-delete-ticket-ok");

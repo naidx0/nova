@@ -1737,6 +1737,13 @@ mod tests {
             .await
             .unwrap();
         assert!(replies.is_empty());
+        // Pinned to the pause, not to any other reason for silence: the stored line says why nobody answered.
+        let last = s.messages(chat, 0, 100).unwrap().into_iter().last().map(|m| (m.role, m.kind, m.body));
+        assert_eq!(
+            last,
+            Some(("system".into(), "system".into(), "Ada is paused.".into())),
+            "the paused call says why"
+        );
     }
 
     fn step(s: &Store, tid: i64, kind: &str, status: &str) {
