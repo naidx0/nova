@@ -495,3 +495,79 @@ fn send_again_that_cannot_send_leaves_the_divider_failed(cx: &mut TestAppContext
     assert!(view.read_with(cx, |v, _| v.switch_live.is_none()), "no divider waits");
     assert_eq!(api.store.lock().unwrap().messages(id, 0, 500).unwrap().len(), rows, "nothing stored");
 }
+
+/// Send again on a failed handoff whose message carried a file: the agent is given the same file as the first send was,
+/// and the message draws as the first send drew it, with no "Attached file:" line of the prompt in it.
+#[gpui::test]
+fn send_again_gives_the_agent_the_files_of_the_first_send(cx: &mut TestAppContext) {
+    send_again_with_a_file(cx, true);
+}
+
+/// The same in a thread from before chats.
+#[gpui::test]
+fn send_again_in_an_older_thread_gives_the_agent_the_files_of_the_first_send(cx: &mut TestAppContext) {
+    send_again_with_a_file(cx, false);
+}
+
+fn send_again_with_a_file(cx: &mut TestAppContext, chat: bool) {
+    let (view, cx, id, dir) = opened(cx, chat, if chat { "chat-handoff-again-file" } else { "chat-handoff-again-file-own" });
+    let log = dir.path().join("prompts.jsonl");
+    std::env::set_var("FAKE_PROMPT_LOG", &log);
+    let file = dir.path().join("project").join("notes.md");
+    std::fs::write(&file, "bravo: 3\n").unwrap();
+    send(&view, "Fix the failing alpha test", cx);
+    idle(&view, id, cx);
+    std::env::set_var("FAKE_DIE_ON", "initialize");
+    pick(&view, "claude", "GPT-6.1 Sol", "gpt-6.1-sol", cx);
+    let text = "Explain the bravo settings in [[file:notes.md]]";
+    // The person's last message as the item holds it.
+    let person = |items: &[Item]| {
+        items.iter().rev().find_map(|i| match i {
+            Item::Message { who: data::Who::Person { .. }, body, .. } => Some(body.iter().map(|s| match s { data::Span::Text(t) => t.to_string(), data::Span::Mention { name, .. } => format!("@{name}") }).collect::<String>()),
+            Item::Bubble { text, .. } => Some(text.to_string()),
+            _ => None,
+        }).expect("the person's message")
+    };
+    view.update(cx, |v, cx| v.real_send(text.into(), vec![file.clone()], cx));
+    // The item the send drew, before the turn's end reads the stored rows (which keep the agent's lines) back.
+    let first = person(&view.read_with(cx, |v, _| v.model.items.clone()));
+    idle(&view, id, cx);
+    std::env::remove_var("FAKE_DIE_ON");
+    assert_eq!(first, text, "control: the first send draws the words as typed");
+    let (ix, s) = dividers(&view, cx).last().cloned().expect("the handoff's divider");
+    assert_eq!(handed(&s).state, State::Failed, "control: the handoff failed");
+    let before = std::fs::read_to_string(&log).unwrap_or_default().lines().count();
+    view.update(cx, |v, cx| v.send_switch_again(ix, cx));
+    let again = person(&view.read_with(cx, |v, _| v.model.items.clone()));
+    idle(&view, id, cx);
+    // The turn's prompt, not the memory note Codex writes after it.
+    let given: Vec<String> = std::fs::read_to_string(&log).unwrap_or_default().lines().skip(before).map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()["text"].as_str().unwrap_or_default().to_string()).filter(|t| t.contains("<handoff>") && !t.starts_with("You keep a memory")).collect();
+    assert_eq!(given.len(), 1, "one turn on Codex: {given:#?}");
+    assert_eq!(given[0].matches("Explain the bravo settings").count(), 1, "the message once, not also as a handed turn: {}", given[0]);
+    // The new message: the last time the prompt says the person's words (a chat's prompt quotes the conversation).
+    let message = given[0].rsplit("Explain the bravo settings").next().unwrap_or_default();
+    let line = format!("Attached file: {}", file.display());
+    assert_eq!(message.matches(&line).count(), 1, "the agent is given the file once, as the first send gave it: {}", given[0]);
+    assert_eq!(again, first, "live: Send again draws the message as the first send drew it, with no attachment line");
+    // A stored message keeps the lines the agent was given; its row draws it without them (`refs::attached`).
+    let reopened = cx.update(|_, cx| data::source(cx).thread(&crate::real::thread_key(id)));
+    let (drawn, files) = super::refs::attached(&person(&reopened.items));
+    assert_eq!((drawn.as_str(), files), (text, vec![file.clone()]), "reopened: the words as typed, the file as attached");
+}
+
+/// A divider drawn before its agent reported its models reads the raw model id; once the agent reports them, the divider
+/// names the model, with no read of the thread again.
+#[gpui::test]
+fn a_divider_names_a_model_its_agent_reports_after_the_first_draw(cx: &mut TestAppContext) {
+    use nova_data::sequence_core::context_handoff::Side;
+    let (_view, _cx, _id, _dir) = opened(cx, true, "chat-handoff-names-later");
+    let side = |agent: &str, model: &str| Side { agent: agent.into(), model: model.into(), effort: None };
+    let s = Switch::new(side("claude", "opus"), side("codex", "gpt-test-9"), None);
+    assert_eq!(s.names().1.as_ref(), "gpt-test-9", "control: a model nothing reported reads as its id");
+    let copy = s.clone();
+    let model = serde_json::json!({ "id": "gpt-test-9", "name": "gpt-test-9", "label": "GPT Test 9", "desc": "", "context": 200000, "efforts": [], "recommended": null });
+    let mut cache = seq_providers::models::Cache::default();
+    cache.providers.insert("codex".into(), seq_providers::models::CacheEntry { at_ms: 0, version: None, models: vec![serde_json::from_value(model).unwrap()] });
+    cache.save(&seq_providers::models::cache_path(&nova_data::seq_shell::live::data_dir())).unwrap();
+    assert_eq!(copy.names().1.as_ref(), "GPT Test 9", "the reported name, on the drawn copy too");
+}
