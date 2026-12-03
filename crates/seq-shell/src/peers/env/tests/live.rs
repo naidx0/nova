@@ -1854,3 +1854,42 @@ async fn a_computer_not_reached_after_this_computers_network_restarts_reads_off(
     })
     .await;
 }
+
+/// The studio's run ends while the laptop holds its thread open, and the device sync has not brought the run's messages:
+/// the laptop holds the end and its channel waits on the device sync, making no pass meanwhile; the sync's rows tell
+/// the end. Controls: the end is held (the window has not heard it) until the sync, and heard after.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_runs_end_held_for_its_messages_waits_on_the_device_sync_and_wakes_nothing() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let lw = window_of(&here);
+    let lc = copy_of(&laptop, &uid);
+    let _held = here.watch_thread(lc);
+    until("the studio serves the laptop's watch", || {
+        there.watched.load(SeqCst) == 1
+    })
+    .await;
+
+    (live.keep_member_event(t, "run-1", "mate:ada", &text("Done."))).unwrap();
+    (live.keep_member_event(t, "run-1", "mate:ada", &end())).unwrap();
+    until("the laptop shows the run's words", || {
+        lw.text(lc) == "Done."
+    })
+    .await;
+    quiet(&there).await;
+    two_passes(&here).await;
+    let idle = passes_in_a_second(&here).await;
+    assert!(!lw.ended(lc), "control: the end is held for its messages");
+    assert!(
+        idle <= 1,
+        "the laptop waits on the device sync: {idle} passes"
+    );
+    sync(&studio, &laptop);
+    until("control: the sync's rows tell the end", || lw.ended(lc)).await;
+}

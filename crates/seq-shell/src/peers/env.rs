@@ -42,8 +42,6 @@ pub const LIVE_EVENT: &str = "threads://live";
 pub const OFF: &str = "off";
 /// How long the end of a watched run waits for the device sync to bring its messages before it is told anyway.
 pub const HOLD_MS: i64 = 10_000;
-/// While a run's end waits for its messages, the store is looked at this often.
-const HOLD_LOOK_MS: i64 = 100;
 /// A watch that could not start is asked again after this long (or when its computer's link comes back).
 const RETRY_MS: i64 = 15_000;
 /// While another computer watches this one's shell, the shell is read again this often even with no run moving.
@@ -1053,10 +1051,14 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
             };
         }
         h.passes.fetch_add(1, SeqCst);
-        let held = view.threads.values().any(|o| !o.held.is_empty());
+        // A held end is looked at again when the device sync brings rows ([`EnvHandle::synced`] wakes the channel), and
+        // told anyway once it has waited HOLD_MS.
+        let held = (view.threads.values())
+            .flat_map(|o| o.held.iter().map(|h| h.since + HOLD_MS))
+            .min();
         let waits = [
             ("feeds", host.next_deadline()),
-            ("a held end", held.then_some(at + HOLD_LOOK_MS)),
+            ("a held end", held),
             ("a probe", view.next_probe()),
             (
                 "a retry",
