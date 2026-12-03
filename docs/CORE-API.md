@@ -4214,6 +4214,12 @@ reply carries the reply's, a stored event its own row's. An event stored as no m
 and an imported thread's carry none. The events are stored before a watcher gets them, and nothing is read when nobody
 watches.
 
+The one window for a watched run is the source's. Claude's reader holds text for 50 ms (`TEXT_EVERY` in
+`seq_providers::claude`); the peer stream (`seq_peer::stream::Streamer`, `window_ms` 50) holds only what comes faster
+than its window: an event that comes a window or more after its last batch goes at once, and a faster one waits until a
+window after that batch. So a watcher on a direct link is at most one window behind, Claude's text or a CLI's per-token
+deltas alike, never the two windows added.
+
 ## Your computers as one place (`sequence_core::envapi`, `seq_peer::env`, `seq_shell::peers::env`)
 
 The computers of one device circle can see each other's threads, projects and folders. One computer asks another over
