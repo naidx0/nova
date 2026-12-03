@@ -2699,7 +2699,32 @@ impl Store {
         }
         for (g, _) in gone.iter().rev() {
             tx.execute("DELETE FROM drafts WHERE route=?1", [format!("t{g}")])?;
-            tx.execute("DELETE FROM app_kv WHERE key=?1", [placed_run_key(*g)])?;
+            for key in [
+                placed_run_key(*g),
+                crate::teammates::dm_thread_key(*g),
+                crate::resume::key(*g),
+                context_key(*g),
+                Store::turn_identity_key(*g),
+                Store::brief_pid_key(*g),
+                crate::memfacts::facts_key(*g),
+                crate::context_handoff::ledger_key(*g),
+                crate::groupchat::summary_key(*g),
+                crate::turnqueue::queue_mode_key(*g),
+                crate::turnqueue::access_key(*g),
+                crate::turnqueue::next_mode_key(*g),
+                crate::turnqueue::effort_key(*g),
+            ] {
+                tx.execute("DELETE FROM app_kv WHERE key=?1", [key])?;
+            }
+            // The seats' records set aside on the thread, and the Pilot whose DM it was.
+            tx.execute(
+                "DELETE FROM app_kv WHERE key LIKE ?1",
+                [format!("{}.%", crate::resume::key(*g))],
+            )?;
+            tx.execute(
+                "DELETE FROM app_kv WHERE key LIKE 'teammate.%.dm' AND value=?1",
+                [g.to_string()],
+            )?;
             tx.execute("DELETE FROM threads WHERE id=?1", [g])?;
         }
         tx.commit()?;
@@ -6472,6 +6497,67 @@ mod tests {
             s.kv(&placed_run_key(reply)).unwrap(),
             None,
             "nothing left behind"
+        );
+    }
+
+    /// The thread's other own rows in `app_kv` go with it for the same reason: the next thread given its id is nobody's
+    /// direct message, has no session to resume and starts with none of the old thread's settings, summary or notes.
+    #[test]
+    fn a_deleted_threads_own_rows_never_reach_the_next_thread_with_its_id() {
+        let s = Store::memory_db().unwrap();
+        let lead = s.create_thread("dm", "claude", None).unwrap();
+        let reply = s.create_thread("reply", "claude", Some(lead)).unwrap();
+        let kept = s.create_thread("kept", "claude", None).unwrap();
+        let rows = |t: i64| {
+            [
+                crate::teammates::dm_thread_key(t),
+                crate::resume::key(t),
+                format!("{}.claude:work", crate::resume::key(t)),
+                context_key(t),
+                Store::turn_identity_key(t),
+                Store::brief_pid_key(t),
+                crate::memfacts::facts_key(t),
+                crate::context_handoff::ledger_key(t),
+                crate::groupchat::summary_key(t),
+                crate::turnqueue::queue_mode_key(t),
+                crate::turnqueue::access_key(t),
+                crate::turnqueue::next_mode_key(t),
+                crate::turnqueue::effort_key(t),
+            ]
+        };
+        for t in [lead, reply, kept] {
+            for k in rows(t) {
+                s.set_kv(&k, "old").unwrap();
+            }
+        }
+        s.set_kv("teammate.ada.dm", &lead.to_string()).unwrap();
+        s.set_kv("teammate.bo.dm", &kept.to_string()).unwrap();
+        s.discard_thread(lead).unwrap();
+        for t in [lead, reply] {
+            for k in rows(t) {
+                assert_eq!(s.kv(&k).unwrap(), None, "{k} is left behind");
+            }
+        }
+        assert_eq!(
+            s.kv("teammate.ada.dm").unwrap(),
+            None,
+            "the Pilot's DM is let go"
+        );
+        for k in rows(kept) {
+            assert_eq!(
+                s.kv(&k).unwrap().as_deref(),
+                Some("old"),
+                "{k} of a thread kept stays"
+            );
+        }
+        assert_eq!(s.kv("teammate.bo.dm").unwrap(), Some(kept.to_string()));
+        s.discard_thread(kept).unwrap();
+        let again = s.create_thread("mine", "claude", None).unwrap();
+        assert_eq!(again, lead, "the id is given out again");
+        assert_eq!(
+            s.dm_teammate(again).unwrap(),
+            None,
+            "the new thread is nobody's DM"
         );
     }
 

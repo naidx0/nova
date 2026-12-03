@@ -192,7 +192,7 @@ struct Holder {
     models: Vec<String>,
 }
 
-fn ledger_key(thread_id: i64) -> String {
+pub(crate) fn ledger_key(thread_id: i64) -> String {
     format!("context_handoff.{thread_id}")
 }
 
