@@ -1947,7 +1947,8 @@ mod tests {
         for d in [&home, &work, &elsewhere, &ssh] {
             std::fs::create_dir_all(d).unwrap();
         }
-        let roots = || sequence_core::envapi::Roots::new(Some(&home), &[work.clone()], &[]);
+        let roots =
+            || sequence_core::envapi::Roots::new(Some(&home), std::slice::from_ref(&work), &[]);
         let placed = DevicePlace {
             folder: Some("picked there".into()),
             ..Default::default()
