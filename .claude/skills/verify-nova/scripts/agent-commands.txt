@@ -26,10 +26,12 @@ type /s
 wait 1000
 theme dark
 wait 1000
-shot 03-slash-dark
 theme light
 wait 1000
 shot 02-slash-light
+theme dark
+wait 1000
+shot 03-slash-dark
 key backspace
 key backspace
 key escape
@@ -55,8 +57,10 @@ type /s
 wait 1000
 theme dark
 wait 1000
-shot 07-claude-slash-dark
 theme light
 wait 1000
 shot 06-claude-slash-light
+theme dark
+wait 1000
+shot 07-claude-slash-dark
 quit
