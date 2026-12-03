@@ -4182,7 +4182,8 @@ taken (an id; one plain line of at most 200 characters; a one-line path) and tra
 no field, and a frame without one reads as none. A place is taken only from a member of the person's device circle, the
 computers the env channel answers: a remote link's ask runs as one with none. The computer that runs it keeps one store thread per asking thread
 (the peer state's `threads` key `chat/agent/<thread uid>`, titled as on the asking computer; with no `thread`, the link's
-one thread `chat/agent`), so each keeps its own conversation and session. A `folder` is vetted as a work folder is (an
+one thread `chat/agent`), so each keeps its own conversation and session. One link opens at most 256 such threads
+(`MAX_ASKED_THREADS`, as many as the asks held at once); a run for a new asking thread past that fails with the reason. A `folder` is vetted as a work folder is (an
 existing absolute folder on its own drives; not a drive root, the home itself or a system folder) and must then be one
 this section shares (`envapi::Roots`), when the run is taken and again just before its agent opens; the link's own
 work folder counts as no placement. A refusal fails that run with

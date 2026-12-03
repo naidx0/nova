@@ -847,46 +847,40 @@ pub(crate) fn share_tap(
 /// The store thread a peer prompt runs in here: the owner's own thread for a guest's prompt in a shared thread's chat;
 /// for a linked computer's thread, a thread of its own here named as it is there (`place.thread`), so each of the
 /// person's threads keeps its own conversation and session; else the chat agent's thread. Made once (in `folder`, with
-/// `provider`).
+/// `provider`); a new thread for a linked computer's asking thread only while it has room
+/// ([`super::machine::MAX_ASKED_THREADS`]), else the words why not.
 pub(crate) fn run_thread(
     peers: &Peers,
     store: &Mutex<sequence_core::Store>,
     req: &RunRequest,
     provider: &str,
     folder: &Path,
-) -> Option<i64> {
+) -> Result<i64, String> {
     let (chat, agent) = (req.chat_id.as_str(), req.prompt.agent.as_str());
     let asked = req.place.thread.as_deref();
-    let guest = store.lock().ok().and_then(|s| guest_thread(&s, chat));
-    match peers.with(|m| Ok(m.thread_asked(chat, agent, asked))) {
-        _ if guest.is_some() => guest,
-        Ok(Some(t)) => Some(t),
-        _ => {
-            let title = match (asked, req.place.title.as_deref()) {
-                (Some(_), Some(title)) => title.to_string(),
-                _ => {
-                    let chat_title =
-                        (peers.with(|m| Ok(m.chat_meta_title(chat)))).unwrap_or_default();
-                    format!("{chat_title} (peer chat)")
-                }
-            };
-            let folder = folder.to_string_lossy().into_owned();
-            let made = store.lock().unwrap().create_thread_as(
-                &title,
-                provider,
-                None,
-                "member",
-                Some(&folder),
-            );
-            match made {
-                Ok(t) => {
-                    let _ = peers.with(|m| m.set_thread_asked(chat, agent, asked, t));
-                    Some(t)
-                }
-                Err(_) => None,
-            }
-        }
+    if let Some(t) = store.lock().ok().and_then(|s| guest_thread(&s, chat)) {
+        return Ok(t);
     }
+    if let Ok(Some(t)) = peers.with(|m| Ok(m.thread_asked(chat, agent, asked))) {
+        return Ok(t);
+    }
+    // A thread it asks from that is new here: only while that computer has room for one more.
+    if asked.is_some() {
+        peers.with(|m| m.asked_thread_room(chat))?;
+    }
+    let title = match (asked, req.place.title.as_deref()) {
+        (Some(_), Some(title)) => title.to_string(),
+        _ => {
+            let chat_title = (peers.with(|m| Ok(m.chat_meta_title(chat)))).unwrap_or_default();
+            format!("{chat_title} (peer chat)")
+        }
+    };
+    let folder = folder.to_string_lossy().into_owned();
+    let t = (store.lock().unwrap())
+        .create_thread_as(&title, provider, None, "member", Some(&folder))
+        .map_err(|_| "no thread for the run".to_string())?;
+    let _ = peers.with(|m| m.set_thread_asked(chat, agent, asked, t));
+    Ok(t)
 }
 
 /// Why a run another of the person's computers placed in `folder` here (New on another computer) may not run there: a
@@ -965,13 +959,15 @@ fn start_run(live: &Arc<crate::live::Live>, peers: Peers, req: RunRequest) {
             });
             return;
         }
-        let thread = run_thread(&peers, &app.store, &req, &plan.provider, &plan.folder);
-        let Some(thread_id) = thread else {
-            let _ = peers.with(|m| {
-                m.run_failed(&chat, &run, "no thread for the run", now_ms());
-                Ok(())
-            });
-            return;
+        let thread_id = match run_thread(&peers, &app.store, &req, &plan.provider, &plan.folder) {
+            Ok(t) => t,
+            Err(why) => {
+                let _ = peers.with(|m| {
+                    m.run_failed(&chat, &run, &why, now_ms());
+                    Ok(())
+                });
+                return;
+            }
         };
         if req.place.folder.is_some() {
             mark_placed_turn(thread_id);

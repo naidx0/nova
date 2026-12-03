@@ -4660,6 +4660,31 @@ mod tests {
         assert_eq!(r.project, real_path(dir.path()));
     }
 
+    /// One linked computer opens at most so many threads here by naming the threads it asks from: past that a new one is
+    /// refused in words and nothing is kept, while a thread it has goes on and another link has room of its own.
+    #[test]
+    fn a_link_opens_at_most_so_many_threads_here() {
+        use super::super::machine::MAX_ASKED_THREADS;
+        let net = MemNetwork::new();
+        let mut m = machine(&net, "Home");
+        for i in 0..MAX_ASKED_THREADS {
+            let uid = format!("u{i}");
+            m.set_thread_asked("dev-a", "claude", Some(&uid), i as i64 + 1)
+                .unwrap();
+        }
+        let why = m.asked_thread_room("dev-a").unwrap_err();
+        assert!(why.contains(&MAX_ASKED_THREADS.to_string()), "{why}");
+        assert!(
+            m.set_thread_asked("dev-a", "claude", Some("one-more"), 999)
+                .is_err(),
+            "nothing is kept past it"
+        );
+        assert_eq!(m.thread_asked("dev-a", "claude", Some("one-more")), None);
+        assert!(m.set_thread_asked("dev-a", "claude", Some("u3"), 4).is_ok());
+        assert!(m.set_thread_asked("dev-a", "claude", None, 1000).is_ok());
+        assert!(m.asked_thread_room("dev-b").is_ok(), "another link's room");
+    }
+
     /// A placed ask queued on Home when Home quits runs where it was asked once Home starts again: its own thread and
     /// the folder picked there. The ask that placed it was held only in memory, so the replay ran in the link's one
     /// thread and work folder.

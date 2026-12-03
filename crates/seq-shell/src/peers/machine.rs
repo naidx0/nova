@@ -147,6 +147,24 @@ impl ChatMeta {
 
 /// Where a chat agent's runs are kept here: `chat/agent`, and `chat/agent/<asking thread>` for a linked computer's
 /// thread, so each of its threads has a thread here.
+/// The most threads one linked computer opens here by naming the threads it asks from (`chat/agent/<thread uid>`), as
+/// many as the asks held at once; past it a new one is refused ([`Machine::asked_thread_room`]).
+pub const MAX_ASKED_THREADS: usize = 256;
+
+/// Why the chat `chat` may not open another thread for a thread it asks from, among the kept threads `all`.
+fn asked_full(all: &BTreeMap<String, i64>, chat: &str) -> Option<String> {
+    let prefix = format!("{chat}/");
+    let asked = (all.keys())
+        .filter(|k| {
+            k.strip_prefix(&prefix)
+                .is_some_and(|rest| rest.contains('/'))
+        })
+        .count();
+    (asked >= MAX_ASKED_THREADS).then(|| {
+        format!("That computer has started {MAX_ASKED_THREADS} threads here, the most it may. Continue in one of them.")
+    })
+}
+
 fn thread_key(chat: &str, agent: &str, asked: Option<&str>) -> String {
     match asked {
         Some(a) => format!("{chat}/{agent}/{a}"),
@@ -1144,6 +1162,13 @@ impl Machine {
         Some((parts.next()?.into(), parts.next()?.into()))
     }
 
+    /// Whether the chat `chat` may open one more thread here for a thread it asks from: fewer than
+    /// [`MAX_ASKED_THREADS`] so far, or the words to say why not.
+    pub fn asked_thread_room(&self, chat: &str) -> R<()> {
+        let all: BTreeMap<String, i64> = self.db.get("threads")?.unwrap_or_default();
+        asked_full(&all, chat).map_or(Ok(()), Err)
+    }
+
     pub fn set_thread_for(&mut self, chat: &str, agent: &str, thread: i64) -> R<()> {
         self.set_thread_asked(chat, agent, None, thread)
     }
@@ -1157,7 +1182,13 @@ impl Machine {
         thread: i64,
     ) -> R<()> {
         let mut all: BTreeMap<String, i64> = self.db.get("threads")?.unwrap_or_default();
-        all.insert(thread_key(chat, agent, asked), thread);
+        let key = thread_key(chat, agent, asked);
+        if asked.is_some() && !all.contains_key(&key) {
+            if let Some(why) = asked_full(&all, chat) {
+                return Err(why);
+            }
+        }
+        all.insert(key, thread);
         self.save("threads", &all)
     }
 
