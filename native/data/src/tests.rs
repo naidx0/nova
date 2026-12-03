@@ -273,8 +273,12 @@ fn peer_chats_start_at_boot_only_with_the_notice_accepted_and_a_computer_paired(
 }
 
 /// A computer signed in to GitHub starts its node at boot like one with an account session: the person's other
-/// computers on that GitHub account link to it (github_link) with no page opened. The notice still gates it, and a
-/// computer not signed in to GitHub starts nothing more.
+/// computers on that GitHub account link to it (github_link) with no page opened. A computer not signed in to GitHub
+/// starts nothing more.
+///
+/// Contract change: the sign-in is the yes. Signing in anywhere in the app now accepts the peer-chats notice (the first
+/// run always did), so a computer that holds a GitHub session but no recorded yes signed in from Profile on an older
+/// build, where that sign-in did not link. It starts at boot and records the yes, instead of waiting for a page.
 #[test]
 fn a_machine_signed_in_to_github_starts_its_node_at_boot() {
     for (tag, consent, github) in [("gh-boot", true, true), ("gh-none", true, false), ("gh-no-notice", false, true)] {
@@ -287,13 +291,101 @@ fn a_machine_signed_in_to_github_starts_its_node_at_boot() {
         let live = booted.api.live.get().unwrap().clone();
         assert!(live.peers.get().is_none(), "{tag}: nothing else starts it");
         let woke = super::boot::wake_if_github(&booted, move || github).join().unwrap();
-        assert_eq!(woke, consent && github, "{tag}");
-        assert_eq!(live.peers.get().is_some(), consent && github, "{tag}");
-        assert_eq!(net.knows(&machine_key(&me)), consent && github, "{tag}: on the network");
+        assert_eq!(woke, github, "{tag}");
+        assert_eq!(live.peers.get().is_some(), github, "{tag}");
+        assert_eq!(net.knows(&machine_key(&me)), github, "{tag}: on the network");
         if let Some(p) = live.peers.get() {
+            assert!(p.with(|m| Ok(m.consented())).unwrap(), "{tag}: the sign-in recorded the yes");
             p.shutdown();
         }
     }
+}
+
+/// A computer the account linked before this launch and the person was not yet told of is said once the node is up,
+/// even when the node starts after the window first looked for it (a GitHub session starts it on its own thread at
+/// launch): the start says the devices changed, and the record is there to read.
+#[test]
+fn a_joined_record_kept_from_before_launch_is_said_once_the_node_is_up() {
+    let net = MemNetwork::new();
+    let root = fresh("gh-joined-kept");
+    let vault = Arc::new(MemVault::default());
+    recorded(&root, &net, &vault, false, true);
+    let mut db = PeerDb::open(&Paths::under(&root).data.join("peers").join("peers.db")).unwrap();
+    let rows: serde_json::Value = db.get("devices").unwrap().unwrap();
+    let laptop = rows[0]["key"].as_str().unwrap().to_string();
+    db.write(|t| t.put("account_joined", &serde_json::json!([laptop]))).unwrap();
+    drop(db);
+    let start = super::testing::mem_peers(&net, vault, Arc::default());
+    let booted = boot_with(Paths::under(&root), no_clis(), start, false).unwrap();
+    assert!(booted.api.devices_joined().is_empty(), "no node yet: nothing to read");
+    while booted.events.try_recv().is_ok() {}
+    assert!(super::boot::wake_if_github(&booted, || true).join().unwrap());
+    let said: Vec<String> = std::iter::from_fn(|| booted.events.try_recv().ok()).map(|(t, _)| t).collect();
+    assert!(said.iter().any(|t| t == "devices://changed"), "the start says the devices changed: {said:?}");
+    let keys: Vec<String> = booted.api.devices_joined().into_iter().map(|j| j.key).collect();
+    assert_eq!(keys, [laptop], "and the record is there to read");
+    booted.api.live.get().unwrap().peers.get().unwrap().shutdown();
+}
+
+/// A GitHub session from an older build, whose launch records the yes and starts the node, says so once
+/// (`devices://account_start`); a launch whose yes is recorded already (the next one: a launch is its own process, so
+/// a store the last one wrote stands in for it) says nothing.
+#[test]
+fn an_older_sign_in_that_starts_linking_at_launch_says_so_once() {
+    let launch = |tag: &str, consent: bool| {
+        let (net, root, vault) = (MemNetwork::new(), fresh(tag), Arc::new(MemVault::default()));
+        recorded(&root, &net, &vault, consent, false);
+        let start = super::testing::mem_peers(&net, vault, Arc::default());
+        let booted = boot_with(Paths::under(&root), no_clis(), start, false).unwrap();
+        while booted.events.try_recv().is_ok() {}
+        assert!(super::boot::wake_if_github(&booted, || true).join().unwrap(), "{tag}");
+        let said: Vec<String> = std::iter::from_fn(|| booted.events.try_recv().ok()).map(|(t, _)| t).collect();
+        let p = booted.api.live.get().unwrap().peers.get().unwrap().clone();
+        assert!(p.with(|m| Ok(m.consented())).unwrap(), "{tag}: the yes is recorded for the next launch");
+        p.shutdown();
+        said.iter().filter(|t| *t == "devices://account_start").count()
+    };
+    assert_eq!(launch("gh-start-first", false), 1, "the launch that starts it linking says so");
+    assert_eq!(launch("gh-start-next", true), 0, "the next one does not");
+}
+
+/// The launch that records a GitHub sign-in's yes keeps the notice that says so in the same write, and says it
+/// (`devices://account_start`) at every launch until the person reads it: a launch with no window, or one quit first,
+/// does not lose it. A launch is its own process, so the next one here opens a copy of the store the last one wrote.
+#[test]
+fn the_launch_notice_of_an_older_sign_in_is_kept_until_read() {
+    let vault = Arc::new(MemVault::default());
+    let launch = |root: &testing::TestDir, read: bool| {
+        let start = super::testing::mem_peers(&MemNetwork::new(), vault.clone(), Arc::default());
+        let booted = boot_with(Paths::under(root), no_clis(), start, false).unwrap();
+        while booted.events.try_recv().is_ok() {}
+        assert!(super::boot::wake_if_github(&booted, || true).join().unwrap());
+        let said = std::iter::from_fn(|| booted.events.try_recv().ok()).filter(|(t, _)| t == "devices://account_start").count();
+        let kept = booted.api.devices_account_start();
+        if read {
+            booted.api.devices_account_start_seen().unwrap();
+        }
+        booted.api.live.get().unwrap().peers.get().unwrap().shutdown();
+        (said, kept)
+    };
+    let next = |from: &testing::TestDir, tag: &str| {
+        let to = fresh(tag);
+        let (src, dst) = (Paths::under(from).data.join("peers"), Paths::under(&to).data.join("peers"));
+        std::fs::create_dir_all(&dst).unwrap();
+        for e in std::fs::read_dir(&src).unwrap() {
+            let e = e.unwrap();
+            if e.file_name().to_string_lossy().starts_with("peers.db") {
+                std::fs::copy(e.path(), dst.join(e.file_name())).unwrap();
+            }
+        }
+        to
+    };
+    let first = fresh("gh-notice-first");
+    assert_eq!(launch(&first, false), (1, true), "the launch that starts it linking says so, and keeps it");
+    let second = next(&first, "gh-notice-unread");
+    assert_eq!(launch(&second, true), (1, true), "not read: the next launch says it again");
+    let third = next(&second, "gh-notice-read");
+    assert_eq!(launch(&third, false), (0, false), "read: never again");
 }
 
 /// A signed-in machine that accepted the notice but never paired starts its node at boot too: an approval on another

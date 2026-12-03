@@ -27,8 +27,21 @@
 //!
 //! Port mapping (`port_mapping`, off by default): the home router is asked to forward the endpoint's port
 //! (NAT-PMP or PCP, [`crate::portmap`]), the mapped address joins this machine's direct addresses, and the mapping is
-//! deleted when the node is dropped (or its lease of 10 minutes runs out). docs/PEER-CHATS-PLAN.md section 10d. Codes get their
-//! own throwaway endpoint (ALPN `seq-peer/join/1`, key derived from the code, see [`crate::code`]) that accepts anyone
+//! deleted when the node is dropped (or its lease of 10 minutes runs out).
+//!
+//! Its port (`IrohOptions::ports`, which the app fills with [`home_ports`]): the endpoint asks for the same UDP port at
+//! every start, the first of three derived from the machine key that is free for IPv4 and IPv6 alike (IPv4 alone on a
+//! machine without IPv6), and takes any port when all three are taken, so the direct addresses its other computers
+//! remember still reach it after a restart. The port tells a relay nothing the key does not, but whoever watches this
+//! computer's traffic on two networks can tell by the port (one of 10,000) that it is probably the same computer.
+//!
+//! Back from sleep (the wall clock ran ahead of the monotonic one, or a tick came late), it tells iroh the network
+//! moved and then redials every machine it wants at once, instead of waiting out the backoff; at most once in ten
+//! seconds, since a loop starved of time reads like a wake on each late tick, and a wake inside those ten seconds is
+//! done when they end. On a new network (its own direct addresses changed) it redials at once too. It sends sooner
+//! what it would have sent later, nothing new.
+//!
+//! Codes get their own throwaway endpoint (ALPN `seq-peer/join/1`, key derived from the code, see [`crate::code`]) that accepts anyone
 //! holding the code and answers only through the app's [`crate::codes::CodeBook`].
 //!
 //! The endpoint lives on its own thread with a small tokio runtime; the app talks to it through bounded queues, so the
@@ -149,8 +162,11 @@ impl Relays {
 #[derive(Debug, Clone)]
 pub struct IrohOptions {
     pub relays: Relays,
-    /// Bind to this address only (tests: `127.0.0.1:0`). `None`: every interface, a random port.
+    /// Bind to this address only (tests: `127.0.0.1:0`). `None`: every interface.
     pub bind: Option<SocketAddr>,
+    /// The ports to try first, in order ([`home_ports`] in the app): the first one free is bound, else any free port.
+    /// Empty: any free port, a new one each start.
+    pub ports: Vec<u16>,
     /// Find machines on the same network by mDNS (feature `iroh-mdns`). Off: it would tell everyone on the network
     /// this machine's key and addresses.
     pub lan_discovery: bool,
@@ -186,6 +202,7 @@ impl Default for IrohOptions {
         IrohOptions {
             relays: Relays::Public,
             bind: None,
+            ports: vec![],
             lan_discovery: false,
             dns_discovery: false,
             accept_strangers: false,
@@ -202,6 +219,18 @@ impl Default for IrohOptions {
             handshakes_total: 240,
         }
     }
+}
+
+/// The UDP ports a machine tries first, in order, derived from its key: the same on every start with nothing stored, so
+/// the addresses its other computers remember still reach it after a restart. They lie in 20000 to 29999, below the
+/// range every system draws random ports from, so a short-lived connection rarely holds one.
+pub fn home_ports(k: &KeyId) -> [u16; 3] {
+    use sha2::{Digest, Sha256};
+    let h = Sha256::new()
+        .chain_update(b"seq-peer/v1/home-port")
+        .chain_update(k.0)
+        .finalize();
+    std::array::from_fn(|i| 20_000 + u16::from_le_bytes([h[2 * i], h[2 * i + 1]]) % 10_000)
 }
 
 const LIMIT_WINDOW: Duration = Duration::from_secs(60);
@@ -1128,7 +1157,44 @@ fn system_dns() -> ::iroh::dns::DnsResolver {
         .build()
 }
 
+/// Whether a home port is free for both families at these addresses: IPv4 opens on it, and IPv6 is not held there.
+/// An IPv6 socket that fails for any other reason means the machine has no IPv6, and IPv4 decides alone.
+fn free_on_both(v4: std::net::Ipv4Addr, v6: std::net::Ipv6Addr, port: u16) -> bool {
+    use std::net::UdpSocket;
+    let held = |r: std::io::Result<UdpSocket>| matches!(r, Err(e) if e.kind() == std::io::ErrorKind::AddrInUse);
+    UdpSocket::bind((v4, port)).is_ok() && !held(UdpSocket::bind((v6, port)))
+}
+
+/// The main endpoint on the first of `ports` that is free, else on any free port. On both families (no `bind`
+/// address), a port is tried only when both can have it, so the endpoint never listens on its home port for one family
+/// and elsewhere for the other.
 async fn bind_main(secret: SecretKey, shared: &Arc<Shared>) -> Result<Endpoint, String> {
+    let opts = &shared.opts;
+    let both = opts.bind.is_none() && !opts.relay_only;
+    let free = |p: &u16| {
+        !both
+            || free_on_both(
+                std::net::Ipv4Addr::UNSPECIFIED,
+                std::net::Ipv6Addr::UNSPECIFIED,
+                *p,
+            )
+    };
+    let mut why = String::new();
+    for port in (opts.ports.iter().copied().filter(free).map(Some)).chain([None]) {
+        match main_builder(secret.clone(), shared, port)?.bind().await {
+            Ok(ep) => return Ok(ep),
+            Err(e) => why = format!("cannot open the iroh endpoint: {e}"),
+        }
+    }
+    Err(why)
+}
+
+/// The main endpoint's builder, its IP sockets on `port` (`None`: `bind`'s port, or any free port).
+fn main_builder(
+    secret: SecretKey,
+    shared: &Arc<Shared>,
+    port: Option<u16>,
+) -> Result<::iroh::endpoint::Builder, String> {
     let opts = &shared.opts;
     let mut b = Endpoint::builder(presets::Minimal)
         .secret_key(secret)
@@ -1145,10 +1211,22 @@ async fn bind_main(secret: SecretKey, shared: &Arc<Shared>) -> Result<Endpoint, 
     if opts.relay_only {
         b = b.clear_ip_transports();
     } else if let Some(a) = opts.bind {
+        let a = SocketAddr::new(a.ip(), port.unwrap_or(a.port()));
         b = b
             .clear_ip_transports()
             .bind_addr(a)
             .map_err(|e| format!("cannot bind {a}: {e}"))?;
+    } else if let Some(p) = port {
+        // Both families were found free on this port (`free_on_both`); IPv6 may be missing on the machine, so its
+        // socket is not required.
+        let v6 = ::iroh::endpoint::BindOpts::default().set_is_required(false);
+        b = b
+            .clear_ip_transports()
+            .bind_addr(SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, p)))
+            .and_then(|b| {
+                b.bind_addr_with_opts(SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, p)), v6)
+            })
+            .map_err(|e| format!("cannot bind port {p}: {e}"))?;
     }
     if opts.dns_discovery {
         b = b
@@ -1159,9 +1237,7 @@ async fn bind_main(secret: SecretKey, shared: &Arc<Shared>) -> Result<Endpoint, 
     if opts.lan_discovery {
         b = b.address_lookup(iroh_mdns_address_lookup::MdnsAddressLookup::builder());
     }
-    b.bind()
-        .await
-        .map_err(|e| format!("cannot open the iroh endpoint: {e}"))
+    Ok(b)
 }
 
 async fn bind_rendezvous(
@@ -1329,6 +1405,104 @@ fn start_dial(ep: &Endpoint, shared: &Arc<Shared>, k: KeyId) {
     });
 }
 
+/// How often the endpoint's loop looks at redials and its own addresses.
+const TICK: Duration = Duration::from_secs(1);
+/// How far the two clocks may drift apart, or a tick come late, before it counts as the machine waking from sleep.
+const WAKE_GAP: Duration = Duration::from_secs(5);
+
+/// One reading of both clocks. The monotonic one stops while the machine sleeps on macOS and Linux; the wall clock
+/// goes on.
+#[derive(Debug, Clone, Copy)]
+struct Clocks {
+    mono: Instant,
+    wall: std::time::SystemTime,
+}
+
+impl Clocks {
+    fn now() -> Clocks {
+        Clocks {
+            mono: Instant::now(),
+            wall: std::time::SystemTime::now(),
+        }
+    }
+
+    /// The machine slept between this reading and `later`: the wall clock moved on more than the monotonic one, or the
+    /// tick came late (a system whose monotonic clock counts sleep).
+    fn woke(&self, later: &Clocks) -> bool {
+        let mono = later.mono.saturating_duration_since(self.mono);
+        let wall = later.wall.duration_since(self.wall).unwrap_or_default();
+        wall > mono + WAKE_GAP || mono > TICK + WAKE_GAP
+    }
+}
+
+/// How often a wake may start every backoff over: a loop starved of time (a busy runtime, a stopped debugger) reads as
+/// a wake on each late tick, and each would redial every kept machine and make iroh look at its paths again.
+const WAKE_EVERY: Duration = Duration::from_secs(10);
+
+/// The endpoint loop's tick. One that comes late fires once and the next a whole tick after it, never a burst of the
+/// missed ones.
+fn ticker() -> tokio::time::Interval {
+    let mut tick = tokio::time::interval(TICK);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    tick
+}
+
+/// The loop's last reading of the clocks, its last wake, and a wake held for later, kept between ticks.
+struct Waking {
+    clocks: Clocks,
+    last: Option<Clocks>,
+    held: bool,
+}
+
+impl Waking {
+    fn new(now: Clocks) -> Waking {
+        Waking {
+            clocks: now,
+            last: None,
+            held: false,
+        }
+    }
+
+    /// Whether the tick read at `read` counts as a wake: the machine slept since the last tick ([`Clocks::woke`]), and
+    /// [`WAKE_EVERY`] passed since the last wake by either clock (a sleep stops the monotonic one; the wall clock lets
+    /// a real sleep through). A wake inside that time is held, not dropped: it is done at the first tick after it.
+    fn tick(&mut self, read: Clocks) -> bool {
+        let woke = self.clocks.woke(&read);
+        self.clocks = read;
+        let spaced = self.last.is_none_or(|l| {
+            let mono = read.mono.saturating_duration_since(l.mono);
+            let wall = read.wall.duration_since(l.wall).unwrap_or_default();
+            mono.max(wall) >= WAKE_EVERY
+        });
+        let due = woke || self.held;
+        self.held = due && !spaced;
+        if due && spaced {
+            self.last = Some(read);
+        }
+        due && spaced
+    }
+}
+
+/// The kept machines to dial on this tick: those not connected whose backoff has run out. `fresh` (the machine woke,
+/// or its own addresses changed) starts every backoff over first, so each is dialed now.
+fn due_dials(shared: &Shared, now: Instant, fresh: bool) -> Vec<KeyId> {
+    if fresh {
+        for d in lock(&shared.dialing).values_mut() {
+            (d.next, d.backoff) = (now, shared.opts.redial_min);
+        }
+    }
+    lock(&shared.kept)
+        .iter()
+        .copied()
+        .filter(|k| !shared.connected(k))
+        .filter(|k| {
+            lock(&shared.dialing)
+                .get(k)
+                .is_none_or(|d| !d.busy && now >= d.next)
+        })
+        .collect()
+}
+
 /// Serve one joiner at a code's rendezvous: up to 8 steps, each answered by the app's code book.
 async fn serve_join(conn: Connection, rendezvous: KeyId, shared: Arc<Shared>) {
     let from = key_of(conn.remote_id());
@@ -1418,7 +1592,8 @@ async fn run(
     shared.broadcast(LinkEvent::Up);
     let mut codes: HashMap<KeyId, (Endpoint, tokio::task::JoinHandle<()>)> = HashMap::new();
     // Redial and address changes are checked once a second: 4 wakeups a second at idle bought nothing (audit 2026-11-18).
-    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    let mut tick = ticker();
+    let mut waking = Waking::new(Clocks::now());
     let (mut home_w, mut report_w) = (ep.home_relay_status(), ep.net_report());
     let (listed, mut unread) = (shared.opts.relays.list(), true);
     loop {
@@ -1490,13 +1665,14 @@ async fn run(
             },
             _ = tick.tick() => {
                 let next_addr = main_addr(&ep, &shared);
-                let mut changed = {
+                let (mut changed, moved) = {
                     let mut addr = lock(&shared.my_addr);
+                    let moved = addr.as_ref().map(|a| &a.direct) != Some(&next_addr.direct);
                     if addr.as_ref() == Some(&next_addr) {
-                        false
+                        (false, false)
                     } else {
                         *addr = Some(next_addr);
-                        true
+                        (true, moved)
                     }
                 };
                 // Read again only when the endpoint said something new.
@@ -1522,18 +1698,15 @@ async fn run(
                 if changed {
                     shared.wake.notify();
                 }
-                let now = Instant::now();
-                let due: Vec<KeyId> = lock(&shared.kept)
-                    .iter()
-                    .copied()
-                    .filter(|k| !shared.connected(k))
-                    .filter(|k| {
-                        lock(&shared.dialing)
-                            .get(k)
-                            .is_none_or(|d| !d.busy && now >= d.next)
-                    })
-                    .collect();
-                for k in due {
+                // Back from sleep, or on another network: the computers this one keeps are dialed now, not after
+                // their backoff, and iroh looks at its paths again.
+                let read = Clocks::now();
+                let woke = waking.tick(read);
+                if woke {
+                    // Before the redials, so they go out on the paths iroh finds now (it only posts to its actor).
+                    ep.network_change().await;
+                }
+                for k in due_dials(&shared, read.mono, woke || moved) {
                     if shared.dialable(&k) {
                         start_dial(&ep, &shared, k);
                     }
@@ -1659,6 +1832,233 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(node.mapping().is_none(), "no mapper, no router asked");
+    }
+
+    fn bound_port(node: &IrohNode) -> u16 {
+        let t = Instant::now();
+        loop {
+            let port = (node.addr().into_iter().flat_map(|a| a.direct))
+                .filter_map(|d| d.parse::<SocketAddr>().ok())
+                .find(|d| d.ip().is_loopback())
+                .map(|d| d.port());
+            if let Some(p) = port {
+                return p;
+            }
+            assert!(t.elapsed() < Duration::from_secs(10), "never bound");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// The next launch: the closed node's port is free again.
+    fn closed(port: u16) {
+        let t = Instant::now();
+        while std::net::UdpSocket::bind(("127.0.0.1", port)).is_err() {
+            assert!(t.elapsed() < Duration::from_secs(10), "{port} never freed");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// A restarted node listens on the port it had, so the addresses the person's other computers remember still
+    /// reach it; with that port taken it binds its next one, and with every one of them taken, any free port.
+    #[test]
+    fn a_restarted_node_keeps_its_port_and_moves_only_when_it_is_taken() {
+        let id = Identity::from_seed(&[11; 32]);
+        let ports = home_ports(&id.key());
+        assert_eq!(ports, home_ports(&id.key()), "the same on every start");
+        assert_ne!(ports, home_ports(&Identity::from_seed(&[12; 32]).key()));
+        assert!(
+            ports.iter().all(|p| (20_000..30_000).contains(p)),
+            "{ports:?}"
+        );
+        let start = || {
+            let o = IrohOptions {
+                relays: Relays::Off,
+                bind: Some("127.0.0.1:0".parse().unwrap()),
+                ports: ports.to_vec(),
+                ..IrohOptions::default()
+            };
+            IrohNode::start(&id, o).unwrap()
+        };
+        let node = start();
+        let first = bound_port(&node);
+        assert!(
+            ports.contains(&first),
+            "a port of its own: {first} of {ports:?}"
+        );
+        drop(node);
+        closed(first);
+        let node = start();
+        assert_eq!(bound_port(&node), first, "the same port after a restart");
+        drop(node);
+        closed(first);
+        let held = std::net::UdpSocket::bind(("127.0.0.1", first)).unwrap();
+        let node = start();
+        let moved = bound_port(&node);
+        assert!(
+            moved != first && ports.contains(&moved),
+            "its next port: {moved}"
+        );
+        drop(node);
+        closed(moved);
+        let all: Vec<_> = (ports.iter())
+            .filter_map(|p| std::net::UdpSocket::bind(("127.0.0.1", *p)).ok())
+            .collect();
+        let node = start();
+        assert!(
+            !ports.contains(&bound_port(&node)),
+            "any free port when all are taken"
+        );
+        drop((held, all));
+    }
+
+    /// A home port counts as free only when both families can have it: IPv4, and IPv6 when the machine has it. One
+    /// held on either is passed over for the next, so the endpoint never listens on its port for one family and on
+    /// another for the other. A machine with no IPv6 keeps its port by IPv4 alone.
+    #[test]
+    fn a_home_port_is_free_only_when_both_families_have_it() {
+        use std::net::{Ipv4Addr, Ipv6Addr, UdpSocket};
+        let (v4, v6) = (Ipv4Addr::LOCALHOST, Ipv6Addr::LOCALHOST);
+        let port = UdpSocket::bind((v4, 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        assert!(free_on_both(v4, v6, port), "control: free on both");
+        let held = UdpSocket::bind((v4, port)).unwrap();
+        assert!(!free_on_both(v4, v6, port), "held on IPv4");
+        drop(held);
+        if let Ok(held) = UdpSocket::bind((v6, port)) {
+            assert!(!free_on_both(v4, v6, port), "held on IPv6");
+            drop(held);
+        }
+        let absent: Ipv6Addr = "2001:db8::1".parse().unwrap();
+        assert!(free_on_both(v4, absent, port), "no IPv6 here: IPv4 decides");
+    }
+
+    /// A fake clock: the machine sleeps ten minutes. The monotonic clock stopped (macOS, Linux) or the tick came ten
+    /// minutes late (a system whose monotonic clock counts sleep); either way the node wakes up, and a computer it was
+    /// redialing with its backoff at the most is dialed on that tick, not 15 seconds later. An ordinary tick changes
+    /// nothing.
+    #[test]
+    fn a_node_that_wakes_from_sleep_redials_at_once() {
+        let t0 = Clocks::now();
+        let at = |mono: u64, wall: u64| Clocks {
+            mono: t0.mono + Duration::from_secs(mono),
+            wall: t0.wall + Duration::from_secs(wall),
+        };
+        assert!(!t0.woke(&at(1, 1)), "an ordinary tick");
+        assert!(!t0.woke(&at(1, 3)), "the wall clock set a little");
+        assert!(t0.woke(&at(1, 600)), "slept: the monotonic clock stopped");
+        assert!(t0.woke(&at(600, 600)), "slept: the tick came late");
+        let node = IrohNode::start(
+            &Identity::from_seed(&[13; 32]),
+            IrohOptions {
+                relays: Relays::Off,
+                bind: Some("127.0.0.1:0".parse().unwrap()),
+                ..IrohOptions::default()
+            },
+        )
+        .unwrap();
+        let away = Identity::from_seed(&[14; 32]).key();
+        lock(&node.shared.kept).insert(away);
+        let now = t0.mono + Duration::from_secs(1);
+        lock(&node.shared.dialing).insert(
+            away,
+            Dialing {
+                busy: false,
+                next: now + node.shared.opts.redial_max,
+                backoff: node.shared.opts.redial_max,
+            },
+        );
+        assert!(
+            due_dials(&node.shared, now, false).is_empty(),
+            "control: waiting out its backoff"
+        );
+        assert_eq!(
+            due_dials(&node.shared, now, true),
+            [away],
+            "dialed on the tick it woke"
+        );
+        let d = &lock(&node.shared.dialing)[&away];
+        assert_eq!(
+            d.backoff, node.shared.opts.redial_min,
+            "its backoff starts over"
+        );
+    }
+
+    /// A fake clock: the loop starved of time for a minute (a busy runtime, a stopped debugger), each tick seven
+    /// seconds late. Every late tick reads like a wake, but only one in each ten seconds starts the backoffs over and
+    /// makes iroh look at its paths again. A real sleep right after a wake still counts: the wall clock went on.
+    #[test]
+    fn a_starved_loop_wakes_at_most_once_in_ten_seconds() {
+        let t0 = Clocks::now();
+        let at = |mono: u64, wall: u64| Clocks {
+            mono: t0.mono + Duration::from_secs(mono),
+            wall: t0.wall + Duration::from_secs(wall),
+        };
+        let ticks: Vec<u64> = (1..=60 / 7).map(|i| i * 7).collect();
+        let mut prev = t0;
+        let late = (ticks.iter())
+            .filter(|&&s| {
+                let read = at(s, s);
+                (prev.woke(&read), prev = read).0
+            })
+            .count();
+        assert_eq!(
+            late,
+            ticks.len(),
+            "control: every starved tick reads like a wake"
+        );
+        let mut w = Waking::new(t0);
+        let resets = ticks.iter().filter(|&&s| w.tick(at(s, s))).count();
+        assert!(resets >= 1, "the first late tick is a wake");
+        assert!(resets <= 60 / 10 + 1, "{resets} resets in a minute");
+        let last = *ticks.last().unwrap();
+        assert!(
+            w.tick(at(last + 1, last + 3600)),
+            "slept an hour right after: a wake"
+        );
+    }
+
+    /// The lid opened twice in ten seconds: the second wake is not dropped but held, and done at the first tick once
+    /// the ten seconds since the first have passed (the network may have moved again), once.
+    #[test]
+    fn a_second_wake_inside_ten_seconds_is_done_when_they_end() {
+        let t0 = Clocks::now();
+        let at = |mono: u64, wall: u64| Clocks {
+            mono: t0.mono + Duration::from_secs(mono),
+            wall: t0.wall + Duration::from_secs(wall),
+        };
+        let mut w = Waking::new(t0);
+        assert!(!w.tick(at(1, 1)), "a tick on time");
+        assert!(w.tick(at(2, 22)), "slept twenty seconds: a wake");
+        assert!(!w.tick(at(3, 23)));
+        let second = at(4, 31);
+        assert!(
+            at(3, 23).woke(&second),
+            "control: slept again, seven seconds"
+        );
+        assert!(
+            !w.tick(second),
+            "nine seconds after the first wake: not yet"
+        );
+        assert!(
+            w.tick(at(5, 32)),
+            "the ten seconds are over: the held wake is done"
+        );
+        assert!((6..20).all(|s| !w.tick(at(s, s + 27))), "and only once");
+    }
+
+    /// A tick that comes late fires once, and the next one a whole tick after it: never a burst of the missed ones,
+    /// each of which would read the clocks again.
+    #[test]
+    fn a_late_tick_is_not_followed_by_a_burst() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let behavior = rt.block_on(async { ticker().missed_tick_behavior() });
+        assert_eq!(behavior, tokio::time::MissedTickBehavior::Delay);
     }
 
     #[test]
