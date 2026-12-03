@@ -30,14 +30,15 @@
 //! deleted when the node is dropped (or its lease of 10 minutes runs out).
 //!
 //! Its port (`IrohOptions::ports`, which the app fills with [`home_ports`]): the endpoint asks for the same UDP port at
-//! every start, the first free one of three derived from the machine key, and takes any port when all three are taken,
-//! so the direct addresses its other computers remember still reach it after a restart. The port tells a relay nothing
-//! the key does not, but whoever watches this computer's traffic on two networks can tell by the port (one of 10,000)
-//! that it is probably the same computer. Back from sleep (the wall clock ran ahead of the monotonic one, or a tick came
-//! late), it tells iroh the network moved and then redials every machine it wants at once, instead of waiting out the
-//! backoff; at most once in ten seconds, since a loop starved of time reads like a wake on each late tick. On a new
-//! network (its own direct addresses changed) it redials at once too. It sends sooner what it would have sent later,
-//! nothing new.
+//! every start, the first of three derived from the machine key that is free for IPv4 and IPv6 alike (IPv4 alone on a
+//! machine without IPv6), and takes any port when all three are taken, so the direct addresses its other computers
+//! remember still reach it after a restart. The port tells a relay nothing the key does not, but whoever watches this
+//! computer's traffic on two networks can tell by the port (one of 10,000) that it is probably the same computer.
+//!
+//! Back from sleep (the wall clock ran ahead of the monotonic one, or a tick came late), it tells iroh the network
+//! moved and then redials every machine it wants at once, instead of waiting out the backoff; at most once in ten
+//! seconds, since a loop starved of time reads like a wake on each late tick. On a new network (its own direct
+//! addresses changed) it redials at once too. It sends sooner what it would have sent later, nothing new.
 //!
 //! Codes get their own throwaway endpoint (ALPN `seq-peer/join/1`, key derived from the code, see [`crate::code`]) that accepts anyone
 //! holding the code and answers only through the app's [`crate::codes::CodeBook`].
@@ -1155,10 +1156,30 @@ fn system_dns() -> ::iroh::dns::DnsResolver {
         .build()
 }
 
-/// The main endpoint on the first of `ports` that is free, else on any free port.
+/// Whether a home port is free for both families at these addresses: IPv4 opens on it, and IPv6 is not held there.
+/// An IPv6 socket that fails for any other reason means the machine has no IPv6, and IPv4 decides alone.
+fn free_on_both(v4: std::net::Ipv4Addr, v6: std::net::Ipv6Addr, port: u16) -> bool {
+    use std::net::UdpSocket;
+    let held = |r: std::io::Result<UdpSocket>| matches!(r, Err(e) if e.kind() == std::io::ErrorKind::AddrInUse);
+    UdpSocket::bind((v4, port)).is_ok() && !held(UdpSocket::bind((v6, port)))
+}
+
+/// The main endpoint on the first of `ports` that is free, else on any free port. On both families (no `bind`
+/// address), a port is tried only when both can have it, so the endpoint never listens on its home port for one family
+/// and elsewhere for the other.
 async fn bind_main(secret: SecretKey, shared: &Arc<Shared>) -> Result<Endpoint, String> {
+    let opts = &shared.opts;
+    let both = opts.bind.is_none() && !opts.relay_only;
+    let free = |p: &u16| {
+        !both
+            || free_on_both(
+                std::net::Ipv4Addr::UNSPECIFIED,
+                std::net::Ipv6Addr::UNSPECIFIED,
+                *p,
+            )
+    };
     let mut why = String::new();
-    for port in (shared.opts.ports.iter().copied().map(Some)).chain([None]) {
+    for port in (opts.ports.iter().copied().filter(free).map(Some)).chain([None]) {
         match main_builder(secret.clone(), shared, port)?.bind().await {
             Ok(ep) => return Ok(ep),
             Err(e) => why = format!("cannot open the iroh endpoint: {e}"),
@@ -1195,7 +1216,8 @@ fn main_builder(
             .bind_addr(a)
             .map_err(|e| format!("cannot bind {a}: {e}"))?;
     } else if let Some(p) = port {
-        // IPv6 may be missing on the machine, so only the IPv4 socket decides whether this port is taken.
+        // Both families were found free on this port (`free_on_both`); IPv6 may be missing on the machine, so its
+        // socket is not required.
         let v6 = ::iroh::endpoint::BindOpts::default().set_is_required(false);
         b = b
             .clear_ip_transports()
@@ -1882,6 +1904,30 @@ mod tests {
             "any free port when all are taken"
         );
         drop((held, all));
+    }
+
+    /// A home port counts as free only when both families can have it: IPv4, and IPv6 when the machine has it. One
+    /// held on either is passed over for the next, so the endpoint never listens on its port for one family and on
+    /// another for the other. A machine with no IPv6 keeps its port by IPv4 alone.
+    #[test]
+    fn a_home_port_is_free_only_when_both_families_have_it() {
+        use std::net::{Ipv4Addr, Ipv6Addr, UdpSocket};
+        let (v4, v6) = (Ipv4Addr::LOCALHOST, Ipv6Addr::LOCALHOST);
+        let port = UdpSocket::bind((v4, 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        assert!(free_on_both(v4, v6, port), "control: free on both");
+        let held = UdpSocket::bind((v4, port)).unwrap();
+        assert!(!free_on_both(v4, v6, port), "held on IPv4");
+        drop(held);
+        if let Ok(held) = UdpSocket::bind((v6, port)) {
+            assert!(!free_on_both(v4, v6, port), "held on IPv6");
+            drop(held);
+        }
+        let absent: Ipv6Addr = "2001:db8::1".parse().unwrap();
+        assert!(free_on_both(v4, absent, port), "no IPv6 here: IPv4 decides");
     }
 
     /// A fake clock: the machine sleeps ten minutes. The monotonic clock stopped (macOS, Linux) or the tick came ten
