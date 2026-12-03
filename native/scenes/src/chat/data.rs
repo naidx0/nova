@@ -228,6 +228,8 @@ pub struct Call {
     pub said: Option<SharedString>,
     /// How many more calls in the same words this row stands for (a file read again): its row says how many ran.
     pub again: u32,
+    /// The call failed because Web search's free credits for the month ran out: its row says so and opens Tools.
+    pub out_of_credits: bool,
 }
 
 /// What a step drove. Steps in a row that drove the same thing fold into one "Used the computer, 3 steps" row.

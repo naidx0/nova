@@ -4472,6 +4472,7 @@ fn step_row(
     let command = (coding && s.glyph == "play").then(|| s.text.strip_prefix("Ran ")).flatten().map(|c| SharedString::from(c.to_string()));
     let said = if command.is_some() { Role::MONO } else { STEP_WORDS };
     let (glyph_ink, words_ink) = step_ink(s.failed, &t);
+    let spent = s.call.as_ref().filter(|c| s.failed && c.out_of_credits).map(|c| c.id.clone());
     let glyph = match command {
         Some(_) => nova_kit::controls::state_icon("terminal", STEP_GLYPH, glyph_ink, window, cx),
         None => nova_kit::controls::state_icon(s.glyph, STEP_GLYPH, glyph_ink, window, cx),
@@ -4544,12 +4545,30 @@ fn step_row(
             label(format!("\u{00d7}{}", calls(s)), Role::META, t.text3).ml(u(sp_2)).debug_selector(move || sel)
         }))
         .child(div().flex_1())
+        .children(spent.clone().map(|id| credits_end(id, &t)))
         .children(
             s.meta
                 .clone()
+                .filter(|_| spent.is_none())
                 .map(|m| label(m, Role::META, t.text3).ml(u(8.))),
         )
         .into_any_element()
+}
+
+/// What a step the month's free credits stopped says at its end.
+const OUT_OF_CREDITS: &str = "Out of free credits";
+
+/// A step the credits stopped (call `id`): Nova's words, then its one action, Settings, Tools, where the Web search row
+/// offers what ends it.
+fn credits_end(id: SharedString, t: &Theme) -> Div {
+    let at = id.clone();
+    let words = label(OUT_OF_CREDITS, Role::META, t.text3).debug_selector(move || format!("step-credits-{at}"));
+    let open = Button::quiet_text(gpui::ElementId::Name(format!("step-credits-open-{id}").into()), "Web search settings").on_click(|_, w, cx| {
+        cx.stop_propagation();
+        crate::pages::surfaces::go(nova_shell::Route::SettingsPage("tools".into()), w, cx)
+    });
+    let open = div().flex_none().debug_selector(move || format!("step-credits-open-{id}")).child(open);
+    div().flex_none().flex().items_center().gap(u(sp_2)).ml(u(8.)).child(words).child(open)
 }
 
 /// A row's chevron at its right end, turning down as the row opens.
