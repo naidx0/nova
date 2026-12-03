@@ -87,6 +87,9 @@ const MAPS: [&str; 5] = [
 ];
 const MAIN: &str = "settings.main";
 
+/// Why Main refuses `rules`: the Rules card is a workspace's own.
+pub const MAIN_HAS_NO_RULES: &str = "Rules are set per workspace: Main has none.";
+
 fn defaults() -> Value {
     json!({ "theme": "system", "accent": "blue", "text_size": "default", "compact_sidebar": false, "show_marks": true,
         "restore_last": true, "language": "en", "shortcuts": {}, "default_pilot": null, "default_model": null,
@@ -358,6 +361,14 @@ fn overlay(
     }
 }
 
+/// Main takes no `rules`: nothing reads them there ([`MAIN_HAS_NO_RULES`]).
+fn main_has_no_rules(workspace: Option<&str>, patch: &Value) -> Result<(), ApiError> {
+    match workspace.is_none() && patch.get("rules").is_some() {
+        true => Err(ApiError::invalid(MAIN_HAS_NO_RULES)),
+        false => Ok(()),
+    }
+}
+
 fn doc_key(workspace: Option<&str>) -> String {
     workspace.map_or(MAIN.into(), |w| format!("settings.workspace.{w}"))
 }
@@ -424,6 +435,7 @@ impl Store {
         patch: &Value,
     ) -> Result<AppSettings, ApiError> {
         self.known_workspace(workspace)?;
+        main_has_no_rules(workspace, patch)?;
         let key = doc_key(workspace);
         let mut doc = self.settings_doc(&key)?;
         apply(&mut doc, patch)?;
@@ -443,6 +455,7 @@ impl Store {
         patch: &Value,
     ) -> Result<(), ApiError> {
         self.known_workspace(workspace)?;
+        main_has_no_rules(workspace, patch)?;
         apply(&mut self.settings_doc(&doc_key(workspace))?, patch)
     }
 

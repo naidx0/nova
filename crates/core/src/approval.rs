@@ -3607,6 +3607,26 @@ fn asks_before(words: &[String], tool: &str, input: &Value, place: Place) -> Opt
     row.or(install.then_some("install"))
 }
 
+/// Whether a workspace's Allow rules (`allow`, guardrail words) cover this call: a connector call, or one plain shell
+/// command with nothing joined to it (no list, pipe, comment, substitution, redirection or background `&`), whose every
+/// kind of act is allowed. An install that is also a destructive command is never covered.
+fn allowed_by(allow: &[String], tool: &str, input: &Value, place: Place) -> bool {
+    let connector = tool == crate::connectors::APPROVAL_TOOL;
+    let cmd = command_text(input);
+    let joined =
+        cmd.contains(['&', '|', ';', '#', '\n', '\r', '`', '>', '<']) || cmd.contains("$(");
+    if !connector && joined {
+        return false;
+    }
+    let kinds: Vec<&str> = crate::pilots::GUARDRAIL_WORDS
+        .into_iter()
+        .filter(|w| asks_before(&[w.to_string()], tool, input, place).is_some())
+        .collect();
+    let destructive_install =
+        kinds.contains(&"install") && classify_at(tool, input, place) == Class::Destructive;
+    !kinds.is_empty() && !destructive_install && kinds.iter().all(|k| allow.iter().any(|a| a == k))
+}
+
 /// A package manager's short install verb, which says no "install": `npm i`, `npm ci`, `yarn add`, `pnpm add`,
 /// `bun add`, `uv add`, `cargo add`. Read as a manager word followed by its verb, so `git add` and `npm run add` run.
 fn adds_a_package(names: &[String]) -> bool {
@@ -4616,7 +4636,7 @@ impl ApprovalHub {
         let bare = self.bare_policy(run_id);
         bare.seat == Seat::Attended
             && bare.mode == Mode::Skip
-            && asks_before(&allow, tool, input, place).is_some()
+            && allowed_by(&allow, tool, input, place)
     }
     /// The run's pinned workspace policy, if one was set.
     fn ws_policy(&self, run_id: &str) -> Option<WorkspacePolicy> {

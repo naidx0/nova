@@ -6,10 +6,11 @@
 //! mode; the approval hub enforces them ([`crate::approval::ApprovalHub::set_run_workspace_access`]): the narrower
 //! mode binds every later switch and child, an Ask rule asks in every mode, Full access included, and an Allow rule
 //! only lets the person's own run do what it would do without the workspace's narrower mode.
-use crate::approval::Mode;
+use crate::approval::{ApprovalHub, Mode};
 use crate::pilots::GUARDRAIL_WORDS;
 use crate::profiles::effective_mode;
 use crate::store::Store;
+use crate::workspace_policy::WorkspacePolicy;
 use serde_json::Value;
 
 /// The Rules card's answer for one kind of act, as the settings document keeps it.
@@ -25,6 +26,17 @@ pub struct WorkspaceAccess {
     pub ask: Vec<String>,
     /// The kinds of act it lets run as they would without `cap`.
     pub allow: Vec<String>,
+}
+
+impl WorkspaceAccess {
+    /// What a workspace that cannot be read adds: the run is held to Ask and every kind of act asks.
+    pub fn closed() -> Self {
+        WorkspaceAccess {
+            cap: Some(Mode::Ask),
+            ask: GUARDRAIL_WORDS.map(String::from).to_vec(),
+            allow: vec![],
+        }
+    }
 }
 
 /// The mode a run that starts in `mode` is judged in under `access`: never wider than either.
@@ -51,29 +63,61 @@ pub fn valid(v: &Value) -> bool {
     })
 }
 
+/// Pin thread `thread_id`'s workspace to run `run_id`, after the run's mode is set: its admins' policy (the ceiling
+/// and the connector gates, [`ApprovalHub::set_run_workspace_policy`]) and its own access
+/// ([`ApprovalHub::set_run_workspace_access`]). The one place a run start does either (`seq-guards` checks), so no start
+/// keeps one and drops the other. Returns the policy. A thread in no workspace pins nothing.
+pub fn pin_workspace(
+    hub: &ApprovalHub,
+    store: &Store,
+    thread_id: i64,
+    run_id: &str,
+) -> Option<WorkspacePolicy> {
+    let ws = match store.thread_workspace(thread_id) {
+        Ok(ws) => ws?,
+        Err(_) => {
+            hub.set_run_workspace_access(run_id, &WorkspaceAccess::closed());
+            return None;
+        }
+    };
+    let policy = store.workspace_policy(&ws).ok().flatten();
+    if let Some(p) = &policy {
+        hub.set_run_workspace_policy(run_id, p);
+    }
+    hub.set_run_workspace_access(run_id, &store.workspace_access(&ws));
+    policy
+}
+
 impl Store {
-    /// What workspace `ws` adds to its runs, read from its own settings document. A document that cannot be read
-    /// fails closed: the run is held to Ask and every kind of act asks.
+    /// What workspace `ws` adds to its runs, read from its own settings document. Fails closed: a document that cannot
+    /// be read, a permission word this build does not know or a rules value that is not an object holds the run to Ask
+    /// with every kind of act asking. An unknown entry inside rules is ignored.
     pub fn workspace_access(&self, ws: &str) -> WorkspaceAccess {
-        let Ok(doc) = self.settings_doc(&format!("settings.workspace.{}", ws.trim())) else {
-            return WorkspaceAccess {
-                cap: Some(Mode::Ask),
-                ask: GUARDRAIL_WORDS.map(String::from).to_vec(),
-                allow: vec![],
-            };
+        let closed = WorkspaceAccess::closed();
+        let doc = match self.kv(&format!("settings.workspace.{}", ws.trim())) {
+            Ok(None) => return WorkspaceAccess::default(),
+            Ok(Some(raw)) => match serde_json::from_str::<Value>(&raw) {
+                Ok(Value::Object(doc)) => doc,
+                _ => return closed,
+            },
+            Err(_) => return closed,
         };
-        let cap = doc
-            .get("permission")
-            .and_then(Value::as_str)
-            .and_then(mode_of);
-        let rules = doc
-            .get("rules")
-            .filter(|r| valid(r))
-            .and_then(Value::as_object);
+        let cap = match doc.get("permission") {
+            None | Some(Value::Null) => None,
+            Some(w) => match w.as_str().and_then(mode_of) {
+                Some(m) => Some(m),
+                None => return closed,
+            },
+        };
+        let rules = match doc.get("rules") {
+            None | Some(Value::Null) => Default::default(),
+            Some(Value::Object(r)) => r.clone(),
+            Some(_) => return closed,
+        };
         let pick = |want: &str| -> Vec<String> {
             GUARDRAIL_WORDS
                 .iter()
-                .filter(|w| rules.and_then(|r| r.get(**w)).and_then(Value::as_str) == Some(want))
+                .filter(|w| rules.get(**w).and_then(Value::as_str) == Some(want))
                 .map(|w| w.to_string())
                 .collect()
         };
@@ -140,8 +184,9 @@ mod tests {
         }
     }
 
-    /// What Ship reads for a workspace's thread is never wider than Main: a hand-written wider value reads as Main's,
-    /// and with no mode saved for Main the workspace's says nothing, so the caller reads Main's own file.
+    /// Main's saved mode read for a workspace is never wider than Main: a hand-written wider value reads as Main's. With
+    /// no mode saved for Main it says nothing; a run start reads Main's own file and `pin_workspace` narrows that (Ship:
+    /// `live::rev1247::a_workspace_on_auto_ships_as_auto_with_no_mode_saved_for_main`).
     #[test]
     fn the_explicit_permission_of_a_workspace_is_never_wider_than_mains() {
         let s = Store::memory_db().unwrap();
@@ -203,10 +248,78 @@ mod tests {
         );
     }
 
+    /// A document that cannot be read, a permission word this build does not know, or a rules value that is not an
+    /// object holds the run to Ask with every kind asking; an unknown entry inside rules is ignored and widens nothing.
+    #[test]
+    fn a_document_that_cannot_be_read_holds_the_run_to_ask_and_every_kind_asks() {
+        let s = Store::memory_db().unwrap();
+        let ws = s.create_workspace("Studio", "me").unwrap().id;
+        let key = format!("settings.workspace.{ws}");
+        for raw in [
+            "{not json",
+            r#"{"permission":"sometimes"}"#,
+            r#"{"rules":"delete"}"#,
+        ] {
+            s.set_kv(&key, raw).unwrap();
+            let a = s.workspace_access(&ws);
+            assert_eq!(a.cap, Some(Mode::Ask), "{raw}");
+            assert!(a.ask.contains(&"delete".to_string()), "{raw}");
+            assert!(a.allow.is_empty(), "{raw}");
+        }
+        s.set_kv(
+            &key,
+            r#"{"rules":{"delete":"ask","install":"allow","fly":"allow","publish":"sometimes"}}"#,
+        )
+        .unwrap();
+        let a = s.workspace_access(&ws);
+        assert_eq!(
+            (a.cap, a.ask, a.allow),
+            (
+                None,
+                vec!["delete".to_string()],
+                vec!["install".to_string()]
+            ),
+            "control: the known entries stand"
+        );
+    }
+
+    /// Deleting a workspace removes its document in the same step, so a workspace made again under its name starts
+    /// from Main.
+    #[test]
+    fn a_workspace_made_again_under_a_deleted_ones_name_starts_from_main() {
+        let s = Store::memory_db().unwrap();
+        let ws = s.create_workspace("Studio", "me").unwrap().id;
+        s.app_settings_set(
+            Some(&ws),
+            &json!({ "permission": "act_then_tell", "rules": { "delete": "allow" } }),
+        )
+        .unwrap();
+        s.delete_workspace(&ws, "me").unwrap();
+        let again = s.create_workspace("Studio", "me").unwrap().id;
+        assert_eq!(again, ws, "the name comes back");
+        assert_eq!(s.workspace_access(&again), WorkspaceAccess::default());
+    }
+
+    /// Rules belong to a workspace: Main refuses them in a plain sentence, the check an agent's change goes through
+    /// included; a workspace takes them.
+    #[test]
+    fn main_refuses_rules_and_a_workspace_takes_them() {
+        let s = Store::memory_db().unwrap();
+        let ws = s.create_workspace("Studio", "me").unwrap().id;
+        let patch = json!({ "rules": { "delete": "ask" } });
+        let e = s.app_settings_set(None, &patch).unwrap_err();
+        assert_eq!(e.message, crate::settings::MAIN_HAS_NO_RULES);
+        assert!(
+            s.app_settings_check(None, &patch).is_err(),
+            "an agent's change"
+        );
+        s.app_settings_set(Some(&ws), &patch).unwrap();
+        assert_eq!(s.workspace_access(&ws).ask, vec!["delete".to_string()]);
+    }
+
     mod hub {
         use super::*;
-        use crate::approval::{ApprovalHub, ApprovalRequest, Decision};
-        use crate::workspace_policy::WorkspacePolicy;
+        use crate::approval::{ApprovalRequest, Decision};
         use std::sync::Arc;
         use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -215,14 +328,25 @@ mod tests {
             json!({ "command": "gh repo delete acme/site --yes" })
         }
 
-        /// Whether the call ran without anyone's yes: every card that comes is answered Deny, so it ends either way.
+        /// Whether the delete ran without anyone's yes.
         async fn ran(
             hub: &Arc<ApprovalHub>,
             rx: &mut UnboundedReceiver<ApprovalRequest>,
             run: &str,
         ) -> bool {
-            let (h, r) = (hub.clone(), run.to_string());
-            let mut t = tokio::spawn(async move { h.request(&r, "Bash", delete()).await });
+            ran_call(hub, rx, run, "Bash", delete()).await
+        }
+
+        /// Whether the call ran without anyone's yes: every card that comes is answered Deny, so it ends either way.
+        async fn ran_call(
+            hub: &Arc<ApprovalHub>,
+            rx: &mut UnboundedReceiver<ApprovalRequest>,
+            run: &str,
+            tool: &str,
+            input: Value,
+        ) -> bool {
+            let (h, r, tool) = (hub.clone(), run.to_string(), tool.to_string());
+            let mut t = tokio::spawn(async move { h.request(&r, &tool, input).await });
             let answered = async {
                 loop {
                     tokio::select! {
@@ -344,6 +468,36 @@ mod tests {
             );
         }
 
+        /// An Allow rule covers one plain command of its own kind only: a comment, a second command or a delete that
+        /// says "install" somewhere asks as the workspace's mode does.
+        #[tokio::test]
+        async fn an_allow_rule_covers_one_plain_command_of_its_kind_and_nothing_joined_to_it() {
+            let (hub, mut rx) = ApprovalHub::new(Mode::Skip);
+            let mut n = 0;
+            for (cmd, runs) in [
+                ("npm install left-pad", true),
+                ("gh repo delete acme/site --yes # install", false),
+                ("npm install x && gh repo delete acme/site --yes", false),
+                ("rm -rf node_modules && npm install", false),
+                ("npm install x; gh repo delete acme/site --yes", false),
+            ] {
+                for allow in [false, true] {
+                    n += 1;
+                    let run = format!("r{n}");
+                    hub.set_run_mode(&run, Mode::Skip);
+                    let access = WorkspaceAccess {
+                        cap: Some(Mode::Auto),
+                        allow: allow.then(|| "install".to_string()).into_iter().collect(),
+                        ..Default::default()
+                    };
+                    hub.set_run_workspace_access(&run, &access);
+                    let got =
+                        ran_call(&hub, &mut rx, &run, "Bash", json!({ "command": cmd })).await;
+                    assert_eq!(got, allow && runs, "{cmd} with Allow {allow}");
+                }
+            }
+        }
+
         /// Who starts a run, as the hub seats it.
         #[derive(Debug, Clone, Copy)]
         enum Who {
@@ -364,8 +518,8 @@ mod tests {
                     hub.set_run_pilot(run, false, &[]);
                 }
                 Who::Friend => hub.set_run_peer(run, mode),
-                Who::Device => hub.set_run_device(run, mode, 20, None),
-                Who::Nobody => hub.set_run_held_with_mode(run, 20, mode),
+                Who::Device => hub.set_run_device(run, mode, 1, None),
+                Who::Nobody => hub.set_run_held_with_mode(run, 1, mode),
                 Who::Ceiling => {
                     hub.set_run_mode(run, mode);
                     hub.set_run_workspace_policy(
@@ -379,12 +533,39 @@ mod tests {
             }
         }
 
-        /// Over every choice (Main's mode, the workspace's stored mode, the delete rule, who runs): the answer is never
-        /// wider than the same run with no workspace at all, so never wider than Main, the ceiling or the pins; and an
-        /// Ask rule always asks.
+        /// Over every choice (Main's mode, the workspace's stored mode, the rule, who runs, the call: each kind of act
+        /// and commands joined to another): the answer is never wider than the same run with no workspace at all, so
+        /// never wider than Main, the ceiling or the pins; an Ask rule always asks; and an Allow rule adds nothing to a
+        /// command joined to another.
         #[tokio::test]
         async fn a_workspace_never_widens_and_an_ask_rule_always_asks() {
             let (hub, mut rx) = ApprovalHub::new(Mode::Skip);
+            let bash = |c: &str| json!({ "command": c });
+            // (the kind the rule names, the tool, its input, joined to another command)
+            let calls = [
+                ("email", "Bash", bash("sendmail ana@example.com"), false),
+                (
+                    "spend",
+                    crate::connectors::APPROVAL_TOOL,
+                    json!({"connector": "c-stripe", "name": "Stripe", "tool": "create_payment", "scope": "write"}),
+                    false,
+                ),
+                ("delete", "Bash", delete(), false),
+                ("publish", "Bash", bash("npm publish"), false),
+                ("install", "Bash", bash("npm install left-pad"), false),
+                (
+                    "install",
+                    "Bash",
+                    bash("npm install x && gh repo delete acme/site --yes"),
+                    true,
+                ),
+                (
+                    "install",
+                    "Bash",
+                    bash("gh repo delete acme/site --yes # install"),
+                    true,
+                ),
+            ];
             let mut n = 0;
             for main in [Mode::Skip, Mode::Auto, Mode::Ask] {
                 for stored in [
@@ -402,34 +583,59 @@ mod tests {
                             Who::Nobody,
                             Who::Ceiling,
                         ] {
-                            n += 1;
-                            let (bare, run) = (format!("bare{n}"), format!("ws{n}"));
-                            seat(&hub, &bare, who, main);
-                            let base = ran(&hub, &mut rx, &bare).await;
-                            let access = WorkspaceAccess {
-                                cap: stored.and_then(mode_of),
-                                ask: answer
-                                    .filter(|a| *a == ASK)
-                                    .map(|_| "delete".into())
-                                    .into_iter()
-                                    .collect(),
-                                allow: answer
-                                    .filter(|a| *a == ALLOW)
-                                    .map(|_| "delete".into())
-                                    .into_iter()
-                                    .collect(),
-                            };
-                            seat(&hub, &run, who, main);
-                            hub.set_run_workspace_access(&run, &access);
-                            let got = ran(&hub, &mut rx, &run).await;
-                            let case = format!("{main:?} {stored:?} {answer:?} {who:?}");
-                            assert!(!got || base, "wider than with no workspace: {case}");
-                            assert!(
-                                hub.run_mode(&run).rank() <= main.rank(),
-                                "a wider mode: {case}"
-                            );
-                            if answer == Some(ASK) {
-                                assert!(!got, "an Ask rule ran: {case}");
+                            for (word, tool, input, joined) in &calls {
+                                n += 1;
+                                let named = |want: &str| -> Vec<String> {
+                                    (answer == Some(want))
+                                        .then(|| word.to_string())
+                                        .into_iter()
+                                        .collect()
+                                };
+                                let access = WorkspaceAccess {
+                                    cap: stored.and_then(mode_of),
+                                    ask: named(ASK),
+                                    allow: named(ALLOW),
+                                };
+                                let mut answers = vec![];
+                                for (i, a) in [
+                                    None,
+                                    Some(access.clone()),
+                                    Some(WorkspaceAccess {
+                                        allow: vec![],
+                                        ..access.clone()
+                                    }),
+                                ]
+                                .into_iter()
+                                .enumerate()
+                                {
+                                    let run = format!("r{n}-{i}");
+                                    seat(&hub, &run, who, main);
+                                    if let Some(a) = a {
+                                        hub.set_run_workspace_access(&run, &a);
+                                    }
+                                    answers.push(
+                                        ran_call(&hub, &mut rx, &run, tool, input.clone()).await,
+                                    );
+                                }
+                                let [base, got, without_allow] = answers[..] else {
+                                    unreachable!()
+                                };
+                                let case =
+                                    format!("{main:?} {stored:?} {answer:?} {who:?} {input}");
+                                assert!(!got || base, "wider than with no workspace: {case}");
+                                assert!(
+                                    hub.run_mode(&format!("r{n}-1")).rank() <= main.rank(),
+                                    "a wider mode: {case}"
+                                );
+                                if answer == Some(ASK) {
+                                    assert!(!got, "an Ask rule ran: {case}");
+                                }
+                                if *joined {
+                                    assert!(
+                                        !got || without_allow,
+                                        "Allow passed a joined command: {case}"
+                                    );
+                                }
                             }
                         }
                     }

@@ -286,6 +286,8 @@ impl Store {
             "DELETE FROM project_invites WHERE project='workspace:'||?1",
             "DELETE FROM invite_links WHERE project='workspace:'||?1",
             "DELETE FROM workspaces WHERE id=?1",
+            // Its settings (`crate::workspace_rules`): a workspace made again under the name starts from Main.
+            "DELETE FROM app_kv WHERE key='settings.workspace.'||?1",
         ] {
             tx.execute(sql, [ws])?;
         }
