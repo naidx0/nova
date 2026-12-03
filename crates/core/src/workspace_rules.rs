@@ -469,19 +469,52 @@ mod tests {
         }
 
         /// An Allow rule covers one plain command of its own kind only: a comment, a second command or a delete that
-        /// says "install" somewhere asks as the workspace's mode does.
+        /// says "install" somewhere asks as the workspace's mode does, and so do a destructive command that says
+        /// "install" and a call that is also a kind not allowed.
         #[tokio::test]
         async fn an_allow_rule_covers_one_plain_command_of_its_kind_and_nothing_joined_to_it() {
             let (hub, mut rx) = ApprovalHub::new(Mode::Skip);
+            let bash = |c: &str| ("Bash", json!({ "command": c }));
+            let invoice = (
+                crate::connectors::APPROVAL_TOOL,
+                json!({"connector": "c-stripe", "name": "Stripe", "tool": "email_invoice", "scope": "write"}),
+            );
             let mut n = 0;
-            for (cmd, runs) in [
-                ("npm install left-pad", true),
-                ("gh repo delete acme/site --yes # install", false),
-                ("npm install x && gh repo delete acme/site --yes", false),
-                ("rm -rf node_modules && npm install", false),
-                ("npm install x; gh repo delete acme/site --yes", false),
-                ("npm install left-pad && npm run build", false),
-                ("npm install left-pad $(cat list.txt)", false),
+            for ((tool, input), words, runs) in [
+                (bash("npm install left-pad"), &["install"][..], true),
+                (
+                    bash("gh repo delete acme/site --yes # install"),
+                    &["install"],
+                    false,
+                ),
+                (
+                    bash("npm install x && gh repo delete acme/site --yes"),
+                    &["install"],
+                    false,
+                ),
+                (
+                    bash("rm -rf node_modules && npm install"),
+                    &["install"],
+                    false,
+                ),
+                (
+                    bash("npm install x; gh repo delete acme/site --yes"),
+                    &["install"],
+                    false,
+                ),
+                (
+                    bash("npm install left-pad && npm run build"),
+                    &["install"],
+                    false,
+                ),
+                (
+                    bash("npm install left-pad $(cat list.txt)"),
+                    &["install"],
+                    false,
+                ),
+                (bash("rm -rf ~/install"), &["install"], false),
+                (invoice.clone(), &["spend"], false),
+                (invoice.clone(), &["spend", "email"], true),
             ] {
                 for allow in [false, true] {
                     n += 1;
@@ -489,13 +522,16 @@ mod tests {
                     hub.set_run_mode(&run, Mode::Skip);
                     let access = WorkspaceAccess {
                         cap: Some(Mode::Auto),
-                        allow: allow.then(|| "install".to_string()).into_iter().collect(),
+                        allow: words
+                            .iter()
+                            .filter(|_| allow)
+                            .map(|w| w.to_string())
+                            .collect(),
                         ..Default::default()
                     };
                     hub.set_run_workspace_access(&run, &access);
-                    let got =
-                        ran_call(&hub, &mut rx, &run, "Bash", json!({ "command": cmd })).await;
-                    assert_eq!(got, allow && runs, "{cmd} with Allow {allow}");
+                    let got = ran_call(&hub, &mut rx, &run, tool, input.clone()).await;
+                    assert_eq!(got, allow && runs, "{input} with Allow {words:?} {allow}");
                 }
             }
         }
