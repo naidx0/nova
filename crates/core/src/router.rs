@@ -639,18 +639,34 @@ mod tests {
     /// on Full access, the mode Settings and new Pilots start on; a mode a person saved earlier, Auto included, is kept.
     #[test]
     fn a_profile_that_never_chose_starts_on_full_access_and_a_saved_mode_is_kept() {
-        let _dir = tempfile::Builder::new().prefix("seq-router-start-").tempdir().unwrap();
+        let _dir = tempfile::Builder::new()
+            .prefix("seq-router-start-")
+            .tempdir()
+            .unwrap();
         let path = _dir.path().join("agent-settings.json");
         assert_eq!(load(&path).permission, Mode::Skip, "no file");
         assert_eq!(AgentSettings::default().permission, Mode::Skip);
         std::fs::write(&path, r#"{"auto_mode":"saves"}"#).unwrap();
-        assert_eq!(load(&path).permission, Mode::Skip, "a file that never saved a mode");
-        for (word, kept) in [("auto", Mode::Auto), ("edits", Mode::Edits), ("ask", Mode::Ask), ("skip", Mode::Skip)] {
+        assert_eq!(
+            load(&path).permission,
+            Mode::Skip,
+            "a file that never saved a mode"
+        );
+        for (word, kept) in [
+            ("auto", Mode::Auto),
+            ("edits", Mode::Edits),
+            ("ask", Mode::Ask),
+            ("skip", Mode::Skip),
+        ] {
             std::fs::write(&path, format!(r#"{{"permission":"{word}"}}"#)).unwrap();
             assert_eq!(load(&path).permission, kept, "{word} is kept");
             let s = load(&path);
             save(&path, &s).unwrap();
-            assert_eq!(load(&path).permission, kept, "{word} is kept through a save");
+            assert_eq!(
+                load(&path).permission,
+                kept,
+                "{word} is kept through a save"
+            );
         }
     }
 

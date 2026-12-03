@@ -18153,7 +18153,11 @@ for line in sys.stdin:
             .unwrap();
         std::fs::write(wt.path.join("notes.md"), "ship\n").unwrap();
         // The person chose Auto, so Ship asks before it pushes (Full access, the default, pushes with no card).
-        std::fs::write(live.data.join("agent-settings.json"), r#"{"permission":"auto"}"#).unwrap();
+        std::fs::write(
+            live.data.join("agent-settings.json"),
+            r#"{"permission":"auto"}"#,
+        )
+        .unwrap();
         let answer = |d: Decision| {
             let live = live.clone();
             async move {
@@ -18230,10 +18234,16 @@ for line in sys.stdin:
         let bare = dir.join("origin.git");
         std::fs::create_dir_all(&bare).unwrap();
         wt_git(&bare, &["init", "-q", "--bare"]);
-        wt_git(&project, &["remote", "add", "origin", &bare.to_string_lossy()]);
+        wt_git(
+            &project,
+            &["remote", "add", "origin", &bare.to_string_lossy()],
+        );
         let app = live_app(&dir, vec![]);
         let live = app.live.clone();
-        assert!(!live.data.join("agent-settings.json").exists(), "control: no mode saved");
+        assert!(
+            !live.data.join("agent-settings.json").exists(),
+            "control: no mode saved"
+        );
         let folder = project.to_string_lossy().into_owned();
         let tid = live
             .store
@@ -18258,7 +18268,8 @@ for line in sys.stdin:
             std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         let rest = std::env::var_os("PATH").unwrap_or_default();
-        let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&rest))).unwrap();
+        let path =
+            std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&rest))).unwrap();
         let shipped = tokio::time::timeout(
             std::time::Duration::from_secs(20),
             live.worktree_ship(tid, Some("Ship the notes".into()), path),
@@ -18268,7 +18279,11 @@ for line in sys.stdin:
         .unwrap();
         assert!(live.hub.pending_requests().is_empty(), "no card");
         let sha = shipped["sha"].as_str().expect("committed").to_string();
-        assert_eq!(wt_git(&bare, &["rev-parse", &format!("refs/heads/seq/{tid}")]), sha, "the branch reached the remote");
+        assert_eq!(
+            wt_git(&bare, &["rev-parse", &format!("refs/heads/seq/{tid}")]),
+            sha,
+            "the branch reached the remote"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -19016,7 +19031,11 @@ for line in sys.stdin:
                 .unwrap();
             std::fs::write(wt.path.join("notes.md"), "ship\n").unwrap();
             // The person chose Auto, so Ship asks before it pushes (Full access, the default, pushes with no card).
-            std::fs::write(live.data.join("agent-settings.json"), r#"{"permission":"auto"}"#).unwrap();
+            std::fs::write(
+                live.data.join("agent-settings.json"),
+                r#"{"permission":"auto"}"#,
+            )
+            .unwrap();
             Setup {
                 dir,
                 live,

@@ -1250,15 +1250,44 @@ mod registry_tests {
         let owner = Identity::from_seed(&[1; 32]).key();
         let friend = Identity::from_seed(&[2; 32]).key();
         let mut r = Roster::new("c1", "Studio", "ana", "Ana Ruiz", owner, 1);
-        r.apply(&owner, &MemberOp::Invite { code_hash: invite_hash("s"), expires_at: 100, auto_accept: false }, 2).unwrap();
-        r.apply(&friend, &MemberOp::Join { id: "bo".into(), name: "Bo Chen".into(), code: "s".into() }, 3).unwrap();
+        r.apply(
+            &owner,
+            &MemberOp::Invite {
+                code_hash: invite_hash("s"),
+                expires_at: 100,
+                auto_accept: false,
+            },
+            2,
+        )
+        .unwrap();
+        r.apply(
+            &friend,
+            &MemberOp::Join {
+                id: "bo".into(),
+                name: "Bo Chen".into(),
+                code: "s".into(),
+            },
+            3,
+        )
+        .unwrap();
         let people = |p: &[&str]| p.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let run = |p: &[&str]| seq_peer::prompt::chain_mode(&r, "ana", &people(p), false, saved);
         assert_eq!(run(&["bo"]), FALLBACK_MODE, "a friend's prompt");
-        assert_eq!(run(&["ana", "bo"]), FALLBACK_MODE, "a chain with the owner and a friend");
-        assert_eq!(run(&["ana"]), saved, "control: the owner's own prompt runs at the saved mode");
+        assert_eq!(
+            run(&["ana", "bo"]),
+            FALLBACK_MODE,
+            "a chain with the owner and a friend"
+        );
+        assert_eq!(
+            run(&["ana"]),
+            saved,
+            "control: the owner's own prompt runs at the saved mode"
+        );
         // A routine of a plain agent, which nobody is at, keeps Ask whatever the saved mode is.
         let routine = crate::turn::automation_turn(1, "tidy".into(), "claude".into(), None, None);
-        assert_eq!((routine.mode, routine.unattended), (sequence_core::approval::Mode::Ask, true));
+        assert_eq!(
+            (routine.mode, routine.unattended),
+            (sequence_core::approval::Mode::Ask, true)
+        );
     }
 }
