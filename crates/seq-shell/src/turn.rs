@@ -1046,10 +1046,7 @@ pub async fn start_turn_inner(
                 && mate.is_none()
                 && dm_mate.is_none()
                 && brief.is_none()
-                && seq_providers::chat_runnable(&agent)
-                && found.iter().any(|d| d.kind == agent)
-                && !(seq_providers::compacts(&agent)
-                    && prompt.trim() == seq_providers::COMPACT) =>
+                && context_handoff::hands_off(&found, &agent, Some(&prompt)) =>
         {
             Some(context_handoff::seat_of(lv, &app.store, thread_id, &agent))
         }

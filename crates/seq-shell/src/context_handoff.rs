@@ -36,6 +36,19 @@ pub(crate) fn seat_of(
     )
 }
 
+/// Whether a chat turn of `agent` takes part in context handoff here: a chat can run it, it is on this computer
+/// (`detected`), and it is not the CLI's own compaction (`text`, the message; `None` before there is one).
+pub(crate) fn hands_off(
+    detected: &[sequence_core::detect::DetectedCli],
+    agent: &str,
+    text: Option<&str>,
+) -> bool {
+    seq_providers::chat_runnable(agent)
+        && detected.iter().any(|d| d.kind == agent)
+        && !text
+            .is_some_and(|t| seq_providers::compacts(agent) && t.trim() == seq_providers::COMPACT)
+}
+
 /// What a send on `seat` with `side` does to `thread_id` before its turn.
 pub(crate) fn next(
     s: &Store,
@@ -74,7 +87,7 @@ impl crate::Api {
         let Some(lv) = self
             .live
             .get()
-            .filter(|_| seq_providers::chat_runnable(agent))
+            .filter(|lv| hands_off(&lv.detected(), agent, None))
         else {
             return Ok(Preview::Same);
         };
@@ -145,10 +158,7 @@ impl crate::Api {
             let Some(agent) = plain else { return Ok(None) };
             (agent, s.member_model(chat_id, member))
         };
-        if !seq_providers::chat_runnable(&agent)
-            || !lv.detected().iter().any(|d| d.kind == agent)
-            || (seq_providers::compacts(&agent) && text.trim() == seq_providers::COMPACT)
-        {
+        if !hands_off(&lv.detected(), &agent, Some(text)) {
             return Ok(None);
         }
         let seat = seat_of(lv, &self.store, thread_id, &agent);

@@ -68,8 +68,16 @@ fn clis(dir: &Path) -> Vec<DetectedCli> {
 
 /// One app run on `dir`'s data folder; a second call after the first pair dropped is a restart.
 fn boot(dir: &Path) -> (Arc<Live>, Arc<seq_shell::Api>) {
+    boot_without(dir, &[])
+}
+
+/// [`boot`] on a computer where the agents `missing` are not installed.
+fn boot_without(dir: &Path, missing: &[&str]) -> (Arc<Live>, Arc<seq_shell::Api>) {
     let (hub, _questions) = ApprovalHub::new(Mode::Skip);
-    let detected = clis(dir);
+    let detected: Vec<DetectedCli> = clis(dir)
+        .into_iter()
+        .filter(|c| !missing.contains(&c.kind.as_str()))
+        .collect();
     std::fs::create_dir_all(dir.join("data")).unwrap();
     let store = Arc::new(Mutex::new(
         Store::open(dir.join("data").join("sequence.db")).unwrap(),
@@ -1086,5 +1094,40 @@ async fn a_thread_from_new_stopped_while_its_agent_opens_settles_its_handoff() {
     );
     let pid = std::fs::read_to_string(&opened).unwrap();
     let _ = std::process::Command::new("kill").arg(pid.trim()).status();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The preview says what the send does by the send's own rule: an agent not installed on this computer takes no handoff
+/// at the send, so the box says none before it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_preview_of_an_agent_not_on_this_computer_says_no_handoff() {
+    use seq_shell::context_handoff::Preview;
+    let dir = scratch("seq-handoff-missing");
+    let (_live, api) = boot_without(&dir, &["codex"]);
+    let t = thread(&api, &dir);
+    send(
+        &api,
+        &dir,
+        t,
+        "claude",
+        Some("opus"),
+        "fix the failing alpha test",
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(
+            api.handoff_preview(t, "antigravity", Some("gemini-3-pro"), None)
+                .unwrap(),
+            Preview::Handoff { .. }
+        ),
+        "control: an agent on this computer is handed the thread"
+    );
+    assert_eq!(
+        api.handoff_preview(t, "codex", Some("gpt-6.1-sol"), None)
+            .unwrap(),
+        Preview::Same,
+        "Codex is not on this computer: its send hands nothing over"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
