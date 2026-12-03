@@ -1,7 +1,7 @@
 //! Context lives on the right. The chat box says nothing about it at any fill; the coding thread's card and Details
-//! each draw one Context section after Usage: the share of the room used before the thread's CLI compacts by itself,
-//! the totals under it, one bar over the whole window with a tick where it compacts, and Compact context on its own
-//! line. A thread's place reads the same in both: the device's icon, then its folder's path.
+//! each draw one Context section after Usage, read as a plan window is: one bar over the whole window with a tick where
+//! the thread's CLI compacts by itself, the share of the room used before then at its end, the count only on the bar's
+//! hover, and Compact context on its own line. A thread's place reads the same in both: the device's icon, then its folder's path.
 #![cfg(test)]
 use gpui::{px, size, Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext};
 use nova_kit::controls::composer::ContextUse;
@@ -67,16 +67,12 @@ fn whole(vcx: &mut VisualTestContext, words: &str) -> f32 {
     vcx.update(|w, _| nova_kit::typeface::text_width(words, nova_kit::Role::SECONDARY, w))
 }
 
-/// The figure a Context section's first line shows, at its size.
-fn figure_w(vcx: &mut VisualTestContext, words: &str) -> f32 {
-    vcx.update(|w, _| nova_kit::typeface::text_width(words, obs::FIGURE, w))
-}
-
 /// The card's Context section, after Usage and never a Usage row. The sample thread has used 122k of 200k and Claude
-/// Code compacts at 167k:
-/// - the main figure is the share of that room, "73%", on the first line;
-/// - the totals, "122k of 200k", stand under it;
-/// - one bar covers the whole window under them, with a tick where the CLI compacts (167 of 200 along it);
+/// Code compacts at 167k. Contract change (a large share over the totals, "122k of 200k", over a bar the block's width):
+/// Context reads as a Usage row does, and the count lives on the bar's hover:
+/// - one line: the bar, then the share of that room, "73%", at its end, as a plan window's;
+/// - the tick on the bar where the CLI compacts (167 of 200 along it);
+/// - no totals drawn;
 /// - Compact context is its own line under the bar, starting at the block's left, never at the end of the bar's row.
 #[gpui::test]
 fn the_cards_context_reads_the_room_before_the_cli_compacts(cx: &mut TestAppContext) {
@@ -88,12 +84,11 @@ fn the_cards_context_reads_the_room_before_the_cli_compacts(cx: &mut TestAppCont
     assert!(usage.contains(&weekly.center()), "control: Usage holds the plan's windows");
     let (head, block) = (b(vcx, "obs-head-context"), b(vcx, "obs-context"));
     assert!(!usage.contains(&block.center()) && head.top() >= usage.bottom() - px(0.5) && block.top() >= head.bottom() - px(0.5), "Context's head then its block, under Usage: {usage:?} {head:?} {block:?}");
-    let (figure, totals, bar, tick, compact) = (b(vcx, "obs-context-figure"), b(vcx, "obs-context-totals"), b(vcx, "obs-context-bar"), b(vcx, "obs-context-tick"), b(vcx, "obs-compact"));
-    assert!((f32::from(figure.size.width) - figure_w(vcx, "73%")).abs() < 1.5, "the main figure is the share of the room, 73%: {figure:?}");
-    assert!(totals.top() >= figure.bottom() - px(0.5), "the totals under the figure: {totals:?} under {figure:?}");
-    assert!(f32::from(totals.size.width) + 0.5 >= whole(vcx, "122k of 200k"), "the totals whole: {totals:?}");
-    assert!(bar.top() >= totals.bottom() - px(0.5), "the bar under the totals: {bar:?} under {totals:?}");
-    assert!((bar.left() - figure.left()).abs() < px(0.5) && bar.right() <= block.right() && f32::from(bar.size.width) > 0.8 * f32::from(block.size.width), "one bar, the block's width: {bar:?} in {block:?}");
+    assert!(at(vcx, "obs-context-totals").is_none(), "no totals drawn");
+    let (figure, bar, tick, compact) = (b(vcx, "obs-context-figure"), b(vcx, "obs-context-bar"), b(vcx, "obs-context-tick"), b(vcx, "obs-compact"));
+    assert!(f32::from(figure.size.width) + 0.5 >= whole(vcx, "73%"), "the share of the room, 73%, whole: {figure:?}");
+    assert!(bar.right() <= figure.left() && (bar.center().y - figure.center().y).abs() < px(1.5), "one line: the bar, then the share at its end: {bar:?} {figure:?}");
+    assert!(bar.right() <= block.right() && f32::from(bar.size.width) > 0.5 * f32::from(block.size.width), "the bar takes the line: {bar:?} in {block:?}");
     let want = f32::from(bar.left()) + 167. / 200. * f32::from(bar.size.width);
     assert!((f32::from(tick.center().x) - want).abs() < 1.5, "the tick where the CLI compacts, 167 of 200 along the bar: {tick:?} on {bar:?}");
     assert!(compact.top() >= bar.bottom() - px(0.5) && compact.left() < bar.center().x, "Compact context on its own line under the bar: {compact:?} under {bar:?}");
@@ -214,8 +209,9 @@ fn a_usage_event_draws_nothing_about_context_in_the_box(cx: &mut TestAppContext)
     }
 }
 
-/// A Pilot's chat reads its context in Details, the same four lines as the card: the figure, the totals under it, the
-/// bar with its tick, and Compact context on its own line. Control: nothing there until a run says how full it is.
+/// A Pilot's chat reads its context in Details as the card does: one line of the bar with its tick and the share at its
+/// end, no totals, and Compact context on its own line. Control: nothing there until a run says how full it is.
+/// Contract change (the share, the totals under it, then the bar): the count lives on the bar's hover.
 #[gpui::test]
 fn a_pilots_details_read_the_context_as_the_card_does(cx: &mut TestAppContext) {
     init(cx);
@@ -232,10 +228,10 @@ fn a_pilots_details_read_the_context_as_the_card_does(cx: &mut TestAppContext) {
     settle(vcx);
     let fill = view.read_with(vcx, |v, cx| v.fill(cx)).expect("the context, against its room");
     assert_eq!((fill.compact_at, fill.figure().as_str()), (Some(167_000), "74%"), "the sample Pilot runs Claude Code: 124k of the 167k before it compacts");
-    let (block, figure, totals, bar, tick, compact) = (b(vcx, "details-context"), b(vcx, "details-context-figure"), b(vcx, "details-context-totals"), b(vcx, "details-context-bar"), b(vcx, "details-context-tick"), b(vcx, "details-compact"));
-    assert!((f32::from(figure.size.width) - figure_w(vcx, "74%")).abs() < 1.5, "the main figure: {figure:?}");
-    assert!(totals.top() >= figure.bottom() - px(0.5) && f32::from(totals.size.width) + 0.5 >= whole(vcx, "124k of 200k"), "the totals under it, whole: {totals:?} under {figure:?}");
-    assert!(bar.top() >= totals.bottom() - px(0.5) && f32::from(bar.size.width) > 0.8 * f32::from(block.size.width), "one bar under them, the block's width: {bar:?} in {block:?}");
+    assert!(at(vcx, "details-context-totals").is_none(), "no totals drawn");
+    let (block, figure, bar, tick, compact) = (b(vcx, "details-context"), b(vcx, "details-context-figure"), b(vcx, "details-context-bar"), b(vcx, "details-context-tick"), b(vcx, "details-compact"));
+    assert!(f32::from(figure.size.width) + 0.5 >= whole(vcx, "74%"), "the share, whole: {figure:?}");
+    assert!(bar.right() <= figure.left() && (bar.center().y - figure.center().y).abs() < px(1.5) && f32::from(bar.size.width) > 0.5 * f32::from(block.size.width), "one line: the bar, then the share: {bar:?} {figure:?} in {block:?}");
     let want = f32::from(bar.left()) + 167. / 200. * f32::from(bar.size.width);
     assert!((f32::from(tick.center().x) - want).abs() < 1.5, "the tick where the CLI compacts: {tick:?} on {bar:?}");
     assert!(compact.top() >= bar.bottom() - px(0.5) && compact.left() < bar.center().x && block.contains(&compact.center()), "Compact context on its own line under the bar: {compact:?} under {bar:?} in {block:?}");
