@@ -138,7 +138,7 @@ const LISTEN_MS = 60_000;
  * exit code and what it printed: at once when it exits, and after `ms` while it runs. */
 async function waitForPortFile(dir, child, ms = LISTEN_MS) {
   const start = Date.now();
-  const gone = () => child.exitCode !== null || child.signalCode !== null;
+  const gone = () => child.failed || child.exitCode !== null || child.signalCode !== null;
   for (;;) {
     try {
       const found = parsePortFile(fs.readFileSync(path.join(dir, "DevToolsActivePort"), "utf8"));
@@ -146,6 +146,7 @@ async function waitForPortFile(dir, child, ms = LISTEN_MS) {
     } catch {}
     const waited = Date.now() - start;
     if (gone() || waited >= ms) {
+      if (child.failed) return { why: `the browser could not start: ${child.failed.message}` };
       if (gone()) await Promise.race([child.printedAll, new Promise((r) => setTimeout(r, 500))]);
       const state = gone() ? `exited with code ${child.exitCode} (signal ${child.signalCode})` : "is still running";
       return { why: `the browser ${state} after ${waited} ms and never listened; it printed:\n${child.printed.trim() || "(nothing)"}` };
@@ -155,10 +156,13 @@ async function waitForPortFile(dir, child, ms = LISTEN_MS) {
 }
 
 /** Starts a browser as the leader of its own process group (outside Windows), so teardown can stop its helpers too. The
- * last 4 KB it prints on stderr are kept, so one that never listens says why. */
+ * last 4 KB it prints on stderr are kept, so one that never listens says why; one that cannot start at all (no such
+ * file) keeps the spawn's error instead of throwing it. */
 function launch(bin, args) {
   const child = spawn(bin, args, { stdio: ["ignore", "ignore", "pipe"], windowsHide: true, detached: process.platform !== "win32" });
   child.printed = "";
+  child.failed = null;
+  child.on("error", (e) => (child.failed = e));
   child.stderr.on("data", (d) => (child.printed = (child.printed + d).slice(-4096)));
   child.printedAll = new Promise((r) => child.stderr.once("close", r));
   return child;
@@ -167,6 +171,7 @@ function launch(bin, args) {
 /** Stops a launched browser and every helper it started, and returns once none is left. Train 78 hit ENOTEMPTY on the
  * profile's Default folder: Chrome's helpers outlived the main process and kept writing into it. */
 async function stopTree(child) {
+  if (child.failed) return;
   const exited = new Promise((r) => (child.exitCode !== null || child.signalCode !== null ? r() : child.once("exit", r)));
   if (process.platform === "win32") {
     child.kill();
@@ -241,6 +246,23 @@ test("a browser that exits before it listens fails the wait at once with its exi
     } finally {
       await stopTree(stuck);
     }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a browser that cannot start (a SEQ_CHROME that does not exist) fails the wait at once and says why", { timeout: 30_000 }, async () => {
+  const dir = temp("no-binary");
+  try {
+    const missing = path.join(dir, "no-such-chrome");
+    const child = launch(missing, ["--headless=new"]);
+    const start = Date.now();
+    const r = await waitForPortFile(dir, child, 10_000);
+    assert.ok(Date.now() - start < 5_000, `the wait ended when the spawn failed, not ${Date.now() - start} ms later`);
+    assert.ok(!r?.found, "nothing listened");
+    assert.match(r?.why ?? "", /could not start/);
+    assert.match(r.why, /ENOENT/);
+    await stopTree(child);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
