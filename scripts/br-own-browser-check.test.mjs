@@ -110,6 +110,7 @@ test("with no port file the check says remote debugging is off, opens nothing fo
 /** A Chrome, Edge or Chromium on this machine, or null. */
 function findChrome() {
   const env = process.env;
+  if (env.SEQ_CHROME) return env.SEQ_CHROME;
   const candidates =
     process.platform === "darwin"
       ? [
@@ -129,25 +130,48 @@ function findChrome() {
   return candidates.find((p) => fs.existsSync(p)) ?? null;
 }
 
-async function waitForPortFile(dir) {
-  for (let i = 0; i < 200; i++) {
+/** How long a browser that is still running may take to listen. A failed run waited 20 s with nothing to say whether
+ * its browser was slow or gone; a passing one takes 9 to 11 s for the whole test on the same runner. */
+const LISTEN_MS = 60_000;
+
+/** The port file browser `child` writes into `dir` once it listens: `{ found, after }` (ms). Otherwise `{ why }`, with its
+ * exit code and what it printed: at once when it exits, and after `ms` while it runs. */
+async function waitForPortFile(dir, child, ms = LISTEN_MS) {
+  const start = Date.now();
+  const gone = () => child.failed || child.exitCode !== null || child.signalCode !== null;
+  for (;;) {
     try {
       const found = parsePortFile(fs.readFileSync(path.join(dir, "DevToolsActivePort"), "utf8"));
-      if (found) return found;
+      if (found) return { found, after: Date.now() - start };
     } catch {}
+    const waited = Date.now() - start;
+    if (gone() || waited >= ms) {
+      if (child.failed) return { why: `the browser could not start: ${child.failed.message}` };
+      if (gone()) await Promise.race([child.printedAll, new Promise((r) => setTimeout(r, 500))]);
+      const state = gone() ? `exited with code ${child.exitCode} (signal ${child.signalCode})` : "is still running";
+      return { why: `the browser ${state} after ${waited} ms and never listened; it printed:\n${child.printed.trim() || "(nothing)"}` };
+    }
     await new Promise((r) => setTimeout(r, 100));
   }
-  return null;
 }
 
-/** Starts a browser as the leader of its own process group (outside Windows), so teardown can stop its helpers too. */
+/** Starts a browser as the leader of its own process group (outside Windows), so teardown can stop its helpers too. The
+ * last 4 KB it prints on stderr are kept, so one that never listens says why; one that cannot start at all (no such
+ * file) keeps the spawn's error instead of throwing it. */
 function launch(bin, args) {
-  return spawn(bin, args, { stdio: "ignore", windowsHide: true, detached: process.platform !== "win32" });
+  const child = spawn(bin, args, { stdio: ["ignore", "ignore", "pipe"], windowsHide: true, detached: process.platform !== "win32" });
+  child.printed = "";
+  child.failed = null;
+  child.on("error", (e) => (child.failed = e));
+  child.stderr.on("data", (d) => (child.printed = (child.printed + d).slice(-4096)));
+  child.printedAll = new Promise((r) => child.stderr.once("close", r));
+  return child;
 }
 
 /** Stops a launched browser and every helper it started, and returns once none is left. Train 78 hit ENOTEMPTY on the
  * profile's Default folder: Chrome's helpers outlived the main process and kept writing into it. */
 async function stopTree(child) {
+  if (child.failed) return;
   const exited = new Promise((r) => (child.exitCode !== null || child.signalCode !== null ? r() : child.once("exit", r)));
   if (process.platform === "win32") {
     child.kill();
@@ -202,6 +226,48 @@ test("teardown stops a browser's helpers too, so nothing writes into its folder 
   }
 });
 
+test("a browser that exits before it listens fails the wait at once with its exit code and what it printed; one that runs and never listens still fails", { timeout: 30_000 }, async () => {
+  const dir = temp("no-port");
+  try {
+    const gone = launch(process.execPath, ["-e", "process.stderr.write('stub: no usable sandbox\\n'); process.exit(3)"]);
+    const start = Date.now();
+    const r = await waitForPortFile(dir, gone);
+    assert.ok(Date.now() - start < 5_000, `the wait ended when the browser did, not ${Date.now() - start} ms later`);
+    assert.ok(!r?.found, "nothing listened");
+    assert.match(r?.why ?? "", /exited with code 3/);
+    assert.match(r.why, /stub: no usable sandbox/);
+
+    const stuck = launch(process.execPath, ["-e", "process.stderr.write('stub: still starting\\n'); setInterval(() => {}, 1000)"]);
+    try {
+      const r2 = await waitForPortFile(dir, stuck, 1_000);
+      assert.ok(!r2?.found, "nothing listened");
+      assert.match(r2?.why ?? "", /still running/);
+      assert.match(r2.why, /stub: still starting/);
+    } finally {
+      await stopTree(stuck);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a browser that cannot start (a SEQ_CHROME that does not exist) fails the wait at once and says why", { timeout: 30_000 }, async () => {
+  const dir = temp("no-binary");
+  try {
+    const missing = path.join(dir, "no-such-chrome");
+    const child = launch(missing, ["--headless=new"]);
+    const start = Date.now();
+    const r = await waitForPortFile(dir, child, 10_000);
+    assert.ok(Date.now() - start < 5_000, `the wait ended when the spawn failed, not ${Date.now() - start} ms later`);
+    assert.ok(!r?.found, "nothing listened");
+    assert.match(r?.why ?? "", /could not start/);
+    assert.match(r.why, /ENOENT/);
+    await stopTree(child);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("on a throwaway Chrome the check opens its own tabs, reads each title and heading, shoots each, and closes only its own", { timeout: 90_000 }, async (t) => {
   const chromeBin = findChrome();
   if (!chromeBin) {
@@ -224,8 +290,9 @@ test("on a throwaway Chrome the check opens its own tabs, reads each title and h
   const chrome = launch(chromeBin, args);
   let watcher;
   try {
-    const found = await waitForPortFile(home);
-    assert.ok(found, "the throwaway Chrome listens");
+    const { found, after: listened, why } = await waitForPortFile(home, chrome);
+    assert.ok(found, `the throwaway Chrome listens: ${why}`);
+    t.diagnostic(`the throwaway Chrome listened after ${listened} ms`);
     watcher = await connect(found.port, found.path, { allow: ["Target.getTargets"] });
     const pagesNow = async () => (await watcher.call("Target.getTargets")).targetInfos.filter((i) => i.type === "page").map((i) => i.targetId).sort();
     const before = await pagesNow();

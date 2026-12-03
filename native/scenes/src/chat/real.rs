@@ -961,6 +961,13 @@ impl Builder {
         let call = (computer || !id.is_empty()).then(|| Call { id: id.clone().into(), drove: computer.then_some(Drove::Computer), ..Default::default() });
         let drawn = if computer { super::shots::action_glyph(&text).unwrap_or("monitor") } else { glyph(&s("kind")) };
         let mut step = Step { glyph: drawn, text: text.into(), meta, running, failed: s("status") == "failed", opens: None, call };
+        // A search the month's free credits stopped: Nova's own answer (`connectors::limited`) is its result's first line.
+        // Only a call of the Web search connector, known by its kind and label, never by words its output printed.
+        let kind = nova_data::serde_json::from_value(v["kind"].clone()).ok();
+        let search = kind.is_some_and(|k| nova_data::sequence_core::connectors::web_search_step(k, &s("label")));
+        if let Some(said) = nova_data::sequence_core::connectors::credits_sentence(&s("detail")).filter(|_| step.failed && search) {
+            step.call.get_or_insert_with(Default::default).out_of_credits = Some(said.to_string().into());
+        }
         if let Some((drove, shot, said)) = self.pending.take() {
             super::shots::mark(&mut step, drove, shot);
             if let Some(said) = said {

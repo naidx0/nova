@@ -3164,13 +3164,14 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
-    // Web search after a search ran out of the month's free credits: the row says so in Nova's words.
+    // Web search after a search ran out of the month's free credits: the row says so in one sentence with the day.
     Scene {
         id: "614wx",
         name: "settings-tools-web-search-spent",
         route: || {
             use nova_data::sequence_core::connectors as cx;
-            let why = cx::limit_words(cx::Limit::Credits).to_string();
+            // Met mid December 2026: the row names January 1.
+            let why = cx::limit_words(cx::Limit::Credits, std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_797_292_800));
             crate::pages::settings::tools::stage_row(cx::WEB_SEARCH, nova_data::seq_shell::connectors::ToolState::Broken, Some(why));
             Route::SettingsPage("tools".into())
         },

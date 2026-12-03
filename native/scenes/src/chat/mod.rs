@@ -49,6 +49,7 @@ mod session_layout_tests;
 mod chrome_settings_tests;
 mod sub_thread_reports_tests;
 mod tool_rows_tests;
+mod web_search_step_tests;
 mod delegation_tree_tests;
 mod file_link_gap_tests;
 mod run_card_tests;

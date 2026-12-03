@@ -440,13 +440,14 @@ fn every_models_tab_page_lights_its_own_tab(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn the_list_filters_are_chips(cx: &mut gpui::TestAppContext) {
     cx.update(nova_kit::theme::init);
-    for (scene, id) in [("614", "tool-filter"), ("603", "members-filter"), ("612", "skill-filter")] {
+    // Members has two (All, Admins): an Invited chip went with the join links nobody could use.
+    for (scene, id, chips) in [("614", "tool-filter", 3), ("603", "members-filter", 2), ("612", "skill-filter", 3)] {
         let route = (crate::find(scene).unwrap_or_else(|| panic!("scene {scene}")).route)();
         let (_v, vcx) = cx.add_window_view(move |_, _| crate::Nova::new(route, nova_shell::Chrome::Mac));
         vcx.run_until_parked();
         settle(vcx);
         let drawn: Vec<String> = vcx.debug_selectors().into_iter().map(|(s, _)| s).collect();
-        for i in 0..3 {
+        for i in 0..chips {
             assert!(drawn.contains(&format!("{id}-seg{i}")), "{scene}: the filter's chip {i} is drawn");
         }
         assert!(!drawn.contains(&format!("{id}-glide")), "{scene}: {id} narrows a list, so it is chips with no sliding pill");
