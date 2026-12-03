@@ -1356,7 +1356,8 @@ fn init(conn: &Connection) -> Result<()> {
     // After the migration: its triggers name thread columns older stores gain there.
     conn.execute_batch(crate::memlayers::oplog::THREADS_SCHEMA)?;
     // A copy's owner keeps its machine key (`ThreadOwner::key`) and whether it is only a guess from a message's writer:
-    // columns older stores gain on open.
+    // columns older stores gain on open. An older store's owners are read off the log once, as the guess arrives: one no
+    // op names was taken from a message's writer and is a guess.
     for (column, kind) in [("key", "TEXT"), ("guess", "INTEGER")] {
         if !conn
             .prepare("SELECT 1 FROM pragma_table_info('sync_thread_owner') WHERE name=?1")?
@@ -1365,6 +1366,9 @@ fn init(conn: &Connection) -> Result<()> {
             conn.execute_batch(&format!(
                 "ALTER TABLE sync_thread_owner ADD COLUMN {column} {kind}"
             ))?;
+            if column == "guess" {
+                crate::memlayers::oplog::owners_from_log(conn)?;
+            }
         }
     }
     conn.execute_batch(

@@ -454,17 +454,24 @@ fn thread_body(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<Thr
         _ => None,
     };
     let dm = dm_pilot(c, id)?;
-    // A copy names the computer that owns it as it came; a thread made here is this computer's, in its folder's project.
+    // A copy names the computer that owns it as it came, and none while that is only a guess (a guess never goes into an
+    // op); a thread made here is this computer's, in its folder's project.
     let owner = c
         .query_row(
-            "SELECT device, project FROM sync_thread_owner WHERE id=?1",
+            "SELECT device, project, guess IS NOT NULL FROM sync_thread_owner WHERE id=?1",
             [id],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, bool>(2)?,
+                ))
+            },
         )
         .optional()?;
     let (origin, project) = match (&dm, owner) {
-        (Some(_), _) => (None, None),
-        (None, Some((device, project))) => (Some(device), project),
+        (Some(_), _) | (None, Some((_, _, true))) => (None, None),
+        (None, Some((device, project, false))) => (Some(device), project),
         (None, None) => {
             let folder: Option<String> =
                 c.query_row("SELECT project FROM threads WHERE id=?1", [id], |r| {
@@ -740,51 +747,101 @@ fn home(
     }
 }
 
-/// One `thread` op onto the threads table. Only the newest of its uid lands, so a replay never brings back an old state.
+/// The owner thread `uid`'s `thread` ops name, read off the log alone so every computer holding the same ops agrees
+/// whatever order they came in: of its ops in the log's order, the first that names an owner (`origin`) names it, and
+/// after that only an op from the owner names another (it hands the thread over). An op that names none (a copy that
+/// only guesses, an older build) changes nothing. `None` when no op names one. The owner and its project's key.
+fn named_owner(
+    c: &rusqlite::Connection,
+    uid: &str,
+) -> rusqlite::Result<Option<(String, Option<String>)>> {
+    let mut owner: Option<(String, Option<String>)> = None;
+    let mut ops = c.prepare_cached(&format!(
+        "SELECT device, body FROM mem_ops WHERE uid=?1 AND kind='thread' {ORDER}"
+    ))?;
+    for op in ops.query_map([uid], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    })? {
+        let (by, body) = op?;
+        let b: ThreadBody = crate::json_from_str(&body).unwrap_or_default();
+        let (None, Some(origin)) = (b.dm, b.origin) else {
+            continue;
+        };
+        if owner.as_ref().is_some_and(|(o, _)| *o != by) {
+            continue;
+        }
+        owner = Some((origin, b.project));
+    }
+    Ok(owner)
+}
+
+/// Local thread `id`'s owner row as the log names it ([`named_owner`]): none for a Pilot's DM (`dm`, every computer's
+/// own) or a thread this computer owns, the named computer for a copy (its key kept while it stays that computer). A
+/// guess from a message's writer stays while no op names an owner.
+fn fold_owner(c: &rusqlite::Connection, uid: &str, id: i64, dm: bool) -> rusqlite::Result<()> {
+    let named = if dm { None } else { named_owner(c, uid)? };
+    match named {
+        None if !dm => {}
+        Some((o, project)) if o != device(c)? => {
+            c.execute(
+                "INSERT INTO sync_thread_owner(id,device,project) VALUES(?1,?2,?3)
+                 ON CONFLICT(id) DO UPDATE SET device=excluded.device, project=excluded.project, guess=NULL,
+                   key=CASE WHEN sync_thread_owner.device=excluded.device THEN sync_thread_owner.key END",
+                params![id, o, project],
+            )?;
+        }
+        _ => {
+            c.execute("DELETE FROM sync_thread_owner WHERE id=?1", [id])?;
+        }
+    }
+    Ok(())
+}
+
+/// Once, when a store from before an owner could be a guess opens: every owner row is read off the log. One some op
+/// names is set from it; one no op names (an older build took it from a message's writer) becomes a guess.
+pub(crate) fn owners_from_log(c: &rusqlite::Connection) -> rusqlite::Result<()> {
+    let rows: Vec<(i64, Option<String>)> = c
+        .prepare(
+            "SELECT o.id, u.uid FROM sync_thread_owner o
+             LEFT JOIN sync_uids u ON u.kind='thread' AND u.local=CAST(o.id AS TEXT)",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, uid) in rows {
+        let named = match &uid {
+            Some(u) => named_owner(c, u)?,
+            None => None,
+        };
+        match (uid, named) {
+            (Some(u), Some(_)) => fold_owner(c, &u, id, false)?,
+            _ => {
+                c.execute("UPDATE sync_thread_owner SET guess=1 WHERE id=?1", [id])?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// One `thread` op onto the threads table. Only the newest of its uid lands, so a replay never brings back an old state;
+/// its owner is folded apart ([`fold_owner`]), so an older op that names one still counts under a newer one that does
+/// not.
 fn thread_fold(c: &rusqlite::Connection, uid: &str, body: &str) -> rusqlite::Result<()> {
-    let Some(by) = newest_thread(c, uid)?
-        .filter(|(b, ..)| b == body)
-        .map(|(.., by)| by)
-    else {
-        return Ok(());
-    };
     let b: ThreadBody = crate::json_from_str(body).unwrap_or_default();
+    let newest = newest_thread(c, uid)?;
+    if newest.as_ref().map(|(n, ..)| n.as_str()) != Some(body) {
+        if let (Some(_), Some(id), Some((_, n, _))) = (&b.origin, mapped(c, uid)?, &newest) {
+            fold_owner(c, uid, id, n.dm.is_some())?;
+        }
+        return Ok(());
+    }
     let seed = Seed {
         title: &b.title,
         agent: &b.agent,
         created_at: b.created_at,
     };
-    let fresh = mapped(c, uid)?.is_none();
     let id = home(c, uid, &seed, b.dm.as_deref())?;
-    // Whose it is: another computer's (a copy here), or this one's own coming back; a body from an older build says
-    // nothing and changes nothing. A Pilot's DM is every computer's own. The first `thread` op to land names the owner
-    // (an owner guessed from a message's writer holds only until then); after that only an op from the owner (a thread
-    // with no owner row is this computer's) names another.
-    let here = device(c)?;
-    let owner = c
-        .prepare_cached("SELECT device, guess IS NOT NULL FROM sync_thread_owner WHERE id=?1")?
-        .query_row([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))
-        .optional()?;
-    let from_owner = fresh
-        || match owner {
-            Some((device, guess)) => guess || by == device,
-            None => by == here,
-        };
-    match (&b.dm, &b.origin) {
-        (None, Some(_)) if !from_owner => {}
-        (None, Some(o)) if *o != here => {
-            c.execute(
-                "INSERT INTO sync_thread_owner(id,device,project) VALUES(?1,?2,?3)
-                 ON CONFLICT(id) DO UPDATE SET device=excluded.device, project=excluded.project, guess=NULL,
-                   key=CASE WHEN sync_thread_owner.device=excluded.device THEN sync_thread_owner.key END",
-                params![id, o, b.project],
-            )?;
-        }
-        (None, None) => {}
-        _ => {
-            c.execute("DELETE FROM sync_thread_owner WHERE id=?1", [id])?;
-        }
-    }
+    // Whose it is: another computer's (a copy here), or this one's own coming back.
+    fold_owner(c, uid, id, b.dm.is_some())?;
     let text = |s: &str| Some(s.to_string()).filter(|s| !s.is_empty());
     let kind = Some(b.kind.clone()).filter(|k| crate::store::THREAD_KINDS.contains(&k.as_str()));
     let topic = Some(b.topic.clone()).filter(|t| crate::naming::is_topic(t));

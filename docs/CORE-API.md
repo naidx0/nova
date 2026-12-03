@@ -4154,17 +4154,19 @@ The same chain carries the person's other state, each kind folded by its own rul
   append-only union. `thread` is the thread's uid; a thread first seen materializes with `title` and `agent`. `dm` is
   the Pilot whose DM the thread is: the message lands in that Pilot's DM on the receiving computer (its own DM there
   when it has one, else this thread becomes it), so both computers read one conversation. A reply still streaming joins
-  only once it is folded into one row (`coalesce_reply`, before the event that ends it); one a row from outside its run
-  ended (a person's message written while it streamed) is folded before the log takes it, so the log carries each reply
-  as the one message its live events said. A fold works even when search has already indexed the reply's first rows:
+  only once it is folded into one row (`coalesce_reply`, before the event that ends it); one any later row ended (a
+  person's message written while it streamed, another writer's piece) is folded before the log takes it, so the log
+  carries each reply as the one message its live events said. A fold works even when search has already indexed the reply's first rows:
   it rewrites the entry that holds them (the one that starts at the newest text row at or before the reply's first),
   and an error's entry in between stays as it was. An imported thread's messages never travel.
   A message's uid is bound when it is written (`sync_msg_uid`; a streamed reply's at its first row, carried onto the
   row it is folded into, and only within its own thread), so its live event carries it before the log takes it. A
   reply is one writer's pieces (one run and author) that follow each other in the thread: nothing holds a thread to one
   run, so when two stream into it at once (a turn sent while a Pilot answers in a group, two senders that both found it
-  idle) their pieces interleave, and each stretch of one writer's pieces is a reply of its own, stamped and logged
-  under its own uid.
+  idle) their pieces interleave, and each stretch of one writer's pieces is a reply of its own, stamped, folded and
+  logged under its own uid. A piece that starts a stretch binds the reply's uid (decided again when its run or author
+  is written, in the same commit), and every reader takes a reply as a bound piece and the unbound pieces after it.
+  Pieces from before uids were bound are in no reply and are left as they were written.
   `Store::message_uid(id)` is the uid row `id` is or will be logged under (`Store::message_with_uid(uid)` the row back),
   `Store::reply_uid_of(id)` the uid of the streamed reply row `id` belongs to, `Store::reply_uid(thread)` the newest
   streamed reply's until it is logged.
@@ -4176,12 +4178,15 @@ The same chain carries the person's other state, each kind folded by its own rul
   folder, workspace and worktree stay on their computer, and deleting a thread does not travel. `origin` is the device
   id of the computer that owns the thread and `project` its project's portable key (`project_key`: the git remote, never
   the path); a Pilot's DM has neither, as every computer holds it as its own. A computer holding a copy of another's
-  thread keeps whose it is (`sync_thread_owner`). One first seen in a `msg` op, or taken before thread state travelled
-  (marked once), is guessed to be its writer's (`guess`) only until the first `thread` op for it lands, whichever
-  computer sent it, in that sync or a later one. That op, or the one that first brings the thread, names the owner;
-  after that only an op from the owner names another (a copy's change relays the owner as it came, and an op from any
-  other computer leaves the owner and its key as they were; a thread this computer owns stays its own):
-  `Store::thread_owner(id)` gives
+  thread keeps whose it is (`sync_thread_owner`), read off the log alone, so every computer holding the same ops agrees
+  whatever order they came in: of the thread's `thread` ops in the log's order (hlc, device, seq), the first that names
+  an owner (`origin`) names it, and after that only an op from the owner names another (it hands the thread over; a
+  copy's change relays the owner as it came, and an op from any other computer leaves the owner and its key as they
+  were; a thread this computer owns stays its own). The owner is folded apart from the newest-wins state above, so a
+  newer op that names none (a change on a copy that only guesses, an older build's) never hides an older one that does.
+  Until an op names one, a copy first seen in a `msg` op, or taken before thread state travelled, guesses its writer
+  (`guess`), and a guess never goes into an op: such a copy logs its changes with no `origin`. A store from before the
+  guess was kept marks, once, every owner no op names as a guess. `Store::thread_owner(id)` gives
   `{ device, project, key }`, `None` for a thread this computer owns. `key` is the owner's machine key (hex) as the
   device circle named `device` when the device sync first saw the copy (`Store::key_thread_owners`, after each round),
   kept while the owner stays that device; null until the circle names it. seq-shell's `run_route` reads it as

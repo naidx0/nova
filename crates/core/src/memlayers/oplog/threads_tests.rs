@@ -602,3 +602,144 @@ fn a_thread_first_seen_in_the_other_computers_messages_is_that_computers() {
         "the Mac logs no state of its own for the PC's thread"
     );
 }
+
+/// The person renames the PC's thread on a third computer that knows it only from the Mac's message (so it guesses the
+/// Mac owns it), before the PC's own ops reach it. A guess never goes into an op: the rename names no owner. The owner
+/// is read off the log alone, so the PC's older op still names it: on the third computer once it arrives, on the Mac,
+/// on computers that take the three chains in either order, and through a rebuild.
+#[test]
+fn a_guess_never_goes_into_an_op_and_the_op_that_names_an_owner_names_it_in_any_order() {
+    let pc = Store::memory_db().unwrap();
+    let mac = Store::memory_db().unwrap();
+    let third = Store::memory_db().unwrap();
+    let pc_dev = pc.mem_device().unwrap();
+    let mac_dev = mac.mem_device().unwrap();
+    let third_dev = third.mem_device().unwrap();
+    let t = pc.create_thread("Fix the build", "claude", None).unwrap();
+    pc.add_message(t, "user", "text", "fix it").unwrap();
+    sync(&pc, &mac);
+    mac.add_message(titled(&mac, "Fix the build"), "agent", "text", "On it.")
+        .unwrap();
+    sync(&mac, &third);
+    let owner =
+        |s: &Store, title: &str| s.thread_owner(titled(s, title)).unwrap().map(|o| o.device);
+    assert_eq!(
+        owner(&third, "Fix the build"),
+        Some(mac_dev.clone()),
+        "a guess"
+    );
+    third
+        .rename_thread(titled(&third, "Fix the build"), "Fix the CI build")
+        .unwrap();
+    let origins: Vec<serde_json::Value> = third
+        .mem_ops_since(&third_dev, 0)
+        .unwrap()
+        .iter()
+        .filter(|o| o.kind == "thread")
+        .map(|o| serde_json::from_str::<serde_json::Value>(&o.body).unwrap()["origin"].clone())
+        .collect();
+    assert_eq!(
+        origins,
+        [serde_json::Value::Null],
+        "the rename names no owner"
+    );
+
+    // Later computers take the three chains in one order and the other.
+    let fourth = Store::memory_db().unwrap();
+    let fifth = Store::memory_db().unwrap();
+    for s in [&pc, &mac, &third] {
+        sync(s, &fourth);
+    }
+    for s in [&third, &mac, &pc] {
+        sync(s, &fifth);
+    }
+    sync(&pc, &third);
+    sync(&third, &mac);
+    for (name, s) in [
+        ("third", &third),
+        ("mac", &mac),
+        ("fourth", &fourth),
+        ("fifth", &fifth),
+    ] {
+        assert_eq!(
+            owner(s, "Fix the CI build"),
+            Some(pc_dev.clone()),
+            "{name}: the rename lands and the PC owns it"
+        );
+    }
+    crate::memlayers::oplog::rebuild(&third.conn).unwrap();
+    assert_eq!(
+        owner(&third, "Fix the CI build"),
+        Some(pc_dev),
+        "and after a rebuild"
+    );
+}
+
+/// A third computer on an older build met the PC's thread first in the Mac's message and kept the Mac as its owner,
+/// not marked a guess; the PC's op then came and was ignored (it was not from the owner it held). When this build opens
+/// it, an owner some op names is read off the log (the PC), and one no op names (a thread from a computer that logs no
+/// thread state, known only from its message) becomes a guess.
+#[test]
+fn an_owner_kept_before_guesses_were_marked_is_read_off_the_log_when_the_store_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("third.db");
+    let pc = Store::memory_db().unwrap();
+    let mac = Store::memory_db().unwrap();
+    let pc_dev = pc.mem_device().unwrap();
+    let mac_dev = mac.mem_device().unwrap();
+    let t = pc.create_thread("Fix the build", "claude", None).unwrap();
+    pc.add_message(t, "user", "text", "fix it").unwrap();
+    sync(&pc, &mac);
+    mac.add_message(titled(&mac, "Fix the build"), "agent", "text", "On it.")
+        .unwrap();
+    // A thread the third computer knows only from a message: its computer is on a build that logs no thread state, so no
+    // op names its owner.
+    let older = Store::memory_db().unwrap();
+    older
+        .conn
+        .execute_batch(
+            "DROP TRIGGER threads_sync_new; DROP TRIGGER threads_sync_changed; DROP TRIGGER threads_sync_gone;
+             DROP TABLE sync_threads_dirty;",
+        )
+        .unwrap();
+    let older_dev = older.mem_device().unwrap();
+    let notes = older.create_thread("Old notes", "claude", None).unwrap();
+    older.add_message(notes, "user", "text", "jot").unwrap();
+    {
+        let third = Store::open(&path).unwrap();
+        sync(&mac, &third);
+        sync(&pc, &third);
+        sync(&older, &third);
+        // As the older build left it: each owner the writer of the first message, nothing marked a guess.
+        let fix = titled(&third, "Fix the build");
+        third
+            .conn
+            .execute_batch(&format!(
+                "UPDATE sync_thread_owner SET device='{mac_dev}', key=NULL WHERE id={fix};
+                 UPDATE sync_thread_owner SET guess=NULL;
+                 ALTER TABLE sync_thread_owner DROP COLUMN guess;"
+            ))
+            .unwrap();
+    }
+    let third = Store::open(&path).unwrap();
+    let owner = |title: &str| {
+        third
+            .conn
+            .query_row(
+                "SELECT o.device, o.guess FROM sync_thread_owner o JOIN threads t ON t.id=o.id WHERE t.title=?1",
+                [title],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?)),
+            )
+            .unwrap()
+    };
+    assert_eq!(
+        owner("Fix the build"),
+        (pc_dev, None),
+        "the PC's op names it"
+    );
+    assert_eq!(
+        owner("Old notes"),
+        (older_dev, Some(1)),
+        "no op names it: a guess"
+    );
+}
