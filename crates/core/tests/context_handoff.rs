@@ -907,3 +907,42 @@ fn a_turn_failover_brought_back_to_its_own_seat_stays_seen_by_it() {
         other => panic!("{other:?}"),
     }
 }
+
+/// Failover moves the thread to its agent's default model, which nothing names: the next send on that seat with a model
+/// picked starts no "Model changed" row from a blank name.
+#[test]
+fn a_seat_failover_moved_to_on_an_unnamed_model_takes_a_named_one_without_a_model_change() {
+    let s = Store::memory_db().unwrap();
+    let t = thread(&s);
+    let (claude, codex) = (seat("claude", "acc-c"), seat("codex", "acc-x"));
+    let first = turn(&s, t, "hello", "finished by codex");
+    s.handoff_begin(t, &claude, &side("claude", "opus"), first)
+        .unwrap();
+    s.handoff_moved(
+        t,
+        &claude,
+        &codex,
+        &Side {
+            agent: "codex".into(),
+            ..Side::default()
+        },
+        first,
+    )
+    .unwrap();
+    assert_eq!(
+        s.handoff_next(t, &codex, &side("codex", "gpt"), |_| String::new())
+            .unwrap(),
+        Next::Same
+    );
+    s.handoff_begin(t, &codex, &side("codex", "gpt"), turn(&s, t, "go on", "ok"))
+        .unwrap();
+    assert_eq!(
+        s.handoff_next(t, &codex, &side("codex", "mini"), |_| String::new())
+            .unwrap(),
+        Next::ModelChanged {
+            from: side("codex", "gpt"),
+            to: side("codex", "mini"),
+        },
+        "once it ran a named model, a change from it is named"
+    );
+}

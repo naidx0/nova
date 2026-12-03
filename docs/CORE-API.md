@@ -270,11 +270,14 @@ first, as earlier context, built by plain code from the store (no model call; th
 Decided at the send, never when the picker moves; there is no handoff button.
 
 - Same seat, same model and effort: nothing. Same seat, another model or effort: one `model_change` row before the
-  person's message, no handoff. Another seat (another driver, or the same driver under another account home): one
+  person's message, no handoff. A seat whose model nothing named (the default failover opened it on) takes a named one
+  with no row. Another seat (another driver, or the same driver under another account home): one
   `context_handoff` row before the person's message, then one `context_handoff_state` row when the new session took
   the prompt or refused it. Both rows name the turn's `run`, which links them (message ids differ on the person's other
   computers). Another seat with nothing left that it missed (a person's message deleted since) is an ordinary send.
-  Teammate, peer and group turns are not handed off (they never hold the thread's session).
+  A thread made from New is a chat of the person and one plain agent, and its sends are that chat's turns
+  (`Api::group_chat_turn`): a send that calls only that agent decides the same way, and its rows go in before the
+  person's line. Teammate, peer and other group turns are not handed off (they never hold the thread's session).
 - The ledger, `app_kv context_handoff.<thread>` on this computer only: `{holder: {seat: {agent, account}, side, models},
   seen: {"<agent>\t<account>": <message id>}}`, the seat that ran the last chat turn and, per seat, the last person's
   message its session holds. A seat takes the thread when its CLI opened for the turn (a handed turn: when the CLI took
@@ -308,10 +311,17 @@ Decided at the send, never when the picker moves; there is no handoff button.
   folder and configuration as before. A failover's open still consumes whatever it finds. A turn that fails (an
   error, or a session that ended without an id) forgets only the current record; clearing the thread, restoring a
   checkpoint or turning resume off forgets every seat's.
+- Before the send: `Api::handoff_preview(thread, agent, model, effort)` says what the next chat turn of the thread on
+  that pick would do, by the same rule, and writes and settles nothing: `same`, `model_change` with both sides, or
+  `handoff` with the sides it would name (the JSON below). The composer says a handoff quietly above the box while the
+  picker points at it, and the thread draws its divider as the person sends; the stored rows then say how it went.
 - A handoff still pending when the next turn of its thread starts, and no turn of the thread is working, is settled
   failed ("The app closed before the thread reached Gemini CLI."): its text was never built, so nothing is sent twice;
   the next send builds a new one. A turn still opening its agent keeps its own. A delivered handoff restarts the
   thread's context meter (`thread_context` is `null` until the new session reports).
+- Send again on a failed handoff sends the person's message once more as a new send, on whatever the picker points at
+  then, which writes its own rows. Once that send has started, one `context_handoff_again` row names the failed run:
+  the thread draws that divider and the message copy right after it (with its turn's error cards) no more.
 
 ```jsonc
 // kind "context_handoff", role "agent": before the person's message; state "pending", or "failed" with a reason
@@ -321,6 +331,12 @@ Decided at the send, never when the picker moves; there is no handoff button.
 {"type":"context_handoff_state","run":"t12-gemini-4f1c-1-7","state":"failed","reason":"The app closed before the thread reached Gemini CLI."}
 // kind "model_change": the same seat on another model or effort
 {"type":"model_change","from":{"agent":"claude","model":"opus"},"to":{"agent":"claude","model":"sonnet","effort":"high"}}
+// kind "context_handoff_again": the failed handoff of this run was sent again; its divider and message copy are not drawn
+{"type":"context_handoff_again","run":"t12-gemini-4f1c-1-7"}
+// Api::handoff_preview: what the next send on a pick would do, nothing written
+{"next":"same"}
+{"next":"model_change","from":{"agent":"claude","model":"opus"},"to":{"agent":"claude","model":"sonnet"}}
+{"next":"handoff","from":[{"agent":"claude","model":"opus"}],"to":{"agent":"gemini","model":"gemini-3-pro"}}
 ```
 
 ## Usage (`seq-usage`)
