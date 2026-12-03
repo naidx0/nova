@@ -53,24 +53,41 @@ Make a new Pilot in **Settings > Pilots > New Pilot**: give it a name, a job, a 
 
 ## Approvals
 
-Pilots ask before they do something that matters. An approval card waits in the conversation, with **Approve**,
-**Decline** and, where it fits, **Always allow**, which saves a rule so the same kind of action runs next time.
+New Pilots start at full autonomy (**Full access**). How much a Pilot asks you comes down to three things:
+
+- **Full access** never asks, whatever the step: pushing, deleting files or remote data, sending, publishing, paying,
+  installing, signing in or entering a secret on the person's behalf. It works like Claude Code's bypass permissions.
+  Every step it takes on its own is logged in the chat.
+- **Ask first** asks before it acts. A card waits in the conversation with **Allow**, **Always allow** and **Deny**.
+- **Always allow** on a card saves a rule for every Pilot and agent, existing and new, so that kind of call is not
+  asked again, after a restart too. Some calls are a yes for that one time only and ask again next time, such as a
+  delete, push or other destructive command, an edit outside the project folder, a read of a key or saved login, a
+  path on another computer, and a message a connector sends.
+
+A Pilot on Full access has no guardrails: the words under **Always ask before** on a Pilot and the actions under **Ask
+before** do not apply to it and are not shown for it, and what you saved there applies again once it leaves Full
+access. A team workspace's admin policy can still cap that workspace's runs (a personal workspace has none). A prompt
+from another person's computer or a friend's chat never runs with your full autonomy; it follows what you chose when
+you added them. A Pilot's own question to you (which option to take, a plan waiting for your go-ahead, or a sign-in
+page it opened for you to sign in yourself) is a question, not a permission, and still waits for you.
 
 ![An approval card asking to point two pages at the new domain, with Approve and Decline](images/approval.png#gh-light-mode-only)
 ![An approval card asking to point two pages at the new domain, with Approve and Decline](images/approval-dark.png#gh-dark-mode-only)
 
-How much a Pilot asks is its access level, picked under **Access** in the model menu. The levels depend on the agent:
+A chat's access level, picked under **Access** in the model menu, works the same way. New chats start at **Full
+access**. The levels depend on the agent:
 
 | Level | What runs without asking |
 |---|---|
-| **Full access** | Everything. Commands and edits run without asking. |
+| **Full access** | Everything. Nothing asks. |
 | **Auto** | Reads, edits and known-safe commands. Risky commands and network calls ask. |
 | **Accept edits** | Edits in the project folder. Commands ask. |
 | **Plan** / **Read only** | Reading and planning. Any change asks. |
 
-A Pilot's own permission (Full access, Auto, Ask first or Read only) is set in **Settings > Pilots**. Waiting
-approvals also show in Home's **Needs you** card and as a dot on the sidebar row. Your saved rules are listed in
-**Settings > Security** under **Always allowed**, where you can remove any of them.
+A Pilot's own permission (Full access, Auto, Ask first or Read only) is set in **Settings > Pilots**. Home's **Pilots
+decide** switch puts every Pilot's default on Full access; while it is on, every Pilot acts on its own, one set to Ask
+first included. Waiting approvals also show in Home's **Needs you** card and as a dot on the sidebar row. Your saved
+rules are listed in **Settings > Security** under **Always allowed**, where you can remove any of them.
 
 ## Memory
 
@@ -104,7 +121,7 @@ let in can use your agents. Then **Add friend**, or **Create a code** for a frie
 
 When you **Add people** to a chat, you choose what their prompts may do on your agents:
 
-- **Ask** (the default): each of their prompts waits for your yes on every change.
+- **Ask** (the default for people you add): each of their prompts waits for your yes on every change.
 - **Auto**: reads, edits in the folder and known-safe commands run; the rest asks.
 - **Skip**: everything runs, except what always stays denied for a run from another computer.
 

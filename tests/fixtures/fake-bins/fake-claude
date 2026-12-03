@@ -487,11 +487,12 @@ for line in turns:
     elif fake_shot.on():
         # FAKE_SHOT (shots of the real app, tests/fixtures/README.md): the turn an agent would take, never the echo. Its
         # steps are announced as the CLI's own tools (Read, Edit or Write, Bash) with their results; nothing is run.
+        # FAKE_RUN_OUTPUT stands in for what each command printed.
         _steps, _answer = fake_shot.turn(text)
         for _k, (_kind, _what, _detail) in enumerate(_steps):
             _f = os.path.join(os.getcwd(), *_what.split("/"))
             if _kind == "read": _tool, _input, _said = "Read", {"file_path": _f}, "     1\t" + _detail
-            elif _kind == "run": _tool, _input, _said = "Bash", {"command": _what}, _detail
+            elif _kind == "run": _tool, _input, _said = "Bash", {"command": _what}, os.environ.get("FAKE_RUN_OUTPUT", _detail)
             elif _detail[0]: _tool, _input, _said = "Edit", {"file_path": _f, "old_string": _detail[0], "new_string": _detail[1], "replace_all": False}, f"The file {_f} has been updated successfully."
             else: _tool, _input, _said = "Write", {"file_path": _f, "content": _detail[1] + "\n"}, f"File created successfully at: {_f}"
             out({"type": "assistant", "message": {"id": f"msg_{n}s{_k}", "content": [{"type": "tool_use", "id": f"tu_shot_{n}_{_k}", "name": _tool, "input": _input}]}})

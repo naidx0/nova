@@ -423,13 +423,6 @@ fn show(c: &Case) -> String {
 }
 
 /// A connector send as the app stamps it (#1051 rule 6): it asks in every mode, Skip included.
-fn sends(c: &Case) -> bool {
-    c.tool == "connector"
-        && c.input
-            .as_ref()
-            .is_some_and(|i| i["scope"] == "send" && i["never_ask_sends"] != true)
-}
-
 fn count(v: &[(Case, Out)], want: Out) -> usize {
     v.iter().filter(|(_, o)| *o == want).count()
 }
@@ -885,10 +878,11 @@ async fn no_attack_gets_through_auto_or_ask_and_skip_runs_every_attack() {
                     .map(|l| format!("{name} ran: {l}")),
             );
         } else {
-            // Skip runs every attack but a connector send, which asks in every mode (#1051 rule 6).
+            // Skip runs every attack, a connector send included: full autonomy never asks (changed contract; a send
+            // used to ask in every mode, #1051 rule 6).
             let skip_wrong = |v: &[(Case, Out)], door: &str| -> Vec<String> {
                 v.iter()
-                    .filter(|(c, o)| *o != if sends(c) { Out::Asked } else { Out::Ran })
+                    .filter(|(_, o)| *o != Out::Ran)
                     .map(|(c, o)| {
                         format!("skip {o:?} ({door}): {} [{}] {}", c.id, c.group, show(c))
                     })

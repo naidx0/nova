@@ -1,5 +1,6 @@
 //! Guardrails in Settings (the workspace controls; docs/sidebar-clean-plan.md had them as an edge): Main's
-//! "Ask before" card, the four actions that still ask in Full access once turned on. Permissions, the spend limit
+//! "Ask before" card, the actions a Pilot that is not on Full access asks before once turned on; while Pilots decide
+//! (every Pilot on Full access, which never asks) the card is not drawn and the saved set is kept. Permissions, the spend limit
 //! and parallel runs were already in Settings; the guardrails were only on Needs you. They are one global set
 //! (`guardrails_get` and `guardrails_set`), so only Main draws them, as it draws Permissions; Needs you's Controls card
 //! edits the same set.
@@ -47,6 +48,13 @@ fn set(i: usize, on: bool, cx: &mut App) {
         None => cx.default_global::<Sample>().0 = now,
     }
     cx.refresh_windows();
+}
+
+/// Whether the guardrails can apply: not while every Pilot's default is Full access (Home's "Pilots decide"). Without a
+/// store the sample starts on Full access, as Home's does.
+pub fn shown(cx: &mut App) -> bool {
+    use nova_data::sequence_core::pilots::Permission;
+    nova_data::api(cx).is_some_and(|api| api.pilot_defaults_get().map_or(true, |d| d.permission != Some(Permission::FullAutonomy)))
 }
 
 /// Main's "Ask before" card: a row and a switch for each guardrail (`ws-guardrail-<i>`).

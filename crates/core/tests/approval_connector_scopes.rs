@@ -217,13 +217,14 @@ fn never_ask_is_stamped_only_from_the_row() {
     assert!(on.never_ask_sends);
 }
 
-// ---------- Rule 6: a send asks in every mode and seat, whatever the rules ----------
+// ---------- Rule 6: a send asks in every mode and seat but full autonomy, whatever the rules ----------
 
-/// A send of a row without "Never ask for sends" asks in Ask, Auto and Skip, in every seat, through both doors, with every
+/// A send of a row without "Never ask for sends" asks in Ask and Auto, in every seat, through both doors, with every
 /// connector rule saved (old and per scope); "Always" on its card saves nothing and the next send asks again. A run that
-/// declines never runs it either.
+/// declines never runs it either. Changed contract (full autonomy never asks): a run of the person's own in Skip, and a
+/// Full access Pilot's run in any mode, send at once; a peer's run and an unattended one (judged as Ask) still ask.
 #[tokio::test]
-async fn a_send_asks_in_every_mode_seat_and_door_whatever_the_rules() {
+async fn a_send_asks_in_every_mode_seat_and_door_but_full_autonomy() {
     let row = gmail_row();
     for mode in [Mode::Ask, Mode::Auto, Mode::Skip] {
         for s in SEATS {
@@ -235,7 +236,10 @@ async fn a_send_asks_in_every_mode_seat_and_door_whatever_the_rules() {
                 for n in 0..2 {
                     let send = app(GMAIL, "send_email", Some(&row));
                     let o = judge(&hub, &mut asks, door, "r", send, Decision::AllowAlways).await;
+                    let full = matches!(s, Seat::OnItsOwn)
+                        || (mode == Mode::Skip && !matches!(s, Seat::Peer | Seat::Unattended));
                     match s {
+                        _ if full => assert_eq!(o, Out::Ran, "{mode:?} {s:?} {door:?} #{n}"),
                         Seat::Declining => {
                             assert_eq!(o, Out::Refused, "{mode:?} {s:?} {door:?} #{n}")
                         }
@@ -256,15 +260,15 @@ async fn a_send_asks_in_every_mode_seat_and_door_whatever_the_rules() {
     }
 }
 
-/// A call whose row is gone (unknown id, deleted mid-run) is a send: it asks in attended Skip with every rule saved, and
-/// a forged scope does not change that.
+/// A call whose row is gone (unknown id, deleted mid-run) is a send: it asks in attended Auto with every rule saved, and
+/// a forged scope does not change that. (Changed contract: Skip, full autonomy, runs a send, so Auto is where it shows.)
 #[tokio::test]
-async fn a_call_with_no_row_asks_as_a_send_even_in_skip() {
+async fn a_call_with_no_row_asks_as_a_send_in_auto() {
     for id in [GMAIL, "c-unknown", ""] {
         for door in DOORS {
-            let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
+            let (hub, mut asks) = ApprovalHub::new(Mode::Auto);
             all_rules(&hub, id);
-            hub.set_run_mode("r", Mode::Skip);
+            hub.set_run_mode("r", Mode::Auto);
             let read = app(id, "read_email", None);
             let o = judge(&hub, &mut asks, door, "r", read, Decision::Allow).await;
             assert_eq!(
@@ -276,7 +280,8 @@ async fn a_call_with_no_row_asks_as_a_send_even_in_skip() {
     }
 }
 
-/// The hub's own reading of a scope it did not get from the stamp: anything but an exact scope name is a send.
+/// The hub's own reading of a scope it did not get from the stamp: anything but an exact scope name is a send, which
+/// asks in Auto with every rule saved. (Changed contract: Skip, full autonomy, runs a send, so Auto is where it shows.)
 #[tokio::test]
 async fn a_garbled_scope_reaching_the_hub_is_a_send() {
     for scope in [
@@ -289,9 +294,9 @@ async fn a_garbled_scope_reaching_the_hub_is_a_send() {
         json!(["read"]),
         json!(""),
     ] {
-        let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
+        let (hub, mut asks) = ApprovalHub::new(Mode::Auto);
         all_rules(&hub, GMAIL);
-        hub.set_run_mode("r", Mode::Skip);
+        hub.set_run_mode("r", Mode::Auto);
         let mut i = approval_input(GMAIL, "Gmail", "read_email", &json!({}));
         i["scope"] = scope.clone();
         assert_eq!(
@@ -325,7 +330,8 @@ async fn never_ask_at_the_hub_is_only_json_true() {
 }
 
 /// With "Never ask for sends" on the row: an attended run sends unasked in Ask, Auto and Skip; a held run still asks its
-/// first send (rules are for attended runs). A row edited mid-run is read at each call: off again, the next send asks.
+/// first send (rules are for attended runs). A row edited mid-run is read at each call: off again, the next send asks,
+/// but in Skip (full autonomy never asks).
 #[tokio::test]
 async fn never_ask_on_the_row_is_read_at_each_call() {
     for mode in [Mode::Ask, Mode::Auto, Mode::Skip] {
@@ -354,10 +360,15 @@ async fn never_ask_on_the_row_is_read_at_each_call() {
                 Decision::Deny,
             )
             .await;
-            assert!(
-                asked(&o),
-                "{mode:?} {door:?}: turned off mid-run, still unasked"
-            );
+            // Changed contract (full autonomy never asks): Skip sends with the setting off too.
+            if mode == Mode::Skip {
+                assert_eq!(o, Out::Ran, "{mode:?} {door:?}: full autonomy asked");
+            } else {
+                assert!(
+                    asked(&o),
+                    "{mode:?} {door:?}: turned off mid-run, still unasked"
+                );
+            }
         }
     }
     let (hub, mut asks) = ApprovalHub::new(Mode::Skip);

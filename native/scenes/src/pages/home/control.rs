@@ -76,13 +76,15 @@ fn control_card(s: &HomeState, width: f32, window: &mut Window, cx: &mut App) ->
         let c = [Cap::Off, Cap::Preset, Cap::Custom][i];
         change(Setting::Cap, w, cx, |s| s.set_cap(c))
     });
+    // Full access never asks, so while Pilots decide the guardrails are not shown; what the person saved stays.
+    let guards = !s.autonomy();
     let mut c = card(cx)
         .child(home_head("Controls", None, None, cx))
         .child(setting("Permissions", select_menu(menu(s, "permissions"), window, cx), false, &t))
-        .child(setting("Guardrails", div().flex().items_center().gap(u(sp_4)).child(chips).child(div().debug_selector(|| "guardrails-edit".into()).child(edit)), false, &t));
+        .when(guards, |c| c.child(setting("Guardrails", div().flex().items_center().gap(u(sp_4)).child(chips).child(div().debug_selector(|| "guardrails-edit".into()).child(edit)), false, &t)));
     // Edit drops the three toggles down with the kit's motion (the tray's 200 ms, soft curve) and Done folds them away;
     // reduced motion shows and hides them at once (expansions were not smooth).
-    let k = guardrails_open(editing, window, cx);
+    let k = guardrails_open(editing && guards, window, cx);
     if k > 0.001 {
         let mut rows = div().flex().flex_col();
         for (i, (text, g)) in GUARDRAILS.iter().enumerate() {
@@ -302,6 +304,8 @@ mod tests {
         cx.update(nova_kit::theme::init);
         let route = super::super::scene(super::super::Preset::Control);
         let (_v, cx) = cx.add_window_view(move |_, _| crate::Nova::new(route, Chrome::Mac));
+        // The guardrails show only while Pilots do not decide (full autonomy has none).
+        cx.update(|w, cx| super::update(w, cx, |s| s.set_autonomy(false)));
         cx.run_until_parked();
         let last = cx.update(|_, cx| cx.global::<super::HomeState>().waiting.last().map(|w| w.id.to_string())).expect("a row");
         let waiting = cx.debug_bounds(Box::leak(format!("wait-row-{last}").into_boxed_str())).expect("Needs you");
@@ -376,6 +380,7 @@ mod tests {
         cx.update(nova_kit::theme::init);
         let route = super::super::scene(super::super::Preset::Control);
         let (_v, cx) = cx.add_window_view(move |_, _| crate::Nova::new(route, Chrome::Mac));
+        cx.update(|w, cx| super::update(w, cx, |s| s.set_autonomy(false)));
         cx.run_until_parked();
         let t0 = Instant::now();
         set_virtual_now(Some(t0));
@@ -395,5 +400,26 @@ mod tests {
         assert!(start < full * 0.1, "starts folded: {start}");
         assert!(mid > start && mid < full, "part way at 100 ms: {mid}");
         assert!((end - full).abs() < 1.0, "open at 300 ms: {end}");
+    }
+
+    /// Full access shows no guardrail: while Pilots decide the Controls card draws no Guardrails row; with the switch
+    /// off it draws it again, and the saved set was kept.
+    #[gpui::test]
+    fn the_guardrails_show_only_while_pilots_do_not_decide(cx: &mut TestAppContext) {
+        cx.update(nova_kit::theme::init);
+        let route = super::super::scene(super::super::Preset::Control);
+        let (_v, cx) = cx.add_window_view(move |_, _| crate::Nova::new(route, Chrome::Mac));
+        cx.update(|w, cx| super::update(w, cx, |s| {
+            s.set_autonomy(true);
+            s.toggle_guardrail(0, true);
+        }));
+        cx.run_until_parked();
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("guardrails-edit").is_none() && cx.debug_bounds("guardrail-chips").is_none(), "Pilots decide: no guardrail");
+        cx.update(|w, cx| super::update(w, cx, |s| s.set_autonomy(false)));
+        cx.run_until_parked();
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("guardrails-edit").is_some(), "off: the guardrails show");
+        assert!(cx.update(|_, cx| super::super::state(cx).guardrails[0]), "the saved guardrail was kept");
     }
 }
