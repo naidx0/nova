@@ -37,4 +37,6 @@ thiserror = "2"
 zeroize = "1"
 
 [dev-dependencies]
+# Tests keep their secrets in a throwaway store, never the OS credential store (seq-vault `testing`).
+seq-vault = { path = "../seq-vault", features = ["testing"] }
 tempfile = "3"

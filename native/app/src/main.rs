@@ -214,6 +214,10 @@ fn isolate_render() {
     }
 }
 
+// A shipped build never has seq-vault's test switch, which keeps secrets in a throwaway store (CONTRIBUTING.md).
+#[cfg(not(debug_assertions))]
+const _: () = assert!(!seq_vault::TEST_SWITCH, "a release build linked seq-vault's test switch (`testing`, a dev-dependency feature)");
+
 fn main() {
     crash::install();
     crash::note_recent();
@@ -942,7 +946,9 @@ mod tests {
         let _env = nova_data::testing::EnvGuard::new(&[DEBUG_PROFILE_VAR, DEBUG_PORT_VAR]);
         std::env::remove_var(DEBUG_PROFILE_VAR);
         std::env::remove_var(DEBUG_PORT_VAR);
-        assert_eq!(seq_vault::backend(), Backend::Os, "the control: a process with neither variable picks the OS store");
+        // The control: with neither variable the rule picks the OS store (this test build swaps it for its own
+        // throwaway one, seq-vault's test switch; a shipped render has no such switch).
+        assert_eq!(seq_vault::backend_for(None, None), Backend::Os, "the control: neither variable is the OS store");
         isolate_render();
         let Backend::Profile(dir) = seq_vault::backend() else { panic!("a render picked {:?}", seq_vault::backend()) };
         let profile = std::env::var_os(DEBUG_PROFILE_VAR).expect("the render's profile");

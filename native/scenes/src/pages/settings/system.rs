@@ -371,7 +371,10 @@ impl gpui::Global for AllowFocus {}
 /// What an Allow row's rule lets through, as the hub answers it (1158 review): a command exactly, or with any arguments
 /// when its rule is the command's first words; an edit tool, every edit of it inside a chat's folder.
 fn grants(rule: &str) -> String {
+    const FILE_TOOLS: &[&str] = &["Edit", "Write", "MultiEdit", "NotebookEdit", "fileChange", "applyPatch", "edit", "Read", "NotebookRead", "LS", "Glob", "Grep"];
     match rule.split_once(':') {
+        // An exact rule for a file tool names the tool: a Write is not a Read.
+        Some((tool, paths)) if FILE_TOOLS.contains(&tool) => format!("Exactly this {tool}: {paths}"),
         Some((_, cmd)) if nova_data::sequence_core::rulescope::covers_any_arguments(rule) => format!("This command with any arguments: {cmd}"),
         Some((_, cmd)) => format!("This exact command: {cmd}"),
         None => format!("Every {rule} inside a chat's folder"),
@@ -484,6 +487,13 @@ fn always_rules_list(api: Option<std::sync::Arc<nova_data::Api>>, cx: &mut App) 
         .into_iter()
         .map(|c| (c.id, c.name))
         .collect();
+    let pilots: std::collections::BTreeMap<String, String> = api
+        .as_ref()
+        .and_then(|a| a.store.lock().ok().and_then(|s| s.teammates().ok()))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|t| (t.id, t.name))
+        .collect();
     let mut list = super::ui::table("Always allowed", cx);
     // Minimal friction: nothing saved, no list; it appears with the first rule.
     if rules.is_empty() {
@@ -491,7 +501,12 @@ fn always_rules_list(api: Option<std::sync::Arc<nova_data::Api>>, cx: &mut App) 
     }
     let n = rules.len();
     for (i, rule) in rules.iter().enumerate() {
-        let said = rule_title(rule, &names);
+        // Whom it covers: the Pilot it was kept for (its name while the store has it), or every Pilot.
+        let (pilot, key) = nova_data::sequence_core::approval::rule_parts(rule);
+        let whom = pilot.map_or_else(|| EVERY_PILOT.to_string(), |p| pilots.get(p).cloned().unwrap_or_else(|| p.to_string()));
+        let for_sel = format!("rule-for-{i}:{whom}");
+        let whom = div().debug_selector(move || for_sel.clone()).child(label(whom, Role::META, t.text2));
+        let said = rule_title(key, &names);
         let sel = format!("rule-grants:{said}");
         let remove_sel = format!("rule-remove-{i}");
         let (a, r) = (api.clone(), rule.clone());
@@ -506,13 +521,17 @@ fn always_rules_list(api: Option<std::sync::Arc<nova_data::Api>>, cx: &mut App) 
         });
         let remove = div().debug_selector(move || remove_sel.clone()).child(remove);
         let (title, command) = match said.split_once(": ") {
-            Some((head, cmd)) if !rule.starts_with("connector:") => (head.to_string(), Some(cmd.to_string())),
+            Some((head, cmd)) if !key.starts_with("connector:") => (head.to_string(), Some(cmd.to_string())),
             _ => (said, None),
         };
         let item = match command {
-            None => div()
-                .debug_selector(move || sel.clone())
-                .child(row(ElementId::Name(format!("rule-{i}").into()), title).flush().role(Role::BODY).right(remove).last(i + 1 == n)),
+            None => div().debug_selector(move || sel.clone()).child(
+                row(ElementId::Name(format!("rule-{i}").into()), title)
+                    .flush()
+                    .role(Role::BODY)
+                    .right(div().flex().items_center().gap(u(nova_kit::units::sp_6)).child(whom).child(remove))
+                    .last(i + 1 == n),
+            ),
             Some(cmd) => {
                 let wsel = format!("rule-command:{cmd}");
                 let well = div()
@@ -537,12 +556,15 @@ fn always_rules_list(api: Option<std::sync::Arc<nova_data::Api>>, cx: &mut App) 
                             .child(nova_kit::typeface::clip_line(label(title, Role::BODY, t.text1), 0.).w_auto().flex_shrink(1.).min_w_0()),
                     )
                     .child(div().flex_1())
+                    .child(div().ml(u(nova_kit::units::sp_6)).flex_none().child(whom))
                     .child(div().ml(u(nova_kit::units::sp_6)).flex_none().child(remove));
+                // Inset like the page's other rows ([`super::ui::ROW_PAD`] each side), its rule under it too.
                 div()
                     .debug_selector(move || sel.clone())
+                    .px(u(super::ui::ROW_PAD))
                     .child(line)
                     .child(well)
-                    .child(div().w_full().h(u(super::ui::TABLE_RULE_H)).bg(t.hairline))
+                    .when(i + 1 < n, |d| d.child(div().w_full().h(u(super::ui::TABLE_RULE_H)).bg(t.hairline)))
             }
         };
         list = list.child(item);
@@ -563,6 +585,9 @@ pub const SYNC_NOTE: &str = "Notes only, end-to-end encrypted";
 pub const ON_DEVICE: &str = "Chats, notes and keys";
 /// What a model provider gets, as Where your data goes says it.
 pub const TO_PROVIDERS: &str = "Only the message you send";
+
+/// Whom an "Always allow" rule kept for every Pilot covers, as Security's Always allowed list says it.
+pub const EVERY_PILOT: &str = crate::chat::items::EVERY_PILOT;
 
 /// Security's two tabs (Settings condensation, slice 2): who and what may touch your data, and the checks a Pilot's work
 /// passes before it merges (the old Checks page; `checks` is its route). Each tab is its route, so both keep their links.
@@ -769,6 +794,79 @@ mod allow_tests {
         cx.run_until_parked();
         assert!(cx.debug_bounds("rule-grants:This command with any arguments: git fetch").is_some(), "the kept rule still shows");
         assert!(cx.debug_bounds("rule-grants:Every Write inside a chat's folder").is_none(), "the removed rule's row is gone");
+    }
+
+    /// Always allow scopes: each row says whom its rule covers, the Pilot it was kept for (by name) or Every Pilot, and
+    /// its Remove makes the next such call ask again.
+    #[gpui::test]
+    fn each_always_allowed_row_says_whom_it_covers_and_remove_asks_again(cx: &mut TestAppContext) {
+        use nova_data::sequence_core::approval::{pilot_rule, Decision, Mode};
+        let (api, cx) = privacy_window(cx, "privacy-rules-scope");
+        let ada: nova_data::sequence_core::teammates::Teammate =
+            nova_data::serde_json::from_value(nova_data::serde_json::json!({"id": "ada", "name": "Ada", "agent": "claude"})).unwrap();
+        api.store.lock().unwrap().put_teammate(&ada).unwrap();
+        let kept = pilot_rule("ada", "Bash:rm -rf build");
+        api.hub.add_always(kept.clone());
+        api.hub.add_always("Bash:git fetch".into());
+        cx.update(|w, cx| {
+            w.refresh();
+            w.draw(cx).clear(cx);
+        });
+        cx.run_until_parked();
+        // Sorted: Ada's rule ("@ada/..") first, then the one for every Pilot.
+        assert!(cx.debug_bounds("rule-for-0:Ada").is_some(), "Ada's rule says Ada");
+        assert!(cx.debug_bounds("rule-for-1:Every Pilot").is_some(), "the other says Every Pilot");
+        assert!(cx.debug_bounds("rule-command:rm -rf build").is_some(), "and what it allows");
+        // A command's row is inset like the page's other rows: its title, whom and well never touch the card's sides.
+        let (item, cmd) = (cx.debug_bounds("rule-grants:This exact command: rm -rf build").expect("the row"), cx.debug_bounds("rule-command:rm -rf build").unwrap());
+        assert!(cmd.left() - item.left() >= nova_kit::units::u(super::super::ui::ROW_PAD + super::COMMAND_WELL_X), "the well sits a row's inset in: {item:?} {cmd:?}");
+        let hub = api.hub.clone();
+        hub.set_run_mode("ada-run", Mode::Ask);
+        hub.set_run_pilot_id("ada-run", "ada", "Ada");
+        let run = || {
+            let hub = hub.clone();
+            let (tx, rx) = std::sync::mpsc::channel();
+            nova_data::seq_shell::rt::spawn(async move {
+                let _ = tx.send(hub.request("ada-run", "Bash", nova_data::serde_json::json!({"command": "rm -rf build"})).await);
+            });
+            rx
+        };
+        assert_eq!(run().recv_timeout(std::time::Duration::from_secs(5)).unwrap(), Decision::Allow, "control: the rule answers Ada");
+        let x = cx.debug_bounds("rule-remove-0").expect("Ada's rule's Remove");
+        cx.simulate_click(x.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert!(!api.list_rules().contains(&kept) && !api.store.lock().unwrap().rules().unwrap().contains(&kept), "gone from the hub and the store");
+        let answered = run();
+        let mut asked = false;
+        for _ in 0..500 {
+            if let Some(q) = api.approvals_pending().into_iter().next() {
+                assert!(api.respond_approval(q.id().to_string(), Decision::Deny));
+                asked = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(asked, "removed: the next such call asks again");
+        assert_eq!(answered.recv_timeout(std::time::Duration::from_secs(5)).unwrap(), Decision::Deny);
+    }
+
+    /// An exact rule for a file tool says which tool it allows (a Write is not a Read), its paths in
+    /// the well; a command's rule keeps its own words.
+    #[gpui::test]
+    fn an_exact_file_rule_names_its_tool(cx: &mut TestAppContext) {
+        let (api, cx) = privacy_window(cx, "privacy-rules-tool");
+        for r in ["Write:/elsewhere/notes.md", "Glob://server/share/**", "Bash:rm -rf build"] {
+            api.hub.add_always(r.into());
+        }
+        cx.update(|w, cx| {
+            w.refresh();
+            w.draw(cx).clear(cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("rule-grants:Exactly this Write: /elsewhere/notes.md").is_some(), "the Write says Write");
+        assert!(cx.debug_bounds("rule-grants:Exactly this Glob: //server/share/**").is_some(), "the Glob says Glob");
+        assert!(cx.debug_bounds("rule-command:/elsewhere/notes.md").is_some(), "its path in the well");
+        assert!(cx.debug_bounds("rule-grants:This exact command: rm -rf build").is_some(), "control: a command keeps its words");
     }
 
     /// Contract change (people can interpret things; minimal friction; drop empty-state filler): with

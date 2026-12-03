@@ -3371,7 +3371,7 @@ pub const SCENES: &[Scene] = &[
         id: "623b",
         name: "settings-privacy-always",
         route: || {
-            crate::pages::settings::system::stage_rules(&["Bash:git fetch", "Bash:cargo test -p core", "Write"]);
+            crate::pages::settings::system::stage_rules(&["Bash:git fetch", "Bash:cargo test -p core", "Write", "Write:/elsewhere/notes.md"]);
             Route::SettingsPage("privacy".into())
         },
         width: WINDOW_W,
