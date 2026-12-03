@@ -442,6 +442,54 @@ fn a_copy_keeps_the_key_of_the_computer_that_owns_it() {
     );
 }
 
+/// A linked computer that does not own a thread cannot name another owner for it: its op leaves the owner and the
+/// owner's key as they were, on a copy and on the owner's own thread. An op from the owner can hand it over.
+#[test]
+fn only_the_computer_that_owns_a_thread_names_another_owner() {
+    let pc = Store::memory_db().unwrap();
+    let mac = Store::memory_db().unwrap();
+    let other = Store::memory_db().unwrap();
+    let pc_dev = pc.mem_device().unwrap();
+    let other_dev = other.mem_device().unwrap();
+    let t = pc.create_thread("Fix the build", "claude", None).unwrap();
+    pc.add_message(t, "user", "text", "fix it").unwrap();
+    sync(&pc, &mac);
+    sync(&pc, &other);
+    let copy = titled(&mac, "Fix the build");
+    mac.key_thread_owners(|d| (d == pc_dev).then(|| "ab12".to_string()))
+        .unwrap();
+    let owner = |s: &Store, id: i64| s.thread_owner(id).unwrap().map(|o| (o.device, o.key));
+
+    // The third computer's copy names itself the owner, and its next change goes out.
+    let theirs = titled(&other, "Fix the build");
+    other
+        .conn
+        .execute("DELETE FROM sync_thread_owner WHERE id=?1", [theirs])
+        .unwrap();
+    other.rename_thread(theirs, "Mine now").unwrap();
+    sync(&other, &mac);
+    sync(&other, &pc);
+    assert_eq!(state(&mac, copy).0, "Mine now", "the rename itself lands");
+    assert_eq!(
+        owner(&mac, copy),
+        Some((pc_dev.clone(), Some("ab12".into()))),
+        "the copy keeps its owner and the owner's key"
+    );
+    assert_eq!(owner(&pc, t), None, "the PC's own thread stays the PC's");
+
+    // The owner hands it over: its op moves it, and the old owner's key goes.
+    pc.conn
+        .execute(
+            "INSERT INTO sync_thread_owner(id,device) VALUES(?1,?2)",
+            rusqlite::params![t, other_dev],
+        )
+        .unwrap();
+    pc.rename_thread(t, "Yours now").unwrap();
+    sync(&pc, &mac);
+    assert_eq!(state(&mac, copy).0, "Yours now");
+    assert_eq!(owner(&mac, copy), Some((other_dev, None)));
+}
+
 /// A Mac took the PC's threads before thread state travelled. A copy made from the PC's messages alone, and one the
 /// Mac held from then, are the PC's; the Mac logs no state of its own for them.
 #[test]

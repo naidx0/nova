@@ -447,16 +447,16 @@ fn thread_body(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<Thr
 fn newest_thread(
     c: &rusqlite::Connection,
     uid: &str,
-) -> rusqlite::Result<Option<(String, ThreadBody)>> {
+) -> rusqlite::Result<Option<(String, ThreadBody, String)>> {
     Ok(c
         .prepare_cached(
-            "SELECT body FROM mem_ops WHERE uid=?1 AND kind='thread' ORDER BY hlc DESC, device DESC, seq DESC LIMIT 1",
+            "SELECT body, device FROM mem_ops WHERE uid=?1 AND kind='thread' ORDER BY hlc DESC, device DESC, seq DESC LIMIT 1",
         )?
-        .query_row([uid], |r| r.get::<_, String>(0))
+        .query_row([uid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
         .optional()?
-        .map(|b| {
+        .map(|(b, by)| {
             let t = crate::json_from_str(&b).unwrap_or_default();
-            (b, t)
+            (b, t, by)
         }))
 }
 
@@ -540,7 +540,7 @@ pub(crate) fn thread_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
         if uid.is_empty() || !uid.chars().all(|ch| ch.is_ascii_alphanumeric()) {
             continue;
         }
-        if newest_thread(c, &uid)?.map(|(_, t)| t).as_ref() != Some(&b) {
+        if newest_thread(c, &uid)?.map(|(_, t, _)| t).as_ref() != Some(&b) {
             append(
                 c,
                 &uid,
@@ -690,20 +690,32 @@ fn home(
 
 /// One `thread` op onto the threads table. Only the newest of its uid lands, so a replay never brings back an old state.
 fn thread_fold(c: &rusqlite::Connection, uid: &str, body: &str) -> rusqlite::Result<()> {
-    if newest_thread(c, uid)?.map(|(b, _)| b).as_deref() != Some(body) {
+    let Some(by) = newest_thread(c, uid)?
+        .filter(|(b, ..)| b == body)
+        .map(|(.., by)| by)
+    else {
         return Ok(());
-    }
+    };
     let b: ThreadBody = crate::json_from_str(body).unwrap_or_default();
     let seed = Seed {
         title: &b.title,
         agent: &b.agent,
         created_at: b.created_at,
     };
+    let fresh = mapped(c, uid)?.is_none();
     let id = home(c, uid, &seed, b.dm.as_deref())?;
     // Whose it is: another computer's (a copy here), or this one's own coming back; a body from an older build says
-    // nothing and changes nothing. A Pilot's DM is every computer's own.
+    // nothing and changes nothing. A Pilot's DM is every computer's own. The op that first brings the thread names its
+    // owner; after that only an op from the owner (a thread with no owner row is this computer's) names another.
+    let here = device(c)?;
+    let owner = c
+        .prepare_cached("SELECT device FROM sync_thread_owner WHERE id=?1")?
+        .query_row([id], |r| r.get::<_, String>(0))
+        .optional()?;
+    let from_owner = fresh || by == owner.unwrap_or_else(|| here.clone());
     match (&b.dm, &b.origin) {
-        (None, Some(o)) if *o != device(c)? => {
+        (None, Some(_)) if !from_owner => {}
+        (None, Some(o)) if *o != here => {
             c.execute(
                 "INSERT INTO sync_thread_owner(id,device,project) VALUES(?1,?2,?3)
                  ON CONFLICT(id) DO UPDATE SET device=excluded.device, project=excluded.project,
@@ -850,7 +862,7 @@ pub(crate) fn msg_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
 fn thread_of(c: &rusqlite::Connection, op: &str, m: &MsgBody) -> rusqlite::Result<i64> {
     let dm = match &m.dm {
         Some(p) => Some(p.clone()),
-        None => newest_thread(c, &m.thread)?.and_then(|(_, t)| t.dm),
+        None => newest_thread(c, &m.thread)?.and_then(|(_, t, _)| t.dm),
     };
     let fresh = dm.is_none() && mapped(c, &m.thread)?.is_none();
     let seed = Seed {
