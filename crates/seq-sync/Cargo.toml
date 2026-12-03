@@ -18,7 +18,3 @@ getrandom = "0.4"
 [dev-dependencies]
 # Two real endpoints on 127.0.0.1 with relays off (tests/iroh_sync_e2e.rs).
 seq-peer = { path = "../seq-peer", features = ["iroh"] }
-
-[target.'cfg(unix)'.dev-dependencies]
-# The sync budget test reads its own thread's CPU time (src/tests.rs `thread_cpu`, issue 1252).
-libc = "0.2"

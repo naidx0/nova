@@ -1989,6 +1989,10 @@ fn op_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MemOp> {
 }
 
 const OP_COLS: &str = "device,seq,hlc,uid,kind,parent,body,body_hash,prev_hash,hash";
+/// The devices of the log as `devices(d)`, one seek each down the primary key: a `GROUP BY device` reads every
+/// operation, and the sync asks on each exchange.
+const DEVICES: &str = "WITH RECURSIVE devices(d) AS (SELECT min(device) FROM mem_ops UNION ALL
+  SELECT (SELECT min(device) FROM mem_ops WHERE device>d) FROM devices WHERE d IS NOT NULL)";
 
 /// The computer that owns a thread this computer holds a copy of (`Store::thread_owner`): it runs the thread's turns
 /// in its own folder.
@@ -2185,7 +2189,9 @@ impl Store {
         thread_pending(&self.conn).map_err(db)?;
         let mut st = self
             .conn
-            .prepare("SELECT device, max(seq) FROM mem_ops WHERE device!=?1 GROUP BY device")
+            .prepare(&format!(
+                "{DEVICES} SELECT d, (SELECT max(seq) FROM mem_ops WHERE device=d) FROM devices WHERE d!=?1"
+            ))
             .map_err(db)?;
         let rows = st
             .query_map([LOCAL], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -2217,7 +2223,10 @@ impl Store {
     pub fn mem_heads(&self) -> Result<Vec<Head>, String> {
         let mut st = self
             .conn
-            .prepare("SELECT device, max(seq), hash FROM mem_ops WHERE device!=?1 GROUP BY device")
+            .prepare(&format!(
+                "{DEVICES} SELECT device, seq, hash FROM devices JOIN mem_ops ON device=d
+                 AND seq=(SELECT max(seq) FROM mem_ops WHERE device=d) WHERE d!=?1"
+            ))
             .map_err(db)?;
         let rows = st
             .query_map([LOCAL], |r| {
@@ -2442,6 +2451,27 @@ impl Store {
                 false
             }))
             .map_err(db)
+    }
+
+    /// Count into `steps` every step SQLite runs on this connection (its progress handler), or stop counting with
+    /// `None`: what the statements cost, which no other job on the machine stretches the way it stretches the clock.
+    /// For the sync's cost tests; with the `sync` feature only. `&mut` is rusqlite's (0.41).
+    #[cfg(any(test, feature = "sync"))]
+    pub fn count_steps(
+        &mut self,
+        steps: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
+    ) -> Result<(), String> {
+        match steps {
+            Some(n) => self.conn.progress_handler(
+                1,
+                Some(move || {
+                    n.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    false
+                }),
+            ),
+            None => self.conn.progress_handler(1, None::<fn() -> bool>),
+        }
+        .map_err(db)
     }
 
     /// The tables again from the log ([`rebuild`]), in one transaction.
