@@ -10,7 +10,9 @@ use crate::{proc, AgentEvent, Decision, Error, Result, Session, SessionSpec};
 use async_trait::async_trait;
 use process_wrap::tokio::ChildWrapper;
 use sequence_core::connectors::{self as cx, BroughtServer};
-use sequence_core::event::{edit_patch, name_words, plan_items, PlanItem, PlanStatus};
+use sequence_core::event::{
+    edit_patch, first_error_line, name_words, plan_items, PlanItem, PlanStatus,
+};
 use sequence_core::failover::is_limit_message;
 use sequence_core::{StepKind, StepStatus};
 use serde_json::{json, Value};
@@ -1056,34 +1058,6 @@ fn timestamp_ms(v: &Value) -> Option<i64> {
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
     Some(((days * 24 + h) * 60 + mi) * 60_000 + sec * 1000 + ms)
-}
-
-/// The first line of a failed tool's output that says something, without Claude's `<tool_use_error>` wrapper and past
-/// a bare "Exit code 1" when a reason follows; "failed" when there is none.
-pub(crate) fn first_error_line(text: &str) -> String {
-    let lines: Vec<&str> = text
-        .lines()
-        .map(|l| {
-            l.trim()
-                .trim_start_matches("<tool_use_error>")
-                .trim_end_matches("</tool_use_error>")
-                .trim()
-        })
-        .filter(|l| !l.is_empty())
-        .collect();
-    let bare_exit = |l: &&str| {
-        l.strip_prefix("Exit code ")
-            .is_some_and(|n| n.chars().all(|c| c.is_ascii_digit() || c == '-'))
-    };
-    let line = lines
-        .iter()
-        .find(|l| !bare_exit(l))
-        .or(lines.first())
-        .copied();
-    match line {
-        Some(l) => short(l, 160),
-        None => "failed".into(),
-    }
 }
 
 fn short(s: &str, max: usize) -> String {

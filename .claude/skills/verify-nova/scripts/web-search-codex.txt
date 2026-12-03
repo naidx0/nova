@@ -1,0 +1,45 @@
+# web search on Codex: a Codex thread's Web search call that the month's free credits stopped says the one sentence
+# with the day under its step, as Claude's does; its one action, Web search settings, opens Settings > Tools. The fake
+# Codex reports the call failed with Nova's own answer for it (a TOOLFAIL line: `TOOLFAIL <server> <tool> <json>
+# <words>`, whose JSON takes no nested object). Settings > Chats' default is a Codex model, so New starts on Codex.
+connect codex
+wait 1500
+theme light
+open settings:threads
+wait threads-model
+click threads-model
+wait model-menu
+type luna
+wait 300
+key enter
+wait 500
+click settings-back
+wait 400
+click nav-slot-0
+wait composer-new-model-name
+key escape
+wait 300
+click composer-new-box
+type TOOLFAIL seqc_web_search firecrawl_search {"query":"release notes"} Firecrawl's free credits are used up until January 1. So this search did not run. Web search in Settings > Tools has the row.
+send
+wait 6000
+click work-row-1
+wait step-credits-open-tf_0
+wait 300
+shot 01-codex-step-light
+theme dark
+wait 300
+shot 02-codex-step-dark
+window 720 720
+wait 600
+shot 03-codex-step-narrow-dark
+theme light
+wait 300
+shot 04-codex-step-narrow-light
+window 1404 864
+wait 600
+click step-credits-open-tf_0
+wait connector-web-search
+wait 600
+shot 05-codex-tools-light
+quit
