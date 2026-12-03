@@ -1031,3 +1031,60 @@ async fn a_thread_from_new_keeps_a_message_too_long_to_hand_off_and_sends_nothin
     assert!(prompts(&dir, "antigravity").is_empty(), "nothing was sent");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A thread from New: the person stops a handed turn while its agent is still opening (the app's Stop aborts the turn's
+/// task, so nothing after the open runs). The divider's record says the turn was stopped before it reached the agent,
+/// never stays pending until a restart says the app closed on it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_thread_from_new_stopped_while_its_agent_opens_settles_its_handoff() {
+    let dir = scratch("seq-handoff-new-stop");
+    let (_live, api) = boot(&dir);
+    let t = new_thread(&api, &dir);
+    chat_send(&api, &dir, t, "claude", "fix the failing alpha test")
+        .await
+        .unwrap();
+    move_to(&api, t, "claude", "antigravity", "gemini-3-pro");
+    // Antigravity starts, says so, and never answers its start-up: the turn waits in the open until the test stops it.
+    let opened = dir.join("antigravity-opened");
+    env_for(
+        &dir,
+        "antigravity",
+        &format!(
+            "export FAKE_ACP_INIT_HANG=1\necho $$ > '{}'\n",
+            opened.display()
+        ),
+    );
+    let run = {
+        let (api, dir) = (api.clone(), dir.clone());
+        tokio::spawn(async move {
+            chat_send(&api, &dir, t, "antigravity", "explain bravo settings?").await
+        })
+    };
+    wait_for("Antigravity to be opening", || {
+        std::fs::read_to_string(&opened).is_ok_and(|p| !p.trim().is_empty())
+    })
+    .await;
+    let pending = records(&api, t);
+    assert_eq!(
+        pending.iter().map(|r| r.state).collect::<Vec<_>>(),
+        vec![State::Pending],
+        "control: the handoff is planned and not yet delivered"
+    );
+    run.abort();
+    assert!(run.await.unwrap_err().is_cancelled());
+    wait_for("the stopped handoff to settle", || {
+        records(&api, t).iter().all(|r| r.state != State::Pending)
+    })
+    .await;
+    let h = &records(&api, t)[0];
+    assert_eq!(
+        (h.state, h.reason.as_deref()),
+        (
+            State::Failed,
+            Some("The turn was stopped before it reached Antigravity.")
+        )
+    );
+    let pid = std::fs::read_to_string(&opened).unwrap();
+    let _ = std::process::Command::new("kill").arg(pid.trim()).status();
+    let _ = std::fs::remove_dir_all(&dir);
+}

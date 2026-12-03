@@ -195,6 +195,47 @@ impl crate::Api {
     }
 }
 
+/// [`Own`] for its run. Dropped on every way out (the run ended, its agent could not start, or the person stopped it and
+/// its task was aborted mid-open), it settles a handoff the agent never took, so no divider stays pending.
+pub(crate) struct OwnRun {
+    pub own: Own,
+    lv: Arc<crate::live::Live>,
+    thread_id: i64,
+    /// The person's line the run opened at ([`own_open`]); `None` until its CLI is open.
+    pub mark: Option<i64>,
+}
+
+impl OwnRun {
+    pub(crate) fn new(own: Own, lv: Arc<crate::live::Live>, thread_id: i64) -> Self {
+        OwnRun {
+            own,
+            lv,
+            thread_id,
+            mark: None,
+        }
+    }
+
+    /// The handoff never reached its agent for `why`, said now rather than as a stop.
+    pub(crate) fn unsent(&self, why: Unsent) {
+        unsent(
+            &self.lv.store,
+            self.thread_id,
+            &self.own.run,
+            &self.own.side.agent,
+            why,
+        );
+    }
+}
+
+impl Drop for OwnRun {
+    fn drop(&mut self) {
+        match self.mark {
+            Some(mark) => own_end(&self.lv, self.thread_id, &self.own, mark),
+            None => self.unsent(Unsent::Stopped),
+        }
+    }
+}
+
 /// [`Own`]'s run once its CLI is open (`resumed`: it holds the conversation already). A planned handoff's turns go in
 /// front of `prompt` and the session settles the record when the agent takes them; with none, the seat holds the thread
 /// up to the person's line now. Returns the session, the prompt and that line's id.
