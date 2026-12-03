@@ -1585,6 +1585,31 @@ mod tests {
         assert!(cx.debug_bounds("profile-github-sign-in").is_some() && cx.debug_bounds("profile-github-findable").is_none(), "signed out again");
     }
 
+    /// Signing in to GitHub on Profile links this computer as the first run's sign-in does: once GitHub says yes, the
+    /// peer node runs with the notice accepted, so the person's other computers on that account find it. Before, only
+    /// the first run's sign-in started it; a computer signed in from Profile stayed off until Devices was opened.
+    #[gpui::test]
+    fn signing_in_on_profile_links_this_computer(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let booted = nova_data::testing::boot_temp("profile-github-links");
+        cx.update(|cx| {
+            nova_kit::theme::init(cx);
+            nova_data::install(booted, cx);
+            super::super::github::sample_flow(true, cx);
+        });
+        let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::SettingsPage("account".into()), nova_shell::Chrome::Mac));
+        cx.simulate_resize(gpui::size(gpui::px(nova_kit::units::WINDOW_W), gpui::px(1400.)));
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| nova_data::peers(cx)).is_none(), "control: no node before the sign-in");
+        press(cx, "profile-github-sign-in");
+        assert!(cx.debug_bounds("profile-github-code").is_some(), "the code shows");
+        cx.update(|_, cx| super::super::github::app_finish(Ok(()), cx));
+        cx.run_until_parked();
+        let node = cx.update(|_, cx| nova_data::peers(cx)).expect("the node runs, so the account links this computer");
+        assert!(nova_data::peers::consented(&node), "peer chats are on");
+        node.shutdown();
+    }
+
     /// An account named after its provider reads as the product ("Claude", never "claude"); a name the
     /// person gave stays theirs.
     #[test]
