@@ -1,5 +1,5 @@
 use sequence_core::memberrelay::{EnvelopeSeal, RelayHttp, RelayTransport};
-use sequence_core::members::{Invite, MemberTransport, Role};
+use sequence_core::members::{Invite, MemberTransport, NotSent, Role};
 use sequence_core::people::Envelope;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -95,7 +95,10 @@ fn an_https_relay_without_a_client_says_so_instead_of_sending_plain_text() {
     let e = net("https://relay.example", None)
         .send_invite(&invite())
         .unwrap_err();
-    assert!(e.contains("no TLS client"), "{e}");
+    assert!(
+        matches!(&e, NotSent::Unreachable(m) if m.contains("no TLS client")),
+        "{e}"
+    );
 }
 
 /// A stand-in for seq_peer's SealBoxIdentity (core cannot depend on seq-peer): `seal` writes a
@@ -176,7 +179,7 @@ fn a_contact_without_a_key_cannot_be_sent_a_sealed_envelope() {
     let fake = Arc::new(Fake::default());
     let t = sealing(HashMap::new(), fake.clone());
     let e = t.send_invite(&invite()).unwrap_err();
-    assert!(e.contains("key"), "{e}");
+    assert_eq!(e, NotSent::NotAContact);
     assert!(
         fake.posts.lock().unwrap().is_empty(),
         "no plaintext fallback reached the relay"

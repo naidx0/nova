@@ -2880,6 +2880,44 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
+    // Team after an Invite that could not leave this computer (no relay), and after one the relay took.
+    Scene {
+        id: "612u",
+        name: "settings-team-invite-not-sent",
+        route: || {
+            crate::pages::settings::team::stage(crate::pages::settings::team::Said::NotSent("Bo Chen".into(), nova_data::sequence_core::members::NotSent::NoRelay));
+            Route::Page("team".into())
+        },
+        width: WINDOW_W,
+        height: WINDOW_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
+    // The longest not-sent line (someone who is not a contact) at the smallest window: it wraps under the row.
+    Scene {
+        id: "612w",
+        name: "settings-team-invite-not-a-contact-min",
+        route: || {
+            crate::pages::settings::team::stage(crate::pages::settings::team::Said::NotSent("Bo Chen".into(), nova_data::sequence_core::members::NotSent::NotAContact));
+            Route::Page("team".into())
+        },
+        width: WINDOW_MIN_W,
+        height: WINDOW_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
+    Scene {
+        id: "612v",
+        name: "settings-team-invite-sent",
+        route: || {
+            crate::pages::settings::team::stage(crate::pages::settings::team::Said::Sent("Bo Chen".into()));
+            Route::Page("team".into())
+        },
+        width: WINDOW_W,
+        height: WINDOW_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
     // Memory, Home's fourth view (its scene keeps its old name: the fidelity map knows it by it).
     Scene {
         id: "613",
