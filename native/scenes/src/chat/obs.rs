@@ -1180,7 +1180,7 @@ fn servers(r: &Run, view: &Entity<ThreadView>, window: &mut Window, cx: &mut App
 }
 
 /// A thread at work or waiting on the person: Lineage shows these; the rest wait behind "Previous".
-fn current(c: &Child) -> bool {
+pub(super) fn current(c: &Child) -> bool {
     matches!(c.status, Some(SessionStatus::Working | SessionStatus::NeedsYou))
 }
 
