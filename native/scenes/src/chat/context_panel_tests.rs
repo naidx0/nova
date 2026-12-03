@@ -133,10 +133,11 @@ fn the_cards_compact_context_compacts(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(vcx, lines), 1, "Compact context compacted");
 }
 
-/// No usage said yet: no Context section at all, never an empty one. A stored coding thread nothing has run in yet.
+/// No usage said yet: the Context section reads the model's window with nothing used, never an empty or missing one,
+/// and offers no Compact context, as nothing is there to compact. A stored coding thread nothing has run in yet.
 /// Control: its card is drawn.
 #[gpui::test]
-fn no_usage_draws_no_context_section(cx: &mut TestAppContext) {
+fn no_usage_reads_the_models_window_and_offers_no_compact(cx: &mut TestAppContext) {
     init(cx);
     cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes("cx-no-context"), cx));
     cx.executor().allow_parking();
@@ -156,9 +157,11 @@ fn no_usage_draws_no_context_section(cx: &mut TestAppContext) {
     open_card(vcx);
     assert!(at(vcx, "obs-card").is_some(), "control: the card is drawn");
     assert_eq!(view.read_with(vcx, |v, _| v.context), None, "no usage yet");
-    for sel in ["obs-head-context", "obs-context", "obs-compact"] {
-        assert!(at(vcx, sel).is_none(), "{sel}: no section without usage");
+    // Contract change: the section was left out until a run reported, so the card had no Context for the first turn.
+    for sel in ["obs-head-context", "obs-context", "obs-context-figure"] {
+        assert!(at(vcx, sel).is_some(), "{sel}: the model's window before the first turn");
     }
+    assert!(at(vcx, "obs-compact").is_none(), "nothing to compact yet");
 }
 
 /// A CLI that compacts its own session (Claude Code, Codex) gets Compact context; one that does not, none.
