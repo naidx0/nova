@@ -294,11 +294,11 @@ fn at_rest_the_panel_keeps_the_cards_items_one_line_each(cx: &mut TestAppContext
     for (k, r) in want.iter().zip(&rows) {
         assert!(list.contains(&r.center()) && (f32::from(r.size.height) - super::side_list::ROW_H).abs() < 0.5, "{k}: one line, in the list: {r:?} in {list:?}");
     }
-    assert!(super::side_list::GROUP_GAP >= 8.0, "control: the groups stand clearly apart");
     for (pair, keys) in rows.windows(2).zip(want.windows(2)) {
         let gap = f32::from(pair[1].top() - pair[0].bottom());
         let apart = if group(&keys[0]) == group(&keys[1]) { 0.0 } else { super::side_list::GROUP_GAP };
         assert!((gap - apart).abs() < 0.5, "{} then {}: {gap} apart, {apart} wanted", keys[0], keys[1]);
+        assert!(apart == 0.0 || gap >= 8.0, "{} then {}: two groups stand clearly apart: {gap}", keys[0], keys[1]);
     }
     let now = nova_data::now_ms();
     for (i, w) in run.windows.iter().enumerate() {
