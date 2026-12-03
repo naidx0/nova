@@ -10,7 +10,7 @@
 //    (install.sh, install.ps1, install-node.sh) and notes.md (docs/release-notes/v<version>.md) into dist-release/;
 // 4. prints the version and each sha256, signs nova.json with the release key in the login keychain (nova.json.sig,
 //    docs/SIGNING.md) and refuses to go on when the app it built would refuse that signature;
-// 5. prints the one `gh release create` command that would publish it.
+// 5. prints the commands that would publish it: a draft with every file, nova.json last, then made public.
 //
 // It never publishes, tags or uploads: that waits for the maintainer's yes.
 //
@@ -23,6 +23,7 @@
 //   --base-url <url>   where the archives will be served (default https://github.com/<repo>/releases/download/<tag>);
 //                      a test's file:// folder
 //   --out <dir>        default dist-release/
+//   --item <name>      the keychain item holding the release key (default nova-release-key; docs/SIGNING.md, rotation)
 // NOVA_WIN_HOST (default pcuser@192.0.2.10) and NOVA_WIN_DIR (default C:/dev/wt-up) name the PC and its worktree.
 import { spawnSync } from "node:child_process";
 import { createHash, createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
@@ -100,26 +101,30 @@ export function releaseKeys(source) {
 }
 
 /** The release key's seed, read from the login keychain; macOS asks the first time. */
-export function keychainSeed(tool = KEYCHAIN) {
-  const r = spawnSync(tool, ["find-generic-password", "-s", ITEM.service, "-a", ITEM.account, "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+export function keychainSeed(tool = KEYCHAIN, service = ITEM.service) {
+  const r = spawnSync(tool, ["find-generic-password", "-s", service, "-a", ITEM.account, "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
   const hex = (r.stdout ?? "").trim();
-  if (r.status !== 0 || !/^[0-9a-f]{64}$/.test(hex)) throw new Error(`no release key in your keychain (${ITEM.service}): run node scripts/release-key.mjs once first (docs/SIGNING.md)`);
+  if (r.status === 44) throw new Error(`no release key in your keychain (${service}): run node scripts/release-key.mjs once first (docs/SIGNING.md)`);
+  if (r.status !== 0 || !/^[0-9a-f]{64}$/.test(hex)) throw new Error(`could not read ${service} from your keychain (exit ${r.status ?? r.signal}): unlock it, and allow the access when macOS asks`);
   return Buffer.from(hex, "hex");
 }
 
-/** The files a release uploads, in a stable order: archives, checksums, the manifest and its signature, the installers. */
+/** The files a release uploads, in a stable order, nova.json last: a release cut short has no manifest, which installs
+ * skip, never a manifest without its signature, which they refuse. */
 export function uploads(out) {
   const keep = (n) => /\.(zip|tar\.gz|sha256)$/.test(n) || ["nova.json", "nova.json.sig", "SHA256SUMS", "install.sh", "install.ps1", "install-node.sh"].includes(n);
-  return readdirSync(out).filter(keep).sort().map((n) => path.join(out, n));
+  const last = (n) => Number(n === "nova.json");
+  return readdirSync(out).filter(keep).sort((a, b) => last(a) - last(b) || (a < b ? -1 : 1)).map((n) => path.join(out, n));
 }
 
-/** The one command that would publish it. */
+/** The commands that would publish it: a draft (which installs never read) until every file is up, then public. */
 export function ghCommand({ repo, tag, version, out }) {
   const q = (s) => (/^[\w./@:+=-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`);
   const real = (p) => { try { return realpathSync(p); } catch { return p; } };
   const rel = (p) => path.relative(real(process.cwd()), real(p)) || p;
   const files = uploads(out).map((f) => q(rel(f)));
-  return ["gh release create", q(tag), "--repo", q(repo), "--title", q(`Nova ${version}`), "--notes-file", q(rel(path.join(out, "notes.md"))), "--latest", ...files].join(" ");
+  const create = ["gh release create", q(tag), "--repo", q(repo), "--title", q(`Nova ${version}`), "--notes-file", q(rel(path.join(out, "notes.md"))), "--draft", ...files];
+  return [...create, "&& gh release edit", q(tag), "--repo", q(repo), "--draft=false --latest"].join(" ");
 }
 
 function parse(argv) {
@@ -135,6 +140,7 @@ function parse(argv) {
     else if (a === "--no-windows") o.windows = false;
     else if (a === "--base-url") o.baseUrl = val();
     else if (a === "--out") o.out = path.resolve(val());
+    else if (a === "--item") o.item = val();
     else if (a.startsWith("--")) throw new Error(`unknown option ${a}`);
     else rest.push(a);
   }
@@ -252,10 +258,10 @@ export function main(argv, opts = {}) {
   const sigFile = path.join(o.out, "nova.json.sig");
   rmSync(sigFile, { force: true });
   const bytes = readFileSync(path.join(o.out, "nova.json"));
-  console.log(`\nNova ${o.version}, signed with the release key in your keychain:`);
+  console.log(`\nNova ${o.version}, to be signed with ${o.item ?? ITEM.service} from your keychain:`);
   for (const f of Object.values(files)) console.log(`  ${sha256(f)}  ${path.basename(f)}`);
   console.log(`  ${createHash("sha256").update(bytes).digest("hex")}  nova.json`);
-  const seed = keychainSeed(opts.keychain);
+  const seed = keychainSeed(opts.keychain, o.item);
   const sig = signManifest(bytes, seed);
   seed.fill(0);
   const keys = opts.keys ?? releaseKeys(readFileSync(path.join(ROOT, "crates/seq-shell/src/update.rs"), "utf8"));
@@ -263,6 +269,7 @@ export function main(argv, opts = {}) {
     throw new Error("the app this release carries would refuse its nova.json: the key in your keychain is not in RELEASE_KEYS (crates/seq-shell/src/update.rs, docs/SIGNING.md). Nothing was signed.");
   }
   writeFileSync(sigFile, sig);
+  console.log("Signed: nova.json.sig.");
 
   console.log(`\nNova ${o.version} is ready in ${path.relative(process.cwd(), o.out) || "."} (nothing was published, tagged or uploaded).`);
   console.log("To publish it, after checking it, run:\n");
