@@ -715,6 +715,13 @@ impl ThreadView {
             .unwrap_or_default()
     }
 
+    /// Run `run` as received so far.
+    pub fn so_far(&self, run: &str) -> Option<Vec<AgentEvent>> {
+        (self.runs.iter())
+            .find(|(r, _)| r.run == run)
+            .map(|(r, _)| r.events().to_vec())
+    }
+
     /// Whether a run held has not ended.
     pub fn busy(&self) -> bool {
         self.runs.iter().any(|(r, _)| !r.finished())

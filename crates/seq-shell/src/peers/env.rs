@@ -378,14 +378,20 @@ struct Opened {
 }
 
 impl Opened {
-    /// A window that opened it now reads the thread as stored: the runs going show again from what came so far.
+    /// A window that opened it now reads the thread as stored: the runs going show again from what came so far, and so
+    /// do runs that ended whose end waits for their messages (their stored rows are left out till then).
     fn reshow(&mut self) {
-        let going = self.view.going();
-        if going.is_empty() {
+        let mut runs = self.view.going();
+        for h in &self.held {
+            if !runs.iter().any(|(r, _)| *r == h.run) {
+                runs.extend(self.view.so_far(&h.run).map(|e| (h.run.clone(), e)));
+            }
+        }
+        if runs.is_empty() {
             return;
         }
         self.out.push(ended());
-        for (_, so_far) in going {
+        for (_, so_far) in runs {
             (self.out).extend(so_far.into_iter().filter(|e| !ends_run(e)));
         }
     }

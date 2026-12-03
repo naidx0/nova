@@ -1432,3 +1432,52 @@ async fn a_watch_whose_cursor_is_lost_after_the_link_comes_back_is_watched_again
     .await;
     drop(live);
 }
+
+/// A second window opens the studio's thread while a finished run's end waits for the device sync: it reads the run's
+/// reply from what came live (the run's stored rows stay left out while its end is held), and the end comes once the
+/// sync brings them. Control: the end was held.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_window_opened_while_a_runs_end_is_held_shows_its_reply() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let lw = window_of(&here);
+    let lc = copy_of(&laptop, &uid);
+    let _first = here.watch_thread(lc);
+    until("the studio serves the laptop's watch", || {
+        there.watched.load(SeqCst) == 1
+    })
+    .await;
+    let (tx, rx) = mpsc::channel(16);
+    let run = live.pump(t, "claude".into(), rx, |_| true, |_| {});
+    tx.send(text("Fixed.")).await.unwrap();
+    tx.send(end()).await.unwrap();
+    drop(tx);
+    run.await.unwrap().unwrap();
+    until("the reply shows", || lw.text(lc) == "Fixed.").await;
+    two_passes(&here).await;
+    assert!(!lw.ended(lc), "control: the run's end is held");
+    assert!(
+        !here.live_uids(lc).is_empty(),
+        "its stored rows are left out"
+    );
+
+    let heard = lw.of(lc).len();
+    let _second = here.watch_thread(lc);
+    two_passes(&here).await;
+    let again: Vec<AgentEvent> = (lw.of(lc).into_iter().skip(heard))
+        .map(|(_, e)| e)
+        .collect();
+    assert_eq!(
+        again,
+        vec![end(), text("Fixed.")],
+        "the second window reads the run's reply"
+    );
+    sync(&studio, &laptop);
+    until("the run's end comes with the sync", || lw.ended(lc)).await;
+}
