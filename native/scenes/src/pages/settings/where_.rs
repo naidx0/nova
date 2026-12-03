@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{div, prelude::FluentBuilder, AnyElement, App, AppContext, Div, ElementId, Entity, Focusable, Global, InteractiveElement, IntoElement, ParentElement, PathPromptOptions, SharedString, StatefulInteractiveElement, Styled, Window};
-use nova_data::seq_shell::peers::devices::{device_pilot, DeviceEnded, DeviceJoin, DeviceList, DeviceRow, HeldReadRow, PairCode};
+use nova_data::seq_shell::peers::devices::{device_pilot, DeviceEnded, DeviceJoin, DeviceList, DeviceRow, HeldReadRow, PairCode, Rejoin};
 use nova_data::seq_shell::peers::{RELAY_WAIT, RISK_NOTICE};
 use nova_data::sequence_core::approval::Mode;
 use nova_data::sequence_core::sandboxes::{Sandbox as Place, SandboxKind};
@@ -977,8 +977,14 @@ struct Dev {
 /// The one word on a computer the person's GitHub account linked.
 pub(super) const ACCOUNT_WORD: &str = "GitHub";
 
-/// What the row of a computer that removed this one says.
-const GONE_LINE: &str = "Removed this computer. The link has ended.";
+/// What the row of a computer that removed this one says, by where this computer stands since (`devices_rejoin`).
+pub(crate) fn gone_line(rejoin: Option<Rejoin>) -> &'static str {
+    match rejoin {
+        Some(Rejoin::Out) => "Removed this computer. It does not link by your GitHub account on its own: sign in to GitHub again to ask.",
+        Some(Rejoin::Asking | Rejoin::Asked) => "Removed this computer. Your ask to link again waits for a yes on one of your other computers.",
+        None => "Removed this computer. The link has ended.",
+    }
+}
 
 /// The place each computer's own row carries (one row, T3 Code's linked environments): this computer's is the local
 /// place whatever either is named ("29733" and "This PC" were listed twice); another computer's is
@@ -1443,8 +1449,8 @@ fn devices_for(arg: &str, window: &mut Window, cx: &mut App) -> Div {
             let sample = DeviceJoin { request: String::new(), name: "Studio".into(), pair_number: SAMPLE_NUMBER.into(), kind: Default::default(), at: Some(now - 120_000) };
             // `devices/wait` (863): a computer waiting on this one's yes.
             let wait = if arg == "wait" { vec![sample.clone()] } else { vec![] };
-            // `devices/removed`: Studio removed this computer.
-            let gone = if arg == "removed" { vec![DeviceEnded { key: String::new(), name: "Studio".into() }] } else { vec![] };
+            // `devices/removed`: Studio removed this computer; `devices/removed-asked`: and the person here asked again.
+            let gone = if arg.starts_with("removed") { vec![DeviceEnded { key: String::new(), name: "Studio".into() }] } else { vec![] };
             (devs, wait, if arg == "confirm" { vec![sample] } else { vec![] }, gone)
         }
     };
@@ -1525,7 +1531,13 @@ fn devices_for(arg: &str, window: &mut Window, cx: &mut App) -> Div {
         let r = row("device-ended-row", name.clone()).flush().lead(device_icon(device_form(&name, false), 16., cx), 15., 42.).role(Role::BODY).sub(line);
         card = card.child(sel("device-ended".into(), r.right(sel("device-ended-dismiss".into(), dismiss))));
     }
-    // A computer that removed this one: the link has ended there, said on its row until Dismiss forgets it.
+    // A computer that removed this one: the link has ended there, said on its row until Dismiss forgets it, with
+    // whether this computer asked to link again.
+    let rejoin = match &api {
+        Some(api) => api.devices_rejoin(),
+        None if arg == "removed-asked" => Some(Rejoin::Asked),
+        None => Some(Rejoin::Out),
+    };
     for (j, g) in gone.into_iter().enumerate() {
         let dismiss = Button::setting(ElementId::Name(format!("device-gone-dismiss-{j}").into()), "Dismiss", ButtonKind::Secondary);
         let dismiss = match &api {
@@ -1535,7 +1547,7 @@ fn devices_for(arg: &str, window: &mut Window, cx: &mut App) -> Div {
             }
             None => dismiss,
         };
-        let r = row(ElementId::Name(format!("device-gone-row-{j}").into()), g.name.clone()).flush().lead(device_icon(device_form(&g.name, false), 16., cx), 15., 42.).role(Role::BODY).sub(GONE_LINE);
+        let r = row(ElementId::Name(format!("device-gone-row-{j}").into()), g.name.clone()).flush().lead(device_icon(device_form(&g.name, false), 16., cx), 15., 42.).role(Role::BODY).sub(gone_line(rejoin));
         card = card.child(sel(format!("device-gone-{j}"), r.right(sel(format!("device-gone-dismiss-{j}"), dismiss))));
     }
     // 840: that computer said yes; Link asks this person to compare the number on both screens before anything links.
@@ -2607,7 +2619,8 @@ mod devices_tests {
     }
 
     /// A computer that removed this one says so on Devices once this one hears it: its row says the link has ended
-    /// there, and Dismiss forgets it. Control: while the link stands, no such row.
+    /// there and that this computer does not link by the account on its own; a GitHub sign-in here asks to link again,
+    /// and Dismiss forgets the row. Control: while the link stands, no such row.
     #[gpui::test]
     fn a_computer_that_removed_this_one_says_the_link_ended_there(cx: &mut TestAppContext) {
         let (api, home, net, mut clock) = joined_world(cx, "settings-devices-removed-here");
@@ -2632,6 +2645,12 @@ mod devices_tests {
         }
         assert_eq!(ended(&api), ["Desk PC"]);
         assert!(cx.debug_bounds("device-gone-0").is_some(), "the desk PC's row says the link ended there");
+        assert_eq!(api.devices_rejoin(), Some(Rejoin::Out), "it does not link by the account on its own");
+        // Signing in to GitHub again here is the person asking to link again.
+        cx.update(|_, cx| super::super::github::app_finish(Ok(()), cx));
+        cx.run_until_parked();
+        assert_eq!(api.devices_rejoin(), Some(Rejoin::Asking), "the sign-in asks to link again");
+        assert!(cx.debug_bounds("device-gone-0").is_some(), "the row stays, saying the ask waits for a yes");
         click(cx, "device-gone-dismiss-0");
         assert!(ended(&api).is_empty(), "Dismiss forgets it");
         assert!(cx.debug_bounds("device-gone-0").is_none(), "and its row leaves");

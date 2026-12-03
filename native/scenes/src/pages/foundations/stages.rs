@@ -242,6 +242,7 @@ pub const STAGES: &[Scene] = &[
     Scene { id: "i-device-restarted", name: "settings-device-restarted", route: || Route::SettingsPage("devices/restarted".into()), width: WINDOW_W, height: 1064.0, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     // A computer that removed this one: its row says the link has ended there, until Dismiss.
     Scene { id: "i-device-removed", name: "settings-device-removed", route: || Route::SettingsPage("devices/removed".into()), width: WINDOW_W, height: 1064.0, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
+    Scene { id: "i-device-removed-asked", name: "settings-device-removed-asked", route: || Route::SettingsPage("devices/removed-asked".into()), width: WINDOW_W, height: 1064.0, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     // 529: Home's Waiting tab with the pointer on a row that has a reject, so its X shows left of Approve.
     Scene { id: "i-home-waiting-hover", name: "home-waiting-hover", route: || crate::pages::home::scene(crate::pages::home::Preset::Waiting), width: WINDOW_W, height: WINDOW_H, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     // 833: Needs you in the 720 px minimum window: each row's actions sit on a strip under its two lines.

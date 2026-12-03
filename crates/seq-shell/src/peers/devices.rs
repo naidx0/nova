@@ -910,6 +910,21 @@ impl Api {
         self.peers()?.with(|m| m.unlink(&key, now_ms()))
     }
 
+    /// Where this computer stands after another one removed it ([`Rejoin`]); `None` when no computer did, or once it
+    /// links again. Peer chats not started is `None`.
+    pub fn devices_rejoin(&self) -> Option<Rejoin> {
+        (self.peers())
+            .and_then(|p| p.with_quiet(|m| Ok(m.rejoin())))
+            .ok()
+            .flatten()
+    }
+
+    /// The person here signed in to GitHub again: a computer another one removed asks to link again by the account.
+    /// True when it was out and now asks.
+    pub fn devices_link_again(&self) -> R<bool> {
+        self.peers()?.with(|m| m.link_by_account_again())
+    }
+
     /// 636: the questions linked computers' runs wait on here. Read without waking the pump; peer chats not started
     /// is an empty list (the runner's hold then denies).
     pub fn device_questions(&self) -> Vec<DeviceQuestion> {
