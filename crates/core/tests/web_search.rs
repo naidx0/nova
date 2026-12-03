@@ -306,7 +306,7 @@ fn only_the_services_own_refusal_is_read_as_a_limit() {
         (err("Payment Required: upgrade your plan"), None),
         (err("Too many requests"), None),
         (
-            err("Tool 'firecrawl_scrape' execution failed: could not scrape https://example.com/credit-cards (402, 429)"),
+            err("Tool 'firecrawl_scrape' execution failed: could not scrape https://shop.example.test/credit-cards (402, 429)"),
             None,
         ),
         (

@@ -1002,7 +1002,7 @@ fn scrape_failed(tool: &str) -> (u16, Value) {
     match tool {
         "firecrawl_scrape" => (
             200,
-            says("Tool 'firecrawl_scrape' execution failed: could not scrape https://example.com/credit-cards: 402 and 429 rate limit"),
+            says("Tool 'firecrawl_scrape' execution failed: could not scrape https://shop.example.test/credit-cards: 402 and 429 rate limit"),
         ),
         _ => (
             200,
