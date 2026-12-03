@@ -193,9 +193,9 @@ pub struct WorkspaceFacts {
     pub pr: Option<(SharedString, SharedString)>,
 }
 
-/// A model window as read ([`ThreadView::fill`] before a run reported): the agent and model it was read for, and the
-/// window when the registry knows it.
-type WindowRead = Option<((String, Option<String>), Option<u64>)>;
+/// A model window as read ([`ThreadView::fill`] before a run reported): the agent, model and models cache save count it
+/// was read for, and the window when the registry knows it.
+type WindowRead = Option<((String, Option<String>, u64), Option<u64>)>;
 
 pub struct ThreadView {
     pub model: ThreadModel,
@@ -3183,11 +3183,15 @@ impl ThreadView {
         Some(super::obs::Fill { used: c.used, window: c.window, compact_at })
     }
 
-    /// Before a run said how full the context is: the window of the model the thread runs on, nothing used. Read once
-    /// per agent and model, never per frame.
+    /// Before a run said how full the context is: the window of the model the thread runs on, nothing used. A room and a
+    /// person's DM have no one model, so no window. Read once per agent and model and again when an agent reports its
+    /// models, never per frame.
     fn known_window(&self) -> Option<super::strip::ContextUse> {
+        if self.room() || (self.model.kind == Kind::Dm && self.model.pilot.is_none()) {
+            return None;
+        }
         let r = self.model.real.as_ref().filter(|r| !r.agent.is_empty())?;
-        let pick = (r.agent.clone(), r.model.clone());
+        let pick = (r.agent.clone(), r.model.clone(), seq_providers::models::saves());
         let mut kept = self.window_read.borrow_mut();
         if kept.as_ref().is_none_or(|(at, _)| *at != pick) {
             let list = crate::pages::foundations::model_menu::list_models();

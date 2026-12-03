@@ -385,3 +385,64 @@ fn a_place_shows_its_folders_own_name() {
     assert_eq!(none.words().as_ref(), "This computer", "no folder: the computer's name");
     assert_eq!(none.tip().as_ref(), "This computer");
 }
+
+/// Before a run reported, only a thread one model answers in reads a window: a coding thread and a one-agent chat do; a
+/// group (of people, or of several agents), a channel that is a room and a person's DM have no model whose window it
+/// is, so they read none.
+#[gpui::test]
+fn only_a_thread_one_model_answers_reads_a_window_before_a_run(cx: &mut TestAppContext) {
+    use super::data::Kind;
+    init(cx);
+    cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes("cx-whose-window"), cx));
+    let api = cx.update(|cx| nova_data::api(cx).unwrap());
+    let dir = nova_data::testing::TestDir::new("cx-whose-window");
+    let folder = dir.path().join("demo");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (coding, chat) = {
+        let s = api.store.lock().unwrap();
+        let coding = s.create_thread_as("Coding", "claude", None, "chat", Some(&folder.to_string_lossy())).unwrap();
+        let chat = s.create_thread_as("Chat", "claude", None, "chat", None).unwrap();
+        (coding, chat)
+    };
+    let open = |id: i64, cx: &mut TestAppContext| cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&crate::real::thread_key(id)), cx)).0;
+    for (id, what) in [(coding, "a coding thread"), (chat, "a one-agent chat")] {
+        let view = open(id, cx);
+        assert!(cx.read(|cx| view.read(cx).fill(cx)).is_some(), "control: {what} reads its model's window");
+    }
+    let rooms: [(&str, fn(&mut ThreadView)); 3] = [
+        ("a group", |v| v.model.kind = Kind::Group),
+        ("a channel that is a room", |v| {
+            v.model.kind = Kind::Channel;
+            v.turns = false;
+            v.coding = false;
+        }),
+        ("a person's DM", |v| {
+            v.model.kind = Kind::Dm;
+            v.model.pilot = None;
+        }),
+    ];
+    for (what, make) in rooms {
+        let view = open(chat, cx);
+        cx.update(|cx| view.update(cx, |v, _| make(v)));
+        assert!(cx.read(|cx| view.read(cx).fill(cx)).is_none(), "{what}: no model's window");
+    }
+}
+
+/// A window read before the agent reported its models follows the report: the thread's model, unknown at the open,
+/// reads its own window once the models cache has it.
+#[gpui::test]
+fn the_window_before_a_run_follows_the_models_the_agent_reports(cx: &mut TestAppContext) {
+    init(cx);
+    cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes("cx-window-later"), cx));
+    let api = cx.update(|cx| nova_data::api(cx).unwrap());
+    let id = api.store.lock().unwrap().create_thread_as("Chat", "claude", None, "chat", None).unwrap();
+    let view = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&crate::real::thread_key(id)), cx)).0;
+    cx.update(|cx| view.update(cx, |v, _| v.model.real.as_mut().unwrap().model = Some("claude-test-9".into())));
+    let window = |cx: &mut TestAppContext| cx.read(|cx| view.read(cx).fill(cx).map(|f| f.window));
+    assert_ne!(window(cx), Some(77_000), "control: nothing reported that window yet");
+    let model = serde_json::json!({ "id": "claude-test-9", "name": "claude-test-9", "desc": "", "context": 77000, "efforts": [], "recommended": null });
+    let mut cache = seq_providers::models::Cache::default();
+    cache.providers.insert("claude".into(), seq_providers::models::CacheEntry { at_ms: 0, version: None, models: vec![serde_json::from_value(model).unwrap()] });
+    cache.save(&seq_providers::models::cache_path(&nova_data::seq_shell::live::data_dir())).unwrap();
+    assert_eq!(window(cx), Some(77_000), "the reported model's window");
+}
