@@ -185,7 +185,7 @@ pub async fn run(args: &[String]) {
         }
     };
     let search_over = opt(args, "--search-over").and_then(|b| b.parse().ok());
-    if opt(args, "--url").is_some() {
+    if let Some(url) = opt(args, "--url") {
         // seqd links no network code (seq-guards no_network_crate_reaches_seqd): the app's bridge sends the messages.
         // The header values loaded above are only used to scrub what comes back.
         let session = format!(
@@ -221,6 +221,7 @@ pub async fn run(args: &[String]) {
             &secrets,
             send,
             search_over,
+            cx::allowlist_at(&url),
         )
         .await
         {

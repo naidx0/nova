@@ -39,6 +39,7 @@ async fn messages_go_to_the_bridge_and_replies_come_back_scrubbed_and_fenced() {
         &["tok-9999".to_string()],
         send,
         None,
+        None,
     )
     .await
     .unwrap();
@@ -140,6 +141,7 @@ async fn a_long_tool_list_is_searched_here_and_called_by_name_as_the_real_call()
         &[],
         send,
         Some(12_000),
+        None,
     )
     .await
     .unwrap();
