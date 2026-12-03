@@ -220,6 +220,7 @@ pub const STAGES: &[Scene] = &[
     Scene { id: "i-device-account", name: "settings-device-account", route: || Route::SettingsPage("devices/account".into()), width: WINDOW_W, height: 1064.0, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     // The person's GitHub account linked another computer: said once, wherever the app is, with Remove.
     stage!("i-device-joined", "devices-account-joined"),
+    stage!("i-device-joined-circle", "devices-circle-joined"),
     // Profile signed in with GitHub: the account, Sign out, its name and picture offered, Friends can find me.
     Scene { id: "i-profile-github", name: "settings-profile-github", route: || Route::SettingsPage("account/github".into()), width: WINDOW_W, height: 1064.0, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     Scene { id: "i-device-joining", name: "settings-device-joining", route: || Route::SettingsPage("devices/joining".into()), width: WINDOW_W, height: 1700.0, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
@@ -242,6 +243,9 @@ pub const STAGES: &[Scene] = &[
     Scene { id: "i-device-expired", name: "settings-device-expired", route: || Route::SettingsPage("devices/expired".into()), width: WINDOW_W, height: 1064.0, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     // 840 round 3: a yes held here when the app stopped ended as a no at the next start, said on that row.
     Scene { id: "i-device-restarted", name: "settings-device-restarted", route: || Route::SettingsPage("devices/restarted".into()), width: WINDOW_W, height: 1064.0, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
+    // A computer that removed this one: its row says the link has ended there, until Dismiss.
+    Scene { id: "i-device-removed", name: "settings-device-removed", route: || Route::SettingsPage("devices/removed".into()), width: WINDOW_W, height: 1064.0, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
+    Scene { id: "i-device-removed-asked", name: "settings-device-removed-asked", route: || Route::SettingsPage("devices/removed-asked".into()), width: WINDOW_W, height: 1064.0, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     // 529: Home's Waiting tab with the pointer on a row that has a reject, so its X shows left of Approve.
     Scene { id: "i-home-waiting-hover", name: "home-waiting-hover", route: || crate::pages::home::scene(crate::pages::home::Preset::Waiting), width: WINDOW_W, height: WINDOW_H, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     // 833: Needs you in the 720 px minimum window: each row's actions sit on a strip under its two lines.
@@ -661,7 +665,7 @@ pub fn stage(id: &str, window: &mut Window, cx: &mut App) {
         "i-people-github" => crate::pages::settings::sample_github("@ana-kim", window, cx),
         "i-people-github-missing" => crate::pages::settings::sample_github("@sam-ortiz", window, cx),
         "i-device-confirm" => crate::pages::settings::sample_confirm(window, cx),
-        "i-device-joined" => crate::pages::settings::sample_joined(cx),
+        "i-device-joined" | "i-device-joined-circle" => crate::pages::settings::sample_joined(id == "i-device-joined", cx),
         "i-sandbox-add" => crate::pages::settings::sample_sandbox_add(window, cx),
         "i-sandbox-setup" => crate::pages::settings::sample_sandbox_setup(window, cx),
         "i-send-to" => drop(crate::chat::send_to::open_passage("Ship the signup form today. The launch email can wait for the review.".into(), None, window, cx)),
