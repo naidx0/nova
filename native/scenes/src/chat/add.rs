@@ -1118,9 +1118,11 @@ mod tests {
         assert_eq!(composer.read_with(cx, |c, cx| c.text(cx)), "Signup page", "the words stay");
 
         // Made on the computer picked on New: one with no Pilot here is refused by the core, the same way.
+        // A folder there, as its sheet picks one: a computer that told no work folder takes none of this computer's.
         view.update(cx, |v, cx| {
             v.set_new_worktree(false, cx);
             v.set_new_computer(Some(("ab".repeat(32), "Studio".into())), cx);
+            v.use_device_folder("site".into(), "/srv/site".into(), cx);
         });
         assert!(said(cx).is_empty(), "a new choice clears the last refusal");
         composer.update(cx, |c, cx| c.send(cx));
