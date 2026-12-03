@@ -3,7 +3,10 @@
 //! code the person types into their laptop (the same yes on both sides, with the same pairing number), or with
 //! `--github` by their GitHub account (the device flow in the terminal, beside the node so the start never waits on it,
 //! then the account's list says the yeses, `peers::github_link`; no agent CLI's sign-in is read or carried), and then
-//! runs the turns its linked computers send it, in its work folder, on the agent CLIs installed there. `seqd` stays free of
+//! runs the turns its linked computers send it, in its work folder, on the agent CLIs installed there. It has no
+//! screen: by the account it joins the circle a computer with a screen admits it to and admits nobody itself (alone on
+//! the account, it shows a code), and a computer the account added runs nothing here until the person sees it on
+//! another computer or types `seen <name>` here. `seqd` stays free of
 //! network code (`crates/seq-guards`); this binary is where a server's network lives.
 use crate::peers::commands::{spawn_pump, Peers};
 use crate::peers::machine::Machine;
@@ -28,6 +31,8 @@ pub struct Linking {
     pub by: By,
     /// "Linked." is on screen already (this side's typed yes), so `--until-linked` does not say it twice.
     said_linked: bool,
+    /// The computers that wait for the person said so far, and whether `seen` was offered (this server was seen).
+    told: std::collections::HashMap<seq_peer::id::KeyId, bool>,
 }
 
 /// How a node links to the person's other computers.
@@ -65,11 +70,39 @@ pub fn link_step(
     out: &mut dyn Write,
     now: i64,
 ) -> R<()> {
+    if let Some(name) = answer
+        .as_deref()
+        .and_then(|a| a.trim().strip_prefix("seen "))
+    {
+        let _ = writeln!(out, "{}", see_here(m, name.trim(), now));
+        return Ok(());
+    }
+    let waiting = waiting_here(m);
     for j in crate::peers::github_link::joined(m) {
-        // Told only once the line is written: one a closed or full terminal never took is said at the next step.
-        if writeln!(out, "Linked {} through your GitHub account.", j.name).is_ok() {
+        // Told only once the line is written: one a closed or full terminal never took is said at the next step. One
+        // that waits is said below, with how to let it in.
+        let waits = waiting.iter().any(|(k, _)| k.to_hex() == j.key);
+        if waits || writeln!(out, "Linked {} through your GitHub account.", j.name).is_ok() {
             crate::peers::github_link::joined_seen(m, &j.key)?;
-            l.said_linked = true;
+            l.said_linked |= !waits;
+        }
+    }
+    let seen = m.social.is_seen(&m.key());
+    for (k, name) in waiting {
+        if l.told.get(&k) == Some(&seen) {
+            continue;
+        }
+        let how = if seen {
+            format!(", or type: seen {name}")
+        } else {
+            String::new()
+        };
+        let said = writeln!(
+            out,
+            "{name} linked through your GitHub account. It runs nothing here until you confirm it on another computer{how}."
+        );
+        if said.is_ok() {
+            l.told.insert(k, seen);
         }
     }
     let list = m.device_list();
@@ -95,8 +128,10 @@ pub fn link_step(
         return Ok(());
     }
     // Signed in to the account, the account's list says the yeses; an ask from anyone else came from a code read off
-    // the list, so nothing is asked here.
-    if l.asking.is_none() && l.confirming.is_none() && l.by != By::Account {
+    // the list, so nothing is asked here. A server leaves no code on the list: an ask there came from the code it
+    // showed, and waits for the typed yes.
+    let typed = l.by != By::Account || m.social.is_headless();
+    if l.asking.is_none() && l.confirming.is_none() && typed {
         if let Some(c) = list.confirm.first() {
             let _ = writeln!(
                 out,
@@ -125,7 +160,8 @@ pub fn link_step(
     let on_relay = relays
         .as_array()
         .is_none_or(|l| l.is_empty() || l.iter().any(|r| r["state"] == "connected"));
-    let idle = l.asking.is_none() && l.confirming.is_none() && l.by == By::OwnCode;
+    let own = l.by == By::OwnCode || (l.by == By::Account && m.account_alone());
+    let idle = l.asking.is_none() && l.confirming.is_none() && own;
     if !linked && on_relay && idle && (l.code.is_none() || expired) {
         let c = m.device_code(now)?;
         let _ = writeln!(
@@ -139,6 +175,32 @@ pub fn link_step(
         l.code = Some((c.code, c.expires_at));
     }
     Ok(())
+}
+
+/// The computers that wait for the person to see them here, by name.
+fn waiting_here(m: &Machine) -> Vec<(seq_peer::id::KeyId, String)> {
+    (m.device_list().devices.into_iter())
+        .filter(|d| !d.this)
+        .filter_map(|d| {
+            let k = seq_peer::id::KeyId::from_hex(&d.key).filter(|k| m.held_back(k))?;
+            Some((k, d.name))
+        })
+        .collect()
+}
+
+/// `seen <name>`: the person says the computer that waits by that name is theirs. What happened, to print.
+fn see_here(m: &mut Machine, name: &str, now: i64) -> String {
+    let found = (waiting_here(m).into_iter()).find(|(_, n)| n.trim().eq_ignore_ascii_case(name));
+    let Some((k, name)) = found else {
+        return "No computer waits by that name.".into();
+    };
+    if !m.social.is_seen(&m.key()) {
+        return "Confirm this computer on another of yours first.".into();
+    }
+    if !m.see(&k, now) || m.held_back(&k) {
+        return "That did not go in. Try again.".into();
+    }
+    format!("{name} can use this computer now.")
 }
 
 /// How often (seconds) the GitHub keeper looks whether the sign-in still holds.
@@ -411,6 +473,7 @@ mod main_loop {
         }
         peers.with(|m| {
             m.set_device_name(&name);
+            m.set_headless(true);
             m.acknowledge(now_ms())?;
             m.choose_device_folder(work.clone(), now_ms())
         })?;
@@ -1031,6 +1094,235 @@ mod tests {
                 .count(),
             1,
             "said once: {shown}"
+        );
+    }
+
+    /// Computers signed in to one fake account, each with its linker, pumped together; `None` is not signed in yet.
+    struct Account {
+        gh: crate::peers::github_link::fake::FakeGitHub,
+        m: Vec<Machine>,
+        l: Vec<crate::peers::github_link::Linker>,
+        tok: Vec<Option<&'static str>>,
+        now: i64,
+    }
+
+    impl Account {
+        fn new(net: &MemNetwork, who: &[(&str, Option<&'static str>)]) -> Account {
+            use crate::peers::github_link::{fake::FakeGitHub, Linker};
+            let tokens: Vec<(&'static str, &'static str)> = (who.iter())
+                .filter_map(|(_, t)| *t)
+                .chain(["tok_late"])
+                .map(|t| (t, "octo"))
+                .collect();
+            let m = (who.iter())
+                .map(|(n, _)| {
+                    let mut m = machine(net, "Rae");
+                    m.set_device_name(n);
+                    m
+                })
+                .collect();
+            Account {
+                gh: FakeGitHub::new(&tokens),
+                m,
+                l: who.iter().map(|_| Linker::default()).collect(),
+                tok: who.iter().map(|(_, t)| *t).collect(),
+                now: T0,
+            }
+        }
+        fn round(&mut self) {
+            use crate::peers::github_link::{fetch, store};
+            self.now += 500;
+            for i in 0..self.m.len() {
+                let Some(tok) = self.tok[i] else { continue };
+                let mut r = fetch(&self.gh, tok).unwrap();
+                if self.l[i]
+                    .step(&mut self.m[i], &mut r.board, self.now)
+                    .unwrap()
+                {
+                    store(&self.gh, tok, &mut r).unwrap();
+                }
+            }
+            for m in self.m.iter_mut() {
+                m.pump(self.now).unwrap();
+            }
+        }
+    }
+
+    /// A server is the only computer on the account: with nobody to admit it, it shows a device code once it reaches its
+    /// relay and asks for the typed yes, and the laptop that typed the code is linked and seen. Control: with a
+    /// computer that has a screen on the account, it shows none.
+    #[test]
+    fn a_server_alone_on_the_account_links_by_a_code_and_the_typed_yes() {
+        let net = MemNetwork::default();
+        let mut a = Account::new(
+            &net,
+            &[("Build Box", Some("tok_node")), ("Bo's laptop", None)],
+        );
+        a.m[0].set_headless(true);
+        let mut l = Linking {
+            by: By::Account,
+            ..Linking::default()
+        };
+        let mut out = Vec::<u8>::new();
+        for _ in 0..4 {
+            a.round();
+            link_step(&mut a.m[0], &mut l, None, &mut out, a.now).unwrap();
+        }
+        let code = l.code.clone().expect("alone on the account, a code").0;
+        assert_eq!(
+            String::from_utf8(out.clone())
+                .unwrap()
+                .matches("enter:")
+                .count(),
+            1
+        );
+        let now = a.now;
+        let (node, laptop) = a.m.split_at_mut(1);
+        let r = laptop[0]
+            .redeem_blocking(&code, true, now, || node[0].pump(now).unwrap())
+            .unwrap();
+        assert_eq!(r["reply"], "pending", "{r}");
+        for _ in 0..200 {
+            if l.asking.is_some() {
+                break;
+            }
+            a.round();
+            link_step(&mut a.m[0], &mut l, None, &mut out, a.now).unwrap();
+        }
+        assert!(String::from_utf8(out.clone()).unwrap().contains("type yes"));
+        link_step(&mut a.m[0], &mut l, Some("yes".into()), &mut out, a.now).unwrap();
+        for _ in 0..200 {
+            let held: Vec<String> = (a.m[1].device_list().confirm.iter())
+                .map(|c| c.request.clone())
+                .collect();
+            for k in held {
+                a.m[1].confirm_pairing(&k, true, a.now).unwrap();
+            }
+            if a.m[0].is_linked(&a.m[1].key().to_hex()) && a.m[1].is_linked(&a.m[0].key().to_hex())
+            {
+                break;
+            }
+            a.round();
+        }
+        let lk = a.m[1].key();
+        assert!(
+            a.m[0].is_linked(&lk.to_hex()) && a.m[0].social.is_seen(&lk),
+            "linked by its code, seen"
+        );
+
+        let mut b = Account::new(
+            &net,
+            &[
+                ("Build Box", Some("tok_node")),
+                ("Home PC", Some("tok_home")),
+            ],
+        );
+        b.m[0].set_headless(true);
+        // The home PC signed in before: its line is on the account when the server first reads it.
+        let tok = b.tok[0].take();
+        b.round();
+        b.tok[0] = tok;
+        let (mut l, mut out) = (
+            Linking {
+                by: By::Account,
+                ..Linking::default()
+            },
+            Vec::<u8>::new(),
+        );
+        for _ in 0..4 {
+            b.round();
+            link_step(&mut b.m[0], &mut l, None, &mut out, b.now).unwrap();
+        }
+        assert!(
+            l.code.is_none(),
+            "control: a screen admits it: {}",
+            String::from_utf8(out).unwrap()
+        );
+    }
+
+    /// A server says which computer admitted it, and says each computer that waits for the person to see it, with the
+    /// one command that lets it in. That command works once the person saw the server itself; before, it says so.
+    #[test]
+    fn a_server_lets_a_waiting_computer_in_when_the_person_types_seen() {
+        let net = MemNetwork::default();
+        let mut a = Account::new(
+            &net,
+            &[
+                ("Build Box", Some("tok_node")),
+                ("Home PC", Some("tok_home")),
+                ("Bo's laptop", None),
+            ],
+        );
+        a.m[0].set_headless(true);
+        let mut l = Linking {
+            by: By::Account,
+            ..Linking::default()
+        };
+        let mut out = Screen::default();
+        let mut w = out.clone();
+        let step = |a: &mut Account, l: &mut Linking, w: &mut Screen, typed: Option<&str>| {
+            link_step(&mut a.m[0], l, typed.map(String::from), w, a.now).unwrap();
+        };
+        for _ in 0..4000 {
+            if out
+                .text()
+                .contains("Linked Home PC through your GitHub account.")
+            {
+                break;
+            }
+            a.round();
+            step(&mut a, &mut l, &mut w, None);
+        }
+        assert!(
+            out.text()
+                .contains("Linked Home PC through your GitHub account."),
+            "{}",
+            out.text()
+        );
+        a.tok[2] = Some("tok_late");
+        let waits = "Bo's laptop linked through your GitHub account. It runs nothing here until you confirm it on another computer.";
+        for _ in 0..4000 {
+            if out.text().contains(waits) {
+                break;
+            }
+            a.round();
+            step(&mut a, &mut l, &mut w, None);
+        }
+        assert!(out.text().contains(waits), "{}", out.text());
+        let lk = a.m[2].key();
+        step(&mut a, &mut l, &mut w, Some("seen Bo's laptop"));
+        assert!(
+            out.text()
+                .ends_with("Confirm this computer on another of yours first.\n"),
+            "{}",
+            out.text()
+        );
+        assert!(a.m[0].held_back(&lk));
+        // The person reads the server's notice on the home PC: the server is seen, and says the command again.
+        let node = a.m[0].key().to_hex();
+        crate::peers::github_link::joined_seen(&mut a.m[1], &node).unwrap();
+        let how = "It runs nothing here until you confirm it on another computer, or type: seen Bo's laptop";
+        for _ in 0..200 {
+            if out.text().contains(how) {
+                break;
+            }
+            a.round();
+            step(&mut a, &mut l, &mut w, None);
+        }
+        assert!(out.text().contains(how), "{}", out.text());
+        step(&mut a, &mut l, &mut w, Some("seen bo's laptop"));
+        assert!(
+            out.text()
+                .ends_with("Bo's laptop can use this computer now.\n"),
+            "{}",
+            out.text()
+        );
+        assert!(!a.m[0].held_back(&lk));
+        step(&mut a, &mut l, &mut w, Some("seen Desk PC"));
+        assert!(
+            out.text().ends_with("No computer waits by that name.\n"),
+            "{}",
+            out.text()
         );
     }
 

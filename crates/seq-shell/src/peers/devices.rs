@@ -219,6 +219,9 @@ pub struct DeviceState {
     agents_sent: std::collections::HashSet<(String, String)>,
     /// How the yes being said now brings a computer in ([`Machine::approve_by_account`]); a code's otherwise.
     admit_via: Via,
+    /// A server signed in to an account that lists no computer with a screen (`github_link`): nobody can admit it, so
+    /// it shows a code of its own.
+    pub(crate) account_alone: bool,
 }
 
 /// A remote read parked for this person's answer: the asking computer, its want, and when it was held. Held wants
@@ -1926,6 +1929,11 @@ impl Machine {
         let done = self.approve_join_as(request, true, None, now);
         self.dev.admit_via = Via::Pair;
         done
+    }
+
+    /// A server alone on the person's account: nobody can admit it, so it links by a code of its own.
+    pub fn account_alone(&self) -> bool {
+        self.dev.account_alone
     }
 
     /// This computer has no screen (`seq-node`): it adds nobody by the account, and a computer the account added that

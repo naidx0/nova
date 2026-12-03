@@ -630,6 +630,9 @@ impl Linker {
             }
         }
         let listed = board.listed(&me);
+        let screens = (board.devices.iter())
+            .any(|e| e.key != me_hex && !e.headless && now - e.at < 2 * REFRESH_MS);
+        m.dev.account_alone = headless && fresh && !screens;
         // A linked computer this one knows no relay for (a link made before linked computers kept each other's address,
         // both restarted since) or an old one: its line says where it listens, and the network dials it there.
         for e in &board.devices {
