@@ -1379,14 +1379,12 @@ where
     let got = match (got, &call) {
         (Err(why), Some(id)) if cx::allowlist(c).is_some() => match status_limit(&why) {
             Some(l) => {
-                spent(c, l);
-                return Ok(vec![crate::json_from_str(&cx::limited(
-                    c,
-                    id,
-                    l,
-                    SystemTime::now(),
-                ))
-                .map_err(e)?]);
+                // One clock for the call: the limit it records and the day its answer names.
+                let at = SystemTime::now();
+                spent(c, l, at);
+                return Ok(vec![
+                    crate::json_from_str(&cx::limited(c, id, l, at)).map_err(e)?
+                ]);
             }
             None => return Err(why),
         },
@@ -1399,8 +1397,9 @@ where
             match call.as_ref().filter(|id| cx::same_id(&v["id"], id)) {
                 Some(id) => match cx::limit_in(c, &v) {
                     Some(l) => {
-                        spent(c, l);
-                        crate::json_from_str(&cx::limited(c, id, l, SystemTime::now())).unwrap_or(v)
+                        let at = SystemTime::now();
+                        spent(c, l, at);
+                        crate::json_from_str(&cx::limited(c, id, l, at)).unwrap_or(v)
                     }
                     // A call the service answered went through: whatever held it is gone. An error result of
                     // another kind did not go through and says nothing about credits.
@@ -1569,8 +1568,19 @@ fn tell() {
     }
 }
 
-fn spent(c: &Connector, l: cx::Limit) {
-    let was = lock(&SPENT).insert(c.id.clone(), (l, SystemTime::now()));
+/// Records limit `l`, met at `at`. A rate limit never replaces the month's credits while they still hold: the minute
+/// would lapse first and the row would forget the credits.
+fn spent(c: &Connector, l: cx::Limit, at: SystemTime) {
+    let mut held = lock(&SPENT);
+    if l == cx::Limit::Rate
+        && held
+            .get(&c.id)
+            .is_some_and(|&(w, when)| w == cx::Limit::Credits && holds(w, when, at))
+    {
+        return;
+    }
+    let was = held.insert(c.id.clone(), (l, at));
+    drop(held);
     if was.map(|(w, _)| w) != Some(l) {
         tell();
     }

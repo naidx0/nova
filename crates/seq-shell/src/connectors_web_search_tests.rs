@@ -1054,6 +1054,38 @@ fn the_row_says_until_january_1_and_lets_go_at_january_1_utc() {
     lock(&SPENT).remove(id);
 }
 
+/// A rate limit met while the month's credits are used up never hides them: a minute on, the row still says until when.
+#[test]
+fn a_rate_limit_never_replaces_credits_that_still_hold() {
+    let at = |s: u64| UNIX_EPOCH + Duration::from_secs(s);
+    let mid_december = 1_797_335_999; // 2026-12-15 11:59:59 UTC
+    let mut c = row_at("https://mcp.firecrawl.dev/v2/mcp");
+    c.id = "c-web_search-rate-over-credits".into();
+    spent(&c, cx::Limit::Credits, at(mid_december));
+    spent(&c, cx::Limit::Rate, at(mid_december + 5));
+    let words = cx::limit_words(cx::Limit::Credits, at(mid_december));
+    assert_eq!(
+        spent_why_at(&c.id, at(mid_december + 66)),
+        Some(words),
+        "61 s after the rate limit"
+    );
+    // Control: a rate limit with no credits behind it lapses after its minute.
+    let mut d = c.clone();
+    d.id = "c-web_search-rate-alone".into();
+    spent(&d, cx::Limit::Rate, at(mid_december + 5));
+    assert!(
+        spent_why_at(&d.id, at(mid_december + 6)).is_some(),
+        "the minute holds"
+    );
+    assert_eq!(
+        spent_why_at(&d.id, at(mid_december + 66)),
+        None,
+        "and lapses"
+    );
+    lock(&SPENT).remove(&c.id);
+    lock(&SPENT).remove(&d.id);
+}
+
 struct Heard(Mutex<Vec<String>>);
 impl crate::Events for Heard {
     fn emit(&self, topic: &str, _: Value) {
@@ -1068,8 +1100,8 @@ fn a_limit_met_or_lifted_tells_the_page() {
     let events: Arc<dyn crate::Events> = heard.clone();
     *lock(&TELL) = Some(Arc::downgrade(&events));
     let c = row_at("https://mcp.firecrawl.dev/v2/mcp");
-    spent(&c, cx::Limit::Credits);
-    spent(&c, cx::Limit::Credits);
+    spent(&c, cx::Limit::Credits, SystemTime::now());
+    spent(&c, cx::Limit::Credits, SystemTime::now());
     forget_spent(&c.id);
     forget_spent(&c.id);
     assert_eq!(
