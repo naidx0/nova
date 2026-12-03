@@ -1443,15 +1443,17 @@ mod tests {
             }
             let steps = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
             let counted = steps.clone();
-            s.conn.progress_handler(
-                1,
-                Some(move || {
-                    counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    false
-                }),
-            );
+            s.conn
+                .progress_handler(
+                    1,
+                    Some(move || {
+                        counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        false
+                    }),
+                )
+                .unwrap();
             let r = s.recall_candidates("how do we deploy", 12).unwrap();
-            s.conn.progress_handler(1, None::<fn() -> bool>);
+            s.conn.progress_handler(1, None::<fn() -> bool>).unwrap();
             (steps.load(std::sync::atomic::Ordering::Relaxed), r)
         };
         let (tenth, _) = recall(2_000);
