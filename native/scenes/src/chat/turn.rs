@@ -132,6 +132,55 @@ impl Flow {
     fn waiting(&self) -> Vec<Msg> {
         std::iter::from_fn(|| self.rx.try_recv().ok()).collect()
     }
+
+    /// The live turn's wakes until its end: each `show`s every event that has arrived ([`arrived`]); `show` says whether
+    /// the view is still there. A wake that showed only text waits one `frame` before the next takes more, so a run that
+    /// sends a text event per token (Codex, ACP, Pi) wakes the window at most once a frame and what came meanwhile merges
+    /// into the next wake. No wait before the first event, and anything other than text (a step, an approval, the end)
+    /// cuts the wait short.
+    async fn wakes<F: std::future::Future<Output = ()>>(&self, frame: impl Fn() -> F, mut show: impl FnMut(Vec<Msg>) -> bool) {
+        let mut next = Vec::new();
+        loop {
+            if next.is_empty() {
+                let Ok(msg) = self.rx.recv().await else { return };
+                next.push(msg);
+            }
+            // What else has arrived behind it shows in the same wake.
+            next.extend(self.waiting());
+            let shown = arrived(std::mem::take(&mut next));
+            let end = shown.last().is_some_and(msg_ends);
+            let text_only = shown.iter().all(msg_is_text);
+            if !show(shown) || end {
+                return;
+            }
+            if text_only {
+                let mut frame = std::pin::pin!(frame());
+                loop {
+                    let mut recv = std::pin::pin!(self.rx.recv());
+                    let got = std::future::poll_fn(|cx| match std::future::Future::poll(recv.as_mut(), cx) {
+                        std::task::Poll::Ready(msg) => std::task::Poll::Ready(Some(msg)),
+                        std::task::Poll::Pending => std::future::Future::poll(frame.as_mut(), cx).map(|()| None),
+                    })
+                    .await;
+                    match got {
+                        Some(Ok(msg)) => {
+                            let more = msg_is_text(&msg);
+                            next.push(msg);
+                            if !more {
+                                break;
+                            }
+                        }
+                        // The frame is over, or the run has gone: what came shows now.
+                        Some(Err(_)) | None => break,
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn msg_is_text(msg: &Msg) -> bool {
+    matches!(msg, Msg::Ev(v) if v.get("type").and_then(Value::as_str) == Some("text"))
 }
 
 /// Merges consecutive `{"type":"text","delta":...}` events in a drained stream batch into one delta string.
@@ -1176,7 +1225,7 @@ impl ThreadView {
         self.adopt_folder(cx);
         let teammate = if self.model.kind.direct() || r.thread_id.is_none() { r.teammate.clone() } else { None };
         let open = std::sync::Arc::downgrade(&self.attached);
-        let flow = Rc::new(Flow { rx: rx.clone() });
+        let flow = Rc::new(Flow { rx });
         self.flow = Some(flow.clone());
         seq_shell::rt::spawn(async move {
             if let Err(e) = api.run_agent(id, prompt, agent.clone(), mode, model.clone(), effort.clone(), project.clone(), None, None, teammate.clone(), emit).await {
@@ -1189,21 +1238,17 @@ impl ThreadView {
         });
         cx.defer(move |cx| announce("thread://spawned", id, cx));
         let task = cx.spawn(async move |this, cx| {
+            let exec = cx.background_executor().clone();
             let mut first = true;
-            loop {
-                let Ok(msg) = rx.recv().await else { break };
+            flow.wakes(|| exec.timer(nova_kit::motion::FRAME), |shown| {
                 // The thread runs now: the sidebar reads its Pilot as working (B6; the start's own announce can come
                 // before the run is stored as running).
                 if std::mem::take(&mut first) {
                     cx.update(|cx| announce("pilots://status", id, cx));
                 }
-                // What else has arrived behind it shows in the same wake.
-                let shown = arrived(std::iter::once(msg).chain(flow.waiting()).collect());
-                let end = shown.last().is_some_and(msg_ends);
-                if this.update(cx, |v, cx| v.on_turn_batch(shown, cx)).is_err() || end {
-                    break;
-                }
-            }
+                this.update(cx, |v, cx| v.on_turn_batch(shown, cx)).is_ok()
+            })
+            .await;
             this.update(cx, |v, cx| v.end_turn(cx)).ok();
         });
         let _ = self.turn_move(TurnGo::Start { task, thinking }, cx);
@@ -4384,6 +4429,42 @@ mod tests {
         assert_eq!(kinds, ["text", "step", "text", "done"], "everything that arrived shows in one wake, through the end and nothing after it");
         let Msg::Ev(first) = &shown[0] else { panic!() };
         assert_eq!(first["delta"].as_str(), Some(long.as_str()), "the reply's words show as they arrived, merged, never dripped");
+    }
+
+    /// The review of #122: Codex, ACP and Pi send a text event per token, and with the pacer gone each was a wake of its
+    /// own (a copy of the growing text, a splice, a notify). A wake that showed only text now waits one frame before it
+    /// takes more: 500 one-token events arriving faster than a frame show in far fewer wakes, in order and whole. The
+    /// first event shows with no wait, and the end as soon as it comes.
+    #[gpui::test]
+    fn one_token_text_events_wake_the_window_at_most_once_a_frame(cx: &mut TestAppContext) {
+        let text = |s: &str| Msg::Ev(serde_json::json!({ "type": "text", "delta": s }));
+        let (tx, rx) = async_channel::unbounded::<Msg>();
+        let flow = Rc::new(Flow { rx });
+        let wakes: Rc<std::cell::RefCell<Vec<Vec<Msg>>>> = Rc::default();
+        let exec = cx.executor();
+        let (f, w) = (flow.clone(), wakes.clone());
+        let _task = cx.foreground_executor().spawn(async move {
+            f.wakes(|| exec.timer(nova_kit::motion::FRAME), |shown| {
+                w.borrow_mut().push(shown);
+                true
+            })
+            .await;
+        });
+        tx.try_send(text("w0 ")).unwrap();
+        cx.run_until_parked();
+        assert_eq!(wakes.borrow().len(), 1, "the first event shows with no wait");
+        for k in 1..500 {
+            tx.try_send(text(&format!("w{k} "))).unwrap();
+            cx.executor().advance_clock(Duration::from_micros(100));
+            cx.run_until_parked();
+        }
+        tx.try_send(Msg::Ev(serde_json::json!({ "type": "done" }))).unwrap();
+        cx.run_until_parked();
+        let wakes = wakes.borrow();
+        assert!(matches!(wakes.last().and_then(|w| w.last()), Some(m) if msg_ends(m)), "the end shows as soon as it comes, with no clock moved");
+        assert!(wakes.len() <= 10, "500 one-token events over 50 ms showed in {} wakes", wakes.len());
+        let said: String = wakes.iter().flatten().filter_map(|m| match m { Msg::Ev(v) => v["delta"].as_str().map(String::from), _ => None }).collect();
+        assert_eq!(said, (0..500).map(|k| format!("w{k} ")).collect::<String>(), "in order and whole");
     }
 
     #[test]
