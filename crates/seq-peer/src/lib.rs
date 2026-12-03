@@ -17,6 +17,7 @@ pub mod code;
 pub mod codes;
 pub mod consent;
 pub mod devblob;
+pub mod env;
 pub mod guard;
 pub mod history;
 pub mod host;

@@ -171,7 +171,13 @@ pub fn boot(store_dir: &Path, data: &Path, home: PathBuf, peers: Peers) -> R<Arc
     live.start_pr_poll();
     if live.peers.set(peers.clone()).is_ok() {
         spawn_pump(live.clone(), peers.clone());
-        crate::peers::sync::spawn(live.store.clone(), live.events.clone(), peers);
+        crate::peers::sync::spawn(live.store.clone(), live.events.clone(), peers.clone());
+        // A server is one of the person's computers too: its threads, projects and folders (peers/env.rs).
+        crate::peers::env::spawn(
+            live.store.clone(),
+            peers,
+            Box::new(|s: &sequence_core::Store| sequence_core::envapi::Roots::here(s)),
+        );
     }
     Ok(api)
 }

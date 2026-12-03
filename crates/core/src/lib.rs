@@ -23,6 +23,7 @@ pub mod denied;
 pub mod detect;
 pub mod diffstat;
 pub mod docs;
+pub mod envapi;
 pub mod event;
 pub mod factory;
 pub mod factorystore;

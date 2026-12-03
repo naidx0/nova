@@ -1,0 +1,230 @@
+use super::*;
+
+/// The command names the CORE-API section's table lists, read from the doc itself.
+fn documented() -> Vec<String> {
+    let doc = include_str!("../../../../docs/CORE-API.md").replace('\r', "");
+    let start = doc
+        .find("\n## Your computers as one place")
+        .expect("the section exists");
+    let rest = &doc[start + 1..];
+    let section = &rest[..rest[3..].find("\n## ").map_or(rest.len(), |i| i + 3)];
+    section
+        .lines()
+        .filter_map(|l| l.strip_prefix("| `"))
+        .filter_map(|l| l.split('`').next())
+        .map(String::from)
+        .collect()
+}
+
+/// A computer of its own in a temp folder: a home with a project, a secret folder, a `.env` file and Sequence's data
+/// folder, and a project outside the home.
+struct Pc {
+    _dir: tempfile::TempDir,
+    home: PathBuf,
+    app: PathBuf,
+    outside: PathBuf,
+    elsewhere: PathBuf,
+    roots: Roots,
+}
+
+fn pc() -> Pc {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let app = home.join("code").join("app");
+    let outside = dir.path().join("work").join("site");
+    let elsewhere = dir.path().join("elsewhere");
+    for d in [
+        &app,
+        &outside,
+        &elsewhere,
+        &home.join(".ssh"),
+        &home.join(".sequence"),
+    ] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::fs::write(app.join("README.md"), "# App\nIt ships.\n").unwrap();
+    std::fs::write(app.join(".env"), "TOKEN=planted-not-real\n").unwrap();
+    std::fs::write(home.join(".ssh").join("id_ed25519"), "planted").unwrap();
+    std::fs::write(home.join(".sequence").join("notes.txt"), "own").unwrap();
+    std::fs::write(elsewhere.join("plans.md"), "not shared").unwrap();
+    let roots = Roots::new(
+        Some(&home),
+        &[app.clone(), outside.clone()],
+        &[home.join(".sequence")],
+    );
+    Pc {
+        _dir: dir,
+        home,
+        app,
+        outside,
+        elsewhere,
+        roots,
+    }
+}
+
+fn names(d: &EnvDir) -> Vec<&str> {
+    d.entries.iter().map(|e| e.name.as_str()).collect()
+}
+
+#[test]
+fn every_command_is_documented_and_every_documented_command_answers() {
+    let mut doc = documented();
+    doc.sort();
+    let mut ours: Vec<String> = COMMANDS.iter().map(|c| c.to_string()).collect();
+    ours.sort();
+    assert_eq!(doc, ours);
+    let s = std::sync::Mutex::new(Store::memory_db().unwrap());
+    let p = pc();
+    let here = Here {
+        name: "Studio",
+        roots: &p.roots,
+    };
+    for c in COMMANDS {
+        let r = call(&s, &here, c, &json!({}));
+        assert!(
+            r.as_ref().err().is_none_or(|e| e.code != "unknown_command"),
+            "{c}: {r:?}"
+        );
+    }
+    let e = call(&s, &here, "thread_delete", &json!({})).unwrap_err();
+    assert_eq!(e.code, "unknown_command");
+}
+
+/// Browsing starts at the home folder and each project outside it; a folder lists folders first, and leaves out what
+/// holds secrets and Sequence's own data folder.
+#[test]
+fn a_folder_lists_what_another_computer_may_see_and_nothing_else() {
+    let p = pc();
+    let top = dir_list(&p.roots, None).unwrap();
+    assert_eq!(top.path, None);
+    assert_eq!(
+        names(&top),
+        ["home", "site"],
+        "the home and the project outside it"
+    );
+    let home = dir_list(&p.roots, Some(&p.home.to_string_lossy())).unwrap();
+    assert_eq!(names(&home), ["code"], "no .ssh, no .sequence: {home:?}");
+    assert_eq!(home.parent, None, "above the home is not shared");
+    let app = dir_list(&p.roots, Some(&p.app.to_string_lossy())).unwrap();
+    assert_eq!(names(&app), ["README.md"], "no .env");
+    assert!(!app.entries[0].dir);
+    assert_eq!(
+        app.parent.as_deref().map(Path::new),
+        Some(real(&p.home.join("code")).unwrap().as_path()),
+        "up one is still shared"
+    );
+    // The project outside the home is a root of its own.
+    let site = dir_list(&p.roots, Some(&p.outside.to_string_lossy())).unwrap();
+    assert!(site.entries.is_empty());
+}
+
+/// A path outside the roots, a secret, Sequence's own folder, a relative path and a `..` walk out are refused, and
+/// nothing is read.
+#[test]
+fn a_path_outside_the_roots_or_holding_secrets_is_refused() {
+    let p = pc();
+    let s = |p: &Path| p.to_string_lossy().into_owned();
+    for (path, code) in [
+        (s(&p.elsewhere), "refused"),
+        (s(&p.elsewhere.join("plans.md")), "refused"),
+        (s(&p.home.join(".ssh")), "refused"),
+        (s(&p.home.join(".ssh").join("id_ed25519")), "refused"),
+        (s(&p.home.join(".sequence")), "refused"),
+        (s(&p.app.join(".env")), "refused"),
+        (
+            s(&p.app.join("..").join("..").join("..").join("elsewhere")),
+            "refused",
+        ),
+        ("code/app".to_string(), "invalid"),
+        (s(&p.home.join("missing")), "not_found"),
+    ] {
+        let listed = dir_list(&p.roots, Some(&path)).unwrap_err();
+        let read = file_read(&p.roots, &path, 0).unwrap_err();
+        assert_eq!((listed.code, read.code), (code, code), "{path}");
+    }
+}
+
+/// A file is read a page at a time from where the asker says, cut on a character boundary.
+#[test]
+fn a_file_is_read_in_bounded_pages() {
+    let p = pc();
+    let readme = p.app.join("README.md");
+    let f = file_read(&p.roots, &readme.to_string_lossy(), 0).unwrap();
+    assert_eq!(
+        (f.text.as_str(), f.total, f.binary),
+        ("# App\nIt ships.\n", 16, false)
+    );
+    let big = p.app.join("big.txt");
+    std::fs::write(&big, "é".repeat(READ_PAGE)).unwrap();
+    let f = file_read(&p.roots, &big.to_string_lossy(), 1).unwrap();
+    assert_eq!(f.offset, 2, "starts on the next character");
+    assert!(f.text.len() <= READ_PAGE && f.text.chars().all(|c| c == 'é'));
+    assert_eq!(f.total, 2 * READ_PAGE as u64);
+    std::fs::write(p.app.join("logo.png"), [0x89, b'P', 0, 0]).unwrap();
+    let f = file_read(&p.roots, &p.app.join("logo.png").to_string_lossy(), 0).unwrap();
+    assert!(f.binary && f.text.is_empty());
+    let dir = file_read(&p.roots, &p.app.to_string_lossy(), 0).unwrap_err();
+    assert_eq!(dir.code, "invalid", "a folder is not read");
+}
+
+/// The threads this computer runs, with their status and portable id; projects with their git remote.
+#[test]
+fn threads_and_projects_are_listed_with_status_and_remote() {
+    let p = pc();
+    let m = std::sync::Mutex::new(Store::memory_db().unwrap());
+    let s = || m.lock().unwrap();
+    let a = s().create_thread("Fix the build", "claude", None).unwrap();
+    let b = s().create_thread("Write the notes", "codex", None).unwrap();
+    s().set_status(b, "idle").unwrap();
+    let here = Here {
+        name: "Studio",
+        roots: &p.roots,
+    };
+    let v = call(&m, &here, "threads_list", &json!({})).unwrap();
+    let rows = v["threads"].as_array().unwrap();
+    let titles: Vec<&str> = rows.iter().map(|t| t["title"].as_str().unwrap()).collect();
+    assert!(
+        titles.contains(&"Fix the build") && titles.contains(&"Write the notes"),
+        "{v}"
+    );
+    let notes = rows
+        .iter()
+        .find(|t| t["title"] == "Write the notes")
+        .unwrap();
+    assert_eq!(notes["status"], "idle");
+    let uid = s().sync_uid("thread", &b.to_string()).unwrap();
+    assert_eq!(
+        notes["uid"],
+        uid.as_str(),
+        "the portable id, the same each time"
+    );
+    assert_ne!(uid, s().sync_uid("thread", &a.to_string()).unwrap());
+    let one = call(&m, &here, "threads_list", &json!({ "limit": 1 })).unwrap();
+    assert_eq!(one["threads"].as_array().unwrap().len(), 1);
+
+    let git = p.app.join(".git");
+    std::fs::create_dir_all(&git).unwrap();
+    std::fs::write(
+        git.join("config"),
+        "[remote \"origin\"]\n\turl = git@github.com:acme/app.git\n",
+    )
+    .unwrap();
+    let app = p.app.to_string_lossy().into_owned();
+    let site = p.outside.to_string_lossy().into_owned();
+    assert!(s().add_project("app", "app", &app).unwrap());
+    assert!(s().add_project("site", "site", &site).unwrap());
+    let v = call(&m, &here, "projects_list", &json!({})).unwrap();
+    assert_eq!(
+        v["projects"],
+        json!([
+            { "name": "app", "path": app, "remote": "github.com/acme/app" },
+            { "name": "site", "path": site, "remote": null },
+        ])
+    );
+    let d = call(&m, &here, "env_describe", &json!({})).unwrap();
+    assert_eq!(
+        (d["name"].as_str(), d["online"].as_bool()),
+        (Some("Studio"), Some(true))
+    );
+    assert_eq!(d["os"], std::env::consts::OS);
+}

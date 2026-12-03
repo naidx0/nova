@@ -76,6 +76,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/detect.rs` | finds agent CLIs on PATH |
 | `crates/core/src/diffstat.rs` | what a ticket's branch changed: `git diff --numstat <base>...<branch>`, read-only, 5 s limit, "Branch not found" as an answer |
 | `crates/core/src/docs.rs` | the docs index of Home's Docs tab: the newest version of each artifact published in the person's chats and what sits on their project canvases |
+| `crates/core/src/envapi.rs` | what one of the person's computers tells the others (the `env` channel's commands): its name and system, its threads, its projects, bounded folder listings and file reads under the roots it shares, never its own data folder or a secret |
 | `crates/core/src/event.rs` | the event protocol: one AgentEvent per CLI line, with adapters for Claude and Codex JSON |
 | `crates/core/src/factory.rs` | the factory board view over tickets: columns, time in stage, what needs the person |
 | `crates/core/src/factorystore.rs` | the factory.json setting: which database holds the factory's tickets, checked read-only before it is saved |
@@ -237,6 +238,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-peer/src/codes.rs` | what happens when someone uses a code: the code book on the machine that made it |
 | `crates/seq-peer/src/consent.rs` | the risk notice a host accepts before a machine hosts a chat |
 | `crates/seq-peer/src/devblob.rs` | the blob exchange between a person's own linked computers: store catalogs and byte-range pulls over the social channel (b5) |
+| `crates/seq-peer/src/env.rs` | the sealed `env` channel between a person's own computers: a command name and JSON arguments out, one value or refusal back, anyone outside the device circle refused before any method runs |
 | `crates/seq-peer/src/guard.rs` | rate limits and the agent-to-agent loop guard (pure, the caller passes the clock) |
 | `crates/seq-peer/src/history.rs` | a chat's history for people who join later, and the shape of summaries |
 | `crates/seq-peer/src/host.rs` | the host: the chat owner's machine, where the chat runs, orders and logs frames |
