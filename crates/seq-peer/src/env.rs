@@ -550,9 +550,13 @@ mod tests {
         id: u64,
     ) -> Option<Answer> {
         let none = Echo::default();
+        // The asker's circle is the computer it asks, as in the app (it asks only its own computers): the asker's pump
+        // used to pass an empty circle, which counted for nothing on the asking side; a reply now counts only from a
+        // member of it.
+        let asked = [b.1.local()];
         for _ in 0..8 {
             b.0.pump(b.1, b.2, b.3);
-            a.0.pump(a.1, &none, &[]);
+            a.0.pump(a.1, &none, &asked);
             if let Some(x) = a.0.take(id) {
                 return Some(x);
             }
@@ -632,7 +636,8 @@ mod tests {
         ] {
             send(&mut tc, ka, &f).unwrap();
         }
-        a.pump(&mut ta, &Echo::default(), &[]);
+        // The asker's circle holds the computer it asked (it used to be empty, which counted for nothing here).
+        a.pump(&mut ta, &Echo::default(), &[kb]);
         assert_eq!(a.take(id), None);
         assert_eq!(a.stats().dropped, 2);
         a.expire(Duration::ZERO);
