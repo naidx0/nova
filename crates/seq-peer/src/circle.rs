@@ -363,6 +363,17 @@ impl Circle {
             .map(|(by, _)| *by)
     }
 
+    /// A key that signed a removal of `key`, other than `key` itself: the computer a removed machine says ended its
+    /// link. None when no other key removed it.
+    pub fn remover_of(&self, key: &KeyId) -> Option<KeyId> {
+        self.parsed
+            .values()
+            .find(|(by, e)| {
+                by != key && matches!(&e.op, CircleOp::Remove { key: k, .. } if k == key)
+            })
+            .map(|(by, _)| *by)
+    }
+
     /// Enrol a paper recovery key (signed by `by`, a computer member); it replaces any earlier one. False only when it
     /// is the one paper key already (so any `Ok` means no other enrolment stands); `Clash` when the key is a computer
     /// of the circle or the enrolment did not count. Its parents: one add

@@ -575,6 +575,11 @@ pub enum SocialEvent {
     },
     /// The device circle changed: keep its entries.
     Circle,
+    /// `key` removed this computer from the circle, under the name this one knew it by: the link has ended there.
+    EndedThere {
+        key: KeyId,
+        name: String,
+    },
     /// A linked computer says which mode it asks for the prompt `message_id` (see [`SocialFrame::DeviceAsk`]).
     DeviceAsk {
         key: KeyId,
@@ -1189,7 +1194,20 @@ impl Social {
     fn circle_changed(&mut self, before: Vec<KeyId>) {
         let me = self.key();
         match self.circle.take() {
-            Some(c) if !c.is_member(&me) => self.devices.clear(),
+            Some(c) if !c.is_member(&me) => {
+                if let Some(by) = c.remover_of(&me) {
+                    let name = (self.names.get(&by).cloned())
+                        .or_else(|| {
+                            (self.devices.iter())
+                                .find(|d| d.key == by)
+                                .map(|d| d.name.clone())
+                        })
+                        .or_else(|| c.members().find(|m| m.key == by).map(|m| m.name.clone()))
+                        .unwrap_or_else(|| by.short());
+                    self.events.push(SocialEvent::EndedThere { key: by, name });
+                }
+                self.devices.clear()
+            }
             Some(c) => {
                 self.devices.retain(|d| {
                     !c.was_removed(&d.key) && !(d.kind == DeviceKind::Remote && c.is_member(&d.key))
