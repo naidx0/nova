@@ -442,6 +442,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: ${{ env.DEV_DRIVE_WORKSPACE }}/native -> target
+          # The windows job's registry entry (rust-cache names one after the job otherwise): main keeps one copy.
+          shared-key: windows
           cache-targets: false
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}

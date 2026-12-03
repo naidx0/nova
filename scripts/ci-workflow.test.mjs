@@ -335,6 +335,11 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   const required = others.filter((j) => j !== "windows-tests");
   assert.deepEqual([doc.jobs.checks.needs].flat().sort(), required.sort(), "the one required job waits on every other job but windows-tests");
   assert.ok(!job("windows-tests").steps.some((s) => /actions\/cache\/save@/.test(s.uses ?? "")), "windows-tests saves nothing: the required windows job saves the target");
+  // rust-cache names its entry after the job unless given a shared key: windows-tests shares the windows job's registry
+  // entry, so main does not keep a second copy of the same registry.
+  const sharedKey = (j) => job(j).steps.find((s) => /Swatinem\/rust-cache@/.test(s.uses ?? "")).with["shared-key"];
+  assert.equal(sharedKey("windows-tests"), "windows", "windows-tests saves no registry of its own");
+  assert.equal(sharedKey("windows"), undefined, "the windows job keeps the key it has");
   assert.equal(doc.jobs.checks.if, "always()", "a failed or skipped job turns it red, never skipped");
   // A pull request skips a long job when it reaches nothing that job builds or reads, and only these jobs: the ones that
   // build the native workspace (answer `native`, or `macos` on a macOS runner: only macOS-only code) and the one that
