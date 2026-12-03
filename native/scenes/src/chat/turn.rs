@@ -4051,6 +4051,39 @@ mod tests {
         assert!(cx.debug_bounds("composer-failover").is_none(), "the next turn takes it down");
     }
 
+    /// The review of #122: Claude had said half a sentence when its limit moved the turn to Codex. In the live chat Codex's
+    /// words start a line of their own, never glued on ("...the configSure, I'll..."), whether or not the run sent a
+    /// paragraph break before them.
+    #[gpui::test]
+    fn the_next_agents_words_after_a_failover_start_their_own_line_live(cx: &mut TestAppContext) {
+        init(cx);
+        let text = |d: &str| Msg::Ev(serde_json::json!({ "type": "text", "delta": d }));
+        for gap in [false, true] {
+            let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread("dm:Scout"), cx));
+            view.update(cx, |v, cx| {
+                let mut b = super::super::real::Builder::new(true, Mark::Scout);
+                b.live = true;
+                v.live = Some(b);
+                let thinking = Item::Thinking { mark: Mark::Scout, state: MarkState::Thinking, label: "Thinking".into(), subs: vec![] };
+                v.turn_move(TurnGo::Start { task: cx.spawn(async move |_, _| ()), thinking }, cx).unwrap();
+            });
+            let mut batch = vec![
+                text("I'll start by checking the config"),
+                Msg::Ev(serde_json::json!({ "type": "failover", "from": "claude", "to": "codex", "note": "Claude hit its limit. Continuing on Codex." })),
+                Msg::Ev(serde_json::json!({ "type": "provider_switch", "from": "claude", "to": "codex", "reason": "limit" })),
+            ];
+            if gap {
+                batch.push(text("\n\n"));
+            }
+            batch.push(text("Sure, I'll look at it."));
+            view.update(cx, |v, cx| v.on_turn_batch(batch, cx));
+            let said: Vec<String> = view.read_with(cx, |v, _| {
+                v.model.items.iter().filter_map(|i| match i { Item::PilotLine { text, question: None, .. } => Some(text.to_string()), _ => None }).collect()
+            });
+            assert_eq!(said, ["I'll start by checking the config", "Sure, I'll look at it."], "gap={gap}");
+        }
+    }
+
     /// Review of the service fallback shots (Nov 29): "The banner outlives the work... A spinner never stays up after
     /// the run ends", and a failed call says so in words. Gmail fails through Codex and the run goes on through Claude:
     /// the note sits over the chat box while it runs, and once the run ends it is gone and the Worked row tells it, one
