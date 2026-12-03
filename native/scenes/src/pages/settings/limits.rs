@@ -302,7 +302,8 @@ mod tests {
     /// The app on a temp store with Settings, Workspaces open on workspace `ws`.
     fn open<'a>(cx: &'a mut TestAppContext, ws: &str) -> &'a mut VisualTestContext {
         let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage(format!("workspaces/{ws}").into()), Chrome::Mac));
-        vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1000.)));
+        // Tall enough that Limits, under the workspace's Rules card, is on screen for a click.
+        vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1600.)));
         vcx.run_until_parked();
         vcx
     }

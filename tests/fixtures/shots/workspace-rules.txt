@@ -1,0 +1,25 @@
+# A real-app script for a pull request's `shots` block: Settings > Workspaces in a fresh profile, a workspace's own
+# Permissions row and its Rules card on Main's Full access, then Auto picked there and Deletes set to Allow. CI runs it
+# once per theme and sets the theme itself.
+wait 2500
+open settings:workspaces
+wait ws-permission-pick
+wait 500
+shot ws-rules-same
+click ws-permission-pick
+wait choice-menu-ws-permission-opt1
+wait 500
+click choice-menu-ws-permission-opt1
+wait ws-permission-auto
+wait 500
+shot ws-rules-auto
+scroll settings-scroll -600
+wait ws-rule-delete-pick
+wait 500
+click ws-rule-delete-pick
+wait choice-menu-ws-rule-delete-opt1
+wait 500
+click choice-menu-ws-rule-delete-opt1
+wait 500
+shot ws-rules-allow
+quit

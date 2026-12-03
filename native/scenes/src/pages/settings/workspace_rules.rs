@@ -1,0 +1,258 @@
+//! A workspace's own Permissions row and its Rules card (Settings, Workspaces). The row only narrows: the same as
+//! Main (stores nothing) or Auto, and only while Main is on Full access; otherwise it says what applies and offers
+//! nothing. The card has one row per kind of act the guardrails name, Ask or Allow, starting from what the
+//! workspace's access already does and keeping only what the person changed. Core resolves both
+//! (`workspace_rules::applies`, `Store::workspace_access`); this page reads that and writes the workspace's own
+//! settings document, never Main's.
+
+use std::collections::HashMap;
+
+use gpui::{div, App, Div, ElementId, Global, InteractiveElement, ParentElement, SharedString, Styled, Window};
+use nova_data::sequence_core::approval::{Mode, AUTO_ASKS};
+use nova_data::sequence_core::pilots::GUARDRAIL_WORDS;
+use nova_data::sequence_core::workspace_rules::{applies, WorkspaceAccess, ALLOW, ASK};
+use nova_kit::overlays::{self, Toast};
+use nova_kit::typeface::{label, Role};
+use nova_kit::{u, ActiveTheme};
+use serde_json::{json, Value};
+
+use super::data::AUTO_WORD;
+use super::state::ui;
+use super::ui::{choice_of, meta, open_section, row, ROW_PAD};
+use crate::pages::foundations::composer::permissions_hint;
+
+/// The Permissions row's word for a workspace that stores no mode of its own.
+pub const SAME_AS_MAIN: &str = "Same as Main";
+/// The Rules card's title.
+pub const RULES: &str = "Rules";
+/// A rule's two answers.
+pub const ASK_WORD: &str = "Ask";
+pub const ALLOW_WORD: &str = "Allow";
+/// What a toast says when a pick could not be saved (the store's reason follows it).
+pub const NOT_SAVED: &str = "Could not save this workspace's access";
+
+/// The Rules card's name for each kind of act, in [`GUARDRAIL_WORDS`] order.
+pub fn rule_name(word: &str) -> &'static str {
+    match word {
+        "email" => "Sending email",
+        "spend" => "Spending",
+        "delete" => "Deletes",
+        "publish" => "Publishing",
+        "install" => "Installing",
+        _ => "",
+    }
+}
+
+/// The Permissions row: the word it shows and the words it offers. Nothing is offered unless Main is on Full access,
+/// so the row never widens Main.
+pub fn permission_choice(main: Mode, access: &WorkspaceAccess) -> (&'static str, Vec<&'static str>) {
+    let shown = if main == Mode::Skip && access.cap.is_none() { SAME_AS_MAIN } else { permissions_hint(applies(main, access)) };
+    let offered = if main == Mode::Skip { vec![SAME_AS_MAIN, AUTO_WORD] } else { vec![] };
+    (shown, offered)
+}
+
+/// The settings patch a Permissions pick writes in the workspace's own document.
+pub fn permission_patch(picked: &str) -> Value {
+    json!({ "permission": if picked == AUTO_WORD { json!("act_then_tell") } else { Value::Null } })
+}
+
+/// What the workspace's access already does with `word`: Full access lets it run, every other mode asks first.
+fn default_answer(main: Mode, access: &WorkspaceAccess) -> &'static str {
+    if applies(main, access) == Mode::Skip {
+        ALLOW_WORD
+    } else {
+        ASK_WORD
+    }
+}
+
+/// One rule's row: the word it shows and the words it offers. Allow can never widen Main, so while Main is not on Full
+/// access the row says Ask and offers nothing.
+pub fn rule_choice(main: Mode, access: &WorkspaceAccess, word: &str) -> (&'static str, Vec<&'static str>) {
+    if main != Mode::Skip {
+        return (ASK_WORD, vec![]);
+    }
+    let shown = if access.ask.iter().any(|w| w == word) {
+        ASK_WORD
+    } else if access.allow.iter().any(|w| w == word) {
+        ALLOW_WORD
+    } else {
+        default_answer(main, access)
+    };
+    (shown, vec![ASK_WORD, ALLOW_WORD])
+}
+
+/// The settings patch a rule pick writes: nothing for the answer the access already gives, else that answer.
+pub fn rule_patch(main: Mode, access: &WorkspaceAccess, word: &str, picked: &str) -> Value {
+    let stored = if picked == default_answer(main, access) {
+        Value::Null
+    } else if picked == ALLOW_WORD {
+        json!(ALLOW)
+    } else {
+        json!(ASK)
+    };
+    json!({ "rules": { word: stored } })
+}
+
+/// The sample's workspaces when there is no store: the scenes draw them, a pick changes them here.
+#[derive(Default)]
+struct Sample(HashMap<String, WorkspaceAccess>);
+impl Global for Sample {}
+
+/// Main's mode and what workspace `ws` adds, as core resolves them.
+fn read(ws: &str, cx: &mut App) -> (Mode, WorkspaceAccess) {
+    match ui(cx).real.as_ref().map(|r| r.api.clone()) {
+        Some(api) => {
+            let main = crate::chat::turn::mode(cx);
+            // A store that cannot be read shows the narrowest answer, as core fails closed.
+            let access = api.ui_store().lock().map(|s| s.workspace_access(ws)).unwrap_or(WorkspaceAccess { cap: Some(Mode::Ask), ..Default::default() });
+            (main, access)
+        }
+        None => (Mode::Skip, cx.default_global::<Sample>().0.get(ws).cloned().unwrap_or_default()),
+    }
+}
+
+/// Writes `patch` into workspace `ws`'s own settings document.
+pub fn write(ws: &str, patch: Value, window: &mut Window, cx: &mut App) {
+    match ui(cx).real.as_ref().map(|r| r.api.clone()) {
+        Some(api) => {
+            if let Err(e) = super::real::settings(&api, "app_settings_set", json!({ "workspace": ws, "patch": patch })) {
+                overlays::toast(Toast::error(NOT_SAVED).detail(e), cx);
+            }
+        }
+        None => {
+            let s = cx.default_global::<Sample>().0.entry(ws.to_string()).or_default();
+            if let Some(p) = patch.get("permission") {
+                s.cap = p.as_str().and_then(nova_data::sequence_core::workspace_rules::mode_of);
+            }
+            for (w, r) in patch.get("rules").and_then(Value::as_object).into_iter().flatten() {
+                s.ask.retain(|x| x != w);
+                s.allow.retain(|x| x != w);
+                match r.as_str() {
+                    Some(ASK) => s.ask.push(w.clone()),
+                    Some(ALLOW) => s.allow.push(w.clone()),
+                    _ => {}
+                }
+            }
+        }
+    }
+    window.refresh();
+}
+
+/// The Permissions row of workspace `ws` on the person's data: the word it shows and the words it offers.
+pub fn permission_now(ws: &str, cx: &mut App) -> (&'static str, Vec<&'static str>) {
+    let (main, access) = read(ws, cx);
+    permission_choice(main, &access)
+}
+
+/// A select, or the word alone when nothing can be picked. Selector `{sel}-pick`.
+fn control(sel: String, shown: &'static str, offered: Vec<&'static str>, on: impl Fn(SharedString, &mut Window, &mut App) + 'static, cx: &App) -> Div {
+    let pick = format!("{sel}-pick");
+    if offered.is_empty() {
+        return meta(shown, cx).debug_selector(move || pick);
+    }
+    let options = offered.into_iter().map(SharedString::from).collect();
+    div().debug_selector(move || pick).flex_none().child(choice_of(sel, shown, options).on_pick(on))
+}
+
+/// The workspace page's Permissions row (`ws-permission`), with Auto's sentence under it while Auto applies
+/// (`ws-permission-auto`).
+pub fn permission_row(ws: &SharedString, title: &'static str, last: bool, cx: &mut App) -> Div {
+    let t = cx.theme().clone();
+    let (main, access) = read(ws, cx);
+    let (shown, offered) = permission_choice(main, &access);
+    let id = ws.clone();
+    let pick = control("ws-permission".into(), shown, offered, move |w, win, cx| write(&id, permission_patch(&w), win, cx), cx);
+    let r = row("ws-permission", title).flush().role(Role::BODY).last(last).right(pick);
+    let auto = (applies(main, &access) == Mode::Auto).then(|| {
+        div().px(u(ROW_PAD)).pb(u(nova_kit::units::sp_6)).child(label(AUTO_ASKS, Role::META, t.text3).w_full().min_w_0().whitespace_normal().debug_selector(|| "ws-permission-auto".into()))
+    });
+    div().flex().flex_col().child(r).children(auto)
+}
+
+/// The workspace's Rules card (`ws-rules`): a row per kind of act (`ws-rule-{word}`).
+pub fn card(ws: &SharedString, cx: &mut App) -> Div {
+    let (main, access) = read(ws, cx);
+    let mut c = open_section(RULES, None, cx).debug_selector(|| "ws-rules".into());
+    for (i, word) in GUARDRAIL_WORDS.into_iter().enumerate() {
+        let (shown, offered) = rule_choice(main, &access, word);
+        let (id, acc) = (ws.clone(), access.clone());
+        let on = move |picked: SharedString, win: &mut Window, cx: &mut App| write(&id, rule_patch(main, &acc, word, &picked), win, cx);
+        let pick = control(format!("ws-rule-{word}"), shown, offered, on, cx);
+        let r = row(ElementId::Name(format!("ws-rule-{word}").into()), rule_name(word)).flush().role(Role::BODY).last(i + 1 == GUARDRAIL_WORDS.len());
+        c = c.child(r.right(pick));
+    }
+    c
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{TestAppContext, VisualTestContext};
+    use nova_shell::{Chrome, Route};
+
+    fn access(cap: Option<Mode>, ask: &[&str], allow: &[&str]) -> WorkspaceAccess {
+        let v = |l: &[&str]| l.iter().map(|w| w.to_string()).collect();
+        WorkspaceAccess { cap, ask: v(ask), allow: v(allow) }
+    }
+
+    /// Every sentence the row and the card draw, word for word.
+    #[test]
+    fn the_rows_say_these_words() {
+        assert_eq!([SAME_AS_MAIN, RULES, ASK_WORD, ALLOW_WORD, NOT_SAVED], ["Same as Main", "Rules", "Ask", "Allow", "Could not save this workspace's access"]);
+        assert_eq!(GUARDRAIL_WORDS.map(rule_name), ["Sending email", "Spending", "Deletes", "Publishing", "Installing"], "one row per guardrail word, in its order");
+        assert_eq!(AUTO_ASKS, "Auto asks before it deletes, pushes, publishes, sends email, goes online, runs a command it does not know, calls a connector, edits outside the folder or uses your screen.");
+    }
+
+    /// With Main on Full access the row offers the same as Main or Auto. With Main on Auto or Ask it offers nothing
+    /// and says what applies, and a wider mode written by hand reads as Main's.
+    #[test]
+    fn the_permission_row_never_offers_wider_than_main() {
+        assert_eq!(permission_choice(Mode::Skip, &access(None, &[], &[])), (SAME_AS_MAIN, vec![SAME_AS_MAIN, AUTO_WORD]));
+        assert_eq!(permission_choice(Mode::Skip, &access(Some(Mode::Auto), &[], &[])).0, AUTO_WORD);
+        for main in [Mode::Auto, Mode::Ask] {
+            for cap in [None, Some(Mode::Auto), Some(Mode::Skip)] {
+                let (shown, offered) = permission_choice(main, &access(cap, &[], &[]));
+                assert!(offered.is_empty(), "{main:?} {cap:?}");
+                assert_eq!(shown, permissions_hint(main), "{main:?} {cap:?}");
+            }
+        }
+        assert_eq!(permission_patch(AUTO_WORD), json!({ "permission": "act_then_tell" }));
+        assert_eq!(permission_patch(SAME_AS_MAIN), json!({ "permission": null }), "the same as Main stores nothing");
+    }
+
+    /// A rule starts from what the access does, stores only a change, and offers nothing while Main is not on Full
+    /// access, where Allow could widen nothing.
+    #[test]
+    fn a_rule_starts_from_the_access_and_stores_only_a_change() {
+        let full = access(None, &[], &[]);
+        let auto = access(Some(Mode::Auto), &[], &[]);
+        assert_eq!(rule_choice(Mode::Skip, &full, "delete"), (ALLOW_WORD, vec![ASK_WORD, ALLOW_WORD]));
+        assert_eq!(rule_choice(Mode::Skip, &auto, "delete").0, ASK_WORD);
+        assert_eq!(rule_choice(Mode::Skip, &access(None, &["delete"], &[]), "delete").0, ASK_WORD);
+        assert_eq!(rule_choice(Mode::Skip, &access(Some(Mode::Auto), &[], &["delete"]), "delete").0, ALLOW_WORD);
+        for main in [Mode::Auto, Mode::Ask] {
+            assert_eq!(rule_choice(main, &access(None, &[], &["delete"]), "delete"), (ASK_WORD, vec![]), "{main:?}");
+        }
+        assert_eq!(rule_patch(Mode::Skip, &full, "delete", ASK_WORD), json!({ "rules": { "delete": "ask" } }));
+        assert_eq!(rule_patch(Mode::Skip, &full, "delete", ALLOW_WORD), json!({ "rules": { "delete": null } }));
+        assert_eq!(rule_patch(Mode::Skip, &auto, "delete", ALLOW_WORD), json!({ "rules": { "delete": "allow" } }));
+        assert_eq!(rule_patch(Mode::Skip, &auto, "delete", ASK_WORD), json!({ "rules": { "delete": null } }));
+    }
+
+    /// The sample's workspace page draws the row and the card; Auto picked there draws its sentence under the row.
+    #[gpui::test]
+    fn a_workspace_page_draws_the_row_the_card_and_autos_sentence_once_auto_applies(cx: &mut TestAppContext) {
+        cx.update(nova_kit::theme::init);
+        let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage("workspaces".into()), Chrome::Mac));
+        let vcx: &mut VisualTestContext = vcx;
+        vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(864.)));
+        vcx.run_until_parked();
+        for sel in ["ws-permission-pick", "ws-rules", "ws-rule-email-pick", "ws-rule-install-pick"] {
+            assert!(vcx.debug_bounds(sel).is_some(), "{sel}");
+        }
+        assert!(vcx.debug_bounds("ws-permission-auto").is_none(), "Full access draws no sentence");
+        vcx.update(|w, cx| write("harbor", permission_patch(AUTO_WORD), w, cx));
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("ws-permission-auto").is_some(), "Auto's sentence");
+    }
+}
