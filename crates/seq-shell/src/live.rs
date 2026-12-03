@@ -244,6 +244,108 @@ pub struct Live {
     pub sessions: crate::sessions::Sessions,
     /// A warm session's harness identity (the run id its `seqd mcp` was started with) -> the turn running on it now.
     aliases: Mutex<HashMap<String, String>>,
+    /// Who watches a thread's live run here: each gets its events stamped with their messages' uids.
+    pub taps: Arc<Taps>,
+}
+
+/// A run's live event with the uid of the stored message it is, or joins (a streamed reply's): the uid the message
+/// travels under in the op log, so a computer that watched it live knows it when it arrives there. `None` for an event
+/// stored as no message (a session, usage) and for an imported thread's.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Stamped {
+    #[serde(flatten)]
+    pub ev: AgentEvent,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uid: Option<String>,
+}
+
+/// One watcher of a thread's live run ([`Taps::watch`]).
+pub type Tap = Arc<dyn Fn(&Stamped) + Send + Sync>;
+
+/// The watchers of each thread's live run on this computer.
+#[derive(Default)]
+pub struct Taps {
+    by_thread: Mutex<HashMap<i64, Vec<(u64, Tap)>>>,
+    next: AtomicU64,
+}
+
+/// One watcher's hold on a thread ([`Taps::watch`]): dropping it stops the watching.
+#[must_use = "the watching stops when this is dropped"]
+pub struct Watch {
+    taps: std::sync::Weak<Taps>,
+    thread: i64,
+    id: u64,
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        if let Some(taps) = self.taps.upgrade() {
+            taps.unwatch(self.thread, self.id);
+        }
+    }
+}
+
+impl Taps {
+    /// `tap` gets every event of thread `thread`'s runs from now on, stamped, until the [`Watch`] returned is dropped.
+    pub fn watch(self: &Arc<Self>, thread: i64, tap: Tap) -> Watch {
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        self.by_thread
+            .lock()
+            .unwrap()
+            .entry(thread)
+            .or_default()
+            .push((id, tap));
+        Watch {
+            taps: Arc::downgrade(self),
+            thread,
+            id,
+        }
+    }
+
+    fn unwatch(&self, thread: i64, id: u64) {
+        let mut by = self.by_thread.lock().unwrap();
+        if let Some(taps) = by.get_mut(&thread) {
+            taps.retain(|(i, _)| *i != id);
+            if taps.is_empty() {
+                by.remove(&thread);
+            }
+        }
+    }
+
+    fn of(&self, thread: i64) -> Vec<Tap> {
+        self.by_thread
+            .lock()
+            .unwrap()
+            .get(&thread)
+            .map(|t| t.iter().map(|(_, f)| f.clone()).collect())
+            .unwrap_or_default()
+    }
+}
+
+/// The uid an event stored as row `row` travels under, read in the lock its write held, so no other writer comes
+/// between: a piece of text its reply's, any other event its own row's.
+fn stamp_of(s: &Store, ev: &AgentEvent, row: Option<i64>) -> Option<String> {
+    let row = row?;
+    match ev {
+        AgentEvent::Text { .. } => s.reply_uid_of(row),
+        _ => s.message_uid(row),
+    }
+    .ok()
+    .flatten()
+}
+
+/// Hand `ev` to `watchers` stamped with `uid`; called with no store lock held.
+fn tap_out(watchers: &[Tap], ev: &AgentEvent, uid: Option<String>) {
+    if watchers.is_empty() {
+        return;
+    }
+    let stamped = Stamped {
+        ev: ev.clone(),
+        uid,
+    };
+    for tap in watchers {
+        tap(&stamped);
+    }
 }
 
 /// What a turn's session was opened with: its agent, project folder, the model and effort it asked for, its depth.
@@ -956,6 +1058,7 @@ impl Live {
             remote: Mutex::default(),
             detect,
             unattended_hold_ms: AtomicU64::new(crate::UNATTENDED_HOLD_MS),
+            taps: Default::default(),
             starts: Mutex::default(),
             sessions: Default::default(),
             aliases: Mutex::default(),
@@ -3857,6 +3960,7 @@ impl Live {
         let account_id = self.account_for(thread_id, &agent).account_id;
         let hide = self.proof_scrubber(thread_id);
         let live = self.clone();
+        let taps = self.taps.clone();
         crate::rt::spawn(async move {
             let result = pump_events_hiding_for_run(
                 run_id,
@@ -3870,6 +3974,7 @@ impl Live {
                 rx,
                 emit,
                 hide,
+                Some(taps),
                 resume,
             )
             .await;
@@ -4571,6 +4676,7 @@ async fn pump_events_hiding(
         rx,
         emit,
         hide,
+        None,
         resume,
     )
     .await
@@ -4589,6 +4695,7 @@ async fn pump_events_hiding_for_run(
     rx: mpsc::Receiver<AgentEvent>,
     emit: impl Fn(AgentEvent) -> bool + Send + 'static,
     hide: crate::peers::sanitize::Hide,
+    taps: Option<Arc<Taps>>,
     resume: Option<ResumeContext>,
 ) -> Result<(), String> {
     pump_events_hiding_inner(
@@ -4603,6 +4710,7 @@ async fn pump_events_hiding_for_run(
         rx,
         emit,
         hide,
+        taps,
         resume,
     )
     .await
@@ -4621,6 +4729,7 @@ async fn pump_events_hiding_inner(
     mut rx: mpsc::Receiver<AgentEvent>,
     emit: impl Fn(AgentEvent) -> bool + Send + 'static,
     hide: crate::peers::sanitize::Hide,
+    taps: Option<Arc<Taps>>,
     resume: Option<ResumeContext>,
 ) -> Result<(), String> {
     const TEXT_BATCH: usize = 32;
@@ -4678,33 +4787,46 @@ async fn pump_events_hiding_inner(
                         _ => None,
                     })
                     .collect();
-                let write = match run_id.as_deref() {
-                    Some(run_id) => store
-                        .lock()
-                        .unwrap()
-                        .add_run_text_events_as(run_id, thread_id, &agent, &deltas)
-                        .map(|_| ()),
-                    None => store
-                        .lock()
-                        .unwrap()
-                        .add_text_events_as(thread_id, &agent, &deltas),
+                let watchers = taps.as_ref().map(|t| t.of(thread_id)).unwrap_or_default();
+                // The batch's uid is decided with its write, in the same lock, once.
+                let write = {
+                    let s = store.lock().unwrap();
+                    match run_id.as_deref() {
+                        Some(run_id) => s
+                            .add_run_text_events_as(run_id, thread_id, &agent, &deltas)
+                            .map(|ids| ids.first().copied()),
+                        None => s
+                            .add_text_events_as(thread_id, &agent, &deltas)
+                            .map(|_| None),
+                    }
+                    .map(|first| match first {
+                        _ if watchers.is_empty() => None,
+                        Some(row) => s.reply_uid_of(row).ok().flatten(),
+                        None => s.reply_uid(thread_id).ok().flatten(),
+                    })
                 };
-                if let Err(err) = write {
-                    let error =
-                        format!("This run stopped because its output could not be saved: {err}");
-                    let _ = emit(AgentEvent::Error {
-                        message: error.clone(),
-                    });
-                    let _ = emit(AgentEvent::Exit {
-                        code: Some(1),
-                        duration_ms: 0,
-                        stderr_tail: String::new(),
-                        termination: None,
-                    });
-                    return Err(error);
-                }
+                let uid = match write {
+                    Ok(uid) => uid,
+                    Err(err) => {
+                        let error = format!(
+                            "This run stopped because its output could not be saved: {err}"
+                        );
+                        let _ = emit(AgentEvent::Error {
+                            message: error.clone(),
+                        });
+                        let _ = emit(AgentEvent::Exit {
+                            code: Some(1),
+                            duration_ms: 0,
+                            stderr_tail: String::new(),
+                            termination: None,
+                        });
+                        return Err(error);
+                    }
+                };
                 for ev in text_events {
-                    if viewer && !emit(sequence_core::proof::shared_step(ev)) {
+                    let ev = sequence_core::proof::shared_step(ev);
+                    tap_out(&watchers, &ev, uid.clone());
+                    if viewer && !emit(ev) {
                         viewer = false;
                     }
                 }
@@ -4725,6 +4847,7 @@ async fn pump_events_hiding_inner(
                 &mut session_id,
                 &mut model,
                 &hide,
+                taps.as_deref(),
                 &mut viewer,
                 &emit,
             )
@@ -4758,6 +4881,7 @@ async fn pump_events_hiding_inner(
             &mut session_id,
             &mut model,
             &hide,
+            taps.as_deref(),
             &mut viewer,
             &emit,
         )
@@ -4818,9 +4942,11 @@ fn process_live_event(
     session_id: &mut String,
     model: &mut String,
     hide: &crate::peers::sanitize::Hide,
+    taps: Option<&Taps>,
     viewer: &mut bool,
     emit: &impl Fn(AgentEvent) -> bool,
 ) -> Result<(), String> {
+    let watchers = taps.map(|t| t.of(thread_id)).unwrap_or_default();
     if let AgentEvent::Session {
         session_id: id,
         model: name,
@@ -4871,7 +4997,7 @@ fn process_live_event(
             store, usage, run_id, thread_id, agent, account_id, session_id, model, class, &ev,
         );
     }
-    {
+    let uid = {
         // A finished step also leaves its proof row (docs/TRACE.md): the output's hash and a copy of it with this
         // computer's folders hidden and secrets redacted (the copy never leaves this machine).
         let s = store.lock().unwrap();
@@ -4971,13 +5097,21 @@ fn process_live_event(
                 s.add_step_proof(&r).map_err(|e| e.to_string())?;
             }
         }
-    }
+        // Stamped in the lock its write held.
+        if watchers.is_empty() {
+            None
+        } else {
+            stamp_of(&s, &ev, kept.ok().flatten())
+        }
+    };
     // Native continuation: a finished turn keeps its vendor session; a failed one drops it, so a session that
     // cannot be resumed is never tried twice. The sessions other seats set aside are theirs and stay.
     if matches!(&ev, AgentEvent::Error { .. }) {
         let _ = store.lock().unwrap().drop_resume(thread_id);
     }
-    if *viewer && !emit(sequence_core::proof::shared_step(ev)) {
+    let ev = sequence_core::proof::shared_step(ev);
+    tap_out(&watchers, &ev, uid);
+    if *viewer && !emit(ev) {
         *viewer = false;
     }
     Ok(())
@@ -8867,6 +9001,235 @@ mod tests {
     use seq_providers::{AccountEnv, SessionSpec};
     use sequence_core::approval::Mode;
 
+    /// A watched run's events carry the uid their message travels under in the op log: each piece of a streamed reply
+    /// the reply's one uid from its first piece on, a step its own. A computer that watched the run then knows each
+    /// message when the log brings it.
+    #[tokio::test]
+    async fn a_watched_runs_events_carry_the_uids_their_messages_travel_under() {
+        let dir = scratch("tap-uids");
+        let TestApp { live, .. } = live_app(&dir, vec![]);
+        let thread = live
+            .store
+            .lock()
+            .unwrap()
+            .create_thread("t", "claude", None)
+            .unwrap();
+        let seen: Arc<Mutex<Vec<Stamped>>> = Default::default();
+        let into = seen.clone();
+        let tap = live.taps.watch(
+            thread,
+            Arc::new(move |s: &Stamped| into.lock().unwrap().push(s.clone())),
+        );
+        let text = |d: &str| AgentEvent::Text { delta: d.into() };
+        let step: AgentEvent = serde_json::from_value(json!({"type": "step", "kind": "read",
+            "label": "Read", "target": "src/form.tsx", "status": "done", "id": "toolu_1"}))
+        .unwrap();
+        let (tx, rx) = mpsc::channel(16);
+        // Two pieces queued together are stored as one batch; the piece after the step on its own.
+        for ev in [
+            text("Reading "),
+            text("it."),
+            step,
+            text("Done."),
+            AgentEvent::Done {
+                summary: String::new(),
+            },
+        ] {
+            tx.send(ev).await.unwrap();
+        }
+        drop(tx);
+        live.pump(thread, "claude".into(), rx, |_| true, |_| {})
+            .await
+            .unwrap()
+            .unwrap();
+        drop(tap);
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen.len(), 5, "{seen:?}");
+        let s = live.store.lock().unwrap();
+        let device = s.mem_device().unwrap();
+        let travelled: Vec<String> = s
+            .mem_ops_since(&device, 0)
+            .unwrap()
+            .into_iter()
+            .filter(|o| o.kind == "msg")
+            .map(|o| o.uid)
+            .collect();
+        let mut stamped: Vec<String> = seen.iter().filter_map(|e| e.uid.clone()).collect();
+        stamped.dedup();
+        assert_eq!(stamped, travelled, "{seen:?}");
+        assert_eq!(
+            travelled.len(),
+            4,
+            "the first reply, the step, the second reply, the end"
+        );
+        assert_eq!(seen[0].uid, seen[1].uid, "one reply, one uid");
+        assert_eq!(
+            serde_json::to_value(&seen[0]).unwrap(),
+            json!({"type": "text", "delta": "Reading ", "uid": travelled[0]}),
+            "the uid sits beside the event's own fields"
+        );
+        drop(s);
+        drop(live);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A watcher dropped without unwatching stops watching: its tap leaves the thread, and the thread's entry goes with
+    /// its last tap, so nothing piles up.
+    #[test]
+    fn a_dropped_watch_stops_watching() {
+        let taps = Arc::new(Taps::default());
+        let gone = taps.watch(7, Arc::new(|_: &Stamped| {}));
+        let kept = taps.watch(7, Arc::new(|_: &Stamped| {}));
+        assert_eq!(taps.of(7).len(), 2);
+        drop(gone);
+        assert_eq!(taps.of(7).len(), 1, "the dropped watcher is gone");
+        drop(kept);
+        assert!(
+            taps.by_thread.lock().unwrap().is_empty(),
+            "and the thread with its last watcher"
+        );
+    }
+
+    /// A person's message written while a reply streams (a steer) ends the reply there. The pieces before it travel as
+    /// one message under the uid their live events carried and the pieces after it as another, so a watcher matches
+    /// every message the log brings.
+    #[tokio::test]
+    async fn a_message_written_mid_reply_leaves_every_stamp_matching_the_log() {
+        let dir = scratch("tap-steer");
+        let TestApp { live, .. } = live_app(&dir, vec![]);
+        let thread = live
+            .store
+            .lock()
+            .unwrap()
+            .create_thread("t", "claude", None)
+            .unwrap();
+        let seen: Arc<Mutex<Vec<Stamped>>> = Default::default();
+        let into = seen.clone();
+        let tap = live.taps.watch(
+            thread,
+            Arc::new(move |s: &Stamped| into.lock().unwrap().push(s.clone())),
+        );
+        let text = |d: &str| AgentEvent::Text { delta: d.into() };
+        let (tx, rx) = mpsc::channel(16);
+        let run = live.pump(thread, "claude".into(), rx, |_| true, |_| {});
+        for ev in [text("Reading "), text("it.")] {
+            tx.send(ev).await.unwrap();
+        }
+        let mut waited = 0;
+        while seen.lock().unwrap().len() < 2 {
+            assert!(waited < 1000, "the pieces never reached the watcher");
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            waited += 1;
+        }
+        live.store
+            .lock()
+            .unwrap()
+            .add_message(thread, "user", "text", "use the v2 API instead")
+            .unwrap();
+        for ev in [
+            text("Using "),
+            text("v2."),
+            AgentEvent::Done {
+                summary: String::new(),
+            },
+        ] {
+            tx.send(ev).await.unwrap();
+        }
+        drop(tx);
+        run.await.unwrap().unwrap();
+        drop(tap);
+        let seen = seen.lock().unwrap().clone();
+        let s = live.store.lock().unwrap();
+        let device = s.mem_device().unwrap();
+        let travelled: Vec<String> = s
+            .mem_ops_since(&device, 0)
+            .unwrap()
+            .into_iter()
+            .filter(|o| o.kind == "msg" && !o.body.contains("\"role\":\"user\""))
+            .map(|o| o.uid)
+            .collect();
+        let mut stamped: Vec<String> = seen.iter().filter_map(|e| e.uid.clone()).collect();
+        stamped.dedup();
+        assert_eq!(stamped, travelled, "{seen:?}");
+        assert_eq!(
+            travelled.len(),
+            3,
+            "the reply before the message, the reply after it, the end"
+        );
+        drop(s);
+        drop(live);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The uid a batch of pieces carries is decided with its write, not read again per piece: a person's message that
+    /// lands while the first piece is handed out (here, by the watcher itself) logs the reply, and the next piece still
+    /// carries the uid the reply travels under.
+    #[tokio::test]
+    async fn a_batch_carries_the_uid_decided_with_its_write() {
+        let dir = scratch("tap-batch");
+        let TestApp { live, .. } = live_app(&dir, vec![]);
+        let thread = live
+            .store
+            .lock()
+            .unwrap()
+            .create_thread("t", "claude", None)
+            .unwrap();
+        let seen: Arc<Mutex<Vec<Stamped>>> = Default::default();
+        let into = seen.clone();
+        let store = live.store.clone();
+        let tap = live.taps.watch(
+            thread,
+            Arc::new(move |s: &Stamped| {
+                let first = {
+                    let mut seen = into.lock().unwrap();
+                    seen.push(s.clone());
+                    seen.len() == 1
+                };
+                if first {
+                    store
+                        .lock()
+                        .unwrap()
+                        .add_message(thread, "user", "text", "use the v2 API instead")
+                        .unwrap();
+                }
+            }),
+        );
+        let text = |d: &str| AgentEvent::Text { delta: d.into() };
+        let (tx, rx) = mpsc::channel(16);
+        // Queued before the run reads them, so they are stored as one batch.
+        for ev in [
+            text("Reading "),
+            text("it."),
+            AgentEvent::Done {
+                summary: String::new(),
+            },
+        ] {
+            tx.send(ev).await.unwrap();
+        }
+        drop(tx);
+        live.pump(thread, "claude".into(), rx, |_| true, |_| {})
+            .await
+            .unwrap()
+            .unwrap();
+        drop(tap);
+        let seen = seen.lock().unwrap().clone();
+        let s = live.store.lock().unwrap();
+        let device = s.mem_device().unwrap();
+        let reply: Vec<String> = s
+            .mem_ops_since(&device, 0)
+            .unwrap()
+            .into_iter()
+            .filter(|o| o.kind == "msg" && o.body.contains("\"role\":\"agent\",\"kind\":\"text\""))
+            .map(|o| o.uid)
+            .collect();
+        assert_eq!(reply.len(), 1, "{reply:?}");
+        assert_eq!(seen[0].uid.as_ref(), Some(&reply[0]), "{seen:?}");
+        assert_eq!(seen[1].uid.as_ref(), Some(&reply[0]), "{seen:?}");
+        drop(s);
+        drop(live);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A signed-in provider account in this test app's own accounts db (no credential is written).
     fn connect_provider(dir: &std::path::Path, provider: &str) {
         let accounts = seq_accounts::Accounts::open(dir.join("data"), dir.join("home")).unwrap();
@@ -10946,6 +11309,7 @@ mod tests {
             |_| true,
             crate::peers::sanitize::Hide::default(),
             None,
+            None,
         )
         .await
         .unwrap();
@@ -12058,6 +12422,7 @@ first ask"
                 &mut session,
                 &mut model,
                 &crate::peers::sanitize::Hide::default(),
+                None,
                 &mut viewer,
                 &|ev| {
                     emitted.lock().unwrap().push(ev);
@@ -12111,6 +12476,7 @@ first ask"
             &mut session,
             &mut model,
             &crate::peers::sanitize::Hide::default(),
+            None,
             &mut viewer,
             &|ev| {
                 emitted.lock().unwrap().push(ev);
@@ -12155,6 +12521,7 @@ first ask"
             &mut session,
             &mut model,
             &crate::peers::sanitize::Hide::default(),
+            None,
             &mut viewer,
             &|ev| {
                 emitted.lock().unwrap().push(ev);
@@ -12453,6 +12820,7 @@ first ask"
             prx,
             |_| true,
             crate::peers::sanitize::Hide::default(),
+            None,
             None,
         )
         .await
@@ -16008,6 +16376,7 @@ for line in sys.stdin:
                 |_| true,
                 crate::peers::sanitize::Hide::default(),
                 None,
+                None,
             )
             .await
             .unwrap();
@@ -16027,6 +16396,7 @@ for line in sys.stdin:
                 run(true),
                 |_| true,
                 crate::peers::sanitize::Hide::default(),
+                None,
                 None,
             )
             .await
@@ -16082,6 +16452,7 @@ for line in sys.stdin:
                 rx,
                 |_| true,
                 crate::peers::sanitize::Hide::default(),
+                None,
                 None,
             )
             .await
@@ -20804,6 +21175,7 @@ for line in sys.stdin:
                 &mut session_id,
                 &mut model,
                 &crate::peers::sanitize::Hide::default(),
+                None,
                 &mut viewer,
                 &|_| true,
             )

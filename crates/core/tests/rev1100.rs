@@ -95,8 +95,9 @@ fn a_fold_leaves_no_dangling_run_links() {
     assert_eq!(run_text, whole);
 }
 
-/// (a) search: a search mid-stream indexes part of the reply, so the fold must not run; either way the text is found
-/// once and the hit points at a row that exists.
+/// (a) search: a search mid-stream indexes part of the reply. The fold still runs (it rewrites the search segment that
+/// holds the reply), so either way the reply is one row, its text is found once and the hit points at a row that
+/// exists.
 #[test]
 fn a_search_before_or_after_the_fold_finds_the_reply_once_at_a_live_row() {
     use sequence_core::search::Query;
@@ -122,7 +123,7 @@ fn a_search_before_or_after_the_fold_finds_the_reply_once_at_a_live_row() {
         s.record_event(t, "claude", "d0", &done()).unwrap();
         let (n, all) = said(&raw, t);
         assert_eq!(all, parts.concat());
-        assert_eq!(n, if mid_search { 5 } else { 1 }, "mid_search={mid_search}");
+        assert_eq!(n, 1, "mid_search={mid_search}");
         let q = Query {
             query: "omega".into(),
             scope: None,
@@ -310,14 +311,16 @@ fn e_interleaved_threads_and_runs() {
         (6, whole.clone()),
         "mixed runs are not folded"
     );
-    // A bare event on a thread whose trailing rows belong to a run does not fold them either.
+    // A bare event on a thread whose trailing rows belong to a run ends that run's reply from outside the run. The
+    // reply is folded by the sweep before the log takes it, as a watcher of the run saw it: one row. (Before the sweep
+    // folded a reply another row ended, it stayed two rows and travelled as two messages its watcher could not match.)
     let u = s.create_thread("bare on run", "claude", None).unwrap();
     for d in ["x", "y"] {
         s.record_run_event_id("r", u, "claude", "d0", &text(d))
             .unwrap();
     }
     s.record_event(u, "claude", "d0", &done()).unwrap();
-    assert_eq!(said(&raw, u), (2, "xy".into()));
+    assert_eq!(said(&raw, u), (1, "xy".into()));
 }
 
 /// (f) cost: an ending event in a 10,000-row thread must not cost much more than in a short one.

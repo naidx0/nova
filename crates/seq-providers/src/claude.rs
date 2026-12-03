@@ -2420,11 +2420,12 @@ mod tests {
     }
 
     /// Every event of one turn of fake-claude answering with `reply`'s words a word pair at a time (`env` sets the pace and
-    /// the fake's other knobs), each with when it reached the run.
+    /// the fake's other knobs), each with when it reached the run; `each` sees every event as it arrives.
     async fn turn_events(
         case: &str,
         reply: &str,
         env: &[(&str, &str)],
+        mut each: impl FnMut(&AgentEvent),
     ) -> Vec<(tokio::time::Instant, AgentEvent)> {
         let dir = std::env::temp_dir().join(format!("seqp-partials-{case}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -2449,6 +2450,7 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(30), async {
             while let Some(ev) = session.events().recv().await {
                 let done = matches!(ev, AgentEvent::Done { .. });
+                each(&ev);
                 got.push((tokio::time::Instant::now(), ev));
                 if done {
                     break;
@@ -2465,27 +2467,42 @@ mod tests {
     /// The reply's text events, in order, from one turn of fake-claude answering with `reply`'s words a word pair at a
     /// time, `ms` apart.
     async fn streamed_reply(case: &str, reply: &str, ms: u64) -> Vec<String> {
-        let events = turn_events(case, reply, &[("FAKE_REPLY_MS", &ms.to_string())]).await;
+        let events = turn_events(case, reply, &[("FAKE_REPLY_MS", &ms.to_string())], |_| {}).await;
         let events: Vec<AgentEvent> = events.into_iter().map(|(_, e)| e).collect();
         texts(&events).into_iter().map(String::from).collect()
     }
 
-    /// Lines that are no event (a block's stop, a whole text block its deltas already showed, a tool
-    /// call's input as it streams) never hold the reply's words past their window. fake-claude thinks, streams the
-    /// reply, then a tool call's input for 600 ms with no gap: the words reach the run long before the tool call.
+    /// Lines that are no event (a block's stop, a whole text block its deltas already showed, a tool call's input as it
+    /// streams) never hold the reply's words past their window. fake-claude thinks, streams the reply, then a tool call's
+    /// input with no gap until the run has every word (20 s at most): the words reach the run while that input is still
+    /// coming, so the call runs `ls`, not `late`. Order, not the runner's clock: a slow machine only streams longer.
     #[tokio::test]
     async fn held_words_go_out_on_time_while_lines_that_are_no_event_keep_coming() {
         let reply = "I'll start by checking the config.";
+        let dir = std::env::temp_dir().join(format!("seqp-held-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let told = dir.join("words-arrived");
+        let mut said = String::new();
         let got = turn_events(
             "tool",
             reply,
             &[
                 ("FAKE_REPLY_MS", "0"),
-                ("FAKE_PARTIAL_TOOL_MS", "600"),
+                ("FAKE_PARTIAL_TOOL_MS", "20000"),
+                ("FAKE_PARTIAL_TOOL_UNTIL", &told.to_string_lossy()),
                 ("FAKE_PARTIAL_THINK", "1"),
             ],
+            |ev| {
+                if let AgentEvent::Text { delta } = ev {
+                    said.push_str(delta);
+                    if said == reply {
+                        std::fs::write(&told, "").unwrap();
+                    }
+                }
+            },
         )
         .await;
+        let _ = std::fs::remove_dir_all(&dir);
         let kinds: Vec<&str> = got
             .iter()
             .filter_map(|(_, e)| match e {
@@ -2506,17 +2523,16 @@ mod tests {
         );
         let events: Vec<AgentEvent> = got.iter().map(|(_, e)| e.clone()).collect();
         assert_eq!(texts(&events).concat(), reply, "every word once");
-        let at = |want: fn(&AgentEvent) -> bool| {
-            got.iter().filter(move |(_, e)| want(e)).map(|(t, _)| *t)
-        };
-        let words = at(|e| matches!(e, AgentEvent::Text { .. }))
-            .next_back()
+        let call = events
+            .iter()
+            .find_map(|e| match e {
+                AgentEvent::Step { target, .. } => Some(target.as_str()),
+                _ => None,
+            })
             .unwrap();
-        let call = at(|e| matches!(e, AgentEvent::Step { .. })).next().unwrap();
-        assert!(
-            call.duration_since(words) >= Duration::from_millis(300),
-            "the words reached the run {:?} before the call, which streamed for 600 ms after them",
-            call.duration_since(words)
+        assert_eq!(
+            call, "ls",
+            "the words reached the run while the call's input kept coming, not with the call"
         );
     }
 
