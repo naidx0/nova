@@ -79,28 +79,7 @@ impl Api {
     }
 }
 
-fn link_json(l: &sequence_core::members::InviteLink) -> serde_json::Value {
-    let mut v = serde_json::to_value(l).unwrap_or_default();
-    v["url"] = l.url().into();
-    v
-}
 impl Api {
-    pub fn workspace_links(&self, workspace: String) -> R<Vec<serde_json::Value>> {
-        with(self, |s| {
-            s.workspace_links(&workspace)
-                .map(|v| v.iter().map(link_json).collect())
-                .map_err(coded)
-        })
-    }
-    /// Join a workspace with a link's code, opened or typed.
-    pub fn workspace_join(
-        &self,
-        code: String,
-        me: String,
-        name: String,
-    ) -> R<sequence_core::members::Member> {
-        with(self, |s| s.workspace_join(&code, &me, &name).map_err(coded))
-    }
     /// The workspace's Metrics rows for the last `window_secs` (docs/PRODUCT.md "Metrics"): spend,
     /// runs and their outcomes, held approvals and refusals, per member and per Pilot, for everyone
     /// `person` may see (the same rule as `Store::workspace_overview`). Pure read.
