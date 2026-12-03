@@ -52,7 +52,9 @@ Preconditions:
 - Without `connect`, an ACP agent lists no models ("No models") until something asks it. Gemini CLI is never listed;
   Antigravity is the Google entry.
 - The world's paths are absolute, so the handed text's "Files changed" names the run's world folder. Do not attach
-  these local shots anywhere public; name the script in a pull request's `shots` block and CI shoots it.
+  these local shots anywhere public. CI's script world has only fake Claude and Codex and sets the theme itself, so a
+  pull request's `shots` block names `tests/fixtures/shots/context-handoff.txt` (the same journey on Codex, no `theme`
+  steps), never this script.
 - `ch-failed` cannot be reached from the real app with the fakes on purpose (a message too long to hand off is about
   96k tokens, and `type` enters one key at a time). Scene `201gf` and the shell tests cover it.
 - `ch-back`: picking `model-menu-tab-Claude Code`, then `model-menu-row-Opus 5.5`, and sending draws the second
