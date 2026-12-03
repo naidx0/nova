@@ -1371,6 +1371,56 @@ fn start_dial(ep: &Endpoint, shared: &Arc<Shared>, k: KeyId) {
     });
 }
 
+/// How often the endpoint's loop looks at redials and its own addresses.
+const TICK: Duration = Duration::from_secs(1);
+/// How far the two clocks may drift apart, or a tick come late, before it counts as the machine waking from sleep.
+const WAKE_GAP: Duration = Duration::from_secs(5);
+
+/// One reading of both clocks. The monotonic one stops while the machine sleeps on macOS and Linux; the wall clock
+/// goes on.
+#[derive(Debug, Clone, Copy)]
+struct Clocks {
+    mono: Instant,
+    wall: std::time::SystemTime,
+}
+
+impl Clocks {
+    fn now() -> Clocks {
+        Clocks {
+            mono: Instant::now(),
+            wall: std::time::SystemTime::now(),
+        }
+    }
+
+    /// The machine slept between this reading and `later`: the wall clock moved on more than the monotonic one, or the
+    /// tick came late (a system whose monotonic clock counts sleep).
+    fn woke(&self, later: &Clocks) -> bool {
+        let mono = later.mono.saturating_duration_since(self.mono);
+        let wall = later.wall.duration_since(self.wall).unwrap_or_default();
+        wall > mono + WAKE_GAP || mono > TICK + WAKE_GAP
+    }
+}
+
+/// The kept machines to dial on this tick: those not connected whose backoff has run out. `fresh` (the machine woke,
+/// or its own addresses changed) starts every backoff over first, so each is dialed now.
+fn due_dials(shared: &Shared, now: Instant, fresh: bool) -> Vec<KeyId> {
+    if fresh {
+        for d in lock(&shared.dialing).values_mut() {
+            (d.next, d.backoff) = (now, shared.opts.redial_min);
+        }
+    }
+    lock(&shared.kept)
+        .iter()
+        .copied()
+        .filter(|k| !shared.connected(k))
+        .filter(|k| {
+            lock(&shared.dialing)
+                .get(k)
+                .is_none_or(|d| !d.busy && now >= d.next)
+        })
+        .collect()
+}
+
 /// Serve one joiner at a code's rendezvous: up to 8 steps, each answered by the app's code book.
 async fn serve_join(conn: Connection, rendezvous: KeyId, shared: Arc<Shared>) {
     let from = key_of(conn.remote_id());
@@ -1460,7 +1510,8 @@ async fn run(
     shared.broadcast(LinkEvent::Up);
     let mut codes: HashMap<KeyId, (Endpoint, tokio::task::JoinHandle<()>)> = HashMap::new();
     // Redial and address changes are checked once a second: 4 wakeups a second at idle bought nothing (audit 2026-11-18).
-    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    let mut tick = tokio::time::interval(TICK);
+    let mut clocks = Clocks::now();
     let (mut home_w, mut report_w) = (ep.home_relay_status(), ep.net_report());
     let (listed, mut unread) = (shared.opts.relays.list(), true);
     loop {
@@ -1532,13 +1583,14 @@ async fn run(
             },
             _ = tick.tick() => {
                 let next_addr = main_addr(&ep, &shared);
-                let mut changed = {
+                let (mut changed, moved) = {
                     let mut addr = lock(&shared.my_addr);
+                    let moved = addr.as_ref().map(|a| &a.direct) != Some(&next_addr.direct);
                     if addr.as_ref() == Some(&next_addr) {
-                        false
+                        (false, false)
                     } else {
                         *addr = Some(next_addr);
-                        true
+                        (true, moved)
                     }
                 };
                 // Read again only when the endpoint said something new.
@@ -1564,18 +1616,16 @@ async fn run(
                 if changed {
                     shared.wake.notify();
                 }
-                let now = Instant::now();
-                let due: Vec<KeyId> = lock(&shared.kept)
-                    .iter()
-                    .copied()
-                    .filter(|k| !shared.connected(k))
-                    .filter(|k| {
-                        lock(&shared.dialing)
-                            .get(k)
-                            .is_none_or(|d| !d.busy && now >= d.next)
-                    })
-                    .collect();
-                for k in due {
+                // Back from sleep, or on another network: the computers this one keeps are dialed now, not after
+                // their backoff, and iroh looks at its paths again.
+                let read = Clocks::now();
+                let woke = clocks.woke(&read);
+                clocks = read;
+                if woke {
+                    let ep = ep.clone();
+                    tokio::spawn(async move { ep.network_change().await });
+                }
+                for k in due_dials(&shared, read.mono, woke || moved) {
                     if shared.dialable(&k) {
                         start_dial(&ep, &shared, k);
                     }
@@ -1778,6 +1828,57 @@ mod tests {
             "any free port when all are taken"
         );
         drop((held, all));
+    }
+
+    /// A fake clock: the machine sleeps ten minutes. The monotonic clock stopped (macOS, Linux) or the tick came ten
+    /// minutes late (a system whose monotonic clock counts sleep); either way the node wakes up, and a computer it was
+    /// redialing with its backoff at the most is dialed on that tick, not 15 seconds later. An ordinary tick changes
+    /// nothing.
+    #[test]
+    fn a_node_that_wakes_from_sleep_redials_at_once() {
+        let t0 = Clocks::now();
+        let at = |mono: u64, wall: u64| Clocks {
+            mono: t0.mono + Duration::from_secs(mono),
+            wall: t0.wall + Duration::from_secs(wall),
+        };
+        assert!(!t0.woke(&at(1, 1)), "an ordinary tick");
+        assert!(!t0.woke(&at(1, 3)), "the wall clock set a little");
+        assert!(t0.woke(&at(1, 600)), "slept: the monotonic clock stopped");
+        assert!(t0.woke(&at(600, 600)), "slept: the tick came late");
+        let node = IrohNode::start(
+            &Identity::from_seed(&[13; 32]),
+            IrohOptions {
+                relays: Relays::Off,
+                bind: Some("127.0.0.1:0".parse().unwrap()),
+                ..IrohOptions::default()
+            },
+        )
+        .unwrap();
+        let away = Identity::from_seed(&[14; 32]).key();
+        lock(&node.shared.kept).insert(away);
+        let now = t0.mono + Duration::from_secs(1);
+        lock(&node.shared.dialing).insert(
+            away,
+            Dialing {
+                busy: false,
+                next: now + node.shared.opts.redial_max,
+                backoff: node.shared.opts.redial_max,
+            },
+        );
+        assert!(
+            due_dials(&node.shared, now, false).is_empty(),
+            "control: waiting out its backoff"
+        );
+        assert_eq!(
+            due_dials(&node.shared, now, true),
+            [away],
+            "dialed on the tick it woke"
+        );
+        let d = &lock(&node.shared.dialing)[&away];
+        assert_eq!(
+            d.backoff, node.shared.opts.redial_min,
+            "its backoff starts over"
+        );
     }
 
     #[test]
