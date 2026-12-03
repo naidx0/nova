@@ -361,8 +361,8 @@ fn a_narrow_window_shows_the_column_of_icons(cx: &mut TestAppContext) {
 }
 
 /// No state hides the side panel: the toggle either way, a narrow window either way, and a Pilot's chat too narrow for
-/// even the column over its gutter: the column floats at the chat's top right, above the chat box, and the chat never
-/// gives it room, so a run's first usage moves nothing and the box keeps its width beside a page.
+/// even the column over its gutter, which takes the column's room then: floating over the chat it covered the chat's
+/// words.
 #[gpui::test]
 fn no_state_hides_the_side_panel_entirely(cx: &mut TestAppContext) {
     let vcx = scene(cx, "ob-side");
@@ -384,18 +384,33 @@ fn no_state_hides_the_side_panel_entirely(cx: &mut TestAppContext) {
     vcx.simulate_resize(size(px(1000.), px(864.)));
     settle(vcx);
     let view = vcx.update(|_, cx| super::thread("dm:Scout", cx));
-    view.update(vcx, |v, cx| {
-        v.context = None;
-        cx.notify();
-    });
-    settle(vcx);
-    let before = b(vcx, "composer-dm:Scout-box");
     view.update(vcx, |v, cx| v.demo_event(serde_json::json!({ "type": "usage", "input_tokens": 10, "output_tokens": 5, "context_tokens": 124_000, "context_window": 200_000 }), cx));
     settle(vcx);
     let icon = at(vcx, "side-rail-context").expect("a Pilot's chat with no gutter keeps its column");
-    let boxed = b(vcx, "composer-dm:Scout-box");
-    assert_eq!(boxed, before, "the chat box stays where it stood");
-    assert!(icon.bottom() <= boxed.top(), "the column stands above the chat box: {icon:?} over {boxed:?}");
+    let (boxed, column) = (b(vcx, "composer-dm:Scout-box"), b(vcx, "composer-column"));
+    assert!(boxed.right() <= icon.left() && column.right() <= icon.left(), "the chat stands clear of the column: {boxed:?} {column:?} beside {icon:?}");
+}
+
+/// A pane open beside a Pilot's chat (a page) takes its side panel's place where the chat has no gutter for it, as
+/// Details does, so the chat keeps the room for its 640 box beside the pane. Control: shut the pane, and the panel
+/// stands.
+#[gpui::test]
+fn a_pane_beside_a_pilots_chat_takes_its_panels_place(cx: &mut TestAppContext) {
+    init(cx);
+    super::stage(super::Moment::PagePanel221);
+    let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(Route::Dm("Lead".into()), Chrome::Mac));
+    vcx.simulate_resize(size(px(1440.), px(900.)));
+    settle(vcx);
+    assert!(at(vcx, "side-page").is_some(), "control: the page stands beside the chat");
+    assert!(at(vcx, "side-rail").is_none() && at(vcx, "side-list").is_none(), "the page takes the panel's place");
+    assert!(f32::from(b(vcx, "composer-dm:Lead-box").size.width) >= 640.0, "the chat box keeps 640");
+    let view = vcx.update(|_, cx| super::thread("dm:Lead", cx));
+    view.update(vcx, |v, cx| {
+        v.page_panel = None;
+        cx.notify();
+    });
+    walk(vcx);
+    assert!(at(vcx, "side-page").is_none() && (at(vcx, "side-rail-context").is_some() || at(vcx, "side-list-context").is_some()), "control: the page shut, the panel stands");
 }
 
 /// Context is a thin bar and its share, the usage meter's look: the bar, then the figure, at the row's end, and a mark
