@@ -25,4 +25,3 @@ g01 group-solo: overlap pilot-chat-5 x composer-dm:group-solo-menu-shell
 201u coding-pr-merged: clip pr-sub-seg3 past pr-tabs
 
 # The run card opened over the chat and scrolled to its end at the smallest window: the pull request it scrolled past runs under the card's head, inside the list's clip and fade.
-ob-card-many-end run-card-scrolled-to-usage: overlap obs-open-in x obs-pr-31-words
