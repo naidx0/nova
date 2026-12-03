@@ -17,6 +17,7 @@ pub mod checkpoint;
 pub mod compact;
 pub mod connectors;
 pub mod context;
+pub mod context_handoff;
 pub mod control;
 pub mod corpus;
 pub mod denied;

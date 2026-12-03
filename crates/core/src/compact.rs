@@ -89,7 +89,7 @@ fn first_sentence(s: &str, max: usize) -> String {
 }
 
 /// `s` cut to about `max` bytes by dropping its middle: the start says what the reply is about, the end what came of it.
-fn cut_middle(s: &str, max: usize) -> String {
+pub(crate) fn cut_middle(s: &str, max: usize) -> String {
     if s.len() <= max {
         return s.to_string();
     }
@@ -107,9 +107,11 @@ fn cut_middle(s: &str, max: usize) -> String {
 }
 
 /// Text that cannot open or close a block of the prompt the history sits in.
-fn defang(s: &str) -> String {
+pub(crate) fn defang(s: &str) -> String {
     let mut s = s.to_string();
-    for tag in ["history", "memory", "sequence", "note"] {
+    for tag in [
+        "history", "memory", "sequence", "note", "handoff", "message",
+    ] {
         s = s
             .replace(&format!("</{tag}"), &format!("<\\/{tag}"))
             .replace(&format!("<{tag}"), &format!("<\\{tag}"));
@@ -219,15 +221,15 @@ impl Turn {
 
 /// The start of each turn of a thread: the id, time and author of its request.
 #[derive(Debug, Clone)]
-struct Start {
-    id: i64,
-    at: i64,
-    who: Option<String>,
+pub(crate) struct Start {
+    pub(crate) id: i64,
+    pub(crate) at: i64,
+    pub(crate) who: Option<String>,
 }
 
 impl Store {
     /// The requests that start the turns of `thread_id` after message `after`, oldest first.
-    fn turn_starts(&self, thread_id: i64, after: i64) -> Result<Vec<Start>> {
+    pub(crate) fn turn_starts(&self, thread_id: i64, after: i64) -> Result<Vec<Start>> {
         let mut s = self.conn.prepare_cached(
             "SELECT id,created_at,author FROM messages WHERE thread_id=?1 AND role='user' AND kind='text' AND id>?2 ORDER BY id",
         )?;

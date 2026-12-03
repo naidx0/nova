@@ -70,6 +70,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/connectors_recheck_tests.rs` | tests for the connector call re-check: the judged object is forwarded, ambiguous or duplicate keys refused |
 | `crates/core/src/connectors_rev1259_tests.rs` | PR 1259 review tests: grants read only by default and after the interim flip, scope tables and hints, Never ask needs Send, sends ask |
 | `crates/core/src/context.rs` | prompt budgeting: memory first, the newest history that fits, failover handoff packing |
+| `crates/core/src/context_handoff.rs` | context handoff: a send on another agent or account hands it the turns it has not seen, the ledger and the record rows |
 | `crates/core/src/control.rs` | control plane storage: security caps, automations, research launches, gates and their runs |
 | `crates/core/src/corpus/` | the company corpus: source/doc/chunk tables, FTS5 and vector search under ACL readers, grant table, folder/vtt/slack_export/connector adapters, cited budgeted search |
 | `crates/core/src/denied.rs` | a CLI's denied calls (Claude Code `permission_denials`) as one plain card each: what, why, and the Settings page that allows it |
