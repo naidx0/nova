@@ -724,6 +724,9 @@ CREATE TABLE IF NOT EXISTS run_messages(
   msg_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
   PRIMARY KEY(run_id, thread_id, msg_id));
 CREATE INDEX IF NOT EXISTS run_messages_thread ON run_messages(thread_id, run_id, msg_id);
+-- A row's run by the row's id (the reply binding's triggers, `reply_uid_of`, the sweep's fold): without it each lookup
+-- read the whole table, once per streamed piece. Older stores gain it on open.
+CREATE INDEX IF NOT EXISTS run_messages_msg ON run_messages(msg_id, run_id);
 CREATE TRIGGER IF NOT EXISTS run_messages_thread_guard BEFORE INSERT ON run_messages
 WHEN NOT EXISTS(SELECT 1 FROM messages WHERE id=NEW.msg_id AND thread_id=NEW.thread_id)
 BEGIN SELECT RAISE(ABORT, 'run message thread mismatch'); END;
@@ -1124,6 +1127,20 @@ fn fold_rows(c: &Connection, thread_id: i64, rows: &[(i64, String, i64)]) -> rus
     Ok(())
 }
 
+/// The pieces [`fold_ended_replies`] looks at: each streamed piece waiting for the log that is not its thread's trailing
+/// text, with its run, the row before it and the run of the row after it.
+const ENDED_PIECES: &str = "SELECT m.id, m.thread_id, m.body, m.created_at, COALESCE(m.author,''),
+        (SELECT r.run_id FROM run_messages r WHERE r.msg_id=m.id),
+        (SELECT x.id FROM messages x WHERE x.thread_id=m.thread_id AND x.id<m.id ORDER BY x.id DESC LIMIT 1),
+        (SELECT r.run_id FROM run_messages r WHERE r.msg_id=(SELECT y.id FROM messages y
+         WHERE y.thread_id=m.thread_id AND y.id>m.id ORDER BY y.id LIMIT 1))
+ FROM messages m JOIN threads t ON t.id=m.thread_id
+ WHERE m.uid IS NULL AND t.imported IS NULL AND m.role='agent' AND m.kind='text'
+   AND json_valid(m.body) AND json_extract(m.body,'$.type')='text'
+   AND m.id<(SELECT MAX(x.id) FROM messages x WHERE x.thread_id=m.thread_id
+             AND NOT (x.role='agent' AND x.kind='text'))
+ ORDER BY m.thread_id, m.id";
+
 /// A run's reply that a row from outside the run ended (a person's message mid-reply, a row from another computer, a
 /// bare event, a run that died) is folded into one row before the sweep logs it, as its own ending event would have
 /// folded it: a watcher saw its pieces as one message under the reply's uid, and the log takes them as that one. Pieces
@@ -1145,19 +1162,7 @@ pub(crate) fn fold_ended_replies(c: &Connection) -> rusqlite::Result<()> {
     }
     let read = || -> rusqlite::Result<Vec<Vec<Piece>>> {
         let pieces: Vec<Piece> = c
-            .prepare_cached(
-                "SELECT m.id, m.thread_id, m.body, m.created_at, COALESCE(m.author,''),
-                        (SELECT r.run_id FROM run_messages r WHERE r.msg_id=m.id),
-                        (SELECT x.id FROM messages x WHERE x.thread_id=m.thread_id AND x.id<m.id ORDER BY x.id DESC LIMIT 1),
-                        (SELECT r.run_id FROM run_messages r WHERE r.msg_id=(SELECT y.id FROM messages y
-                         WHERE y.thread_id=m.thread_id AND y.id>m.id ORDER BY y.id LIMIT 1))
-                 FROM messages m JOIN threads t ON t.id=m.thread_id
-                 WHERE m.uid IS NULL AND t.imported IS NULL AND m.role='agent' AND m.kind='text'
-                   AND json_valid(m.body) AND json_extract(m.body,'$.type')='text'
-                   AND m.id<(SELECT MAX(x.id) FROM messages x WHERE x.thread_id=m.thread_id
-                             AND NOT (x.role='agent' AND x.kind='text'))
-                 ORDER BY m.thread_id, m.id",
-            )?
+            .prepare_cached(ENDED_PIECES)?
             .query_map([], |r| {
                 Ok(Piece {
                     id: r.get(0)?,
@@ -2289,6 +2294,16 @@ fn write_thread_status(tx: &Transaction<'_>, id: i64, to: &str, at: i64) -> Resu
         params![id, to, at],
     )
 }
+
+/// [`Store::reply_uid_of`]'s query: the uid of the first row of the stretch of one writer's pieces row `?1` ends.
+const REPLY_UID_OF: &str = "SELECT COALESCE(NULLIF(m.uid,''), b.uid) FROM messages m LEFT JOIN sync_msg_uid b ON b.msg_id=m.id,
+        (SELECT thread_id t, author a, (SELECT run_id FROM run_messages WHERE msg_id=?1) w
+         FROM messages WHERE id=?1) r
+ WHERE m.thread_id=r.t AND m.id<=?1 AND m.role='agent' AND m.kind='text'
+   AND m.id>COALESCE((SELECT MAX(x.id) FROM messages x WHERE x.thread_id=r.t AND x.id<=?1
+                      AND NOT (x.role='agent' AND x.kind='text' AND x.author IS r.a
+                               AND (SELECT run_id FROM run_messages WHERE msg_id=x.id) IS r.w)),0)
+ ORDER BY m.id LIMIT 1";
 
 impl Store {
     /// A harness server for a run whose steps show in its thread: thread tools write no activity row there.
@@ -3560,18 +3575,7 @@ impl Store {
     pub fn reply_uid_of(&self, row: i64) -> Result<Option<String>> {
         Ok(self
             .conn
-            .query_row(
-                "SELECT COALESCE(NULLIF(m.uid,''), b.uid) FROM messages m LEFT JOIN sync_msg_uid b ON b.msg_id=m.id,
-                        (SELECT thread_id t, author a, (SELECT run_id FROM run_messages WHERE msg_id=?1) w
-                         FROM messages WHERE id=?1) r
-                 WHERE m.thread_id=r.t AND m.id<=?1 AND m.role='agent' AND m.kind='text'
-                   AND m.id>COALESCE((SELECT MAX(x.id) FROM messages x WHERE x.thread_id=r.t AND x.id<=?1
-                                      AND NOT (x.role='agent' AND x.kind='text' AND x.author IS r.a
-                                               AND (SELECT run_id FROM run_messages WHERE msg_id=x.id) IS r.w)),0)
-                 ORDER BY m.id LIMIT 1",
-                [row],
-                |r| r.get::<_, Option<String>>(0),
-            )
+            .query_row(REPLY_UID_OF, [row], |r| r.get::<_, Option<String>>(0))
             .optional()?
             .flatten())
     }
@@ -6326,6 +6330,125 @@ mod tests {
         told.sort();
         logged.sort();
         assert_eq!(told, logged);
+    }
+
+    /// The plan SQLite picks for `sql`, one detail line per step, every parameter null.
+    fn plan(s: &Store, sql: &str) -> String {
+        let mut st = s
+            .conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap();
+        let args = vec![rusqlite::types::Value::Null; st.parameter_count()];
+        st.query_map(rusqlite::params_from_iter(args), |r| r.get::<_, String>(3))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Trigger `name`'s condition as a query of its own, each `NEW.<column>` a parameter: what the trigger reads per row.
+    fn trigger_when(s: &Store, name: &str) -> String {
+        let sql: String = s
+            .conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?1",
+                [name],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let when = sql.split_once("\nWHEN ").unwrap().1;
+        let when = when.split_once("\nBEGIN").unwrap().0;
+        format!("SELECT {}", when.replace("NEW.", ":new_"))
+    }
+
+    /// Steps SQLite runs for `f` (its progress handler counts them): what the statements cost, not the clock.
+    fn steps<T>(s: &mut Store, f: impl FnOnce(&Store) -> T) -> (u64, T) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let n = std::sync::Arc::new(AtomicU64::new(0));
+        let counted = n.clone();
+        s.conn
+            .progress_handler(
+                1,
+                Some(move || {
+                    counted.fetch_add(1, Ordering::Relaxed);
+                    false
+                }),
+            )
+            .unwrap();
+        let out = f(s);
+        s.conn.progress_handler(1, None::<fn() -> bool>).unwrap();
+        (n.load(Ordering::Relaxed), out)
+    }
+
+    /// A store holding `n` run rows of another thread, each logged, as a store some months old holds them.
+    fn with_run_rows(n: i64) -> Store {
+        let s = Store::memory_db().unwrap();
+        let other = s.create_thread("other", "claude", None).unwrap();
+        s.conn
+            .execute_batch(&format!(
+                "WITH RECURSIVE k(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM k WHERE i<{n})
+                 INSERT INTO messages(thread_id,role,kind,body,created_at,uid)
+                 SELECT {other},'agent','step','{{}}',1,lower(hex(randomblob(16))) FROM k;
+                 INSERT INTO run_messages(run_id,thread_id,msg_id)
+                 SELECT 'old-'||(id/50),thread_id,id FROM messages WHERE thread_id={other};"
+            ))
+            .unwrap();
+        s
+    }
+
+    /// Every statement that finds a row's run by the row's id finds it through `run_messages_msg`. With no index on
+    /// `msg_id` each such lookup read the whole table: once per streamed piece in the binding trigger, once per piece of
+    /// the reply in `reply_uid_of`, twice per piece in the sweep's fold.
+    #[test]
+    fn a_rows_run_is_found_through_an_index_on_its_id() {
+        let s = Store::memory_db().unwrap();
+        let by_id = "USING COVERING INDEX run_messages_msg (msg_id=?)";
+        for (what, sql, lookups) in [
+            (
+                "the binding trigger",
+                trigger_when(&s, "run_messages_msg_uid"),
+                1,
+            ),
+            ("reply_uid_of", REPLY_UID_OF.to_string(), 2),
+            ("the sweep's fold", ENDED_PIECES.to_string(), 2),
+        ] {
+            let p = plan(&s, &sql);
+            assert_eq!(p.matches(by_id).count(), lookups, "{what}:\n{p}");
+            assert!(
+                !p.contains("SCAN r\n") && !p.ends_with("SCAN r"),
+                "{what}:\n{p}"
+            );
+        }
+        // Control: the same read of a plan with the index gone says SCAN, so the checks above can fail.
+        s.conn.execute_batch("DROP INDEX run_messages_msg").unwrap();
+        let p = plan(&s, ENDED_PIECES);
+        assert!(p.contains("SCAN r"), "{p}");
+    }
+
+    /// Writing a batch of a streamed reply, and finding the uid a watcher is told for it, cost the same steps in a store
+    /// holding 1,000 run rows of other threads as in one holding 50,000.
+    #[test]
+    fn a_streamed_batch_and_its_uid_cost_the_same_however_many_runs_the_store_holds() {
+        let cost = |n: i64| {
+            let mut s = with_run_rows(n);
+            let t = s.create_thread("t", "claude", None).unwrap();
+            s.add_message(t, "user", "text", "fix it").unwrap();
+            let words: Vec<String> = ["Looking ", "at ", "the ", "lockfile."]
+                .map(String::from)
+                .into();
+            s.add_run_text_events("run-1", t, &words).unwrap();
+            let (write, ids) = steps(&mut s, |s| {
+                s.add_run_text_events("run-1", t, &words).unwrap()
+            });
+            let (find, uid) = steps(&mut s, |s| s.reply_uid_of(*ids.last().unwrap()).unwrap());
+            assert!(uid.is_some());
+            (write, find)
+        };
+        let (small, large) = (cost(1_000), cost(50_000));
+        assert_eq!(
+            small, large,
+            "(write, find) steps over 1,000 run rows, then over 50,000"
+        );
     }
 
     /// Message ids are one sequence for every thread, so a reply's rows may have another thread's between them. The fold
