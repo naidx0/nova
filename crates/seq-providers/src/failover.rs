@@ -1776,7 +1776,7 @@ mod keep_tests {
         assert!(probe.closed.load(Ordering::SeqCst));
     }
 
-    /// The review of #122: Claude had said half a sentence when its limit moved the turn to Codex. Codex's words start a
+    /// Claude had said half a sentence when its limit moved the turn to Codex. Codex's words start a
     /// paragraph of their own in the text the drive returns and in what it sends, never glued on ("...the configSure").
     #[tokio::test]
     async fn the_next_agents_words_after_a_failover_start_a_paragraph_of_their_own() {

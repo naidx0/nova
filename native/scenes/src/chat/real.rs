@@ -4387,7 +4387,7 @@ mod tests {
         pages_are_the_whole_thread(&api, t);
     }
 
-    /// The review of #122: a turn that moved to another agent mid-sentence reads back from the store with the next
+    /// A turn that moved to another agent mid-sentence reads back from the store with the next
     /// agent's words apart: a paragraph of their own in a reply, a line of their own in a Pilot's chat. Rows stored
     /// before the run sent a break before them read the same.
     #[gpui::test]

@@ -2172,7 +2172,7 @@ mod tests {
         l
     }
 
-    /// The review of #122: each text block streams on its own and is matched with its own whole line. The person reads
+    /// Each text block streams on its own and is matched with its own whole line. The person reads
     /// every word once; a whole line that differs from what streamed adds only what follows the point where they part,
     /// never the block again.
     #[test]
@@ -2254,7 +2254,7 @@ mod tests {
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
-    /// The review of #122: a sub agent's partial messages arriving while the parent's message streams never show, and
+    /// A sub agent's partial messages arriving while the parent's message streams never show, and
     /// never take the parent's place: the parent's words keep coming and its whole line still adds nothing.
     #[test]
     fn a_sub_agents_partial_messages_never_show_while_the_parent_streams() {
@@ -2294,7 +2294,7 @@ mod tests {
         assert_eq!(texts(&got), ["The parent ", "keeps talking."], "{got:?}");
     }
 
-    /// The review of #122: an empty text delta is no event.
+    /// An empty text delta is no event.
     #[test]
     fn an_empty_text_delta_is_no_event() {
         let pending = Mutex::new(HashMap::new());
@@ -2349,7 +2349,7 @@ mod tests {
         assert_eq!(h.take(), None);
     }
 
-    /// The review of #122: each stdout line is parsed once, whatever reads it (the limit sink, the init's servers, the
+    /// Each stdout line is parsed once, whatever reads it (the limit sink, the init's servers, the
     /// mapper), a partial message's too: they come one per token. (Counts this crate's parses.)
     #[test]
     fn a_stdout_line_is_parsed_once() {
@@ -2442,7 +2442,7 @@ mod tests {
         texts(&events).into_iter().map(String::from).collect()
     }
 
-    /// The review of #122: lines that are no event (a block's stop, a whole text block its deltas already showed, a tool
+    /// Lines that are no event (a block's stop, a whole text block its deltas already showed, a tool
     /// call's input as it streams) never hold the reply's words past their window. fake-claude thinks, streams the
     /// reply, then a tool call's input for 600 ms with no gap: the words reach the run long before the tool call.
     #[tokio::test]

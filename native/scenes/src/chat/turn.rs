@@ -4096,7 +4096,7 @@ mod tests {
         assert!(cx.debug_bounds("composer-failover").is_none(), "the next turn takes it down");
     }
 
-    /// The review of #122: Claude had said half a sentence when its limit moved the turn to Codex. In the live chat Codex's
+    /// Claude had said half a sentence when its limit moved the turn to Codex. In the live chat Codex's
     /// words start a line of their own, never glued on ("...the configSure, I'll..."), whether or not the run sent a
     /// paragraph break before them.
     #[gpui::test]
@@ -4431,7 +4431,7 @@ mod tests {
         assert_eq!(first["delta"].as_str(), Some(long.as_str()), "the reply's words show as they arrived, merged, never dripped");
     }
 
-    /// The review of #122: Codex, ACP and Pi send a text event per token, and with the pacer gone each was a wake of its
+    /// Codex, ACP and Pi send a text event per token, and with the pacer gone each was a wake of its
     /// own (a copy of the growing text, a splice, a notify). A wake that showed only text now waits one frame before it
     /// takes more: 500 one-token events arriving faster than a frame show in far fewer wakes, in order and whole. The
     /// first event shows with no wait, and the end as soon as it comes.
