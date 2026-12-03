@@ -402,7 +402,7 @@ mod tests {
         assert!((end - full).abs() < 1.0, "open at 300 ms: {end}");
     }
 
-    /// Full autonomy shows no guardrail: while Pilots decide the Controls card draws no Guardrails row; with the switch
+    /// Full access shows no guardrail: while Pilots decide the Controls card draws no Guardrails row; with the switch
     /// off it draws it again, and the saved set was kept.
     #[gpui::test]
     fn the_guardrails_show_only_while_pilots_do_not_decide(cx: &mut TestAppContext) {
