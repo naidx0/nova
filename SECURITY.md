@@ -31,4 +31,6 @@ What it costs: whoever can sign in to the GitHub account, or holds its sign-in o
 reads memory and runs agents on the others, with no click, until it is removed and the app's access is revoked on
 GitHub. Hostile code holding the sign-in can list a new key; nothing short of a yes tells it from a new laptop. The
 defence is the line with Remove on every computer. Whoever holds the sign-in can also clear the account's list of
-removals.
+removals. A removed computer keeps the sign-in until the app's access is revoked on GitHub, and with it can also mark
+its own removal answered or write a removal of another computer: `yes` is a plain field anyone on the account can
+write.

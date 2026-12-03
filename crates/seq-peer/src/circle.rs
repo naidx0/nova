@@ -337,6 +337,58 @@ impl Circle {
         self.removers.contains_key(key)
     }
 
+    /// The entries (hashes, sorted) that make `key` a member now: its adds that count and that no counted removal saw
+    /// (the founding entry for its founder). Empty for a key that is not a member.
+    pub fn adds_of(&self, key: &KeyId) -> Vec<String> {
+        let mut v = self.adds.get(key).cloned().unwrap_or_default();
+        v.sort();
+        v
+    }
+
+    /// The entries (hashes, sorted) that added `key` and that the newest removal of it `by` signed took out, without
+    /// those an earlier removal of it by `by` saw: what that removal alone took out. An add made after it is not among
+    /// them; each removal after an add that came since names a new one. Empty when `by` signed no removal of `key`.
+    pub fn taken_by(&self, by: &KeyId, key: &KeyId) -> Vec<String> {
+        let adds_under = |h: &str| {
+            let (mut seen, mut todo) = (HashSet::new(), vec![h]);
+            while let Some(h) = todo.pop() {
+                if let Some((_, e)) = self.parsed.get(h).filter(|_| seen.insert(h)) {
+                    todo.extend(e.parents.iter().map(String::as_str));
+                }
+            }
+            (seen.into_iter())
+                .filter(|h| {
+                    self.parsed.get(*h).is_some_and(|(s, e)| match &e.op {
+                        CircleOp::Add { key: k, .. } => k == key,
+                        CircleOp::Found { .. } => s == key,
+                        _ => false,
+                    })
+                })
+                .map(String::from)
+                .collect::<HashSet<String>>()
+        };
+        // The newest by its signer's own clock (one computer's times, each entry signed after the last).
+        let mut removals: Vec<(i64, &str)> = (self.parsed.iter())
+            .filter(|(_, (s, e))| {
+                s == by && matches!(&e.op, CircleOp::Remove { key: k, .. } if k == key)
+            })
+            .map(|(h, (_, e))| (e.at, h.as_str()))
+            .collect();
+        removals.sort();
+        let Some((_, newest)) = removals.pop() else {
+            return vec![];
+        };
+        let before: HashSet<String> = removals.iter().flat_map(|(_, h)| adds_under(h)).collect();
+        let mut v: Vec<String> = adds_under(newest).difference(&before).cloned().collect();
+        v.sort();
+        v
+    }
+
+    /// Whether the entry with this hash is in the circle.
+    pub fn holds(&self, hash: &str) -> bool {
+        self.parsed.contains_key(hash)
+    }
+
     /// Enrol a paper recovery key (signed by `by`, a computer member); it replaces any earlier one. False only when it
     /// is the one paper key already (so any `Ok` means no other enrolment stands); `Clash` when the key is a computer
     /// of the circle or the enrolment did not count. Its parents: one add

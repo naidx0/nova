@@ -750,8 +750,10 @@ impl Machine {
         self.approve_join_by_person(request, yes, None, now)
     }
 
-    /// The person's own answer to an ask, as [`Machine::approve_join_as`]: a yes also answers the asker's removals on
-    /// the person's account list (`github_link`), which the account's own yeses never do.
+    /// The person's own answer to an ask, as [`Machine::approve_join_as`]: a yes to an ask to link as one of their
+    /// computers also answers the asker's removals made before it on the person's account list (`github_link`), which
+    /// the account's own yeses never do. A yes to any other ask (a friend, a chat, a team, a server over SSH) answers
+    /// none.
     pub fn approve_join_by_person(
         &mut self,
         request: &str,
@@ -759,12 +761,21 @@ impl Machine {
         mode: Option<Mode>,
         now: i64,
     ) -> R<()> {
+        let computer = |t: &Option<Target>| {
+            matches!(
+                t,
+                Some(Target::Device {
+                    kind: DeviceKind::Computer,
+                    ..
+                })
+            )
+        };
         let key = (self.book.pending().iter())
-            .find(|r| r.id == request)
+            .find(|r| r.id == request && computer(&r.target))
             .map(|r| r.key);
         self.approve_join_as(request, yes, mode, now)?;
         if let Some(k) = key.filter(|_| yes) {
-            super::github_link::note_yes(self, k, now);
+            super::github_link::note_yes(self, k);
         }
         Ok(())
     }

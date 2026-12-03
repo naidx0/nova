@@ -1850,13 +1850,13 @@ impl Machine {
 
     pub(crate) fn save_devices(&mut self) -> R<()> {
         let links = self.social.devices().to_vec();
-        self.dev
-            .removed
-            .retain(|k| !links.iter().any(|d| d.key == *k));
+        // A removed computer linked here again as one of the person's computers (only the person's yes does it) is no
+        // longer removed; one linked as a server over SSH still is.
+        (self.dev.removed)
+            .retain(|k| !(links.iter()).any(|d| d.key == *k && d.kind == DeviceKind::Computer));
         let removed = self.dev.removed.clone();
         let keys = self.social.device_keys();
         self.dev.ended.retain(|(k, _)| !keys.contains(k));
-        let ended = self.dev.ended.clone();
         // Only a link with another of the person's computers ends it (made by a yes: one removed links no other way);
         // a server linked over SSH is no such link.
         if links.iter().any(|d| d.kind == DeviceKind::Computer) {
@@ -1865,6 +1865,7 @@ impl Machine {
             let me = self.key();
             self.dev.ended.retain(|(k, _)| *k != me);
         }
+        let ended = self.dev.ended.clone();
         let again = self.dev.again;
         let addrs = self.linked_addrs();
         let parting = self.dev.parting.clone();
@@ -2453,7 +2454,7 @@ impl Machine {
     pub fn confirm_pairing_by_person(&mut self, key: &str, yes: bool, now: i64) -> R<()> {
         self.confirm_pairing(key, yes, now)?;
         if let Some(k) = KeyId::from_hex(key).filter(|_| yes) {
-            super::github_link::note_yes(self, k, now);
+            super::github_link::note_yes(self, k);
         }
         Ok(())
     }
@@ -5851,7 +5852,8 @@ mod tests {
     }
 
     /// A removed computer stays out when it links a server over SSH: only a link with another of the person's computers,
-    /// which only a yes makes for it, ends it. That link also ends the row of a removal that named no computer.
+    /// which only a yes makes for it, ends it. That link also ends the row of a removal that named no computer, in the
+    /// store too.
     #[test]
     fn a_removed_computer_stays_out_when_it_links_a_server() {
         let net = MemNetwork::new();
@@ -5884,6 +5886,10 @@ mod tests {
         t.m[1].save_devices().unwrap();
         assert_eq!(t.m[1].rejoin(), None, "a link with Home PC ends it");
         assert_eq!(rows(&t.m[1]), vec![], "and the row that named no computer");
+        // The store says the same: the row is not back after a restart.
+        let now = t.now;
+        restart(&mut t.m[1], &net, now);
+        assert_eq!(rows(&t.m[1]), vec![], "the row came back after a restart");
     }
 
     /// An ask to link again the store did not keep changes nothing: the error comes back and the computer is still

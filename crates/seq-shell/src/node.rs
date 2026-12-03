@@ -125,7 +125,7 @@ pub fn link_step(
     }
     if let (Some(key), Some(a)) = (l.confirming.clone(), answer) {
         let yes = a.trim().eq_ignore_ascii_case("yes");
-        m.confirm_pairing(&key, yes, now)?;
+        m.confirm_pairing_by_person(&key, yes, now)?;
         let _ = writeln!(out, "{}", if yes { "Linked." } else { "Not linked." });
         l.confirming = None;
         l.said_linked = yes;
