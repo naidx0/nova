@@ -238,7 +238,7 @@ pub fn poll_once(
     }
 }
 
-const EXPIRED: &str = "The sign-in code expired. Start again.";
+pub const EXPIRED: &str = "The sign-in code expired. Start again.";
 pub const CANCELLED: &str = "The sign-in was cancelled.";
 
 /// Polls until the person approves (the session is then saved), denies, the code expires, or `cancel` is set.
