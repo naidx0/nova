@@ -614,7 +614,7 @@ fn the_card_stays_while_a_menu_it_opened_is_open(cx: &mut TestAppContext) {
     vcx.simulate_mouse_move(gpui::point(px(300.), px(400.)), None, Modifiers::none());
     walk(vcx);
     assert!(lifted(), "the menu it opened holds the card");
-    vcx.update(|w, cx| nova_kit::overlays::close(w, cx));
+    vcx.update(nova_kit::overlays::close);
     walk(vcx);
     assert!(!vcx.update(|_, cx| nova_kit::overlays::is_open(crate::pages::surfaces::panels::MENU, cx)), "control: the menu is shut");
     assert_eq!(lift(), (0.0, Vec::new()), "shut, the card settles");
