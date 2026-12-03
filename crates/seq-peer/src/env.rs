@@ -327,6 +327,8 @@ impl Endpoint {
         id: u64,
         start: Result<Value, Refusal>,
     ) -> Result<(), TransportError> {
+        // A watch under an id served already replaces it, refused or not.
+        self.served.remove(&(from, id));
         let frame = match start {
             Ok(_) if self.served.len() >= WATCHES_MAX => Frame::Refused {
                 id,
@@ -1212,5 +1214,24 @@ mod tests {
             "the stop got there once the link came back"
         );
         assert!(!b.serves(ka, id));
+    }
+
+    /// A watch asked under an id served already (the watcher restarted) and refused: the old watch under that id is
+    /// served no more either. Control: one under a new id that is refused leaves the served one alone.
+    #[test]
+    fn a_refused_watch_under_an_id_served_is_served_no_more() {
+        let hub = MemHub::new(64);
+        let (ka, kb) = (key(1), key(2));
+        let (_ta, mut tb) = (hub.connect(ka), hub.connect(kb));
+        let mut b = Endpoint::new();
+        b.start(&mut tb, ka, 1, Ok(json!({}))).unwrap();
+        let no = || Err(Refusal::new("not_found", "No such thread."));
+        b.start(&mut tb, ka, 2, no()).unwrap();
+        assert!(b.serves(ka, 1), "control: another id's refusal leaves it");
+        b.start(&mut tb, ka, 1, no()).unwrap();
+        assert!(
+            !b.serves(ka, 1),
+            "the refused watch under its id is not served"
+        );
     }
 }
