@@ -773,6 +773,20 @@ fn hovering_the_column_opens_the_panels_card_beside_it_covering_no_icon(cx: &mut
     assert!(at(vcx, "side-list").is_none() && at(vcx, "side-rail").is_some(), "away, the card goes and the column stands");
 }
 
+/// At the smallest window the column's card still stands beside the column, over the chat and never over an icon.
+#[gpui::test]
+fn at_the_smallest_window_the_columns_card_covers_the_chat_never_an_icon(cx: &mut TestAppContext) {
+    let vcx = scene(cx, "ob-min-hover");
+    let (card, column) = (b(vcx, "side-list"), b(vcx, "side-rail"));
+    assert!(lifted() && lit("changes"), "control: the card is held open on Changes");
+    assert!((card.right() - column.left()).abs() < px(0.5), "beside the column, touching it: {card:?} {column:?}");
+    let drawn: Vec<(&str, Bounds<Pixels>)> = ICONS.iter().filter_map(|s| at(vcx, s).map(|i| (*s, i))).collect();
+    assert!(drawn.len() >= 3, "control: the column's icons stand: {drawn:?}");
+    for (s, i) in drawn {
+        assert!(!card.intersects(&i), "{s} stays in sight: {i:?} {card:?}");
+    }
+}
+
 /// The column's card open beside it, each icon takes its own press, as its row does in the full panel: Context opens
 /// the run card, a sub-thread its thread (the sample's have none of their own, so the run card), Changes the Changes
 /// panel. The card stood over the icons, and a press on an icon reached the row under it.

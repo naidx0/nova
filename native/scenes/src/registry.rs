@@ -73,6 +73,15 @@ const OB_MIN_H: f32 = 480.0;
 /// A window too narrow for the run card beside the chat: its rail stands instead.
 const OB_NARROW_W: f32 = 900.0;
 
+/// The sample coding thread with its side panel's card held open on Changes; short of room, beside the column.
+fn column_held() -> Route {
+    crate::chat::stage(crate::chat::Moment::Thread102);
+    let r = crate::pages::surfaces::scene_route("changes");
+    crate::chat::obs::stage(Some(crate::chat::obs::Stage::default()));
+    crate::chat::side_list::hold(Some("changes"));
+    r
+}
+
 /// A coding thread's run card on the sample coding thread: the sample, where it stands, put away
 /// or open, and a held tooltip, staged after `scene_route` (which puts every other coding scene on the defaults).
 macro_rules! ob_scene {
@@ -1303,6 +1312,10 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
+    // The column's card held open on Changes at a window too narrow for the rows, and at the smallest window: beside
+    // the column, touching it, every icon in sight.
+    Scene { id: "ob-narrow-hover", name: "side-panel-narrow-hovered", route: column_held, width: OB_NARROW_W, height: WINDOW_H, flags: SceneFlags { link_card: false }, variants: MAC_LIGHT_DARK },
+    Scene { id: "ob-min-hover", name: "side-panel-min-hovered", route: column_held, width: WINDOW_MIN_W, height: OB_MIN_H, flags: SceneFlags { link_card: false }, variants: MAC_LIGHT_DARK },
     // The side panel at rest: what the run card holds, one plain row each at the thread's right, everything running.
     ob_scene!("ob-side", "side-panel-at-rest", Plain, Side, false, false, None, WINDOW_W, WINDOW_H),
     // At rest with nothing running: no server, no sub-thread at work.
