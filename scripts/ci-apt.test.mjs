@@ -34,7 +34,7 @@ function run(fail = {}, args = ["libdbus-1-dev", "pkg-config"]) {
   const LOG = path.join(dir, "log");
   const env = { PATH: `${bin}:/usr/bin:/bin`, LOG, DIR: dir };
   for (const [verb, v] of Object.entries(fail)) { env[`FAIL_${verb}`] = String(v.times ?? v); if (v.slow) env[`CODE_${verb}`] = "77"; }
-  const r = spawnSync("/bin/sh", [SCRIPT, ...args], { encoding: "utf8", env });
+  const r = spawnSync("/bin/sh", [SCRIPT, ...args], { encoding: "utf8", env, windowsHide: true });
   const log = fs.existsSync(LOG) ? fs.readFileSync(LOG, "utf8").trim().split("\n") : [];
   fs.rmSync(dir, { recursive: true, force: true });
   return { status: r.status, log, stderr: r.stderr };
