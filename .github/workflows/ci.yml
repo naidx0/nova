@@ -203,6 +203,9 @@ jobs:
           cargo nextest run --locked -p seq-shell --no-run
           node scripts/ci-mtimes.mjs stamp target
       - name: cargo test
+        # These run against the runner's real keyring on purpose; every other test run keeps a throwaway store.
+        env:
+          SEQUENCE_TEST_OS_KEYRING: "1"
         run: cargo nextest run --locked -p seq-shell --no-fail-fast -E "$MACOS_TESTS"
       # Only main saves, as above.
       - name: save the target dir
