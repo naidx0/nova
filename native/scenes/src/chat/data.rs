@@ -228,6 +228,10 @@ pub struct Call {
     pub said: Option<SharedString>,
     /// How many more calls in the same words this row stands for (a file read again): its row says how many ran.
     pub again: u32,
+    /// The call failed because Web search's free credits for the month ran out: the sentence that says until when
+    /// ([`limit_words`](nova_data::sequence_core::connectors::limit_words)), which its row draws before the action that
+    /// opens Tools.
+    pub out_of_credits: Option<SharedString>,
 }
 
 /// What a step drove. Steps in a row that drove the same thing fold into one "Used the computer, 3 steps" row.

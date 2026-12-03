@@ -1,0 +1,38 @@
+# web search out of credits: a search the month's free credits stopped says the one sentence with the day under its
+# step ("Firecrawl's free credits are used up until January 1."), and its one action, Web search settings, opens
+# Settings > Tools at the Web search row. At the narrowest window (720) the sentence stays whole and wraps. The fake Claude reports the call
+# failed with Nova's own answer for it (a TOOLFAIL line), as the CLI does when Nova's connector refused it.
+connect claude
+pilot Ada
+coding ada Release notes
+wait composer-column
+wait 1500
+theme light
+click composer-column
+type TOOLFAIL mcp__seqc_web_search__firecrawl_search {"query":"release notes"} Firecrawl's free credits are used up until January 1. So this search did not run. Web search in Settings > Tools has the row.
+send
+wait 6000
+click work-row-1
+wait step-credits-open-tu_toolfail_1_0
+wait 300
+shot 01-step-light
+theme dark
+wait 300
+shot 02-step-dark
+window 720 720
+wait 600
+shot 05-step-narrow-dark
+theme light
+wait 300
+shot 06-step-narrow-light
+theme dark
+window 1404 864
+wait 600
+click step-credits-open-tu_toolfail_1_0
+wait connector-web-search
+wait 600
+shot 03-tools-dark
+theme light
+wait 300
+shot 04-tools-light
+quit

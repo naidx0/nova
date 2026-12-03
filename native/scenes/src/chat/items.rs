@@ -4472,6 +4472,7 @@ fn step_row(
     let command = (coding && s.glyph == "play").then(|| s.text.strip_prefix("Ran ")).flatten().map(|c| SharedString::from(c.to_string()));
     let said = if command.is_some() { Role::MONO } else { STEP_WORDS };
     let (glyph_ink, words_ink) = step_ink(s.failed, &t);
+    let spent = s.call.as_ref().filter(|_| s.failed).and_then(|c| Some((c.id.clone(), c.out_of_credits.clone()?)));
     let glyph = match command {
         Some(_) => nova_kit::controls::state_icon("terminal", STEP_GLYPH, glyph_ink, window, cx),
         None => nova_kit::controls::state_icon(s.glyph, STEP_GLYPH, glyph_ink, window, cx),
@@ -4520,7 +4521,7 @@ fn step_row(
         None => text,
     };
     // A long step (a command, a path) ends with an ellipsis before the meta column.
-    div()
+    let row = div()
         .h(u(WORK_LINE_H))
         .min_w(px(0.))
         .flex()
@@ -4544,12 +4545,27 @@ fn step_row(
             label(format!("\u{00d7}{}", calls(s)), Role::META, t.text3).ml(u(sp_2)).debug_selector(move || sel)
         }))
         .child(div().flex_1())
-        .children(
-            s.meta
-                .clone()
-                .map(|m| label(m, Role::META, t.text3).ml(u(8.))),
-        )
-        .into_any_element()
+        .children(s.meta.clone().filter(|_| spent.is_none()).map(|m| label(m, Role::META, t.text3).ml(u(8.))));
+    match spent {
+        Some((id, said)) => div().flex().flex_col().min_w(px(0.)).child(row).child(credits_end(id, said, &t)).into_any_element(),
+        None => row.into_any_element(),
+    }
+}
+
+/// A step the credits stopped (call `id`), on its own line under the step's words: the sentence that says until when
+/// (`said`, whole, wrapping in a narrow window: the chat column at the narrowest window is narrower than it), then its
+/// one action, a quiet link with the open arrow, to Settings, Tools, where the Web search row offers what ends it.
+fn credits_end(id: SharedString, said: SharedString, t: &Theme) -> Div {
+    let at = id.clone();
+    let words = said.clone();
+    let words = label(said, Role::META, t.text3).whitespace_normal().debug_selector(move || format!("step-credits-words-{words}"));
+    let words = div().min_w(px(0.)).max_w_full().debug_selector(move || format!("step-credits-{at}")).child(words);
+    let open = Button::quiet_text(gpui::ElementId::Name(format!("step-credits-open-{id}").into()), "Web search settings").arrow().on_click(|_, w, cx| {
+        cx.stop_propagation();
+        crate::pages::surfaces::go(nova_shell::Route::SettingsPage("tools".into()), w, cx)
+    });
+    let open = div().flex_none().debug_selector(move || format!("step-credits-open-{id}")).child(open);
+    div().ml(u(STEP_GLYPH + 8.)).mt(u(sp_2)).min_w(px(0.)).flex().flex_wrap().items_center().gap_x(u(sp_7)).child(words).child(open)
 }
 
 /// A row's chevron at its right end, turning down as the row opens.
