@@ -22,7 +22,7 @@ use super::watch::{
 use crate::live::{Stamped, Taps};
 use seq_peer::env::{Answer, Endpoint, Note, Refusal, Serve};
 use seq_peer::id::KeyId;
-use seq_peer::stream::is_boundary;
+use seq_peer::stream::{is_boundary, StreamCursor};
 use seq_peer::transport::{LinkEvent, Transport, Wake};
 use sequence_core::envapi::{self, EnvShell, Here, Roots, ShellApproval};
 use sequence_core::store::ThreadStatus;
@@ -628,7 +628,18 @@ impl Viewing {
         {
             o.retry_at = 0;
             let Some(id) = o.watch else { continue };
-            for (run, so_far) in o.view.going() {
+            let going = o.view.going();
+            if going.is_empty() {
+                // Idle: a cursor of no run says the watch is still wanted, and a computer that restarted and no longer
+                // serves it answers with its end, so it is watched again.
+                let idle = StreamCursor {
+                    run: String::new(),
+                    upto: 0,
+                    resend: false,
+                };
+                let _ = ep.ack(t, id, idle);
+            }
+            for (run, so_far) in going {
                 ended(side, o.copy);
                 for ev in so_far.iter().filter(|e| !ends_run(e)) {
                     emit(side, o.copy, ev);
@@ -1034,11 +1045,15 @@ fn note(
                 sh.watch = None;
                 sh.retry_at = at;
             }
+            // A thread's watch ended (the computer watched restarted, or let it go): what it showed live ends on
+            // screen, and the watch starts again.
+            let mut changed = false;
             for o in view.threads.values_mut().filter(|o| o.watch == Some(id)) {
                 o.watch = None;
                 o.retry_at = at;
+                changed |= o.drop_live(side);
             }
-            false
+            changed
         }
         Note::Link(LinkEvent::PeerUp(k)) => {
             for f in (host.shells.iter_mut()).filter(|((w, _), _)| *w == k) {

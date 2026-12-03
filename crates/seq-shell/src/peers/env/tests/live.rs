@@ -511,3 +511,104 @@ async fn a_computer_removed_here_mid_turn_streams_nothing_more_to_this_window() 
     drop(tx);
     run.await.unwrap().unwrap();
 }
+
+/// `p` restarts as the other computers see it: its channel opens again and serves none of the watches it served. The
+/// link to it drops and comes back after ([`MemNetwork::cut`], [`MemNetwork::mend`]): touching its machine would
+/// redial a link cut before.
+fn restart(p: &Pc) {
+    (p.peers.with(|m| m.set_tap(Arc::default()))).unwrap();
+}
+
+/// The studio restarts while its thread is open here and idle (back, it serves none of the watches it served, and the
+/// link drops and comes back): the laptop finds out its watch is gone and watches again, so the studio's next turn
+/// streams here. Controls: the studio served the laptop's watch before the restart, and none after it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_computer_that_restarts_while_its_thread_is_open_here_and_idle_is_watched_again() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let lw = window_of(&here);
+    let lc = copy_of(&laptop, &uid);
+    let _held = here.watch_thread(lc);
+    until("control: the studio serves the laptop's watch", || {
+        there.watched.load(SeqCst) == 1
+    })
+    .await;
+
+    restart(&studio);
+    until("control: the studio restarted and serves no watch", || {
+        there.watched.load(SeqCst) == 0
+    })
+    .await;
+    net.cut(laptop.key, studio.key);
+    assert!(net.mend(laptop.key, studio.key));
+    until("the laptop watches the studio's thread again", || {
+        there.watched.load(SeqCst) == 1
+    })
+    .await;
+    let (tx, rx) = mpsc::channel(16);
+    let run = live.pump(t, "claude".into(), rx, |_| true, |_| {});
+    tx.send(text("After the restart.")).await.unwrap();
+    until("the studio's next turn streams here", || {
+        lw.text(lc) == "After the restart."
+    })
+    .await;
+    tx.send(end()).await.unwrap();
+    drop(tx);
+    run.await.unwrap().unwrap();
+}
+
+/// The studio restarts mid-turn while its thread is open here, and the turn does not survive the restart (it ends with
+/// nothing of it reaching the laptop, and a watch that starts after it never carries it): back, what the window showed
+/// of the turn ends, the window reads the thread as stored, and the thread is watched again. Controls: the window showed
+/// the turn's first words before the restart; the studio served no watch after it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_going_when_its_computer_restarts_ends_on_screen_here() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let lw = window_of(&here);
+    let lc = copy_of(&laptop, &uid);
+    let _held = here.watch_thread(lc);
+    until("the studio serves the laptop's watch", || {
+        there.watched.load(SeqCst) == 1
+    })
+    .await;
+    let (tx, rx) = mpsc::channel(16);
+    let run = live.pump(t, "claude".into(), rx, |_| true, |_| {});
+    tx.send(text("Reading ")).await.unwrap();
+    until("control: the window shows the turn's first words", || {
+        lw.text(lc) == "Reading "
+    })
+    .await;
+
+    restart(&studio);
+    until("control: the studio restarted and serves no watch", || {
+        there.watched.load(SeqCst) == 0
+    })
+    .await;
+    tx.send(end()).await.unwrap();
+    drop(tx);
+    run.await.unwrap().unwrap();
+    net.cut(laptop.key, studio.key);
+    assert!(net.mend(laptop.key, studio.key));
+    until("the laptop watches the studio's thread again", || {
+        there.watched.load(SeqCst) == 1
+    })
+    .await;
+    let heard: Vec<AgentEvent> = lw.of(lc).into_iter().map(|(_, e)| e).collect();
+    assert!(
+        lw.ended(lc),
+        "the turn the restart lost ends on screen: {heard:?}"
+    );
+}
