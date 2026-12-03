@@ -1,0 +1,64 @@
+# autonomy: Full access never asks, Ask first asks. With Home's "Pilots decide" off, Ada (Full access, her own
+# permission) pushes with no card and Bo (Ask first) is asked; Ada's page shows no "Always ask before", Bo's does, and
+# Main's settings show the guardrails only once the switch is off. With nothing waiting, Home's switch stays where it is
+# on and off.
+connect claude
+pilot Ada
+pilot Bo ask_first
+wait 1500
+theme light
+open home
+wait home-autonomy
+wait 300
+shot 01-home-pilots-decide-light
+theme dark
+wait 300
+shot 02-home-pilots-decide-dark
+open settings:workspaces/main
+wait ws-detail
+theme light
+wait 300
+shot 03-main-no-guardrails-light
+key escape
+wait 500
+open home
+wait home-autonomy
+click home-autonomy
+wait 800
+shot 03b-home-switch-off-light
+theme dark
+wait 300
+shot 03c-home-switch-off-dark
+work ada Push the branch | ASK Bash git push origin main
+work bo Push the branch | ASK Bash git push origin main
+wait sb-working
+wait 4000
+open home
+wait home-needs
+theme light
+wait 300
+shot 04-home-needs-light
+theme dark
+wait 300
+shot 05-home-needs-dark
+open settings:pilots/ada
+wait 1500
+theme light
+wait 300
+shot 06-ada-full-access-light
+theme dark
+wait 300
+shot 07-ada-full-access-dark
+open settings:pilots/bo
+wait 1500
+theme light
+wait 300
+shot 08-bo-ask-first-light
+open settings:workspaces/main
+wait ws-guardrails
+wait 300
+shot 09-main-guardrails-light
+theme dark
+wait 300
+shot 10-main-guardrails-dark
+quit

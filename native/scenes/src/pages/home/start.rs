@@ -301,9 +301,11 @@ mod tests {
     }
 
     /// The Autonomy switch at the Needs you head's right reads on only on "Full access"; off sets
-    /// "Ask first" (Read only shows as off and the switch never sets it); spending and installs ask either way.
+    /// "Ask first" (Read only shows as off and the switch never sets it). Changed contract (full autonomy never asks):
+    /// the switch used to turn the spend and install guardrails on with every flip; it now leaves the person's
+    /// guardrails as they set them.
     #[gpui::test]
-    fn the_autonomy_switch_sets_every_pilots_default_and_keeps_spend_and_install_asking(cx: &mut TestAppContext) {
+    fn the_autonomy_switch_sets_every_pilots_default_and_leaves_the_guardrails(cx: &mut TestAppContext) {
         cx.update(|cx| {
             nova_kit::theme::init(cx);
             nova_kit::controls::text_area::bind_keys(cx);
@@ -326,10 +328,15 @@ mod tests {
         };
         let (on, ..) = read(vcx);
         assert!(on, "control: the sample starts on Full access");
+        vcx.update(|w, cx| super::super::update(w, cx, |s| for word in ["spend", "install"] {
+            s.toggle_guardrail(super::super::real::GUARD_WORDS.iter().position(|x| *x == word).unwrap(), false);
+        }));
+        vcx.run_until_parked();
+        assert_eq!(read(vcx), (true, "Full access", false, false), "control: both guardrails off");
         flip(vcx);
-        assert_eq!(read(vcx), (false, "Ask first", true, true), "off is Ask first; spend and install ask");
+        assert_eq!(read(vcx), (false, "Ask first", false, false), "off is Ask first; the guardrails stay off");
         flip(vcx);
-        assert_eq!(read(vcx), (true, "Full access", true, true), "on is Full access; spend and install still ask");
+        assert_eq!(read(vcx), (true, "Full access", false, false), "on is Full access; nothing turned on asks");
         vcx.update(|w, cx| super::super::update(w, cx, |s| s.pick("permissions", 3)));
         vcx.run_until_parked();
         assert!(!read(vcx).0, "Read only shows as off");
@@ -345,11 +352,11 @@ mod tests {
     }
 
     /// An Autonomy tag on Needs you did not say what it meant. The switch says what it does: "Pilots decide", and on hover that Pilots answer their
-    /// own approvals while spending and installs still ask. On with nothing waiting, Home says what still asks; off, it
-    /// says nothing.
+    /// own approvals and never stop to ask. On with nothing waiting, Home says they act on their own and keeps the switch beside
+    /// it (nothing ever waits under full autonomy, so the deck's switch never shows); off, it says nothing.
     #[test]
     fn the_pilots_decide_switch_says_what_it_does() {
-        use super::super::waiting::{PILOTS_DECIDE, PILOTS_DECIDE_EMPTY, PILOTS_DECIDE_TIP};
+        use super::super::waiting::{PILOTS_DECIDE, PILOTS_DECIDE_EMPTY, PILOTS_DECIDE_OFF, PILOTS_DECIDE_TIP};
         let rec = std::sync::Arc::new(Drawn::default());
         let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, rec.clone());
         app.update(|cx| {
@@ -381,10 +388,14 @@ mod tests {
             });
         };
         redraw(vcx, &|s| s.waiting.clear());
-        assert!(vcx.debug_bounds("home-deck").is_none() && vcx.debug_bounds("home-pilots-decide-empty").is_some(), "on with nothing waiting: what still asks");
+        assert!(vcx.debug_bounds("home-deck").is_none() && vcx.debug_bounds("home-pilots-decide-empty").is_some(), "on with nothing waiting: Pilots act on their own");
+        let on_at = vcx.debug_bounds("home-autonomy").expect("and the switch is still there to turn it off");
         assert!(drawn(&rec, PILOTS_DECIDE_EMPTY), "in its words");
         redraw(vcx, &|s| s.set_autonomy(false));
-        assert!(vcx.debug_bounds("home-pilots-decide-empty").is_none(), "off: Home says nothing there");
+        assert!(vcx.debug_bounds("home-pilots-decide-empty").is_none(), "off: it no longer says Pilots act on their own");
+        let off_at = vcx.debug_bounds("home-autonomy").expect("off with nothing waiting, the switch is still there to turn it on");
+        assert_eq!(on_at, off_at, "and it stays where it was");
+        assert!(drawn(&rec, PILOTS_DECIDE_OFF), "off, in its words");
     }
 
     /// Deck slice 4: the keys belong to the focused card only; a Y typed in Home's box types a letter and decides nothing.

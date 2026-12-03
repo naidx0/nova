@@ -67,7 +67,8 @@ pub const CAP_MIN: f32 = 50.0;
 pub const CAP_MAX: f32 = 1000.0;
 
 /// The guardrails 405 shows as chips (GAPS `guardrails_get/set`).
-/// The few actions that still ask in Full access once the person turns them on (B15); all off by default.
+/// The few actions a Pilot that is not on Full access asks before once the person turns them on (B15); all off by
+/// default. Full access never asks, and they are not shown while Pilots decide.
 pub const GUARDRAILS: [(&str, &str); 5] = [
     ("Ask before sending messages", "mail"),
     ("Ask before spending money", "card"),
@@ -243,15 +244,10 @@ impl HomeState {
     }
 
     /// Sets the switch on the one store it reads (`pilot_defaults.permission`): on is Full access, off is Ask
-    /// first, never Read only. Spending and installs ask either way, so both of those guardrails turn on.
+    /// first, never Read only. The guardrails are the person's own list and stay as they set them.
     pub fn set_autonomy(&mut self, on: bool) {
         if let Some(k) = SELECTS.iter().position(|(id, _)| *id == "permissions") {
             self.picks[k] = if on { 0 } else { crate::pages::settings::data::PILOT_PERMISSION_NAMES.iter().position(|n| *n == crate::pages::settings::data::ASK_FIRST_WORD).unwrap() };
-        }
-        for w in ["spend", "install"] {
-            if let Some(i) = real::GUARD_WORDS.iter().position(|g| *g == w) {
-                self.guardrails[i] = true;
-            }
         }
     }
 
@@ -453,10 +449,8 @@ pub fn change(what: real::Setting, window: &mut Window, cx: &mut App, f: impl Fn
     window.refresh();
 }
 
-/// Home's Autonomy switch turned `on`: the guardrails save first, then the default mode (each save reloads from the
-/// store, so each applies the switch again).
+/// Home's Autonomy switch turned `on`: it saves the default mode only.
 pub fn set_autonomy(on: bool, window: &mut Window, cx: &mut App) {
-    change(real::Setting::Guardrails, window, cx, |s| s.set_autonomy(on));
     change(real::Setting::Pick("permissions"), window, cx, |s| s.set_autonomy(on));
 }
 
