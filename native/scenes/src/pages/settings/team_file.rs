@@ -39,8 +39,8 @@ pub fn renamed(from: &str) -> String {
 }
 
 /// A tool or skill this profile does not have, with the Pilot it was for.
-pub fn left_out(pilot: &str, what: &str) -> String {
-    format!("{pilot}: {what}")
+pub fn left_out(name: &str, what: &str) -> String {
+    format!("{name}: {what}")
 }
 
 /// A channel's Pilots by the names they get.
