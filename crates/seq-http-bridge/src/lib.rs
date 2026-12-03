@@ -223,6 +223,10 @@ fn param(h: &str, name: &str) -> Option<String> {
     }
 }
 
+/// What [`Bridge::send`] fails with on a 402 and a 429, so a caller can answer either in its own words.
+pub const PAYMENT_REQUIRED: &str = "the server answered HTTP 402";
+pub const TOO_MANY_REQUESTS: &str = "the server answered HTTP 429";
+
 /// One connector's HTTP session: the client, its headers, the server's session id and its last 401 challenge.
 pub struct Bridge {
     client: reqwest::Client,
@@ -346,6 +350,11 @@ impl Bridge {
                 "{at} had a problem on its side (HTTP {})",
                 status.as_u16()
             ));
+        }
+        match status {
+            reqwest::StatusCode::PAYMENT_REQUIRED => return Err(PAYMENT_REQUIRED.into()),
+            reqwest::StatusCode::TOO_MANY_REQUESTS => return Err(TOO_MANY_REQUESTS.into()),
+            _ => {}
         }
         if !status.is_success() {
             return Err(format!("the server answered HTTP {}", status.as_u16()));

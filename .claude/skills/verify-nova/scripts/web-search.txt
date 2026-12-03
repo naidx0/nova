@@ -1,0 +1,15 @@
+# web search: the Web search row on Settings > Tools before it is connected, found by its name, light and dark.
+# Connect is not clicked: it would start the real service's browser sign-in (see features/tools.md, Gotchas).
+wait 1500
+theme light
+open settings:tools
+wait tools-connectors
+click search-tools
+type web
+wait connector-web-search-note
+wait 300
+shot 01-web-search-light
+theme dark
+wait 300
+shot 02-web-search-dark
+quit

@@ -55,6 +55,8 @@ pub const LOGOS: &[&str] = &[
     "github",
     "linear",
     "supermemory",
+    // The Web search row is a service, not a vendor's product: its mark is the globe.
+    "web-search",
     "x",
     "postgres",
     "docker",

@@ -85,13 +85,21 @@ impl mcp::Fetch for Fake {
 }
 
 fn start(f: &Fake, url: &str, prm: Option<&str>) -> Result<mcp::Pending, String> {
-    let p = mcp::start(f, "c-linear", url, prm, Some("read write"), Some("cid"));
+    let p = mcp::start(
+        f,
+        "c-linear",
+        url,
+        prm,
+        Some("read write"),
+        Some("cid"),
+        None,
+    );
     p.map_err(|e| e.to_string())
 }
 
 /// A start with no client id: registration runs (the `registration_endpoint` the `docs` name).
 fn start_no_client(f: &Fake, url: &str, prm: Option<&str>) -> Result<mcp::Pending, String> {
-    mcp::start(f, "c-linear", url, prm, Some("read write"), None).map_err(|e| e.to_string())
+    mcp::start(f, "c-linear", url, prm, Some("read write"), None, None).map_err(|e| e.to_string())
 }
 
 /// The percent-decoded value of `k` in a URL's query or in a form.
@@ -337,8 +345,9 @@ fn plant_refresh(store: &MemStore, issuer: &str) {
 /// A refresh and its commit step, as the caller runs them (the read and the commit under its store lock).
 fn refresh(f: &dyn mcp::Fetch, store: &dyn seq_vault::Store) -> Result<(), String> {
     let item = mcp::load(store, "c-linear");
-    let r = item
-        .and_then(|k| mcp::refresh(f, k, "c-linear", URL, Some(PRM)).and_then(|c| c.run(store)));
+    let r = item.and_then(|k| {
+        mcp::refresh(f, k, "c-linear", URL, Some(PRM), None).and_then(|c| c.run(store))
+    });
     r.map_err(|e| e.to_string())
 }
 
@@ -468,7 +477,7 @@ fn a_refresh_is_refused_off_the_checked_metadata_and_a_refusal_deletes_the_refre
     let token = json!({"access_token": MARK, "token_type": "mac"});
     let f = Fake { token, ..fake() };
     let item = mcp::load(&store, "c-linear").unwrap();
-    let r = mcp::refresh(&f, item, "c-linear", URL, Some(PRM)).and_then(|c| c.run(&store));
+    let r = mcp::refresh(&f, item, "c-linear", URL, Some(PRM), None).and_then(|c| c.run(&store));
     let e = r.unwrap_err();
     let said = e.to_string();
     assert!(matches!(e, seq_accounts::Error::NotAToken(_)), "{said}");
@@ -706,6 +715,7 @@ fn a_refresh_writes_nothing_until_its_commit_step_runs() {
         "c-linear",
         URL,
         Some(PRM),
+        None,
     )
     .unwrap();
     let r = seq_vault::connector_name("c-linear", "Authorization-refresh").unwrap();
@@ -730,6 +740,7 @@ fn a_refresh_writes_nothing_until_its_commit_step_runs() {
         "c-linear",
         URL,
         Some(PRM),
+        None,
     )
     .unwrap();
     removed(&store);
@@ -858,6 +869,7 @@ fn a_sign_in_writes_only_in_its_commit_step_and_wins_over_a_refresh_in_either_or
             "c-linear",
             URL,
             Some(PRM),
+            None,
         )
         .unwrap();
         let bob = Fake {

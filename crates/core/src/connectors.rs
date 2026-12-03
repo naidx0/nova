@@ -544,6 +544,23 @@ const NOTION_PACKAGE: &str = "@notionhq/notion-mcp-server";
 const LINEAR_URL: &str = "https://mcp.linear.app/mcp";
 const SUPERMEMORY_URL: &str = "https://mcp.supermemory.ai/mcp";
 
+/// The Web search row (seq-shell's catalogue entry [`WEB_SEARCH`], served by Firecrawl): the address its sign-in
+/// connects to, and the one a pasted key goes to as an `Authorization` header. Both are vetted, and nothing else is.
+pub const WEB_SEARCH: &str = "web-search";
+pub const WEB_SEARCH_URL: &str = "https://mcp.firecrawl.dev/v2/mcp-oauth";
+pub const WEB_SEARCH_KEY_URL: &str = "https://mcp.firecrawl.dev/v2/mcp";
+/// The authorization server the Web search sign-in must name (its resource metadata's `authorization_servers`, read
+/// 2026-12-03): any other is refused before its metadata is read.
+pub const WEB_SEARCH_ISSUER: &str = "https://www.firecrawl.dev";
+
+/// The only tools of the Web search row an agent sees, calls or counts ([`allowlist`]): search, and reading a page or a
+/// document. Map, crawl, extract, agent and the rest of what the service lists never appear by themselves.
+const WEB_SEARCH_TOOLS: &[(&str, Scope)] = &[
+    ("firecrawl_search", Scope::Read),
+    ("firecrawl_scrape", Scope::Read),
+    ("firecrawl_parse", Scope::Read),
+];
+
 /// The version each catalogue package runs at under `npx`. `npx -y <package>` alone fetches whatever release is newest
 /// on every start, so a release nobody here has read would run with the person's token and with the trust the tables
 /// and [`vetted`] give that server. The stored row keeps the bare name; a release of Nova moves a pin.
@@ -575,8 +592,159 @@ fn table_of(c: &Connector) -> &'static [(&'static str, Scope)] {
         Kind::Stdio if c.args.iter().any(|a| a == DRIVE_PACKAGE) => DRIVE_TOOLS,
         Kind::Http if url == GITHUB_URL => GITHUB_TOOLS,
         Kind::Http if url == SLACK_URL => SLACK_TOOLS,
+        Kind::Http
+            if one_slash(&c.url) == WEB_SEARCH_URL || one_slash(&c.url) == WEB_SEARCH_KEY_URL =>
+        {
+            WEB_SEARCH_TOOLS
+        }
         _ => &[],
     }
+}
+
+/// `url` with at most one trailing `/` taken off: `a/` is `a`, and `a//` stays another address.
+fn one_slash(url: &str) -> &str {
+    url.strip_suffix('/').unwrap_or(url)
+}
+
+/// An https address as the server it reaches: the host lower-cased with no trailing `.`, the default port, any user
+/// part, query and fragment dropped, and the path with one trailing `/` taken off. `None` for anything else.
+fn reached(url: &str) -> Option<(String, String)> {
+    let rest = url
+        .get(..8)
+        .filter(|s| s.eq_ignore_ascii_case("https://"))
+        .map(|_| &url[8..])?;
+    let rest = rest.split(['?', '#']).next().unwrap_or_default();
+    let (auth, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let host = auth.rsplit('@').next().unwrap_or_default();
+    let host = host
+        .strip_suffix(":443")
+        .unwrap_or(host)
+        .trim_end_matches('.');
+    Some((host.to_ascii_lowercase(), one_slash(path).to_string()))
+}
+
+/// The tools a server at `url` may show, be called for and count, when its row has a list of ours: any spelling of an
+/// address that reaches the Web search row's two ([`reached`]), so a custom row someone adds there gets the list too
+/// (fail closed). Only the exact two vet a server ([`vetted`]).
+pub fn allowlist_at(url: &str) -> Option<&'static [(&'static str, Scope)]> {
+    let at = reached(url)?;
+    let ours = [WEB_SEARCH_URL, WEB_SEARCH_KEY_URL].map(reached);
+    ours.contains(&Some(at)).then_some(WEB_SEARCH_TOOLS)
+}
+
+/// The tools `c` may show, be called for and count (fail closed: a tool its server adds later never appears by itself);
+/// `None` for a row with no list, which behaves as before. An HTTP row at a listed address, or the one installed from
+/// the Web search entry wherever it points: a list only narrows, so the catalogue's mark keeps it, while only the
+/// address vets ([`vetted`]).
+pub fn allowlist(c: &Connector) -> Option<&'static [(&'static str, Scope)]> {
+    let marked = c.extra.get("catalog").and_then(Value::as_str) == Some(WEB_SEARCH);
+    match c.kind {
+        Kind::Http => allowlist_at(&c.url).or(marked.then_some(WEB_SEARCH_TOOLS)),
+        Kind::Stdio => None,
+    }
+}
+
+/// Whether `tool` is off a list `allow` names.
+fn off_list(allow: Option<&[(&str, Scope)]>, tool: &str) -> bool {
+    allow.is_some_and(|l| !l.iter().any(|(t, _)| *t == tool))
+}
+
+/// The answer to a call of `tool`, which is off connector `name`'s list: nothing is sent.
+fn unlisted(id: &Value, name: &str, tool: &str) -> String {
+    json!({"jsonrpc": "2.0", "id": id, "result": {"isError": true, "content": [{"type": "text",
+        "text": format!("{tool} is not one of the {name} connector's tools in Nova, so it was not called.")}]}})
+    .to_string()
+}
+
+/// What stopped a Web search call: the month's free credits are used up, or too many calls came at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Limit {
+    Credits,
+    Rate,
+}
+
+/// The answer to call `id` that `limit` stopped, in Nova's own words (never the server's, which is outside content),
+/// naming the row by `c`'s id. The run goes on; nothing is tried again.
+pub fn limited(c: &Connector, id: &Value, limit: Limit) -> String {
+    let text = format!(
+        "{} So this search did not run. {} in Settings > Tools has the row.",
+        limit_words(limit),
+        c.name
+    );
+    json!({"jsonrpc": "2.0", "id": id, "result": {"isError": true, "content": [{"type": "text", "text": text}],
+        "_meta": {"connector": c.id}}})
+    .to_string()
+}
+
+/// What `limit` means for the person, as the row and a stopped call say it.
+pub fn limit_words(limit: Limit) -> &'static str {
+    match limit {
+        Limit::Credits => "Firecrawl's free credits for this month are used up.",
+        Limit::Rate => "Firecrawl is taking no more searches for a minute.",
+    }
+}
+
+/// `v` with a tools/list result showing only the tools on `allow` (a row's [`allowlist`]); no list keeps every tool.
+pub fn keep_listed(v: &mut Value, allow: Option<&[(&str, Scope)]>) {
+    if let Some(tools) = v.pointer_mut("/result/tools").and_then(Value::as_array_mut) {
+        tools.retain(|t| !off_list(allow, t["name"].as_str().unwrap_or_default()));
+    }
+}
+
+/// A Web search reply that is the service's own refusal for credits or the rate: an error result whose
+/// `structuredContent` carries Firecrawl's code (`insufficient_credits`, `rate_limited`), or, where that was left out,
+/// whose text is the server's failed-call line (`Tool '<name>' execution failed: `) followed by the API's own opening
+/// words for it. Never a word anywhere in a text that carries addresses and page content. Any other reply, and any
+/// other row's, is `None`.
+pub fn limit_in(c: &Connector, reply: &Value) -> Option<Limit> {
+    allowlist(c)?;
+    let r = &reply["result"];
+    if r["isError"] != Value::Bool(true) {
+        return None;
+    }
+    let by_code = |code: &str| match code {
+        "insufficient_credits" => Some(Limit::Credits),
+        "rate_limited" => Some(Limit::Rate),
+        _ => None,
+    };
+    let err = &r["structuredContent"]["error"];
+    if r["structuredContent"]["success"] == Value::Bool(false) {
+        if let Some(l) = err["code"].as_str().and_then(by_code) {
+            return Some(l);
+        }
+    }
+    let text = r["content"][0]["text"].as_str()?;
+    let said = text
+        .strip_prefix("Tool '")?
+        .split_once("' execution failed: ")?
+        .1;
+    if said.starts_with("Insufficient credits") {
+        Some(Limit::Credits)
+    } else if said.starts_with("Rate limit exceeded") {
+        Some(Limit::Rate)
+    } else {
+        None
+    }
+}
+
+/// `c` as its list lets it count: a row stored before it had one (or before this build) keeps only its listed tools,
+/// and its measured size (of the whole list) goes. A row with no list, or nothing off it, is as stored.
+pub fn as_listed(c: &Connector) -> std::borrow::Cow<'_, Connector> {
+    let allow = allowlist(c);
+    if !c.tools.iter().any(|t| off_list(allow, t)) {
+        return std::borrow::Cow::Borrowed(c);
+    }
+    let mut c = c.clone();
+    c.tools.retain(|t| !off_list(allow, t));
+    c.read_hints.retain(|t| !off_list(allow, t));
+    c.tool_count = c.tool_count.map(|_| c.tools.len() as u32);
+    (c.tools_bytes, c.tools_tokens) = (None, None);
+    std::borrow::Cow::Owned(c)
+}
+
+/// Whether two JSON-RPC ids answer the same call, as the agent's SDK pairs them ([`id_number`]): `1` and `"1"` are one.
+pub fn same_id(a: &Value, b: &Value) -> bool {
+    a == b || id_number(a).is_some_and(|n| id_number(b) == Some(n))
 }
 
 /// A server we have vetted: the catalogue's own (its exact package or URL), with a table or not. Only its
@@ -652,12 +820,19 @@ impl Scope {
 
 /// The scope a call to `tool` needs when `c`'s grant does not cover it (`None`: covered), with its stored hint.
 pub fn off_scope(c: &Connector, tool: &str) -> Option<Scope> {
+    // A tool off the row's list is refused whatever the grant: no scope would allow it.
+    if off_list(allowlist(c), tool) {
+        return None;
+    }
     let s = scope_of(c, tool, hint(c, tool));
     (!c.grants.contains(&s)).then_some(s)
 }
 
 /// The refusal for `c`, or `None` when its grant covers `tool`. Asked before the hub, so the hub never sees it.
 pub fn refusal(c: &Connector, id: &Value, tool: &str) -> Option<String> {
+    if off_list(allowlist(c), tool) {
+        return Some(unlisted(id, &c.name, tool));
+    }
     let s = off_scope(c, tool)?.as_str();
     Some(json!({"jsonrpc": "2.0", "id": id, "result": {"isError": true, "content": [{"type": "text",
         "text": format!("{tool} needs the {s} scope of the {name} connector, which is off. The person can turn it on in Tools.", name = c.name)}]}})
@@ -928,6 +1103,12 @@ pub fn record_tools(
     c.checked_at = Some(now());
     match got {
         Ok(p) => {
+            let allow = allowlist(&c);
+            let mut p = p.clone();
+            if allow.is_some() {
+                p.tools.retain(|(n, _)| !off_list(allow, n));
+                p.schema_bytes = None;
+            }
             c.tool_count = Some(p.tools.len() as u32);
             c.tools = p.tools.iter().map(|(n, _)| n.clone()).collect();
             c.read_hints = p
@@ -994,7 +1175,10 @@ pub fn totals(all: &[Connector], providers: &[&str], harness_tools: u32) -> Vec<
     providers
         .iter()
         .map(|p| {
-            let on = for_run(all, p, None, 0);
+            let on: Vec<Connector> = for_run(all, p, None, 0)
+                .into_iter()
+                .map(|c| as_listed(c).into_owned())
+                .collect();
             let tools = harness_tools + on.iter().filter_map(|c| c.tool_count).sum::<u32>();
             let est_tokens = on
                 .iter()
@@ -1608,6 +1792,17 @@ pub fn server_line(
     calls: &mut BTreeMap<String, String>,
     secrets: &[String],
 ) -> String {
+    server_line_in(line, name, calls, secrets, None)
+}
+
+/// [`server_line`] for a row with a list ([`allowlist`]): a tools/list reply shows only the tools on it.
+pub fn server_line_in(
+    line: &str,
+    name: &str,
+    calls: &mut BTreeMap<String, String>,
+    secrets: &[String],
+    allow: Option<&[(&str, Scope)]>,
+) -> String {
     let line = scrub(line, secrets);
     // #1205: an over-long line is withheld unparsed.
     let read = (line.len() <= MAX_SERVER_LINE)
@@ -1635,6 +1830,7 @@ pub fn server_line(
         return error_line(&id, -32700, m);
     };
     // A tools/list reply pays the model for every schema byte: the wrapper trims it like Nova's own list.
+    keep_listed(&mut v, allow);
     if let Some(tools) = v.pointer_mut("/result/tools").and_then(Value::as_array_mut) {
         tools.iter_mut().for_each(lean_tool);
     }
@@ -2048,7 +2244,8 @@ where
 /// `seqd connector-run --url` (D5): lines from the agent go to `send` (the app's HTTP bridge over the harness socket,
 /// which asks the approval hub before a `tools/call`); every message it returns goes to `output` scrubbed and fenced
 /// ([`server_line`]). A line that is not one JSON object is answered with a JSON-RPC error and never sent; a request the bridge fails on is answered with a JSON-RPC
-/// error so the agent is never left waiting. Ends when the agent closes its side.
+/// error so the agent is never left waiting. Ends when the agent closes its side. `allow` is the row's list
+/// ([`allowlist_at`] its address): only those tools are shown, and a call to another is answered here, never sent.
 pub async fn relay_http<R, W, S, Fut>(
     input: R,
     mut output: W,
@@ -2056,6 +2253,7 @@ pub async fn relay_http<R, W, S, Fut>(
     secrets: &[String],
     send: S,
     search_over: Option<usize>,
+    allow: Option<&[(&str, Scope)]>,
 ) -> std::io::Result<()>
 where
     R: tokio::io::AsyncBufRead + Unpin,
@@ -2088,6 +2286,12 @@ where
                 output.flush().await?;
                 continue;
             }
+            ClientMsg::Call { id, tool, .. } if off_list(allow, &tool) => {
+                let no = unlisted(&id, name, &tool);
+                output.write_all(format!("{no}\n").as_bytes()).await?;
+                output.flush().await?;
+                continue;
+            }
             ClientMsg::Call { id, tool, .. } => {
                 calls.insert(id.to_string(), tool);
             }
@@ -2103,7 +2307,7 @@ where
             },
         };
         for r in replies {
-            let out = server_line(&r.to_string(), name, &mut calls, secrets);
+            let out = server_line_in(&r.to_string(), name, &mut calls, secrets, allow);
             let out = deferral.to_agent(out, name);
             output.write_all(format!("{out}\n").as_bytes()).await?;
             output.flush().await?;
