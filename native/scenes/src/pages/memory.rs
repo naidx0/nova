@@ -38,7 +38,7 @@ use super::Page;
 mod graph;
 mod overview;
 pub use graph::{cluster_of, depth, dot_size, layout, tilt, Cluster, Dot, GRAPH_H, GRAPH_MAX};
-pub use overview::{access_line, counts, hits_word, kind_word, open_access, per_day, sources_line, when_word, LATEST, STATS};
+pub use overview::{access_line, counts, hits_word, kind_word, open_access, per_day, recent_detail, sources_line, when_word, LATEST, STATS};
 
 /// The search field's key, and what the page says when the words are in no note.
 pub const SEARCH: &str = "memory";
@@ -153,8 +153,11 @@ fn author_face(n: &NoteRow, team: Option<&TeamRow>, size: f32, cx: &mut App) -> 
     pilot_face(&id, size, cx)
 }
 
-/// A note row's second line: who added it, and where from when that is known.
+/// A note row's second line: who added it, and where from when that is known; a fact's type and where it was learned.
 fn byline(n: &NoteRow, team: Option<&TeamRow>, cx: &mut App) -> String {
+    if n.fact.is_some() {
+        return overview::recent_detail(n);
+    }
     let who = author(n, team, cx);
     match n.place.as_ref() {
         "Memory" | "" => who.to_string(),
@@ -185,7 +188,7 @@ fn sample() -> (Vec<NoteRow>, Option<TeamRow>) {
     let notes = super::settings::data::MEMORY_NOTES
         .iter()
         .enumerate()
-        .map(|(i, (text, pilot, layer, place, when, chained))| {
+        .map(|(i, (text, pilot, layer, place, when, chained, fact))| {
             let by = pilot.map_or(("person".to_string(), real::ME.to_string()), |p| ("teammate".to_string(), p.to_string()));
             NoteRow {
                 uid: format!("sample-{i}"),
@@ -204,6 +207,9 @@ fn sample() -> (Vec<NoteRow>, Option<TeamRow>) {
                 added_by: by.clone(),
                 owner: by,
                 thread: None,
+                fact: fact.map(SharedString::from),
+                from_pilot: fact.map(|_| "Scout".to_string()),
+                from_turn: None,
             }
         })
         .collect();
@@ -864,15 +870,27 @@ fn item(uid: &str, cx: &mut App) -> Option<AnyElement> {
         _ => "Only you".to_string(),
     };
     let from = n.thread.zip(Some(n.place.clone())).map(|(id, place)| {
+        let place: SharedString = match &n.from_pilot {
+            Some(p) => format!("{place}, with {p}").into(),
+            None => place,
+        };
+        let turn = n.from_turn;
         let link = Button::quiet_text("memory-item-source", place).on_click(move |_, w, cx| {
             overlays::close(w, cx);
+            if let Some(from) = turn {
+                cx.set_global(crate::chat::view::Landing { thread: id, from });
+            }
             if let Some(api) = nova_data::api(cx) {
                 super::home::ui::go(crate::real::route_of(&api, id), w, cx);
             }
         });
         div().debug_selector(|| "memory-item-source".into()).child(link)
     });
-    let mut facts = div().flex().flex_col().gap(u(sp_4)).child(fact("memory-item-added", "Added by", added, cx)).child(fact("memory-item-sees", "Seen by", label(sees, Role::SECONDARY, t.text1), cx));
+    let mut facts = div().flex().flex_col().gap(u(sp_4));
+    if let Some(word) = n.fact.as_deref().and_then(real::fact_word) {
+        facts = facts.child(fact("memory-item-type", "Type", label(word, Role::SECONDARY, t.text1), cx));
+    }
+    facts = facts.child(fact("memory-item-added", "Added by", added, cx)).child(fact("memory-item-sees", "Seen by", label(sees, Role::SECONDARY, t.text1), cx));
     if let Some(from) = from {
         facts = facts.child(fact("memory-item-from", "From", from, cx));
     }
@@ -1055,6 +1073,9 @@ mod tests {
             added_by: (owner.0.into(), owner.1.into()),
             owner: (owner.0.into(), owner.1.into()),
             thread: None,
+            fact: None,
+            from_pilot: None,
+            from_turn: None,
         }
     }
 

@@ -283,7 +283,7 @@ pub fn requests(cx: &mut App) -> Vec<Request> {
 /// one Pilot recalling, searching or tidying notes from one chat, a few requests on their own, one write that waits
 /// for the person, and one change with what it replaced.
 fn sample_requests() -> Vec<Request> {
-    use crate::pages::settings::data::MEMORY_NOTES;
+    use crate::pages::settings::data::{MEMORY_NOTES, MEMORY_NOTES_TYPED as TYPED};
     const MIN: i64 = 60_000;
     let end = sample_end();
     let asked = ["deploy checklist for the web app", "how do we name release branches", "pricing page copy tone", "staging reset schedule", "design review screenshots", "which package manager", "standup time", "linter before push"];
@@ -340,7 +340,7 @@ fn sample_requests() -> Vec<Request> {
                 continue;
             }
             let hits = (i % 4) as i64;
-            let notes = (0..hits as usize).map(|j| format!("sample-{}", (i + j) % 4)).collect();
+            let notes = (0..hits as usize).map(|j| format!("sample-{}", TYPED + (i + j) % 4)).collect();
             let kind = if hits == 0 { MatchKind::None } else { kinds[i % kinds.len()] };
             all.push(Request { id, at, asker: by(p), query: asked[i % asked.len()].into(), hits, remote: (hits == 3) as i64, kind, via: via.into(), note: None, thread, place, notes, unverified: false });
         }
@@ -350,8 +350,8 @@ fn sample_requests() -> Vec<Request> {
         let (thread, place) = from(chat);
         Request { id, at: end - back * MIN, asker: by(p), query: MEMORY_NOTES[note].0.into(), hits: 1, remote: 0, kind: MatchKind::None, via: via.into(), note: Some(format!("sample-{note}")), thread, place, notes: vec![], unverified }
     };
-    all.push(note(SAMPLE_WAITS, "scout", "write", 2, 0, 5, true));
-    all.push(note(SAMPLE_CHANGE, "atlas", "update", 3, 2, 240, false));
+    all.push(note(SAMPLE_WAITS, "scout", "write", TYPED + 2, 0, 5, true));
+    all.push(note(SAMPLE_CHANGE, "atlas", "update", TYPED + 3, 2, 240, false));
     // Newest first, as the store gives them.
     nova_data::sequence_core::sort::by_key(&mut all, |r| std::cmp::Reverse((r.at, r.id)));
     all
@@ -434,12 +434,29 @@ fn chart_card(reqs: &[Request], cx: &mut App) -> Div {
         .child(div().pr(u(sp_8)).child(plot))
 }
 
-/// The newest notes, either side: pressing one opens it.
+/// What a fact's row says under its words: its type, the chat it came from and the Pilot of that exchange; for another
+/// note, where it came from (nothing for one typed into Memory).
+pub fn recent_detail(n: &NoteRow) -> String {
+    let place = Some(n.place.as_ref()).filter(|p| !matches!(*p, "Memory" | ""));
+    let Some(kind) = n.fact.as_deref().and_then(real::fact_word) else {
+        return place.unwrap_or_default().to_string();
+    };
+    let mut out = kind.to_string();
+    if let Some(p) = place {
+        out.push_str(&format!(", {p}"));
+    }
+    if let Some(pilot) = n.from_pilot.as_deref().filter(|p| !p.is_empty()) {
+        out.push_str(&format!(", with {pilot}"));
+    }
+    out
+}
+
+/// The newest notes, either side: each says under its words what it is and where it came from; pressing one opens it.
 fn recent(notes: &[NoteRow], team: Option<&TeamRow>, cx: &mut App) -> Div {
     let mut sec = list_section("Recent notes", None, cx).debug_selector(|| "memory-recent".into());
     if notes.is_empty() {
         let t = cx.theme().clone();
-        return sec.child(row("memory-recent-none", "No notes yet").flush().role(Role::BODY).title_color(t.text3));
+        return sec.child(row("memory-recent-none", "Facts your chats leave will show up here.").flush().role(Role::BODY).title_color(t.text3));
     }
     for n in notes.iter().take(LATEST) {
         let uid = n.uid.clone();
@@ -449,6 +466,7 @@ fn recent(notes: &[NoteRow], team: Option<&TeamRow>, cx: &mut App) -> Div {
                 .flush()
                 .role(Role::BODY)
                 .lead(lead, super::READER_MARK_X, super::READER_TITLE_X)
+                .sub(super::byline(n, team, cx))
                 .right(meta(n.when.clone(), cx))
                 .on_click(move |_, w, cx| super::open_item(&uid, w, cx)),
         );
