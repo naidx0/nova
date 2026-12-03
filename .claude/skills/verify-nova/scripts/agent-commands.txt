@@ -20,14 +20,13 @@ type look at the signup form
 send
 wait 9000
 shot 01-after-turn-light
-# "/re" narrows the list so the agent's own group shows under Nova's matches.
-type /re
-wait 1000
+# "/s" narrows the list so the agent's own group shows under Nova's matches.
+type /s
+wait 2500
 shot 02-slash-light
 theme dark
 wait 600
 shot 03-slash-dark
-key backspace
 key backspace
 key backspace
 key escape
@@ -37,7 +36,7 @@ theme light
 wait 400
 shot 05-chip-light
 # The control: a Claude thread lists Nova's commands alone and its chip has no mode.
-click nav-slot-0
+open new
 wait composer-new-model-name
 key escape
 click composer-new-model
@@ -46,8 +45,8 @@ click model-menu-tab-Claude Code
 wait 400
 key escape
 click composer-new-box
-type /re
-wait 1000
+type /s
+wait 2500
 shot 06-claude-slash-light
 theme dark
 wait 400
