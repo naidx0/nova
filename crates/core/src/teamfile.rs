@@ -874,7 +874,7 @@ impl Plan {
         v
     }
 
-    fn names(&self) -> (Vec<(&str, &str)>, &[(String, Vec<String>)]) {
+    fn names(&self) -> Names<'_> {
         let p = self
             .pilots
             .iter()
@@ -883,6 +883,9 @@ impl Plan {
         (p, &self.channels)
     }
 }
+
+/// A plan's Pilots (id and name) and channels (name and members), to tell whether the profile changed under it.
+type Names<'a> = (Vec<(&'a str, &'a str)>, &'a [(String, Vec<String>)]);
 
 /// What an import made: the new Pilots' ids and the new channels' thread ids.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -927,7 +930,7 @@ impl Store {
             return Err(say::NOTHING.into());
         }
         let mut sorted: Vec<&Teammate> = mates.iter().collect();
-        sorted.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+        crate::sort::by_key(&mut sorted, |t| (t.name.clone(), t.id.clone()));
         let mut taken = BTreeSet::new();
         let mut file_name: HashMap<&str, String> = HashMap::new();
         let mut pilots = vec![];
@@ -957,14 +960,14 @@ impl Store {
                 });
             }
         }
-        channels.sort_by(|a, b| a.name.cmp(&b.name).then(a.pilots.cmp(&b.pilots)));
+        crate::sort::by_key(&mut channels, |c| (c.name.clone(), c.pilots.clone()));
         // Names made unique in the file as import would make them, so the file reads back the same.
         let mut titles = BTreeSet::new();
         for c in &mut channels {
             c.name = free_channel_name(&c.name, &titles);
             titles.insert(c.name.clone());
         }
-        channels.sort_by(|a, b| a.name.cmp(&b.name).then(a.pilots.cmp(&b.pilots)));
+        crate::sort::by_key(&mut channels, |c| (c.name.clone(), c.pilots.clone()));
         let file = TeamFile {
             nova_team: VERSION,
             name: name.trim().to_string(),
