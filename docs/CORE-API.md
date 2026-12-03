@@ -2987,7 +2987,8 @@ and need a workspace admin; importing a project needs membership of it. Invites 
 member of the workspace, which grants access to its linked projects and repos (`people::access`, `repo_access`) but not to
 referenced workspaces or unlinked projects; a project invite (`members::invite`) grants only that project.
 App commands: `workspaces_list`, `workspaces_create`, `workspaces_rename`, `workspace_link_project`, `workspace_link_repo`,
-`workspace_unlink`, `workspace_invite`. `workspace_teammates` takes required string arguments
+`workspace_unlink` (no app command invites to a workspace: one sent through the one-machine loopback reached nobody, so the
+app's invite is Team's relay-only `members_invite`). `workspace_teammates` takes required string arguments
 `workspace` and `person`; the person must belong to the workspace. It returns `Member[]` (project, member_id, name, role,
 invited_by, joined_at) excluding the caller, or a coded error if access is denied. Linked projects and referenced workspaces
 do not widen the roster. CLI: `seqd workspaces <list|create|rename|link|unlink|invite|members>`.
