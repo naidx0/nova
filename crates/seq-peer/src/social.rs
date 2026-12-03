@@ -1278,15 +1278,24 @@ impl Social {
     /// carries its remove): every computer link ends and nothing is sent — a removed member's frames count for
     /// nothing anyway. The ended links come back so the store can drop the chats with them.
     pub fn leave_circle(&mut self) -> Vec<KeyId> {
-        let ended: Vec<KeyId> = (self.devices.iter())
-            .filter(|d| d.kind == DeviceKind::Computer)
-            .map(|d| d.key)
-            .collect();
-        if let Some(c) = self.circle.take() {
+        if let Some(c) = self.circle.as_ref() {
             if !(self.left.iter()).any(|l| l == c.id()) && self.left.len() < 16 {
                 self.left.push(c.id().to_string());
             }
         }
+        self.drop_circle()
+    }
+
+    /// This computer learned somewhere other than its circle that another computer removed it (the person's account
+    /// list): the circle and every computer link end, as if the circle had said so, and nothing is sent. The circle is
+    /// not left for good, as [`Social::leave_circle`] leaves it: the person's yes on another computer brings this one
+    /// back into it. The ended links come back so the store can drop the chats with them.
+    pub fn drop_circle(&mut self) -> Vec<KeyId> {
+        let ended: Vec<KeyId> = (self.devices.iter())
+            .filter(|d| d.kind == DeviceKind::Computer)
+            .map(|d| d.key)
+            .collect();
+        self.circle = None;
         self.devices.retain(|d| d.kind != DeviceKind::Computer);
         for k in &ended {
             if !self.may_see(k) {

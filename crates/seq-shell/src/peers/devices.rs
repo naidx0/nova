@@ -867,7 +867,7 @@ impl Api {
     /// checked that all six groups of the pairing number match on both screens (840).
     pub fn devices_confirm(&self, key: String, yes: bool) -> R<()> {
         self.peers()?
-            .with(|m| m.confirm_pairing(&key, yes, now_ms()))
+            .with(|m| m.confirm_pairing_by_person(&key, yes, now_ms()))
     }
 
     /// Settings, Devices: renames this computer (its key, or empty), or labels a linked one here.
@@ -1841,8 +1841,13 @@ impl Machine {
         let keys = self.social.device_keys();
         self.dev.ended.retain(|(k, _)| !keys.contains(k));
         let ended = self.dev.ended.clone();
-        if !keys.is_empty() {
+        // Only a link with another of the person's computers ends it (made by a yes: one removed links no other way);
+        // a server linked over SSH is no such link.
+        if links.iter().any(|d| d.kind == DeviceKind::Computer) {
             self.dev.again = None;
+            // The row of a removal that named no computer is under this computer's own key: no link of its own ends it.
+            let me = self.key();
+            self.dev.ended.retain(|(k, _)| *k != me);
         }
         let again = self.dev.again;
         let addrs = self.linked_addrs();
@@ -1894,6 +1899,28 @@ impl Machine {
         self.dev.removed.contains(key)
     }
 
+    /// The computers the person removed here and has not linked again since, oldest first.
+    pub(crate) fn removed_keys(&self) -> &[KeyId] {
+        &self.dev.removed
+    }
+
+    /// The person said yes to `key` on another computer after removing it here: the removal is let go, so the account
+    /// links it here too.
+    pub(crate) fn let_removal_go(&mut self, key: &KeyId) -> R<()> {
+        self.dev.removed.retain(|k| k != key);
+        self.book.forget_removed(key);
+        self.save_devices()
+    }
+
+    /// The account's list says `by` removed this computer, which its circle never told it (it was off, or its circle
+    /// started after the removal): its circle and its links with the person's computers end, as if it had heard there.
+    pub(crate) fn removed_on_the_list(&mut self, by: KeyId, name: String) -> R<()> {
+        for k in self.social.drop_circle() {
+            self.end_link(&k);
+        }
+        self.on_ended_there(by, name)
+    }
+
     /// Removed by another computer, how this one stands with linking by the account; `None` while it links as any
     /// computer does.
     pub fn rejoin(&self) -> Option<Rejoin> {
@@ -1911,10 +1938,13 @@ impl Machine {
     }
 
     pub(crate) fn set_rejoin(&mut self, r: Rejoin) -> R<()> {
-        self.dev.again = Some(r);
-        let saved = self.save_devices();
+        let was = self.dev.again.replace(r);
+        if let Err(e) = self.save_devices() {
+            self.dev.again = was;
+            return Err(e);
+        }
         self.emit("devices://changed", json!({}));
-        saved
+        Ok(())
     }
 
     /// The removed computers with `k` added, newest last.
@@ -2398,6 +2428,17 @@ impl Machine {
             self.note_error(e);
         }
         self.emit("devices://changed", json!({}));
+        Ok(())
+    }
+
+    /// The person's own yes or no to a computer whose yes is held here, as [`Machine::confirm_pairing`]: a yes also
+    /// answers the computer's removals on the person's account list (`github_link`), which the account's own yeses never
+    /// do.
+    pub fn confirm_pairing_by_person(&mut self, key: &str, yes: bool, now: i64) -> R<()> {
+        self.confirm_pairing(key, yes, now)?;
+        if let Some(k) = KeyId::from_hex(key).filter(|_| yes) {
+            super::github_link::note_yes(self, k, now);
+        }
         Ok(())
     }
 
@@ -5791,6 +5832,42 @@ mod tests {
             vec![],
             "the forgotten row came back after a restart"
         );
+    }
+
+    /// A removed computer stays out when it links a server over SSH: only a link with another of the person's computers,
+    /// which only a yes makes for it, ends it. That link also ends the row of a removal that named no computer.
+    #[test]
+    fn a_removed_computer_stays_out_when_it_links_a_server() {
+        let net = MemNetwork::new();
+        let mut t = Trio::new(&net);
+        let (laptop, server) = (t.m[1].key(), t.m[2].key());
+        t.m[1].on_ended_there(laptop, String::new()).unwrap();
+        let rows = |m: &Machine| m.device_list().ended_there;
+        let nameless = vec![DeviceEnded {
+            key: laptop.to_hex(),
+            name: String::new(),
+        }];
+        assert_eq!(t.m[1].rejoin(), Some(Rejoin::Out));
+        assert_eq!(rows(&t.m[1]), nameless);
+        assert!(t.m[1].social.link_device(DeviceLink {
+            key: server,
+            name: "Build Box".into(),
+            since: t.now,
+            host: false,
+            kind: DeviceKind::Remote,
+            expires_at: None,
+        }));
+        t.m[1].save_devices().unwrap();
+        assert_eq!(
+            t.m[1].rejoin(),
+            Some(Rejoin::Out),
+            "a server linked over SSH ended the removal"
+        );
+        assert_eq!(rows(&t.m[1]), nameless);
+        t.link_laptop_to_home(false);
+        t.m[1].save_devices().unwrap();
+        assert_eq!(t.m[1].rejoin(), None, "a link with Home PC ends it");
+        assert_eq!(rows(&t.m[1]), vec![], "and the row that named no computer");
     }
 
     /// What the native app reads before it starts anything of peer chats (store::on_record): a link, an unlink still

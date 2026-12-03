@@ -747,7 +747,26 @@ impl Machine {
 
     /// One click on a waiting request.
     pub fn approve_join(&mut self, request: &str, yes: bool, now: i64) -> R<()> {
-        self.approve_join_as(request, yes, None, now)
+        self.approve_join_by_person(request, yes, None, now)
+    }
+
+    /// The person's own answer to an ask, as [`Machine::approve_join_as`]: a yes also answers the asker's removals on
+    /// the person's account list (`github_link`), which the account's own yeses never do.
+    pub fn approve_join_by_person(
+        &mut self,
+        request: &str,
+        yes: bool,
+        mode: Option<Mode>,
+        now: i64,
+    ) -> R<()> {
+        let key = (self.book.pending().iter())
+            .find(|r| r.id == request)
+            .map(|r| r.key);
+        self.approve_join_as(request, yes, mode, now)?;
+        if let Some(k) = key.filter(|_| yes) {
+            super::github_link::note_yes(self, k, now);
+        }
+        Ok(())
     }
 
     /// [`Machine::approve_join`] with the permission mode the chat owner gives the person let in (wave 18: Auto or
