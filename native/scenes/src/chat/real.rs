@@ -698,8 +698,9 @@ impl Builder {
     /// chat) hangs on that reply.
     fn artifact(&mut self, items: &mut Vec<Item>, key: &str, title: &str, path: &str, kind: &str, at: i64) {
         if self.edited(path) {
-            // A DM's answer is its bubble: no reply message to open, and an empty one would draw only its name row.
-            if !self.dm {
+            // A live DM's answer is its bubble and no replies card comes live: an empty reply would draw only its name
+            // row. A stored one keeps it for the card (`items_of` drops it if none came).
+            if !(self.dm && self.live) {
                 let _ = self.head(items, at);
             }
         } else {
@@ -1780,6 +1781,8 @@ pub fn items_range(api: &Api, id: i64, dm: bool, base: Mark, after: Option<Drawn
     // with its files would draw it as a post, not a bubble.
     fold_files(&mut items);
     if dm {
+        // A reply made for a card that never came (an edited file's, `Builder::artifact`) would draw only its name row.
+        items.retain(|i| !bare_reply(i));
         let mine = match items.last() {
             Some(Item::Bubble { .. }) => Some(true),
             Some(Item::PilotLine { question: None, .. }) => Some(false),

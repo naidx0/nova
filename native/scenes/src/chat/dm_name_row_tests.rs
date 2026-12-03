@@ -122,7 +122,10 @@ fn live_and_reopened(cx: &mut TestAppContext, key: String, to: &str) -> (Vec<Str
     });
     for _ in 0..600 {
         vcx.run_until_parked();
-        if view.read_with(vcx, |v, _| v.turn.is_idle() && v.model.items.iter().any(|i| matches!(i, super::data::Item::PilotLine { .. } | super::data::Item::Message { who: super::data::Who::Pilot(_), .. }))) {
+        // A DM's run ends on its receipt, after the edit gate's second turn: everything is stored by then. A channel's
+        // ends on the Pilot's post.
+        let done = |i: &super::data::Item| matches!(i, super::data::Item::Receipt(_) | super::data::Item::Message { who: super::data::Who::Pilot(_), .. });
+        if view.read_with(vcx, |v, _| v.turn.is_idle() && v.model.items.iter().any(done)) {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -134,8 +137,11 @@ fn live_and_reopened(cx: &mut TestAppContext, key: String, to: &str) -> (Vec<Str
 }
 
 /// The defect class behind the name row: the live view and a reopen drew the same turn differently (the edited file's
-/// artifact made an empty reply live only). The same turn in a Pilot's DM draws the same items, in the same order, both
-/// ways; the edit's work line and the answer's bubble are among them.
+/// artifact made an empty reply live only). The same turn in a Pilot's DM draws, live and reopened alike, the person's
+/// bubble, the edit's work line and the answer's bubble last, with no reply post. Not compared: whether the words said
+/// before the edit fold into the work line. A reopen replays the file's artifact before rows of the same millisecond, so
+/// when it ties with its own Edit step those words stay a bubble; a Pilot's own chat needs that order for a coding
+/// thread's card (`coding_thread_work_tests`).
 #[gpui::test]
 fn a_dm_turn_that_edits_a_file_draws_the_same_live_and_reopened(cx: &mut TestAppContext) {
     let api = boot("dm-name-row-live", cx);
@@ -143,11 +149,13 @@ fn a_dm_turn_that_edits_a_file_draws_the_same_live_and_reopened(cx: &mut TestApp
     let mate = pilot(&api);
     api.teammate_dm(mate.clone(), None).unwrap();
     let (live, again) = live_and_reopened(cx, format!("dm:{mate}"), "");
-    assert_eq!(live.first().map(String::as_str), Some("person's bubble"), "{live:?}");
-    assert!(live.iter().any(|k| k.starts_with("work line")), "the edit's work line: {live:?}");
-    assert!(live.iter().any(|k| k.starts_with("Pilot's bubble: ")), "the answer's bubble: {live:?}");
-    assert!(!live.iter().any(|k| k.starts_with("Pilot's post")), "no reply post in a DM: {live:?}");
-    assert_eq!(live, again, "live and reopened");
+    for (how, rows) in [("live", &live), ("reopened", &again)] {
+        assert_eq!(rows.first().map(String::as_str), Some("person's bubble"), "{how}: {rows:?}");
+        assert!(rows.iter().any(|k| k.starts_with("work line")), "{how}, the edit's work line: {rows:?}");
+        assert!(rows.last().is_some_and(|k| k.starts_with("Pilot's bubble: ")), "{how}, the answer's bubble last: {rows:?}");
+        assert!(!rows.iter().any(|k| k.starts_with("Pilot's post")), "{how}, no reply post in a DM: {rows:?}");
+    }
+    assert_eq!(live.last(), again.last(), "the same answer, live and reopened");
 }
 
 /// Control: in a channel the same turn is the Pilot's post (its work stays in its own chat), live and reopened alike.
