@@ -242,8 +242,12 @@ pub fn apply(hub: &crate::approval::ApprovalHub, run_id: &str, t: &Teammate) {
     }
 }
 
-/// What a Pilot asks before in every mode: its own words, then [`ALWAYS_ASK_BEFORE`].
+/// What a Pilot asks before: its own words, then [`ALWAYS_ASK_BEFORE`]. Nothing on full autonomy, which never asks; its
+/// saved words stay on the profile and apply again once its permission changes.
 pub fn ask_before(t: &Teammate) -> Vec<String> {
+    if t.pilot.permission == Some(Permission::FullAutonomy) {
+        return vec![];
+    }
     let mut v = t.pilot.ask_before.clone();
     v.extend(ALWAYS_ASK_BEFORE.map(String::from));
     dedupe(&mut v);
@@ -1301,10 +1305,10 @@ mod tests {
         assert!(export(&odd).unwrap_err().contains("name"));
     }
 
-    /// Full autonomy (the DM Pilot panel) approves on its own; only the Pilot's own
-    /// ask-before words still ask.
+    /// Full autonomy (the DM Pilot panel) approves on its own, and its saved ask-before words do not apply (changed
+    /// contract: they used to still ask). They stay saved, and apply again once the Pilot is set to Ask first.
     #[test]
-    fn full_autonomy_skips_approvals_but_still_asks_before_its_own_words() {
+    fn full_autonomy_skips_approvals_and_keeps_its_words_for_later() {
         let s = Store::memory_db().unwrap();
         mate(&s, "ada", "Ada");
         let t = s
@@ -1317,12 +1321,24 @@ mod tests {
             (t.pilot.permission, t.approval),
             (Some(Permission::FullAutonomy), Some(Mode::Skip))
         );
-        assert_eq!(ask_before(&t), ["email"]);
+        assert!(
+            ask_before(&t).is_empty(),
+            "full autonomy asks before nothing"
+        );
+        assert_eq!(t.pilot.ask_before, ["email"], "the words stay saved");
         let back = s.teammate("ada").unwrap().unwrap();
         assert_eq!(
             back.pilot.permission,
             Some(Permission::FullAutonomy),
             "it reads back as stored"
+        );
+        let asked = s
+            .pilot_set("ada", &json!({ "permission": "ask_first" }))
+            .unwrap();
+        assert_eq!(
+            ask_before(&asked),
+            ["email"],
+            "Ask first: the saved words apply again"
         );
     }
 
@@ -1525,11 +1541,11 @@ mod tests {
         assert_eq!(json["presets"][3]["id"], "reviewer");
     }
 
-    /// Council (Nov 5 2026): push, publish and delete ask first for every Pilot in every mode, Skip included, and a yes
-    /// is never a rule; a Skip run still runs a call they do not name. A permission this build does not know holds the run
-    /// read only.
+    /// Council (Nov 5 2026): a Pilot's push, publish and delete words ask first in Ask and Auto, and a yes is never a
+    /// rule. Changed contract (full autonomy never asks): Skip used to ask them too; it now runs them. A permission this
+    /// build does not know holds the run read only.
     #[tokio::test]
-    async fn every_pilot_asks_before_push_publish_and_delete_in_every_mode() {
+    async fn a_pilots_push_publish_and_delete_words_ask_outside_full_autonomy() {
         use crate::approval::{ApprovalHub, Decision};
         let ada: Teammate =
             serde_json::from_value(json!({ "id": "ada", "name": "Ada", "agent": "claude" }))
@@ -1537,7 +1553,18 @@ mod tests {
         assert!(ask_before(&ada).is_empty(), "B15: no fixed words");
         let mut ada = ada;
         ada.pilot.ask_before = ["push", "publish", "delete"].map(String::from).to_vec();
-        for mode in [Mode::Ask, Mode::Auto, Mode::Skip] {
+        let (hub, _asks) = ApprovalHub::new(Mode::Skip);
+        hub.set_run_mode("r", Mode::Skip);
+        apply(&hub, "r", &ada);
+        for c in ["git push origin main", "npm publish", "gh repo delete a/b"] {
+            let input = json!({ "command": c });
+            assert_eq!(
+                hub.request("r", "Bash", input).await,
+                Decision::Allow,
+                "Skip runs {c}"
+            );
+        }
+        for mode in [Mode::Ask, Mode::Auto] {
             let (hub, mut asks) = ApprovalHub::new(mode);
             hub.set_run_mode("r", mode);
             apply(&hub, "r", &ada);
@@ -1562,10 +1589,6 @@ mod tests {
                 hub.always_rules().is_empty(),
                 "{mode:?}: a yes is never a rule"
             );
-            if mode == Mode::Skip {
-                let fmt = json!({ "command": "cargo fmt" });
-                assert_eq!(hub.request("r", "Bash", fmt).await, Decision::Allow);
-            }
         }
         let newer: Teammate = serde_json::from_value(
             json!({ "id": "cy", "name": "Cy", "agent": "claude", "permission": "ask_twice" }),
@@ -1579,8 +1602,8 @@ mod tests {
     }
 
     /// T55 (a Full autonomy Pilot still asked questions): a Full autonomy Pilot's run in the chat's Ask
-    /// mode answers a would-be card Approve on its own and logs one quiet activity row; Ask first still shows the card;
-    /// push still asks under Full.
+    /// mode answers a would-be card Approve on its own and logs one quiet activity row; Ask first still shows the card.
+    /// Changed contract (full autonomy never asks): a guardrail word (publish) used to still ask under Full; it runs.
     #[tokio::test]
     async fn full_autonomy_approves_on_its_own_and_logs_one_row_while_ask_first_still_asks() {
         use crate::approval::{ApprovalHub, Decision, ON_ITS_OWN};
@@ -1615,18 +1638,15 @@ mod tests {
             other => panic!("one quiet activity row, got {other:?}"),
         }
         assert!(chat.try_recv().is_err(), "one row, not more");
-        // A guardrail the person turned on still asks under Full.
-        let h = hub.clone();
-        let push = tokio::spawn(async move {
-            h.request("full", "Bash", json!({ "command": "npm publish" }))
-                .await
-        });
-        let q = tokio::time::timeout(std::time::Duration::from_secs(5), asks.recv())
-            .await
-            .expect("publish asks under Full")
-            .unwrap();
-        assert!(hub.respond(&q.id, Decision::Deny));
-        assert_eq!(push.await.unwrap(), Decision::Deny);
+        // A guardrail the person turned on does not apply under Full.
+        let d = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            hub.request("full", "Bash", json!({ "command": "npm publish" })),
+        )
+        .await
+        .expect("publish waited on a card under Full");
+        assert_eq!(d, Decision::Allow);
+        assert!(asks.try_recv().is_err(), "no card for publish under Full");
         // Ask first: the card shows.
         let (hub, mut asks) = ApprovalHub::new(Mode::Ask);
         hub.set_run_mode("ask", Mode::Ask);
