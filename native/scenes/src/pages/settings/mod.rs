@@ -1590,14 +1590,19 @@ mod tests {
         assert_eq!(general::update_title(&up), format!("Nova {cur}, up to date"));
         assert_eq!(general::update_title(&available), "9.1.0 is available");
         assert_eq!(general::update_title(&ready), "9.1.0 is ready");
-        let all = ["update-up-to-date", "update-available", "update-downloading", "update-ready"];
-        for (state, sel, control) in [(up, "update-up-to-date", "check-updates"), (available, "update-available", "update-download"), (ready, "update-ready", "update-restart")] {
+        assert_eq!(general::update_title(&UpdateState::Refused), nova_data::seq_shell::update::REFUSED, "the one sentence, no version");
+        let all = ["update-up-to-date", "update-available", "update-downloading", "update-ready", "update-refused"];
+        for (state, sel, control) in [(up, "update-up-to-date", "check-updates"), (available, "update-available", "update-download"), (ready, "update-ready", "update-restart"), (UpdateState::Refused, "update-refused", "check-updates")] {
             cx.update(nova_kit::theme::init);
             cx.update(|cx| {
                 state::ensure(cx);
                 cx.global_mut::<state::Ui>().update = Some(state.clone());
+                cx.global_mut::<state::Ui>().update_checked = Some(1);
             });
+            ui::DRAWN_DETAILS.with(|d| d.borrow_mut().clear());
             let mut vcx = drawn("general", cx);
+            let checked = ui::DRAWN_DETAILS.with(|d| d.borrow().iter().any(|(_, s, _)| s.starts_with("Checked")));
+            assert_eq!(checked, sel != "update-refused", "{sel}: when it last checked, a second line except under a refusal");
             assert!(vcx.debug_bounds(sel).is_some(), "{sel} drawn");
             for other in all.iter().filter(|o| **o != sel) {
                 assert!(vcx.debug_bounds(other).is_none(), "{sel}: {other} is not drawn");
@@ -1606,6 +1611,32 @@ mod tests {
             assert_eq!(vcx.debug_bounds("update-notes").is_some(), sel == "update-available", "{sel}: notes fold only when available");
             assert!(vcx.debug_bounds("update-notes-body").is_none(), "{sel}: the notes start folded");
         }
+    }
+
+    /// A refused automatic check over an update already staged: the card says the one sentence with Check now, Restart
+    /// now is gone, the release list offers nothing, and no alert shows.
+    #[gpui::test]
+    fn a_refused_check_shows_one_sentence_and_raises_no_alert(cx: &mut gpui::TestAppContext) {
+        use nova_data::seq_shell::update::{Checked, Release, UpdateState, REFUSED};
+        let release = Release { version: "9.1.0".into(), notes: String::new(), url: "file:///x".into(), sha256: "00".into(), size: 3 };
+        cx.update(nova_kit::theme::init);
+        cx.update(|cx| {
+            state::ensure(cx);
+            let ui = cx.global_mut::<state::Ui>();
+            ui.update = Some(UpdateState::Ready { release: release.clone(), path: String::new() });
+            ui.update_releases = vec![release.clone()];
+        });
+        let mut vcx = drawn("general", cx);
+        assert!(vcx.debug_bounds("update-restart").is_some(), "the control: staged, Restart now");
+        vcx.update(|_, cx| general::auto_checked(Checked { refused: Some(REFUSED), ..Checked::default() }, cx));
+        vcx.run_until_parked();
+        vcx.update(|w, _| w.refresh());
+        vcx.run_until_parked();
+        assert_eq!(vcx.update(|_, cx| state::ui(cx).update.clone()), Some(UpdateState::Refused), "the refusal wins over the staged update");
+        assert!(vcx.update(|_, cx| state::ui(cx).update_releases.is_empty()), "nothing on offer");
+        assert!(vcx.debug_bounds("update-refused").is_some() && vcx.debug_bounds("check-updates").is_some());
+        assert!(vcx.debug_bounds("update-restart").is_none() && vcx.debug_bounds("update-download").is_none());
+        assert!(vcx.update(|_, cx| nova_kit::overlays::layer(cx).read(cx).toast_texts()).is_empty(), "no alert");
     }
 
     /// T41, B19, 601: Theme is three skeleton preview cards, Text size a kit Segmented; Accent is a row of plain colour circles with no words, one per

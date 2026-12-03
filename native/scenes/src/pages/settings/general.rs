@@ -237,6 +237,7 @@ pub fn update_title(s: &UpdateState) -> String {
         UpdateState::Available { release, .. } => format!("{} is available", release.version),
         UpdateState::Downloading { release, .. } => format!("Downloading {}", release.version),
         UpdateState::Ready { release, .. } => format!("{} is ready", release.version),
+        UpdateState::Refused => nova_data::seq_shell::update::REFUSED.into(),
     }
 }
 
@@ -284,6 +285,7 @@ fn sample(arg: &str) -> Option<UpdateState> {
         "update-available" | "update-picker" => Some(UpdateState::from_check(&cur, Some(release))),
         "update-downloading" => Some(UpdateState::Downloading { release, done: 18_000_000, total: 48_000_000 }),
         "update-ready" => Some(UpdateState::Ready { release, path: String::new() }),
+        "update-refused" => Some(UpdateState::Refused),
         _ => None,
     }
 }
@@ -302,19 +304,33 @@ fn set_update(state: Option<UpdateState>, line: Option<String>, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// A check's answer: the release list, when it answered, and the card's state, unless a download is under way.
+/// A check's answer: the release list, when it answered, and the card's state, unless a download is under way. A refusal
+/// wins over that too, and withdraws an update already staged.
 fn apply_checked(c: nova_data::seq_shell::update::Checked, cx: &mut App) {
     super::state::ensure(cx);
     let at = now_secs();
     super::state::persist(CHECKED_KEY, &at.to_string());
+    if c.refused.is_some() && ui(cx).real.is_some() {
+        nova_data::seq_shell::update::withdraw(&nova_data::seq_shell::live::data_dir());
+    }
+    let state = UpdateState::from_checked(APP_VERSION, &c);
     let ui = cx.global_mut::<super::state::Ui>();
     ui.update_releases = c.releases;
     ui.update_checked = Some(at);
-    if !matches!(ui.update, Some(UpdateState::Downloading { .. } | UpdateState::Ready { .. })) {
-        ui.update = Some(UpdateState::from_check(APP_VERSION, c.newer));
+    if state == UpdateState::Refused || !matches!(ui.update, Some(UpdateState::Downloading { .. } | UpdateState::Ready { .. })) {
+        ui.update = Some(state);
         ui.update_line = None;
     }
     cx.refresh_windows();
+}
+
+/// The automatic check's answer: applied, and one alert for a version above the last one alerted.
+pub(crate) fn auto_checked(c: nova_data::seq_shell::update::Checked, cx: &mut App) {
+    let newer = c.newer.clone();
+    apply_checked(c, cx);
+    if let Some(r) = newer {
+        alert_once(r, cx);
+    }
 }
 
 fn check_now(w: &mut Window, cx: &mut App) {
@@ -361,13 +377,7 @@ pub fn at_launch(cx: &mut App) {
                 let _ = tx.try_send(up::auto_check(on, &up::feed_url(), APP_VERSION));
             }));
             match rx.recv().await {
-                Ok(Ok(Some(c))) => cx.update(|cx| {
-                    let newer = c.newer.clone();
-                    apply_checked(c, cx);
-                    if let Some(r) = newer {
-                        alert_once(r, cx);
-                    }
-                }),
+                Ok(Ok(Some(c))) => cx.update(|cx| auto_checked(c, cx)),
                 Ok(Err(e)) => eprintln!("update check: {e}"),
                 _ => {}
             }
@@ -423,6 +433,8 @@ fn start_download(release: Release, toast: bool, cx: &mut App) {
     cx.spawn(async move |cx| {
         while let Ok(s) = rx.recv().await {
             cx.update(|cx| match s {
+                _ if ui(cx).update == Some(UpdateState::Refused) => {}
+                Err(e) if e == nova_data::seq_shell::update::REFUSED => set_update(Some(UpdateState::Refused), None, cx),
                 Ok(s) => {
                     if let (true, UpdateState::Ready { release, path }) = (toast, &s) {
                         let path = path.clone();
@@ -496,8 +508,9 @@ pub fn updates_card(arg: &str, cx: &mut App) -> Div {
     let notes_open = ui(cx).update_notes;
     let note_line = ui(cx).update_line.clone();
     let title = version_title(state.as_ref());
+    let refused = state == Some(UpdateState::Refused);
     let (sel, control, action): (&'static str, &'static str, gpui::AnyElement) = match state.clone() {
-        None | Some(UpdateState::UpToDate { .. }) => ("update-up-to-date", "check-updates", Button::setting("check-updates", "Check now", ButtonKind::Secondary).on_click(|_, w, cx| check_now(w, cx)).into_any_element()),
+        None | Some(UpdateState::UpToDate { .. } | UpdateState::Refused) => (if refused { "update-refused" } else { "update-up-to-date" }, "check-updates", Button::setting("check-updates", "Check now", ButtonKind::Secondary).on_click(|_, w, cx| check_now(w, cx)).into_any_element()),
         Some(UpdateState::Available { release, .. }) => ("update-available", "update-download", Button::setting("update-download", "Update", ButtonKind::Secondary).on_click(move |_, w, cx| download(release.clone(), w, cx)).into_any_element()),
         Some(UpdateState::Downloading { done, total, .. }) => ("update-downloading", "update-progress-row", bar(done, total, cx).into_any_element()),
         Some(UpdateState::Ready { path, .. }) => ("update-ready", "update-restart", Button::setting("update-restart", "Restart now", ButtonKind::Primary).on_click(move |_, _, cx| restart_now(path.clone(), cx)).into_any_element()),
@@ -507,7 +520,7 @@ pub fn updates_card(arg: &str, cx: &mut App) -> Div {
         _ => None,
     };
     let mut status = row("update-status", title).flush().right(div().debug_selector(move || sel.into()).child(div().debug_selector(move || control.into()).child(action)));
-    if let Some(at) = checked {
+    if let Some(at) = checked.filter(|_| !refused) {
         status = status.sub(checked_words(at, now_secs()));
     }
     let mut card = open_section("Updates", None, cx).child(status);
