@@ -1,5 +1,6 @@
 //! Claude Code over bidirectional stream-json, kept alive across turns:
-//! `claude -p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio`, and with the
+//! `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages
+//! --permission-prompt-tool stdio`, and with the
 //! `seq` harness attached `--disallowedTools Task,Agent` (its own sub-agents go through `delegate`).
 //! Permission asks arrive as `control_request{subtype:"can_use_tool"}` and are answered with
 //! `control_response`. Interrupt is `control_request{subtype:"interrupt"}`. Fork respawns with
@@ -185,6 +186,7 @@ fn transport_args(
         "--output-format",
         "stream-json",
         "--verbose",
+        "--include-partial-messages",
     ]
     .map(String::from)
     .to_vec();
@@ -342,13 +344,16 @@ fn launch(
     (gen, mine): (&Arc<AtomicU64>, u64),
 ) -> Result<Launched> {
     let (mut child, tail) = proc::spawn_tailed(spec, &transport_args_for(spec, resume, fork))?;
-    let sink = spec.limit_sink.clone();
-    let brought = spec.brought_sink.clone();
     // The server names Nova puts in the session's own config: the init line reports them too, and they
     // are not connectors the account brings.
     let mut ours: HashSet<String> = spec.mcp_servers.iter().map(|m| m.name.clone()).collect();
     ours.insert(sequence_core::approval::MCP_SERVER.into());
     ours.insert(sequence_core::threadtools::SERVER.into());
+    let hooks = Hooks {
+        sink: spec.limit_sink.clone(),
+        brought: spec.brought_sink.clone(),
+        ours,
+    };
     let stdin = child.stdin().take().ok_or(Error::Closed)?;
     let stdout = child.stdout().take().ok_or(Error::Closed)?;
     let (sid_tx, sid) = watch::channel(None);
@@ -365,6 +370,10 @@ fn launch(
         let mut lines = BufReader::new(stdout).lines();
         tokio::pin!(gone);
         let mut dead = false;
+        let mut held = Held::default();
+        // The held text's window: one timer, moved when a window opens, never built again per line.
+        let window = tokio::time::sleep(TEXT_EVERY);
+        tokio::pin!(window);
         loop {
             // Output comes first; once the process is dead only what it had already written is read.
             let next = if dead {
@@ -379,27 +388,46 @@ fn launch(
                         dead = true;
                         continue;
                     }
+                    () = &mut window, if held.due().is_some() => {
+                        if !held.send(&tx).await {
+                            return;
+                        }
+                        continue;
+                    }
                 }
             };
             let Ok(Some(line)) = next else { break };
-            if let Some(s) = &sink {
-                if is_rate_limit_event(&line) {
-                    (s.0)(&line);
-                }
+            // A window that closed while lines kept coming goes now, whatever this line is: lines that are no event (a
+            // block's stop, a whole block its deltas showed, a tool call's input) never hold the reply's words back.
+            if held
+                .due()
+                .is_some_and(|due| due <= tokio::time::Instant::now())
+                && !held.send(&tx).await
+            {
+                return;
             }
-            if let Some(s) = &brought {
-                if let Some(servers) = init_servers(&line, &ours) {
-                    (s.0)(servers);
-                }
-            }
-            for ev in map_line(&line, &pending) {
+            let (partial, events) = read_line(&line, &pending, &hooks);
+            for ev in events {
                 if let AgentEvent::Session { session_id, .. } = &ev {
                     let _ = sid_tx.send(Some(session_id.clone()));
                 }
-                if tx.send(ev).await.is_err() {
-                    return;
+                match ev {
+                    AgentEvent::Text { delta } if partial => {
+                        if let Some(due) = held.push(delta, tokio::time::Instant::now()) {
+                            window.as_mut().reset(due);
+                        }
+                    }
+                    // Text held back goes first: the reply's words never land after what followed them.
+                    ev => {
+                        if !held.send(&tx).await || tx.send(ev).await.is_err() {
+                            return;
+                        }
+                    }
                 }
             }
+        }
+        if !held.send(&tx).await {
+            return;
         }
         // The process died or closed its output without a result: the turn in flight will never finish, and the end of its
         // stderr says why it died (a sign-in it lost, a flag it refuses), as Codex's and ACP's Exit carry.
@@ -417,6 +445,81 @@ fn launch(
     Ok((child, stdin, sid))
 }
 
+/// How long a reply's streamed words wait for the ones right behind them: the deltas of a partial message that arrive
+/// within this go to the run as one text event, so it gets a few a second instead of one per token, and the window shows
+/// each as it comes.
+const TEXT_EVERY: Duration = Duration::from_millis(50);
+
+/// The partial deltas the reader holds back to send together ([`TEXT_EVERY`]).
+#[derive(Default)]
+struct Held {
+    text: String,
+    /// When the window the first held delta opened closes.
+    due: Option<tokio::time::Instant>,
+}
+
+impl Held {
+    /// `delta` arrived at `now`: it waits with the others until the first one's window closes. When it opens a window,
+    /// when that window closes.
+    fn push(&mut self, delta: String, now: tokio::time::Instant) -> Option<tokio::time::Instant> {
+        let opens = self.text.is_empty().then(|| now + TEXT_EVERY);
+        if opens.is_some() {
+            self.due = opens;
+        }
+        self.text.push_str(&delta);
+        opens
+    }
+
+    /// When the held text is due; none while nothing is held.
+    fn due(&self) -> Option<tokio::time::Instant> {
+        self.due.filter(|_| !self.text.is_empty())
+    }
+
+    /// Everything held, at once: its window closed, another event follows it, or the output ended.
+    fn take(&mut self) -> Option<String> {
+        self.due = None;
+        (!self.text.is_empty()).then(|| std::mem::take(&mut self.text))
+    }
+
+    /// Sends everything held to the run, if anything is; false once the run has gone.
+    async fn send(&mut self, tx: &mpsc::Sender<AgentEvent>) -> bool {
+        match self.take() {
+            Some(delta) => tx.send(AgentEvent::Text { delta }).await.is_ok(),
+            None => true,
+        }
+    }
+}
+
+/// What a session's stdout lines go to besides the run: the plan's limits (`rate_limit_event`) and the connectors the
+/// account brings (`system/init`), without the servers Nova puts in the session's own config (`ours`).
+struct Hooks {
+    sink: Option<crate::LimitSink>,
+    brought: Option<crate::BroughtSink>,
+    ours: HashSet<String>,
+}
+
+/// One stdout line, parsed once: its limit and init reports handed on, and its events, with whether they are a partial
+/// message's (whose text the reader holds to send together).
+fn read_line(
+    line: &str,
+    pending: &Mutex<HashMap<String, Value>>,
+    hooks: &Hooks,
+) -> (bool, Vec<AgentEvent>) {
+    let v = crate::json_from_str::<Value>(line.trim()).ok();
+    if let (Some(s), Some(v)) = (&hooks.sink, &v) {
+        if v["type"] == "rate_limit_event" {
+            (s.0)(line);
+        }
+    }
+    if let (Some(s), Some(v)) = (&hooks.brought, &v) {
+        if let Some(servers) = servers_of(v, &hooks.ours) {
+            (s.0)(servers);
+        }
+    }
+    let partial = v.as_ref().is_some_and(|v| v["type"] == "stream_event");
+    (partial, map_parsed(line, v, pending))
+}
+
 /// Is this stdout line a stream-json `rate_limit_event`?
 pub fn is_rate_limit_event(line: &str) -> bool {
     line.contains("rate_limit_event")
@@ -429,7 +532,11 @@ pub fn is_rate_limit_event(line: &str) -> bool {
 /// `tests/fixtures/claude-stream-artifact.jsonl` (claude 2.1.307): `[{"name":"claude_ai_Figma","status":"connected"}]`.
 /// `None` for a line that is not an init line; `Some([])` when the init names no server.
 pub fn init_servers(line: &str, ours: &HashSet<String>) -> Option<Vec<BroughtServer>> {
-    let v: Value = crate::json_from_str(line.trim()).ok()?;
+    servers_of(&crate::json_from_str(line.trim()).ok()?, ours)
+}
+
+/// [`init_servers`] of a line already parsed.
+fn servers_of(v: &Value, ours: &HashSet<String>) -> Option<Vec<BroughtServer>> {
     if v["type"] != "system" {
         return None;
     }
@@ -469,7 +576,16 @@ pub fn init_servers(line: &str, ours: &HashSet<String>) -> Option<Vec<BroughtSer
 /// ends that turn is then a limit, whatever words it has (`overageStatus: rejected` on an allowed event is about extra
 /// usage, not this). The mark lasts until the turn ends.
 pub fn map_line(line: &str, pending: &Mutex<HashMap<String, Value>>) -> Vec<AgentEvent> {
-    let mut out = map_event(line, pending);
+    map_parsed(line, crate::json_from_str(line.trim()).ok(), pending)
+}
+
+/// [`map_line`] of a line already parsed (`v`, none when it is not JSON).
+fn map_parsed(
+    line: &str,
+    v: Option<Value>,
+    pending: &Mutex<HashMap<String, Value>>,
+) -> Vec<AgentEvent> {
+    let mut out = map_event(line, v, pending);
     let rejected = pending.lock().unwrap().get(REJECTED).cloned();
     if let Some(info) = rejected {
         let error = out.iter_mut().find_map(|e| match e {
@@ -514,6 +630,10 @@ fn place_of(
 const SIGNED_OUT: &str = "auth:signed_out";
 /// Where [`map_assistant`] keeps the id of the assistant message whose text was shown last in this turn.
 const SAID: &str = "text:said";
+/// Where [`map_partial`] keeps the message whose text streams as partial messages: its `id`, and its text `blocks` in
+/// the order they started, each with its `index`, the `text` its deltas carried, and whether its whole line has come
+/// (`whole`).
+const STREAMED: &str = "text:streamed";
 
 /// What the person reads when Claude Code is signed out: how to sign in, then the CLI's own words.
 fn signed_out_words(said: &str) -> String {
@@ -539,10 +659,13 @@ fn limit_words(info: &Value, said: &str) -> String {
     format!("Claude {window}usage limit reached: {said}")
 }
 
-fn map_event(line: &str, pending: &Mutex<HashMap<String, Value>>) -> Vec<AgentEvent> {
-    let v: Value = match crate::json_from_str(line.trim()) {
-        Ok(v) => v,
-        Err(_) => return AgentEvent::parse_lines(line),
+fn map_event(
+    line: &str,
+    v: Option<Value>,
+    pending: &Mutex<HashMap<String, Value>>,
+) -> Vec<AgentEvent> {
+    let Some(v) = v else {
+        return AgentEvent::parse_lines(line);
     };
     match v.get("type").and_then(Value::as_str) {
         Some("control_request")
@@ -577,10 +700,12 @@ fn map_event(line: &str, pending: &Mutex<HashMap<String, Value>>) -> Vec<AgentEv
             None | Some("init") => AgentEvent::parse_lines(line),
             Some(_) => vec![],
         },
+        Some("stream_event") => map_partial(&v, pending),
         Some("assistant") => map_assistant(&v, pending),
         Some("user") => map_tool_results(&v, pending),
         Some("result") => {
             pending.lock().unwrap().remove(SAID);
+            pending.lock().unwrap().remove(STREAMED);
             let mut out = AgentEvent::parse_lines(line);
             for e in &mut out {
                 if let AgentEvent::Usage { context_window, .. } = e {
@@ -636,11 +761,11 @@ fn map_assistant(v: &Value, pending: &Mutex<HashMap<String, Value>>) -> Vec<Agen
     {
         match c["type"].as_str() {
             Some("text") if !sub_agent => {
-                let t = c["text"].as_str().unwrap_or_default();
+                let id = v.pointer("/message/id").cloned().unwrap_or(Value::Null);
+                let t = unstreamed(pending, &id, c["text"].as_str().unwrap_or_default());
                 if !t.trim().is_empty() {
                     // Another message than the one shown before it in the turn (the words after a tool call): a
                     // paragraph of its own, never glued to the last one's full stop (as `codex::Streamed` does).
-                    let id = v.pointer("/message/id").cloned().unwrap_or(Value::Null);
                     let said = pending.lock().unwrap().insert(SAID.into(), id.clone());
                     let delta = match said {
                         Some(last) if last != id => format!("\n\n{t}"),
@@ -708,6 +833,101 @@ fn map_assistant(v: &Value, pending: &Mutex<HashMap<String, Value>>) -> Vec<Agen
         out.extend(fold_tasks(v, pending));
     }
     out
+}
+
+/// A `stream_event` line (`--include-partial-messages`): a message's start marks it as streaming, and its text blocks'
+/// deltas are the reply as it is said. Thinking, tool calls and a sub agent's words come whole on the `assistant` line.
+fn map_partial(v: &Value, pending: &Mutex<HashMap<String, Value>>) -> Vec<AgentEvent> {
+    if !v["parent_tool_use_id"].is_null() {
+        return vec![];
+    }
+    let ev = &v["event"];
+    let mut p = pending.lock().unwrap();
+    let text = |at: &str| ev.pointer(at).and_then(Value::as_str).unwrap_or_default();
+    match ev["type"].as_str() {
+        Some("message_start") => {
+            let id = ev.pointer("/message/id").cloned().unwrap_or(Value::Null);
+            p.insert(STREAMED.into(), json!({"id": id, "blocks": []}));
+            vec![]
+        }
+        Some("content_block_start")
+            if ev.pointer("/content_block/type") == Some(&json!("text")) =>
+        {
+            said_in_block(&mut p, &ev["index"], text("/content_block/text"))
+        }
+        Some("content_block_delta") if ev.pointer("/delta/type") == Some(&json!("text_delta")) => {
+            said_in_block(&mut p, &ev["index"], text("/delta/text"))
+        }
+        _ => vec![],
+    }
+}
+
+/// Text `t` streamed into block `index` of the streaming message, and what of it shows: nothing until the block says
+/// something (a block of spaces alone shows nothing, as a whole one), then the block's text so far, then each delta. A
+/// message other than the one said last starts a paragraph of its own.
+fn said_in_block(p: &mut HashMap<String, Value>, index: &Value, t: &str) -> Vec<AgentEvent> {
+    let Some(streamed) = p.get_mut(STREAMED) else {
+        return vec![];
+    };
+    let id = streamed["id"].clone();
+    let Some(blocks) = streamed["blocks"].as_array_mut() else {
+        return vec![];
+    };
+    let block = match blocks.iter().position(|b| b["index"] == *index) {
+        Some(at) => &mut blocks[at],
+        None => {
+            blocks.push(json!({"index": index, "text": "", "whole": false}));
+            blocks.last_mut().expect("just pushed")
+        }
+    };
+    // Its whole line has said the block already.
+    if block["whole"] == true {
+        return vec![];
+    }
+    let Value::String(text) = &mut block["text"] else {
+        return vec![];
+    };
+    if t.is_empty() {
+        return vec![];
+    }
+    let quiet = text.trim().is_empty();
+    text.push_str(t);
+    if text.trim().is_empty() {
+        return vec![];
+    }
+    let delta = if quiet { text.clone() } else { t.to_string() };
+    let delta = match p.insert(SAID.into(), id.clone()) {
+        Some(last) if last != id => format!("\n\n{delta}"),
+        _ => delta,
+    };
+    vec![AgentEvent::Text { delta }]
+}
+
+/// What of whole text block `t` of message `id` its partial deltas did not show. Blocks come whole in the order they
+/// started, so it is the first streamed block whose whole line has not come; of it, what follows the start the two
+/// share, which is nothing when the deltas carried it all (the usual case) and never the block again. All of `t` for a
+/// message that did not stream.
+fn unstreamed<'a>(pending: &Mutex<HashMap<String, Value>>, id: &Value, t: &'a str) -> &'a str {
+    let mut p = pending.lock().unwrap();
+    let Some(block) = p
+        .get_mut(STREAMED)
+        .filter(|s| s["id"] == *id)
+        .and_then(|s| s["blocks"].as_array_mut())
+        .and_then(|blocks| blocks.iter_mut().find(|b| b["whole"] != true))
+    else {
+        return t;
+    };
+    block["whole"] = true.into();
+    &t[shared_start(block["text"].as_str().unwrap_or_default(), t)..]
+}
+
+/// How many bytes `a` and `b` start with in common, on a character boundary.
+fn shared_start(a: &str, b: &str) -> usize {
+    a.chars()
+        .zip(b.chars())
+        .take_while(|(x, y)| x == y)
+        .map(|(x, _)| x.len_utf8())
+        .sum()
 }
 
 /// A `user` line that carries `tool_result`s finishes the steps their `tool_use`s started.
@@ -1854,6 +2074,481 @@ mod tests {
             .flat_map(|l| map_line(l, &pending))
             .collect();
         assert_eq!(said(&next), "Second turn.", "the next turn starts clean");
+    }
+
+    fn partial(event: Value) -> String {
+        json!({"type":"stream_event","event":event,"session_id":"s","parent_tool_use_id":null})
+            .to_string()
+    }
+
+    fn texts(events: &[AgentEvent]) -> Vec<&str> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::Text { delta } => Some(delta.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Claude Code with `--include-partial-messages` streams each text block as `stream_event` deltas, then sends the
+    /// whole block as an `assistant` line. The reply shows as the deltas arrive, and the whole block adds nothing: the
+    /// person reads every word once. A second message's words start a paragraph of their own, as a whole block's do.
+    #[test]
+    fn partial_messages_stream_the_reply_and_the_whole_block_adds_nothing() {
+        let start = |id: &str| {
+            partial(
+                json!({"type":"message_start","message":{"id":id,"type":"message","role":"assistant","content":[]}}),
+            )
+        };
+        let block = partial(
+            json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
+        );
+        let delta = |t: &str| {
+            partial(
+                json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":t}}),
+            )
+        };
+        let stop = partial(json!({"type":"content_block_stop","index":0}));
+        let whole = |id: &str, t: &str| {
+            json!({"type":"assistant","message":{"id":id,"role":"assistant","content":[{"type":"text","text":t}]},"session_id":"s","parent_tool_use_id":null}).to_string()
+        };
+        let end = partial(json!({"type":"message_stop"}));
+        let result = r#"{"type":"result","subtype":"success","is_error":false,"result":"","session_id":"s"}"#;
+        let pending = Mutex::new(HashMap::new());
+        let map = |lines: &[String]| -> Vec<AgentEvent> {
+            lines.iter().flat_map(|l| map_line(l, &pending)).collect()
+        };
+        let before_whole = map(&[
+            start("m1"),
+            block.clone(),
+            delta("Hel"),
+            delta("lo, "),
+            delta("world."),
+        ]);
+        assert_eq!(
+            texts(&before_whole),
+            ["Hel", "lo, ", "world."],
+            "the words show as they arrive, before the whole block: {before_whole:?}"
+        );
+        let rest = map(&[
+            stop.clone(),
+            whole("m1", "Hello, world."),
+            end.clone(),
+            start("m2"),
+            block,
+            delta("Done."),
+            stop,
+            whole("m2", "Done."),
+            end,
+            result.to_string(),
+        ]);
+        assert_eq!(texts(&rest), ["\n\nDone."], "{rest:?}");
+        assert!(
+            !rest
+                .iter()
+                .chain(&before_whole)
+                .any(|e| matches!(e, AgentEvent::Raw { .. })),
+            "a partial line is never a raw line"
+        );
+    }
+
+    fn start(id: &str) -> String {
+        partial(
+            json!({"type":"message_start","message":{"id":id,"type":"message","role":"assistant","content":[]}}),
+        )
+    }
+
+    fn whole(id: &str, block: Value) -> String {
+        json!({"type":"assistant","message":{"id":id,"role":"assistant","content":[block]},"session_id":"s","parent_tool_use_id":null}).to_string()
+    }
+
+    /// Text block `index` of message `id` in the real CLI's order: its start, its deltas, its whole line, its stop.
+    fn text_block(id: &str, index: u64, deltas: &[&str], whole_text: &str) -> Vec<String> {
+        let mut l = vec![partial(
+            json!({"type":"content_block_start","index":index,"content_block":{"type":"text","text":""}}),
+        )];
+        l.extend(deltas.iter().map(|t| {
+            partial(json!({"type":"content_block_delta","index":index,"delta":{"type":"text_delta","text":t}}))
+        }));
+        l.push(whole(id, json!({"type":"text","text":whole_text})));
+        l.push(partial(json!({"type":"content_block_stop","index":index})));
+        l
+    }
+
+    /// Each text block streams on its own and is matched with its own whole line. The person reads
+    /// every word once; a whole line that differs from what streamed adds only what follows the point where they part,
+    /// never the block again.
+    #[test]
+    fn each_text_block_streams_once_and_its_whole_line_adds_only_what_differs() {
+        let message = |blocks: Vec<Vec<String>>| -> Vec<String> {
+            let mut l = vec![start("m1")];
+            l.extend(blocks.into_iter().flatten());
+            l.push(partial(json!({"type":"message_stop"})));
+            l
+        };
+        let tool = vec![
+            partial(
+                json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_1","name":"Bash","input":{}}}),
+            ),
+            partial(
+                json!({"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"command\":\"ls\"}"}}),
+            ),
+            whole(
+                "m1",
+                json!({"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"ls"}}),
+            ),
+            partial(json!({"type":"content_block_stop","index":1})),
+        ];
+        let cases: Vec<(&str, Vec<String>, Vec<&str>)> = vec![
+            (
+                "two text blocks in one message",
+                message(vec![
+                    text_block("m1", 0, &["First ", "part. "], "First part. "),
+                    text_block("m1", 1, &["Second ", "part."], "Second part."),
+                ]),
+                vec!["First ", "part. ", "Second ", "part."],
+            ),
+            (
+                "text, a tool call, text",
+                message(vec![
+                    text_block("m1", 0, &["Let me ", "look."], "Let me look."),
+                    tool,
+                    text_block("m1", 2, &["Found ", "it."], "Found it."),
+                ]),
+                vec!["Let me ", "look.", "Found ", "it."],
+            ),
+            (
+                "a block of spaces, then the answer",
+                message(vec![
+                    text_block("m1", 0, &["\n\n"], "\n\n"),
+                    text_block("m1", 1, &["Answer."], "Answer."),
+                ]),
+                vec!["Answer."],
+            ),
+            (
+                "a whole line that differs mid-way",
+                message(vec![text_block(
+                    "m1",
+                    0,
+                    &["The release ", "ships Friday."],
+                    "The release ships on Friday.",
+                )]),
+                vec!["The release ", "ships Friday.", "on Friday."],
+            ),
+            (
+                "a whole line that lost its trailing newline",
+                message(vec![
+                    text_block("m1", 0, &["Hello.\n"], "Hello."),
+                    text_block("m1", 1, &["World."], "World."),
+                ]),
+                vec!["Hello.\n", "World."],
+            ),
+        ];
+        let wrong: Vec<String> = cases
+            .into_iter()
+            .filter_map(|(case, lines, want)| {
+                let pending = Mutex::new(HashMap::new());
+                let got: Vec<AgentEvent> =
+                    lines.iter().flat_map(|l| map_line(l, &pending)).collect();
+                let got = texts(&got);
+                (got != want).then(|| format!("{case}: got {got:?}, want {want:?}"))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// A sub agent's partial messages arriving while the parent's message streams never show, and
+    /// never take the parent's place: the parent's words keep coming and its whole line still adds nothing. This guards
+    /// the `parent_tool_use_id` check the partial stream has had from the start; with that check gone it fails.
+    #[test]
+    fn a_sub_agents_partial_messages_never_show_while_the_parent_streams() {
+        let sub = |event: Value| {
+            json!({"type":"stream_event","event":event,"session_id":"s","parent_tool_use_id":"toolu_task"}).to_string()
+        };
+        let delta = |t: &str| {
+            partial(
+                json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":t}}),
+            )
+        };
+        let lines = [
+            start("m1"),
+            partial(
+                json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
+            ),
+            delta("The parent "),
+            sub(
+                json!({"type":"message_start","message":{"id":"m_sub","type":"message","role":"assistant","content":[]}}),
+            ),
+            sub(
+                json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
+            ),
+            sub(
+                json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"a sub agent's words"}}),
+            ),
+            delta("keeps talking."),
+            whole(
+                "m1",
+                json!({"type":"text","text":"The parent keeps talking."}),
+            ),
+            partial(json!({"type":"content_block_stop","index":0})),
+            partial(json!({"type":"message_stop"})),
+        ];
+        let pending = Mutex::new(HashMap::new());
+        let got: Vec<AgentEvent> = lines.iter().flat_map(|l| map_line(l, &pending)).collect();
+        assert_eq!(texts(&got), ["The parent ", "keeps talking."], "{got:?}");
+    }
+
+    /// A block's whole line has said it all: a delta for that block arriving after it is no event, so no word shows
+    /// twice.
+    #[test]
+    fn a_delta_after_its_blocks_whole_line_is_no_event() {
+        let pending = Mutex::new(HashMap::new());
+        let mut lines = vec![start("m1")];
+        lines.extend(
+            text_block("m1", 0, &["Hi"], "Hi there.")
+                .into_iter()
+                .take(3),
+        );
+        let said: Vec<AgentEvent> = lines.iter().flat_map(|l| map_line(l, &pending)).collect();
+        assert_eq!(
+            texts(&said),
+            ["Hi", " there."],
+            "control: the whole line adds what did not stream"
+        );
+        let late = partial(
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":" there."}}),
+        );
+        assert_eq!(map_line(&late, &pending), vec![]);
+    }
+
+    /// An empty text delta is no event.
+    #[test]
+    fn an_empty_text_delta_is_no_event() {
+        let pending = Mutex::new(HashMap::new());
+        let mut lines = vec![start("m1")];
+        lines.extend(text_block("m1", 0, &["Hi"], "Hi").into_iter().take(2));
+        for l in &lines {
+            map_line(l, &pending);
+        }
+        let empty = partial(
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":""}}),
+        );
+        assert_eq!(map_line(&empty, &pending), vec![]);
+    }
+
+    /// The reader's coalescing: deltas that arrive within one window go together when it closes, and another event
+    /// takes whatever is held first.
+    #[test]
+    fn held_deltas_go_together_when_their_window_closes() {
+        let t0 = tokio::time::Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut h = Held::default();
+        assert_eq!(h.due(), None, "nothing held, nothing due");
+        assert_eq!(
+            h.push("The ".into(), at(0)),
+            Some(at(50)),
+            "the first delta opens a window"
+        );
+        assert_eq!(
+            h.push("release ".into(), at(10)),
+            None,
+            "the next ones wait in it"
+        );
+        h.push("ships ".into(), at(40));
+        assert_eq!(
+            h.due(),
+            Some(at(50)),
+            "the window opens with the first delta"
+        );
+        assert_eq!(h.take().as_deref(), Some("The release ships "));
+        assert_eq!(h.due(), None);
+        h.push("on ".into(), at(60));
+        assert_eq!(
+            h.due(),
+            Some(at(110)),
+            "the next delta opens the next window"
+        );
+        assert_eq!(
+            h.take().as_deref(),
+            Some("on "),
+            "another event takes what is held"
+        );
+        assert_eq!(h.take(), None);
+    }
+
+    /// Each stdout line is parsed once, whatever reads it (the limit sink, the init's servers, the
+    /// mapper), a partial message's too: they come one per token. (Counts this crate's parses.)
+    #[test]
+    fn a_stdout_line_is_parsed_once() {
+        let hooks = Hooks {
+            sink: Some(crate::LimitSink(Arc::new(|_| {}))),
+            brought: Some(crate::BroughtSink(Arc::new(|_| {}))),
+            ours: HashSet::new(),
+        };
+        let pending = Mutex::new(HashMap::new());
+        for line in [
+            partial(json!({"type":"message_start","message":{"id":"m1","type":"message","role":"assistant","content":[]}})),
+            partial(json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello"}})),
+            json!({"type":"rate_limit_event","rate_limit_info":{"status":"allowed"},"session_id":"s"}).to_string(),
+        ] {
+            let before = crate::PARSES.with(std::cell::Cell::get);
+            let _ = read_line(&line, &pending, &hooks);
+            assert_eq!(crate::PARSES.with(std::cell::Cell::get) - before, 1, "{line}");
+        }
+    }
+
+    /// Partial messages are asked for on every stream-json session.
+    #[test]
+    fn a_claude_session_asks_for_partial_messages() {
+        let spec = SessionSpec::new(std::path::Path::new("claude"), crate::AccountEnv::default());
+        let args = transport_args_for(&spec, None, false);
+        assert!(
+            args.iter().any(|a| a == "--include-partial-messages"),
+            "{args:?}"
+        );
+    }
+
+    fn fake_claude() -> std::path::PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/fake-bins")
+            .join(if cfg!(windows) {
+                "fake-claude.cmd"
+            } else {
+                "fake-claude"
+            })
+    }
+
+    /// Every event of one turn of fake-claude answering with `reply`'s words a word pair at a time (`env` sets the pace and
+    /// the fake's other knobs), each with when it reached the run.
+    async fn turn_events(
+        case: &str,
+        reply: &str,
+        env: &[(&str, &str)],
+    ) -> Vec<(tokio::time::Instant, AgentEvent)> {
+        let dir = std::env::temp_dir().join(format!("seqp-partials-{case}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("reply.txt");
+        std::fs::write(&file, reply).unwrap();
+        let mut vars = vec![(
+            "FAKE_REPLY_FILE".to_string(),
+            file.to_string_lossy().into_owned(),
+        )];
+        vars.extend(env.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+        let spec = SessionSpec::new(
+            fake_claude(),
+            crate::AccountEnv {
+                provider: "claude".into(),
+                env: vars.into(),
+                ..Default::default()
+            },
+        );
+        let mut session = ClaudeSession::start(spec).await.unwrap();
+        session.prompt("Tell me about the release.").await.unwrap();
+        let mut got = vec![];
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while let Some(ev) = session.events().recv().await {
+                let done = matches!(ev, AgentEvent::Done { .. });
+                got.push((tokio::time::Instant::now(), ev));
+                if done {
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("{case}: the turn never ended"));
+        session.close().await;
+        let _ = std::fs::remove_dir_all(&dir);
+        got
+    }
+
+    /// The reply's text events, in order, from one turn of fake-claude answering with `reply`'s words a word pair at a
+    /// time, `ms` apart.
+    async fn streamed_reply(case: &str, reply: &str, ms: u64) -> Vec<String> {
+        let events = turn_events(case, reply, &[("FAKE_REPLY_MS", &ms.to_string())]).await;
+        let events: Vec<AgentEvent> = events.into_iter().map(|(_, e)| e).collect();
+        texts(&events).into_iter().map(String::from).collect()
+    }
+
+    /// Lines that are no event (a block's stop, a whole text block its deltas already showed, a tool
+    /// call's input as it streams) never hold the reply's words past their window. fake-claude thinks, streams the
+    /// reply, then a tool call's input for 600 ms with no gap: the words reach the run long before the tool call.
+    #[tokio::test]
+    async fn held_words_go_out_on_time_while_lines_that_are_no_event_keep_coming() {
+        let reply = "I'll start by checking the config.";
+        let got = turn_events(
+            "tool",
+            reply,
+            &[
+                ("FAKE_REPLY_MS", "0"),
+                ("FAKE_PARTIAL_TOOL_MS", "600"),
+                ("FAKE_PARTIAL_THINK", "1"),
+            ],
+        )
+        .await;
+        let kinds: Vec<&str> = got
+            .iter()
+            .filter_map(|(_, e)| match e {
+                AgentEvent::Thinking { .. } => Some("thinking"),
+                AgentEvent::Text { .. } => Some("text"),
+                AgentEvent::Step { .. } => Some("step"),
+                _ => None,
+            })
+            .collect();
+        let first_step = kinds
+            .iter()
+            .position(|k| *k == "step")
+            .expect("the tool call");
+        assert_eq!(kinds[0], "thinking", "the thought first: {kinds:?}");
+        assert!(
+            kinds[1..first_step].iter().all(|k| *k == "text"),
+            "the words, then the call: {kinds:?}"
+        );
+        let events: Vec<AgentEvent> = got.iter().map(|(_, e)| e.clone()).collect();
+        assert_eq!(texts(&events).concat(), reply, "every word once");
+        let at = |want: fn(&AgentEvent) -> bool| {
+            got.iter().filter(move |(_, e)| want(e)).map(|(t, _)| *t)
+        };
+        let words = at(|e| matches!(e, AgentEvent::Text { .. }))
+            .next_back()
+            .unwrap();
+        let call = at(|e| matches!(e, AgentEvent::Step { .. })).next().unwrap();
+        assert!(
+            call.duration_since(words) >= Duration::from_millis(300),
+            "the words reached the run {:?} before the call, which streamed for 600 ms after them",
+            call.duration_since(words)
+        );
+    }
+
+    /// A reply that streams fast reaches the run in a few coalesced pieces, not one event per delta, and every word
+    /// once; one that streams slower than the coalescing window reaches it piece by piece, as it is said.
+    #[tokio::test]
+    async fn a_claude_reply_arrives_word_by_word_coalesced_and_whole() {
+        let reply = "The release ships on Friday with the new sidebar, faster search and a fix for the import \
+                     that stalled on large folders. Bo Chen checks the notes first. "
+            .repeat(6);
+        let pairs = reply.split_whitespace().count().div_ceil(2);
+        let fast = streamed_reply("fast", &reply, 0).await;
+        assert_eq!(fast.concat(), reply, "every word once, in order");
+        assert!(
+            fast.len() * 4 <= pairs,
+            "{pairs} deltas arriving at once reach the run coalesced, got {} events",
+            fast.len()
+        );
+        let slow = streamed_reply(
+            "slow",
+            "One two three four five six seven eight nine ten eleven twelve",
+            150,
+        )
+        .await;
+        assert_eq!(
+            slow.concat(),
+            "One two three four five six seven eight nine ten eleven twelve"
+        );
+        assert!(
+            slow.len() >= 4,
+            "a slow reply arrives piece by piece: {slow:?}"
+        );
     }
 
     /// Claude Code signed out (claude 2.1, captured Nov 21 2026 from a fresh config folder) answers with a synthetic

@@ -578,6 +578,9 @@ async fn drive_inner(
             return text;
         }
     }
+    // The agent that takes over says its words in a paragraph of their own, never glued onto the half sentence said
+    // before the move.
+    let mut took_over = false;
     loop {
         let end = match first.take() {
             Some(end) => end,
@@ -590,7 +593,7 @@ async fn drive_inner(
                     &mut limits,
                     out,
                     stop,
-                    &mut text,
+                    (&mut text, took_over),
                     &mut continued,
                     &mut timeout_reminded,
                     &mut gate,
@@ -766,6 +769,7 @@ async fn drive_inner(
         session = s;
         agent = to;
         starting = false;
+        took_over = true;
     }
     // A turn that finished on the agent it started on may hand its session back (`drive_keep`); any other end closes it.
     let mut open = None;
@@ -929,7 +933,7 @@ async fn turn(
     limits: &mut Option<broadcast::Receiver<String>>,
     out: &mut Out<'_>,
     stop: &mut oneshot::Receiver<()>,
-    text: &mut String,
+    (text, took_over): (&mut String, bool),
     continued: &mut usize,
     timeout_reminded: &mut bool,
     (completion, gated): &mut (Completion, bool),
@@ -943,8 +947,9 @@ async fn turn(
     // Words after a step start a paragraph of their own in the reply's text (never "the page.Built").
     let mut after_step = false;
     // A continuation's answer (the completion gate's, a delegated task's) starts a paragraph of its own too: it is a new
-    // reply in the same text, never glued onto the last word of the one before.
-    let mut new_turn = false;
+    // reply in the same text, never glued onto the last word of the one before. So does the first answer of an agent
+    // that took the turn over.
+    let mut new_turn = took_over;
     loop {
         let ev = tokio::select! {
             biased;
@@ -1141,13 +1146,17 @@ async fn turn(
                 if new_turn && !delta.trim().is_empty() {
                     new_turn = false;
                     if !after_step && !text.trim().is_empty() {
+                        // The run sent the words as they came, so it sends only the breaks they still lack.
+                        let had = text[text.trim_end().len()..].matches('\n').count();
                         text.truncate(text.trim_end().len());
                         text.push_str("\n\n");
-                        let _ = out
-                            .send(AgentEvent::Text {
-                                delta: "\n\n".into(),
-                            })
-                            .await;
+                        if had < 2 {
+                            let _ = out
+                                .send(AgentEvent::Text {
+                                    delta: "\n".repeat(2 - had),
+                                })
+                                .await;
+                        }
                     }
                 }
                 if after_step && !delta.trim().is_empty() {
@@ -1769,6 +1778,78 @@ mod keep_tests {
         assert_eq!(outcome, Outcome::Stopped);
         assert!(kept.is_none());
         assert!(probe.closed.load(Ordering::SeqCst));
+    }
+
+    /// Claude had said half a sentence when its limit moved the turn to Codex. Codex's words start a
+    /// paragraph of their own in the text the drive returns and in what it sends, never glued on ("...the configSure").
+    #[tokio::test]
+    async fn the_next_agents_words_after_a_failover_start_a_paragraph_of_their_own() {
+        let (s, _) = scripted(vec![vec![
+            text("I'll start by checking the config"),
+            AgentEvent::Error {
+                message: "Claude AI usage limit reached|1893456000".into(),
+            },
+        ]]);
+        let (next, _) = scripted(vec![vec![text("Sure, I'll look at it."), done()]]);
+        let host = OneOther {
+            next: Mutex::new(Some(next)),
+        };
+        let (_tx, limits) = broadcast::channel(1);
+        let failover = Failover {
+            limits,
+            handoff: Box::new(|_, _| "continue".into()),
+            on_switch: None,
+        };
+        let (said, outcome, _, evs) = keep_turn(&host, s, "first", Some(failover), no_stop()).await;
+        assert_eq!(outcome, Outcome::Finished);
+        assert_eq!(
+            said,
+            "I'll start by checking the config\n\nSure, I'll look at it."
+        );
+        let sent: String = evs
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::Text { delta } => Some(delta.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sent, said, "what the run sends reads the same");
+    }
+
+    /// The first agent's words already ended in a line break: the run sends only the breaks they still lack, so
+    /// anything that joins what it sends reads as the drive's own text, never with blank lines between.
+    #[tokio::test]
+    async fn a_takeover_after_words_that_end_a_line_sends_only_the_breaks_they_lack() {
+        for ended in ["Done.\n", "Done.\n\n"] {
+            let (s, _) = scripted(vec![vec![
+                text(ended),
+                AgentEvent::Error {
+                    message: "Claude AI usage limit reached|1893456000".into(),
+                },
+            ]]);
+            let (next, _) = scripted(vec![vec![text("Next."), done()]]);
+            let host = OneOther {
+                next: Mutex::new(Some(next)),
+            };
+            let (_tx, limits) = broadcast::channel(1);
+            let failover = Failover {
+                limits,
+                handoff: Box::new(|_, _| "continue".into()),
+                on_switch: None,
+            };
+            let (said, outcome, _, evs) =
+                keep_turn(&host, s, "first", Some(failover), no_stop()).await;
+            assert_eq!(outcome, Outcome::Finished);
+            assert_eq!(said, "Done.\n\nNext.", "{ended:?}");
+            let sent: String = evs
+                .iter()
+                .filter_map(|e| match e {
+                    AgentEvent::Text { delta } => Some(delta.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(sent, said, "{ended:?}");
+        }
     }
 
     #[tokio::test]
