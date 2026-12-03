@@ -116,9 +116,13 @@ than import reads.
 
 ## The sheet
 
-Import team shows the plan before anything is written: each Pilot by the name it gets (and its name in the file when
-that one is taken), its job, instructions and routine prompt whole, the routine as paused, and its tool list ("none":
-no list, so no tool limit, as a Pilot made by hand); each channel with its Pilots; then the plan's notes in order and
-each left-out tool or skill with its Pilot. Import hands the core the plan the sheet shows; Cancel and closing write
-nothing. A refused file, a refused export or a profile that changed while the sheet was open shows the core's
-sentence, and nothing is written. Export writes `<file>.part` and renames it; the team is named for the file.
+Import team shows the plan before anything is written. First what differs from the file: the plan's notes in order
+(a Pilot moved to a default model among them) and each left-out tool or skill with its Pilot. Then each Pilot by the
+name it gets (and its name in the file when that one is taken), with every carried-in field that changes what it does,
+says or runs on, whole: role, job, agent, model and effort, when to hand it work, instructions, done when, each rule,
+its voice, its skills, the routine prompt with when it runs (tagged paused), and its tool list ("none": no list, so
+no tool limit, as a Pilot made by hand). Only its colour and mark, which are looks, are not drawn. Then each channel
+with its Pilots. Import hands the core the plan the sheet shows; Cancel and closing write nothing. One file dialog and
+one sheet are open at a time. A refused file, a refused export or a profile that changed while the sheet was open
+shows the core's sentence, and nothing is written; a profile whose store cannot be read or written says
+`say::UNREACHABLE`, never the database's words. Export writes `<file>.part` and renames it; the team is named for the file.

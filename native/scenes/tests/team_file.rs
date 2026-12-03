@@ -227,7 +227,9 @@ fn a_renamed_pilot_shows_its_new_name_and_long_instructions_read_whole_at_720(cx
         if b.bottom() <= seen(vcx).1 {
             break;
         }
-        let at = b.center();
+        // Scrolled from the middle of what the sheet shows of its body: the instructions may start below it.
+        let (top, foot) = seen(vcx);
+        let at = gpui::point(b.center().x, (top + foot) / 2.);
         vcx.simulate_event(gpui::ScrollEvent { position: at, delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-120.))), ..Default::default() });
         draw(vcx);
     }
@@ -375,6 +377,11 @@ fn the_sheet_says_each_pilot_the_notes_and_each_left_out_tool(cx: &mut TestAppCo
     assert!(at.windows(2).all(|w| w[0] < w[1]), "in the core's order: {at:?}");
     assert!(has(&team_file::left_out("Ana", "mcp__linear__create_issue")), "each left-out tool with its Pilot: {said:?}");
     assert!(has(team_file::TITLE), "the sheet's title");
+    assert!(has("Studio"), "the team's name: {said:?}");
+    // What differs from the file is read before any Pilot: the notes and the left-out tools sit above the first one.
+    let notes = vcx.debug_bounds("team-notes").expect("the notes");
+    let first = vcx.debug_bounds("team-pilot-0").expect("the first Pilot");
+    assert!(notes.bottom() <= first.top(), "the notes above the Pilots: {notes:?} and {first:?}");
     for (head, i) in [(team_file::JOB, 0), (team_file::INSTRUCTIONS, 2), (team_file::ROUTINE, 2), (team_file::TOOLS, 0)] {
         assert!(has(head), "pilot {i}: {head}");
     }
@@ -386,4 +393,100 @@ fn the_sheet_says_each_pilot_the_notes_and_each_left_out_tool(cx: &mut TestAppCo
     assert!(has(team_file::CHANNELS) && has("Launch"));
     // The changed-profile sentence is the core's (a_profile_changed_while_the_sheet_was_open_writes_nothing); a refused
     // file's are (a_refused_file_says_its_sentence_and_writes_nothing).
+}
+
+/// Every field a team file carries into a Pilot that changes what it does, says or runs on is drawn on the sheet
+/// before Import. The keys come from the core's table (`teamfile::FIELDS`); a carried-in key this test does not set
+/// fails it, so a field added later is drawn or the test says which one is missing.
+#[gpui::test]
+fn every_field_a_pilot_brings_is_on_the_sheet(cx: &mut TestAppContext) {
+    use nova_data::sequence_core::teamfile::{Carry, FIELDS};
+    // Looks only: what the Pilot's mark looks like in the sidebar, not what it does, says or runs on.
+    const LOOKS: [&str; 2] = ["color", "head"];
+    let skill = nova_data::sequence_core::skills::BUILTIN[0].0;
+    let agent = nova_scenes::pages::settings::real::agent_name("claude");
+    let mut ana = json!({ "agent": "claude", "routine": { "paused": true }, "voice": {} });
+    let mut bo = json!({ "name": "Bo", "agent": "claude", "routine": { "prompt": "Ring the bell.", "paused": true, "at": {} } });
+    let mut want: Vec<(&str, String)> = vec![];
+    for (key, carry, _) in FIELDS {
+        let parent = FIELDS.iter().any(|(k, ..)| k.starts_with(&format!("{key}.")));
+        if carry != Carry::In || parent || LOOKS.contains(&key) {
+            continue;
+        }
+        let (into, at, value, shown): (&mut Value, &[&str], Value, String) = match key {
+            "name" => (&mut ana, &[], json!("Ana"), "Ana".into()),
+            "role" => (&mut ana, &[], json!("Cartographer"), "Cartographer".into()),
+            "job" => (&mut ana, &[], json!("Maps the coast."), "Maps the coast.".into()),
+            "agent" => (&mut ana, &[], json!("claude"), agent.clone()),
+            "model" => (&mut ana, &[], json!("sonnet"), "sonnet".into()),
+            "effort" => (&mut ana, &[], json!("high"), team_file::effort("high")),
+            "routing" => (&mut ana, &[], json!("Questions about tides."), "Questions about tides.".into()),
+            "routine.prompt" => (&mut ana, &["routine"], json!("Count the gulls."), "Count the gulls.".into()),
+            "routine.every_minutes" => (&mut ana, &["routine"], json!(45), team_file::every(45)),
+            "routine.on" => (&mut ana, &["routine"], json!("thread_done"), team_file::wake("thread_done")),
+            "routine.at.time" => (&mut bo, &["routine", "at"], json!("07:35"), "07:35".into()),
+            "routine.at.weekdays" => (&mut bo, &["routine", "at"], json!([1, 3]), team_file::days(&[1, 3])),
+            "tools" => (&mut ana, &[], json!(["Grep"]), "Grep".into()),
+            "skills" => (&mut ana, &[], json!([skill]), skill.into()),
+            "voice.reply_words" => (&mut ana, &["voice"], json!(120), team_file::reply_words(120)),
+            "voice.cite" => (&mut ana, &["voice"], json!(true), team_file::cite(true).into()),
+            "voice.asks" => (&mut ana, &["voice"], json!("ask_when_unclear"), team_file::asks("ask_when_unclear")),
+            "voice.tone" => (&mut ana, &["voice"], json!(["wry"]), "wry".into()),
+            "instructions" => (&mut ana, &[], json!("Log every buoy."), "Log every buoy.".into()),
+            "done_when" => (&mut ana, &[], json!("When the chart is inked."), "When the chart is inked.".into()),
+            "rules" => (&mut ana, &[], json!(["Never round depths."]), "Never round depths.".into()),
+            other => panic!("{other} comes into a Pilot from a team file, and this test does not set it: set it here and draw it on the sheet"),
+        };
+        let mut o = into;
+        for k in at {
+            o = o.get_mut(*k).unwrap();
+        }
+        let last = key.rsplit('.').next().unwrap();
+        o.as_object_mut().unwrap().insert(last.into(), value);
+        want.push((key, shown));
+    }
+    assert!(want.len() >= 20, "the table's carried-in keys: {want:?}");
+    let api = boot(cx, "team-fields");
+    let dir = Folder::new("fields");
+    let file = dir.file("Studio.nova-team.json", team(vec![ana, bo], vec![]));
+    let plan = api.team_plan(&file, &dir.0).expect("the team plans");
+    assert!(plan.defaulted.is_empty() && plan.dropped.is_empty(), "everything comes in as the file says: {:?} {:?}", plan.defaulted, plan.dropped);
+    let (_nova, vcx) = page(cx, nova_kit::units::WINDOW_W);
+    import(vcx, &file);
+    assert!(sheet_open(vcx));
+    let said = words(vcx);
+    let missing: Vec<String> = want.iter().filter(|(_, w)| !said.iter().any(|s| s.contains(w.as_str()))).map(|(k, w)| format!("{k} ({w:?})")).collect();
+    assert!(missing.is_empty(), "carried in but not on the sheet: {missing:?} in {said:?}");
+}
+
+/// Import team asks for one file at a time, and a second pick never stacks a second sheet: two clicks give one dialog
+/// and one sheet, and one Cancel leaves nothing over the page.
+#[gpui::test]
+fn one_file_dialog_and_one_sheet_at_a_time(cx: &mut TestAppContext) {
+    let api = boot(cx, "team-one-sheet");
+    pilot(&api, "Scout");
+    let dir = Folder::new("one-sheet");
+    let file = dir.file("Studio.nova-team.json", three());
+    let (_nova, vcx) = page(cx, nova_kit::units::WINDOW_W);
+    click(vcx, "import-team");
+    click(vcx, "import-team");
+    let p = file.clone();
+    vcx.simulate_path_prompt_response(move |_| Some(vec![p]));
+    vcx.run_until_parked();
+    draw(vcx);
+    assert!(!vcx.did_prompt_for_paths(), "two clicks, one file dialog");
+    assert!(sheet_open(vcx), "the sheet opens");
+    click(vcx, "team-import-no");
+    assert!(!sheet_open(vcx), "one Cancel closes it");
+    // Nothing is left over the page: Import team takes the click and asks again.
+    click(vcx, "import-team");
+    assert!(vcx.did_prompt_for_paths(), "the page takes clicks again");
+    vcx.simulate_path_prompt_response(|_| None);
+    vcx.run_until_parked();
+    // And a second click while the dialog is open asks nothing more.
+    click(vcx, "import-team");
+    click(vcx, "import-team");
+    vcx.simulate_path_prompt_response(|_| None);
+    vcx.run_until_parked();
+    assert!(!vcx.did_prompt_for_paths(), "one file dialog at a time");
 }

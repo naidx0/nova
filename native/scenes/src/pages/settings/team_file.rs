@@ -20,8 +20,15 @@ use super::state::{ui, update};
 
 pub const TITLE: &str = "Import team";
 pub const EXPORT: &str = "Export team";
+pub const ROLE: &str = "Role";
 pub const JOB: &str = "Job";
+pub const RUNS_ON: &str = "Runs on";
+pub const ROUTING: &str = "Hand it work when";
 pub const INSTRUCTIONS: &str = "Instructions";
+pub const DONE_WHEN: &str = "Done when";
+pub const RULES: &str = "Rules";
+pub const VOICE: &str = "Voice";
+pub const SKILLS: &str = "Skills";
 pub const ROUTINE: &str = "Routine";
 pub const PAUSED_TAG: &str = "Paused";
 pub const TOOLS: &str = "Tool list";
@@ -43,6 +50,49 @@ pub fn left_out(name: &str, what: &str) -> String {
     format!("{name}: {what}")
 }
 
+/// The effort a Pilot runs at.
+pub fn effort(level: &str) -> String {
+    format!("{level} effort")
+}
+
+/// A routine that runs on an interval.
+pub fn every(minutes: u32) -> String {
+    format!("Every {minutes} minutes")
+}
+
+/// A routine that wakes on an event (`teammates::ROUTINE_EVENTS`); one this build does not know reads as its word.
+pub fn wake(event: &str) -> String {
+    match event {
+        "app_start" => "When Nova starts".into(),
+        "thread_done" => "When a thread finishes".into(),
+        other => other.into(),
+    }
+}
+
+/// The days a routine at a time of day runs (0 is Sunday); none is every day.
+pub fn days(weekdays: &[u8]) -> String {
+    const NAMES: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    if weekdays.is_empty() {
+        return "every day".into();
+    }
+    weekdays.iter().map(|d| NAMES.get(*d as usize).copied().unwrap_or("?")).collect::<Vec<_>>().join(", ")
+}
+
+/// How long a reply runs.
+pub fn reply_words(n: u32) -> String {
+    format!("{n} words a reply")
+}
+
+/// Whether it cites, as the Pilot's profile says it.
+pub fn cite(on: bool) -> &'static str {
+    if on { "Cite sources" } else { "No citations" }
+}
+
+/// What it does when something is unclear, as the Pilot's profile says it.
+pub fn asks(word: &str) -> String {
+    super::real::ASKS.iter().find(|a| a.1 == word).map_or(word.to_string(), |a| a.0.to_string())
+}
+
 /// A channel's Pilots by the names they get.
 pub fn channel_line(names: &[&str]) -> String {
     names.join(", ")
@@ -57,6 +107,15 @@ impl Global for Said {}
 #[derive(Default)]
 struct Open(Option<(Plan, Option<String>)>);
 impl Global for Open {}
+
+/// A file dialog is open: Export team and Import team ask for one file at a time.
+#[derive(Default)]
+struct Asking(bool);
+impl Global for Asking {}
+
+fn asking(cx: &App) -> bool {
+    cx.try_global::<Asking>().is_some_and(|a| a.0)
+}
 
 /// A path the next Export team or Import team takes instead of asking (a scripted run of a debug profile).
 static PICK: Mutex<Option<PathBuf>> = Mutex::new(None);
@@ -98,16 +157,26 @@ pub fn said(cx: &App) -> Option<Div> {
 }
 
 fn export(cx: &mut App) {
+    if asking(cx) {
+        return;
+    }
     let Some((api, home)) = real(cx) else { return };
     let staged = take_pick();
-    let rx = staged.is_none().then(|| cx.prompt_for_new_path(&home, Some(SUGGESTED)));
+    let rx = staged.is_none().then(|| {
+        cx.set_global(Asking(true));
+        cx.prompt_for_new_path(&home, Some(SUGGESTED))
+    });
     cx.spawn(async move |cx| {
         let path = match (staged, rx) {
             (Some(p), _) => p,
-            (None, Some(rx)) => match rx.await {
-                Ok(Ok(Some(p))) => p,
-                _ => return,
-            },
+            (None, Some(rx)) => {
+                let picked = rx.await;
+                cx.update(|cx| cx.set_global(Asking(false)));
+                match picked {
+                    Ok(Ok(Some(p))) => p,
+                    _ => return,
+                }
+            }
             (None, None) => return,
         };
         let done = api.team_export(&path, &home);
@@ -123,16 +192,26 @@ fn export(cx: &mut App) {
 }
 
 fn import(cx: &mut App) {
+    if asking(cx) {
+        return;
+    }
     let Some((api, home)) = real(cx) else { return };
     let staged = take_pick();
-    let rx = staged.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(TITLE.into()) }));
+    let rx = staged.is_none().then(|| {
+        cx.set_global(Asking(true));
+        cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(TITLE.into()) })
+    });
     cx.spawn(async move |cx| {
         let path = match (staged, rx) {
             (Some(p), _) => p,
-            (None, Some(rx)) => match rx.await {
-                Ok(Ok(Some(mut p))) if !p.is_empty() => p.remove(0),
-                _ => return,
-            },
+            (None, Some(rx)) => {
+                let picked = rx.await;
+                cx.update(|cx| cx.set_global(Asking(false)));
+                match picked {
+                    Ok(Ok(Some(mut p))) if !p.is_empty() => p.remove(0),
+                    _ => return,
+                }
+            }
             (None, None) => return,
         };
         let plan = api.team_plan(&path, &home);
@@ -183,6 +262,15 @@ fn sheet(_window: &mut Window, cx: &mut App) -> Div {
     let Some((plan, refused)) = cx.try_global::<Open>().and_then(|o| o.0.clone()) else { return div() };
     let t = cx.theme().clone();
     let mut body = div().px(u(md::DETAIL_PAD)).pb(u(sp_8)).flex().flex_col().gap(u(sp_12));
+    // What differs from the file first: the notes (a default model among them) and each left-out tool or skill.
+    let mut notes = div().debug_selector(|| "team-notes".into()).flex().flex_col().gap(u(sp_2));
+    for n in plan.notes() {
+        notes = notes.child(text(n, t.text2));
+    }
+    for (who, what) in &plan.dropped {
+        notes = notes.child(text(left_out(who, what), t.text3));
+    }
+    body = body.child(notes);
     for (i, (p, f)) in plan.pilots.iter().zip(&plan.file.pilots).enumerate() {
         body = body.child(pilot(i, p, f, &t, cx));
     }
@@ -194,14 +282,6 @@ fn sheet(_window: &mut Window, cx: &mut App) -> Div {
         }
         body = body.child(c);
     }
-    let mut notes = div().debug_selector(|| "team-notes".into()).flex().flex_col().gap(u(sp_2));
-    for n in plan.notes() {
-        notes = notes.child(text(n, t.text2));
-    }
-    for (who, what) in &plan.dropped {
-        notes = notes.child(text(left_out(who, what), t.text3));
-    }
-    body = body.child(notes);
     if let Some(e) = &refused {
         body = body.child(div().debug_selector(|| "team-sheet-said".into()).child(text(e.clone(), t.bad_text)));
     }
@@ -218,29 +298,54 @@ fn text(s: impl Into<gpui::SharedString>, ink: gpui::Hsla) -> Div {
     label(s, Role::BODY, ink).w_full().min_w_0().whitespace_normal()
 }
 
-/// One Pilot as it will come in: the name it gets (and the file's, when that is taken), its job, instructions and
-/// routine whole, the routine paused, and its tool list.
+/// One Pilot as it will come in, every field that changes what it does, says or runs on, whole: the name it gets (and
+/// the file's, when that is taken), role, job, what it runs on, when to hand it work, instructions, done when, rules,
+/// voice, skills, the routine (paused) with when it runs, and its tool list.
 fn pilot(i: usize, p: &Teammate, f: &FilePilot, t: &Theme, cx: &App) -> Div {
-    let field = |key: &'static str, head: &'static str, extra: Option<AnyElement>, words: String| {
+    let field = |key: &'static str, head: &'static str, extra: Option<AnyElement>, lines: Vec<String>| {
         let sel = format!("team-pilot-{i}-{key}");
         let head = div().flex().items_center().gap(u(sp_4)).child(label(head, Role::CAPTION, t.text3)).children(extra);
-        div().flex().flex_col().gap(u(sp_2)).child(head).child(text(words, t.text1).debug_selector(move || sel))
+        let body = div().flex().flex_col().gap(u(sp_2)).debug_selector(move || sel).children(lines.into_iter().map(|l| text(l, t.text1)));
+        div().flex().flex_col().gap(u(sp_2)).child(head).child(body)
     };
+    let one = |s: &Option<String>| s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| vec![s.to_string()]);
     let mut name = div().flex().flex_wrap().items_center().gap_x(u(sp_8)).child(label(p.name.clone(), Role::ITEM_NAME, t.text1).debug_selector(move || format!("team-pilot-{i}-name")));
     if p.name != f.name {
         name = name.child(label(renamed(&f.name), Role::CAPTION, t.text3));
     }
+    let c = &p.pilot;
+    let runs: Vec<String> = [Some(super::real::agent_name(&p.agent)), p.model.clone(), p.effort.as_deref().map(effort)].into_iter().flatten().collect();
+    let voice: Vec<String> = c
+        .voice
+        .as_ref()
+        .map(|v| [v.reply_words.map(reply_words), v.asks.as_deref().map(asks), v.cite.map(|b| cite(b).to_string()), (!v.tone.is_empty()).then(|| v.tone.join(", "))].into_iter().flatten().collect())
+        .unwrap_or_default();
+    let routine = p.routine.as_ref().map(|r| {
+        let mut when: Vec<String> = [r.every_minutes.map(every), r.on.as_deref().map(wake)].into_iter().flatten().collect();
+        if let Some(at) = &r.at {
+            when.push(format!("At {} on {}", at.time, days(&at.weekdays)));
+        }
+        [vec![r.prompt.clone()], when].concat()
+    });
     let tools = p.tools.as_ref().map_or(NO_LIST.to_string(), |l| l.join(", "));
+    let filled = |v: Vec<String>| (!v.is_empty()).then_some(v);
     div()
         .debug_selector(move || format!("team-pilot-{i}"))
         .flex()
         .flex_col()
         .gap(u(sp_4))
         .child(name)
-        .when(!p.job.is_empty(), |d| d.child(field("job", JOB, None, p.job.clone())))
-        .when_some(p.pilot.instructions.clone(), |d, s| d.child(field("instructions", INSTRUCTIONS, None, s)))
-        .when_some(p.routine.as_ref(), |d, r| d.child(field("routine", ROUTINE, Some(pill_tag(PAUSED_TAG, None, cx).into_any_element()), r.prompt.clone())))
-        .child(field("tools", TOOLS, None, tools))
+        .when(!p.role.trim().is_empty(), |d| d.child(field("role", ROLE, None, vec![p.role.clone()])))
+        .when(!p.job.is_empty(), |d| d.child(field("job", JOB, None, vec![p.job.clone()])))
+        .child(field("runs", RUNS_ON, None, runs))
+        .when_some(one(&p.routing), |d, l| d.child(field("routing", ROUTING, None, l)))
+        .when_some(one(&c.instructions), |d, l| d.child(field("instructions", INSTRUCTIONS, None, l)))
+        .when_some(one(&c.done_when), |d, l| d.child(field("done", DONE_WHEN, None, l)))
+        .when_some(filled(c.rules.clone()), |d, l| d.child(field("rules", RULES, None, l)))
+        .when_some(filled(voice), |d, l| d.child(field("voice", VOICE, None, l)))
+        .when_some(filled(c.skills.clone()), |d, l| d.child(field("skills", SKILLS, None, l)))
+        .when_some(routine, |d, l| d.child(field("routine", ROUTINE, Some(pill_tag(PAUSED_TAG, None, cx).into_any_element()), l)))
+        .child(field("tools", TOOLS, None, vec![tools]))
 }
 
 thread_local! {
