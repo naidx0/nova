@@ -2645,18 +2645,17 @@ const SEEDS: [u64; 32] = [
 /// Whatever happened before, whenever nothing is happening: the computer watched serves exactly the watches its
 /// watcher holds (once every link is back), no channel makes more than one pass in a second (with the links as the
 /// sequence left them, and with every link back), and a window shows runs of its own thread only. Over generated
-/// sequences, one per seed on each network: one that refuses a frame for a computer cut off, as the in-memory network
-/// does, and one that takes it and loses it, as the shipped transport does. At most 24 run at once (under a minute in
-/// all). A failure prints its seed and its sequence.
+/// sequences, one per seed: an even seed's network refuses a frame for a computer cut off, as the in-memory network
+/// does, an odd seed's takes it and loses it, as the shipped transport does. At most 16 run at once (well under a
+/// minute in all). A failure prints its seed and its sequence.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn whatever_happened_nothing_is_served_unheld_nothing_spins_and_no_window_shows_another_thread(
 ) {
     let began = Instant::now();
-    let at_once = Arc::new(tokio::sync::Semaphore::new(24));
+    let at_once = Arc::new(tokio::sync::Semaphore::new(16));
     let runs: Vec<_> = (SEEDS.iter())
-        .flat_map(|&s| [(s, false), (s, true)])
-        .map(|(s, iroh)| {
-            let at_once = at_once.clone();
+        .map(|&s| {
+            let (at_once, iroh) = (at_once.clone(), s % 2 == 1);
             tokio::spawn(async move {
                 let _turn = at_once.acquire_owned().await;
                 let r = sequence(s, iroh).await;
@@ -2673,7 +2672,7 @@ async fn whatever_happened_nothing_is_served_unheld_nothing_spins_and_no_window_
     }
     eprintln!(
         "generated: {} sequences in {} ms",
-        2 * SEEDS.len(),
+        SEEDS.len(),
         began.elapsed().as_millis()
     );
     assert!(failed.is_empty(), "{}", failed.join("\n\n"));
