@@ -360,6 +360,7 @@ fn links_made_before_are_not_shown_as_invited(cx: &mut TestAppContext) {
     api.store.lock().unwrap().workspace_invite_link(&ws.id, "me", nova_data::sequence_core::members::Role::Member, 1).unwrap();
     let (_view, cx) = cx.add_window_view(|_, _| Nova::new(Route::SettingsPage("access".into()), Chrome::Mac));
     cx.run_until_parked();
+    assert!(cx.debug_bounds("invite").is_some() && cx.debug_bounds("members-filter-seg0").is_some(), "Members drew");
     assert!(cx.debug_bounds("invited-0").is_none(), "an old link is not a person waiting");
     assert!(cx.debug_bounds("members-filter-seg2").is_none(), "the filter has no Invited");
 }
