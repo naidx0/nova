@@ -1694,3 +1694,44 @@ async fn a_watch_whose_stop_was_lost_is_stopped_at_its_next_push() {
     })
     .await;
 }
+
+/// A window closes while the link to the studio is down, and the stop the laptop sends when the link comes back is lost
+/// too: the studio pushes once to each thread watch of the laptop's when the link comes back, the laptop answers that
+/// push with a stop, and the watch is served no more with no run of the thread needed. Control: the stop sent when the
+/// link came back was lost.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_lost_as_the_link_comes_back_still_lets_the_watch_go() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let _live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let lc = copy_of(&laptop, &uid);
+    let held = here.watch_thread(lc);
+    until("the studio serves the laptop's watch", || {
+        there.watched.load(SeqCst) == 1
+    })
+    .await;
+
+    net.cut(laptop.key, studio.key);
+    let w = here.watches.load(SeqCst);
+    drop(held);
+    until("the laptop lets its watch go", || {
+        here.watches.load(SeqCst) == w - 1
+    })
+    .await;
+    net.lose(laptop.key, studio.key, seq_peer::env::CHANNEL, 1);
+    assert!(net.mend(laptop.key, studio.key));
+    until(
+        "control: the stop sent when the link came back is lost",
+        || net.losing(laptop.key, studio.key, seq_peer::env::CHANNEL) == 0,
+    )
+    .await;
+    until("the studio serves it no more", || {
+        there.watched.load(SeqCst) == 0
+    })
+    .await;
+}

@@ -571,6 +571,20 @@ impl Hosting {
         }
     }
 
+    /// A watcher's link came back (`Some`), or every link did: what was in flight may be gone, so its feeds go on from
+    /// what it acked and its shell goes whole, and each thread watch of it is told once that it is still served. A
+    /// watcher that let one go answers with its stop, so a stop lost on the way ends the watch here all the same.
+    fn back(&mut self, ep: &mut Endpoint, t: &mut dyn Transport, k: Option<KeyId>) {
+        let of = |w: &KeyId| k.is_none_or(|k| *w == k);
+        for (_, f) in (self.shells.iter_mut()).filter(|((w, _), _)| of(w)) {
+            f.rewind();
+        }
+        for (&(w, id), f) in (self.threads.iter_mut()).filter(|((w, _), _)| of(w)) {
+            f.rewind();
+            let _ = ep.push(t, w, id, json!({}));
+        }
+    }
+
     fn next_deadline(&self) -> Option<i64> {
         let changed = self.dirty.load(SeqCst);
         let runs = lock(&self.runs);
@@ -1258,17 +1272,13 @@ fn note(
             changed
         }
         Note::Link(LinkEvent::PeerUp(k)) => {
-            for f in (host.shells.iter_mut()).filter(|((w, _), _)| *w == k) {
-                f.1.rewind();
-            }
-            for f in (host.threads.iter_mut()).filter(|((w, _), _)| *w == k) {
-                f.1.rewind();
-            }
+            host.back(ep, t, Some(k));
             view.direct = links(peers);
             view.back(ep, t, Some(k), at);
             true
         }
         Note::Link(LinkEvent::Up) => {
+            host.back(ep, t, None);
             view.direct = links(peers);
             view.back(ep, t, None, at);
             true

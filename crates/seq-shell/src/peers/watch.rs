@@ -197,9 +197,10 @@ impl ShellFeed {
         self.again |= c.resend;
     }
 
-    /// The link came back: what was in flight may be gone.
+    /// The link came back: what was in flight may be gone, and the watcher gets the whole shell (a watcher that let
+    /// the watch go answers it with its stop).
     pub fn rewind(&mut self) {
-        self.again = self.acked < self.seq;
+        self.again = true;
     }
 
     /// Whether the shell as it is (`now`) differs from what the watcher holds once every item sent so far arrived.
