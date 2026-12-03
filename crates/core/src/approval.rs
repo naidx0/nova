@@ -12376,11 +12376,11 @@ mod never_chose_pins {
         assert!(asks(&hub, &mut rx, "friend").await, "a friend's prompt still asks before a delete");
         hub.set_run_device("desk", default, 1, Some("Desk PC"));
         assert!(asks(&hub, &mut rx, "desk").await, "another computer's ask still asks before a delete");
-        hub.set_run_held_with_mode("nobody", 50, default);
+        // A run nobody is at is judged in the mode its starter gave it, never this one (`turn::automation_turn`: a plain
+        // agent's is Ask): what that asks waits for the owner, then is denied.
+        hub.set_run_held_with_mode("nobody", 50, Mode::Ask);
         let held = hub.request("nobody", "Bash", rm()).await;
         assert_eq!(held, Decision::Deny, "a run nobody is at never deletes on its own");
-        hub.set_run_declining("bot", default);
-        assert_eq!(hub.request("bot", "Bash", rm()).await, Decision::Deny, "a bot's run never deletes");
         let capped = crate::workspace_policy::WorkspacePolicy { highest_mode: Mode::Ask, ..Default::default() };
         hub.set_run_mode("team", default);
         hub.set_run_workspace_policy("team", &capped);

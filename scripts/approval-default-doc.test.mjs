@@ -14,15 +14,16 @@ export const DOCS = ["README.md", "docs/USING.md", "docs/ARCHITECTURE.md", "SECU
 
 // Each core permission word, its `Permission` variant, and the names a doc may call it by.
 export const MODES = [
-  { word: "full_autonomy", variant: "FullAutonomy", names: ["full autonomy", "full access", "skip"] },
-  { word: "act_then_tell", variant: "ActThenTell", names: ["auto", "act then tell"] },
-  { word: "ask_first", variant: "AskFirst", names: ["ask first", "ask"] },
+  { word: "full_autonomy", variant: "FullAutonomy", mode: "Skip", names: ["full autonomy", "full access", "skip"] },
+  { word: "act_then_tell", variant: "ActThenTell", mode: "Auto", names: ["auto", "act then tell"] },
+  { word: "ask_first", variant: "AskFirst", mode: "Ask", names: ["ask first", "ask"] },
   { word: "read_only", variant: "ReadOnly", names: ["read only"] },
 ];
 
-/// The permission a new Pilot starts at, from `PilotDefaults::default` (pilots.rs) and the `permission` default
-/// (settings.rs). Throws when either cannot be read or the two disagree.
-export function codeDefault(pilotsRs, settingsRs) {
+/// The permission a new Pilot starts at, from `PilotDefaults::default` (pilots.rs), the `permission` default
+/// (settings.rs) and the mode a profile that never chose runs on, `AgentSettings::default` (router.rs). Throws when any
+/// cannot be read or they disagree.
+export function codeDefault(pilotsRs, settingsRs, routerRs) {
   const block = pilotsRs.match(/impl Default for PilotDefaults \{[\s\S]*?\n\}/);
   const variant = block?.[0].match(/permission:\s*Some\(Permission::(\w+)\)/)?.[1];
   const word = settingsRs.match(/fn defaults\(\)[\s\S]*?"permission":\s*"(\w+)"/)?.[1];
@@ -31,6 +32,9 @@ export function codeDefault(pilotsRs, settingsRs) {
   if (!byVariant) throw new Error(`no default permission read from pilots.rs (${variant})`);
   if (!byWord) throw new Error(`no default permission read from settings.rs (${word})`);
   if (byVariant !== byWord) throw new Error(`pilots.rs starts at ${variant}, settings.rs at ${word}`);
+  const run = routerRs.match(/impl Default for AgentSettings \{[\s\S]*?permission:\s*Mode::(\w+)/)?.[1];
+  if (!run) throw new Error("no starting mode read from router.rs");
+  if (run !== byVariant.mode) throw new Error(`pilots.rs starts at ${variant}, router.rs runs at ${run}`);
   return byVariant;
 }
 
@@ -66,13 +70,17 @@ export function docProblems(doc, text, mode) {
 
 const FULL = MODES[0];
 
-test("codeDefault reads pilots.rs and settings.rs, and fails when they disagree or are missing", () => {
+test("codeDefault reads pilots.rs, settings.rs and router.rs, and fails when they disagree or are missing", () => {
   const pilots = (v) => `impl Default for PilotDefaults {\n    fn default() -> Self {\n        Self { permission: Some(Permission::${v}), }\n    }\n}\n`;
   const settings = (w) => `fn defaults() -> Value {\n    json!({ "sandbox": "local", "permission": "${w}" })\n}`;
-  assert.equal(codeDefault(pilots("FullAutonomy"), settings("full_autonomy")), FULL);
-  assert.equal(codeDefault(pilots("AskFirst"), settings("ask_first")).word, "ask_first");
-  assert.throws(() => codeDefault(pilots("FullAutonomy"), settings("ask_first")), /disagree|starts at/);
-  assert.throws(() => codeDefault("", settings("full_autonomy")), /pilots\.rs/);
+  const router = (m) => `impl Default for AgentSettings {\n    fn default() -> Self {\n        Self {\n            permission: Mode::${m},\n        }\n    }\n}\n`;
+  assert.equal(codeDefault(pilots("FullAutonomy"), settings("full_autonomy"), router("Skip")), FULL);
+  assert.equal(codeDefault(pilots("AskFirst"), settings("ask_first"), router("Ask")).word, "ask_first");
+  assert.throws(() => codeDefault(pilots("FullAutonomy"), settings("ask_first"), router("Skip")), /disagree|starts at/);
+  assert.throws(() => codeDefault("", settings("full_autonomy"), router("Skip")), /pilots\.rs/);
+  // Negative control: Settings and new Pilots say Full access while a profile that never chose runs Auto.
+  assert.throws(() => codeDefault(pilots("FullAutonomy"), settings("full_autonomy"), router("Auto")), /router\.rs runs at Auto/);
+  assert.throws(() => codeDefault(pilots("FullAutonomy"), settings("full_autonomy"), ""), /router\.rs/);
 });
 
 test("docProblems passes a doc that names the code's default and fails each planted wrong doc", () => {
@@ -93,7 +101,7 @@ test("docProblems passes a doc that names the code's default and fails each plan
 });
 
 test("every listed doc names the permission crates/core starts new Pilots at", () => {
-  const mode = codeDefault(read("crates/core/src/pilots.rs"), read("crates/core/src/settings.rs"));
+  const mode = codeDefault(read("crates/core/src/pilots.rs"), read("crates/core/src/settings.rs"), read("crates/core/src/router.rs"));
   const problems = DOCS.flatMap((d) => docProblems(d, read(d), mode));
   assert.deepEqual(problems, []);
 });

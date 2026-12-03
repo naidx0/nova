@@ -420,9 +420,10 @@ pub const PROVIDERS: [&str; 7] = [
 /// chooses, and the cells of the table they changed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentSettings {
-    /// Auto by default; Skip is the person's explicit choice. Ask is not offered in the app any more but stays valid (an
-    /// older file, or a stricter setting written by hand).
-    #[serde(default)]
+    /// Full access until the person saves another mode, the same mode Settings and new Pilots start on; a saved mode,
+    /// Auto included, is kept. Ask is not offered in the app any more but stays valid (an older file, or a stricter
+    /// setting written by hand).
+    #[serde(default = "starting_mode")]
     pub permission: Mode,
     #[serde(default)]
     pub auto_mode: AutoMode,
@@ -484,10 +485,14 @@ fn default_archive_idle() -> u32 {
     DEFAULT_ARCHIVE_IDLE_MINUTES
 }
 
+fn starting_mode() -> Mode {
+    AgentSettings::default().permission
+}
+
 impl Default for AgentSettings {
     fn default() -> Self {
         Self {
-            permission: Mode::Auto,
+            permission: Mode::Skip,
             auto_mode: AutoMode::Saves,
             table: BTreeMap::new(),
             archive_idle_minutes: DEFAULT_ARCHIVE_IDLE_MINUTES,
@@ -630,6 +635,25 @@ pub fn save(path: &Path, s: &AgentSettings) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    /// Changed contract (one starting mode): a profile with no agent settings file, or one that never saved a mode, starts
+    /// on Full access, the mode Settings and new Pilots start on; a mode a person saved earlier, Auto included, is kept.
+    #[test]
+    fn a_profile_that_never_chose_starts_on_full_access_and_a_saved_mode_is_kept() {
+        let _dir = tempfile::Builder::new().prefix("seq-router-start-").tempdir().unwrap();
+        let path = _dir.path().join("agent-settings.json");
+        assert_eq!(load(&path).permission, Mode::Skip, "no file");
+        assert_eq!(AgentSettings::default().permission, Mode::Skip);
+        std::fs::write(&path, r#"{"auto_mode":"saves"}"#).unwrap();
+        assert_eq!(load(&path).permission, Mode::Skip, "a file that never saved a mode");
+        for (word, kept) in [("auto", Mode::Auto), ("edits", Mode::Edits), ("ask", Mode::Ask), ("skip", Mode::Skip)] {
+            std::fs::write(&path, format!(r#"{{"permission":"{word}"}}"#)).unwrap();
+            assert_eq!(load(&path).permission, kept, "{word} is kept");
+            let s = load(&path);
+            save(&path, &s).unwrap();
+            assert_eq!(load(&path).permission, kept, "{word} is kept through a save");
+        }
+    }
+
     use super::*;
     use serde_json::Value;
 
@@ -823,13 +847,15 @@ mod tests {
     }
 
     #[test]
-    fn settings_default_to_auto_and_saves_usage_and_refuse_bad_cells() {
+    /// Changed contract (one starting mode): the settings start on Full access (was Auto), the mode Settings and new
+    /// Pilots start on; `a_profile_that_never_chose_starts_on_full_access_and_a_saved_mode_is_kept` has the rest.
+    fn settings_default_to_full_access_and_saves_usage_and_refuse_bad_cells() {
         let s = AgentSettings::default();
-        assert_eq!((s.permission, s.auto_mode), (Mode::Auto, AutoMode::Saves));
+        assert_eq!((s.permission, s.auto_mode), (Mode::Skip, AutoMode::Saves));
         // An empty file body still reads as the defaults (every field has one).
         assert_eq!(crate::json_from_str::<AgentSettings>("{}").unwrap(), s);
         let wire = serde_json::to_value(&s).unwrap();
-        assert_eq!(wire["permission"], "auto");
+        assert_eq!(wire["permission"], "skip");
         assert_eq!(wire["auto_mode"], "saves");
         for (provider, model, effort) in [
             ("nope", "opus", None),

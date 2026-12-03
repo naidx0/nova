@@ -238,3 +238,26 @@ fn onboarding_shows_on_a_fresh_profile() {
     ));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A Pilot made from a preset starts on the access chosen for new Pilots (Full access unless the person chose
+/// another), not on the preset's own: Lead and Shipper started on Auto. A preset whose job is to read (Scout, Reviewer)
+/// stays read only. Control: once Auto is chosen for new Pilots, a preset starts on Auto.
+#[gpui::test]
+fn a_preset_starts_on_the_access_chosen_for_new_pilots(cx: &mut TestAppContext) {
+    use nova_data::sequence_core::pilots::Permission;
+    let api = boot(cx, "preset-access");
+    let permission = |id: &str| api.store.lock().unwrap().teammate(id).unwrap().unwrap().pilot.permission;
+    for p in presets(&api) {
+        let id = hire_with(&api, Some(&p), &mark(), &on("claude")).unwrap();
+        let want = if p.pilot.permission == Some(Permission::ReadOnly) { Permission::ReadOnly } else { Permission::FullAutonomy };
+        assert_eq!(permission(&id), Some(want), "{}", p.name);
+    }
+    let lead = first_pilot(&api, "claude").unwrap();
+    assert_eq!(permission(&lead), Some(Permission::FullAutonomy), "onboarding's first Pilot");
+    let mut d = api.pilot_defaults_get().unwrap();
+    d.permission = Some(Permission::ActThenTell);
+    api.pilot_defaults_set(&d).unwrap();
+    let shipper = presets(&api).into_iter().find(|p| p.id == "shipper").unwrap();
+    let id = hire_with(&api, Some(&shipper), &mark(), &on("claude")).unwrap();
+    assert_eq!(permission(&id), Some(Permission::ActThenTell), "control: Auto chosen, a preset starts on Auto");
+}

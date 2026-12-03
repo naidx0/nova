@@ -138,6 +138,7 @@ fn settings_read_and_save_through_the_core(cx: &mut TestAppContext) {
     real::reset_all(&api).unwrap();
     cx.run_until_parked();
     assert_eq!(app(cx, "permission"), "Full access");
+    assert_eq!(api.hub.mode(), nova_data::sequence_core::approval::Mode::Skip, "and runs on Full access again, as it says");
     assert_eq!(app(cx, "delete_after"), "Never");
 }
 

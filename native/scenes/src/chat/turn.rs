@@ -2268,6 +2268,22 @@ mod tests {
         });
     }
 
+    /// A profile that never chose (no agent settings file, nothing saved for every chat) runs on Full access, the mode its
+    /// Settings shows: a chat's turns and the approval hub's own default (a fork, Ship, a sandbox's setup) both start
+    /// there. They started on Auto under a Settings row that said Full access.
+    #[gpui::test]
+    fn a_profile_that_never_chose_runs_on_full_access(cx: &mut TestAppContext) {
+        use nova_data::sequence_core::approval::Mode;
+        init(cx);
+        cx.update(|cx| nova_data::install(nova_data::testing::boot_temp("never-chose"), cx));
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let data = cx.update(|cx| cx.global::<nova_data::Data>().paths.data.clone());
+        assert!(!data.join("agent-settings.json").exists(), "control: nothing saved");
+        assert_eq!(api.store.lock().unwrap().app_settings_explicit_permission(None), None, "control: nothing chosen");
+        assert_eq!(cx.update(|cx| mode(cx)), Mode::Skip, "a chat's turns");
+        assert_eq!(api.hub.mode(), Mode::Skip, "the hub's default");
+    }
+
     /// Rewritten (there is no plan mode, so a Plan control had no reason to be there): a
     /// coding thread's box has no Plan control, on or off, and its words reach the tail. Was
     /// a_coding_threads_plan_switch_keeps_plan_on_that_thread (gap 5). Control: the box and its tail are drawn.
