@@ -19,7 +19,7 @@ send
 wait 12000
 wait side-list-environment
 wait side-list-context
-wait 300
+wait 500
 shot throwaway
 shot 01-rest-light
 # The pointer over Changes brings in the card; nothing moves.

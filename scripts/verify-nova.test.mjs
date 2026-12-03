@@ -6,7 +6,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import * as vn from "../.claude/skills/verify-nova/verify-nova.mjs";
+
+// The repository, from this file's own path: `URL.pathname` keeps a drive's leading slash and a space's %20.
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 const NEUTRAL = { win32: "Desk PC", darwin: "Studio Mac" }[process.platform] ?? "Build Box";
 const tmp = (tag) => fs.mkdtempSync(path.join(os.tmpdir(), `vn-${tag}-`));
@@ -78,6 +82,9 @@ test("a shot within 500 ms of a change is refused: a quiet window is drawn only 
   assert.deepEqual(vn.unsettledShots("click menu\nwait 300\nshot a\n").map((b) => b.line), [3], "300 ms is shorter than the longest motion");
   assert.deepEqual(vn.unsettledShots("click menu\nwait menu-list\nshot a\n").map((b) => b.line), [3], "drawn once, but no time for its motion");
   assert.deepEqual(vn.unsettledShots("theme dark\nwait 200\nshot a\n").map((b) => b.line), [3], "a theme flip cross-fades too");
+  assert.deepEqual(vn.unsettledShots("clock 0\nclick x\nwait 500\nclock off\nshot a\n").map((b) => b.line), [5], "a wait under a pinned clock moves no motion, and letting it go is a change");
+  assert.deepEqual(vn.unsettledShots("send\nwait 500\nwait question-dock\nshot a\n").map((b) => b.line), [4], "the awaited element appearing starts its own motion");
+  assert.deepEqual(vn.unsettledShots("click x\nwait 500 extra\nshot a\n").map((b) => b.line), [3], "the driver reads `500 extra` as a selector");
 });
 
 test("control: a shot 500 ms or more after the last change passes, and a pinned clock picks its frame", () => {
@@ -88,7 +95,7 @@ test("control: a shot 500 ms or more after the last change passes, and a pinned 
 });
 
 test("every step the driver parses is classed for the shot check, and only those", () => {
-  const src = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), "..", "native", "app", "src", "script.rs"), "utf8");
+  const src = fs.readFileSync(path.join(REPO, "native", "app", "src", "script.rs"), "utf8");
   const words = vn.driverSteps(src);
   assert.ok(words.includes("click") && words.includes("shot"), `the driver's table is read: ${words}`);
   assert.deepEqual(Object.keys(vn.STEP_CLASS).sort(), [...words].sort());
@@ -96,7 +103,7 @@ test("every step the driver parses is classed for the shot check, and only those
 });
 
 test("every script beside the skill and every pull request shot script waits before each shot", () => {
-  const root = path.join(path.dirname(new URL(import.meta.url).pathname), "..");
+  const root = REPO;
   const files = [path.join(".claude", "skills", "verify-nova", "scripts"), path.join("tests", "fixtures", "shots")]
     .flatMap((d) => fs.readdirSync(path.join(root, d)).filter((f) => f.endsWith(".txt")).map((f) => path.join(d, f)));
   assert.ok(files.length > 20, `the scripts are found (${files.length})`);

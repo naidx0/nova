@@ -151,9 +151,11 @@ export const STEP_CLASS = {
 /** The step words of the driver's `parse` (its top-level match arms). */
 export const driverSteps = (src) => [...src.matchAll(/^ {12}"([a-z]+)" =>/gm)].map((m) => m[1]);
 
-/** The shots in `text` taken under QUIET_MS after the step that last changed the window. A quiet window is drawn only
- * by a step, so such a shot is the first frame of the motion that step started. While the clock is pinned a shot is a
- * chosen frame. A launch's first frame is drawn before its first step. */
+/** The shots in `text` taken under QUIET_MS of timed wait after the window last changed. A quiet window is drawn only
+ * by a step, so such a shot is the first frame of the motion that change started. A change is a step that changes the
+ * window, a `wait <selector>` (the element appearing starts its own motion) and `clock off`. While the clock is pinned
+ * a shot is a chosen frame and a timed wait moves no motion. A launch's first frame is drawn before its first step.
+ * Each line is read as the driver reads it: the word up to the first space, the rest trimmed. */
 export function unsettledShots(text, name = "the script") {
   const bad = [];
   let since = Infinity, last = "", pinned = false;
@@ -161,12 +163,14 @@ export function unsettledShots(text, name = "the script") {
     const line = raw.trim();
     if (!line || line.startsWith("#")) return;
     if (line === "restart") { since = Infinity; pinned = false; return; }
-    const [word, ...rest] = line.split(/\s+/);
+    const cut = line.indexOf(" ");
+    const [word, rest] = cut < 0 ? [line, ""] : [line.slice(0, cut), line.slice(cut + 1).trim()];
     const cls = STEP_CLASS[word];
     if (!cls) throw new Error(`${name} line ${i + 1}: ${word} is not a step the driver knows`);
-    if (cls === "change") { since = 0; last = line; }
-    else if (cls === "wait" && /^\d+$/.test(rest[0] ?? "")) since += Number(rest[0]);
-    else if (cls === "clock") pinned = rest[0] !== "off";
+    const timed = cls === "wait" && /^\d+$/.test(rest);
+    if (cls === "change" || (cls === "wait" && !timed) || (cls === "clock" && rest === "off")) { since = 0; last = line; }
+    if (cls === "clock") pinned = rest !== "off";
+    else if (timed && !pinned) since += Number(rest);
     else if (cls === "shot" && !pinned && since < QUIET_MS) {
       bad.push({ line: i + 1, why: `${name} line ${i + 1}: add "wait ${QUIET_MS}" before "${line}", which comes ${since} ms after "${last}".` });
     }

@@ -153,9 +153,10 @@ Proof standards:
 - The quiet window. The script's window is never drawn by the OS on its own: only a step draws it (a `wait`, a
   `shot`, a step at an element). A motion (a menu, a page push, a theme's cross-fade) starts on the first frame drawn
   after the change that began it, so a `shot` straight after a change is that first frame, at opacity 0. Wait for the
-  element you shoot (`wait <selector>`), then longer than the longest motion: after a step that changes the window, a
-  `shot` needs at least 500 ms of `wait` between them. While the `clock` is pinned a shot is a frame chosen on
-  purpose and needs none. Never flip the theme to force a draw. `run` and `launch` refuse a script that breaks this,
+  element you shoot (`wait <selector>`), then longer than the longest motion: a `shot` needs at least 500 ms of
+  `wait <ms>` after the last step that changes the window, the last `wait <selector>` (the element appearing starts
+  its own motion) and the last `clock off`. While the `clock` is pinned a shot is a frame chosen on purpose and needs
+  none, and a `wait <ms>` moves no motion, so it does not count. Never flip the theme to force a draw. `run` and `launch` refuse a script that breaks this,
   naming the line and the `wait 500` to add.
 - Capture the action and the result: a shot before the action, one after it, and the settled state. Shoot light and
   dark of every screen you touched (`theme light`, `wait 500`, `shot x-light`, `theme dark`, `wait 500`,
