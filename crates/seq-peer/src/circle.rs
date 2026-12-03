@@ -123,6 +123,8 @@ pub struct Circle {
     root: String,
     members: BTreeMap<KeyId, Member>,
     removed: HashSet<KeyId>,
+    /// For each removed computer, the signer of the counted removal that took it out (the last, in the fold's order).
+    removers: HashMap<KeyId, KeyId>,
     /// Device ids in the memory log, by the member that named itself with each.
     devices: BTreeMap<String, KeyId>,
     /// Every naming of a device id that counts in the fold, with its signer (a removed one's and a contested id's too).
@@ -218,6 +220,7 @@ impl Circle {
             root: roots.into_iter().next().unwrap_or_default(),
             members: BTreeMap::new(),
             removed: HashSet::new(),
+            removers: HashMap::new(),
             devices: BTreeMap::new(),
             binds: vec![],
             marks: BTreeMap::new(),
@@ -321,15 +324,10 @@ impl Circle {
             .map(|(by, _)| *by)
     }
 
-    /// A key that signed a removal of `key`, other than `key` itself: the computer a removed machine says ended its
-    /// link. None when no other key removed it.
+    /// The computer whose counted removal took `key` out (the last, in the fold's order), other than `key` itself:
+    /// the computer a removed machine says ended its link. None when `key` is not removed, or removed itself.
     pub fn remover_of(&self, key: &KeyId) -> Option<KeyId> {
-        self.parsed
-            .values()
-            .find(|(by, e)| {
-                by != key && matches!(&e.op, CircleOp::Remove { key: k, .. } if k == key)
-            })
-            .map(|(by, _)| *by)
+        self.removers.get(key).copied()
     }
 
     /// Enrol a paper recovery key (signed by `by`, a computer member); it replaces any earlier one. False only when it
@@ -728,6 +726,7 @@ impl Circle {
         };
         let mut members = BTreeMap::new();
         let mut removed = HashSet::new();
+        let mut removers = HashMap::new();
         let mut adds = HashMap::new();
         for (k, &(a, r, _)) in &by_key {
             let mut live: Vec<usize> = ones(alive(k, counted, rv)).collect();
@@ -752,6 +751,16 @@ impl Circle {
                 // A removal of a key nobody added (or that only a void entry added) marks nothing.
                 None if r & rv != 0 && (a & counted != 0 || taken_out(k)) => {
                     removed.insert(*k);
+                    // The removals that took it out, as `taken_out` reads them; another computer's, the last of them.
+                    let took = ones(r & rv).filter(|&x| {
+                        let seen = rv & anc[x];
+                        es[x].0 != *k
+                            && rests(x, counted, rv)
+                            && alive(k, counted_in(anc[x], seen), seen) != 0
+                    });
+                    if let Some(x) = took.last() {
+                        removers.insert(*k, es[x].0);
+                    }
                 }
                 None => {}
             }
@@ -822,6 +831,7 @@ impl Circle {
             .collect();
         self.members = members;
         self.removed = removed;
+        self.removers = removers;
         self.adds = adds;
     }
 }
@@ -4483,5 +4493,32 @@ mod tests {
         );
         assert!(judged > 0 && control > 0, "the search judged nothing");
         assert_eq!(breaks, 0, "an enrolment that did not stand stands later");
+    }
+
+    /// The computer a removed one names as its remover is the signer of the removal that counted and took it out:
+    /// never a removal that does not count (here a stranger's, which removes nobody), whatever order entries came in.
+    #[test]
+    fn the_remover_named_is_the_one_whose_removal_took_the_computer_out() {
+        let (home, desk, stranger) = (id(1), id(2), id(7));
+        let mut c = Circle::found(&home, "Home", 1);
+        c.add(&home, desk.key(), "Desk PC", 2).unwrap();
+        let void = signed(&c, &stranger, rm(&desk), 3);
+        assert!(c.merge(&[void]).unwrap());
+        assert!(
+            c.is_member(&desk.key()),
+            "a stranger's removal does not count"
+        );
+        assert_eq!(c.remover_of(&desk.key()), None);
+        assert_eq!(c.remove(&home, &desk.key(), vec![], 4), Ok(true));
+        assert_eq!(c.remover_of(&desk.key()), Some(home.key()));
+        let all = c.entries().to_vec();
+        let mut back = Circle::found(&home, "Home", 1);
+        back.merge(&all.iter().rev().cloned().collect::<Vec<_>>())
+            .unwrap();
+        assert_eq!(
+            back.remover_of(&desk.key()),
+            Some(home.key()),
+            "in every order"
+        );
     }
 }
