@@ -161,6 +161,20 @@ pub struct EnvHandle {
     open: Arc<AtomicU64>,
     tokens: Arc<AtomicU64>,
     seen: Arc<Mutex<Seen>>,
+    #[cfg(test)]
+    ledger: Arc<Mutex<Ledger>>,
+}
+
+/// Tests: the watches the channel served and held as of its last pass.
+#[cfg(test)]
+#[derive(Default, Clone)]
+struct Ledger {
+    /// Each watch of this computer another one holds: the watcher and the watch's id.
+    served: BTreeSet<(KeyId, u64)>,
+    /// Each watch this computer holds on another (asked or answered): the computer watched and the id.
+    held: BTreeSet<(KeyId, u64)>,
+    /// The last passes: when each ran, and what it left the channel waiting on.
+    passes: VecDeque<String>,
 }
 
 impl EnvHandle {
@@ -306,6 +320,8 @@ pub fn spawn(store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) -> Option<E
         open: Arc::default(),
         tokens: Arc::default(),
         seen: Arc::default(),
+        #[cfg(test)]
+        ledger: Arc::default(),
     };
     peers.set_env(handle.clone());
     let h = handle.clone();
@@ -1022,29 +1038,62 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
         h.watched.store(host.threads.len() as u64, SeqCst);
         h.watches.store(ep.watches() as u64, SeqCst);
         h.dropped.store(ep.stats().dropped, SeqCst);
+        #[cfg(test)]
+        {
+            let mut l = lock(&h.ledger);
+            *l = Ledger {
+                passes: std::mem::take(&mut l.passes),
+                served: (host.shells.keys().chain(host.threads.keys()))
+                    .copied()
+                    .collect(),
+                held: (view.shells.iter())
+                    .filter_map(|(k, s)| Some((*k, s.watch?)))
+                    .chain((view.threads.values()).filter_map(|o| Some((o.owner, o.watch?))))
+                    .collect(),
+            };
+        }
         h.passes.fetch_add(1, SeqCst);
         let held = view.threads.values().any(|o| !o.held.is_empty());
-        let next = [
-            host.next_deadline(),
-            held.then_some(at + HOLD_LOOK_MS),
-            view.next_probe(),
-            (view.shells.values())
-                .filter(|s| s.watch.is_none())
-                .map(|s| s.retry_at)
-                .chain(
-                    // A thread whose computer left the circle is watched no more: nothing waits for it.
-                    (view.threads.values())
-                        .filter(|o| o.watch.is_none() && circle.contains(&o.owner))
-                        .map(|o| o.retry_at),
-                )
-                .min()
-                .filter(|_| chan.is_some() && !circle.is_empty()),
-        ]
-        .into_iter()
-        .flatten()
-        .min()
-        .map(|d| Duration::from_millis((d - now_ms()).clamp(1, 60_000) as u64));
+        let waits = [
+            ("feeds", host.next_deadline()),
+            ("a held end", held.then_some(at + HOLD_LOOK_MS)),
+            ("a probe", view.next_probe()),
+            (
+                "a retry",
+                (view.shells.values())
+                    .filter(|s| s.watch.is_none())
+                    .map(|s| s.retry_at)
+                    .chain(
+                        // A thread whose computer left the circle is watched no more: nothing waits for it.
+                        (view.threads.values())
+                            .filter(|o| o.watch.is_none() && circle.contains(&o.owner))
+                            .map(|o| o.retry_at),
+                    )
+                    .min()
+                    .filter(|_| chan.is_some() && !circle.is_empty()),
+            ),
+        ];
+        let next = (waits.iter().filter_map(|w| w.1).min())
+            .map(|d| Duration::from_millis((d - now_ms()).clamp(1, 60_000) as u64));
         let busy = (!waiting.is_empty() || !view.starting.is_empty()).then_some(BUSY);
+        #[cfg(test)]
+        {
+            let said: Vec<String> = (waits.iter())
+                .filter_map(|&(what, d)| Some(format!("{what} in {} ms", d? - at)))
+                .chain(busy.map(|_| {
+                    format!(
+                        "{} asks and {} watches asked",
+                        waiting.len(),
+                        view.starting.len()
+                    )
+                }))
+                .collect();
+            let mut l = lock(&h.ledger);
+            if l.passes.len() >= 8 {
+                l.passes.pop_front();
+            }
+            l.passes.push_back(format!("{at}: {}", said.join(", ")));
+        }
         h.wake.wait(seen, [next, busy].into_iter().flatten().min());
     }
 }

@@ -82,6 +82,13 @@ fn window_of(env: &EnvHandle) -> Arc<Window> {
 /// The run engine of the computer that runs thread `t`, attached to its channel, and `t` running (an engine that starts
 /// settles a thread left running with no run as failed).
 fn engine(p: &Pc, env: &EnvHandle, t: i64) -> Arc<Live> {
+    let live = runs_on(p, t);
+    env.attach(Side::of(&live));
+    live
+}
+
+/// The run engine of the computer that runs thread `t`, and `t` running.
+fn runs_on(p: &Pc, t: i64) -> Arc<Live> {
     let dir = p._dir.path().to_path_buf();
     let live = Live::new_in(
         p.store.clone(),
@@ -95,11 +102,11 @@ fn engine(p: &Pc, env: &EnvHandle, t: i64) -> Arc<Live> {
         Box::new(Vec::new),
     );
     p.store.lock().unwrap().set_status(t, "running").unwrap();
-    env.attach(Side::of(&live));
     live
 }
 
-/// The device sync, in one step: `to` takes every op `from` wrote, and names `from`'s key as the owner of its threads.
+/// The device sync, in one step: `to` takes every op `from` wrote, names `from`'s key as the owner of its threads, and
+/// tells `to`'s channel rows came, as the device sync does.
 fn sync(from: &Pc, to: &Pc) {
     let (device, ops) = {
         let s = from.store.lock().unwrap();
@@ -112,6 +119,10 @@ fn sync(from: &Pc, to: &Pc) {
     let key = from.key.to_hex();
     s.key_thread_owners(|d| (d == device).then(|| key.clone()))
         .unwrap();
+    drop(s);
+    if let Some(env) = to.peers.env() {
+        env.synced();
+    }
 }
 
 /// A thread on `p` with the person's first line in it: its id and portable id.

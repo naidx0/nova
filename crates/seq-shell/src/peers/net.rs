@@ -261,6 +261,8 @@ struct Node {
     last_error: Option<String>,
     /// Bumped each time the machine starts, so channels of an old run go dead.
     gen: u64,
+    /// Rung for what arrives here only (a frame for one of its channels, its own link changes), as iroh's node rings.
+    wake: Wake,
 }
 
 #[derive(Default)]
@@ -274,7 +276,6 @@ struct World {
     lose: HashMap<(KeyId, KeyId, String), usize>,
     /// A code's rendezvous key to the machine that opened it.
     codes: HashMap<KeyId, KeyId>,
-    wake: Wake,
     /// Tests: relays on, with this machine's hint once it reached one (0: not yet). `None`: relays off.
     relay: Option<u8>,
 }
@@ -295,8 +296,12 @@ impl World {
                     q.push_back(Received::Link(ev.clone()));
                 }
             }
+            n.wake.notify();
         }
-        self.wake.notify();
+    }
+
+    fn wake(&self, key: &KeyId) -> Option<Wake> {
+        self.nodes.get(key).map(|n| n.wake.clone())
     }
 
     fn connected(&self, a: KeyId, b: KeyId) -> bool {
@@ -391,6 +396,11 @@ impl MemNetwork {
         let mut w = self.lock();
         w.cut.insert(pair(a, b));
         w.drop_conn(a, b);
+    }
+
+    /// Tests: the link between `a` and `b` drops (each hears it), and the next frame either sends dials it again.
+    pub fn drop_link(&self, a: KeyId, b: KeyId) {
+        self.lock().drop_conn(a, b);
     }
 
     /// Tests: `a` dials `b` again after [`MemNetwork::cut`]; whether they are linked.
@@ -545,6 +555,7 @@ impl Transport for MemChannel {
                         bytes: bytes.clone(),
                     });
                     n.stats.frames_in += 1;
+                    n.wake.notify();
                 }
                 _ => n.stats.dropped_in += 1,
             }
@@ -554,7 +565,6 @@ impl Transport for MemChannel {
             if let Some(n) = w.nodes.get_mut(&self.key) {
                 n.stats.frames_out += 1;
             }
-            w.wake.notify();
         }
         res
     }
@@ -581,7 +591,7 @@ impl Transport for MemChannel {
     }
 
     fn wake(&self) -> Option<Wake> {
-        Some(self.net.lock().wake.clone())
+        self.net.lock().wake(&self.key)
     }
 }
 
@@ -636,7 +646,7 @@ impl Net for MemNet {
     }
 
     fn wake(&self) -> Option<Wake> {
-        Some(self.net.lock().wake.clone())
+        self.net.lock().wake(&self.key)
     }
 
     fn addr(&self) -> Option<PeerAddr> {
