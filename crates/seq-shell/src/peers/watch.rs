@@ -287,7 +287,8 @@ pub struct Runs {
 
 /// How long a run that ended stays for its watchers.
 pub const ENDED_KEEP_MS: i64 = 60_000;
-/// Runs kept at once (the oldest ended one goes first).
+/// Runs kept at once: the oldest ended one goes first, and while every one is going a new run is not kept (its
+/// watchers get it from the device sync), so no run going loses its watchers.
 const KEPT_MAX: usize = 64;
 
 impl Runs {
@@ -304,9 +305,9 @@ impl Runs {
             Some(i) => i,
             None => {
                 if self.runs.len() >= KEPT_MAX {
-                    let old = (self.runs.iter())
-                        .position(|r| r.ended_at.is_some())
-                        .unwrap_or(0);
+                    let Some(old) = (self.runs.iter()).position(|r| r.ended_at.is_some()) else {
+                        return;
+                    };
                     self.runs.remove(old);
                 }
                 let cfg = StreamConfig {

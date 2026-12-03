@@ -317,3 +317,38 @@ fn a_silent_shell_watcher_gets_the_whole_shell_less_and_less_often() {
         "control: back to the resend time"
     );
 }
+
+/// Runs kept at once are capped: when every kept run is still going, a new run is not kept (its watchers get it from
+/// the device sync) and no run going is dropped. Control: once one of them ended, the new run is kept in its place.
+#[test]
+fn a_run_past_the_cap_is_not_kept_while_every_kept_run_is_going() {
+    let mut runs = Runs::default();
+    let of = |thread: i64, ev: AgentEvent| Stamped {
+        ev,
+        uid: Some(format!("m{thread}")),
+        run: Some(format!("run-{thread}")),
+        thread,
+    };
+    for thread in 0..KEPT_MAX as i64 {
+        runs.take(&of(thread, text("going")), || "claude".into(), 0);
+    }
+    let late = of(1_000, text("late"));
+    runs.take(&late, || "claude".into(), 1);
+    assert!(runs.knows(&of(0, text(""))), "the oldest run going is kept");
+    assert!(!runs.knows(&late), "the run past the cap is not kept");
+
+    runs.take(&of(5, end_of_run()), || "claude".into(), 2);
+    runs.take(&late, || "claude".into(), 3);
+    assert!(runs.knows(&late), "control: kept once a run ended");
+    assert!(
+        !runs.knows(&of(5, text(""))),
+        "control: the ended run made room"
+    );
+    assert!(runs.knows(&of(0, text(""))));
+}
+
+fn end_of_run() -> AgentEvent {
+    AgentEvent::Done {
+        summary: String::new(),
+    }
+}
