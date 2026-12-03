@@ -354,14 +354,19 @@ impl ThreadView {
             read();
             let api = nova_data::api(cx)?;
             // A chat's turns hand off only when it is the thread's own with one plain agent (a thread made from New).
-            let shared = super::real::group_for_thread(&api, *id).is_some() && super::real::sole_agent(&api, *id).is_none();
-            if shared || !matches!(api.run_route(*id), nova_data::seq_shell::peers::devices::RunRoute::Local) {
+            let chat = super::real::group_for_thread(&api, *id).is_some();
+            let sole = if chat { super::real::sole_agent(&api, *id) } else { None };
+            if chat && sole.is_none() || !matches!(api.run_route(*id), nova_data::seq_shell::peers::devices::RunRoute::Local) {
                 return None;
             }
+            // A thread from New runs its agent on the chat's pick for it, as its turn does; any other thread on its own
+            // pick, at the picked effort or else the one stored with its model.
+            let (agent, model, effort) = match sole {
+                Some((_, agent, pick)) => (agent, pick.as_ref().map(|m| m.model.clone()), pick.and_then(|m| m.effort)),
+                None => (agent.clone(), model.clone(), self.thread_effort(cx)),
+            };
             use nova_data::seq_shell::context_handoff::Preview;
-            // A picked effort, else the one stored with the thread's model, as the send runs at.
-            let effort = self.thread_effort(cx);
-            let row = match api.handoff_preview(*id, agent, model.as_deref(), effort.as_deref()).ok()? {
+            let row = match api.handoff_preview(*id, &agent, model.as_deref(), effort.as_deref()).ok()? {
                 Preview::Same => return None,
                 Preview::ModelChange { from, to } => serde_json::json!({ "type": "model_change", "from": from, "to": to }),
                 Preview::Handoff { from, to } => serde_json::json!({ "type": "context_handoff", "from": from, "to": to, "state": "pending" }),

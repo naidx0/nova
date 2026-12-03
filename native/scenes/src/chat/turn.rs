@@ -876,6 +876,17 @@ impl ThreadView {
         if let Ok(s) = api.store.lock() {
             let _ = s.set_member_model(&super::real::chat_id(id), member, &pick);
         }
+        // A thread from New runs this one agent: its own record follows, as when the pick moves the agent, so the next
+        // send's divider and a reopened box read this pick.
+        if super::real::sole_agent(&api, id).is_some_and(|(m, ..)| m == member) {
+            if let Err(e) = api.turn_switch_model(id, &a.agent, &pick.model, pick.effort.as_deref()) {
+                crate::pages::home::backend::fail(e.message, cx);
+            }
+            if let Some(r) = self.model.real.as_mut() {
+                r.model = Some(pick.model.clone());
+                r.effort = pick.effort.clone();
+            }
+        }
         self.show_agent_model(member, pick.label(&a.agent));
         cx.notify();
     }

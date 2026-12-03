@@ -351,3 +351,27 @@ fn a_message_that_calls_only_a_person_draws_no_divider(cx: &mut TestAppContext) 
     assert!(api.store.lock().unwrap().context_handoffs(id).unwrap().is_empty(), "nothing stored either");
     assert_eq!(view.read_with(cx, |v, cx| v.switch_hint(cx)).as_deref(), Some("Context handoff to GPT-6.1 Sol when you send"));
 }
+
+/// A thread from New, the same agent on another model: the send draws "Model changed" over the message at once, before
+/// the reply, and the reopened thread draws the same.
+#[gpui::test]
+fn a_thread_from_new_on_another_model_draws_model_changed_at_the_send(cx: &mut TestAppContext) {
+    let (view, cx, id, _dir) = opened(cx, true, "chat-handoff-model");
+    send(&view, "Fix the failing alpha test", cx);
+    idle(&view, id, cx);
+    view.update(cx, |v, cx| v.set_agent_model("claude", "Sonnet 5.5", Some(("claude".into(), "sonnet".into())), 0, cx));
+    assert!(view.read_with(cx, |v, cx| v.switch_hint(cx)).is_none(), "a model change is said by its divider alone");
+    send(&view, "Explain the bravo settings", cx);
+    let drawn = dividers(&view, cx);
+    assert_eq!(drawn.len(), 1, "the divider is there at the send: {:?}", view.read_with(cx, |v, _| v.model.items.clone()));
+    let (ix, s) = drawn[0].clone();
+    assert!(s.handed.is_none(), "the same agent: Model changed, no handoff");
+    assert_eq!(s.names(), ("Opus 5.5".into(), "Sonnet 5.5".into()));
+    assert!(view.read_with(cx, |v, _| matches!(&v.model.items[ix + 1], Item::Message { who: data::Who::Person { .. }, .. })), "right before the message");
+    idle(&view, id, cx);
+    assert_eq!(dividers(&view, cx).len(), 1);
+    let again = cx.update(|_, cx| data::source(cx).thread(&crate::real::thread_key(id)));
+    let stored: Vec<_> = again.items.iter().filter_map(|i| match i { Item::Switch(s) => Some(s.clone()), _ => None }).collect();
+    assert_eq!(stored.len(), 1, "{stored:?}");
+    assert_eq!((stored[0].handed.is_none(), stored[0].names()), (true, ("Opus 5.5".into(), "Sonnet 5.5".into())));
+}
