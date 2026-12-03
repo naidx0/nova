@@ -249,14 +249,14 @@ fn t1_the_track_reads_working_until_the_turn_ends() {
     assert!(done.starts_with("Worked for 3s") && !live, "{done}");
 }
 
-/// T10 (1754/03, 04: "in the Shipper c", "your five la"): the run settled while the pacer still held the end of the
-/// answer, and the turn's end dropped it. A settled run shows all of it.
+/// T10 (1754/03, 04: "in the Shipper c", "your five la"): the run settled while the end of the answer had arrived and
+/// was not shown yet, and the turn's end dropped it. A settled run shows all of it.
 #[gpui::test]
-fn t10_a_settled_run_shows_the_text_its_pacer_still_held(cx: &mut TestAppContext) {
+fn t10_a_settled_run_shows_the_text_that_had_arrived(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "dm:Lead");
     view.update(cx, |v, cx| {
         live_turn(v, &[serde_json::json!({ "type": "text", "delta": "Hi! You're in the Personal workspace, in the Shipper c" })], cx);
-        v.hold_paced(vec![serde_json::json!({ "type": "text", "delta": "hat Harbor set up." }), serde_json::json!({ "type": "done" })]);
+        v.hold_flow(vec![serde_json::json!({ "type": "text", "delta": "hat Harbor set up." }), serde_json::json!({ "type": "done" })]);
         v.settle_stream(cx);
         v.end_turn(cx);
     });

@@ -1406,5 +1406,13 @@ pub(crate) fn json_from_slice<T: serde::de::DeserializeOwned>(b: &[u8]) -> serde
 
 #[allow(dead_code)] // some crates only call it under a feature or a test
 pub(crate) fn json_from_str<T: serde::de::DeserializeOwned>(s: &str) -> serde_json::Result<T> {
+    #[cfg(test)]
+    PARSES.with(|n| n.set(n.get() + 1));
     serde_json::from_value(serde_json::from_slice(s.as_bytes())?)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times [`json_from_str`] parsed on this thread: a test checks the Claude reader parses each line once.
+    pub(crate) static PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
