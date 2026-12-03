@@ -13,7 +13,8 @@
 //! - A handshake with no answer yet is sent again as it was, never replaced: the other machine may have answered it
 //!   and sealed frames under that session already, and the answer, read late, still opens them. That machine answers
 //!   the same handshake again with the same answer while its session stands, and anew once a reset ended it, until a
-//!   newer session with that machine is agreed.
+//!   newer session with that machine is agreed. A session that opened a frame was agreed on both sides: its handshake
+//!   is done, and no reset brings it back.
 //! - Frames are sealed with XChaCha20-Poly1305 under one key per direction (HKDF-SHA256 over the exchange), with a
 //!   random 24-byte nonce and the header (sender, recipient, session, counter) as associated data.
 //! - Replay protection by sequence: each frame carries a counter and the receiver keeps a window of the last 1024,
@@ -572,6 +573,11 @@ impl<T: Transport> Sealed<T> {
         match opened {
             Ok(plain) if plain.len() <= MAX_ENVELOPE_BYTES => {
                 s.window.mark(ctr);
+                // A frame sealed under the session this machine answered: the starter has the answer, so that
+                // handshake is done and no reset brings it back.
+                if let Some(l) = self.links.get_mut(&from) {
+                    l.answered.take_if(|(_, s, _)| *s == sid);
+                }
                 self.stats.opened += 1;
                 self.out.push_back(Received::Frame { from, bytes: plain });
             }
@@ -1092,6 +1098,42 @@ mod tests {
         assert_eq!(
             b.links[&a.local()].cur.as_ref().unwrap().sid,
             sid,
+            "the old handshake makes no session"
+        );
+        assert!(b.inner.sent.is_empty(), "and gets no answer");
+        a.send(&Route::Peer(b.local()), b"still".to_vec()).unwrap();
+        let (_, at_b) = settle(&mut a, &mut b);
+        assert_eq!(at_b, vec![b"still".to_vec()]);
+    }
+
+    /// A session that has opened a frame was agreed on both sides: the handshake it answered has done its work. A
+    /// later reset of that session (the starter restarted) does not let that handshake, delivered again, make a session
+    /// or get an answer; the restarted machine starts a new one. Control: that new one links them.
+    #[test]
+    fn a_session_that_has_already_opened_valid_data_does_not_reopen_its_handshake_after_a_later_reset(
+    ) {
+        let (mut a, mut b) = (machine(1), machine(2));
+        a.send(&Route::Peer(b.local()), b"one".to_vec()).unwrap();
+        let old = a.inner.sent[0].1.clone();
+        let (_, at_b) = settle(&mut a, &mut b);
+        assert_eq!(at_b, vec![b"one".to_vec()], "b opened a frame under it");
+        let mut a = machine(1);
+        b.send(&Route::Peer(a.local()), b"lost".to_vec()).unwrap();
+        carry(&mut b, &mut a, Some);
+        assert!(
+            take(&mut a).is_empty(),
+            "the restarted a has no session for it"
+        );
+        carry(&mut a, &mut b, Some);
+        take(&mut b);
+        assert!(!b.has_session(&a.local()), "the reset ended b's session");
+        b.inner.inbox.push_back(Received::Frame {
+            from: a.local(),
+            bytes: old,
+        });
+        take(&mut b);
+        assert!(
+            !b.has_session(&a.local()),
             "the old handshake makes no session"
         );
         assert!(b.inner.sent.is_empty(), "and gets no answer");
