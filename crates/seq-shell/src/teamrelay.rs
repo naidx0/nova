@@ -183,15 +183,19 @@ impl Api {
         poll_in(&self.store.lock().unwrap(), &t)
     }
 
-    /// `members_invite` delivered through the hosted relay; `members_invite` keeps the loopback.
-    pub fn members_invite_relay(
+    /// Invite someone through the hosted relay. With no relay set, or a relay that does not take it, the invite is
+    /// `not_sent` with the reason: nothing else carries it off this computer, so nothing reads as invited.
+    pub fn members_invite(
         &self,
         project: String,
         by: String,
         invitee: String,
         role: Option<String>,
     ) -> R<Invite> {
-        let t = self.relay_transport()?;
+        if self.relay_url()?.is_none() {
+            return Err(crate::team::not_sent(crate::team::NO_RELAY));
+        }
+        let t = self.relay_transport().map_err(crate::team::not_sent)?;
         crate::team::members_invite_in(
             &self.store.lock().unwrap(),
             &t,
@@ -474,6 +478,110 @@ mod tests {
         assert_eq!(sa.member("proj", "bo").unwrap().unwrap().role, Role::Member);
     }
 
+    /// The relay as the inviter meets it when it will not take the invite: it answers `status`, or cannot be reached.
+    struct Down(Result<(u16, String), String>);
+    impl RelayHttp for Down {
+        fn call(&self, _: &str, _: &str, _: &str, _: &str) -> Result<(u16, String), String> {
+            self.0.clone()
+        }
+    }
+
+    fn api() -> Api {
+        let (hub, _) = ApprovalHub::new(sequence_core::approval::Mode::Ask);
+        Api {
+            store: Arc::new(Mutex::new(Store::memory_db().unwrap())),
+            trace_db_path: None,
+            hub,
+            socket: PathBuf::new(),
+            runs: Arc::default(),
+            events: Arc::new(NoEvents),
+            live: Default::default(),
+        }
+    }
+
+    fn not_sent(err: &str) -> String {
+        let v: Value = crate::json_from_str(err).unwrap();
+        assert_eq!(v["code"], "not_sent", "{err}");
+        v["detail"].as_str().unwrap_or_default().to_string()
+    }
+
+    /// An invite reads as made only when it left this computer. With no relay nothing leaves, so the answer is
+    /// `not_sent` and no invite or member is written; a relay that refuses or cannot be reached is `not_sent` with its
+    /// reason and leaves no open invite; a relay that takes it answers the invite.
+    #[test]
+    fn an_invite_is_made_only_when_it_leaves_this_computer() {
+        let app = api();
+        let err = app
+            .members_invite("workspace:w".into(), "me".into(), "bo".into(), None)
+            .unwrap_err();
+        assert!(not_sent(&err).contains("relay"), "{err}");
+        let s = app.store.lock().unwrap();
+        assert!(
+            s.invites("workspace:w").unwrap().is_empty(),
+            "no invite is kept"
+        );
+        assert!(members_list_in(&s, "workspace:w").unwrap().is_empty());
+        drop(s);
+
+        // A code made on one computer is unknown on another: handing it over by hand joins nobody.
+        let (sa, _) = person(1);
+        let (sb, _) = person(2);
+        let inv = members_invite_in(
+            &sa,
+            &sequence_core::members::Loopback::default(),
+            "p",
+            "alex",
+            "bo",
+            None,
+        )
+        .unwrap();
+        let err = members_accept_in(
+            &sb,
+            &sequence_core::members::Loopback::default(),
+            &inv.code,
+            "bo",
+            None,
+            &[],
+        )
+        .unwrap_err();
+        assert!(err.contains("no_such_invite"), "{err}");
+
+        let (sa, _, _, ida, _) = setup();
+        for down in [
+            Ok((503, "full".to_string())),
+            Err("connection refused".to_string()),
+        ] {
+            let http: Arc<dyn RelayHttp> = Arc::new(Down(down));
+            let t = transport_in(&sa, ida.clone(), Some(http), "https://relay.example").unwrap();
+            let err = members_invite_in(&sa, &t, "proj", "alex", "bo", None).unwrap_err();
+            let why = not_sent(&err);
+            assert!(
+                why.contains("503") || why.contains("connection refused"),
+                "{why}"
+            );
+        }
+        assert!(
+            sa.invites("proj")
+                .unwrap()
+                .iter()
+                .all(|i| i.state != "pending"),
+            "an invite the relay did not take is not open"
+        );
+
+        let http = Arc::new(Fake::default());
+        let inv = members_invite_in(
+            &sa,
+            &transport(&sa, &ida, &http),
+            "proj",
+            "alex",
+            "bo",
+            None,
+        )
+        .unwrap();
+        assert_eq!(inv.state, "pending");
+        assert_eq!(http.seen.lock().unwrap().len(), 1, "the relay holds it");
+    }
+
     #[test]
     fn a_bad_card_is_refused() {
         let (s, id) = person(3);
@@ -509,16 +617,7 @@ mod tests {
 
     #[test]
     fn the_relay_url_must_be_https_or_loopback() {
-        let (hub, _) = ApprovalHub::new(sequence_core::approval::Mode::Ask);
-        let api = Api {
-            store: Arc::new(Mutex::new(Store::memory_db().unwrap())),
-            trace_db_path: None,
-            hub,
-            socket: PathBuf::new(),
-            runs: Arc::default(),
-            events: Arc::new(NoEvents),
-            live: Default::default(),
-        };
+        let api = api();
         assert!(api
             .relay_set_url(Some("http://example.com".into()))
             .is_err());

@@ -7,14 +7,16 @@ use sequence_core::approval::Mode;
 use sequence_core::chatinvites::ChatInvite;
 use sequence_core::group::ChatMember;
 use sequence_core::groupchat::{self as gc, Reply};
-use sequence_core::members::{Invite, Loopback, Member, MemberTransport, Role, SharedAgent};
+use sequence_core::members::{
+    Invite, Loopback, Member, MemberError, MemberTransport, Role, SharedAgent,
+};
 use sequence_core::teammates::Teammate;
 use sequence_core::{AgentSpec, Store};
 use serde_json::{json, Value};
 use std::sync::{LazyLock, Mutex};
 
-/// Invites and accepts are delivered on this machine until the network transport exists (TODO(D2-net) in
-/// `sequence_core::members`).
+/// Accepts with no relay set are delivered on this machine (TODO(D2-net) in `sequence_core::members`). An invite never
+/// takes it: one that stays here reaches nobody (`Api::members_invite`).
 pub static NET: LazyLock<Loopback> = LazyLock::new(Loopback::default);
 
 fn coded(x: impl serde::Serialize + std::fmt::Display) -> String {
@@ -38,7 +40,19 @@ pub fn members_invite_in(
     if s.members(project).map_err(coded)?.is_empty() {
         s.ensure_owner(project, by, by).map_err(coded)?;
     }
-    s.invite(t, project, by, invitee, role).map_err(coded)
+    s.invite(t, project, by, invitee, role)
+        .map_err(|e| match e {
+            MemberError::Transport(why) => not_sent(why),
+            e => coded(e),
+        })
+}
+
+/// `not_sent`'s reason when no relay is set: nothing else carries an invite off this computer.
+pub const NO_RELAY: &str = "no relay is set";
+
+/// An invite that never left this computer: `{"code":"not_sent","detail":<why>}`.
+pub fn not_sent(why: impl std::fmt::Display) -> String {
+    coded(json!({ "code": "not_sent", "detail": why.to_string() }))
 }
 
 pub fn members_accept_in(
@@ -70,18 +84,6 @@ fn with<T>(app: &Api, f: impl FnOnce(&Store) -> R<T>) -> R<T> {
 impl Api {
     pub fn members_list(&self, project: String) -> R<Vec<Member>> {
         with(self, |s| members_list_in(s, &project))
-    }
-
-    pub fn members_invite(
-        &self,
-        project: String,
-        by: String,
-        invitee: String,
-        role: Option<String>,
-    ) -> R<Invite> {
-        with(self, |s| {
-            members_invite_in(s, &*NET, &project, &by, &invitee, role.as_deref())
-        })
     }
 
     pub fn members_accept(
