@@ -120,16 +120,19 @@ fn live_and_reopened(cx: &mut TestAppContext, key: String, to: &str) -> (Vec<Str
         c.set_text(&format!("{to}Make the header stay put\n{EDIT}"), cx);
         c.send(cx);
     });
+    // A DM's run ends on its receipt, after the edit gate's second turn: everything is stored by then. A channel's ends
+    // on the Pilot's post.
+    let done = |i: &super::data::Item| matches!(i, super::data::Item::Receipt(_) | super::data::Item::Message { who: super::data::Who::Pilot(_), .. });
+    let mut ended = false;
     for _ in 0..600 {
         vcx.run_until_parked();
-        // A DM's run ends on its receipt, after the edit gate's second turn: everything is stored by then. A channel's
-        // ends on the Pilot's post.
-        let done = |i: &super::data::Item| matches!(i, super::data::Item::Receipt(_) | super::data::Item::Message { who: super::data::Who::Pilot(_), .. });
-        if view.read_with(vcx, |v, _| v.turn.is_idle() && v.model.items.iter().any(done)) {
+        ended = view.read_with(vcx, |v, _| v.turn.is_idle() && v.model.items.iter().any(done));
+        if ended {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
+    assert!(ended, "the turn ended in 30 s: {:?}", view.read_with(vcx, |v, _| shape(&v.model.items)));
     vcx.run_until_parked();
     let live = view.read_with(vcx, |v, _| v.model.items.clone());
     let again = vcx.update(|_, cx| super::data::source(cx).thread(&key)).items;
@@ -174,4 +177,89 @@ fn a_channel_turn_that_edits_a_file_draws_the_same_live_and_reopened(cx: &mut Te
     let (live, again) = live_and_reopened(cx, crate::real::thread_key(c), "@Ana Ruiz ");
     assert!(live.iter().any(|k| k.starts_with("Pilot's post")), "the Pilot's reply post: {live:?}");
     assert_eq!(live, again, "live and reopened");
+}
+
+/// `turns` of [`turn`] in a fresh Pilot's DM, the DM opened in a window: its name rows and its bubbles.
+fn reopened_after(cx: &mut TestAppContext, tag: &str, turns: usize) -> (Vec<String>, usize) {
+    let api = boot(tag, cx);
+    let mate = pilot(&api);
+    let dm = api.teammate_dm(mate.clone(), None).unwrap()["thread_id"].as_i64().unwrap();
+    for _ in 0..turns {
+        turn(&api, dm, &mate);
+    }
+    let vcx = open(cx, Route::Dm(mate.into()));
+    let bubbles = (0..40).filter(|ix| vcx.debug_bounds(Box::leak(format!("bubble-{ix}").into_boxed_str())).is_some()).count();
+    (name_rows(vcx), bubbles)
+}
+
+/// Each edit turn's empty reply was dropped after the count of the rows' items was taken: the tail's start then lay past
+/// the end and the reopen panicked (`range end index 9 out of range for slice of length 8`).
+#[gpui::test]
+fn a_dm_with_two_edit_turns_reopens_with_no_name_row(cx: &mut TestAppContext) {
+    assert_eq!(reopened_after(cx, "dm-name-row-two", 2), (vec![], 4), "two turns: four bubbles, no name row");
+}
+
+#[gpui::test]
+fn a_dm_with_three_edit_turns_reopens_with_no_name_row(cx: &mut TestAppContext) {
+    assert_eq!(reopened_after(cx, "dm-name-row-three", 3), (vec![], 6), "three turns: six bubbles, no name row");
+}
+
+/// A turn stopped after its edit: no answer, so no Seen to fill the count back in.
+#[gpui::test]
+fn a_dm_turn_stopped_after_its_edit_reopens(cx: &mut TestAppContext) {
+    let api = boot("dm-name-row-stopped", cx);
+    let mate = pilot(&api);
+    let dm = api.teammate_dm(mate.clone(), None).unwrap()["thread_id"].as_i64().unwrap();
+    {
+        let s = api.store.lock().unwrap();
+        s.add_message(dm, "user", "text", "Make the header stay put").unwrap();
+        let who = format!(r##"{{"type":"who","agent":"tm:{mate}","teammate":{{"id":"{mate}","name":"Ana Ruiz","role":"","color":"#0A84FF","head":"square"}}}}"##);
+        s.add_message(dm, "agent", "who", &who).unwrap();
+        s.add_message(dm, "agent", "step", r#"{"type":"step","kind":"edit","label":"Edited","target":"src/Header.css","status":"done","id":"tu_1","added":3,"removed":1}"#).unwrap();
+        s.add_message(dm, "agent", "artifact", r#"{"type":"artifact","key":"src/Header.css","title":"Header.css","path":"src/Header.css","kind":"code"}"#).unwrap();
+        s.add_message(dm, "agent", "exit", r#"{"type":"exit","code":130,"duration_ms":40,"stderr_tail":""}"#).unwrap();
+    }
+    let vcx = open(cx, Route::Dm(mate.into()));
+    assert_eq!(name_rows(vcx), Vec::<String>::new());
+}
+
+/// What a reopen drew says which items trail its rows: "Seen" is one of them, so the next turn's rows replace it and the
+/// chat ends on exactly one Seen, after the last bubble.
+#[gpui::test]
+fn a_dm_turn_appended_after_a_reopen_ends_on_one_seen(cx: &mut TestAppContext) {
+    use super::data::Item;
+    let api = boot("dm-name-row-seen", cx);
+    let mate = pilot(&api);
+    let dm = api.teammate_dm(mate.clone(), None).unwrap()["thread_id"].as_i64().unwrap();
+    turn(&api, dm, &mate);
+    let base = crate::real::mark_of(&api.store.lock().unwrap().teammate(&mate).unwrap().unwrap());
+    let (mut items, drawn) = super::real::items_drawn(&api, dm, true, base, None).expect("the DM draws");
+    assert!(matches!(items.last(), Some(Item::Seen { .. })), "{items:?}");
+    assert_eq!(drawn.tail, 1, "Seen trails the rows: {drawn:?}");
+    turn(&api, dm, &mate);
+    let more = super::real::items_drawn(&api, dm, true, base, Some(drawn)).expect("the next turn's rows");
+    super::real::append_drawn(&mut items, drawn, more);
+    let seen: Vec<usize> = items.iter().enumerate().filter(|(_, i)| matches!(i, Item::Seen { .. })).map(|(k, _)| k).collect();
+    assert_eq!(seen, [items.len() - 1], "one Seen, last: {items:?}");
+}
+
+/// Main had the same miscount through `fold_files` alone: a doc the Pilot wrote after its answer is a reply of its own
+/// that joins the answer, one item fewer than the rows made. Two such turns in a DM, reopened.
+#[gpui::test]
+fn a_dm_with_two_turns_that_each_wrote_a_doc_reopens(cx: &mut TestAppContext) {
+    let api = boot("dm-name-row-docs", cx);
+    let mate = pilot(&api);
+    let dm = api.teammate_dm(mate.clone(), None).unwrap()["thread_id"].as_i64().unwrap();
+    for n in 0..2 {
+        let s = api.store.lock().unwrap();
+        s.add_message(dm, "user", "text", "Write the plan").unwrap();
+        s.add_message(dm, "agent", "text", r#"{"type":"text","delta":"The plan is in plan.md."}"#).unwrap();
+        let doc = format!("plan-{n}.md");
+        s.add_artifact(dm, &doc, "plan", &doc, "markdown", "markdown", "# Plan").unwrap();
+        s.add_message(dm, "agent", "done", r#"{"type":"done","summary":"ok"}"#).unwrap();
+    }
+    let base = crate::real::mark_of(&api.store.lock().unwrap().teammate(&mate).unwrap().unwrap());
+    let (items, drawn) = super::real::items_drawn(&api, dm, true, base, None).expect("the DM draws");
+    assert!(drawn.tail <= items.len() && drawn.len == items.len(), "{drawn:?} for {} items", items.len());
+    assert!(matches!(items[drawn.kept()..].first(), Some(super::data::Item::Seen { .. })), "the tail starts at Seen: {items:?} {drawn:?}");
 }

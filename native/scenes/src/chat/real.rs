@@ -425,6 +425,11 @@ fn join_relays(items: &mut Vec<Item>) -> bool {
 /// their author in the turn stay where they are. Run where a draw ends (after the replies cards are read), not in
 /// [`fold_work`].
 pub fn fold_files(items: &mut Vec<Item>) -> bool {
+    fold_files_before(items, &mut items.len())
+}
+
+/// [`fold_files`], keeping `body` the count of the items before it that remain.
+fn fold_files_before(items: &mut Vec<Item>, body: &mut usize) -> bool {
     let person = |i: &Item| matches!(i, Item::Message { who: Who::Person { .. }, .. } | Item::Bubble { .. });
     let alone = |i: &Item| match i {
         Item::Message { who: Who::Pilot(m), body, chip: None, brain: None, replies: None, error: None, rate_limit: None, work: None, products, .. }
@@ -451,6 +456,9 @@ pub fn fold_files(items: &mut Vec<Item>) -> bool {
                 continue;
             };
             let Item::Message { products: moved, .. } = items.remove(k) else { unreachable!() };
+            if k < *body {
+                *body -= 1;
+            }
             end -= 1;
             let to = if to > k { to - 1 } else { to };
             if let Item::PilotLine { mark, text, id, reactions, .. } = &items[to] {
@@ -1705,7 +1713,9 @@ pub fn items_range(api: &Api, id: i64, dm: bool, base: Mark, after: Option<Drawn
         }
     }
     fold_work(&mut items);
-    let body = items.len();
+    // The items the rows made: the next read keeps these and draws the rest (`Drawn::tail`) again. What is removed from
+    // among them below comes off this count.
+    let mut body = items.len();
     // A reply line quotes the message it answers (core `thread_replies`).
     let replies = ui_read(api, |s| s.thread_replies(id).unwrap_or_default());
     if !replies.is_empty() {
@@ -1779,10 +1789,18 @@ pub fn items_range(api: &Api, id: i64, dm: bool, base: Mark, after: Option<Drawn
     }
     // Files join their words after the replies cards are read: a Pilot's line in a DM never carried one, and taking one
     // with its files would draw it as a post, not a bubble.
-    fold_files(&mut items);
+    fold_files_before(&mut items, &mut body);
     if dm {
         // A reply made for a card that never came (an edited file's, `Builder::artifact`) would draw only its name row.
-        items.retain(|i| !bare_reply(i));
+        let mut k = 0;
+        items.retain(|i| {
+            let keep = !bare_reply(i);
+            if !keep && k < body {
+                body -= 1;
+            }
+            k += 1;
+            keep
+        });
         let mine = match items.last() {
             Some(Item::Bubble { .. }) => Some(true),
             Some(Item::PilotLine { question: None, .. }) => Some(false),
