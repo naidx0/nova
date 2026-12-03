@@ -1213,7 +1213,7 @@ async fn turn(
 /// "Used search in gmail" or Claude Code's "Searched threads in Gmail".
 fn service_words(label: &str, target: &str, failed: bool, service: &str, agent: &str) -> String {
     let head = label.rsplit_once(" in ").map_or(label, |(h, _)| h);
-    let verbs = crate::claude::MCP_VERBS;
+    let verbs = sequence_core::event::MCP_VERBS;
     let (verb, rest): (Option<&str>, String) = match head.strip_prefix("Used ") {
         Some(tool) => {
             let words: Vec<String> = tool
