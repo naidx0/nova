@@ -4289,6 +4289,10 @@ op log (`msg`), so a computer that watched the run knows each message when the l
 reply carries the reply's, a stored event its own row's. An event stored as no message (a session, usage, an artifact)
 and an imported thread's carry none. The events are stored before a watcher gets them, and the uid is read in the store
 lock that wrote them, once per batch of text, so no other write comes between; nothing is read when nobody watches.
+`Live.taps.watch_all(tap)` hands `tap` every thread's (the channel to the person's other computers takes one such tap);
+each `Stamped` names its thread and its run there, which stay out of its JSON. A Pilot answering in a coding group
+thread is a run of that thread too: each of its events is kept and told to the thread's watchers as it comes
+(`Live::keep_member_event`, under the member run's id), and its end is told (`Live::member_run_ended`).
 
 The one window for a watched run is the source's. Claude's reader holds text for 50 ms (`TEXT_EVERY` in
 `seq_providers::claude`); the peer stream (`seq_peer::stream::Streamer`, `window_ms` 50) holds only what comes faster
@@ -4358,6 +4362,35 @@ usage limit keeps it). The link's own work folder counts as no placement. A refu
 its reason, never running it in another folder. A placed run still queued when the app quits keeps its place with it
 (the peer state's `runs_placed`, by `chat/run`) and runs there when the app starts again. A thread pinned with Run here
 sends no folder: it runs in the link's work folder.
+
+**A run watched from another computer.** Besides calls, the `env` channel carries watches (`seq_peer::env::Frame`):
+`watch { id, method, args }` is answered under its id by `reply` (where the watch starts) or `refused`; then the computer
+watched sends `push { id, item }`, the watcher answers `ack { id, cursor }` (a `seq_peer::stream::StreamCursor`: how far
+it has every item, `resend` for what it lost), and either end stops it with `unwatch { id }`. A watch from a key outside
+the circle is refused `forbidden` like a call, and its acks and unwatches are dropped; an ack for a watch this end no
+longer serves (it restarted) is answered `unwatch`, so the watcher watches again instead of waiting. A `push` goes only
+to a watch this end serves now. The watches (`seq_shell::peers::watch`):
+
+| Watch | Arguments | Start | Items |
+|---|---|---|---|
+| The shell (`shell_watch`) | none | the first item | `{ seq, full?, threads?, gone?, approvals }`: the computer's own threads and their status, and the questions its runs wait on (`envapi::EnvShell`); after the first (`full`), only what changed. A watcher that missed an item (a gap in `seq`, a dropped link), or said nothing for `RESEND_MS`, gets the whole shell again. |
+| A thread (`thread_watch`) | `thread` (its portable id), `after?` (a message uid) | `thread_messages`'s answer for the same arguments | `{ batches?, snapshot?, uids? }`: one run's stream batches in order (`seq_peer::stream`; items coalesce 50 ms on a direct link, 250 ms on a relayed one), or the run so far as one snapshot for a watcher that opened mid-turn or fell behind its cursor; `uids` names the messages the events are. `unavailable` before the run engine is attached. |
+
+One gate: each pass of the engine reads the circle's keys once, and every answer (a call, a watch, each push to a
+watcher) and every watch this computer makes takes its keys from that read. A pass runs on every circle change, so a
+computer removed from the circle gets nothing more from the next pass on, and its watches end then, not at its next
+reconnect.
+
+In the app, boot attaches the run engine to the channel (`EnvHandle::attach(Side::of(&live))`): its taps feed the runs
+the person's other computers watch, and the window's events take what this computer watches. Every computer watches
+each other's shell. A window holds `EnvHandle::watch_thread(copy)` (a `ThreadWatch`, dropped to stop) while it shows a
+copy of a thread another computer runs, and lets it go when the route leaves that thread or the window closes
+(`EnvHandle::watching()` counts the holds). The run's events reach the window as `thread://event { thread_id: copy,
+event }`, as a run here does; the run's end is held until the device sync brings the run's messages (at most `HOLD_MS`,
+10 s), so the thread read again at the end shows them. `EnvHandle::live_status(copy)` is the status its computer says
+now, and `off` (`peers::env::OFF`) when the thread was busy and the link to that computer dropped: the window is told
+the run ended and reads the stored thread, and the sidebar shows Off. `threads://live {}` says such a status moved; the
+sidebar repaints. A watch back after a dropped link goes on from its cursor and shows what was missed once.
 
 ## Sequence account (`seq-idd` + `crates/seq-shell/src/account.rs`)
 
