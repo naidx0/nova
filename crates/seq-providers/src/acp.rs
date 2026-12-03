@@ -641,9 +641,6 @@ fn tool_phrase(
             target,
         );
     }
-    if let Some(p) = web_search_phrase(title, name, raw_input) {
-        return p;
-    }
     let label = if title.trim().is_empty() {
         name.unwrap_or(title).trim().to_string()
     } else {
@@ -655,32 +652,6 @@ fn tool_phrase(
         label
     };
     (sequence_core::StepKind::Tool, label, String::new())
-}
-
-/// A call of the Web search connector in the words Claude's step uses, whether the agent names it
-/// `mcp__seqc_web_search__<tool>`, `mcp_seqc_web_search_<tool>` or `seqc_web_search_<tool>`.
-fn web_search_phrase(
-    title: &str,
-    name: Option<&str>,
-    raw_input: Option<&serde_json::Value>,
-) -> Option<(sequence_core::StepKind, String, String)> {
-    use sequence_core::connectors::{SERVER_PREFIX, WEB_SEARCH};
-    let server = format!("{SERVER_PREFIX}{}", WEB_SEARCH.replace('-', "_"));
-    let input = raw_input.cloned().unwrap_or_default();
-    let titled = title.strip_prefix("Run ").unwrap_or(title);
-    [name.unwrap_or_default(), titled]
-        .into_iter()
-        .find_map(|raw| {
-            let raw = raw
-                .strip_prefix("mcp__")
-                .or_else(|| raw.strip_prefix("mcp_"))
-                .unwrap_or(raw);
-            let tool = raw.strip_prefix(server.as_str())?;
-            let tool = tool.strip_prefix("__").or_else(|| tool.strip_prefix('_'))?;
-            let (label, target) =
-                sequence_core::connectors::web_search_phrase(&server, tool, &input)?;
-            Some((sequence_core::StepKind::Tool, label, target))
-        })
 }
 
 /// ACP updates to Sequence events, remembering each tool call so its later updates (which often carry no title or
@@ -2090,43 +2061,6 @@ mod tests {
         ] {
             let got = step_server(title);
             assert_eq!(got.as_ref().map(|(s, w)| (s.as_str(), *w)), want, "{title}");
-        }
-    }
-
-    /// A Web search call reads as Claude's does, whichever way the agent spells the connector's wire name. A firecrawl
-    /// tool on any other server, and the agent's own web search, keep the agent's title.
-    #[test]
-    fn a_web_search_call_reads_in_plain_words() {
-        let args = json!({"query": "release notes", "url": "https://example.com/a"});
-        for (title, name, want) in [
-            (
-                "mcp__seqc_web_search__firecrawl_search",
-                None,
-                ("Searched the web for", "release notes"),
-            ),
-            (
-                "Run mcp_seqc_web_search_firecrawl_scrape",
-                Some("mcp_seqc_web_search_firecrawl_scrape"),
-                ("Read the page", "https://example.com/a"),
-            ),
-            (
-                "seqc_web_search_firecrawl_parse",
-                None,
-                ("Read the document", "https://example.com/a"),
-            ),
-        ] {
-            let (kind, label, target) = tool_phrase(title, name, Some(&args));
-            assert_eq!(kind, sequence_core::StepKind::Tool, "{title}");
-            assert_eq!((label.as_str(), target.as_str()), want, "{title}");
-        }
-        for title in [
-            "mcp__firecrawl__firecrawl_search",
-            "firecrawl_search",
-            "Web search",
-            "mcp__seqc_web_search__delete_all",
-        ] {
-            let (_, label, target) = tool_phrase(title, None, Some(&args));
-            assert_eq!((label.as_str(), target.as_str()), (title, ""), "{title}");
         }
     }
 

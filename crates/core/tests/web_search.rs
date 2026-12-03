@@ -278,60 +278,6 @@ fn out_of_credits_and_rate_limits_read_as_our_words_with_the_rows_id() {
     }
 }
 
-/// A Web search call reads as a person says it, the same in Claude Code's words and in Codex and ACP's: a search, a page
-/// read, a document read, then what it searched for or read. Claude Code's own web search reads the same words with
-/// the globe (kind `Web`); the connector's call keeps the wrench (kind `Tool`), so the two are still told apart.
-#[test]
-fn a_web_search_call_reads_as_a_person_says_it() {
-    use sequence_core::event::{mcp_call_phrase, mcp_tool_label};
-    use sequence_core::StepKind;
-    let server = "seqc_web_search";
-    let url = "https://example.test/notes";
-    let cases = [
-        (
-            "firecrawl_search",
-            json!({"query": "release notes"}),
-            "Searched the web for",
-            "release notes",
-        ),
-        (
-            "firecrawl_scrape",
-            json!({"url": url}),
-            "Read the page",
-            url,
-        ),
-        (
-            "firecrawl_parse",
-            json!({"url": url}),
-            "Read the document",
-            url,
-        ),
-    ];
-    for (tool, args, label, target) in &cases {
-        let said = mcp_call_phrase(server, tool, args);
-        assert_eq!(
-            (said.0.as_str(), said.1.as_str()),
-            (*label, *target),
-            "{tool}, Codex and ACP"
-        );
-        assert_eq!(mcp_tool_label(server, tool), *label, "{tool}, Claude Code");
-        assert!(
-            cx::web_search_step(StepKind::Tool, label),
-            "{tool}: the chat knows it"
-        );
-    }
-    assert!(
-        !cx::web_search_step(StepKind::Web, "Searched the web for"),
-        "control: Claude Code's own web search is not the connector's"
-    );
-    let listed = cx::allowlist_at(WEB_SEARCH_KEY_URL).unwrap().len();
-    assert_eq!(
-        listed,
-        cases.len(),
-        "every tool on the allow list has its words"
-    );
-}
-
 /// A step is a Web search call by its kind and label in each driver's words, for every tool on the allow list; a
 /// command, another connector's call or a plain tool name is not.
 #[test]

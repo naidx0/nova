@@ -2793,31 +2793,6 @@ mod tests {
         (l, t)
     }
 
-    /// Claude Code's call of the Web search connector reads as a person says it, with the wrench.
-    #[test]
-    fn a_web_search_call_reads_in_plain_words() {
-        let step = tool_step(
-            "mcp__seqc_web_search__firecrawl_search",
-            &json!({"query": "release notes"}),
-        );
-        assert_eq!(
-            step,
-            (
-                StepKind::Tool,
-                "Searched the web for".into(),
-                "release notes".into()
-            )
-        );
-        let page = tool_step(
-            "mcp__seqc_web_search__firecrawl_scrape",
-            &json!({"url": "https://example.test/notes"}),
-        );
-        assert_eq!(
-            (page.1.as_str(), page.2.as_str()),
-            ("Read the page", "https://example.test/notes")
-        );
-    }
-
     /// The chat marks a step out of Web search's credits by its kind and label alone
     /// (`connectors::web_search_step`): the words this driver gives each allow-listed tool on the row's server are
     /// those, and another connector's are not.

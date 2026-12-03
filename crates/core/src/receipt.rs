@@ -56,9 +56,6 @@ pub fn from_records(records: &[Record]) -> Receipt {
                     receipt
                         .scopes
                         .add(connectors::scope_of(&connector, &tool, None));
-                } else if let Some((_, scope)) = connectors::web_search_tool(&rec.name) {
-                    // A Web search call reads as a person says it, with no tool name left to judge.
-                    receipt.scopes.add(scope);
                 }
                 if writes_file(&rec.name)
                     && !rec.text.is_empty()
@@ -202,18 +199,42 @@ mod tests {
         assert_eq!(r.files_written, ["src/a.rs", "src/b.rs"]);
     }
 
-    /// A Web search call reads as a person says it ("Searched the web for"), with no tool name left in the label: the
-    /// receipt still counts it, as the read its allow list says it is. Claude Code's own web search reads the same and
-    /// is a read of the web too.
+    /// Two different tools never read as the Web search connector's call: Nova's own browser reading a page ("Read the
+    /// page"), Claude's search ("Searched the web for", kind `Web`) and an ACP agent's tool titled "Read the page" are no
+    /// connector call in the receipt or in the chat's check. Control: the connector's own step, by its label, is one.
     #[test]
-    fn a_web_search_counts_as_a_read() {
+    fn a_step_that_only_reads_like_web_search_is_not_the_connectors() {
+        let connector = [
+            "Used firecrawl search in Seqc Web Search",
+            "Used firecrawl_search in seqc_web_search",
+        ];
         let records = [
+            call("claude", "Read the page", ""),
             call("claude", "Searched the web for", "release notes"),
-            call("codex", "Read the page", "https://example.test/notes"),
-            call("claude", "Read the document", "https://example.test/a.pdf"),
+            call("acp", "Read the page", ""),
+            call("claude", connector[0], "release notes"),
         ];
         let r = from_records(&records);
-        assert_eq!((r.scopes.read, r.scopes.write, r.scopes.send), (3, 0, 0));
+        let s = r.scopes;
+        assert_eq!(s.read + s.draft + s.write + s.send, 1, "{s:?}");
+        assert!(!connectors::web_search_step(
+            StepKind::Tool,
+            "Read the page"
+        ));
+        assert!(!connectors::web_search_step(
+            StepKind::Web,
+            "Searched the web for"
+        ));
+        assert!(!connectors::web_search_step(
+            StepKind::Tool,
+            "Searched the web for"
+        ));
+        for label in connector {
+            assert!(
+                connectors::web_search_step(StepKind::Tool, label),
+                "{label}"
+            );
+        }
     }
 
     /// Slice 8: the receipt names each policy that governed the run, in order and once; a log with none has none,
