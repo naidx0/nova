@@ -269,9 +269,25 @@ pub struct Taps {
     next: AtomicU64,
 }
 
+/// One watcher's hold on a thread ([`Taps::watch`]): dropping it stops the watching.
+#[must_use = "the watching stops when this is dropped"]
+pub struct Watch {
+    taps: std::sync::Weak<Taps>,
+    thread: i64,
+    id: u64,
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        if let Some(taps) = self.taps.upgrade() {
+            taps.unwatch(self.thread, self.id);
+        }
+    }
+}
+
 impl Taps {
-    /// `tap` gets every event of thread `thread`'s runs from now on, stamped, until [`Taps::unwatch`] with the id given.
-    pub fn watch(&self, thread: i64, tap: Tap) -> u64 {
+    /// `tap` gets every event of thread `thread`'s runs from now on, stamped, until the [`Watch`] returned is dropped.
+    pub fn watch(self: &Arc<Self>, thread: i64, tap: Tap) -> Watch {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         self.by_thread
             .lock()
@@ -279,10 +295,14 @@ impl Taps {
             .entry(thread)
             .or_default()
             .push((id, tap));
-        id
+        Watch {
+            taps: Arc::downgrade(self),
+            thread,
+            id,
+        }
     }
 
-    pub fn unwatch(&self, thread: i64, id: u64) {
+    fn unwatch(&self, thread: i64, id: u64) {
         let mut by = self.by_thread.lock().unwrap();
         if let Some(taps) = by.get_mut(&thread) {
             taps.retain(|(i, _)| *i != id);
@@ -9022,7 +9042,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        live.taps.unwatch(thread, tap);
+        drop(tap);
         let seen = seen.lock().unwrap().clone();
         assert_eq!(seen.len(), 5, "{seen:?}");
         let s = live.store.lock().unwrap();
@@ -9051,6 +9071,23 @@ mod tests {
         drop(s);
         drop(live);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A watcher dropped without unwatching stops watching: its tap leaves the thread, and the thread's entry goes with
+    /// its last tap, so nothing piles up.
+    #[test]
+    fn a_dropped_watch_stops_watching() {
+        let taps = Arc::new(Taps::default());
+        let gone = taps.watch(7, Arc::new(|_: &Stamped| {}));
+        let kept = taps.watch(7, Arc::new(|_: &Stamped| {}));
+        assert_eq!(taps.of(7).len(), 2);
+        drop(gone);
+        assert_eq!(taps.of(7).len(), 1, "the dropped watcher is gone");
+        drop(kept);
+        assert!(
+            taps.by_thread.lock().unwrap().is_empty(),
+            "and the thread with its last watcher"
+        );
     }
 
     /// A person's message written while a reply streams (a steer) ends the reply there. The pieces before it travel as
@@ -9100,7 +9137,7 @@ mod tests {
         }
         drop(tx);
         run.await.unwrap().unwrap();
-        live.taps.unwatch(thread, tap);
+        drop(tap);
         let seen = seen.lock().unwrap().clone();
         let s = live.store.lock().unwrap();
         let device = s.mem_device().unwrap();
@@ -9174,7 +9211,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        live.taps.unwatch(thread, tap);
+        drop(tap);
         let seen = seen.lock().unwrap().clone();
         let s = live.store.lock().unwrap();
         let device = s.mem_device().unwrap();
