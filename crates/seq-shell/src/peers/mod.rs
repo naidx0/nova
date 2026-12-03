@@ -6,6 +6,7 @@ pub mod blob_store;
 pub mod commands;
 pub mod corpus;
 pub mod devices;
+pub mod env;
 pub mod git;
 pub mod github_friend;
 pub mod github_link;

@@ -3102,6 +3102,8 @@ impl Machine {
             .map(|c| c.members().map(|m| m.key).filter(|k| *k != me).collect())
             .unwrap_or_default();
         self.net.restrict(seq_sync::CHANNEL, circle.clone());
+        // So is the channel the person's computers see each other's threads and folders on (peers/env.rs).
+        self.net.restrict(seq_peer::env::CHANNEL, circle.clone());
         // The company corpus's channel (peers/corpus.rs): the circle, every computer let in for chats, and every
         // computer this corpus's grants name — a grant decides the tags it may read, whoever else asks is refused.
         let mut corpus_keys = allow.clone();
@@ -3147,6 +3149,16 @@ impl Machine {
     /// The memory sync channel on the network now, sealed (and its network's wake), with [`Machine::net_gen`].
     pub fn sync_channel(&self) -> R<(u64, Box<dyn Transport>, Option<Wake>)> {
         Ok((self.net_gen, self.chan(seq_sync::CHANNEL)?, self.net.wake()))
+    }
+
+    /// The channel the person's computers see each other on (peers/env.rs), sealed, with its network's wake and
+    /// [`Machine::net_gen`].
+    pub fn env_channel(&self) -> R<(u64, Box<dyn Transport>, Option<Wake>)> {
+        Ok((
+            self.net_gen,
+            self.chan(seq_peer::env::CHANNEL)?,
+            self.net.wake(),
+        ))
     }
 
     /// The company corpus channel on the network now, sealed (and its network's wake), with [`Machine::net_gen`].

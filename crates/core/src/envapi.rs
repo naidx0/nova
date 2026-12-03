@@ -1,0 +1,380 @@
+//! What one of the person's computers tells the others about itself, so every computer on the account can show the
+//! others: its name and system, its threads, its projects, and its folders and files under the roots it allows. The
+//! person's other computers ask over the sealed `env` channel (`seq_peer::env`, served by `seq_shell::peers::env`),
+//! which answers only the device circle. One command name and one JSON argument object in, one JSON value or
+//! `{ code, message }` out, as [`crate::chatapi`]; the names and shapes are docs/CORE-API.md "Your computers as one
+//! place", and a test keeps [`COMMANDS`] and that table the same set.
+//!
+//! Browsing is bounded: a listing gives at most [`DIR_MAX`] entries and a read at most [`READ_PAGE`] bytes. A path is
+//! answered only under the computer's [`Roots`] (its home folder and its project folders), never inside a folder
+//! Sequence keeps its own data in, and never a place people keep secrets (`approval::secret_path`), after links are
+//! followed.
+use crate::chatapi::ApiError;
+use crate::store::Store;
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+pub const COMMANDS: &[&str] = &[
+    "env_describe",
+    "threads_list",
+    "projects_list",
+    "dir_list",
+    "file_read",
+];
+
+/// Entries one `dir_list` gives at most; `more` says the folder holds more.
+pub const DIR_MAX: usize = 500;
+/// Bytes of a file one `file_read` gives at most; `total` says how long it is.
+pub const READ_PAGE: usize = 64 * 1024;
+/// Threads one `threads_list` gives at most.
+pub const THREADS_MAX: usize = 200;
+
+/// What a path outside the roots is told.
+pub const OUTSIDE: &str =
+    "That is outside the folders this computer shares with your other computers.";
+/// What a place people keep secrets in is told.
+pub const SECRET: &str = "That holds secrets, so it stays on this computer.";
+
+/// The computer answering: its name as the person's devices list it.
+pub struct Here<'a> {
+    pub name: &'a str,
+    pub roots: &'a Roots,
+}
+
+/// The folders another of the person's computers may browse here: the home folder and every project folder, wherever
+/// it is, each as the file system resolves it. Nothing inside a folder Sequence keeps its own data in (`own`) is
+/// answered, whatever root it is under.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Roots {
+    home: Option<PathBuf>,
+    projects: Vec<PathBuf>,
+    own: Vec<PathBuf>,
+}
+
+/// `p` as the file system resolves it (links followed), without the verbatim prefix Windows adds; `None` when it is
+/// not there or is a network path.
+fn real(p: &Path) -> Option<PathBuf> {
+    let r = std::fs::canonicalize(p).ok()?;
+    let s = r.to_string_lossy();
+    if s.starts_with(r"\\?\UNC\") || (s.starts_with(r"\\") && !s.starts_with(r"\\?\")) {
+        return None;
+    }
+    Some(match s.strip_prefix(r"\\?\") {
+        Some(rest) => PathBuf::from(rest),
+        None => r,
+    })
+}
+
+impl Roots {
+    /// The roots of a computer whose home is `home`, whose projects are at `projects` and whose own data folders are
+    /// `own`. A folder that is not there is left out.
+    pub fn new(home: Option<&Path>, projects: &[PathBuf], own: &[PathBuf]) -> Roots {
+        Roots {
+            home: home.and_then(real),
+            projects: projects.iter().filter_map(|p| real(p)).collect(),
+            own: own.iter().filter_map(|p| real(p)).collect(),
+        }
+    }
+
+    /// This computer's: the person's home, the projects `store` keeps, Sequence's own folders
+    /// (`runfolder::own_folders`).
+    pub fn here(store: &Store) -> Roots {
+        let home = crate::fakeguard::user_home().ok();
+        let own = crate::runfolder::own_folders()
+            .map(|(_, own)| own)
+            .unwrap_or_default();
+        let projects: Vec<PathBuf> = (store.projects().unwrap_or_default().into_iter())
+            .map(|p| PathBuf::from(p.path))
+            .collect();
+        Roots::new(home.as_deref(), &projects, &own)
+    }
+
+    /// The folders browsing starts from: the home folder, then each project folder outside it.
+    pub fn list(&self) -> Vec<PathBuf> {
+        let mut out: Vec<PathBuf> = self.home.iter().cloned().collect();
+        for p in &self.projects {
+            if !out.iter().any(|r| p.starts_with(r)) {
+                out.push(p.clone());
+            }
+        }
+        out
+    }
+
+    /// Whether `real` (resolved) may be named to another computer: inside a root, not inside Sequence's own folders,
+    /// not a secret.
+    fn shows(&self, real: &Path) -> Result<(), ApiError> {
+        if !self.list().iter().any(|r| real.starts_with(r)) {
+            return Err(ApiError::refused(OUTSIDE));
+        }
+        if self.own.iter().any(|o| real.starts_with(o)) || crate::approval::secret_path(real) {
+            return Err(ApiError::refused(SECRET));
+        }
+        Ok(())
+    }
+
+    /// The path `path` names, resolved, when another computer may have it ([`Roots`]); else why not.
+    pub fn allows(&self, path: &str) -> Result<PathBuf, ApiError> {
+        let p = Path::new(path.trim());
+        if !p.is_absolute() {
+            return Err(ApiError::invalid("Name the full path."));
+        }
+        let r = real(p).ok_or_else(|| ApiError::not_found(format!("{path} is not there.")))?;
+        self.shows(&r)?;
+        Ok(r)
+    }
+}
+
+fn arg<T: serde::de::DeserializeOwned>(args: &Value, key: &str) -> Result<T, ApiError> {
+    serde_json::from_value(args.get(key).cloned().unwrap_or(Value::Null))
+        .map_err(|e| ApiError::invalid(format!("{key}: {e}")))
+}
+
+fn out(v: impl Serialize) -> Result<Value, ApiError> {
+    serde_json::to_value(v).map_err(|e| ApiError::invalid(e.to_string()))
+}
+
+/// One thread this computer runs.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct EnvThread {
+    /// Its portable id (`Store::sync_uid`): the same thread on every computer that holds a copy.
+    pub uid: String,
+    pub title: String,
+    pub agent: String,
+    pub kind: String,
+    /// `running`, `queued`, `waiting`, `idle`, `done`, `failed`, ...
+    pub status: String,
+    /// Its folder on this computer.
+    pub project: Option<String>,
+    pub updated_at: i64,
+    pub archived: bool,
+}
+
+/// One project folder of this computer.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct EnvProject {
+    pub name: String,
+    pub path: String,
+    /// Its git remote (`host/owner/repo`), when it has one.
+    pub remote: Option<String>,
+}
+
+/// One entry of a folder.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct EnvEntry {
+    pub name: String,
+    pub path: String,
+    pub dir: bool,
+}
+
+/// A folder's listing: its entries, folders first; the roots when no path was named (`path` null).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct EnvDir {
+    pub path: Option<String>,
+    /// The folder above, while it is still one another computer may browse; else browsing goes back to the roots.
+    pub parent: Option<String>,
+    pub entries: Vec<EnvEntry>,
+    /// The folder holds more than [`DIR_MAX`] entries that may be shown.
+    pub more: bool,
+}
+
+/// A page of a file: from byte `offset`, at most [`READ_PAGE`] bytes, cut on a character boundary.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct EnvFile {
+    pub path: String,
+    pub offset: usize,
+    pub text: String,
+    /// Bytes of the whole file.
+    pub total: u64,
+    /// Not text: nothing is shown.
+    pub binary: bool,
+}
+
+fn shown(p: &Path) -> String {
+    p.to_string_lossy().into_owned()
+}
+
+/// The threads this computer owns, newest first (a copy of another computer's thread is that computer's to list).
+pub fn threads_list(store: &Store, limit: Option<usize>) -> Result<Vec<EnvThread>, ApiError> {
+    let limit = limit.unwrap_or(THREADS_MAX).clamp(1, THREADS_MAX);
+    let mut list = vec![];
+    for t in store.threads()? {
+        if list.len() >= limit {
+            break;
+        }
+        if store
+            .thread_owner(t.id)
+            .map_err(ApiError::invalid)?
+            .is_some()
+        {
+            continue;
+        }
+        let uid = store
+            .sync_uid("thread", &t.id.to_string())
+            .map_err(ApiError::invalid)?;
+        list.push(EnvThread {
+            uid,
+            title: t.title,
+            agent: t.agent,
+            kind: t.kind,
+            status: t.status,
+            project: t.project,
+            updated_at: t.updated_at,
+            archived: t.archived,
+        });
+    }
+    Ok(list)
+}
+
+/// This computer's project folders, with their git remote.
+pub fn projects_list(store: &Store) -> Result<Vec<EnvProject>, ApiError> {
+    Ok((store.projects()?.into_iter())
+        .map(|p| {
+            let key = crate::memlayers::project_key(&p.path);
+            let remote = key
+                .strip_prefix("git:")
+                .map(|r| r.split('#').next().unwrap_or(r).to_string());
+            EnvProject {
+                name: p.name,
+                path: p.path,
+                remote,
+            }
+        })
+        .collect())
+}
+
+/// The folder `path` names (the roots with none), bounded ([`DIR_MAX`]). Entries that may not be shown (Sequence's own
+/// folders, secrets) are left out.
+pub fn dir_list(roots: &Roots, path: Option<&str>) -> Result<EnvDir, ApiError> {
+    let Some(path) = path.filter(|p| !p.trim().is_empty()) else {
+        let entries = (roots.list().into_iter())
+            .map(|r| EnvEntry {
+                name: (r.file_name())
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| shown(&r)),
+                path: shown(&r),
+                dir: true,
+            })
+            .collect();
+        return Ok(EnvDir {
+            path: None,
+            parent: None,
+            entries,
+            more: false,
+        });
+    };
+    let dir = roots.allows(path)?;
+    let read = std::fs::read_dir(&dir)
+        .map_err(|_| ApiError::invalid(format!("{path} is not a folder.")))?;
+    let mut entries: Vec<EnvEntry> = vec![];
+    for e in read.flatten() {
+        let p = e.path();
+        // A link is shown as what it leads to, and only when that may be shown too.
+        let Some(r) = real(&p) else { continue };
+        if roots.shows(&r).is_err() || crate::approval::secret_path(&p) {
+            continue;
+        }
+        entries.push(EnvEntry {
+            name: e.file_name().to_string_lossy().into_owned(),
+            path: shown(&p),
+            dir: r.is_dir(),
+        });
+    }
+    crate::sort::by_key(&mut entries, |e| (!e.dir, e.name.to_lowercase()));
+    let more = entries.len() > DIR_MAX;
+    entries.truncate(DIR_MAX);
+    let parent = (dir.parent()).filter(|p| roots.shows(p).is_ok()).map(shown);
+    Ok(EnvDir {
+        path: Some(shown(&dir)),
+        parent,
+        entries,
+        more,
+    })
+}
+
+/// A page of the file `path` names ([`READ_PAGE`] bytes from `offset`); only a regular file.
+pub fn file_read(roots: &Roots, path: &str, offset: usize) -> Result<EnvFile, ApiError> {
+    use std::io::{Read, Seek, SeekFrom};
+    let real = roots.allows(path)?;
+    let meta = std::fs::metadata(&real)
+        .map_err(|_| ApiError::not_found(format!("{path} is not there.")))?;
+    if !meta.is_file() {
+        return Err(ApiError::invalid(format!("{path} is not a file.")));
+    }
+    let total = meta.len();
+    let mut f = std::fs::File::open(&real)
+        .map_err(|e| ApiError::invalid(format!("Could not read {path}: {e}")))?;
+    let start = (offset as u64).min(total);
+    f.seek(SeekFrom::Start(start))
+        .map_err(|e| ApiError::invalid(format!("Could not read {path}: {e}")))?;
+    // Three bytes more than a page, so a character cut at the end can be finished.
+    let mut buf = Vec::new();
+    f.take(READ_PAGE as u64 + 3)
+        .read_to_end(&mut buf)
+        .map_err(|e| ApiError::invalid(format!("Could not read {path}: {e}")))?;
+    if buf[..buf.len().min(8192)].contains(&0) {
+        return Ok(EnvFile {
+            path: shown(&real),
+            offset: start as usize,
+            text: String::new(),
+            total,
+            binary: true,
+        });
+    }
+    // Start on a character, end on one.
+    let skip = buf
+        .iter()
+        .take(3)
+        .take_while(|b| (**b & 0xC0) == 0x80)
+        .count();
+    let mut end = (skip + READ_PAGE).min(buf.len());
+    while end > skip && end < buf.len() && (buf[end] & 0xC0) == 0x80 {
+        end -= 1;
+    }
+    Ok(EnvFile {
+        path: shown(&real),
+        offset: start as usize + skip,
+        text: String::from_utf8_lossy(&buf[skip..end]).into_owned(),
+        total,
+        binary: false,
+    })
+}
+
+/// Run one command for another of the person's computers. The store is locked only for what it holds: a folder is
+/// listed and a file read with it free.
+pub fn call(
+    store: &std::sync::Mutex<Store>,
+    here: &Here,
+    cmd: &str,
+    args: &Value,
+) -> Result<Value, ApiError> {
+    let store = || store.lock().unwrap_or_else(|e| e.into_inner());
+    match cmd {
+        "env_describe" => Ok(json!({
+            "name": here.name,
+            "os": std::env::consts::OS,
+            "online": true,
+        })),
+        "threads_list" => {
+            let limit = arg(args, "limit")?;
+            out(json!({ "threads": threads_list(&store(), limit)? }))
+        }
+        "projects_list" => out(json!({ "projects": projects_list(&store())? })),
+        "dir_list" => {
+            let path: Option<String> = arg(args, "path")?;
+            out(dir_list(here.roots, path.as_deref())?)
+        }
+        "file_read" => {
+            let path: String = arg(args, "path")?;
+            let offset: Option<usize> = arg(args, "offset")?;
+            out(file_read(here.roots, &path, offset.unwrap_or(0))?)
+        }
+        other => Err(ApiError {
+            code: "unknown_command",
+            message: format!("No command {other}."),
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests;
