@@ -1360,9 +1360,9 @@ fn real_customise(tool: ToolRow, cx: &mut App) -> Div {
                 }))
                 .child(Button::primary("tool-done", "Done").on_click(go("tools"))),
         );
-    // Giving a tool lets a Pilot call it in its runs; its permissions still ask first (the person
+    // Giving a tool lets a Pilot call it in its runs; its permission decides whether it asks first (the person
     // sees what giving it allows).
-    let gives = format!("A Pilot switched on can use {} in its runs: {}. Its permissions still ask before it pushes, merges, spends or emails.", tool.name, purpose(&tool.id).1.to_lowercase());
+    let gives = format!("A Pilot switched on can use {} in its runs: {}. Its permission decides whether it asks you first.", tool.name, purpose(&tool.id).1.to_lowercase());
     let mut who = open_section("Who can use it", None, cx).child(div().px(u(14.)).py(u(10.)).border_b(nova_kit::units::hair(0.5)).border_color(t.hairline).child(meta(gives, cx)));
     let team = ui(cx).pilots();
     let n = team.len();
