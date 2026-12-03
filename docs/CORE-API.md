@@ -4376,10 +4376,14 @@ sends no folder: it runs in the link's work folder.
 **A run watched from another computer.** Besides calls, the `env` channel carries watches (`seq_peer::env::Frame`):
 `watch { id, method, args }` is answered under its id by `reply` (where the watch starts) or `refused`; then the computer
 watched sends `push { id, item }`, the watcher answers `ack { id, cursor }` (a `seq_peer::stream::StreamCursor`: how far
-it has every item, `resend` for what it lost), and either end stops it with `unwatch { id }`. A watch from a key outside
-the circle is refused `forbidden` like a call, and its acks and unwatches are dropped; an ack for a watch this end no
-longer serves (it restarted) is answered `unwatch`, so the watcher watches again instead of waiting. A `push` goes only
-to a watch this end serves now. The watches (`seq_shell::peers::watch`):
+it has every item, `resend` for what it lost). The watcher stops it with `unwatch { id }`, the computer watched ends it
+with `end { id }`: two frames, as each end numbers its own watches, so the end of a watch held is never read as the stop
+of one served under the same id. A watch from a key outside the circle is refused `forbidden` like a call, and its acks
+and unwatches are dropped; an ack for a watch this end no longer serves (it restarted) is answered `end`, so the watcher
+watches again instead of waiting, and a push for a watch the watcher does not hold is answered `unwatch`, so the
+computer watched stops feeding nobody. A `push` goes only to a watch this end serves now; replies, pushes and ends count
+only from a member of the circle, and a question to a computer that left fails at once. The watches
+(`seq_shell::peers::watch`):
 
 | Watch | Arguments | Start | Items |
 |---|---|---|---|

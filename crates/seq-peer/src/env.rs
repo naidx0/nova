@@ -11,10 +11,11 @@
 //! over a [`Transport`]; the app pumps it on network events.
 //!
 //! A computer can also watch another ([`Endpoint::watch`]): the computer watched answers where the watch starts, then
-//! pushes items ([`Endpoint::push`]) until either end stops it, and the watcher says how far it has got with a
-//! [`StreamCursor`] ([`Endpoint::ack`]), so the computer watched sends again only what did not arrive. What a watch
-//! carries is the app's (`seq_shell::peers::env`: a thread's run as the stream's batches and snapshot, a computer's
-//! threads and their status); this engine keeps who may watch, whose pushes count and how many watches there are.
+//! pushes items ([`Endpoint::push`]) until the watcher stops it or the computer watched ends it, and the watcher says
+//! how far it has got with a [`StreamCursor`] ([`Endpoint::ack`]), so the computer watched sends again only what did
+//! not arrive. What a watch carries is the app's (`seq_shell::peers::env`: a thread's run as the stream's batches and
+//! snapshot, a computer's threads and their status); this engine keeps who may watch, whose pushes count and how many
+//! watches there are.
 use crate::id::KeyId;
 use crate::stream::StreamCursor;
 use crate::transport::{LinkEvent, Received, Route, Transport, TransportError};
@@ -62,7 +63,7 @@ pub enum Frame {
         message: String,
     },
     /// Watch `method` with `args`: the computer it goes to answers `reply` (where the watch starts) or `refused` under
-    /// the same id, then pushes until either end unwatches.
+    /// the same id, then pushes until the watcher sends `unwatch` or the computer watched sends `end`.
     Watch {
         id: u64,
         method: String,
@@ -79,8 +80,14 @@ pub enum Frame {
         id: u64,
         cursor: StreamCursor,
     },
-    /// Watch `id` is over: the watcher stopped it, or the computer watched no longer serves it.
+    /// From the watcher: it stopped watch `id`, or holds no such watch (a push for it is answered so).
     Unwatch {
+        id: u64,
+    },
+    /// From the computer watched: watch `id` is over, or it serves no such watch (a cursor for it is answered so). Apart
+    /// from `unwatch`, as each end numbers its own watches: the end of a watch held is never read as the stop of one
+    /// served under the same id.
+    End {
         id: u64,
     },
 }
@@ -362,7 +369,7 @@ impl Endpoint {
     /// End `to`'s watch `id` here, and tell the watcher.
     pub fn end(&mut self, t: &mut dyn Transport, to: KeyId, id: u64) {
         if self.served.remove(&(to, id)) {
-            let _ = send(t, to, &Frame::Unwatch { id });
+            let _ = send(t, to, &Frame::End { id });
         }
     }
 
@@ -489,22 +496,25 @@ impl Endpoint {
                             // A member's watch this end no longer serves (it restarted): told it is over, so it watches
                             // again instead of waiting on a watch nobody serves.
                             if members.contains(&from) {
-                                let _ = send(t, from, &Frame::Unwatch { id });
+                                let _ = send(t, from, &Frame::End { id });
                             }
                         }
                     }
                 }
                 Frame::Unwatch { id } => {
-                    if !members.contains(&from) {
-                        self.stats.dropped += 1;
-                    } else if self.served.remove(&(from, id)) {
-                        self.notes.push_back(Note::Unwatched { from, id });
-                    } else if self.watching.get(&id) == Some(&from) {
-                        self.watching.remove(&id);
-                        self.pending.remove(&id);
-                        self.notes.push_back(Note::Ended { id });
-                    } else {
-                        self.stats.dropped += 1;
+                    match members.contains(&from) && self.served.remove(&(from, id)) {
+                        true => self.notes.push_back(Note::Unwatched { from, id }),
+                        false => self.stats.dropped += 1,
+                    }
+                }
+                Frame::End { id } => {
+                    match members.contains(&from) && self.watching.get(&id) == Some(&from) {
+                        true => {
+                            self.watching.remove(&id);
+                            self.pending.remove(&id);
+                            self.notes.push_back(Note::Ended { id });
+                        }
+                        false => self.stats.dropped += 1,
                     }
                 }
             }
@@ -1053,9 +1063,49 @@ mod tests {
         );
         assert_eq!((a.watched(id), a.watches()), (None, 0));
         b.push(&mut tb, ka, id, json!(3)).unwrap();
-        send(&mut tb, ka, &Frame::Unwatch { id }).unwrap();
+        // The computer watched ends a watch with `end` (it was `unwatch` before the two were told apart).
+        send(&mut tb, ka, &Frame::End { id }).unwrap();
         a.pump(&mut ta, &none, &[]);
         assert_eq!(a.notes(), vec![], "nothing more of it is heard");
         assert!(nothing_back(&mut tb), "and nothing goes back to it");
+    }
+
+    /// Each computer watches the other under id 1 (each starts its ids at 1). The studio restarts and watches the
+    /// laptop again; the laptop's cursor for its own watch 1 reaches a studio that serves no such watch: the laptop's
+    /// watch ends, and the laptop goes on serving the studio's watch 1. Control: the studio's new watch is served.
+    #[test]
+    fn an_end_of_a_watch_held_is_not_read_as_a_stop_of_one_served_under_the_same_id() {
+        let hub = MemHub::new(64);
+        let (ka, kb) = (key(1), key(2));
+        let (mut ta, mut tb) = (hub.connect(ka), hub.connect(kb));
+        let (mut a, mut b, none) = (Endpoint::new(), Endpoint::new(), Echo::default());
+        let mine = a.watch(&mut ta, kb, "shell_watch", json!({})).unwrap();
+        b.pump(&mut tb, &none, &[ka]);
+        b.start(&mut tb, ka, mine, Ok(json!({}))).unwrap();
+        a.pump(&mut ta, &none, &[kb]);
+        assert_eq!(a.take(mine), Some(Answer::Value(json!({}))));
+
+        let mut b = Endpoint::new();
+        let theirs = b.watch(&mut tb, ka, "shell_watch", json!({})).unwrap();
+        assert_eq!(theirs, mine, "both start their ids at 1");
+        a.pump(&mut ta, &none, &[kb]);
+        a.start(&mut ta, kb, theirs, Ok(json!({}))).unwrap();
+        assert!(
+            a.serves(kb, theirs),
+            "control: the studio's new watch is served"
+        );
+        a.ack(&mut ta, mine, cursor(1)).unwrap();
+        b.pump(&mut tb, &none, &[ka]);
+        a.notes();
+        a.pump(&mut ta, &none, &[kb]);
+        assert!(
+            a.notes().contains(&Note::Ended { id: mine }),
+            "the laptop's watch ends"
+        );
+        assert_eq!(a.watched(mine), None);
+        assert!(
+            a.serves(kb, theirs),
+            "and the studio's watch is still served"
+        );
     }
 }
