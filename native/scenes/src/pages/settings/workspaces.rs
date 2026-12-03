@@ -896,7 +896,7 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
     for (i, (key, text, _)) in keys.into_iter().enumerate() {
         // A workspace's own Permissions only narrow Main's (`workspace_rules`).
         if !is_main && *key == "permission" {
-            settings = settings.child(super::workspace_rules::permission_row(&ws, *text, i + 1 == n, cx));
+            settings = settings.child(super::workspace_rules::permission_row(&ws, text, i + 1 == n, cx));
             continue;
         }
         let value = ui(cx).store.get(&ws, key).text();
