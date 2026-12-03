@@ -178,6 +178,8 @@ pub struct Endpoint {
     watching: HashMap<u64, KeyId>,
     /// The newest stops of this computer's watches that did not go: each goes when its link comes back.
     unsent: VecDeque<(KeyId, u64)>,
+    /// The watches an old network served, each to be told its end (tried on every pump until it goes).
+    ended: VecDeque<(KeyId, u64)>,
     notes: VecDeque<Note>,
     /// Computers a frame came from since their link was last down.
     heard: HashSet<KeyId>,
@@ -201,15 +203,23 @@ impl Endpoint {
 
     /// A new endpoint for a network that started again: questions and watches of this one are lost, and its ids are
     /// not used again. The watches it held are stopped once a link to their computer is up (that computer may not
-    /// have heard the network went, and would serve them on).
+    /// have heard the network went, and would serve them on), and the watches it served are told their end (a
+    /// watcher may not have heard it either: the old network may have answered its cursor just before).
     pub fn restarted(&self) -> Self {
         let mut next = Self {
             next: self.next,
             unsent: self.unsent.clone(),
+            ended: self.ended.clone(),
             ..Self::default()
         };
         for (&id, &host) in &self.watching {
             next.stop_later(host, id);
+        }
+        for &(to, id) in &self.served {
+            if next.ended.len() >= UNSENT_MAX {
+                next.ended.pop_front();
+            }
+            next.ended.push_back((to, id));
         }
         next
     }
@@ -432,9 +442,14 @@ impl Endpoint {
     /// questions. A watch asked by a member, a member watcher's cursor or stop, an item of this computer's own watch
     /// once answered or its end from the member it is on, and a link change are filed for the app ([`Endpoint::notes`]);
     /// anything else of a watch is dropped, and a member feeding a watch this end does not hold is told it is over. A
-    /// link that comes back takes the stops that did not go. Watches either way with a computer no longer in `members`
-    /// end here, and questions to it fail.
+    /// link that comes back takes the stops that did not go, and the ends of the watches an old network served go
+    /// first. Watches either way with a computer no longer in `members` end here, and questions to it fail.
     pub fn pump(&mut self, t: &mut dyn Transport, serve: &dyn Serve, members: &[KeyId]) {
+        for (to, id) in std::mem::take(&mut self.ended) {
+            if members.contains(&to) && send(t, to, &Frame::End { id }).is_err() {
+                self.ended.push_back((to, id));
+            }
+        }
         while let Some(r) = t.try_recv() {
             let (from, bytes) = match r {
                 Received::Frame { from, bytes } => {
@@ -1300,6 +1315,30 @@ mod tests {
             !b.serves(ka, id),
             "the old network's watch is stopped once the link is up"
         );
+    }
+
+    /// The computer watched starts its network again: each watch the old network served ends at its watcher, which may
+    /// not have heard the network went (the old network may have answered its cursor just before). Control: until
+    /// then, the watcher holds its watch.
+    #[test]
+    fn a_network_that_starts_again_ends_the_watches_it_served() {
+        let hub = MemHub::new(64);
+        let (ka, kb) = (key(1), key(2));
+        let (mut ta, mut tb) = (hub.connect(ka), hub.connect(kb));
+        let (mut a, mut b, none) = (Endpoint::new(), Endpoint::new(), Echo::default());
+        let id = a.watch(&mut ta, kb, "shell_watch", json!({})).unwrap();
+        b.pump(&mut tb, &none, &[ka]);
+        b.start(&mut tb, ka, id, Ok(json!({}))).unwrap();
+        a.pump(&mut ta, &none, &[kb]);
+        assert_eq!(a.take(id), Some(Answer::Value(json!({}))));
+
+        let mut b = b.restarted();
+        a.pump(&mut ta, &none, &[kb]);
+        assert_eq!(a.watched(id), Some(kb), "control: held while nothing came");
+        b.pump(&mut tb, &none, &[ka]);
+        a.pump(&mut ta, &none, &[kb]);
+        assert!(a.notes().contains(&Note::Ended { id }), "the watch ended");
+        assert_eq!(a.watched(id), None);
     }
 
     /// A question, and a watch being started, on a computer nothing came from since its link came up: the endpoint says

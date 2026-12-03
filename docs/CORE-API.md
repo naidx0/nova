@@ -4426,13 +4426,14 @@ watches again instead of waiting, and a push for a watch the watcher does not ho
 computer watched stops feeding nobody. An item counts only once its watch is answered (before that, the computer asked
 may still feed an older watch under the same id), and a `watch` under an id served already replaces that watch, refused
 or not. An `unwatch` that cannot go (the link is down) goes when a link to that computer comes back, and is dropped if
-that computer leaves the circle first; a network that starts again stops the watches of the old one the same way. A
-question or watch asked waits on its answer or its time out (`TIMEOUT`, 15 s); a watch that times out is stopped as an
-`unwatch` stops one, as only its answer may have been lost. While one waits on a computer whose link is up and that
-nothing came from since, the channel is read again at `seal::INIT_RETRY` (500 ms), twice as long each time nothing came,
-up to 8 s: a sealed handshake that was lost goes again only when the channel is read. A `push` goes only to a watch
-this end serves now; replies, pushes and ends count only from a member of the circle, and a question to a computer that
-left fails at once. The watches (`seq_shell::peers::watch`):
+that computer leaves the circle first; a network that starts again stops the watches of the old one the same way, and
+tells each watch the old one served its `end` (its watcher may hold it on: the old network may have answered its
+cursor just before). A question or watch asked waits on its answer or its time out (`TIMEOUT`, 15 s); a watch that
+times out is stopped as an `unwatch` stops one, as only its answer may have been lost. While one waits on a computer
+whose link is up and that nothing came from since, the channel is read again at `seal::INIT_RETRY` (500 ms), twice as
+long each time nothing came, up to 8 s: a sealed handshake that was lost goes again only when the channel is read. A
+`push` goes only to a watch this end serves now; replies, pushes and ends count only from a member of the circle, and a
+question to a computer that left fails at once. The watches (`seq_shell::peers::watch`):
 
 | Watch | Arguments | Start | Items |
 |---|---|---|---|
