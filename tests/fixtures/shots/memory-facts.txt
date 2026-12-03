@@ -5,7 +5,8 @@
 connect claude
 pilot Ada
 channel planner ada
-wait 1500
+# The channel's chat box takes the keys once the chat has settled.
+wait 5000
 type @Ada we decided to ship the planner in March.
 send
 wait 8000
