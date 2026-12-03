@@ -9,6 +9,9 @@ mod coding_threads;
 #[path = "conformance.rs"]
 mod conformance;
 
+#[path = "context_handoff.rs"]
+mod context_handoff;
+
 #[path = "control_run_mate_session.rs"]
 mod control_run_mate_session;
 
