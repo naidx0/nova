@@ -648,6 +648,14 @@ pub(crate) fn joined_line(name: &str) -> String {
     format!("{name} linked through your GitHub account")
 }
 
+/// What this computer says once when an older GitHub sign-in starts it linking at launch (`devices://account_start`).
+pub(crate) const ACCOUNT_START: &str = "This computer now links to your others on your GitHub account, since it is signed in to GitHub.";
+
+/// Says once that an older GitHub sign-in started this computer linking at launch.
+pub(crate) fn tell_account_start(cx: &mut App) {
+    overlays::toast(Toast::info(ACCOUNT_START).ttl(None), cx);
+}
+
 /// The start of a computer's key under its notice, so two computers of one name are told apart.
 fn joined_detail(key: &str) -> String {
     super::people::short_key(&nova_data::peers::fingerprint(key))
@@ -2610,6 +2618,24 @@ mod devices_tests {
         click(cx, next);
         assert!(!linked(&api, &older), "the one that came forward removes its own");
         assert_eq!(told(cx, &said), 0);
+    }
+
+    /// A computer signed in to GitHub on an older build, whose launch starts it linking by the account, says so once
+    /// in a notice when the start says so (`devices://account_start`).
+    #[gpui::test]
+    fn an_older_sign_in_that_starts_linking_at_launch_says_so(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let booted = nova_data::testing::boot_temp("settings-devices-account-start");
+        cx.update(|cx| {
+            nova_kit::theme::init(cx);
+            nova_data::install(booted, cx);
+        });
+        let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::Home, nova_shell::Chrome::Mac));
+        cx.run_until_parked();
+        assert_eq!(told(cx, ACCOUNT_START), 0);
+        cx.update(|_, cx| nova_data::bus(cx).unwrap().update(cx, |_, cx| cx.emit(AppEvent { topic: "devices://account_start".into(), payload: json!({}) })));
+        cx.run_until_parked();
+        assert_eq!(told(cx, ACCOUNT_START), 1, "said in a notice");
     }
 
     /// `m` pumped on its own thread (the async preview and join wait on it) until stopped; the machine comes back.

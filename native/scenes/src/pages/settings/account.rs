@@ -153,6 +153,8 @@ const GH_SETTLED: &str = "github_profile_settled";
 
 /// The switch's words.
 pub const FINDABLE: &str = "Friends can find me by my GitHub name";
+/// What signing in here does besides: the person's other computers on that GitHub account link to this one.
+pub const GITHUB_LINKS: &str = "Signing in links this computer to your others on this account.";
 
 /// The scenes' person on GitHub.
 fn sample_user() -> nova_data::seq_shell::peers::github_link::GhUser {
@@ -206,6 +208,8 @@ fn github_rows(cx: &mut App) -> Div {
     let (starting, waiting, failed) = super::github::app_flow(cx);
     let t = cx.theme().clone();
     let github = row("profile-acct-github-row", "GitHub").flush().lead(brand("github", 18., cx), 15., 44.).role(Role::BODY);
+    // Before the sign-in, and while GitHub waits, the row says what signing in does besides.
+    let github = if signed_in == Some(false) { github.sub(GITHUB_LINKS) } else { github };
     let rows = div().debug_selector(|| "profile-acct-github".into()).flex().flex_col();
     if signed_in == Some(true) {
         let login = user.as_ref().map(|u| format!("@{}", u.login));
@@ -1583,6 +1587,21 @@ mod tests {
         assert!(cx.update(|_, cx| cx.default_global::<Gh>().sample_hidden), "the switch turns it off");
         press(cx, "profile-github-sign-out");
         assert!(cx.debug_bounds("profile-github-sign-in").is_some() && cx.debug_bounds("profile-github-findable").is_none(), "signed out again");
+    }
+
+    /// GitHub's row says in one line, before the sign-in and while it waits, that signing in links this computer to
+    /// the person's other computers on that account; signed in, the row has no such line.
+    #[gpui::test]
+    fn the_github_row_says_signing_in_links_this_computer(cx: &mut gpui::TestAppContext) {
+        let (_nova, cx) = profile_at("account", cx);
+        let line = |cx: &mut gpui::VisualTestContext| cx.debug_bounds("profile-acct-github-row-detail").is_some();
+        assert!(line(cx), "signed out: {GITHUB_LINKS}");
+        press(cx, "profile-github-sign-in");
+        assert!(line(cx), "while GitHub waits");
+        press(cx, "profile-github-cancel");
+        cx.update(|_, cx| super::super::github::set_sample_signed_in(true, cx));
+        redraw(cx);
+        assert!(!line(cx), "signed in: no line");
     }
 
     /// Signing in to GitHub on Profile links this computer as the first run's sign-in does: once GitHub says yes, the

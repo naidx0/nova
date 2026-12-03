@@ -327,6 +327,28 @@ fn a_joined_record_kept_from_before_launch_is_said_once_the_node_is_up() {
     booted.api.live.get().unwrap().peers.get().unwrap().shutdown();
 }
 
+/// A GitHub session from an older build, whose launch records the yes and starts the node, says so once
+/// (`devices://account_start`); a launch whose yes is recorded already (the next one: a launch is its own process, so
+/// a store the last one wrote stands in for it) says nothing.
+#[test]
+fn an_older_sign_in_that_starts_linking_at_launch_says_so_once() {
+    let launch = |tag: &str, consent: bool| {
+        let (net, root, vault) = (MemNetwork::new(), fresh(tag), Arc::new(MemVault::default()));
+        recorded(&root, &net, &vault, consent, false);
+        let start = super::testing::mem_peers(&net, vault, Arc::default());
+        let booted = boot_with(Paths::under(&root), no_clis(), start, false).unwrap();
+        while booted.events.try_recv().is_ok() {}
+        assert!(super::boot::wake_if_github(&booted, || true).join().unwrap(), "{tag}");
+        let said: Vec<String> = std::iter::from_fn(|| booted.events.try_recv().ok()).map(|(t, _)| t).collect();
+        let p = booted.api.live.get().unwrap().peers.get().unwrap().clone();
+        assert!(p.with(|m| Ok(m.consented())).unwrap(), "{tag}: the yes is recorded for the next launch");
+        p.shutdown();
+        said.iter().filter(|t| *t == "devices://account_start").count()
+    };
+    assert_eq!(launch("gh-start-first", false), 1, "the launch that starts it linking says so");
+    assert_eq!(launch("gh-start-next", true), 0, "the next one does not");
+}
+
 /// A signed-in machine that accepted the notice but never paired starts its node at boot too: an approval on another
 /// computer may have left a circle waiting on the registry, and only a running node can take it. Consent still gates
 /// the start, and the boot record's answers without a session are unchanged.

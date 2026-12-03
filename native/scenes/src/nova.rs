@@ -1057,6 +1057,9 @@ impl Nova {
                     if ev.topic == "devices://changed" {
                         pages::settings::tell_joined(cx);
                     }
+                    if ev.topic == "devices://account_start" {
+                        pages::settings::tell_account_start(cx);
+                    }
                     if crate::real::moves_pilots(&ev.topic) {
                         pages::chat::pilots_moved(cx);
                         this.checked = None;
