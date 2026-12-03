@@ -1989,3 +1989,78 @@ async fn a_computer_whose_network_starts_again_stops_the_watches_of_its_old_netw
         "the studio serves the laptop's new watches only"
     );
 }
+
+/// The laptop's link to the studio drops (not cut: the next frame dials it again) and a window opens the studio's
+/// thread: the watch's ask brings the link back, and the laptop hears the link come back after it asked, while the
+/// studio, busy, reads the ask and whatever the laptop sent on the link's return together. The watch is answered and
+/// kept: the return sends nothing for a watch still asked (the studio would end a watch it has not started yet), and
+/// the answer is the sign of life the return waits for. Controls: the studio read nothing till the laptop had asked
+/// and heard the link come back, and served the watch after.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_watch_asked_as_its_link_comes_back_is_answered_and_kept() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let _live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let lc = copy_of(&laptop, &uid);
+    until("the laptop watches the studio's shell", || {
+        here.ledger.lock().unwrap().held.len() == 1
+            && there.ledger.lock().unwrap().served.len() == 1
+    })
+    .await;
+    quiet(&here).await;
+    quiet(&there).await;
+
+    net.drop_link(laptop.key, studio.key);
+    two_passes(&here).await;
+    two_passes(&there).await;
+    // The studio is busy: its channel waits on its machine till the laptop has asked and heard the link come back.
+    let (locked, go) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
+    let peers = studio.peers.clone();
+    let busy = std::thread::spawn(move || {
+        (peers.with_quiet(|_| {
+            locked.0.send(()).unwrap();
+            go.1.recv().ok();
+            Ok(())
+        }))
+        .unwrap()
+    });
+    locked.1.recv().unwrap();
+    let p = there.passes.load(SeqCst);
+    let _held = here.watch_thread(lc);
+    two_passes(&here).await;
+    two_passes(&here).await;
+    assert_eq!(
+        there.passes.load(SeqCst),
+        p,
+        "control: the studio read nothing meanwhile"
+    );
+    go.0.send(()).unwrap();
+    busy.join().unwrap();
+    until(
+        "control: the studio serves the laptop's thread watch",
+        || there.watched.load(SeqCst) >= 1,
+    )
+    .await;
+    two_passes(&there).await;
+    two_passes(&here).await;
+    let held = here.ledger.lock().unwrap().held.clone();
+    // wait: a watch with no sign of life is let go PROBE_MS after its link came back, so that long has to pass.
+    tokio::time::sleep(Duration::from_millis(3_300)).await;
+    two_passes(&here).await;
+    two_passes(&there).await;
+    assert_eq!(
+        here.ledger.lock().unwrap().held,
+        held,
+        "the watch is kept, not let go and asked again"
+    );
+    let served: BTreeSet<(KeyId, u64)> = (there.ledger.lock().unwrap().served.iter())
+        .filter(|(k, _)| *k == laptop.key)
+        .map(|(_, id)| (studio.key, *id))
+        .collect();
+    assert_eq!(served, held, "the studio serves what the laptop holds");
+}
