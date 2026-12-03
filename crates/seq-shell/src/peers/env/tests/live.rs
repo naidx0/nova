@@ -1036,8 +1036,8 @@ async fn an_end_told_to_the_window_comes_after_what_it_leaves_out_moved() {
 }
 
 /// The laptop's network restarts while it holds the studio's thread open (its watch goes with no word to the studio),
-/// and then its window closes: the studio feeds the old watch until its first push, which the laptop answers with the
-/// watch's end, and after that a run's words wake the studio's channel no more. Controls: the studio fed the laptop's
+/// and then its window closes: the laptop stops the old watch once the link is up, so the studio serves its new watch
+/// only, and once that goes too a run's words wake the studio's channel no more. Controls: the studio fed the laptop's
 /// watch before the restart; the laptop watched the thread again after it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_watcher_whose_network_restarted_is_fed_its_old_watch_no_more() {
@@ -1058,23 +1058,35 @@ async fn a_watcher_whose_network_restarted_is_fed_its_old_watch_no_more() {
     })
     .await;
 
+    let old = here.ledger.lock().unwrap().held.clone();
+
     restart(&laptop);
-    until("control: the laptop watches the thread again", || {
-        there.watched.load(SeqCst) == 2
-    })
+    // The studio used to feed the old watch until its first push; the laptop now stops it itself once the link is up
+    // (`a_computer_whose_network_starts_again_stops_the_watches_of_its_old_network`), so it never serves two.
+    until(
+        "control: the laptop watches the thread again, and the studio serves that only",
+        || {
+            let holds: BTreeSet<u64> = (here.ledger.lock().unwrap().held.iter())
+                .filter(|(k, _)| *k == studio.key)
+                .map(|(_, id)| *id)
+                .collect();
+            let serves: BTreeSet<u64> = (there.ledger.lock().unwrap().served.iter())
+                .filter(|(k, _)| *k == laptop.key)
+                .map(|(_, id)| *id)
+                .collect();
+            let fresh = old.iter().all(|(_, id)| !holds.contains(id));
+            fresh && serves == holds && there.watched.load(SeqCst) == 1
+        },
+    )
     .await;
     drop(held);
     until("the laptop let its new watch go", || {
-        there.watched.load(SeqCst) == 1
+        there.watched.load(SeqCst) == 0
     })
     .await;
     let (tx, rx) = mpsc::channel(32);
     let run = live.pump(t, "claude".into(), rx, |_| true, |_| {});
     tx.send(text("Reading ")).await.unwrap();
-    until("the first push ends the old watch", || {
-        there.watched.load(SeqCst) == 0
-    })
-    .await;
     quiet(&there).await;
     let was = there.passes.load(SeqCst);
     words(&tx, 3).await;
