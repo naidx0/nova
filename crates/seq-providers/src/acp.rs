@@ -852,7 +852,7 @@ impl Mapper {
                     *output = Some(sequence_core::proof::keep_output(text));
                     *output_bytes = Some(text.len() as u64);
                     if *status == sequence_core::StepStatus::Failed {
-                        *detail = Some(crate::claude::first_error_line(text));
+                        *detail = Some(sequence_core::event::first_error_line(text));
                     }
                 }
             }

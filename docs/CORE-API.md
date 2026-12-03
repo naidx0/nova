@@ -2695,13 +2695,21 @@ no Denied card. An HTTP 402 or 429, or an `isError` result that is the service's
 limit exceeded`), is answered `isError` in Nova's words (`connectors::limit_words`; out of credits is one sentence naming
 the day they come back, the first of the next month, UTC: "Firecrawl's free credits are used up until January 1."), with
 `_meta.connector` the row's id and none of the server's text; nothing is retried. The row, and the agent's `agent_tools`
-server, read `broken` with those words until a call goes through (a reply that is not an error result; an error result of
-another kind neither sets nor clears it), a new key or sign-in lands, or the limit lapses (a rate limit after a minute,
-credits when the month turns, UTC; a rate limit never replaces credits that still hold); listing tools (Try again)
-clears nothing, and a change sends `connectors://changed`. Out of credits, the Tools row offers Sign in and a key under
-Advanced, not Try again. A failed step that is a call of the Web search connector (`connectors::web_search_step`: its
+server, read `broken` with those words until a call sent after the limit was met goes through (a reply that is not an
+error result; an error result of another kind neither sets nor clears it, and a call still in flight when the limit was
+met clears nothing), a new key, sign-in or Remove lands, or the limit lapses (a rate limit after a minute, credits when
+the month turns, UTC; a rate limit never replaces credits that still hold); listing tools (Try again) clears nothing,
+and a change sends `connectors://changed` once the store has it. The store is the one place a limit is kept (app key
+`connectors.spent.<id>`: `credits <ms>` or `rate <ms>`, milliseconds since 1970, rounded up), from the app's start
+(`services::start`) whether or not anything read Tools, so it outlives a restart; each way it ends deletes it, and the
+start lets go of what the month ended. Out of credits, the Tools row offers Sign in and a key under Advanced, not Try
+again. A failed step that is a call of the Web search connector (`connectors::web_search_step`: its
 kind and label, never its output) and whose first line starts with that sentence (`connectors::credits_sentence`) shows
-the sentence and opens Tools.
+the sentence and opens Tools. A Codex MCP call that fails (its status, an `error`, or a result with `isError` true)
+takes that first line from `error.message`, `error` or the result's text (an empty one is no words). A failed step's
+first line is plain text: escape sequences, bidirectional controls and other control characters are dropped. A receipt
+counts a connector's call from its label, which names the server ("Used firecrawl_search in seqc_web_search"); a step
+that only reads like one (the browser's "Read the page", a search with the globe) is no connector call.
 
 **What one agent gets** (`connectors::agent_servers`; the app command `agent_tools`, agent id, which a provider's page
 draws under Tools). One `AgentServer` per server in that agent's run config, Nova's own first:

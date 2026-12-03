@@ -331,6 +331,14 @@ for line in sys.stdin:
                      "result": said if ok else None, "error": None if ok else said}})
                 note("item/agentMessage/delta", {"delta": f" result {k}: {said}"})
             c.close()
+        # "TOOLFAIL <server> <tool> <json> <words>" lines: an MCP call its server answered with an error that says
+        # <words> (a connector's call Nova refused), as Codex reports it: a failed item whose result is the error.
+        import re as _tf_re
+        for k, (srv, tool, raw, said) in enumerate(_tf_re.findall(r"^TOOLFAIL (\S+) (\w+) (\{.*?\}) (.+?)\r?$", text, _tf_re.M)):
+            item = {"type": "mcpToolCall", "id": f"tf_{k}", "server": srv, "tool": tool, "arguments": json.loads(raw)}
+            note("item/started", {"item": dict(item, status="inProgress")})
+            note("item/completed", {"item": dict(item, status="failed", error=None,
+                 result={"content": [{"type": "text", "text": said}], "isError": True})})
         # "MCPX <server> <tool> <json>" (the MCP matrix, crates/seq-shell/tests/mcp_matrix.rs): what Codex does with one
         # server thread/start configured, by name. It starts it and lists its tools, asks about the call with an MCP
         # elicitation that names the server, and on accept calls it. The text says " servers=[..]",
