@@ -23112,6 +23112,8 @@ for line in sys.stdin:
         let codex = fake_with_env(&dir, "fake-codex", &env);
         let app = live_app(&dir, vec![("codex", codex.clone())]);
         let live = app.live.clone();
+        // Main on Full access: a run the workspace did not narrow deletes with no card.
+        live.hub.set_mode(Mode::Skip);
         let thread = thread_of(&live, "codex");
         let first = chat_turn(&live, thread, "codex", &codex, "first ask", vec![]).await;
         assert_eq!(first.outcome, fo::Outcome::Finished, "{}", first.text);
@@ -23120,6 +23122,7 @@ for line in sys.stdin:
         let probe = live.run_ids.run_id(thread, "codex");
         let (head, n) = probe.rsplit_once('-').unwrap();
         let run = format!("{head}-{}", n.parse::<u64>().unwrap() + 1);
+        assert_eq!(live.hub.run_mode(&run), Mode::Skip, "control: not started yet");
         let lv = live.clone();
         let fork = tokio::spawn(async move { lv.fork_thread(thread).await });
         for _ in 0..500 {
