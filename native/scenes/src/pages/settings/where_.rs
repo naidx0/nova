@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{div, prelude::FluentBuilder, AnyElement, App, AppContext, Div, ElementId, Entity, Focusable, Global, InteractiveElement, IntoElement, ParentElement, PathPromptOptions, SharedString, StatefulInteractiveElement, Styled, Window};
-use nova_data::seq_shell::peers::devices::{device_pilot, DeviceJoin, DeviceList, DeviceRow, HeldReadRow, PairCode};
+use nova_data::seq_shell::peers::devices::{device_pilot, DeviceEnded, DeviceJoin, DeviceList, DeviceRow, HeldReadRow, PairCode};
 use nova_data::seq_shell::peers::{RELAY_WAIT, RISK_NOTICE};
 use nova_data::sequence_core::approval::Mode;
 use nova_data::sequence_core::sandboxes::{Sandbox as Place, SandboxKind};
@@ -556,7 +556,7 @@ pub(super) fn pairing(cx: &mut App) -> &mut Pairing {
 pub(super) fn device_list(api: &Api, cx: &mut App) -> DeviceList {
     if pairing(cx).list.is_none() {
         let consent = nova_data::peers(cx).is_some_and(|p| !p.running() || p.with(|m| Ok(m.consented())).unwrap_or(true));
-        let mut list = api.devices_list().unwrap_or(DeviceList { devices: vec![], waiting: vec![], confirm: vec![], ended: vec![] });
+        let mut list = api.devices_list().unwrap_or(DeviceList { devices: vec![], waiting: vec![], confirm: vec![], ended: vec![], ended_there: vec![] });
         if adopt_onboarding_folder(api, &list) {
             list = api.devices_list().unwrap_or(list);
         }
@@ -570,7 +570,7 @@ pub(super) fn device_list(api: &Api, cx: &mut App) -> DeviceList {
         }
         (p.consent, p.list, p.stored, p.reads, p.access) = (consent, Some(list), stored, reads, access);
     }
-    pairing(cx).list.clone().unwrap_or(DeviceList { devices: vec![], waiting: vec![], confirm: vec![], ended: vec![] })
+    pairing(cx).list.clone().unwrap_or(DeviceList { devices: vec![], waiting: vec![], confirm: vec![], ended: vec![], ended_there: vec![] })
 }
 
 /// Whether the peer-chats notice is accepted on this computer, as the page last read it: linking runs on peer chats.
@@ -971,6 +971,9 @@ struct Dev {
 
 /// The one word on a computer the person's GitHub account linked.
 pub(super) const ACCOUNT_WORD: &str = "GitHub";
+
+/// What the row of a computer that removed this one says.
+const GONE_LINE: &str = "Removed this computer. The link has ended.";
 
 /// The place each computer's own row carries (one row, T3 Code's linked environments): this computer's is the local
 /// place whatever either is named ("29733" and "This PC" were listed twice); another computer's is
@@ -1373,7 +1376,7 @@ fn devices_for(arg: &str, window: &mut Window, cx: &mut App) -> Div {
     // `devices/this` is the scene of this computer opened, its work folder line with its settings.
     let (open, chosen) = if arg == "this" { (true, 0) } else { (ui(cx).sandbox_open || arg == "open", chosen) };
     let now = nova_data::now_ms();
-    let (devs, waiting, held) = match &api {
+    let (devs, waiting, held, gone) = match &api {
         Some(api) => {
             let list = device_list(api, cx);
             let extra: Vec<DeviceRow> = pairing(cx).stored.iter().filter(|s| list.devices.iter().all(|d| d.key != s.key)).cloned().collect();
@@ -1405,7 +1408,7 @@ fn devices_for(arg: &str, window: &mut Window, cx: &mut App) -> Div {
                     Dev { key: d.key.clone(), remote: d.remote, name: shown.name, kind: shown.icon, line, online: d.online, this: d.this, folder: d.folder.clone(), asked: d.pair_number.is_some(), path: d.path.clone(), seen_at: d.seen_at, reads, agents, account: d.account, form: d.form.as_deref().and_then(crate::computers::form_word) }
                 })
                 .collect::<Vec<_>>();
-            (devs, list.waiting, list.confirm)
+            (devs, list.waiting, list.confirm, list.ended_there)
         }
         None => {
             // `devices/asked` (840): the second computer's own yes has not come, so its row keeps the pairing number.
@@ -1435,7 +1438,9 @@ fn devices_for(arg: &str, window: &mut Window, cx: &mut App) -> Div {
             let sample = DeviceJoin { request: String::new(), name: "Studio".into(), pair_number: SAMPLE_NUMBER.into(), kind: Default::default(), at: Some(now - 120_000) };
             // `devices/wait` (863): a computer waiting on this one's yes.
             let wait = if arg == "wait" { vec![sample.clone()] } else { vec![] };
-            (devs, wait, if arg == "confirm" { vec![sample] } else { vec![] })
+            // `devices/removed`: Studio removed this computer.
+            let gone = if arg == "removed" { vec![DeviceEnded { key: String::new(), name: "Studio".into() }] } else { vec![] };
+            (devs, wait, if arg == "confirm" { vec![sample] } else { vec![] }, gone)
         }
     };
     // `devices/read_held`: a linked computer's ask parked for the person's yes, as the card draws it.
@@ -1514,6 +1519,19 @@ fn devices_for(arg: &str, window: &mut Window, cx: &mut App) -> Div {
         });
         let r = row("device-ended-row", name.clone()).flush().lead(device_icon(device_form(&name, false), 16., cx), 15., 42.).role(Role::BODY).sub(line);
         card = card.child(sel("device-ended".into(), r.right(sel("device-ended-dismiss".into(), dismiss))));
+    }
+    // A computer that removed this one: the link has ended there, said on its row until Dismiss forgets it.
+    for (j, g) in gone.into_iter().enumerate() {
+        let dismiss = Button::setting(ElementId::Name(format!("device-gone-dismiss-{j}").into()), "Dismiss", ButtonKind::Secondary);
+        let dismiss = match &api {
+            Some(api) => {
+                let key = g.key.clone();
+                dismiss.on_click(on(api, move || Action::Remove(key.clone())))
+            }
+            None => dismiss,
+        };
+        let r = row(ElementId::Name(format!("device-gone-row-{j}").into()), g.name.clone()).flush().lead(device_icon(device_form(&g.name, false), 16., cx), 15., 42.).role(Role::BODY).sub(GONE_LINE);
+        card = card.child(sel(format!("device-gone-{j}"), r.right(sel(format!("device-gone-dismiss-{j}"), dismiss))));
     }
     // 840: that computer said yes; Link asks this person to compare the number on both screens before anything links.
     for (j, h) in held.into_iter().enumerate() {
@@ -2583,6 +2601,37 @@ mod devices_tests {
         assert_eq!(word, 1, "the desk PC's row still says the account linked it");
     }
 
+    /// A computer that removed this one says so on Devices once this one hears it: its row says the link has ended
+    /// there, and Dismiss forgets it. Control: while the link stands, no such row.
+    #[gpui::test]
+    fn a_computer_that_removed_this_one_says_the_link_ended_there(cx: &mut TestAppContext) {
+        let (api, home, net, mut clock) = joined_world(cx, "settings-devices-removed-here");
+        let mut desk = machine(&net, "Desk PC", clock);
+        let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::SettingsPage("devices".into()), nova_shell::Chrome::Mac));
+        cx.run_until_parked();
+        link_by_account(cx, &home, &mut [&mut desk], &mut clock, |_| true);
+        assert!(cx.debug_bounds("device-gone-0").is_none(), "control: no ended row while linked");
+        let here = home.with(|m| Ok(m.key().to_hex())).unwrap();
+        assert!(desk.unlink(&here, clock).unwrap());
+        let ended = |api: &Api| api.devices_list().unwrap().ended_there.into_iter().map(|e| e.name).collect::<Vec<_>>();
+        // Until the row is on screen: drawn on the `devices://changed` this computer's node sends, never one the test
+        // sends.
+        for _ in 0..200 {
+            if cx.debug_bounds("device-gone-0").is_some() {
+                break;
+            }
+            clock += 500;
+            desk.pump(clock).unwrap();
+            home.with(|m| m.pump(nova_data::now_ms())).unwrap();
+            cx.run_until_parked();
+        }
+        assert_eq!(ended(&api), ["Desk PC"]);
+        assert!(cx.debug_bounds("device-gone-0").is_some(), "the desk PC's row says the link ended there");
+        click(cx, "device-gone-dismiss-0");
+        assert!(ended(&api).is_empty(), "Dismiss forgets it");
+        assert!(cx.debug_bounds("device-gone-0").is_none(), "and its row leaves");
+    }
+
     /// Other toasts, however many, and a route change's clearing never push a notice of a computer the account linked
     /// out before the person reads it.
     #[gpui::test]
@@ -3158,7 +3207,7 @@ mod devices_tests {
             cx.update(|w, cx| {
                 let held = DeviceJoin { request: "r1".into(), name: "Studio".into(), pair_number: SAMPLE_NUMBER.into(), kind: Default::default(), at };
                 let devices = pairing(cx).list.clone().map(|l| l.devices).unwrap_or_default();
-                pairing(cx).list = Some(DeviceList { devices, waiting: vec![], confirm: vec![held], ended: vec![] });
+                pairing(cx).list = Some(DeviceList { devices, waiting: vec![], confirm: vec![held], ended: vec![], ended_there: vec![] });
                 w.refresh();
             });
             cx.run_until_parked();

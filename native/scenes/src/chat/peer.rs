@@ -2659,7 +2659,7 @@ pub fn devices_fixture() -> nova_data::seq_shell::peers::devices::DeviceList {
     let row = |key: &str, name: &str, this: bool, online: bool| DeviceRow {
         key: key.into(), name: name.into(), this, online, seen_at: None, path: None, memory: None, synced_at: None, folder: None, pair_number: None, agents: vec![], remote: false, account: false, form: None,
     };
-    DeviceList { devices: vec![row("", "Here", true, true), row("aa11", "Studio Mac", false, true), row("bb22", "Home PC", false, false)], waiting: vec![], confirm: vec![], ended: vec![] }
+    DeviceList { devices: vec![row("", "Here", true, true), row("aa11", "Studio Mac", false, true), row("bb22", "Home PC", false, false)], waiting: vec![], confirm: vec![], ended: vec![], ended_there: vec![] }
 }
 
 /// Scene `peer-group`: a group of people with a Pilot called in by @: names over each run, the Pilot's bubble with its face.

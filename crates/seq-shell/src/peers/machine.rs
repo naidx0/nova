@@ -3110,6 +3110,11 @@ impl Machine {
                     }
                     self.emit("devices://changed", json!({}));
                 }
+                SocialEvent::EndedThere { key, name } => {
+                    if let Err(e) = self.on_ended_there(key, name) {
+                        self.note_error(e);
+                    }
+                }
                 SocialEvent::Unlinked { key } => {
                     if let Err(e) = self.on_unlinked(key, now) {
                         self.note_error(e);
