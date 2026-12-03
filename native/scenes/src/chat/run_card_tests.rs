@@ -224,8 +224,9 @@ fn long_words_end_before_their_figures_inside_the_card(cx: &mut TestAppContext) 
             assert!(words.right() <= figures.left() + px(0.5), "{size:?}: {w} ends before {e}: {words:?} then {figures:?}");
             assert!(figures.right() <= card.right(), "{size:?}: {e} inside the card: {figures:?} in {card:?}");
         }
-        // A script is a compact run button; its command is its tooltip.
-        for sel in ["obs-repo-name", "obs-server-0-words", "obs-script-0", "obs-context-totals", "obs-window-weekly-end"] {
+        // A script is a compact run button; its command is its tooltip. Contract change (Context's totals stood under
+        // its share): Context reads as a plan window, its share at the bar's end and its count on the bar's hover.
+        for sel in ["obs-repo-name", "obs-server-0-words", "obs-script-0", "obs-context-figure", "obs-window-weekly-end"] {
             let b = at(vcx, sel).unwrap_or_else(|| panic!("{sel} is drawn"));
             assert!(b.right() <= card.right(), "{size:?}: {sel} ends inside the card: {b:?} in {card:?}");
         }
