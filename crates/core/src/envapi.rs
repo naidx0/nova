@@ -302,6 +302,10 @@ pub fn thread_messages(
 ) -> Result<EnvMessages, ApiError> {
     let id = (store.thread_with_uid(uid).map_err(ApiError::invalid)?)
         .ok_or_else(|| ApiError::not_found(NO_THREAD))?;
+    // An imported thread's lines never travel (each has a uid of its own here, never logged).
+    if store.imported_key(id)?.is_some() {
+        return Err(ApiError::not_found(NO_THREAD));
+    }
     if store.thread_owner(id).map_err(ApiError::invalid)?.is_some() {
         return Err(ApiError::refused(NOT_OWNED));
     }

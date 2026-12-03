@@ -530,6 +530,45 @@ fn a_threads_finished_messages_come_in_pages_after_a_uid() {
     assert_eq!((e.code, e.message.as_str()), ("not_found", NO_THREAD));
 }
 
+/// An imported thread's lines never travel: each has a uid of its own here, but no other computer reads them, even when
+/// something here gave the thread a portable id.
+#[test]
+fn an_imported_threads_lines_are_never_answered() {
+    let p = pc();
+    let m = std::sync::Mutex::new(Store::memory_db().unwrap());
+    let session = crate::history_import::Session {
+        key: "claude:past".into(),
+        title: "Past session".into(),
+        at: 1,
+        lines: vec![crate::history_import::Line {
+            role: "user",
+            at: 1,
+            text: "an old question".into(),
+        }],
+        long_lines: 0,
+    };
+    assert!(m
+        .lock()
+        .unwrap()
+        .import_session("claude", &session)
+        .unwrap());
+    let t = (m.lock().unwrap().threads().unwrap().into_iter())
+        .find(|t| t.title == "Past session")
+        .unwrap()
+        .id;
+    let uid = m
+        .lock()
+        .unwrap()
+        .sync_uid("thread", &t.to_string())
+        .unwrap();
+    let here = Here {
+        name: "Studio",
+        roots: &p.roots,
+    };
+    let e = call(&m, &here, "thread_messages", &json!({ "thread": uid })).unwrap_err();
+    assert_eq!((e.code, e.message.as_str()), ("not_found", NO_THREAD));
+}
+
 /// A computer's shell names the threads it owns that its other computers know (a portable id), each with its status,
 /// and the questions its runs wait on by the thread's portable id; a thread with no portable id, a copy of another
 /// computer's thread and a question in such a thread are left out.
