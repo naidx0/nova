@@ -879,7 +879,12 @@ async fn two_runs_going_in_one_thread_both_show_again_when_the_link_comes_back()
     })
     .await;
     let both = |s: &str| s.contains("Ada says ") && s.contains("Bo says ");
-    studio.store.lock().unwrap().set_status(t, "running").unwrap();
+    studio
+        .store
+        .lock()
+        .unwrap()
+        .set_status(t, "running")
+        .unwrap();
     (live.keep_member_event(t, "run-ada", "mate:ada", &text("Ada says "))).unwrap();
     (live.keep_member_event(t, "run-bo", "mate:bo", &text("Bo says "))).unwrap();
     until("control: both runs show", || both(&lw.text(lc))).await;
