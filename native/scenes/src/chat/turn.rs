@@ -3393,8 +3393,10 @@ mod tests {
         let _held = env.watch_thread(copy);
         let there = nova_data::peers::env(&laptop.api).expect("the laptop's channel runs");
         until_view(&view, vcx, "the laptop serves the studio's watch", |_| there.watched.load(SeqCst) > 0);
-        until_view(&view, vcx, "the studio reads the thread as running", |_| env.live_status(copy).as_deref() == Some("running"));
+        // The run's first event comes first: it rereads the laptop's shell, where a status set straight in the store
+        // waits for the next reread otherwise.
         laptop.api.live.get().unwrap().taps.tell(t, &AgentEvent::Text { delta: "Reading the form.".into() }, None, Some("run-1"));
+        until_view(&view, vcx, "the studio reads the thread as running", |_| env.live_status(copy).as_deref() == Some("running"));
         let said = |v: &ThreadView| v.model.items.iter().map(text_of).collect::<String>();
         let off = |v: &ThreadView| v.model.items.iter().filter(|i| matches!(i, Item::System(s) if s.as_ref() == "Laptop is off.")).count();
         until_view(&view, vcx, "the run's words show", |v| said(v).contains("Reading the form."));
@@ -3421,8 +3423,9 @@ mod tests {
         let _held = env.watch_thread(copy);
         let there = nova_data::peers::env(&laptop.api).expect("the laptop's channel runs");
         until_view(&view, vcx, "the laptop serves the studio's watch", |_| there.watched.load(SeqCst) > 0);
-        until_view(&view, vcx, "the studio reads the thread as done", |_| env.live_status(copy).as_deref() == Some("done"));
+        // The run's first event comes first, as above.
         laptop.api.live.get().unwrap().taps.tell(t, &AgentEvent::Text { delta: "Reading the form.".into() }, None, Some("run-1"));
+        until_view(&view, vcx, "the studio reads the thread as done", |_| env.live_status(copy).as_deref() == Some("done"));
         let said = |v: &ThreadView| v.model.items.iter().map(text_of).collect::<String>();
         let off = |v: &ThreadView| v.model.items.iter().filter(|i| matches!(i, Item::System(s) if s.as_ref() == "Laptop is off.")).count();
         until_view(&view, vcx, "the run's words show", |v| said(v).contains("Reading the form."));
