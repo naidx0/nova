@@ -346,9 +346,25 @@ struct Opened {
     missing: BTreeSet<String>,
     held: Vec<Held>,
     retry_at: i64,
+    /// The windows' holds on it ([`EnvHandle::watch_thread`]): one watch, however many windows show it.
+    holds: BTreeSet<u64>,
 }
 
 impl Opened {
+    /// A window that opened it now reads the thread as stored: the runs going show again from what came so far.
+    fn reshow(&self, side: Option<&Side>) {
+        let going = self.view.going();
+        if going.is_empty() {
+            return;
+        }
+        ended(side, self.copy);
+        for (_, so_far) in &going {
+            for ev in so_far.iter().filter(|e| !ends_run(e)) {
+                emit(side, self.copy, ev);
+            }
+        }
+    }
+
     /// What it showed live ends on screen (the window reads the thread as stored) and its runs are forgotten: its
     /// watch is gone. Whether anything was shown.
     fn drop_live(&mut self, side: Option<&Side>) -> bool {
@@ -367,7 +383,8 @@ impl Opened {
 #[derive(Default)]
 struct Viewing {
     shells: HashMap<KeyId, Shelled>,
-    threads: HashMap<u64, Opened>,
+    /// The threads open in windows here, by copy.
+    threads: HashMap<i64, Opened>,
     starting: Vec<u64>,
     /// Each link's window: direct or relayed.
     direct: HashMap<KeyId, bool>,
@@ -757,13 +774,29 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
         let mut changed = false;
         for (token, copy) in opens {
             match copy {
-                Some(copy) => {
-                    if let Some(o) = opened(&store, copy, at) {
-                        view.threads.insert(token, o);
+                Some(copy) => match view.threads.get_mut(&copy) {
+                    Some(o) => {
+                        o.holds.insert(token);
+                        o.reshow(side);
                     }
-                }
+                    None => {
+                        if let Some(mut o) = opened(&store, copy, at) {
+                            o.holds.insert(token);
+                            view.threads.insert(copy, o);
+                        }
+                    }
+                },
                 None => {
-                    if let Some(o) = view.threads.remove(&token) {
+                    let Some(o) = (view.threads.values_mut()).find(|o| o.holds.contains(&token))
+                    else {
+                        continue;
+                    };
+                    o.holds.remove(&token);
+                    if !o.holds.is_empty() {
+                        continue;
+                    }
+                    let copy = o.copy;
+                    if let Some(o) = view.threads.remove(&copy) {
                         if let (Some(id), Some((_, t))) = (o.watch, chan.as_mut()) {
                             ep.unwatch(&mut **t, id);
                         }
@@ -915,6 +948,7 @@ fn opened(store: &Mutex<Store>, copy: i64, at: i64) -> Option<Opened> {
         missing: BTreeSet::new(),
         held: vec![],
         retry_at: at,
+        holds: BTreeSet::new(),
     })
 }
 

@@ -612,3 +612,99 @@ async fn a_turn_going_when_its_computer_restarts_ends_on_screen_here() {
         "the turn the restart lost ends on screen: {heard:?}"
     );
 }
+
+/// Waits for two whole passes of `env`'s channel after now, waking it: what was asked of it before has been done.
+async fn two_passes(env: &EnvHandle) {
+    let p = env.passes.load(SeqCst);
+    until("two passes of the channel", || {
+        env.wake.notify();
+        env.passes.load(SeqCst) >= p + 2
+    })
+    .await;
+}
+
+/// Two windows hold the same thread of the studio's open, the second from mid-turn: the laptop holds one watch of it,
+/// the window hears each word once, and the run so far shows again for the window that opened it. Letting one hold go
+/// keeps the watch for the other; letting both go ends it. Controls: one hold makes one watch; the second hold reads
+/// the run so far.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_holds_on_one_thread_make_one_watch_and_each_word_comes_once() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let lw = window_of(&here);
+    let lc = copy_of(&laptop, &uid);
+    let first = here.watch_thread(lc);
+    until("control: one hold makes one watch", || {
+        there.watched.load(SeqCst) == 1
+    })
+    .await;
+    let (tx, rx) = mpsc::channel(16);
+    let run = live.pump(t, "claude".into(), rx, |_| true, |_| {});
+    tx.send(text("Reading ")).await.unwrap();
+    until("the window shows the first words", || {
+        lw.text(lc) == "Reading "
+    })
+    .await;
+
+    let heard = lw.of(lc).len();
+    let second = here.watch_thread(lc);
+    two_passes(&here).await;
+    assert_eq!(
+        here.watches.load(SeqCst),
+        2,
+        "the laptop watches the studio's shell and the thread once"
+    );
+    let again: Vec<AgentEvent> = (lw.of(lc).into_iter().skip(heard))
+        .map(|(_, e)| e)
+        .collect();
+    assert_eq!(
+        again,
+        vec![end(), text("Reading ")],
+        "control: the second hold reads the run so far"
+    );
+    tx.send(text("the form.")).await.unwrap();
+    tx.send(end()).await.unwrap();
+    drop(tx);
+    run.await.unwrap().unwrap();
+    sync(&studio, &laptop);
+    until("the turn ends here", || lw.ended(lc)).await;
+    two_passes(&here).await;
+    let said = (lw.of(lc).into_iter())
+        .filter(|(_, e)| matches!(e, AgentEvent::Text { delta } if delta.contains("the form.")))
+        .count();
+    assert_eq!(said, 1, "each word comes once");
+
+    drop(first);
+    two_passes(&here).await;
+    assert_eq!(
+        (here.watches.load(SeqCst), there.watched.load(SeqCst)),
+        (2, 1),
+        "the other hold keeps the watch"
+    );
+    let (tx, rx) = mpsc::channel(16);
+    let run = live.pump(t, "claude".into(), rx, |_| true, |_| {});
+    tx.send(text("Again.")).await.unwrap();
+    until("the next turn still streams here", || {
+        lw.text(lc) == "Again."
+    })
+    .await;
+    tx.send(end()).await.unwrap();
+    drop(tx);
+    run.await.unwrap().unwrap();
+
+    drop(second);
+    until("both holds gone, the studio serves no watch", || {
+        there.watched.load(SeqCst) == 0
+    })
+    .await;
+    until("and the laptop watches only the studio's shell", || {
+        here.watches.load(SeqCst) == 1
+    })
+    .await;
+}
