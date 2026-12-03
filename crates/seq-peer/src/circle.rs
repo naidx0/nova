@@ -15,6 +15,13 @@
 //! `Recovery` entry, it never appears among the computers, and its signature counts only on the `Add` of a new
 //! computer, so a person who lost every computer can pair a new one with the paper alone. A later `Recovery` replaces
 //! it: it retires the enrolments it saw the way a removal takes out the adds it saw.
+//!
+//! An `Add` says how the computer came in (`via`): a code the person typed and compared, or the person's account (the
+//! account's list said so, nobody typed anything), and whether its adder has no screen (`headless`). A computer with
+//! no screen never adds one by the account: such an add does not open. A computer the account added waits to be seen
+//! until a seen member or the paper key signs a `Seen` of it; one a code added, and the founder, are seen from the
+//! start. A `Seen` is a leaf: no other entry names it, so a computer on an older build that cannot read one never
+//! waits on it.
 use crate::id::{sha256_hex, Identity, KeyId};
 use crate::recovery::RecoveryKey;
 use crate::team::Signed;
@@ -34,12 +41,14 @@ const MAX_PARENTS: usize = 16;
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum CircleOp {
     /// The first entry: the founding computer and its name.
-    Found {
-        name: String,
-    },
+    Found { name: String },
     Add {
         key: KeyId,
         name: String,
+        #[serde(default, skip_serializing_if = "Via::is_pair")]
+        via: Via,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        headless: bool,
     },
     Remove {
         key: KeyId,
@@ -47,14 +56,30 @@ pub enum CircleOp {
         seen: Vec<Mark>,
     },
     /// The signer's own device id in the memory log.
-    Device {
-        device: String,
-    },
+    Device { device: String },
     /// The person's paper recovery key (recovery.rs), an offline member of its own kind: a computer member enrols it
     /// (a later one replaces it), and it may sign only the add of a new computer.
-    Recovery {
-        key: KeyId,
-    },
+    Recovery { key: KeyId },
+    /// A seen member (or the paper key) says the computer the account added is the person's: its runs and reads are
+    /// taken on a computer with no screen from then on.
+    Seen { key: KeyId },
+}
+
+/// How a computer came into the circle.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Via {
+    /// A code the person typed, with the pairing number compared on both screens (and every add from before `via`).
+    #[default]
+    Pair,
+    /// The person's account listed it; nobody typed anything.
+    Account,
+}
+
+impl Via {
+    fn is_pair(&self) -> bool {
+        *self == Via::Pair
+    }
 }
 
 /// The last operation of one device's chain of notes that a removal saw (its `seq` and hash).
@@ -135,14 +160,17 @@ pub struct Circle {
     /// computers enrolled one each without seeing the other (both stand until the next replacement). A key that is
     /// also a computer is kept and marked (`Paper::computer`): its enrolment grants adds whatever its membership.
     papers: Vec<Paper>,
+    /// The members the person has seen: the founder, those a code added, and those an account added that a seen
+    /// member or the paper key said `Seen` of.
+    seen: HashSet<KeyId>,
 }
 
 /// What a key may sign, at signing and in the fold alike: a computer (the entry rests on its add), any entry; the
-/// paper recovery key (the entry rests on its enrolment), only the add of a computer.
+/// paper recovery key (the entry rests on its enrolment), only the add of a computer and the seen of one.
 // TODO(slice 6b): the paper key may also sign the team host handover, once the team chain names its host (team.rs);
 // the circle has no host entry to allow here.
 fn may_sign(computer: bool, paper: bool, op: &CircleOp) -> bool {
-    computer || (paper && matches!(op, CircleOp::Add { .. }))
+    computer || (paper && matches!(op, CircleOp::Add { .. } | CircleOp::Seen { .. }))
 }
 
 /// A device id in the memory log: letters and digits.
@@ -172,12 +200,17 @@ fn open(s: &Signed) -> Option<(String, KeyId, Entry)> {
         && e.parents.iter().all(|p| p.len() == 64)
         && match &e.op {
             CircleOp::Found { name } => e.parents.is_empty() && name_ok(name),
-            CircleOp::Add { name, .. } => !e.parents.is_empty() && name_ok(name),
+            CircleOp::Add {
+                name,
+                via,
+                headless,
+                ..
+            } => !e.parents.is_empty() && name_ok(name) && !(*headless && *via == Via::Account),
             CircleOp::Remove { seen, .. } => {
                 !e.parents.is_empty() && seen.len() <= MAX_MARKS && seen.iter().all(mark_ok)
             }
             CircleOp::Device { device } => !e.parents.is_empty() && device_ok(device),
-            CircleOp::Recovery { .. } => !e.parents.is_empty(),
+            CircleOp::Recovery { .. } | CircleOp::Seen { .. } => !e.parents.is_empty(),
         };
     ok.then(|| (hash(s), s.key, e))
 }
@@ -223,6 +256,7 @@ impl Circle {
             marks: BTreeMap::new(),
             adds: HashMap::new(),
             papers: vec![],
+            seen: HashSet::new(),
         };
         c.merge(entries)?;
         Ok(c)
@@ -243,6 +277,12 @@ impl Circle {
 
     pub fn is_member(&self, key: &KeyId) -> bool {
         self.members.contains_key(key)
+    }
+
+    /// A member the person has seen: the founder, one a code added, or one the account added that a seen member or
+    /// the paper key said `Seen` of. Never true for a key that is not a member.
+    pub fn is_seen(&self, key: &KeyId) -> bool {
+        self.seen.contains(key)
     }
 
     /// Removed and not added again; never true for a key that was not in (no add of it counts or counted when a
@@ -402,6 +442,20 @@ impl Circle {
         name: &str,
         now: i64,
     ) -> Result<bool, CircleError> {
+        self.add_as(by, key, name, Via::Pair, false, now)
+    }
+
+    /// [`Circle::add`], saying how the computer came in and whether `by` has no screen. A computer with no screen
+    /// adding one by the account is refused (`Malformed`: such an entry does not open on any member).
+    pub fn add_as(
+        &mut self,
+        by: &Identity,
+        key: KeyId,
+        name: &str,
+        via: Via,
+        headless: bool,
+        now: i64,
+    ) -> Result<bool, CircleError> {
         if self.is_member(&key) {
             return Ok(false);
         }
@@ -412,11 +466,32 @@ impl Circle {
         let op = CircleOp::Add {
             key,
             name: name.trim().into(),
+            via,
+            headless,
         };
         self.append(by, self.parents(&by.key(), vec![], None), op, now)?;
         // An add its signer rests on its own add or enrolment counts unless the key clashes (see `fold`).
         if !self.is_member(&key) {
             return Err(CircleError::Clash);
+        }
+        Ok(true)
+    }
+
+    /// Say the member `key` the account added is seen (signed by `by`, a seen member or the paper key). It names the
+    /// adds of `key` that count, so it holds for them and not for a later add. False when `key` is no member or is
+    /// seen already (no entry: the cap is spent only on account adds); `NotAMember` when `by` may not say it.
+    pub fn see(&mut self, by: &Identity, key: &KeyId, now: i64) -> Result<bool, CircleError> {
+        if !self.is_member(key) || self.is_seen(key) {
+            return Ok(false);
+        }
+        if !self.is_seen(&by.key()) && !self.is_paper(&by.key()) {
+            return Err(CircleError::NotAMember);
+        }
+        let its = self.adds.get(key).cloned().unwrap_or_default();
+        let op = CircleOp::Seen { key: *key };
+        self.append(by, self.parents(&by.key(), its, None), op, now)?;
+        if !self.is_seen(key) {
+            return Err(CircleError::Malformed);
         }
         Ok(true)
     }
@@ -549,17 +624,20 @@ impl Circle {
     }
 
     /// The entries no other entry names: what a new entry builds on. Only entries the fold orders name and are
-    /// named: one that waits for a parent (which may never come) takes no head away. At most `MAX_PARENTS`: those
-    /// `last` did not sign first, then the lowest hash.
+    /// named: one that waits for a parent (which may never come) takes no head away. A `Seen` is never one, and what
+    /// only a `Seen` names still is: no entry rests on a `Seen`. At most `MAX_PARENTS`: those `last` did not sign
+    /// first, then the lowest hash.
     fn heads_last(&self, last: Option<&KeyId>) -> Vec<String> {
         let order = self.order();
+        let leaf = |h: &String| matches!(self.parsed[h].1.op, CircleOp::Seen { .. });
         let named: HashSet<&String> = order
             .iter()
+            .filter(|h| !leaf(h))
             .flat_map(|h| &self.parsed[h].1.parents)
             .collect();
         let mut v: Vec<String> = order
             .iter()
-            .filter(|h| !named.contains(*h))
+            .filter(|h| !named.contains(*h) && !leaf(h))
             .cloned()
             .collect();
         v.sort();
@@ -637,7 +715,7 @@ impl Circle {
                 CircleOp::Add { key, .. } => by_key.entry(*key).or_default().0 |= bit(i),
                 CircleOp::Remove { key, .. } => by_key.entry(*key).or_default().1 |= bit(i),
                 CircleOp::Recovery { key } => by_key.entry(*key).or_default().2 |= bit(i),
-                CircleOp::Device { .. } => {}
+                CircleOp::Device { .. } | CircleOp::Seen { .. } => {}
             }
         }
         let of = |k: &KeyId| by_key.get(k).copied().unwrap_or_default();
@@ -803,6 +881,43 @@ impl Circle {
                 _ => None,
             })
             .collect();
+        // Seen: a member whose add that counts came by a code (or that founded the circle), and one the account added
+        // that a counted `Seen` names, signed by a seen member or a paper key that stands, the `Seen` having seen an
+        // add of it that counts. Grown until nothing changes, so the order the entries came in does not matter.
+        let standing: HashSet<KeyId> = self.papers.iter().map(|p| p.key).collect();
+        let by_code = |a: usize| {
+            !matches!(
+                es[a].1.op,
+                CircleOp::Add {
+                    via: Via::Account,
+                    ..
+                }
+            )
+        };
+        let mut seen: HashSet<KeyId> = (by_key.keys())
+            .filter(|k| members.contains_key(*k) && ones(alive(k, counted, rv)).any(by_code))
+            .copied()
+            .collect();
+        let says: Vec<(KeyId, KeyId, u128)> = ones(counted)
+            .filter_map(|i| match &es[i].1.op {
+                CircleOp::Seen { key } => Some((es[i].0, *key, anc[i])),
+                _ => None,
+            })
+            .collect();
+        loop {
+            let grew = says.iter().filter(|(by, key, saw)| {
+                let ok = seen.contains(by) || standing.contains(by);
+                ok && members.contains_key(key)
+                    && !seen.contains(key)
+                    && alive(key, counted, rv) & saw != 0
+            });
+            let grew: Vec<KeyId> = grew.map(|(_, k, _)| *k).collect();
+            if grew.is_empty() {
+                break;
+            }
+            seen.extend(grew);
+        }
+        self.seen = seen;
         self.marks = marks;
         self.binds = named;
         self.devices = devices
@@ -907,6 +1022,8 @@ mod tests {
             op: CircleOp::Add {
                 key: eve.key(),
                 name: "Eve".into(),
+                via: Via::Pair,
+                headless: false,
             },
         };
         let s = Signed::make(&eve, DOMAIN, crate::json_to_string(&forged).unwrap());
@@ -1023,6 +1140,8 @@ mod tests {
         CircleOp::Add {
             key: k.key(),
             name: name.into(),
+            via: Via::Pair,
+            headless: false,
         }
     }
 
@@ -1045,8 +1164,8 @@ mod tests {
             let d = Circle::from_entries(&set).unwrap();
             assert_eq!(keys(&d), keys(c));
             assert_eq!(
-                (&d.removed, &d.devices, &d.marks, &d.papers),
-                (&c.removed, &c.devices, &c.marks, &c.papers)
+                (&d.removed, &d.devices, &d.marks, &d.papers, &d.seen),
+                (&c.removed, &c.devices, &c.marks, &c.papers, &c.seen)
             );
         }
     }
@@ -2532,6 +2651,8 @@ mod tests {
         let add2 = CircleOp::Add {
             key: thief2.key(),
             name: "T2".into(),
+            via: Via::Pair,
+            headless: false,
         };
         c.merge(&[forge(p1.identity(), c.heads(), add2, 7)])
             .unwrap();
@@ -2543,6 +2664,8 @@ mod tests {
         let add = CircleOp::Add {
             key: thief.key(),
             name: "T".into(),
+            via: Via::Pair,
+            headless: false,
         };
         c.merge(&[forge(p1.identity(), at_e1, add, 7)]).unwrap();
         let took_over = c.is_member(&thief.key());
@@ -2629,6 +2752,8 @@ mod tests {
                 CircleOp::Add {
                     key: key.key(),
                     name: "Paper".into(),
+                    via: Via::Pair,
+                    headless: false,
                 },
                 4,
             ),
@@ -2669,6 +2794,8 @@ mod tests {
             CircleOp::Add {
                 key: new.key(),
                 name: "New".into(),
+                via: Via::Pair,
+                headless: false,
             },
             3,
         );
@@ -2696,6 +2823,8 @@ mod tests {
         let add = || CircleOp::Add {
             key: thief.key(),
             name: "T".into(),
+            via: Via::Pair,
+            headless: false,
         };
         let sent: Vec<Signed> = (5..13)
             .map(|at| forge(p1.identity(), before.clone(), add(), at))
@@ -3628,6 +3757,8 @@ mod tests {
             CircleOp::Add {
                 key: p.key(),
                 name: "Printer".into(),
+                via: Via::Pair,
+                headless: false,
             },
             4,
         );
@@ -3768,6 +3899,8 @@ mod tests {
             CircleOp::Add {
                 key: p.key(),
                 name: "S".into(),
+                via: Via::Pair,
+                headless: false,
             },
             3,
         )])
@@ -4013,6 +4146,8 @@ mod tests {
                 0..=2 => CircleOp::Add {
                     key: k,
                     name: "A".into(),
+                    via: Via::Pair,
+                    headless: false,
                 },
                 3 | 4 => CircleOp::Recovery { key: k },
                 5 => CircleOp::Remove {
@@ -4026,6 +4161,8 @@ mod tests {
                 7 => CircleOp::Add {
                     key: bad[3 + rev935b_next(seed, 2)],
                     name: "Y".into(),
+                    via: Via::Pair,
+                    headless: false,
                 },
                 _ => CircleOp::Device {
                     device: format!("d{}", rev935b_next(seed, 3)),
@@ -4196,6 +4333,8 @@ mod tests {
             CircleOp::Add {
                 key: p.key(),
                 name: "Printer".into(),
+                via: Via::Pair,
+                headless: false,
             },
             3,
         );
@@ -4309,6 +4448,8 @@ mod tests {
                 CircleOp::Add {
                     key: p2.key(),
                     name: "Printer".into(),
+                    via: Via::Pair,
+                    headless: false,
                 },
                 101,
             )])
@@ -4428,6 +4569,8 @@ mod tests {
                     0 | 1 => CircleOp::Add {
                         key: k,
                         name: format!("n{i}"),
+                        via: Via::Pair,
+                        headless: false,
                     },
                     2 => CircleOp::Remove {
                         key: k,
@@ -4472,5 +4615,177 @@ mod tests {
         );
         assert!(judged > 0 && control > 0, "the search judged nothing");
         assert_eq!(breaks, 0, "an enrolment that did not stand stands later");
+    }
+
+    fn by_account(c: &mut Circle, by: &Identity, k: &Identity, name: &str, at: i64) {
+        assert_eq!(
+            c.add_as(by, k.key(), name, Via::Account, false, at),
+            Ok(true)
+        );
+    }
+
+    fn seen_of(c: &Circle) -> Vec<KeyId> {
+        c.members()
+            .map(|m| m.key)
+            .filter(|k| c.is_seen(k))
+            .collect()
+    }
+
+    /// A computer the person's account added waits to be seen: a computer that is itself seen says so, or the paper
+    /// key does. One a code added, or that founded the circle, is seen from the start, and saying so again adds no
+    /// entry, so the 128-entry cap is spent only on account adds.
+    #[test]
+    fn an_account_add_is_seen_only_when_a_seen_computer_or_the_paper_key_says_so() {
+        let (home, laptop, desk, tablet) = (id(1), id(2), id(3), id(4));
+        let mut c = Circle::found(&home, "Home", 1);
+        assert!(c.add(&home, laptop.key(), "Laptop", 2).unwrap());
+        by_account(&mut c, &home, &desk, "Desk PC", 3);
+        assert!(c.is_member(&desk.key()), "a member all the same");
+        assert_eq!(seen_of(&c), sorted(&[home.key(), laptop.key()]));
+        let n = c.entries().len();
+        assert_eq!(c.see(&laptop, &home.key(), 4), Ok(false));
+        assert_eq!(c.see(&laptop, &laptop.key(), 4), Ok(false));
+        assert_eq!(c.see(&laptop, &id(9).key(), 4), Ok(false), "not a member");
+        assert_eq!(c.entries().len(), n, "no entry for what is seen already");
+        // A computer that waits itself cannot say another is seen, and one it signs anyway counts for nothing.
+        by_account(&mut c, &home, &tablet, "Tablet", 5);
+        assert_eq!(c.see(&desk, &tablet.key(), 6), Err(CircleError::NotAMember));
+        let its = c.adds[&tablet.key()].clone();
+        let forged = forge(&desk, its, CircleOp::Seen { key: tablet.key() }, 6);
+        assert!(c.merge(&[forged]).unwrap());
+        assert!(!c.is_seen(&tablet.key()));
+        // The laptop says the desk is seen; the paper key says the tablet is.
+        assert_eq!(c.see(&laptop, &desk.key(), 7), Ok(true));
+        assert!(c.is_seen(&desk.key()));
+        let mut c2 = Circle::found(&home, "Home", 1);
+        c2.merge(c.entries()).unwrap();
+        let (key, _) = paper(7);
+        assert!(c2.enroll(&home, key.key(), 8).unwrap());
+        by_account(&mut c2, &home, &id(5), "Phone", 9);
+        assert_eq!(c2.see(key.identity(), &id(5).key(), 10), Ok(true));
+        assert!(c2.is_seen(&id(5).key()));
+        same_every_order(&c);
+        same_every_order(&c2);
+    }
+
+    fn sorted(k: &[KeyId]) -> Vec<KeyId> {
+        let mut v = k.to_vec();
+        v.sort();
+        v
+    }
+
+    /// A computer's word that another is seen stands while the computer does: removed, what it said goes with it. A
+    /// seen is for the add it saw: the computer removed and added by the account again waits again.
+    #[test]
+    fn a_seen_holds_only_while_its_signer_and_the_add_it_saw_stand() {
+        let (home, laptop, desk) = (id(1), id(2), id(3));
+        let mut c = Circle::found(&home, "Home", 1);
+        c.add(&home, laptop.key(), "Laptop", 2).unwrap();
+        by_account(&mut c, &home, &desk, "Desk PC", 3);
+        assert_eq!(c.see(&laptop, &desk.key(), 4), Ok(true));
+        assert!(c.remove(&home, &laptop.key(), vec![], 5).unwrap());
+        assert!(c.is_member(&desk.key()) && !c.is_seen(&desk.key()));
+        same_every_order(&c);
+        assert_eq!(c.see(&home, &desk.key(), 6), Ok(true));
+        assert!(c.remove(&home, &desk.key(), vec![], 7).unwrap());
+        by_account(&mut c, &home, &desk, "Desk PC", 8);
+        assert!(
+            !c.is_seen(&desk.key()),
+            "the earlier seen saw the earlier add"
+        );
+        assert_eq!(c.see(&home, &desk.key(), 9), Ok(true));
+        same_every_order(&c);
+    }
+
+    /// A server (no screen) adds nobody because the account listed it: its account add does not open, on any member.
+    /// Its add after a typed code and the pairing number counts, as any computer's does.
+    #[test]
+    fn a_server_s_account_add_admits_nobody_and_its_typed_code_add_does() {
+        let (home, server, desk) = (id(1), id(2), id(3));
+        let mut c = Circle::found(&home, "Home", 1);
+        c.add(&home, server.key(), "Build Box", 2).unwrap();
+        assert!(c
+            .add_as(&server, desk.key(), "Desk PC", Via::Account, true, 3)
+            .is_err());
+        let op = CircleOp::Add {
+            key: desk.key(),
+            name: "Desk PC".into(),
+            via: Via::Account,
+            headless: true,
+        };
+        let forged = signed(&c, &server, op, 3);
+        assert!(!c.merge(&[forged]).unwrap(), "it does not open");
+        assert!(!c.is_member(&desk.key()));
+        assert_eq!(
+            c.add_as(&server, desk.key(), "Desk PC", Via::Pair, true, 4),
+            Ok(true)
+        );
+        assert!(c.is_member(&desk.key()) && c.is_seen(&desk.key()));
+    }
+
+    /// A computer still on 0.2.2 reads what this one writes: a code's add is the bytes it wrote before, an account's
+    /// add parses there as an add, and no entry rests on a `seen` it cannot read, so what comes after one still counts
+    /// there: the members it folds are the same.
+    #[test]
+    fn a_computer_on_an_older_build_reads_every_entry_but_seen_and_never_waits_on_one() {
+        #[derive(Deserialize)]
+        #[serde(tag = "op", rename_all = "snake_case")]
+        #[allow(dead_code)]
+        enum Old {
+            Found {
+                name: String,
+            },
+            Add {
+                key: KeyId,
+                name: String,
+            },
+            Remove {
+                key: KeyId,
+                #[serde(default)]
+                seen: Vec<Mark>,
+            },
+            Device {
+                device: String,
+            },
+            Recovery {
+                key: KeyId,
+            },
+        }
+        #[derive(Deserialize)]
+        #[allow(dead_code)]
+        struct OldEntry {
+            parents: Vec<String>,
+            at: i64,
+            op: Old,
+        }
+        let (home, laptop, desk, tablet) = (id(1), id(2), id(3), id(4));
+        let mut c = Circle::found(&home, "Home", 1);
+        c.add(&home, laptop.key(), "Laptop", 2).unwrap();
+        let pair_add = c.entries().last().unwrap().body.clone();
+        by_account(&mut c, &home, &desk, "Desk PC", 3);
+        assert_eq!(c.see(&laptop, &desk.key(), 4), Ok(true));
+        c.add(&home, tablet.key(), "Tablet", 5).unwrap();
+        c.bind(&desk, "dd", 6).unwrap();
+        assert!(c.remove(&home, &laptop.key(), vec![], 7).unwrap());
+        assert!(!pair_add.contains("via") && !pair_add.contains("headless"));
+        let is_seen_entry = |s: &Signed| matches!(open(s), Some((_, _, e)) if matches!(e.op, CircleOp::Seen { .. }));
+        let seens: HashSet<String> = c
+            .entries()
+            .iter()
+            .filter(|s| is_seen_entry(s))
+            .map(hash)
+            .collect();
+        assert_eq!(seens.len(), 1, "control: the seen is there");
+        for s in c.entries() {
+            let old = crate::json_from_str::<OldEntry>(&s.body);
+            assert_eq!(old.is_err(), seens.contains(&hash(s)), "{}", s.body);
+            let e = open(s).unwrap().2;
+            assert!(e.parents.iter().all(|p| !seens.contains(p)), "{}", s.body);
+        }
+        let older: Vec<Signed> = (c.entries().iter())
+            .filter(|s| !is_seen_entry(s))
+            .cloned()
+            .collect();
+        assert_eq!(keys(&Circle::from_entries(&older).unwrap()), keys(&c));
     }
 }
