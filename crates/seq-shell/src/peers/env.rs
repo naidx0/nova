@@ -528,43 +528,42 @@ impl Hosting {
         }
     }
 
-    /// Send each watcher what is due. An item counts as sent only when its push went; a watch no longer served goes.
-    /// The runs are locked (each run's tap waits on them) only for the threads' feeds.
+    /// Send each watcher what is due. An item counts as sent only when its push went; a watch no longer served goes,
+    /// and a feed whose watcher's link is down waits for it to come back. The runs are locked (each run's tap waits on
+    /// them) only for the threads' feeds.
     fn push(&mut self, ep: &mut Endpoint, t: &mut dyn Transport, at: i64) {
-        let mut gone = vec![];
-        let mut send =
-            |to, id, item: Value, gone: &mut Vec<(KeyId, u64)>| match ep.push(t, to, id, item) {
-                Ok(()) => true,
-                Err(e) => {
-                    if e == seq_peer::transport::TransportError::Closed {
-                        gone.push((to, id));
-                    }
-                    false
-                }
-            };
+        use seq_peer::transport::TransportError;
+        let (mut gone, mut away) = (vec![], vec![]);
+        let mut send = |to, id, item: Value| {
+            let sent = ep.push(t, to, id, item);
+            match sent {
+                Err(TransportError::Closed) => gone.push((to, id)),
+                Err(TransportError::Offline) => away.push((to, id)),
+                _ => {}
+            }
+            sent.is_ok()
+        };
         for (&(to, id), feed) in self.shells.iter_mut() {
             feed.due_with(&self.shell, at, |item| {
-                send(
-                    to,
-                    id,
-                    serde_json::to_value(item).unwrap_or_default(),
-                    &mut gone,
-                )
+                send(to, id, serde_json::to_value(item).unwrap_or_default())
             });
         }
         let mut runs = lock(&self.runs);
         runs.tick(at);
         for (&(to, id), feed) in self.threads.iter_mut() {
             feed.due_with(&runs, at, |item| {
-                send(
-                    to,
-                    id,
-                    serde_json::to_value(item).unwrap_or_default(),
-                    &mut gone,
-                )
+                send(to, id, serde_json::to_value(item).unwrap_or_default())
             });
         }
         drop(runs);
+        for k in away {
+            if let Some(f) = self.shells.get_mut(&k) {
+                f.away();
+            }
+            if let Some(f) = self.threads.get_mut(&k) {
+                f.away();
+            }
+        }
         for k in gone {
             self.shells.remove(&k);
             self.threads.remove(&k);
@@ -585,6 +584,11 @@ impl Hosting {
         }
     }
 
+    /// Whether a watcher of a thread here has its link up: each event of a run here may be due to go.
+    fn reached(&self) -> bool {
+        self.threads.values().any(|f| !f.is_away())
+    }
+
     fn next_deadline(&self) -> Option<i64> {
         let changed = self.dirty.load(SeqCst);
         let runs = lock(&self.runs);
@@ -592,8 +596,8 @@ impl Hosting {
         (self.shells.values())
             .filter_map(|f| f.next_deadline(changed || f.behind(&self.shell)))
             .chain(self.threads.values().filter_map(|f| f.next_deadline(&runs)))
-            // A batch waiting its window is due only for a watcher of a thread.
-            .chain(runs.next_deadline().filter(|_| !self.threads.is_empty()))
+            // A batch waiting its window is due only for a watcher of a thread whose link is up.
+            .chain(runs.next_deadline().filter(|_| self.reached()))
             .chain((!self.shells.is_empty()).then_some(self.shell_at + SHELL_EVERY_MS))
             .min()
     }
@@ -1009,7 +1013,7 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
                 emit(side, o.copy, &ev);
             }
         }
-        (host.threads_fed).store(!host.threads.is_empty(), SeqCst);
+        (host.threads_fed).store(host.reached(), SeqCst);
         (host.shells_fed).store(!host.shells.is_empty(), SeqCst);
         h.watched.store(host.threads.len() as u64, SeqCst);
         h.watches.store(ep.watches() as u64, SeqCst);

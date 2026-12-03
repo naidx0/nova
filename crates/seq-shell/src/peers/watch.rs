@@ -125,6 +125,8 @@ pub struct ShellFeed {
     resends: u32,
     /// A push that did not go is tried again from here.
     retry_at: i64,
+    /// The watcher's link is down: nothing goes, and nothing is looked at, till it comes back ([`ShellFeed::rewind`]).
+    away: bool,
 }
 
 /// The longest a silent shell watcher waits for the whole shell again: [`RESEND_MS`] doubled this many times.
@@ -142,6 +144,7 @@ impl ShellFeed {
             window,
             resends: 0,
             retry_at: 0,
+            away: false,
         };
         (feed, whole(1, now))
     }
@@ -165,6 +168,9 @@ impl ShellFeed {
 
     /// [`ShellFeed::due`], the item handed to `send`: it counts as sent only when `send` says it went.
     pub fn due_with(&mut self, now: &EnvShell, at: i64, send: impl FnOnce(&ShellItem) -> bool) {
+        if self.away {
+            return;
+        }
         if !self.again && self.acked < self.seq && at - self.sent_at >= self.resend_after() {
             self.again = true;
             self.resends += 1;
@@ -201,6 +207,12 @@ impl ShellFeed {
     /// the watch go answers it with its stop).
     pub fn rewind(&mut self) {
         self.again = true;
+        self.away = false;
+    }
+
+    /// A push did not go for want of the watcher's link: wait for it to come back.
+    pub fn away(&mut self) {
+        self.away = true;
     }
 
     /// Whether the shell as it is (`now`) differs from what the watcher holds once every item sent so far arrived.
@@ -210,7 +222,9 @@ impl ShellFeed {
 
     /// When to look again: the window's end when something waits to go, a resend when the watcher is silent.
     pub fn next_deadline(&self, changed: bool) -> Option<i64> {
-        if self.again || changed {
+        if self.away {
+            None
+        } else if self.again || changed {
             Some((self.sent_at + self.window).max(self.retry_at))
         } else if self.acked < self.seq {
             Some(self.sent_at + self.resend_after())
@@ -412,6 +426,8 @@ pub struct ThreadFeed {
     held: BTreeSet<String>,
     /// A push that did not go is tried again from here.
     retry_at: i64,
+    /// The watcher's link is down: nothing goes, and nothing is looked at, till it comes back ([`ThreadFeed::rewind`]).
+    away: bool,
 }
 
 impl ThreadFeed {
@@ -433,6 +449,7 @@ impl ThreadFeed {
                 .collect(),
             sent_at: None,
             retry_at: 0,
+            away: false,
         }
     }
 
@@ -450,6 +467,9 @@ impl ThreadFeed {
 
     /// [`ThreadFeed::due`], each item handed to `send`: a run's place moves only when `send` says its item went.
     pub fn due_with(&mut self, runs: &Runs, at: i64, mut send: impl FnMut(ThreadItem) -> bool) {
+        if self.away {
+            return;
+        }
         if self.sent_at.is_some_and(|s| at - s < self.window) || at < self.retry_at {
             return;
         }
@@ -507,14 +527,28 @@ impl ThreadFeed {
 
     /// The link came back: what was in flight may be gone.
     pub fn rewind(&mut self) {
+        self.away = false;
         for p in &mut self.places {
             p.flow.rewind();
         }
     }
 
+    /// A push did not go for want of the watcher's link: wait for it to come back.
+    pub fn away(&mut self) {
+        self.away = true;
+    }
+
+    /// Whether the watcher's link is down.
+    pub fn is_away(&self) -> bool {
+        self.away
+    }
+
     /// When to look again: a resend, or the window's end while batches wait; never before a push that did not go is
     /// tried again.
     pub fn next_deadline(&self, runs: &Runs) -> Option<i64> {
+        if self.away {
+            return None;
+        }
         let open = self
             .sent_at
             .map_or(0, |s| s + self.window)

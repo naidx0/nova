@@ -1735,3 +1735,38 @@ async fn a_stop_lost_as_the_link_comes_back_still_lets_the_watch_go() {
     })
     .await;
 }
+
+/// The laptop's link to the studio is down and the studio's shell changes: the studio tries the push once and then
+/// waits for the link to come back, its channel quiet meanwhile. Control: its channel took the change.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shell_change_while_its_watcher_is_away_wakes_nothing_till_it_is_back() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let lc = copy_of(&laptop, &uid);
+    until("the laptop reads the studio's shell", || {
+        here.live_status(lc).as_deref() == Some("running")
+    })
+    .await;
+
+    net.cut(laptop.key, studio.key);
+    quiet(&there).await;
+    let p = there.passes.load(SeqCst);
+    studio.store.lock().unwrap().set_status(t, "done").unwrap();
+    // A step is a boundary: the studio reads its shell again.
+    (live.keep_member_event(t, "run-1", "mate:ada", &step())).unwrap();
+    until("control: the studio's channel takes the change", || {
+        there.passes.load(SeqCst) > p
+    })
+    .await;
+    let idle = passes_in_a_second(&there).await;
+    assert!(
+        idle <= 1,
+        "the studio waits for the laptop's link: {idle} passes"
+    );
+}
