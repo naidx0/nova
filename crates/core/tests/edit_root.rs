@@ -389,7 +389,9 @@ async fn an_edit_into_git_asks_and_no_rule_answers_it() {
     let t = tokio::spawn(async move { h.request("r1", "Write", i).await });
     let q = asks.recv().await.unwrap();
     assert!(hub.respond(&q.id, Decision::AllowAlways));
-    assert_eq!(t.await.unwrap(), Decision::AllowAlways);
+    // Contract change (review of #128, item 3): the hub keeps the rule and the agent hears a plain Allow, never the
+    // CLI's own grant for the session, which Remove in Settings could not take back.
+    assert_eq!(t.await.unwrap(), Decision::Allow);
     assert_eq!(hub.always_rules(), ["Write:.git/hooks/pre-commit"]);
     assert_eq!(
         judge(&hub, &mut asks, "r1", "Write", hook).await,
@@ -510,7 +512,9 @@ async fn no_rule_answers_an_edit_outside_the_folder() {
     let t = tokio::spawn(async move { h.request("r1", "Write", a2).await });
     let q = asks.recv().await.unwrap();
     assert!(hub.respond(&q.id, Decision::AllowAlways));
-    assert_eq!(t.await.unwrap(), Decision::AllowAlways);
+    // Contract change (review of #128, item 3): the hub keeps the rule and the agent hears a plain Allow, never the
+    // CLI's own grant for the session, which Remove in Settings could not take back.
+    assert_eq!(t.await.unwrap(), Decision::Allow);
     assert_eq!(hub.always_rules().len(), 1, "a rule for that file");
     assert_eq!(
         judge(&hub, &mut asks, "r1", "Write", away).await,
@@ -588,7 +592,9 @@ async fn no_rule_answers_an_edit_outside_the_folder_in_ask() {
     let t = tokio::spawn(async move { h.request("r1", "Write", a2).await });
     let q = asks.recv().await.unwrap();
     assert!(hub.respond(&q.id, Decision::AllowAlways));
-    assert_eq!(t.await.unwrap(), Decision::AllowAlways);
+    // Contract change (review of #128, item 3): the hub keeps the rule and the agent hears a plain Allow, never the
+    // CLI's own grant for the session, which Remove in Settings could not take back.
+    assert_eq!(t.await.unwrap(), Decision::Allow);
     assert_eq!(hub.always_rules().len(), 1, "a rule for that file");
     assert_eq!(
         judge(&hub, &mut asks, "r1", "Write", away).await,

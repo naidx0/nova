@@ -4,7 +4,8 @@
 //! asked for from another computer, a credential read (AGENTS.md rule 6) and a call under a team workspace's cap,
 //! which no rule of either scope answers.
 use sequence_core::approval::{
-    pilot_rule, ApprovalHub, ApprovalRequest, Decision, Mode, ONCE_CAPPED, ONCE_REMOTE, ONCE_SECRET,
+    pilot_rule, ApprovalHub, ApprovalRequest, Decision, Mode, ONCE_ASK, ONCE_CAPPED, ONCE_OUTSIDE,
+    ONCE_REMOTE, ONCE_SECRET,
 };
 use sequence_core::connectors::{approval_input, Connector, APPROVAL_TOOL};
 use sequence_core::store::Store;
@@ -505,5 +506,282 @@ async fn a_store_made_before_scopes_keeps_each_rule_for_every_pilot() {
         )
         .await;
         assert!(q.is_none(), "{run}: an old rule answers every Pilot");
+    }
+}
+
+/// Ask `tool` `input` in run `run` through `request`: (the card, if one showed, and what it says a yes covers; what
+/// `request` returned to the agent), the card answered `d` with every Pilot as its scope.
+async fn asked(
+    hub: &Arc<ApprovalHub>,
+    asks: &mut UnboundedReceiver<ApprovalRequest>,
+    run: &'static str,
+    tool: &'static str,
+    input: Value,
+    d: Decision,
+) -> (Option<Option<&'static str>>, Decision) {
+    let h = hub.clone();
+    let mut call = tokio::spawn(async move { h.request(run, tool, input).await });
+    tokio::select! {
+        got = &mut call => (None, got.unwrap()),
+        q = asks.recv() => {
+            let q = q.expect("a card");
+            let once = hub.always_terms(&q.id).expect("its terms").once;
+            hub.set_always_scope(&q.id, false);
+            assert!(hub.respond(&q.id, d), "{tool}: the card was open");
+            (Some(once), call.await.unwrap())
+        }
+    }
+}
+
+/// Review of #128, item 1: a connector send after the run read outside content (the web, another connector) asks
+/// whatever send rule exists, of either scope, and its yes covers that call only and keeps no rule. Control: with
+/// nothing read outside, the send rule answers.
+#[tokio::test]
+async fn a_send_after_outside_content_asks_whatever_send_rule_there_is_and_keeps_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("nova.db");
+    Store::open(&db)
+        .unwrap()
+        .put_connector(&gmail_row())
+        .unwrap();
+    let (hub, mut asks) = boot(&db, "ada");
+    for rule in [
+        format!("connector:{GMAIL}:send"),
+        pilot_rule("ada", &format!("connector:{GMAIL}:send")),
+    ] {
+        hub.add_always(rule.clone());
+        run_as(&hub, "clean", "ada");
+        assert_eq!(
+            asked(
+                &hub,
+                &mut asks,
+                "clean",
+                APPROVAL_TOOL,
+                send(),
+                Decision::Deny
+            )
+            .await,
+            (None, Decision::Allow),
+            "control {rule}: the send rule answers a run that read nothing outside"
+        );
+        run_as(&hub, "read", "ada");
+        hub.set_read_outside("read", vec!["web".into()]);
+        assert_eq!(
+            asked(
+                &hub,
+                &mut asks,
+                "read",
+                APPROVAL_TOOL,
+                send(),
+                Decision::AllowAlways
+            )
+            .await,
+            (Some(Some(ONCE_OUTSIDE)), Decision::Allow),
+            "{rule}: after the web the send asks, for this call only"
+        );
+        assert!(hub.remove_always(&rule));
+    }
+    run_as(&hub, "fresh", "ada");
+    hub.set_read_outside("fresh", vec!["c-slack".into()]);
+    assert_eq!(
+        asked(
+            &hub,
+            &mut asks,
+            "fresh",
+            APPROVAL_TOOL,
+            send(),
+            Decision::AllowAlways
+        )
+        .await,
+        (Some(Some(ONCE_OUTSIDE)), Decision::Allow),
+        "with no rule its card is for this call only too"
+    );
+    assert!(
+        hub.always_rules().is_empty(),
+        "no rule kept: {:?}",
+        hub.always_rules()
+    );
+}
+
+/// Review of #128, items 2 and 4: an exact call's rule names everything its check read, the run's folder included for
+/// a relative path; a call with no such rule is answered by no rule and its card covers that call only.
+#[tokio::test]
+async fn an_exact_call_is_answered_only_by_a_rule_naming_all_it_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = (dir.path().join("x/a"), dir.path().join("y/b"));
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    let db = dir.path().join("nova.db");
+    let (hub, mut asks) = boot(&db, "ada");
+    let in_a = |run: &str| {
+        run_as(&hub, run, "ada");
+        hub.set_run_root(run, a.clone());
+    };
+    // a. An edit whose paths cannot be read: an in-folder `Write` rule never answers it, and it keeps no rule.
+    hub.add_always("Write".into());
+    in_a("w");
+    for odd in [
+        json!({"file_path": 5, "content": "x"}),
+        json!({"paths": [1], "content": "x"}),
+    ] {
+        assert_eq!(
+            asked(
+                &hub,
+                &mut asks,
+                "w",
+                "Write",
+                odd.clone(),
+                Decision::AllowAlways
+            )
+            .await,
+            (Some(Some(ONCE_ASK)), Decision::Allow),
+            "{odd}: asked, for this call only"
+        );
+    }
+    assert!(hub.remove_always("Write"));
+    assert!(
+        hub.always_rules().is_empty(),
+        "a: nothing kept: {:?}",
+        hub.always_rules()
+    );
+    // b. A Glob whose pattern names another machine: a `Glob` rule never answers it; its own rule names the pattern.
+    hub.add_always("Glob".into());
+    let far = json!({"pattern": "//server/share/**/*.md"});
+    assert!(
+        asked(
+            &hub,
+            &mut asks,
+            "w",
+            "Glob",
+            far.clone(),
+            Decision::AllowAlways
+        )
+        .await
+        .0
+        .is_some(),
+        "b: asked"
+    );
+    assert!(hub.remove_always("Glob"));
+    assert_eq!(
+        asked(&hub, &mut asks, "w", "Glob", far, Decision::Deny)
+            .await
+            .0,
+        None,
+        "b: its own rule answers it"
+    );
+    let other = json!({"pattern": "//other/share/**/*.md"});
+    assert!(
+        asked(&hub, &mut asks, "w", "Glob", other, Decision::Deny)
+            .await
+            .0
+            .is_some(),
+        "b: another share asks"
+    );
+    // c. Codex's grantRoot is part of an edit's rule: the same file with another grantRoot asks.
+    let file = a.join("main.rs").to_string_lossy().into_owned();
+    let grant = |g: &str| json!({"file_path": file, "content": "x", "grantRoot": g});
+    assert!(
+        asked(
+            &hub,
+            &mut asks,
+            "w",
+            "Write",
+            grant("/tmp"),
+            Decision::AllowAlways
+        )
+        .await
+        .0
+        .is_some(),
+        "c: asked"
+    );
+    assert_eq!(
+        asked(&hub, &mut asks, "w", "Write", grant("/tmp"), Decision::Deny)
+            .await
+            .0,
+        None,
+        "c: its rule answers it"
+    );
+    for g in ["/etc", ".git"] {
+        assert!(
+            asked(&hub, &mut asks, "w", "Write", grant(g), Decision::Deny)
+                .await
+                .0
+                .is_some(),
+            "c: grantRoot {g} asks"
+        );
+    }
+    // 4. A relative path is kept with the run's folder: the same words in another project ask.
+    for rel in [".git/hooks/pre-commit", "../notes.md"] {
+        let edit = json!({"file_path": rel, "content": "x"});
+        assert!(
+            asked(
+                &hub,
+                &mut asks,
+                "w",
+                "Write",
+                edit.clone(),
+                Decision::AllowAlways
+            )
+            .await
+            .0
+            .is_some(),
+            "{rel}: asked"
+        );
+        assert_eq!(
+            asked(&hub, &mut asks, "w", "Write", edit.clone(), Decision::Deny)
+                .await
+                .0,
+            None,
+            "{rel}: kept in a"
+        );
+        run_as(&hub, "inb", "ada");
+        hub.set_run_root("inb", b.clone());
+        assert!(
+            asked(&hub, &mut asks, "inb", "Write", edit, Decision::Deny)
+                .await
+                .0
+                .is_some(),
+            "{rel}: another project asks"
+        );
+    }
+    assert!(
+        hub.always_rules()
+            .iter()
+            .all(|r| !r.contains(":.git") && !r.contains(":../")),
+        "no rule names a bare relative path: {:?}",
+        hub.always_rules()
+    );
+}
+
+/// Review of #128, item 3: Nova's hub is the only keeper of a saved rule. An "Always allow" the hub keeps reaches the
+/// agent as a plain Allow (never the CLI's own "for the session" grant, which Remove in Settings could not take back),
+/// for an exact class and for a plain one, and the next identical call is answered by the hub's rule.
+#[tokio::test]
+async fn an_always_allow_reaches_the_agent_as_a_plain_allow() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("nova.db");
+    let (hub, mut asks) = boot(&db, "ada");
+    for input in [
+        json!({"command": "rm -rf build"}),
+        json!({"command": "git push origin main"}),
+    ] {
+        assert_eq!(
+            asked(
+                &hub,
+                &mut asks,
+                "r",
+                "Bash",
+                input.clone(),
+                Decision::AllowAlways
+            )
+            .await,
+            (Some(None), Decision::Allow),
+            "{input}: the agent hears Allow"
+        );
+        assert_eq!(
+            asked(&hub, &mut asks, "r", "Bash", input.clone(), Decision::Deny).await,
+            (None, Decision::Allow),
+            "{input}: the hub answers"
+        );
     }
 }

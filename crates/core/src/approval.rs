@@ -4100,26 +4100,64 @@ pub fn rule_parts(rule: &str) -> (Option<&str>, &str) {
 }
 
 /// The rule an "Always allow" keeps for a call that answers only itself (a destructive command, an edit outside the
-/// folder, a path on another machine): an edit's tool and every file it names, a command whole, a file tool's file,
-/// or else the call's own [`rule_key`] (a browser step's domain), never a prefix.
-fn exact_rule(tool: &str, input: &Value) -> String {
-    if is_edit_tool(tool) || tool == "edit" {
-        if let Some(mut paths) = edit_paths(input).filter(|p| !p.is_empty()) {
-            paths.sort();
-            return format!("{tool}:{}", paths.join("\n"));
+/// folder or into `.git`, a path on another machine). It names everything that call's check read: an edit's tool, every
+/// file it names and its `grantRoot`; a command whole; a file tool's paths (a Glob's pattern too); a browser step's host
+/// and action. A relative path is kept joined to the run's folder (`root`), so the same words in another project do not
+/// match. `None` when the call has no such rule (a path it cannot read, a relative path and no folder, any other tool):
+/// no rule answers it and its card covers that call only.
+fn exact_rule(tool: &str, input: &Value, root: Option<&std::path::Path>) -> Option<String> {
+    let full = |p: &str| -> Option<String> {
+        if p.is_empty() || p.starts_with('~') || p.contains('\0') {
+            return None;
         }
+        let path = std::path::Path::new(p);
+        if network_path(p) {
+            return Some(p.to_string());
+        }
+        let path = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            root?.join(path)
+        };
+        Some(lexical(&path).to_string_lossy().into_owned())
+    };
+    if is_edit_tool(tool) || tool == "edit" {
+        let mut paths = edit_paths(input)?
+            .iter()
+            .map(|p| full(p))
+            .collect::<Option<Vec<_>>>()?;
+        if paths.is_empty() {
+            return None;
+        }
+        paths.sort();
+        let grant = match input.get("grantRoot") {
+            None | Some(Value::Null) => String::new(),
+            Some(Value::String(g)) => format!("\ngrantRoot {}", full(g)?),
+            Some(_) => return None,
+        };
+        return Some(format!("{tool}:{}{grant}", paths.join("\n")));
     }
     let cmd = command_text(input);
     if !cmd.is_empty() {
-        return format!("{tool}:{cmd}");
+        return Some(format!("{tool}:{cmd}"));
     }
-    let path = ["file_path", "notebook_path", "path"]
+    let text = |k: &str| input.get(k).and_then(Value::as_str);
+    let keys: &[&str] = match tool {
+        "Read" | "NotebookRead" | "LS" => &["file_path", "path", "notebook_path"],
+        "Glob" => &["path", "pattern"],
+        "Grep" => &["path"],
+        "browser" => {
+            let (host, action) = (text("host").filter(|h| !h.is_empty())?, text("action")?);
+            return Some(format!("browser:{host} {action}"));
+        }
+        _ => return None,
+    };
+    let named = keys
         .iter()
-        .find_map(|k| input.get(*k).and_then(Value::as_str));
-    match path {
-        Some(p) => format!("{tool}:{p}"),
-        None => rule_key(tool, input),
-    }
+        .filter(|k| input.get(**k).is_some_and(|v| !v.is_null()))
+        .map(|k| text(k).and_then(&full))
+        .collect::<Option<Vec<_>>>()?;
+    (!named.is_empty()).then(|| format!("{tool}:{}", named.join("\n")))
 }
 
 /// Why a card's yes covers that call only: the card offers no "Always allow" and says this instead.
@@ -5478,13 +5516,58 @@ impl ApprovalHub {
             scratch: scratch.as_deref(),
         };
         let (reads, acts, at) = outside(tool, classify_at(tool, &input, place), &input);
-        let out = self.judge(run_id, tool, input, acts.then_some(&at)).await;
+        let mut out = self.judge(run_id, tool, input, acts.then_some(&at)).await;
+        // Nova's hub is the only keeper of a saved rule: an "Always allow" reaches the agent as a plain Allow, never the
+        // CLI's own grant for the session (Codex's `acceptForSession`, ACP's `AllowAlways`), which Remove in Settings
+        // could not take back. The hub answers the next identical call from its rule, so nothing asks twice.
+        if out.0 == Decision::AllowAlways {
+            out.0 = Decision::Allow;
+        }
         if reads && out.0.allowed() {
             let mut states = self.states.lock().unwrap();
             let st = states.entry(run_id.into()).or_default();
             st.read_outside.insert(at);
         }
         out
+    }
+
+    /// Whether `run_id` read content from somewhere else than where this call acts (`acts_at`: the web, or another
+    /// connector). A Pilot on its own is unchanged, like Skip.
+    fn came_from_elsewhere(&self, run_id: &str, acts_at: Option<&String>) -> bool {
+        let on_its_own = !self.policy_of(run_id).seat.remote() && self.run_on_its_own(run_id);
+        let other = |o: &String| o.is_empty() || Some(o) != acts_at;
+        !on_its_own
+            && acts_at.is_some()
+            && self
+                .states
+                .lock()
+                .unwrap()
+                .get(run_id)
+                .is_some_and(|st| st.read_outside.iter().any(other))
+    }
+
+    /// A call [`came_from_elsewhere`](Self::came_from_elsewhere): the person sees it first, whatever rule or earlier
+    /// yes would have answered, and the yes is for this call only.
+    async fn ask_after_outside(
+        &self,
+        run_id: &str,
+        tool: &str,
+        input: Value,
+    ) -> (Decision, Option<String>) {
+        let label = label_for(tool, &input) + READ_OUTSIDE;
+        let (d, unanswered, _) = self
+            .ask_kept(run_id, tool, input, label.clone(), Some(ONCE_OUTSIDE))
+            .await;
+        if let Some(st) = self
+            .states
+            .lock()
+            .unwrap()
+            .get_mut(run_id)
+            .filter(|_| d.allowed())
+        {
+            st.read_outside.clear();
+        }
+        (d, self.refused_why(run_id, &label, d, unanswered, false))
     }
 
     /// [`request_why`](Self::request_why)'s answer. `acts_at`: where the call acts outside this computer ([`outside`]).
@@ -5558,6 +5641,10 @@ impl ApprovalHub {
                     .await;
                 return (d, self.refused_why(run_id, &label, d, unanswered, false));
             }
+            // Outside content comes first for a send too: no send rule of either scope answers it then.
+            Some(Hold::Send) if self.came_from_elsewhere(run_id, acts_at) => {
+                return self.ask_after_outside(run_id, tool, input).await
+            }
             Some(Hold::Send) => return self.request_send(run_id, tool, input).await,
             None => {}
         }
@@ -5599,33 +5686,8 @@ impl ApprovalHub {
         // The run read content from somewhere else than this call acts (the web, or another connector), and that content
         // may have asked for the call: the person sees it first, whatever rule or earlier yes would have answered, and
         // the yes is for this call only. A Pilot on its own is unchanged, like Skip.
-        let on_its_own = !run.seat.remote() && self.run_on_its_own(run_id);
-        let from_elsewhere = |st: &RunState| {
-            let other = |o: &String| o.is_empty() || Some(o) != acts_at;
-            acts_at.is_some() && st.read_outside.iter().any(other)
-        };
-        if !on_its_own
-            && self
-                .states
-                .lock()
-                .unwrap()
-                .get(run_id)
-                .is_some_and(from_elsewhere)
-        {
-            let label = label_for(tool, &input) + READ_OUTSIDE;
-            let (d, unanswered, _) = self
-                .ask_kept(run_id, tool, input, label.clone(), Some(ONCE_OUTSIDE))
-                .await;
-            if let Some(st) = self
-                .states
-                .lock()
-                .unwrap()
-                .get_mut(run_id)
-                .filter(|_| d.allowed())
-            {
-                st.read_outside.clear();
-            }
-            return (d, self.refused_why(run_id, &label, d, unanswered, false));
+        if self.came_from_elsewhere(run_id, acts_at) {
+            return self.ask_after_outside(run_id, tool, input).await;
         }
         if class == Class::Control {
             let run = if governed_control && run.mode == Mode::Skip {
@@ -5691,12 +5753,18 @@ impl ApprovalHub {
         // A destructive command, an edit out of the folder and a path on another machine keep a rule for exactly that
         // call: the command whole, or the tool and the file it names.
         let exact = class == Class::Destructive || edit_escapes || network;
-        let key = if exact { exact_rule(tool, &input) } else { key };
+        // An exact call with no rule naming all it reads is answered by none, and its card covers that call only.
+        let exact_key = exact
+            .then(|| exact_rule(tool, &input, root.as_deref()))
+            .flatten();
+        let unkept = exact && exact_key.is_none();
+        let key = exact_key.unwrap_or(key);
         // A team workspace's cap below Skip is the admin's: no rule answers under it, whatever its scope.
         let capped = self.ws_capped(run_id);
         if run.seat == Seat::Attended
             && !secret
             && !capped
+            && !unkept
             && self.rule_answers(run_id, tool, &input, &key, exact)
         {
             return (Decision::Allow, None);
@@ -5729,6 +5797,8 @@ impl ApprovalHub {
             Some(ONCE_SECRET)
         } else if capped {
             Some(ONCE_CAPPED)
+        } else if unkept {
+            Some(ONCE_ASK)
         } else {
             None
         };

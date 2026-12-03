@@ -429,7 +429,9 @@ async fn an_always_allow_answer_saves_the_whole_command_the_card_showed() {
     let t = tokio::spawn(async move { h.request("chat", "Bash", cmd(card)).await });
     let q = asks.recv().await.unwrap();
     assert!(hub.respond(&q.id, Decision::AllowAlways));
-    assert_eq!(t.await.unwrap(), Decision::AllowAlways);
+    // Contract change (review of #128, item 3): the hub keeps the rule and the agent hears a plain Allow, never the
+    // CLI's own grant for the session, which Remove in Settings could not take back.
+    assert_eq!(t.await.unwrap(), Decision::Allow);
     assert_eq!(hub.always_rules(), vec![format!("Bash:{card}")]);
     drop(asks);
     assert!(answered(&hub, "Bash", card).await);
@@ -462,7 +464,9 @@ async fn an_always_allow_answer_is_never_asked_again_across_restarts() {
         let t = tokio::spawn(async move { h.request("ada-run", "Bash", cmd(card)).await });
         let q = asks.recv().await.unwrap();
         assert!(hub.respond(&q.id, Decision::AllowAlways));
-        assert_eq!(t.await.unwrap(), Decision::AllowAlways);
+        // Contract change (review of #128, item 3): the hub keeps the rule and the agent hears a plain Allow, never the
+        // CLI's own grant for the session, which Remove in Settings could not take back.
+        assert_eq!(t.await.unwrap(), Decision::Allow);
     }
     for _restart in 0..2 {
         let store = Store::open(&db).unwrap();
