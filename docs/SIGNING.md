@@ -12,7 +12,7 @@ The app (`crates/seq-shell/src/update.rs`) checks that signature against the pub
 reads the manifest, then checks the archive against the sha256 in those verified bytes. When a release does not verify,
 the check is refused: the Updates card says "Nova found an update it could not verify, so it was not downloaded.",
 offers nothing, and withdraws an update already downloaded and waiting for a restart. A start puts in place only an
-update a verifying build staged. A failing release tagged with a whole version before 0.2.3 (`FIRST_SIGNED`), published
+update the starting build would itself take: signed by a key it lists, and newer than it. A failing release tagged with a whole version before 0.2.3 (`FIRST_SIGNED`), published
 before signing began, is dropped without a word; any other tag on a failing release is refused.
 
 ## What is not
@@ -36,15 +36,18 @@ node scripts/release-key.mjs
 ```
 
 It makes an ed25519 key pair in memory, hands the private key to `/usr/bin/security` on its standard input as the login
-keychain item `nova-release-key` (account `nova`), and prints the public key. The private key is never a file, an
-argument, an environment variable or a line on the terminal. It refuses when the item exists, unless `--replace`.
+keychain item `nova-release-key` (account `nova`, its comment the public key), and prints the public key once the item
+carries it (read from the item's attributes, never its secret, so macOS asks nothing). The private key is never a file,
+an argument, an environment variable or a line on the terminal. It refuses when the item exists, unless `--replace`.
 
 The public key goes into `RELEASE_KEYS`. A build whose list is empty refuses every update, and the test
 `the_production_key_list_is_not_empty` fails until the key is there.
 
 `node scripts/release.mjs <version>` reads the key from the keychain (macOS asks once, the first time, whether
 `security` may use it), prints the version and every sha256 it is about to sign, signs, and refuses to go on when the
-app it just built would not verify that signature.
+app it just built would not verify that signature. A release is always tagged `v<version>`, its version three whole
+numbers without a leading zero (release.mjs refuses any other): a later `FIRST_SIGNED` makes history only of a tag of that
+form.
 
 ## Rotation, loss and leaks
 
@@ -63,4 +66,6 @@ two constants are all that moves.
   set `FIRST_SIGNED` to the next release's version, and say in its notes that it is installed with the installer; later
   releases update as before.
 - Leaked: rotate at once, the second release right after the first. Until an install takes the second, the leaked key
-  can still sign an update it accepts.
+  can still sign an update it accepts. Nearly every install has not taken the first by then: it is refused on every
+  check and offered nothing, and updates once with the installer, as after a lost key. Both releases' notes say so (the
+  rotation test walks this order too).
