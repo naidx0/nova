@@ -984,10 +984,18 @@ async fn a_thread_from_new_hands_off_when_the_picker_moves_its_agent() {
         (handed[1].state, handed[1].to.agent.as_str()),
         (State::Delivered, "claude")
     );
-    let last = prompts(&dir, "claude").pop().unwrap();
+    // A chat's turns also run the memory pass on Claude, beside the turns and in any order, so the turn's prompt is
+    // the one that carries handed text, not the last one.
+    let handed_in: Vec<String> = prompts(&dir, "claude")
+        .into_iter()
+        .filter(|p| p.contains("<handoff>"))
+        .collect();
+    assert_eq!(handed_in.len(), 1, "{handed_in:?}");
     assert!(
-        last.contains("<handoff>") && last.contains("explain bravo settings?"),
-        "{last}"
+        handed_in[0].contains("explain bravo settings?")
+            && handed_in[0].contains("now fix the charlie test"),
+        "{}",
+        handed_in[0]
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
