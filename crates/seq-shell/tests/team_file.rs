@@ -145,9 +145,10 @@ fn an_export_that_cannot_be_written_leaves_no_part() {
     let dir = Folder::new("export-unwritable");
     let path = dir.0.join("Studio.nova-team.json");
     std::fs::create_dir(&path).unwrap();
-    assert!(
-        api.team_export(&path, &dir.0).is_err(),
-        "a folder in the way"
+    assert_eq!(
+        api.team_export(&path, &dir.0),
+        Err(seq_shell::chat::TEAM_UNWRITTEN.to_string()),
+        "a folder in the way, said for a person"
     );
     assert_eq!(dir.names(), ["Studio.nova-team.json"], "the .part is gone");
 }
@@ -196,9 +197,12 @@ fn a_refused_file_says_the_cores_sentence_and_writes_nothing() {
             say::NOT_A_TEAM.to_string(),
         ),
     ];
-    // One byte over the limit (sparse): refused by its size.
-    let huge = dir.0.join("huge.nova-team.json");
-    std::fs::File::create(&huge)
+    // One byte over the limit, refused by its size before it is read: its first byte is not UTF-8, so a read would
+    // answer "not a team file" instead.
+    let huge = file("huge.nova-team.json", &[0xff]);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&huge)
         .unwrap()
         .set_len(teamfile::MAX_BYTES as u64 + 1)
         .unwrap();
@@ -242,4 +246,47 @@ fn import_writes_the_plan_it_is_handed_and_nothing_when_the_profile_changed() {
         Err(say::CHANGED.to_string())
     );
     assert_eq!(pilots(&api), now, "nothing written");
+}
+
+#[test]
+fn a_team_file_named_in_capitals_is_named_for_the_team() {
+    let api = api();
+    pilot(&api, "Scout");
+    let dir = Folder::new("export-capitals");
+    let path = dir.0.join("Studio.NOVA-TEAM.JSON");
+    api.team_export(&path, &dir.0).unwrap();
+    assert_eq!(
+        teamfile::read(&std::fs::read_to_string(&path).unwrap())
+            .unwrap()
+            .name,
+        "Studio"
+    );
+}
+
+/// A folder, and a named pipe no one writes to (opening one for reading waits for a writer): not a team file, at once.
+#[test]
+fn a_path_that_is_not_a_regular_file_is_not_a_team_file() {
+    let dir = Folder::new("not-a-file");
+    let mut paths = vec![dir.0.clone()];
+    #[cfg(unix)]
+    {
+        let fifo = dir.0.join("pipe.nova-team.json");
+        assert!(std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success());
+        paths.push(fifo);
+    }
+    for path in paths {
+        let home = dir.0.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(api().team_plan(&path, &home).map(|_| ()));
+        });
+        let got = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("it returns at once");
+        assert_eq!(got, Err(say::NOT_A_TEAM.to_string()));
+    }
 }

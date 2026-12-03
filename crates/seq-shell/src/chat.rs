@@ -114,6 +114,25 @@ fn auto_key(thread_id: i64) -> String {
 /// The last `pilots://status` sent, so a read that changed nothing is not sent again.
 static PILOTS: LazyLock<Mutex<PilotsWatch>> = LazyLock::new(Mutex::default);
 
+/// What Export team says when the file cannot be written where the person chose.
+pub const TEAM_UNWRITTEN: &str = "Nova could not write the team file there, so nothing was saved.";
+/// What Export team and Import team say when the profile's store cannot be reached.
+pub const TEAM_UNREACHABLE: &str =
+    "Nova could not reach your Pilots just now, so nothing was written.";
+
+/// A team file's text, read at most one byte past the limit.
+fn team_text(r: impl std::io::Read) -> Result<String, String> {
+    use std::io::Read;
+    let mut bytes = vec![];
+    r.take(teamfile::MAX_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| teamfile::say::NOT_A_TEAM.to_string())?;
+    if bytes.len() > teamfile::MAX_BYTES {
+        return Err(teamfile::say::TOO_BIG.into());
+    }
+    String::from_utf8(bytes).map_err(|_| teamfile::say::NOT_A_TEAM.to_string())
+}
+
 impl Api {
     /// The core's status, with what runs no side thread of its own (the sidebar must not keep saying Idle): a
     /// Pilot answering in a channel now, and one whose direct message runs, is working there.
@@ -200,17 +219,20 @@ impl Api {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let name = file.strip_suffix(teamfile::EXTENSION).unwrap_or(&file);
+        let name = match file.to_ascii_lowercase().ends_with(teamfile::EXTENSION) {
+            true => &file[..file.len() - teamfile::EXTENSION.len()],
+            false => &file,
+        };
         let text = self
             .store
             .lock()
-            .map_err(|e| e.to_string())?
+            .map_err(|_| TEAM_UNREACHABLE.to_string())?
             .team_export(name, Some(home))?;
         let part = path.with_file_name(format!("{file}.part"));
         let wrote = std::fs::write(&part, text).and_then(|()| std::fs::rename(&part, path));
-        wrote.map_err(|e| {
+        wrote.map_err(|_| {
             let _ = std::fs::remove_file(&part);
-            e.to_string()
+            TEAM_UNWRITTEN.to_string()
         })
     }
 
@@ -221,20 +243,24 @@ impl Api {
         path: &std::path::Path,
         home: &std::path::Path,
     ) -> Result<Plan, String> {
-        use std::io::Read;
-        let f = std::fs::File::open(path).map_err(|_| teamfile::say::NOT_A_TEAM.to_string())?;
-        if f.metadata().map_err(|e| e.to_string())?.len() > teamfile::MAX_BYTES as u64 {
+        let not_a_team = |_| teamfile::say::NOT_A_TEAM.to_string();
+        let mut open = std::fs::OpenOptions::new();
+        open.read(true);
+        // A named pipe opened for reading waits for a writer; opened without waiting, it is refused below.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::custom_flags(&mut open, libc::O_NONBLOCK);
+        let f = open.open(path).map_err(not_a_team)?;
+        let meta = f.metadata().map_err(not_a_team)?;
+        if !meta.is_file() {
+            return Err(teamfile::say::NOT_A_TEAM.into());
+        }
+        if meta.len() > teamfile::MAX_BYTES as u64 {
             return Err(teamfile::say::TOO_BIG.into());
         }
-        let mut bytes = vec![];
-        f.take(teamfile::MAX_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| e.to_string())?;
-        let text = String::from_utf8(bytes).map_err(|_| teamfile::say::NOT_A_TEAM.to_string())?;
-        let file = teamfile::read(&text)?;
+        let file = teamfile::read(&team_text(f)?)?;
         self.store
             .lock()
-            .map_err(|e| e.to_string())?
+            .map_err(|_| TEAM_UNREACHABLE.to_string())?
             .team_plan(&file, Some(home))
     }
 
@@ -247,7 +273,7 @@ impl Api {
     ) -> Result<Imported, String> {
         self.store
             .lock()
-            .map_err(|e| e.to_string())?
+            .map_err(|_| TEAM_UNREACHABLE.to_string())?
             .team_import(plan, Some(home), person)
     }
 
@@ -831,6 +857,18 @@ mod tests {
     use sequence_core::approval::{ApprovalHub, Mode};
     use sequence_core::Store;
     use std::path::PathBuf;
+
+    /// A file that grew past the limit after it was sized is cut by the read, maybe inside a character: still too big.
+    #[test]
+    fn a_read_past_the_limit_is_too_big_even_cut_inside_a_character() {
+        let mut bytes = vec![b'a'; teamfile::MAX_BYTES];
+        bytes.extend("\u{e9}".as_bytes());
+        assert_eq!(
+            team_text(&bytes[..]),
+            Err(teamfile::say::TOO_BIG.to_string())
+        );
+        assert_eq!(team_text(&b"{}"[..]), Ok("{}".to_string()), "control");
+    }
 
     #[derive(Default)]
     struct Heard(Mutex<Vec<(String, Value)>>);
