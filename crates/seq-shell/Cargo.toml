@@ -96,6 +96,8 @@ fs2 = "0.4"
 # Git triggers watch a repository's refs (src/gitwatch.rs); already in the tree (seq-usage).
 notify = "8.2"
 sha2 = "0.10"
+# A release manifest is installed only when Nova's release key signed it (src/update.rs); already in the tree (seq-peer).
+ed25519-dalek = { version = "3", default-features = false }
 # A linked computer's question: Unicode's own General_Category and Default_Ignorable (636); already in the tree (url).
 icu_properties = "2.3"
 unicode-segmentation = "1"
