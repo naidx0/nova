@@ -1258,7 +1258,7 @@ mod tests {
             by: By::Account,
             ..Linking::default()
         };
-        let mut out = Screen::default();
+        let out = Screen::default();
         let mut w = out.clone();
         let step = |a: &mut Account, l: &mut Linking, w: &mut Screen, typed: Option<&str>| {
             link_step(&mut a.m[0], l, typed.map(String::from), w, a.now).unwrap();
