@@ -1066,6 +1066,9 @@ impl Nova {
                         this.checked = None;
                         cx.notify();
                     }
+                    if ev.topic == "settings://changed" && ev.payload["key"] == "computer_icon" {
+                        crate::chat::obs::moved();
+                    }
                     if ev.topic == "settings://changed" && pages::settings::state::take_local_sidebar_echo(cx) {
                         return;
                     }
