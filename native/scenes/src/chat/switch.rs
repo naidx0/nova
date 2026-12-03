@@ -523,7 +523,10 @@ impl ThreadView {
             let at = s.context_handoffs(id).ok()?.into_iter().rfind(|r| r.run == run)?.msg_id;
             s.messages(id, at, 20).ok()?.into_iter().find(|m| m.role == "user" && m.kind == "text").map(|m| m.body)
         });
-        let Some(text) = text else { return };
+        let Some(stored) = text else { return };
+        // The stored message keeps the lines its send added for the agent: the words and the files go out as the first
+        // send sent them.
+        let (text, files) = super::refs::attached(&stored);
         // Stored before the send, so what the send hands over already leaves out the failed copy of the message.
         if !self.cannot_answer(&api, &text, cx) {
             if let Err(e) = api.store.lock().map_err(|e| e.to_string()).and_then(|s| s.context_handoff_again(id, &run).map_err(|e| e.to_string())) {
@@ -533,7 +536,7 @@ impl ThreadView {
         let draft = self.composer.read(cx).text(cx);
         let taken = take_attempt(&mut self.model.items, ix);
         let left = self.model.items.len();
-        self.real_send(text, vec![], cx);
+        self.real_send(text, files, cx);
         if self.model.items.len() > left {
             // Kept items went out of the list: the turn's end reads the whole thread again, not only its new rows.
             if let Some(r) = self.model.real.as_mut() {
