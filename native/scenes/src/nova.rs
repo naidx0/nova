@@ -1012,6 +1012,7 @@ impl Nova {
                 foundations::sidebar_menu::apply(&mut self.model, cx);
                 self.collapsed = folds(&self.model);
                 let bus = nova_data::bus(cx)?;
+                pages::settings::tell_joined(cx);
                 pages::settings::state::note_sidebar_follower(cx);
                 Some(cx.subscribe(&bus, |this: &mut Nova, _, ev: &nova_data::AppEvent, cx| {
                     if ev.topic == "thread://open" {
@@ -1052,6 +1053,9 @@ impl Nova {
                             }
                             return;
                         }
+                    }
+                    if ev.topic == "devices://changed" {
+                        pages::settings::tell_joined(cx);
                     }
                     if crate::real::moves_pilots(&ev.topic) {
                         pages::chat::pilots_moved(cx);

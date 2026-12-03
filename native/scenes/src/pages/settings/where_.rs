@@ -643,6 +643,27 @@ pub(super) fn act(api: &Arc<Api>, what: Action, cx: &mut App) {
     }
 }
 
+/// What this computer says once when the person's GitHub account linked another one to it.
+pub(crate) fn joined_line(name: &str) -> String {
+    format!("{name} linked through your GitHub account")
+}
+
+/// Says once each computer the person's GitHub account linked to this one, in a notice that waits to be read, with
+/// Remove. The app calls it at launch and on `devices://changed`.
+pub(crate) fn tell_joined(cx: &mut App) {
+    let Some(api) = nova_data::api(cx) else { return };
+    for j in api.devices_joined() {
+        let (key, a) = (j.key.clone(), api.clone());
+        let remove = move |_: &mut Window, cx: &mut App| {
+            if let Err(e) = a.devices_remove(key.clone()) {
+                overlays::toast(Toast::error(e), cx);
+            }
+        };
+        overlays::toast(Toast::info(joined_line(&j.name)).ttl(None).action("Remove", None, remove), cx);
+        let _ = api.devices_joined_seen(j.key);
+    }
+}
+
 fn show_code(api: &Arc<Api>, c: PairCode, server: bool, cx: &mut App) {
     let known = api.devices_list().map(|l| l.devices.into_iter().map(|d| d.key).collect()).unwrap_or_default();
     let stored = stored_devices(api).into_iter().map(|d| d.key);
@@ -2389,6 +2410,61 @@ mod devices_tests {
             spin("after removal", cx, &home, &mut [&mut laptop, &mut phone], &mut clock, |_| true);
         }
         assert_eq!(on_laptop, ["Laptop", "Studio"], "removed on every member");
+    }
+
+    /// When the person's GitHub account links another computer to this one, this computer says so once, wherever the
+    /// app is, in a notice that waits to be read; its Remove unlinks that computer. A later change to the list does not
+    /// say it again.
+    #[gpui::test]
+    fn a_computer_the_account_links_is_said_once_with_remove(cx: &mut TestAppContext) {
+        use nova_data::seq_shell::peers::github_link::{fake::FakeGitHub, fetch, store, Linker};
+        cx.executor().allow_parking();
+        let booted = nova_data::testing::boot_temp("settings-devices-joined");
+        cx.update(|cx| {
+            nova_kit::theme::init(cx);
+            nova_data::install(booted, cx);
+        });
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let net = MemNetwork::new();
+        let mut clock = nova_data::now_ms();
+        let home: Peers = Arc::new(PeersApp::on(machine(&net, "Studio", clock)));
+        let live = api.live.get().unwrap().clone();
+        assert!(live.peers.set(home.clone()).is_ok());
+        spawn_pump(live, home.clone());
+        let mut desk = machine(&net, "Desk PC", clock);
+        let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::Home, nova_shell::Chrome::Mac));
+        cx.run_until_parked();
+        let said = joined_line("Desk PC");
+        let told = |cx: &mut VisualTestContext| cx.update(|_, cx| overlays::layer(cx).read(cx).toast_texts()).iter().filter(|t| t.as_ref() == said).count();
+        let gh = FakeGitHub::new(&[("tok_studio", "octo"), ("tok_desk", "octo")]);
+        let (mut on_home, mut on_desk) = (Linker::default(), Linker::default());
+        for _ in 0..2000 {
+            if told(cx) > 0 {
+                break;
+            }
+            clock += 500;
+            let mut r = fetch(&gh, "tok_studio").unwrap();
+            if home.with(|m| on_home.step(m, &mut r.board, clock)).unwrap() {
+                store(&gh, "tok_studio", &mut r).unwrap();
+            }
+            let mut r = fetch(&gh, "tok_desk").unwrap();
+            if on_desk.step(&mut desk, &mut r.board, clock).unwrap() {
+                store(&gh, "tok_desk", &mut r).unwrap();
+            }
+            desk.pump(clock).unwrap();
+            home.with(|m| m.pump(nova_data::now_ms())).unwrap();
+            cx.run_until_parked();
+        }
+        assert_eq!(told(cx), 1, "the account linked the desk PC: said");
+        assert!(api.devices_joined().is_empty(), "and only once");
+        home.with(|m| m.pump(nova_data::now_ms())).unwrap();
+        cx.update(|_, cx| nova_data::bus(cx).unwrap().update(cx, |_, cx| cx.emit(AppEvent { topic: "devices://changed".into(), payload: json!({}) })));
+        cx.run_until_parked();
+        assert_eq!(told(cx), 1, "a later change does not say it again");
+        let remove = (0..64).map(|i| &*Box::leak(format!("toast-{i}-action").into_boxed_str())).find(|s| cx.debug_bounds(s).is_some()).expect("Remove");
+        click(cx, remove);
+        let desk_key = desk.key().to_hex();
+        assert!(api.devices_list().unwrap().devices.iter().all(|d| d.key != desk_key), "Remove unlinked it");
     }
 
     /// `m` pumped on its own thread (the async preview and join wait on it) until stopped; the machine comes back.

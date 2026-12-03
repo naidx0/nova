@@ -76,6 +76,7 @@ use super::Page;
 pub use ui::{glyph, PAGE_INSET};
 pub use account::{import_all, import_new, import_report, import_words, importable, IMPORT_LINE_H, SAMPLE_IMPORT};
 pub use system::SYNC_NOTE;
+pub(crate) use where_::tell_joined;
 
 /// New Pilot, as the card over the current screen (Home, Settings: the route stays).
 pub use describe_body::stage as stage_describe;
