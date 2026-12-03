@@ -298,42 +298,147 @@ impl Store {
                 member,
                 agents,
             } => {
-                let mine: Option<(String, String, String)> = self
-                    .conn
-                    .query_row(
-                        "SELECT project, role, state FROM project_invites WHERE code=?1",
-                        [&invite.code],
-                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                    )
-                    .optional()?;
-                let Some((project, role, state)) = mine else {
-                    return Err(MemberError::NoSuchInvite);
+                // Judged by the stored invite only, read and changed in one transaction: its state, its expiry (the
+                // accept's copy of the invite says what its sender wrote), its project and its role.
+                self.expire_invites(now())?;
+                self.conn.execute_batch("BEGIN IMMEDIATE")?;
+                let run = || -> R<()> {
+                    let mine: Option<(String, String, String, String)> = self
+                        .conn
+                        .query_row(
+                            "SELECT project, role, state, invited_by FROM project_invites WHERE code=?1",
+                            [&invite.code],
+                            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                        )
+                        .optional()?;
+                    let Some((project, role, state, invited_by)) = mine else {
+                        return Err(MemberError::NoSuchInvite);
+                    };
+                    if state != "pending" {
+                        return Err(MemberError::InviteClosed(state));
+                    }
+                    if project != member.project || role != member.role.as_str() {
+                        return Err(MemberError::NotAllowed(
+                            "the accept does not match the invite".into(),
+                        ));
+                    }
+                    let at = now();
+                    let n = self.conn.execute(
+                        "UPDATE project_invites SET state='accepted', accepted_by=?2, decided_at=?3
+                         WHERE code=?1 AND state='pending' AND expires_at>?3",
+                        params![invite.code, member.member_id, at],
+                    )?;
+                    if n == 0 {
+                        return Err(MemberError::InviteClosed("expired".into()));
+                    }
+                    self.conn.execute(
+                        "INSERT OR IGNORE INTO project_members(project,member_id,name,role,invited_by,joined_at) VALUES(?1,?2,?3,?4,?5,?6)",
+                        params![project, member.member_id, member.name, role, invited_by, at],
+                    )?;
+                    if member.role >= Role::Member {
+                        for a in agents {
+                            self.share_agent(&project, &member.member_id, a)?;
+                        }
+                    }
+                    Ok(())
                 };
-                if state != "pending" || invite.expires_at <= now() {
-                    return Err(MemberError::InviteClosed(state));
-                }
-                if project != member.project || role != member.role.as_str() {
-                    return Err(MemberError::NotAllowed(
-                        "the accept does not match the invite".into(),
-                    ));
-                }
-                let at = now();
-                self.conn.execute(
-                    "UPDATE project_invites SET state='accepted', accepted_by=?2, decided_at=?3 WHERE code=?1",
-                    params![invite.code, member.member_id, at],
-                )?;
-                self.conn.execute(
-                    "INSERT OR IGNORE INTO project_members(project,member_id,name,role,invited_by,joined_at) VALUES(?1,?2,?3,?4,?5,?6)",
-                    params![project, member.member_id, member.name, role, invite.invited_by, at],
-                )?;
-                if member.role >= Role::Member {
-                    for a in agents {
-                        self.share_agent(&project, &member.member_id, a)?;
+                match run() {
+                    Ok(()) => self.conn.execute_batch("COMMIT")?,
+                    Err(e) => {
+                        let _ = self.conn.execute_batch("ROLLBACK");
+                        return Err(e);
                     }
                 }
                 let _ = self.note_contact(&member.member_id);
                 Ok(())
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::members::Loopback;
+
+    /// Ana's store with one pending invite for Kim to `launch`; the invite as Ana made it.
+    fn issued() -> (Store, Invite) {
+        let s = Store::memory_db().unwrap();
+        s.ensure_owner("launch", "ana", "Ana").unwrap();
+        let inv = s
+            .invite(&Loopback::default(), "launch", "ana", "kim", Role::Member)
+            .unwrap();
+        (s, inv)
+    }
+
+    /// Kim's answer as it arrives: the invite as Kim's side holds it (`expires_at` is whatever the sender wrote).
+    fn accept(inv: &Invite, who: &str, expires_at: i64) -> Envelope {
+        let member = Member {
+            project: inv.project.clone(),
+            member_id: who.into(),
+            name: who.into(),
+            role: inv.role,
+            invited_by: Some(inv.invited_by.clone()),
+            joined_at: now(),
+        };
+        let invite = Invite {
+            expires_at,
+            ..inv.clone()
+        };
+        Envelope::Accept {
+            invite,
+            member,
+            agents: vec![],
+        }
+    }
+
+    fn set_expiry(s: &Store, code: &str, at: i64) {
+        s.conn
+            .execute(
+                "UPDATE project_invites SET expires_at=?2 WHERE code=?1",
+                params![code, at],
+            )
+            .unwrap();
+    }
+
+    /// An accept counts only against the invite this store holds: its expiry, not the one the accept carries.
+    #[test]
+    fn an_accept_is_judged_by_the_stored_invite_not_by_what_it_says() {
+        let (s, inv) = issued();
+        set_expiry(&s, &inv.code, now() - 1);
+        let far = now() + 365 * 24 * 3600 * 1000;
+        assert!(
+            matches!(
+                s.apply_envelope(&accept(&inv, "kim", far)),
+                Err(MemberError::InviteClosed(_))
+            ),
+            "an expired invite is closed, whatever the accept says"
+        );
+        assert!(s.member("launch", "kim").unwrap().is_none());
+
+        let (s, inv) = issued();
+        s.apply_envelope(&accept(&inv, "kim", now() - 1)).unwrap();
+        assert!(
+            s.member("launch", "kim").unwrap().is_some(),
+            "an open invite joins, whatever the accept says about its expiry"
+        );
+    }
+
+    /// One accept per code: a second, from anyone, changes nothing.
+    #[test]
+    fn a_second_accept_for_one_code_changes_nothing() {
+        let (s, inv) = issued();
+        s.apply_envelope(&accept(&inv, "kim", inv.expires_at))
+            .unwrap();
+        assert!(matches!(
+            s.apply_envelope(&accept(&inv, "zed", inv.expires_at)),
+            Err(MemberError::InviteClosed(_))
+        ));
+        assert!(s.member("launch", "zed").unwrap().is_none());
+        assert_eq!(
+            s.invites("launch").unwrap()[0].accepted_by.as_deref(),
+            Some("kim")
+        );
+        assert_eq!(s.members("launch").unwrap().len(), 2);
     }
 }
