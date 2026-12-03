@@ -25,6 +25,20 @@ test("the app is given a neutral computer name, never this one's", () => {
   fs.rmSync(base, { recursive: true, force: true });
 });
 
+test("the world runs the fake ACP agent as Gemini CLI, signed in by an empty marker, so the picker can hand a thread to it", () => {
+  const base = tmp("acp");
+  const run = { world: path.join(base, "world"), evidence: path.join(base, "evidence") };
+  const script = path.join(base, "script.txt");
+  fs.writeFileSync(script, "quit\n");
+  vn.makeWorld(run, { env: [] }, script);
+  const bin = path.join(run.world, "bin", process.platform === "win32" ? "gemini.cmd" : "gemini");
+  assert.ok(fs.existsSync(bin), "gemini is on the world's PATH");
+  const target = process.platform === "win32" ? fs.readFileSync(bin, "utf8") : fs.readlinkSync(bin);
+  assert.match(target, /fake-acp/, "and it is the fake ACP agent");
+  assert.equal(fs.readFileSync(path.join(run.world, "home", ".gemini", "oauth_creds.json"), "utf8"), "", "signed in by the file's existence, no token in it");
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
 test("evidence that names this computer is caught, in any case and any text file", () => {
   assert.ok(vn.realNames().some((n) => n.toLowerCase() === host.toLowerCase()), "this computer's host name is one of its real names");
   const dir = tmp("evidence");

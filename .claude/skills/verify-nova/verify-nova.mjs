@@ -31,6 +31,8 @@ const FAKES = path.join(REPO, "tests", "fixtures", "fake-bins");
 // [command, server file]: on the run's PATH, so Add MCP server can name them (fake-gmail-mcp: a made-up mailbox).
 const FAKE_SERVERS = [["fake-gmail-mcp", "gmail.mjs"]];
 const CLIS = ["claude", "codex"];
+// [command, fake, the file whose existence reads as signed in]: an ACP agent the picker offers (Gemini CLI).
+const ACP = [["gemini", "fake-acp", "oauth_creds.json"]];
 // The words a run's chat answers with while the fakes in this checkout have no shot mode (FAKE_SHOT): their default
 // answer echoes the whole prompt and the fake's config folder, which no screenshot should show.
 const NEUTRAL_REPLY = "Done. The header now stays put when the page scrolls, and the tests pass.";
@@ -145,10 +147,15 @@ export function makeWorld(run, o, script) {
   if (!o.firstRun) fs.writeFileSync(path.join(world, "data", "ui-settings.json"), '{"onboarded":true}');
   const py = python();
   if (!py) die("no python on PATH: the fake agent CLIs are Python scripts");
-  for (const c of CLIS) {
-    const fake = path.join(FAKES, `fake-${c}`);
+  const link = (c, fake) => {
     if (WIN) fs.writeFileSync(path.join(world, "bin", `${c}.cmd`), `@echo off\r\n"${py}" "${fake}" %*\r\n`);
     else fs.symlinkSync(fake, path.join(world, "bin", c));
+  };
+  for (const c of CLIS) link(c, path.join(FAKES, `fake-${c}`));
+  for (const [c, fake, marker] of ACP) {
+    link(c, path.join(FAKES, fake));
+    fs.mkdirSync(path.join(world, "home", `.${c}`), { recursive: true });
+    fs.writeFileSync(path.join(world, "home", `.${c}`, marker), "");
   }
   // The fake MCP servers a journey adds on Tools by command name (tests/fixtures/fake-mcp), run by this node.
   for (const [name, file] of FAKE_SERVERS) {
