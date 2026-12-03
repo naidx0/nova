@@ -911,17 +911,44 @@ fn codex_item(item: &Value) -> Option<AgentEvent> {
                 None => Value::Null,
             };
             let (label, target) = mcp_call_phrase(&s(item, "server"), &s(item, "tool"), &args);
-            let failed =
-                s(item, "status") == "failed" || item.get("error").is_some_and(|e| !e.is_null());
+            let failed = s(item, "status") == "failed"
+                || item.get("error").is_some_and(|e| !e.is_null())
+                || item.pointer("/result/isError") == Some(&Value::Bool(true));
             let kind = mcp_call_kind(&s(item, "server"), &s(item, "tool"));
             let mut ev = step(kind, &label, target);
-            if let (true, AgentEvent::Step { status, .. }) = (failed, &mut ev) {
+            if let (true, AgentEvent::Step { status, detail, .. }) = (failed, &mut ev) {
                 *status = StepStatus::Failed;
+                *detail = Some(first_error_line(&codex_mcp_said(item)));
             }
             Some(ev)
         }
         _ => None,
     }
+}
+
+/// What a Codex MCP call's item says about how it ended: its error (an object's `message`, or words), else its
+/// result's text (MCP content blocks, or words).
+fn codex_mcp_said(item: &Value) -> String {
+    let words = |v: Option<&Value>| {
+        v.and_then(Value::as_str)
+            .filter(|w| !w.trim().is_empty())
+            .map(str::to_string)
+    };
+    let error = item.get("error");
+    let result = item.get("result");
+    let content = || {
+        let blocks = result?.get("content")?.as_array()?;
+        let text: Vec<&str> = blocks
+            .iter()
+            .filter_map(|b| b.get("text")?.as_str())
+            .collect();
+        (!text.is_empty()).then(|| text.join("\n"))
+    };
+    words(error.and_then(|e| e.get("message")))
+        .or_else(|| words(error))
+        .or_else(content)
+        .or_else(|| words(result))
+        .unwrap_or_default()
 }
 
 /// An agent's call about its shared chat: who is there, or a change to the chat's task board.
@@ -1227,6 +1254,77 @@ pub fn mcp_tool_label(server: &str, tool: &str) -> String {
     } else {
         format!("{phrase} in {server}")
     }
+}
+
+/// The first line of a failed tool's output that says something, without Claude's `<tool_use_error>` wrapper and past
+/// a bare "Exit code 1" when a reason follows; "failed" when there is none. It is plain text ([`plain_text`]): the words
+/// come from a server or a command.
+pub fn first_error_line(text: &str) -> String {
+    let text = plain_text(text);
+    let lines: Vec<&str> = text
+        .lines()
+        .map(|l| {
+            l.trim()
+                .trim_start_matches("<tool_use_error>")
+                .trim_end_matches("</tool_use_error>")
+                .trim()
+        })
+        .filter(|l| !l.is_empty())
+        .collect();
+    let bare_exit = |l: &&str| {
+        l.strip_prefix("Exit code ")
+            .is_some_and(|n| n.chars().all(|c| c.is_ascii_digit() || c == '-'))
+    };
+    let line = lines
+        .iter()
+        .find(|l| !bare_exit(l))
+        .or(lines.first())
+        .copied();
+    match line {
+        Some(l) if l.chars().count() <= 160 => l.to_string(),
+        Some(l) => format!("{}...", l.chars().take(160).collect::<String>()),
+        None => "failed".into(),
+    }
+}
+
+/// `text` without what a terminal or a renderer would act on: escape sequences (CSI, OSC and two-character ones),
+/// bidirectional controls and every other control character but a line break; a tab reads as a space.
+fn plain_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut it = text.chars().peekable();
+    while let Some(c) = it.next() {
+        match c {
+            '\u{1b}' => match it.next() {
+                // CSI: parameters and intermediates, then one final byte.
+                Some('[') => {
+                    for c in it.by_ref() {
+                        if ('@'..='~').contains(&c) {
+                            break;
+                        }
+                    }
+                }
+                // OSC: to a bell or a string terminator (ESC \\).
+                Some(']') => {
+                    while let Some(c) = it.next() {
+                        if c == '\u{7}' || (c == '\u{1b}' && it.next_if_eq(&'\\').is_some()) {
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            },
+            '\t' => out.push(' '),
+            '\n' => out.push('\n'),
+            '\u{200e}'
+            | '\u{200f}'
+            | '\u{061c}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}' => {}
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// A `browser_*` harness call as a sentence: "Opened" plus the address, "Clicked on the page", "Pressed" plus the key.
@@ -1686,6 +1784,77 @@ mod tests {
         assert!(!line.contains("switch_to"), "{line}");
         assert_eq!(AgentEvent::parse_line(&line), none);
     }
+    /// A Codex MCP call that failed says why in its first line, as Claude's and ACP's do, so a Web search call the
+    /// credits stopped can be marked: from `error.message`, `error` as words, or the result's text. A call Codex reports
+    /// completed whose result is `isError` failed too.
+    #[test]
+    fn a_failed_codex_mcp_call_carries_its_first_line() {
+        let words =
+            "Firecrawl's free credits are used up until January 1. So this search did not run.";
+        let parse = |item: &Value| {
+            let line = json!({"method": "item/completed", "params": {"item": item}}).to_string();
+            match AgentEvent::parse_line(&line) {
+                AgentEvent::Step { status, detail, .. } => (status, detail),
+                e => panic!("{e:?}"),
+            }
+        };
+        let with = |extra: Value| {
+            let mut item = json!({"type": "mcpToolCall", "id": "m1", "server": "seqc_web_search",
+                "tool": "firecrawl_search", "arguments": {"query": "q"}});
+            for (k, v) in extra.as_object().unwrap() {
+                item[k] = v.clone();
+            }
+            item
+        };
+        let said = |t: &str| json!({"content": [{"type": "text", "text": t}]});
+        let mut stopped = said(words);
+        stopped["isError"] = json!(true);
+        for item in [
+            with(json!({"status": "failed", "error": {"message": words}})),
+            with(json!({"status": "failed", "error": words})),
+            with(json!({"status": "failed", "result": said(words)})),
+            with(json!({"status": "completed", "result": stopped.clone()})),
+            // An empty message is no words: the result's text says why.
+            with(json!({"status": "failed", "error": {"message": ""}, "result": stopped})),
+        ] {
+            assert_eq!(
+                parse(&item),
+                (StepStatus::Failed, Some(first_error_line(words))),
+                "{item}"
+            );
+        }
+        let through = with(json!({"status": "completed", "result": said("three results")}));
+        assert_eq!(
+            parse(&through),
+            (StepStatus::Done, None),
+            "control: a call that went through"
+        );
+    }
+
+    /// A server's words reach the step's detail as plain text: an escape sequence, a bidirectional override and any
+    /// other control character are dropped, a tab reads as a space. Control: words with none are unchanged.
+    #[test]
+    fn a_failed_tools_first_line_carries_no_control_characters() {
+        let plain = "Firecrawl's free credits are used up until January 1.";
+        assert_eq!(first_error_line(plain), plain, "control");
+        for (raw, want) in [
+            (
+                "\u{1b}[31mOut of credits\u{1b}[0m now",
+                "Out of credits now",
+            ),
+            (
+                "\u{1b}]8;;https://x.test\u{7}link\u{1b}]8;;\u{7} here",
+                "link here",
+            ),
+            ("pay \u{202e}moc.live\u{202c} now", "pay moc.live now"),
+            ("a\u{2066}b\u{2069}c\u{200f}d", "abcd"),
+            ("bell\u{7}\u{0}\u{8}s", "bells"),
+            ("tab\there", "tab here"),
+        ] {
+            assert_eq!(first_error_line(raw), want, "{raw:?}");
+        }
+    }
+
     #[test]
     fn codex_harness_tool_calls_read_as_what_they_did() {
         let item = |tool: &str, args: &str, status: &str| {

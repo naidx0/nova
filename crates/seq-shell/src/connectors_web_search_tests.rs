@@ -116,7 +116,7 @@ fn browser(auth_url: &str) {
 
 fn row(s: &Store, v: &MemStore) -> CatalogRow {
     let all = s.connectors().unwrap();
-    catalog_from(&all, &In(v), &[], "", false)
+    catalog_from(&all, &super::limits(s, &all), &In(v), &[], "", false)
         .unwrap()
         .into_iter()
         .find(|r| r.known.id == ID)
@@ -291,67 +291,75 @@ async fn firecrawl_mcp(answer: fn(&str) -> (u16, Value)) -> (String, Seen) {
     tokio::spawn(async move {
         loop {
             let (mut s, _) = l.accept().await.unwrap();
-            let (mut buf, mut n) = (vec![0u8; 65536], 0);
-            let (head, body) = loop {
-                let k = s.read(&mut buf[n..]).await.unwrap_or(0);
-                assert!(k > 0, "the request ended early");
-                n += k;
-                let text = String::from_utf8_lossy(&buf[..n]).to_string();
-                let Some((head, body)) = text.split_once("\r\n\r\n") else {
-                    continue;
-                };
-                let head = head.to_ascii_lowercase();
-                let len = head
-                    .lines()
-                    .find_map(|l| l.strip_prefix("content-length:")?.trim().parse().ok());
-                if body.len() >= len.unwrap_or(0) {
-                    break (head, body.to_string());
-                }
-            };
-            let auth = head
-                .lines()
-                .find_map(|l| l.strip_prefix("authorization:"))
-                .unwrap_or("")
-                .trim()
-                .to_string();
-            let v: Value = crate::json_from_str(&body).unwrap();
-            s2.lock().unwrap().push((auth, v.clone()));
-            let (status, r) = match v["method"].as_str() {
-                Some("tools/list") => {
-                    let mut names: Vec<String> = LISTED.iter().map(|t| t.to_string()).collect();
-                    names.extend(
-                        [
-                            "firecrawl_map",
-                            "firecrawl_crawl",
-                            "firecrawl_extract",
-                            "interact",
-                        ]
-                        .map(String::from),
-                    );
-                    names.extend((names.len()..34).map(|i| format!("firecrawl_tool_{i}")));
-                    let tools: Vec<Value> = names
-                        .iter()
-                        .map(|n| {
-                            json!({"name": n, "inputSchema": {"type": "object"},
-                        "annotations": {"readOnlyHint": true}})
-                        })
-                        .collect();
-                    (
-                        200,
-                        json!({"jsonrpc": "2.0", "id": v["id"], "result": {"tools": tools}}),
-                    )
-                }
-                _ => {
-                    let (st, mut r) = answer(v["params"]["name"].as_str().unwrap_or_default());
-                    if r.get("id").is_none() {
-                        r["id"] = v["id"].clone();
+            let s2 = s2.clone();
+            // Each connection on its own task: an answer held back holds back no other call.
+            tokio::spawn(async move {
+                let (mut buf, mut n) = (vec![0u8; 65536], 0);
+                let (head, body) = loop {
+                    let k = s.read(&mut buf[n..]).await.unwrap_or(0);
+                    assert!(k > 0, "the request ended early");
+                    n += k;
+                    let text = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                        continue;
+                    };
+                    let head = head.to_ascii_lowercase();
+                    let len = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-length:")?.trim().parse().ok());
+                    if body.len() >= len.unwrap_or(0) {
+                        break (head, body.to_string());
                     }
-                    (st, r)
-                }
-            };
-            let r = r.to_string();
-            let out = format!("HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{r}", r.len());
-            let _ = s.write_all(out.as_bytes()).await;
+                };
+                let auth = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("authorization:"))
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let v: Value = crate::json_from_str(&body).unwrap();
+                s2.lock().unwrap().push((auth, v.clone()));
+                let (status, r) = match v["method"].as_str() {
+                    Some("tools/list") => {
+                        let mut names: Vec<String> = LISTED.iter().map(|t| t.to_string()).collect();
+                        names.extend(
+                            [
+                                "firecrawl_map",
+                                "firecrawl_crawl",
+                                "firecrawl_extract",
+                                "interact",
+                            ]
+                            .map(String::from),
+                        );
+                        names.extend((names.len()..34).map(|i| format!("firecrawl_tool_{i}")));
+                        let tools: Vec<Value> = names
+                            .iter()
+                            .map(|n| {
+                                json!({"name": n, "inputSchema": {"type": "object"},
+                        "annotations": {"readOnlyHint": true}})
+                            })
+                            .collect();
+                        (
+                            200,
+                            json!({"jsonrpc": "2.0", "id": v["id"], "result": {"tools": tools}}),
+                        )
+                    }
+                    _ => {
+                        // Off the runtime's workers: an answer held back blocks no task of the call's.
+                        let name = v["params"]["name"].as_str().unwrap_or_default().to_string();
+                        let (st, mut r) = tokio::task::spawn_blocking(move || answer(&name))
+                            .await
+                            .unwrap();
+                        if r.get("id").is_none() {
+                            r["id"] = v["id"].clone();
+                        }
+                        (st, r)
+                    }
+                };
+                let r = r.to_string();
+                let out = format!("HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{r}", r.len());
+                let _ = s.write_all(out.as_bytes()).await;
+            });
         }
     });
     (url, seen)
@@ -393,7 +401,8 @@ async fn a_server_listing_34_tools_shows_three_counts_three_and_a_fourth_is_neve
     let headers = || header_secrets(&*v, &c);
     let none = |_| async { None };
     let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
-    let got = http_call(
+    let got = http_call_in(
+        Some(&store),
         &c,
         "s1",
         list,
@@ -448,7 +457,8 @@ async fn a_server_listing_34_tools_shows_three_counts_three_and_a_fourth_is_neve
     let d2 = denied.clone();
     let deny = move |_| async move { *d2.lock().unwrap() += 1 };
     let before = seen.lock().unwrap().len();
-    let got = http_call(
+    let got = http_call_in(
+        Some(&store),
         &c,
         "s1",
         call(2, "firecrawl_map"),
@@ -472,7 +482,8 @@ async fn a_server_listing_34_tools_shows_three_counts_three_and_a_fourth_is_neve
         *a3.lock().unwrap() += 1;
         true
     };
-    let got = http_call(
+    let got = http_call_in(
+        Some(&store),
         &c,
         "s1",
         call(3, "firecrawl_search"),
@@ -538,7 +549,8 @@ async fn out_of_credits_and_rate_limits_read_as_our_words_once_and_the_run_goes_
             "Firecrawl's free credits are used up until ",
         ),
     ] {
-        let got = http_call(
+        let got = http_call_in(
+            Some(&store),
             &c,
             "s2",
             call(i, tool),
@@ -591,7 +603,15 @@ async fn a_planted_key_is_in_no_argument_file_or_log_line() {
     let config = cx::claude_config(r#"{"mcpServers":{}}"#, std::slice::from_ref(&l));
     let row_json = crate::json_to_string(&s.connector(CONNECTOR).unwrap().unwrap()).unwrap();
     let catalog = crate::json_to_string(
-        &catalog_from(&s.connectors().unwrap(), &In(&v), &[], "", false).unwrap(),
+        &catalog_from(
+            &s.connectors().unwrap(),
+            &Limits::default(),
+            &In(&v),
+            &[],
+            "",
+            false,
+        )
+        .unwrap(),
     )
     .unwrap();
     for (what, text) in [
@@ -624,7 +644,8 @@ async fn a_planted_key_is_in_no_argument_file_or_log_line() {
     at.url = url.clone();
     at.grants = cx::Scope::ALL.into_iter().collect();
     let headers = || header_secrets(&*v, &at);
-    let got = http_call(
+    let got = http_call_in(
+        None,
         &at,
         "s3",
         call(1, "firecrawl_search"),
@@ -861,7 +882,8 @@ async fn out_of_credits_holds_through_try_again_and_goes_with_a_call_that_went_t
     let none = |_| async { None };
     let words = cx::limit_words(cx::Limit::Credits, SystemTime::now());
     let search = |i| call(i, "firecrawl_search");
-    let got = http_call(
+    let got = http_call_in(
+        Some(&store),
         &c,
         "s4",
         search(1),
@@ -891,7 +913,8 @@ async fn out_of_credits_holds_through_try_again_and_goes_with_a_call_that_went_t
     assert_eq!(listed.unwrap().len(), 3, "the listing answered");
     broken(&words);
     let all = lock(&store).connectors().unwrap();
-    let ours = agent_servers(&all, &In(&v), &[], PROVIDERS[0]).unwrap();
+    let held = super::limits(&lock(&store), &all);
+    let ours = agent_servers(&all, &held, &In(&v), &[], PROVIDERS[0]).unwrap();
     let ours = ours
         .iter()
         .find(|a| a.connector.as_deref() == Some(CONNECTOR))
@@ -902,7 +925,8 @@ async fn out_of_credits_holds_through_try_again_and_goes_with_a_call_that_went_t
         "Agents > Tools agrees"
     );
 
-    let got = http_call(
+    let got = http_call_in(
+        Some(&store),
         &c,
         "s4",
         call(2, "firecrawl_scrape"),
@@ -920,7 +944,8 @@ async fn out_of_credits_holds_through_try_again_and_goes_with_a_call_that_went_t
         "a call went through"
     );
 
-    http_call(
+    http_call_in(
+        Some(&store),
         &c,
         "s4",
         search(3),
@@ -971,7 +996,8 @@ async fn a_failed_call_that_is_not_a_limit_neither_sets_nor_clears_out_of_credit
         (r.state, r.why)
     };
     let send = |i, tool| {
-        http_call(
+        http_call_in(
+            Some(&store),
             &c,
             "s5",
             call(i, tool),
@@ -1038,20 +1064,28 @@ fn the_row_says_until_january_1_and_lets_go_at_january_1_utc() {
     let jan1 = 1_798_761_600; // 2027-01-01 00:00:00 UTC
     let mid_december = 1_797_335_999; // 2026-12-15 11:59:59 UTC
     let id = "c-web_search-clock";
-    lock(&SPENT).insert(id.into(), (cx::Limit::Credits, at(mid_december)));
+    let held: Limits = [(id.to_string(), (cx::Limit::Credits, at(mid_december)))].into();
     let words = "Firecrawl's free credits are used up until January 1.";
     assert_eq!(
-        spent_why_at(id, at(mid_december + 3600)).as_deref(),
+        spent_why_at(&held, id, at(mid_december + 3600)).as_deref(),
         Some(words),
         "mid December"
     );
     assert_eq!(
-        spent_why_at(id, at(jan1 - 60)).as_deref(),
+        spent_why_at(&held, id, at(jan1 - 60)).as_deref(),
         Some(words),
         "December 31 23:59 UTC"
     );
-    assert_eq!(spent_why_at(id, at(jan1)), None, "January 1 00:00 UTC");
-    lock(&SPENT).remove(id);
+    assert_eq!(
+        spent_why_at(&held, id, at(jan1)),
+        None,
+        "January 1 00:00 UTC"
+    );
+}
+
+/// Why row `c` cannot search at `now`, as store `s` keeps it.
+fn why_at(s: &Store, c: &Connector, now: SystemTime) -> Option<String> {
+    spent_why_at(&super::limits(s, std::slice::from_ref(c)), &c.id, now)
 }
 
 /// A rate limit met while the month's credits are used up never hides them: a minute on, the row still says until when.
@@ -1059,32 +1093,138 @@ fn the_row_says_until_january_1_and_lets_go_at_january_1_utc() {
 fn a_rate_limit_never_replaces_credits_that_still_hold() {
     let at = |s: u64| UNIX_EPOCH + Duration::from_secs(s);
     let mid_december = 1_797_335_999; // 2026-12-15 11:59:59 UTC
-    let mut c = row_at("https://mcp.firecrawl.dev/v2/mcp");
-    c.id = "c-web_search-rate-over-credits".into();
-    spent(&c, cx::Limit::Credits, at(mid_december));
-    spent(&c, cx::Limit::Rate, at(mid_december + 5));
+    let s = Store::memory_db().unwrap();
+    let c = row_at("https://mcp.firecrawl.dev/v2/mcp");
+    spent(&s, &c, cx::Limit::Credits, at(mid_december));
+    spent(&s, &c, cx::Limit::Rate, at(mid_december + 5));
     let words = cx::limit_words(cx::Limit::Credits, at(mid_december));
     assert_eq!(
-        spent_why_at(&c.id, at(mid_december + 66)),
+        why_at(&s, &c, at(mid_december + 66)),
         Some(words),
         "61 s after the rate limit"
     );
     // Control: a rate limit with no credits behind it lapses after its minute.
-    let mut d = c.clone();
-    d.id = "c-web_search-rate-alone".into();
-    spent(&d, cx::Limit::Rate, at(mid_december + 5));
+    let s = Store::memory_db().unwrap();
+    spent(&s, &c, cx::Limit::Rate, at(mid_december + 5));
     assert!(
-        spent_why_at(&d.id, at(mid_december + 6)).is_some(),
+        why_at(&s, &c, at(mid_december + 6)).is_some(),
         "the minute holds"
     );
-    assert_eq!(
-        spent_why_at(&d.id, at(mid_december + 66)),
-        None,
-        "and lapses"
-    );
-    lock(&SPENT).remove(&c.id);
-    lock(&SPENT).remove(&d.id);
+    assert_eq!(why_at(&s, &c, at(mid_december + 66)), None, "and lapses");
 }
+
+/// Set once a search has run out of credits: the scrape held back until then answers.
+static SEARCHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Search runs out of credits; scrape answers a page, but only once a search has run out.
+fn credits_on_search_and_a_scrape_held_back(tool: &str) -> (u16, Value) {
+    if tool == "firecrawl_scrape" {
+        while !SEARCHED.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        return ok_result(tool);
+    }
+    credits_on_search(tool)
+}
+
+/// SHOULD 3: through the real call path, a scrape sent before a search ran out of credits, whose answer lands after,
+/// says nothing about them now; a scrape sent after they ran out that goes through clears them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_call_sent_before_the_credits_ran_out_does_not_clear_them() {
+    let (url, seen) = firecrawl_mcp(credits_on_search_and_a_scrape_held_back).await;
+    let (store, v, c) = at_loopback(&url);
+    let send = |session: &'static str, i: u32, tool: &'static str| {
+        let (store, v, c) = (store.clone(), v.clone(), c.clone());
+        async move {
+            http_call_in(
+                Some(&store),
+                &c,
+                session,
+                call(i, tool),
+                |_| async { true },
+                |_| async {},
+                || header_secrets(&*v, &c),
+                |_| async { None },
+            )
+            .await
+            .unwrap()
+        }
+    };
+    let scrape = tokio::spawn(send("s-held", 1, "firecrawl_scrape"));
+    // The scrape has reached the server (it was sent) before the search runs.
+    while !lock(&seen)
+        .iter()
+        .any(|(_, v)| v["params"]["name"] == "firecrawl_scrape")
+    {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let got = send("s-search", 2, "firecrawl_search").await;
+    let words = cx::limit_words(cx::Limit::Credits, SystemTime::now());
+    assert!(text(&got[0]).starts_with(&words), "{}", text(&got[0]));
+    SEARCHED.store(true, Ordering::SeqCst);
+    let got = scrape.await.unwrap();
+    assert!(
+        text(&got[0]).contains("a page"),
+        "the held scrape went through"
+    );
+    assert_eq!(
+        row(&lock(&store), &v).why.as_deref(),
+        Some(words.as_str()),
+        "a call sent before they ran out"
+    );
+    let got = send("s-search", 3, "firecrawl_scrape").await;
+    assert!(text(&got[0]).contains("a page"));
+    assert_eq!(
+        row(&lock(&store), &v).why,
+        None,
+        "control: a call sent after they ran out went through"
+    );
+}
+
+/// Out of credits in `store`, as kept.
+fn kept(store: &Mutex<Store>) -> Option<String> {
+    lock(store).kv(&kept_key(CONNECTOR)).unwrap()
+}
+
+/// Out of credits outlives a restart (the store keeps it; memory holds nothing) until the month turns, UTC, which ends
+/// it without any call; the app's start lets go of what the month ended. A rate limit is kept too, and lapses in its
+/// minute.
+#[test]
+fn out_of_credits_outlives_a_restart_until_the_month_turns() {
+    let at = |s: u64| UNIX_EPOCH + Duration::from_secs(s);
+    let (mid_december, jan1) = (1_797_335_999, 1_798_761_600);
+    let (store, _v, c) = at_loopback("http://127.0.0.1:9/mcp");
+    spent(&lock(&store), &c, cx::Limit::Credits, at(mid_december));
+    let words = Some(cx::limit_words(cx::Limit::Credits, at(mid_december)));
+    assert_eq!(
+        why_at(&lock(&store), &c, at(mid_december + 3600)),
+        words,
+        "after a restart"
+    );
+    assert_eq!(
+        why_at(&lock(&store), &c, at(jan1)),
+        None,
+        "the month turned"
+    );
+    sweep(&lock(&store), at(mid_december + 3600));
+    assert!(kept(&store).is_some(), "control: what still holds stays");
+    sweep(&lock(&store), at(jan1));
+    assert_eq!(
+        kept(&store),
+        None,
+        "the start lets go of what the month ended"
+    );
+    spent(&lock(&store), &c, cx::Limit::Rate, at(jan1));
+    assert!(why_at(&lock(&store), &c, at(jan1 + 59)).is_some());
+    assert_eq!(
+        why_at(&lock(&store), &c, at(jan1 + 60)),
+        None,
+        "a rate limit lapses"
+    );
+}
+
+/// One way out of credits ends, on the row in `store`.
+type Ends = fn(&Arc<Mutex<Store>>, &MemStore);
 
 struct Heard(Mutex<Vec<String>>);
 impl crate::Events for Heard {
@@ -1099,11 +1239,14 @@ fn a_limit_met_or_lifted_tells_the_page() {
     let heard = Arc::new(Heard(Mutex::default()));
     let events: Arc<dyn crate::Events> = heard.clone();
     *lock(&TELL) = Some(Arc::downgrade(&events));
-    let c = row_at("https://mcp.firecrawl.dev/v2/mcp");
-    spent(&c, cx::Limit::Credits, SystemTime::now());
-    spent(&c, cx::Limit::Credits, SystemTime::now());
-    forget_spent(&c.id);
-    forget_spent(&c.id);
+    let (s, c) = (
+        Store::memory_db().unwrap(),
+        row_at("https://mcp.firecrawl.dev/v2/mcp"),
+    );
+    spent(&s, &c, cx::Limit::Credits, SystemTime::now());
+    spent(&s, &c, cx::Limit::Credits, SystemTime::now());
+    forget_spent(&s, &c.id);
+    forget_spent(&s, &c.id);
     assert_eq!(
         *heard.0.lock().unwrap(),
         ["connectors://changed", "connectors://changed"],
@@ -1147,7 +1290,8 @@ async fn a_page_about_credits_or_a_page_that_answered_429_is_not_a_limit() {
         (1, "firecrawl_scrape", "credit-cards"),
         (2, "firecrawl_search", "Too many requests"),
     ] {
-        let got = http_call(
+        let got = http_call_in(
+            Some(&store),
             &c,
             "s5",
             call(i, tool),
@@ -1176,9 +1320,10 @@ fn string_id(_: &str) -> (u16, Value) {
 #[tokio::test]
 async fn a_limit_answered_under_the_calls_id_as_a_string_is_still_read() {
     let (url, _) = firecrawl_mcp(string_id).await;
-    let (_store, v, c) = at_loopback(&url);
+    let (store, v, c) = at_loopback(&url);
     let headers = || header_secrets(&*v, &c);
-    let got = http_call(
+    let got = http_call_in(
+        Some(&store),
         &c,
         "s6",
         call(7, "firecrawl_search"),
@@ -1237,7 +1382,7 @@ fn a_row_stored_with_34_tools_counts_and_shows_three_before_its_next_probe() {
     c.checked_at = Some(1);
     s.put_connector(&c).unwrap();
     let rows = s.connectors().unwrap();
-    let servers = agent_servers(&rows, &In(&v), &[], PROVIDERS[0]).unwrap();
+    let servers = agent_servers(&rows, &Limits::default(), &In(&v), &[], PROVIDERS[0]).unwrap();
     let ours = servers
         .iter()
         .find(|a| a.connector.as_deref() == Some(CONNECTOR))
@@ -1260,4 +1405,258 @@ fn holds_key(v: &MemStore) -> bool {
             .unwrap_or_default();
         got.windows(KEY.len()).any(|w| w == KEY.as_bytes())
     })
+}
+
+/// A store on a file of the test's own, with the Web search row connected by key: a second connection (the UI's
+/// read-only reader, the page's) can read what the writer committed.
+fn file_store(
+    tag: &str,
+) -> (
+    std::path::PathBuf,
+    Arc<Mutex<Store>>,
+    Arc<MemStore>,
+    Connector,
+) {
+    let dir = std::env::temp_dir().join(format!("nova-web-search-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = Store::open(dir.join("store.db")).unwrap();
+    let v = Arc::new(MemStore::default());
+    let mut c = connect(&s, &In(&v), ID, Some(KEY), PROVIDERS).unwrap();
+    c.grants = cx::Scope::ALL.into_iter().collect();
+    s.put_connector(&c).unwrap();
+    (dir, Arc::new(Mutex::new(s)), v, c)
+}
+
+/// The app on `store` as both shells make it: an Api with its run engine (data and home in `dir`), telling `events`.
+fn app_with_engine(
+    dir: &std::path::Path,
+    store: Arc<Mutex<Store>>,
+    events: Arc<dyn crate::Events>,
+) -> Arc<Api> {
+    let (hub, _) = sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Ask);
+    let api = Arc::new(Api {
+        store: store.clone(),
+        trace_db_path: Some(dir.join("store.db")),
+        hub: hub.clone(),
+        socket: dir.join("approvals.sock"),
+        runs: Arc::default(),
+        events: events.clone(),
+        live: Default::default(),
+    });
+    let live = crate::live::Live::new_in(
+        store,
+        hub,
+        api.runs.clone(),
+        dir.join("approvals.sock"),
+        dir.join("seqd-not-built"),
+        events,
+        dir.join("data"),
+        dir.join("home"),
+        Box::new(Vec::new),
+    );
+    let _ = api.live.set(live);
+    api
+}
+
+/// MUST 1a: out of credits met in a session that never opened Tools or a provider page is kept: the app's store is
+/// known from the moment the app starts its background work (`services::start`), not from the first read of Tools.
+#[tokio::test(flavor = "multi_thread")]
+async fn out_of_credits_met_before_anything_read_tools_is_kept() {
+    let (url, _) = firecrawl_mcp(credits_on_search).await;
+    let (dir, store, v, mut c) = file_store("met-first");
+    c.url = url;
+    lock(&store).put_connector(&c).unwrap();
+    let app = app_with_engine(&dir, store.clone(), Arc::new(crate::NoEvents));
+    crate::services::start(app.live.get().unwrap().clone(), &dir, false);
+    let headers = || header_secrets(&*v, &c);
+    let got = http_call(
+        &c,
+        "s-a",
+        call(1, "firecrawl_search"),
+        |_| async { true },
+        |_| async {},
+        headers,
+        |_| async { None },
+    )
+    .await
+    .unwrap();
+    assert!(
+        text(&got[0]).starts_with("Firecrawl's free credits"),
+        "{}",
+        text(&got[0])
+    );
+    assert!(kept(&store).is_some(), "kept with no read of Tools");
+}
+
+/// A limit the last session left in `store`, as it keeps it: credits used up at `at`.
+fn left_by_last_session(store: &Mutex<Store>, at: SystemTime) {
+    let ms = at.duration_since(UNIX_EPOCH).unwrap().as_millis();
+    lock(store)
+        .set_kv(&kept_key(CONNECTOR), &format!("credits {ms}"))
+        .unwrap();
+}
+
+/// MUST 1b and SHOULD 3: after a restart (nothing in memory), each way out of credits ends clears what the last session
+/// kept, through the real path (the sign-in's own commit, a new key, Remove), at once; a later read of Tools shows no
+/// limit.
+#[test]
+fn after_a_restart_a_sign_in_a_new_key_or_remove_clears_what_was_kept() {
+    let ways: [(&str, Ends); 3] = [
+        ("a sign-in", |store, v| {
+            let f = Firecrawl::default();
+            let open = |url: &str| {
+                browser(url);
+                Ok(())
+            };
+            sign_in(
+                store,
+                v,
+                &f,
+                CONNECTOR,
+                Duration::from_secs(10),
+                open,
+                &|_| {},
+            )
+            .unwrap();
+        }),
+        ("a new key", |store, v| {
+            connect(
+                &lock(store),
+                &In(v),
+                ID,
+                Some("fc-ANOTHER0123456789"),
+                PROVIDERS,
+            )
+            .unwrap();
+        }),
+        ("removing the row", |store, v| {
+            remove(&lock(store), &In(v), CONNECTOR).unwrap();
+        }),
+    ];
+    for (way, end) in ways {
+        let (s, v) = (Store::memory_db().unwrap(), Arc::new(MemStore::default()));
+        let key = (way != "a sign-in").then_some(KEY);
+        connect(&s, &In(&v), ID, key, PROVIDERS).unwrap();
+        let store = Arc::new(Mutex::new(s));
+        left_by_last_session(&store, SystemTime::now());
+        assert!(
+            kept(&store).is_some(),
+            "{way}: control, the last session kept it"
+        );
+        end(&store, &v);
+        assert_eq!(kept(&store), None, "{way} clears what was kept, at once");
+        if way != "removing the row" {
+            assert_eq!(
+                row(&lock(&store), &v).why,
+                None,
+                "{way}: Tools shows no limit"
+            );
+        }
+    }
+}
+
+/// What the page reads when it hears `connectors://changed`: whether out of credits is still kept, on a connection of
+/// its own to the store's file.
+struct Page(Mutex<Store>, Mutex<Vec<bool>>);
+impl crate::Events for Page {
+    fn emit(&self, topic: &str, _: Value) {
+        if topic == "connectors://changed" {
+            let still = lock(&self.0).kv(&kept_key(CONNECTOR)).unwrap().is_some();
+            lock(&self.1).push(still);
+        }
+    }
+}
+
+/// MUST 1c: a clear deletes what was kept before the page is told, so the read the page makes when told (and every
+/// read after) finds it cleared. The clear runs under the store lock, as a new key does, so a write left for later
+/// could only land after the page read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_clear_is_written_before_the_page_hears_of_it() {
+    let (url, _) = firecrawl_mcp(credits_on_search).await;
+    let (dir, store, v, mut c) = file_store("clear-order");
+    c.url = url;
+    lock(&store).put_connector(&c).unwrap();
+    let page = Arc::new(Page(
+        Mutex::new(Store::open_read_only(dir.join("store.db")).unwrap()),
+        Mutex::default(),
+    ));
+    let app = app_with_engine(&dir, store.clone(), page.clone());
+    crate::services::start(app.live.get().unwrap().clone(), &dir, false);
+    listen(&app);
+    let headers = || header_secrets(&*v, &c);
+    http_call(
+        &c,
+        "s-c",
+        call(1, "firecrawl_search"),
+        |_| async { true },
+        |_| async {},
+        headers,
+        |_| async { None },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        *lock(&page.1),
+        [true],
+        "control: the page heard the limit met"
+    );
+    connect(
+        &lock(&store),
+        &In(&v),
+        ID,
+        Some("fc-ANOTHER0123456789"),
+        PROVIDERS,
+    )
+    .unwrap();
+    assert_eq!(
+        *lock(&page.1),
+        [true, false],
+        "told after the clear was written"
+    );
+    listen(&app);
+    assert_eq!(row(&lock(&store), &v).why, None, "a later read of Tools");
+    assert_eq!(kept(&store), None);
+}
+
+/// MUST 1d: a provider page's Tools answers while a run holds the writer store: it reads through the UI's own
+/// connection and takes no lock of the writer's. Control: a read through the writer waits for it.
+#[test]
+fn agent_tools_answers_while_a_run_holds_the_writer_store() {
+    let dir = std::env::temp_dir().join(format!("nova-web-search-busy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = Arc::new(Mutex::new(Store::open(dir.join("store.db")).unwrap()));
+    let app = app_with_engine(&dir, store.clone(), Arc::new(crate::NoEvents));
+    let _ = app.ui_store();
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let holder = {
+        let store = store.clone();
+        std::thread::spawn(move || {
+            let _held = lock(&store);
+            held_tx.send(()).unwrap();
+            let _ = done_rx.recv();
+        })
+    };
+    held_rx.recv().unwrap();
+    let ask = |f: fn(&Api) -> bool| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let app = app.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(f(&app));
+        });
+        rx.recv_timeout(Duration::from_secs(3))
+    };
+    assert!(
+        ask(|a| a.connectors_list(None).is_ok()).is_err(),
+        "control: a read through the writer waits"
+    );
+    assert_eq!(
+        ask(|a| a.agent_tools(PROVIDERS[0].into()).is_ok()),
+        Ok(true),
+        "the provider page's Tools answers"
+    );
+    done_tx.send(()).unwrap();
+    holder.join().unwrap();
 }
