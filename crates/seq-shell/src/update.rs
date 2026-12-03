@@ -1533,7 +1533,7 @@ mod tests {
         let (good, a, s) = signed_feed("withdraw", "9.0.0");
         let d = good.parent().unwrap();
         let g = ("v9.0.0", vec![(MANIFEST, good.clone())]);
-        let feed = list(d, &[g.clone()]);
+        let feed = list(d, std::slice::from_ref(&g));
         let (r, data) = (newer(&feed, "0.2.0").unwrap().unwrap(), d.join("data"));
         let p = download(&r, &data, &mut |_, _| {}).unwrap();
         stage(&data, &p).unwrap();
@@ -1668,7 +1668,7 @@ mod tests {
         let (sum, size) = (sha(&read(archive)), read(archive).len());
         let dir = d.join(format!("feed-{seed}"));
         std::fs::create_dir_all(&dir).unwrap();
-        let one = next(&mut s) % 5 == 0;
+        let one = next(&mut s).is_multiple_of(5);
         let versions = [
             "0.2.1", "0.2.2", "0.2.3", "0.2.9", "0.3.0", "0.3.1", "0.4.0", "1.0.0",
         ];
