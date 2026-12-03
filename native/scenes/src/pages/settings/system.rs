@@ -555,11 +555,13 @@ fn always_rules_list(api: Option<std::sync::Arc<nova_data::Api>>, cx: &mut App) 
                     .child(div().flex_1())
                     .child(div().ml(u(nova_kit::units::sp_6)).flex_none().child(whom))
                     .child(div().ml(u(nova_kit::units::sp_6)).flex_none().child(remove));
+                // Inset like the page's other rows ([`super::ui::ROW_PAD`] each side), its rule under it too.
                 div()
                     .debug_selector(move || sel.clone())
+                    .px(u(super::ui::ROW_PAD))
                     .child(line)
                     .child(well)
-                    .child(div().w_full().h(u(super::ui::TABLE_RULE_H)).bg(t.hairline))
+                    .when(i + 1 < n, |d| d.child(div().w_full().h(u(super::ui::TABLE_RULE_H)).bg(t.hairline)))
             }
         };
         list = list.child(item);
@@ -812,6 +814,9 @@ mod allow_tests {
         assert!(cx.debug_bounds("rule-for-0:Ada").is_some(), "Ada's rule says Ada");
         assert!(cx.debug_bounds("rule-for-1:Every Pilot").is_some(), "the other says Every Pilot");
         assert!(cx.debug_bounds("rule-command:rm -rf build").is_some(), "and what it allows");
+        // A command's row is inset like the page's other rows: its title, whom and well never touch the card's sides.
+        let (item, cmd) = (cx.debug_bounds("rule-grants:This exact command: rm -rf build").expect("the row"), cx.debug_bounds("rule-command:rm -rf build").unwrap());
+        assert!(cmd.left() - item.left() >= nova_kit::units::u(super::super::ui::ROW_PAD + super::COMMAND_WELL_X), "the well sits a row's inset in: {item:?} {cmd:?}");
         let hub = api.hub.clone();
         hub.set_run_mode("ada-run", Mode::Ask);
         hub.set_run_pilot_id("ada-run", "ada", "Ada");
