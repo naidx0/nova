@@ -40,8 +40,8 @@ pub const WATCHES_MAX: usize = 64;
 pub const TOO_MANY: &str = "This computer is already watched as much as it can be.";
 /// What a question is told when the computer it went to left the circle before its answer.
 pub const NOT_A_MEMBER: &str = "That is not one of your computers.";
-/// Watches this end stopped itself that it still knows of: a push for one on its way is not answered.
-const LET_GO_MAX: usize = 256;
+/// Stops that did not go (their link was down) this end still sends when the link comes back.
+const UNSENT_MAX: usize = 256;
 
 /// One frame on the channel (JSON inside the sealed envelope).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -176,8 +176,8 @@ pub struct Endpoint {
     served: HashSet<(KeyId, u64)>,
     /// Watches this computer holds on others: its id and the computer watched.
     watching: HashMap<u64, KeyId>,
-    /// The newest watches this computer stopped itself, by id.
-    let_go: VecDeque<u64>,
+    /// The newest stops of this computer's watches that did not go: each goes when its link comes back.
+    unsent: VecDeque<(KeyId, u64)>,
     notes: VecDeque<Note>,
 }
 
@@ -199,6 +199,7 @@ impl Endpoint {
     pub fn restarted(&self) -> Self {
         Self {
             next: self.next,
+            unsent: self.unsent.clone(),
             ..Self::default()
         }
     }
@@ -302,16 +303,18 @@ impl Endpoint {
         send(t, host, &Frame::Ack { id, cursor })
     }
 
-    /// Stop this computer's watch `id`; nothing more of it is taken.
+    /// Stop this computer's watch `id`; nothing more of it is taken. A stop that does not go now goes when the link to
+    /// the computer watched comes back.
     pub fn unwatch(&mut self, t: &mut dyn Transport, id: u64) {
         self.pending.remove(&id);
         self.done.remove(&id);
         if let Some(host) = self.watching.remove(&id) {
-            let _ = send(t, host, &Frame::Unwatch { id });
-            if self.let_go.len() >= LET_GO_MAX {
-                self.let_go.pop_front();
+            if send(t, host, &Frame::Unwatch { id }).is_err() {
+                if self.unsent.len() >= UNSENT_MAX {
+                    self.unsent.pop_front();
+                }
+                self.unsent.push_back((host, id));
             }
-            self.let_go.push_back(id);
         }
     }
 
@@ -387,15 +390,31 @@ impl Endpoint {
 
     /// Read what arrived: answer the calls of the computers in `members` (the device circle, this one left out) from
     /// `serve`, refuse every other caller before any method runs, and file the replies of members to this computer's
-    /// questions. A watch asked by a member, a member watcher's cursor or stop, an item or end of this computer's own
-    /// watch from the member it is on, and a link change are filed for the app ([`Endpoint::notes`]); anything else of
-    /// a watch is dropped, and a member feeding a watch this end does not hold is told it is over. Watches either way
-    /// with a computer no longer in `members` end here, and questions to it fail.
+    /// questions. A watch asked by a member, a member watcher's cursor or stop, an item of this computer's own watch
+    /// once answered or its end from the member it is on, and a link change are filed for the app ([`Endpoint::notes`]);
+    /// anything else of a watch is dropped, and a member feeding a watch this end does not hold is told it is over. A
+    /// link that comes back takes the stops that did not go. Watches either way with a computer no longer in `members`
+    /// end here, and questions to it fail.
     pub fn pump(&mut self, t: &mut dyn Transport, serve: &dyn Serve, members: &[KeyId]) {
         while let Some(r) = t.try_recv() {
             let (from, bytes) = match r {
                 Received::Frame { from, bytes } => (from, bytes),
                 Received::Link(e) => {
+                    let back = match &e {
+                        LinkEvent::PeerUp(k) => Some(Some(*k)),
+                        LinkEvent::Up => Some(None),
+                        _ => None,
+                    };
+                    if let Some(k) = back {
+                        let unsent = std::mem::take(&mut self.unsent);
+                        for (host, id) in unsent {
+                            let due = k.is_none_or(|k| k == host);
+                            if due && send(t, host, &Frame::Unwatch { id }).is_ok() {
+                                continue;
+                            }
+                            self.unsent.push_back((host, id));
+                        }
+                    }
                     self.notes.push_back(Note::Link(e));
                     continue;
                 }
@@ -477,14 +496,18 @@ impl Endpoint {
                 }
                 Frame::Push { id, item } => {
                     let member = members.contains(&from);
-                    if member && self.watching.get(&id) == Some(&from) {
+                    let held = self.watching.get(&id) == Some(&from);
+                    // An item counts only once its watch is answered: before that, the computer asked may still feed an
+                    // older watch under the same id (this end restarted, its ids from 1 again) until the watch gets
+                    // there and replaces it.
+                    if member && held && !self.pending.contains_key(&id) {
                         self.notes.push_back(Note::Pushed { id, item });
                         continue;
                     }
                     self.stats.dropped += 1;
-                    // A member feeding a watch this end does not hold (it restarted, and the watch went with no word):
-                    // told it is over, so it stops. A watch this end stopped itself was told so already.
-                    if member && !self.let_go.contains(&id) {
+                    // A member feeding a watch this end does not hold (this end restarted, or its stop did not get
+                    // there): told it is over, so it stops.
+                    if member && !held {
                         let _ = send(t, from, &Frame::Unwatch { id });
                     }
                 }
@@ -1116,5 +1139,78 @@ mod tests {
             a.serves(kb, theirs),
             "and the studio's watch is still served"
         );
+    }
+
+    /// The watcher asks a watch under an id the computer asked still feeds an older watch under (the watcher restarted,
+    /// its ids from 1 again), and an item of that older watch gets here before the answer: it is not taken, and nothing
+    /// goes back (the new watch is not stopped). Control: once the watch is answered, its item is taken.
+    #[test]
+    fn an_item_for_a_watch_not_yet_answered_is_not_taken() {
+        let hub = MemHub::new(64);
+        let (ka, kb) = (key(1), key(2));
+        let (mut ta, mut tb) = (hub.connect(ka), hub.connect(kb));
+        let (mut a, mut b, none) = (Endpoint::new(), Endpoint::new(), Echo::default());
+        let id = a.watch(&mut ta, kb, "thread_watch", json!({})).unwrap();
+        let old = Frame::Push {
+            id,
+            item: json!("an older watch's"),
+        };
+        send(&mut tb, ka, &old).unwrap();
+        a.pump(&mut ta, &none, &[kb]);
+        let pushed = |notes: Vec<Note>| -> Vec<Note> {
+            (notes.into_iter())
+                .filter(|n| matches!(n, Note::Pushed { .. }))
+                .collect()
+        };
+        assert_eq!(pushed(a.notes()), vec![], "nothing taken before the answer");
+        b.pump(&mut tb, &none, &[ka]);
+        assert!(
+            !b.notes()
+                .iter()
+                .any(|n| matches!(n, Note::Unwatched { .. })),
+            "and the new watch is not stopped"
+        );
+
+        b.start(&mut tb, ka, id, Ok(json!({}))).unwrap();
+        b.push(&mut tb, ka, id, json!("its own")).unwrap();
+        a.pump(&mut ta, &none, &[kb]);
+        assert_eq!(a.take(id), Some(Answer::Value(json!({}))));
+        assert_eq!(
+            pushed(a.notes()),
+            vec![Note::Pushed {
+                id,
+                item: json!("its own")
+            }],
+            "control: once answered, its item is taken"
+        );
+    }
+
+    /// The watcher stops a watch while the link to the computer watched is down, so the stop does not go: it goes when
+    /// the link comes back, and the watch is served no more. Control: until then, it is served.
+    #[test]
+    fn a_stop_that_did_not_go_goes_when_the_link_comes_back() {
+        let hub = MemHub::new(64);
+        let (ka, kb) = (key(1), key(2));
+        let (mut ta, mut tb) = (hub.connect(ka), hub.connect(kb));
+        let (mut a, mut b, none) = (Endpoint::new(), Endpoint::new(), Echo::default());
+        let id = a.watch(&mut ta, kb, "thread_watch", json!({})).unwrap();
+        b.pump(&mut tb, &none, &[ka]);
+        b.start(&mut tb, ka, id, Ok(json!({}))).unwrap();
+        a.pump(&mut ta, &none, &[kb]);
+        assert_eq!(a.take(id), Some(Answer::Value(json!({}))));
+
+        hub.disconnect(kb);
+        a.unwatch(&mut ta, id);
+        a.pump(&mut ta, &none, &[kb]);
+        let mut tb = hub.connect(kb);
+        b.pump(&mut tb, &none, &[ka]);
+        assert!(b.serves(ka, id), "control: served while the stop is away");
+        a.pump(&mut ta, &none, &[kb]);
+        b.pump(&mut tb, &none, &[ka]);
+        assert!(
+            b.notes().contains(&Note::Unwatched { from: ka, id }),
+            "the stop got there once the link came back"
+        );
+        assert!(!b.serves(ka, id));
     }
 }
