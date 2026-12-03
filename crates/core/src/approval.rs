@@ -12341,3 +12341,54 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
         }
     }
 }
+
+/// The mode a profile that never chose starts on (`router::AgentSettings::default`) loosens only the person's own runs:
+/// a run someone else asked for, a run nobody is at and a workspace's ceiling keep what they had.
+#[cfg(test)]
+mod never_chose_pins {
+    use super::*;
+
+    fn rm() -> Value {
+        json!({ "command": "rm -rf build" })
+    }
+
+    async fn asks(hub: &Arc<ApprovalHub>, rx: &mut mpsc::UnboundedReceiver<ApprovalRequest>, run: &str) -> bool {
+        let h = hub.clone();
+        let r = run.to_string();
+        let t = tokio::spawn(async move { h.request(&r, "Bash", rm()).await });
+        let asked = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv()).await;
+        let asked = match asked {
+            Ok(Some(q)) => {
+                hub.respond(&q.id, Decision::Deny);
+                true
+            }
+            _ => false,
+        };
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), t).await;
+        asked
+    }
+
+    #[tokio::test]
+    async fn the_default_keeps_every_floor_for_runs_that_are_not_the_persons_own() {
+        let default = crate::router::AgentSettings::default().permission;
+        let (hub, mut rx) = ApprovalHub::new(default);
+        hub.set_run_peer("friend", default);
+        assert!(asks(&hub, &mut rx, "friend").await, "a friend's prompt still asks before a delete");
+        hub.set_run_device("desk", default, 1, Some("Desk PC"));
+        assert!(asks(&hub, &mut rx, "desk").await, "another computer's ask still asks before a delete");
+        hub.set_run_held_with_mode("nobody", 50, default);
+        let held = hub.request("nobody", "Bash", rm()).await;
+        assert_eq!(held, Decision::Deny, "a run nobody is at never deletes on its own");
+        hub.set_run_declining("bot", default);
+        assert_eq!(hub.request("bot", "Bash", rm()).await, Decision::Deny, "a bot's run never deletes");
+        let capped = crate::workspace_policy::WorkspacePolicy { highest_mode: Mode::Ask, ..Default::default() };
+        hub.set_run_mode("team", default);
+        hub.set_run_workspace_policy("team", &capped);
+        assert_eq!(hub.run_mode("team"), Mode::Ask, "a workspace ceiling still caps");
+        // Control: the person's own attended run in Full access runs it with no card (the held run's queued question
+        // is drained first).
+        while rx.try_recv().is_ok() {}
+        hub.set_run_mode("own", Mode::Skip);
+        assert!(!asks(&hub, &mut rx, "own").await, "control: the person's own Full access run is not asked");
+    }
+}
