@@ -250,8 +250,9 @@ async fn a_thread_running_on_another_computer_streams_here_from_the_start_and_fr
     .await;
 }
 
-/// The link to the studio drops mid-turn: the laptop's window ends the live turn and reads the studio's thread as off,
-/// never as running. The link comes back: the window shows the turn again, what it missed once, and the thread runs.
+/// The link to the studio drops mid-turn: the laptop's window keeps what the live turn showed and reads the studio's
+/// thread as off, never as running. The link comes back: the window shows the turn again, what it missed once, and the
+/// thread runs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_dropped_link_reads_as_off_and_coming_back_shows_what_was_missed_once() {
     let net = MemNetwork::new();
@@ -287,7 +288,11 @@ async fn a_dropped_link_reads_as_off_and_coming_back_shows_what_was_missed_once(
         here.live_status(lc).as_deref() == Some(OFF)
     })
     .await;
-    assert!(lw.ended(lc), "the live turn ends on screen");
+    // Contract change: the live turn used to end on screen here, and the window read the thread again from the store,
+    // which has none of a reply still being written: the thread went blank. What it showed stays now, and the window
+    // says that computer is off.
+    assert!(!lw.ended(lc), "what the live turn showed stays on screen");
+    assert_eq!(lw.text(lc), "Reading ", "its words too");
     assert!(lw.told(LIVE_EVENT) > lives, "the window is told");
     tx.send(text("the form.")).await.unwrap();
     until(
@@ -874,12 +879,22 @@ async fn two_runs_going_in_one_thread_both_show_again_when_the_link_comes_back()
     })
     .await;
     let both = |s: &str| s.contains("Ada says ") && s.contains("Bo says ");
+    studio.store.lock().unwrap().set_status(t, "running").unwrap();
     (live.keep_member_event(t, "run-ada", "mate:ada", &text("Ada says "))).unwrap();
     (live.keep_member_event(t, "run-bo", "mate:bo", &text("Bo says "))).unwrap();
     until("control: both runs show", || both(&lw.text(lc))).await;
+    until("control: the laptop reads the thread as running", || {
+        here.live_status(lc).as_deref() == Some("running")
+    })
+    .await;
 
     net.cut(laptop.key, studio.key);
-    until("the live turns end on screen", || lw.ended(lc)).await;
+    // Contract change: the live turns used to end on screen here. What they showed stays now.
+    until("the laptop reads the thread as off", || {
+        here.live_status(lc).as_deref() == Some(OFF)
+    })
+    .await;
+    assert!(!lw.ended(lc), "what both runs showed stays on screen");
     let heard = lw.of(lc).len();
     assert!(net.mend(laptop.key, studio.key));
     until("back, the window shows both runs so far again", || {
