@@ -2693,9 +2693,11 @@ the day they come back, the first of the next month, UTC: "Firecrawl's free cred
 `_meta.connector` the row's id and none of the server's text; nothing is retried. The row, and the agent's `agent_tools`
 server, read `broken` with those words until a call goes through (a reply that is not an error result; an error result of
 another kind neither sets nor clears it), a new key or sign-in lands, or the limit lapses (a rate limit after a minute,
-credits when the month turns, UTC); listing tools (Try again) clears nothing, and a change sends `connectors://changed`.
-Out of credits, the Tools row offers Sign in and a key under Advanced, not Try again; a failed step whose first line is
-that sentence (`connectors::credits_used_up`) opens Tools.
+credits when the month turns, UTC; a rate limit never replaces credits that still hold); listing tools (Try again)
+clears nothing, and a change sends `connectors://changed`. Out of credits, the Tools row offers Sign in and a key under
+Advanced, not Try again. A failed step that is a call of the Web search connector (`connectors::web_search_step`: its
+kind and label, never its output) and whose first line starts with that sentence (`connectors::credits_sentence`) shows
+the sentence and opens Tools.
 
 **What one agent gets** (`connectors::agent_servers`; the app command `agent_tools`, agent id, which a provider's page
 draws under Tools). One `AgentServer` per server in that agent's run config, Nova's own first:

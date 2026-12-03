@@ -2819,6 +2819,28 @@ mod tests {
         (l, t)
     }
 
+    /// The chat marks a step out of Web search's credits by its kind and label alone
+    /// (`connectors::web_search_step`): the words this driver gives each allow-listed tool on the row's server are
+    /// those, and another connector's are not.
+    #[test]
+    fn a_web_search_call_reads_as_the_chat_knows_it() {
+        let tools = cx::allowlist_at(cx::WEB_SEARCH_KEY_URL).unwrap();
+        for (tool, _) in tools {
+            let (kind, label, _) = tool_step(
+                &format!("mcp__seqc_web_search__{tool}"),
+                &json!({"query": "q"}),
+            );
+            assert!(cx::web_search_step(kind, &label), "{tool}: {label}");
+        }
+        let (kind, label, _) = tool_step("mcp__seqc_github__search_issues", &json!({"query": "q"}));
+        assert!(
+            !cx::web_search_step(kind, &label),
+            "another connector: {label}"
+        );
+        let (kind, label, _) = tool_step("Bash", &json!({"command": "echo"}));
+        assert!(!cx::web_search_step(kind, &label), "a command: {label}");
+    }
+
     /// A harness thread tool reads as the same phrase Codex and ACP calls get, never its raw name
     /// ("Used thread read").
     #[test]

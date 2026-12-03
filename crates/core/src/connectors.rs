@@ -709,6 +709,18 @@ pub fn credits_used_up(words: &str) -> bool {
     credits_sentence(words).is_some()
 }
 
+/// Whether a step, by its kind and label, is a call of the Web search connector: the words each driver gives one of
+/// its allow-listed tools on its server, Claude Code's ([`crate::event::mcp_tool_label`]) or Codex and ACP's
+/// ([`crate::event::mcp_call_phrase`]). A step's title changes with those functions, and this answer with it.
+pub fn web_search_step(kind: crate::StepKind, label: &str) -> bool {
+    let server = format!("{SERVER_PREFIX}{}", WEB_SEARCH.replace('-', "_"));
+    kind == crate::StepKind::Tool
+        && WEB_SEARCH_TOOLS.iter().any(|(tool, _)| {
+            label == crate::event::mcp_tool_label(&server, tool)
+                || label == crate::event::mcp_call_phrase(&server, tool, &serde_json::Value::Null).0
+        })
+}
+
 /// The out-of-credits sentence that `words` start with, through its full stop and nothing after it.
 pub fn credits_sentence(words: &str) -> Option<&str> {
     let rest = words.strip_prefix(CREDITS_USED_UP)?;

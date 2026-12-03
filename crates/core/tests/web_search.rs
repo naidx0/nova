@@ -278,6 +278,40 @@ fn out_of_credits_and_rate_limits_read_as_our_words_with_the_rows_id() {
     }
 }
 
+/// A step is a Web search call by its kind and label in each driver's words, for every tool on the allow list; a
+/// command, another connector's call or a plain tool name is not.
+#[test]
+fn a_web_search_step_is_known_by_its_kind_and_label() {
+    use sequence_core::event::{mcp_call_phrase, mcp_tool_label};
+    use sequence_core::StepKind;
+    let server = "seqc_web_search";
+    for (tool, _) in cx::allowlist_at(WEB_SEARCH_KEY_URL).unwrap() {
+        for label in [
+            mcp_tool_label(server, tool),
+            mcp_call_phrase(server, tool, &json!({})).0,
+        ] {
+            assert!(
+                cx::web_search_step(StepKind::Tool, &label),
+                "{tool}: {label}"
+            );
+            assert!(
+                !cx::web_search_step(StepKind::Term, &label),
+                "{tool} as another kind: {label}"
+            );
+        }
+    }
+    let github = mcp_tool_label("seqc_github", "search_issues");
+    assert!(
+        !cx::web_search_step(StepKind::Tool, &github),
+        "another connector: {github}"
+    );
+    assert!(!cx::web_search_step(StepKind::Term, "Ran"), "a command");
+    assert!(
+        !cx::web_search_step(StepKind::Tool, "Used firecrawl_map in seqc_web_search"),
+        "a tool off the allow list"
+    );
+}
+
 /// Out of credits names the day the code stops holding it: the first of the next month, UTC, whenever in the month the
 /// limit was met, and the year turns after December.
 #[test]

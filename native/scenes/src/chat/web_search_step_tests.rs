@@ -71,6 +71,43 @@ fn a_search_stopped_by_the_credits_is_marked_and_another_failure_is_not() {
     assert_eq!(spent(&steps[2]), None, "a call that went through is not out of credits: {:?}", steps[2]);
 }
 
+/// A failed step event of `kind` and `label`, its first line the out-of-credits answer.
+fn failed(id: &str, kind: &str, label: &str) -> Value {
+    json!({"type": "step", "kind": kind, "label": label, "target": "release notes", "status": "failed", "id": id, "detail": spent_words()})
+}
+
+/// Only a call of the Web search connector is marked, by the step's own kind and label in each driver's words (Claude
+/// Code's, and Codex and ACP's), for every tool on its allow list. A command that printed the same sentence, or another
+/// connector's call that did, stays a plain failed step.
+#[test]
+fn only_a_web_search_call_is_marked_whatever_printed_the_sentence() {
+    use nova_data::sequence_core::connectors::{allowlist_at, WEB_SEARCH_KEY_URL};
+    use nova_data::sequence_core::event::{mcp_call_phrase, mcp_tool_label};
+    let server = "seqc_web_search";
+    let mut b = Builder::new(true, Mark::Lead);
+    let mut items = vec![];
+    let mut events = vec![];
+    for (tool, _) in allowlist_at(WEB_SEARCH_KEY_URL).expect("the Web search allow list") {
+        events.push(failed(&format!("claude-{tool}"), "tool", &mcp_tool_label(server, tool)));
+        events.push(failed(&format!("codex-{tool}"), "tool", &mcp_call_phrase(server, tool, &json!({})).0));
+    }
+    let searches = events.len();
+    events.push(failed("bash", "term", "Ran"));
+    events.push(failed("github", "tool", &mcp_tool_label("seqc_github", "search_issues")));
+    events.push(failed("github-codex", "tool", &mcp_call_phrase("seqc_github", "search_issues", &json!({})).0));
+    for (i, v) in events.iter().enumerate() {
+        b.event(&mut items, v, 10_000 + i as i64 * 500);
+    }
+    let steps = steps_of(&items);
+    assert_eq!(steps.len(), events.len(), "{items:?}");
+    for s in &steps[..searches] {
+        assert_eq!(spent(s), Some(sentence()), "a Web search call: {s:?}");
+    }
+    for s in &steps[searches..] {
+        assert!(s.failed && spent(s).is_none(), "not a Web search call, so a plain failed step: {s:?}");
+    }
+}
+
 #[gpui::test]
 fn the_step_says_the_sentence_and_its_one_action_opens_tools_at_web_search(cx: &mut TestAppContext) {
     cx.update(|cx| {
