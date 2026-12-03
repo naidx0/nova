@@ -1038,11 +1038,29 @@ pub async fn start_turn_inner(
         )
         .await
     };
+    // An agent's own command (one it reported here, `agent_commands`) goes in bare, the way the agent runs it: only the
+    // person's own message in a thread with one agent on this computer. A room, a Pilot, a peer's, a device's or another
+    // session's prompt and an unattended run go in as any message does.
+    let command = !peer
+        && !device
+        && !unattended
+        && who.is_none()
+        && brief.is_none()
+        && mate.is_none()
+        && dm_mate.is_none()
+        && app.store.lock().unwrap().agent_command_in(
+            Some(thread_id),
+            &agent,
+            project.as_deref(),
+            &prompt,
+        );
     // Context handoff: a chat turn of the thread's own agent decides at send whether the seat (agent and account) that
-    // holds the thread's context can take it. The CLI's own compaction goes in bare and moves nothing.
+    // holds the thread's context can take it. The CLI's own compaction and an agent's command go in bare and move
+    // nothing: the handoff waits for the next ordinary message.
     let seat = match app.live.get() {
         Some(lv)
             if !peer
+                && !command
                 && mate.is_none()
                 && dm_mate.is_none()
                 && brief.is_none()
@@ -1382,36 +1400,32 @@ pub async fn start_turn_inner(
             } else {
                 sequence_core::context::Setting::Chat
             };
+            // The CLI's own compaction goes in bare, so the CLI reads it as its command: nothing packed around it, and
+            // the notes it has not read wait for the next turn. An agent's own command (`command` above) goes in bare too.
+            let compact = seq_providers::compacts(&agent) && user.trim() == seq_providers::COMPACT;
             // A warm turn's vendor session already holds the persona: it pays the setting line and a
             // Pilot's own @id line only, until every PERSONA_RESEND_EVERY-th warm turn — or a fresh or
-            // natively resumed session — carries the full brief again.
-            let lead = teammates::turn_persona(
-                thread_id,
-                if opened.warm {
-                    teammates::TurnSession::Warm
-                } else if opened.resumed {
-                    teammates::TurnSession::Resumed
-                } else {
-                    teammates::TurnSession::Fresh
-                },
-                turn_mate.as_ref(),
-                lead.as_deref(),
-            );
+            // natively resumed session — carries the full brief again. A bare turn sends no brief, so it counts none.
+            let lead = if compact || command {
+                None
+            } else {
+                teammates::turn_persona(
+                    thread_id,
+                    if opened.warm {
+                        teammates::TurnSession::Warm
+                    } else if opened.resumed {
+                        teammates::TurnSession::Resumed
+                    } else {
+                        teammates::TurnSession::Fresh
+                    },
+                    turn_mate.as_ref(),
+                    lead.as_deref(),
+                )
+            };
             let lead = sequence_core::context::brief_in(setting, lead);
             // A thread that continues its own vendor session carries its history there: only the notes it has not read
             // yet and the new request go in. The cursor is what the session now holds.
-            // The CLI's own compaction goes in bare, so the CLI reads it as its command: nothing packed around it, and
-            // the notes it has not read wait for the next turn.
-            let compact = seq_providers::compacts(&agent) && user.trim() == seq_providers::COMPACT;
-            // An agent's own command (one it reported, `agent_commands`) goes in bare too: the agent runs it only when
-            // its prompt starts with it.
-            let command = !compact
-                && app.store.lock().unwrap().agent_command_in(
-                    Some(thread_id),
-                    &agent,
-                    project.as_deref(),
-                    &user,
-                );
+            let command = command && !compact;
             // A handed turn: the turns this session has not seen (all of them for a fresh one), then the memory it has not
             // read, then the person's message, marked.
             let handed = handing.as_ref().and_then(|(plan, budget)| {
@@ -1508,6 +1522,15 @@ pub async fn start_turn_inner(
                 })
                     as Box<dyn seq_providers::Session>,
                 _ => session,
+            };
+            // The command reaches the agent with nothing in front of it, even as a session's first prompt.
+            let session = if command {
+                Box::new(AsWritten {
+                    inner: session,
+                    once: true,
+                }) as Box<dyn seq_providers::Session>
+            } else {
+                session
             };
             let agent2 = agent.clone();
             // Peer turns do not own the remote project's filesystem. Their claims can be
@@ -2956,5 +2979,61 @@ mod automation_run_tests {
         stop_automation_run_and_wait(&runs, &next_id, &mut next_done_rx).await;
         next_process.await.unwrap();
         assert_eq!(active.load(Ordering::SeqCst), 0);
+    }
+}
+
+/// A session whose next prompt goes as written ([`seq_providers::Session::prompt_as_written`]): an agent's own command.
+/// Once; every later prompt is an ordinary one.
+struct AsWritten {
+    inner: Box<dyn seq_providers::Session>,
+    once: bool,
+}
+
+#[async_trait::async_trait]
+impl seq_providers::Session for AsWritten {
+    fn id(&self) -> Option<String> {
+        self.inner.id()
+    }
+    fn events(&mut self) -> &mut tokio::sync::mpsc::Receiver<AgentEvent> {
+        self.inner.events()
+    }
+    async fn prompt(&mut self, text: &str) -> seq_providers::Result<()> {
+        if std::mem::take(&mut self.once) {
+            return self.inner.prompt_as_written(text).await;
+        }
+        self.inner.prompt(text).await
+    }
+    async fn prompt_as_written(&mut self, text: &str) -> seq_providers::Result<()> {
+        self.once = false;
+        self.inner.prompt_as_written(text).await
+    }
+    async fn steer(&mut self, text: &str) -> seq_providers::Result<()> {
+        self.inner.steer(text).await
+    }
+    async fn interrupt(&mut self) -> seq_providers::Result<()> {
+        self.inner.interrupt().await
+    }
+    async fn respond(
+        &mut self,
+        approval_id: &str,
+        decision: seq_providers::Decision,
+    ) -> seq_providers::Result<()> {
+        self.inner.respond(approval_id, decision).await
+    }
+    async fn respond_with(
+        &mut self,
+        approval_id: &str,
+        decision: seq_providers::Decision,
+        message: Option<&str>,
+    ) -> seq_providers::Result<()> {
+        self.inner
+            .respond_with(approval_id, decision, message)
+            .await
+    }
+    async fn fork(&mut self) -> seq_providers::Result<String> {
+        self.inner.fork().await
+    }
+    async fn close(&mut self) {
+        self.inner.close().await
     }
 }

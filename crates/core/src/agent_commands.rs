@@ -186,6 +186,10 @@ impl Store {
             return false;
         };
         let word = rest.split(char::is_whitespace).next().unwrap_or("");
+        // One `/`: the word after it is the name itself (`//review` is not `/review`).
+        if word.starts_with('/') {
+            return false;
+        }
         let Some(name) = clean_name(word) else {
             return false;
         };
@@ -268,6 +272,7 @@ mod tests {
             ("gemini", "/work/a", "review the branch"),
             ("gemini", "/work/a", "/usr/bin is missing"),
             ("gemini", "/work/a", "/ review"),
+            ("gemini", "/work/a", "//review this"),
             ("gemini", "/work/b", "/review"),
             ("opencode", "/work/a", "/review"),
         ] {

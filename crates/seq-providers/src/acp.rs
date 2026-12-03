@@ -1843,6 +1843,12 @@ impl Session for AcpSession {
         let text = self.where_text(text);
         self.cmd.send(Cmd::Prompt(text)).map_err(|_| Error::Closed)
     }
+    async fn prompt_as_written(&mut self, text: &str) -> Result<()> {
+        // Nothing in front: the notice and the block stay owed, so the next prompt carries them.
+        self.cmd
+            .send(Cmd::Prompt(text.to_string()))
+            .map_err(|_| Error::Closed)
+    }
     async fn steer(&mut self, text: &str) -> Result<()> {
         // ACP v1 has no steer: the connection task cancels the running turn, waits for it to settle, then prompts.
         let text = self.where_text(text);
