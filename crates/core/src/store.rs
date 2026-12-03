@@ -3554,16 +3554,20 @@ impl Store {
     }
 
     /// The uid of the streamed reply row `row` is a piece of: its first row's, bound when it was written (or its own once
-    /// logged). `None` for a row that is no piece of a reply here, and for an imported thread's.
+    /// logged). A reply is one writer's (one run and author) pieces that follow each other in their thread: another
+    /// writer's piece between them, when two stream into one thread at once, starts a reply of its own. `None` for a
+    /// row that is no piece of a reply here, and for an imported thread's.
     pub fn reply_uid_of(&self, row: i64) -> Result<Option<String>> {
         Ok(self
             .conn
             .query_row(
                 "SELECT COALESCE(NULLIF(m.uid,''), b.uid) FROM messages m LEFT JOIN sync_msg_uid b ON b.msg_id=m.id,
-                        (SELECT thread_id t FROM messages WHERE id=?1) r
+                        (SELECT thread_id t, author a, (SELECT run_id FROM run_messages WHERE msg_id=?1) w
+                         FROM messages WHERE id=?1) r
                  WHERE m.thread_id=r.t AND m.id<=?1 AND m.role='agent' AND m.kind='text'
                    AND m.id>COALESCE((SELECT MAX(x.id) FROM messages x WHERE x.thread_id=r.t AND x.id<=?1
-                                      AND NOT (x.role='agent' AND x.kind='text')),0)
+                                      AND NOT (x.role='agent' AND x.kind='text' AND x.author IS r.a
+                                               AND (SELECT run_id FROM run_messages WHERE msg_id=x.id) IS r.w)),0)
                  ORDER BY m.id LIMIT 1",
                 [row],
                 |r| r.get::<_, Option<String>>(0),
@@ -6262,6 +6266,66 @@ mod tests {
             .map(|o| o.uid)
             .collect();
         assert_eq!(replies, [one, two]);
+    }
+
+    /// A run and a Pilot answering in a group (its rows have an author and no run) stream into one thread at once, their
+    /// pieces interleaved. The uid each piece's reply is stamped with when it is written (what a watcher is told) is
+    /// one the log carries, with exactly the words stamped with it.
+    #[test]
+    fn interleaved_replies_of_two_writers_travel_under_the_uids_their_pieces_were_stamped_with() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "claude", None).unwrap();
+        let text = |d: &str| AgentEvent::Text { delta: d.into() };
+        let mut told: Vec<(String, String)> = vec![];
+        let mut tell = |s: &Store, id: i64, d: &str| {
+            let uid = s
+                .reply_uid_of(id)
+                .unwrap()
+                .expect("a piece's reply has a uid");
+            match told.iter_mut().find(|(u, _)| *u == uid) {
+                Some((_, w)) => w.push_str(d),
+                None => told.push((uid, d.into())),
+            }
+        };
+        for (run, d) in [
+            (true, "Alpha "),
+            (false, "Wren "),
+            (true, "one."),
+            (true, " More."),
+            (false, "here."),
+        ] {
+            let id = if run {
+                s.add_run_text_events("run-a", t, &[d.to_string()]).unwrap()[0]
+            } else {
+                s.keep_event_by(t, &text(d), Some("mate:wren"))
+                    .unwrap()
+                    .unwrap()
+            };
+            tell(&s, id, d);
+        }
+        let done = AgentEvent::Done {
+            summary: String::new(),
+        };
+        s.record_run_event_id("run-a", t, "claude", "d0", &done)
+            .unwrap();
+        s.keep_event_by(t, &done, Some("mate:wren")).unwrap();
+        let device = s.mem_device().unwrap();
+        let mut logged: Vec<(String, String)> = s
+            .mem_ops_since(&device, 0)
+            .unwrap()
+            .into_iter()
+            .filter(|o| o.kind == "msg")
+            .filter_map(|o| {
+                let m: serde_json::Value = serde_json::from_str(&o.body).unwrap();
+                match crate::json_from_str(m["body"].as_str()?).ok()? {
+                    AgentEvent::Text { delta } => Some((o.uid, delta)),
+                    _ => None,
+                }
+            })
+            .collect();
+        told.sort();
+        logged.sort();
+        assert_eq!(told, logged);
     }
 
     /// Message ids are one sequence for every thread, so a reply's rows may have another thread's between them. The fold

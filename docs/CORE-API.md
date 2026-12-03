@@ -4155,7 +4155,11 @@ The same chain carries the person's other state, each kind folded by its own rul
   it rewrites the entry that holds them (the one that starts at the newest text row at or before the reply's first),
   and an error's entry in between stays as it was. An imported thread's messages never travel.
   A message's uid is bound when it is written (`sync_msg_uid`; a streamed reply's at its first row, carried onto the
-  row it is folded into, and only within its own thread), so its live event carries it before the log takes it:
+  row it is folded into, and only within its own thread), so its live event carries it before the log takes it. A
+  reply is one writer's pieces (one run and author) that follow each other in the thread: nothing holds a thread to one
+  run, so when two stream into it at once (a turn sent while a Pilot answers in a group, two senders that both found it
+  idle) their pieces interleave, and each stretch of one writer's pieces is a reply of its own, stamped and logged
+  under its own uid.
   `Store::message_uid(id)` is the uid row `id` is or will be logged under (`Store::message_with_uid(uid)` the row back),
   `Store::reply_uid_of(id)` the uid of the streamed reply row `id` belongs to, `Store::reply_uid(thread)` the newest
   streamed reply's until it is logged.

@@ -300,8 +300,10 @@ struct ThreadBody {
 /// thread another computer's operations changed is unmarked in the same fold, so taking a change never echoes it back.
 /// A message written here binds the uid it is logged under as it is written (`sync_msg_uid`), so its live event can
 /// carry it. A streamed reply binds one, on its first row: a piece is a reply's first when the row before it in its
-/// thread is not a piece still waiting for the log. An imported thread's messages never travel and bind none. A deleted
-/// row takes its binding with it (a reply's fold moves it onto the kept row first).
+/// thread is not a piece of the same writer (run and author) still waiting for the log. Two writers can stream into one
+/// thread at once, and a row's run and author are written after it, so a piece whose row before it turns out to be
+/// another writer's binds its own then. An imported thread's messages never travel and bind none. A deleted row takes
+/// its binding with it (a reply's fold moves it onto the kept row first).
 pub(crate) const THREADS_SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sync_threads_dirty(id INTEGER PRIMARY KEY);
 CREATE TRIGGER IF NOT EXISTS threads_sync_new AFTER INSERT ON threads
@@ -319,7 +321,22 @@ WHEN NEW.uid IS NULL AND COALESCE((SELECT imported IS NULL FROM threads WHERE id
                   WHERE thread_id=NEW.thread_id AND id<NEW.id ORDER BY id DESC LIMIT 1), 0))
 BEGIN INSERT OR IGNORE INTO sync_msg_uid(msg_id,uid) VALUES(NEW.id, lower(hex(randomblob(16)))); END;
 CREATE TRIGGER IF NOT EXISTS messages_msg_uid_gone AFTER DELETE ON messages WHEN OLD.uid IS NULL
-BEGIN DELETE FROM sync_msg_uid WHERE msg_id=OLD.id; END;";
+BEGIN DELETE FROM sync_msg_uid WHERE msg_id=OLD.id; END;
+CREATE TRIGGER IF NOT EXISTS run_messages_msg_uid AFTER INSERT ON run_messages
+WHEN NOT EXISTS (SELECT 1 FROM sync_msg_uid WHERE msg_id=NEW.msg_id)
+  AND COALESCE((SELECT m.uid IS NULL AND m.role='agent' AND m.kind='text' FROM messages m WHERE m.id=NEW.msg_id), 0)
+  AND COALESCE((SELECT imported IS NULL FROM threads WHERE id=NEW.thread_id), 0)
+  AND COALESCE((SELECT p.role='agent' AND p.kind='text' AND p.uid IS NULL
+                  AND (SELECT r.run_id FROM run_messages r WHERE r.msg_id=p.id) IS NOT NEW.run_id
+                FROM messages p WHERE p.thread_id=NEW.thread_id AND p.id<NEW.msg_id ORDER BY p.id DESC LIMIT 1), 0)
+BEGIN INSERT OR IGNORE INTO sync_msg_uid(msg_id,uid) VALUES(NEW.msg_id, lower(hex(randomblob(16)))); END;
+CREATE TRIGGER IF NOT EXISTS messages_msg_uid_author AFTER UPDATE OF author ON messages
+WHEN NEW.uid IS NULL AND NEW.role='agent' AND NEW.kind='text'
+  AND NOT EXISTS (SELECT 1 FROM sync_msg_uid WHERE msg_id=NEW.id)
+  AND COALESCE((SELECT imported IS NULL FROM threads WHERE id=NEW.thread_id), 0)
+  AND COALESCE((SELECT p.role='agent' AND p.kind='text' AND p.uid IS NULL AND p.author IS NOT NEW.author
+                FROM messages p WHERE p.thread_id=NEW.thread_id AND p.id<NEW.id ORDER BY p.id DESC LIMIT 1), 0)
+BEGIN INSERT OR IGNORE INTO sync_msg_uid(msg_id,uid) VALUES(NEW.id, lower(hex(randomblob(16)))); END;";
 
 /// Set once every thread made here before thread state travelled was marked for its first `thread` op.
 const THREADS_BACKFILLED: &str = "sync.threads";
