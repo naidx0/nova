@@ -426,6 +426,11 @@ impl Session for Handing {
         sent
     }
 
+    // A command hands nothing: what was planned stays planned for the next ordinary prompt.
+    async fn prompt_as_written(&mut self, text: &str) -> Result<()> {
+        self.inner.prompt_as_written(text).await
+    }
+
     async fn steer(&mut self, text: &str) -> Result<()> {
         self.inner.steer(text).await
     }
