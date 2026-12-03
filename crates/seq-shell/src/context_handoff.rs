@@ -3,7 +3,9 @@
 //! agent took the message or refused it, and the sentences a handoff that never reached its agent ends with.
 use async_trait::async_trait;
 use seq_providers::{Decision, Result, Session};
-use sequence_core::context_handoff::{Built, Next, Seat, Settled, Side, State};
+use sequence_core::context_handoff::{
+    self as handoff, Built, Next, Plan, Seat, Settled, Side, State,
+};
 use sequence_core::event::AgentEvent;
 use sequence_core::failover::agent_label;
 use sequence_core::Store;
@@ -93,6 +95,194 @@ impl crate::Api {
                 },
             },
         )
+    }
+}
+
+/// A send in a thread's own chat that calls only its one plain agent (a thread made from New is a chat of the person and
+/// one agent): what it planned at send, as a one-to-one turn plans it, for the run that answers.
+pub(crate) struct Own {
+    pub member: String,
+    pub run: String,
+    pub seat: (Seat, Option<(String, String)>),
+    pub side: Side,
+    pub plan: Option<(Plan, usize)>,
+}
+
+impl crate::Api {
+    /// A send to `chat_id` calling `to` decides what a one-to-one turn decides at send, when the call is its thread's own
+    /// chat's one plain agent: a model change writes its row, a handoff's row goes in before the person's line. `Err`: not
+    /// even the frame fits beside the message, and the row says why. `None`: a room, a Pilot, more than one called, a
+    /// compaction or an agent this computer cannot run.
+    pub(crate) fn own_turn(
+        &self,
+        chat_id: &str,
+        thread_id: i64,
+        to: &[String],
+        text: &str,
+    ) -> std::result::Result<Option<Own>, String> {
+        use sequence_core::groupchat::{chat_id_of, is_room, member_teammate};
+        let (Some(lv), [member]) = (self.live.get(), to) else {
+            return Ok(None);
+        };
+        let (agent, picked) = {
+            let s = self.store.lock().unwrap();
+            let own = chat_id == chat_id_of(thread_id)
+                && s.thread(thread_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|t| !is_room(&t.kind));
+            let plain = s
+                .chat_members(chat_id)
+                .unwrap_or_default()
+                .into_iter()
+                .find(|m| {
+                    m.id == *member
+                        && m.kind == sequence_core::group::MemberKind::Agent
+                        && member_teammate(&m.id).is_none()
+                })
+                .and_then(|m| m.agent)
+                .filter(|a| own && !a.starts_with("tm:"));
+            let Some(agent) = plain else { return Ok(None) };
+            (agent, s.member_model(chat_id, member))
+        };
+        if !seq_providers::chat_runnable(&agent)
+            || !lv.detected().iter().any(|d| d.kind == agent)
+            || (seq_providers::compacts(&agent) && text.trim() == seq_providers::COMPACT)
+        {
+            return Ok(None);
+        }
+        let seat = seat_of(lv, &self.store, thread_id, &agent);
+        let side = Side {
+            agent: agent.clone(),
+            model: picked.as_ref().map(|m| m.model.clone()).unwrap_or_default(),
+            effort: picked.and_then(|m| m.effort),
+        };
+        let run = self.runs.run_id(thread_id, &agent);
+        let s = self.store.lock().unwrap();
+        let e = |x: rusqlite::Error| x.to_string();
+        s.settle_orphan_context_handoffs(thread_id).map_err(e)?;
+        let plan = match next(&s, thread_id, &seat, &side).map_err(e)? {
+            Next::Same => None,
+            Next::ModelChanged { from, to } => {
+                s.record_model_change(thread_id, &from, &to).map_err(e)?;
+                None
+            }
+            Next::Handoff(plan) => {
+                let needs = sequence_core::context::estimate_tokens(&handoff::with_message(text));
+                let model = Some(side.model.as_str()).filter(|m| !m.is_empty());
+                let budget = handoff::budget(handoff::window_for(&agent, model), needs);
+                let turns = s
+                    .handoff_turns(thread_id, plan.since, i64::MAX)
+                    .map_err(e)?;
+                if handoff::build(&turns, &plan.from, plan.since > 0, budget).is_none() {
+                    let why = too_small(&agent);
+                    s.record_context_handoff(thread_id, &plan, &run, Some(&why))
+                        .map_err(e)?;
+                    return Err(why);
+                }
+                s.record_context_handoff(thread_id, &plan, &run, None)
+                    .map_err(e)?;
+                Some((plan, budget))
+            }
+        };
+        Ok(Some(Own {
+            member: member.clone(),
+            run,
+            seat,
+            side,
+            plan,
+        }))
+    }
+}
+
+/// [`Own`]'s run once its CLI is open (`resumed`: it holds the conversation already). A planned handoff's turns go in
+/// front of `prompt` and the session settles the record when the agent takes them; with none, the seat holds the thread
+/// up to the person's line now. Returns the session, the prompt and that line's id.
+pub(crate) fn own_open(
+    store: &Arc<Mutex<Store>>,
+    thread_id: i64,
+    own: &Own,
+    session: Box<dyn Session>,
+    resumed: bool,
+    prompt: &str,
+) -> (Box<dyn Session>, String, i64) {
+    let mark = store
+        .lock()
+        .unwrap()
+        .messages(thread_id, 0, 20)
+        .unwrap_or_default()
+        .iter()
+        .rfind(|m| m.role == "user" && m.kind == "text")
+        .map_or(0, |m| m.id);
+    let Some((plan, budget)) = &own.plan else {
+        let _ = store
+            .lock()
+            .unwrap()
+            .handoff_begin(thread_id, &own.seat.0, &own.side, mark);
+        return (session, prompt.to_string(), mark);
+    };
+    let after = if resumed { plan.since } else { 0 };
+    let turns = store.lock().unwrap().handoff_turns(thread_id, after, mark);
+    let Some(built) = turns
+        .ok()
+        .and_then(|turns| handoff::build(&turns, &plan.from, after > 0, *budget))
+    else {
+        // It no longer fits: the record says so and nothing moves, so the next send plans it again.
+        unsent(
+            store,
+            thread_id,
+            &own.run,
+            &own.side.agent,
+            Unsent::TooSmall,
+        );
+        return (session, prompt.to_string(), mark);
+    };
+    let prompt = sequence_core::context::pack_turn(&built.text, "", prompt);
+    let session = Box::new(Handing {
+        inner: session,
+        store: store.clone(),
+        thread_id,
+        run: own.run.clone(),
+        seat: own.seat.0.clone(),
+        side: own.side.clone(),
+        mark,
+        built: Some(built),
+    });
+    (session, prompt, mark)
+}
+
+/// [`Own`]'s run has ended: a handoff it never delivered says why, and when failover finished the turn on another agent,
+/// that agent's seat holds the thread.
+pub(crate) fn own_end(lv: &crate::live::Live, thread_id: i64, own: &Own, mark: i64) {
+    if own.plan.is_none() {
+        return;
+    }
+    let moved = lv
+        .store
+        .lock()
+        .unwrap()
+        .handoff_run_moved_to(thread_id, &own.run)
+        .ok()
+        .flatten();
+    let why = match &moved {
+        Some(to) => Unsent::Moved(to),
+        None => Unsent::Stopped,
+    };
+    unsent(&lv.store, thread_id, &own.run, &own.side.agent, why);
+    if let Some(to) = moved {
+        let seat = Seat {
+            account: lv.account_for(thread_id, &to).account_id,
+            agent: to.clone(),
+        };
+        let side = Side {
+            agent: to,
+            ..Side::default()
+        };
+        let _ = lv
+            .store
+            .lock()
+            .unwrap()
+            .handoff_moved(thread_id, &own.seat.0, &seat, &side, mark);
     }
 }
 

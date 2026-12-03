@@ -831,3 +831,195 @@ async fn the_preview_says_what_the_next_send_does_and_writes_nothing() {
         "the seat that took it holds it now"
     );
 }
+
+/// A thread made from New, as the app makes one: a chat of the person and Claude on Opus, in the project.
+fn new_thread(api: &seq_shell::Api, dir: &Path) -> i64 {
+    use sequence_core::group::{AgentOrigin, ChatMember};
+    let s = api.store.lock().unwrap();
+    let t = s
+        .create_thread_as("t", "claude", None, "chat", Some(&project(dir)))
+        .unwrap();
+    let chat = s.ensure_thread_chat(t).unwrap();
+    s.add_chat_member(&chat, &ChatMember::person("me", "Ana Ruiz"))
+        .unwrap();
+    let by = AgentOrigin::AddedBy { by: "me".into() };
+    s.add_chat_member(
+        &chat,
+        &ChatMember::agent("claude", "Claude Code", "claude", by),
+    )
+    .unwrap();
+    s.set_member_model(&chat, "claude", &member_model("opus"))
+        .unwrap();
+    t
+}
+
+fn member_model(model: &str) -> sequence_core::groupchat::MemberModel {
+    sequence_core::groupchat::MemberModel {
+        model: model.into(),
+        effort: None,
+    }
+}
+
+/// The picker moves a thread from New to `agent` on `model`, as the app's model menu does: the chat's agent gives its
+/// place to the new one, and the thread's own record follows.
+fn move_to(api: &seq_shell::Api, t: i64, from: &str, agent: &str, model: &str) {
+    use sequence_core::group::{AgentOrigin, ChatMember};
+    {
+        let s = api.store.lock().unwrap();
+        let chat = sequence_core::groupchat::chat_id_of(t);
+        s.remove_chat_member(&chat, from).unwrap();
+        let by = AgentOrigin::AddedBy { by: "me".into() };
+        s.add_chat_member(&chat, &ChatMember::agent(agent, agent, agent, by))
+            .unwrap();
+        s.set_member_model(&chat, agent, &member_model(model))
+            .unwrap();
+    }
+    api.turn_switch_model(t, agent, model, None).unwrap();
+}
+
+/// One send in a thread from New, as the app sends it: the chat's one agent answers (a group turn), to the end.
+async fn chat_send(
+    api: &seq_shell::Api,
+    dir: &Path,
+    t: i64,
+    agent: &str,
+    text: &str,
+) -> Result<(), String> {
+    let folder = project(dir);
+    api.group_chat_turn(
+        sequence_core::groupchat::chat_id_of(t),
+        t,
+        "me".into(),
+        text.into(),
+        vec![agent.into()],
+        Arc::new(|_, _| {}),
+        move || Some(folder.clone()),
+    )
+    .await
+    .map(|_| ())
+}
+
+/// A thread made from New is a chat of the person and one agent, and its turns are that chat's: moving its agent in the
+/// picker hands the earlier turns over as a one-to-one turn does, with the divider before the message, and the preview
+/// says so first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_thread_from_new_hands_off_when_the_picker_moves_its_agent() {
+    use seq_shell::context_handoff::Preview;
+    let dir = scratch("seq-handoff-new");
+    let (_live, api) = boot(&dir);
+    let t = new_thread(&api, &dir);
+    chat_send(&api, &dir, t, "claude", "fix the failing alpha test")
+        .await
+        .unwrap();
+    move_to(&api, t, "claude", "antigravity", "gemini-3-pro");
+    assert!(
+        matches!(
+            api.handoff_preview(t, "antigravity", Some("gemini-3-pro"), None)
+                .unwrap(),
+            Preview::Handoff { .. }
+        ),
+        "the box says the handoff before the send"
+    );
+    chat_send(&api, &dir, t, "antigravity", "explain bravo settings?")
+        .await
+        .unwrap();
+
+    let handed = records(&api, t);
+    assert_eq!(handed.len(), 1, "one handoff: {handed:?}");
+    let h = &handed[0];
+    assert_eq!(h.state, State::Delivered, "{h:?}");
+    assert_eq!(
+        (h.from[0].agent.as_str(), h.from[0].model.as_str()),
+        ("claude", "opus")
+    );
+    assert_eq!(h.to.agent, "antigravity");
+    let all = rows(&api, t);
+    let at = |id: i64| all.iter().position(|m| m.id == id).unwrap();
+    let typed = all
+        .iter()
+        .find(|m| m.role == "user" && m.body == "explain bravo settings?")
+        .expect("the person's message is stored exactly as typed");
+    assert_eq!(
+        at(h.msg_id) + 1,
+        at(typed.id),
+        "the divider sits right before the person's message"
+    );
+
+    let got = prompts(&dir, "antigravity");
+    assert_eq!(got.len(), 1, "{got:?}");
+    let first = &got[0];
+    let block = &first
+        [first.find("<handoff>").expect("the handed turns")..first.find("</handoff>").unwrap()];
+    assert!(
+        block.contains("fix the failing alpha test"),
+        "the earlier ask: {block}"
+    );
+    assert!(
+        block.contains("All 42 tests pass now."),
+        "the earlier answer: {block}"
+    );
+    assert!(block.contains("npm test"), "the earlier command: {block}");
+    assert!(!first.contains(KEY), "{first}");
+    assert!(first.contains(
+        &h.delivered
+            .as_ref()
+            .expect("the handed text is on the record")
+            .text
+    ));
+    assert_eq!(
+        api.handoff_preview(t, "antigravity", Some("gemini-3-pro"), None)
+            .unwrap(),
+        Preview::Same,
+        "the seat that took it holds it now"
+    );
+
+    // Back on Claude: it gets what it missed since its own turn.
+    move_to(&api, t, "antigravity", "claude", "opus");
+    chat_send(&api, &dir, t, "claude", "now fix the charlie test")
+        .await
+        .unwrap();
+    let handed = records(&api, t);
+    assert_eq!(handed.len(), 2, "{handed:?}");
+    assert_eq!(
+        (handed[1].state, handed[1].to.agent.as_str()),
+        (State::Delivered, "claude")
+    );
+    let last = prompts(&dir, "claude").pop().unwrap();
+    assert!(
+        last.contains("<handoff>") && last.contains("explain bravo settings?"),
+        "{last}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// In a thread from New too, a message that leaves no room for the frame fails the send in one sentence, is kept whole
+/// under the divider that says why, and reaches no agent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_thread_from_new_keeps_a_message_too_long_to_hand_off_and_sends_nothing() {
+    let dir = scratch("seq-handoff-new-small");
+    let (_live, api) = boot(&dir);
+    let t = new_thread(&api, &dir);
+    chat_send(&api, &dir, t, "claude", "fix the failing alpha test")
+        .await
+        .unwrap();
+    // Antigravity's registry lists no models: the 128k assumed leaves no room beside a ~105k-token message.
+    move_to(&api, t, "claude", "antigravity", "deep-2");
+    let long = "word ".repeat(84_000);
+    let err = chat_send(&api, &dir, t, "antigravity", &long)
+        .await
+        .unwrap_err();
+    assert!(err.contains("Antigravity"), "one plain sentence: {err}");
+    let handed = records(&api, t);
+    assert_eq!(handed.len(), 1, "{handed:?}");
+    assert_eq!(
+        (handed[0].state, handed[0].reason.as_deref()),
+        (State::Failed, Some(err.as_str()))
+    );
+    let all = rows(&api, t);
+    let kept = all.iter().rfind(|m| m.role == "user").unwrap();
+    assert_eq!(kept.body, long, "the message is stored whole");
+    let at = |id: i64| all.iter().position(|m| m.id == id).unwrap();
+    assert_eq!(at(handed[0].msg_id) + 1, at(kept.id), "under the divider");
+    assert!(prompts(&dir, "antigravity").is_empty(), "nothing was sent");
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -269,7 +269,9 @@ Decided at the send, never when the picker moves; there is no handoff button.
   `context_handoff` row before the person's message, then one `context_handoff_state` row when the new session took
   the prompt or refused it. Both rows name the turn's `run`, which links them (message ids differ on the person's other
   computers). Another seat with nothing left that it missed (a person's message deleted since) is an ordinary send.
-  Teammate, peer and group turns are not handed off (they never hold the thread's session).
+  A thread made from New is a chat of the person and one plain agent, and its sends are that chat's turns
+  (`Api::group_chat_turn`): a send that calls only that agent decides the same way, and its rows go in before the
+  person's line. Teammate, peer and other group turns are not handed off (they never hold the thread's session).
 - The ledger, `app_kv context_handoff.<thread>` on this computer only: `{holder: {seat: {agent, account}, side, models},
   seen: {"<agent>\t<account>": <message id>}}`, the seat that ran the last chat turn and, per seat, the last person's
   message its session holds. A seat takes the thread when its CLI opened for the turn (a handed turn: when the CLI took
