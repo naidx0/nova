@@ -141,12 +141,13 @@ export function segments(text) {
 /** Longer than the kit's longest motion (THEME 260 ms, a spring settled by 420 ms, docs/design/TOKENS.md). */
 export const QUIET_MS = 500;
 /** Each step `native/app/src/script.rs` parses, by what it does to a shot: `change` draws something new, `wait` draws a
- * fresh frame and pauses, `shot` takes one, `clock` pins or frees the motion clock, `none` ends the run. */
+ * fresh frame and pauses, `shot` takes one, `clock` pins or frees the motion clock, `none` draws nothing (`pick` hands the next file dialog its file, `quit`
+ * ends the run). */
 export const STEP_CLASS = {
   connect: "change", pilot: "change", work: "change", channel: "change", coding: "change", open: "change", type: "change",
   key: "change", send: "change", click: "change", rightclick: "change", hover: "change", press: "change", release: "change",
   theme: "change", chrome: "change", size: "change", window: "change", scroll: "change",
-  wait: "wait", shot: "shot", clock: "clock", quit: "none",
+  wait: "wait", shot: "shot", clock: "clock", pick: "none", quit: "none",
 };
 /** The step words of the driver's `parse` (its top-level match arms). */
 export const driverSteps = (src) => [...src.matchAll(/^ {12}"([a-z]+)" =>/gm)].map((m) => m[1]);
