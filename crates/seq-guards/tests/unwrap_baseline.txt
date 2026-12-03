@@ -13,7 +13,7 @@
 75 crates/seq-shell/src/commands.rs
 8 crates/seq-shell/src/computer/mod.rs
 2 crates/seq-shell/src/computer/win.rs
-21 crates/seq-shell/src/connectors.rs
+22 crates/seq-shell/src/connectors.rs
 11 crates/seq-shell/src/context_handoff.rs
 11 crates/seq-shell/src/control.rs
 8 crates/seq-shell/src/dm.rs
