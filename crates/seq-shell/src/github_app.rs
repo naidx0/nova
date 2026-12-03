@@ -291,11 +291,16 @@ impl Site {
         Site::on(&seq_vault::backend())
     }
 
-    fn on(backend: &seq_vault::Backend) -> Site {
+    pub(crate) fn on(backend: &seq_vault::Backend) -> Site {
         let debug = !matches!(backend, seq_vault::Backend::Os);
         Site {
             refused: debug.then(|| "A test profile never reaches GitHub.".to_string()),
         }
+    }
+
+    /// Whether this run may reach the real github.com: one rule for the sign-in and the gist calls.
+    pub(crate) fn reaches_github(&self) -> bool {
+        self.refused.is_none()
     }
 
     fn gate(&self) -> Result<(), Failed> {
@@ -440,8 +445,77 @@ mod tests {
         );
         let e = start(&profile, CLIENT_ID, 0).unwrap_err();
         assert!(e.contains("A test profile never reaches GitHub."), "{e}");
+        // A kept session due for renewal, with its refresh token: the renewal is the call that reaches GitHub.
+        let due = || Session {
+            access: "ghu_test_old".into(),
+            access_expires_ms: Some(1_000),
+            refresh: Some("ghr_test_r".into()),
+            refresh_expires_ms: None,
+        };
+        let control = MemStore::default();
+        save(&control, &due()).unwrap();
+        let gh = Fake::new(&[r#"{"access_token":"ghu_test_new","expires_in":28800}"#]);
+        assert_eq!(
+            token(&control, &gh, CLIENT_ID, 10_000).as_deref(),
+            Some("ghu_test_new"),
+            "control: this session goes to GitHub to renew"
+        );
+        assert_eq!(gh.sent().len(), 1);
         let store = MemStore::default();
-        assert_eq!(token(&store, &profile, CLIENT_ID, 0), None);
+        save(&store, &due()).unwrap();
+        assert_eq!(token(&store, &profile, CLIENT_ID, 10_000), None, "refused");
+        assert!(signed_in(&store), "and kept: GitHub did not refuse it");
+    }
+
+    /// Every GitHub App sign-in and renewal outside this file passes a [`Site`] (or a test's fake), never the bare
+    /// curl: a call that passed `CurlExchange` would reach github.com from a test profile. The scan finds a planted one.
+    #[test]
+    fn every_github_sign_in_and_renewal_goes_through_the_site() {
+        let planted = "let gh = crate::github_app::token(\n    vault,\n    &oauth::CurlExchange,\n    &id,\n);";
+        assert_eq!(bare_calls("planted.rs", planted).len(), 1, "control: found");
+        let site = "crate::github_app::token(vault, &crate::github_app::Site::here(), &id, now)";
+        assert!(bare_calls("site.rs", site).is_empty(), "control: a Site passes");
+        let (mut found, mut files) = (Vec::new(), 0);
+        let mut dirs = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
+        while let Some(d) = dirs.pop() {
+            for e in std::fs::read_dir(&d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    dirs.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs") && !p.ends_with("github_app.rs") {
+                    files += 1;
+                    let src = std::fs::read_to_string(&p).unwrap();
+                    found.extend(bare_calls(&p.display().to_string(), &src));
+                }
+            }
+        }
+        assert!(files > 20, "the scan read the crate ({files} files)");
+        assert!(found.is_empty(), "GitHub calls through the bare curl: {found:?}");
+    }
+
+    /// The GitHub App calls (`token`, `start`, `wait`) in `src` whose arguments name `CurlExchange`, as `file:offset`.
+    fn bare_calls(file: &str, src: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for call in ["app::token(", "app::start(", "app::wait("] {
+            for (at, _) in src.match_indices(call) {
+                let args = &src[at + call.len()..];
+                let mut depth = 1;
+                let end = (args.char_indices())
+                    .find(|&(_, c)| {
+                        depth += match c {
+                            '(' => 1,
+                            ')' => -1,
+                            _ => 0,
+                        };
+                        depth == 0
+                    })
+                    .map_or(args.len(), |(i, _)| i);
+                if args[..end].contains("CurlExchange") {
+                    out.push(format!("{file}:{at}"));
+                }
+            }
+        }
+        out
     }
 
     /// A GitHub that answers each POST from a queue and records the forms it was sent.

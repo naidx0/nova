@@ -165,8 +165,8 @@ fn quoted(v: &str) -> Result<String, String> {
 /// The environment variable that points the GitHub calls at another API (a fake GitHub on this machine for a test).
 pub const API_VAR: &str = "SEQUENCE_GITHUB_API";
 
-/// Where the GitHub calls go: [`API`], or `over` ([`API_VAR`]). A test profile (`SEQUENCE_DEBUG_PROFILE`) reaches only
-/// this machine, so it never reads or writes a real gist.
+/// Where the GitHub calls go: [`API`], or `over` ([`API_VAR`]). A debug run (`profile`: one the GitHub site refuses,
+/// [`gh_base`]) reaches only this machine, so it never reads or writes a real gist.
 pub fn api_base_in(profile: bool, over: Option<&str>) -> Result<String, String> {
     let base = over.map(str::trim).filter(|b| !b.is_empty()).unwrap_or(API);
     let base = base.trim_end_matches('/');
@@ -180,6 +180,12 @@ pub fn api_base_in(profile: bool, over: Option<&str>) -> Result<String, String> 
         return Err("A test profile never reaches GitHub.".into());
     }
     Ok(base.to_string())
+}
+
+/// Where the gist calls go for a run whose GitHub site is `site`: a run the sign-in may not take to github.com reaches
+/// only this machine here too (one rule for both, [`crate::github_app::Site`]).
+fn gh_base(site: &crate::github_app::Site, over: Option<&str>) -> Result<String, String> {
+    api_base_in(!site.reaches_github(), over)
 }
 
 /// A call anyone may make with no sign-in: reading a person's public gists.
@@ -252,8 +258,8 @@ impl GhApi for CurlGh {
     ) -> Result<(u16, String), String> {
         use std::io::{Read, Write};
         use std::process::Stdio;
-        let base = api_base_in(
-            sequence_core::fakeguard::test_profile(),
+        let base = gh_base(
+            &crate::github_app::Site::here(),
             std::env::var(API_VAR).ok().as_deref(),
         )?;
         let config = config_at(&base, method, path, token, body)?;
@@ -1622,6 +1628,31 @@ mod tests {
         assert!(curl_config("DELETE", "/gists/g1", "ghu_abc", None).is_ok());
         assert!(curl_config("DELETE", "/user", "ghu_abc", None).is_err());
         assert!(curl_config("GET", "https://evil.example/", "ghu_abc", None).is_err());
+    }
+
+    /// The gist calls refuse every run the GitHub sign-in refuses (a test profile, debug variables naming no usable
+    /// profile, a port alone) and let a normal run through: one rule for both.
+    #[test]
+    fn the_gist_calls_and_the_sign_in_refuse_the_same_runs() {
+        use crate::github_app::Site;
+        use seq_vault::{backend_for, Backend};
+        use std::ffi::OsStr;
+        let abs = std::env::temp_dir();
+        let runs = [
+            backend_for(None, Some(OsStr::new("4000"))),
+            backend_for(Some(abs.as_os_str()), None),
+            backend_for(Some(OsStr::new("relative")), None),
+            Backend::Os,
+        ];
+        for b in runs {
+            let site = Site::on(&b);
+            assert_eq!(gh_base(&site, None).is_err(), !site.reaches_github(), "{b:?}");
+        }
+        assert_eq!(
+            gh_base(&Site::on(&Backend::Os), None).as_deref(),
+            Ok(API),
+            "control: a normal run reaches the API"
+        );
     }
 
     /// Reading someone's public gists needs no sign-in and sends no Authorization header; anything else signed out is
