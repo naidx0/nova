@@ -1382,7 +1382,7 @@ impl gpui::Render for Meters {
     fn render(&mut self, _: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
         let ink = nova_kit::ActiveTheme::theme(&**cx).text2;
         let meters: Vec<_> = self.0.iter().enumerate().map(|(i, m)| super::side_list::meter(&format!("meter-{i}"), m, ink, cx)).collect();
-        div().size_full().flex().flex_col().gap(px(48.)).p(px(48.)).children(meters)
+        div().size_full().flex().flex_col().gap(nova_kit::u(nova_kit::units::sp_12)).p(nova_kit::u(nova_kit::units::sp_12)).children(meters)
     }
 }
 
