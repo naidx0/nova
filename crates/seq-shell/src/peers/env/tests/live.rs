@@ -753,6 +753,7 @@ async fn quiet(env: &EnvHandle) {
 async fn words(tx: &mpsc::Sender<AgentEvent>, gap: u64) {
     for i in 0..20 {
         tx.send(text(&format!("w{i} "))).await.unwrap();
+        // wait: a real pump's words come apart in time (callers pass 3 or 60 ms), each its own event.
         tokio::time::sleep(Duration::from_millis(gap)).await;
     }
 }
