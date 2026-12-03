@@ -198,12 +198,13 @@ pub fn boot(paths: Paths, detect: Option<Box<dyn Fn() -> Vec<DetectedCli> + Send
     Ok(booted)
 }
 
-/// A computer signed in to GitHub starts its node at boot as one with an account session does, so the person's other
-/// computers on that GitHub account link to it (github_link) with no page opened. The notice still gates it. The
-/// credential store is read off the launch thread; the handle says whether the node runs.
+/// A computer signed in to GitHub starts its node at boot, so the person's other computers on that GitHub account link
+/// to it (github_link) with no page opened. The sign-in is the yes to the notice wherever it was made, so one made on
+/// a build whose Profile sign-in did not link is recorded as the yes now. The credential store is read off the launch
+/// thread; the handle says whether the node runs.
 pub(crate) fn wake_if_github(booted: &Booted, signed_in: impl FnOnce() -> bool + Send + 'static) -> std::thread::JoinHandle<bool> {
     let (api, data, start) = (booted.api.clone(), booted.paths.data.clone(), booted.peer_start.clone());
-    std::thread::spawn(move || signed_in() && matches!(wake_peers(&api, &data, &start, Need::Boot, true), Ok(Some(_))))
+    std::thread::spawn(move || signed_in() && matches!(wake_peers(&api, &data, &start, Need::Accept, true), Ok(Some(_))))
 }
 
 /// [`boot`] with the peer start and account session given (tests: an in-memory key and network, `account` false).
