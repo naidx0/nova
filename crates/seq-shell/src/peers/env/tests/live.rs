@@ -1770,3 +1770,45 @@ async fn a_shell_change_while_its_watcher_is_away_wakes_nothing_till_it_is_back(
         "the studio waits for the laptop's link: {idle} passes"
     );
 }
+
+/// The laptop holds a thread of the studio's open while the phone is in the circle too, and the studio leaves the
+/// circle: the thread is watched no more, and the laptop's channel waits on nothing for it. Control: the watch was held.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_thread_open_here_whose_computer_left_the_circle_waits_on_nothing() {
+    let net = MemNetwork::new();
+    let (laptop, studio, phone) = (pc("Laptop", &net), pc("Studio", &net), pc("Phone", &net));
+    circle(&[&laptop, &studio, &phone]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let _live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let _far = start(&phone);
+    let lc = copy_of(&laptop, &uid);
+    let _held = here.watch_thread(lc);
+    until("control: the studio serves the laptop's watch", || {
+        there.watched.load(SeqCst) == 1
+    })
+    .await;
+
+    laptop
+        .peers
+        .with(|m| {
+            let me = m.identity().clone();
+            let mut c = m.social.circle().unwrap().clone();
+            assert!(c.remove(&me, &studio.key, vec![], 3).unwrap());
+            assert!(m.social.set_circle(c.entries()));
+            Ok(())
+        })
+        .unwrap();
+    until("the laptop holds only the phone's shell", || {
+        here.watches.load(SeqCst) == 1
+    })
+    .await;
+    two_passes(&here).await;
+    let idle = passes_in_a_second(&here).await;
+    assert!(
+        idle <= 1,
+        "the laptop's channel waits on nothing: {idle} passes"
+    );
+}

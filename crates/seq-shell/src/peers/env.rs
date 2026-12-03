@@ -682,6 +682,7 @@ impl Viewing {
             if let Some(id) = o.watch.take() {
                 ep.unwatch(t, id);
             }
+            o.probe = None;
             changed |= o.drop_live();
         }
         for k in circle {
@@ -1028,9 +1029,9 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
                 .filter(|s| s.watch.is_none())
                 .map(|s| s.retry_at)
                 .chain(
-                    view.threads
-                        .values()
-                        .filter(|o| o.watch.is_none())
+                    // A thread whose computer left the circle is watched no more: nothing waits for it.
+                    (view.threads.values())
+                        .filter(|o| o.watch.is_none() && circle.contains(&o.owner))
                         .map(|o| o.retry_at),
                 )
                 .min()
