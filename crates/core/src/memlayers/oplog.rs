@@ -2007,6 +2007,16 @@ const SOURCE_FIRST: &str =
     "SELECT device FROM mem_ops WHERE uid=?1 AND json_extract(body,'$.source')=?2
  ORDER BY hlc, device, seq LIMIT 1";
 
+/// A finished message as the log carries it ([`Store::finished_messages`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Logged {
+    pub uid: String,
+    pub role: String,
+    pub kind: String,
+    pub body: String,
+    pub created_at: i64,
+}
+
 impl Store {
     /// This device's id in the log (made on first use).
     pub fn mem_device(&self) -> Result<String, String> {
@@ -2090,6 +2100,83 @@ impl Store {
     /// The portable id thread `id` already has, if any; asking never makes one.
     pub fn thread_uid(&self, id: i64) -> Result<Option<String>, String> {
         uid_known(&self.conn, "thread", &id.to_string()).map_err(db)
+    }
+
+    /// The thread here that portable id `uid` names, if it is here.
+    pub fn thread_with_uid(&self, uid: &str) -> Result<Option<i64>, String> {
+        let local: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT local FROM sync_uids WHERE kind='thread' AND uid=?1",
+                [uid],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(db)?;
+        let Some(id) = local.and_then(|l| l.parse::<i64>().ok()) else {
+            return Ok(None);
+        };
+        let live = (self
+            .conn
+            .prepare_cached("SELECT 1 FROM threads WHERE id=?1"))
+        .and_then(|mut s| s.exists([id]))
+        .map_err(db)?;
+        Ok(live.then_some(id))
+    }
+
+    /// The finished messages of thread `id`, as the log carries them, oldest first: the first `limit` after the one
+    /// logged under `after`, and whether more follow; with no `after`, or one that is not this thread's, its newest
+    /// `limit` (`false`: none follow them). Messages written since the last offer join the log first, as an offer
+    /// would; a reply still streaming is not finished, and is left out.
+    pub fn finished_messages(
+        &self,
+        id: i64,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<(Vec<Logged>, bool), String> {
+        msg_pending(&self.conn).map_err(db)?;
+        let from: Option<i64> = match after {
+            Some(uid) => self
+                .conn
+                .query_row(
+                    "SELECT id FROM messages WHERE thread_id=?1 AND uid=?2",
+                    params![id, uid],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(db)?,
+            None => None,
+        };
+        let limit = limit.max(1) as i64;
+        let sql = match from {
+            Some(_) => "SELECT uid, role, kind, body, created_at FROM messages
+                 WHERE thread_id=?1 AND id>?2 AND uid IS NOT NULL AND uid!='' ORDER BY id LIMIT ?3",
+            None => "SELECT * FROM (SELECT uid, role, kind, body, created_at, id FROM messages
+                 WHERE thread_id=?1 AND id>?2 AND uid IS NOT NULL AND uid!='' ORDER BY id DESC LIMIT ?3) ORDER BY id",
+        };
+        let mut rows: Vec<Logged> = (self.conn.prepare_cached(sql))
+            .and_then(|mut s| {
+                s.query_map(params![id, from.unwrap_or(0), limit + 1], |r| {
+                    Ok(Logged {
+                        uid: r.get(0)?,
+                        role: r.get(1)?,
+                        kind: r.get(2)?,
+                        body: r.get(3)?,
+                        created_at: r.get(4)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<_>>()
+            })
+            .map_err(db)?;
+        let more = rows.len() as i64 > limit;
+        match from {
+            Some(_) => rows.truncate(limit as usize),
+            None if more => {
+                rows.remove(0);
+            }
+            None => {}
+        }
+        Ok((rows, more && from.is_some()))
     }
 
     /// The highest `seq` held of each device (the `local` chain is never offered).

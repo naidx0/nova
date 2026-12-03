@@ -1904,7 +1904,7 @@ mod dream;
 pub(crate) use dream::{migrate as dream_migrate, SCHEMA as DREAM_SCHEMA};
 pub use dream::{Dream, DreamAsk, DreamItem, DreamSettings, ASK_LEAD, ASK_NOTES, UNUSED_DAYS};
 pub(crate) mod oplog;
-pub use oplog::{project_key, Head, MemOp, Provenance, SignedHead, ThreadOwner};
+pub use oplog::{project_key, Head, Logged, MemOp, Provenance, SignedHead, ThreadOwner};
 mod snapshot;
 pub use snapshot::{SigCheck, SignedSnapshot, Snapshot, Trust, SNAPSHOT_EVERY};
 mod page;
