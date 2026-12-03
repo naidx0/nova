@@ -388,8 +388,12 @@ fn meter(sel: &str, m: &Meter, ink: Hsla, cx: &App) -> gpui::Div {
         .gap(u(sp_4))
         .child(super::obs::bar_line(sel, share, fill, tick, tip.clone(), cx).flex_none().w(u(METER_W)))
         .child(figures(m.share(), Role::META, ink).flex_none().w(u(SHARE_W)).flex().justify_end().debug_selector(move || figure))
-        // A scene's held tooltip: the kit's, under the bar, where the pointer's would hang.
-        .when(held, |d| d.child(div().absolute().top_full().right_0().mt(u(sp_2)).debug_selector(move || tip_sel).child(gpui::deferred(nova_kit::controls::tooltip(tip, cx)).with_priority(nova_kit::units::layer::TIP))))
+        // A scene's held tooltip: the kit's, under the bar, where the pointer's would hang, a layer over the rows under it
+        // as the pointer's is.
+        .when(held, |d| {
+            let tooltip = div().relative().child(marker("overlay-layer".into())).child(div().debug_selector(move || tip_sel).child(nova_kit::controls::tooltip(tip, cx)));
+            d.child(div().absolute().top_full().right_0().mt(u(sp_2)).child(gpui::deferred(tooltip).with_priority(nova_kit::units::layer::TIP)))
+        })
 }
 
 /// One row: its words on the left, then its meter, or its figure and glyph, at its end; lit under the pointer or the
