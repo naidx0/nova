@@ -45,3 +45,14 @@ test("a script's restart lines cut it into launches of the same world, each endi
     "wait 10\nquit\n",
   ]);
 });
+
+test("a restart's launch reads the log from its own byte on, whatever came before", () => {
+  const d = tmp("logfrom");
+  const f = path.join(d, "app.log");
+  fs.writeFileSync(f, "first launch: café ✓\n");
+  const from = fs.statSync(f).size;
+  fs.appendFileSync(f, "script 1: Theme(true)\n");
+  assert.equal(vn.logSince(f, from), "script 1: Theme(true)\n", "the second launch's lines only, none cut");
+  assert.equal(vn.logSince(f, 0), "first launch: café ✓\nscript 1: Theme(true)\n", "control: from the start, all of it");
+  assert.equal(vn.logSince(path.join(d, "none.log"), 0), "", "no log yet is empty");
+});

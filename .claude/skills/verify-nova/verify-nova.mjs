@@ -121,8 +121,10 @@ function readRun(name) {
   return JSON.parse(fs.readFileSync(f, "utf8"));
 }
 const writeRun = (run) => fs.writeFileSync(path.join(run.evidence, "run.json"), JSON.stringify(run, null, 2) + "\n");
+/** File `f` from byte `from` on, as text (`from` is a byte size, so the cut never lands inside a character). */
+export const logSince = (f, from) => { try { return fs.readFileSync(f).subarray(from).toString("utf8"); } catch { return ""; } };
 /** The app's log since this launch of the run began (`logFrom`: a `restart` line's launch reads only its own part). */
-const logOf = (run) => { try { return fs.readFileSync(path.join(run.evidence, "app.log"), "utf8").slice(run.logFrom ?? 0); } catch { return ""; } };
+const logOf = (run) => logSince(path.join(run.evidence, "app.log"), run.logFrom ?? 0);
 
 /** A script cut at its `restart` lines: one launch each, all on the same world, each ending in `quit`. */
 export function segments(text) {
@@ -463,7 +465,10 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
       fs.writeFileSync(first, parts[0]);
     }
     const { run, ok: up } = await launch(first, o);
-    if (parts.length > 1) fs.copyFileSync(o._[0], path.join(run.evidence, "script-whole.txt"));
+    if (parts.length > 1) {
+      fs.copyFileSync(o._[0], path.join(run.evidence, "script-whole.txt"));
+      fs.rmSync(first, { force: true });
+    }
     let ok = false;
     try {
       if (up) {
