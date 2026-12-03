@@ -127,10 +127,11 @@ mod tests {
     /// A workspace with Ana (owner) and Ben (member) and Cy (viewer), one linked project, Ben's and Ana's agents shared.
     fn team() -> (Store, String) {
         let s = Store::memory_db().unwrap();
+        let net = crate::members::Loopback::default();
         let ws = s.create_workspace("Team", "ana").unwrap().id;
         for (who, name, role) in [("ben", "Ben", Role::Member), ("cy", "Cy", Role::Viewer)] {
-            let link = s.workspace_invite_link(&ws, "ana", role, 1).unwrap();
-            s.workspace_join(&link.code, who, name).unwrap();
+            let inv = s.workspace_invite(&net, &ws, "ana", who, role).unwrap();
+            s.accept_invite(&net, &inv.code, who, name, &[]).unwrap();
         }
         s.workspace_link(&ws, "ana", LinkKind::Project, "/p")
             .unwrap();
@@ -139,8 +140,8 @@ mod tests {
         for project in ["/p", "/q"] {
             s.ensure_owner(project, "ana", "Ana").unwrap();
         }
-        let link = s.invite_link("/p", "ana", Role::Member, 1).unwrap();
-        s.accept_link(&link.code, "ben", "Ben").unwrap();
+        let inv = s.invite(&net, "/p", "ana", "ben", Role::Member).unwrap();
+        s.accept_invite(&net, &inv.code, "ben", "Ben", &[]).unwrap();
         s.share_agent("/p", "ana", &mate("rex", "Rex", "claude"))
             .unwrap();
         s.share_agent("/q", "ana", &mate("rex", "Rex", "claude"))
@@ -238,8 +239,9 @@ mod tests {
     #[test]
     fn an_agent_shared_by_someone_outside_the_workspace_is_not_listed() {
         let (s, ws) = team();
-        let link = s.invite_link("/q", "ana", Role::Member, 1).unwrap();
-        s.accept_link(&link.code, "dan", "Dan").unwrap();
+        let net = crate::members::Loopback::default();
+        let inv = s.invite(&net, "/q", "ana", "dan", Role::Member).unwrap();
+        s.accept_invite(&net, &inv.code, "dan", "Dan", &[]).unwrap();
         s.share_agent("/q", "dan", &mate("juno", "Juno", "gemini"))
             .unwrap();
         let o = s.workspace_overview(&ws, "ana").unwrap();

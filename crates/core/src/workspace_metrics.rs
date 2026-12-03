@@ -505,10 +505,11 @@ mod tests {
     fn team() -> (Store, String) {
         let s = Store::memory_db().unwrap();
         let ws = s.create_workspace("Team", "ana").unwrap().id;
-        let link = s
-            .workspace_invite_link(&ws, "ana", Role::Member, 1)
+        let net = crate::members::Loopback::default();
+        let inv = s
+            .workspace_invite(&net, &ws, "ana", "ben", Role::Member)
             .unwrap();
-        s.workspace_join(&link.code, "ben", "Ben").unwrap();
+        s.accept_invite(&net, &inv.code, "ben", "Ben", &[]).unwrap();
         s.workspace_link(&ws, "ana", LinkKind::Project, "/p")
             .unwrap();
         (s, ws)

@@ -273,11 +273,12 @@ mod tests {
         let api = cx.update(|cx| nova_data::api(cx).unwrap());
         let mine = api.workspaces_create("Mine".into(), ME.into()).unwrap().id;
         let s = api.store.lock().unwrap();
-        let cy = s.workspace_invite_link(&mine, ME, Role::Viewer, 1).unwrap();
-        s.workspace_join(&cy.code, "cy", "Cy").unwrap();
+        let net = nova_data::sequence_core::members::Loopback::default();
+        let cy = s.workspace_invite(&net, &mine, ME, "cy", Role::Viewer).unwrap();
+        s.accept_invite(&net, &cy.code, "cy", "Cy", &[]).unwrap();
         let theirs = s.create_workspace("Theirs", "ana").unwrap().id;
-        let link = s.workspace_invite_link(&theirs, "ana", Role::Member, 1).unwrap();
-        s.workspace_join(&link.code, ME, "Me").unwrap();
+        let inv = s.workspace_invite(&net, &theirs, "ana", ME, Role::Member).unwrap();
+        s.accept_invite(&net, &inv.code, ME, "Me", &[]).unwrap();
         (mine, theirs)
     }
 
@@ -487,8 +488,9 @@ mod tests {
     fn the_view_reads_roles_and_remove_skips_me_and_owners() {
         let s = nova_data::sequence_core::Store::memory_db().unwrap();
         let ws = s.create_workspace("T", "ana").unwrap().id;
-        let link = s.workspace_invite_link(&ws, "ana", Role::Admin, 1).unwrap();
-        s.workspace_join(&link.code, ME, "Me").unwrap();
+        let net = nova_data::sequence_core::members::Loopback::default();
+        let inv = s.workspace_invite(&net, &ws, "ana", ME, Role::Admin).unwrap();
+        s.accept_invite(&net, &inv.code, ME, "Me", &[]).unwrap();
         let v = read(&s, &ws, ME).unwrap();
         assert!(v.can_admin);
         assert_eq!(v.my_role, "Admin");

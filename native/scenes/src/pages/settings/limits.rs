@@ -371,8 +371,9 @@ mod tests {
         let ws = {
             let s = api.store.lock().unwrap();
             let ws = s.create_workspace("Theirs", "ana").unwrap().id;
-            let link = s.workspace_invite_link(&ws, "ana", MemberRole::Member, 1).unwrap();
-            s.workspace_join(&link.code, ME, "Me").unwrap();
+            let net = nova_data::sequence_core::members::Loopback::default();
+            let inv = s.workspace_invite(&net, &ws, "ana", ME, MemberRole::Member).unwrap();
+            s.accept_invite(&net, &inv.code, ME, "Me", &[]).unwrap();
             s.set_workspace_policy(&ws, "ana", &WorkspacePolicy { highest_mode: Mode::Edits, allowed_agents: Some(vec!["claude".into()]), ..Default::default() }).unwrap();
             ws
         };

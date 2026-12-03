@@ -412,35 +412,6 @@ impl Store {
         self.invite(t, &member_key(ws), by, invitee, role)
     }
 
-    /// A link anyone can open to join `ws` as `role` (never an owner), good for `max_uses` people; `by` must manage the workspace.
-    pub fn workspace_invite_link(
-        &self,
-        ws: &str,
-        by: &str,
-        role: Role,
-        max_uses: i64,
-    ) -> R<crate::members::InviteLink> {
-        if self.workspace(ws)?.is_none() {
-            return Err(MemberError::NoSuchMember(format!("workspace {ws}")));
-        }
-        self.not_personal(ws, "shared")?;
-        self.invite_link(&member_key(ws), by, role, max_uses)
-    }
-
-    /// Join a workspace with a link's code (opened or typed).
-    pub fn workspace_join(&self, code: &str, me: &str, name: &str) -> R<Member> {
-        self.accept_link(code, me, name)
-    }
-
-    /// The links made for `ws`.
-    pub fn workspace_links(&self, ws: &str) -> R<Vec<crate::members::InviteLink>> {
-        self.invite_links(&member_key(ws))
-    }
-
-    pub fn workspace_revoke_link(&self, ws: &str, by: &str, code: &str) -> R<bool> {
-        self.revoke_link(&member_key(ws), by, code)
-    }
-
     pub fn workspace_members(&self, ws: &str) -> R<Vec<Member>> {
         self.members(&member_key(ws))
     }
@@ -524,13 +495,6 @@ mod tests {
         assert!(s.workspace(&personal).unwrap().unwrap().personal);
         let refused = |r: R<()>| matches!(r, Err(MemberError::NotAllowed(_)));
         assert!(refused(s.delete_workspace(&personal, "me")), "delete");
-        assert!(
-            refused(
-                s.workspace_invite_link(&personal, "me", Role::Member, 1)
-                    .map(drop)
-            ),
-            "a link"
-        );
         assert!(
             refused(
                 s.workspace_invite(&Loopback::default(), &personal, "me", "pat", Role::Member)

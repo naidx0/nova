@@ -159,10 +159,10 @@ mod tests {
         let (theirs, link, other, invite) = {
             let s = api.store.lock().unwrap();
             let theirs = s.create_workspace("Theirs", "ana").unwrap().id;
-            let link = s.workspace_invite_link(&theirs, "ana", Role::Viewer, 1).unwrap();
             let other = s.create_workspace("Other", "ana").unwrap().id;
             let invite = s.workspace_invite(&*nova_data::seq_shell::team::NET, &other, "ana", ME, Role::Member).unwrap();
-            (theirs, link.url(), other, invite.code)
+            // What a join link looked like; nothing makes one now, and upgrade 52 emptied the rows that admitted.
+            (theirs, "https://trysequence.app/join#inv_0123456789abcdef0123".to_string(), other, invite.code)
         };
         let mine = |api: &nova_data::seq_shell::Api, ws: &str| api.store.lock().unwrap().member(&member_key(ws), ME).unwrap().map(|m| m.role);
         let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage("workspaces".into()), Chrome::Mac));
