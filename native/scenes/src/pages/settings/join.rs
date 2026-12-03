@@ -144,9 +144,9 @@ mod tests {
     }
 
     /// The row under New workspace says what it takes in one sentence, the same one the sheet's field shows, and
-    /// opens the sheet. A wrong code is refused in a sentence and joins nothing. A join link's code (links are gone:
-    /// only the store that made one knew its code) joins nothing either. An invitation made for one person is
-    /// accepted by its code, and a code used twice says so.
+    /// opens the sheet. A wrong code is refused in a sentence and joins nothing. A link around a real invitation's code
+    /// joins nothing (the sheet takes the code, never a part of a link), and an open join-link row left in the store
+    /// admits nobody. The same invitation's bare code is accepted, and a code used twice says so.
     #[gpui::test]
     fn an_invitation_code_joins_its_workspace_and_a_link_does_not(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
@@ -156,15 +156,29 @@ mod tests {
             nova_data::install(booted, cx);
         });
         let api = cx.update(|cx| nova_data::api(cx).unwrap());
-        let (theirs, link, other, invite) = {
+        let link_code = "inv_0123456789abcdef0123";
+        let (theirs, other, invite) = {
             let s = api.store.lock().unwrap();
             let theirs = s.create_workspace("Theirs", "ana").unwrap().id;
             let other = s.create_workspace("Other", "ana").unwrap().id;
             let invite = s.workspace_invite(&*nova_data::seq_shell::team::NET, &other, "ana", ME, Role::Member).unwrap();
-            // What a join link looked like; nothing makes one now, and upgrade 52 emptied the rows that admitted.
-            (theirs, "https://trysequence.app/join#inv_0123456789abcdef0123".to_string(), other, invite.code)
+            // An open join link for Theirs, as a store made before upgrade 52 could hold one: nothing makes one now.
+            let c = rusqlite::Connection::open(s.db_path().expect("a store on disk")).unwrap();
+            c.execute(
+                "INSERT INTO invite_links(code,project,role,invited_by,max_uses,uses,state,created_at,expires_at)
+                 VALUES(?1,?2,'member','ana',5,0,'open',1,9999999999999)",
+                [link_code, member_key(&theirs).as_str()],
+            )
+            .unwrap();
+            let open: i64 = c
+                .query_row("SELECT COUNT(*) FROM invite_links WHERE code=?1 AND state='open'", [link_code], |r| r.get(0))
+                .unwrap();
+            assert_eq!(open, 1, "the open link row is there");
+            (theirs, other, invite.code)
         };
         let mine = |api: &nova_data::seq_shell::Api, ws: &str| api.store.lock().unwrap().member(&member_key(ws), ME).unwrap().map(|m| m.role);
+        const NO_SUCH: &str = "No invitation has that code. Check it and try again.";
+        let refused = |vcx: &mut VisualTestContext| vcx.update(|_, cx| overlays::layer(cx).read(cx).toast_raised(NO_SUCH));
         let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage("workspaces".into()), Chrome::Mac));
         vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1000.)));
         vcx.run_until_parked();
@@ -175,11 +189,17 @@ mod tests {
         let f = vcx.update(|_, cx| field(cx).expect("the sheet's field"));
         assert_eq!(vcx.update(|_, cx| f.read(cx).placeholder().to_string()), HINT, "the sheet's field says the same sentence");
         submit(vcx, "inv_nothing");
-        assert!(toasts(vcx).iter().any(|t| t == "No invitation has that code. Check it and try again."), "{:?}", toasts(vcx));
+        assert_eq!(refused(vcx), 1, "{:?}", toasts(vcx));
         assert_eq!(mine(&api, &theirs), None, "a wrong code joins nothing");
         assert!(vcx.debug_bounds("ws-join-sheet-ok").is_some(), "and the sheet stays to try again");
 
-        submit(vcx, &link);
+        submit(vcx, &format!("https://trysequence.app/join#{invite}"));
+        assert_eq!(refused(vcx), 2, "a link around a real invitation's code is no code: {:?}", toasts(vcx));
+        assert_eq!(mine(&api, &other), None, "it joins nothing");
+        assert!(vcx.debug_bounds("ws-join-sheet-ok").is_some(), "and the sheet stays");
+
+        submit(vcx, link_code);
+        assert_eq!(refused(vcx), 3, "an open join link's code is no invitation: {:?}", toasts(vcx));
         assert_eq!(mine(&api, &theirs), None, "a join link admits nobody");
         assert!(toasts(vcx).iter().all(|t| t != "Joined Theirs"), "{:?}", toasts(vcx));
 
