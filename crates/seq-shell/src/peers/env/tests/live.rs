@@ -1812,3 +1812,34 @@ async fn a_thread_open_here_whose_computer_left_the_circle_waits_on_nothing() {
         "the laptop's channel waits on nothing: {idle} passes"
     );
 }
+
+/// The laptop's network starts again and the studio, running a thread, is not reached on the new one (no link event
+/// says it went): the thread reads off, not running. Control: it read running before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_computer_not_reached_after_this_computers_network_restarts_reads_off() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let _live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let lc = copy_of(&laptop, &uid);
+    until("control: the laptop reads the thread as running", || {
+        here.live_status(lc).as_deref() == Some("running")
+    })
+    .await;
+    quiet(&here).await;
+
+    // One step, so the laptop's channel hears no link drop on the old network: it is gone with that network.
+    (laptop.peers.with(|m| {
+        net.cut(laptop.key, studio.key);
+        m.set_tap(Arc::default())
+    }))
+    .unwrap();
+    until("the thread reads off", || {
+        here.live_status(lc).as_deref() == Some(OFF)
+    })
+    .await;
+}

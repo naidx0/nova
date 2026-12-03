@@ -851,11 +851,14 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
             }
             host.shells.clear();
             host.threads.clear();
+            // What each shell said holds no more: a computer not reached on the new network reads off.
             for sh in view.shells.values_mut() {
                 sh.watch = None;
+                sh.up = false;
                 sh.retry_at = 0;
                 sh.probe = None;
             }
+            view.restatus = true;
             // What open threads showed live ends on screen: a watch that starts again never carries a run that ended
             // meanwhile, and joins one still going from the run so far.
             for o in view.threads.values_mut() {
