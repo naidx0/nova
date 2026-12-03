@@ -3337,7 +3337,7 @@ mod tests {
             let gap = nova_kit::controls::card::PILL_GAP;
             for (card_sel, row_sel, cells) in [
                 ("peer-held-1", "peer-held-row-1", vec!["peer-held-row-1-0", "peer-held-row-1-1"]),
-                // Contract change (review of #128, item 6): a card whose yes the hub does not keep (here no hub question
+                // Contract change (Always allow scopes): a card whose yes the hub does not keep (here no hub question
                 // at all) offers Allow and Deny only.
                 ("peer-approval-0", "peer-approval-row-0", vec!["peer-approval-row-0-0", "peer-approval-row-0-1"]),
             ] {
@@ -3364,7 +3364,7 @@ mod tests {
             }
         }
 
-        /// Review of #128, item 6: a peer chat's approval card follows the hub's terms like every other card. A run a
+        /// A peer chat's approval card follows the hub's terms like every other card. A run a
         /// peer asked for keeps no rule, so its card offers Allow and Deny, no Always allow, and says a yes covers this
         /// call only.
         #[gpui::test]

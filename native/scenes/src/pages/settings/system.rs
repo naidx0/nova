@@ -850,7 +850,7 @@ mod allow_tests {
         assert_eq!(answered.recv_timeout(std::time::Duration::from_secs(5)).unwrap(), Decision::Deny);
     }
 
-    /// Review of #128: an exact rule for a file tool says which tool it allows (a Write is not a Read), its paths in
+    /// An exact rule for a file tool says which tool it allows (a Write is not a Read), its paths in
     /// the well; a command's rule keeps its own words.
     #[gpui::test]
     fn an_exact_file_rule_names_its_tool(cx: &mut TestAppContext) {

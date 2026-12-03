@@ -389,10 +389,12 @@ async fn an_edit_into_git_asks_and_no_rule_answers_it() {
     let t = tokio::spawn(async move { h.request("r1", "Write", i).await });
     let q = asks.recv().await.unwrap();
     assert!(hub.respond(&q.id, Decision::AllowAlways));
-    // Contract change (review of #128, item 3): the hub keeps the rule and the agent hears a plain Allow, never the
+    // Contract change (Always allow scopes): the hub keeps the rule and the agent hears a plain Allow, never the
     // CLI's own grant for the session, which Remove in Settings could not take back.
     assert_eq!(t.await.unwrap(), Decision::Allow);
-    assert_eq!(hub.always_rules(), ["Write:.git/hooks/pre-commit"]);
+    // Changed contract (Always allow scopes): a relative path is kept joined to the run's folder, so the same words in
+    // another project do not match it.
+    assert_eq!(hub.always_rules(), [format!("Write:{}", project.join(".git/hooks/pre-commit").display())]);
     assert_eq!(
         judge(&hub, &mut asks, "r1", "Write", hook).await,
         Ok(Decision::Allow),
@@ -512,7 +514,7 @@ async fn no_rule_answers_an_edit_outside_the_folder() {
     let t = tokio::spawn(async move { h.request("r1", "Write", a2).await });
     let q = asks.recv().await.unwrap();
     assert!(hub.respond(&q.id, Decision::AllowAlways));
-    // Contract change (review of #128, item 3): the hub keeps the rule and the agent hears a plain Allow, never the
+    // Contract change (Always allow scopes): the hub keeps the rule and the agent hears a plain Allow, never the
     // CLI's own grant for the session, which Remove in Settings could not take back.
     assert_eq!(t.await.unwrap(), Decision::Allow);
     assert_eq!(hub.always_rules().len(), 1, "a rule for that file");
@@ -592,7 +594,7 @@ async fn no_rule_answers_an_edit_outside_the_folder_in_ask() {
     let t = tokio::spawn(async move { h.request("r1", "Write", a2).await });
     let q = asks.recv().await.unwrap();
     assert!(hub.respond(&q.id, Decision::AllowAlways));
-    // Contract change (review of #128, item 3): the hub keeps the rule and the agent hears a plain Allow, never the
+    // Contract change (Always allow scopes): the hub keeps the rule and the agent hears a plain Allow, never the
     // CLI's own grant for the session, which Remove in Settings could not take back.
     assert_eq!(t.await.unwrap(), Decision::Allow);
     assert_eq!(hub.always_rules().len(), 1, "a rule for that file");

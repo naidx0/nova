@@ -533,7 +533,7 @@ async fn asked(
     }
 }
 
-/// Review of #128, item 1: a connector send after the run read outside content (the web, another connector) asks
+/// A connector send after the run read outside content (the web, another connector) asks
 /// whatever send rule exists, of either scope, and its yes covers that call only and keeps no rule. Control: with
 /// nothing read outside, the send rule answers.
 #[tokio::test]
@@ -603,7 +603,7 @@ async fn a_send_after_outside_content_asks_whatever_send_rule_there_is_and_keeps
     );
 }
 
-/// Review of #128, items 2 and 4: an exact call's rule names everything its check read, the run's folder included for
+/// An exact call's rule names everything its check read, the run's folder included for
 /// a relative path; a call with no such rule is answered by no rule and its card covers that call only.
 #[tokio::test]
 async fn an_exact_call_is_answered_only_by_a_rule_naming_all_it_reads() {
@@ -753,7 +753,7 @@ async fn an_exact_call_is_answered_only_by_a_rule_naming_all_it_reads() {
     );
 }
 
-/// Review of #128, item 3: Nova's hub is the only keeper of a saved rule. An "Always allow" the hub keeps reaches the
+/// Nova's hub is the only keeper of a saved rule. An "Always allow" the hub keeps reaches the
 /// agent as a plain Allow (never the CLI's own "for the session" grant, which Remove in Settings could not take back),
 /// for an exact class and for a plain one, and the next identical call is answered by the hub's rule.
 #[tokio::test]

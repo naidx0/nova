@@ -104,7 +104,7 @@ mod tests {
         assert!(!scope_of("Write", &json!({ "file_path": "src/main.rs" })).any_args);
     }
 
-    /// Review of #128: a rule kept for one Pilot (`@<id>/<key>`) covers what its key covers.
+    /// A rule kept for one Pilot (`@<id>/<key>`) covers what its key covers.
     #[test]
     fn a_pilots_rule_covers_what_its_key_covers() {
         for key in ["Bash:git fetch", "PowerShell:begin x", "Write"] {

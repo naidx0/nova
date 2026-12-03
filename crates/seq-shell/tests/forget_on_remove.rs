@@ -113,7 +113,7 @@ async fn a_tool_removed_and_added_again_asks_its_first_write() {
     );
 }
 
-/// Review of #128, item 5: removing a Pilot removes its own "Always allow" rules (`@<id>/...`) from the hub and the
+/// Removing a Pilot removes its own "Always allow" rules (`@<id>/...`) from the hub and the
 /// store, so a new Pilot of the same name (which gets the same id) inherits none. A rule for every Pilot stays.
 #[tokio::test]
 async fn removing_a_pilot_removes_its_own_always_allow_rules() {
