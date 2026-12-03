@@ -33,6 +33,8 @@ nova-kit.workspace = true
 nova-shell.workspace = true
 nova-scenes.workspace = true
 nova-data.workspace = true
+# A render keeps its secrets in a throwaway profile (main.rs `isolate_render`), chosen by seq-vault's own rule.
+seq-vault = { path = "../../crates/seq-vault" }
 image = { workspace = true, optional = true }
 # No logger or subscriber is ever installed in the app, so dependencies' debug and trace
 # callsites are dead code: compile them out in release (dev builds keep them).
