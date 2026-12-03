@@ -1418,12 +1418,12 @@ async fn a_thread_streaming_here_reads_off_when_its_computer_goes_while_its_shel
     assert_eq!(lw.text(lc), "Ada says ");
 }
 
-/// The studio restarts while the laptop watches its shell and holds its thread open, idle; the link drops and comes
-/// back, and the laptop's first frames after it (its cursors, one per watch) are lost on the way, as a frame sent on a
-/// session the studio no longer has is: with no other link event, a watch the studio no longer serves has no sign of
-/// life in a few seconds, so the laptop lets it go and watches again. The studio serves the thread's watch again and
-/// the laptop reads the status it says now. Controls: the frames were lost; the studio served none of its old watches
-/// after its restart (it now tells the laptop their end itself, so the laptop may watch again before the link drops).
+/// The studio restarts while the laptop watches its shell and holds its thread open, idle, with the link down; the link
+/// comes back, and the laptop's first frames after it (its cursors, one per watch) are lost on the way, as a frame sent
+/// on a session the studio no longer has is. The laptop watches again all the same (the studio tells it the old watches
+/// are over, and a watch nobody serves has no sign of life in a few seconds), the studio serves the thread's watch again
+/// and the laptop reads the status it says now. Controls: the frames were lost; the studio served none of its old
+/// watches after its restart.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_watch_whose_cursor_is_lost_after_the_link_comes_back_is_watched_again() {
     let net = MemNetwork::new();
@@ -1443,10 +1443,13 @@ async fn a_watch_whose_cursor_is_lost_after_the_link_comes_back_is_watched_again
     .await;
 
     let reads = there.reads.load(SeqCst);
-    // The studio used to serve nothing until the laptop's cursor came; it now ends the old watches itself, and the
-    // laptop watches again at once, so what holds after the restart is that none of the old watches is served.
+    // The studio used to serve nothing until the laptop's cursor came; it now ends the old watches itself, and with
+    // the link up the laptop would watch again at once, before the status below changed (which would then come at the
+    // shell's next reread, up to 10 s). So the link is down through the restart, and what holds after the restart is
+    // that none of the old watches is served.
     let old = served_to(&there, laptop.key);
     assert!(!old.is_empty(), "control: the studio served the laptop");
+    net.cut(laptop.key, studio.key);
     restart(&studio);
     until(
         "control: the studio serves none of the watches it served",
@@ -1460,7 +1463,6 @@ async fn a_watch_whose_cursor_is_lost_after_the_link_comes_back_is_watched_again
         .set_status(t, "failed")
         .unwrap();
     net.lose(laptop.key, studio.key, seq_peer::env::CHANNEL, 2);
-    net.cut(laptop.key, studio.key);
     assert!(net.mend(laptop.key, studio.key));
     until(
         "control: the laptop's first frames after the link came back are lost",
