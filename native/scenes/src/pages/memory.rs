@@ -153,13 +153,24 @@ fn author_face(n: &NoteRow, team: Option<&TeamRow>, size: f32, cx: &mut App) -> 
     pilot_face(&id, size, cx)
 }
 
-/// A note row's second line: who added it, and where from when that is known.
+/// A note row's second line: who added it, and where from.
 fn byline(n: &NoteRow, team: Option<&TeamRow>, cx: &mut App) -> String {
     let who = author(n, team, cx);
-    match n.place.as_ref() {
-        "Memory" | "" => who.to_string(),
-        from => format!("{who}, {from}"),
-    }
+    note_line(n, &who)
+}
+
+/// A note row's second line, in one order for every note: a fact's type, then where it came from (nothing for a note
+/// typed into Memory), then who (`who`, or for a fact the Pilot of its exchange).
+pub fn note_line(n: &NoteRow, who: &str) -> String {
+    let kind = n.fact.as_deref().and_then(real::fact_word);
+    let place = Some(n.place.as_ref()).filter(|p| !matches!(*p, "Memory" | ""));
+    let who = match kind {
+        Some(_) => n.from_pilot.as_deref().filter(|p| !p.is_empty()).unwrap_or(who),
+        None => who,
+    };
+    let mut parts: Vec<&str> = kind.into_iter().chain(place).collect();
+    parts.push(if !parts.is_empty() && who == "You" { "you" } else { who });
+    parts.join(", ")
 }
 
 /// A searched note's byline: a note its words were found in by its topic alone shows that topic too, so the reason it
@@ -185,7 +196,7 @@ fn sample() -> (Vec<NoteRow>, Option<TeamRow>) {
     let notes = super::settings::data::MEMORY_NOTES
         .iter()
         .enumerate()
-        .map(|(i, (text, pilot, layer, place, when, chained))| {
+        .map(|(i, (text, pilot, layer, place, when, chained, fact))| {
             let by = pilot.map_or(("person".to_string(), real::ME.to_string()), |p| ("teammate".to_string(), p.to_string()));
             NoteRow {
                 uid: format!("sample-{i}"),
@@ -204,6 +215,9 @@ fn sample() -> (Vec<NoteRow>, Option<TeamRow>) {
                 added_by: by.clone(),
                 owner: by,
                 thread: None,
+                fact: fact.map(SharedString::from),
+                from_pilot: fact.map(|_| "Scout".to_string()),
+                from_turn: None,
             }
         })
         .collect();
@@ -864,15 +878,27 @@ fn item(uid: &str, cx: &mut App) -> Option<AnyElement> {
         _ => "Only you".to_string(),
     };
     let from = n.thread.zip(Some(n.place.clone())).map(|(id, place)| {
+        let place: SharedString = match &n.from_pilot {
+            Some(p) => format!("{place}, {p}").into(),
+            None => place,
+        };
+        let turn = n.from_turn;
         let link = Button::quiet_text("memory-item-source", place).on_click(move |_, w, cx| {
             overlays::close(w, cx);
             if let Some(api) = nova_data::api(cx) {
+                if let Some(from) = turn.filter(|from| real::is_line_of(&api, id, *from)) {
+                    cx.set_global(crate::chat::view::Landing { thread: id, from });
+                }
                 super::home::ui::go(crate::real::route_of(&api, id), w, cx);
             }
         });
         div().debug_selector(|| "memory-item-source".into()).child(link)
     });
-    let mut facts = div().flex().flex_col().gap(u(sp_4)).child(fact("memory-item-added", "Added by", added, cx)).child(fact("memory-item-sees", "Seen by", label(sees, Role::SECONDARY, t.text1), cx));
+    let mut facts = div().flex().flex_col().gap(u(sp_4));
+    if let Some(word) = n.fact.as_deref().and_then(real::fact_word) {
+        facts = facts.child(fact("memory-item-type", "Type", label(word, Role::SECONDARY, t.text1), cx));
+    }
+    facts = facts.child(fact("memory-item-added", "Added by", added, cx)).child(fact("memory-item-sees", "Seen by", label(sees, Role::SECONDARY, t.text1), cx));
     if let Some(from) = from {
         facts = facts.child(fact("memory-item-from", "From", from, cx));
     }
@@ -1055,7 +1081,23 @@ mod tests {
             added_by: (owner.0.into(), owner.1.into()),
             owner: (owner.0.into(), owner.1.into()),
             thread: None,
+            fact: None,
+            from_pilot: None,
+            from_turn: None,
         }
+    }
+
+    /// A note row's second line has one order whatever the note: its type when it is a fact, then where it came from,
+    /// then who (the Pilot of the exchange for a fact); "you" in lower case once something stands before it.
+    #[test]
+    fn a_note_line_is_type_then_place_then_who() {
+        let fact = NoteRow { place: "#site-launch".into(), fact: Some("feedback".into()), from_pilot: Some("Scout".into()), ..note(None, ("person", "me")) };
+        assert_eq!(note_line(&fact, "You"), "Feedback, #site-launch, Scout");
+        let pilots = NoteRow { place: "#site-launch".into(), ..note(None, ("teammate", "lead")) };
+        assert_eq!(note_line(&pilots, "Lead"), "#site-launch, Lead");
+        let dm = NoteRow { place: "DM".into(), ..note(None, ("person", "me")) };
+        assert_eq!(note_line(&dm, "You"), "DM, you");
+        assert_eq!(note_line(&note(None, ("person", "me")), "You"), "You", "typed into Memory: who added it alone");
     }
 
     /// The Workspace side says who can read and who can add from the people in it: a guest's Pilots read it, a guest
@@ -1117,6 +1159,30 @@ mod tests {
         // Contract change (one control per row): the switches say what a Pilot may do, so its row
         // has no words for it; one quiet line says what Auto means.
         assert_eq!(AUTO_LINE, "Every Pilot reads and adds until you turn it off.");
+    }
+
+    /// A note's second line is the same quiet line wherever it is drawn: the Overview's Recent rows draw it at the role
+    /// the Notes part's rows do.
+    #[gpui::test]
+    fn recent_and_notes_draw_a_notes_line_alike(cx: &mut gpui::TestAppContext) {
+        cx.update(nova_kit::theme::init);
+        let roles = |cx: &mut gpui::TestAppContext, part: usize, row: &str| {
+            cx.update(|cx| show_part(part, cx));
+            let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::sidebar::memory(), nova_shell::Chrome::Mac));
+            vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1600.)));
+            vcx.run_until_parked();
+            crate::pages::settings::ui::DRAWN_DETAILS.with(|d| d.borrow_mut().clear());
+            vcx.update(|w, cx| {
+                w.refresh();
+                w.draw(cx).clear(cx)
+            });
+            let prefix = format!("{row}sample-0-detail");
+            crate::pages::settings::ui::DRAWN_DETAILS.with(|d| d.borrow().iter().filter(|(sel, _, _)| *sel == prefix).map(|(_, _, r)| *r).collect::<Vec<_>>())
+        };
+        let recent = roles(cx, 0, "memory-recent-");
+        let notes = roles(cx, 1, "memory-row-");
+        assert!(!recent.is_empty() && !notes.is_empty(), "both parts draw the sample's first note: {recent:?} {notes:?}");
+        assert_eq!(recent, notes, "the same role for the same line");
     }
 
     /// Who reads your notes, in the access sheet: each Pilot's row leads with its mark and a reader that is not a Pilot with the agent

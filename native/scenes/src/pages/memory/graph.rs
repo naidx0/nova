@@ -478,6 +478,9 @@ mod tests {
             added_by: ("person".into(), "me".into()),
             owner: ("person".into(), "me".into()),
             thread: None,
+            fact: None,
+            from_pilot: None,
+            from_turn: None,
         }
     }
 

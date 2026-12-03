@@ -64,6 +64,7 @@ fn taken(from: &mut Machine, to: &mut Machine, now: i64) -> bool {
         mode: Mode::Ask,
         model: None,
         effort: None,
+        place: Default::default(),
     })
     .unwrap();
     from.t.send(&Route::Peer(to.key), raw).unwrap();
