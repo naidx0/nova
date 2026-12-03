@@ -36,14 +36,16 @@ pub fn thread_mode_key(id: i64) -> String {
     format!("{PREFIX}thread.{id}.mode")
 }
 
-/// A folder as one spelling: trimmed, forward slashes, no slash at its end.
+/// A folder as one spelling: resolved when it exists (a turn's folder is canonical, a thread's as picked), then as
+/// [`crate::store::project_key`] compares projects.
 fn folder_of(folder: Option<&str>) -> String {
     folder
         .map(|f| {
-            f.trim()
-                .replace('\\', "/")
-                .trim_end_matches('/')
-                .to_string()
+            let f = f.trim();
+            let real = std::fs::canonicalize(f)
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|_| f.to_string());
+            crate::store::project_key(&real)
         })
         .unwrap_or_default()
 }
@@ -278,6 +280,25 @@ mod tests {
         ] {
             assert!(!is(kind, folder, text), "{kind} {folder} {text:?}");
         }
+    }
+
+    /// A folder is one folder however it is spelled: kept under a link's path, read under the real one (a turn resolves
+    /// its folder; the thread keeps it as picked).
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_reads_the_same_by_its_link_and_its_real_path() {
+        let base = std::env::temp_dir().join(format!("agentmenu-link-{}", std::process::id()));
+        let real = base.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let link = base.join("link");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let s = Store::memory_db().unwrap();
+        s.agent_commands_note(None, "gemini", link.to_str(), &[cmd("review")])
+            .unwrap();
+        let real = std::fs::canonicalize(&real).unwrap();
+        assert!(s.agent_command_in(None, "gemini", real.to_str(), "/review"));
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// A thread's own report wins over the folder's latest, and only for the agent that made it.

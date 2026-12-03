@@ -460,6 +460,8 @@ pub struct Composer {
     pub agent_group: SharedString,
     /// The agent's own mode, said after the model in the tail.
     agent_mode: Option<SharedString>,
+    /// The agent whose mode it is ([`Self::set_agent_mode_of`]); `None`: said with no agent.
+    mode_agent: Option<SharedString>,
     /// The mode's drawn width as last laid out (0: not drawn).
     mode_w: std::cell::Cell<f32>,
     /// The person's earlier prompts for Up/Down in an empty box (T3 Code's prompt history); none: the keys only move.
@@ -719,6 +721,7 @@ impl Composer {
             fresh_commands: None,
             agent_group: SharedString::default(),
             agent_mode: None,
+            mode_agent: None,
             mode_w: std::cell::Cell::new(0.0),
             history: None,
             recalled: None,
@@ -1171,6 +1174,13 @@ impl Composer {
         cx.notify();
     }
 
+    /// [`Self::set_agent_mode`] for agent `.0`'s mode `.1`.
+    pub fn set_agent_mode_of(&mut self, mode: Option<(SharedString, SharedString)>, cx: &mut Context<Self>) {
+        let (agent, words) = mode.unzip();
+        self.set_agent_mode(words, cx);
+        self.mode_agent = agent.filter(|_| self.agent_mode.is_some());
+    }
+
     /// The agent's own mode, said after the model in the tail; `None` takes it away.
     pub fn set_agent_mode(&mut self, mode: Option<SharedString>, cx: &mut Context<Self>) {
         let mode = mode.filter(|m| !m.trim().is_empty());
@@ -1362,6 +1372,11 @@ impl Composer {
         self.effort = Some(effort);
         if let Some((agent, _)) = ids.as_ref() {
             self.runner = Some(agent.clone().into());
+            // Another agent's mode is not this one's.
+            if self.mode_agent.as_ref().is_some_and(|m| m.as_ref() != agent) {
+                self.agent_mode = None;
+                self.mode_agent = None;
+            }
         }
         self.chip_muted = false;
         cx.emit(ComposerEvent::ModelPicked { model, effort, ids });
@@ -3368,6 +3383,19 @@ mod tests {
         composer.update(cx, |c, cx| c.set_agent_mode(None, cx));
         settle_draw(cx);
         assert!(cx.debug_bounds("cmp-model-mode").is_none(), "cleared, gone");
+    }
+
+    /// The mode is its agent's: picking a model of another agent takes it away; another model of the same agent keeps it.
+    #[gpui::test]
+    fn a_switch_to_another_agent_takes_the_mode_away(cx: &mut gpui::TestAppContext) {
+        let (composer, cx) = model_box(cx);
+        composer.update(cx, |c, cx| c.set_agent_mode_of(Some(("gemini".into(), "Architect".into())), cx));
+        composer.update(cx, |c, cx| c.set_model_ids("Gemini 3 Flash".into(), "", 0, Some(("gemini".into(), "flash".into())), cx));
+        assert_eq!(composer.read_with(cx, |c, _| c.agent_mode().map(|m| m.to_string())), Some("Architect".into()), "control: the same agent");
+        composer.update(cx, |c, cx| c.set_model_ids("Opus 5.5".into(), "", 0, Some(("claude".into(), "opus".into())), cx));
+        assert_eq!(composer.read_with(cx, |c, _| c.agent_mode().map(|m| m.to_string())), None, "another agent");
+        settle_draw(cx);
+        assert!(cx.debug_bounds("cmp-model-mode").is_none(), "none drawn");
     }
 
     /// A short mode ("Ask", "Code", narrower than the least a squeezed mode keeps) is drawn whole in a box with room;

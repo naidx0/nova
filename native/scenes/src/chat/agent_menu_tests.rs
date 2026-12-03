@@ -70,6 +70,22 @@ fn send(view: &Entity<ThreadView>, text: &str, cx: &mut VisualTestContext) {
     });
 }
 
+/// Types `/<name>`, picks the agent's row of that name from the open menu, adds `rest` and sends: what a person does.
+fn pick_send(view: &Entity<ThreadView>, name: &str, rest: &str, cx: &mut VisualTestContext) {
+    let composer = view.read_with(cx, |v, _| v.composer.clone());
+    composer.update(cx, |c, cx| c.set_text(&format!("/{name}"), cx));
+    cx.run_until_parked();
+    let row = composer.read_with(cx, |c, _| c.command_matches(name).iter().position(|c| c.kind == CommandKind::Agent && c.name == format!("/{name}")));
+    let row = row.unwrap_or_else(|| panic!("/{name} is in the menu"));
+    composer.update(cx, |c, cx| c.pick(row, cx));
+    let picked = composer.read_with(cx, |c, cx| c.text(cx));
+    assert_eq!(picked, format!("/{name} "), "the pick fills the box");
+    composer.update(cx, |c, cx| {
+        c.set_text(&format!("{picked}{rest}"), cx);
+        c.send(cx);
+    });
+}
+
 fn idle(view: &Entity<ThreadView>, cx: &mut VisualTestContext) {
     for _ in 0..600 {
         cx.run_until_parked();
@@ -100,6 +116,14 @@ fn slash(view: &Entity<ThreadView>, cx: &mut VisualTestContext) -> (Vec<String>,
 
 fn mode(view: &Entity<ThreadView>, cx: &mut VisualTestContext) -> Option<String> {
     view.read_with(cx, |v, cx| v.composer.read(cx).agent_mode().map(|m| m.to_string()))
+}
+
+/// The mode as the tail last drew it (none when it was not drawn).
+fn drawn_mode(view: &Entity<ThreadView>, cx: &mut VisualTestContext) -> Option<String> {
+    cx.run_until_parked();
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    view.read_with(cx, |v, cx| v.composer.read(cx).shown_mode())
 }
 
 /// A direction or format character by its code, built here so the source holds none the UI's fonts would be asked for.
@@ -238,11 +262,13 @@ fn a_picked_agent_command_is_sent_as_written_and_queued_unchanged(cx: &mut TestA
     std::env::set_var("FAKE_ACP_FIDELITY", "1");
     std::env::set_var("FAKE_ACP_SLOW", "2");
     let id = b.thread("gemini", "alpha");
+    let folder = b.dir.path().join("alpha").to_string_lossy().into_owned();
+    b.api.store.lock().unwrap().agent_commands_note(None, "gemini", Some(&folder), &[cmd("review"), cmd("search")]).unwrap();
     let (view, cx) = open(cx, id);
     send(&view, "hi", cx);
     cx.run_until_parked();
     assert!(view.read_with(cx, |v, _| v.turn.is_running()), "control: the first turn still runs");
-    send(&view, "/review the branch", cx);
+    pick_send(&view, "review", "the branch", cx);
     cx.run_until_parked();
     view.update(cx, |v, cx| v.reload_goal(cx));
     cx.run_until_parked();
@@ -261,11 +287,18 @@ fn a_picked_agent_command_is_sent_as_written_and_queued_unchanged(cx: &mut TestA
         std::thread::sleep(std::time::Duration::from_millis(25));
     }
     idle(&view, cx);
-    send(&view, "/search cats", cx);
+    pick_send(&view, "search", "cats", cx);
     idle(&view, cx);
+    // A second thread in the folder: its very first message, in a fresh session, is the command.
+    let second = b.thread("gemini", "alpha");
+    let fresh = reopen(cx, second);
+    pick_send(&fresh, "review", "first", cx);
+    idle(&fresh, cx);
     let given = prompts(&log);
-    assert_eq!(given.iter().filter(|p| p.starts_with("/review the branch")).count(), 1, "queued, it reaches the agent as written: {given:#?}");
-    assert_eq!(given.iter().filter(|p| p.starts_with("/search cats")).count(), 1, "sent at once, the same: {given:#?}");
+    assert_eq!(given.iter().filter(|p| *p == "/review the branch").count(), 1, "queued, it reaches the agent as written: {given:#?}");
+    assert_eq!(given.iter().filter(|p| *p == "/search cats").count(), 1, "sent at once, the same: {given:#?}");
+    assert_eq!(given.iter().filter(|p| *p == "/review first").count(), 1, "a fresh session's first prompt, the same: {given:#?}");
+    assert!(given.iter().any(|p| p.contains("hi") && !p.starts_with("hi")), "control: an ordinary message is wrapped: {given:#?}");
 }
 
 /// A room, and a thread that runs on another computer, list none of this computer's agent commands. Control: the same
@@ -288,6 +321,32 @@ fn a_room_or_another_computer_lists_no_agent_commands(cx: &mut TestAppContext) {
     assert_eq!(slash(&view, cx).0, Vec::<String>::new(), "a room");
 }
 
+/// New lists the commands its agent reported in New's own folder, before the thread is made; with a linked computer
+/// picked it lists none of this computer's. A Pilot's DM lists none either (its turns are the Pilot's, never bare).
+#[gpui::test]
+fn new_lists_its_folders_commands_and_none_for_another_computer(cx: &mut TestAppContext) {
+    let b = boot(cx, "agent-menu-new");
+    let folder = b.dir.path().join("alpha");
+    std::fs::create_dir_all(&folder).unwrap();
+    let folder = folder.to_string_lossy().into_owned();
+    b.api.store.lock().unwrap().agent_commands_note(None, "gemini", Some(&folder), &[cmd("review")]).unwrap();
+    let (_root, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread("new"), cx));
+    let view = cx.update(|_, cx| crate::chat::thread("new", cx));
+    view.update(cx, |v, _| {
+        v.model.real.as_mut().expect("New is real").agent = "gemini".into();
+        v.new_folder = Some(("alpha".into(), folder.clone()));
+    });
+    assert_eq!(slash(&view, cx).0, ["/review"], "New's folder");
+    view.update(cx, |v, _| v.new_computer = Some(("peer-1".into(), "Studio Mac".into())));
+    assert_eq!(slash(&view, cx).0, Vec::<String>::new(), "New on another computer");
+    view.update(cx, |v, _| {
+        v.new_computer = None;
+        v.model.kind = Kind::Dm;
+        v.model.pilot = Some((nova_kit::icons::Mark::Lead, nova_kit::MarkState::Idle, Default::default()));
+    });
+    assert_eq!(slash(&view, cx).0, Vec::<String>::new(), "a Pilot's DM");
+}
+
 /// The agent's mode shows after the model as it says it, and a reopened thread keeps it. Control: a value kept for
 /// another agent under the thread's id is not this thread's.
 #[gpui::test]
@@ -301,6 +360,7 @@ fn the_chip_shows_the_mode_and_a_reopened_thread_keeps_it(cx: &mut TestAppContex
     send(&view, "hi", cx);
     idle(&view, cx);
     assert_eq!(mode(&view, cx).as_deref(), Some("Architect"), "the mode the agent moved to, by its name");
+    assert_eq!(drawn_mode(&view, cx).as_deref(), Some("Architect"), "and drawn");
     let again = reopen(cx, id);
     assert_eq!(mode(&again, cx).as_deref(), Some("Architect"), "reopened, before any turn");
     let claude = b.thread("claude", "alpha");

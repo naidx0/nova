@@ -11,15 +11,22 @@ use nova_kit::controls::composer::{Command, CommandKind};
 use super::data::{self, Kind};
 use super::view::ThreadView;
 
-/// What the menu and the tail read for a thread: its id (none before its first send), its agent and its folder. None
-/// where an agent's own commands have no place: a room (whose agent would `/review` go to?), a person's DM, a thread
-/// that runs on another computer (this computer's list is not that agent's there), or no agent.
+/// What the menu and the tail read for a thread: its id (none before its first send), its agent and its folder (New's
+/// own pick before the thread is made). None where an agent's own commands have no place, the same turns that never
+/// send one bare: a room (whose agent would `/review` go to?), a DM (a person's, or a Pilot's, whose turns are the
+/// Pilot's), a thread that runs or will be made on another computer (this computer's list is not that agent's there),
+/// or no agent.
 pub fn scope(v: &ThreadView) -> Option<(Option<i64>, String, Option<String>)> {
-    if v.room() || v.run_on.is_some() || (v.model.kind == Kind::Dm && v.model.pilot.is_none()) {
+    if v.room() || v.run_on.is_some() || v.model.kind == Kind::Dm {
+        return None;
+    }
+    let new = v.model.kind == Kind::NewThread;
+    if new && v.new_computer.is_some() {
         return None;
     }
     let r = v.model.real.as_ref().filter(|r| !r.agent.is_empty() && r.group.is_none())?;
-    Some((r.thread_id, r.agent.clone(), r.project.clone()))
+    let folder = if new { v.new_folder.as_ref().map(|(_, path)| path.clone()) } else { r.project.clone() };
+    Some((r.thread_id, r.agent.clone(), folder))
 }
 
 /// The agent's commands as `/` rows after Nova's own, leaving out a name Nova already lists (Nova acts on it first).
@@ -77,18 +84,18 @@ pub fn note(v: &ThreadView, ev: &Value, cx: &mut App) {
         let _ = s.agent_mode_note(t, &kind, id, name);
     }
     drop(s);
-    let shown = nova_data::sequence_core::agent_commands::mode_words(id, name).map(SharedString::from);
-    v.composer.update(cx, |c, cx| c.set_agent_mode(shown, cx));
+    let shown = nova_data::sequence_core::agent_commands::mode_words(id, name).map(|w| (SharedString::from(kind), SharedString::from(w)));
+    v.composer.update(cx, |c, cx| c.set_agent_mode_of(shown, cx));
 }
 
-/// The mode a thread opens with: the one its agent last said in it. None before a thread is stored, in a group, or for
-/// a thread on another computer.
-pub fn opened_mode(model: &data::ThreadModel, remote: bool, cx: &App) -> Option<SharedString> {
+/// The mode a thread opens with, and its agent: the one its agent last said in it. None before a thread is stored, in a
+/// group, or for a thread on another computer.
+pub fn opened_mode(model: &data::ThreadModel, remote: bool, cx: &App) -> Option<(SharedString, SharedString)> {
     let r = model.real.as_ref().filter(|r| !r.agent.is_empty() && r.group.is_none())?;
     if remote || model.kind == Kind::Group {
         return None;
     }
     let api = nova_data::api(cx)?;
     let words = api.store.lock().ok()?.agent_mode_words(r.thread_id?, &r.agent)?;
-    Some(words.into())
+    Some((r.agent.clone().into(), words.into()))
 }

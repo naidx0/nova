@@ -652,7 +652,7 @@ impl ThreadView {
         composer.update(cx, |c, cx| super::stash::install(c, stash_to, cx));
         let mode = super::agent_menu::opened_mode(&model, run_on.is_some(), cx);
         composer.update(cx, |c, cx| {
-            c.set_agent_mode(mode, cx);
+            c.set_agent_mode_of(mode, cx);
             if on_data {
                 let view = weak_view.clone();
                 c.fresh_commands = Some(std::rc::Rc::new(move |cx| super::agent_menu::fresh(&view, cx)));
