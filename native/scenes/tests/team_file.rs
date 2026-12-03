@@ -1,0 +1,389 @@
+//! Settings > Pilots, Export team and Import team (docs/TEAM-FILE.md). Every file is a stranger's input written by the
+//! test into a folder it owns; the store is a throwaway profile. Every key below is an obviously fake test value.
+
+use gpui::{px, size, Entity, Modifiers, TestAppContext, VisualTestContext};
+use nova_data::sequence_core::teamfile::{self, say};
+use nova_data::sequence_core::teammates::Draft;
+use nova_data::serde_json::{json, Value};
+use nova_data::Api;
+use nova_scenes::pages::settings::state::{self, Ui};
+use nova_scenes::pages::settings::team_file;
+use nova_scenes::Nova;
+use nova_shell::{Chrome, Route};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+const FAKE_KEY: &str = "sk-test-0000000000000000";
+
+/// A folder the test owns, gone when the test ends.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(tag: &str) -> Self {
+        let p = std::env::temp_dir().join(format!("nova-team-file-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        Folder(p)
+    }
+
+    fn file(&self, name: &str, bytes: impl AsRef<[u8]>) -> PathBuf {
+        let p = self.0.join(name);
+        std::fs::write(&p, bytes).unwrap();
+        p
+    }
+
+    fn names(&self) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(&self.0).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        v.sort();
+        v
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn boot(cx: &mut TestAppContext, tag: &str) -> Arc<Api> {
+    cx.executor().allow_parking();
+    let booted = nova_data::testing::boot_temp(tag);
+    cx.update(|cx| {
+        nova_kit::init(cx);
+        nova_data::install(booted, cx);
+        state::ensure(cx);
+        cx.global_mut::<Ui>().reload();
+    });
+    cx.update(|cx| nova_data::api(cx).unwrap())
+}
+
+fn pilot(api: &Api, name: &str) -> String {
+    api.pilot_create(&Draft { name: name.into(), agent: "claude".into(), ..Default::default() }).unwrap().id
+}
+
+/// The Pilots page in the Settings sheet, as the app opens it, in a window `w` wide.
+fn page(cx: &mut TestAppContext, w: f32) -> (Entity<Nova>, &mut VisualTestContext) {
+    cx.update(|cx| cx.global_mut::<Ui>().reload());
+    let (nova, vcx) = cx.add_window_view(|_, _| {
+        let mut n = Nova::new(Route::SettingsPage("pilots".into()), Chrome::Mac);
+        n.settings_sheet = true;
+        n
+    });
+    vcx.simulate_resize(size(px(w), px(nova_kit::units::WINDOW_H)));
+    vcx.update(|w, _| w.activate_window());
+    draw(vcx);
+    (nova, vcx)
+}
+
+fn draw(vcx: &mut VisualTestContext) {
+    for _ in 0..3 {
+        vcx.update(|w, cx| {
+            w.refresh();
+            w.draw(cx).clear(cx)
+        });
+        vcx.run_until_parked();
+    }
+    nova_kit::motion::run_out();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    vcx.run_until_parked();
+}
+
+/// Every word a frame draws.
+fn words(vcx: &mut VisualTestContext) -> Vec<String> {
+    let ((), w) = nova_kit::typeface::words_in(|| {
+        vcx.update(|w, cx| {
+            w.refresh();
+            w.draw(cx).clear(cx)
+        })
+    });
+    w.into_iter().map(|s| s.to_string()).collect()
+}
+
+fn leak(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
+
+fn click(vcx: &mut VisualTestContext, sel: &str) {
+    let b = vcx.debug_bounds(leak(sel.into())).unwrap_or_else(|| panic!("{sel} drawn"));
+    vcx.simulate_click(b.center(), Modifiers::none());
+    vcx.run_until_parked();
+    draw(vcx);
+}
+
+/// Import team with `path` picked in the open dialog.
+fn import(vcx: &mut VisualTestContext, path: &Path) {
+    click(vcx, "import-team");
+    assert!(vcx.did_prompt_for_paths(), "Import team asks for a file");
+    let p = path.to_path_buf();
+    vcx.simulate_path_prompt_response(move |o| {
+        assert!(o.files && !o.directories && !o.multiple, "one file");
+        Some(vec![p])
+    });
+    vcx.run_until_parked();
+    draw(vcx);
+}
+
+/// Export team with `path` picked in the save dialog.
+fn export(vcx: &mut VisualTestContext, path: &Path) {
+    click(vcx, "export-team");
+    let p = path.to_path_buf();
+    vcx.simulate_new_path_selection(move |_| Some(p));
+    vcx.run_until_parked();
+    draw(vcx);
+}
+
+/// The Pilots' ids and the channels' titles the store holds.
+fn world(api: &Api) -> (Vec<String>, Vec<String>) {
+    let s = api.store.lock().unwrap();
+    let mut p: Vec<String> = s.teammates().unwrap().into_iter().map(|t| t.id).collect();
+    let mut c: Vec<String> = s.threads().unwrap().into_iter().filter(|t| t.kind == "project" && t.parent_id.is_none() && !t.archived).map(|t| t.title).collect();
+    p.sort();
+    c.sort();
+    (p, c)
+}
+
+fn team(pilots: Vec<Value>, channels: Vec<Value>) -> String {
+    json!({ "nova_team": 1, "name": "Studio", "pilots": pilots, "channels": channels }).to_string()
+}
+
+fn long_instructions() -> String {
+    let mut s = String::new();
+    let mut i = 0;
+    while s.len() < 600 {
+        s.push_str(&format!("Step {i} cites its source. "));
+        i += 1;
+    }
+    s.truncate(597);
+    s + "END"
+}
+
+/// A team of three: Scout (taken here, so it comes in as Scout-2) with long instructions and a routine, Bo on a model
+/// this computer cannot run, and Ana with a connector's tool this profile does not have.
+fn three() -> String {
+    team(
+        vec![
+            json!({ "name": "Ana", "role": "Writer", "job": "Drafts the launch notes.", "agent": "claude", "tools": ["Read", "mcp__linear__create_issue"] }),
+            json!({ "name": "Bo", "agent": "claude", "model": "no-such-model" }),
+            json!({ "name": "Scout", "agent": "claude", "instructions": long_instructions(), "routine": { "prompt": "Check the news.", "every_minutes": 60, "paused": true } }),
+        ],
+        vec![json!({ "name": "Launch", "pilots": ["Ana", "Scout"] })],
+    )
+}
+
+fn sheet_open(vcx: &mut VisualTestContext) -> bool {
+    vcx.debug_bounds("team-sheet").is_some()
+}
+
+/// Cancel and closing the sheet write nothing; Import (the control) writes the Pilots and the channel.
+#[gpui::test]
+fn cancel_and_close_write_nothing_and_import_writes_the_team(cx: &mut TestAppContext) {
+    let api = boot(cx, "team-cancel");
+    pilot(&api, "Scout");
+    let dir = Folder::new("cancel");
+    let file = dir.file("Studio.nova-team.json", three());
+    let (_nova, vcx) = page(cx, nova_kit::units::WINDOW_W);
+    let before = world(&api);
+    import(vcx, &file);
+    assert!(sheet_open(vcx), "the sheet opens on a good file");
+    click(vcx, "team-import-no");
+    assert!(!sheet_open(vcx), "Cancel closes the sheet");
+    assert_eq!(world(&api), before, "Cancel writes nothing");
+    import(vcx, &file);
+    assert!(sheet_open(vcx));
+    vcx.simulate_keystrokes("escape");
+    draw(vcx);
+    assert!(!sheet_open(vcx), "Escape closes the sheet");
+    assert_eq!(world(&api), before, "closing writes nothing");
+    import(vcx, &file);
+    click(vcx, "team-import-yes");
+    assert!(!sheet_open(vcx), "Import closes the sheet");
+    let (pilots, channels) = world(&api);
+    assert_eq!(pilots.len(), before.0.len() + 3, "the three Pilots came in: {pilots:?}");
+    assert_eq!(channels.len(), before.1.len() + 1, "and the channel: {channels:?}");
+    assert_eq!(dir.names(), ["Studio.nova-team.json"], "import writes nothing into the folder");
+}
+
+/// A taken name comes in renamed and the sheet says the new one; 600 characters of instructions are drawn whole at the
+/// narrowest window, after scrolling them into view.
+#[gpui::test]
+fn a_renamed_pilot_shows_its_new_name_and_long_instructions_read_whole_at_720(cx: &mut TestAppContext) {
+    let api = boot(cx, "team-rename");
+    pilot(&api, "Scout");
+    let dir = Folder::new("rename");
+    let file = dir.file("Studio.nova-team.json", three());
+    let (_nova, vcx) = page(cx, 720.);
+    import(vcx, &file);
+    assert!(sheet_open(vcx));
+    let said = words(vcx);
+    assert!(said.iter().any(|w| w == "Scout-2"), "the name it gets: {said:?}");
+    assert!(said.iter().any(|w| w == &team_file::renamed("Scout")), "and the name in the file: {said:?}");
+    let text = long_instructions();
+    assert!(text.chars().count() >= 600);
+    let sel = "team-pilot-2-instructions";
+    // What the sheet shows of its body: under the sheet's top, over its foot.
+    let seen = |vcx: &mut VisualTestContext| (vcx.debug_bounds("team-sheet").expect("the sheet").top(), vcx.debug_bounds("team-import-yes").expect("its foot").top());
+    for _ in 0..40 {
+        let b = vcx.debug_bounds(sel).expect("the instructions are drawn");
+        if b.bottom() <= seen(vcx).1 {
+            break;
+        }
+        let at = b.center();
+        vcx.simulate_event(gpui::ScrollEvent { position: at, delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-120.))), ..Default::default() });
+        draw(vcx);
+    }
+    let b = vcx.debug_bounds(sel).unwrap();
+    let (top, foot) = seen(vcx);
+    assert!(b.top() >= top && b.bottom() <= foot, "scrolled whole into view: {b:?} between {top:?} and {foot:?}");
+    assert!(f32::from(b.size.width) < 720., "drawn in the narrowest window");
+    let role = nova_kit::typeface::Role::BODY;
+    let lines = vcx.update(|w, _| nova_kit::typeface::wrapped_lines(&text, role, f32::from(b.size.width), w));
+    assert!(lines >= 4, "600 characters wrap over several lines ({lines})");
+    let tall = lines as f32 * nova_kit::typeface::line_of(role);
+    assert!(f32::from(b.size.height) >= tall - 0.5, "every line is drawn: {} of {tall}", f32::from(b.size.height));
+    assert!(words(vcx).iter().any(|w| w == &text), "the instructions whole, never cut");
+}
+
+/// Import, then the sidebar: the new channel and the new Pilots are there without a restart.
+#[gpui::test]
+fn an_import_shows_in_the_sidebar_without_a_restart(cx: &mut TestAppContext) {
+    let api = boot(cx, "team-sidebar");
+    let dir = Folder::new("sidebar");
+    let file = dir.file("Studio.nova-team.json", three());
+    let (nova, vcx) = page(cx, nova_kit::units::WINDOW_W);
+    let rows = |vcx: &mut VisualTestContext| vcx.update(|_, cx| nova.read(cx).row_order(cx));
+    let channel = |api: &Api| api.store.lock().unwrap().threads().unwrap().into_iter().find(|t| t.title == "Launch" && t.kind == "project").map(|t| t.id);
+    assert_eq!(channel(&api), None);
+    let before = rows(vcx);
+    import(vcx, &file);
+    click(vcx, "team-import-yes");
+    let id = channel(&api).expect("the channel came in");
+    let key = nova_scenes::real::thread_key(id);
+    let after = rows(vcx);
+    assert!(!before.iter().any(|r| matches!(r, Route::Channel(k) if k.as_ref() == key)), "control: not listed before");
+    assert!(after.iter().any(|r| matches!(r, Route::Channel(k) if k.as_ref() == key)), "the channel is in the sidebar: {after:?}");
+    let dms = after.iter().filter(|r| matches!(r, Route::Dm(_))).count() - before.iter().filter(|r| matches!(r, Route::Dm(_))).count();
+    assert_eq!(dms, 3, "the three Pilots are in the sidebar: {after:?}");
+}
+
+/// A file with a key, a `command` field, one too large and one that is not UTF-8: the core's sentence, no sheet, and
+/// the store and the folder as they were. A good file (the control) opens the sheet.
+#[gpui::test]
+fn a_refused_file_says_its_sentence_and_writes_nothing(cx: &mut TestAppContext) {
+    let api = boot(cx, "team-refused");
+    pilot(&api, "Scout");
+    let dir = Folder::new("refused");
+    let one = |extra: Value| {
+        let mut p = json!({ "name": "Ana", "agent": "claude" });
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        team(vec![p], vec![])
+    };
+    let mut big = one(json!({})).into_bytes();
+    big.extend(std::iter::repeat_n(b' ', teamfile::MAX_BYTES));
+    let cases = [
+        ("key.nova-team.json", one(json!({ "instructions": format!("Use {FAKE_KEY}.") })).into_bytes(), say::key("Ana's instructions")),
+        ("command.nova-team.json", one(json!({ "command": "rm" })).into_bytes(), say::runnable("command")),
+        ("big.nova-team.json", big, say::TOO_BIG.to_string()),
+        ("latin.nova-team.json", b"{\"nova_team\":1,\"name\":\"Caf\xe9\",\"pilots\":[]}".to_vec(), say::NOT_A_TEAM.to_string()),
+    ];
+    let paths: Vec<(PathBuf, String)> = cases.into_iter().map(|(n, b, s)| (dir.file(n, b), s)).collect();
+    let good = dir.file("good.nova-team.json", one(json!({})));
+    let listing = dir.names();
+    let (_nova, vcx) = page(cx, nova_kit::units::WINDOW_W);
+    let before = world(&api);
+    for (path, sentence) in &paths {
+        import(vcx, path);
+        assert!(!sheet_open(vcx), "{path:?}: no sheet");
+        assert!(vcx.debug_bounds("team-said").is_some(), "{path:?}: the sentence is drawn");
+        let said = words(vcx);
+        assert!(said.iter().any(|w| w == sentence), "{path:?}: says {sentence:?}: {said:?}");
+        assert_eq!(world(&api), before, "{path:?}: the store is as it was");
+        assert_eq!(dir.names(), listing, "{path:?}: the folder is as it was");
+    }
+    import(vcx, &good);
+    assert!(sheet_open(vcx), "control: a good file opens the sheet");
+    assert!(vcx.debug_bounds("team-said").is_none(), "and the old sentence is gone");
+}
+
+/// Export writes the file through a .part it renames; a team the core refuses leaves no file and no .part.
+#[gpui::test]
+fn export_writes_one_file_and_a_refused_one_leaves_nothing(cx: &mut TestAppContext) {
+    let api = boot(cx, "team-export");
+    let id = pilot(&api, "Scout");
+    let dir = Folder::new("export");
+    let (_nova, vcx) = page(cx, nova_kit::units::WINDOW_W);
+    let path = dir.0.join("Studio.nova-team.json");
+    export(vcx, &path);
+    assert_eq!(dir.names(), ["Studio.nova-team.json"], "one file, no .part");
+    let file = teamfile::read(&std::fs::read_to_string(&path).unwrap()).expect("it reads back");
+    assert_eq!(file.name, "Studio", "named for the file");
+    assert!(vcx.debug_bounds("team-said").is_none());
+    std::fs::remove_file(&path).unwrap();
+    api.pilot_set(&id, &json!({ "instructions": format!("Use {FAKE_KEY}.") })).unwrap();
+    export(vcx, &path);
+    assert!(dir.names().is_empty(), "no file and no .part: {:?}", dir.names());
+    let said = words(vcx);
+    assert!(said.iter().any(|w| w == &say::key("Scout's instructions")), "the core's sentence: {said:?}");
+}
+
+/// The file changed on disk after the sheet opened: Import writes what the sheet showed.
+#[gpui::test]
+fn a_file_changed_on_disk_imports_what_the_sheet_showed(cx: &mut TestAppContext) {
+    let api = boot(cx, "team-changed-file");
+    let dir = Folder::new("changed-file");
+    let file = dir.file("Studio.nova-team.json", three());
+    let (_nova, vcx) = page(cx, nova_kit::units::WINDOW_W);
+    import(vcx, &file);
+    std::fs::write(&file, team(vec![json!({ "name": "Zed", "agent": "claude" })], vec![])).unwrap();
+    click(vcx, "team-import-yes");
+    let names: Vec<String> = api.store.lock().unwrap().teammates().unwrap().into_iter().map(|t| t.name).collect();
+    assert!(names.contains(&"Ana".to_string()) && names.contains(&"Scout".to_string()), "the sheet's team: {names:?}");
+    assert!(!names.contains(&"Zed".to_string()), "never the file as it is now");
+}
+
+/// The profile changed while the sheet was open: the core's sentence on the sheet and nothing written.
+#[gpui::test]
+fn a_profile_changed_while_the_sheet_was_open_writes_nothing(cx: &mut TestAppContext) {
+    let api = boot(cx, "team-changed-profile");
+    let dir = Folder::new("changed-profile");
+    let file = dir.file("Studio.nova-team.json", three());
+    let (_nova, vcx) = page(cx, nova_kit::units::WINDOW_W);
+    import(vcx, &file);
+    pilot(&api, "Scout");
+    let before = world(&api);
+    click(vcx, "team-import-yes");
+    assert_eq!(world(&api), before, "nothing written");
+    assert!(sheet_open(vcx), "the sheet stays to say why");
+    let said = words(vcx);
+    assert!(said.iter().any(|w| w == say::CHANGED), "the core's sentence: {said:?}");
+}
+
+/// Every sentence a person can read on the sheet, for the team of three.
+#[gpui::test]
+fn the_sheet_says_each_pilot_the_notes_and_each_left_out_tool(cx: &mut TestAppContext) {
+    let api = boot(cx, "team-sentences");
+    pilot(&api, "Scout");
+    let dir = Folder::new("sentences");
+    let file = dir.file("Studio.nova-team.json", three());
+    let (_nova, vcx) = page(cx, nova_kit::units::WINDOW_W);
+    import(vcx, &file);
+    let said = words(vcx);
+    let has = |s: &str| said.iter().any(|w| w == s);
+    let plan = api.team_plan(&file, &dir.0).unwrap();
+    let notes = plan.notes();
+    assert_eq!(notes, [say::LEFT_OUT.to_string(), say::dropped(1), say::PAUSED.into(), say::defaulted(&["Bo".into()])], "the core's notes for this team");
+    let at: Vec<usize> = notes.iter().map(|n| said.iter().position(|w| w == n).unwrap_or_else(|| panic!("{n:?} drawn: {said:?}"))).collect();
+    assert!(at.windows(2).all(|w| w[0] < w[1]), "in the core's order: {at:?}");
+    assert!(has(&team_file::left_out("Ana", "mcp__linear__create_issue")), "each left-out tool with its Pilot: {said:?}");
+    assert!(has(team_file::TITLE), "the sheet's title");
+    for (head, i) in [(team_file::JOB, 0), (team_file::INSTRUCTIONS, 2), (team_file::ROUTINE, 2), (team_file::TOOLS, 0)] {
+        assert!(has(head), "pilot {i}: {head}");
+    }
+    assert!(has("Drafts the launch notes.") && has("Check the news."), "the job and the routine prompt whole");
+    assert!(has(team_file::PAUSED_TAG), "the routine reads as paused");
+    assert!(has("Read") && !has("Read, mcp__linear__create_issue"), "Ana's list as it comes in");
+    assert!(has(team_file::NO_LIST), "a Pilot with no list says none");
+    assert!(has(&team_file::channel_line(&["Ana", "Scout-2"])), "the channel with its Pilots by the names they get");
+    assert!(has(team_file::CHANNELS) && has("Launch"));
+    // The changed-profile sentence is the core's (a_profile_changed_while_the_sheet_was_open_writes_nothing); a refused
+    // file's are (a_refused_file_says_its_sentence_and_writes_nothing).
+}

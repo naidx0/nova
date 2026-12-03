@@ -3,10 +3,9 @@
 A team file holds a person's Pilots, the channels they are in and their routines, so the set can be handed to someone
 else or to another profile. The core writes and reads one (`crates/core/src/teamfile.rs`): export writes
 `<team name>.nova-team.json`; import reads one, makes a plan that lists every Pilot with its instructions and the name it
-will get, and writes only when the plan is confirmed. The app's calls are `Api::team_export` (writes `<file>.part`,
-then renames it; the team is named for the file), `Api::team_plan` (sizes the file before reading it; a file that is
-not UTF-8 is not a team file) and `Api::team_import` (the plan it is handed, or nothing). **Export team and Import team
-are not in the app yet**: no screen reaches these calls until the next change adds them to Settings > Pilots.
+will get, and writes only when the plan is confirmed. In the app, **Settings > Pilots** has **Export team** and
+**Import team** beside New Pilot (`native/scenes/src/pages/settings/team_file.rs`, through `Api::team_export`,
+`Api::team_plan` and `Api::team_import`).
 
 ## The file
 
@@ -114,3 +113,12 @@ than import reads.
   same agent; a model it cannot run, for its own agent's default model. The sheet names those Pilots. A connector's
   tool with no such connector here, or a skill not found here, is left out and listed.
 - It is one transaction: all of it or none of it, also when the app stops halfway.
+
+## The sheet
+
+Import team shows the plan before anything is written: each Pilot by the name it gets (and its name in the file when
+that one is taken), its job, instructions and routine prompt whole, the routine as paused, and its tool list ("none":
+no list, so no tool limit, as a Pilot made by hand); each channel with its Pilots; then the plan's notes in order and
+each left-out tool or skill with its Pilot. Import hands the core the plan the sheet shows; Cancel and closing write
+nothing. A refused file, a refused export or a profile that changed while the sheet was open shows the core's
+sentence, and nothing is written. Export writes `<file>.part` and renames it; the team is named for the file.

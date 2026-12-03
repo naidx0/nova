@@ -55,17 +55,20 @@ fn refused(e: Option<String>, cx: &mut App) {
 
 // The setup composer's drop under the steps.
 const REPLY_TOP: f32 = 246.;
-pub fn list(_window: &mut Window, cx: &mut App) -> Div {
+pub fn list(window: &mut Window, cx: &mut App) -> Div {
     let t = cx.theme().clone();
     let list = ui(cx).pilots();
-    // New pilot: one choice per step, its name, its look, then what it runs on.
+    super::team_file::open_staged(window, cx);
+    // New pilot: one choice per step, its name, its look, then what it runs on. Export team and Import team beside it.
     let new = Button::setting("new-pilot", "New Pilot", ButtonKind::Secondary).icon("plus").on_click(start_new);
-    let new = div().debug_selector(|| "new-pilot".into()).child(new).into_any_element();
-    // No Pilots: the section's add action alone.
+    let new = div().debug_selector(|| "new-pilot".into()).child(new);
+    let acts = div().flex().items_center().gap(u(sp_4)).children(super::team_file::buttons(!list.is_empty())).child(new).into_any_element();
+    let said = super::team_file::said(cx);
+    // No Pilots: the section's actions alone.
     if list.is_empty() {
-        return column("Pilots", None, cx).child(super::ui::lead(super::ui::section_head("Your Pilots", Some(new), cx)));
+        return column("Pilots", None, cx).children(said).child(super::ui::lead(super::ui::section_head("Your Pilots", Some(acts), cx)));
     }
-    let mut yours = open_section("Your Pilots", Some(new), cx);
+    let mut yours = open_section("Your Pilots", Some(acts), cx);
     let n = list.len();
     for (i, c) in list.into_iter().enumerate() {
         // The agent it runs on; its own model pick, when it has one, follows in muted text (council CM1).
@@ -94,7 +97,7 @@ pub fn list(_window: &mut Window, cx: &mut App) -> Div {
     }
     // The page shows the Pilots as they are; there are no defaults for new ones (a new
     // Pilot asks its mode, and its model is picked in its DM).
-    column("Pilots", None, cx).child(super::ui::lead(yours))
+    column("Pilots", None, cx).children(said).child(super::ui::lead(yours))
 }
 
 /// The brand key of an agent by its name ("Claude Code"): its logo.

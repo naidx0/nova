@@ -50,6 +50,9 @@ another one: the work shows as a sub-thread under its message, with its replies.
 ![A channel: a person shares a plan, another asks the Lead Pilot to build it, and the Lead starts a sub-thread](images/channel-dark.png#gh-dark-mode-only)
 
 Make a new Pilot in **Settings > Pilots > New Pilot**: give it a name, a job, a model and how much it may do on its own.
+**Export team** beside it writes your Pilots, their channels and routines into one `.nova-team.json` file; **Import
+team** reads one, shows every Pilot it brings before anything is written, and brings them in with their routines paused
+and no access of their own (docs/TEAM-FILE.md).
 
 ## Approvals
 
