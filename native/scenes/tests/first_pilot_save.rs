@@ -260,4 +260,13 @@ fn a_preset_starts_on_the_access_chosen_for_new_pilots(cx: &mut TestAppContext) 
     let shipper = presets(&api).into_iter().find(|p| p.id == "shipper").unwrap();
     let id = hire_with(&api, Some(&shipper), &mark(), &on("claude")).unwrap();
     assert_eq!(permission(&id), Some(Permission::ActThenTell), "control: Auto chosen, a preset starts on Auto");
+    // An older Defaults card stored `null`: a preset starts as a blank new Pilot does, with no access of its own.
+    d.permission = None;
+    api.pilot_defaults_set(&d).unwrap();
+    let blank = hire_with(&api, None, &mark(), &on("claude")).unwrap();
+    for p in presets(&api) {
+        let id = hire_with(&api, Some(&p), &mark(), &on("claude")).unwrap();
+        let want = if p.pilot.permission == Some(Permission::ReadOnly) { Some(Permission::ReadOnly) } else { permission(&blank) };
+        assert_eq!(permission(&id), want, "{} on a stored null", p.name);
+    }
 }

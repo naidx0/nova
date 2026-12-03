@@ -1421,9 +1421,10 @@ pub fn hire_from(api: &Api, preset: Option<&core::teammates::Teammate>, mark: &M
     let mut profile = serde_json::to_value(&p.pilot).unwrap_or_else(|_| json!({}));
     let id = t.id;
     profile["mark"] = mark_json(&allocate_mark(api, mark, Some(&id)));
-    // The access chosen for new Pilots, not the preset's own; a preset whose job is to read stays read only.
+    // The access chosen for new Pilots, not the preset's own, none when that is a stored `null` (as a blank Pilot); a
+    // preset whose job is to read stays read only.
     let chosen = api.pilot_defaults_get().map_err(|e| undo(api, &id, e.message))?.permission;
-    if let Some(chosen) = chosen.filter(|_| p.pilot.permission != Some(core::pilots::Permission::ReadOnly)) {
+    if p.pilot.permission != Some(core::pilots::Permission::ReadOnly) {
         profile["permission"] = json!(chosen);
     }
     let mut t = api.pilot_set(&id, &profile).map_err(|e| undo(api, &id, e.message))?;
