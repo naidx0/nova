@@ -9089,6 +9089,102 @@ mod tests {
         );
     }
 
+    /// Two runs can stream into one thread at once: nothing holds a thread to one run (a turn sent while a Pilot
+    /// answers in it, two senders that both found it idle), so their pieces interleave in the thread. Every piece a
+    /// watcher gets carries the uid of the message it travels in, and the log carries the words under those uids.
+    #[tokio::test]
+    async fn two_runs_streaming_into_one_thread_stamp_the_messages_the_log_carries() {
+        let dir = scratch("tap-two-runs");
+        let TestApp { live, .. } = live_app(&dir, vec![]);
+        let thread = live
+            .store
+            .lock()
+            .unwrap()
+            .create_thread("t", "claude", None)
+            .unwrap();
+        let seen: Arc<Mutex<Vec<Stamped>>> = Default::default();
+        let into = seen.clone();
+        let tap = live.taps.watch(
+            thread,
+            Arc::new(move |s: &Stamped| into.lock().unwrap().push(s.clone())),
+        );
+        let start = |run: &str| {
+            let (tx, rx) = mpsc::channel(16);
+            let run = PumpRun {
+                run_id: run.into(),
+                thread_id: thread,
+                agent: "claude".into(),
+                class: seq_usage::RunClass::ChatTurn,
+            };
+            (tx, live.pump_with_resume(run, rx, |_| true, |_| {}, None))
+        };
+        let (a, run_a) = start("run-a");
+        let (b, run_b) = start("run-b");
+        let text = |d: &str| AgentEvent::Text { delta: d.into() };
+        let done = || AgentEvent::Done {
+            summary: String::new(),
+        };
+        // One event at a time, each stored before the next is sent, so the runs' pieces interleave in the thread.
+        for (tx, ev) in [
+            (&a, text("Alpha ")),
+            (&b, text("Beta ")),
+            (&a, text("one.")),
+            (&b, text("two.")),
+            (&a, done()),
+            (&b, done()),
+        ] {
+            let had = seen.lock().unwrap().len();
+            tx.send(ev).await.unwrap();
+            let mut waited = 0;
+            while seen.lock().unwrap().len() == had {
+                assert!(waited < 1000, "the event never reached the watcher");
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                waited += 1;
+            }
+        }
+        drop((a, b));
+        run_a.await.unwrap().unwrap();
+        run_b.await.unwrap().unwrap();
+        drop(tap);
+        let seen = seen.lock().unwrap().clone();
+        let s = live.store.lock().unwrap();
+        let device = s.mem_device().unwrap();
+        // The log's text messages, by uid: what each says.
+        let logged: Vec<(String, String)> = s
+            .mem_ops_since(&device, 0)
+            .unwrap()
+            .into_iter()
+            .filter(|o| o.kind == "msg")
+            .filter_map(|o| {
+                let m: Value = serde_json::from_str(&o.body).unwrap();
+                match serde_json::from_str(m["body"].as_str()?).ok()? {
+                    AgentEvent::Text { delta } => Some((o.uid, delta)),
+                    _ => None,
+                }
+            })
+            .collect();
+        // What the watcher was told, by uid: the words of the pieces stamped with it.
+        let mut told: Vec<(String, String)> = vec![];
+        for e in &seen {
+            let AgentEvent::Text { delta } = &e.ev else {
+                continue;
+            };
+            let uid = e.uid.clone().expect("every piece carries a uid");
+            match told.iter_mut().find(|(u, _)| *u == uid) {
+                Some((_, words)) => words.push_str(delta),
+                None => told.push((uid, delta.clone())),
+            }
+        }
+        let sorted = |mut v: Vec<(String, String)>| {
+            v.sort();
+            v
+        };
+        assert_eq!(sorted(told), sorted(logged), "{seen:?}");
+        drop(s);
+        drop(live);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A person's message written while a reply streams (a steer) ends the reply there. The pieces before it travel as
     /// one message under the uid their live events carried and the pieces after it as another, so a watcher matches
     /// every message the log brings.
@@ -11328,6 +11424,8 @@ mod tests {
             .unwrap()
             .add_message(thread, "agent", "text", "legacy")
             .unwrap();
+        // Changed with the one-reply rule: the row with no run ends run-a's reply, so its two pieces are folded into
+        // one row as its own end would have folded them. The run keeps its prompt and that row, never the other.
         assert_eq!(
             store
                 .lock()
@@ -11336,7 +11434,7 @@ mod tests {
                 .unwrap()
                 .messages
                 .len(),
-            3
+            2
         );
     }
 
