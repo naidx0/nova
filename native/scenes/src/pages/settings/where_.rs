@@ -667,35 +667,39 @@ fn joined_detail(key: &str) -> String {
 /// the node starts and on `devices://changed`.
 pub(crate) fn tell_joined(cx: &mut App) {
     let Some(api) = nova_data::api(cx) else { return };
-    let showing = overlays::layer(cx).read(cx).toast_texts_with_details();
     for j in api.devices_joined() {
-        let detail = joined_detail(&j.key);
-        if showing.iter().any(|t| *t == format!("{}\n{detail}", joined_line(&j.name))) {
+        // One notice per computer, whatever it is called now: a rename while it shows is the same computer.
+        if overlays::layer(cx).read(cx).shows_about(&j.key) {
             continue;
         }
         let (key, a) = (j.key.clone(), api.clone());
-        let remove = move |_: &mut Window, cx: &mut App| {
-            if let Err(e) = a.devices_remove(key.clone()) {
+        // A Remove that fails says why and leaves the notice up and unread.
+        let remove = move |_: &mut Window, cx: &mut App| match a.devices_remove(key.clone()) {
+            Ok(_) => true,
+            Err(e) => {
                 overlays::toast(Toast::error(e), cx);
+                false
             }
         };
-        let (key, a) = (j.key, api.clone());
+        let (key, a) = (j.key.clone(), api.clone());
         let read = move |_: &mut Window, _: &mut App| {
             let _ = a.devices_joined_seen(key.clone());
         };
-        say_joined(&j.name, detail, remove, read, cx);
+        say_joined(&j.name, &j.key, remove, read, cx);
     }
 }
 
-/// The notice for one computer the account linked here: `remove` unlinks it, `read` marks it told.
-fn say_joined(name: &str, detail: String, remove: impl Fn(&mut Window, &mut App) + 'static, read: impl Fn(&mut Window, &mut App) + 'static, cx: &mut App) {
-    overlays::toast(Toast::info(joined_line(name)).detail(detail).action("Remove", None, remove).until_read(read), cx);
+/// The notice for one computer the account linked here, about its `key`: `remove` unlinks it (false when it could not),
+/// `read` marks it told.
+fn say_joined(name: &str, key: &str, remove: impl Fn(&mut Window, &mut App) -> bool + 'static, read: impl Fn(&mut Window, &mut App) + 'static, cx: &mut App) {
+    let notice = Toast::info(joined_line(name)).detail(joined_detail(key)).about(key.to_string());
+    overlays::toast(notice.try_action("Remove", None, remove).until_read(read), cx);
 }
 
 /// The scenes' notice for the sample's second computer, linked through the account.
 pub fn sample_joined(cx: &mut App) {
     let name = super::data::devices().get(1).map(|d| d.name.clone()).unwrap_or_default();
-    say_joined(&name, joined_detail(&"a1".repeat(32)), |_, _| {}, |_, _| {}, cx);
+    say_joined(&name, &"a1".repeat(32), |_, _| true, |_, _| {}, cx);
 }
 
 fn show_code(api: &Arc<Api>, c: PairCode, server: bool, cx: &mut App) {
@@ -2619,6 +2623,64 @@ mod devices_tests {
         click(cx, next);
         assert!(!linked(&api, &older), "the one that came forward removes its own");
         assert_eq!(told(cx, &said), 0);
+    }
+
+    /// A Remove that fails (the circle is full, so the removal cannot go in) says why and leaves the notice up and
+    /// unread, with the computer still linked: the person has not dealt with it yet.
+    #[gpui::test]
+    fn a_remove_that_fails_leaves_the_notice_up_and_unread(cx: &mut TestAppContext) {
+        let (api, home, net, mut clock) = joined_world(cx, "settings-devices-joined-remove-fails");
+        let mut desk = machine(&net, "Desk PC", clock);
+        let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::Home, nova_shell::Chrome::Mac));
+        cx.run_until_parked();
+        let said = joined_line("Desk PC");
+        link_by_account(cx, &home, &mut [&mut desk], &mut clock, |cx| told(cx, &said) > 0);
+        let desk_key = desk.key().to_hex();
+        let full = home
+            .with(|m| {
+                for i in 0..512 {
+                    if m.removal_needs_restart(&desk_key) {
+                        break;
+                    }
+                    m.sync_bind(&format!("h{i}"));
+                }
+                Ok(m.removal_needs_restart(&desk_key))
+            })
+            .unwrap();
+        assert!(full, "control: the circle cannot take a removal now");
+        let remove = toast_handles(cx, "-action")[0];
+        click(cx, remove);
+        assert!(api.devices_list().unwrap().devices.iter().any(|d| d.key == desk_key), "still linked");
+        assert!(told(cx, "This computer could not be removed from your devices. It is still linked.") == 1, "the failure is said");
+        assert_eq!(told(cx, &said), 1, "the notice stays up");
+        assert_eq!(api.devices_joined().len(), 1, "and unread");
+    }
+
+    /// A computer renamed while its notice shows is the same computer: a later change to the list says nothing new.
+    #[gpui::test]
+    fn a_computer_renamed_while_its_notice_shows_is_not_said_twice(cx: &mut TestAppContext) {
+        let (api, home, net, mut clock) = joined_world(cx, "settings-devices-joined-renamed");
+        let mut desk = machine(&net, "Desk PC", clock);
+        let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::Home, nova_shell::Chrome::Mac));
+        cx.run_until_parked();
+        let said = joined_line("Desk PC");
+        link_by_account(cx, &home, &mut [&mut desk], &mut clock, |cx| told(cx, &said) > 0);
+        desk.set_device_name("Desk Mac");
+        let renamed = |api: &Api| api.devices_joined().first().is_some_and(|j| j.name == "Desk Mac");
+        for _ in 0..200 {
+            if renamed(&api) {
+                break;
+            }
+            clock += 500;
+            desk.pump(clock).unwrap();
+            home.with(|m| m.pump(nova_data::now_ms())).unwrap();
+            cx.run_until_parked();
+        }
+        assert!(renamed(&api), "control: this computer has the new name");
+        cx.update(|_, cx| nova_data::bus(cx).unwrap().update(cx, |_, cx| cx.emit(AppEvent { topic: "devices://changed".into(), payload: json!({}) })));
+        cx.run_until_parked();
+        let notices = toast_handles(cx, "-action").len();
+        assert_eq!(notices, 1, "one notice for the one computer: {:?}", cx.update(|_, cx| overlays::layer(cx).read(cx).toast_texts()));
     }
 
     /// A computer signed in to GitHub on an older build, whose launch starts it linking by the account, says so once

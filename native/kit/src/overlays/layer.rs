@@ -359,10 +359,14 @@ impl OverlayLayer {
         self.toasts.raised(text)
     }
 
-    /// Every toast's title and detail, one leaving too ([`ToastStack::texts_with_details`]; tests, and a notice that is
-    /// said once while it shows).
+    /// Every toast's title and detail, one leaving too ([`ToastStack::texts_with_details`]; tests).
     pub fn toast_texts_with_details(&self) -> Vec<SharedString> {
         self.toasts.texts_with_details()
+    }
+
+    /// Whether a live toast is about `about` ([`toast::Toast::about`]): a notice the app raises once while it shows.
+    pub fn shows_about(&self, about: &str) -> bool {
+        self.toasts.shows_about(about)
     }
 
     /// Where every overlay drawn now is, one fading out included ([`covers`]); a popover not yet placed is not drawn.
@@ -1052,6 +1056,37 @@ mod tests {
         let short = b(cx, "toast-2");
         assert!((w(short) - WIDTH).abs() < 0.5 && (f32::from(short.size.height) - HEIGHT).abs() < 0.5, "a short toast keeps the 004 box: {short:?}");
         assert!((f32::from(row.right()) - f32::from(short.right())).abs() < 0.5, "the stack is right-aligned");
+        motion::set_rest(false);
+    }
+
+    /// An action that fails (it returns false: the run said why) leaves its notice up and unread; one that runs reads
+    /// it and puts it away. The notice is found by what it is about.
+    #[gpui::test]
+    fn an_action_that_fails_leaves_its_notice_up_and_unread(cx: &mut TestAppContext) {
+        use super::super::toast::Toast;
+        use std::{cell::Cell, rc::Rc};
+        cx.update(crate::theme::init);
+        let (_root, cx) = cx.add_window_view(|_, _| Root);
+        cx.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(700.)));
+        let read = Rc::new(Cell::new(0));
+        let works = Rc::new(Cell::new(false));
+        let (r, ok) = (read.clone(), works.clone());
+        let notice = Toast::info("Desk PC linked through your GitHub account").about("k1").try_action("Remove", None, move |_, _| ok.get()).until_read(move |_, _| r.set(r.get() + 1));
+        cx.update(|_, cx| super::super::toast(notice, cx));
+        cx.update(|_, cx| layer(cx).update(cx, |l, _| l.settle()));
+        frame(cx);
+        frame(cx);
+        assert!(cx.update(|_, cx| layer(cx).read(cx).shows_about("k1") && !layer(cx).read(cx).shows_about("k2")));
+        let remove = cx.debug_bounds("toast-1-action").expect("Remove").center();
+        cx.simulate_click(remove, gpui::Modifiers::none());
+        frame(cx);
+        assert!(cx.update(|_, cx| layer(cx).read(cx).shows_about("k1")), "a failed action leaves it up");
+        assert_eq!(read.get(), 0, "and unread");
+        works.set(true);
+        cx.simulate_click(remove, gpui::Modifiers::none());
+        frame(cx);
+        assert_eq!(read.get(), 1, "an action that ran reads it");
+        assert!(cx.update(|_, cx| !layer(cx).read(cx).shows_about("k1")), "and puts it away");
         motion::set_rest(false);
     }
 

@@ -88,6 +88,8 @@ impl ToastKind {
 }
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
+/// An action's run: false when it failed (it said why), so its toast stays as it was.
+type Act = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
 
 #[derive(Clone)]
 pub struct Toast {
@@ -96,7 +98,7 @@ pub struct Toast {
     pub text: SharedString,
     /// The raw cause, shown on hover only.
     pub detail: Option<SharedString>,
-    action: Option<(SharedString, Option<&'static str>, Handler)>,
+    action: Option<(SharedString, Option<&'static str>, Act)>,
     /// A quiet text button before the action ("Later"); running it dismisses the toast too.
     later: Option<(SharedString, Handler)>,
     ttl: Option<Duration>,
@@ -112,6 +114,8 @@ pub struct Toast {
     drawn_h: Rc<Cell<f32>>,
     /// Waits to be read ([`Toast::until_read`]): what runs when the person reads it.
     read: Option<Handler>,
+    /// What it is about ([`Toast::about`]).
+    about: Option<SharedString>,
 }
 
 /// A core refusal reaches a toast as its JSON body (`{"code":"not_allowed","detail":"Personal cannot be shared"}`): a
@@ -134,7 +138,7 @@ fn words(text: SharedString) -> SharedString {
 impl Toast {
     pub fn new(kind: ToastKind, text: impl Into<SharedString>) -> Self {
         let text: SharedString = words(text.into());
-        Self { id: 0, kind, ttl: kind.ttl(&text), text, detail: None, action: None, later: None, born: None, leaving: None, paused: Duration::ZERO, pause_since: None, clear_of: None, raised: 1, drawn_h: Rc::new(Cell::new(HEIGHT)), read: None }
+        Self { id: 0, kind, ttl: kind.ttl(&text), text, detail: None, action: None, later: None, born: None, leaving: None, paused: Duration::ZERO, pause_since: None, clear_of: None, raised: 1, drawn_h: Rc::new(Cell::new(HEIGHT)), read: None, about: None }
     }
     /// The control (layer CSS px) this toast speaks about: while it shows, the stack never covers it.
     pub fn clear_of(mut self, r: super::Rect) -> Self {
@@ -155,7 +159,21 @@ impl Toast {
     }
     /// A secondary button ("View", "Raise", refresh "Retry"); running it dismisses the toast.
     pub fn action(mut self, text: impl Into<SharedString>, icon: Option<&'static str>, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.action = Some((text.into(), icon, Rc::new(move |w: &mut Window, cx: &mut App| {
+            f(w, cx);
+            true
+        })));
+        self
+    }
+    /// A secondary button whose run can fail: when `f` returns false (it said why) the toast stays as it was, unread.
+    pub fn try_action(mut self, text: impl Into<SharedString>, icon: Option<&'static str>, f: impl Fn(&mut Window, &mut App) -> bool + 'static) -> Self {
         self.action = Some((text.into(), icon, Rc::new(f)));
+        self
+    }
+    /// What the notice is about (a computer's key): the app finds the one showing by it ([`ToastStack::shows_about`]),
+    /// whatever its words say now.
+    pub fn about(mut self, about: impl Into<SharedString>) -> Self {
+        self.about = Some(about.into());
         self
     }
     /// A quiet text button before the action ("Later"); running it dismisses the toast.
@@ -328,6 +346,11 @@ impl ToastStack {
         self.items.iter().filter(|t| t.leaving.is_none()).map(|t| t.text.clone()).collect()
     }
 
+    /// Whether a live toast is about `about` ([`Toast::about`]).
+    pub fn shows_about(&self, about: &str) -> bool {
+        self.items.iter().any(|t| t.leaving.is_none() && t.about.as_deref() == Some(about))
+    }
+
     /// How many times a live toast titled `text` was raised, repeats folded into it included (tests).
     pub fn raised(&self, text: &str) -> u32 {
         self.items.iter().filter(|t| t.leaving.is_none() && t.text == text).map(|t| t.raised).sum()
@@ -405,8 +428,9 @@ fn row(t: &Toast, cx: &App) -> gpui::Stateful<Div> {
     let action = t.action.clone().map(|(text, ic, f)| {
         let mut b = GlyphButton::secondary(ElementId::Name(format!("toast-{id}-action").into()), text).pill().on_click(move |_, window, cx| {
             cx.stop_propagation();
-            f(window, cx);
-            done_a(window, cx);
+            if f(window, cx) {
+                done_a(window, cx);
+            }
         });
         if let Some(ic) = ic {
             b = b.glyph(ic);
