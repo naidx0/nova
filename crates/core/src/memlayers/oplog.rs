@@ -216,15 +216,22 @@ fn remote(url: &str) -> Option<String> {
 }
 
 /// The portable id of a local workspace, chat or Pilot (made on first use) or of a project's layer key.
+/// The portable id `local` already has, without making one.
+fn uid_known(
+    c: &rusqlite::Connection,
+    kind: &str,
+    local: &str,
+) -> rusqlite::Result<Option<String>> {
+    c.query_row(
+        "SELECT uid FROM sync_uids WHERE kind=?1 AND local=?2",
+        [kind, local],
+        |r| r.get(0),
+    )
+    .optional()
+}
+
 fn uid_of(c: &rusqlite::Connection, kind: &str, local: &str) -> rusqlite::Result<String> {
-    let get = || {
-        c.query_row(
-            "SELECT uid FROM sync_uids WHERE kind=?1 AND local=?2",
-            [kind, local],
-            |r| r.get(0),
-        )
-        .optional()
-    };
+    let get = || uid_known(c, kind, local);
     if let Some(u) = get()? {
         return Ok(u);
     }
@@ -1774,6 +1781,11 @@ impl Store {
             _ => return Err(format!("Nothing of kind {kind} has a portable id.")),
         };
         uid_of(&self.conn, kind, &local).map_err(db)
+    }
+
+    /// The portable id thread `id` already has, if any; asking never makes one.
+    pub fn thread_uid(&self, id: i64) -> Result<Option<String>, String> {
+        uid_known(&self.conn, "thread", &id.to_string()).map_err(db)
     }
 
     /// The highest `seq` held of each device (the `local` chain is never offered).
