@@ -652,7 +652,12 @@ mod tests {
         let here = vcx.update(|w, _| nova_kit::typeface::text_width(super::super::run_on::here(), WORD, w));
         assert!((f32::from(word.size.width) - here).abs() < 1.0, "the workspace reads This computer: {word:?} vs {here}");
         assert!(vcx.debug_bounds("strip-computer").is_none(), "named once");
-        view.update(vcx, |v, cx| v.set_new_computer(Some(("ab".repeat(32), "Studio".into())), cx));
+        // The state as drawn: New clears this computer's folder when a computer that told no work folder is picked
+        // (`set_new_computer`), so the folder is kept here by setting the computer itself.
+        view.update(vcx, |v, cx| {
+            v.new_computer = Some(("ab".repeat(32), "Studio".into()));
+            cx.notify();
+        });
         draw(vcx);
         let word = b(vcx, "strip-workspace-word");
         let studio = vcx.update(|w, _| nova_kit::typeface::text_width("Studio", WORD, w));

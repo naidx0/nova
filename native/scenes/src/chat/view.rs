@@ -384,6 +384,8 @@ pub struct ThreadView {
     pub new_base: Option<String>,
     /// The computer a new thread will be made on (the new-thread plan): a linked one's key and name; `None` is this one.
     pub new_computer: Option<(String, SharedString)>,
+    /// New's folder is one on the linked computer picked (its work folder or one picked there), not this one's.
+    pub new_folder_there: bool,
     /// Why New could not make the thread, said under its line instead of a toast (an unlinked computer, say).
     pub new_error: Option<SharedString>,
     /// A turn waiting on a plain agent's model card.
@@ -968,6 +970,7 @@ impl ThreadView {
             new_branches: Vec::new(),
             new_base: None,
             new_computer: None,
+            new_folder_there: false,
             new_error: None,
             held: None,
             reacting: None,

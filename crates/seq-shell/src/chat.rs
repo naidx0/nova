@@ -679,8 +679,9 @@ impl Api {
             };
             let quiet: crate::Emit = Arc::new(|_| false);
             let mode = self.hub.mode();
+            // It goes on with the run the limit ended, a placed one too ([`Api::run_agent_as`]).
             if self
-                .run_agent(
+                .run_agent_as(
                     r.thread_id,
                     r.prompt,
                     r.agent.clone(),
@@ -692,6 +693,7 @@ impl Api {
                     None,
                     None,
                     quiet,
+                    true,
                 )
                 .await
                 .is_err()
