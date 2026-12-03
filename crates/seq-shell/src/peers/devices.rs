@@ -130,6 +130,12 @@ struct HeldAsk {
 /// The most addresses kept in memory (a person's own computers and the few being paired, not a directory).
 const MAX_ADDRS: usize = 64;
 
+/// The most computers kept as removed by the person (their own computers over the years, the oldest let go first).
+const MAX_REMOVED: usize = 256;
+
+/// Where a removal half done is kept: the computer whose device list entry is gone while the circle is not written yet.
+const UNLINKING: &str = "devices_unlinking";
+
 /// What this computer keeps about its links besides the links themselves (kept in `Social`).
 #[derive(Default)]
 pub struct DeviceState {
@@ -139,6 +145,10 @@ pub struct DeviceState {
     labels: Vec<(KeyId, String)>,
     /// The computers the person's GitHub account linked (`github_link`), until their link ends: stored.
     accounts: Vec<KeyId>,
+    /// The computers the person removed here (Remove, or starting again without one), so the account never links one
+    /// again on its own (`github_link`), even after the circle that kept the removal is gone. One leaves when it is
+    /// linked again, which only the person does. Stored in the same write as the device list.
+    removed: Vec<KeyId>,
     /// Where each computer said it can be reached (its relay and direct addresses). The linked computers' are stored:
     /// the network forgets every address when it stops, and after both sides restart neither could dial the other.
     pub(crate) addrs: BTreeMap<KeyId, seq_peer::transport::PeerAddr>,
@@ -1544,6 +1554,7 @@ impl Machine {
         self.social.restore_names(names);
         self.dev.labels = self.db.get("device_labels")?.unwrap_or_default();
         self.dev.accounts = self.db.get("device_accounts")?.unwrap_or_default();
+        self.dev.removed = self.db.get("devices_removed")?.unwrap_or_default();
         let stored: Vec<StoredParting> = self.db.get("parting")?.unwrap_or_default();
         let mut parting: Vec<(KeyId, i64, bool)> = (stored.into_iter())
             .map(|p| match p {
@@ -1774,6 +1785,10 @@ impl Machine {
 
     pub(crate) fn save_devices(&mut self) -> R<()> {
         let links = self.social.devices().to_vec();
+        self.dev
+            .removed
+            .retain(|k| !links.iter().any(|d| d.key == *k));
+        let removed = self.dev.removed.clone();
         let addrs = self.linked_addrs();
         let parting = self.dev.parting.clone();
         let asks = self.dev.device_asks.clone();
@@ -1806,11 +1821,42 @@ impl Machine {
                 t.put("circle_left", &left)?;
                 t.put("read_grants", &read_grants)?;
                 t.put("read_held", &read_held)?;
-                t.put("device_asks", &asks)
+                t.put("device_asks", &asks)?;
+                t.put("devices_removed", &removed)?;
+                // The circle is written: no removal is left half done.
+                t.put(UNLINKING, &None::<KeyId>)
             })
             .map(|()| {
                 self.dev.asks_dirty = false;
             })
+    }
+
+    /// The person removed `key` here (Remove, or starting again without it) and has not linked it again since.
+    pub(crate) fn removed_here(&self, key: &KeyId) -> bool {
+        self.dev.removed.contains(key)
+    }
+
+    /// The removed computers with `k` added, newest last.
+    fn removed_with(&self, k: KeyId) -> Vec<KeyId> {
+        let mut v = self.dev.removed.clone();
+        v.retain(|x| *x != k);
+        v.push(k);
+        let over = v.len().saturating_sub(MAX_REMOVED);
+        v.drain(..over);
+        v
+    }
+
+    /// A removal the app stopped in the middle of (the device list written, the circle not) is finished at the next
+    /// start, so it holds as if the app had not stopped. One the circle still cannot take stays as the circle has it.
+    pub(crate) fn finish_removal(&mut self, now: i64) {
+        let Ok(Some(Some(k))) = self.db.get::<Option<KeyId>>(UNLINKING) else {
+            return;
+        };
+        if self.social.is_device(&k) {
+            let _ = self.unlink(&k.to_hex(), now);
+        } else {
+            let _ = self.db.write(|t| t.put(UNLINKING, &None::<KeyId>));
+        }
     }
 
     /// The stored unlinks follow the ones still waiting to go (called each pump).
@@ -2409,10 +2455,15 @@ impl Machine {
                 ask.note = Some("The link ended before a remote result was confirmed; the remote task may already have run.".into());
             }
         }
+        let removed = self.removed_with(k);
         self.db.write(|t| {
             t.put("devices", &links)?;
             t.put("parting", &parting)?;
-            t.put("device_asks", &asks)
+            t.put("device_asks", &asks)?;
+            t.put("devices_removed", &removed)?;
+            // Half done until the circle is written with it ([`Machine::save_devices`]); a stop between is finished at
+            // the next start ([`Machine::finish_removal`]).
+            t.put(UNLINKING, &Some(k))
         })?;
         // What it wrote up to where this computer holds its chains still syncs; nothing after (MEMORY-SYNC S7).
         let seen: Vec<Mark> = self
@@ -2440,6 +2491,7 @@ impl Machine {
         self.dev.rejoin = rejoin.or(self.dev.rejoin.take());
         self.dev.device_asks = asks;
         self.dev.asks_dirty = false;
+        self.dev.removed = removed;
         // The circle without it (removed on every member as they hear it).
         let saved = self.save_devices();
         self.end_link(&k);
@@ -2474,14 +2526,17 @@ impl Machine {
         let mut left = self.social.left_circles().to_vec();
         left.push(gone);
         let circle = Some(circle.entries().to_vec());
+        let removed = self.removed_with(k);
         self.db.write(|t| {
             t.put("devices", &links)?;
             t.put("parting", &parting)?;
             t.put("circle", &circle)?;
-            t.put("circle_left", &left)
+            t.put("circle_left", &left)?;
+            t.put("devices_removed", &removed)
         })?;
         self.social.restart_circle_without(&k, now);
         self.dev.parting = parting;
+        self.dev.removed = removed;
         // The other ended links end as this one does, on their `Unlinked` events at the next pump.
         self.on_unlinked(k, now).map(|()| true)
     }

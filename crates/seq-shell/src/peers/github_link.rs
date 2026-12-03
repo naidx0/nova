@@ -396,10 +396,12 @@ pub fn store(api: &dyn GhApi, token: &str, remote: &mut Remote) -> Result<(), St
 }
 
 /// The person removed `key` (here, or on another of their computers: the circle carries the removal to every member and
-/// keeps it in each one's store) and it is not linked now. The account never links it again on its own; a link the
-/// person makes by hand in Devices brings it back, and a removal of that link holds again.
+/// keeps it in each one's store; this computer also keeps its own removals, which outlive a circle started again) and
+/// it is not linked now. The account never links it again on its own; a link the person makes by hand in Devices
+/// brings it back, and a removal of that link holds again.
 fn removed(m: &Machine, key: &KeyId) -> bool {
-    (m.social.circle()).is_some_and(|c| c.was_removed(key)) && !m.is_linked(&key.to_hex())
+    let circle = (m.social.circle()).is_some_and(|c| c.was_removed(key));
+    (circle || m.removed_here(key)) && !m.is_linked(&key.to_hex())
 }
 
 /// Where a computer keeps the computers its account linked that its person has not been told of yet.
@@ -1336,6 +1338,32 @@ mod tests {
     /// again from its store. Linking it by hand in Devices brings it back and clears the removal.
     #[test]
     fn a_computer_the_person_removed_stays_removed_while_the_account_lists_it() {
+        removal_holds(Removal::Plain);
+    }
+
+    /// The circle is full, so Remove cannot go in and the person starts again without the computer: the new circle has
+    /// no memory of the removal, and Remove still holds while the account lists the computer.
+    #[test]
+    fn a_computer_removed_by_starting_the_circle_again_stays_removed() {
+        removal_holds(Removal::FullCircle);
+    }
+
+    /// The app stops after Remove wrote the device list and before it wrote the circle: what the store kept still says
+    /// the computer was removed.
+    #[test]
+    fn a_removal_cut_off_before_the_circle_was_written_still_holds() {
+        removal_holds(Removal::CutOff);
+    }
+
+    /// How the person removed the computer in [`removal_holds`].
+    #[derive(Clone, Copy, Debug)]
+    enum Removal {
+        Plain,
+        FullCircle,
+        CutOff,
+    }
+
+    fn removal_holds(how: Removal) {
         use super::super::machine::NetFactory;
         use super::super::net::Net;
         use super::super::testing::MemVault;
@@ -1374,10 +1402,51 @@ mod tests {
             (1, 0)
         };
         let (host_hex, gone_hex) = (w.m[host].key().to_hex(), w.m[gone].key().to_hex());
+        let (host_key, gone_key) = (w.m[host].key(), w.m[gone].key());
         let now = w.now;
-        assert!(w.m[host].unlink(&gone_hex, now).unwrap(), "removed");
+        let knows = |m: &Machine| (m.social.circle()).is_some_and(|c| c.was_removed(&gone_key));
+        match how {
+            Removal::Plain => assert!(w.m[host].unlink(&gone_hex, now).unwrap(), "removed"),
+            Removal::FullCircle => {
+                let len = |m: &Machine| m.social.circle().unwrap().entries().len();
+                for i in len(&w.m[host])..seq_peer::circle::MAX_ENTRIES {
+                    assert!(w.m[host].sync_bind(&format!("h{i}")));
+                }
+                assert!(
+                    w.m[host].unlink(&gone_hex, now).is_err(),
+                    "the full circle cannot take the removal"
+                );
+                assert!(w.m[host].removal_needs_restart(&gone_hex));
+                assert_eq!(w.m[host].restart_without(&gone_hex, now), Ok(true));
+                assert!(!knows(&w.m[host]), "control: the new circle has no removal");
+            }
+            Removal::CutOff => {
+                w.m[host].db.test_sql(
+                    "CREATE TRIGGER cut BEFORE INSERT ON kv WHEN NEW.key='circle' BEGIN SELECT RAISE(FAIL,'cut'); END;",
+                ).unwrap();
+                assert!(
+                    w.m[host].unlink(&gone_hex, now).is_err(),
+                    "the circle was not written"
+                );
+                w.m[host].db.test_sql("DROP TRIGGER cut;").unwrap();
+                let stored: Option<Vec<seq_peer::team::Signed>> =
+                    w.m[host].db.get("circle").unwrap().flatten();
+                let stored = seq_peer::circle::Circle::from_entries(&stored.unwrap()).unwrap();
+                assert!(
+                    stored.is_member(&gone_key) && !stored.was_removed(&gone_key),
+                    "control: the stored circle has no removal"
+                );
+                drop(w.m.remove(host));
+                w.m.insert(host, open(host));
+                w.l[host] = Linker::default();
+            }
+        }
+        // Starting again leaves the removed computer in the old circle, which still names this one, so there only this
+        // side's link ends (1020: every other computer pairs again).
+        let both = !matches!(how, Removal::FullCircle);
+        let unlinked = |w: &World| !w.linked(host, gone) && !(both && w.linked(gone, host));
         for _ in 0..50 {
-            if !w.linked(host, gone) && !w.linked(gone, host) {
+            if unlinked(&w) {
                 break;
             }
             w.now += 500;
@@ -1386,8 +1455,10 @@ mod tests {
             }
         }
         assert!(
-            !w.linked(host, gone) && !w.linked(gone, host),
-            "the removal reached both"
+            unlinked(&w),
+            "the removal ended the link (still linked on the remover {}, on the removed {})",
+            w.linked(host, gone),
+            w.linked(gone, host)
         );
         let leaves_code = |gh: &FakeGitHub| {
             (gh.board_of("octo").invites.iter()).any(|i| i.from == host_hex && i.to == gone_hex)
@@ -1422,17 +1493,13 @@ mod tests {
                 .unwrap();
             assert_eq!(r["reply"], "pending", "the ask waits: {r}");
         };
-        let (host_key, gone_key) = (w.m[host].key(), w.m[gone].key());
         let stays_removed = |w: &mut World, what: &str| {
             for i in 0..300 {
                 if i % 50 == 0 {
                     tempt(w);
                 }
                 w.round(&gh, &[]);
-                assert!(
-                    !w.linked(host, gone) && !w.linked(gone, host),
-                    "{what}: linked again in round {i}"
-                );
+                assert!(unlinked(w), "{what}: linked again in round {i}");
                 assert!(
                     !leaves_code(&gh),
                     "{what}: the remover left the removed computer a code in round {i}"
