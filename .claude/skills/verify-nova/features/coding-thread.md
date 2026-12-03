@@ -9,6 +9,7 @@ the chat; the sidebar shows the chat working while the turn runs, and the turn i
 - `ct-send` sends with Enter; the message shows as the person's bubble at once.
 - `ct-live` shows the turn running (the sidebar's working line, the composer's stop button) until it ends.
 - `ct-answer` shows the agent's answer under the message, and keeps both in the store.
+- `ct-stream` grows a Claude reply under the message as its words arrive, every word once.
 - `ct-context` shows how full the agent's context is (the composer's ring, the Details pane's Context block).
 
 ## How to get to it (user POV)
@@ -32,6 +33,11 @@ Preconditions:
   streaming in; the Pilot's sidebar row reads Working, the sidebar's foot says 1 working, and the send button is Stop.
 - **Answer.** `wait 9000`, `shot 04-reply-light`, `theme dark`, `wait 300`, `shot 05-reply-dark`. "Worked for 1s, 1
   edit, 1 command" and the answer under the message, in both themes.
+- **Stream (`ct-stream`).** `run .claude/skills/verify-nova/scripts/stream-reply.txt --run cs-1 --reply
+  .claude/skills/verify-nova/fixtures/stream-reply.txt --env FAKE_REPLY_MS=150`: 2.5 s after `send` the shots show the
+  reply's first sentences growing under the message, light and dark; the settled shots show it whole, once. Claude's
+  line in `evidence/spawns.jsonl` names `--include-partial-messages`, and `store.json` has the reply as one `agent`
+  `text` message equal to the file.
 - **Store.** After `wait`, `evidence/store.json` has the DM's thread with a `user` message whose body is the typed text
   and `step` rows (the edit and `npm test`), an `agent` `text` message with the answer, then `done`; the thread's status is
   `done` and its `project` is the default folder inside the run's world (`home/Documents/Agent Work`).

@@ -888,6 +888,8 @@ impl Builder {
                 _ => {}
             }
         }
+        // Fresh words start a paragraph (or a line) of their own, so the breaks that led them (a takeover's) go.
+        let delta = delta.trim_start_matches(['\n', '\r']);
         if delta.trim().is_empty() {
             return;
         }
@@ -1129,6 +1131,9 @@ impl Builder {
                 }
             }
             "step" => self.step(items, v, at),
+            // The turn moved to another agent: its words start a paragraph (a line in a Pilot's chat) of their own,
+            // never glued onto the half sentence said before the move.
+            "failover" | "provider_switch" => self.open_text = false,
             "thinking" if self.thinks && !self.dm => self.thinking(items, &s("text"), at),
             "who" => self.speaker = agent_mark(&s("agent")),
             // A walk-away run's plan or result card (`seq_shell::leave`): its words, then its pills. Other reports
@@ -4382,6 +4387,43 @@ mod tests {
             (1..100).find(|t| s.imported_key(*t).ok().flatten().is_some()).expect("the imported thread")
         };
         pages_are_the_whole_thread(&api, t);
+    }
+
+    /// A turn that moved to another agent mid-sentence reads back from the store with the next
+    /// agent's words apart: a paragraph of their own in a reply, a line of their own in a Pilot's chat. Rows stored
+    /// before the run sent a break before them read the same.
+    #[gpui::test]
+    fn a_failover_mid_sentence_reads_back_with_the_next_agents_words_apart(cx: &mut gpui::TestAppContext) {
+        use nova_data::serde_json::json;
+        cx.update(|cx| nova_data::install(nova_data::testing::boot_temp("failover-reload"), cx));
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let t = {
+            let s = api.store.lock().unwrap();
+            let t = s.create_thread("Config", "claude", None).unwrap();
+            s.add_message(t, "user", "text", "check the config").unwrap();
+            for (kind, body) in [
+                ("text", json!({"type":"text","delta":"I'll start by checking the config"})),
+                ("failover", json!({"type":"failover","from":"claude","to":"codex","note":"Claude hit its limit. Continuing on Codex."})),
+                ("provider_switch", json!({"type":"provider_switch","from":"claude","to":"codex","reason":"limit"})),
+                ("text", json!({"type":"text","delta":"Sure, I'll look at it."})),
+                ("done", json!({"type":"done","summary":""})),
+            ] {
+                s.add_message(t, "agent", kind, &body.to_string()).unwrap();
+            }
+            t
+        };
+        let said = |dm: bool| -> Vec<String> {
+            super::items_of(&api, t, dm, nova_kit::icons::Mark::Shipper)
+                .iter()
+                .filter_map(|i| match i {
+                    Item::Message { who: Who::Pilot(_), body, .. } => Some(body.iter().map(|s| match s { super::super::data::Span::Text(t) => t.to_string(), _ => String::new() }).collect()),
+                    Item::PilotLine { text, question: None, .. } => Some(text.to_string()),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(said(false), ["I'll start by checking the config\n\nSure, I'll look at it."], "a reply: a paragraph of their own");
+        assert_eq!(said(true), ["I'll start by checking the config", "Sure, I'll look at it."], "a Pilot's chat: a line of their own");
     }
 
     /// Through the thread's read: past one page it draws the newest page under a marker row, and a turn ending after

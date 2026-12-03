@@ -400,8 +400,8 @@ pub struct ThreadView {
     /// Whether the chat box asks for access ([`super::access_strip`]): read once when typing starts, `None` while the
     /// box is empty.
     access_ask: Option<bool>,
-    /// The live turn's stream (T10): a settled run shows what its pacer still held.
-    pub(crate) paced: Option<std::rc::Rc<super::turn::Paced>>,
+    /// The live turn's stream (T10): a settled run shows what had arrived and was not shown yet.
+    pub(crate) flow: Option<std::rc::Rc<super::turn::Flow>>,
     /// The live turn's clock: one wake a second while the turn runs ([`Self::tick_run`]), none at rest.
     run_clock: Option<Task<()>>,
     /// When the live turn began, on the executor's clock and the wall's: its time reads from here ([`Self::run_now`]).
@@ -969,7 +969,7 @@ impl ThreadView {
             replying: None,
             failover_note: None,
             access_ask: None,
-            paced: None,
+            flow: None,
             run_clock: None,
             run_from: None,
             recent_reactions: super::turn::recent_reactions(cx),
