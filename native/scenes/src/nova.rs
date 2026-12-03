@@ -219,6 +219,9 @@ pub struct Nova {
     active_sub: Option<gpui::Subscription>,
     /// True while a bare full-window flow (onboarding, bare page) covers the shell instead of a chat surface.
     bare_open: bool,
+    /// The thread from another of the person's computers open here, watched live while it stays open: the watch ends
+    /// when the route leaves it or the window closes (`real::hold_remote`).
+    remote: Option<(i64, nova_data::seq_shell::peers::env::ThreadWatch)>,
 }
 
 /// How far (px) a two-finger swipe must travel sideways before it steps the history.
@@ -542,7 +545,13 @@ impl Nova {
             history_can_cache: None,
             active_sub: None,
             bare_open: false,
+            remote: None,
         }
+    }
+
+    /// How many threads from another computer this window watches live now (0 or 1).
+    pub fn watching_remote(&self) -> usize {
+        self.remote.iter().count()
     }
 
     /// The sidebar's rows top to bottom, as it draws them now (#1240).
@@ -1083,6 +1092,9 @@ impl Nova {
                                         this.model = crate::real::sidebar(&api);
                                         pages::settings::people::publish_requests(cx);
                                         quiet_open(&mut this.model, &this.route, Some(&*api));
+                                        // The thread open may have become a copy (the device sync), or the channel
+                                        // started after it opened.
+                                        this.remote = crate::real::hold_remote(&api, &this.route, this.remote.take());
                                         foundations::sidebar_menu::apply(&mut this.model, cx);
                                         this.collapsed = folds(&this.model);
                                         this.sidebar_rev = this.sidebar_rev.wrapping_add(1);
@@ -1233,6 +1245,7 @@ impl Render for Nova {
             }
             let api = nova_data::api(cx);
             quiet_open(&mut self.model, &self.route, api.as_deref());
+            self.remote = api.as_deref().and_then(|a| crate::real::hold_remote(a, &self.route, self.remote.take()));
             // A selection belongs to the page it was made on.
             nova_kit::selectable::clear(cx);
             self.drawn = Some(self.route.clone());
@@ -1631,6 +1644,62 @@ mod tests {
             "a coding thread's pane opens on its Preview"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A thread another of the person's computers runs streams here only while a window shows it: the window holds one
+    /// watch on the channel while the thread is open, none on another page or on a thread of this computer's own, and
+    /// none once the window closes.
+    #[gpui::test]
+    fn a_window_watches_a_thread_from_another_computer_only_while_it_is_open(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let net = nova_data::seq_shell::peers::net::MemNetwork::new();
+        let booted = nova_data::testing::boot_temp_with("remote-hold", nova_data::testing::mem_peers(&net, Default::default(), Default::default()));
+        cx.update(|cx| {
+            nova_kit::init(cx);
+            nova_data::install(booted, cx);
+        });
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        cx.update(|cx| nova_data::accept_peers(cx)).expect("the node starts");
+        let env = nova_data::peers::env(&api).expect("the channel to the person's other computers runs");
+        // The studio's thread, copied here by the device sync, and one of this computer's own.
+        let dir = nova_data::testing::TestDir::new("remote-hold-studio");
+        let studio = nova_data::sequence_core::store::Store::open(dir.path().join("studio.db")).unwrap();
+        let theirs = studio.create_thread("Fix the form", "claude", None).unwrap();
+        studio.add_message(theirs, "user", "text", "fix the form").unwrap();
+        let uid = studio.sync_uid("thread", &theirs.to_string()).unwrap();
+        let ops = studio.mem_ops_since(&studio.mem_device().unwrap(), 0).unwrap();
+        api.store.lock().unwrap().mem_apply(&ops).unwrap();
+        let copy = api.store.lock().unwrap().thread_with_uid(&uid).unwrap().expect("the copy is here");
+        let own = api.create_thread("Mine".into(), "codex".into(), None, None, None).unwrap();
+        let route = |id: i64| Route::Channel(crate::real::thread_key(id).into());
+
+        let (nova, vcx) = cx.add_window_view(move |_, _| Nova::new(route(copy), Chrome::Mac));
+        let go = |to: Route, vcx: &mut VisualTestContext| {
+            nova.update(vcx, |n, cx| {
+                n.route = to;
+                cx.notify();
+            });
+            vcx.run_until_parked();
+            frame(vcx);
+        };
+        vcx.run_until_parked();
+        frame(vcx);
+        let held = |vcx: &mut VisualTestContext| (env.watching(), nova.read_with(vcx, |n, _| n.watching_remote()));
+        assert_eq!(held(vcx), (1, 1), "the studio's thread is open: one watch");
+        go(Route::Home, vcx);
+        assert_eq!(held(vcx), (0, 0), "another page: the watch ends");
+        go(route(copy), vcx);
+        assert_eq!(held(vcx), (1, 1), "open again: watched again");
+        go(route(own), vcx);
+        assert_eq!(held(vcx), (0, 0), "a thread this computer runs is not watched");
+        go(route(copy), vcx);
+        assert_eq!(held(vcx), (1, 1));
+        // In the app the window is the root's only owner: the test lets go of its own handle too.
+        drop(nova);
+        vcx.update(|window, _| window.remove_window());
+        vcx.run_until_parked();
+        assert_eq!(env.watching(), 0, "the window closed: no watch is left");
+        api.live.get().unwrap().peers.get().unwrap().shutdown();
     }
 
     /// 06: the Pilot whose DM is open shows no unread dot either.

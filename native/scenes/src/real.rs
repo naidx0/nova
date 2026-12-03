@@ -137,6 +137,32 @@ pub fn status_of(s: Option<&PilotStatus>) -> (MarkState, SharedString, bool) {
     (mark, label.into(), working)
 }
 
+/// `threads` with the status another of the person's computers says now of each one it runs (`peers/env.rs`): what
+/// the device sync stored can be old, and a thread whose computer went while it worked reads `off`, never running.
+pub fn with_live_status(api: &Api, mut threads: Vec<Thread>) -> Vec<Thread> {
+    let Some(env) = nova_data::peers::env(api) else { return threads };
+    for t in &mut threads {
+        if let Some(s) = env.live_status(t.id) {
+            t.status = s;
+        }
+    }
+    threads
+}
+
+/// What a window holds while it shows `route` (`peers/env.rs`): a live watch of the thread when it is a copy of one
+/// another of the person's computers runs and this computer's channel is up; `held` stays while it names that thread,
+/// and goes (the watch ends) for any other route.
+pub fn hold_remote(api: &Api, route: &Route, held: Option<(i64, nova_data::seq_shell::peers::env::ThreadWatch)>) -> Option<(i64, nova_data::seq_shell::peers::env::ThreadWatch)> {
+    let Route::Channel(k) = route else { return None };
+    let id = thread_id(k)?;
+    if held.as_ref().is_some_and(|(h, _)| *h == id) {
+        return held;
+    }
+    drop(held);
+    let elsewhere = api.store.lock().ok()?.thread_owner(id).ok().flatten().is_some();
+    elsewhere.then(|| Some((id, nova_data::peers::env(api)?.watch_thread(id)))).flatten()
+}
+
 /// Whether a thread is at work now (running, waiting on the person, or queued for a slot).
 pub fn busy(t: &Thread) -> bool {
     matches!(t.status.as_str(), "running" | "waiting" | "queued")
@@ -277,7 +303,7 @@ pub fn sidebar(api: &Api) -> SidebarModel {
     let drafts: std::collections::HashSet<String> = api.drafts_list().unwrap_or_default().into_iter().collect();
     // Still-open S1: settled threads and thread colours, one read.
     let marks = api.thread_marks().unwrap_or_default();
-    let all = api.list_threads().unwrap_or_default();
+    let all = with_live_status(api, api.list_threads().unwrap_or_default());
     // Where each thread runs, as its computer's name and icon in Settings > Where, or the cloud. New-thread plan slice
     // 4: a thread's line names its computer only when it isn't this one.
     let places = crate::computers::Places::read(api, all.iter().map(|t| t.id));
@@ -740,7 +766,8 @@ pub fn moves_sidebar(topic: &str) -> bool {
             | "chats://invites"
             // Threads, messages or their state came from another of the person's computers.
             | "threads://synced"
-    ) || nova_data::peers::moves(topic)
+    ) || topic == nova_data::seq_shell::peers::env::LIVE_EVENT
+        || nova_data::peers::moves(topic)
 }
 
 /// [`moves_sidebar`], plus a run's approval asked or answered (`thread://event`): a row's "needs you" comes and goes (1235).
@@ -853,6 +880,14 @@ mod tests {
     fn threads_from_the_other_computer_repaint_the_sidebar() {
         assert_eq!(nova_data::sequence_core::changes::Change::Threads.event(), "threads://synced");
         assert!(moves_sidebar("threads://synced"));
+    }
+
+    /// A thread running on another of the person's computers: its row moves as that computer says its status moved, and
+    /// reads Off when the link to it drops mid-run (`peers/env.rs`).
+    #[test]
+    fn a_thread_running_on_another_computer_repaints_its_row_live() {
+        assert!(moves_sidebar(nova_data::seq_shell::peers::env::LIVE_EVENT));
+        assert_eq!(nova_shell::sidebar::SessionStatus::from_thread(nova_data::seq_shell::peers::env::OFF, false), Some(nova_shell::sidebar::SessionStatus::Off));
     }
 
     /// Recent showed approval records (`edit`, `claude | allow_always | 2h`). A store

@@ -111,6 +111,8 @@ pub fn state_glyph(st: Option<SessionStatus>, t: &nova_kit::Theme) -> (&'static 
         Some(SessionStatus::Merged) => ("check", t.text3),
         Some(SessionStatus::Failed) => (nova_kit::icons::FAILED, t.text3),
         Some(SessionStatus::Stopped) => ("pause", t.text3),
+        // Its computer went while it worked: asleep, not running.
+        Some(SessionStatus::Off) => ("moon", t.text3),
         None => ("check", t.text3),
     }
 }
