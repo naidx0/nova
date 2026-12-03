@@ -7,9 +7,9 @@ wait tools-connectors
 click search-tools
 type web
 wait connector-web-search
-wait 300
+wait 500
 shot 01-web-search-light
 theme dark
-wait 300
+wait 500
 shot 02-web-search-dark
 quit

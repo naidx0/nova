@@ -20,7 +20,8 @@ command here is `node .claude/skills/verify-nova/verify-nova.mjs <command>`, run
 - Reach screens the way a person does (`open settings:tools` is the sidebar or Settings nav; `click` for buttons).
 - Wait for a handle (`wait <selector>`), not a fixed sleep, wherever a handle marks the state. A chat answer has none
   in a Pilot's DM, so its recipe waits a fixed time and then checks `store.json`.
-- After a click, `wait 300` before a `shot`: the first frame after an input can be mid-motion.
+- After any step that changes the window, at least `wait 500` before a `shot` (SKILL.md, the quiet window); `run`
+  refuses a script that shoots sooner.
 - Shoot light and dark of every screen a change touches. A fresh profile follows the computer's appearance, so every
   script sets `theme light` before its first shot.
 

@@ -23,13 +23,13 @@ send
 wait q-scope-2
 wait 300
 theme light
-wait 300
+wait 500
 shot 01-card-two-scopes-light
 theme dark
-wait 300
+wait 500
 shot 02-card-two-scopes-dark
 click q-scope-pick-2-seg1
-wait 300
+wait 500
 shot 03-card-every-pilot-dark
 click q-third-2
 wait 2000
@@ -41,7 +41,7 @@ type Clean the build folder
 send
 wait 12000
 theme light
-wait 300
+wait 500
 shot 04-bo-not-asked-light
 restart
 wait 1500
@@ -60,7 +60,7 @@ scroll settings-scroll -4000
 wait 600
 shot 06-always-allowed-light
 theme dark
-wait 300
+wait 500
 shot 07-always-allowed-dark
 click rule-remove-0
 wait 800
@@ -74,6 +74,6 @@ key shift-enter
 type Clean the build folder
 send
 wait q-third-2
-wait 300
+wait 500
 shot 09-bo-asked-again-dark
 quit

@@ -138,6 +138,50 @@ export function segments(text) {
   return out.map((lines) => (lines.at(-1)?.trim() === "quit" ? lines : [...lines, "quit"]).join("\n") + "\n");
 }
 
+/** Longer than the kit's longest motion (THEME 260 ms, a spring settled by 420 ms, docs/design/TOKENS.md). */
+export const QUIET_MS = 500;
+/** Each step `native/app/src/script.rs` parses, by what it does to a shot: `change` draws something new, `wait` draws a
+ * fresh frame and pauses, `shot` takes one, `clock` pins or frees the motion clock, `none` ends the run. */
+export const STEP_CLASS = {
+  connect: "change", pilot: "change", work: "change", channel: "change", coding: "change", open: "change", type: "change",
+  key: "change", send: "change", click: "change", rightclick: "change", hover: "change", press: "change", release: "change",
+  theme: "change", chrome: "change", size: "change", window: "change", scroll: "change",
+  wait: "wait", shot: "shot", clock: "clock", quit: "none",
+};
+/** The step words of the driver's `parse` (its top-level match arms). */
+export const driverSteps = (src) => [...src.matchAll(/^ {12}"([a-z]+)" =>/gm)].map((m) => m[1]);
+
+/** The shots in `text` taken under QUIET_MS after the step that last changed the window. A quiet window is drawn only
+ * by a step, so such a shot is the first frame of the motion that step started. While the clock is pinned a shot is a
+ * chosen frame. A launch's first frame is drawn before its first step. */
+export function unsettledShots(text, name = "the script") {
+  const bad = [];
+  let since = Infinity, last = "", pinned = false;
+  text.split(/\r?\n/).forEach((raw, i) => {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) return;
+    if (line === "restart") { since = Infinity; pinned = false; return; }
+    const [word, ...rest] = line.split(/\s+/);
+    const cls = STEP_CLASS[word];
+    if (!cls) throw new Error(`${name} line ${i + 1}: ${word} is not a step the driver knows`);
+    if (cls === "change") { since = 0; last = line; }
+    else if (cls === "wait" && /^\d+$/.test(rest[0] ?? "")) since += Number(rest[0]);
+    else if (cls === "clock") pinned = rest[0] !== "off";
+    else if (cls === "shot" && !pinned && since < QUIET_MS) {
+      bad.push({ line: i + 1, why: `${name} line ${i + 1}: add "wait ${QUIET_MS}" before "${line}", which comes ${since} ms after "${last}".` });
+    }
+  });
+  return bad;
+}
+
+/** Exits 2 before anything starts when a script's shot would be an unsettled frame, naming each one. */
+function settledOrDie(file) {
+  if (!file || !exists(file)) die(`launch needs a script file (got ${file})`, 2);
+  let bad;
+  try { bad = unsettledShots(fs.readFileSync(file, "utf8"), path.basename(file)); } catch (e) { die(e.message, 2); }
+  if (bad.length) die(bad.map((b) => b.why).join("\n"), 2);
+}
+
 /** The app started again on the run's world with `script` (the part after a `restart` line): its store, settings and
  * profile are the ones the last launch left. */
 async function relaunch(run, script, o) {
@@ -453,6 +497,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
   if (cmd === "build") build();
   else if (cmd === "doctor") process.exit(doctor(o._[0]) ? 0 : 1);
   else if (cmd === "launch") {
+    settledOrDie(o._[0]);
     const { run, ok } = await launch(o._[0], o);
     if (!ok) die(`launch failed: run cleanup ${run.run}`);
   }
@@ -460,6 +505,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
   else if (cmd === "cleanup") process.exit(cleanup(o._[0]) ? 0 : 1);
   else if (cmd === "list") list();
   else if (cmd === "run") {
+    settledOrDie(o._[0]);
     // A build doctor rejects (stale, no shot feature) is never driven: its shots would prove another app.
     if (!doctor()) die("doctor failed: fix the build (`build`) before driving it");
     // A `restart` line ends the app there and starts it again on the same world with the rest of the script.

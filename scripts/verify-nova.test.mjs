@@ -70,3 +70,35 @@ test("a restart's launch reads the log from its own byte on, whatever came befor
   assert.equal(vn.logSince(f, 0), "first launch: café ✓\nscript 1: Theme(true)\n", "control: from the start, all of it");
   assert.equal(vn.logSince(path.join(d, "none.log"), 0), "", "no log yet is empty");
 });
+
+test("a shot within 500 ms of a change is refused: a quiet window is drawn only by a step, so it would be the motion's first frame", () => {
+  const bad = vn.unsettledShots("connect claude\npilot Ada\nclick menu\nshot 01-menu\nquit\n", "menu.txt");
+  assert.deepEqual(bad.map((b) => b.line), [4], "no wait between the click and the shot");
+  assert.equal(bad[0].why, 'menu.txt line 4: add "wait 500" before "shot 01-menu", which comes 0 ms after "click menu".');
+  assert.deepEqual(vn.unsettledShots("click menu\nwait 300\nshot a\n").map((b) => b.line), [3], "300 ms is shorter than the longest motion");
+  assert.deepEqual(vn.unsettledShots("click menu\nwait menu-list\nshot a\n").map((b) => b.line), [3], "drawn once, but no time for its motion");
+  assert.deepEqual(vn.unsettledShots("theme dark\nwait 200\nshot a\n").map((b) => b.line), [3], "a theme flip cross-fades too");
+});
+
+test("control: a shot 500 ms or more after the last change passes, and a pinned clock picks its frame", () => {
+  assert.deepEqual(vn.unsettledShots("click menu\nwait menu-list\nwait 500\nshot a\nshot a2\n"), []);
+  assert.deepEqual(vn.unsettledShots("send\nwait 300\nwait 200\nshot b\n"), [], "the waits since the change add up");
+  assert.deepEqual(vn.unsettledShots("# a comment\n\nshot start\nwait 9000\nshot c\nrestart\nshot d\nquit\n"), [], "a launch's first frame is drawn before its first step");
+  assert.deepEqual(vn.unsettledShots("clock 0\npress sb-toggle\nclock 48\nshot d\nclock off\nwait 500\nshot e\n"), []);
+});
+
+test("every step the driver parses is classed for the shot check, and only those", () => {
+  const src = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), "..", "native", "app", "src", "script.rs"), "utf8");
+  const words = vn.driverSteps(src);
+  assert.ok(words.includes("click") && words.includes("shot"), `the driver's table is read: ${words}`);
+  assert.deepEqual(Object.keys(vn.STEP_CLASS).sort(), [...words].sort());
+  assert.throws(() => vn.unsettledShots("teleport home\nwait 500\nshot a\n"), /teleport is not a step the driver knows/, "an unclassed step fails the check");
+});
+
+test("every script beside the skill waits before each shot", () => {
+  const dir = path.join(path.dirname(new URL(import.meta.url).pathname), "..", ".claude", "skills", "verify-nova", "scripts");
+  const files = fs.readdirSync(dir).filter((f) => f.endsWith(".txt"));
+  assert.ok(files.length > 10, `the scripts are found (${files.length})`);
+  const bad = files.flatMap((f) => vn.unsettledShots(fs.readFileSync(path.join(dir, f), "utf8"), f).map((b) => b.why));
+  assert.deepEqual(bad, []);
+});
