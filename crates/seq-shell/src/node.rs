@@ -3,8 +3,10 @@
 //! code the person types into their laptop (the same yes on both sides, with the same pairing number), or with
 //! `--github` by their GitHub account (the device flow in the terminal, beside the node so the start never waits on it,
 //! then the account's list says the yeses, `peers::github_link`; no agent CLI's sign-in is read or carried), and then
-//! runs the turns its linked computers send it, in its work folder, on the agent CLIs installed there. `seqd` stays free of
-//! network code (`crates/seq-guards`); this binary is where a server's network lives.
+//! runs the turns its linked computers send it, in its work folder, on the agent CLIs installed there. Removed by another
+//! computer, it says so and links by the account no more until the person types `link` here (its ask then waits for a
+//! yes on another computer), or by the code it then shows. `seqd` stays free of network code (`crates/seq-guards`);
+//! this binary is where a server's network lives.
 use crate::peers::commands::{spawn_pump, Peers};
 use crate::peers::machine::Machine;
 use crate::{Api, R};
@@ -18,8 +20,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 /// What the node has shown and asked so far.
 #[derive(Default)]
 pub struct Linking {
-    /// The device code on screen and when it runs out.
-    code: Option<(String, i64)>,
+    /// The device code on screen, when it runs out and its id in the code book.
+    code: Option<(String, i64, String)>,
     /// The join it asked about, waiting for a typed answer.
     asking: Option<String>,
     /// The computer whose code this one used (`--join`) and that said yes, waiting for this side's typed yes.
@@ -28,6 +30,8 @@ pub struct Linking {
     pub by: By,
     /// "Linked." is on screen already (this side's typed yes), so `--until-linked` does not say it twice.
     said_linked: bool,
+    /// What this computer, removed by another, last said of linking again (`Machine::rejoin`), so each is said once.
+    said_rejoin: Option<crate::peers::devices::Rejoin>,
 }
 
 /// How a node links to the person's other computers.
@@ -38,7 +42,8 @@ pub enum By {
     OwnCode,
     /// With another computer's code (`--join`): it shows none of its own.
     TheirCode,
-    /// By the person's GitHub account (`--github`): the account's list says the yeses; it shows no code and asks nothing.
+    /// By the person's GitHub account (`--github`): the account's list says the yeses. It shows a code, and asks for a
+    /// typed yes on that code only, once another computer removed it.
     Account,
 }
 
@@ -73,6 +78,20 @@ pub fn link_step(
         }
     }
     let list = m.device_list();
+    let linked = list.devices.iter().any(|d| !d.this);
+    if answer.as_deref().map(str::trim) == Some("link") {
+        let said = match l.by {
+            _ if linked => "This computer is linked already.",
+            By::Account if m.link_by_account_again()? => {
+                "This computer asks to link again by your GitHub account."
+            }
+            By::Account => "This computer links by your GitHub account on its own.",
+            _ => "This computer links by a code: start it with --github to link by your account.",
+        };
+        let _ = writeln!(out, "{said}");
+        return Ok(());
+    }
+    rejoin_lines(m, l, &list, out);
     if let (Some(req), Some(a)) = (l.asking.clone(), answer.clone()) {
         let yes = a.trim().eq_ignore_ascii_case("yes");
         m.approve_join(&req, yes, now)?;
@@ -94,10 +113,16 @@ pub fn link_step(
         l.said_linked = yes;
         return Ok(());
     }
-    // Signed in to the account, the account's list says the yeses; an ask from anyone else came from a code read off
-    // the list, so nothing is asked here.
-    if l.asking.is_none() && l.confirming.is_none() && l.by != By::Account {
-        if let Some(c) = list.confirm.first() {
+    // Signed in to the account, the account's list says the yeses: for a listed computer's code this one used, and
+    // for an ask on a code this one left on the list. An ask on anything but the code this computer shows came from a
+    // code read off the list, so nothing is asked here.
+    let shown = |w: &&crate::peers::devices::DeviceJoin| {
+        l.by != By::Account
+            || (m.book.pending().iter())
+                .any(|r| r.id == w.request && l.code.as_ref().is_some_and(|(.., id)| *id == r.code))
+    };
+    if l.asking.is_none() && l.confirming.is_none() {
+        if let Some(c) = list.confirm.first().filter(|_| l.by != By::Account) {
             let _ = writeln!(
                 out,
                 "{} said yes to linking this computer. Pairing number {}. If the other screen shows the same \
@@ -107,7 +132,7 @@ pub fn link_step(
             l.confirming = Some(c.request.clone());
             return Ok(());
         }
-        if let Some(w) = list.waiting.first() {
+        if let Some(w) = list.waiting.iter().find(shown) {
             let _ = writeln!(
                 out,
                 "{} asks to link with this computer. Pairing number {}. If the other screen shows the same number, \
@@ -118,16 +143,18 @@ pub fn link_step(
             return Ok(());
         }
     }
-    let linked = list.devices.iter().any(|d| !d.this);
-    let expired = l.code.as_ref().is_some_and(|(_, at)| *at <= now);
+    let expired = l.code.as_ref().is_some_and(|(_, at, _)| *at <= now);
     // A code names the relay its maker listens on: none is shown until one of this computer's relays is connected.
     let relays = m.peers_status()["relay_list"].clone();
     let on_relay = relays
         .as_array()
         .is_none_or(|l| l.is_empty() || l.iter().any(|r| r["state"] == "connected"));
-    let idle = l.asking.is_none() && l.confirming.is_none() && l.by == By::OwnCode;
+    // By the account it shows a code of its own only once removed: the account no longer links it on its own.
+    let own = l.by == By::OwnCode
+        || (l.by == By::Account && m.rejoin() == Some(crate::peers::devices::Rejoin::Out));
+    let idle = l.asking.is_none() && l.confirming.is_none() && own;
     if !linked && on_relay && idle && (l.code.is_none() || expired) {
-        let c = m.device_code(now)?;
+        let (id, c) = m.device_code_with_id(now)?;
         let _ = writeln!(
             out,
             "To link this computer, open Devices on your laptop, choose Link a computer and enter:\n\n    {}\n\nor \
@@ -136,9 +163,50 @@ pub fn link_step(
             c.link,
             qr_text(&c.qr)
         );
-        l.code = Some((c.code, c.expires_at));
+        l.code = Some((c.code, c.expires_at, id));
     }
     Ok(())
+}
+
+/// What a computer another one removed says of linking again: who removed it and what to type, once; that its ask
+/// waits for a yes, once; nothing more until that changes.
+fn rejoin_lines(
+    m: &Machine,
+    l: &mut Linking,
+    list: &crate::peers::devices::DeviceList,
+    out: &mut dyn Write,
+) {
+    use crate::peers::devices::Rejoin;
+    let now = m.rejoin();
+    if now == l.said_rejoin {
+        return;
+    }
+    let line = match now {
+        None | Some(Rejoin::Asking) => None,
+        Some(Rejoin::Out) => {
+            let who = (list.ended_there.last())
+                .map(|e| format!("{} removed this computer.", e.name))
+                .unwrap_or_else(|| "This computer was removed.".into());
+            let how = match l.by {
+                By::Account => {
+                    "It does not link by your GitHub account again on its own: type link here to ask again, or use \
+                     the code below."
+                }
+                By::OwnCode => "To link it again, use the code below.",
+                By::TheirCode => {
+                    "To link it again, start it with a new code from your laptop (--join)."
+                }
+            };
+            Some(format!("{who} {how}"))
+        }
+        Some(Rejoin::Asked) => Some(format!(
+            "Asked to link again: say yes to {} on one of your other computers.",
+            m.device_name()
+        )),
+    };
+    if line.is_none_or(|t| writeln!(out, "{t}").is_ok()) {
+        l.said_rejoin = now;
+    }
 }
 
 /// How often (seconds) the GitHub keeper looks whether the sign-in still holds.
@@ -1031,6 +1099,262 @@ mod tests {
                 .count(),
             1,
             "said once: {shown}"
+        );
+    }
+
+    /// Computers signed in to one fake account, each with its linker, pumped together; `None` is not signed in yet.
+    struct Account {
+        gh: crate::peers::github_link::fake::FakeGitHub,
+        m: Vec<Machine>,
+        l: Vec<crate::peers::github_link::Linker>,
+        tok: Vec<Option<&'static str>>,
+        now: i64,
+    }
+
+    impl Account {
+        fn new(net: &MemNetwork, who: &[(&str, Option<&'static str>)]) -> Account {
+            use crate::peers::github_link::{fake::FakeGitHub, Linker};
+            let tokens: Vec<(&'static str, &'static str)> = (who.iter())
+                .filter_map(|(_, t)| *t)
+                .chain(["tok_desk"])
+                .map(|t| (t, "octo"))
+                .collect();
+            let m = (who.iter())
+                .map(|(n, _)| {
+                    let mut m = machine(net, "Rae");
+                    m.set_device_name(n);
+                    m
+                })
+                .collect();
+            Account {
+                gh: FakeGitHub::new(&tokens),
+                m,
+                l: who.iter().map(|_| Linker::default()).collect(),
+                tok: who.iter().map(|(_, t)| *t).collect(),
+                now: T0,
+            }
+        }
+        /// One round: each signed-in computer reads the list, steps and writes back; then every computer pumps.
+        fn round(&mut self) {
+            use crate::peers::github_link::{fetch, store};
+            self.now += 500;
+            for i in 0..self.m.len() {
+                let Some(tok) = self.tok[i] else { continue };
+                let mut r = fetch(&self.gh, tok).unwrap();
+                if self.l[i]
+                    .step(&mut self.m[i], &mut r.board, self.now)
+                    .unwrap()
+                {
+                    store(&self.gh, tok, &mut r).unwrap();
+                }
+            }
+            for m in self.m.iter_mut() {
+                m.pump(self.now).unwrap();
+            }
+        }
+        fn linked(&self, a: usize, b: usize) -> bool {
+            self.m[a].is_linked(&self.m[b].key().to_hex())
+        }
+    }
+
+    /// Two servers alone on the person's account link to each other with nothing typed at either terminal: each shows
+    /// no code and asks nothing.
+    #[test]
+    fn two_servers_alone_on_an_account_link_to_each_other_with_nothing_typed() {
+        let net = MemNetwork::default();
+        let mut a = Account::new(
+            &net,
+            &[("Build Box", Some("tok_a")), ("Spare Box", Some("tok_b"))],
+        );
+        let mut l = [0, 1].map(|_| Linking {
+            by: By::Account,
+            ..Linking::default()
+        });
+        let mut out = [Vec::<u8>::new(), Vec::<u8>::new()];
+        for _ in 0..2000 {
+            if a.linked(0, 1) && a.linked(1, 0) {
+                break;
+            }
+            a.round();
+            for i in 0..2 {
+                link_step(&mut a.m[i], &mut l[i], None, &mut out[i], a.now).unwrap();
+            }
+        }
+        assert!(a.linked(0, 1) && a.linked(1, 0), "linked");
+        for o in &out {
+            let shown = String::from_utf8(o.clone()).unwrap();
+            assert!(
+                !shown.contains("type yes") && !shown.contains("enter:"),
+                "nothing typed: {shown}"
+            );
+        }
+    }
+
+    /// A server another computer removed says who did, links by the account no more and shows a code of its own. It
+    /// asks for a typed yes on that code only: a computer the account does not list that used a code the server left on
+    /// the list is neither let in nor asked about. Typing `link` asks to link again, and that ask waits for a yes on the
+    /// computer that removed it.
+    #[test]
+    fn a_removed_server_asks_for_a_typed_yes_only_on_its_own_code_and_links_again_when_the_person_says_so(
+    ) {
+        let net = MemNetwork::default();
+        let mut a = Account::new(
+            &net,
+            &[
+                ("Build Box", Some("tok_node")),
+                ("Home PC", Some("tok_home")),
+                ("Desk PC", None),
+                ("Stranger", None),
+            ],
+        );
+        let (node, home, desk, stranger) = (0, 1, 2, 3);
+        let mut l = Linking {
+            by: By::Account,
+            ..Linking::default()
+        };
+        let screen = Screen::default();
+        let mut w = screen.clone();
+        let step = |a: &mut Account, l: &mut Linking, w: &mut Screen, typed: Option<&str>| {
+            let now = a.now;
+            link_step(&mut a.m[node], l, typed.map(String::from), w, now).unwrap();
+        };
+        for _ in 0..4000 {
+            if a.linked(node, home) && a.linked(home, node) {
+                break;
+            }
+            a.round();
+            step(&mut a, &mut l, &mut w, None);
+        }
+        assert!(a.linked(node, home) && a.linked(home, node));
+        // The desk's line is on the list and the desk is off: the server, with a link and the desk none, leaves it a
+        // code.
+        let (node_hex, desk_hex) = (a.m[node].key().to_hex(), a.m[desk].key().to_hex());
+        {
+            use crate::peers::github_link::{fetch, store, Entry};
+            let mut r = fetch(&a.gh, "tok_desk").unwrap();
+            r.board.devices.push(Entry {
+                key: desk_hex.clone(),
+                name: "Desk PC".into(),
+                linked: 0,
+                at: a.now,
+                relay: None,
+                again: false,
+            });
+            store(&a.gh, "tok_desk", &mut r).unwrap();
+        }
+        let left = |a: &Account| {
+            (a.gh.board_of("octo").invites.into_iter())
+                .find(|i| i.from == node_hex && i.to == desk_hex)
+                .map(|i| i.code)
+        };
+        for _ in 0..200 {
+            if left(&a).is_some() {
+                break;
+            }
+            a.round();
+            step(&mut a, &mut l, &mut w, None);
+        }
+        let code = left(&a).expect("the server left the desk a code");
+        let now = a.now;
+        let (lo, hi) = a.m.split_at_mut(stranger);
+        let r = (hi[0].redeem_blocking(&code, true, now, || lo[node].pump(now).unwrap())).unwrap();
+        assert_eq!(r["reply"], "pending", "{r}");
+        let stranger_key = a.m[stranger].key();
+        for _ in 0..40 {
+            a.round();
+            step(&mut a, &mut l, &mut w, None);
+        }
+        assert!(
+            (a.m[node].book.pending().iter()).any(|r| r.key == stranger_key),
+            "control: the stranger's ask is there"
+        );
+        assert!(
+            !screen.text().contains("Stranger asks") && l.asking.is_none(),
+            "not asked about: {}",
+            screen.text()
+        );
+        assert!(!a.linked(node, stranger), "nor let in");
+        // The home PC removes the server.
+        let now = a.now;
+        assert!(a.m[home].unlink(&node_hex, now).unwrap());
+        let said = "Home PC removed this computer. It does not link by your GitHub account again on its own: type \
+                    link here to ask again, or use the code below.";
+        for _ in 0..400 {
+            if screen.text().contains("enter:") {
+                break;
+            }
+            a.round();
+            step(&mut a, &mut l, &mut w, None);
+        }
+        assert_eq!(screen.text().matches(said).count(), 1, "{}", screen.text());
+        let own = l.code.clone().expect("its own code").0;
+        assert!(screen.text().contains(&own), "{}", screen.text());
+        // On its own code the stranger is asked about, and the person here says no.
+        let now = a.now;
+        let (lo, hi) = a.m.split_at_mut(stranger);
+        let r = (hi[0].redeem_blocking(&own, true, now, || lo[node].pump(now).unwrap())).unwrap();
+        assert_eq!(r["reply"], "pending", "{r}");
+        for _ in 0..40 {
+            if l.asking.is_some() {
+                break;
+            }
+            a.round();
+            step(&mut a, &mut l, &mut w, None);
+        }
+        assert!(
+            screen
+                .text()
+                .contains("Stranger asks to link with this computer"),
+            "{}",
+            screen.text()
+        );
+        step(&mut a, &mut l, &mut w, Some("no"));
+        assert!(
+            screen.text().ends_with("Not linked.\n"),
+            "{}",
+            screen.text()
+        );
+        // The person types link: the ask waits for a yes on the home PC.
+        step(&mut a, &mut l, &mut w, Some("link"));
+        assert!(
+            screen
+                .text()
+                .ends_with("This computer asks to link again by your GitHub account.\n"),
+            "{}",
+            screen.text()
+        );
+        let asked = "Asked to link again: say yes to Build Box on one of your other computers.";
+        let node_key = a.m[node].key();
+        for _ in 0..4000 {
+            if screen.text().contains(asked) {
+                break;
+            }
+            a.round();
+            step(&mut a, &mut l, &mut w, None);
+        }
+        assert!(screen.text().contains(asked), "{}", screen.text());
+        for _ in 0..100 {
+            a.round();
+            step(&mut a, &mut l, &mut w, None);
+        }
+        assert!(!a.linked(node, home), "no yes yet");
+        let id = (a.m[home].book.pending().iter())
+            .find(|r| r.key == node_key)
+            .map(|r| r.id.clone())
+            .expect("its ask waits on the home PC");
+        let now = a.now;
+        a.m[home].approve_join_as(&id, true, None, now).unwrap();
+        for _ in 0..4000 {
+            if a.linked(node, home) && a.linked(home, node) {
+                break;
+            }
+            a.round();
+            step(&mut a, &mut l, &mut w, None);
+        }
+        assert!(
+            a.linked(node, home) && a.linked(home, node),
+            "linked again: {}",
+            screen.text()
         );
     }
 
