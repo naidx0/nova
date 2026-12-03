@@ -37,7 +37,7 @@ pub const TOOLS: [&str; 5] = ["Browser", "Files", "Terminal", "GitHub", "Mail"];
 /// read only last: it is the rare one.
 pub const MODES: [(&str, &str, &str); 4] = [
     ("ask_first", ASK_FIRST_WORD, "Asks before it changes anything"),
-    ("act_then_tell", AUTO_WORD, "Does the work, then tells you what it did"),
+    ("act_then_tell", AUTO_WORD, nova_data::sequence_core::approval::AUTO_ASKS),
     ("full_autonomy", FULL_ACCESS_WORD, "Never stops to ask; every step is logged"),
     ("read_only", READ_ONLY_WORD, "Reads and answers; changes nothing"),
 ];
@@ -835,6 +835,44 @@ mod tests {
         assert_eq!(chosen, "auto", "Auto chosen for new Pilots is where the first run starts");
         let mut vcx = open(Some(true), "pilots/new", cx);
         assert!(on(&mut vcx, &chosen), "and where New Pilot starts");
+    }
+
+    /// New Pilot's line under the access pills is whole: at the full and the smallest window, at Default and Large
+    /// text, each mode's line wraps inside the card (Auto's ran past the card's right edge, cut). Control: Auto's line is
+    /// wider than the card, so it is two lines or more.
+    #[gpui::test]
+    fn new_pilots_access_line_is_whole_inside_the_card(cx: &mut TestAppContext) {
+        use nova_kit::typeface::TextSize;
+        let mut vcx = open(Some(true), "pilots/new", cx);
+        let mut bad = Vec::new();
+        for (w, h) in [(1404., 864.), (720., 480.)] {
+            for size in [TextSize::Default, TextSize::Large] {
+                vcx.simulate_resize(gpui::size(gpui::px(w), gpui::px(h)));
+                vcx.update(|w, cx| {
+                    nova_kit::theme::set_text_size(size, cx);
+                    w.draw(cx).clear(cx);
+                });
+                vcx.run_until_parked();
+                // As a person would: the access line scrolled into view on a short window.
+                let card = vcx.debug_bounds("describe-page-card").expect("the card").center();
+                vcx.simulate_event(gpui::ScrollEvent { position: card, delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-900.))), ..Default::default() });
+                vcx.update(|w, cx| w.draw(cx).clear(cx));
+                vcx.run_until_parked();
+                for (key, _, _, line) in first_run::MODES {
+                    let off: &'static str = Box::leak(format!("describe-mode-{key}:off").into_boxed_str());
+                    if vcx.debug_bounds(off).is_some() {
+                        click(&mut vcx, off);
+                    }
+                    let at = format!("{w}x{h} {size:?} {key}");
+                    bad.extend(pilot_form::line_faults(&mut vcx, "describe", "describe-page-card", line, &at));
+                    if key == "auto" {
+                        bad.extend(pilot_form::wraps(&mut vcx, "describe", &at));
+                    }
+                }
+            }
+        }
+        vcx.update(|_, cx| nova_kit::theme::set_text_size(TextSize::Default, cx));
+        assert!(bad.is_empty(), "{bad:#?}");
     }
 
     /// Create Pilot makes it as the form shows it on the sample: the look, colour and access picked, the name typed; the

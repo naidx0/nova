@@ -311,3 +311,47 @@ fn the_share_sheet_omits_its_subtitle_when_the_thread_has_no_title(cx: &mut Test
     frame(vcx);
     assert!(vcx.debug_bounds("share-subtitle").is_some(), "a real thread title stays as subtitle");
 }
+
+/// Auto's line in the sheet is whole: at the full and the smallest window, at Default and Large text, it stands inside
+/// the sheet and is as many lines tall as its words need there.
+#[gpui::test]
+fn the_auto_line_is_whole_inside_the_sheet(cx: &mut TestAppContext) {
+    use nova_kit::typeface::{line_px, text_width, Role, TextSize};
+    let (_api, _, _bo) = boot("share-auto-line", cx, true);
+    let (_nova, vcx) = cx.add_window_view(|_, _| Nova::new(nova_shell::Route::Home, nova_shell::Chrome::Mac));
+    frame(vcx);
+    let state = vcx.update(|window, cx| share::open_staged(0, true, nova_data::peers::People::default(), window, cx));
+    vcx.update(|window, cx| {
+        state.update(cx, |s, _| s.mode = Mode::Auto);
+        window.refresh();
+    });
+    let auto = share::MODES.iter().find(|m| m.0 == Mode::Auto).unwrap().2;
+    let mut bad = Vec::new();
+    for (w, h) in [(nova_kit::units::WINDOW_W, nova_kit::units::WINDOW_H), (720., 480.)] {
+        for size in [TextSize::Default, TextSize::Large] {
+            vcx.simulate_resize(gpui::size(gpui::px(w), gpui::px(h)));
+            vcx.update(|_, cx| nova_kit::theme::set_text_size(size, cx));
+            frame(vcx);
+            let at = format!("{w}x{h} {size:?}");
+            let (Some(line), Some(sheet)) = (vcx.debug_bounds("share-mode-line"), vcx.debug_bounds("share-dialog")) else {
+                bad.push(format!("{at}: the line or the sheet is not drawn"));
+                continue;
+            };
+            if line.left() < sheet.left() || line.right() > sheet.right() || line.top() < sheet.top() || line.bottom() > sheet.bottom() {
+                bad.push(format!("{at}: the line {line:?} runs out of the sheet {sheet:?}"));
+            }
+            let z = nova_kit::units::zoom();
+            let words = vcx.update(|w, _| text_width(auto, Role::CAPTION, w));
+            let (room, tall) = (f32::from(line.size.width) / z, f32::from(line.size.height) / z);
+            let lines = (words / room).ceil().max(1.);
+            if tall < lines * line_px(Role::CAPTION) - 0.5 {
+                bad.push(format!("{at}: {words} px of words in {room} px is {lines} lines, but the line is {tall} tall"));
+            }
+            if lines < 2. {
+                bad.push(format!("{at}: control: Auto's line fits on one line here, so wrapping is not tested"));
+            }
+        }
+    }
+    vcx.update(|_, cx| nova_kit::theme::set_text_size(TextSize::Default, cx));
+    assert!(bad.is_empty(), "{bad:#?}");
+}

@@ -78,10 +78,10 @@ page it opened for you to sign in yourself) is a question, not a permission, and
 A chat's access level, picked under **Access** in the model menu, works the same way. New chats start at **Full
 access**. The levels depend on the agent:
 
-| Level | What runs without asking |
+| Level | What it does |
 |---|---|
 | **Full access** | Everything. Nothing asks. |
-| **Auto** | Reads, edits and known-safe commands. Risky commands and network calls ask. |
+| **Auto** | Auto asks before it deletes, pushes, publishes, sends email, goes online, runs a command it does not know, calls a connector, edits outside the folder or uses your screen. |
 | **Accept edits** | Edits in the project folder. Commands ask. |
 | **Plan** / **Read only** | Reading and planning. Any change asks. |
 
@@ -123,7 +123,7 @@ let in can use your agents. Then **Add friend**, or **Create a code** for a frie
 When you **Add people** to a chat, you choose what their prompts may do on your agents:
 
 - **Ask** (the default for people you add): each of their prompts waits for your yes on every change.
-- **Auto**: reads, edits in the folder and known-safe commands run; the rest asks.
+- **Auto**: Auto asks before it deletes, pushes, publishes, sends email, goes online, runs a command it does not know, calls a connector, edits outside the folder or uses your screen.
 - **Skip**: everything runs, except what always stays denied for a run from another computer.
 
 **Copy guest link** lets one person in for 24 hours, and their prompts wait for your OK.
