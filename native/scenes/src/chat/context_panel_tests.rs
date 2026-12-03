@@ -409,7 +409,8 @@ fn only_a_thread_one_model_answers_reads_a_window_before_a_run(cx: &mut TestAppC
         let view = open(id, cx);
         assert!(cx.read(|cx| view.read(cx).fill(cx)).is_some(), "control: {what} reads its model's window");
     }
-    let rooms: [(&str, fn(&mut ThreadView)); 3] = [
+    type Make = fn(&mut ThreadView);
+    let rooms: [(&str, Make); 3] = [
         ("a group", |v| v.model.kind = Kind::Group),
         ("a channel that is a room", |v| {
             v.model.kind = Kind::Channel;
