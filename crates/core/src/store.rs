@@ -865,6 +865,10 @@ CREATE TABLE IF NOT EXISTS routine_runs(
   note TEXT NOT NULL DEFAULT '', started_at INTEGER NOT NULL, ended_at INTEGER);
 CREATE INDEX IF NOT EXISTS routine_runs_teammate ON routine_runs(teammate, id DESC);
 CREATE TABLE IF NOT EXISTS app_kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+-- The uid a message written here is logged under, bound when it is written (a streamed reply's to its first row), so
+-- its live event carries it before the log takes it (`memlayers::oplog::THREADS_SCHEMA` binds it, a reply's fold moves
+-- it onto the kept row, `msg_logged` spends it).
+CREATE TABLE IF NOT EXISTS sync_msg_uid(msg_id INTEGER PRIMARY KEY, uid TEXT NOT NULL);
 -- 1132: `messages.id` has no AUTOINCREMENT, so deleting the newest rows lets the next insert reuse an id at or below
 -- the search mark (`search::MARK`). Such a delete lowers the mark to the highest id left: nothing is indexed twice.
 CREATE TRIGGER IF NOT EXISTS search_mark_follows_delete AFTER DELETE ON messages
@@ -1070,6 +1074,144 @@ fn streamed_piece(role: &str, kind: &str, body: &str) -> bool {
         )
 }
 
+/// Fold one reply's rows of `thread_id` (consecutive agent text rows, oldest first, as `(id, body, created_at)`) into the
+/// last of them, inside the caller's transaction: its words, the first row's time, the reply's uid (only this thread's:
+/// ids are one sequence for every thread, so another thread's rows may sit between them) and, when search had indexed
+/// some of them already, the entry that holds them ([`crate::search::refold`]). Fewer than two rows, or a row that is no
+/// text event, are left as they are.
+fn fold_rows(c: &Connection, thread_id: i64, rows: &[(i64, String, i64)]) -> rusqlite::Result<()> {
+    let (Some(&(first, _, started)), Some(&(last, _, _))) = (rows.first(), rows.last()) else {
+        return Ok(());
+    };
+    if rows.len() < 2 {
+        return Ok(());
+    }
+    let mut delta = String::new();
+    for (_, body, _) in rows {
+        match crate::json_from_str(body) {
+            Ok(AgentEvent::Text { delta: d }) => delta.push_str(&d),
+            _ => return Ok(()),
+        }
+    }
+    let indexed: i64 = c
+        .query_row(
+            "SELECT value FROM app_kv WHERE key=?1",
+            [crate::search::MARK],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    if indexed >= first {
+        crate::search::refold(c, thread_id, (first, last), indexed)?;
+    }
+    let body = crate::json_to_string(&AgentEvent::Text { delta })
+        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    c.execute(
+        "UPDATE messages SET body=?2, created_at=?3 WHERE id=?1",
+        params![last, body, started],
+    )?;
+    c.execute(
+        "UPDATE OR IGNORE sync_msg_uid SET msg_id=?2
+         WHERE msg_id=(SELECT MIN(b.msg_id) FROM sync_msg_uid b JOIN messages m ON m.id=b.msg_id
+                       WHERE m.thread_id=?3 AND b.msg_id>=?1 AND b.msg_id<?2)",
+        params![first, last, thread_id],
+    )?;
+    c.execute(
+        "DELETE FROM messages WHERE thread_id=?1 AND id>=?2 AND id<?3",
+        params![thread_id, first, last],
+    )?;
+    Ok(())
+}
+
+/// A run's reply that a row from outside the run ended (a person's message mid-reply, a row from another computer, a
+/// bare event, a run that died) is folded into one row before the sweep logs it, as its own ending event would have
+/// folded it: a watcher saw its pieces as one message under the reply's uid, and the log takes them as that one. Pieces
+/// join when they follow each other in their thread with one author and one run. A run's own rows fold its reply as
+/// they are written, so a reply its own run ended is left as it is, and so are a thread's trailing pieces (a reply
+/// still streaming), rows no run wrote (a thread stored one row per delta, 1057) and an imported thread's. Run in the
+/// caller's transaction, or in an IMMEDIATE one of its own outside one (as the fold and the search indexer are).
+pub(crate) fn fold_ended_replies(c: &Connection) -> rusqlite::Result<()> {
+    struct Piece {
+        id: i64,
+        thread: i64,
+        body: String,
+        at: i64,
+        author: String,
+        run: Option<String>,
+        /// The thread's row before this one, and the run of the one after it.
+        before: Option<i64>,
+        next_run: Option<String>,
+    }
+    let read = || -> rusqlite::Result<Vec<Vec<Piece>>> {
+        let pieces: Vec<Piece> = c
+            .prepare_cached(
+                "SELECT m.id, m.thread_id, m.body, m.created_at, COALESCE(m.author,''),
+                        (SELECT r.run_id FROM run_messages r WHERE r.msg_id=m.id),
+                        (SELECT x.id FROM messages x WHERE x.thread_id=m.thread_id AND x.id<m.id ORDER BY x.id DESC LIMIT 1),
+                        (SELECT r.run_id FROM run_messages r WHERE r.msg_id=(SELECT y.id FROM messages y
+                         WHERE y.thread_id=m.thread_id AND y.id>m.id ORDER BY y.id LIMIT 1))
+                 FROM messages m JOIN threads t ON t.id=m.thread_id
+                 WHERE m.uid IS NULL AND t.imported IS NULL AND m.role='agent' AND m.kind='text'
+                   AND json_valid(m.body) AND json_extract(m.body,'$.type')='text'
+                   AND m.id<(SELECT MAX(x.id) FROM messages x WHERE x.thread_id=m.thread_id
+                             AND NOT (x.role='agent' AND x.kind='text'))
+                 ORDER BY m.thread_id, m.id",
+            )?
+            .query_map([], |r| {
+                Ok(Piece {
+                    id: r.get(0)?,
+                    thread: r.get(1)?,
+                    body: r.get(2)?,
+                    at: r.get(3)?,
+                    author: r.get(4)?,
+                    run: r.get(5)?,
+                    before: r.get(6)?,
+                    next_run: r.get(7)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut replies: Vec<Vec<Piece>> = vec![];
+        for p in pieces {
+            let joins = |q: &Piece| {
+                q.thread == p.thread
+                    && Some(q.id) == p.before
+                    && q.author == p.author
+                    && q.run.is_some()
+                    && q.run == p.run
+            };
+            match replies.last_mut() {
+                Some(r) if r.last().is_some_and(joins) => r.push(p),
+                _ => replies.push(vec![p]),
+            }
+        }
+        replies.retain(|r| r.len() > 1 && r[r.len() - 1].next_run != r[0].run);
+        Ok(replies)
+    };
+    let own = c.is_autocommit();
+    if own && read()?.is_empty() {
+        return Ok(());
+    }
+    let tx = if own {
+        Some(Transaction::new_unchecked(
+            c,
+            rusqlite::TransactionBehavior::Immediate,
+        )?)
+    } else {
+        None
+    };
+    for reply in read()? {
+        let thread = reply[0].thread;
+        let rows: Vec<(i64, String, i64)> =
+            reply.into_iter().map(|p| (p.id, p.body, p.at)).collect();
+        fold_rows(c, thread, &rows)?;
+    }
+    if let Some(tx) = tx {
+        tx.commit()?;
+    }
+    Ok(())
+}
+
 fn ends_reply(ev: &AgentEvent) -> bool {
     matches!(
         ev,
@@ -1191,6 +1333,13 @@ fn init(conn: &Connection) -> Result<()> {
     }
     // After the migration: its triggers name thread columns older stores gain there.
     conn.execute_batch(crate::memlayers::oplog::THREADS_SCHEMA)?;
+    // A copy's owner keeps its machine key (`ThreadOwner::key`): a column older stores gain on open.
+    if !conn
+        .prepare("SELECT 1 FROM pragma_table_info('sync_thread_owner') WHERE name='key'")?
+        .exists([])?
+    {
+        conn.execute_batch("ALTER TABLE sync_thread_owner ADD COLUMN key TEXT")?;
+    }
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS native_gate_queue(
            sequence INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -3325,8 +3474,9 @@ impl Store {
     }
     /// 1057: a reply that has ended is stored as one row. The thread's trailing streamed text rows (after its last other
     /// row) are folded into the newest of them, which keeps its id (and so stays unread and in its run). Left as they are
-    /// when they are fewer than two, mix runs (or run and no run), the thread is imported, or search already indexed part
-    /// of them. Rows written the old way read the same either way: a reader concatenates consecutive text rows.
+    /// when they are fewer than two, mix runs (or run and no run), or the thread is imported. When search had indexed
+    /// part of them already, the segment that holds them is rewritten in the same transaction ([`crate::search::refold`]).
+    /// Rows written the old way read the same either way: a reader concatenates consecutive text rows.
     /// The kept row takes the first folded row's created_at, so the reply shows when it started. A reader that pages
     /// agent text rows by id cursor may see the start of a reply again after a fold (the kept row now holds it).
     /// The fold and the search indexer each read and write inside one IMMEDIATE transaction, so neither acts on rows the
@@ -3354,18 +3504,9 @@ impl Store {
             ))?
             .query_map([thread_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<rusqlite::Result<_>>()?;
-        let (Some(&(first, _, started)), Some(&(last, _, _))) = (rows.first(), rows.last()) else {
+        let Some(&(first, _, _)) = rows.first() else {
             return Ok(());
         };
-        let indexed: i64 = tx
-            .query_row(
-                "SELECT value FROM app_kv WHERE key=?1",
-                [crate::search::MARK],
-                |r| r.get::<_, String>(0),
-            )
-            .optional()?
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0);
         let (linked, mine, imported): (i64, i64, bool) = tx.query_row(
             "SELECT COUNT(*), COUNT(CASE WHEN run_id=?3 THEN 1 END),
              (SELECT imported IS NOT NULL FROM threads WHERE id=?1)
@@ -3384,28 +3525,59 @@ impl Store {
         } else {
             0
         };
-        if rows.len() < 2 || indexed >= first || imported || linked != want || mine != want {
+        if rows.len() < 2 || imported || linked != want || mine != want {
             return Ok(());
         }
-        let mut delta = String::new();
-        for (_, body, _) in &rows {
-            match crate::json_from_str(body) {
-                Ok(AgentEvent::Text { delta: d }) => delta.push_str(&d),
-                _ => return Ok(()),
-            }
-        }
-        let body = crate::json_to_string(&AgentEvent::Text { delta })
-            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-        tx.execute(
-            "UPDATE messages SET body=?2, created_at=?3 WHERE id=?1",
-            params![last, body, started],
-        )?;
-        tx.execute(
-            "DELETE FROM messages WHERE thread_id=?1 AND id>=?2 AND id<?3",
-            params![thread_id, first, last],
-        )?;
+        fold_rows(&tx, thread_id, &rows)?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// The uid message `id` is logged under: its own once logged, the one bound when it was written before that, `None`
+    /// for a streamed reply's later piece (the reply's is [`Store::reply_uid`]) and an imported thread's message.
+    pub fn message_uid(&self, id: i64) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT COALESCE(NULLIF(m.uid,''), b.uid) FROM messages m LEFT JOIN sync_msg_uid b ON b.msg_id=m.id
+                 WHERE m.id=?1",
+                [id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
+    /// The uid the newest reply streamed in thread `thread_id` is stored and logged under, bound when its first row was
+    /// written; `None` once it is logged, and before any reply.
+    pub fn reply_uid(&self, thread_id: i64) -> Result<Option<String>> {
+        self.conn
+            .query_row(
+                "SELECT b.uid FROM sync_msg_uid b JOIN messages m ON m.id=b.msg_id
+                 WHERE m.thread_id=?1 AND m.role='agent' AND m.kind='text' ORDER BY b.msg_id DESC LIMIT 1",
+                [thread_id],
+                |r| r.get(0),
+            )
+            .optional()
+    }
+
+    /// The uid of the streamed reply row `row` is a piece of: its first row's, bound when it was written (or its own once
+    /// logged). `None` for a row that is no piece of a reply here, and for an imported thread's.
+    pub fn reply_uid_of(&self, row: i64) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT COALESCE(NULLIF(m.uid,''), b.uid) FROM messages m LEFT JOIN sync_msg_uid b ON b.msg_id=m.id,
+                        (SELECT thread_id t FROM messages WHERE id=?1) r
+                 WHERE m.thread_id=r.t AND m.id<=?1 AND m.role='agent' AND m.kind='text'
+                   AND m.id>COALESCE((SELECT MAX(x.id) FROM messages x WHERE x.thread_id=r.t AND x.id<=?1
+                                      AND NOT (x.role='agent' AND x.kind='text')),0)
+                 ORDER BY m.id LIMIT 1",
+                [row],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten())
     }
 
     /// [`Store::coalesce_reply`] for an ending event: a failed fold is logged once and never fails the event insert
@@ -6019,6 +6191,256 @@ mod tests {
         s.add_text_events(bare, &deltas[100..]).unwrap();
         s.record_event(bare, "claude", "d0", &done).unwrap();
         assert_eq!(reply_rows(&s, bare), (1, whole));
+    }
+
+    /// A reply's uid is bound when its first row is written, so its live events can carry it while it streams. It is the
+    /// uid of the one row the reply is folded into and of the `msg` operation that row travels as; the next reply gets
+    /// its own.
+    #[test]
+    fn a_replys_uid_is_bound_with_its_first_row_and_survives_the_fold() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "claude", None).unwrap();
+        let done = AgentEvent::Done {
+            summary: String::new(),
+        };
+        assert_eq!(s.reply_uid(t).unwrap(), None, "no reply yet");
+        let text = AgentEvent::Text {
+            delta: "Hello ".into(),
+        };
+        s.record_run_event_id("r", t, "claude", "d0", &text)
+            .unwrap();
+        let uid = s.reply_uid(t).unwrap().expect("bound with the first row");
+        s.add_run_text_events("r", t, &["there, ".into(), "friend.".into()])
+            .unwrap();
+        assert_eq!(s.reply_uid(t).unwrap().as_deref(), Some(uid.as_str()));
+        s.record_run_event_id("r", t, "claude", "d0", &done)
+            .unwrap();
+        let device = s.mem_device().unwrap();
+        let travelled: Vec<String> = s
+            .mem_ops_since(&device, 0)
+            .unwrap()
+            .into_iter()
+            .filter(|o| o.kind == "msg" && o.body.contains("\"role\":\"agent\",\"kind\":\"text\""))
+            .map(|o| o.uid)
+            .collect();
+        assert_eq!(
+            travelled,
+            std::slice::from_ref(&uid),
+            "one operation, under the reply's uid"
+        );
+        let rows: Vec<(String, String)> = s
+            .conn
+            .prepare("SELECT uid, body FROM messages WHERE thread_id=?1 AND role='agent' AND kind='text'")
+            .unwrap()
+            .query_map([t], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(rows.len(), 1, "folded into one row");
+        assert_eq!(rows[0].0, uid, "the row keeps the reply's uid");
+        s.add_run_text_events("r2", t, &["Next.".into()]).unwrap();
+        let next = s.reply_uid(t).unwrap().expect("the next reply's");
+        assert_ne!(next, uid);
+        // An event that ends a reply comes before the log takes it: the words after it are a reply of their own.
+        let u = s.create_thread("u", "claude", None).unwrap();
+        s.add_run_text_events("r", u, &["Looking ".into(), "now.".into()])
+            .unwrap();
+        let one = s.reply_uid(u).unwrap().unwrap();
+        let ended = AgentEvent::Error {
+            message: "A tool failed.".into(),
+        };
+        s.record_run_event_id("r", u, "claude", "d0", &ended)
+            .unwrap();
+        s.add_run_text_events("r", u, &["Found ".into(), "it.".into()])
+            .unwrap();
+        let two = s.reply_uid(u).unwrap().unwrap();
+        assert_ne!(one, two);
+        s.record_run_event_id("r", u, "claude", "d0", &done)
+            .unwrap();
+        let thread = s.sync_uid("thread", &u.to_string()).unwrap();
+        let replies: Vec<String> = s
+            .mem_ops_since(&device, 0)
+            .unwrap()
+            .into_iter()
+            .filter(|o| {
+                o.kind == "msg"
+                    && o.body.contains(&thread)
+                    && o.body.contains("\"role\":\"agent\",\"kind\":\"text\"")
+            })
+            .map(|o| o.uid)
+            .collect();
+        assert_eq!(replies, [one, two]);
+    }
+
+    /// Message ids are one sequence for every thread, so a reply's rows may have another thread's between them. The fold
+    /// carries only its own reply's uid onto the kept row: a reply whose first row has none (written before uids were
+    /// bound) never takes the other thread's, which stays with the message its live events named.
+    #[test]
+    fn a_fold_never_takes_another_threads_uid() {
+        let s = Store::memory_db().unwrap();
+        let (a, b) = (
+            s.create_thread("a", "claude", None).unwrap(),
+            s.create_thread("b", "claude", None).unwrap(),
+        );
+        let done = AgentEvent::Done {
+            summary: String::new(),
+        };
+        let first = s.add_run_text_events("ra", a, &["One ".into()]).unwrap()[0];
+        // A row from before uids were bound as they are written.
+        s.conn
+            .execute("DELETE FROM sync_msg_uid WHERE msg_id=?1", [first])
+            .unwrap();
+        s.add_run_text_events("rb", b, &["Bee ".into()]).unwrap();
+        let bee = s.reply_uid(b).unwrap().expect("b's reply is bound");
+        s.add_run_text_events("ra", a, &["two.".into()]).unwrap();
+        s.record_run_event_id("ra", a, "claude", "d0", &done)
+            .unwrap();
+        // The sync offers what is written so far before b's reply ends.
+        let device = s.mem_device().unwrap();
+        s.mem_ops_since(&device, 0).unwrap();
+        s.add_run_text_events("rb", b, &["hive.".into()]).unwrap();
+        s.record_run_event_id("rb", b, "claude", "d0", &done)
+            .unwrap();
+        let ops = s.mem_ops_since(&device, 0).unwrap();
+        let reply = |t: i64| -> Vec<String> {
+            let thread = s.sync_uid("thread", &t.to_string()).unwrap();
+            ops.iter()
+                .filter(|o| {
+                    o.kind == "msg"
+                        && o.body.contains(&thread)
+                        && o.body.contains("\"role\":\"agent\",\"kind\":\"text\"")
+                })
+                .map(|o| o.uid.clone())
+                .collect()
+        };
+        assert_eq!(
+            reply(b),
+            std::slice::from_ref(&bee),
+            "b's reply travels under its own uid"
+        );
+        let mine = reply(a);
+        assert_eq!(mine.len(), 1);
+        assert_ne!(mine[0], bee, "a's reply never took b's");
+    }
+
+    /// A person's message written while a run's reply streams ends that reply there. The pieces before it are folded
+    /// into one row under the uid bound with the first, before the log takes them; the pieces after it are a reply of
+    /// their own. Search finds each once, whether it indexed mid-reply or not.
+    #[test]
+    fn a_reply_a_persons_message_ended_travels_as_one_message() {
+        let done = AgentEvent::Done {
+            summary: String::new(),
+        };
+        for index_between in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let s = Store::open(dir.path().join("sequence.db")).unwrap();
+            let t = s.create_thread("t", "claude", None).unwrap();
+            s.add_run_text_events("r", t, &["Reading ".into()]).unwrap();
+            if index_between {
+                s.index_messages().unwrap();
+            }
+            s.add_run_text_events("r", t, &["it.".into()]).unwrap();
+            let before = s.reply_uid(t).unwrap().unwrap();
+            s.add_message(t, "user", "text", "use the v2 API instead")
+                .unwrap();
+            if index_between {
+                s.index_messages().unwrap();
+            }
+            s.add_run_text_events("r", t, &["Using ".into(), "v2.".into()])
+                .unwrap();
+            let after = s.reply_uid(t).unwrap().unwrap();
+            s.record_run_event_id("r", t, "claude", "d0", &done)
+                .unwrap();
+            let device = s.mem_device().unwrap();
+            let travelled: Vec<String> = s
+                .mem_ops_since(&device, 0)
+                .unwrap()
+                .into_iter()
+                .filter(|o| {
+                    o.kind == "msg" && o.body.contains("\"role\":\"agent\",\"kind\":\"text\"")
+                })
+                .map(|o| o.uid)
+                .collect();
+            assert_eq!(travelled, [before, after], "index_between={index_between}");
+            let replies = s
+                .messages(t, 0, 100)
+                .unwrap()
+                .into_iter()
+                .filter(|m| m.role == "agent" && m.kind == "text")
+                .count();
+            assert_eq!(replies, 2, "index_between={index_between}");
+            while s.index_messages().unwrap() {}
+            let mut docs: Vec<String> = s
+                .conn
+                .prepare("SELECT body FROM search_docs WHERE kind='message' AND thread_id=?1 AND role<>'user'")
+                .unwrap()
+                .query_map([t], |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            docs.sort();
+            assert_eq!(
+                docs,
+                ["Reading it.", "Using v2."],
+                "index_between={index_between}"
+            );
+        }
+    }
+
+    /// Every row a run writes here has its uid as it is written (a streamed reply's rows the reply's), so its live event
+    /// can carry it; the row travels under that uid.
+    #[test]
+    fn a_row_has_the_uid_it_travels_under_when_it_is_written() {
+        use crate::event::{StepKind, StepStatus};
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "claude", None).unwrap();
+        let ids = s
+            .add_run_text_events("r", t, &["Reading ".into(), "it.".into()])
+            .unwrap();
+        let reply = s.reply_uid(t).unwrap().unwrap();
+        assert_eq!(
+            s.message_uid(ids[0]).unwrap().as_deref(),
+            Some(reply.as_str())
+        );
+        assert_eq!(
+            s.message_uid(ids[1]).unwrap(),
+            None,
+            "a later piece is the reply's"
+        );
+        let step = AgentEvent::Step {
+            kind: StepKind::Read,
+            label: "Read".into(),
+            target: "src/form.tsx".into(),
+            status: StepStatus::Done,
+            id: Some("toolu_1".into()),
+            detail: None,
+            added: None,
+            removed: None,
+            patch: None,
+            exit_code: None,
+            output_hash: None,
+            duration_ms: None,
+            place: None,
+            output: None,
+            output_bytes: None,
+        };
+        let row = s
+            .record_run_event_id("r", t, "claude", "d0", &step)
+            .unwrap()
+            .unwrap();
+        let written = s
+            .message_uid(row)
+            .unwrap()
+            .expect("the step's uid as it is written");
+        let device = s.mem_device().unwrap();
+        let travelled: Vec<String> = s
+            .mem_ops_since(&device, 0)
+            .unwrap()
+            .into_iter()
+            .filter(|o| o.kind == "msg")
+            .map(|o| o.uid)
+            .collect();
+        assert_eq!(travelled, [reply, written]);
     }
 
     /// A thread's rows say which turn wrote them, so a reader keys a turn's work on its id and not on where its rows
