@@ -36,6 +36,7 @@ pub mod products;
 pub mod reactions;
 pub mod real;
 pub mod refs;
+pub mod remote_folders;
 mod rev1077_tests;
 mod rev1182_tests;
 mod rev1216_tests;
@@ -188,6 +189,12 @@ pub enum Moment {
     Code101k,
     /// 101c: a new thread with Channel picked.
     Channel101c,
+    /// 101rc: a new thread with its computer list open: the first step to start on another computer.
+    Computers101rc,
+    /// 101r: a new thread on a linked computer, its folder sheet open on that computer's projects.
+    Remote101r,
+    /// 101rb: the same sheet browsing one of that computer's folders.
+    RemoteBrowse101rb,
     /// 105w: a direct thread's work folded into one quiet line among the bubbles.
     Work105w,
     /// 105v: Gmail failed through Codex, so the same turn went on through Claude, the next agent with Gmail. Each
@@ -401,6 +408,8 @@ thread_local! {
     static ADD_OPEN: Cell<bool> = const { Cell::new(false) };
     /// 102so: a shared thread's person menu opens once the cluster is first drawn.
     static PERSON_OPEN: Cell<bool> = const { Cell::new(false) };
+    /// 101rc: New's computer list opens once its place line is first drawn.
+    static COMPUTERS_OPEN: Cell<bool> = const { Cell::new(false) };
     /// b10b, b10c, b10e: the coding thread's model chip is pressed once it is drawn; `Some(true)` with the effort out.
     static PICKER_OPEN: Cell<Option<bool>> = const { Cell::new(None) };
 }
@@ -561,7 +570,7 @@ fn moment_key(m: Moment) -> &'static str {
         | Work105w | Work105o | Service105v | Service105vr | Tools105t | Delegate1127 | Leave105l
         | Browser212 | Goal105g | Hero105h | Reply105m | Reactions105r | ShotsBrowser | ShotsBrowserOpen | ShotsComputer | OwnRun105k => "dm:Lead",
         Person105p => "dm:Priya Shah",
-        People101p | Code101k | Channel101c | NoProvider | ImportOffer | ImportDone
+        People101p | Code101k | Channel101c | Computers101rc | Remote101r | RemoteBrowse101rb | NoProvider | ImportOffer | ImportDone
         | ImportRunning | ImportResult | ImportFailed => "new",
         Demo116 | Demo116r | Demo116a => "dm:demo",
         FirstPilot => "dm:Pilot",
@@ -857,7 +866,7 @@ fn apply(m: Moment, view: &Entity<ThreadView>, cx: &mut App) {
             Mcp102n => data::items_mcp(),
             Sessions1 => data::items_sessions(1),
             Sessions3 | Sessions3Open | Details107d | Board223 | DetailsJ4d => data::items_sessions(3),
-            People101p | Code101k | Channel101c | NoProvider | ImportOffer | ImportDone | ImportRunning | ImportResult | ImportFailed => vec![],
+            People101p | Code101k | Channel101c | Computers101rc | Remote101r | RemoteBrowse101rb | NoProvider | ImportOffer | ImportDone | ImportRunning | ImportResult | ImportFailed => vec![],
             Imported836 => vec![
                 // A long imported thread opens on its newest page under the "Load earlier" pill (1057).
                 data::Item::System(real::OLDER.into()),
@@ -995,6 +1004,20 @@ fn apply(m: Moment, view: &Entity<ThreadView>, cx: &mut App) {
         if m == Channel101c {
             // As picking Chat channel on New does: its name dialog opens over New once the page draws.
             ASK_CHANNEL.with(|a| a.set(true));
+        }
+        if m == Computers101rc {
+            COMPUTERS_OPEN.with(|o| o.set(true));
+        }
+        if m == Remote101r {
+            // As the person gets there: a folder of this computer on the line, then Studio picked, which clears it.
+            v.new_kind = add::NewKind::Code;
+            v.new_folder = Some(("site".into(), "/work/site".into()));
+            v.set_new_computer(Some(("studio".into(), "Studio".into())), cx);
+        }
+        if matches!(m, Remote101r | RemoteBrowse101rb) {
+            v.new_computer = Some(("studio".into(), "Studio".into()));
+            let step = if m == Remote101r { remote_folders::Step::Start } else { remote_folders::Step::Browse(Some("/Users/ana/code".into())) };
+            remote_folders::STAGE.with(|s| *s.borrow_mut() = Some(step));
         }
         v.set_items(items);
         if matches!(m, LiveRun201lv | LiveWork201lw | RunDone201ld | RunOpen201lo) {
@@ -2470,6 +2493,7 @@ pub fn start_block(
         let v = view.clone();
         window.defer(cx, move |w, cx| v.update(cx, |v, cx| v.ask_channel_name(w, cx)));
     }
+    remote_folders::open_staged(&view, window, cx);
     use nova_kit::units::sp_6;
     let t = cx.theme().clone();
     let mut who = div()
@@ -2608,9 +2632,31 @@ pub fn start_block(
                 .mt(u(sp_3))
                 .px(u(sp_3))
                 .h(u(strip::H))
+                .relative()
                 .flex()
                 .items_center()
-                .child(strip::coding("new-strip", facts, presses, window, cx)),
+                .child(strip::coding("new-strip", facts, presses, window, cx))
+                .when(COMPUTERS_OPEN.with(|o| o.get()), |d| {
+                    let v = view.clone();
+                    d.child(
+                        gpui::canvas(
+                            move |b, window, cx| {
+                                if COMPUTERS_OPEN.with(|o| o.replace(false)) {
+                                    // 101rc: the list under the line's first item, the computer, on the line's inset.
+                                    let line = nova_kit::overlays::to_layer(b, cx);
+                                    let rect = nova_kit::overlays::Rect::new(line.x + sp_3, line.y, line.h, line.h);
+                                    let v = v.clone();
+                                    window.defer(cx, move |w, cx| add::open_computers(rect, &v, w, cx));
+                                }
+                            },
+                            |_, _, _, _| (),
+                        )
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                    )
+                }),
             None => div(),
         })
         // Why the last send made no thread (an unlinked computer, say), under the line where the choice was made.

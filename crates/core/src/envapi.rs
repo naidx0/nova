@@ -11,7 +11,7 @@
 //! followed.
 use crate::chatapi::ApiError;
 use crate::store::Store;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -57,7 +57,11 @@ pub struct Roots {
 /// `p` as the file system resolves it (links followed), without the verbatim prefix Windows adds; `None` when it is
 /// not there or is a network path.
 fn real(p: &Path) -> Option<PathBuf> {
-    let r = std::fs::canonicalize(p).ok()?;
+    plain(std::fs::canonicalize(p).ok()?)
+}
+
+/// A resolved path as the roots hold one: a drive path without Windows' `\\?\` prefix; a network path is none.
+fn plain(r: PathBuf) -> Option<PathBuf> {
     let s = r.to_string_lossy();
     if s.starts_with(r"\\?\UNC\") || (s.starts_with(r"\\") && !s.starts_with(r"\\?\")) {
         return None;
@@ -154,7 +158,7 @@ pub struct EnvThread {
 }
 
 /// One project folder of this computer.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EnvProject {
     pub name: String,
     pub path: String,
@@ -163,7 +167,7 @@ pub struct EnvProject {
 }
 
 /// One entry of a folder.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EnvEntry {
     pub name: String,
     pub path: String,
@@ -171,7 +175,7 @@ pub struct EnvEntry {
 }
 
 /// A folder's listing: its entries, folders first; the roots when no path was named (`path` null).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EnvDir {
     pub path: Option<String>,
     /// The folder above, while it is still one another computer may browse; else browsing goes back to the roots.
@@ -227,9 +231,10 @@ pub fn threads_list(store: &Store, limit: Option<usize>) -> Result<Vec<EnvThread
     Ok(list)
 }
 
-/// This computer's project folders, with their git remote.
+/// This computer's project folders, with their git remote: the first [`DIR_MAX`].
 pub fn projects_list(store: &Store) -> Result<Vec<EnvProject>, ApiError> {
     Ok((store.projects()?.into_iter())
+        .take(DIR_MAX)
         .map(|p| {
             let key = crate::memlayers::project_key(&p.path);
             let remote = key
@@ -248,7 +253,9 @@ pub fn projects_list(store: &Store) -> Result<Vec<EnvProject>, ApiError> {
 /// folders, secrets) are left out.
 pub fn dir_list(roots: &Roots, path: Option<&str>) -> Result<EnvDir, ApiError> {
     let Some(path) = path.filter(|p| !p.trim().is_empty()) else {
-        let entries = (roots.list().into_iter())
+        let all = roots.list();
+        let more = all.len() > DIR_MAX;
+        let entries = (all.into_iter().take(DIR_MAX))
             .map(|r| EnvEntry {
                 name: (r.file_name())
                     .map(|n| n.to_string_lossy().into_owned())
@@ -261,7 +268,7 @@ pub fn dir_list(roots: &Roots, path: Option<&str>) -> Result<EnvDir, ApiError> {
             path: None,
             parent: None,
             entries,
-            more: false,
+            more,
         });
     };
     let dir = roots.allows(path)?;
@@ -301,11 +308,16 @@ pub fn dir_list(roots: &Roots, path: Option<&str>) -> Result<EnvDir, ApiError> {
 
 /// A page of the file `path` names ([`READ_PAGE`] bytes from `offset`); only a regular file.
 pub fn file_read(roots: &Roots, path: &str, offset: usize) -> Result<EnvFile, ApiError> {
-    read_allowed(&roots.allows(path)?, path, offset)
+    read_allowed(roots, &roots.allows(path)?, path, offset)
 }
 
 /// [`file_read`] of `real`, the file `path` names, once [`Roots::allows`] passed it.
-fn read_allowed(real: &Path, path: &str, offset: usize) -> Result<EnvFile, ApiError> {
+fn read_allowed(
+    roots: &Roots,
+    real: &Path,
+    path: &str,
+    offset: usize,
+) -> Result<EnvFile, ApiError> {
     use std::io::{Read, Seek, SeekFrom};
     let real = real.to_path_buf();
     let unreadable = |e: std::io::Error| ApiError::invalid(format!("Could not read {path}: {e}"));
@@ -322,6 +334,8 @@ fn read_allowed(real: &Path, path: &str, offset: usize) -> Result<EnvFile, ApiEr
     if !meta.is_file() {
         return Err(ApiError::invalid(format!("{path} is not a file.")));
     }
+    // And where it really is, by the handle: a folder above swapped for a link after the check is caught here.
+    roots.shows(&opened_path(&f).ok_or_else(|| ApiError::refused(OUTSIDE))?)?;
     let total = meta.len();
     // Text or not is the file's first 8 KiB, whatever page is asked for.
     let mut head = Vec::new();
@@ -381,6 +395,47 @@ fn open_unlinked(real: &Path) -> std::io::Result<std::fs::File> {
         windows::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT.0,
     );
     o.open(real)
+}
+
+/// The path the open file `f` really is, read from its handle, never its name again (`F_GETPATH` on macOS,
+/// `/proc/self/fd` on Linux, `GetFinalPathNameByHandleW` on Windows); none where it cannot be told, which refuses.
+#[cfg(target_os = "macos")]
+fn opened_path(f: &std::fs::File) -> Option<PathBuf> {
+    use std::os::unix::{ffi::OsStringExt, io::AsRawFd};
+    let mut buf = vec![0u8; libc::PATH_MAX as usize];
+    // SAFETY: F_GETPATH writes a NUL-terminated path of at most PATH_MAX bytes into a buffer of that size.
+    if unsafe { libc::fcntl(f.as_raw_fd(), libc::F_GETPATH, buf.as_mut_ptr()) } == -1 {
+        return None;
+    }
+    buf.truncate(buf.iter().position(|&b| b == 0)?);
+    Some(PathBuf::from(std::ffi::OsString::from_vec(buf)))
+}
+
+#[cfg(target_os = "linux")]
+fn opened_path(f: &std::fs::File) -> Option<PathBuf> {
+    use std::os::unix::io::AsRawFd;
+    std::fs::read_link(format!("/proc/self/fd/{}", f.as_raw_fd())).ok()
+}
+
+#[cfg(windows)]
+fn opened_path(f: &std::fs::File) -> Option<PathBuf> {
+    use std::os::windows::{ffi::OsStringExt, io::AsRawHandle};
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{GetFinalPathNameByHandleW, VOLUME_NAME_DOS};
+    let mut buf = vec![0u16; 32_768];
+    // SAFETY: the handle is the open file's for the call, and the buffer is passed with its length.
+    let n =
+        unsafe { GetFinalPathNameByHandleW(HANDLE(f.as_raw_handle()), &mut buf, VOLUME_NAME_DOS) }
+            as usize;
+    if n == 0 || n >= buf.len() {
+        return None;
+    }
+    plain(PathBuf::from(std::ffi::OsString::from_wide(&buf[..n])))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+fn opened_path(_: &std::fs::File) -> Option<PathBuf> {
+    None
 }
 
 fn is_link(p: &Path) -> bool {

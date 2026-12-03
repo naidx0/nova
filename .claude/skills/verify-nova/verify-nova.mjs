@@ -121,7 +121,41 @@ function readRun(name) {
   return JSON.parse(fs.readFileSync(f, "utf8"));
 }
 const writeRun = (run) => fs.writeFileSync(path.join(run.evidence, "run.json"), JSON.stringify(run, null, 2) + "\n");
-const logOf = (run) => { try { return fs.readFileSync(path.join(run.evidence, "app.log"), "utf8"); } catch { return ""; } };
+/** File `f` from byte `from` on, as text (`from` is a byte size, so the cut never lands inside a character). */
+export const logSince = (f, from) => { try { return fs.readFileSync(f).subarray(from).toString("utf8"); } catch { return ""; } };
+/** The app's log since this launch of the run began (`logFrom`: a `restart` line's launch reads only its own part). */
+const logOf = (run) => logSince(path.join(run.evidence, "app.log"), run.logFrom ?? 0);
+
+/** A script cut at its `restart` lines: one launch each, all on the same world, each ending in `quit`. */
+export function segments(text) {
+  const out = [[]];
+  for (const line of text.split(/\r?\n/)) {
+    if (line.trim() === "restart") out.push([]);
+    else if (line.trim()) out.at(-1).push(line);
+  }
+  return out.map((lines) => (lines.at(-1)?.trim() === "quit" ? lines : [...lines, "quit"]).join("\n") + "\n");
+}
+
+/** The app started again on the run's world with `script` (the part after a `restart` line): its store, settings and
+ * profile are the ones the last launch left. */
+async function relaunch(run, script, o) {
+  fs.writeFileSync(path.join(run.evidence, "script.txt"), script);
+  const logFile = path.join(run.evidence, "app.log");
+  run.logFrom = fs.statSync(logFile).size;
+  const log = fs.openSync(logFile, "a");
+  const child = spawn(APP, ["--startup-report"], { cwd: run.world, env: run.env, detached: true, windowsHide: true, stdio: ["ignore", log, log] });
+  run.pid = child.pid;
+  child.unref();
+  writeRun(run);
+  say(`relaunched ${run.run}: pid ${run.pid}`);
+  const until = Date.now() + 1000 * Number(o.readyTimeout ?? 180);
+  while (Date.now() < until) {
+    if (READY.test(logOf(run))) return true;
+    if (!alive(run.pid)) { say(tail(logOf(run))); return false; }
+    await sleep(500);
+  }
+  return false;
+}
 const tail = (s, n = 15) => s.trim().split(/\r?\n/).slice(-n).join("\n");
 
 let PY;
@@ -423,12 +457,27 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
   else if (cmd === "run") {
     // A build doctor rejects (stale, no shot feature) is never driven: its shots would prove another app.
     if (!doctor()) die("doctor failed: fix the build (`build`) before driving it");
-    const { run, ok: up } = await launch(o._[0], o);
+    // A `restart` line ends the app there and starts it again on the same world with the rest of the script.
+    const parts = segments(fs.readFileSync(o._[0], "utf8"));
+    let first = o._[0];
+    if (parts.length > 1) {
+      first = path.join(os.tmpdir(), `verify-nova-${process.pid}-1.txt`);
+      fs.writeFileSync(first, parts[0]);
+    }
+    const { run, ok: up } = await launch(first, o);
+    if (parts.length > 1) {
+      fs.copyFileSync(o._[0], path.join(run.evidence, "script-whole.txt"));
+      fs.rmSync(first, { force: true });
+    }
     let ok = false;
     try {
       if (up) {
         ok = doctor(run.run);
         ok = (await wait(run.run, o)) && ok;
+        for (const part of parts.slice(1)) {
+          if (!ok) break;
+          ok = (await relaunch(run, part, o)) && (await wait(run.run, o));
+        }
       }
     } finally {
       ok = cleanup(run.run) && ok;

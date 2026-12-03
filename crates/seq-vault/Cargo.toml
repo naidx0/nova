@@ -12,6 +12,9 @@ description = "This machine's own secrets (the peer key) in the OS credential st
 # Secret Service stores wrap these same two crates; not used, because its errors fold "no Secret Service running" into
 # a generic platform failure (the app must say exactly that, fail closed) and it names items its own way.
 [features]
+# Test builds only: a store that would be the OS credential store is a throwaway one instead (src/test_switch.rs).
+# Every crate that links seq-vault switches it on in its dev-dependencies; a shipped build never has it.
+testing = []
 # A Linux build with libdbus compiled in (a static seq-node for any distribution, glibc or musl). Off in the app.
 vendored-dbus = ["dep:dbus"]
 

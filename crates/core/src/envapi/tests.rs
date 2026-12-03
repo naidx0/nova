@@ -231,6 +231,36 @@ fn threads_and_projects_are_listed_with_status_and_remote() {
     assert_eq!(d["os"], std::env::consts::OS);
 }
 
+/// A computer with more projects than one answer carries lists the first `DIR_MAX` of them.
+#[test]
+fn a_projects_list_is_bounded() {
+    let s = Store::memory_db().unwrap();
+    for i in 0..=DIR_MAX {
+        let path = format!("/srv/code/p{i}");
+        assert!(s.add_project(&path, &format!("p{i}"), &path).unwrap());
+    }
+    assert_eq!(projects_list(&s).unwrap().len(), DIR_MAX);
+}
+
+/// The roots of a computer with more project folders than one answer carries: the first `DIR_MAX`, and `more` says so.
+#[test]
+fn the_roots_listing_is_bounded() {
+    let dir = tempfile::tempdir().unwrap();
+    let projects: Vec<PathBuf> = (0..=DIR_MAX)
+        .map(|i| {
+            let p = dir.path().join(format!("p{i}"));
+            std::fs::create_dir_all(&p).unwrap();
+            p
+        })
+        .collect();
+    let roots = Roots::new(None, &projects, &[]);
+    let listed = dir_list(&roots, None).unwrap();
+    assert_eq!(listed.entries.len(), DIR_MAX);
+    assert!(listed.more, "the answer says it was cut");
+    let few = dir_list(&Roots::new(None, &projects[..2], &[]), None).unwrap();
+    assert_eq!((few.entries.len(), few.more), (2, false));
+}
+
 /// Every table's rows, in order: what a listing must leave as it found it.
 fn every_row(s: &Store) -> Vec<(String, Vec<String>)> {
     let tables: Vec<String> = (s
@@ -327,10 +357,30 @@ fn a_file_swapped_for_a_link_after_the_check_is_refused() {
     let checked = p.roots.allows(&readme.to_string_lossy()).unwrap();
     std::fs::remove_file(&readme).unwrap();
     std::os::unix::fs::symlink(p.elsewhere.join("plans.md"), &readme).unwrap();
-    let got = read_allowed(&checked, &readme.to_string_lossy(), 0);
+    let got = read_allowed(&p.roots, &checked, &readme.to_string_lossy(), 0);
     assert!(
         got.as_ref().is_err_and(|e| e.code == "refused"),
         "the swapped link is refused: {got:?}"
+    );
+}
+
+/// A folder above the file swapped for a link after the check is not followed out of the roots: what was opened is
+/// checked again by its own path, not the name that was checked.
+#[cfg(unix)]
+#[test]
+fn a_folder_above_swapped_for_a_link_after_the_check_is_refused() {
+    let p = pc();
+    let docs = p.app.join("docs");
+    std::fs::create_dir_all(&docs).unwrap();
+    std::fs::write(docs.join("plans.md"), "shared").unwrap();
+    let file = docs.join("plans.md");
+    let checked = p.roots.allows(&file.to_string_lossy()).unwrap();
+    std::fs::remove_dir_all(&docs).unwrap();
+    std::os::unix::fs::symlink(&p.elsewhere, &docs).unwrap();
+    let got = read_allowed(&p.roots, &checked, &file.to_string_lossy(), 0);
+    assert!(
+        got.as_ref().is_err_and(|e| e.code == "refused"),
+        "the folder swapped for a link is refused: {got:?}"
     );
 }
 

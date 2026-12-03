@@ -4660,6 +4660,86 @@ mod tests {
         assert_eq!(r.project, real_path(dir.path()));
     }
 
+    /// One linked computer has at most so many threads open here for the threads it asks from: past that a new one is
+    /// refused in words and nothing is kept, while a thread it has goes on, the link's own thread is not counted, one
+    /// archived here (`shut`) or forgotten gives its place back, and another link has room of its own.
+    #[test]
+    fn a_link_opens_at_most_so_many_threads_here() {
+        use super::super::machine::MAX_ASKED_THREADS;
+        use std::collections::BTreeSet;
+        let net = MemNetwork::new();
+        let mut m = machine(&net, "Home");
+        let none = BTreeSet::new();
+        for i in 0..MAX_ASKED_THREADS {
+            let uid = format!("u{i}");
+            m.set_thread_asked("dev-a", "claude", Some(&uid), i as i64 + 1, &none)
+                .unwrap();
+        }
+        let why = m.asked_thread_room("dev-a", &none).unwrap_err();
+        assert!(why.contains(&MAX_ASKED_THREADS.to_string()), "{why}");
+        assert!(
+            m.set_thread_asked("dev-a", "claude", Some("one-more"), 999, &none)
+                .is_err(),
+            "nothing is kept past it"
+        );
+        assert_eq!(m.thread_asked("dev-a", "claude", Some("one-more")), None);
+        assert!(m
+            .set_thread_asked("dev-a", "claude", Some("u3"), 4, &none)
+            .is_ok());
+        assert!(m
+            .set_thread_asked("dev-a", "claude", None, 1000, &none)
+            .is_ok());
+        assert!(
+            m.asked_thread_room("dev-b", &none).is_ok(),
+            "another link's room"
+        );
+        assert!(
+            m.asked_thread_room("dev-a", &BTreeSet::from([2])).is_ok(),
+            "one archived"
+        );
+        m.forget_asked_threads(
+            "dev-a",
+            &BTreeSet::from([("dev-a/claude/u0".to_string(), 1)]),
+        )
+        .unwrap();
+        assert_eq!(
+            m.thread_asked("dev-a", "claude", Some("u0")),
+            None,
+            "forgotten"
+        );
+        assert!(m.asked_thread_room("dev-a", &none).is_ok(), "one forgotten");
+        assert_eq!(m.thread_asked("dev-a", "claude", None), Some(1000));
+    }
+
+    /// A link's kept threads are never lost to two asks at once. One is forgotten by its key and id together: a thread
+    /// made meanwhile for another asking thread, given the id of one deleted here, stays. And an asking thread that has
+    /// a thread here keeps it: a second ask that made another at the same time is given the kept one.
+    #[test]
+    fn a_links_kept_thread_is_never_lost_to_two_asks_at_once() {
+        use std::collections::BTreeSet;
+        let net = MemNetwork::new();
+        let mut m = machine(&net, "Home");
+        let none = BTreeSet::new();
+        m.set_thread_asked("dev-a", "claude", Some("u-old"), 5, &none)
+            .unwrap();
+        let gone: BTreeSet<(String, i64)> = m.asked_threads("dev-a").into_iter().collect();
+        m.set_thread_asked("dev-a", "claude", Some("u-new"), 5, &none)
+            .unwrap();
+        m.forget_asked_threads("dev-a", &gone).unwrap();
+        assert_eq!(m.thread_asked("dev-a", "claude", Some("u-old")), None);
+        assert_eq!(
+            m.thread_asked("dev-a", "claude", Some("u-new")),
+            Some(5),
+            "the thread made meanwhile stays"
+        );
+        assert_eq!(
+            m.set_thread_asked("dev-a", "claude", Some("u-new"), 6, &none),
+            Ok(5),
+            "the kept thread wins"
+        );
+        assert_eq!(m.thread_asked("dev-a", "claude", Some("u-new")), Some(5));
+    }
+
     /// A placed ask queued on Home when Home quits runs where it was asked once Home starts again: its own thread and
     /// the folder picked there. The ask that placed it was held only in memory, so the replay ran in the link's one
     /// thread and work folder.

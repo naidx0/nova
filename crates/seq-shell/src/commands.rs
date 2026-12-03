@@ -857,6 +857,19 @@ impl Api {
         self.hub.respond(&approval_id, decision)
     }
 
+    /// What waiting card `approval_id`'s "Always allow" may keep (docs/CORE-API.md, Always allow scopes).
+    pub fn approval_terms(
+        &self,
+        approval_id: &str,
+    ) -> Option<sequence_core::approval::AlwaysTerms> {
+        self.hub.always_terms(approval_id)
+    }
+
+    /// Pick the scope of waiting card `approval_id`'s "Always allow": its Pilot only, or every Pilot.
+    pub fn approval_scope(&self, approval_id: &str, pilot_only: bool) -> bool {
+        self.hub.set_always_scope(approval_id, pilot_only)
+    }
+
     /// Decline by typing (#1243): a send in a thread while the card `question_id` waits there answers it as Deny, the
     /// text goes to the agent as the reason and stays in the thread as the person's own message. The view passes the id
     /// of the card it shows, so an older card (a Ship card) is never the one declined. Always a Deny; the text is only
@@ -1430,6 +1443,8 @@ impl Api {
         self.store.lock().unwrap().last_recall(thread_id).map_err(e)
     }
 
+    /// The person's turn in a thread: a thread's run another of the person's computers placed here is theirs from now on
+    /// (`Store::set_placed_run`), never vetted as placed.
     #[allow(clippy::too_many_arguments)]
     pub async fn run_agent(
         &self,
@@ -1444,6 +1459,31 @@ impl Api {
         role: Option<String>,
         teammate: Option<String>,
         emit: Emit,
+    ) -> R<()> {
+        self.run_agent_as(
+            thread_id, prompt, agent, mode, model, effort, project, unattended, role, teammate,
+            emit, false,
+        )
+        .await
+    }
+
+    /// [`Api::run_agent`]; `resumed` (the timed resume of a turn a usage limit ended) goes on with the run it continues,
+    /// a placed one too.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn run_agent_as(
+        &self,
+        thread_id: i64,
+        prompt: String,
+        agent: String,
+        mode: Mode,
+        model: Option<String>,
+        effort: Option<String>,
+        project: Option<String>,
+        unattended: Option<bool>,
+        role: Option<String>,
+        teammate: Option<String>,
+        emit: Emit,
+        resumed: bool,
     ) -> R<()> {
         // Run here (T75): a thread routed to a linked computer runs its turn there, through that computer's
         // pilot; a pin whose Pilot row was deleted refuses plainly (665), never a quiet local turn.
@@ -1512,6 +1552,11 @@ impl Api {
         }
         // A handoff from Settings > Agents or a thread (T70) moves this turn to the agent it named.
         let agent = crate::agents::handed_to(&self.store.lock().unwrap(), thread_id, agent);
+        if !resumed {
+            (self.store.lock().unwrap())
+                .set_placed_run(thread_id, false)
+                .map_err(e)?;
+        }
         let turn = Turn {
             thread_id,
             prompt,

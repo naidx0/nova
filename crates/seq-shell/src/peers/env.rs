@@ -76,6 +76,24 @@ impl EnvHandle {
     }
 }
 
+/// What the app is told for a key that is none of the person's computers.
+pub const NOT_A_COMPUTER: &str = "That is not one of your computers.";
+/// What the app is told before this computer's channel to the others runs.
+pub const NOT_READY: &str = "Your other computers are not connected on this one yet.";
+
+impl crate::Api {
+    /// Ask the person's computer `key` (its key, in hex) to answer `command` with `args` (docs/CORE-API.md "Your
+    /// computers as one place"). It waits for the answer, so the app calls it off the window's thread.
+    pub fn env_call(&self, key: &str, command: &str, args: Value) -> crate::R<Value> {
+        let host = KeyId::from_hex(key).ok_or(NOT_A_COMPUTER)?;
+        let env = (self.peers().ok())
+            .and_then(|p| p.env().cloned())
+            .ok_or(NOT_READY)?;
+        env.call(host, command, args, seq_peer::env::TIMEOUT)
+            .map_err(|r| r.message)
+    }
+}
+
 /// This computer answering a call: the methods of `sequence_core::envapi` over its store, under the roots it shares.
 struct Answering<'a> {
     store: &'a Mutex<Store>,

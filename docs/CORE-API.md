@@ -19,6 +19,10 @@ The app `run_agent` channel emits approval events as `{ "type": "approval", "id"
 
 `rule_scope { rule? , tool?, input? }` (app command, ticket 49) returns `{ "rule": string, "any_args": bool }`: for a call (`tool`, `input`) the rule an "Always allow" would save (`approval::rule_key`), or for a saved `rule` (as `list_rules` returns it) that rule; `any_args` is true when the rule answers the same command with any further arguments (the two-word prefix of a plain command, `Bash:git fetch`) and false for an exact rule, a one-word rule and a rule with no command. It only reads the rule key (`sequence_core::rulescope`); matching is unchanged. The approval card says "Always allow git fetch with any arguments" or "Always allow this exact command", and the Control plane's Always allowed list says "with any arguments" or "this exact command only".
 
+**Always allow scopes.** A saved rule (`approval_rules.rule`, one string, as `list_rules` returns it and `remove_rule` takes it) has one of two scopes. A bare key (`Bash:npm run deploy`, `connector:c-gmail:send`) is for every Pilot and agent, existing and new; every rule saved before scopes is one. `@<pilot id>/<key>` (`@ada/Bash:rm -rf build`, `approval::pilot_rule`) is for that Pilot's runs alone, never another Pilot's nor a new one (`approval::rule_parts` reads both). No migration: the column is unchanged. A rule is kept for every class a run of the person's own asks about, held across restarts: a destructive command, an edit outside the run's folder or into `.git` and a path on another machine keep the exact call, naming everything its check read (`approval::exact_rule`): the command whole; an edit's tool, every file it names (one per line, a relative path joined to the run's folder) and its `grantRoot` (`Write:/repo/a.rs\ngrantRoot /tmp`); a file tool's paths, a Glob's pattern included; a browser step's host and action (`browser:example.com submit`). An exact call with no such rule (a path it cannot read, a relative path in a run with no folder, any other tool) is answered by no rule and its card covers that call only. A connector send keeps `connector:<id>:send`. An "Always allow" the hub keeps reaches the agent as a plain allow, never the CLI's own grant for the session (Codex `acceptForSession`, ACP `AllowAlways`): the hub is the only keeper, so `remove_rule` takes it back. Removing a Pilot (`teammate_remove`) removes its `@<id>/` rules. No rule answers, and an "Always allow" keeps none, for: a run asked for from another computer (a peer's or a paired computer's), a held or unattended run, a read of a credential location (AGENTS.md rule 6: Nova keeps no standing yes to read a sign-in or key), a call under a team workspace's policy below Skip, a call held by a Pilot's own "Always ask before" word, a call a cut turn had begun, a call after content from outside (a connector send included), computer use and `request_tools`.
+
+`approval_terms { approvalId }` returns `{ once: string or null, pilot: [id, name] or null, pilot_only: bool }` or `null` when no such card waits (`ApprovalHub::always_terms`): `once` is the line the card shows instead of "Always allow" when a yes covers that call only (`approval::ONCE_*`); `pilot` is the asking run's Pilot when the rule may be kept for it alone; `pilot_only` is the scope picked so far (true, the default, keeps it for that Pilot; false for every Pilot; a run with no Pilot keeps it for every Pilot). `approval_scope { approvalId, pilotOnly }` picks it before the card is answered and returns `false` when no such card waits; `respond_approval` with `allow_always` then keeps the rule in that scope.
+
 Status: the accounts, usage and CLI sections below are the v3 contract for the UI (v1 plus the additions marked **v2** and **v3**, closing the gaps in sequence-next-flows `docs/GAPS.md`); every later section carries its own version or wave (up to v13) and names its crate. New fields and enum values are additive: older readers keep working if they tolerate unknown enum values. The Rust crates `seq-accounts`, `seq-usage` and `seq-clis` serialize exactly these shapes (serde, `snake_case`, enums as lowercase strings). `seqd accounts|usage|clis ...` prints the same JSON, so the UI can be built against `seqd` output before the app commands land. Fields marked `?` may be `null`. Timestamps are Unix milliseconds (UTC) unless named `*_day` (local `YYYY-MM-DD`).
 
 ## Shared: provenance
@@ -178,7 +182,9 @@ Rules: a thread is pinned to one account at creation. Switching is manual only (
 | `approvals_pending` | | `{ id: string, run_id: string, thread_id: number or null, tool: string, label: string, input: JSON }[]` |
 | `stop_agent` | `{ threadId: number, runId?: string }` | `null` |
 | `browser_status` | | `{ available: bool, choice: string, yours: { name: string, listening: bool } or null, attached: bool, note: string or null, running: bool }` or command error; choice is `yours` or `nova`; `yours` is the person's own browser found here (`listening`: its remote debugging is on); `note` is the one line saying why a run fell back to Nova's browser |
-| `list_rules` | | `string[]` |
+| `list_rules` | | `string[]`; each a bare key (every Pilot) or `@<pilot id>/<key>` (that Pilot) |
+| `approval_terms` | `{ approvalId: string }` | `{ once: string or null, pilot: [string, string] or null, pilot_only: bool }` or `null` |
+| `approval_scope` | `{ approvalId: string, pilotOnly: bool }` | `bool` |
 | `remove_rule` | `{ rule: string }` | `bool` or command error |
 | `rule_scope` | `{ rule?: string, tool?: string, input?: JSON }` | `{ rule: string, any_args: bool }` |
 
@@ -4216,9 +4222,9 @@ A call is a command name and a JSON argument object, as `chatapi::call` takes th
 |---|---|---|
 | `env_describe` | none | `{ name, os, online: true }`: the computer's name as its devices list it and `std::env::consts::OS`. |
 | `threads_list` | `limit?` (at most 200) | `{ threads: [{ uid, title, agent, kind, status, project, updated_at, archived }] }`: the threads this computer owns, newest first; `uid` is the thread's portable id (`Store::sync_uid("thread", id)`) once it has one (the device sync or an ask to run it elsewhere gives it one), else null: a listing writes nothing. `project` is its folder there. A copy of another computer's thread is not listed. |
-| `projects_list` | none | `{ projects: [{ name, path, remote }] }`: its project folders; `remote` is the git remote as `host/owner/repo`, `null` without one. |
-| `dir_list` | `path?` | `{ path, parent, entries: [{ name, path, dir }], more }`: the folder's entries, folders first, at most 500 of the first 2000 looked at (`more` when there are others, or may be). With no `path`, the roots: the home folder, then each project folder outside it (`path` and `parent` null). `parent` is null where the folder above is not shared. |
-| `file_read` | `path`, `offset?` | `{ path, offset, text, total, binary }`: at most 64 KiB of a regular file from byte `offset`, cut on a character boundary; `total` is the file's size; a file that is not text (a zero byte in its first 8 KiB, whatever the `offset`) answers `binary: true` and no text. The file read is the one checked: a link at the path's last part is `refused`, never followed; anything but a regular file (a folder, a named pipe) is `invalid` at once, never waited on. |
+| `projects_list` | none | `{ projects: [{ name, path, remote }] }`: its project folders, the first 500 (`DIR_MAX`); `remote` is the git remote as `host/owner/repo`, `null` without one. |
+| `dir_list` | `path?` | `{ path, parent, entries: [{ name, path, dir }], more }`: the folder's entries, folders first, at most 500 of the first 2000 looked at (`more` when there are others, or may be). With no `path`, the roots: the home folder, then each project folder outside it, the first 500 (`more` when there are others; `path` and `parent` null). `parent` is null where the folder above is not shared. |
+| `file_read` | `path`, `offset?` | `{ path, offset, text, total, binary }`: at most 64 KiB of a regular file from byte `offset`, cut on a character boundary; `total` is the file's size; a file that is not text (a zero byte in its first 8 KiB, whatever the `offset`) answers `binary: true` and no text. The file read is the one checked: a link at the path's last part is `refused`, never followed, and the file opened is checked again by its own path (from the open handle), so a folder above it swapped for a link is `refused` too; anything but a regular file (a folder, a named pipe) is `invalid` at once, never waited on. |
 
 **What is shared.** A path is answered only under the computer's roots (`envapi::Roots`): its home folder and every project
 folder, compared after links are followed. Never inside a folder Sequence keeps its own data in (`runfolder::own_folders`:
@@ -4228,7 +4234,10 @@ listing leaves those entries out; naming one is `refused`. A relative path is `i
 
 **In the app.** `seq_shell::peers::env::spawn` runs the engine on its own thread once the peer node runs, on events only
 (the network, a question from this computer). `EnvHandle::call(key, command, args, wait)` asks the linked computer `key`
-and waits for its answer (`{ code: "offline" }` when none comes in time).
+and waits for its answer (`{ code: "offline" }` when none comes in time). The window asks through
+`Api::env_call(key, command, args)`, off its own thread: `key` is the computer's key in hex, the answer is the method's
+value, and an error is the words to show (a refusal's `message`, "That is not one of your computers." for a key that
+is none, "Your other computers are not connected on this one yet." before the channel runs).
 
 **A thread on another computer.** Each of the person's threads runs in a thread of its own on the computer it runs on,
 in the folder it was started in there. A device ask (`SocialFrame::DeviceAsk`, own linked computers only) carries an
@@ -4240,9 +4249,19 @@ taken (an id; one plain line of at most 200 characters; a one-line path) and tra
 no field, and a frame without one reads as none. A place is taken only from a member of the person's device circle, the
 computers the env channel answers: a remote link's ask runs as one with none. The computer that runs it keeps one store thread per asking thread
 (the peer state's `threads` key `chat/agent/<thread uid>`, titled as on the asking computer; with no `thread`, the link's
-one thread `chat/agent`), so each keeps its own conversation and session. A `folder` is vetted as a work folder is (an
+one thread `chat/agent`), so each keeps its own conversation and session. One link has at most 256 such threads open
+here at once (`MAX_ASKED_THREADS`, as many as the asks held at once): one archived here gives its place back, and one
+deleted here is forgotten too (by its key and thread together), so its asking thread gets a new thread if it asks
+again. A run for a new asking thread past that fails with the reason, which says to archive or delete one; nothing is
+made for it. Two asks at once from one new asking thread run in one thread: the one kept first. A `folder` is vetted as a work folder is (an
 existing absolute folder on its own drives; not a drive root, the home itself or a system folder) and must then be one
-this section shares (`envapi::Roots`); the link's own work folder counts as no placement. A refusal fails that run with
+this section shares (`envapi::Roots`), when the run is taken and again each time an agent is about to work for its
+thread: every start of an agent process, once its agent slot is held (the resume after a usage limit and a failover
+take-over too), and a warm agent about to take a turn (refused, it closes). A side thread the run starts is vetted the
+same way, a writing one in its own worktree by the folder that worktree was made from. Whether a thread's current run
+is placed is kept in the store (`placed_run:<thread id>`, `Store::set_placed_run`): it outlasts a restart, goes with
+its thread when the thread is deleted, and the person's own turn in that thread ends it (the timed resume after a
+usage limit keeps it). The link's own work folder counts as no placement. A refusal fails that run with
 its reason, never running it in another folder. A placed run still queued when the app quits keeps its place with it
 (the peer state's `runs_placed`, by `chat/run`) and runs there when the app starts again. A thread pinned with Run here
 sends no folder: it runs in the link's work folder.

@@ -64,9 +64,17 @@ fn seqd() -> PathBuf {
             let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
             let mut c = Command::new(cargo);
             sequence_core::process::hide_console(&mut c);
-            c.args(["build", "-q", "-p", "sequence-daemon"])
-                .current_dir(env!("CARGO_MANIFEST_DIR"))
-                .env("CARGO_TARGET_DIR", profile_dir.parent().unwrap());
+            // With seq-vault's test switch, as the test build made it (a plain build has no dev-dependency features).
+            c.args([
+                "build",
+                "-q",
+                "-p",
+                "sequence-daemon",
+                "--features",
+                "seq-vault/testing",
+            ])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .env("CARGO_TARGET_DIR", profile_dir.parent().unwrap());
             if release {
                 c.arg("--release");
             }
@@ -78,6 +86,15 @@ fn seqd() -> PathBuf {
             );
             let p = profile_dir.join(format!("seqd{}", std::env::consts::EXE_SUFFIX));
             assert!(p.is_file(), "built seqd not at {}", p.display());
+            // It replaces the seqd this run's daemon tests start (`CARGO_BIN_EXE_seqd`, the same file): it must keep
+            // seq-vault's test switch, or those tests would reach the OS credential store.
+            let bytes = std::fs::read(&p).unwrap();
+            let mark = seq_vault::test_switch::MARKER.as_bytes();
+            assert!(
+                bytes.windows(mark.len()).any(|w| w == mark),
+                "{} was built without seq-vault's test switch",
+                p.display()
+            );
             p
         })
         .clone()

@@ -48,6 +48,7 @@ if [ "$BUILD" = 1 ]; then
     cargo build --locked --release --manifest-path native/Cargo.toml -p sequence'
 fi
 for f in "$SEQD" "$APP" "$NODE"; do [ -f "$f" ] || { echo "missing $f (build it, or drop --no-build)" >&2; exit 1; }; done
+node scripts/test-switch-check.mjs "$SEQD" "$APP" "$NODE"
 node scripts/check-footprint.mjs --app "$APP"
 
 rm -rf "$OUT" && mkdir -p "$OUT"

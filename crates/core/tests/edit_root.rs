@@ -380,21 +380,41 @@ async fn an_edit_into_git_asks_and_no_rule_answers_it() {
             .await
             .expect_err(&format!("Ask with a rule asked: {tool} {input}"));
     }
-    // An "Always allow" answer to one is a yes for that call only.
+    // Changed contract (Always allow scopes: "always allow means always allow"): an "Always allow" answer to one keeps
+    // a rule for that file alone (it used to be a yes for that call only). The same edit runs after it; another file
+    // into `.git` still asks.
     let (hub, mut asks) = auto_run(Some(&project));
-    let h = hub.clone();
-    let t = tokio::spawn(async move {
-        h.request(
-            "r1",
-            "Write",
-            json!({"file_path": ".git/hooks/pre-commit", "content": "x"}),
-        )
-        .await
-    });
+    let hook = json!({"file_path": ".git/hooks/pre-commit", "content": "x"});
+    let (h, i) = (hub.clone(), hook.clone());
+    let t = tokio::spawn(async move { h.request("r1", "Write", i).await });
     let q = asks.recv().await.unwrap();
     assert!(hub.respond(&q.id, Decision::AllowAlways));
-    assert_eq!(t.await.unwrap(), Decision::Allow, "a yes for this call");
-    assert!(hub.always_rules().is_empty(), "{:?}", hub.always_rules());
+    // Contract change (Always allow scopes): the hub keeps the rule and the agent hears a plain Allow, never the
+    // CLI's own grant for the session, which Remove in Settings could not take back.
+    assert_eq!(t.await.unwrap(), Decision::Allow);
+    // Changed contract (Always allow scopes): a relative path is kept joined to the run's folder, so the same words in
+    // another project do not match it.
+    assert_eq!(
+        hub.always_rules(),
+        [format!(
+            "Write:{}",
+            project.join(".git/hooks/pre-commit").display()
+        )]
+    );
+    assert_eq!(
+        judge(&hub, &mut asks, "r1", "Write", hook).await,
+        Ok(Decision::Allow),
+        "the same edit runs"
+    );
+    judge(
+        &hub,
+        &mut asks,
+        "r1",
+        "Write",
+        json!({"file_path": ".git/config", "content": "x"}),
+    )
+    .await
+    .expect_err("another file into .git asks");
     // Skip keeps its behaviour: it runs edits anywhere.
     let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
     hub.set_run_mode("skip", Mode::Skip);
@@ -480,9 +500,10 @@ async fn a_run_with_no_folder_or_a_missing_one_asks_for_every_edit_in_auto() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// An "Always allow" for edits (made in Ask mode, say) never waves an edit out of the folder through in Auto, and an
-/// "Always allow" answer to such a question is a yes for that call only: a rule would answer every later escape. Ask is
-/// held to the same since ticket 48 (`no_rule_answers_an_edit_outside_the_folder_in_ask`).
+/// An "Always allow" for edits (made in Ask mode, say) never waves an edit out of the folder through in Auto. Changed
+/// contract (Always allow scopes): an "Always allow" answer to such a question keeps a rule for that file alone (it
+/// used to be a yes for that call only), so the same escape runs after it and another escape still asks. Ask is held
+/// to the same since ticket 48 (`no_rule_answers_an_edit_outside_the_folder_in_ask`).
 #[tokio::test]
 async fn no_rule_answers_an_edit_outside_the_folder() {
     let d = scratch("rule");
@@ -499,11 +520,19 @@ async fn no_rule_answers_an_edit_outside_the_folder() {
     let t = tokio::spawn(async move { h.request("r1", "Write", a2).await });
     let q = asks.recv().await.unwrap();
     assert!(hub.respond(&q.id, Decision::AllowAlways));
-    assert_eq!(t.await.unwrap(), Decision::Allow, "a yes for this call");
-    assert!(hub.always_rules().is_empty(), "{:?}", hub.always_rules());
-    judge(&hub, &mut asks, "r1", "Write", away)
+    // Contract change (Always allow scopes): the hub keeps the rule and the agent hears a plain Allow, never the
+    // CLI's own grant for the session, which Remove in Settings could not take back.
+    assert_eq!(t.await.unwrap(), Decision::Allow);
+    assert_eq!(hub.always_rules().len(), 1, "a rule for that file");
+    assert_eq!(
+        judge(&hub, &mut asks, "r1", "Write", away).await,
+        Ok(Decision::Allow),
+        "the same escape runs"
+    );
+    let other = json!({"file_path": s(&d.join("outside").join("other.txt")), "content": "x"});
+    judge(&hub, &mut asks, "r1", "Write", other)
         .await
-        .expect_err("the next escape asks again");
+        .expect_err("another escape asks");
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -563,18 +592,26 @@ async fn no_rule_answers_an_edit_outside_the_folder_in_ask() {
             .await
             .expect_err(&format!("the rule answered an escape: {tool} {input}"));
     }
-    // "Always allow" on an escape is a yes for that call: no rule, and the next escape asks again.
+    // Changed contract (Always allow scopes): "Always allow" on an escape keeps a rule for that file alone (it used to
+    // be a yes for that call only). The same escape runs; another still asks.
     let (hub, mut asks) = ask_run();
     let away = outside[0].1.clone();
     let (h, a2) = (hub.clone(), away.clone());
     let t = tokio::spawn(async move { h.request("r1", "Write", a2).await });
     let q = asks.recv().await.unwrap();
     assert!(hub.respond(&q.id, Decision::AllowAlways));
-    assert_eq!(t.await.unwrap(), Decision::Allow, "a yes for this call");
-    assert!(hub.always_rules().is_empty(), "{:?}", hub.always_rules());
-    judge(&hub, &mut asks, "r1", "Write", away)
+    // Contract change (Always allow scopes): the hub keeps the rule and the agent hears a plain Allow, never the
+    // CLI's own grant for the session, which Remove in Settings could not take back.
+    assert_eq!(t.await.unwrap(), Decision::Allow);
+    assert_eq!(hub.always_rules().len(), 1, "a rule for that file");
+    assert_eq!(
+        judge(&hub, &mut asks, "r1", "Write", away).await,
+        Ok(Decision::Allow),
+        "the same escape runs"
+    );
+    judge(&hub, &mut asks, "r1", "Write", outside[1].1.clone())
         .await
-        .expect_err("the next escape asks again");
+        .expect_err("another escape asks");
     // Skip keeps its behaviour: it runs edits anywhere.
     let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
     hub.set_run_mode("r1", Mode::Skip);
