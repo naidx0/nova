@@ -4176,7 +4176,8 @@ id)`); `title`, its title; `folder`, a path on the computer that runs it, sent o
 computer: `create_thread_on` with a `device` keeps the folder picked there under `run_on_folder:<thread id>` as that
 computer's key and the path, tab-separated, and sends it to that computer only). Each part is checked when sent and when
 taken (an id; one plain line of at most 200 characters; a one-line path) and travels as none otherwise; no place sends
-no field, and a frame without one reads as none. The computer that runs it keeps one store thread per asking thread
+no field, and a frame without one reads as none. A place is taken only from a member of the person's device circle, the
+computers the env channel answers: a remote link's ask runs as one with none. The computer that runs it keeps one store thread per asking thread
 (the peer state's `threads` key `chat/agent/<thread uid>`, titled as on the asking computer; with no `thread`, the link's
 one thread `chat/agent`), so each keeps its own conversation and session. A `folder` is vetted as a work folder is (an
 existing absolute folder on its own drives; not a drive root, the home itself or a system folder) and must then be one

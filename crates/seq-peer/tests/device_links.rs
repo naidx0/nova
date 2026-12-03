@@ -158,6 +158,36 @@ fn pair_remote(hub: &MemHub) -> (Machine, Machine) {
     (home, phone)
 }
 
+/// Home and the laptop linked as the app links them: home's yes admits the laptop into its circle (founded on that
+/// yes) and the laptop joins it, so each is in the other's circle.
+fn pair_circle(hub: &MemHub) -> (Machine, Machine) {
+    let mut home = machine(hub, 1, "Ana");
+    let mut laptop = machine(hub, 2, "Ana");
+    let link = |key, name: &str, host| DeviceLink {
+        key,
+        name: name.into(),
+        since: T0,
+        host,
+        kind: DeviceKind::Computer,
+        expires_at: None,
+    };
+    assert!(home
+        .s
+        .admit_device(link(laptop.id.key(), "Ana's laptop", true), "Home", T0));
+    assert!(laptop
+        .s
+        .link_device(link(home.id.key(), "Ana's home PC", false)));
+    settle(&mut [&mut home, &mut laptop], T0 + 1);
+    assert!(
+        laptop
+            .s
+            .circle()
+            .is_some_and(|c| c.is_member(&home.id.key())),
+        "the laptop joined home's circle"
+    );
+    (home, laptop)
+}
+
 fn remote_link(key: seq_peer::id::KeyId, name: &str, host: bool) -> DeviceLink {
     DeviceLink {
         key,
@@ -855,13 +885,13 @@ fn a_device_ask_carries_the_picked_model_and_effort() {
     ));
 }
 
-/// A linked computer's ask names where it runs there: the thread it came from (its portable id and title) and the
+/// A computer of the circle names where its ask runs there: the thread it came from (its portable id and title) and the
 /// folder picked there. A thread id that is not an id, a title of more than one line and a folder with a newline travel
 /// as none; an ask with no place sends none, and an older computer's frame with none still reads.
 #[test]
 fn a_device_ask_carries_its_thread_and_the_folder_picked_there() {
     let hub = MemHub::new(4096);
-    let (mut home, mut laptop) = pair(&hub);
+    let (mut home, mut laptop) = pair_circle(&hub);
     settle(&mut [&mut home, &mut laptop], T0 + 2);
     home.s.take_events();
     let place = DevicePlace {
@@ -906,4 +936,31 @@ fn a_device_ask_carries_its_thread_and_the_folder_picked_there() {
     let old: SocialFrame =
         serde_json::from_str(r#"{"kind":"device_ask","message_id":"m-1","mode":"ask"}"#).unwrap();
     assert!(matches!(old, SocialFrame::DeviceAsk { place, .. } if place.is_none()));
+}
+
+/// A remote link (the phone page) is never a computer of the circle: its ask still runs, in the link's own thread and
+/// work folder, but the thread and folder it names are dropped here. A circle computer's ask is placed (above).
+#[test]
+fn a_remote_links_ask_is_never_placed() {
+    let hub = MemHub::new(4096);
+    let (mut home, mut phone) = pair_remote(&hub);
+    home.s.take_events();
+    let place = DevicePlace {
+        thread: Some("ab12-t1".into()),
+        title: Some("Fix the site".into()),
+        folder: Some("/home/me/site".into()),
+    };
+    // The page links home as a computer, so it can send a place: home decides what it honours.
+    assert!(phone
+        .s
+        .device_ask_placed(home.id.key(), "ab12-9", Mode::Auto, None, None, &place));
+    settle(&mut [&mut home, &mut phone], T0 + 2);
+    let ev = home.s.take_events();
+    let got = ev.iter().find_map(|e| match e {
+        SocialEvent::DeviceAsk {
+            message_id, place, ..
+        } if message_id == "ab12-9" => Some(place.clone()),
+        _ => None,
+    });
+    assert_eq!(got, Some(DevicePlace::default()), "{ev:?}");
 }
