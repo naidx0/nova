@@ -148,6 +148,8 @@ pub struct EnvHandle {
     /// Frames the channel dropped since its network started: not for a question or watch of this computer's, or from
     /// a computer outside the circle.
     pub dropped: Arc<AtomicU64>,
+    /// Times the watching side read the store: what the window reads of the threads watched, a held end's messages.
+    pub reads: Arc<AtomicU64>,
     side: Arc<OnceLock<Side>>,
     opens: Opens,
     /// Holds windows have open now ([`EnvHandle::watch_thread`]).
@@ -285,6 +287,7 @@ pub fn spawn(store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) -> Option<E
         watched: Arc::default(),
         watches: Arc::default(),
         dropped: Arc::default(),
+        reads: Arc::default(),
         side: Arc::default(),
         opens: Arc::default(),
         open: Arc::default(),
@@ -392,6 +395,8 @@ struct Viewing {
     starting: Vec<u64>,
     /// Each link's window: direct or relayed.
     direct: HashMap<KeyId, bool>,
+    /// A shell moved (an item, its link, its watch): the status the window reads is read again from the store.
+    restatus: bool,
 }
 
 fn emit(side: Option<&Side>, copy: i64, ev: &AgentEvent) {
@@ -536,10 +541,10 @@ impl Hosting {
 }
 
 impl Viewing {
-    /// What the window reads now, from the shells and the open threads.
-    fn seen(&self, store: &Mutex<Store>) -> Seen {
+    /// The status the window reads now of each thread the shells name.
+    fn status(&self, store: &Mutex<Store>) -> HashMap<i64, String> {
         let s = store.lock().unwrap_or_else(|e| e.into_inner());
-        let mut seen = Seen::default();
+        let mut status = HashMap::new();
         for sh in self.shells.values() {
             for t in sh.view.threads() {
                 let Some(copy) = s.thread_with_uid(&t.uid).ok().flatten() else {
@@ -548,25 +553,31 @@ impl Viewing {
                 let busy = ThreadStatus::parse(&t.status).is_some_and(ThreadStatus::is_working);
                 match (sh.up, busy) {
                     (true, _) => {
-                        seen.status.insert(copy, t.status.clone());
+                        status.insert(copy, t.status.clone());
                     }
                     (false, true) => {
-                        seen.status.insert(copy, OFF.into());
+                        status.insert(copy, OFF.into());
                     }
                     (false, false) => {}
                 }
             }
         }
+        status
+    }
+
+    /// The uids of the runs each open thread shows live now (no store read).
+    fn uids(&self) -> HashMap<i64, BTreeSet<String>> {
+        let mut out: HashMap<i64, BTreeSet<String>> = HashMap::new();
         for o in self.threads.values() {
             let mut uids: BTreeSet<String> = (o.view.going().into_iter())
                 .flat_map(|(run, _)| o.view.uids_of(&run))
                 .collect();
             uids.extend(o.held.iter().flat_map(|h| h.uids.iter().cloned()));
             if !uids.is_empty() {
-                seen.uids.entry(o.copy).or_default().extend(uids);
+                out.entry(o.copy).or_default().extend(uids);
             }
         }
-        seen
+        out
     }
 
     fn window(&self, k: &KeyId) -> i64 {
@@ -585,14 +596,17 @@ impl Viewing {
         at: i64,
     ) -> bool {
         let mut changed = false;
+        let mut gone = false;
         self.shells.retain(|k, sh| {
             let kept = circle.contains(k);
             if let (false, Some(id)) = (kept, sh.watch) {
                 ep.unwatch(t, id);
             }
-            changed |= !kept;
+            gone |= !kept;
             kept
         });
+        self.restatus |= gone;
+        changed |= gone;
         for o in (self.threads.values_mut()).filter(|o| !circle.contains(&o.owner)) {
             if let Some(id) = o.watch.take() {
                 ep.unwatch(t, id);
@@ -631,6 +645,7 @@ impl Viewing {
         side: Option<&Side>,
         k: Option<KeyId>,
     ) {
+        self.restatus = true;
         for (_, sh) in self
             .shells
             .iter_mut()
@@ -678,6 +693,7 @@ impl Viewing {
     /// A computer's link dropped (`Some`), or every link did: its busy threads read as off, and an open thread's live
     /// run ends on screen (the window reads the thread as stored).
     fn down(&mut self, side: Option<&Side>, k: Option<KeyId>) {
+        self.restatus = true;
         for (_, sh) in self
             .shells
             .iter_mut()
@@ -850,7 +866,8 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
             host.push(&mut ep, &mut **t, at);
         }
         // The end of a run, told once the store has its messages (or after HOLD_MS).
-        for o in view.threads.values_mut() {
+        for o in view.threads.values_mut().filter(|o| !o.held.is_empty()) {
+            h.reads.fetch_add(1, SeqCst);
             let s = store.lock().unwrap_or_else(|e| e.into_inner());
             let (due, keep): (Vec<Held>, Vec<Held>) =
                 std::mem::take(&mut o.held).into_iter().partition(|h| {
@@ -869,13 +886,23 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
                 changed = true;
             }
         }
-        if changed {
-            let now = view.seen(&store);
+        if changed || view.restatus {
+            // The status is read from the store only when a shell moved; a run's items move only the uids.
+            let status = std::mem::take(&mut view.restatus).then(|| {
+                h.reads.fetch_add(1, SeqCst);
+                view.status(&store)
+            });
+            let uids = view.uids();
             let moved = {
                 let mut was = h.seen.lock().unwrap_or_else(|e| e.into_inner());
-                let moved = was.status != now.status;
-                *was = now;
-                moved
+                was.uids = uids;
+                match status {
+                    Some(now) if now != was.status => {
+                        was.status = now;
+                        true
+                    }
+                    _ => false,
+                }
             };
             if let (true, Some(side)) = (moved, side) {
                 side.events.emit(LIVE_EVENT, json!({}));
@@ -999,6 +1026,7 @@ fn view_started(
                 let item: ShellItem = serde_json::from_value(v).unwrap_or_default();
                 sh.view.accept(item);
                 let _ = ep.ack(t, id, sh.view.cursor());
+                view.restatus = true;
                 true
             }
             _ => {
@@ -1077,10 +1105,11 @@ fn note(
                 let Ok(item) = serde_json::from_value::<ShellItem>(item) else {
                     return false;
                 };
-                let folded = sh.view.accept(item);
+                let folded = sh.view.accept(item) == Folded::Changed;
                 sh.up = true;
                 let _ = ep.ack(t, id, sh.view.cursor());
-                return folded == Folded::Changed;
+                view.restatus |= folded;
+                return folded;
             }
             let Some(o) = view.threads.values_mut().find(|o| o.watch == Some(id)) else {
                 return false;

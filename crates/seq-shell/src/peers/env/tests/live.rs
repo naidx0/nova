@@ -725,12 +725,12 @@ async fn quiet(env: &EnvHandle) {
     }
 }
 
-/// Twenty words of a turn, each sent once and a little apart (each its own event, not one batch of text); the turn's
-/// end is the caller's.
-async fn words(tx: &mpsc::Sender<AgentEvent>) {
+/// Twenty words of a turn, each sent once, `gap` ms apart (each its own event, not one batch of text); the turn's end
+/// is the caller's.
+async fn words(tx: &mpsc::Sender<AgentEvent>, gap: u64) {
     for i in 0..20 {
         tx.send(text(&format!("w{i} "))).await.unwrap();
-        tokio::time::sleep(Duration::from_millis(3)).await;
+        tokio::time::sleep(Duration::from_millis(gap)).await;
     }
 }
 
@@ -754,7 +754,7 @@ async fn a_run_pays_for_watching_only_what_a_watcher_needs() {
     let was = costs();
     let (tx, rx) = mpsc::channel(32);
     let run = live.pump(t, "claude".into(), rx, |_| true, |_| {});
-    words(&tx).await;
+    words(&tx, 3).await;
     tx.send(end()).await.unwrap();
     drop(tx);
     run.await.unwrap().unwrap();
@@ -770,7 +770,7 @@ async fn a_run_pays_for_watching_only_what_a_watcher_needs() {
     let was = costs();
     let (tx, rx) = mpsc::channel(32);
     let run = live.pump(t, "claude".into(), rx, |_| true, |_| {});
-    words(&tx).await;
+    words(&tx, 3).await;
     tx.send(end()).await.unwrap();
     drop(tx);
     run.await.unwrap().unwrap();
@@ -793,7 +793,7 @@ async fn a_run_pays_for_watching_only_what_a_watcher_needs() {
     let was = costs();
     let (tx, rx) = mpsc::channel(32);
     let run = live.pump(t, "claude".into(), rx, |_| true, |_| {});
-    words(&tx).await;
+    words(&tx, 3).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     let woke = there.passes.load(SeqCst) - was.0;
     assert!(
@@ -807,4 +807,49 @@ async fn a_run_pays_for_watching_only_what_a_watcher_needs() {
         there.passes.load(SeqCst) > was.0 + woke
     })
     .await;
+}
+
+/// A turn streaming here reads the store only when what the window reads may have moved (a shell item, a watch, a held
+/// end): its words, each its own item, read nothing, and passes with no end held read nothing. Control: the words
+/// show, each item apart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_streaming_here_reads_the_store_only_when_what_it_shows_may_move() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let lw = window_of(&here);
+    let lc = copy_of(&laptop, &uid);
+    let _held = here.watch_thread(lc);
+    until("the studio serves the laptop's watch", || {
+        there.watched.load(SeqCst) == 1
+    })
+    .await;
+    let (tx, rx) = mpsc::channel(32);
+    let run = live.pump(t, "claude".into(), rx, |_| true, |_| {});
+    tx.send(text("w ")).await.unwrap();
+    until("the laptop reads the thread as running", || {
+        lw.text(lc) == "w " && here.live_status(lc).as_deref() == Some("running")
+    })
+    .await;
+    quiet(&here).await;
+
+    let (reads, items) = (here.reads.load(SeqCst), lw.of(lc).len());
+    words(&tx, 60).await;
+    until("control: the words show", || lw.text(lc).ends_with("w19 ")).await;
+    two_passes(&here).await;
+    two_passes(&here).await;
+    let (read, heard) = (here.reads.load(SeqCst) - reads, lw.of(lc).len() - items);
+    assert!(heard >= 10, "control: the words came apart: {heard}");
+    assert_eq!(
+        read, 0,
+        "the words and the passes read the store {read} times"
+    );
+    tx.send(end()).await.unwrap();
+    drop(tx);
+    run.await.unwrap().unwrap();
 }
