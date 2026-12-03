@@ -1107,6 +1107,27 @@ mod tests {
         }
     }
 
+    /// A reply still stored as its streamed pieces (agent text rows, each a text event) hands over as one reply of one
+    /// turn, and a resent copy before it changes nothing about that.
+    #[test]
+    fn a_reply_in_pieces_hands_over_as_one_turn() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "claude", None).unwrap();
+        failed(&s, t, "r1", Some("ask"));
+        s.context_handoff_again(t, "r1").unwrap();
+        s.add_message(t, "user", "text", "ask").unwrap();
+        for piece in ["The form ", "keeps the email ", "now."] {
+            let body = format!("{{\"type\":\"text\",\"delta\":\"{piece}\"}}");
+            s.add_message(t, "agent", "text", &body).unwrap();
+        }
+        let turns = s.handoff_turns(t, 0, i64::MAX).unwrap();
+        assert_eq!(turns.len(), 1, "{turns:?}");
+        assert_eq!(
+            (turns[0].ask.as_str(), turns[0].reply.as_str()),
+            ("ask", "The form keeps the email now.")
+        );
+    }
+
     /// A failed handoff of run `run` in `t`: its record, and the person's message it came with when `copy` is given.
     fn failed(s: &Store, t: i64, run: &str, copy: Option<&str>) -> Option<i64> {
         let plan = Plan {
