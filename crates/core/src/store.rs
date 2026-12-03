@@ -1132,30 +1132,18 @@ fn fold_rows(c: &Connection, thread_id: i64, rows: &[(i64, String, i64)]) -> rus
 type Reply = Vec<(i64, String, i64)>;
 
 fn replies(c: &Connection, thread: i64, from: i64) -> rusqlite::Result<Vec<(Reply, bool)>> {
-    type Row = (i64, String, String, String, i64, bool, bool);
+    type Row = (i64, String, i64, bool, bool);
     let rows: Vec<Row> = c
-        .prepare_cached(
-            "SELECT m.id, m.role, m.kind, m.body, m.created_at, m.uid IS NULL, b.msg_id IS NOT NULL
-             FROM messages m LEFT JOIN sync_msg_uid b ON b.msg_id=m.id WHERE m.thread_id=?1 AND m.id>=?2 ORDER BY m.id",
-        )?
+        .prepare_cached(concat!(
+            "SELECT m.id, m.body, m.created_at, ",
+            crate::memlayers::oplog::piece!("m"),
+            ", b.msg_id IS NOT NULL
+             FROM messages m LEFT JOIN sync_msg_uid b ON b.msg_id=m.id WHERE m.thread_id=?1 AND m.id>=?2 ORDER BY m.id"
+        ))?
         .query_map(params![thread, from], |r| {
-            Ok((
-                r.get(0)?,
-                r.get(1)?,
-                r.get(2)?,
-                r.get(3)?,
-                r.get(4)?,
-                r.get(5)?,
-                r.get(6)?,
-            ))
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
         })?
         .collect::<rusqlite::Result<_>>()?;
-    let rows = rows
-        .into_iter()
-        .map(|(id, role, kind, body, at, waiting, bound)| {
-            let piece = waiting && streamed_piece(&role, &kind, &body);
-            (id, body, at, piece, bound)
-        });
     let (mut out, mut open) = (vec![], None::<Reply>);
     for (id, body, at, piece, bound) in rows {
         if piece && !bound {
@@ -1178,9 +1166,12 @@ fn replies(c: &Connection, thread: i64, from: i64) -> rusqlite::Result<Vec<(Repl
 /// The threads [`fold_ended_replies`] looks at: each one with a reply waiting for the log, from its first such reply's
 /// first row. A reply's uid stays bound until the log takes it, so this reads the bindings (CROSS JOIN keeps them first),
 /// not every message with no uid (an imported thread's never get one).
-const WAITING_REPLIES: &str = "SELECT m.thread_id, MIN(m.id) FROM sync_msg_uid b CROSS JOIN messages m ON m.id=b.msg_id
- JOIN threads t ON t.id=m.thread_id
- WHERE m.role='agent' AND m.kind='text' AND m.uid IS NULL AND t.imported IS NULL GROUP BY m.thread_id";
+const WAITING_REPLIES: &str = concat!(
+    "SELECT m.thread_id, MIN(m.id) FROM sync_msg_uid b CROSS JOIN messages m ON m.id=b.msg_id
+ JOIN threads t ON t.id=m.thread_id WHERE ",
+    crate::memlayers::oplog::piece!("m"),
+    " AND t.imported IS NULL GROUP BY m.thread_id"
+);
 
 /// A reply that a row after it ended (a person's message mid-reply, another writer's piece, a row from another computer,
 /// a bare event, a run that died) is folded into one row before the sweep logs it, as its own ending event would have
@@ -1282,6 +1273,36 @@ BEGIN SELECT RAISE(ABORT, '",
     "'); END;"
 );
 
+/// An imported thread's lines never travel, and each has a uid of its own from its import, so nothing waits for the log
+/// on their account. Older builds imported them with none and bound each one for the log, which never took them: once,
+/// when such a line is found as the store opens, each takes the uid it was bound (else a new one) and lets go of its
+/// binding. The seal on an imported thread's messages is lifted for that one statement and put back from its schema, in
+/// one savepoint. A store with no such line reads only the rows that wait for the log, and writes nothing.
+fn imported_lines_named(conn: &Connection) -> Result<()> {
+    let unnamed = "SELECT 1 FROM messages m JOIN threads t ON t.id=m.thread_id WHERE m.uid IS NULL AND t.imported IS NOT NULL";
+    if !conn.prepare(unnamed)?.exists([])? {
+        return Ok(());
+    }
+    conn.execute_batch("SAVEPOINT imported_lines_named")?;
+    let done = conn.execute_batch(&format!(
+        "DROP TRIGGER IF EXISTS imported_sealed;
+         UPDATE messages SET uid=COALESCE((SELECT b.uid FROM sync_msg_uid b WHERE b.msg_id=messages.id),
+           lower(hex(randomblob(16))))
+         WHERE uid IS NULL AND (SELECT imported FROM threads WHERE id=messages.thread_id) IS NOT NULL;
+         DELETE FROM sync_msg_uid WHERE (SELECT t.imported FROM messages m JOIN threads t ON t.id=m.thread_id
+           WHERE m.id=sync_msg_uid.msg_id) IS NOT NULL;
+         {IMPORTED_V43}"
+    ));
+    match done {
+        Ok(()) => conn.execute_batch("RELEASE imported_lines_named"),
+        Err(e) => {
+            let _ = conn
+                .execute_batch("ROLLBACK TO imported_lines_named; RELEASE imported_lines_named");
+            Err(e)
+        }
+    }
+}
+
 /// Schema 36: what the person has seen per thread (`thread_seen`; the step seeds every thread with its newest message, so
 /// an upgrade lights no row), goals (`goals`; `seen_msg` is the thread's newest message when the goal last changed), the
 /// durable next-turn queue (`turn_queue`) and a thread's next-turn settings (`turn_next`: resume time, model switch).
@@ -1355,22 +1376,11 @@ fn init(conn: &Connection) -> Result<()> {
     }
     // After the migration: its triggers name thread columns older stores gain there.
     conn.execute_batch(crate::memlayers::oplog::THREADS_SCHEMA)?;
+    imported_lines_named(conn)?;
+    crate::memlayers::oplog::bindings_on_open(conn)?;
     // A copy's owner keeps its machine key (`ThreadOwner::key`) and whether it is only a guess from a message's writer:
-    // columns older stores gain on open. An older store's owners are read off the log once, as the guess arrives: one no
-    // op names was taken from a message's writer and is a guess.
-    for (column, kind) in [("key", "TEXT"), ("guess", "INTEGER")] {
-        if !conn
-            .prepare("SELECT 1 FROM pragma_table_info('sync_thread_owner') WHERE name=?1")?
-            .exists([column])?
-        {
-            conn.execute_batch(&format!(
-                "ALTER TABLE sync_thread_owner ADD COLUMN {column} {kind}"
-            ))?;
-            if column == "guess" {
-                crate::memlayers::oplog::owners_from_log(conn)?;
-            }
-        }
-    }
+    // columns older stores gain on open, and an older store's owners are read off the log once.
+    crate::memlayers::oplog::owners_on_open(conn)?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS native_gate_queue(
            sequence INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2319,14 +2329,20 @@ fn write_thread_status(tx: &Transaction<'_>, id: i64, to: &str, at: i64) -> Resu
 /// [`Store::reply_uid_of`]'s query: the row's own uid once logged; else the uid bound to the newest bound row at or
 /// before it in its thread, which is its reply's first ([`replies`]), when that row is a piece by the same writer. The
 /// bindings are walked back from the row (CROSS JOIN keeps them first), never the reply's pieces.
-const REPLY_UID_OF: &str = "SELECT COALESCE(NULLIF(m.uid,''),
-        (SELECT CASE WHEN f.role='agent' AND f.kind='text' AND f.uid IS NULL AND f.author IS m.author
+const REPLY_UID_OF: &str = concat!(
+    "SELECT COALESCE(NULLIF(m.uid,''),
+        (SELECT CASE WHEN b.msg_id=m.id OR (",
+    crate::memlayers::oplog::piece!("m"),
+    " AND ",
+    crate::memlayers::oplog::piece!("f"),
+    " AND f.author IS m.author
                        AND (SELECT MIN(r.run_id) FROM run_messages r WHERE r.msg_id=f.id)
-                        IS (SELECT MIN(r.run_id) FROM run_messages r WHERE r.msg_id=m.id)
+                        IS (SELECT MIN(r.run_id) FROM run_messages r WHERE r.msg_id=m.id))
                      THEN b.uid END
          FROM sync_msg_uid b CROSS JOIN messages f ON f.id=b.msg_id
          WHERE b.msg_id<=m.id AND f.thread_id=m.thread_id ORDER BY b.msg_id DESC LIMIT 1))
- FROM messages m WHERE m.id=?1 AND m.role='agent' AND m.kind='text'";
+ FROM messages m WHERE m.id=?1 AND m.role='agent' AND m.kind='text'"
+);
 
 impl Store {
     /// A harness server for a run whose steps show in its thread: thread tools write no activity row there.
@@ -2546,7 +2562,9 @@ impl Store {
         for l in &s.lines {
             let at = if l.at == 0 { s.at } else { l.at };
             tx.execute(
-                "INSERT INTO messages(thread_id,role,kind,body,created_at) VALUES(?1,?2,'text',?3,?4)",
+                // A uid of its own, never logged: the line never travels, and waits for nothing.
+                "INSERT INTO messages(thread_id,role,kind,body,created_at,uid)
+                 VALUES(?1,?2,'text',?3,?4,lower(hex(randomblob(16))))",
                 params![id, l.role, l.text, at],
             )?;
         }
@@ -3610,9 +3628,10 @@ impl Store {
     }
 
     /// The uid of the streamed reply row `row` is a piece of: its first row's, bound when it was written (or its own once
-    /// logged). A reply is one writer's (one run and author) pieces that follow each other in their thread: another
-    /// writer's piece between them, when two stream into one thread at once, starts a reply of its own. `None` for a
-    /// row that is no piece of a reply here, and for an imported thread's.
+    /// logged). A reply is one writer's (one run and author) streamed pieces that follow each other in their thread:
+    /// another writer's piece between them, when two stream into one thread at once, starts a reply of its own, and so
+    /// does a piece after a whole message. A whole message answers its own binding, and an imported line its own uid.
+    /// `None` for a row that is in no reply here.
     pub fn reply_uid_of(&self, row: i64) -> Result<Option<String>> {
         Ok(self
             .conn
@@ -6478,6 +6497,248 @@ mod tests {
         assert_eq!(told.0.len(), 2);
     }
 
+    /// The uid of the `msg` op that carries the row body `body`.
+    fn op_uid_of(s: &Store, body: &str) -> String {
+        let device = s.mem_device().unwrap();
+        s.mem_ops_since(&device, 0)
+            .unwrap()
+            .into_iter()
+            .filter(|o| o.kind == "msg")
+            .find(|o| serde_json::from_str::<serde_json::Value>(&o.body).unwrap()["body"] == body)
+            .expect("the log carries the row")
+            .uid
+    }
+
+    /// A whole message a Pilot wrote as one row (not a streamed piece), then a streamed piece by the same Pilot: the piece
+    /// starts a reply of its own. The uid the watcher is given for each is the one its op carries.
+    #[test]
+    fn a_piece_after_a_plain_row_of_its_writer_starts_a_reply() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "claude", None).unwrap();
+        s.add_message(t, "user", "text", "go").unwrap();
+        let p = s
+            .add_message_by(t, "agent", "text", "A whole answer.", Some("mate:ash"))
+            .unwrap();
+        let told_p = s.message_uid(p).unwrap().expect("bound when written");
+        let mut told = Told::default();
+        for d in ["Ash ", "again."] {
+            let id = s
+                .keep_event_by(t, &says(d), Some("mate:ash"))
+                .unwrap()
+                .unwrap();
+            told.piece(&s, id, d);
+        }
+        s.keep_event_by(t, &done(), Some("mate:ash")).unwrap();
+        assert_eq!(op_uid_of(&s, "A whole answer."), told_p);
+        let mut logged = logged_texts(&s);
+        told.0.sort();
+        logged.sort();
+        assert_eq!(told.0, logged);
+        assert!(!told.0.iter().any(|(u, _)| *u == told_p));
+    }
+
+    /// A whole message written right after its writer's streamed piece keeps the uid it was bound when written, when its
+    /// author is written after it: it is no piece of that reply.
+    #[test]
+    fn a_plain_row_after_its_writers_piece_keeps_its_own_uid() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "claude", None).unwrap();
+        s.add_message(t, "user", "text", "go").unwrap();
+        let mut told = Told::default();
+        let x = s
+            .keep_event_by(t, &says("Ash "), Some("mate:ash"))
+            .unwrap()
+            .unwrap();
+        told.piece(&s, x, "Ash ");
+        let p = s
+            .add_message_by(t, "agent", "text", "A whole answer.", None)
+            .unwrap();
+        let told_p = s.message_uid(p).unwrap().expect("bound when written");
+        s.conn
+            .execute("UPDATE messages SET author='mate:ash' WHERE id=?1", [p])
+            .unwrap();
+        assert_eq!(s.message_uid(p).unwrap(), Some(told_p.clone()));
+        s.add_message(t, "user", "text", "thanks").unwrap();
+        assert_eq!(op_uid_of(&s, "A whole answer."), told_p);
+        let mut logged = logged_texts(&s);
+        told.0.sort();
+        logged.sort();
+        assert_eq!(told.0, logged);
+    }
+
+    /// An older build left a stretch's pieces unbound (it bound a stretch's first piece whoever wrote the ones after it).
+    /// When this build opens the store, each piece that starts a stretch by the one-reply rule is bound once, so a piece
+    /// this build writes after it continues a reply with a uid, and the watcher and the log agree.
+    #[test]
+    fn a_piece_after_an_older_builds_unbound_piece_continues_a_reply_bound_on_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("store.db");
+        let t = {
+            let s = Store::open(&path).unwrap();
+            let t = s.create_thread("t", "claude", None).unwrap();
+            s.add_message(t, "user", "text", "go").unwrap();
+            let y = s
+                .keep_event_by(t, &says("Birch "), Some("mate:birch"))
+                .unwrap()
+                .unwrap();
+            s.conn
+                .execute("DELETE FROM sync_msg_uid WHERE msg_id=?1", [y])
+                .unwrap();
+            t
+        };
+        let s = Store::open(&path).unwrap();
+        let mut told = Told::default();
+        let y = s
+            .conn
+            .query_row(
+                "SELECT MAX(id) FROM messages WHERE thread_id=?1",
+                [t],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap();
+        told.piece(&s, y, "Birch ");
+        let x = s
+            .keep_event_by(t, &says("here."), Some("mate:birch"))
+            .unwrap()
+            .unwrap();
+        told.piece(&s, x, "here.");
+        s.keep_event_by(t, &done(), Some("mate:birch")).unwrap();
+        let mut logged = logged_texts(&s);
+        told.0.sort();
+        logged.sort();
+        assert_eq!(told.0, logged);
+        assert_eq!(told.0.len(), 1);
+    }
+
+    /// A store with `n` lines imported from past sessions.
+    fn with_imported_lines(n: usize) -> Store {
+        let s = Store::memory_db().unwrap();
+        let session = crate::history_import::Session {
+            key: "claude:past".into(),
+            title: "Past session".into(),
+            at: 1,
+            lines: (0..n)
+                .map(|i| crate::history_import::Line {
+                    role: if i % 2 == 0 { "user" } else { "agent" },
+                    at: 1,
+                    text: format!("line {i}"),
+                })
+                .collect(),
+            long_lines: 0,
+        };
+        assert!(s.import_session("claude", &session).unwrap());
+        s
+    }
+
+    /// Imported lines never travel, so nothing waits for the log on their account: a streamed reply and the sweep after it
+    /// cost the same steps over 1,000 imported lines and over 10,000.
+    #[test]
+    fn an_imported_history_costs_a_reply_and_its_sweep_nothing() {
+        let cost = |n: usize| {
+            let mut s = with_imported_lines(n);
+            let t = s.create_thread("t", "claude", None).unwrap();
+            s.add_message(t, "user", "text", "fix it").unwrap();
+            let words: Vec<String> = ["Looking ", "at ", "the ", "lockfile."]
+                .map(String::from)
+                .into();
+            steps(&mut s, |s| {
+                s.add_run_text_events("run-1", t, &words).unwrap();
+                s.add_message(t, "user", "text", "and the tests").unwrap();
+            })
+            .0
+        };
+        assert_eq!(
+            cost(1_000),
+            cost(10_000),
+            "steps over 1,000 imported lines, then 10,000"
+        );
+    }
+
+    /// An imported line binds no uid for the log (it never travels): it has a uid of its own from the start, which names
+    /// it here. A store an older build left with such bindings gives each line its binding's uid and drops the binding
+    /// when it opens.
+    #[test]
+    fn an_imported_line_has_a_uid_of_its_own_and_no_binding() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("store.db");
+        let bound = |s: &Store| -> i64 {
+            s.conn
+                .query_row("SELECT COUNT(*) FROM sync_msg_uid", [], |r| r.get(0))
+                .unwrap()
+        };
+        let unnamed = |s: &Store| -> i64 {
+            s.conn
+                .query_row("SELECT COUNT(*) FROM messages WHERE uid IS NULL", [], |r| {
+                    r.get(0)
+                })
+                .unwrap()
+        };
+        let kept = {
+            let s = Store::open(&path).unwrap();
+            let session = crate::history_import::Session {
+                key: "claude:past".into(),
+                title: "Past session".into(),
+                at: 1,
+                lines: vec![
+                    crate::history_import::Line {
+                        role: "user",
+                        at: 1,
+                        text: "hello".into(),
+                    },
+                    crate::history_import::Line {
+                        role: "agent",
+                        at: 1,
+                        text: "hi".into(),
+                    },
+                ],
+                long_lines: 0,
+            };
+            assert!(s.import_session("claude", &session).unwrap());
+            assert_eq!((bound(&s), unnamed(&s)), (0, 0), "as imported");
+            let device = s.mem_device().unwrap();
+            assert!(s
+                .mem_ops_since(&device, 0)
+                .unwrap()
+                .iter()
+                .all(|o| o.kind != "msg"));
+            // As an older build left it: the lines with no uid and a binding each.
+            s.conn
+                .execute_batch(
+                    "DROP TRIGGER imported_sealed;
+                     INSERT INTO sync_msg_uid(msg_id,uid) SELECT id, uid FROM messages;
+                     UPDATE messages SET uid=NULL;",
+                )
+                .unwrap();
+            s.conn.execute_batch(IMPORTED_V43).unwrap();
+            let kept: Vec<String> = s
+                .conn
+                .prepare("SELECT uid FROM sync_msg_uid ORDER BY msg_id")
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            kept
+        };
+        let s = Store::open(&path).unwrap();
+        assert_eq!((bound(&s), unnamed(&s)), (0, 0), "after the open");
+        let now: Vec<String> = s
+            .conn
+            .prepare("SELECT uid FROM messages ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(now, kept, "each line keeps the uid it was bound");
+        assert!(
+            s.conn
+                .execute("UPDATE messages SET body='changed'", [])
+                .is_err(),
+            "the lines stay sealed"
+        );
+    }
+
     /// The row a "hand off again" writes (`context_handoff_again`, an agent row of its own kind) is a row like any
     /// other: it ends the reply streaming before it, which is folded and logged under its uid, it has a uid of its own,
     /// and a piece after it starts a new reply.
@@ -6623,7 +6884,7 @@ mod tests {
                 "what a reply is",
                 concat!("SELECT ", crate::memlayers::oplog::continues!("?1")).to_string(),
             ),
-            ("the binding trigger", trigger_when(&s, "messages_bind_uid")),
+            ("the binding trigger", trigger_when(&s, "messages_uid_bind")),
             ("reply_uid_of", REPLY_UID_OF.to_string()),
         ] {
             let p = plan(&s, &sql);

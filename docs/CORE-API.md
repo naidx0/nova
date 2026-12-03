@@ -4197,15 +4197,19 @@ The same chain carries the person's other state, each kind folded by its own rul
   person's message written while it streamed, another writer's piece) is folded before the log takes it, so the log
   carries each reply as the one message its live events said. A fold works even when search has already indexed the reply's first rows:
   it rewrites the entry that holds them (the one that starts at the newest text row at or before the reply's first),
-  and an error's entry in between stays as it was. An imported thread's messages never travel.
+  and an error's entry in between stays as it was. An imported thread's messages never travel: each has a uid of its
+  own from its import, names it here only and waits for nothing (an older build's imported lines take theirs, once, as
+  the store opens).
   A message's uid is bound when it is written (`sync_msg_uid`; a streamed reply's at its first row, carried onto the
   row it is folded into, and only within its own thread), so its live event carries it before the log takes it. A
   reply is one writer's pieces (one run and author) that follow each other in the thread: nothing holds a thread to one
   run, so when two stream into it at once (a turn sent while a Pilot answers in a group, two senders that both found it
   idle) their pieces interleave, and each stretch of one writer's pieces is a reply of its own, stamped, folded and
-  logged under its own uid. A piece that starts a stretch binds the reply's uid (decided again when its run or author
-  is written, in the same commit), and every reader takes a reply as a bound piece and the unbound pieces after it.
-  Pieces from before uids were bound are in no reply and are left as they were written.
+  logged under its own uid. A piece is an agent text row waiting for the log whose body is a text event; a whole
+  message (a plain body) is none, so a piece after it starts a reply and it keeps its own uid. A piece that starts a
+  stretch binds the reply's uid (decided again when its run or author is written, in the same commit), and every reader
+  takes a reply as a bound piece and the unbound pieces after it, and a reply as still streaming while every row after
+  it continues it. A store an older build left with a stretch's starting piece unbound binds it, once, as it opens.
   `Store::message_uid(id)` is the uid row `id` is or will be logged under (`Store::message_with_uid(uid)` the row back),
   `Store::reply_uid_of(id)` the uid of the streamed reply row `id` belongs to, `Store::reply_uid(thread)` the newest
   streamed reply's until it is logged.
@@ -4223,9 +4227,11 @@ The same chain carries the person's other state, each kind folded by its own rul
   copy's change relays the owner as it came, and an op from any other computer leaves the owner and its key as they
   were; a thread this computer owns stays its own). The owner is folded apart from the newest-wins state above, so a
   newer op that names none (a change on a copy that only guesses, an older build's) never hides an older one that does.
-  Until an op names one, a copy first seen in a `msg` op, or taken before thread state travelled, guesses its writer
-  (`guess`), and a guess never goes into an op: such a copy logs its changes with no `origin`. A store from before the
-  guess was kept marks, once, every owner no op names as a guess. `Store::thread_owner(id)` gives
+  A computer names itself owner only of a thread made on it: one first seen here in another computer's op (a `msg` op
+  or a `thread` op), or taken before thread state travelled, guesses that op's writer (`guess`) until an op names an
+  owner, and a guess never goes into an op: such a copy logs its changes with no `origin`. A store from before the
+  guess was kept marks, once, every owner no op names as a guess (marked done by `sync.owners`, so a stop midway runs
+  it again on the next open). `Store::thread_owner(id)` gives
   `{ device, project, key }`, `None` for a thread this computer owns. `key` is the owner's machine key (hex) as the
   device circle named `device` when the device sync first saw the copy (`Store::key_thread_owners`, after each round),
   kept while the owner stays that device; null until the circle names it. seq-shell's `run_route` reads it as

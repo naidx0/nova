@@ -743,3 +743,161 @@ fn an_owner_kept_before_guesses_were_marked_is_read_off_the_log_when_the_store_o
         "no op names it: a guess"
     );
 }
+
+/// A computer names itself owner only of a thread made on it. The PC is on an older build (it logs no thread state) when
+/// the Mac learns its thread from a message (a guess), and the person renames it there. A third computer first hears of
+/// the thread through that rename: it holds a guess too, never an owner of its own, so the pin made there names no owner.
+/// The PC then upgrades and its op names it, later in the log than the pin. Once every op is everywhere (also on two
+/// computers that join late, taking the chains in opposite orders, and through a rebuild), each one says the PC.
+#[test]
+fn a_thread_first_seen_in_another_computers_op_is_never_this_ones() {
+    let pc = Store::memory_db().unwrap();
+    let mac = Store::memory_db().unwrap();
+    let third = Store::memory_db().unwrap();
+    let pc_dev = pc.mem_device().unwrap();
+    let third_dev = third.mem_device().unwrap();
+    pc.conn
+        .execute_batch(
+            "DROP TRIGGER threads_sync_new; DROP TRIGGER threads_sync_changed; DROP TRIGGER threads_sync_gone;
+             DROP TABLE sync_threads_dirty;",
+        )
+        .unwrap();
+    let t = pc.create_thread("Fix the build", "claude", None).unwrap();
+    pc.add_message(t, "user", "text", "fix it").unwrap();
+    sync(&pc, &mac);
+    mac.rename_thread(titled(&mac, "Fix the build"), "Fix the CI build")
+        .unwrap();
+    sync(&mac, &third);
+    let owner =
+        |s: &Store, title: &str| s.thread_owner(titled(s, title)).unwrap().map(|o| o.device);
+    assert!(
+        owner(&third, "Fix the CI build").is_some(),
+        "a guess, never this computer's"
+    );
+    third
+        .set_thread_pinned(titled(&third, "Fix the CI build"), true)
+        .unwrap();
+    // The PC upgrades later, so its own op comes after the pin in the log (its clock is later).
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    pc.conn.execute_batch(super::THREADS_SCHEMA).unwrap();
+
+    let fourth = Store::memory_db().unwrap();
+    let fifth = Store::memory_db().unwrap();
+    let all = [&pc, &mac, &third, &fourth, &fifth];
+    for to in all {
+        for from in all {
+            if !std::ptr::eq(from, to) {
+                sync(from, to);
+            }
+        }
+    }
+    for to in all.iter().rev() {
+        for from in all.iter().rev() {
+            if !std::ptr::eq(*from, *to) {
+                sync(from, to);
+            }
+        }
+    }
+    assert_eq!(pc.thread_owner(t).unwrap(), None, "the PC's own");
+    for (name, s) in [
+        ("mac", &mac),
+        ("third", &third),
+        ("fourth", &fourth),
+        ("fifth", &fifth),
+    ] {
+        assert_eq!(
+            owner(s, "Fix the CI build"),
+            Some(pc_dev.clone()),
+            "{name}: the PC owns it"
+        );
+    }
+    for s in [&third, &fourth] {
+        crate::memlayers::oplog::rebuild(&s.conn).unwrap();
+        assert_eq!(
+            owner(s, "Fix the CI build"),
+            Some(pc_dev.clone()),
+            "and after a rebuild"
+        );
+    }
+    let named: Vec<serde_json::Value> = third
+        .mem_ops_since(&third_dev, 0)
+        .unwrap()
+        .iter()
+        .filter(|o| o.kind == "thread")
+        .map(|o| serde_json::from_str::<serde_json::Value>(&o.body).unwrap()["origin"].clone())
+        .collect();
+    assert!(
+        !named.contains(&serde_json::Value::String(third_dev.clone())),
+        "the third computer's ops never name it: {named:?}"
+    );
+}
+
+/// The pass that reads an older store's owners off its log runs until it has run, whatever stopped it on an earlier
+/// open (the app and the daemon open one file; a crash, or a busy store): it is marked done on its own, not taken as
+/// done because the column it came with is there.
+#[test]
+fn an_owner_pass_stopped_on_one_open_runs_on_the_next() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store.db");
+    let t = {
+        let s = Store::open(&path).unwrap();
+        s.conn
+            .execute(
+                "INSERT INTO threads(title,agent,created_at,updated_at) VALUES('Old notes','claude',1,1)",
+                [],
+            )
+            .unwrap();
+        let t = s.conn.last_insert_rowid();
+        s.conn
+            .execute_batch(&format!(
+                "INSERT INTO sync_thread_owner(id,device) VALUES({t},'{}');
+                 ALTER TABLE sync_thread_owner DROP COLUMN guess;
+                 DELETE FROM app_kv WHERE key='sync.owners';
+                 CREATE TRIGGER stop_the_pass BEFORE UPDATE ON sync_thread_owner
+                 BEGIN SELECT RAISE(ABORT, 'stopped'); END;",
+                "ab".repeat(16)
+            ))
+            .unwrap();
+        t
+    };
+    assert!(Store::open(&path).is_err(), "the pass is stopped");
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch("DROP TRIGGER stop_the_pass")
+        .unwrap();
+    let s = Store::open(&path).unwrap();
+    let guess: Option<i64> = s
+        .conn
+        .query_row(
+            "SELECT guess FROM sync_thread_owner WHERE id=?1",
+            [t],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        guess,
+        Some(1),
+        "the pass ran: no op names it, so it is a guess"
+    );
+}
+
+/// Whether this computer wrote a fact's source reads that note's own ops, found by the note's uid: a large log costs it
+/// nothing more.
+#[test]
+fn a_facts_writer_is_read_off_its_notes_own_ops() {
+    let s = Store::memory_db().unwrap();
+    let plan: Vec<String> = s
+        .conn
+        .prepare(&format!("EXPLAIN QUERY PLAN {}", super::SOURCE_FIRST))
+        .unwrap()
+        .query_map(rusqlite::params!["u", "s"], |r| r.get::<_, String>(3))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert!(
+        plan.iter()
+            .any(|p| p.contains("USING INDEX mem_ops_uid (uid=?)")),
+        "{plan:?}"
+    );
+    assert!(!plan.iter().any(|p| p.starts_with("SCAN")), "{plan:?}");
+}
