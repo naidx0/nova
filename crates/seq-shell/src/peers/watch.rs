@@ -273,6 +273,12 @@ pub const ENDED_KEEP_MS: i64 = 60_000;
 const KEPT_MAX: usize = 64;
 
 impl Runs {
+    /// Whether the run of `st` is kept already.
+    pub fn knows(&self, st: &Stamped) -> bool {
+        let run = st.run.as_deref().unwrap_or_default();
+        (self.runs.iter()).any(|r| r.thread == st.thread && r.s.run() == run)
+    }
+
     /// An event of a run as its pump stored and stamped it; `agent` names the thread's agent for a run first heard.
     pub fn take(&mut self, st: &Stamped, agent: impl FnOnce() -> String, at: i64) {
         let run = st.run.as_deref().unwrap_or_default();

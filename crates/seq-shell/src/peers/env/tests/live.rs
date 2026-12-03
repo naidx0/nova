@@ -708,3 +708,103 @@ async fn two_holds_on_one_thread_make_one_watch_and_each_word_comes_once() {
     })
     .await;
 }
+
+/// Waits until `env`'s channel made no pass for 100 ms (a wake asked for before has been answered).
+async fn quiet(env: &EnvHandle) {
+    let end = Instant::now() + WAIT;
+    loop {
+        let p = env.passes.load(SeqCst);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        if env.passes.load(SeqCst) == p {
+            return;
+        }
+        assert!(
+            Instant::now() < end,
+            "timed out: the channel never went quiet"
+        );
+    }
+}
+
+/// Twenty words of a turn, each sent once and a little apart (each its own event, not one batch of text); the turn's
+/// end is the caller's.
+async fn words(tx: &mpsc::Sender<AgentEvent>) {
+    for i in 0..20 {
+        tx.send(text(&format!("w{i} "))).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(3)).await;
+    }
+}
+
+/// What watching costs a run: with the node up and no other computer in the circle, a run's events wake no pass of
+/// the channel and look up no uid; with a computer in the circle and no thread of it watched, a run's words wake no
+/// pass either (at most one, the shell's own reread now and then), only its end does (the shell the other computer
+/// watches moved). Controls: a watcher of the thread here has its uids looked up; with a computer in the circle, the
+/// run's end wakes the channel.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_pays_for_watching_only_what_a_watcher_needs() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    (studio.peers.with_quiet(|m| m.go_online())).unwrap();
+    let (t, uid) = thread_on(&studio);
+    let there = start(&studio);
+    let live = engine(&studio, &there, t);
+    two_passes(&there).await;
+    quiet(&there).await;
+    let costs = || (there.passes.load(SeqCst), live.taps.lookups.load(SeqCst));
+
+    let was = costs();
+    let (tx, rx) = mpsc::channel(32);
+    let run = live.pump(t, "claude".into(), rx, |_| true, |_| {});
+    words(&tx).await;
+    tx.send(end()).await.unwrap();
+    drop(tx);
+    run.await.unwrap().unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let now = costs();
+    assert_eq!(
+        (now.0 - was.0, now.1 - was.1),
+        (0, 0),
+        "with no other computer, a run wakes no pass and looks up no uid"
+    );
+
+    let _w = live.taps.watch(t, Arc::new(|_| {}));
+    let was = costs();
+    let (tx, rx) = mpsc::channel(32);
+    let run = live.pump(t, "claude".into(), rx, |_| true, |_| {});
+    words(&tx).await;
+    tx.send(end()).await.unwrap();
+    drop(tx);
+    run.await.unwrap().unwrap();
+    assert!(
+        costs().1 > was.1,
+        "control: a watcher of the thread has its uids looked up"
+    );
+    drop(_w);
+
+    circle(&[&laptop, &studio]);
+    sync(&studio, &laptop);
+    let here = start(&laptop);
+    let lc = copy_of(&laptop, &uid);
+    until("the laptop reads the studio's shell", || {
+        there.wake.notify();
+        here.live_status(lc).is_some()
+    })
+    .await;
+    quiet(&there).await;
+    let was = costs();
+    let (tx, rx) = mpsc::channel(32);
+    let run = live.pump(t, "claude".into(), rx, |_| true, |_| {});
+    words(&tx).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let woke = there.passes.load(SeqCst) - was.0;
+    assert!(
+        woke <= 1,
+        "with no thread watched, a run's words wake no pass: {woke}"
+    );
+    tx.send(end()).await.unwrap();
+    drop(tx);
+    run.await.unwrap().unwrap();
+    until("control: the run's end wakes the channel", || {
+        there.passes.load(SeqCst) > was.0 + woke
+    })
+    .await;
+}

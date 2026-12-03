@@ -273,6 +273,8 @@ pub type Tap = Arc<dyn Fn(&Stamped) + Send + Sync>;
 pub struct Taps {
     by_thread: Mutex<HashMap<i64, Vec<(u64, Tap)>>>,
     next: AtomicU64,
+    /// Uids looked up for watchers: a run nobody watches looks up none.
+    pub lookups: AtomicU64,
 }
 
 /// One watcher's hold on a thread ([`Taps::watch`]): dropping it stops the watching.
@@ -317,6 +319,15 @@ impl Taps {
     /// does with each event it stores.
     pub fn tell(&self, thread: i64, ev: &AgentEvent, uid: Option<String>, run: Option<&str>) {
         tap_out(&self.of(thread), thread, ev, uid, run);
+    }
+
+    /// The uid of an event just stored (`f`, in the lock its write held), looked up only when it has watchers.
+    fn stamp(&self, watchers: &[Tap], f: impl FnOnce() -> Option<String>) -> Option<String> {
+        if watchers.is_empty() {
+            return None;
+        }
+        self.lookups.fetch_add(1, Ordering::Relaxed);
+        f()
     }
 
     fn unwatch(&self, thread: i64, id: u64) {
@@ -3806,6 +3817,7 @@ impl Live {
         by: &str,
         ev: &AgentEvent,
     ) -> Result<(), String> {
+        let watchers = self.taps.of(thread);
         let uid = match ev {
             AgentEvent::Error { .. } | AgentEvent::Paused { .. } => None,
             _ => {
@@ -3813,10 +3825,10 @@ impl Live {
                 let row = s
                     .keep_event_by(thread, ev, Some(by))
                     .map_err(|e| e.to_string())?;
-                stamp_of(&s, ev, row)
+                self.taps.stamp(&watchers, || stamp_of(&s, ev, row))
             }
         };
-        self.taps.tell(thread, ev, uid, Some(run));
+        tap_out(&watchers, thread, ev, uid, Some(run));
         Ok(())
     }
 
@@ -4856,10 +4868,12 @@ async fn pump_events_hiding_inner(
                             .add_text_events_as(thread_id, &agent, &deltas)
                             .map(|_| None),
                     }
-                    .map(|first| match first {
-                        _ if watchers.is_empty() => None,
-                        Some(row) => s.reply_uid_of(row).ok().flatten(),
-                        None => s.reply_uid(thread_id).ok().flatten(),
+                    .map(|first| {
+                        let t = taps.as_ref()?;
+                        t.stamp(&watchers, || match first {
+                            Some(row) => s.reply_uid_of(row).ok().flatten(),
+                            None => s.reply_uid(thread_id).ok().flatten(),
+                        })
                     })
                 };
                 let uid = match write {
@@ -5155,11 +5169,7 @@ fn process_live_event(
             }
         }
         // Stamped in the lock its write held.
-        if watchers.is_empty() {
-            None
-        } else {
-            stamp_of(&s, &ev, kept.ok().flatten())
-        }
+        taps.and_then(|t| t.stamp(&watchers, || stamp_of(&s, &ev, kept.ok().flatten())))
     };
     // Native continuation: a finished turn keeps its vendor session; a failed one drops it, so a session that
     // cannot be resumed is never tried twice. The sessions other seats set aside are theirs and stay.
@@ -21229,6 +21239,48 @@ for line in sys.stdin:
             "the run ends for the watcher: {heard:?}"
         );
         let _ = std::fs::remove_dir_all(&g.dir);
+    }
+
+    /// A Pilot answering in a coding thread nobody watches looks up no uid for what it keeps; watched, it looks them up
+    /// for its watcher, as a turn's pump does. Control: the watched reply is told under uids.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_group_pilots_reply_looks_up_uids_only_for_a_watcher() {
+        let lookups = |g: &GroupFake| {
+            g.live
+                .taps
+                .lookups
+                .load(std::sync::atomic::Ordering::Relaxed)
+        };
+        let reply = |g: &GroupFake| {
+            let (_, turn) = group_reply(g, "@Ada write the file");
+            async move {
+                tokio::time::timeout(std::time::Duration::from_secs(60), turn)
+                    .await
+                    .expect("the turn ended")
+                    .unwrap()
+                    .unwrap()
+            }
+        };
+        let alone = group_fake("group-unwatched", Mode::Skip, "claude");
+        reply(&alone).await;
+        assert_eq!(lookups(&alone), 0, "nobody watches: no uid is looked up");
+
+        let watched = group_fake("group-watched", Mode::Skip, "claude");
+        let heard: Arc<Mutex<Vec<Stamped>>> = Default::default();
+        let into = heard.clone();
+        let _tap = watched.live.taps.watch(
+            watched.thread,
+            Arc::new(move |s: &Stamped| into.lock().unwrap().push(s.clone())),
+        );
+        reply(&watched).await;
+        assert!(
+            (heard.lock().unwrap().iter()).any(|s| s.uid.is_some()),
+            "control: the watcher is told uids"
+        );
+        assert!(lookups(&watched) > 0, "a watcher's uids are looked up");
+        for g in [alone, watched] {
+            let _ = std::fs::remove_dir_all(&g.dir);
+        }
     }
 
     /// #568: a session's own server list (the init line's `mcp_servers`) lands on the account's `brought`

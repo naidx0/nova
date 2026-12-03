@@ -303,12 +303,16 @@ pub fn spawn(store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) -> Option<E
 /// This computer as watched: one stream per run going here, and each watcher's place in what it watches.
 #[derive(Default)]
 struct Hosting {
-    runs: Runs,
-    /// The every-thread tap's events, waiting for the thread to take them.
-    tapped: Arc<Mutex<Vec<Stamped>>>,
+    /// The runs going here so far, folded by the every-thread tap as their pumps store them.
+    runs: Arc<Mutex<Runs>>,
     /// A run moved in a way the shell may show (a status, a question).
     dirty: Arc<AtomicBool>,
+    /// The every-thread tap: only while another computer is in the circle (one computer pays nothing for watching).
     tap: Option<crate::live::Watch>,
+    /// A thread here is watched: each event of a run wakes the channel. Else only a run's boundary does, and only
+    /// while the shell is watched.
+    threads_fed: Arc<AtomicBool>,
+    shells_fed: Arc<AtomicBool>,
     shells: HashMap<(KeyId, u64), ShellFeed>,
     threads: HashMap<(KeyId, u64), ThreadFeed>,
     /// The shell as last read, and when.
@@ -469,13 +473,16 @@ impl Hosting {
             )),
             THREAD_WATCH => {
                 let uid = args["thread"].as_str().unwrap_or_default();
-                let s = store.lock().unwrap_or_else(|e| e.into_inner());
-                let page = envapi::thread_messages(&s, uid, args["after"].as_str())
-                    .map_err(|e| Refusal::new(e.code, e.message))?;
-                let thread = (s.thread_with_uid(uid).ok().flatten())
-                    .ok_or_else(|| Refusal::new("not_found", envapi::NO_THREAD))?;
-                self.threads
-                    .insert((from, id), ThreadFeed::new(thread, &self.runs, window, at));
+                let (page, thread) = {
+                    let s = store.lock().unwrap_or_else(|e| e.into_inner());
+                    let page = envapi::thread_messages(&s, uid, args["after"].as_str())
+                        .map_err(|e| Refusal::new(e.code, e.message))?;
+                    let thread = (s.thread_with_uid(uid).ok().flatten())
+                        .ok_or_else(|| Refusal::new("not_found", envapi::NO_THREAD))?;
+                    (page, thread)
+                };
+                let feed = ThreadFeed::new(thread, &lock(&self.runs), window, at);
+                self.threads.insert((from, id), feed);
                 Ok(serde_json::to_value(page).unwrap_or_default())
             }
             other => Err(Refusal::new(
@@ -487,7 +494,8 @@ impl Hosting {
 
     /// Send each watcher what is due.
     fn push(&mut self, ep: &mut Endpoint, t: &mut dyn Transport, at: i64) {
-        self.runs.tick(at);
+        let mut runs = lock(&self.runs);
+        runs.tick(at);
         let mut gone = vec![];
         for (&(to, id), feed) in self.shells.iter_mut() {
             if let Some(item) = feed.due(&self.shell, at) {
@@ -502,7 +510,7 @@ impl Hosting {
             self.shells.remove(&k);
         }
         for (&(to, id), feed) in self.threads.iter_mut() {
-            for item in feed.due(&self.runs, at) {
+            for item in feed.due(&runs, at) {
                 let sent = ep.push(t, to, id, serde_json::to_value(item).unwrap_or_default());
                 if sent == Err(seq_peer::transport::TransportError::Closed) {
                     gone.push((to, id));
@@ -516,14 +524,12 @@ impl Hosting {
 
     fn next_deadline(&self) -> Option<i64> {
         let changed = self.dirty.load(SeqCst);
+        let runs = lock(&self.runs);
         (self.shells.values())
             .filter_map(|f| f.next_deadline(changed))
-            .chain(
-                self.threads
-                    .values()
-                    .filter_map(|f| f.next_deadline(&self.runs)),
-            )
-            .chain(self.runs.next_deadline())
+            .chain(self.threads.values().filter_map(|f| f.next_deadline(&runs)))
+            // A batch waiting its window is due only for a watcher of a thread.
+            .chain(runs.next_deadline().filter(|_| !self.threads.is_empty()))
             .chain((!self.shells.is_empty()).then_some(self.shell_at + SHELL_EVERY_MS))
             .min()
     }
@@ -720,29 +726,17 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
         };
         let side = h.side.get();
         let at = now_ms();
-        if let (Some(side), None) = (side, host.tap.as_ref()) {
-            let (tapped, dirty, wake) = (host.tapped.clone(), host.dirty.clone(), h.wake.clone());
-            host.tap = Some(side.taps.watch_all(Arc::new(move |st: &Stamped| {
-                if is_boundary(&st.ev) {
-                    dirty.store(true, SeqCst);
-                }
-                (tapped.lock().unwrap_or_else(|e| e.into_inner())).push(st.clone());
-                wake.notify();
-            })));
-        }
-        for st in std::mem::take(&mut *host.tapped.lock().unwrap_or_else(|e| e.into_inner())) {
-            if circle.is_empty() {
-                continue;
+        // The runs here are kept for watchers only while another computer is in the circle: one computer pays
+        // nothing for watching (no tap, so no uid is looked up and no event wakes this thread).
+        match (side, host.tap.is_some(), circle.is_empty()) {
+            (Some(side), false, false) => {
+                host.tap = Some(side.taps.watch_all(tap(&host, &store, &h.wake)))
             }
-            let agent = || {
-                (store.lock().unwrap_or_else(|e| e.into_inner()))
-                    .thread(st.thread)
-                    .ok()
-                    .flatten()
-                    .map(|t| t.agent)
-                    .unwrap_or_default()
-            };
-            host.runs.take(&st, agent, at);
+            (_, true, true) => {
+                host.tap = None;
+                *lock(&host.runs) = Runs::default();
+            }
+            _ => {}
         }
         if let Some((g, t, w)) = fresh {
             // A network (re)started: questions and watches on the old one are lost.
@@ -887,6 +881,8 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
                 side.events.emit(LIVE_EVENT, json!({}));
             }
         }
+        (host.threads_fed).store(!host.threads.is_empty(), SeqCst);
+        (host.shells_fed).store(!host.shells.is_empty(), SeqCst);
         h.watched.store(host.threads.len() as u64, SeqCst);
         h.watches.store(ep.watches() as u64, SeqCst);
         h.dropped.store(ep.stats().dropped, SeqCst);
@@ -914,6 +910,39 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
         let busy = (!waiting.is_empty() || !view.starting.is_empty()).then_some(BUSY);
         h.wake.wait(seen, [next, busy].into_iter().flatten().min());
     }
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The every-thread tap: each event of a run here, as its pump stored it (no store lock held), folded into the runs
+/// kept for watchers. It wakes the channel for a thread watched, or for a boundary while the shell is watched.
+fn tap(host: &Hosting, store: &Arc<Mutex<Store>>, wake: &Wake) -> crate::live::Tap {
+    let (runs, dirty, wake, store) = (
+        host.runs.clone(),
+        host.dirty.clone(),
+        wake.clone(),
+        store.clone(),
+    );
+    let (threads_fed, shells_fed) = (host.threads_fed.clone(), host.shells_fed.clone());
+    Arc::new(move |st: &Stamped| {
+        let boundary = is_boundary(&st.ev);
+        if boundary {
+            dirty.store(true, SeqCst);
+        }
+        // A run first heard names its thread's agent, read with the runs not locked.
+        let known = lock(&runs).knows(st);
+        let agent = (!known).then(|| {
+            (lock(&store).thread(st.thread).ok().flatten())
+                .map(|t| t.agent)
+                .unwrap_or_default()
+        });
+        lock(&runs).take(st, || agent.unwrap_or_default(), now_ms());
+        if threads_fed.load(SeqCst) || (boundary && shells_fed.load(SeqCst)) {
+            wake.notify();
+        }
+    })
 }
 
 /// Each linked computer's link: direct (the same network or straight over the internet) or relayed.
