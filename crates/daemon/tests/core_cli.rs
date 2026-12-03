@@ -407,10 +407,21 @@ fn members_and_session_location_over_loopback() {
     json(&mut run(&[
         "members", "init", "proj", "--by", "ana", "--name", "Ana",
     ]));
-    let inv = json(&mut run(&[
-        "members", "invite", "proj", "kim", "--by", "ana", "--role", "member",
-    ]));
-    let code = inv["code"].as_str().unwrap().to_string();
+    // With no relay `seqd members invite` refuses (an_invite_without_a_relay_says_it_was_not_sent); the invite Kim
+    // accepts here is made on this one store, as a test may.
+    let code = {
+        let s = sequence_core::Store::open(d.join("sequence.db")).unwrap();
+        let role = sequence_core::members::Role::Member;
+        s.invite(
+            &sequence_core::members::Loopback::default(),
+            "proj",
+            "ana",
+            "kim",
+            role,
+        )
+        .unwrap()
+        .code
+    };
     let ok = json(&mut run(&[
         "members", "accept", &code, "--as", "kim", "--name", "Kim",
     ]));
@@ -595,21 +606,17 @@ fn workspaces_over_the_cli() {
         ),
         (Some("Acme"), Some("site"), Some("/src/site"))
     );
-    let inv = json(&mut run(&[
-        "workspaces",
-        "invite",
-        "acme-team",
-        "kim",
-        "--by",
-        "ana",
-    ]));
-    json(&mut run(&[
-        "members",
-        "accept",
-        inv["code"].as_str().unwrap(),
-        "--as",
-        "kim",
-    ]));
+    // The workspace invite is made on this one store (with no relay `seqd workspaces invite` refuses); Kim accepts
+    // it through the CLI.
+    let code = {
+        let s = sequence_core::Store::open(d.join("sequence.db")).unwrap();
+        let role = sequence_core::members::Role::Member;
+        let net = sequence_core::members::Loopback::default();
+        s.workspace_invite(&net, "acme-team", "ana", "kim", role)
+            .unwrap()
+            .code
+    };
+    json(&mut run(&["members", "accept", &code, "--as", "kim"]));
     assert_eq!(
         json(&mut run(&["members", "access", "site", "kim"]))["role"],
         "member"
@@ -657,4 +664,44 @@ fn version_answers_without_a_store() {
         !d.join("sequence.db").exists(),
         "no store is made to print a version"
     );
+}
+
+/// An invite with no `--relay` never left this computer: `seqd members invite` and `seqd workspaces invite` refuse with
+/// `not_sent` (reason `no_relay`) and the app's own sentence, and make no invite.
+#[test]
+fn an_invite_without_a_relay_says_it_was_not_sent() {
+    let d = std::env::temp_dir().join(format!("seqd-norelay-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let data = d.to_string_lossy().to_string();
+    let run = |a: &[&str]| {
+        let mut c = seqd();
+        c.env_remove("SEQUENCE_DB").args(a).args(["--data", &data]);
+        c
+    };
+    json(&mut run(&["members", "init", "proj", "--by", "ana"]));
+    json(&mut run(&["workspaces", "create", "Acme", "--by", "ana"]));
+    for (cmd, scope) in [
+        (["members", "invite", "proj", "kim", "--by", "ana"], "proj"),
+        (
+            ["workspaces", "invite", "acme", "kim", "--by", "ana"],
+            "workspace:acme",
+        ),
+    ] {
+        let o = run(&cmd).output().unwrap();
+        assert_eq!(o.status.code(), Some(1), "{cmd:?} exits 1");
+        let e: Value = serde_json::from_slice(&o.stdout).unwrap();
+        assert_eq!(e["error"]["code"], "not_sent", "{cmd:?}: {e}");
+        assert_eq!(e["error"]["detail"]["reason"], "no_relay", "{cmd:?}: {e}");
+        assert_eq!(
+            e["error"]["message"],
+            sequence_core::members::NO_RELAY_SENTENCE,
+            "{cmd:?} says the app's sentence"
+        );
+        let s = sequence_core::Store::open(d.join("sequence.db")).unwrap();
+        assert!(
+            s.invites(scope).unwrap().is_empty(),
+            "{cmd:?} made no invite"
+        );
+    }
 }
