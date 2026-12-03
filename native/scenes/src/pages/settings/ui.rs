@@ -127,6 +127,7 @@ pub fn brand(name: &str, size: f32, cx: &App) -> AnyElement {
         "calendar" => glyph("calendar", "clock"),
         "slack" | "discord" => "message-square",
         "linear" => "layers",
+        "web-search" => "globe",
         "figma" => "layout",
         "vercel" => "arrow-up",
         "drive" => "folder",

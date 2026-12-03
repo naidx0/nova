@@ -27,7 +27,7 @@ impl cx::Secrets for In<'_> {
     }
 }
 
-/// Firecrawl's authorization server as its public metadata describes it: the resource on mcp.firecrawl.dev, the issuer
+/// Firecrawl's authorization server as its public metadata described it on 2026-12-03: the resource on mcp.firecrawl.dev, the issuer
 /// and every endpoint on www.firecrawl.dev, S256, no client secret. Every request is recorded.
 #[derive(Default)]
 struct Firecrawl {
@@ -39,12 +39,13 @@ impl mcp::Fetch for Firecrawl {
         Ok(match url {
             "https://mcp.firecrawl.dev/.well-known/oauth-protected-resource/v2/mcp-oauth" => {
                 json!({"resource": cx::WEB_SEARCH_URL, "authorization_servers": [AS],
-                    "scopes_supported": ["mcp:tools", "offline_access"]})
+                    "scopes_supported": ["firecrawl:global"]})
             }
             "https://www.firecrawl.dev/.well-known/oauth-authorization-server" => json!({"issuer": AS,
-                "authorization_endpoint": format!("{AS}/oauth/authorize"), "token_endpoint": format!("{AS}/oauth/token"),
-                "registration_endpoint": format!("{AS}/oauth/register"), "code_challenge_methods_supported": ["S256"],
-                "token_endpoint_auth_methods_supported": ["none"]}),
+                "authorization_endpoint": format!("{AS}/api/oauth/authorize"), "token_endpoint": format!("{AS}/api/oauth/token"),
+                "registration_endpoint": format!("{AS}/api/oauth/register"), "code_challenge_methods_supported": ["S256"],
+                "token_endpoint_auth_methods_supported": ["none"], "scopes_supported": ["firecrawl:global", "offline_access"],
+                "grant_types_supported": ["authorization_code", "refresh_token"]}),
             _ => return Err(mcp::Failed::Status("404".into())),
         }
         .to_string())
@@ -158,7 +159,10 @@ fn sign_in_discovers_registers_trades_and_refreshes_and_the_token_is_the_header(
     let store = Mutex::new(s);
     let f = Firecrawl::default();
     let open = |url: &str| {
-        assert!(url.starts_with(&format!("{AS}/oauth/authorize?")), "{url}");
+        assert!(
+            url.starts_with(&format!("{AS}/api/oauth/authorize?")),
+            "{url}"
+        );
         assert!(
             url.contains("code_challenge_method=S256") && url.contains("client_id=fc-client"),
             "{url}"
@@ -185,12 +189,12 @@ fn sign_in_discovers_registers_trades_and_refreshes_and_the_token_is_the_header(
     );
     assert!(
         seen.iter()
-            .any(|x| x.starts_with(&format!("POSTJ {AS}/oauth/register"))),
+            .any(|x| x.starts_with(&format!("POSTJ {AS}/api/oauth/register"))),
         "registered: {seen:?}"
     );
     let trade = seen
         .iter()
-        .find(|x| x.starts_with(&format!("POST {AS}/oauth/token")))
+        .find(|x| x.starts_with(&format!("POST {AS}/api/oauth/token")))
         .expect("traded");
     assert!(
         trade.contains("grant_type=authorization_code") && trade.contains("code_verifier="),

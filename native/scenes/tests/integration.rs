@@ -153,6 +153,8 @@ mod route_history;
 mod row_hover;
 #[path = "search_fields.rs"]
 mod search_fields;
+#[path = "web_search_row.rs"]
+mod web_search_row;
 #[path = "settings_account.rs"]
 mod settings_account;
 #[path = "settings_memory_stored.rs"]

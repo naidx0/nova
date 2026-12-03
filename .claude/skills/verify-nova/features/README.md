@@ -57,6 +57,7 @@ state, commands and proof. Each feature has a script in `../scripts/` that runs 
   Script: `scripts/tools.txt`. Runs end to end on Windows.
   Gmail into memory (add the fake Gmail server, Import, Memory's Requests) is in the same file. Script:
   `scripts/gmail-import.txt`. Runs end to end on Windows.
+  The Web search row is in the same file. Script: `scripts/web-search.txt`.
 - [Linked computers](./computers.md) covers Settings > Devices: this computer, linked ones, and Add a computer.
   Script: `scripts/computers.txt`. Runs end to end on Windows.
 - [New thread](./new-thread.md) covers Settings > Chats' default model, New, and the short name a thread gets.

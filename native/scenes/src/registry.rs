@@ -3015,6 +3015,47 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
+    // Web search (Firecrawl) connected, by browser sign-in or by a pasted key (the row draws the two alike).
+    Scene {
+        id: "614wc",
+        name: "settings-tools-web-search",
+        route: || {
+            crate::pages::settings::tools::stage_row(nova_data::sequence_core::connectors::WEB_SEARCH, nova_data::seq_shell::connectors::ToolState::Connected, None);
+            Route::SettingsPage("tools".into())
+        },
+        width: WINDOW_W,
+        height: 964.0,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
+    // Web search connected and waiting for its browser sign-in: Sign in, a key under Advanced, the cost still said.
+    Scene {
+        id: "614ws",
+        name: "settings-tools-web-search-sign-in",
+        route: || {
+            crate::pages::settings::tools::stage_sign_in(nova_data::sequence_core::connectors::WEB_SEARCH, None);
+            Route::SettingsPage("tools".into())
+        },
+        width: WINDOW_W,
+        height: 964.0,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
+    // Web search after a search ran out of the month's free credits: the row says so in Nova's words.
+    Scene {
+        id: "614wx",
+        name: "settings-tools-web-search-spent",
+        route: || {
+            use nova_data::sequence_core::connectors as cx;
+            let why = cx::limit_words(cx::Limit::Credits).to_string();
+            crate::pages::settings::tools::stage_row(cx::WEB_SEARCH, nova_data::seq_shell::connectors::ToolState::Broken, Some(why));
+            Route::SettingsPage("tools".into())
+        },
+        width: WINDOW_W,
+        height: 964.0,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
     // #720: an HTTP connector's own sign-in on its Tools row (Linear's; Slack comes through the person's agent, R2): waiting for it, the browser out at the sign-in host, and
     // the server's words when it refused.
     Scene {

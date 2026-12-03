@@ -9,6 +9,7 @@ computer use), Connectors (MCP servers and accounts such as GitHub), and the but
 - `tools-add-server` opens the add-a-server card from Add.
 - `tools-builtin` shows the built-in browser and computer use, each with its own settings.
 - `tools-grant` shows what a connected account lets the agents do, and disconnects it.
+- `tools-web-search` shows the Web search row (Firecrawl): its line, and the cost said under it until it is connected.
 
 ## How to get to it (user POV)
 
@@ -33,6 +34,11 @@ Preconditions:
   command `fake-gmail-mcp` (on every run's PATH: `tests/fixtures/fake-mcp/gmail.mjs`, a made-up mailbox), then Import's
   From Gmail card: Clients and Last 30 days count 4 mails, Import adds 4 unverified notes from Gmail, and Memory's
   Requests shows one row: You, Imported, 4 notes, Gmail. Exit 0, 13 shots.
+- **Web search.** `run .claude/skills/verify-nova/scripts/web-search.txt --run ws-1`: the search field narrows Tools
+  to Web search ("Pilots search and read the web with Firecrawl.", Connect) with its cost line under it ("A search can
+  cost more than 2 of its free credits."). Exit 0, two shots. Connected, waiting for a sign-in and out of credits are
+  scenes `614wc`, `614ws` and `614wx`; the allowlist, the key address and the credit words are proved by the tests in
+  `crates/core/tests/web_search.rs` and `crates/seq-shell/src/connectors_web_search_tests.rs`.
 
 ## Gotchas
 
@@ -46,3 +52,6 @@ Preconditions:
   three filters.
 - Slack, Gmail and Drive connect through the person's own agent, not a token Nova holds.
 - Secrets typed into the card go to the run's `test-only-vault`, never the OS store; still type made-up values only.
+- Connect on Web search (and on any catalogue row that signs in over HTTP) starts its real sign-in at once, even on a
+  debug profile: never click it in a run. A turn that searches through the row needs its address pointed at a loopback
+  fake, which the app does not offer.
