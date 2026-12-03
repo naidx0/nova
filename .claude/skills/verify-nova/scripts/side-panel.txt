@@ -1,8 +1,8 @@
 # side-panel: a coding thread's side panel keeps all its items at rest, one plain line each in three groups (where it
 # runs, what the run did, its meters with usage last) with no card; the pointer or the keyboard in it brings in the
 # card (the hovered row lit, More last) and nothing moves; the token count shows only on Context's bar; minimised,
-# or in a window too narrow for the rows, it is a column of icons in the same groups whose hover opens the same card.
-# Light and dark.
+# or in a window too narrow for the rows, it is a column of icons in the same groups whose hover opens the same card
+# beside it, every icon in sight, and an icon's press with the card open does what its row does. Light and dark.
 # Seed: a signed-in Claude and a new thread in its folder, run once so the panel has a run, a context and usage.
 # The driver draws no frame between steps: after a hover, click or key, a throwaway shot draws one, and the real shot
 # after it shows the landed state. The keyboard's lift starts a frame after the focus, so it takes two.
@@ -70,11 +70,33 @@ wait 300
 shot throwaway
 wait 300
 shot 08-narrow-light
+# The column's card stands beside it; Context's icon, pressed with the card open, opens the run card.
+hover side-rail-changes
+wait 300
+shot throwaway
+wait 300
+shot 08b-narrow-card-light
+click side-rail-context
+wait obs-card
+wait 300
+shot throwaway
+wait 300
+shot 08c-narrow-icon-press-light
+click obs-minimize
+hover nav-slot-0
+wait 300
 window 720 480
 wait 300
 shot throwaway
 wait 300
 shot 09-smallest-light
+hover side-rail-changes
+wait 300
+shot throwaway
+wait 300
+shot 09b-smallest-card-light
+hover nav-slot-0
+wait 300
 window 1404 864
 wait side-list-context
 theme dark
@@ -121,9 +143,21 @@ wait 300
 shot throwaway
 wait 300
 shot 16-narrow-dark
+hover side-rail-changes
+wait 300
+shot throwaway
+wait 300
+shot 16b-narrow-card-dark
+hover nav-slot-0
+wait 300
 window 720 480
 wait 300
 shot throwaway
 wait 300
 shot 17-smallest-dark
+hover side-rail-changes
+wait 300
+shot throwaway
+wait 300
+shot 17b-smallest-card-dark
 quit
