@@ -319,6 +319,9 @@ Decided at the send, never when the picker moves; there is no handoff button.
   failed ("The app closed before the thread reached Gemini CLI."): its text was never built, so nothing is sent twice;
   the next send builds a new one. A turn still opening its agent keeps its own. A delivered handoff restarts the
   thread's context meter (`thread_context` is `null` until the new session reports).
+- Send again on a failed handoff sends the person's message once more as a new send, on whatever the picker points at
+  then, which writes its own rows. Once that send has started, one `context_handoff_again` row names the failed run:
+  the thread draws that divider and the message copy right after it (with its turn's error cards) no more.
 
 ```jsonc
 // kind "context_handoff", role "agent": before the person's message; state "pending", or "failed" with a reason
@@ -328,6 +331,8 @@ Decided at the send, never when the picker moves; there is no handoff button.
 {"type":"context_handoff_state","run":"t12-gemini-4f1c-1-7","state":"failed","reason":"The app closed before the thread reached Gemini CLI."}
 // kind "model_change": the same seat on another model or effort
 {"type":"model_change","from":{"agent":"claude","model":"opus"},"to":{"agent":"claude","model":"sonnet","effort":"high"}}
+// kind "context_handoff_again": the failed handoff of this run was sent again; its divider and message copy are not drawn
+{"type":"context_handoff_again","run":"t12-gemini-4f1c-1-7"}
 // Api::handoff_preview: what the next send on a pick would do, nothing written
 {"next":"same"}
 {"next":"model_change","from":{"agent":"claude","model":"opus"},"to":{"agent":"claude","model":"sonnet"}}

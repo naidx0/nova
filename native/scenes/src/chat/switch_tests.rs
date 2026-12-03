@@ -375,3 +375,104 @@ fn a_thread_from_new_on_another_model_draws_model_changed_at_the_send(cx: &mut T
     assert_eq!(stored.len(), 1, "{stored:?}");
     assert_eq!((stored[0].handed.is_none(), stored[0].names()), (true, ("Opus 5.5".into(), "Sonnet 5.5".into())));
 }
+
+/// How many of the person's messages in `items` read `text`.
+fn asks(items: &[Item], text: &str) -> usize {
+    items
+        .iter()
+        .filter(|i| match i {
+            Item::Message { who: data::Who::Person { .. }, body, .. } => body.iter().map(|s| match s { data::Span::Text(t) => t.to_string(), data::Span::Mention { name, .. } => format!("@{name}") }).collect::<String>() == text,
+            _ => false,
+        })
+        .count()
+}
+
+/// The picker on Codex's `model`: a thread from New moves its chat's agent `member`, an older thread switches its own.
+fn pick(view: &gpui::Entity<ThreadView>, member: &str, name: &str, model: &str, cx: &mut VisualTestContext) {
+    let api = cx.update(|_, cx| nova_data::api(cx).unwrap());
+    view.update(cx, |v, cx| {
+        let ids = Some(("codex".into(), model.into()));
+        let chat = v.real_thread().is_some_and(|id| super::real::group_for_thread(&api, id).is_some());
+        if chat {
+            v.set_agent_model(member, name, ids, 0, cx);
+        } else {
+            v.real_switch(name, ids, 0, cx);
+        }
+    });
+}
+
+/// A thread on Claude, then a handoff to Codex that fails (Codex cannot start): its divider says so and offers Send
+/// again. Returns the divider's place.
+fn failed_to_codex(view: &gpui::Entity<ThreadView>, id: i64, cx: &mut VisualTestContext) -> usize {
+    send(view, "Fix the failing alpha test", cx);
+    idle(view, id, cx);
+    std::env::set_var("FAKE_DIE_ON", "initialize");
+    pick(view, "claude", "GPT-6.1 Sol", "gpt-6.1-sol", cx);
+    send(view, "Explain the bravo settings", cx);
+    idle(view, id, cx);
+    std::env::remove_var("FAKE_DIE_ON");
+    let (ix, s) = dividers(view, cx).last().cloned().expect("the handoff's divider");
+    assert_eq!((handed(&s).state, handed(&s).reason.as_deref()), (State::Failed, Some("Codex could not start.")));
+    settle(cx);
+    assert!(at(cx, format!("switch-again-{ix}")).is_some(), "Send again is offered");
+    ix
+}
+
+/// Send again on a failed handoff sends the person's message once more, to the model the picker points at now: the thread
+/// then shows the message once under one divider naming that model, live and reopened.
+#[gpui::test]
+fn send_again_shows_the_message_once_under_one_divider_naming_the_pick(cx: &mut TestAppContext) {
+    send_again(cx, true);
+}
+
+/// The same in a thread from before chats, whose sends are its own turns.
+#[gpui::test]
+fn send_again_in_an_older_thread_shows_the_message_once_under_one_divider(cx: &mut TestAppContext) {
+    send_again(cx, false);
+}
+
+fn send_again(cx: &mut TestAppContext, chat: bool) {
+    let (view, cx, id, _dir) = opened(cx, chat, if chat { "chat-handoff-again" } else { "chat-handoff-again-own" });
+    let ix = failed_to_codex(&view, id, cx);
+    // The picker moves to another Codex model before the person presses Send again.
+    pick(&view, "codex", "GPT-6 Luna", "gpt-6-luna", cx);
+    settle(cx);
+    let again = at(cx, format!("switch-again-{ix}")).expect("Send again");
+    cx.simulate_click(again.center(), Modifiers::none());
+    idle(&view, id, cx);
+    let check = |items: &[Item], when: &str| {
+        let rows: Vec<Switch> = items.iter().filter_map(|i| match i { Item::Switch(s) => Some(s.clone()), _ => None }).collect();
+        assert_eq!(rows.len(), 1, "{when}: one divider: {rows:?}");
+        assert_eq!((rows[0].names().1.as_ref(), handed(&rows[0]).state), ("GPT-6 Luna", State::Delivered), "{when}: {rows:?}");
+        assert_eq!(asks(items, "Explain the bravo settings"), 1, "{when}: the message once: {items:#?}");
+    };
+    check(&view.read_with(cx, |v, _| v.model.items.clone()), "live");
+    let reopened = cx.update(|_, cx| data::source(cx).thread(&crate::real::thread_key(id)));
+    check(&reopened.items, "reopened");
+}
+
+/// Send again when the send cannot start (no agent on this computer can answer now): the divider stays failed with its
+/// message and Send again, and nothing is stored.
+#[gpui::test]
+fn send_again_that_cannot_send_leaves_the_divider_failed(cx: &mut TestAppContext) {
+    let (view, cx, id, _dir) = opened(cx, true, "chat-handoff-again-refused");
+    let ix = failed_to_codex(&view, id, cx);
+    let api = cx.update(|_, cx| nova_data::api(cx).unwrap());
+    let rows = api.store.lock().unwrap().messages(id, 0, 500).unwrap().len();
+    cx.update(|_, cx| {
+        let clis = crate::pages::settings::clis::clis(cx).expect("the agent programs");
+        clis.update(cx, |c, _| {
+            c.list.clear();
+            c.checking = false;
+            c.checked = true;
+        });
+    });
+    view.update(cx, |v, cx| v.send_switch_again(ix, cx));
+    settle(cx);
+    let (at_ix, s) = dividers(&view, cx).last().cloned().expect("the divider");
+    assert_eq!((at_ix, handed(&s).state), (ix, State::Failed), "still failed, where it was");
+    assert_eq!(asks(&view.read_with(cx, |v, _| v.model.items.clone()), "Explain the bravo settings"), 1, "its message stays");
+    assert!(at(cx, format!("switch-again-{ix}")).is_some(), "Send again is still offered");
+    assert!(view.read_with(cx, |v, _| v.switch_live.is_none()), "no divider waits");
+    assert_eq!(api.store.lock().unwrap().messages(id, 0, 500).unwrap().len(), rows, "nothing stored");
+}

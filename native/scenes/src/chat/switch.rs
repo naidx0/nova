@@ -126,6 +126,28 @@ pub fn settle(items: &mut [Item], v: &Value) {
     }
 }
 
+/// A `context_handoff_again` row: the person sent the failed handoff of its run again, so that divider and the message
+/// it came with give their place to the new send's own.
+pub fn again(items: &mut Vec<Item>, v: &Value) {
+    let run = v["run"].as_str().unwrap_or_default();
+    let found = items.iter().rposition(|i| matches!(i, Item::Switch(Switch { handed: Some(h), .. }) if h.run.as_ref() == run));
+    if let Some(k) = found {
+        take_attempt(items, k);
+    }
+}
+
+/// Takes out the divider at `k`, the person's message right after it and that turn's error cards, in order.
+fn take_attempt(items: &mut Vec<Item>, k: usize) -> Vec<Item> {
+    let mut out = vec![items.remove(k)];
+    if matches!(items.get(k), Some(Item::Bubble { .. } | Item::Message { who: Who::Person { .. }, .. })) {
+        out.push(items.remove(k));
+        while matches!(items.get(k), Some(Item::Message { error: Some(_), body, work: None, products, .. }) if body.is_empty() && products.is_empty()) {
+            out.push(items.remove(k));
+        }
+    }
+    out
+}
+
 /// Turn numbers as words: "2", "2 and 4", "2 to 5", "1, 3 and 6 to 9".
 fn turn_list(n: &[usize]) -> String {
     let mut runs: Vec<(usize, usize)> = vec![];
@@ -467,20 +489,43 @@ impl ThreadView {
         cx.notify();
     }
 
-    /// Send again from a failed divider: the person's message once more, on the agent the picker points at; the divider
-    /// takes the new attempt's state.
+    /// Send again from a failed divider: the person's message once more, as a new send on what the picker points at now.
+    /// That send draws its own divider and message in place of the failed pair, and a stored row hides the pair on reopen
+    /// too; a send that cannot start leaves the pair as it was.
     pub fn send_switch_again(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if self.running() || self.model.real.is_none() {
+        let (Some(api), Some(id)) = (nova_data::api(cx), self.real_thread()) else { return };
+        let Some(Item::Switch(Switch { handed: Some(h), .. })) = self.model.items.get(ix) else { return };
+        if self.running() || h.state != State::Failed {
             return;
         }
-        let since = self.real_thread().zip(nova_data::api(cx)).and_then(|(id, api)| super::real::ui_read(&api, |st| st.messages(id, 0, 1).ok())).and_then(|m| m.last().map(|m| m.id)).unwrap_or(0);
-        if let Some(Item::Switch(Switch { handed: Some(h), .. })) = self.model.items.get_mut(ix) {
-            h.state = State::Pending;
-            h.reason = None;
-            self.switch_live = Some((ix, since));
-            self.list.splice(ix..ix + 1, 1);
+        let run = h.run.to_string();
+        // The message exactly as typed: the person's first after the failed handoff's row.
+        let text = super::real::ui_read(&api, |s| {
+            let at = s.context_handoffs(id).ok()?.into_iter().rfind(|r| r.run == run)?.msg_id;
+            s.messages(id, at, 20).ok()?.into_iter().find(|m| m.role == "user" && m.kind == "text").map(|m| m.body)
+        });
+        let Some(text) = text else { return };
+        let draft = self.composer.read(cx).text(cx);
+        let taken = take_attempt(&mut self.model.items, ix);
+        let left = self.model.items.len();
+        self.real_send(text, vec![], cx);
+        if self.model.items.len() > left {
+            // Kept items went out of the list: the turn's end reads the whole thread again, not only its new rows.
+            if let Some(r) = self.model.real.as_mut() {
+                r.drawn = None;
+            }
+            if let Err(e) = api.store.lock().map_err(|e| e.to_string()).and_then(|s| s.context_handoff_again(id, &run).map_err(|e| e.to_string())) {
+                crate::pages::home::backend::fail(e, cx);
+            }
+        } else {
+            // Refused before it posted anything (it said why): the failed pair goes back, and the box keeps the draft.
+            for (n, item) in taken.into_iter().enumerate() {
+                self.model.items.insert(ix + n, item);
+            }
+            self.composer.update(cx, |c, cx| c.set_text(&draft, cx));
+            self.list.reset(self.model.items.len());
         }
-        self.real_retry(cx);
+        cx.notify();
     }
 }
 
