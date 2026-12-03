@@ -38,6 +38,15 @@ try:
 except ImportError:  # copied alone into a test's own folder, without the helper: no shot mode there
     class fake_shot:
         on = staticmethod(lambda: False)
+def modes(res):
+    """FAKE_ACP_MODES: the session's answer lists its modes by name and says the current one ("code", or the variable's
+    own value when it names one of them), as ACP's session/new and session/load do."""
+    if os.environ.get("FAKE_ACP_MODES"):
+        cur = os.environ["FAKE_ACP_MODES"] if os.environ["FAKE_ACP_MODES"] in ("ask", "code", "architect") else "code"
+        res["modes"] = {"currentModeId": cur, "availableModes": [
+            {"id": "ask", "name": "Ask"}, {"id": "code", "name": "Code"}, {"id": "architect", "name": "Architect"}]}
+    return res
+
 def out(o): o["jsonrpc"] = "2.0"; sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
 def chunk(sid, text): out({"method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}})
 def update(sid, u): out({"method": "session/update", "params": {"sessionId": sid, "update": u}})
@@ -70,7 +79,7 @@ while True:
         if p.get("sessionId", "").startswith("expired"):
             out({"id": i, "error": {"code": -32002, "message": "session not found"}})
         else:
-            out({"id": i, "result": {}})
+            out({"id": i, "result": modes({})})
     elif meth in ("session/new", "session/fork"):
         reject_file = os.path.join(os.environ.get("GEMINI_HOME", ""), ".reject-acp-session")
         if meth == "session/new" and (os.environ.get("FAKE_ACP_AUTH_REQUIRED") or os.environ.get("FAKE_ACP_REJECT_SESSION") or os.path.exists(reject_file)):
@@ -88,7 +97,7 @@ while True:
                 {"id": "reasoning", "name": "Thinking", "type": "select", "category": "thought_level", "currentValue": "medium",
                  "options": [{"value": "low", "name": "Low"}, {"value": "medium", "name": "Medium"}, {"value": "high", "name": "High"}]},
                 {"id": "yolo", "name": "Yolo", "type": "boolean", "currentValue": False}]
-        out({"id": i, "result": res})
+        out({"id": i, "result": modes(res)})
     elif meth == "session/set_config_option":
         # record the ask and answer with the option's new current value (the wire's updated set)
         if os.environ.get("FAKE_ACP_SET"):

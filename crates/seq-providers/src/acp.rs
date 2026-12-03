@@ -667,6 +667,8 @@ pub struct Mapper {
     outputs: HashMap<String, String>,
     /// The calls that are commands: of kind `execute`, or showing a terminal.
     commands: std::collections::HashSet<String>,
+    /// The session's modes by id, with the name its answer listed them by.
+    modes: HashMap<String, String>,
 }
 
 /// One file a call changed, as its edit step says it.
@@ -703,6 +705,27 @@ impl FileEdit {
 }
 
 impl Mapper {
+    /// The session's answer listed its modes: they name the later updates, and its current one is the first `mode`.
+    pub fn start_mode(
+        &mut self,
+        state: &agent_client_protocol::schema::v1::SessionModeState,
+    ) -> AgentEvent {
+        self.modes = state
+            .available_modes
+            .iter()
+            .map(|m| (m.id.to_string(), m.name.clone()))
+            .collect();
+        self.mode(state.current_mode_id.to_string())
+    }
+
+    /// The `mode` event for `id`, named when the session listed it.
+    fn mode(&self, id: String) -> AgentEvent {
+        AgentEvent::Mode {
+            name: self.modes.get(&id).cloned(),
+            mode: id,
+        }
+    }
+
     /// What an earlier tool-call notification established for `id`: ACP permission requests often repeat only the
     /// title and kind, so the ask is judged on the call's real input rather than `null`.
     fn recall(&self, id: &str) -> (Option<String>, Option<serde_json::Value>) {
@@ -722,9 +745,7 @@ impl Mapper {
             SessionUpdate::AvailableCommandsUpdate(c) => vec![AgentEvent::Commands {
                 commands: c.available_commands.iter().map(agent_command).collect(),
             }],
-            SessionUpdate::CurrentModeUpdate(m) => vec![AgentEvent::Mode {
-                mode: m.current_mode_id.to_string(),
-            }],
+            SessionUpdate::CurrentModeUpdate(m) => vec![self.mode(m.current_mode_id.to_string())],
             SessionUpdate::ConfigOptionUpdate(c) => config_events(session, &c.config_options),
             SessionUpdate::ToolCall(_) | SessionUpdate::ToolCallUpdate(_) => self.tool_events(u),
             _ => self.map(u).into_iter().collect(),
@@ -1093,10 +1114,18 @@ fn config_events(session: &str, options: &[SessionConfigOption]) -> Vec<AgentEve
     let mode = options
         .iter()
         .find(|o| o.category == Some(SessionConfigOptionCategory::Mode))
-        .and_then(current);
-    if let Some(mode) = mode {
+        .and_then(|o| {
+            let v = current(o)?;
+            let name = select_options(o)
+                .into_iter()
+                .find(|x| x.value == v)
+                .map(|x| x.name.clone());
+            Some((v, name))
+        });
+    if let Some((mode, name)) = mode {
         out.push(AgentEvent::Mode {
             mode: mode.to_string(),
+            name,
         });
     }
     out
@@ -1379,6 +1408,7 @@ impl AcpSession {
         let (ecounter, eanswers, eatx) = (counter.clone(), answers.clone(), tx.clone());
         let mapper = Arc::new(Mutex::new(Mapper::default()));
         let permission_mapper = mapper.clone();
+        let start_mapper = mapper.clone();
         let own = Mutex::new(OwnServers::new(
             spec.mcp_servers.iter().map(|m| m.name.clone()),
         ));
@@ -1572,7 +1602,11 @@ impl AcpSession {
                                     .block_task()
                                     .await
                                     .map(|r| {
-                                        (SessionId::new(id), r.config_options.unwrap_or_default())
+                                        (
+                                            SessionId::new(id),
+                                            r.config_options.unwrap_or_default(),
+                                            r.modes,
+                                        )
                                     }),
                                 None => conn
                                     .send_request(
@@ -1580,12 +1614,18 @@ impl AcpSession {
                                     )
                                     .block_task()
                                     .await
-                                    .map(|s| (s.session_id, s.config_options.unwrap_or_default())),
+                                    .map(|s| {
+                                        (
+                                            s.session_id,
+                                            s.config_options.unwrap_or_default(),
+                                            s.modes,
+                                        )
+                                    }),
                             }
                         }
                         Err(e) => Err(e),
                     };
-                    let (mut session, options) = match new {
+                    let (mut session, options, modes) = match new {
                         Ok(s) => {
                             note_auth(&auth_program, &auth_account, false);
                             s
@@ -1613,6 +1653,10 @@ impl AcpSession {
                             model,
                         })
                         .await;
+                    if let Some(m) = modes {
+                        let ev = start_mapper.lock().unwrap().start_mode(&m);
+                        let _ = tx.send(ev).await;
+                    }
                     let _ = ready_tx.send(Ok(()));
                     let mut inflight: Option<Inflight> = None;
                     while let Some(c) = cmd_rx.recv().await {
@@ -2460,7 +2504,8 @@ mod tests {
                 &up(json!({"sessionUpdate": "current_mode_update", "currentModeId": "architect"}))
             ),
             vec![AgentEvent::Mode {
-                mode: "architect".into()
+                mode: "architect".into(),
+                name: None,
             }]
         );
         let got = m.events(
@@ -2481,10 +2526,52 @@ mod tests {
                     session_id: "s1".into(),
                     model: "SWE-2.1".into()
                 },
+                // Changed contract: the mode select's option names the mode, so the chip reads the agent's word.
                 AgentEvent::Mode {
-                    mode: "code".into()
+                    mode: "code".into(),
+                    name: Some("Code".into()),
                 },
             ]
+        );
+    }
+
+    /// The modes a session's answer lists name its later mode updates; the answer's current mode is the first `mode`
+    /// event. An id the session did not list has no name (never a made-up one).
+    #[test]
+    fn a_mode_update_carries_the_name_the_session_listed() {
+        let state: agent_client_protocol::schema::v1::SessionModeState =
+            serde_json::from_value(json!({
+                "currentModeId": "code",
+                "availableModes": [{"id": "ask", "name": "Ask"}, {"id": "code", "name": "Code"}]
+            }))
+            .unwrap();
+        let mut m = Mapper::default();
+        assert_eq!(
+            m.start_mode(&state),
+            AgentEvent::Mode {
+                mode: "code".into(),
+                name: Some("Code".into()),
+            }
+        );
+        let mode = |m: &mut Mapper, id: &str| {
+            m.events(
+                "s1",
+                &up(json!({"sessionUpdate": "current_mode_update", "currentModeId": id})),
+            )
+        };
+        assert_eq!(
+            mode(&mut m, "ask"),
+            vec![AgentEvent::Mode {
+                mode: "ask".into(),
+                name: Some("Ask".into()),
+            }]
+        );
+        assert_eq!(
+            mode(&mut m, "yolo"),
+            vec![AgentEvent::Mode {
+                mode: "yolo".into(),
+                name: None,
+            }]
         );
     }
 }

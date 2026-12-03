@@ -221,6 +221,9 @@ pub enum AgentEvent {
     /// option of category `mode`).
     Mode {
         mode: String,
+        /// The mode's name as the agent lists it ("Architect"), when it lists one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
     },
     Text {
         delta: String,
@@ -1421,10 +1424,32 @@ mod tests {
         assert_eq!(
             ev,
             AgentEvent::Mode {
-                mode: "architect".into()
+                mode: "architect".into(),
+                name: None,
             }
         );
         assert_eq!(crate::json_to_string(&ev).unwrap(), mode);
+    }
+    /// A mode the agent listed by name carries it, and a mode line without one (every line before) reads as before.
+    #[test]
+    fn a_mode_without_a_name_reads_as_before() {
+        let named = r#"{"type":"mode","mode":"architect","name":"Architect"}"#;
+        let ev = AgentEvent::parse_line(named);
+        assert_eq!(
+            ev,
+            AgentEvent::Mode {
+                mode: "architect".into(),
+                name: Some("Architect".into()),
+            }
+        );
+        assert_eq!(crate::json_to_string(&ev).unwrap(), named);
+        assert_eq!(
+            AgentEvent::parse_line(r#"{"type":"mode","mode":"ask"}"#),
+            AgentEvent::Mode {
+                mode: "ask".into(),
+                name: None,
+            }
+        );
     }
     #[test]
     fn memory_tool_calls_show_their_key_or_query() {

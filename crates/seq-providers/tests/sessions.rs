@@ -1156,6 +1156,48 @@ async fn acp_tool_call_updates_change_step_status() {
     s.close().await;
 }
 
+/// An ACP session's answer that lists its modes: the run hears the current one by name right after the session event,
+/// before any prompt. Control: an answer without modes sends no mode at all.
+#[tokio::test]
+async fn a_new_session_reports_its_mode_by_name_at_start() {
+    for (modes, want) in [(true, Some(("code", Some("Code")))), (false, None)] {
+        let d = tempdir::Dir::new("acp-modes");
+        let env: &[(&str, &str)] = if modes {
+            &[("FAKE_ACP_MODES", "1")]
+        } else {
+            &[]
+        };
+        let spec = SessionSpec::new(bin("fake-acp"), acp_account(&d, env));
+        let mut s = acp::AcpSession::start(spec).await.unwrap();
+        s.prompt("hi").await.unwrap();
+        let evs = until(&mut s, is_done).await;
+        let first_mode = evs
+            .iter()
+            .position(|e| matches!(e, AgentEvent::Mode { .. }));
+        let session = evs
+            .iter()
+            .position(|e| matches!(e, AgentEvent::Session { .. }));
+        match want {
+            Some((id, name)) => {
+                let at = first_mode.unwrap_or_else(|| panic!("a mode: {evs:?}"));
+                assert_eq!(
+                    evs[at],
+                    AgentEvent::Mode {
+                        mode: id.into(),
+                        name: name.map(String::from),
+                    }
+                );
+                assert!(
+                    session.is_some_and(|s| s < at),
+                    "after the session event: {evs:?}"
+                );
+            }
+            None => assert_eq!(first_mode, None, "no modes listed, no mode: {evs:?}"),
+        }
+        s.close().await;
+    }
+}
+
 /// A full ACP agent's turn over the wire: its slash commands, its mode, a model switch, its plan, an edit with its diff
 /// and a failed command with its output all reach the run as events. Before, all of it but the bare steps was dropped.
 #[tokio::test]
@@ -1176,7 +1218,7 @@ async fn an_acp_agents_plan_diff_output_commands_and_mode_reach_the_run() {
         "{evs:?}"
     );
     assert!(
-        has(&|e| matches!(e, AgentEvent::Mode { mode } if mode == "architect")),
+        has(&|e| matches!(e, AgentEvent::Mode { mode, .. } if mode == "architect")),
         "{evs:?}"
     );
     assert!(

@@ -2058,13 +2058,16 @@ ACP session updates (`seq_providers::acp::Mapper::events`) beyond text, thoughts
   offer terminals, so such a step has no output of its own.
 - `available_commands_update` is `{ "type": "commands", "commands": [{ "name": string, "description": string, "hint"?:
   string }] }`, the agent's own slash commands, replaced whole on every update. Not stored.
-- `current_mode_update` is `{ "type": "mode", "mode": string }`, the mode's id as the agent names it; a
-  `config_option_update` whose `mode` option changed says the same. One whose model option changed is a `session` event
-  with the session's id and the model's name, as at start. Neither is stored.
+- `current_mode_update` is `{ "type": "mode", "mode": string, "name"?: string }`, the mode's id as the agent names it
+  and, when the session listed its modes, the name it listed it by; a `config_option_update` whose `mode` option changed
+  says the same, named by the option's name. One whose model option changed is a `session` event with the session's id
+  and the model's name, as at start. A session whose `session/new` or `session/load` answer lists `modes` sends its
+  current mode as a `mode` event right after its `session` event. Neither is stored in the thread; the app keeps the
+  last of each (see "The agent's own commands in the composer").
 
 ```jsonc
 {"type":"commands","commands":[{"name":"review","description":"Review the branch"},{"name":"search","description":"Search the web","hint":"query to search for"}]}
-{"type":"mode","mode":"architect"}
+{"type":"mode","mode":"architect","name":"Architect"}
 ```
 
 ACP agents (Gemini, OpenCode) announce the harness tools by title (`computer (seq MCP Server)`, `seq_computer`) or with only the
