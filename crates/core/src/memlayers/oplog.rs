@@ -298,9 +298,10 @@ struct ThreadBody {
 
 /// Threads changed here since their state was last logged (a trigger marks them; [`thread_pending`] logs them). A
 /// thread another computer's operations changed is unmarked in the same fold, so taking a change never echoes it back.
-/// A streamed reply's first row binds the uid the reply is logged under (`sync_reply_uid`): a row is a reply's first
-/// when the row before it in its thread is not a streamed piece still waiting for the log; a reply of an imported thread
-/// never travels and binds none. A deleted row takes its binding with it (the fold moves it onto the kept row first).
+/// A message written here binds the uid it is logged under as it is written (`sync_msg_uid`), so its live event can
+/// carry it. A streamed reply binds one, on its first row: a piece is a reply's first when the row before it in its
+/// thread is not a piece still waiting for the log. An imported thread's messages never travel and bind none. A deleted
+/// row takes its binding with it (a reply's fold moves it onto the kept row first).
 pub(crate) const THREADS_SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sync_threads_dirty(id INTEGER PRIMARY KEY);
 CREATE TRIGGER IF NOT EXISTS threads_sync_new AFTER INSERT ON threads
@@ -311,15 +312,14 @@ BEGIN INSERT OR IGNORE INTO sync_threads_dirty(id) VALUES(NEW.id); END;
 CREATE TABLE IF NOT EXISTS sync_thread_owner(id INTEGER PRIMARY KEY, device TEXT NOT NULL, project TEXT, key TEXT);
 CREATE TRIGGER IF NOT EXISTS threads_sync_gone AFTER DELETE ON threads
 BEGIN DELETE FROM sync_thread_owner WHERE id=OLD.id; DELETE FROM sync_threads_dirty WHERE id=OLD.id; END;
-CREATE TRIGGER IF NOT EXISTS messages_reply_uid AFTER INSERT ON messages
-WHEN NEW.role='agent' AND NEW.kind='text' AND NEW.uid IS NULL AND json_valid(NEW.body)
-  AND json_extract(NEW.body,'$.type')='text'
-  AND COALESCE((SELECT role='agent' AND kind='text' AND uid IS NULL FROM messages
-                WHERE thread_id=NEW.thread_id AND id<NEW.id ORDER BY id DESC LIMIT 1), 0)=0
-  AND COALESCE((SELECT imported IS NULL FROM threads WHERE id=NEW.thread_id), 0)
-BEGIN INSERT OR IGNORE INTO sync_reply_uid(msg_id,uid) VALUES(NEW.id, lower(hex(randomblob(16)))); END;
-CREATE TRIGGER IF NOT EXISTS messages_reply_uid_gone AFTER DELETE ON messages WHEN OLD.uid IS NULL
-BEGIN DELETE FROM sync_reply_uid WHERE msg_id=OLD.id; END;";
+CREATE TRIGGER IF NOT EXISTS messages_msg_uid AFTER INSERT ON messages
+WHEN NEW.uid IS NULL AND COALESCE((SELECT imported IS NULL FROM threads WHERE id=NEW.thread_id), 0)
+  AND NOT (NEW.role='agent' AND NEW.kind='text' AND json_valid(NEW.body) AND json_extract(NEW.body,'$.type')='text'
+    AND COALESCE((SELECT role='agent' AND kind='text' AND uid IS NULL FROM messages
+                  WHERE thread_id=NEW.thread_id AND id<NEW.id ORDER BY id DESC LIMIT 1), 0))
+BEGIN INSERT OR IGNORE INTO sync_msg_uid(msg_id,uid) VALUES(NEW.id, lower(hex(randomblob(16)))); END;
+CREATE TRIGGER IF NOT EXISTS messages_msg_uid_gone AFTER DELETE ON messages WHEN OLD.uid IS NULL
+BEGIN DELETE FROM sync_msg_uid WHERE msg_id=OLD.id; END;";
 
 /// Set once every thread made here before thread state travelled was marked for its first `thread` op.
 const THREADS_BACKFILLED: &str = "sync.threads";
@@ -756,14 +756,14 @@ fn thread_fold(c: &rusqlite::Connection, uid: &str, body: &str) -> rusqlite::Res
 /// Record one message's `msg` operation inside the caller's transaction: a uid on the row (minted once) and the op,
 /// so the log carries this device's chats to the person's other computers as an append-only union (S10).
 pub(crate) fn msg_logged(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<()> {
-    // A streamed reply's row takes the uid its reply was bound to when it started (its live events carried it): the one
-    // row it was folded into, or its first row when it was not folded.
+    // The row takes the uid bound when it was written (its live event carried it); a streamed reply's, the one row it was
+    // folded into, or its first row when it was not folded. A row from before the binding gets a new one.
     c.execute(
-        "UPDATE messages SET uid=COALESCE((SELECT uid FROM sync_reply_uid WHERE msg_id=?1), lower(hex(randomblob(16))))
+        "UPDATE messages SET uid=COALESCE((SELECT uid FROM sync_msg_uid WHERE msg_id=?1), lower(hex(randomblob(16))))
          WHERE id=?1 AND (uid IS NULL OR uid='')",
         [id],
     )?;
-    c.execute("DELETE FROM sync_reply_uid WHERE msg_id=?1", [id])?;
+    c.execute("DELETE FROM sync_msg_uid WHERE msg_id=?1", [id])?;
     let (uid, tid, role, kind, body, at): (String, i64, String, String, String, i64) = c
         .query_row(
             "SELECT uid, thread_id, role, kind, body, created_at FROM messages WHERE id=?1",

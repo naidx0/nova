@@ -858,9 +858,10 @@ CREATE TABLE IF NOT EXISTS routine_runs(
   note TEXT NOT NULL DEFAULT '', started_at INTEGER NOT NULL, ended_at INTEGER);
 CREATE INDEX IF NOT EXISTS routine_runs_teammate ON routine_runs(teammate, id DESC);
 CREATE TABLE IF NOT EXISTS app_kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);
--- The uid a streamed reply is logged under, bound to its first row when that row is written, so its live events carry
--- it before it is folded (`memlayers::oplog::THREADS_SCHEMA` binds it, the fold moves it, `msg_logged` spends it).
-CREATE TABLE IF NOT EXISTS sync_reply_uid(msg_id INTEGER PRIMARY KEY, uid TEXT NOT NULL);
+-- The uid a message written here is logged under, bound when it is written (a streamed reply's to its first row), so
+-- its live event carries it before the log takes it (`memlayers::oplog::THREADS_SCHEMA` binds it, a reply's fold moves
+-- it onto the kept row, `msg_logged` spends it).
+CREATE TABLE IF NOT EXISTS sync_msg_uid(msg_id INTEGER PRIMARY KEY, uid TEXT NOT NULL);
 -- 1132: `messages.id` has no AUTOINCREMENT, so deleting the newest rows lets the next insert reuse an id at or below
 -- the search mark (`search::MARK`). Such a delete lowers the mark to the highest id left: nothing is indexed twice.
 CREATE TRIGGER IF NOT EXISTS search_mark_follows_delete AFTER DELETE ON messages
@@ -3362,8 +3363,8 @@ impl Store {
         )?;
         // The reply's uid goes with its words onto the kept row.
         tx.execute(
-            "UPDATE OR IGNORE sync_reply_uid SET msg_id=?2
-             WHERE msg_id=(SELECT MIN(msg_id) FROM sync_reply_uid WHERE msg_id>=?1 AND msg_id<?2)",
+            "UPDATE OR IGNORE sync_msg_uid SET msg_id=?2
+             WHERE msg_id=(SELECT MIN(msg_id) FROM sync_msg_uid WHERE msg_id>=?1 AND msg_id<?2)",
             params![first, last],
         )?;
         tx.execute(
@@ -3374,13 +3375,28 @@ impl Store {
         Ok(())
     }
 
+    /// The uid message `id` is logged under: its own once logged, the one bound when it was written before that, `None`
+    /// for a streamed reply's later piece (the reply's is [`Store::reply_uid`]) and an imported thread's message.
+    pub fn message_uid(&self, id: i64) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT COALESCE(NULLIF(m.uid,''), b.uid) FROM messages m LEFT JOIN sync_msg_uid b ON b.msg_id=m.id
+                 WHERE m.id=?1",
+                [id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
     /// The uid the newest reply streamed in thread `thread_id` is stored and logged under, bound when its first row was
     /// written; `None` once it is logged, and before any reply.
     pub fn reply_uid(&self, thread_id: i64) -> Result<Option<String>> {
         self.conn
             .query_row(
-                "SELECT r.uid FROM sync_reply_uid r JOIN messages m ON m.id=r.msg_id WHERE m.thread_id=?1
-                 ORDER BY r.msg_id DESC LIMIT 1",
+                "SELECT b.uid FROM sync_msg_uid b JOIN messages m ON m.id=b.msg_id
+                 WHERE m.thread_id=?1 AND m.role='agent' AND m.kind='text' ORDER BY b.msg_id DESC LIMIT 1",
                 [thread_id],
                 |r| r.get(0),
             )
@@ -6075,6 +6091,62 @@ mod tests {
             .map(|o| o.uid)
             .collect();
         assert_eq!(replies, [one, two]);
+    }
+
+    /// Every row a run writes here has its uid as it is written (a streamed reply's rows the reply's), so its live event
+    /// can carry it; the row travels under that uid.
+    #[test]
+    fn a_row_has_the_uid_it_travels_under_when_it_is_written() {
+        use crate::event::{StepKind, StepStatus};
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "claude", None).unwrap();
+        let ids = s
+            .add_run_text_events("r", t, &["Reading ".into(), "it.".into()])
+            .unwrap();
+        let reply = s.reply_uid(t).unwrap().unwrap();
+        assert_eq!(
+            s.message_uid(ids[0]).unwrap().as_deref(),
+            Some(reply.as_str())
+        );
+        assert_eq!(
+            s.message_uid(ids[1]).unwrap(),
+            None,
+            "a later piece is the reply's"
+        );
+        let step = AgentEvent::Step {
+            kind: StepKind::Read,
+            label: "Read".into(),
+            target: "src/form.tsx".into(),
+            status: StepStatus::Done,
+            id: Some("toolu_1".into()),
+            detail: None,
+            added: None,
+            removed: None,
+            patch: None,
+            exit_code: None,
+            output_hash: None,
+            duration_ms: None,
+            place: None,
+            output: None,
+            output_bytes: None,
+        };
+        let row = s
+            .record_run_event_id("r", t, "claude", "d0", &step)
+            .unwrap()
+            .unwrap();
+        let written = s
+            .message_uid(row)
+            .unwrap()
+            .expect("the step's uid as it is written");
+        let device = s.mem_device().unwrap();
+        let travelled: Vec<String> = s
+            .mem_ops_since(&device, 0)
+            .unwrap()
+            .into_iter()
+            .filter(|o| o.kind == "msg")
+            .map(|o| o.uid)
+            .collect();
+        assert_eq!(travelled, [reply, written]);
     }
 
     /// A thread's rows say which turn wrote them, so a reader keys a turn's work on its id and not on where its rows
