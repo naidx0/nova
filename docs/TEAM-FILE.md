@@ -1,0 +1,110 @@
+# Team files
+
+A team file holds a person's Pilots, the channels they are in and their routines, so the set can be handed to someone
+else or to another profile: **Settings > Pilots > Export team** writes `<team name>.nova-team.json`, and **Import team**
+reads one, shows every Pilot with its instructions, and adds it only after a yes. The code is
+`crates/core/src/teamfile.rs`.
+
+## The file
+
+```json
+{
+  "nova_team": 1,
+  "name": "Studio",
+  "pilots": [
+    {
+      "name": "Scout",
+      "role": "Researcher",
+      "instructions": "Cite every claim.",
+      "agent": "claude",
+      "model": "sonnet",
+      "head": "circle",
+      "routine": { "prompt": "Check the news.", "at": { "time": "09:00", "weekdays": [1, 2, 3, 4, 5] }, "paused": true }
+    }
+  ],
+  "channels": [{ "name": "Launch", "pilots": ["Scout"] }]
+}
+```
+
+`nova_team` is the format version and comes first. A file from a newer version is refused. Pilots are sorted by name
+and channels name their Pilots by those names, so the same team always writes the same bytes. A routine wakes every
+`every_minutes`, `on` an event (`app_start` or `thread_done`, nothing else) or `at` a time of day, and `"paused": true`
+is required: a team's routines arrive paused.
+
+## What a Pilot carries
+
+Generated from `teamfile::FIELDS`; a test fails when a field of a stored Pilot is missing here.
+
+<!-- fields -->
+| Field | In the file | Why |
+|---|---|---|
+| `id` | no | made again from the name where it lands |
+| `name` | yes | a taken name comes in as Name-2 |
+| `role` | yes |  |
+| `job` | yes |  |
+| `color` | yes |  |
+| `head` | yes |  |
+| `agent` | yes | by name; the profile's default when this computer cannot run it |
+| `model` | yes | by name; the agent's default when this computer cannot run it |
+| `effort` | yes | by name, with the model |
+| `routing` | yes |  |
+| `routine` | yes | always paused in the file and where it lands |
+| `routine.prompt` | yes |  |
+| `routine.every_minutes` | yes |  |
+| `routine.on` | yes | app_start or thread_done, nothing else |
+| `routine.at` | yes |  |
+| `routine.at.time` | yes |  |
+| `routine.at.weekdays` | yes |  |
+| `routine.at.since` | no | when it was set on this computer |
+| `routine.enabled` | no | written as paused |
+| `routine.project` | no | a folder on this computer |
+| `routine.since` | no | when it was set on this computer |
+| `routines` | no | older routines that watch sources by path or address |
+| `device` | no | a computer |
+| `approval` | no | access: the importing profile's own choice applies |
+| `tools` | yes | by name; a connector's tool only when the importing profile has that connector |
+| `created_at` | no | set where it lands |
+| `mark` | no | its drawn look, picked again where it lands |
+| `permission` | no | access: the importing profile's own choice applies |
+| `ask_before` | no | access: the importing profile's own choice applies |
+| `sandbox` | no | a sandbox on this computer |
+| `spend_cap_month_usd` | no | money is set by the person who pays |
+| `skills` | yes | by name; a skill the importing profile does not have is left out |
+| `paused` | no | a Pilot arrives ready; its routine arrives paused |
+| `voice` | yes |  |
+| `voice.reply_words` | yes |  |
+| `voice.cite` | yes |  |
+| `voice.asks` | yes |  |
+| `voice.tone` | yes |  |
+| `instructions` | yes | shown in full before the import is confirmed |
+| `done_when` | yes |  |
+| `rules` | yes |  |
+| `memory` | no | what it may remember |
+| `review` | no | names another Pilot by its id on this computer |
+| `(fields a newer build wrote)` | no | this build cannot say what they do |
+<!-- /fields -->
+
+Never in a file: memory, chats, runs, keys and tokens, sign-ins, devices and computers, friends and people, access
+modes, and any home folder.
+
+## What import refuses
+
+A file is a stranger's input. It is read straight into typed fields, and refused, with one sentence that names what is
+wrong and nothing written, when it:
+
+- is larger than 1 MiB, nested too deep, or has more than 64 Pilots, 64 channels or 64 Pilots in one channel;
+- has a field this build does not know, or one given twice. A field that would make a Pilot run a command or reach a
+  server (`command`, `url`, `server`, `mcp` and the like) has its own sentence;
+- has something shaped like a key (the detector the run log uses, `proof::scan_secrets`), a home folder
+  (`/Users/<name>/`, `/home/<name>/`, `C:\Users\<name>\`), or an invisible or direction-changing character in any text;
+- has a routine that is not paused, two Pilots of one name, or a channel naming a Pilot the file does not have.
+
+Export runs the same checks, and also refuses the exporting profile's own home folder.
+
+## What import does
+
+- Nothing already there is replaced. A Pilot whose `@` name is taken comes in as `Scout-2`; a channel as `Launch (2)`.
+- Imported Pilots carry no access of their own: the importing profile's choice applies to them.
+- An agent or model this computer cannot run is swapped for the profile's default, and the sheet names those Pilots. A
+  connector's tool with no such connector here, or a skill not found here, is left out and counted.
+- It is one transaction: all of it or none of it, also when the app stops halfway.

@@ -243,7 +243,7 @@ fn validate_tools(t: &Teammate) -> std::result::Result<(), String> {
 }
 
 /// Words a teammate cannot be called by: the agents' own "@" words and the viewer.
-const TAKEN: [&str; 10] = [
+pub(crate) const TAKEN: [&str; 10] = [
     "me", "claude", "codex", "gemini", "opencode", "cursor", "grok", "auto", "everyone", "sequence",
 ];
 
