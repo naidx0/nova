@@ -18287,6 +18287,67 @@ for line in sys.stdin:
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A settings file that is there but cannot be read back is not "never chose": Ship asks before it pushes, and a
+    /// Deny pushes nothing. `ship_on_a_profile_that_never_chose_pushes_with_no_card` is the control.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn ship_on_a_broken_settings_file_waits_for_the_card() {
+        use sequence_core::approval::Decision;
+        let dir = scratch("wt-ship-broken");
+        let project = wt_project(&dir);
+        let bare = dir.join("origin.git");
+        std::fs::create_dir_all(&bare).unwrap();
+        wt_git(&bare, &["init", "-q", "--bare"]);
+        wt_git(
+            &project,
+            &["remote", "add", "origin", &bare.to_string_lossy()],
+        );
+        let app = live_app(&dir, vec![]);
+        let live = app.live.clone();
+        std::fs::write(live.data.join("agent-settings.json"), "{ not json").unwrap();
+        let folder = project.to_string_lossy().into_owned();
+        let tid = live
+            .store
+            .lock()
+            .unwrap()
+            .create_thread_as("Ship me", "codex", None, "chat", Some(&folder))
+            .unwrap();
+        let wt = worktree::create(&live.data, &project, &tid.to_string(), None).unwrap();
+        live.store
+            .lock()
+            .unwrap()
+            .set_thread_worktree(tid, Some((&wt.path.to_string_lossy(), &folder)))
+            .unwrap();
+        std::fs::write(wt.path.join("notes.md"), "ship\n").unwrap();
+        // No gh on the path is needed: a Deny stops before it.
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let answer = async {
+            for _ in 0..500 {
+                let asked = live.hub.pending_requests();
+                if let Some(q) = asked.iter().find(|q| q.run_id == Live::ship_run_id(tid)) {
+                    assert!(live.hub.respond(&q.id, Decision::Deny));
+                    return true;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            false
+        };
+        let ship = tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            live.worktree_ship(tid, None, path),
+        );
+        let (denied, asked) = tokio::join!(ship, answer);
+        assert!(asked, "Ship asked no approval");
+        let e = denied.expect("Ship finished after the Deny").unwrap_err();
+        assert!(e.contains("not allowed"), "{e}");
+        assert_eq!(
+            wt_git(&bare, &["branch", "--list"]),
+            "",
+            "a Deny pushes nothing"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// `thread_pr_status` reads the pull request back: the stored URL goes to `gh pr view`, its answer lands in
     /// `threads.pr_state`, and a state that changed since the last read is emitted once — a second read of the same
     /// state emits nothing again.

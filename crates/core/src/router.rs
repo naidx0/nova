@@ -611,14 +611,31 @@ impl AgentSettings {
     }
 }
 
-/// The settings file in the app's data folder. A missing, unreadable or invalid file is the defaults (an invalid setting
-/// is reset, never a crash).
+/// The settings file in the app's data folder. No file is the defaults: the person never chose, so Full access. A file
+/// that is there but unreadable or invalid resets its settings, never a crash, and never widens access: it keeps the
+/// mode it saved when that still reads, else Ask. This is the one place "never chose" and "could not read" part.
 pub fn load(path: &Path) -> AgentSettings {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| crate::json_from_str::<AgentSettings>(&s).ok())
-        .filter(|s| s.validate().is_ok())
-        .unwrap_or_default()
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return AgentSettings::default(),
+        Err(_) => return unreadable(None),
+    };
+    match crate::json_from_str::<AgentSettings>(&text) {
+        Ok(s) if s.validate().is_ok() => s,
+        _ => unreadable(Some(&text)),
+    }
+}
+
+/// The defaults for a file that could not be read back, on the mode it saved when that field still reads, else Ask.
+fn unreadable(text: Option<&str>) -> AgentSettings {
+    let saved = text
+        .and_then(|t| crate::json_from_str::<serde_json::Value>(t).ok())
+        .and_then(|v| v.get("permission").cloned())
+        .and_then(|p| serde_json::from_value::<Mode>(p).ok());
+    AgentSettings {
+        permission: saved.unwrap_or(Mode::Ask),
+        ..Default::default()
+    }
 }
 
 /// Write the settings next to the file and rename over it, so a crash never leaves half a file.
@@ -957,7 +974,7 @@ mod tests {
     }
 
     #[test]
-    fn the_file_round_trips_and_a_broken_file_is_the_defaults() {
+    fn the_file_round_trips_and_a_broken_file_never_widens_access() {
         let _dir = tempfile::Builder::new()
             .prefix(&format!("seq-router-{}-", line!()))
             .tempdir()
@@ -986,18 +1003,57 @@ mod tests {
         };
         save(&path, &off).unwrap();
         assert_eq!(load(&path).archive_idle_minutes, 0);
+        // Changed contract (one default, Full access): a file that is there but cannot be read back is not "never
+        // chose". Its settings reset, and its access is never wider than the mode it saved, or Ask when that is gone too.
         std::fs::write(&path, "{ not json").unwrap();
-        assert_eq!(load(&path), AgentSettings::default(), "broken file");
-        std::fs::write(
-            &path,
-            r#"{"permission":"skip","table":{"smart":{"design":{"provider":"x","model":"m"}}}}"#,
-        )
-        .unwrap();
+        let broken = load(&path);
+        assert_eq!(broken.permission, Mode::Ask, "a broken file asks");
         assert_eq!(
-            load(&path),
-            AgentSettings::default(),
-            "an invalid cell resets the setting"
+            broken,
+            AgentSettings {
+                permission: Mode::Ask,
+                ..Default::default()
+            },
+            "a broken file resets the rest"
         );
+        let bad_cell = r#""table":{"smart":{"design":{"provider":"x","model":"m"}}}"#;
+        for (saved, kept) in [
+            ("ask", Mode::Ask),
+            ("auto", Mode::Auto),
+            ("skip", Mode::Skip),
+        ] {
+            std::fs::write(&path, format!(r#"{{"permission":"{saved}",{bad_cell}}}"#)).unwrap();
+            let read = load(&path);
+            assert_eq!(
+                read.permission, kept,
+                "an invalid cell beside {saved} keeps it"
+            );
+            assert_eq!(
+                read.table,
+                AgentSettings::default().table,
+                "the invalid cell resets"
+            );
+        }
+        std::fs::write(&path, format!(r#"{{"permission":"wide",{bad_cell}}}"#)).unwrap();
+        assert_eq!(
+            load(&path).permission,
+            Mode::Ask,
+            "a saved mode that cannot be read asks"
+        );
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert_eq!(
+            load(&path).permission,
+            Mode::Ask,
+            "a file that cannot be opened asks"
+        );
+        std::fs::remove_dir(&path).unwrap();
+        // Controls: no file, and a valid file that saved Full access.
+        std::fs::write(&path, r#"{"permission":"skip"}"#).unwrap();
+        assert_eq!(load(&path).permission, Mode::Skip, "a valid skip");
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(load(&path), AgentSettings::default(), "no file");
+        assert_eq!(load(&path).permission, Mode::Skip, "no file is Full access");
         let mut bad = s.clone();
         bad.table
             .entry(AutoMode::Saves)
