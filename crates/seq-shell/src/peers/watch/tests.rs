@@ -352,3 +352,115 @@ fn end_of_run() -> AgentEvent {
         summary: String::new(),
     }
 }
+
+/// A run whose so far is over a frame (600 batches, more than the stream keeps, so it can only go as a snapshot), and a
+/// watcher that opens its thread mid-turn: what it is sent always fits a frame (the channel drops one that does not,
+/// as `seq_peer::env` does), and it shows the run's latest words. The rows before the cut are named to it no more: its
+/// window shows them from the store. Control: the run so far is over a frame.
+#[test]
+fn a_run_over_a_frame_reaches_a_watcher_that_joins_mid_turn_in_items_that_fit() {
+    let mut runs = Runs::default();
+    let piece = "word ".repeat(200);
+    let mut at = 0;
+    for i in 0..600 {
+        tell(
+            &mut runs,
+            &stamped(text(&piece), &format!("m{}", i / 10)),
+            at,
+        );
+        at += 60;
+        runs.tick(at);
+    }
+    tell(&mut runs, &stamped(text("The end of it."), "last"), at);
+    at += 60;
+    runs.tick(at);
+    let whole = runs.of(7).next().unwrap().s.snapshot();
+    assert!(
+        serde_json::to_vec(&whole).unwrap().len() > seq_peer::env::FRAME_MAX,
+        "control: the run so far is over a frame"
+    );
+    let mut feed = ThreadFeed::new(7, &runs, DIRECT_MS, at);
+    let (mut view, mut shown) = (ThreadView::default(), vec![]);
+    let mut dropped = 0;
+    for _ in 0..40 {
+        let items = feed.due(&runs, at);
+        let (fit, over): (Vec<ThreadItem>, Vec<ThreadItem>) = (items.into_iter())
+            .partition(|i| serde_json::to_vec(i).unwrap().len() <= seq_peer::env::FRAME_MAX);
+        dropped += over.len();
+        show(&mut view, &mut shown, fit);
+        if let Some(c) = view.cursor("run-1") {
+            feed.on_cursor(&c, at);
+        }
+        at += RESEND_MS;
+    }
+    assert_eq!(dropped, 0, "every item fits a frame");
+    let said: String = (shown.iter())
+        .filter_map(|e| match e {
+            AgentEvent::Text { delta } => Some(delta.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(said.ends_with("The end of it."), "the latest words show");
+    let named = view.uids_of("run-1");
+    assert!(named.contains("last") && !named.contains("m0"), "{named:?}");
+}
+
+/// A push that does not go (the link refused it) is not counted as sent: after the resend time the same item goes
+/// again, so a watcher that joined mid-turn still gets the run so far as one snapshot (counted, it would get the run's
+/// batches from the first, as if it had the snapshot). Control: one that goes moves the place on. The shell's the same:
+/// the same numbered item goes again.
+#[test]
+fn a_push_that_does_not_go_is_sent_again() {
+    let mut runs = Runs::default();
+    tell(&mut runs, &stamped(text("Reading "), "m1"), 0);
+    runs.tick(60);
+    let mut feed = ThreadFeed::new(7, &runs, DIRECT_MS, 60);
+    let mut tried = vec![];
+    feed.due_with(&runs, 60, |i| {
+        tried.push(i);
+        false
+    });
+    assert!(
+        tried.len() == 1 && tried[0].snapshot.is_some(),
+        "the run so far: {tried:?}"
+    );
+    assert!(
+        feed.due(&runs, 60 + DIRECT_MS).is_empty(),
+        "it waits before trying again"
+    );
+    assert_eq!(
+        feed.due(&runs, 60 + RESEND_MS),
+        tried,
+        "the same item goes again"
+    );
+    tell(&mut runs, &stamped(text("the form."), "m1"), 60 + RESEND_MS);
+    runs.tick(120 + RESEND_MS);
+    let next = feed.due(&runs, 120 + RESEND_MS);
+    let seqs: Vec<u64> = (next.iter())
+        .flat_map(|i| i.batches.iter().map(|b| b.seq))
+        .collect();
+    assert_eq!(seqs, [2], "control: one that went moved the place on");
+
+    let mut now = shell(&[t("a", "idle")]);
+    let (mut sf, first) = ShellFeed::start(&now, DIRECT_MS, 0);
+    let mut view = ShellView::default();
+    view.accept(wire(&first));
+    sf.on_cursor(&view.cursor());
+    now.threads[0].status = "running".into();
+    let mut tried = None;
+    sf.due_with(&now, DIRECT_MS, |i| {
+        tried = Some(i.clone());
+        false
+    });
+    assert_eq!(tried.as_ref().map(|i| i.seq), Some(2));
+    assert_eq!(
+        sf.due(&now, 2 * DIRECT_MS),
+        None,
+        "it waits before trying again"
+    );
+    assert_eq!(
+        sf.due(&now, DIRECT_MS + RESEND_MS),
+        tried,
+        "the same item goes again"
+    );
+}

@@ -503,32 +503,43 @@ impl Hosting {
         }
     }
 
-    /// Send each watcher what is due.
+    /// Send each watcher what is due. An item counts as sent only when its push went; a watch no longer served goes.
     fn push(&mut self, ep: &mut Endpoint, t: &mut dyn Transport, at: i64) {
         let mut runs = lock(&self.runs);
         runs.tick(at);
         let mut gone = vec![];
-        for (&(to, id), feed) in self.shells.iter_mut() {
-            if let Some(item) = feed.due(&self.shell, at) {
-                if ep.push(t, to, id, serde_json::to_value(item).unwrap_or_default())
-                    == Err(seq_peer::transport::TransportError::Closed)
-                {
-                    gone.push((to, id));
+        let mut send =
+            |to, id, item: Value, gone: &mut Vec<(KeyId, u64)>| match ep.push(t, to, id, item) {
+                Ok(()) => true,
+                Err(e) => {
+                    if e == seq_peer::transport::TransportError::Closed {
+                        gone.push((to, id));
+                    }
+                    false
                 }
-            }
-        }
-        for k in gone.drain(..) {
-            self.shells.remove(&k);
+            };
+        for (&(to, id), feed) in self.shells.iter_mut() {
+            feed.due_with(&self.shell, at, |item| {
+                send(
+                    to,
+                    id,
+                    serde_json::to_value(item).unwrap_or_default(),
+                    &mut gone,
+                )
+            });
         }
         for (&(to, id), feed) in self.threads.iter_mut() {
-            for item in feed.due(&runs, at) {
-                let sent = ep.push(t, to, id, serde_json::to_value(item).unwrap_or_default());
-                if sent == Err(seq_peer::transport::TransportError::Closed) {
-                    gone.push((to, id));
-                }
-            }
+            feed.due_with(&runs, at, |item| {
+                send(
+                    to,
+                    id,
+                    serde_json::to_value(item).unwrap_or_default(),
+                    &mut gone,
+                )
+            });
         }
         for k in gone {
+            self.shells.remove(&k);
             self.threads.remove(&k);
         }
     }

@@ -13,6 +13,9 @@
 //!   or as a snapshot. Each item names the uids of the messages its events are, so the watcher knows the run's messages
 //!   when the device sync brings them, and shows each once.
 //! - Items coalesce for a window: [`DIRECT_MS`] on a direct link, [`RELAYED_MS`] on a relayed one.
+//! - Every item fits one frame ([`ITEM_MAX`]): batches past it wait for the next item, and a run so far too big for one
+//!   goes as a note at a recent batch, the batches after it following. A push that does not go is not counted as sent:
+//!   it is tried again after [`RESEND_MS`].
 use crate::live::Stamped;
 use seq_peer::stream::{
     Accepted, Flow, Out, StreamBatch, StreamConfig, StreamCursor, StreamReceiver, StreamSnapshot,
@@ -35,6 +38,14 @@ pub const RELAYED_MS: i64 = 250;
 pub const SHELL: &str = "shell";
 /// Runs of one thread a watcher holds at once (two can stream into a thread together).
 const RUNS_MAX: usize = 4;
+/// Bytes of an item's events at most: one frame ([`seq_peer::env::FRAME_MAX`]) less room for its uids and envelope.
+pub const ITEM_MAX: usize = seq_peer::env::FRAME_MAX - 64 * 1024;
+/// What a watcher shows in place of what did not fit an item (the device sync carries all of it).
+const CUT: &str = "[earlier output of this run is not shown live]";
+
+fn json_len<T: Serialize>(v: &T) -> usize {
+    serde_json::to_vec(v).map_or(usize::MAX, |b| b.len())
+}
 
 /// The window items coalesce in over a link that is `direct` or not.
 pub fn window(direct: bool) -> i64 {
@@ -110,6 +121,8 @@ pub struct ShellFeed {
     window: i64,
     /// Whole shells sent again to a watcher that said nothing since: each waits twice as long as the one before.
     resends: u32,
+    /// A push that did not go is tried again from here.
+    retry_at: i64,
 }
 
 /// The longest a silent shell watcher waits for the whole shell again: [`RESEND_MS`] doubled this many times.
@@ -126,6 +139,7 @@ impl ShellFeed {
             again: false,
             window,
             resends: 0,
+            retry_at: 0,
         };
         (feed, whole(1, now))
     }
@@ -139,22 +153,36 @@ impl ShellFeed {
     /// said nothing for [`RESEND_MS`] (twice that after each such resend, up to a cap), else what changed once the
     /// window since the last item has passed, else nothing.
     pub fn due(&mut self, now: &EnvShell, at: i64) -> Option<ShellItem> {
+        let mut out = None;
+        self.due_with(now, at, |i| {
+            out = Some(i.clone());
+            true
+        });
+        out
+    }
+
+    /// [`ShellFeed::due`], the item handed to `send`: it counts as sent only when `send` says it went.
+    pub fn due_with(&mut self, now: &EnvShell, at: i64, send: impl FnOnce(&ShellItem) -> bool) {
         if !self.again && self.acked < self.seq && at - self.sent_at >= self.resend_after() {
             self.again = true;
             self.resends += 1;
         }
         let changed = *now != self.sent;
-        if !(self.again || changed) || at - self.sent_at < self.window {
-            return None;
+        if !(self.again || changed) || at - self.sent_at < self.window || at < self.retry_at {
+            return;
+        }
+        let item = match self.again {
+            true => whole(self.seq + 1, now),
+            false => change(self.seq + 1, &self.sent, now),
+        };
+        if !send(&item) {
+            self.retry_at = at + RESEND_MS;
+            return;
         }
         self.seq += 1;
-        let item = match std::mem::take(&mut self.again) {
-            true => whole(self.seq, now),
-            false => change(self.seq, &self.sent, now),
-        };
+        self.again = false;
         self.sent = now.clone();
         self.sent_at = at;
-        Some(item)
     }
 
     /// The watcher's cursor: what it holds, and whether it wants the whole shell again.
@@ -175,7 +203,7 @@ impl ShellFeed {
     /// When to look again: the window's end when something waits to go, a resend when the watcher is silent.
     pub fn next_deadline(&self, changed: bool) -> Option<i64> {
         if self.again || changed {
-            Some(self.sent_at + self.window)
+            Some((self.sent_at + self.window).max(self.retry_at))
         } else if self.acked < self.seq {
             Some(self.sent_at + self.resend_after())
         } else {
@@ -374,6 +402,8 @@ pub struct ThreadFeed {
     since: i64,
     /// Runs the watcher holds whole, let go.
     held: BTreeSet<String>,
+    /// A push that did not go is tried again from here.
+    retry_at: i64,
 }
 
 impl ThreadFeed {
@@ -394,6 +424,7 @@ impl ThreadFeed {
                 })
                 .collect(),
             sent_at: None,
+            retry_at: 0,
         }
     }
 
@@ -401,8 +432,18 @@ impl ThreadFeed {
     /// now (a joined run's snapshot first), one item per run, with the uids they name. A run the watcher holds whole is
     /// let go.
     pub fn due(&mut self, runs: &Runs, at: i64) -> Vec<ThreadItem> {
-        if self.sent_at.is_some_and(|s| at - s < self.window) {
-            return vec![];
+        let mut out = vec![];
+        self.due_with(runs, at, |i| {
+            out.push(i);
+            true
+        });
+        out
+    }
+
+    /// [`ThreadFeed::due`], each item handed to `send`: a run's place moves only when `send` says its item went.
+    pub fn due_with(&mut self, runs: &Runs, at: i64, mut send: impl FnMut(ThreadItem) -> bool) {
+        if self.sent_at.is_some_and(|s| at - s < self.window) || at < self.retry_at {
+            return;
         }
         for r in runs.of(self.thread) {
             let fresh = r.ended_at.is_none() || r.started_at >= self.since;
@@ -415,43 +456,22 @@ impl ThreadFeed {
                 });
             }
         }
-        let mut out = vec![];
+        let mut tried = false;
         for p in &mut self.places {
             let Some(r) = runs.of(self.thread).find(|r| r.s.run() == p.run) else {
                 continue;
             };
-            let mut item = ThreadItem {
-                batches: vec![],
-                snapshot: None,
-                uids: vec![],
+            p.joined &= r.s.head() > 0;
+            let mut flow = p.flow.clone();
+            let Some(item) = item_of(r, &mut flow, p.joined, at) else {
+                continue;
             };
-            if std::mem::take(&mut p.joined) && r.s.head() > 0 {
-                let snap = r.s.snapshot();
-                p.flow.sent(&Out::Snapshot(snap.clone()), at);
-                item.snapshot = Some(snap);
-            }
-            let acked = p.flow.acked;
-            while let Some(o) = p.flow.want(&r.s, at) {
-                p.flow.sent(&o, at);
-                match o {
-                    Out::Batch(b) => item.batches.push(b),
-                    Out::Snapshot(s) => {
-                        item.batches.clear();
-                        item.snapshot = Some(s);
-                    }
-                }
-            }
-            // The uids its batches can carry events of (a snapshot: all of them), each once.
-            let upto = item.batches.last().map(|b| b.seq);
-            for (seq, u) in &r.uids {
-                let named =
-                    item.snapshot.is_some() || upto.is_some_and(|l| *seq > acked && *seq <= l);
-                if named && !item.uids.contains(u) {
-                    item.uids.push(u.clone());
-                }
-            }
-            if !item.batches.is_empty() || item.snapshot.is_some() {
-                out.push(item);
+            tried = true;
+            if send(item) {
+                p.flow = flow;
+                p.joined = false;
+            } else {
+                self.retry_at = at + RESEND_MS;
             }
         }
         let held = &mut self.held;
@@ -465,10 +485,9 @@ impl ThreadFeed {
             }
             !whole
         });
-        if !out.is_empty() {
+        if tried {
             self.sent_at = Some(at);
         }
-        out
     }
 
     /// The watcher's cursor for one run.
@@ -487,7 +506,10 @@ impl ThreadFeed {
 
     /// When to look again: a resend, or the window's end while batches wait.
     pub fn next_deadline(&self, runs: &Runs) -> Option<i64> {
-        let open = self.sent_at.map_or(0, |s| s + self.window);
+        let open = self
+            .sent_at
+            .map_or(0, |s| s + self.window)
+            .max(self.retry_at);
         let waiting =
             runs.of(self.thread)
                 .any(|r| match self.places.iter().find(|p| p.run == r.s.run()) {
@@ -506,6 +528,90 @@ impl ThreadFeed {
             .flatten()
             .min()
     }
+}
+
+/// The next item of run `r` for a watcher at `flow` (moved as if it is sent), `joined` when the run so far goes first:
+/// as many of its batches as fit one item, with the uids they can carry events of (a whole snapshot: all of them).
+fn item_of(r: &Run, flow: &mut Flow, joined: bool, at: i64) -> Option<ThreadItem> {
+    let mut item = ThreadItem {
+        batches: vec![],
+        snapshot: None,
+        uids: vec![],
+    };
+    let acked = flow.acked;
+    let mut bytes = 0;
+    // A snapshot cut to fit: what came before it is not named, so the window shows it from the store.
+    let mut cut = false;
+    let mut next = joined.then(|| Out::Snapshot(r.s.snapshot()));
+    while let Some(o) = next.take().or_else(|| flow.want(&r.s, at)) {
+        let o = match o {
+            Out::Snapshot(s) => {
+                let (s, c) = fitting(r, s);
+                cut = c;
+                bytes = 0;
+                item.batches.clear();
+                Out::Snapshot(s)
+            }
+            Out::Batch(b) => Out::Batch(fit_batch(b)),
+        };
+        let n = match &o {
+            Out::Batch(b) => json_len(b),
+            Out::Snapshot(s) => json_len(s),
+        };
+        if bytes + n > ITEM_MAX && bytes > 0 {
+            break;
+        }
+        bytes += n;
+        flow.sent(&o, at);
+        match o {
+            Out::Batch(b) => item.batches.push(b),
+            Out::Snapshot(s) => item.snapshot = Some(s),
+        }
+    }
+    let upto = item.batches.last().map(|b| b.seq);
+    let from = match &item.snapshot {
+        Some(s) if cut => s.upto,
+        _ => acked,
+    };
+    for (seq, u) in &r.uids {
+        let named =
+            (item.snapshot.is_some() && !cut) || upto.is_some_and(|l| *seq > from && *seq <= l);
+        if named && !item.uids.contains(u) {
+            item.uids.push(u.clone());
+        }
+    }
+    (!item.batches.is_empty() || item.snapshot.is_some()).then_some(item)
+}
+
+/// The run so far as it can go in one item: whole with its uids, or (too big) a note at a recent batch, the batches
+/// after it following as usual; and whether it was cut.
+fn fitting(r: &Run, s: StreamSnapshot) -> (StreamSnapshot, bool) {
+    let uids: usize = r.uids.iter().map(|(_, u)| u.len() + 3).sum();
+    if json_len(&s) + uids <= ITEM_MAX {
+        return (s, false);
+    }
+    let upto =
+        (r.s.head().saturating_sub(r.s.config().in_flight)).max(r.s.oldest().saturating_sub(1));
+    let whole = upto == s.upto;
+    let cut = StreamSnapshot {
+        run: s.run,
+        agent: s.agent,
+        upto,
+        events: vec![AgentEvent::Raw { line: CUT.into() }],
+        last: whole && s.last,
+        outcome: s.outcome.filter(|_| whole),
+        stream_broke: whole && s.stream_broke,
+    };
+    (cut, true)
+}
+
+/// A batch as it can go in one item: one too big keeps its run's end and says the rest is not shown live.
+fn fit_batch(mut b: StreamBatch) -> StreamBatch {
+    if json_len(&b) > ITEM_MAX {
+        b.events.retain(ends_run);
+        b.events.insert(0, AgentEvent::Raw { line: CUT.into() });
+    }
+    b
 }
 
 /// What a thread item does to what the watcher's window shows.
