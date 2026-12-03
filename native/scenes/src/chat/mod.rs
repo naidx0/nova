@@ -18,6 +18,7 @@ pub mod demo;
 pub mod details;
 pub mod dm;
 mod dm_doors_tests;
+mod dm_name_row_tests;
 mod dm_routes_tests;
 mod drafts_tests;
 pub mod invite;

@@ -698,7 +698,10 @@ impl Builder {
     /// chat) hangs on that reply.
     fn artifact(&mut self, items: &mut Vec<Item>, key: &str, title: &str, path: &str, kind: &str, at: i64) {
         if self.edited(path) {
-            let _ = self.head(items, at);
+            // A DM's answer is its bubble: no reply message to open, and an empty one would draw only its name row.
+            if !self.dm {
+                let _ = self.head(items, at);
+            }
         } else {
             self.product(items, super::products::artifact_chip(key, title, path, kind), at);
         }
