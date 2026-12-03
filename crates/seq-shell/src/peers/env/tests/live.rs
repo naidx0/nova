@@ -1138,3 +1138,64 @@ async fn a_new_watch_under_an_old_watchs_id_replaces_what_was_fed_under_it() {
         "no item of the thread arrives on the shell's watch: {items:?}"
     );
 }
+
+/// Passes `env`'s channel makes in a second from now.
+async fn passes_in_a_second(env: &EnvHandle) -> u64 {
+    let p = env.passes.load(SeqCst);
+    // wait: what is counted is what the channel does while nothing happens, so a real second has to pass.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    env.passes.load(SeqCst) - p
+}
+
+/// A window opens a thread of the studio's and leaves it before the studio answers the watch: the watch is let go, and
+/// the laptop's channel goes quiet, waiting on no answer it would not take. Controls: the watch was asked; a channel
+/// with nothing to do makes no pass in a second.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_thread_left_before_its_watch_is_answered_leaves_the_channel_quiet() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let _live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let lc = copy_of(&laptop, &uid);
+    until("the laptop reads the studio's shell", || {
+        here.live_status(lc).is_some()
+    })
+    .await;
+    quiet(&here).await;
+    let idle = passes_in_a_second(&here).await;
+    assert!(idle <= 1, "control: an idle channel makes no pass: {idle}");
+
+    // The studio's channel answers nothing while its store is held.
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let (holding, held) = std::sync::mpsc::channel::<()>();
+    let store = studio.store.clone();
+    let holder = std::thread::spawn(move || {
+        let _s = store.lock().unwrap();
+        holding.send(()).unwrap();
+        let _ = released.recv();
+    });
+    held.recv().unwrap();
+    let opened = here.watch_thread(lc);
+    until("control: the laptop asks to watch the thread", || {
+        here.watches.load(SeqCst) == 2
+    })
+    .await;
+    drop(opened);
+    until("the laptop lets the watch go", || {
+        here.watches.load(SeqCst) == 1
+    })
+    .await;
+    drop(release);
+    holder.join().unwrap();
+    two_passes(&there).await;
+    quiet(&there).await;
+    let idle = passes_in_a_second(&here).await;
+    assert!(
+        idle <= 1,
+        "the laptop's channel waits on nothing: {idle} passes"
+    );
+}

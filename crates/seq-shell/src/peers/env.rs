@@ -844,14 +844,15 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
                 }
                 None => true,
             });
-            // Where this computer's watches start.
+            // Where this computer's watches start. One the endpoint no longer holds (let go before its answer, or its
+            // computer left the circle) waits for nothing.
             let mut started = vec![];
             view.starting.retain(|id| match ep.take(*id) {
                 Some(a) => {
                     started.push((*id, a));
                     false
                 }
-                None => true,
+                None => ep.watched(*id).is_some(),
             });
             for (id, a) in started {
                 changed |= view_started(&mut view, &mut ep, &mut **t, &store, id, a, at);
