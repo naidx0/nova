@@ -1151,7 +1151,8 @@ mod tests {
     fn projects_and_connected_tools_are_tables_that_end_in_an_add(cx: &mut TestAppContext) {
         cx.update(nova_kit::theme::init);
         let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage("workspaces".into()), Chrome::Mac));
-        vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1400.)));
+        // Tall enough for the Rules card and its sentence above Connected tools, so the click lands in the window.
+        vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1700.)));
         vcx.run_until_parked();
         vcx.update(|window, cx| window.draw(cx).clear(cx));
         let at = |vcx: &mut VisualTestContext, sel: &str| vcx.debug_bounds(leak(sel.to_string())).unwrap_or_else(|| panic!("{sel} is drawn"));
