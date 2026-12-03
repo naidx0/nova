@@ -57,6 +57,13 @@ const SWITCHED: &[&str] = &[
 ];
 
 const VAULT_SRC: &str = "crates/seq-vault/src/lib.rs";
+/// The Keychain probe (CONTRIBUTING.md) and its test name the Keychain's entry points to intercept them: each call is
+/// answered in their place and never reaches the store. Exempt from rule 1 only while the probe interposes.
+const PROBE: &[&str] = &[
+    "scripts/keychain-probe.mjs",
+    "scripts/keychain-probe.test.mjs",
+];
+const INTERPOSE: &str = "__DATA,__interpose";
 const VAULT_MANIFEST: &str = "crates/seq-vault/Cargo.toml";
 const SCAN: &[&str] = &[
     "crates",
@@ -196,7 +203,7 @@ fn os_calls_outside(text: &str, allowed: &[Range<usize>]) -> Vec<(&'static str, 
 
 /// Rule 1 for one file: the OS API names it uses where it may not.
 fn os_api_violations(rel: &str, text: &str) -> Vec<&'static str> {
-    if rel == VAULT_MANIFEST {
+    if rel == VAULT_MANIFEST || PROBE.contains(&rel) {
         return vec![];
     }
     let c = code(text, rel.ends_with(".rs"));
@@ -331,6 +338,22 @@ fn os_credential_apis_are_named_only_in_seq_vaults_os_module() {
             "{api}: expected inside `mod os`, at {at:?}"
         );
     }
+}
+
+/// The probe's exemption holds only while it intercepts (its interposer swaps the entry points), and covers no other file.
+#[test]
+fn the_keychain_probe_intercepts_and_its_exemption_is_its_own() {
+    let probe = std::fs::read_to_string(root().join(PROBE[0])).expect("the Keychain probe");
+    assert!(
+        probe.contains(INTERPOSE),
+        "{}: no interposer, so no exemption",
+        PROBE[0]
+    );
+    assert_eq!(
+        os_api_violations("scripts/other.mjs", "SecItemDelete(q)"),
+        ["SecItemDelete"]
+    );
+    assert!(os_api_violations(PROBE[0], "SecItemDelete(q)").is_empty());
 }
 
 #[test]
