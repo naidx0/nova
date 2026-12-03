@@ -518,9 +518,8 @@ impl Hosting {
     }
 
     /// Send each watcher what is due. An item counts as sent only when its push went; a watch no longer served goes.
+    /// The runs are locked (each run's tap waits on them) only for the threads' feeds.
     fn push(&mut self, ep: &mut Endpoint, t: &mut dyn Transport, at: i64) {
-        let mut runs = lock(&self.runs);
-        runs.tick(at);
         let mut gone = vec![];
         let mut send =
             |to, id, item: Value, gone: &mut Vec<(KeyId, u64)>| match ep.push(t, to, id, item) {
@@ -542,6 +541,8 @@ impl Hosting {
                 )
             });
         }
+        let mut runs = lock(&self.runs);
+        runs.tick(at);
         for (&(to, id), feed) in self.threads.iter_mut() {
             feed.due_with(&runs, at, |item| {
                 send(
@@ -552,6 +553,7 @@ impl Hosting {
                 )
             });
         }
+        drop(runs);
         for k in gone {
             self.shells.remove(&k);
             self.threads.remove(&k);
