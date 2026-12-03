@@ -20,35 +20,43 @@ type look at the signup form
 send
 wait 9000
 shot 01-after-turn-light
-# "/s" narrows the list so the agent's own group shows under Nova's matches.
+# "/s" narrows the list so the agent's own group shows under Nova's matches. An idle window does not draw the menu's
+# fade-in, so a theme change makes it draw each time before a shot.
 type /s
-wait 2500
-shot 02-slash-light
+wait 1000
 theme dark
-wait 600
+wait 1000
 shot 03-slash-dark
+theme light
+wait 1000
+shot 02-slash-light
 key backspace
 key backspace
 key escape
 wait 1000
+theme dark
+wait 1000
 shot 04-chip-dark
 theme light
-wait 400
+wait 1000
 shot 05-chip-light
-# The control: a Claude thread lists Nova's commands alone and its chip has no mode.
+# The control: a new thread on Claude lists Nova's commands alone and its chip has no mode.
 open new
 wait composer-new-model-name
 key escape
 click composer-new-model
 wait model-menu
 click model-menu-tab-Claude Code
+wait model-menu-row-Opus 5.5
+click model-menu-row-Opus 5.5
 wait 400
-key escape
 click composer-new-box
 type /s
-wait 2500
-shot 06-claude-slash-light
+wait 1000
 theme dark
-wait 400
+wait 1000
 shot 07-claude-slash-dark
+theme light
+wait 1000
+shot 06-claude-slash-light
 quit
