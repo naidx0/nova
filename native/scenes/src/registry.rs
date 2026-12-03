@@ -614,6 +614,30 @@ pub const SCENES: &[Scene] = &[
         Slash102l,
         Route::Channel("site-launch".into())
     ),
+    Scene {
+        id: "102am",
+        name: "chat-agent-mode-min-window",
+        route: || {
+            crate::chat::stage(crate::chat::Moment::AgentMode102am);
+            Route::NewThread
+        },
+        width: WINDOW_MIN_W,
+        height: OB_MIN_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
+    Scene {
+        id: "102ac",
+        name: "chat-agent-commands",
+        route: || {
+            crate::chat::stage(crate::chat::Moment::AgentSlash102ac);
+            Route::Channel("site-launch".into())
+        },
+        width: WINDOW_W,
+        height: WINDOW_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
     chat_scene!(
         "102s",
         "chat-status-compact",

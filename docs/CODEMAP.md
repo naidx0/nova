@@ -52,6 +52,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 |---|---|
 | `crates/core/src/accounts.rs` | every connected account per provider for Settings > Providers: how it was connected, the one default, the narrower overrides |
 | `crates/core/src/activity.rs` | the Activity view's feed: mentions, replies, reactions, pending approvals and handoffs, newest first, and marking its threads seen |
+| `crates/core/src/agent_commands.rs` | an agent's own slash commands and mode as it reported them (ACP), cleaned and kept per agent and folder and per thread under `agentmenu.`, and whether a message is one of its commands |
 | `crates/core/src/agent_slots.rs` | the app-wide cap on running agent CLIs, sized from cores and RAM: slots held per CLI, a depth reserve so every tree finishes, waiting turns, and the warm-pool size |
 | `crates/core/src/applink.rs` | in-app addresses a generated card may point at (`sequence://settings/<page>`, `sequence://setting/<key>`): parsed and checked, opened only when the person presses one |
 | `crates/core/src/approval.rs` | permission modes (Ask, Auto, Skip), the approval hub and the shell reader that judges commands; its folder `approval/` holds the parts split out of it |

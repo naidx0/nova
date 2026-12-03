@@ -2924,6 +2924,8 @@ impl Store {
                 crate::turnqueue::effort_key(*g),
                 crate::team::child_cap_key(*g),
                 crate::team::profile_cap_key(*g),
+                crate::agent_commands::thread_commands_key(*g),
+                crate::agent_commands::thread_mode_key(*g),
             ] {
                 tx.execute("DELETE FROM app_kv WHERE key=?1", [key])?;
             }

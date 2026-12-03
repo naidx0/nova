@@ -5,6 +5,8 @@
 //! from the registry's route function); the running app opens the same views on fixtures.
 
 pub mod add;
+pub mod agent_menu;
+mod agent_menu_tests;
 mod answers_tests;
 #[cfg(test)]
 mod card_frame_tests;
@@ -294,6 +296,10 @@ pub enum Moment {
     Skills102k,
     /// 102l: the "/" list over the composer with every skill, command and built-in entry, scrolling inside its cap.
     Slash102l,
+    /// 102am: New's box with a long model and the agent's long mode, at the smallest window.
+    AgentMode102am,
+    /// 102ac: the "/" list filtered by "sea", the agent's own commands under Nova's.
+    AgentSlash102ac,
     /// 102s: /compact's line and the /status card in the channel.
     Status102s,
     /// 102h: the header's more button opens the thread's menu.
@@ -584,7 +590,7 @@ fn moment_key(m: Moment) -> &'static str {
         | Browser212 | Goal105g | Hero105h | Reply105m | Reactions105r | ShotsBrowser | ShotsBrowserOpen | ShotsComputer | OwnRun105k => "dm:Lead",
         Person105p => "dm:Priya Shah",
         People101p | Code101k | Channel101c | Computers101rc | Remote101r | RemoteBrowse101rb | NoProvider | ImportOffer | ImportDone
-        | ImportRunning | ImportResult | ImportFailed => "new",
+        | ImportRunning | ImportResult | ImportFailed | AgentMode102am => "new",
         Demo116 | Demo116r | Demo116a => "dm:demo",
         FirstPilot => "dm:Pilot",
         GroupSolo => "dm:group-solo",
@@ -765,7 +771,7 @@ fn apply(m: Moment, view: &Entity<ThreadView>, cx: &mut App) {
     use Moment::*;
     view.update(cx, |v, cx| {
         let items = match m {
-            Thread102 | Peek102 | File214f | ThreadS1 => data::items_102(),
+            Thread102 | Peek102 | File214f | ThreadS1 | AgentSlash102ac => data::items_102(),
             GoalQueue103 => data::items_103(),
             Handoff104 | Details104d | PagePanel221 | Panes222 => data::items_104(),
             Thinking105 => data::items_105(),
@@ -881,7 +887,7 @@ fn apply(m: Moment, view: &Entity<ThreadView>, cx: &mut App) {
             Mcp102n => data::items_mcp(),
             Sessions1 => data::items_sessions(1),
             Sessions3 | Sessions3Open | Details107d | Board223 | DetailsJ4d => data::items_sessions(3),
-            People101p | Code101k | Channel101c | Computers101rc | Remote101r | RemoteBrowse101rb | NoProvider | ImportOffer | ImportDone | ImportRunning | ImportResult | ImportFailed => vec![],
+            People101p | Code101k | Channel101c | Computers101rc | Remote101r | RemoteBrowse101rb | NoProvider | ImportOffer | ImportDone | ImportRunning | ImportResult | ImportFailed | AgentMode102am => vec![],
             Imported836 => vec![
                 // A long imported thread opens on its newest page under the "Load earlier" pill (1057).
                 data::Item::System(real::OLDER.into()),
@@ -1207,6 +1213,22 @@ fn apply(m: Moment, view: &Entity<ThreadView>, cx: &mut App) {
                     c.config.model = "".into();
                     c.config.commands = std::rc::Rc::new(list);
                     c.menu = nova_kit::controls::composer::Menu::Slash { query: String::new() };
+                    cx.notify();
+                })
+            }
+            AgentMode102am => composer.update(cx, |c, cx| {
+                c.config.model = "Gemini 3.1 Pro Preview".into();
+                c.set_tail(nova_kit::controls::composer::Tail::Model { name: "Gemini 3.1 Pro Preview".into(), level: Some("High".into()) }, cx);
+                c.set_agent_mode(Some("Architect, planning before it edits".into()), cx);
+            }),
+            AgentSlash102ac => {
+                let nova = tools::slash_list(&tools::skills(cx), &tools::workspace_commands(cx), data::ChatSource::commands(&data::Fixtures));
+                let theirs = agent_menu::rows(&data::sample_agent_commands(), &nova);
+                composer.update(cx, |c, cx| {
+                    c.config.commands = std::rc::Rc::new(nova.into_iter().chain(theirs).collect());
+                    c.agent_group = "Gemini CLI".into();
+                    c.stage("/sea", &[], None, cx);
+                    c.menu = nova_kit::controls::composer::Menu::Slash { query: "sea".into() };
                     cx.notify();
                 })
             }
