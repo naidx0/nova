@@ -1019,3 +1019,23 @@ fn whatever_the_file_says_import_is_whole_paused_and_narrow() {
         "control: some mangled files still import, so the narrow checks ran"
     );
 }
+#[test]
+fn every_other_sentence_says_what_is_wrong() {
+    assert_eq!(
+        store().team_export("Studio", None),
+        Err(say::NOTHING.into())
+    );
+    let no_agent = r#"{"nova_team":1,"name":"S","pilots":[{"name":"Scout"}]}"#;
+    assert_eq!(read(no_agent), Err(say::missing("agent")));
+    let rules = json!({"nova_team":1,"name":"S","pilots":[{"name":"Scout","agent":"claude","rules":vec!["Plain."; 11]}]});
+    assert_eq!(
+        read(&rules.to_string()),
+        Err(say::count("Scout's rules", 10))
+    );
+    assert_eq!(say::count("Scout's rules", 10), "Keep Scout's rules to 10.");
+    let voice = one_pilot(r#","voice":{"reply_words":5}"#);
+    assert_eq!(
+        import(&store(), &voice),
+        Err("Scout cannot come in: a voice replies in 20 to 300 words, asks decide_and_note or ask_when_unclear, with at most 4 tone words.".into())
+    );
+}
