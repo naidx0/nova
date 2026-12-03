@@ -6441,6 +6441,41 @@ mod tests {
         assert_eq!(told.0.len(), 2);
     }
 
+    /// The row a "hand off again" writes (`context_handoff_again`, an agent row of its own kind) is a row like any
+    /// other: it ends the reply streaming before it, which is folded and logged under its uid, it has a uid of its own,
+    /// and a piece after it starts a new reply.
+    #[test]
+    fn a_handoff_again_row_ends_the_reply_before_it_and_travels_under_its_own_uid() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "claude", None).unwrap();
+        s.add_message(t, "user", "text", "go").unwrap();
+        let mut told = Told::default();
+        for d in ["Ash ", "and "] {
+            let id = s.add_run_text_events("run-a", t, &[d.into()]).unwrap()[0];
+            told.piece(&s, id, d);
+        }
+        let h = s.context_handoff_again(t, "run-a").unwrap();
+        let id = s
+            .add_run_text_events("run-a", t, &["Birch.".into()])
+            .unwrap()[0];
+        told.piece(&s, id, "Birch.");
+        s.keep_event(t, &done()).unwrap();
+        assert_eq!(
+            said_by(&s, t),
+            [(None, "Ash and ".into()), (None, "Birch.".into())]
+        );
+        let mut logged = logged_texts(&s);
+        told.0.sort();
+        logged.sort();
+        assert_eq!(told.0, logged);
+        assert_eq!(told.0.len(), 2);
+        let own = s.message_uid(h).unwrap().expect("its own uid");
+        assert!(!told.0.iter().any(|(u, _)| *u == own));
+        let device = s.mem_device().unwrap();
+        let ops = s.mem_ops_since(&device, 0).unwrap();
+        assert!(ops.iter().any(|o| o.kind == "msg" && o.uid == own));
+    }
+
     /// A Pilot's piece is written with its author in one commit: nothing reads it, or binds its uid, as a row with no
     /// author.
     #[test]
