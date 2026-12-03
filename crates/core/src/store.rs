@@ -2858,20 +2858,32 @@ impl Store {
                 crate::memfacts::facts_key(*g),
                 crate::context_handoff::ledger_key(*g),
                 crate::groupchat::summary_key(*g),
-                crate::turnqueue::queue_mode_key(*g),
                 crate::turnqueue::access_key(*g),
                 crate::turnqueue::next_mode_key(*g),
                 crate::turnqueue::effort_key(*g),
+                crate::team::child_cap_key(*g),
+                crate::team::profile_cap_key(*g),
             ] {
                 tx.execute("DELETE FROM app_kv WHERE key=?1", [key])?;
             }
-            // The seats' records set aside on the thread, and the Pilot whose DM it was.
+            // Its queued turns' modes, kept by queue id: the rows go with the thread, their ids are given out again.
+            let queued: Vec<i64> = tx
+                .prepare_cached("SELECT id FROM turn_queue WHERE thread_id=?1")?
+                .query_map([g], |r| r.get(0))?
+                .collect::<Result<_>>()?;
+            for q in queued {
+                tx.execute(
+                    "DELETE FROM app_kv WHERE key=?1",
+                    [crate::turnqueue::queue_mode_key(q)],
+                )?;
+            }
+            // The seats' records set aside on the thread, and a Pilot's DM or routine home that was this thread.
             tx.execute(
                 "DELETE FROM app_kv WHERE key LIKE ?1",
                 [format!("{}.%", crate::resume::key(*g))],
             )?;
             tx.execute(
-                "DELETE FROM app_kv WHERE key LIKE 'teammate.%.dm' AND value=?1",
+                "DELETE FROM app_kv WHERE (key LIKE 'teammate.%.dm' OR key LIKE 'teammate.%.home') AND value=?1",
                 [g.to_string()],
             )?;
             tx.execute("DELETE FROM threads WHERE id=?1", [g])?;
@@ -6941,10 +6953,11 @@ mod tests {
                 crate::memfacts::facts_key(t),
                 crate::context_handoff::ledger_key(t),
                 crate::groupchat::summary_key(t),
-                crate::turnqueue::queue_mode_key(t),
                 crate::turnqueue::access_key(t),
                 crate::turnqueue::next_mode_key(t),
                 crate::turnqueue::effort_key(t),
+                crate::team::child_cap_key(t),
+                crate::team::profile_cap_key(t),
             ]
         };
         for t in [lead, reply, kept] {
@@ -6954,6 +6967,8 @@ mod tests {
         }
         s.set_kv("teammate.ada.dm", &lead.to_string()).unwrap();
         s.set_kv("teammate.bo.dm", &kept.to_string()).unwrap();
+        s.set_kv("teammate.cy.home", &reply.to_string()).unwrap();
+        s.set_kv("teammate.di.home", &kept.to_string()).unwrap();
         s.discard_thread(lead).unwrap();
         for t in [lead, reply] {
             for k in rows(t) {
@@ -6965,6 +6980,11 @@ mod tests {
             None,
             "the Pilot's DM is let go"
         );
+        assert_eq!(
+            s.kv("teammate.cy.home").unwrap(),
+            None,
+            "a routine's home that is gone is let go"
+        );
         for k in rows(kept) {
             assert_eq!(
                 s.kv(&k).unwrap().as_deref(),
@@ -6973,6 +6993,7 @@ mod tests {
             );
         }
         assert_eq!(s.kv("teammate.bo.dm").unwrap(), Some(kept.to_string()));
+        assert_eq!(s.kv("teammate.di.home").unwrap(), Some(kept.to_string()));
         s.discard_thread(kept).unwrap();
         let again = s.create_thread("mine", "claude", None).unwrap();
         assert_eq!(again, lead, "the id is given out again");
@@ -6980,6 +7001,53 @@ mod tests {
             s.dm_teammate(again).unwrap(),
             None,
             "the new thread is nobody's DM"
+        );
+    }
+
+    /// A queued turn's mode is kept by the queue item's id, not the thread's: deleting a thread takes the modes of its
+    /// own queued turns, and never the mode of another thread's turn whose queue id happens to equal the thread's id.
+    #[test]
+    fn a_deleted_threads_queued_modes_go_with_it_and_another_threads_stay() {
+        use crate::approval::Mode;
+        let s = Store::memory_db().unwrap();
+        let gone = s.create_thread("gone", "claude", None).unwrap();
+        let kept = s.create_thread("kept", "claude", None).unwrap();
+        let theirs = s
+            .queue_add_in(kept, "wake", None, Some(Mode::Skip))
+            .unwrap();
+        assert_eq!(
+            theirs.id, gone,
+            "the kept thread's queue id is the deleted thread's id"
+        );
+        let side = s.create_thread("side", "claude", Some(gone)).unwrap();
+        let own: Vec<i64> = [(gone, "a"), (gone, "b"), (side, "c")]
+            .into_iter()
+            .map(|(t, text)| s.queue_add_in(t, text, None, Some(Mode::Ask)).unwrap().id)
+            .collect();
+        s.discard_thread(gone).unwrap();
+        for id in &own {
+            assert_eq!(
+                s.kv(&crate::turnqueue::queue_mode_key(*id)).unwrap(),
+                None,
+                "queued mode {id} is left behind"
+            );
+        }
+        let fresh = s.queue_add_as(kept, "next", None).unwrap();
+        assert!(
+            own.contains(&fresh.id),
+            "a freed queue id is given out again"
+        );
+        assert_eq!(s.queue_take_next(kept).unwrap().unwrap().id, theirs.id);
+        assert_eq!(
+            s.take_next_mode(kept),
+            Some(Mode::Skip),
+            "the kept turn runs in the mode it was queued with"
+        );
+        assert_eq!(s.queue_take_next(kept).unwrap().unwrap().id, fresh.id);
+        assert_eq!(
+            s.take_next_mode(kept),
+            None,
+            "the new queue item has no mode nobody chose"
         );
     }
 
