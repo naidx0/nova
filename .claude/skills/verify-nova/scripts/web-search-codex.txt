@@ -22,6 +22,8 @@ wait 300
 click composer-new-box
 type TOOLFAIL seqc_web_search firecrawl_search {"query":"release notes"} Firecrawl's free credits are used up until January 1. So this search did not run. Web search in Settings > Tools has the row.
 send
+wait 6000
+click work-row-1
 wait step-credits-open-tf_0
 wait 300
 shot 01-codex-step-light
