@@ -205,7 +205,7 @@ fn a_thread_from_new_says_the_handoff_before_the_send_and_draws_its_divider(cx: 
 
 /// A turn on Claude, the pick moved to Codex, a send. `chat`: the thread is a chat of the person and Claude, as New makes
 /// it, so the pick moves the chat's agent; else a thread from before chats, whose own agent switches.
-fn changing_the_agent(cx: &mut TestAppContext, chat: bool) {
+fn changing_the_agent(cx: &mut TestAppContext, chat: bool) -> (gpui::Entity<ThreadView>, &mut VisualTestContext, i64) {
     use nova_data::sequence_core::group::{AgentOrigin, ChatMember};
     init(cx);
     cx.executor().allow_parking();
@@ -283,4 +283,35 @@ fn changing_the_agent(cx: &mut TestAppContext, chat: bool) {
     let stored: Vec<_> = again.items.iter().filter_map(|i| match i { Item::Switch(s) => Some(s.clone()), _ => None }).collect();
     assert_eq!(stored.len(), 1);
     assert_eq!((stored[0].from.clone(), stored[0].to.clone(), handed(&stored[0]).state), (live[0].1.from.clone(), live[0].1.to.clone(), State::Delivered), "a reopened thread draws the same divider");
+    (view, cx, id)
+}
+
+/// An idle thread with a divider and the hint over its box reads nothing to draw them: the pick, its stored effort and
+/// the models' names are read once, when the thread opens or the pick changes, never on a redraw.
+#[gpui::test]
+fn an_idle_thread_draws_its_divider_and_hint_without_a_read_per_frame(cx: &mut TestAppContext) {
+    use crate::pages::foundations::model_menu::registry_reads;
+    let (view, vcx, id) = changing_the_agent(cx, true);
+    view.update(vcx, |v, cx| v.set_agent_model("codex", "Opus 5.5", Some(("claude".into(), "opus".into())), 0, cx));
+    // Reopened, as after a restart: the view holds no effort of its own, so the thread's stored one is read.
+    let (store, registry) = (super::switch::reads(), registry_reads());
+    let key = crate::real::thread_key(id);
+    let (view, vcx) = vcx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&key), cx));
+    // Tall enough for the whole thread: the fake's reply after the handoff is long.
+    vcx.simulate_resize(size(px(1400.), px(4400.)));
+    settle(vcx);
+    assert!(view.read_with(vcx, |v, _| v.model.real.as_ref().is_some_and(|r| r.effort.is_none())), "the reopened view holds no effort");
+    let ix = dividers(&view, vcx).first().map(|d| d.0).expect("the stored divider");
+    assert!(at(vcx, format!("switch-line-{ix}")).is_some(), "control: the divider is drawn");
+    assert!(at(vcx, "switch-hint".into()).is_some(), "control: the hint is drawn");
+    assert!(super::switch::reads() > store && registry_reads() > registry, "control: the open read the pick and the names");
+    let (store, registry) = (super::switch::reads(), registry_reads());
+    for _ in 0..6 {
+        vcx.update(|w, cx| {
+            w.refresh();
+            w.draw(cx).clear(cx);
+        });
+    }
+    assert_eq!(super::switch::reads(), store, "six frames of the idle thread: no store read for the pick or its effort");
+    assert_eq!(registry_reads(), registry, "six frames of the idle thread: no read of the model registry for the names");
 }

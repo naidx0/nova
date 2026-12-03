@@ -34,13 +34,28 @@ pub struct Switch {
     pub to: Side,
     /// `None`: the same agent on another model.
     pub handed: Option<Handed>,
+    names: Names,
+}
+
+/// Both sides' names once read, shared by the divider's copies (the list draws a copy each frame).
+#[derive(Clone, Debug, Default)]
+struct Names(Arc<std::sync::OnceLock<(SharedString, SharedString)>>);
+
+impl PartialEq for Names {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 impl Switch {
-    /// Both sides' names, read when drawn: stored rows are built off the window's thread, where the models an agent
-    /// reported are not known.
+    pub fn new(from: Side, to: Side, handed: Option<Handed>) -> Self {
+        Switch { from, to, handed, names: Names::default() }
+    }
+
+    /// Both sides' names, read the first time the divider is drawn, not when it is built: stored rows are built off the
+    /// window's thread, where the models an agent reported are not known.
     pub fn names(&self) -> (SharedString, SharedString) {
-        (name(&self.from, &self.to), name(&self.to, &self.from))
+        self.names.0.get_or_init(|| (name(&self.from, &self.to), name(&self.to, &self.from))).clone()
     }
 }
 
@@ -83,7 +98,7 @@ pub fn of_row(v: &Value) -> Option<Switch> {
     match v.get("type").and_then(Value::as_str)? {
         "model_change" => {
             let (from, to) = (side(&v["from"])?, side(&v["to"])?);
-            Some(Switch { from, to, handed: None })
+            Some(Switch::new(from, to, None))
         }
         "context_handoff" => {
             let to = side(&v["to"])?;
@@ -91,7 +106,7 @@ pub fn of_row(v: &Value) -> Option<Switch> {
             let state = serde_json::from_value(v["state"].clone()).unwrap_or(State::Pending);
             let reason = v["reason"].as_str().map(|r| SharedString::from(r.to_string()));
             let run = v["run"].as_str().unwrap_or_default().to_string().into();
-            Some(Switch { from, to, handed: Some(Handed { run, state, reason, delivered: None }) })
+            Some(Switch::new(from, to, Some(Handed { run, state, reason, delivered: None })))
         }
         _ => None,
     }
@@ -287,19 +302,40 @@ pub fn hint(to: &str) -> String {
     format!("{HANDOFF} to {to} when you send")
 }
 
+#[cfg(test)]
+thread_local! {
+    static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How often the picker's next send was read from the store (its stored effort, what it would do). Counted in the tests
+/// alone.
+#[cfg(test)]
+pub fn reads() -> usize {
+    READS.with(std::cell::Cell::get)
+}
+
+pub(crate) fn read() {
+    #[cfg(test)]
+    READS.with(|r| r.set(r.get() + 1));
+}
+
+/// The pick the next send runs on, as the view holds it: the thread, its agent, model and effort, and how many rows the
+/// thread has (a turn or a synced message may move the thread's seat).
+pub type Pick = (i64, String, Option<String>, Option<String>, usize);
+
 /// What the view keeps of the picker's next send: the pick it was read for and the divider that send draws.
-pub type Next = Option<(Option<(i64, String, Option<String>, Option<String>)>, Option<Switch>)>;
+pub type Next = Option<(Option<Pick>, Option<Switch>)>;
 
 impl ThreadView {
     /// The pick the next send runs on, for a thread whose turns are its own (not a channel, a group, a Pilot's chat or a
-    /// thread run on another computer); `None` otherwise.
-    fn next_pick(&self, cx: &App) -> Option<(i64, String, Option<String>, Option<String>)> {
+    /// thread run on another computer); `None` otherwise. State alone, read nothing: it is asked every frame.
+    fn next_pick(&self) -> Option<Pick> {
         let r = self.model.real.as_ref()?;
         let id = r.thread_id?;
         if r.teammate.is_some() || self.room() || self.model.kind.direct() {
             return None;
         }
-        Some((id, r.agent.clone(), r.model.clone(), self.thread_effort(cx)))
+        Some((id, r.agent.clone(), r.model.clone(), r.effort.clone(), self.model.items.len()))
     }
 
     /// The divider the next send draws before the person's message ([`nova_data::seq_shell::context_handoff::Preview`]),
@@ -308,13 +344,14 @@ impl ThreadView {
         if self.running() {
             return None;
         }
-        let pick = self.next_pick(cx);
+        let pick = self.next_pick();
         if let Some((at, s)) = self.switch_next.borrow().as_ref() {
             if *at == pick {
                 return s.clone();
             }
         }
-        let s = pick.as_ref().and_then(|(id, agent, model, effort)| {
+        let s = pick.as_ref().and_then(|(id, agent, model, ..)| {
+            read();
             let api = nova_data::api(cx)?;
             // A chat's turns hand off only when it is the thread's own with one plain agent (a thread made from New).
             let shared = super::real::group_for_thread(&api, *id).is_some() && super::real::sole_agent(&api, *id).is_none();
@@ -322,6 +359,8 @@ impl ThreadView {
                 return None;
             }
             use nova_data::seq_shell::context_handoff::Preview;
+            // A picked effort, else the one stored with the thread's model, as the send runs at.
+            let effort = self.thread_effort(cx);
             let row = match api.handoff_preview(*id, agent, model.as_deref(), effort.as_deref()).ok()? {
                 Preview::Same => return None,
                 Preview::ModelChange { from, to } => serde_json::json!({ "type": "model_change", "from": from, "to": to }),

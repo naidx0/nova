@@ -1938,6 +1938,7 @@ impl ThreadView {
         let r = self.model.real.as_ref()?;
         r.effort.clone().or_else(|| {
             let (api, id) = (Self::api(cx)?, r.thread_id?);
+            super::switch::read();
             api.turn_next_get(id).ok().filter(|n| n.model == r.model).and_then(|n| n.effort)
         })
     }
