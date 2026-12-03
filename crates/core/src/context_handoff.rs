@@ -30,6 +30,8 @@ const LEFT_OUT_ROOM: usize = 160;
 pub const KIND: &str = "context_handoff";
 pub const STATE_KIND: &str = "context_handoff_state";
 pub const MODEL_KIND: &str = "model_change";
+/// The person sent a failed handoff's message again: that divider and its message copy give their place to the new send.
+pub const AGAIN_KIND: &str = "context_handoff_again";
 /// The CLI's own compaction as the person types it (`seq_providers::COMPACT`): a command to that CLI, never handed.
 const COMPACT: &str = "/compact";
 
@@ -172,6 +174,9 @@ enum Row {
         from: Side,
         to: Side,
     },
+    ContextHandoffAgain {
+        run: String,
+    },
 }
 
 /// Who ran the thread's last chat turn on this computer, and how far each seat's session has seen it.
@@ -192,7 +197,7 @@ struct Holder {
     models: Vec<String>,
 }
 
-fn ledger_key(thread_id: i64) -> String {
+pub(crate) fn ledger_key(thread_id: i64) -> String {
     format!("context_handoff.{thread_id}")
 }
 
@@ -496,15 +501,19 @@ impl Store {
             }
         };
         if holder.seat == *seat {
+            // A model nothing named (the default failover opened) is no model to change from.
             let effort_changed = ledger.holder.is_some() && holder.side.effort != side.effort;
-            return Ok(if holder.side.model != side.model || effort_changed {
-                Next::ModelChanged {
-                    from: holder.side,
-                    to: side.clone(),
-                }
-            } else {
-                Next::Same
-            });
+            let named = !holder.side.model.is_empty();
+            return Ok(
+                if named && (holder.side.model != side.model || effort_changed) {
+                    Next::ModelChanged {
+                        from: holder.side,
+                        to: side.clone(),
+                    }
+                } else {
+                    Next::Same
+                },
+            );
         }
         let mut from: Vec<Side> = holder
             .models
@@ -900,6 +909,20 @@ impl Store {
         Ok(out)
     }
 
+    /// The `context_handoff_again` row: the person sent the failed handoff of run `run` again, so the thread draws that
+    /// divider and the message it came with no more; the new send's own rows say how it went.
+    pub fn context_handoff_again(&self, thread_id: i64, run: &str) -> Result<i64> {
+        let row = Row::ContextHandoffAgain {
+            run: run.to_string(),
+        };
+        self.add_message(
+            thread_id,
+            "agent",
+            AGAIN_KIND,
+            &crate::json_to_string(&row).unwrap_or_default(),
+        )
+    }
+
     /// The `model_change` row a send on the same seat with another model or effort writes before the person's message.
     pub fn record_model_change(&self, thread_id: i64, from: &Side, to: &Side) -> Result<i64> {
         let row = Row::ModelChange {
@@ -932,7 +955,7 @@ mod tests {
             .lines()
             .filter(|l| l.starts_with("{\"type\":"))
             .collect();
-        assert_eq!(rows.len(), 4, "{rows:?}");
+        assert_eq!(rows.len(), 5, "{rows:?}");
         for line in rows {
             let row: Row = crate::json_from_str(line).unwrap_or_else(|e| panic!("{line}: {e}"));
             assert_eq!(crate::json_to_string(&row).unwrap(), line);

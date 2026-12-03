@@ -19,13 +19,20 @@ import { RENDERED_ON } from "./pr-shots.mjs";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WF = path.join(ROOT, ".github", "workflows");
 const PY = "import sys, json, yaml\nprint(json.dumps(yaml.safe_load(open(sys.argv[1], encoding='utf-8')), default=str))";
-function load(file) {
-  const r = spawnSync(process.platform === "win32" ? "python" : "python3", ["-I", "-c", PY, file], { encoding: "utf8", windowsHide: true });
-  assert.equal(r.status, 0, `${file} must parse as YAML (PyYAML: python -m pip install pyyaml, or sh scripts/setup-dev.sh off Windows): ${r.stderr}`);
+function load(file, python = process.platform === "win32" ? "python" : "python3") {
+  const r = spawnSync(python, ["-I", "-c", PY, file], { encoding: "utf8", windowsHide: true });
+  const fix = process.platform === "win32" ? "python -m pip install pyyaml" : "run sh scripts/setup-dev.sh, then . .venv-dev/bin/activate in this shell";
+  assert.equal(r.status, 0, `${file} must parse as YAML, which needs PyYAML (${fix}): ${r.stderr}`);
   const doc = JSON.parse(r.stdout);
   if ("true" in doc && !("on" in doc)) { doc.on = doc.true; delete doc.true; } // YAML 1.1 reads the key `on` as true
   return doc;
 }
+test("a workflow test run without PyYAML names the commands that give it", () => {
+  assert.throws(() => load(path.join(WF, "ci.yml"), process.execPath), (e) => {
+    assert.match(e.message, process.platform === "win32" ? /python -m pip install pyyaml/ : /run sh scripts\/setup-dev\.sh, then \. \.venv-dev\/bin\/activate/);
+    return true;
+  });
+});
 // Here, in the private repository, the public tree's workflows are derived as scripts/public-tree.mjs writes them: the files
 // under public/.github/workflows replace their path, and public/tree.json leaves some out. In the public tree itself (no
 // public/ folder) they are just .github/workflows.

@@ -14,7 +14,7 @@ the thread's cwd, turn_context with the model from `-m`/`--model`/`-c model=`, a
 output 8, reasoning 2), the lines seq-usage counts. Only when CODEX_HOME is set, so no test writes into a real home.
 "change files" asks about a two-file patch and writes its added files only on a yes; "perm-delete" asks about a patch
 that removes stale.txt and removes it only on a yes."""
-import json, os, sys
+import json, os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
     import fake_shot
@@ -543,7 +543,8 @@ for line in sys.stdin:
             note("error", {"error": err, "willRetry": False, "threadId": p["threadId"], "turnId": turn})
             note("turn/completed", {"turn": {"id": turn, "status": "failed", "error": err}})
             continue
-        if "hold" not in text:
+        # "hold" as a word keeps the turn open; a handoff's own frame ("the folder holds their state now") does not.
+        if not re.search(r"\bhold\b", text):
             note("turn/completed", {"turn": {"id": turn, "status": "completed"}})
     elif meth == "thread/compact/start":  # the app-server's own compaction runs as a turn with no input
         turn = f"turn_{threads}_compact"

@@ -98,8 +98,12 @@ pub fn mark_of(t: &Teammate) -> Mark {
 
 /// The agent a thread runs on, drawn as a mark ("Claude Code", "Codex").
 pub fn agent_mark(agent: &str) -> Mark {
-    let name = nova_data::sequence_core::detect::KNOWN.iter().find(|k| k.0 == agent).map(|k| k.1).unwrap_or(agent);
-    icons::pilot(&format!("agent:{agent}"), name, MarkSpec::from_seed(seed(agent)))
+    let name = match nova_data::sequence_core::detect::KNOWN.iter().find(|k| k.0 == agent) {
+        Some(k) => k.1.to_string(),
+        // An ACP agent the picker offers is no detected CLI: the registry names it.
+        None => nova_data::sequence_core::failover::agent_label(agent),
+    };
+    icons::pilot(&format!("agent:{agent}"), &name, MarkSpec::from_seed(seed(agent)))
 }
 
 /// A pilot's live state, its status line and whether it is at work.
@@ -760,6 +764,15 @@ mod tests {
         assert_eq!(a.name(), "Claude Code");
         assert_eq!(agent_mark("claude"), a, "one mark per agent");
         assert!(icons::custom(a).is_some(), "a roster mark always draws a look");
+    }
+
+    /// An agent the picker offers that is not a detected CLI (an ACP agent such as Gemini CLI) signs its replies with
+    /// the name the registry gives it, never its id.
+    #[test]
+    fn an_agent_off_the_detected_list_signs_with_its_registry_name() {
+        assert_eq!(agent_mark("gemini").name(), "Gemini CLI");
+        assert_eq!(agent_mark("codex").name(), "Codex");
+        assert_eq!(agent_mark("no-such-agent").name(), "no-such-agent", "an agent nothing names reads as itself");
     }
 
     /// The sidebar's hand-off arrow on the person's data: the core's handing off draws the kit's own HandingOff mark

@@ -5,6 +5,7 @@ use sequence_core::groupchat::run_reply_with;
 use sequence_core::{AgentEvent, AgentRun, AgentSpec};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 fn fake() -> PathBuf {
@@ -13,8 +14,22 @@ fn fake() -> PathBuf {
         .with_extension(if cfg!(windows) { "cmd" } else { "" })
 }
 
+/// The folder every fake holds on: after its first line it writes a file named by its pid there, then waits until the
+/// test writes `go` (`FAKE_AGENT_HOLD`).
+static HOLD: OnceLock<PathBuf> = OnceLock::new();
+
 fn spec() -> AgentSpec {
-    AgentSpec::new(fake()).env("FAKE_AGENT_DELAY", "0.02")
+    AgentSpec::new(fake())
+        .env("FAKE_AGENT_DELAY", "0.02")
+        .env("FAKE_AGENT_HOLD", HOLD.get().unwrap().to_string_lossy())
+}
+
+/// Fakes that have started, counted by the files they wrote.
+fn started() -> usize {
+    std::fs::read_dir(HOLD.get().unwrap())
+        .unwrap()
+        .filter(|e| e.as_ref().unwrap().file_name() != "go")
+        .count()
 }
 
 /// Fake CLIs alive right now, counted from their first event to their exit, and the most at once: measured from
@@ -72,6 +87,8 @@ async fn futures_join<F: std::future::Future<Output = ()> + Send + 'static>(fs: 
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn several_chats_never_run_more_clis_than_the_cap_and_every_turn_runs() {
+    let hold = tempfile::tempdir().unwrap();
+    HOLD.set(hold.path().to_path_buf()).unwrap();
     let slots = global();
     slots.set_cap(4);
     // Three chats with a full lead tree each (1 + 3 + 6 CLIs) and three group chats of four replies each.
@@ -91,6 +108,20 @@ async fn several_chats_never_run_more_clis_than_the_cap_and_every_turn_runs() {
             1
         }));
     }
+    // Side by side, whatever the runner's speed: no fake can finish while they hold, so the limiter has to start the
+    // cap's worth at once before the test lets them go. Counted by the fakes themselves, outside the limiter.
+    let held = tokio::time::timeout(Duration::from_secs(120), async {
+        loop {
+            let n = started();
+            if n >= 4 {
+                return n;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the cap's worth of fake CLIs runs at once");
+    std::fs::write(hold.path().join("go"), "").unwrap();
     let ran = tokio::time::timeout(Duration::from_secs(120), async {
         let mut ran = 0;
         for w in work {
@@ -103,7 +134,10 @@ async fn several_chats_never_run_more_clis_than_the_cap_and_every_turn_runs() {
     assert_eq!(ran, 3 * 10 + 12, "every CLI ran");
     let peak = PEAK.load(SeqCst);
     assert!(peak <= 4, "{peak} fake CLIs ran at once, over the cap of 4");
-    assert!(peak > 1, "the chats ran side by side ({peak})");
+    assert_eq!(
+        held, 4,
+        "the chats ran side by side, never over the cap of 4"
+    );
     assert_eq!(LIVE.load(SeqCst), 0);
     assert_eq!(slots.peak(), 4);
     assert_eq!(slots.running(), 0);

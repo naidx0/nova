@@ -615,14 +615,19 @@ mod tests {
             vcx.run_until_parked();
             vcx.update(|window, cx| window.draw(cx).clear(cx));
         };
+        // The kit records painted runs in debug builds only.
+        #[cfg(debug_assertions)]
         vcx.update(|_, cx| nova_kit::selectable::forget_painted(cx));
         draw(vcx);
         let line = vcx.debug_bounds("browser-address").expect("the address shows");
         let card = vcx.debug_bounds("table-Pilot access-top").expect("its card");
         let room = gpui::px(super::super::ui::ROW_PAD - 0.5);
         assert!(line.left() >= card.left() + room && line.right() <= card.right() - room, "inside its card with the rows' inset: {line:?} in {card:?}");
-        let painted = vcx.update(|_, cx| nova_kit::selectable::painted(cx));
-        assert!(painted.iter().any(|(k, _)| k.as_ref() == "browser-address"), "selectable: {painted:?}");
+        #[cfg(debug_assertions)]
+        {
+            let painted = vcx.update(|_, cx| nova_kit::selectable::painted(cx));
+            assert!(painted.iter().any(|(k, _)| k.as_ref() == "browser-address"), "selectable: {painted:?}");
+        }
         let copy = vcx.debug_bounds("browser-address-copy").expect("Copy beside it");
         vcx.simulate_click(copy.center(), gpui::Modifiers::none());
         draw(vcx);

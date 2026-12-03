@@ -397,6 +397,16 @@ pub struct ThreadView {
     /// The line the core sent when this thread's turn failed over to another agent, shown over the chat box
     /// while that turn runs, until the person puts it away.
     pub failover_note: Option<SharedString>,
+    /// The picker's next send as last read ([`super::switch`]): the pick and the divider that send draws.
+    pub(crate) switch_next: std::cell::RefCell<super::switch::Next>,
+    /// A divider a send drew that its stored rows have not settled yet: its row and the thread's newest message then.
+    pub(crate) switch_live: Option<(usize, i64)>,
+    /// Where each handoff divider drew its line, for the popover a press opens.
+    pub(crate) switch_anchors: std::cell::RefCell<std::collections::HashMap<usize, nova_kit::overlays::AnchorSlot>>,
+    /// A scene's opened handoff (201go): its popover opens at the next draw.
+    pub(crate) switch_pop: Option<usize>,
+    /// Where the thread's rows draw, under its header: a handoff's popover keeps inside it.
+    pub(crate) switch_area: nova_kit::overlays::AnchorSlot,
     /// Whether the chat box asks for access ([`super::access_strip`]): read once when typing starts, `None` while the
     /// box is empty.
     access_ask: Option<bool>,
@@ -968,6 +978,11 @@ impl ThreadView {
             reacting: None,
             replying: None,
             failover_note: None,
+            switch_next: Default::default(),
+            switch_live: None,
+            switch_anchors: Default::default(),
+            switch_pop: None,
+            switch_area: Default::default(),
             access_ask: None,
             flow: None,
             run_clock: None,
@@ -3294,7 +3309,8 @@ impl ThreadView {
             super::STRIP_H
         } else {
             0.0
-        } + if approval_open { HINT_H } else { 0.0 };
+        } + if approval_open { HINT_H } else { 0.0 }
+            + if self.switch_hint(cx).is_some() { HINT_H } else { 0.0 };
         let c = self.composer.read(cx);
         // The reply's quote over the composer takes its row too.
         let dock = docked
@@ -3887,6 +3903,15 @@ impl Render for ThreadView {
                                         .too_long()
                                         .map(|n| super::too_long_strip(n, cx)),
                                 )
+                                .children(self.switch_hint(cx).map(|h| {
+                                    div()
+                                        .debug_selector(|| "switch-hint".into())
+                                        .h(u(HINT_H))
+                                        .px(u(HINT_INSET))
+                                        .flex()
+                                        .items_center()
+                                        .child(nova_kit::label(h, nova_kit::Role::SECONDARY, t.text3))
+                                }))
                                 .children(approval_open.then(|| {
                                     div()
                                         .debug_selector(|| "decline-hint".into())
@@ -4133,6 +4158,7 @@ impl Render for ThreadView {
                             nova_kit::selectable::own(quote_owner(me), cx);
                         }
                     })
+                    .child(self.switch_area.probe())
                     .child(self.wheel(cx))
                     .child(list_el)
                     // A coding thread's queued messages: ghosts under the live work (T3 Code).
@@ -4289,6 +4315,11 @@ impl Render for ThreadView {
             self.settings_staged = true;
             self.settings_open = true;
             super::dm::open_overlay(cx.entity(), window, cx);
+        }
+        if let Some(ix) = self.switch_pop.take() {
+            if let Some(Item::Switch(super::switch::Switch { handed: Some(super::switch::Handed { delivered: Some(b), .. }), .. })) = self.model.items.get(ix) {
+                super::switch::open_handed(cx.entity(), ix, b, self.switch_anchor(ix), window, cx);
+            }
         }
         if std::mem::take(&mut self.forced.plus_menu) {
             let size = window.viewport_size();

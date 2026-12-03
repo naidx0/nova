@@ -424,6 +424,8 @@ pub enum Item {
     ModelPick(ModelPick),
     /// A line from the app, not a person or an agent ("Summarised up to 120 lines"), centered like a day divider.
     System(SharedString),
+    /// Where the thread's agent or model changed: one quiet divider row ([`super::switch`]).
+    Switch(super::switch::Switch),
     /// /status: a short card of what this thread is (thread, members, model, summary), (label, value) rows.
     Status(Vec<(SharedString, SharedString)>),
     /// A call the agent's CLI refused by its own settings (T54): what, why in one line, and the Settings page slug that

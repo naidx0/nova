@@ -1179,6 +1179,12 @@ impl Builder {
                 items.push(Item::PilotLine { mark: self.speaker, text: s("line").into(), citations: vec![], question: Some(q), id: None, reactions: vec![] });
             }
             "artifact" => self.artifact(items, &s("key"), &s("title"), &s("path"), &s("kind"), at),
+            "context_handoff" | "model_change" => {
+                self.open_text = false;
+                items.extend(super::switch::of_row(v).map(Item::Switch));
+            }
+            "context_handoff_state" => super::switch::settle(items, v),
+            "context_handoff_again" => super::switch::again(items, v),
             "error" => {
                 self.open_text = false;
                 // One hierarchy node per failure (462): the plain reason on its header, each retry a

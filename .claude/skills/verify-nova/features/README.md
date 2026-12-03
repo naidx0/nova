@@ -8,7 +8,8 @@ command here is `node .claude/skills/verify-nova/verify-nova.mjs <command>`, run
 
 - The app is built with the `shot` feature and `seqd` sits beside it (`build`), and `doctor` prints no `FAIL`.
 - Every run starts from an empty throwaway world (`launch` or `run`): onboarded, no account, no Pilot, no chat. The
-  fake `claude` and `codex` are the only agent CLIs on `PATH`, and both read as signed in.
+  fake `claude` and `codex`, and the fake ACP agent as `agy` (Antigravity), are the only agent CLIs on `PATH`; the
+  first two read as signed in.
 - A script's seed steps (`connect`, `pilot`, `work`, `channel`) make a feature's preconditions. They are listed under
   `Preconditions:` and are never the thing being proved.
 - Never drive an instance this run did not start, and never one on real data.
@@ -65,5 +66,7 @@ state, commands and proof. Each feature has a script in `../scripts/` that runs 
   panel that opens one. Script: `scripts/side-thread.txt`. Runs end to end on Windows.
 - [Streaming run with many tool calls](./stream-tools.md) covers a coding run streaming 30 commands and folding when
   done. Script: `scripts/stream-tools.txt`. Runs end to end on Windows.
+- [Context handoff](./context-handoff.md) covers changing the agent in the picker mid-thread: the box's line before
+  the send, the divider, what was handed and the context meter. Script: `scripts/context-handoff.txt`.
 - [Files and pages beside a chat](./files.md) covers file chips in an answer, the Files pane (Read and Source) and a
   page beside the chat. Script: `scripts/files.txt`. The Markdown half runs on Windows; the page chip crashes the app.

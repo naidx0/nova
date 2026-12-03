@@ -1084,8 +1084,6 @@ mod tests {
         assert!(made(cx, "chat-new-kind-nofolder", NewKind::Code, None).is_none());
     }
 
-    /// A create the app refuses (New worktree on a folder that is not a git repository, say if it stopped being one
-    /// after it was picked; a computer with no Pilot here) says why under New's line, makes nothing, and keeps the words.
     /// Back on this computer from a linked computer that told no work folder, New takes this computer's first project
     /// again, as it starts: never a coding thread with no folder.
     #[gpui::test]
@@ -1114,6 +1112,8 @@ mod tests {
         assert_eq!(back, (Some(("website".into(), site)), NewKind::Code));
     }
 
+    /// A create the app refuses (New worktree on a folder that is not a git repository, say if it stopped being one
+    /// after it was picked; a computer with no Pilot here) says why under New's line, makes nothing, and keeps the words.
     #[gpui::test]
     fn a_refused_create_says_why_and_keeps_the_words(cx: &mut TestAppContext) {
         init(cx);
