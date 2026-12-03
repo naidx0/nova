@@ -211,7 +211,8 @@ fn changing_the_agent(cx: &mut TestAppContext, chat: bool) {
     cx.executor().allow_parking();
     cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes(if chat { "chat-handoff-new" } else { "chat-handoff" }), cx));
     let api = cx.update(|cx| nova_data::api(cx).unwrap());
-    let folder = std::env::temp_dir().join(format!("chat-handoff-project-{chat}-{}", std::process::id()));
+    let dir = nova_data::testing::TestDir::new(format!("chat-handoff-{chat}"));
+    let folder = dir.path().join("project");
     std::fs::create_dir_all(&folder).unwrap();
     let id = api.create_thread("Signup form".into(), "claude".into(), None, Some(folder.to_string_lossy().into_owned()), None).unwrap();
     if chat {
