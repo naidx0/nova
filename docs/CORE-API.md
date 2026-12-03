@@ -4167,7 +4167,10 @@ listing leaves those entries out; naming one is `refused`. A relative path is `i
 
 **In the app.** `seq_shell::peers::env::spawn` runs the engine on its own thread once the peer node runs, on events only
 (the network, a question from this computer). `EnvHandle::call(key, command, args, wait)` asks the linked computer `key`
-and waits for its answer (`{ code: "offline" }` when none comes in time).
+and waits for its answer (`{ code: "offline" }` when none comes in time). The window asks through
+`Api::env_call(key, command, args)`, off its own thread: `key` is the computer's key in hex, the answer is the method's
+value, and an error is the words to show (a refusal's `message`, "That is not one of your computers." for a key that
+is none, "Your other computers are not connected on this one yet." before the channel runs).
 
 **A thread on another computer.** Each of the person's threads runs in a thread of its own on the computer it runs on,
 in the folder it was started in there. A device ask (`SocialFrame::DeviceAsk`, own linked computers only) carries an
