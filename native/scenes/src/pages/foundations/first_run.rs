@@ -1379,18 +1379,21 @@ mod tests {
     /// row said "Turn on remote debugging in Chrome" and never showed where. Now, while their Chrome's switch is off,
     /// the row shows the address itself as text they can select, with Copy, which puts it on the clipboard and says
     /// Copied; it stays while the attach waits. A Chrome that already listens needs no address (control).
-    // The kit records painted runs in debug builds only.
-    #[cfg(debug_assertions)]
     #[gpui::test]
     fn the_chrome_row_shows_its_address_with_copy(cx: &mut gpui::TestAppContext) {
         use crate::pages::settings::browser::{self, Attaching};
         let url = "chrome://inspect/#remote-debugging";
         let (_api, vcx) = to_computer(cx, "first-run-chrome-address", Vec::new(), Some(chrome(browser::NOVA.0, false, false)));
+        // The kit records painted runs in debug builds only.
+        #[cfg(debug_assertions)]
         vcx.update(|_, cx| nova_kit::selectable::forget_painted(cx));
         redraw(vcx);
         assert!(drawn(vcx, "first-chrome-address".into()), "the address is on the row");
-        let painted = vcx.update(|_, cx| nova_kit::selectable::painted(cx));
-        assert!(painted.iter().any(|(k, _)| k.as_ref() == "first-chrome-address"), "as text the person can select: {painted:?}");
+        #[cfg(debug_assertions)]
+        {
+            let painted = vcx.update(|_, cx| nova_kit::selectable::painted(cx));
+            assert!(painted.iter().any(|(k, _)| k.as_ref() == "first-chrome-address"), "as text the person can select: {painted:?}");
+        }
         assert!(drawn(vcx, "first-chrome-address-copy".into()) && !drawn(vcx, "first-chrome-address-copied".into()), "with Copy");
         // The same small button as Connect beside it: words only, so the shorter word is the smaller button.
         let (copy, connect) = (vcx.debug_bounds("first-chrome-address-copy").unwrap(), vcx.debug_bounds("first-chrome-connect").unwrap());
