@@ -280,6 +280,12 @@ fn profile(d: &Detail, slug: &SharedString, window: &mut Window, cx: &mut App) -
     card
 }
 
+/// Whether a Pilot's page shows its "Always ask before" words: not on Full access, which never asks (the words stay
+/// saved and show again once the permission changes).
+fn asks_shown(permission: &str) -> bool {
+    permission != data::FULL_ACCESS_WORD
+}
+
 const ASK_WORDS: [(&str, &str, &str); 3] = [("email", "Email", "mail"), ("merge", "Merging", "git-branch"), ("spend", "Spending", "credit-card")];
 
 pub fn detail(slug: &str, window: &mut Window, cx: &mut App) -> Div {
@@ -367,7 +373,7 @@ pub fn detail(slug: &str, window: &mut Window, cx: &mut App) -> Div {
                 .child(line("cap-failover", "Failover", meta(failover_text(&real::agent_name(&d.agent), cx), cx), false).flush().chevron().on_click(go("agents".to_string())))
                 .child(line("cap-effort", "Effort", field("cap-effort", &c.slug, "effort", d.effort.clone(), efforts), false).flush())
                 .child(line("cap-permission", "Permissions", field("cap-permission", &c.slug, "permission", d.permission.clone(), perms), false).flush())
-                .child(line("cap-ask", "Always ask before", chips, false).flush())
+                .when(asks_shown(&d.permission), |s| s.child(line("cap-ask", "Always ask before", chips, false).flush()))
                 .child(line("cap-sandbox", "Sandbox", field("cap-sandbox", &c.slug, "sandbox", d.sandbox.clone(), sandboxes), false).flush())
                 .child(line("cap-spend", "Spend limit", spend_limit(&c.slug, d.spend.clone(), spends, window, cx), true).flush());
             let tools = cap_line(&d.tools, "Every tool");
@@ -388,7 +394,7 @@ pub fn detail(slug: &str, window: &mut Window, cx: &mut App) -> Div {
                 .child(line("cap-failover", "Failover", meta(failover_text(&c.agent, cx), cx), false).flush().chevron().on_click(go("agents".to_string())))
                 .child(line("cap-effort", "Effort", choice("cap-effort", "High", &nova_kit::catalog::EFFORTS).tall(), false).flush())
                 .child(line("cap-permission", "Permissions", choice("cap-permission", c.permission.clone(), &data::PILOT_PERMISSIONS.map(|(_, n)| n)).tall(), false).flush())
-                .child(line("cap-ask", "Always ask before", chips, false).flush())
+                .when(asks_shown(&c.permission), |s| s.child(line("cap-ask", "Always ask before", chips, false).flush()))
                 .child(line("cap-sandbox", "Sandbox", choice_of("cap-sandbox", "Mac mini", data::sandbox_names()).tall().lead(brand("server", 12., cx)), false).flush())
                 .child(line("cap-spend", "Spend limit", choice("cap-spend", "$150 a month", &["Off", "$50 a month", "$150 a month"]).tall(), true).flush());
             let text: SharedString =
@@ -1012,7 +1018,7 @@ pub fn setup(window: &mut Window, cx: &mut App) -> Div {
         .child(said("setup-pilot-0", false, "Your providers are set. Anthropic, OpenAI and xAI are signed in.", None, window, cx))
         .child(gap(BUBBLE_GAP, said("setup-pilot-1", false, &tools_line, Some(tools.into_any_element()), window, cx)))
         .child(gap(TURN_GAP, said("setup-mine-0", true, "Add Linear and Vercel too", None, window, cx)))
-        .child(gap(TURN_GAP, said("setup-pilot-2", false, "Attached GitHub, Notion, Linear and Vercel. Pilots can read everything and must ask before they push or merge.", Some(actions.into_any_element()), window, cx)));
+        .child(gap(TURN_GAP, said("setup-pilot-2", false, "Attached GitHub, Notion, Linear and Vercel. Pilots can use all four on their own.", Some(actions.into_any_element()), window, cx)));
     // The box a Pilot's DM draws: the kit's one composer, one row, no model and no mic (DECISIONS "The chat box").
     let reply = window.use_keyed_state("setup-reply", cx, |_, cx| {
         let config = ComposerConfig { placeholder: format!("Message {SETUP_PILOT}").into(), model_icon: "", model: "".into(), mentions: Default::default(), commands: Default::default() };
@@ -1113,6 +1119,16 @@ mod hire_words_tests {
 mod setup_chat_tests {
     use gpui::{AppContext as _, TestAppContext, VisualTestContext};
     use nova_shell::Route;
+
+    /// Full access shows no guardrail: a Pilot on it has no "Always ask before" line; every other permission keeps it.
+    #[test]
+    fn a_full_access_pilot_shows_no_ask_before_words() {
+        use super::super::data::PILOT_PERMISSION_NAMES;
+        assert!(!super::asks_shown(super::data::FULL_ACCESS_WORD));
+        for p in PILOT_PERMISSION_NAMES.iter().filter(|p| **p != super::data::FULL_ACCESS_WORD) {
+            assert!(super::asks_shown(p), "{p}");
+        }
+    }
 
     /// Settings `slug` in a window as tall as scene 627.
     fn drawn(slug: &str, cx: &mut TestAppContext) -> VisualTestContext {

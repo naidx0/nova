@@ -16,7 +16,7 @@ def context(default):
 
 # The blocks Nova wraps a request in (crates/core/src/search.rs WRAPPING): its own words, never the person's.
 _WRAPPING = (("<memory>\n", "</memory>\n"), ("<sequence>\n", "</sequence>\n"), ("<history>\n", "</history>\n"),
-             ("<note>", " earlier messages omitted.</note>\n"))
+             ("<note>", " earlier messages omitted.</note>\n"), ("<handoff>\n", "</handoff>\n"))
 
 def ask(prompt):
     """The person's own words in `prompt`: the wrapping blocks dropped, a delegated run's task, a group chat's last
@@ -24,6 +24,9 @@ def ask(prompt):
     t = prompt
     for a, b in _WRAPPING:
         t = re.sub(re.escape(a) + ".*?" + re.escape(b), "", t, flags=re.S)
+    # A context handoff (crates/core/src/context_handoff.rs) marks the person's message after the handed turns.
+    m = re.search(r"<message>\n(.*)\n</message>", t, flags=re.S)
+    if m: t = m.group(1)
     if "Conversation so far:\n" in t:
         head, _, convo = t.rpartition("Conversation so far:\n")
         convo = convo.split("When an emoji says all you would")[0]

@@ -25,6 +25,7 @@ pub mod commands;
 pub mod compact;
 pub mod computer;
 pub mod connectors;
+pub mod context_handoff;
 pub mod control;
 pub mod dm;
 pub mod docs;

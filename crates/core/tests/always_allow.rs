@@ -444,6 +444,48 @@ async fn an_always_allow_answer_saves_the_whole_command_the_card_showed() {
     }
 }
 
+/// "Always allow" means always, for every Pilot and agent: the card's answer in one Pilot's run is saved in the store,
+/// and after a restart (a new hub that loads the saved rules) the same call runs without a card in that run, in another
+/// Pilot's and in a new one, again and again. Control: a hub that loads nothing asks.
+#[tokio::test]
+async fn an_always_allow_answer_is_never_asked_again_across_restarts() {
+    use sequence_core::store::Store;
+    use std::sync::Mutex;
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("nova.db");
+    let card = "npm run deploy";
+    {
+        let store = Arc::new(Mutex::new(Store::open(&db).unwrap()));
+        let (hub, mut asks) = ApprovalHub::new(Mode::Ask);
+        let s = store.clone();
+        hub.load_rules(vec![], move |r| s.lock().unwrap().add_rule(r).unwrap());
+        hub.set_run_pilot("ada-run", false, &["email".to_string()]);
+        let h = hub.clone();
+        let t = tokio::spawn(async move { h.request("ada-run", "Bash", cmd(card)).await });
+        let q = asks.recv().await.unwrap();
+        assert!(hub.respond(&q.id, Decision::AllowAlways));
+        assert_eq!(t.await.unwrap(), Decision::AllowAlways);
+    }
+    for _restart in 0..2 {
+        let store = Store::open(&db).unwrap();
+        let hub = hub();
+        hub.load_rules(store.rules().unwrap(), |_| {});
+        hub.set_run_pilot("ada-run", false, &["email".to_string()]);
+        hub.set_run_pilot("bo-run", false, &["merge".to_string()]);
+        for run in ["ada-run", "bo-run", "new-run", "ada-run"] {
+            assert_eq!(
+                hub.request(run, "Bash", cmd(card)).await,
+                Decision::Allow,
+                "{run}: asked again after a restart"
+            );
+        }
+    }
+    assert!(
+        !answered_alone(&hub(), "Bash", card).await,
+        "control: no saved rule asks"
+    );
+}
+
 /// Rules saved before rules were exact (the tool and the first two words) keep working for the command they name, and
 /// a two-word rule for a plain command still answers it with other arguments. A row for a command that runs code now
 /// answers only that command, and no row answers a command with more in it.
