@@ -635,6 +635,85 @@ pub mod testing {
         Ok((booted, Studio { store, key: studio.key().to_hex(), device, _dir: dir }))
     }
 
+    /// Two of the person's computers in one process, Laptop and Studio: each booted as the app boots, on folders of its
+    /// own, both in one circle on one in-memory network (keys in memory, never the OS credential store), so the node, the
+    /// device sync and the channel start as boot starts them. [`Pair::close`] stops both nodes.
+    pub struct Pair {
+        pub laptop: Booted,
+        pub studio: Booted,
+        pub net: MemNetwork,
+        /// Laptop's key, then Studio's.
+        pub keys: [seq_peer::id::KeyId; 2],
+    }
+
+    impl Pair {
+        /// The other computer's copy of thread `t` of `from`'s, once the device sync brought it and named its owner.
+        pub fn copy_of(&self, from: &Booted, t: i64, wait: std::time::Duration) -> Option<i64> {
+            let to = if std::ptr::eq(from, &self.laptop) { &self.studio } else { &self.laptop };
+            let uid = from.api.store.lock().ok()?.sync_uid("thread", &t.to_string()).ok()?;
+            let end = std::time::Instant::now() + wait;
+            loop {
+                let copy = {
+                    let s = to.api.store.lock().ok()?;
+                    s.thread_with_uid(&uid).ok().flatten().filter(|c| s.thread_owner(*c).ok().flatten().is_some_and(|o| o.key.is_some()))
+                };
+                if copy.is_some() || std::time::Instant::now() >= end {
+                    return copy;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+
+        /// `b`'s node stops, as when that computer goes off: its links drop, and nothing dials them again.
+        pub fn stop(b: &Booted) {
+            if let Some(p) = b.api.live.get().and_then(|l| l.peers.get()) {
+                p.shutdown();
+            }
+        }
+
+        /// Both nodes stop.
+        pub fn close(self) {
+            Pair::stop(&self.laptop);
+            Pair::stop(&self.studio);
+        }
+    }
+
+    pub fn two_computers(tag: &str) -> Result<Pair, String> {
+        use seq_peer::circle::Circle;
+        isolate();
+        let net = MemNetwork::new();
+        let now = super::now_ms();
+        let mut boots = vec![];
+        let mut ids = vec![];
+        for name in ["laptop", "studio"] {
+            let root = TestDir::new(format!("nova-data-{tag}-{name}-{}", std::process::id()));
+            let vault = Arc::new(MemVault::default());
+            // The peer store a person who accepted the notice leaves: this computer's key, the notice accepted.
+            let n = net.clone();
+            let f: NetFactory = Box::new(move |id, _| Ok(Box::new(n.join(id.key())) as Box<dyn Net>));
+            let mut m = seq_shell::peers::machine::Machine::open(&Paths::under(&root).data.join("peers"), &*vault, "Ana", f, now)?;
+            m.acknowledge(now)?;
+            drop(m);
+            ids.push(seq_peer::id::machine_identity(&*vault)?);
+            boots.push((root, vault));
+        }
+        let mut c = Circle::found(&ids[0], "Laptop", now);
+        c.add(&ids[0], ids[1].key(), "Studio", now).map_err(|e| format!("{e:?}"))?;
+        let mut booted = vec![];
+        for (root, vault) in boots {
+            let paths = Paths::under(&root);
+            seq_shell::peers::store::PeerDb::open(&paths.data.join("peers").join("peers.db"))?.write(|t| t.put("circle", &c.entries()))?;
+            let detect: Option<Box<dyn Fn() -> Vec<sequence_core::detect::DetectedCli> + Send + Sync>> = Some(Box::new(Vec::new));
+            let seqd = root.join("no-seqd").join("seqd");
+            let mut b = super::boot::boot_with_seqd(paths, detect, mem_peers(&net, vault, Arc::default()), seqd, false).map_err(|e| format!("{e:?}"))?;
+            b.test_dir = Some(root);
+            booted.push(b);
+        }
+        let studio = booted.pop().ok_or("two boots")?;
+        let laptop = booted.pop().ok_or("two boots")?;
+        Ok(Pair { laptop, studio, net, keys: [ids[0].key(), ids[1].key()] })
+    }
+
     /// [`boot_temp_with`] whose turns run on the fake CLIs (see [`boot_fakes`]): a peer prompt's run can run.
     pub fn boot_fakes_with(tag: &str, peers: PeerStart) -> Booted {
         boot_in(tag, fake_clis(), peers)
