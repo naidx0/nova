@@ -1321,8 +1321,12 @@ mod tests {
     }
     /// `apply` with the process stopped at swap step `k`: `None` when it stopped there.
     fn apply_stopped_at(k: usize, data: &Path, exe: &Path) -> Option<R<Applied>> {
+        stopped(k, || apply(data, exe))
+    }
+    /// `f` with the process stopped at swap step `k`: `None` when it stopped there.
+    fn stopped<T>(k: usize, f: impl FnOnce() -> T) -> Option<T> {
         STOP.with(|s| s.set(Some(k)));
-        let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| apply(data, exe)));
+        let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
         STOP.with(|s| s.set(None));
         match got {
             Ok(a) => Some(a),
@@ -1763,7 +1767,8 @@ mod tests {
         }
     }
 
-    /// The process stopped before each step of the swap in turn, then started again: an app that starts, whole.
+    /// The process stopped before each step of the swap in turn, then started twice. Before the journal the install
+    /// is untouched; from the journal on, the next start ends on the new build; the start after leaves nothing over.
     #[test]
     fn a_swap_stopped_at_any_step_leaves_an_app_that_starts() {
         // A bundle swaps in one step where the volume can, else by two renames, as files always do.
@@ -1775,17 +1780,38 @@ mod tests {
         for &(layout, no_exchange) in cases {
             NO_EXCHANGE.with(|n| n.set(no_exchange));
             let d = tmp(&format!("stop-{layout}-{no_exchange}"));
+            let (mut before, mut after) = (0, 0);
             for k in 0.. {
-                let (data, exe, _) = staged_install(&d, layout);
+                let (data, exe, staged) = staged_install(&d, layout);
+                let targets = match bundle_of(&exe) {
+                    Some(b) => vec![b],
+                    None => vec![exe.clone(), exe.with_file_name(exe_name("seqd"))],
+                };
+                let at = format!("{layout} {no_exchange}, stopped at step {k}");
                 let Some(_) = apply_stopped_at(k, &data, &exe).map(|a| a.unwrap()) else {
-                    // The next start, and the one it hands over to.
-                    let _ = apply(&data, &exe);
-                    let _ = apply(&data, &exe);
-                    let now = installed(&exe);
-                    assert!(
-                        now.is_ok(),
-                        "{layout} {no_exchange}, stopped at step {k}: {now:?}"
-                    );
+                    let journaled = beside(&targets[0], "swap").exists();
+                    let whole = payload(&staged).is_ok();
+                    if !journaled {
+                        before += 1;
+                        assert_eq!(installed(&exe), Ok("old"), "{at}: untouched");
+                    }
+                    let next = apply(&data, &exe);
+                    let want = if journaled || whole {
+                        (Applied::Replaced(exe.clone()), "new")
+                    } else {
+                        // The stop cut into the stage: it is dropped.
+                        (Applied::Nothing, "old")
+                    };
+                    after += usize::from(journaled);
+                    assert_eq!((next, installed(&exe)), (Ok(want.0), Ok(want.1)), "{at}");
+                    // The start the new app hands over to.
+                    assert_eq!(apply(&data, &exe), Ok(Applied::Nothing), "{at}");
+                    assert!(installed(&exe).is_ok(), "{at}: {:?}", installed(&exe));
+                    for t in &targets {
+                        for left in [old_of(t), beside(t, "new"), beside(t, "swap")] {
+                            assert!(!left.exists(), "{at}: {} is left", left.display());
+                        }
+                    }
                     continue;
                 };
                 assert_eq!(
@@ -1793,11 +1819,50 @@ mod tests {
                     Ok("new"),
                     "{layout}: a swap that was not stopped"
                 );
-                assert!(k > 1, "{layout}: the swap has steps to stop at");
+                assert!(
+                    before > 0 && after > 0,
+                    "{layout}: stops before the journal ({before}) and after it ({after})"
+                );
                 break;
             }
         }
         NO_EXCHANGE.with(|n| n.set(false));
+    }
+
+    /// A bundle swap stopped after its exchange: the next start keeps the new bundle in place, whatever its binary
+    /// is called and whatever the journal holds.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_bundle_swap_stopped_after_its_exchange_never_goes_back() {
+        for case in ["another binary name", "a journal that cannot be read"] {
+            let d = tmp(&format!("back-{}", case.len()));
+            let _ = std::fs::remove_dir_all(&d);
+            let bundle = |dir: &Path, tag: &str| {
+                let b = dir.join(APP_BUNDLE);
+                std::fs::create_dir_all(b.join("Contents/MacOS")).unwrap();
+                put(&b.join("Contents/MacOS/Nova"), tag);
+                b
+            };
+            let (new, target) = (
+                bundle(&d.join("staged"), "new"),
+                bundle(&d.join("install"), "old"),
+            );
+            let bin = |p: &Path| std::fs::read_to_string(p.join("Contents/MacOS/Nova")).ok();
+            // Steps: prepare, journal, exchange; stopped before the old bundle goes to `.old`.
+            assert!(stopped(3, || swap(&[(new.clone(), target.clone())])).is_none());
+            assert_eq!(
+                bin(&target).as_deref(),
+                Some("new"),
+                "{case}: stopped after the exchange"
+            );
+            if case.contains("journal") {
+                put(&beside(&target, "swap"), "not an identity");
+            }
+            assert_eq!(commit(std::slice::from_ref(&target)), Ok(()), "{case}");
+            assert_eq!(bin(&target).as_deref(), Some("new"), "{case}");
+            assert_eq!(bin(&old_of(&target)).as_deref(), Some("old"), "{case}");
+            assert!(!beside(&target, "swap").exists(), "{case}");
+        }
     }
 
     #[cfg(target_os = "macos")]
