@@ -624,8 +624,56 @@ pub fn ask_device(
     ask_device_with(live, parent, t, prompt, mode, None)
 }
 
+/// What an ask to a linked computer sends: the turn's own pick when it names a model; else the default-model order on
+/// this computer, where the label is, so the computer that runs never picks its own: thread `parent`'s pick, the
+/// Pilot's own, Settings' default for the provider (the thread's workspace, then Main), the provider's first listed.
+pub(crate) fn device_pick(
+    s: &sequence_core::Store,
+    parent: i64,
+    t: &sequence_core::teammates::Teammate,
+    pick: Option<&crate::peers::devices::DevicePick>,
+) -> Option<crate::peers::devices::DevicePick> {
+    use sequence_core::groupchat::{default_model, settings_model, MemberModel, ModelAsk, Pinned};
+    if let Some(p) = pick.filter(|p| p.model.is_some()) {
+        return Some(p.clone());
+    }
+    let provider = pick.map_or(t.agent.as_str(), |p| p.provider.as_str());
+    // The thread's own pick for this agent: a model, or "Agent default" (`turn_clear_model` keeps the agent with no
+    // model), which is the agent's first listed and never Settings' or the Pilot's.
+    let picked = (s.turn_next_get(parent).ok()).filter(|n| n.agent.as_deref() == Some(provider));
+    let pinned = match picked {
+        Some(n) => match n.model {
+            Some(model) => Pinned::Model(MemberModel {
+                model,
+                effort: n.effort,
+            }),
+            None => Pinned::AgentDefault,
+        },
+        None => Pinned::None,
+    };
+    let pilot = (t.model.clone().filter(|_| provider == t.agent)).map(|model| MemberModel {
+        model,
+        effort: t.effort.clone(),
+    });
+    let ask = ModelAsk {
+        agent: Some(provider),
+        pinned,
+        pilot,
+        settings: settings_model(s, Some(parent)),
+        kept: None,
+        added: &[],
+        shown: true,
+    };
+    let (provider, m) = default_model(&ask, sequence_core::providers::registry())?;
+    Some(crate::peers::devices::DevicePick {
+        provider,
+        model: Some(m.model),
+        effort: m.effort,
+    })
+}
+
 /// [`ask_device`] with the agent, model and effort the person picked for the turn: that computer's agent for
-/// the picked provider runs it with that model, in that computer's own work folder.
+/// the picked provider runs it with that model, in that computer's own work folder ([`device_pick`]).
 pub fn ask_device_with(
     live: &Arc<crate::live::Live>,
     parent: i64,
@@ -664,6 +712,10 @@ pub fn ask_device_with(
         .and_then(|t| t.project);
     // Each thread here has its own thread there, in the folder it was started in there.
     let place = crate::peers::devices::device_place_of(&live.store.lock().unwrap(), parent, &d.key);
+    let pick = {
+        let s = live.store.lock().map_err(|e| e.to_string())?;
+        device_pick(&s, parent, t, pick)
+    };
     let (tid, task) = live.open_remote(parent, t, prompt)?;
     let sent = peers.with(|m| {
         let sent = m.device_ask_placed(
@@ -673,7 +725,7 @@ pub fn ask_device_with(
             mode,
             Some((tid, task.clone())),
             project,
-            pick,
+            pick.as_ref(),
             place,
             now_ms(),
         )?;
@@ -1000,8 +1052,9 @@ fn mark_placed(store: &Mutex<sequence_core::Store>, thread: i64, placed: bool) -
 /// A peer prompt for this machine's agent: the app's own run path (`start_turn`) in the chat agent's thread here,
 /// with this person's settings for it; its events go back to the chat through the glue.
 fn start_run(live: &Arc<crate::live::Live>, peers: Peers, req: RunRequest) {
-    let router = sequence_core::router::load(&crate::agents::settings_path());
-    let plan = match super::runner::plan(&req, &router) {
+    let settings =
+        (live.store.lock().ok()).and_then(|s| sequence_core::groupchat::settings_model(&s, None));
+    let mut plan = match super::runner::plan(&req, settings) {
         Ok(p) => p,
         Err(why) => {
             let _ = peers.with(|m| {
@@ -1011,6 +1064,23 @@ fn start_run(live: &Arc<crate::live::Live>, peers: Peers, req: RunRequest) {
             return;
         }
     };
+    // A model another of the person's computers sent runs as sent, or is refused in one sentence that names this
+    // computer; it is never swapped for another.
+    let here = peers.with_quiet(|m| {
+        Ok((m.device_of_chat(&req.chat_id) == Some(req.prompt.from_key)).then(|| m.device_name()))
+    });
+    if let (Ok(Some(here)), Some(model)) = (here, req.prompt.settings.model.as_deref()) {
+        match super::runner::sent_model(&here, &plan.provider, model) {
+            Ok(id) => plan.model = Some(id),
+            Err(why) => {
+                let _ = peers.with(|m| {
+                    m.fail_run(&req.chat_id, &req.run, &why, now_ms());
+                    Ok(())
+                });
+                return;
+            }
+        }
+    }
     let live = live.clone();
     crate::rt::spawn(async move {
         let (chat, run, agent) = (
@@ -2695,5 +2765,115 @@ mod tests {
                 "the next run starts when the first ends"
             );
         });
+    }
+
+    /// What an ask to a linked computer sends: the turn's own pick as it is; with no model in it, the default-model order
+    /// on this computer, where the label is: the Pilot's own, then Settings' default for its provider (the thread's
+    /// workspace, then Main), then its first listed model. Never none, so the computer that runs never picks its own.
+    #[test]
+    fn an_ask_to_a_linked_computer_sends_the_model_its_label_names() {
+        use crate::peers::devices::DevicePick;
+        let s = sequence_core::Store::memory_db().unwrap();
+        let thread = s.create_thread("work", "claude", None).unwrap();
+        let mate = |model: Option<&str>| -> sequence_core::teammates::Teammate {
+            let key = "ab".repeat(32);
+            serde_json::from_value(json!({ "id": "home", "name": "Home", "agent": "claude", "model": model, "device": { "key": key, "name": "Studio" } })).unwrap()
+        };
+        let sent = |t: &sequence_core::teammates::Teammate, pick: Option<&DevicePick>| {
+            device_pick(&s, thread, t, pick).map(|p| (p.provider, p.model))
+        };
+        let is = |p: &str, m: &str| Some((p.to_string(), Some(m.to_string())));
+        let first = sequence_core::providers::registry()
+            .provider("claude")
+            .unwrap()
+            .models[0]
+            .id
+            .clone();
+        assert_eq!(
+            sent(&mate(None), None),
+            is("claude", &first),
+            "nothing set: the first listed"
+        );
+        let set = json!({ "default_model": { "provider": "claude", "model": "sonnet" } });
+        s.app_settings_set(None, &set).unwrap();
+        assert_eq!(
+            sent(&mate(None), None),
+            is("claude", "sonnet"),
+            "Settings' default"
+        );
+        assert_eq!(
+            sent(&mate(Some("opus")), None),
+            is("claude", "opus"),
+            "the Pilot's own first"
+        );
+        let codex = DevicePick {
+            provider: "codex".into(),
+            model: None,
+            effort: None,
+        };
+        let codex_first = sequence_core::providers::registry()
+            .provider("codex")
+            .unwrap()
+            .models[0]
+            .id
+            .clone();
+        assert_eq!(
+            sent(&mate(None), Some(&codex)),
+            is("codex", &codex_first),
+            "a picked provider with no model: its first"
+        );
+        let picked = DevicePick {
+            provider: "codex".into(),
+            model: Some("gpt-6-sol".into()),
+            effort: Some("high".into()),
+        };
+        let kept = device_pick(&s, thread, &mate(Some("opus")), Some(&picked)).unwrap();
+        assert_eq!(
+            (
+                kept.provider.as_str(),
+                kept.model.as_deref(),
+                kept.effort.as_deref()
+            ),
+            ("codex", Some("gpt-6-sol"), Some("high")),
+            "the turn's own pick, as it is"
+        );
+    }
+
+    /// "Agent default" picked on a thread reaches the computer that runs as the agent's first listed model, never
+    /// Settings' default or the Pilot's own: the pick keeps the agent with no model (`turn_clear_model`). Control: with no
+    /// pick at all, Settings' model is sent.
+    #[test]
+    fn an_agent_default_pick_sends_the_first_listed_model_never_settings() {
+        use crate::peers::devices::DevicePick;
+        let s = sequence_core::Store::memory_db().unwrap();
+        let thread = s.create_thread("work", "claude", None).unwrap();
+        let key = "ab".repeat(32);
+        let t: sequence_core::teammates::Teammate = serde_json::from_value(json!({ "id": "home", "name": "Home", "agent": "claude", "model": "opus", "device": { "key": key, "name": "Studio" } })).unwrap();
+        let set = json!({ "default_model": { "provider": "codex", "model": "gpt-6-sol" } });
+        s.app_settings_set(None, &set).unwrap();
+        let routed = DevicePick {
+            provider: "codex".into(),
+            model: None,
+            effort: None,
+        };
+        let sent =
+            |pick: Option<&DevicePick>| device_pick(&s, thread, &t, pick).and_then(|p| p.model);
+        assert_eq!(
+            sent(Some(&routed)).as_deref(),
+            Some("gpt-6-sol"),
+            "control: no pick, Settings' model"
+        );
+        s.turn_clear_model(thread, "codex").unwrap();
+        assert_eq!(
+            sent(Some(&routed)).as_deref(),
+            Some("gpt-6.1-sol"),
+            "Agent default: Codex's first listed"
+        );
+        s.turn_clear_model(thread, "claude").unwrap();
+        assert_eq!(
+            sent(None).as_deref(),
+            Some("default"),
+            "Agent default: Claude's first listed, not the Pilot's opus"
+        );
     }
 }

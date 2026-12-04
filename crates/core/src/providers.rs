@@ -577,6 +577,12 @@ impl Provider {
         self.resolve_model_in(requested, true)
     }
 
+    /// [`resolve_model`] limited to a model this registry can name (an id, alias, name or label, or a Claude family and
+    /// version), never an id it does not know.
+    pub fn resolve_known_model(&self, requested: &str) -> Option<String> {
+        self.resolve_model_in(requested, false)
+    }
+
     /// [`resolve_model`] or, for a delegated ask, only a model this registry can name: a future model the CLI
     /// discovers later is not a valid answer to a sub-agent request until the app knows it.
     fn resolve_model_in(&self, requested: &str, discovered: bool) -> Option<String> {
