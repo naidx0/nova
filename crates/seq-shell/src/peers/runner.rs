@@ -89,13 +89,15 @@ pub fn plan(req: &RunRequest, settings: Option<(String, MemberModel)>) -> Result
     })
 }
 
-/// Why a model another of the person's computers sent cannot run here (`here` names this computer): this computer
-/// runs no such provider, or its provider does not list the model. `None`: it runs as sent, never swapped.
-pub fn unlisted(here: &str, provider: &str, model: &str) -> Option<String> {
+/// The model another of the person's computers sent, by the id this computer's provider knows it by (an alias or a
+/// retired id an older computer sends is normalized), or why it cannot run here (`here` names this computer): this
+/// computer runs no such provider, or its provider cannot name the model. Never swapped for another model.
+pub fn sent_model(here: &str, provider: &str, model: &str) -> Result<String, String> {
     let Some(p) = sequence_core::providers::registry().provider(provider) else {
-        return Some(format!("{here} does not run {provider}."));
+        return Err(format!("{here} does not run {provider}."));
     };
-    (p.model(model).is_none()).then(|| format!("{here}'s {} does not list {model}.", p.name))
+    (p.resolve_known_model(model))
+        .ok_or_else(|| format!("{here}'s {} does not list {model}.", p.name))
 }
 
 #[cfg(test)]

@@ -625,8 +625,8 @@ pub fn ask_device(
 }
 
 /// What an ask to a linked computer sends: the turn's own pick when it names a model; else the default-model order on
-/// this computer, where the label is, so the computer that runs never picks its own: the Pilot's own, Settings' default
-/// for the provider (thread `parent`'s workspace, then Main), the provider's first listed model.
+/// this computer, where the label is, so the computer that runs never picks its own: thread `parent`'s pick, the
+/// Pilot's own, Settings' default for the provider (the thread's workspace, then Main), the provider's first listed.
 pub(crate) fn device_pick(
     s: &sequence_core::Store,
     parent: i64,
@@ -638,13 +638,26 @@ pub(crate) fn device_pick(
         return Some(p.clone());
     }
     let provider = pick.map_or(t.agent.as_str(), |p| p.provider.as_str());
+    // The thread's own pick for this agent: a model, or "Agent default" (`turn_clear_model` keeps the agent with no
+    // model), which is the agent's first listed and never Settings' or the Pilot's.
+    let picked = (s.turn_next_get(parent).ok()).filter(|n| n.agent.as_deref() == Some(provider));
+    let pinned = match picked {
+        Some(n) => match n.model {
+            Some(model) => Pinned::Model(MemberModel {
+                model,
+                effort: n.effort,
+            }),
+            None => Pinned::AgentDefault,
+        },
+        None => Pinned::None,
+    };
     let pilot = (t.model.clone().filter(|_| provider == t.agent)).map(|model| MemberModel {
         model,
         effort: t.effort.clone(),
     });
     let ask = ModelAsk {
         agent: Some(provider),
-        pinned: Pinned::None,
+        pinned,
         pilot,
         settings: settings_model(s, Some(parent)),
         kept: None,
@@ -1041,7 +1054,7 @@ fn mark_placed(store: &Mutex<sequence_core::Store>, thread: i64, placed: bool) -
 fn start_run(live: &Arc<crate::live::Live>, peers: Peers, req: RunRequest) {
     let settings =
         (live.store.lock().ok()).and_then(|s| sequence_core::groupchat::settings_model(&s, None));
-    let plan = match super::runner::plan(&req, settings) {
+    let mut plan = match super::runner::plan(&req, settings) {
         Ok(p) => p,
         Err(why) => {
             let _ = peers.with(|m| {
@@ -1057,12 +1070,15 @@ fn start_run(live: &Arc<crate::live::Live>, peers: Peers, req: RunRequest) {
         Ok((m.device_of_chat(&req.chat_id) == Some(req.prompt.from_key)).then(|| m.device_name()))
     });
     if let (Ok(Some(here)), Some(model)) = (here, req.prompt.settings.model.as_deref()) {
-        if let Some(why) = super::runner::unlisted(&here, &plan.provider, model) {
-            let _ = peers.with(|m| {
-                m.fail_run(&req.chat_id, &req.run, &why, now_ms());
-                Ok(())
-            });
-            return;
+        match super::runner::sent_model(&here, &plan.provider, model) {
+            Ok(id) => plan.model = Some(id),
+            Err(why) => {
+                let _ = peers.with(|m| {
+                    m.fail_run(&req.chat_id, &req.run, &why, now_ms());
+                    Ok(())
+                });
+                return;
+            }
         }
     }
     let live = live.clone();
