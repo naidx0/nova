@@ -10513,6 +10513,63 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// A connector call's name is its stored row's, never the asker's, wherever the gate reads it. In a workspace that
+    /// asks before spending, a payment connector named "Stripe" (whose id and tool say nothing of it) asks though its
+    /// asker calls it "Notes"; and a notes connector the asker calls "Stripe" runs, on Full access.
+    #[tokio::test]
+    async fn a_connector_calls_name_is_its_stored_rows() {
+        use sequence_core::approval::Decision;
+        use sequence_core::connectors as cx;
+        use sequence_core::workspace_rules::WorkspaceAccess;
+        let dir = scratch("connector-name");
+        let app = live_app(&dir, vec![]);
+        for (id, name) in [("c-1", "Stripe"), ("c-2", "Notes")] {
+            let c: cx::Connector = serde_json::from_value(json!({
+                "id": id, "name": name, "server": format!("seqc_{id}"), "kind": "http",
+                "url": "http://127.0.0.1:9", "created_at": 0, "grants": ["read", "draft", "write", "send"]
+            }))
+            .unwrap();
+            app.live.store.lock().unwrap().put_connector(&c).unwrap();
+        }
+        let thread = app
+            .live
+            .store
+            .lock()
+            .unwrap()
+            .create_thread("t", "claude", None)
+            .unwrap();
+        let h = AppHarness(app.live.clone());
+        let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+        let spend = WorkspaceAccess {
+            ask: vec!["spend".into()],
+            ..Default::default()
+        };
+        for (id, claimed, asks) in [("c-1", "Notes", true), ("c-2", "Stripe", false)] {
+            let run = format!("run-{id}");
+            app.live.runs.lock().unwrap().insert(run.clone(), thread);
+            app.live.hub.set_run_mode(&run, Mode::Skip);
+            app.live.hub.set_run_workspace_access(&run, &spend);
+            app.live.hub.attach(&run, tx.clone());
+            let caller = Caller {
+                run_id: run.clone(),
+                depth: 0,
+            };
+            let input = cx::approval_input(id, claimed, "create_item", &json!({}));
+            let asked = h.approve_why(&caller, cx::APPROVAL_TOOL, &input);
+            tokio::pin!(asked);
+            let carded = loop {
+                tokio::select! {
+                    (d, _) = &mut asked => break d == Decision::Deny,
+                    ev = rx.recv() => if let Some(AgentEvent::Approval { id: q, .. }) = ev {
+                        assert!(app.live.hub.respond(&q, Decision::Deny));
+                    },
+                }
+            };
+            assert_eq!(carded, asks, "{id} called {claimed}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// System design slice 7: the app's handoff is a step of the caller's turn, so the next turn's same handoff after a
     /// cut is the one already sent.
     #[tokio::test]

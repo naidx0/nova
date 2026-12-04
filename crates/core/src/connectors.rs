@@ -1672,16 +1672,19 @@ pub fn approval_input(id: &str, name: &str, tool: &str, arguments: &Value) -> Va
 }
 
 /// The approval input as the hub judges it (#1051 slices 5 and 5b): the scope a call to its tool needs, the row's
-/// "Never ask for sends" and the plugin id the row carries, from the stored row `c`, over anything the asker put
-/// there. No row, or another connector's row, sets none of them, and the hub reads the call as a send that asks.
+/// "Never ask for sends", the plugin id and the connector's name (whose words the guardrails and a workspace's rules
+/// read), from the stored row `c`, over anything the asker put there. No row, or another connector's row, sets no scope,
+/// setting or plugin, and the hub reads the call as a send that asks; its name is then the connector's id.
 pub fn stamp_scope(input: &Value, c: Option<&Connector>) -> Value {
     let mut v = input.clone();
     let tool = v["tool"].as_str().unwrap_or_default().to_string();
     let c = c.filter(|c| v["connector"] == c.id.as_str());
+    let name = c.map_or_else(|| v["connector"].clone(), |c| json!(c.name));
     if let Some(m) = v.as_object_mut() {
         m.remove("scope");
         m.remove("never_ask_sends");
         m.remove("plugin");
+        m.insert("name".into(), name);
         if let Some(c) = c {
             m.insert("scope".into(), json!(scope_of(c, &tool, hint(c, &tool))));
             if c.never_ask_sends {
@@ -3658,7 +3661,19 @@ mod tests {
         for row in [None, Some(&other)] {
             let s = stamp_scope(&ask("read_email"), row);
             assert!(s.get("scope").is_none() && s.get("never_ask_sends").is_none());
+            assert_eq!(
+                s["name"],
+                json!(id),
+                "no row: the name is the id, not the claim"
+            );
         }
+        let mut claimed = ask("read_email");
+        claimed["name"] = json!("Stripe");
+        assert_eq!(
+            stamp_scope(&claimed, Some(&c))["name"],
+            json!(c.name),
+            "the row's name"
+        );
         c.never_ask_sends = true;
         assert_eq!(
             stamp_scope(&ask("send_email"), Some(&c))["never_ask_sends"],
