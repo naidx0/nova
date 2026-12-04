@@ -2911,6 +2911,27 @@ mod tests {
         assert_eq!(super::new_thread_effort(&api, "codex", "gpt-6-luna").as_deref(), Some("high"), "the kept level of the same model");
     }
 
+    /// New reads the default of the workspace it opens in: one that sets its own gives that model while Main holds
+    /// another, and one that sets none gives Main's.
+    #[gpui::test]
+    fn a_new_thread_starts_on_the_default_of_the_workspace_it_opens_in(cx: &mut gpui::TestAppContext) {
+        use crate::pages::foundations::workspace;
+        cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes("new-workspace-default"), cx));
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        new_on_claude_alone(&api);
+        let own = api.workspaces_create("Studio".into(), "me".into()).unwrap().id;
+        let bare = api.workspaces_create("Lab".into(), "me".into()).unwrap().id;
+        let set = |w: Option<&str>, m: &str| {
+            api.store.lock().unwrap().app_settings_set(w, &serde_json::json!({ "default_model": { "provider": "claude", "model": m } })).unwrap();
+        };
+        set(None, "opus");
+        set(Some(&own), "sonnet");
+        workspace::keep_current(&api, &own).unwrap();
+        assert_eq!(super::new_thread_model(&api), Some(("claude".to_string(), "sonnet".to_string())), "the workspace's own default");
+        workspace::keep_current(&api, &bare).unwrap();
+        assert_eq!(super::new_thread_model(&api), Some(("claude".to_string(), "opus".to_string())), "a workspace with none: Main's");
+    }
+
     /// The composer's picker read "Claude Code High" on a thread with no model of its own: a provider, not a model. It
     /// names the model the provider runs by default ("Opus 5.5"), without the "(default)" tail. Control: a thread's own
     /// model is named as before.

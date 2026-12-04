@@ -3892,6 +3892,65 @@ mod tests {
         });
     }
 
+    /// A room's member starts on Settings' default of its thread's workspace: one that sets its own gives that model
+    /// while Main holds another, and a thread in no such workspace gives Main's.
+    #[gpui::test]
+    fn a_rooms_member_starts_on_its_threads_workspace_default(cx: &mut TestAppContext) {
+        let (api, id) = plain_agent_thread("c1b-room-workspace", cx);
+        let main = api.create_thread("main tiers".into(), "claude".into(), None, None, None).unwrap();
+        let own = api.workspaces_create("Studio".into(), "me".into()).unwrap().id;
+        {
+            let s = api.store.lock().unwrap();
+            let chat = s.ensure_thread_chat(main).unwrap();
+            s.add_chat_member(&chat, &ChatMember::person("me", "Jordan Lee")).unwrap();
+            s.add_chat_member(&chat, &ChatMember::agent("claude", "Claude Code", "claude", AgentOrigin::AddedBy { by: "me".into() })).unwrap();
+            s.set_thread_workspace(id, &own).unwrap();
+            s.app_settings_set(None, &serde_json::json!({ "default_model": { "provider": "claude", "model": "opus" } })).unwrap();
+            s.app_settings_set(Some(&own), &serde_json::json!({ "default_model": { "provider": "claude", "model": "sonnet" } })).unwrap();
+        }
+        let started = |thread: i64, cx: &mut TestAppContext| {
+            let key = crate::real::thread_key(thread);
+            let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&key), cx));
+            let composer = view.read_with(cx, |v, _| v.composer.clone());
+            composer.update(cx, |c, cx| {
+                c.set_text("@Claude draft the tiers", cx);
+                c.send(cx);
+            });
+            cx.run_until_parked();
+            assert!(view.read_with(cx, |v, _| v.held.is_none()), "a default applies: no card");
+            wait(cx, &view, |v| v.turn.is_idle());
+            api.store.lock().unwrap().member_model(&super::super::real::chat_id(thread), "claude").map(|m| m.model)
+        };
+        assert_eq!(started(id, cx).as_deref(), Some("sonnet"), "the workspace's own default");
+        assert_eq!(started(main, cx).as_deref(), Some("opus"), "Main's");
+    }
+
+    /// Only the sender's own words pick a member's model: a model another person named in the room, even in the message
+    /// the send replies to, is not taken, so the card asks. (`real_send`'s text is the composer's; a reply's quote rides
+    /// apart from it.)
+    #[gpui::test]
+    fn a_model_someone_else_named_does_not_pick_the_members(cx: &mut TestAppContext) {
+        let (api, id) = plain_agent_thread("c1b-room-others", cx);
+        let said = {
+            let s = api.store.lock().unwrap();
+            let chat = s.ensure_thread_chat(id).unwrap();
+            s.add_chat_member(&chat, &ChatMember::person("priya", "Priya Shah")).unwrap();
+            s.add_message_by(id, "user", "text", "@Claude use Sonnet high and draft the tiers", Some("priya")).unwrap()
+        };
+        let key = crate::real::thread_key(id);
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&key), cx));
+        let ix = view.read_with(cx, |v, _| v.model.items.iter().position(|i| matches!(i, Item::Message { id: Some(k), .. } if *k == said)).expect("Priya's line"));
+        view.update_in(cx, |v, window, cx| v.start_reply(ix, window, cx));
+        let composer = view.read_with(cx, |v, _| v.composer.clone());
+        composer.update(cx, |c, cx| {
+            c.set_text("@Claude go ahead", cx);
+            c.send(cx);
+        });
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |v, _| v.held.is_some()), "the card asks: {:?}", view.read_with(cx, |v, _| v.model.items.clone()));
+        assert_eq!(api.store.lock().unwrap().member_model(&super::super::real::chat_id(id), "claude"), None, "Priya's Sonnet is not kept");
+    }
+
     /// "use Sonnet high" in the message picks the model: no card, and the turn starts at once.
     #[gpui::test]
     fn a_message_that_names_a_model_starts_the_plain_agent_at_once(cx: &mut TestAppContext) {
