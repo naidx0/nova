@@ -669,6 +669,38 @@ mod tests {
             }
         }
 
+        /// An Allowed install never runs a script of this project: a bare install or `ci` runs the project's own lifecycle
+        /// scripts from a package.json the agent can edit in the same run, so it asks unless it says `--ignore-scripts`.
+        /// Control: the same commands with `--ignore-scripts` are covered.
+        #[tokio::test]
+        async fn an_allowed_install_never_runs_this_projects_own_scripts() {
+            let (hub, mut rx) = ApprovalHub::new(Mode::Skip);
+            for bare in [
+                "npm install",
+                "npm i",
+                "npm ci",
+                "pnpm install",
+                "pnpm i",
+                "yarn install",
+                "bun install",
+            ] {
+                for (command, covered) in [
+                    (bare.to_string(), false),
+                    (format!("{bare} --ignore-scripts"), true),
+                ] {
+                    let run = format!("scripts-{command}");
+                    hub.set_run_mode(&run, Mode::Skip);
+                    hub.set_run_workspace_access(&run, &allowing());
+                    let input = json!({ "command": command });
+                    assert_eq!(
+                        ran_call(&hub, &mut rx, &run, "Bash", input).await,
+                        covered,
+                        "{command}"
+                    );
+                }
+            }
+        }
+
         /// An Allowed install never installs a local archive the agent could have written: each word a manager reads as an
         /// archive by its own rule (npm-package-arg's file names for npm, pnpm, yarn and bun; pip's archive extensions for
         /// pip and uv) asks, with the archive planted in the run's own folder. Control: a plain registry name is covered,

@@ -3641,7 +3641,8 @@ const ALLOW_ACTS: &[(&str, &str, &[&str])] = &[
     ),
 ];
 
-/// The options an install may carry: saving the package as a dev or exact dependency, or upgrading it.
+/// The options an install may carry: saving the package as a dev or exact dependency, upgrading it, or turning install
+/// scripts off (a bare install needs that).
 const INSTALL_OPTIONS: &[&str] = &[
     "-D",
     "-d",
@@ -3652,6 +3653,7 @@ const INSTALL_OPTIONS: &[&str] = &[
     "--exact",
     "-U",
     "--upgrade",
+    "--ignore-scripts",
 ];
 
 /// The words each manager reads as a local archive, never a registry name, by its own rule, so an archive the agent wrote
@@ -3750,9 +3752,13 @@ fn allowed_act(tool: &str, input: &Value) -> Option<&'static str> {
                     registry_package(w, program)
                 }
             });
-            let bare_ok = matches!(program, "npm" | "pnpm" | "yarn" | "bun");
+            // A bare install or `ci` runs this project's own lifecycle scripts, which the agent can edit: covered only
+            // with them off.
+            let no_scripts = rest.contains(&"--ignore-scripts");
+            let bare_ok = matches!(program, "npm" | "pnpm" | "yarn" | "bun") && no_scripts;
             let ci = sub == "ci";
-            all && (packages > 0 || bare_ok) && !(ci && !rest.is_empty())
+            all && (packages > 0 || bare_ok)
+                && !(ci && rest.iter().any(|w| *w != "--ignore-scripts"))
         }
         "publish" => rest.iter().all(|w| *w == "--dry-run"),
         "delete" => match rest {
