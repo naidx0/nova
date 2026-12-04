@@ -4250,10 +4250,12 @@ mod tests {
 
     const T0: i64 = 1_792_600_000_000;
 
+    /// The fake ssh: a Python script, run through its `.cmd` twin on Windows, which cannot start a script itself
+    /// ("%1 is not a valid Win32 application").
     fn fixture_ssh() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/fixtures/fake-bins")
-            .join("ssh")
+            .join(if cfg!(windows) { "ssh.cmd" } else { "ssh" })
     }
 
     fn ssh_dir() -> tempfile::TempDir {
