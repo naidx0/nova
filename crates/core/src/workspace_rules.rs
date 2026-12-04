@@ -687,9 +687,10 @@ mod tests {
         }
 
         /// An Allowed install never runs a script of this project, which the agent can edit in the same run. Every JS
-        /// manager runs some on an install: a bare one or `ci` runs all of them; a named one runs npm's `dependencies` hook
-        /// when the tree changes, and pnpm's (11 and later), yarn's and bun's install scripts. So each asks unless it says
-        /// `--ignore-scripts`. `uv add` syncs, which builds this project, so it asks unless it says `--no-sync`. Control:
+        /// manager runs some on an install: a bare one or `ci` runs all of them; a named one runs npm's `dependencies` hooks
+        /// when the tree changes, pnpm's `pnpm:devPreinstall`, and yarn's and bun's install scripts. So each asks unless it
+        /// says `--ignore-scripts`. `uv add` syncs, which installs this project through its build system, so it asks unless
+        /// it says `--no-sync`. Control:
         /// each with its scripts off is covered, and so are `pip install` and `cargo add` of a named package, which run
         /// nothing of this project.
         #[tokio::test]

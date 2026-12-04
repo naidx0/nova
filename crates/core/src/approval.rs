@@ -3774,8 +3774,8 @@ fn allowed_act(tool: &str, input: &Value, root: Option<&std::path::Path>) -> Opt
                 }
             });
             // Every JS install runs scripts of this project, which the agent can edit: a bare one or `ci` all of them, a
-            // named one npm's `dependencies` hook and pnpm's, yarn's and bun's install scripts. `uv add` syncs, which
-            // builds this project. So each is covered only with that turned off.
+            // named one npm's `dependencies` hooks, pnpm's `pnpm:devPreinstall`, and yarn's and bun's install scripts.
+            // `uv add` syncs, which installs this project through its build system. So each is covered only with that off.
             let js = matches!(program, "npm" | "pnpm" | "yarn" | "bun");
             let own_off = match program {
                 "uv" => rest.contains(&"--no-sync"),
