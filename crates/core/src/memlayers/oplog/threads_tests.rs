@@ -370,8 +370,52 @@ fn a_side_thread_from_another_computer_is_in_its_chats_workspace_in_any_order() 
     }
 }
 
-/// A plain copy of a DM folds into the Pilot's DM with the side thread made under it: there the side thread is under
-/// the DM and in its workspace (Studio, which links the DM's folder on the Mac), not left where the copy was.
+/// A side thread that came before its chat and was put in a workspace by hand keeps it when its chat comes and it is
+/// placed under it. The chat is a side thread of a chat this computer keeps in Studio; control: a side thread left
+/// where it came (Personal) follows its chat into Studio.
+#[test]
+fn a_side_thread_put_in_a_workspace_by_hand_keeps_it_when_its_chat_comes() {
+    let pc = Store::memory_db().unwrap();
+    let mac = Store::memory_db().unwrap();
+    let third = Store::memory_db().unwrap();
+    let home = pc.create_thread("Home", "claude", None).unwrap();
+    sync(&pc, &mac);
+    sync(&pc, &third);
+    let studio = third.create_workspace("Studio", "me").unwrap().id;
+    let keep = third.create_workspace("Keep", "me").unwrap().id;
+    third
+        .set_thread_workspace(titled(&third, "Home"), &studio)
+        .unwrap();
+    pc.create_thread("Site", "claude", Some(home)).unwrap();
+    sync(&pc, &mac);
+    let site_m = titled(&mac, "Site");
+    mac.create_thread("Moved", "claude", Some(site_m)).unwrap();
+    mac.create_thread("Left", "claude", Some(site_m)).unwrap();
+    sync(&mac, &third);
+    let parents = |s: &Store| {
+        tree(s, &["Moved", "Left"])
+            .into_iter()
+            .map(|(_, p, _)| p)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(parents(&third), [None, None], "their chat is not here yet");
+    third
+        .set_thread_workspace(titled(&third, "Moved"), &keep)
+        .unwrap();
+    sync(&pc, &third);
+    assert_eq!(
+        tree(&third, &["Site", "Moved", "Left"]),
+        [
+            ("Site".into(), Some("Home".into()), studio.clone()),
+            ("Moved".into(), Some("Site".into()), keep),
+            ("Left".into(), Some("Site".into()), studio),
+        ]
+    );
+}
+
+/// A plain copy of a DM folds into the Pilot's DM with the side threads made under it: there they are under the DM, and
+/// one that shared the copy's workspace is in the DM's (Studio, which links the DM's folder on the Mac), not left where
+/// the copy was. One put in another workspace by hand keeps it.
 #[test]
 fn a_side_thread_of_a_plain_copy_that_folds_into_a_dm_is_in_the_dms_workspace() {
     use crate::workspaces::LinkKind;
@@ -394,17 +438,24 @@ fn a_side_thread_of_a_plain_copy_that_folds_into_a_dm_is_in_the_dms_workspace() 
         .unwrap();
     pc.create_thread("Check the deploy", "codex", Some(x))
         .unwrap();
+    pc.create_thread("Kept aside", "codex", Some(x)).unwrap();
     sync(&pc, &mac);
+    let aside = mac.create_workspace("Aside", "me").unwrap().id;
+    mac.set_thread_workspace(titled(&mac, "Kept aside"), &aside)
+        .unwrap();
     pc.set_kv("teammate.shipper.dm", &x.to_string()).unwrap();
     pc.set_kv(&crate::teammates::dm_thread_key(x), "shipper")
         .unwrap();
     pc.rename_thread(x, "Donny").unwrap();
     sync(&pc, &mac);
     assert_eq!(
-        tree(&mac, &["Check the deploy"]),
-        [("Check the deploy".into(), Some("Donny".into()), studio)]
+        tree(&mac, &["Check the deploy", "Kept aside"]),
+        [
+            ("Check the deploy".into(), Some("Donny".into()), studio),
+            ("Kept aside".into(), Some("Donny".into()), aside),
+        ]
     );
-    assert_eq!(thread_count(&mac), 2, "the copy is gone");
+    assert_eq!(thread_count(&mac), 3, "the copy is gone");
 }
 
 /// A thread that took a message from another computer moves up the list there, as it does where it was written.

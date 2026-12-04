@@ -85,25 +85,51 @@ fn follow_parents(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Thread `id`, given its parent after it was made (a copy from another computer, a side thread moved under another
-/// chat), and every thread under it, placed as [`placed`] says, as if each were made now: a parent before its children.
-pub(crate) fn place_again(conn: &Connection, id: i64) -> rusqlite::Result<()> {
+/// Thread `id` placed again as [`placed`] says, now that its parent or a link changed, if it still has the workspace
+/// its old placement gave it (`was`): a thread put elsewhere (by hand, or by a link since removed) keeps its place, and
+/// so does everything under it. Each thread under a moved one that shared its old workspace follows it the same way,
+/// a parent before its children.
+pub(crate) fn place_again(conn: &Connection, id: i64, was: &str) -> rusqlite::Result<()> {
     let put = format!(
-        "UPDATE threads SET workspace={} WHERE id=?1",
+        "UPDATE threads SET workspace={} WHERE id=?1 AND workspace=?2",
         placed("threads.project", "threads.parent_id")
     );
-    let (mut next, mut seen) = (vec![id], std::collections::HashSet::new());
-    while let Some(t) = next.pop() {
-        if !seen.insert(t) {
+    let (mut next, mut seen) = (
+        vec![(id, was.to_string())],
+        std::collections::HashSet::new(),
+    );
+    while let Some((t, was)) = next.pop() {
+        if !seen.insert(t) || conn.prepare_cached(&put)?.execute(params![t, was])? == 0 {
             continue;
         }
-        conn.prepare_cached(&put)?.execute([t])?;
+        let now: Option<String> =
+            conn.query_row("SELECT workspace FROM threads WHERE id=?1", [t], |r| {
+                r.get(0)
+            })?;
+        if now.as_deref() == Some(was.as_str()) {
+            continue;
+        }
         let mut kids = conn.prepare_cached("SELECT id FROM threads WHERE parent_id=?1")?;
         for k in kids.query_map([t], |r| r.get::<_, i64>(0))? {
-            next.push(k?);
+            next.push((k?, was.clone()));
         }
     }
     Ok(())
+}
+
+/// The workspace [`placed`] gives thread `id` as a thread of its own, with no parent: where a copy that came before
+/// its parent was put.
+pub(crate) fn placed_alone(conn: &Connection, id: i64) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        &format!(
+            "SELECT {} FROM threads WHERE id=?1",
+            placed("threads.project", "NULL")
+        ),
+        [id],
+        |r| r.get(0),
+    )
+    .optional()
+    .map(Option::flatten)
 }
 
 /// On open, once: a store whose placing trigger predates a thread following its parent gets the new trigger, and the
@@ -361,7 +387,8 @@ impl Store {
         self.not_personal(ws, "deleted")?;
         self.ws_manager(ws, by)?;
         let tx = self.conn.unchecked_transaction()?;
-        // Its folder links go first; then each tree of its threads from the top, a parent before what is under it.
+        // Its folder links go first; then each tree of its threads from the top, a parent before what is under it. A
+        // thread in another workspace keeps it, and so does what is under it.
         tx.execute("DELETE FROM workspace_projects WHERE workspace=?1", [ws])?;
         let tops: Vec<i64> = tx
             .prepare(
@@ -371,7 +398,7 @@ impl Store {
             .query_map([ws], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         for t in tops {
-            place_again(&tx, t)?;
+            place_again(&tx, t, ws)?;
         }
         for sql in [
             // A ring of threads each under another, with no top (no product makes one).
@@ -661,6 +688,51 @@ mod tests {
         assert_eq!(ws(own), personal, "control: Lab's own chat");
         assert_eq!(ws(own_side), personal, "and its side thread with it");
         assert_eq!(ws(chat), studio, "the chat stays");
+    }
+
+    /// Deleting a workspace changes the workspace of its own threads only. Under Lab's chat, a side thread put in Keep by
+    /// hand, and one in Keep because Keep linked its folder before it unlinked it, stay in Keep; a thread of Lab under
+    /// one of them follows its parent there. Lab's chat goes to Personal, and a tree in Studio is left as it was.
+    #[test]
+    fn deleting_a_workspace_moves_only_its_own_threads() {
+        let s = Store::memory_db().unwrap();
+        let studio = s.create_workspace("Studio", "me").unwrap().id;
+        let lab = s.create_workspace("Lab", "me").unwrap().id;
+        let keep = s.create_workspace("Keep", "me").unwrap().id;
+        s.workspace_link(&lab, "me", LinkKind::Project, "/lab")
+            .unwrap();
+        s.workspace_link(&keep, "me", LinkKind::Project, "/old")
+            .unwrap();
+        let under = |parent, folder: Option<&str>| {
+            s.create_thread_as("t", "claude", parent, "chat", folder)
+                .unwrap()
+        };
+        let chat = under(None, Some("/lab"));
+        let by_hand = under(Some(chat), None);
+        s.set_thread_workspace(by_hand, &keep).unwrap();
+        let grandchild = under(Some(by_hand), Some("/lab"));
+        let was_linked = under(Some(chat), Some("/old"));
+        s.workspace_unlink(&keep, "me", LinkKind::Project, "/old")
+            .unwrap();
+        let other = s.create_thread("elsewhere", "claude", None).unwrap();
+        s.set_thread_workspace(other, &studio).unwrap();
+        let other_side = under(Some(other), None);
+        let ws = |t| s.thread_workspace(t).unwrap().unwrap();
+        assert_eq!(
+            [ws(chat), ws(by_hand), ws(grandchild), ws(was_linked)],
+            [lab.clone(), keep.clone(), lab.clone(), keep.clone()],
+            "before"
+        );
+        s.delete_workspace(&lab, "me").unwrap();
+        assert_eq!(ws(by_hand), keep, "put in Keep by hand");
+        assert_eq!(ws(was_linked), keep, "its folder's link removed since");
+        assert_eq!(ws(grandchild), keep, "Lab's thread under it follows it");
+        assert_eq!(ws(chat), s.personal_workspace().unwrap(), "Lab's chat");
+        assert_eq!(
+            [ws(other), ws(other_side)],
+            [studio.clone(), studio],
+            "another tree"
+        );
     }
 
     /// A store as schema 40 left it: no Personal, no `threads.workspace`, no `workspaces.personal`.

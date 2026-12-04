@@ -741,13 +741,20 @@ fn fold_into(c: &rusqlite::Connection, from: i64, into: i64) -> rusqlite::Result
         "UPDATE messages SET thread_id=?2 WHERE thread_id=?1",
         [from, into],
     )?;
+    // A side thread that shared the copy's workspace follows the DM's; one put elsewhere keeps its place.
+    let was: Option<String> =
+        c.query_row("SELECT workspace FROM threads WHERE id=?1", [from], |r| {
+            r.get(0)
+        })?;
     let kids: Vec<i64> = c
         .prepare_cached("SELECT id FROM threads WHERE parent_id=?1")?
         .query_map([from], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     for kid in kids {
         c.execute("UPDATE threads SET parent_id=?2 WHERE id=?1", [kid, into])?;
-        crate::workspaces::place_again(c, kid)?;
+        if let Some(was) = &was {
+            crate::workspaces::place_again(c, kid, was)?;
+        }
     }
     c.execute(
         "DELETE FROM sync_uids WHERE kind='thread' AND local=?1",
@@ -1000,7 +1007,8 @@ fn thread_fold(c: &rusqlite::Connection, uid: &str, body: &str) -> rusqlite::Res
             )?;
         }
     }
-    // A side thread keeps the parent it was made under, and is placed as one made under it is. A parent not made here
+    // A side thread keeps the parent it was made under, and is placed as one made under it is (unless it was put
+    // elsewhere by hand). A parent not made here
     // yet whose state the log holds (its newest op folds later, being newer) is made from that first; one the log does
     // not hold yet leaves it a thread of its own until a fold finds both (the parent's first op is the older, so it
     // folds the log again).
@@ -1013,12 +1021,14 @@ fn thread_fold(c: &rusqlite::Connection, uid: &str, body: &str) -> rusqlite::Res
             }
         }
         if let Some(parent) = parent.filter(|&p| p != id) {
+            // Where it was put as a thread of its own; one put elsewhere by hand keeps its place.
+            let was = crate::workspaces::placed_alone(c, id)?;
             let set = c.execute(
                 "UPDATE threads SET parent_id=?2 WHERE id=?1 AND parent_id IS NULL",
                 [id, parent],
             )?;
-            if set > 0 {
-                crate::workspaces::place_again(c, id)?;
+            if let (1.., Some(was)) = (set, was) {
+                crate::workspaces::place_again(c, id, &was)?;
             }
         }
     }
