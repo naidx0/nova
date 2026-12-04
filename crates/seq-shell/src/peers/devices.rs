@@ -9,6 +9,7 @@
 //! layer drops its device frames, the chat roster does not hold it); an unlink on either side ends the link on both, and
 //! the parting key stays reachable only until its unlink frame has gone.
 use super::commands::now_ms;
+use super::leave::{Effect as LeaveEffect, Event as LeaveEvent, Leave};
 use super::machine::{add_text, run_id, Machine, R};
 use super::views;
 use crate::Api;
@@ -130,9 +131,6 @@ struct HeldAsk {
 /// The most addresses kept in memory (a person's own computers and the few being paired, not a directory).
 const MAX_ADDRS: usize = 64;
 
-/// The most computers kept as removed by the person (their own computers over the years, the oldest let go first).
-const MAX_REMOVED: usize = 256;
-
 /// Where a removal half done is kept: the computer whose device list entry is gone while the circle is not written yet.
 const UNLINKING: &str = "devices_unlinking";
 
@@ -145,16 +143,9 @@ pub struct DeviceState {
     labels: Vec<(KeyId, String)>,
     /// The computers the person's GitHub account linked (`github_link`), until their link ends: stored.
     accounts: Vec<KeyId>,
-    /// The computers the person removed here (Remove, or starting again without one), so the account never links one
-    /// again on its own (`github_link`), even after the circle that kept the removal is gone. One leaves when it is
-    /// linked again, which only the person does. Stored in the same write as the device list.
-    removed: Vec<KeyId>,
-    /// The computers that removed this one, by the name this one knew each by: each keeps its row, saying the link
-    /// ended there, until Remove here or a new link with it. Stored.
-    ended: Vec<(KeyId, String)>,
-    /// Removed by another computer, how this one stands with linking by the account ([`Rejoin`]); none once it is
-    /// linked again. Stored.
-    again: Option<Rejoin>,
+    /// The removals this computer keeps ([`Leave`]): those made here, those of this computer, and linking again.
+    /// Stored in the same write as the device list.
+    leave: Leave,
     /// Where each computer said it can be reached (its relay and direct addresses). The linked computers' are stored:
     /// the network forgets every address when it stops, and after both sides restart neither could dial the other.
     pub(crate) addrs: BTreeMap<KeyId, seq_peer::transport::PeerAddr>,
@@ -453,7 +444,7 @@ pub struct DeviceList {
 /// A computer that another one removed, and linking by the person's GitHub account (`github_link`). It does not link by
 /// the account again on its own: only the person at it asks again, and that ask waits for a yes on another computer,
 /// since the others know its key was removed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Rejoin {
     /// It heard it was removed: it hosts, uses and answers no code by the account.
@@ -1617,9 +1608,11 @@ impl Machine {
         self.social.restore_names(names);
         self.dev.labels = self.db.get("device_labels")?.unwrap_or_default();
         self.dev.accounts = self.db.get("device_accounts")?.unwrap_or_default();
-        self.dev.removed = self.db.get("devices_removed")?.unwrap_or_default();
-        self.dev.ended = self.db.get("device_ended")?.unwrap_or_default();
-        self.dev.again = self.db.get("device_rejoin")?.flatten();
+        self.dev.leave = Leave {
+            removed: self.db.get("devices_removed")?.unwrap_or_default(),
+            ended: self.db.get("device_ended")?.unwrap_or_default(),
+            again: self.db.get("device_rejoin")?.flatten(),
+        };
         let stored: Vec<StoredParting> = self.db.get("parting")?.unwrap_or_default();
         let mut parting: Vec<(KeyId, i64, bool)> = (stored.into_iter())
             .map(|p| match p {
@@ -1850,27 +1843,19 @@ impl Machine {
 
     pub(crate) fn save_devices(&mut self) -> R<()> {
         let links = self.social.devices().to_vec();
-        // A removed computer linked here again as one of the person's computers (only the person's yes does it) is no
-        // longer removed; one linked as a server over SSH still is.
-        let (linked, removed): (Vec<KeyId>, Vec<KeyId>) = std::mem::take(&mut self.dev.removed)
-            .into_iter()
-            .partition(|k| (links.iter()).any(|d| d.key == *k && d.kind == DeviceKind::Computer));
-        self.dev.removed = removed.clone();
-        if !linked.is_empty() {
-            super::github_link::forget_removals(self, &linked);
+        let computers = (links.iter())
+            .filter(|d| d.kind == DeviceKind::Computer)
+            .map(|d| d.key)
+            .collect();
+        let all = self.social.device_keys();
+        let me = self.key();
+        for e in self.leave(LeaveEvent::Links { computers, all, me }) {
+            let LeaveEffect::ForgetRemovals(back) = e;
+            super::github_link::forget_removals(self, &back);
         }
-        let keys = self.social.device_keys();
-        self.dev.ended.retain(|(k, _)| !keys.contains(k));
-        // Only a link with another of the person's computers ends it (made by a yes: one removed links no other way);
-        // a server linked over SSH is no such link.
-        if links.iter().any(|d| d.kind == DeviceKind::Computer) {
-            self.dev.again = None;
-            // The row of a removal that named no computer is under this computer's own key: no link of its own ends it.
-            let me = self.key();
-            self.dev.ended.retain(|(k, _)| *k != me);
-        }
-        let ended = self.dev.ended.clone();
-        let again = self.dev.again;
+        let removed = self.dev.leave.removed.clone();
+        let ended = self.dev.leave.ended.clone();
+        let again = self.dev.leave.again;
         let addrs = self.linked_addrs();
         let parting = self.dev.parting.clone();
         let asks = self.dev.device_asks.clone();
@@ -1917,18 +1902,25 @@ impl Machine {
 
     /// The person removed `key` here (Remove, or starting again without it) and has not linked it again since.
     pub(crate) fn removed_here(&self, key: &KeyId) -> bool {
-        self.dev.removed.contains(key)
+        self.dev.leave.removed.contains(key)
+    }
+
+    /// Steps [`Leave`] with `event` and hands back what the caller does.
+    fn leave(&mut self, event: LeaveEvent) -> Vec<LeaveEffect> {
+        let (next, effects) = super::leave::step(&self.dev.leave, event);
+        self.dev.leave = next;
+        effects
     }
 
     /// The computers the person removed here and has not linked again since, oldest first.
     pub(crate) fn removed_keys(&self) -> &[KeyId] {
-        &self.dev.removed
+        &self.dev.leave.removed
     }
 
     /// The person said yes to `key` on another computer after removing it here: the removal is let go, so the account
     /// links it here too.
     pub(crate) fn let_removal_go(&mut self, key: &KeyId) -> R<()> {
-        self.dev.removed.retain(|k| k != key);
+        self.leave(LeaveEvent::LetGo(*key));
         self.book.forget_removed(key);
         self.save_devices()
     }
@@ -1945,13 +1937,13 @@ impl Machine {
     /// Removed by another computer, how this one stands with linking by the account; `None` while it links as any
     /// computer does.
     pub fn rejoin(&self) -> Option<Rejoin> {
-        self.dev.again
+        self.dev.leave.again
     }
 
     /// The person at this computer asks to link again by the account: once it was removed, a new GitHub sign-in here
     /// or `link` typed on a server. True when it was out and now asks.
     pub fn link_by_account_again(&mut self) -> R<bool> {
-        if !matches!(self.dev.again, Some(Rejoin::Out | Rejoin::Asked)) {
+        if !matches!(self.dev.leave.again, Some(Rejoin::Out | Rejoin::Asked)) {
             return Ok(false);
         }
         self.set_rejoin(Rejoin::Asking)?;
@@ -1959,9 +1951,10 @@ impl Machine {
     }
 
     pub(crate) fn set_rejoin(&mut self, r: Rejoin) -> R<()> {
-        let was = self.dev.again.replace(r);
+        let was = self.dev.leave.again;
+        self.leave(LeaveEvent::Rejoin(r));
         if let Err(e) = self.save_devices() {
-            self.dev.again = was;
+            self.dev.leave.again = was;
             return Err(e);
         }
         self.emit("devices://changed", json!({}));
@@ -1970,12 +1963,9 @@ impl Machine {
 
     /// The removed computers with `k` added, newest last.
     fn removed_with(&self, k: KeyId) -> Vec<KeyId> {
-        let mut v = self.dev.removed.clone();
-        v.retain(|x| *x != k);
-        v.push(k);
-        let over = v.len().saturating_sub(MAX_REMOVED);
-        v.drain(..over);
-        v
+        super::leave::step(&self.dev.leave, LeaveEvent::Removed(k))
+            .0
+            .removed
     }
 
     /// A removal the app stopped in the middle of (the device list written, the circle not) is finished at the next
@@ -2102,7 +2092,7 @@ impl Machine {
             .collect();
         others.sort_by_key(|(since, _)| *since);
         let linked = self.social.device_keys();
-        let ended_there = (self.dev.ended.iter())
+        let ended_there = (self.dev.leave.ended.iter())
             .filter(|(k, _)| !linked.contains(k))
             .map(|(k, name)| DeviceEnded {
                 key: k.to_hex(),
@@ -2584,9 +2574,9 @@ impl Machine {
     pub fn unlink(&mut self, key: &str, now: i64) -> R<bool> {
         let k = key_of(key)?;
         if !self.social.is_device(&k) {
-            let ended = self.dev.ended.iter().any(|(x, _)| *x == k);
+            let ended = self.dev.leave.ended.iter().any(|(x, _)| *x == k);
             if ended {
-                self.dev.ended.retain(|(x, _)| *x != k);
+                self.leave(LeaveEvent::Dismiss(k));
                 self.save_devices()?;
                 self.emit("devices://changed", json!({}));
             }
@@ -2656,7 +2646,7 @@ impl Machine {
         self.dev.rejoin = rejoin.or(self.dev.rejoin.take());
         self.dev.device_asks = asks;
         self.dev.asks_dirty = false;
-        self.dev.removed = removed;
+        self.dev.leave.removed = removed;
         // The circle without it (removed on every member as they hear it).
         let saved = self.save_devices();
         self.end_link(&k);
@@ -2701,7 +2691,7 @@ impl Machine {
         })?;
         self.social.restart_circle_without(&k, now);
         self.dev.parting = parting;
-        self.dev.removed = removed;
+        self.dev.leave.removed = removed;
         // The other ended links end as this one does, on their `Unlinked` events at the next pump.
         self.on_unlinked(k, now).map(|()| true)
     }
@@ -2863,9 +2853,7 @@ impl Machine {
 
     /// `key` removed this computer: its row stays, saying the link ended there.
     pub(crate) fn on_ended_there(&mut self, key: KeyId, name: String) -> R<()> {
-        self.dev.ended.retain(|(k, _)| *k != key);
-        self.dev.ended.push((key, name));
-        self.dev.again = Some(Rejoin::Out);
+        self.leave(LeaveEvent::EndedThere(key, name));
         let saved = self.save_devices();
         self.emit("devices://changed", json!({}));
         saved
