@@ -391,13 +391,12 @@ fn settle(w: &World, b: Break) -> Result<World, String> {
 }
 
 fn sentences(w: &World, b: Break) -> Result<(), String> {
-    if w.kind == Kind::Shell && w.w.up {
-        if w.w.watch.is_none() || w.asking || w.w.probe.is_some() {
-            return Err(format!(
-                "sentence 2: the shell's status is trusted with watch {:?} asking={} probe={:?}",
-                w.w.watch, w.asking, w.w.probe
-            ));
-        }
+    let current = w.w.watch.is_some() && !w.asking && w.w.probe.is_none();
+    if w.kind == Kind::Shell && w.w.up && !current {
+        return Err(format!(
+            "sentence 2: the shell's status is trusted with watch {:?} asking={} probe={:?}",
+            w.w.watch, w.asking, w.w.probe
+        ));
     }
     if w.kind == Kind::Shell && !w.open && w.fails > 0 && w.w.watch.is_none() && wake(w).is_some() {
         return Err(
