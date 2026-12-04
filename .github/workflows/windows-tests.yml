@@ -44,6 +44,7 @@ jobs:
     outputs:
       native: ${{ steps.reach.outputs.native }}
       desktop: ${{ steps.reach.outputs.desktop }}
+      windows-root: ${{ steps.reach.outputs.windows-root }}
       site: ${{ steps.reach.outputs.site }}
       fidelity: ${{ steps.reach.outputs.fidelity }}
       formal: ${{ steps.reach.outputs.formal }}
@@ -52,7 +53,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 2
-      - name: does it reach the native app, its macOS-only code, the desktop tests, the site, fidelity or the formal specs
+      - name: does it reach the native app, the root workspace's macOS-only or Windows-only code, the site, fidelity or the formal specs
         id: reach
         env:
           EVENT: ${{ github.event_name }}
@@ -131,3 +132,48 @@ jobs:
         continue-on-error: true
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
         run: cargo nextest run --locked --manifest-path native/Cargo.toml --workspace -j 4 --no-fail-fast --partition count:${{ matrix.part }}/2
+
+  # The root workspace's tests on Windows (every one but MACOS_TESTS, as on Linux), on the target main's run of ci.yml's
+  # rust-windows job saves. 17 are red on the runner (temp paths in their short 8.3 form, a fake ssh Windows cannot
+  # start, CRLF checkouts, a Unix path); until they pass, this step shows its reds without failing the job.
+  rust-windows-tests:
+    name: cargo test (Windows)
+    needs: changes
+    if: needs.changes.outputs.windows-root == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0 # v4.1.0
+        with:
+          drive-size: 25GB
+          workspace-copy: true
+          trusted-dev-drive: true
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: ${{ env.DEV_DRIVE_WORKSPACE }} -> target
+          # ci.yml's rust-windows job's registry entry, read only: that job saves it.
+          shared-key: rust-windows
+          cache-targets: false
+          cache-on-failure: true
+          save-if: false
+      - name: restore the target dir
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ env.DEV_DRIVE_WORKSPACE }}/target
+          key: rust-windows-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            rust-windows-${{ hashFiles('Cargo.lock') }}-
+            rust-windows-
+      - name: date the unchanged sources back
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        run: node scripts/ci-mtimes.mjs restore target
+      - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
+        with:
+          tool: cargo-nextest
+      - name: tests, not required until the Windows reds are fixed
+        continue-on-error: true
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        shell: bash
+        run: cargo nextest run --workspace --locked --no-fail-fast -E "not ($MACOS_TESTS)"

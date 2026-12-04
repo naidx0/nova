@@ -44,3 +44,24 @@ not linked; (5) hearing its removal never ends a server link. The links, the cir
 are a hand model of `unlink`, `end_link`, `on_ended_there` (devices.rs), `circle_changed`, `drop_circle` (social.rs)
 and `mail_in` (mailbox.rs); the circle's own fold has its every-order test in `seq-peer`. Left out: a third computer,
 read replies and answered approvals (keyed by request, not by computer), the store failing mid-write.
+
+## A watch across computers
+
+`crates/seq-shell/src/peers/env/watched.rs`: `Watched` (the watch held, whether its view is trusted, when it is asked
+again, its probe, its refusals in a row, whether what it watched is gone) and `step(&Watched, Event)`, which
+`Viewing` in `peers/env.rs` calls for each shell and each open thread. The walk is
+`peers::env::watched::model::every_order_of_a_watchs_events_to_the_depth_keeps_the_five_sentences` in
+`crates/seq-shell/src/peers/env/watched/model.rs`, once for a shell and once for a thread, to depth 24 (430 and 612
+states, the same at depth 32, under a second); its controls are
+`each_sentence_breaks_in_the_walk_when_one_transition_does`. Events: the link goes, or comes (a new session may come
+without the old one going), the other computer answers, refuses or times out, pushes, answers what was said again
+(a sign of life, or the end of a watch it no longer serves), restarts, this computer's network starts again, time
+passes to the next timer, a shell has something open here or not, a thread's window closes, the thread is discarded
+there. A pass (`Probe`, then `Tick`) follows each event. Sentences: (1) with the link up and quiet, a watch wanted is
+live again; (2) a shell's status is trusted only while its watch is current, answered and not probing; (3) a thread
+closed here or discarded there holds no watch and no timer; (4) a refused watch waits 15 s, twice as long each time in
+a row, to 120 s, and a shell with nothing open is not asked again; (5) an item is read only against the counters of
+the watch it came on. The endpoint, the other computer and the callers' effects are a hand model of `Viewing` and
+`view_started` (env.rs) and of seq-peer's endpoint. It assumes that a computer that restarts is heard as its link
+going or coming. Left out: several watches at once, and the feeds a computer keeps for an earlier network of its
+watcher until it next pushes to them.

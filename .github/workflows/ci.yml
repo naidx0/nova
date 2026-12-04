@@ -2,7 +2,8 @@
 # only when every job above it is. CONTRIBUTING.md lists the local commands that run the same checks. The Windows
 # native tests, which cannot fail yet, run in windows-tests.yml.
 #   changes    which of the long jobs the pull request reaches (scripts/ci-changes.mjs): the native jobs run only when
-#              it reaches what they build or read, and rust-macos only when it reaches the root workspace's macOS-only code
+#              it reaches what they build or read, and rust-macos and rust-windows only when it reaches the root
+#              workspace's macOS-only or Windows-only code
 #   lint       fmt and clippy of the root workspace (on a Linux runner, as the next three)
 #   scripts    the script tests
 #   site       the site's build and tests (when the change reaches site/, site-nova/ or what they read)
@@ -10,6 +11,7 @@
 #   formal     the TLA+ specs and the Lean proof (when it reaches docs/formal/ or the script that checks them)
 #   rust       the root workspace's tests, in three parts
 #   rust-macos the root workspace on macOS: every test (the browser and keyring ones, MACOS_TESTS, only there) and clippy
+#   rust-windows the root workspace on Windows: its tests built, and clippy (windows-tests.yml runs the tests)
 #   native-clippy the native workspace's clippy (Windows)
 #   macos      the native app: build, tests and the bundle test (macOS)
 #   windows    the native app: build the app and the tests (Windows)
@@ -55,8 +57,8 @@ jobs:
   # A pull request that touches nothing the native app builds or reads (docs, a script, a crate it never links) skips the
   # native jobs: they are the long ones. One that reaches it builds it on macOS and Windows and runs its tests on macOS.
   # The root workspace on macOS (rust-macos) runs only for a change to its macOS-only code: a source that names a macOS
-  # cfg or a module declared under one, the build's own files, or the modules MACOS_TESTS runs. A push to main runs
-  # everything.
+  # cfg or a module declared under one, the build's own files, or the modules MACOS_TESTS runs. On Windows
+  # (rust-windows), the same for its Windows-only code. A push to main runs everything.
   changes:
     name: what the change reaches
     runs-on: ubuntu-latest
@@ -64,6 +66,7 @@ jobs:
     outputs:
       native: ${{ steps.reach.outputs.native }}
       desktop: ${{ steps.reach.outputs.desktop }}
+      windows-root: ${{ steps.reach.outputs.windows-root }}
       site: ${{ steps.reach.outputs.site }}
       fidelity: ${{ steps.reach.outputs.fidelity }}
       formal: ${{ steps.reach.outputs.formal }}
@@ -72,7 +75,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 2
-      - name: does it reach the native app, its macOS-only code, the desktop tests, the site, fidelity or the formal specs
+      - name: does it reach the native app, the root workspace's macOS-only or Windows-only code, the site, fidelity or the formal specs
         id: reach
         env:
           EVENT: ${{ github.event_name }}
@@ -304,6 +307,67 @@ jobs:
           path: target
           key: ${{ steps.target.outputs.cache-primary-key }}
 
+  # The root workspace on Windows, as the PC's local gate had it: the code under a Windows cfg, and the Windows branch of
+  # a cfg!, build and are linted nowhere else. Its tests build here, and windows-tests.yml runs them on the target main's
+  # run of this job saves, without blocking until their Windows reds are fixed. On a Dev Drive, as the native jobs.
+  rust-windows:
+    name: cargo test and clippy (Windows)
+    needs: changes
+    if: needs.changes.outputs.windows-root == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0 # v4.1.0
+        with:
+          drive-size: 25GB
+          workspace-copy: true
+          trusted-dev-drive: true
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: ${{ env.DEV_DRIVE_WORKSPACE }} -> target
+          shared-key: rust-windows
+          cache-targets: false
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: restore the target dir
+        id: target
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ env.DEV_DRIVE_WORKSPACE }}/target
+          key: rust-windows-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            rust-windows-${{ hashFiles('Cargo.lock') }}-
+            rust-windows-
+      - name: date the unchanged sources back
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        run: node scripts/ci-mtimes.mjs restore target
+      - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
+        with:
+          tool: cargo-nextest
+      - name: build the tests
+        id: build
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        shell: bash
+        run: |
+          cargo nextest run --workspace --locked --no-run
+          node scripts/ci-mtimes.mjs stamp target
+      # The lint job's clippy, on the Windows code paths.
+      - name: clippy
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # Only main saves, as above.
+      - name: save the target dir
+        if: always() && github.ref == 'refs/heads/main' && steps.build.outcome == 'success'
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ env.DEV_DRIVE_WORKSPACE }}/target
+          key: ${{ steps.target.outputs.cache-primary-key }}
+
   macos:
     name: native app (macOS)
     needs: changes
@@ -499,7 +563,7 @@ jobs:
   checks:
     name: checks
     if: always()
-    needs: [changes, lint, scripts, site, fidelity, formal, rust, rust-macos, macos, windows, native-clippy, secrets]
+    needs: [changes, lint, scripts, site, fidelity, formal, rust, rust-macos, rust-windows, macos, windows, native-clippy, secrets]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -510,5 +574,5 @@ jobs:
       - name: Every job passed
         env:
           NEEDS: ${{ toJSON(needs) }}
-          SKIPPABLE: macos:native windows:native native-clippy:native rust-macos:desktop site:site fidelity:fidelity formal:formal
+          SKIPPABLE: macos:native windows:native native-clippy:native rust-macos:desktop rust-windows:windows-root site:site fidelity:fidelity formal:formal
         run: node scripts/ci-changes.mjs verdict

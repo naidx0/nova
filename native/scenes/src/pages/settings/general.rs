@@ -297,8 +297,12 @@ fn sample_releases() -> Vec<Release> {
     vec![sample_release(), running, older]
 }
 
-fn set_update(state: Option<UpdateState>, line: Option<String>, cx: &mut App) {
+pub(crate) fn set_update(state: Option<UpdateState>, line: Option<String>, cx: &mut App) {
     let ui = cx.global_mut::<super::state::Ui>();
+    // A new download staged supersedes the start's refusal (`update::stage` cleared the kept one).
+    if matches!(state, Some(UpdateState::Ready { .. })) {
+        ui.update_refusal = None;
+    }
     ui.update = state;
     ui.update_line = line.map(SharedString::from);
     cx.refresh_windows();
@@ -368,6 +372,7 @@ pub fn at_launch(cx: &mut App) {
     super::state::ensure(cx);
     let kept = crate::pages::foundations::settings::get(CHECKED_KEY).and_then(|s| s.parse::<i64>().ok());
     cx.global_mut::<super::state::Ui>().update_checked = kept;
+    start_refusal(&nova_data::seq_shell::live::data_dir(), cx);
     cx.spawn(async move |cx| {
         cx.background_executor().timer(up::STARTUP_DELAY).await;
         loop {
@@ -385,6 +390,13 @@ pub fn at_launch(cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// The update this start refused (`update::refused`): the card says it under its title, at every start, until an update
+/// goes in or a new download is staged.
+pub(crate) fn start_refusal(data_dir: &std::path::Path, cx: &mut App) {
+    let Some(words) = nova_data::seq_shell::update::refused::kept(data_dir) else { return };
+    cx.global_mut::<super::state::Ui>().update_refusal = Some(words.into());
 }
 
 /// The alert, once per version: "Nova 0.x.y is available", Update and Later.
@@ -507,6 +519,7 @@ pub fn updates_card(arg: &str, cx: &mut App) -> Div {
     let back = ui(cx).update_back.clone();
     let notes_open = ui(cx).update_notes;
     let note_line = ui(cx).update_line.clone();
+    let start_refused = ui(cx).update_refusal.clone().or_else(|| (scene && arg == "update-start-refused").then(|| nova_data::seq_shell::update::BUSY.into()));
     let title = version_title(state.as_ref());
     let refused = state == Some(UpdateState::Refused);
     let (sel, control, action): (&'static str, &'static str, gpui::AnyElement) = match state.clone() {
@@ -520,10 +533,14 @@ pub fn updates_card(arg: &str, cx: &mut App) -> Div {
         _ => None,
     };
     let mut status = row("update-status", title).flush().right(div().debug_selector(move || sel.into()).child(div().debug_selector(move || control.into()).child(action)));
-    if let Some(at) = checked.filter(|_| !refused) {
+    if let Some(at) = checked.filter(|_| !refused && start_refused.is_none()) {
         status = status.sub(checked_words(at, now_secs()));
     }
     let mut card = open_section("Updates", None, cx).child(status);
+    // A start's refusal, whole on its own line under the title: never cut.
+    if let Some(words) = start_refused {
+        card = card.child(div().debug_selector(|| "update-start-refused".into()).w_full().min_w_0().px(u(nova_kit::units::sp_8)).pb(u(nova_kit::units::sp_6)).child(meta(words, cx).w_full().min_w_0().whitespace_normal()));
+    }
     if let Some(n) = notes {
         let fold = Button::new("update-notes", ButtonKind::Text).label(if notes_open { "Hide notes" } else { "Notes" }).on_click(|_, w, cx| update(w, cx, |s| s.update_notes = !s.update_notes));
         card = card.child(row("update-notes-row", "What is new").flush().right(div().debug_selector(|| "update-notes".into()).child(fold)));
