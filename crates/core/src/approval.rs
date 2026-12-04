@@ -3654,9 +3654,44 @@ const INSTALL_OPTIONS: &[&str] = &[
     "--upgrade",
 ];
 
+/// The words each manager reads as a local archive, never a registry name, by its own rule, so an archive the agent wrote
+/// is never installed unasked. Refused by shape, whether or not the file exists.
+/// * npm, pnpm, yarn, bun: npm-package-arg's file name rule (`isFilename`: `.tgz`, `.tar.gz`, `.tar`).
+/// * pip, pip3, uv: pip's `ARCHIVE_EXTENSIONS` (an sdist runs its own setup script).
+const LOCAL_ARCHIVES: &[(&[&str], &[&str])] = &[
+    (
+        &["npm", "pnpm", "yarn", "bun"],
+        &[".tgz", ".tar.gz", ".tar"],
+    ),
+    (
+        &["pip", "pip3", "uv"],
+        &[
+            ".zip",
+            ".whl",
+            ".tar.bz2",
+            ".tbz",
+            ".tar.gz",
+            ".tgz",
+            ".tar",
+            ".tar.xz",
+            ".txz",
+            ".tlz",
+            ".tar.lz",
+            ".tar.lzma",
+        ],
+    ),
+];
+
 /// A registry package as an install names it: a name (npm's may have one `@scope/`), and a version after `@` (`==` for
-/// pip). Never a path, a URL, a git shorthand (`user/repo`) or an alias (`npm:x`).
+/// pip). Never a path, a URL, a git shorthand (`user/repo`), an alias (`npm:x`) or a local archive ([`LOCAL_ARCHIVES`]).
 fn registry_package(word: &str, program: &str) -> bool {
+    let lower = word.to_ascii_lowercase();
+    let archive = LOCAL_ARCHIVES
+        .iter()
+        .any(|(ps, ends)| ps.contains(&program) && ends.iter().any(|e| lower.ends_with(e)));
+    if archive {
+        return false;
+    }
     let name_char = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
     let version_char =
         |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '^' | '~' | '=');

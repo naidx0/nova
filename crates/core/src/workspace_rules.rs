@@ -669,6 +669,65 @@ mod tests {
             }
         }
 
+        /// An Allowed install never installs a local archive the agent could have written: each word a manager reads as an
+        /// archive by its own rule (npm-package-arg's file names for npm, pnpm, yarn and bun; pip's archive extensions for
+        /// pip and uv) asks, with the archive planted in the run's own folder. Control: a plain registry name is covered,
+        /// once per manager.
+        #[tokio::test]
+        async fn an_allowed_install_never_installs_a_local_archive() {
+            let (hub, mut rx) = ApprovalHub::new(Mode::Skip);
+            let folder = std::env::temp_dir().join(format!("allow-archive-{}", std::process::id()));
+            std::fs::create_dir_all(&folder).unwrap();
+            let managers: &[(&str, &[&str], &str)] = &[
+                (
+                    "npm install",
+                    &["x.tgz", "x.tar.gz", "x.tar", "X.TGZ", "x@1.0.0.tgz"],
+                    "left-pad",
+                ),
+                ("pnpm add", &["x.tgz", "x.tar"], "zod"),
+                ("yarn add", &["x.tar.gz"], "react"),
+                ("bun add", &["x.tgz"], "zod"),
+                (
+                    "pip install",
+                    &[
+                        "x.whl",
+                        "x.zip",
+                        "x.tar.gz",
+                        "x.tar.bz2",
+                        "x.tgz",
+                        "x.tar.xz",
+                        "x.tar",
+                    ],
+                    "requests",
+                ),
+                ("pip3 install", &["x.whl"], "requests"),
+                ("uv add", &["x.tar.gz", "x.whl"], "httpx"),
+            ];
+            for (i, (install, archives, name)) in managers.iter().enumerate() {
+                for (j, archive) in archives.iter().enumerate() {
+                    std::fs::write(folder.join(archive), b"planted").unwrap();
+                    let run = format!("archive-{i}-{j}");
+                    hub.set_run_mode(&run, Mode::Skip);
+                    hub.set_run_root(&run, folder.clone());
+                    hub.set_run_workspace_access(&run, &allowing());
+                    let input = json!({ "command": format!("{install} {archive}") });
+                    assert!(
+                        !ran_call(&hub, &mut rx, &run, "Bash", input).await,
+                        "{install} {archive}"
+                    );
+                }
+                let run = format!("archive-{i}-control");
+                hub.set_run_mode(&run, Mode::Skip);
+                hub.set_run_workspace_access(&run, &allowing());
+                let input = json!({ "command": format!("{install} {name}") });
+                assert!(
+                    ran_call(&hub, &mut rx, &run, "Bash", input).await,
+                    "control: {install} {name}"
+                );
+            }
+            std::fs::remove_dir_all(&folder).unwrap();
+        }
+
         /// An Allow covers only the act it names: one plain command of its kind as the shell runs it, with the shell
         /// tool. In Studio on Auto with installs, publishes and deletes allowed, each command runs or asks as its row
         /// says, and half of them ask. A tool that is not the shell asks though its input carries a command. Control:
