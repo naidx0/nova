@@ -409,17 +409,28 @@ async fn a_workspace_cap_wins_over_every_always_allow_rule_of_either_scope() {
         (APPROVAL_TOOL, send()),
     ];
     let rules = |scoped: bool| -> Vec<String> {
+        // An edit's exact rule names its file in this OS's form, as the hub keeps it (`\repo\notes.md` on Windows);
+        // written with `/` here, no rule answered it on Windows and the control asked.
+        let file = |p: &str| {
+            format!(
+                "Write:{}",
+                Path::new(p)
+                    .components()
+                    .collect::<std::path::PathBuf>()
+                    .display()
+            )
+        };
         let keys = [
-            "Write",
-            "Write:/elsewhere/notes.md",
+            "Write".to_string(),
+            file("/elsewhere/notes.md"),
             // `/repo` is not on disk, so an edit there is read as one outside the folder: its exact rule.
-            "Write:/repo/notes.md",
-            "Bash:git push origin main",
-            "Bash:npm install left-pad",
-            "Bash:curl https://example.com",
-            "Bash:rm -rf build",
-            "Bash:cat //server/share/plan.txt",
-            "connector:c-gmail:send",
+            file("/repo/notes.md"),
+            "Bash:git push origin main".into(),
+            "Bash:npm install left-pad".into(),
+            "Bash:curl https://example.com".into(),
+            "Bash:rm -rf build".into(),
+            "Bash:cat //server/share/plan.txt".into(),
+            "connector:c-gmail:send".into(),
         ];
         keys.iter()
             .map(|k| {

@@ -393,12 +393,17 @@ async fn an_edit_into_git_asks_and_no_rule_answers_it() {
     // CLI's own grant for the session, which Remove in Settings could not take back.
     assert_eq!(t.await.unwrap(), Decision::Allow);
     // Changed contract (Always allow scopes): a relative path is kept joined to the run's folder, so the same words in
-    // another project do not match it.
+    // another project do not match it. It is in the OS's own form, as the hub keeps it: `\` on Windows, not the
+    // `/` it was given.
     assert_eq!(
         hub.always_rules(),
         [format!(
             "Write:{}",
-            project.join(".git/hooks/pre-commit").display()
+            project
+                .join(".git")
+                .join("hooks")
+                .join("pre-commit")
+                .display()
         )]
     );
     assert_eq!(
