@@ -87,6 +87,34 @@ impl mcp::Fetch for Firecrawl {
     }
 }
 
+/// [`http_call`], keeping a limit in `store` (none: not kept).
+#[allow(clippy::too_many_arguments)]
+async fn http_call_in<F, Fut, D, Dut, H, G, Gut>(
+    store: Option<&Mutex<sequence_core::Store>>,
+    c: &Connector,
+    session: &str,
+    message: serde_json::Value,
+    approve: F,
+    deny: D,
+    headers: H,
+    renew: G,
+) -> Result<Vec<serde_json::Value>, String>
+where
+    F: FnOnce(serde_json::Value) -> Fut,
+    Fut: std::future::Future<Output = bool>,
+    D: FnOnce(String) -> Dut,
+    Dut: std::future::Future<Output = ()>,
+    H: Fn() -> Result<Vec<(String, String)>, String>,
+    G: FnOnce(Challenge) -> Gut,
+    Gut: std::future::Future<Output = Option<Vec<(String, String)>>>,
+{
+    let none = |_: &str| {};
+    http_call_at(
+        store, c, session, message, approve, deny, headers, renew, none,
+    )
+    .await
+}
+
 fn query(url: &str, k: &str) -> String {
     let v = url
         .split(['?', '&'])
