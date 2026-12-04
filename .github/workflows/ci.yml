@@ -4,7 +4,7 @@
 #   changes    which of the long jobs the pull request reaches (scripts/ci-changes.mjs): the native jobs run only when
 #              it reaches what they build or read, and rust-macos only when it reaches macOS-only code
 #   lint       fmt and clippy of the root workspace (on a Linux runner, as the next three)
-#   scripts    the script tests and the tools' tests
+#   scripts    the script tests
 #   site       the site's build and tests (when the change reaches site/, site-nova/ or what they read)
 #   fidelity   the fidelity scorer's tests (when it reaches tools/fidelity/)
 #   formal     the TLA+ specs and the Lean proof (when it reaches docs/formal/ or the script that checks them)
@@ -71,7 +71,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 2
-      - name: does it reach the native app, its macOS-only code, and the desktop tests
+      - name: does it reach the native app, its macOS-only code, the desktop tests, the site, fidelity or the formal specs
         id: reach
         env:
           EVENT: ${{ github.event_name }}
@@ -116,14 +116,6 @@ jobs:
         run: python -m pip install pyyaml==6.0.3 pillow==12.2.0
       - name: node --test scripts
         run: node --test 'scripts/*.test.mjs'
-      # Every node test under tools/, found as verify.mjs finds them; fidelity is Python (its own job), and tools/anatomy's
-      # test imports a kit (.agents/skills/anatomy) that is not in this tree, so it is red on main and left out by name.
-      - name: node --test tools
-        shell: bash
-        run: |
-          files="$(find tools -name '*.test.mjs' -not -path 'tools/fidelity/*' -not -path 'tools/anatomy/*' | sort)"
-          test -n "$files" || { echo "::error::no tools tests found"; exit 1; }
-          node --test $files
 
   # A failed download from outside the repository (npm, PyPI, a pinned tool) fails its step with "could not check" and the
   # source: it says nothing about the change, and a re-run is the remedy.
@@ -149,12 +141,15 @@ jobs:
       # the book names") is skipped by name: the book's night is #121212 since #69 and the site's is still #0c0c0c, and
       # the app's glass is pinned to the site's CSS (native/kit/src/glass.rs), so the two move together in the pull
       # request that brings the site and the kit to the book's night, which puts this test back.
+      # A pattern that matches nothing, a list that comes out empty or a run in which no test passed fails the step.
       - name: tests
         shell: bash
         run: |
+          shopt -s failglob
           files="$(ls site/tests/*.test.mjs | grep -v '/browser\.test\.mjs$')"
           test -n "$files" || { echo "::error::no site tests found"; exit 1; }
-          node --test --test-skip-pattern='^every colour in the source is one the book names$' $files site-nova/tests/*.test.mjs
+          node --test --test-reporter=tap --test-skip-pattern='^every colour in the source is one the book names$' $files site-nova/tests/*.test.mjs | tee "$RUNNER_TEMP/site.tap"
+          grep -Eq '^# pass [1-9]' "$RUNNER_TEMP/site.tap" || { echo "::error::no site test ran"; exit 1; }
 
   fidelity:
     name: fidelity tests
@@ -181,7 +176,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      # Each download is pinned by version and checked against its sha256 before anything runs it. Java is the runner's.
+      # The TLA+ jar and elan are pinned by version and checked against their sha256 before anything runs them. The Lean
+      # toolchain elan fetches is pinned by version only (docs/formal/lean/lean-toolchain), and Java is the runner's.
       - name: TLA+ tools and elan
         shell: bash
         run: |

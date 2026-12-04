@@ -280,7 +280,10 @@ test("the site, fidelity and formal answers: their folders and the paths their s
   assert.ok(reach(site, "site/src/app/app.css") && reach(site, "site-nova/tests/build-config.test.mjs"));
   assert.ok(reach(site, "docs/brand/concepts/good-company/tokens.json"), `the book is read: ${site.named}`);
   assert.ok(reach(fidelity, "tools/fidelity/score.py") && reach(formal, "docs/formal/Approvals.tla") && reach(formal, "scripts/formal-check.mjs"));
-  for (const f of ["native/app/src/main.rs", "crates/core/src/approval.rs", "docs/USING.md", "scripts/verify.mjs"]) {
+  // A state machine a spec models reaches formal (touched.mjs selects the local formal checks by the same list).
+  for (const f of ["crates/core/src/approval.rs", "crates/core/src/failover.rs", "crates/seq-providers/src/failover.rs"]) assert.ok(reach(formal, f) && !reach(site, f) && !reach(fidelity, f), `${f} reaches formal only`);
+  assert.ok(!reach(formal, "crates/core/src/approval_rules.rs"), "only the modelled files");
+  for (const f of ["native/app/src/main.rs", "crates/core/src/runner.rs", "docs/USING.md", "scripts/verify.mjs"]) {
     assert.ok(!reach(site, f) && !reach(fidelity, f) && !reach(formal, f), `${f} reaches none of them`);
   }
   // A workflow change runs every job.

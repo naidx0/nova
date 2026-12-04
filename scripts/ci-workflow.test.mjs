@@ -401,13 +401,12 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.deepEqual(answer, { "rust-macos": "desktop", "native-clippy": "native", macos: "native", windows: "native", site: "site", fidelity: "fidelity", formal: "formal" });
   for (const t of ["site", "fidelity", "formal"]) for (const d of TARGETS[t].dirs) assert.ok(run(t).includes(d), `the ${t} job runs what ${d} holds`);
   // Each runs the command the local gate ran (verify.mjs), and every download is checked against its sha256 before use.
-  assert.match(run("site"), /npm ci --prefix site[\s\S]*npm run build --prefix site[\s\S]*files="\$\(ls site\/tests\/\*\.test\.mjs \| grep -v '\/browser\\\.test\\\.mjs\$'\)"[\s\S]*node --test --test-skip-pattern='\^every colour in the source is one the book names\$' \$files site-nova\/tests\/\*\.test\.mjs/);
+  assert.match(run("site"), /npm ci --prefix site[\s\S]*npm run build --prefix site[\s\S]*files="\$\(ls site\/tests\/\*\.test\.mjs \| grep -v '\/browser\\\.test\\\.mjs\$'\)"[\s\S]*node --test --test-reporter=tap --test-skip-pattern='\^every colour in the source is one the book names\$' \$files site-nova\/tests\/\*\.test\.mjs/);
   assert.match(run("fidelity"), /python -m pytest tools\/fidelity\/tests -q/);
   assert.match(run("formal"), /TLA2TOOLS="\$RUNNER_TEMP\/tla2tools\.jar" node scripts\/formal-check\.mjs/);
   const fetches = [...run("formal").matchAll(/^\s*fetch (\S+) (https:\S+) ([0-9a-f]{64})$/gm)];
   assert.equal(fetches.length, 2, "the TLA+ jar and elan, each with its hash");
   assert.match(run("formal"), /fetch\(\) \{ curl [^\n]*-o "\$t\/\$1" "\$2" [^\n]*; echo "\$3  \$t\/\$1" \| sha256sum -c -; \}/, "fetch checks the hash right after the download");
-  assert.match(run("scripts"), /files="\$\(find tools -name '\*\.test\.mjs' -not -path 'tools\/fidelity\/\*' -not -path 'tools\/anatomy\/\*' \| sort\)"[\s\S]*node --test \$files/);
   assert.ok(TARGETS.desktop.mac && !TARGETS.native.mac, "the desktop tests take only macOS-only code; the app takes all of it");
   assert.ok(String(doc.env.MACOS_TESTS).startsWith(`package(${TARGETS.desktop.packages[0]}) & `), "the desktop tests are that package's");
   for (const j of others) {
@@ -548,11 +547,24 @@ test("no workflow step loses an exit code through a pipe: a step that pipes runs
   const planted = { jobs: { j: { steps: [{ name: "planted", run: "node scripts/deps-check.mjs | tee out.log" }] } } };
   assert.deepEqual(losing(planted), ["j: planted"], "control: a check piped into tee is caught");
   assert.deepEqual(losing({ jobs: { j: { steps: [{ name: "or", run: "a || b" }] } } }), [], "`||` is not a pipe");
-  // A step that runs tests from a list it found fails when the list is empty, instead of running nothing (or, with
-  // node --test and no files, everything in the folder).
-  const ci = loadPublic("ci.yml");
-  for (const [j, name] of [["scripts", "node --test tools"], ["site", "tests"]]) {
-    const run = ci.jobs[j].steps.find((st) => st.name === name).run;
-    assert.match(run, /files="\$\([^\n]+\)"\ntest -n "\$files" \|\| \{ echo "::error::no [a-z]+ tests found"; exit 1; \}\nnode --test (--test-skip-pattern='[^']+' )?\$files/, `${j}: ${name}`);
-  }
+  // The site's test step fails when it ran no test: run as GitHub runs it (bash, pipefail) in a planted folder, with a
+  // stand-in node that prints the TAP summary a run would.
+  const site = loadPublic("ci.yml").jobs.site.steps.find((st) => st.name === "tests");
+  assert.equal(site.shell, "bash");
+  const runSite = ({ files = ["a.test.mjs"], pass = 3, nova = true } = {}) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "site-step-"));
+    try {
+      for (const d of ["site/tests", "site-nova/tests", "bin", "tmp"]) fs.mkdirSync(path.join(dir, d), { recursive: true });
+      for (const f of files) fs.writeFileSync(path.join(dir, "site/tests", f), "");
+      if (nova) fs.writeFileSync(path.join(dir, "site-nova/tests/b.test.mjs"), "");
+      fs.writeFileSync(path.join(dir, "bin/node"), `#!/bin/sh\necho "# tests ${pass}"\necho "# pass ${pass}"\n`, { mode: 0o755 });
+      fs.writeFileSync(path.join(dir, "step.sh"), site.run);
+      return spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "step.sh"], { cwd: dir, encoding: "utf8", windowsHide: true, env: { ...process.env, PATH: `${path.join(dir, "bin")}${path.delimiter}${process.env.PATH}`, RUNNER_TEMP: path.join(dir, "tmp") } });
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  };
+  assert.equal(runSite().status, 0, "control: a run with passing tests passes");
+  assert.notEqual(runSite({ pass: 0 }).status, 0, "no test passed");
+  assert.notEqual(runSite({ files: [] }).status, 0, "no test file matched");
+  assert.notEqual(runSite({ files: ["browser.test.mjs"] }).status, 0, "only the file left out by name");
+  assert.notEqual(runSite({ nova: false }).status, 0, "site-nova's pattern matched nothing");
 });

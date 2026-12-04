@@ -10,7 +10,8 @@
 //   desktop   the root tests that need a desktop, on macOS: one package of the root workspace, its macOS-only part
 //   site      the site's build and tests: site/ and site-nova/
 //   fidelity  the fidelity scorer's tests: tools/fidelity/
-//   formal    the TLA+ specs and the Lean proof: docs/formal/ and the script that checks them
+//   formal    the TLA+ specs and the Lean proof: docs/formal/, the script that checks them, and the state machines
+//             the specs model (FORMAL_PATHS)
 //
 // Nothing here is a hand-kept list beyond each answer's own folders. What a job reads is derived from the tree:
 //   - for an answer that is not Rust (site, fidelity, formal): its folders, and every tracked path their sources name;
@@ -35,8 +36,11 @@ export const TARGETS = {
   desktop: { manifest: "Cargo.toml", packages: ["seq-shell"], mac: true },
   site: { dirs: ["site", "site-nova"] },
   fidelity: { dirs: ["tools/fidelity"] },
-  formal: { dirs: ["docs/formal", "scripts/formal-check.mjs"] },
+  formal: { dirs: ["docs/formal", "scripts/formal-check.mjs"], also: "FORMAL_PATHS" },
 };
+/** What the formal checks read or model: the specs and their script, and the state machines the specs model, whose
+ *  change should be checked against them. The one list: scripts/touched.mjs selects the local formal checks by it too. */
+export const FORMAL_PATHS = /^(docs\/formal\/|scripts\/formal-check\.mjs$|crates\/core\/src\/(approval|failover)\.rs$|crates\/seq-providers\/src\/failover\.rs$)/;
 /** The sources of a folder target that can name a path: code, styles and data, not images. */
 const TEXT = /\.(?:m?js|cjs|tsx?|jsx|py|css|html|json|toml|cfg|tla|lean)$/;
 const WORKFLOWS = ".github/workflows";
@@ -148,7 +152,7 @@ export function inputs(repo, target) {
   if (target.dirs) {
     const sources = new Map(target.dirs.map((d) => [d, [...tracked].filter((f) => under(d, f) && TEXT.test(f))]));
     const named = namedPaths(repo, tracked, target.dirs, sources);
-    return { members: [], crates: [], files: [], named, paths: [...new Set([...target.dirs, ...named, WORKFLOWS, ...scripts])].sort() };
+    return { members: [], crates: [], files: [], named, paths: [...new Set([...target.dirs, ...named, WORKFLOWS, ...scripts])].sort(), ...(target.also ? { match: FORMAL_PATHS } : {}) };
   }
   const c = crateClosure(repo, target);
   const dirs = [...(c.folder ? [c.folder] : []), ...c.crates];
@@ -164,7 +168,7 @@ export function inputs(repo, target) {
 
 /** The changed files that reach a target's jobs. */
 export function touching(inputs, changed) {
-  return changed.filter((f) => inputs.paths.some((p) => under(p, f)));
+  return changed.filter((f) => inputs.paths.some((p) => under(p, f)) || inputs.match?.test(f));
 }
 
 /** Whether `text` declares the module `name` under a cfg that names macOS (on the line itself or the attributes above). */
