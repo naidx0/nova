@@ -3607,24 +3607,138 @@ fn asks_before(words: &[String], tool: &str, input: &Value, place: Place) -> Opt
     row.or(install.then_some("install"))
 }
 
-/// Whether a workspace's Allow rules (`allow`, guardrail words) cover this call: a connector call, or one plain shell
-/// command with nothing joined to it (no list, pipe, comment, substitution, redirection or background `&`), whose every
-/// kind of act is allowed. An install that is also a destructive command is never covered.
-fn allowed_by(allow: &[String], tool: &str, input: &Value, place: Place) -> bool {
-    let connector = tool == crate::connectors::APPROVAL_TOOL;
-    let cmd = command_text(input);
-    let joined =
-        cmd.contains(['&', '|', ';', '#', '\n', '\r', '`', '>', '<']) || cmd.contains("$(");
-    if !connector && joined {
-        return false;
+/// The acts a workspace's Allow kind covers: a shell command is one only when it is the command named here, as the
+/// shell would run it ([`allowed_act`]). Each is narrower than its kind's [`ASK_BEFORE_CALLS`] row, which asks wherever
+/// its word appears: an Ask may catch too much, an Allow must name the act. "email" and "spend" cover none: a send holds
+/// whatever a rule says ([`send_asks`]), and so does a payment, a connector's send.
+/// * install: a registry package added to this project, or this project's own packages: `npm install|i|add|ci`,
+///   `pnpm install|i|add`, `yarn install|add`, `bun install|i|add` (each with no package, or registry names),
+///   `pip install`, `pip3 install`, `uv add`, `cargo add` (with registry names). Not a local path, a git or other URL,
+///   a global install (`-g`, `cargo install`, `brew`) or any option beyond saving it as a dev or exact dependency.
+/// * publish: this project's package as it is: `npm|pnpm|yarn|bun|cargo publish`, alone or with `--dry-run`.
+/// * delete: one GitHub item of this repository by its plain name or number: `gh issue|release|label|run|cache|gist|
+///   variable delete <item>`, with `--yes`. Not a repository, a secret or a key.
+const ALLOW_ACTS: &[(&str, &str, &[&str])] = &[
+    ("install", "npm", &["install", "i", "add", "ci"]),
+    ("install", "pnpm", &["install", "i", "add"]),
+    ("install", "yarn", &["install", "add"]),
+    ("install", "bun", &["install", "i", "add"]),
+    ("install", "pip", &["install"]),
+    ("install", "pip3", &["install"]),
+    ("install", "uv", &["add"]),
+    ("install", "cargo", &["add"]),
+    ("publish", "npm", &["publish"]),
+    ("publish", "pnpm", &["publish"]),
+    ("publish", "yarn", &["publish"]),
+    ("publish", "bun", &["publish"]),
+    ("publish", "cargo", &["publish"]),
+    (
+        "delete",
+        "gh",
+        &[
+            "issue", "release", "label", "run", "cache", "gist", "variable",
+        ],
+    ),
+];
+
+/// The options an install may carry: saving the package as a dev or exact dependency, or upgrading it.
+const INSTALL_OPTIONS: &[&str] = &[
+    "-D",
+    "-d",
+    "--save-dev",
+    "--dev",
+    "-E",
+    "--save-exact",
+    "--exact",
+    "-U",
+    "--upgrade",
+];
+
+/// A registry package as an install names it: a name (npm's may have one `@scope/`), and a version after `@` (`==` for
+/// pip). Never a path, a URL, a git shorthand (`user/repo`) or an alias (`npm:x`).
+fn registry_package(word: &str, program: &str) -> bool {
+    let name_char = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+    let version_char =
+        |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '^' | '~' | '=');
+    let named = |n: &str| {
+        n.chars().next().is_some_and(|c| c.is_ascii_alphanumeric()) && n.chars().all(name_char)
+    };
+    let versioned = |v: &str| !v.is_empty() && v.chars().all(version_char);
+    if matches!(program, "pip" | "pip3" | "uv") {
+        return match word.split_once("==") {
+            Some((n, v)) => named(n) && versioned(v),
+            None => named(word),
+        };
     }
-    let kinds: Vec<&str> = crate::pilots::GUARDRAIL_WORDS
-        .into_iter()
-        .filter(|w| asks_before(&[w.to_string()], tool, input, place).is_some())
-        .collect();
-    let destructive_install =
-        kinds.contains(&"install") && classify_at(tool, input, place) == Class::Destructive;
-    !kinds.is_empty() && !destructive_install && kinds.iter().all(|k| allow.iter().any(|a| a == k))
+    let rest = match word.strip_prefix('@') {
+        Some(r) if program != "cargo" => match r.split_once('/') {
+            Some((scope, rest)) if named(scope) => rest,
+            _ => return false,
+        },
+        Some(_) => return false,
+        None => word,
+    };
+    let (n, v) = rest.split_once('@').unwrap_or((rest, ""));
+    named(n) && (v.is_empty() || versioned(v))
+}
+
+/// The Allow kind whose act ([`ALLOW_ACTS`]) a call is, if any: only the shell tool's one plain command. Every character
+/// is a letter, a digit, a space or one of `-_./@=^~`, so nothing is quoted, escaped, expanded, substituted, globbed,
+/// brace-expanded, joined, redirected, continued or run in the background, and the words are what the shell passes. Its
+/// program is named bare (no path, no assignment, no program that runs another), and every other word is its act's own.
+fn allowed_act(tool: &str, input: &Value) -> Option<&'static str> {
+    if tool != "Bash" {
+        return None;
+    }
+    let cmd = command_text(input);
+    let plain = |c: char| {
+        c.is_ascii_alphanumeric()
+            || matches!(c, ' ' | '-' | '_' | '.' | '/' | '@' | '=' | '^' | '~')
+    };
+    if cmd.is_empty() || !cmd.chars().all(plain) {
+        return None;
+    }
+    let words: Vec<&str> = cmd.split(' ').filter(|w| !w.is_empty()).collect();
+    let (program, sub, rest) = match words.as_slice() {
+        [program, sub, rest @ ..] => (*program, *sub, rest),
+        _ => return None,
+    };
+    let (kind, _, _) = ALLOW_ACTS
+        .iter()
+        .find(|(_, p, subs)| *p == program && subs.contains(&sub))?;
+    let covered = match *kind {
+        "install" => {
+            let mut packages = 0;
+            let all = rest.iter().all(|w| {
+                INSTALL_OPTIONS.contains(w) || {
+                    packages += 1;
+                    registry_package(w, program)
+                }
+            });
+            let bare_ok = matches!(program, "npm" | "pnpm" | "yarn" | "bun");
+            let ci = sub == "ci";
+            all && (packages > 0 || bare_ok) && !(ci && !rest.is_empty())
+        }
+        "publish" => rest.iter().all(|w| *w == "--dry-run"),
+        "delete" => match rest {
+            ["delete", item, tail @ ..] => {
+                !item.starts_with('-')
+                    && item
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+                    && tail.iter().all(|w| matches!(*w, "--yes" | "-y"))
+            }
+            _ => false,
+        },
+        _ => false,
+    };
+    covered.then_some(*kind)
+}
+
+/// Whether a workspace's Allow rules (`allow`, guardrail words) cover this call: it is the act its kind names
+/// ([`allowed_act`]).
+fn allowed_by(allow: &[String], tool: &str, input: &Value) -> bool {
+    allowed_act(tool, input).is_some_and(|k| allow.iter().any(|a| a == k))
 }
 
 /// A package manager's short install verb, which says no "install": `npm i`, `npm ci`, `yarn add`, `pnpm add`,
@@ -4646,25 +4760,27 @@ impl ApprovalHub {
             None => access.clone(),
         });
     }
-    /// An Allow rule of the run's workspace names this call, and the run without its workspace's mode would run it:
-    /// the person's own attended run on Full access after every ceiling. A friend's, a guest's, another computer's or
-    /// an unattended run keeps every pin.
-    fn rule_allows(&self, run_id: &str, tool: &str, input: &Value, place: Place) -> bool {
+    /// An Allow rule of the run's workspace names this call's act ([`allowed_act`]), the workspace's own mode is Auto
+    /// (where the Rules card offers Allow), the run has read nothing from outside (that content may have asked for it),
+    /// and the run without its workspace's mode would run it: the person's own attended run on Full access after every
+    /// ceiling. A friend's, a guest's, another computer's or an unattended run keeps every pin. It answers only the
+    /// question Auto asks about that act ([`ApprovalHub::judge`]), after every other hold.
+    fn rule_allows(&self, run_id: &str, tool: &str, input: &Value) -> bool {
         let Some(allow) = self
             .states
             .lock()
             .unwrap()
             .get(run_id)
+            .filter(|st| st.read_outside.is_empty())
             .and_then(|st| st.ws_access.as_ref())
+            .filter(|a| a.cap == Some(Mode::Auto))
             .map(|a| a.allow.clone())
             .filter(|a| !a.is_empty())
         else {
             return false;
         };
         let bare = self.bare_policy(run_id);
-        bare.seat == Seat::Attended
-            && bare.mode == Mode::Skip
-            && allowed_by(&allow, tool, input, place)
+        bare.seat == Seat::Attended && bare.mode == Mode::Skip && allowed_by(&allow, tool, input)
     }
     /// The run's pinned workspace policy, if one was set.
     fn ws_policy(&self, run_id: &str) -> Option<WorkspacePolicy> {
@@ -5800,7 +5916,7 @@ impl ApprovalHub {
         let governed_control = class == Class::Control && self.ws_policy(run_id).is_some();
         let control_forbidden =
             class == Class::Control && !matches!(run.seat, Seat::Attended | Seat::Device(_));
-        let skips = self.skips_asking(run_id) || self.rule_allows(run_id, tool, &input, place);
+        let skips = self.skips_asking(run_id);
         if skips && !governed_control && !control_forbidden {
             return (Decision::Allow, None);
         }
@@ -5916,7 +6032,7 @@ impl ApprovalHub {
             && !secret
             && !network
             && !(own_script && run.mode == Mode::Auto)
-            && policy(run.mode, class) == Policy::Allow
+            && (policy(run.mode, class) == Policy::Allow || self.rule_allows(run_id, tool, &input))
         {
             return (Decision::Allow, None);
         }
