@@ -1891,7 +1891,8 @@ mod tests {
         let mut seen = Vec::new();
         let unpacked = download(&r, &data, &mut |done, total| seen.push((done, total))).unwrap();
         assert_eq!(seen.last(), Some(&(r.size, r.size)));
-        assert!(matches!(payload(&unpacked), Ok(Payload::Bundle(_))));
+        // A download keeps the archive and what verified it; the start unpacks the bundle (1c).
+        assert_eq!(kept(&unpacked), Ok(()));
 
         // Installed somewhere other than ~/Applications.
         let installed = build(&d.join("Somewhere Else"), "old").join(APP_BUNDLE);
@@ -1924,7 +1925,7 @@ mod tests {
     }
 
     /// A tree under `data` as a download leaves it, for the build "new" in `layout` ("bundle" on a Mac, "files"
-    /// anywhere) at `version`: its archive, the manifest naming it signed by `key`, and the archive unpacked.
+    /// anywhere) at `version`: its archive and the manifest naming it, signed by `key`.
     fn signed_tree(
         d: &Path,
         data: &Path,
@@ -1954,7 +1955,6 @@ mod tests {
         std::fs::copy(&a, tree.join(ARCHIVE)).unwrap();
         std::fs::copy(&m, tree.join(MANIFEST)).unwrap();
         put(&tree.join(SIGNATURE), sign(key, &read(&m)));
-        unpack(&tree.join(ARCHIVE), &tree).unwrap();
         tree
     }
 
@@ -2012,7 +2012,8 @@ mod tests {
                 let at = format!("{layout} {no_exchange}, stopped at step {k}");
                 let Some(_) = apply_stopped_at(k, &data, &exe).map(|a| a.unwrap()) else {
                     let journaled = beside(&targets[0], "swap").exists();
-                    let whole = payload(&staged).is_ok();
+                    // The start unpacks its own copy, so a stop before the journal no longer cuts into the stage (1c).
+                    let whole = kept(&staged).is_ok();
                     if !journaled {
                         before += 1;
                         assert_eq!(installed(&exe), Ok("old"), "{at}: untouched");
@@ -2206,8 +2207,10 @@ mod tests {
         assert!(beside(&exe, "swap").exists(), "a journal left");
         let later = updates_dir(&data).join("9.1.0").join("2");
         std::fs::create_dir_all(&later).unwrap();
-        put(&later.join(exe_name("sequence")), "app later");
-        put(&later.join(exe_name("seqd")), "seqd later");
+        // What a stage keeps (1c): an archive and its proof.
+        for f in [ARCHIVE, MANIFEST, SIGNATURE] {
+            put(&later.join(f), "later");
+        }
         mark_pending(&data, &later, "9.1.0", &key_hex(&test_key())).unwrap();
         let text = std::fs::read_to_string(pending_file(&data)).ok();
         assert_eq!(apply(&data, &exe), Ok(Applied::Replaced(exe.clone())));
@@ -3071,6 +3074,17 @@ mod tests {
                 "{kept}"
             );
         }
+        // And nothing else: the copy unpacked to prove the archive is gone, so an update costs about two app sizes.
+        let mut held: Vec<_> = std::fs::read_dir(&tree)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        held.sort();
+        assert_eq!(
+            held,
+            [MANIFEST, SIGNATURE, ARCHIVE].map(std::ffi::OsString::from)
+        );
     }
 
     #[test]
@@ -3100,7 +3114,8 @@ mod tests {
         let (a, b) = (run(both.clone()), run(both));
         let (p, q) = (a.join().unwrap().unwrap(), b.join().unwrap().unwrap());
         assert_ne!(p, q, "each download publishes its own tree");
-        assert!(payload(&p).is_ok() && payload(&q).is_ok());
+        // A whole tree is its archive and proof; the start unpacks the app (1c).
+        assert!(kept(&p).is_ok() && kept(&q).is_ok());
         stage(&data, &p).unwrap();
         stage(&data, &q).unwrap();
         assert_eq!(
@@ -3140,7 +3155,8 @@ mod tests {
         at("unmark", move || {
             let order = (
                 pending_file(&dd).exists(),
-                qq.join("resource").exists() || payload(&qq).is_ok(),
+                // A whole tree is its archive and proof (1c).
+                qq.join("resource").exists() || kept(&qq).is_ok(),
             );
             assert_eq!(
                 order,
