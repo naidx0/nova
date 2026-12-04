@@ -4191,7 +4191,7 @@ fn exact_rule(tool: &str, input: &Value, root: Option<&std::path::Path>) -> Opti
 pub const ONCE_REMOTE: &str = "Asked for from another computer: a yes covers this call only.";
 pub const ONCE_SECRET: &str =
     "Nova never keeps a yes to read a sign-in or key: a yes covers this read only.";
-pub const ONCE_CAPPED: &str = "Your team workspace asks every time: a yes covers this call only.";
+pub const ONCE_CAPPED: &str = "This workspace asks every time: a yes covers this call only.";
 pub const ONCE_WORD: &str = "This Pilot asks before this every time: a yes covers this call only.";
 pub const ONCE_RULE: &str =
     "This workspace asks before this every time: a yes covers this call only.";
@@ -4526,6 +4526,20 @@ struct RunState {
     once: HashSet<String>,
     /// Where it took content in from ([`outside`]) since the person last said yes to a call held for that.
     read_outside: HashSet<String>,
+}
+
+impl RunState {
+    /// Its workspace holds it below Skip, by the admins' ceiling or by the workspace's own mode: no "Always allow" rule
+    /// answers it and it never approves on its own.
+    fn held_by_workspace(&self) -> bool {
+        self.ws_policy
+            .as_ref()
+            .is_some_and(|p| p.highest_mode != Mode::Skip)
+            || self
+                .ws_access
+                .as_ref()
+                .is_some_and(|a| a.cap.is_some_and(|c| c != Mode::Skip))
+    }
 }
 
 impl ApprovalHub {
@@ -5126,10 +5140,14 @@ impl ApprovalHub {
         };
         self.add_always(rule);
     }
-    /// A team workspace's policy that caps the run below Skip: no "Always allow" rule answers it, and a yes keeps none.
+    /// The run's workspace holds it below Skip ([`RunState::held_by_workspace`]): no "Always allow" rule answers it, and
+    /// a yes keeps none.
     fn ws_capped(&self, run_id: &str) -> bool {
-        self.ws_policy(run_id)
-            .is_some_and(|p| p.highest_mode != Mode::Skip)
+        self.states
+            .lock()
+            .unwrap()
+            .get(run_id)
+            .is_some_and(RunState::held_by_workspace)
     }
     pub fn add_always(&self, key: String) {
         let fresh = self.always.lock().unwrap().insert(key.clone());
@@ -5252,7 +5270,7 @@ impl ApprovalHub {
     }
     /// The run's Pilot has full autonomy (T55): what would ask the person is approved on its own and logged as one
     /// quiet activity row ([`ON_ITS_OWN`]), a connector send and its first call included. Its Pilot's ask-before words
-    /// and the person's guardrails do not apply. A peer's run, a team workspace's policy below Skip
+    /// and the person's guardrails do not apply. A peer's run, a workspace that holds the run below Skip
     /// ([`run_on_its_own`](Self::run_on_its_own)) and a credential read in a chat that asks still ask.
     pub fn set_run_on_its_own(&self, run_id: &str) {
         self.states
@@ -5269,16 +5287,15 @@ impl ApprovalHub {
             st.on_its_own = false;
         }
     }
-    /// Whether the run approves on its own ([`set_run_on_its_own`](Self::set_run_on_its_own)). Never under a team
-    /// workspace's policy that caps below Skip: the admin's cap wins over a Pilot's full autonomy, for every class.
+    /// Whether the run approves on its own ([`set_run_on_its_own`](Self::set_run_on_its_own)). Never while its workspace
+    /// holds it below Skip ([`RunState::held_by_workspace`]): the workspace's mode wins over a Pilot's full autonomy,
+    /// for every class.
     pub fn run_on_its_own(&self, run_id: &str) -> bool {
-        self.states.lock().unwrap().get(run_id).is_some_and(|st| {
-            st.on_its_own
-                && st
-                    .ws_policy
-                    .as_ref()
-                    .is_none_or(|p| p.highest_mode == Mode::Skip)
-        })
+        self.states
+            .lock()
+            .unwrap()
+            .get(run_id)
+            .is_some_and(|st| st.on_its_own && !st.held_by_workspace())
     }
     /// The run runs as a Pilot: `read_only` refuses every call that changes files in every mode, Skip included
     /// ([`READ_ONLY_PILOT`]), and each `ask_before` word asks before its calls outside full autonomy

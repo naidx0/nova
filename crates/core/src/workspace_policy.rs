@@ -54,6 +54,17 @@ fn listed(list: &[String], name: &str) -> bool {
 }
 
 impl WorkspacePolicy {
+    /// The narrowest policy, which a policy that cannot be read holds its runs to: Ask at most, and no agent, plugin or
+    /// connector listed, so nothing runs that an admin could have barred.
+    pub fn closed() -> Self {
+        WorkspacePolicy {
+            highest_mode: Mode::Ask,
+            allowed_agents: Some(vec![]),
+            allowed_plugins: Some(vec![]),
+            allowed_connectors: Some(vec![]),
+        }
+    }
+
     /// Why the agent `agent` may not start a turn in this workspace, else `None` when it may (the
     /// check the live path calls before a turn starts).
     pub fn agent_denial(&self, agent: &str) -> Option<String> {
