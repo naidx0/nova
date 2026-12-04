@@ -132,7 +132,7 @@ export function Closing() {
             return (
               <li key={k} style={{ '--i': i } as React.CSSProperties}>
                 <button type='button' aria-pressed={on} aria-label={`${on ? 'Let go' : 'Hire'} ${p.name}, ${p.job}`} onClick={() => toggle(k)}>
-                  <Pilot who={k} live={on} mood={mood} {...(on ? wearOn(k, dark) : { color: dark ? '#525252' : SILHOUETTE, eyeColor: dark ? '#121212' : PAPER })} />
+                  <Pilot who={k} live={on} mood={mood} {...(on ? wearOn(k, dark) : { color: dark ? '#525252' : SILHOUETTE, eyeColor: dark ? '#0c0c0c' : PAPER })} />
                   <span>{p.name}</span>
                 </button>
               </li>

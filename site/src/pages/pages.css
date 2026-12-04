@@ -10,7 +10,7 @@
   background: #bfe1ff url('/brand/sky-day.jpg') center / cover no-repeat fixed;
 }
 :root[data-mode='dark'] .small {
-  background-color: #121212;
+  background-color: #0c0c0c;
   background-image: url('/brand/sky-night.jpg');
 }
 .card {

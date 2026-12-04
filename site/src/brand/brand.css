@@ -40,7 +40,7 @@
 
 :root {
   --ink: #141414;
-  --night: #121212;
+  --night: #0c0c0c;
   --paper: #ffffff;
   --sky: #7cc4ff;
   --peach: #ffd9c4;
@@ -93,7 +93,7 @@
 
 /* Dark is designed, not inverted: the ground goes near black and the one grey lifts above it. */
 :root[data-mode='dark'] {
-  --ground: #121212;
+  --ground: #0c0c0c;
   --sidebar: #141414;
   --grey: #1f1f1f;
   --selected: #262626;

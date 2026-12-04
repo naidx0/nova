@@ -27,7 +27,7 @@
 
 /* Night, wherever it is asked for: the dark roles, on a part of a light page. */
 .nv-night {
-  --ground: #121212;
+  --ground: #0c0c0c;
   --sidebar: #141414;
   --grey: #1f1f1f;
   --selected: #262626;
