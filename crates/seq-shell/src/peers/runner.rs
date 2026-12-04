@@ -142,11 +142,10 @@ mod tests {
     fn a_shared_pilots_request_plans_that_pilots_turn_and_any_other_agent_plans_none() {
         let dir = std::env::temp_dir();
         let mut req = request(Some(dir), seq_peer::RunSettings::default());
-        let router = AgentSettings::default();
-        assert_eq!(plan(&req, &router).unwrap().teammate, None);
+        assert_eq!(plan(&req, None).unwrap().teammate, None);
         req.pilot = Some("juniper".into());
         assert_eq!(
-            plan(&req, &router).unwrap().teammate.as_deref(),
+            plan(&req, None).unwrap().teammate.as_deref(),
             Some("juniper")
         );
     }
@@ -159,7 +158,7 @@ mod tests {
             model: Some("claude-sonnet-4-6".into()),
             effort: Some("high".into()),
         };
-        let p = plan(&request(Some(dir.clone()), set), &AgentSettings::default()).unwrap();
+        let p = plan(&request(Some(dir.clone()), set), None).unwrap();
         assert_eq!(
             (p.model.as_deref(), p.effort.as_deref(), p.mode),
             (Some("claude-sonnet-4-6"), Some("high"), Mode::Auto)
@@ -172,34 +171,24 @@ mod tests {
             "the peer's frame follows the rule"
         );
         // Fail closed: no folder here, no run (never the app's own folder).
-        let none = plan(
-            &request(None, seq_peer::RunSettings::default()),
-            &AgentSettings::default(),
-        );
+        let none = plan(&request(None, seq_peer::RunSettings::default()), None);
         assert!(none.is_err());
         let gone = plan(
             &request(
                 Some(dir.join("no-such-folder-here")),
                 seq_peer::RunSettings::default(),
             ),
-            &AgentSettings::default(),
+            None,
         );
         assert!(gone.is_err());
-        // A model left to the app is Auto's pick for that agent, never another provider's model.
-        let auto = plan(
-            &request(Some(dir), seq_peer::RunSettings::default()),
-            &AgentSettings::default(),
-        )
-        .unwrap();
+        // Contract change (one default-model order): a model left to the app is no longer the router table's pick
+        // for the prompt; with no Settings default for this agent it is none, and the agent's CLI runs its own.
+        let auto = plan(&request(Some(dir), seq_peer::RunSettings::default()), None).unwrap();
         assert_eq!(
             auto.mode,
             Mode::Ask,
             "the strict default until the owner sets one"
         );
-        assert!(
-            auto.model.as_deref().is_none_or(|m| !m.starts_with("gpt")),
-            "{:?}",
-            auto.model
-        );
+        assert_eq!(auto.model, None);
     }
 }
