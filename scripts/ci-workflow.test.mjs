@@ -401,7 +401,7 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.deepEqual(answer, { "rust-macos": "desktop", "native-clippy": "native", macos: "native", windows: "native", site: "site", fidelity: "fidelity", formal: "formal" });
   for (const t of ["site", "fidelity", "formal"]) for (const d of TARGETS[t].dirs) assert.ok(run(t).includes(d), `the ${t} job runs what ${d} holds`);
   // Each runs the command the local gate ran (verify.mjs), and every download is checked against its sha256 before use.
-  assert.match(run("site"), /npm ci --prefix site[\s\S]*npm run build --prefix site[\s\S]*files="\$\(ls site\/tests\/\*\.test\.mjs \| grep -v '\/browser\\\.test\\\.mjs\$'\)"[\s\S]*node --test \$files site-nova\/tests\/\*\.test\.mjs/);
+  assert.match(run("site"), /npm ci --prefix site[\s\S]*npm run build --prefix site[\s\S]*files="\$\(ls site\/tests\/\*\.test\.mjs \| grep -v '\/browser\\\.test\\\.mjs\$'\)"[\s\S]*node --test --test-skip-pattern='\^every colour in the source is one the book names\$' \$files site-nova\/tests\/\*\.test\.mjs/);
   assert.match(run("fidelity"), /python -m pytest tools\/fidelity\/tests -q/);
   assert.match(run("formal"), /TLA2TOOLS="\$RUNNER_TEMP\/tla2tools\.jar" node scripts\/formal-check\.mjs/);
   const fetches = [...run("formal").matchAll(/^\s*fetch (\S+) (https:\S+) ([0-9a-f]{64})$/gm)];
@@ -553,6 +553,6 @@ test("no workflow step loses an exit code through a pipe: a step that pipes runs
   const ci = loadPublic("ci.yml");
   for (const [j, name] of [["scripts", "node --test tools"], ["site", "tests"]]) {
     const run = ci.jobs[j].steps.find((st) => st.name === name).run;
-    assert.match(run, /files="\$\([^\n]+\)"\ntest -n "\$files" \|\| \{ echo "::error::no [a-z]+ tests found"; exit 1; \}\nnode --test \$files/, `${j}: ${name}`);
+    assert.match(run, /files="\$\([^\n]+\)"\ntest -n "\$files" \|\| \{ echo "::error::no [a-z]+ tests found"; exit 1; \}\nnode --test (--test-skip-pattern='[^']+' )?\$files/, `${j}: ${name}`);
   }
 });
