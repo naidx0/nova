@@ -219,8 +219,9 @@ pub fn direct_turn(
     direct_turn_in(s, id, None)
 }
 
-/// [`direct_turn`] in chat `thread_id`: the model the person picked in that chat's header (`turn_switch_model`) wins over
-/// the Pilot's own; with no pick the Pilot's model; with neither the agent's default.
+/// [`direct_turn`] in chat `thread_id`, on [`sequence_core::groupchat::default_model`]: the model the person picked in
+/// that chat's header (`turn_switch_model`; "Agent default" is the agent's first listed), else the Pilot's own, else
+/// Settings' default for its agent, else the agent's first listed model.
 pub fn direct_turn_in(
     s: &Store,
     id: &str,
@@ -236,19 +237,40 @@ pub fn direct_turn_in(
             t.name
         ));
     }
+    use sequence_core::groupchat::{default_model, settings_model, MemberModel, ModelAsk, Pinned};
     let mut t = t;
     // A pick names the agent: with a model it is that model, without one (`turn_clear_model`) the agent's default.
     let pick = thread_id
         .and_then(|id| s.turn_next_get(id).ok())
         .filter(|n| n.agent.is_some());
-    let (agent, model, effort) = match pick {
-        Some(n) => (
-            n.agent.unwrap_or_else(|| t.agent.clone()),
-            n.model,
-            n.effort,
-        ),
-        None => (t.agent.clone(), t.model.clone(), t.effort.clone()),
+    let (agent, pinned) = match pick {
+        Some(n) => {
+            let pinned = match n.model {
+                Some(model) => Pinned::Model(MemberModel {
+                    model,
+                    effort: n.effort,
+                }),
+                None => Pinned::AgentDefault,
+            };
+            (n.agent.unwrap_or_else(|| t.agent.clone()), pinned)
+        }
+        None => (t.agent.clone(), Pinned::None),
     };
+    // Then the Pilot's own model, then Settings' default for its agent, then the agent's first listed: the label's order.
+    let ask = ModelAsk {
+        agent: Some(&agent),
+        pinned,
+        pilot: (t.model.clone()).map(|model| MemberModel {
+            model,
+            effort: t.effort.clone(),
+        }),
+        settings: settings_model(s, thread_id),
+        kept: None,
+        added: &[],
+        shown: true,
+    };
+    let picked = default_model(&ask, sequence_core::providers::registry()).map(|(_, m)| m);
+    let (model, effort) = picked.map_or((None, None), |m| (Some(m.model), m.effort));
     // The model decides the CLI (T50): a Claude model on a profile still saved as Codex runs Claude Code.
     t.agent = sequence_core::providers::agent_for(&agent, model.as_deref());
     let run =

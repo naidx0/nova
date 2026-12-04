@@ -1574,6 +1574,99 @@ pub fn pick_model(
     named.or_else(|| default_member_model(app, agent_settings, agent))
 }
 
+/// What a thread or a member pins: nothing, a model, or the person's "Agent default" (the agent's first listed model,
+/// which never falls through to a Pilot's or Settings' model).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pinned {
+    None,
+    Model(MemberModel),
+    AgentDefault,
+}
+
+/// What [`default_model`] reads, gathered by its caller.
+#[derive(Debug, Clone)]
+pub struct ModelAsk<'a> {
+    /// The thread's or member's agent; `None` in New, which picks the agent too.
+    pub agent: Option<&'a str>,
+    pub pinned: Pinned,
+    /// The Pilot's own model, when the thread or member is a Pilot's.
+    pub pilot: Option<MemberModel>,
+    /// Settings' default model as `(provider, model)`: the thread's workspace's, else Main's ([`settings_model`]).
+    pub settings: Option<(String, MemberModel)>,
+    /// New only: the model last picked in New.
+    pub kept: Option<(String, MemberModel)>,
+    /// The providers added on this computer, which New picks among.
+    pub added: &'a [String],
+    /// A label names the model on screen before the send (New, a DM): with nothing else it is the agent's first listed
+    /// model. Without one (a room member, a handed-off thread) nothing else is `None`, and a card asks.
+    pub shown: bool,
+}
+
+/// The agent and model a run starts on, the one order every starting place shares: pinned, then the Pilot's own, then
+/// Settings' default when it is this agent's (in New: an added provider's), then in New the model kept there, then the
+/// agent's first listed model where a label shows it. A default that names a model its provider does not list is passed
+/// over. The level is the one asked when the model lists it, else the model's recommended one.
+pub fn default_model(
+    a: &ModelAsk,
+    reg: &crate::providers::Registry,
+) -> Option<(String, MemberModel)> {
+    let listed = |p: &str, m: &str| reg.provider(p).and_then(|p| p.model(m)).is_some();
+    let first = |p: &str| {
+        let m = reg.provider(p)?.models.first()?;
+        Some(MemberModel {
+            model: m.id.clone(),
+            effort: None,
+        })
+    };
+    let (agent, m) = match a.agent {
+        Some(agent) => {
+            let settings = (a.settings.as_ref())
+                .filter(|(p, m)| p == agent && listed(p, &m.model))
+                .map(|(_, m)| m.clone());
+            let m = match &a.pinned {
+                Pinned::Model(m) => Some(m.clone()),
+                Pinned::AgentDefault => first(agent),
+                Pinned::None => (a.pilot.clone())
+                    .or(settings)
+                    .or_else(|| a.shown.then(|| first(agent)).flatten()),
+            }?;
+            (agent.to_string(), m)
+        }
+        None => {
+            let ok = |(p, m): &&(String, MemberModel)| a.added.contains(p) && listed(p, &m.model);
+            (a.settings.iter().find(ok))
+                .or_else(|| a.kept.iter().find(ok))
+                .cloned()
+                .or_else(|| a.added.iter().find_map(|p| Some((p.clone(), first(p)?))))?
+        }
+    };
+    let effort = match reg.provider(&agent).and_then(|p| p.model(&m.model)) {
+        Some(x) => (m.effort.filter(|e| x.efforts.contains(e))).or_else(|| x.recommended.clone()),
+        None => m.effort,
+    };
+    Some((
+        agent,
+        MemberModel {
+            model: m.model,
+            effort,
+        },
+    ))
+}
+
+/// Settings' default model as `(provider, model)`: thread `thread`'s workspace's when it sets one, else Main's.
+pub fn settings_model(s: &Store, thread: Option<i64>) -> Option<(String, MemberModel)> {
+    let workspace = thread.and_then(|t| s.thread_workspace(t).ok().flatten());
+    let app = (s.app_settings(workspace.as_deref()))
+        .or_else(|_| s.app_settings(None))
+        .ok()?;
+    let d = &app.values["default_model"];
+    let m = MemberModel {
+        model: d["model"].as_str()?.to_string(),
+        effort: None,
+    };
+    Some((d["provider"].as_str()?.to_string(), m))
+}
+
 /// The prompt of one teammate's turn: who it is, who is in the chat, the conversation so far, and whose turn it is.
 pub fn turn_prompt(
     t: &Teammate,
@@ -4663,5 +4756,153 @@ Signup form shipped; copy review open."
             Some("wreb".into()),
             "the first miss is named"
         );
+    }
+
+    /// Every starting place's order in one table. Settings' default `claude/sonnet`, the Pilot on `claude/opus`, the
+    /// pick kept in New `codex/gpt-6-sol`, Claude and Codex added. Claude's first listed model is `default`.
+    #[test]
+    fn default_model_takes_the_first_that_applies_for_every_starting_place() {
+        let reg = crate::providers::builtin_registry();
+        let mm = |m: &str| MemberModel {
+            model: m.into(),
+            effort: None,
+        };
+        let added = ["claude".to_string(), "codex".to_string()];
+        let base = ModelAsk {
+            agent: Some("claude"),
+            pinned: Pinned::None,
+            pilot: None,
+            settings: Some(("claude".into(), mm("sonnet"))),
+            kept: None,
+            added: &added,
+            shown: true,
+        };
+        let pick = |a: ModelAsk| default_model(&a, &reg).map(|(p, m)| (p, m.model));
+        let is = |p: &str, m: &str| Some((p.to_string(), m.to_string()));
+        let pilot = Some(mm("opus"));
+        let rows: Vec<(&str, ModelAsk, Option<(String, String)>)> = vec![
+            (
+                "a plain agent's DM: Settings'",
+                base.clone(),
+                is("claude", "sonnet"),
+            ),
+            (
+                "a DM's pin",
+                ModelAsk {
+                    pinned: Pinned::Model(mm("haiku")),
+                    pilot: pilot.clone(),
+                    ..base.clone()
+                },
+                is("claude", "haiku"),
+            ),
+            (
+                "a Pilot's DM: its own before Settings'",
+                ModelAsk {
+                    pilot: pilot.clone(),
+                    ..base.clone()
+                },
+                is("claude", "opus"),
+            ),
+            (
+                "Agent default: never the Pilot's or Settings'",
+                ModelAsk {
+                    pinned: Pinned::AgentDefault,
+                    pilot: pilot.clone(),
+                    ..base.clone()
+                },
+                is("claude", "default"),
+            ),
+            (
+                "Settings' on another agent: the first listed",
+                ModelAsk {
+                    agent: Some("codex"),
+                    ..base.clone()
+                },
+                is("codex", "gpt-6.1-sol"),
+            ),
+            (
+                "Settings' model not listed: passed over",
+                ModelAsk {
+                    settings: Some(("claude".into(), mm("nope"))),
+                    ..base.clone()
+                },
+                is("claude", "default"),
+            ),
+            (
+                "a room member: Settings'",
+                ModelAsk {
+                    shown: false,
+                    ..base.clone()
+                },
+                is("claude", "sonnet"),
+            ),
+            (
+                "a room member with nothing set: the card",
+                ModelAsk {
+                    shown: false,
+                    settings: None,
+                    ..base.clone()
+                },
+                None,
+            ),
+            (
+                "New: Settings' first",
+                ModelAsk {
+                    agent: None,
+                    kept: Some(("codex".into(), mm("gpt-6-sol"))),
+                    ..base.clone()
+                },
+                is("claude", "sonnet"),
+            ),
+            (
+                "New: Settings' provider not added, the kept pick",
+                ModelAsk {
+                    agent: None,
+                    added: &added[1..],
+                    kept: Some(("codex".into(), mm("gpt-6-sol"))),
+                    ..base.clone()
+                },
+                is("codex", "gpt-6-sol"),
+            ),
+            (
+                "New: nothing set or kept, the first added's first",
+                ModelAsk {
+                    agent: None,
+                    settings: None,
+                    ..base.clone()
+                },
+                is("claude", "default"),
+            ),
+            (
+                "New: nothing added",
+                ModelAsk {
+                    agent: None,
+                    added: &[],
+                    ..base.clone()
+                },
+                None,
+            ),
+        ];
+        for (what, ask, want) in rows {
+            assert_eq!(pick(ask), want, "{what}");
+        }
+        // The level goes with the model: kept when the model lists it, else its recommended one.
+        let level = |e: Option<&str>| {
+            let ask = ModelAsk {
+                pinned: Pinned::Model(MemberModel {
+                    model: "sonnet".into(),
+                    effort: e.map(Into::into),
+                }),
+                ..base.clone()
+            };
+            default_model(&ask, &reg).and_then(|(_, m)| m.effort)
+        };
+        let rec = reg
+            .provider("claude")
+            .and_then(|p| p.model("sonnet"))
+            .and_then(|m| m.recommended.clone());
+        assert_eq!(level(Some("high")).as_deref(), Some("high"));
+        assert_eq!(level(Some("turbo")), rec, "a level it does not list");
+        assert_eq!(level(None), rec);
     }
 }
