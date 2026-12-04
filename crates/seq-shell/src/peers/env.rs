@@ -151,6 +151,9 @@ pub struct EnvHandle {
     /// Frames the channel dropped since its network started: not for a question or watch of this computer's, or from
     /// a computer outside the circle.
     pub dropped: Arc<AtomicU64>,
+    /// Answers to this computer's watches it could not read: each kept what it showed before (a shell's view is not
+    /// trusted and is asked again; a thread's run ends wait out [`HOLD_MS`]).
+    pub unreadable: Arc<AtomicU64>,
     /// Times the watching side read the store: what the window reads of the threads watched, a held end's messages.
     pub reads: Arc<AtomicU64>,
     /// The device sync brought rows since the last pass ([`EnvHandle::synced`]).
@@ -313,6 +316,7 @@ pub fn spawn(store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) -> Option<E
         watched: Arc::default(),
         watches: Arc::default(),
         dropped: Arc::default(),
+        unreadable: Arc::default(),
         reads: Arc::default(),
         synced: Arc::default(),
         side: Arc::default(),
@@ -347,6 +351,8 @@ struct Hosting {
     shells_fed: Arc<AtomicBool>,
     shells: HashMap<(KeyId, u64), ShellFeed>,
     threads: HashMap<(KeyId, u64), ThreadFeed>,
+    /// Watches of threads no longer here (discarded), let go when the shell was read: their watchers are told next.
+    gone: Vec<(KeyId, u64)>,
     /// The shell as last read, and when.
     shell: EnvShell,
     shell_at: i64,
@@ -368,6 +374,15 @@ struct Held {
     since: i64,
 }
 
+impl Held {
+    /// Whether it is told at `at`: once the store has its messages, unless `unsure` which they are, or after
+    /// [`HOLD_MS`].
+    fn due(&self, at: i64, unsure: bool, s: &Store) -> bool {
+        let have = |u: &String| s.message_with_uid(u).ok().flatten().is_some();
+        at - self.since >= HOLD_MS || (!unsure && self.uids.iter().all(have))
+    }
+}
+
 /// A thread open in a window here that runs on another computer, watched.
 struct Opened {
     copy: i64,
@@ -380,6 +395,9 @@ struct Opened {
     view: ThreadView,
     /// Finished messages the computer watched has that the store here did not when the watch started.
     missing: BTreeSet<String>,
+    /// The page its watch started with was not read whole (unreadable, or more than one page): `missing` may not name
+    /// every message a run's end needs, so the end waits out [`HOLD_MS`].
+    unsure: bool,
     held: Vec<Held>,
     /// The windows' holds on it ([`EnvHandle::watch_thread`]): one watch, however many windows show it.
     holds: BTreeSet<u64>,
@@ -427,6 +445,7 @@ impl Opened {
         self.view = ThreadView::default();
         self.held.clear();
         self.missing.clear();
+        self.unsure = false;
         shown
     }
 }
@@ -444,6 +463,8 @@ struct Viewing {
     restatus: bool,
     /// A thread the shells name had no copy here when the status was last read: the device sync may bring it.
     unnamed: bool,
+    /// Answers to its watches it could not read ([`EnvHandle::unreadable`]).
+    unreadable: u64,
 }
 
 fn emit(side: Option<&Side>, copy: i64, ev: &AgentEvent) {
@@ -479,10 +500,11 @@ fn tell(o: &mut Opened, run: &str, events: Vec<AgentEvent>, at: i64) {
 }
 
 impl Hosting {
-    /// Read the shell again when a run moved, or now and then while it is watched (`now`: whatever the time).
+    /// Read the shell again when a run moved, or now and then while it or a thread is watched (`now`: whatever the
+    /// time). A watched thread no longer here (discarded) is let go then.
     fn reread(&mut self, store: &Mutex<Store>, side: Option<&Side>, at: i64, now: bool) {
         let due = self.dirty.swap(false, SeqCst) || at - self.shell_at >= SHELL_EVERY_MS;
-        if !now && (self.shells.is_empty() || !due) {
+        if !now && ((self.shells.is_empty() && self.threads.is_empty()) || !due) {
             return;
         }
         let waiting = side.map(|s| (s.waiting)()).unwrap_or_default();
@@ -491,6 +513,14 @@ impl Hosting {
             self.shell = now;
         }
         self.shell_at = at;
+        let gone: Vec<(KeyId, u64)> = (self.threads.iter())
+            .filter(|(_, f)| matches!(s.thread(f.thread), Ok(None)))
+            .map(|(k, _)| *k)
+            .collect();
+        for k in gone {
+            self.threads.remove(&k);
+            self.gone.push(k);
+        }
     }
 
     /// `from` asks to watch `method`: where its watch starts, or why not.
@@ -544,6 +574,9 @@ impl Hosting {
     /// for the threads' feeds.
     fn push(&mut self, ep: &mut Endpoint, t: &mut dyn Transport, at: i64) {
         use seq_peer::transport::TransportError;
+        for (to, id) in std::mem::take(&mut self.gone) {
+            ep.end(t, to, id);
+        }
         let mut gone = vec![];
         let mut send = |to, id, item: Value| {
             let sent = ep.push(t, to, id, item);
@@ -703,9 +736,11 @@ impl Viewing {
             }
             changed |= o.drop_live();
         }
+        // A shell refused is asked again only while a thread from another computer is open here.
+        let open = !self.threads.is_empty();
         for k in circle {
             let sh = self.shells.entry(*k).or_default();
-            if go(&mut sh.w, WatchEvent::Tick { at }).contains(&WatchEffect::Ask) {
+            if go(&mut sh.w, WatchEvent::Tick { at, open }).contains(&WatchEffect::Ask) {
                 if let Ok(id) = ep.watch(t, *k, SHELL_WATCH, json!({})) {
                     go(&mut sh.w, WatchEvent::Asked { id });
                     self.starting.push(id);
@@ -716,7 +751,7 @@ impl Viewing {
             if !circle.contains(&o.owner) {
                 continue;
             }
-            if go(&mut o.w, WatchEvent::Tick { at }).contains(&WatchEffect::Ask) {
+            if go(&mut o.w, WatchEvent::Tick { at, open: true }).contains(&WatchEffect::Ask) {
                 let args = json!({ "thread": o.uid, "after": o.after });
                 if let Ok(id) = ep.watch(t, o.owner, THREAD_WATCH, args) {
                     go(&mut o.w, WatchEvent::Asked { id });
@@ -991,12 +1026,7 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
             h.reads.fetch_add(1, SeqCst);
             let s = store.lock().unwrap_or_else(|e| e.into_inner());
             let (due, keep): (Vec<Held>, Vec<Held>) =
-                std::mem::take(&mut o.held).into_iter().partition(|h| {
-                    at - h.since >= HOLD_MS
-                        || h.uids
-                            .iter()
-                            .all(|u| s.message_with_uid(u).ok().flatten().is_some())
-                });
+                (std::mem::take(&mut o.held).into_iter()).partition(|h| h.due(at, o.unsure, &s));
             drop(s);
             o.held = keep;
             for h in due {
@@ -1044,6 +1074,7 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
         h.watched.store(host.threads.len() as u64, SeqCst);
         h.watches.store(ep.watches() as u64, SeqCst);
         h.dropped.store(ep.stats().dropped, SeqCst);
+        h.unreadable.store(view.unreadable, SeqCst);
         #[cfg(test)]
         {
             let mut l = lock(&h.ledger);
@@ -1071,13 +1102,12 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
             (
                 "a retry",
                 (view.shells.values())
-                    .filter(|s| s.w.watch.is_none())
-                    .map(|s| s.w.retry_at)
+                    .filter_map(|s| s.w.retry(!view.threads.is_empty()))
                     .chain(
                         // A thread whose computer left the circle is watched no more: nothing waits for it.
                         (view.threads.values())
-                            .filter(|o| o.w.watch.is_none() && circle.contains(&o.owner))
-                            .map(|o| o.w.retry_at),
+                            .filter(|o| circle.contains(&o.owner))
+                            .filter_map(|o| o.w.retry(true)),
                     )
                     .min()
                     .filter(|_| chan.is_some() && !circle.is_empty()),
@@ -1187,6 +1217,7 @@ fn opened(store: &Mutex<Store>, copy: i64, at: i64) -> Option<Opened> {
         },
         view: ThreadView::default(),
         missing: BTreeSet::new(),
+        unsure: false,
         held: vec![],
         holds: BTreeSet::new(),
         out: vec![],
@@ -1208,8 +1239,16 @@ fn view_started(
         // An answer is a sign of life, whatever it says: either arm ends the probe.
         return match a {
             Answer::Value(v) => {
+                // One it cannot read keeps the view it had, not trusted, and is let go and asked again: never an
+                // empty shell.
+                let Ok(item) = serde_json::from_value::<ShellItem>(v) else {
+                    view.unreadable += 1;
+                    ep.unwatch(t, id);
+                    go(&mut sh.w, WatchEvent::Refused { at, gone: false });
+                    view.restatus = true;
+                    return false;
+                };
                 go(&mut sh.w, WatchEvent::Answered);
-                let item: ShellItem = serde_json::from_value(v).unwrap_or_default();
                 // Where a watch starts replaces what an earlier one held (kept till now, so a computer away reads off):
                 // the computer watched numbers the items of each watch from the start.
                 sh.view = ShellView::default();
@@ -1219,7 +1258,7 @@ fn view_started(
                 true
             }
             _ => {
-                go(&mut sh.w, WatchEvent::Refused { at, wait: false });
+                go(&mut sh.w, WatchEvent::Refused { at, gone: false });
                 false
             }
         };
@@ -1228,19 +1267,27 @@ fn view_started(
         match a {
             Answer::Value(v) => {
                 go(&mut o.w, WatchEvent::Answered);
-                let page: envapi::EnvMessages =
-                    serde_json::from_value(v).unwrap_or(envapi::EnvMessages {
-                        messages: vec![],
-                        more: false,
-                    });
+                // A page it cannot read, or one with more after it, does not name every message a run's end needs.
+                let page = serde_json::from_value::<envapi::EnvMessages>(v);
+                view.unreadable += page.is_err() as u64;
+                let page = page.unwrap_or(envapi::EnvMessages {
+                    messages: vec![],
+                    more: true,
+                });
+                o.unsure = page.more;
                 let s = store.lock().unwrap_or_else(|e| e.into_inner());
                 o.missing = (page.messages.into_iter())
                     .map(|m| m.uid)
                     .filter(|u| s.message_with_uid(u).ok().flatten().is_none())
                     .collect();
             }
-            _ => {
-                go(&mut o.w, WatchEvent::Refused { at, wait: true });
+            // A thread not found there was discarded: it is watched no more.
+            Answer::Refused(r) => {
+                let gone = r.code == "not_found";
+                go(&mut o.w, WatchEvent::Refused { at, gone });
+            }
+            Answer::TimedOut => {
+                go(&mut o.w, WatchEvent::Refused { at, gone: false });
             }
         }
     }

@@ -4,37 +4,61 @@
 
 use super::{PROBE_MS, RETRY_MS};
 
+/// The longest a watch refused again and again waits before it is asked again.
+pub(super) const RETRY_MAX_MS: i64 = 120_000;
+
 /// Where one watch stands.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub(super) struct Watched {
     pub watch: Option<u64>,
-    /// Heard from since its link last came back: what its view says holds now (a shell's status is read only then).
+    /// Its watch was answered or read from since it last started and since its link last came back: what its view says
+    /// holds now (a shell's status is read only then).
     pub up: bool,
     pub retry_at: i64,
     /// After its link came back: when it is let go if nothing of it was heard ([`PROBE_MS`]).
     pub probe: Option<i64>,
+    /// Refusals and time outs since its last answer or its link last came back: each waits twice as long, to
+    /// [`RETRY_MAX_MS`].
+    pub tries: u8,
+    /// What it watched is gone there (a thread discarded): it is never asked again.
+    pub gone: bool,
+}
+
+impl Watched {
+    /// When it is asked again, if it is: one with none, unless what it watched is gone, or it was refused and nothing
+    /// is `open` here to want it (asked once something is).
+    pub fn retry(&self, open: bool) -> Option<i64> {
+        let wanted = !self.gone && (open || self.tries == 0);
+        (self.watch.is_none() && wanted).then_some(self.retry_at)
+    }
+}
+
+/// How long a watch refused `tries` times in a row waits: [`RETRY_MS`], twice as long each time, to [`RETRY_MAX_MS`].
+fn backoff(tries: u8) -> i64 {
+    (RETRY_MS << tries.saturating_sub(1).min(4)).min(RETRY_MAX_MS)
 }
 
 /// What happens to a watch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Event {
-    /// A pass at `at`: one with none asks when its retry is due.
-    Tick { at: i64 },
+    /// A pass at `at`: one with none asks when its retry is due ([`Watched::retry`]). `open`: something here wants it.
+    Tick { at: i64, open: bool },
     /// The ask went out under this id.
     Asked { id: u64 },
     /// Its answer came: a value (the caller reads it).
     Answered,
-    /// Its answer came: refused or timed out. A thread waits [`RETRY_MS`] from now; a shell from when it asked.
-    Refused { at: i64, wait: bool },
+    /// Its answer came at `at`: refused or timed out; `gone` when what it watched is not there any more.
+    Refused { at: i64, gone: bool },
     /// Something came on it, read or not: a sign of life (a thread's push, before it is read).
     Heard,
     /// An item came on it and was read: what its view says holds now (a shell's push).
     Read,
-    /// The computer watched ended it (restarted, or let it go): asked again at once.
+    /// The computer watched ended it (restarted, or let it go): its view holds no more, and it is asked again at once.
     Ended { at: i64 },
     /// Its link dropped.
     Down,
-    /// Its link came back. `waiting`: its watch still waits for its answer, so there is nothing to say again.
+    /// Its link came back: what its view says holds no more until it is heard from. `waiting`: its watch still waits for
+    /// its answer, so there is nothing to say again.
     Back { at: i64, waiting: bool },
     /// A pass at `at` while it waits for a sign of life.
     Probe { at: i64 },
@@ -62,23 +86,28 @@ pub(super) fn step(w: &Watched, event: Event) -> (Watched, Vec<Effect>) {
     let mut n = *w;
     let mut fx = Vec::new();
     match event {
-        Event::Tick { at } => {
-            if n.watch.is_none() && at >= n.retry_at {
+        Event::Tick { at, open } => match n.retry(open) {
+            Some(due) if at >= due => {
                 n.retry_at = at + RETRY_MS;
                 fx.push(Effect::Ask);
             }
-        }
+            // Refused, and nothing wants it: it is asked as soon as something does.
+            None if n.watch.is_none() && !n.gone => n.retry_at = at,
+            _ => {}
+        },
         Event::Asked { id } => n.watch = Some(id),
         Event::Answered => {
             n.probe = None;
             n.up = true;
+            n.tries = 0;
         }
-        Event::Refused { at, wait } => {
+        Event::Refused { at, gone } => {
             n.probe = None;
             n.watch = None;
-            if wait {
-                n.retry_at = at + RETRY_MS;
-            }
+            n.up = false;
+            n.tries = n.tries.saturating_add(1);
+            n.retry_at = at + backoff(n.tries);
+            n.gone |= gone;
         }
         Event::Heard => n.probe = None,
         Event::Read => {
@@ -87,6 +116,7 @@ pub(super) fn step(w: &Watched, event: Event) -> (Watched, Vec<Effect>) {
         }
         Event::Ended { at } => {
             n.watch = None;
+            n.up = false;
             n.retry_at = at;
             n.probe = None;
         }
@@ -95,6 +125,8 @@ pub(super) fn step(w: &Watched, event: Event) -> (Watched, Vec<Effect>) {
             n.probe = None;
         }
         Event::Back { at, waiting } => {
+            n.up = false;
+            n.tries = 0;
             n.retry_at = 0;
             n.probe = Some(at + PROBE_MS);
             if let Some(id) = n.watch.filter(|_| !waiting) {
@@ -126,4 +158,152 @@ pub(super) fn go(w: &mut Watched, event: Event) -> Vec<Effect> {
     let (next, fx) = step(w, event);
     *w = next;
     fx
+}
+
+#[cfg(test)]
+mod model;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn asked(at: i64) -> Watched {
+        let w = Watched {
+            retry_at: at,
+            ..Watched::default()
+        };
+        let (w, fx) = step(&w, Event::Tick { at, open: true });
+        assert_eq!(fx, [Effect::Ask]);
+        step(&w, Event::Asked { id: 7 }).0
+    }
+
+    /// A shell's and a thread's watch alike: refused (or timed out) at `at`, it is asked again 15 s after, then twice as
+    /// long each time in a row, to 120 s; an answer starts it over.
+    #[test]
+    fn a_refused_watch_is_asked_again_later_each_time_in_a_row_to_a_ceiling() {
+        let mut at = 1_000;
+        let mut w = asked(at);
+        for wait in [15_000, 30_000, 60_000, 120_000, 120_000, 120_000] {
+            w = step(&w, Event::Refused { at, gone: false }).0;
+            assert_eq!((w.watch, w.retry(true)), (None, Some(at + wait)));
+            assert!(step(
+                &w,
+                Event::Tick {
+                    at: at + wait - 1,
+                    open: true
+                }
+            )
+            .1
+            .is_empty());
+            at += wait;
+            let (n, fx) = step(&w, Event::Tick { at, open: true });
+            assert_eq!(fx, [Effect::Ask], "asked again {wait} ms after the refusal");
+            w = step(&n, Event::Asked { id: 8 }).0;
+        }
+        w = step(&w, Event::Answered).0;
+        w = step(&w, Event::Ended { at }).0;
+        let (w, _) = step(&w, Event::Tick { at, open: true });
+        let w = step(&w, Event::Asked { id: 9 }).0;
+        let w = step(&w, Event::Refused { at, gone: false }).0;
+        assert_eq!(w.retry(true), Some(at + 15_000), "an answer starts it over");
+    }
+
+    /// Refused while nothing here wants it (a shell with nothing open), it is not asked again and no timer waits for it;
+    /// once something does, it is asked at once. A watch never refused is asked whatever is open.
+    #[test]
+    fn a_refused_watch_nothing_wants_waits_for_something_to_want_it() {
+        assert_eq!(Watched::default().retry(false), Some(0));
+        let w = step(&asked(0), Event::Refused { at: 0, gone: false }).0;
+        assert_eq!(w.retry(false), None);
+        let (w, fx) = step(
+            &w,
+            Event::Tick {
+                at: 40_000,
+                open: false,
+            },
+        );
+        assert!(fx.is_empty());
+        assert_eq!(w.retry(false), None);
+        let (_, fx) = step(
+            &w,
+            Event::Tick {
+                at: 40_001,
+                open: true,
+            },
+        );
+        assert_eq!(fx, [Effect::Ask], "asked as soon as something is open");
+    }
+
+    /// A watch refused because what it watched is gone there is never asked again, and nothing waits for it.
+    #[test]
+    fn a_watch_refused_as_gone_is_never_asked_again() {
+        let w = step(&asked(0), Event::Refused { at: 0, gone: true }).0;
+        assert_eq!(w.retry(true), None);
+        let (w, fx) = step(
+            &w,
+            Event::Tick {
+                at: 1_000_000,
+                open: true,
+            },
+        );
+        assert!(fx.is_empty());
+        let (w, fx) = step(
+            &w,
+            Event::Back {
+                at: 1_000_000,
+                waiting: false,
+            },
+        );
+        assert!(fx.is_empty());
+        assert_eq!(
+            step(
+                &w,
+                Event::Tick {
+                    at: 1_000_000,
+                    open: true
+                }
+            )
+            .1,
+            []
+        );
+    }
+
+    /// What a watch's view says is trusted only while that watch is current and heard from since its link came back:
+    /// not once it ended or was refused, nor from the link coming back till it is heard from again.
+    #[test]
+    fn an_end_a_refusal_or_a_link_back_stops_trusting_the_view_till_it_is_heard_from() {
+        let live = step(&asked(0), Event::Answered).0;
+        assert!(live.up);
+        assert!(!step(&live, Event::Ended { at: 5 }).0.up, "an end");
+        assert!(
+            !step(
+                &live,
+                Event::Back {
+                    at: 5,
+                    waiting: false
+                }
+            )
+            .0
+            .up,
+            "a link back"
+        );
+        let back = step(
+            &live,
+            Event::Back {
+                at: 5,
+                waiting: false,
+            },
+        )
+        .0;
+        assert!(
+            step(&back, Event::Read).0.up,
+            "read again after the link came back"
+        );
+        assert!(
+            !step(&back, Event::Heard).0.up,
+            "a thread's push, not read, says nothing of the view"
+        );
+        let refused = step(&asked(0), Event::Refused { at: 0, gone: false }).0;
+        assert!(!refused.up, "a refusal");
+    }
 }
