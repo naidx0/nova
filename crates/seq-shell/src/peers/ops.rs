@@ -885,6 +885,7 @@ impl Machine {
             let friends = self.social.friends().to_vec();
             self.save("friends", &friends)?;
             self.book.note_removed(k);
+            self.ws_forget(&k);
             self.sync_links();
             self.emit("peers://friend", json!({ "key": k, "added": false }));
         }

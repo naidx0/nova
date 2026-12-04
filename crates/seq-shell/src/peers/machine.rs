@@ -3166,9 +3166,8 @@ impl Machine {
                     self.emit("devices://changed", json!({}));
                 }
                 SocialEvent::WsInvite { from, invite } => self.on_ws_invite(from, invite, now),
-                SocialEvent::WsAnswer { from, answer } => self.on_ws_answer(from, answer),
-                // Withdrawals are not taken on this machine yet.
-                SocialEvent::WsClosed { .. } => {}
+                SocialEvent::WsAnswer { from, answer } => self.on_ws_answer(from, answer, now),
+                SocialEvent::WsClosed { from, closed } => self.on_ws_closed(from, closed, now),
                 SocialEvent::Dropped { .. } => {}
             }
         }
