@@ -643,8 +643,12 @@ pub fn download(
 }
 
 fn fetch(release: &Release, data_dir: &Path, progress: &mut dyn FnMut(u64, u64)) -> R<PathBuf> {
-    let dir = updates_dir(data_dir).join(safe_version(&release.version)?);
-    std::fs::create_dir_all(&dir).map_err(crate::e)?;
+    let up = updates_dir(data_dir);
+    std::fs::create_dir_all(&up).map_err(crate::e)?;
+    real(&up)?;
+    let dir = up.join(safe_version(&release.version)?);
+    let _ = std::fs::create_dir(&dir);
+    real(&dir)?;
     let into = claim(&dir)?;
     let part = into.with_extension("part");
     let got = fetch_into(release, &part, &into, progress);
@@ -847,9 +851,10 @@ pub const STAGED: &str = "nova-staged-verified-v1";
 
 /// `pending.txt`: [`STAGED`], the release's version, the listed key that verified it, the folder.
 fn mark_pending(data_dir: &Path, unpacked: &Path, version: &str, key: &str) -> R<PathBuf> {
+    let _lock = update_lock(data_dir)?;
+    seam("marking");
     payload(unpacked).map_err(|_| MISSING.to_string())?;
     let f = pending_file(data_dir);
-    std::fs::create_dir_all(updates_dir(data_dir)).map_err(crate::e)?;
     let old = std::fs::read_to_string(&f)
         .ok()
         .and_then(|t| staged_folder(data_dir, &t));
@@ -890,6 +895,12 @@ pub const UNWITHDRAWN: &str =
 /// Withdraws what is staged: the marker first, so nothing ever names a half-removed tree, then the tree
 /// [`staged_folder`] allows. [`UNWITHDRAWN`] when the marker cannot be removed: its tree then stays whole.
 fn unmark(data_dir: &Path) -> R<()> {
+    let _lock = update_lock(data_dir)?;
+    unmark_held(data_dir)
+}
+
+/// [`unmark`] with [`update_lock`] already held.
+fn unmark_held(data_dir: &Path) -> R<()> {
     let f = pending_file(data_dir);
     let text = std::fs::read_to_string(&f).unwrap_or_default();
     match std::fs::remove_file(&f) {
@@ -902,6 +913,62 @@ fn unmark(data_dir: &Path) -> R<()> {
         discard(&t);
     }
     Ok(())
+}
+
+/// The sentence for an update folder a restore left as a link.
+pub const LINKED: &str = "The update folder is a link; Nova does not write through it.";
+
+/// A stage, withdrawal or start that waited for another copy of Nova to let go of the update, and gave up.
+pub const BUSY: &str = "Another copy of Nova is busy with the update; nothing was changed.";
+
+/// `Ok` for a real folder; [`LINKED`] for a link, or anything else.
+fn real(p: &Path) -> R<()> {
+    match std::fs::symlink_metadata(p) {
+        Ok(m) if m.is_dir() => Ok(()),
+        _ => Err(LINKED.into()),
+    }
+}
+
+/// How long a stage, a withdrawal or a start waits for another copy of Nova to let go of the update.
+const LOCK_WAIT: Duration = Duration::from_secs(20);
+
+/// `updates/.lock`, held: a stage, a withdrawal and a start each run whole under it, in every process of the app.
+/// [`BUSY`] after [`LOCK_WAIT`]; [`LINKED`] when the folder or the lock file is a link.
+fn update_lock(data_dir: &Path) -> R<std::fs::File> {
+    let up = updates_dir(data_dir);
+    std::fs::create_dir_all(&up).map_err(crate::e)?;
+    real(&up)?;
+    let at = up.join(".lock");
+    if std::fs::symlink_metadata(&at).is_ok_and(|m| !m.is_file()) {
+        return Err(LINKED.into());
+    }
+    let f = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(&at)
+        .map_err(crate::e)?;
+    #[cfg(test)]
+    let wait = tests::lock_wait().unwrap_or(LOCK_WAIT);
+    #[cfg(not(test))]
+    let wait = LOCK_WAIT;
+    let until = std::time::Instant::now() + wait;
+    loop {
+        match f.try_lock() {
+            Ok(()) => return Ok(f),
+            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(50))
+            }
+            Err(std::fs::TryLockError::WouldBlock) => return Err(BUSY.into()),
+            Err(std::fs::TryLockError::Error(e)) => return Err(crate::e(e)),
+        }
+    }
+}
+
+/// What tells one install of a target from another: a swap under a waiting start changes it.
+fn stamp(target: &Path) -> Option<(Option<u64>, u64, Option<std::time::SystemTime>)> {
+    let m = std::fs::symlink_metadata(target).ok()?;
+    Some((identity(target), m.len(), m.created().ok()))
 }
 
 /// The tree a withdrawal of the current marker would remove.
@@ -1050,7 +1117,8 @@ fn exchange_os(_: &Path, _: &Path) -> std::io::Result<()> {
 /// one beside its target as `<target>.new` (a copy across volumes happens here, never into the live target); a
 /// failure there removes them and leaves the install as it was. Then the journal `<first target>.swap` is written and
 /// [`commit`] runs: a start that finds the journal runs it again, so a stop at any step ends with the new install.
-fn swap(pairs: &[(PathBuf, PathBuf)]) -> R<()> {
+/// The journal holds the new bundle's identity, then `note`: the marker this swap belongs to.
+fn swap(pairs: &[(PathBuf, PathBuf)], note: &str) -> R<()> {
     for (_, target) in pairs {
         if old_of(target).exists() {
             return Err(format!(
@@ -1082,7 +1150,7 @@ fn swap(pairs: &[(PathBuf, PathBuf)]) -> R<()> {
     }
     swap_step();
     let swapped = swapped.map(|i| i.to_string()).unwrap_or_default();
-    write_whole(&beside(first, "swap"), &swapped).map_err(put)?;
+    write_whole(&beside(first, "swap"), &format!("{swapped}\n{note}")).map_err(put)?;
     commit(&targets)
 }
 
@@ -1100,7 +1168,7 @@ fn commit(targets: &[PathBuf]) -> R<()> {
     // The new bundle's identity; `None` when the journal cannot be read.
     let swapped: Option<u64> = std::fs::read_to_string(&journal)
         .ok()
-        .and_then(|t| t.trim().parse().ok());
+        .and_then(|t| t.lines().next()?.trim().parse().ok());
     let put = |e: std::io::Error| format!("Could not put the update in place: {e}");
     for t in targets {
         let (next, old) = (beside(t, "new"), old_of(t));
@@ -1146,12 +1214,28 @@ fn apply_with(data_dir: &Path, exe: &Path, current: &str, keys: &[&str]) -> R<Ap
         Some(b) => vec![b.clone()],
         None => vec![exe.to_path_buf(), dir.join(exe_name("seqd"))],
     };
-    // A swap a stop cut short goes on first; then the new app starts.
-    if beside(&targets[0], "swap").exists() {
-        commit(&targets)?;
-        let _ = unmark(data_dir);
+    // The whole start holds the lock. Another start that swapped the install meanwhile hands over to the new app;
+    // a swap a stop cut short goes on first, even when the lock cannot be had for a reason other than another holder.
+    let began = stamp(&targets[0]);
+    seam("locking");
+    let lock = update_lock(data_dir);
+    if lock.as_ref().is_err_and(|e| e == BUSY) {
+        return Err(BUSY.into());
+    }
+    if stamp(&targets[0]) != began {
         return Ok(Applied::Replaced(exe.to_path_buf()));
     }
+    let journal = beside(&targets[0], "swap");
+    if journal.exists() {
+        let swapped = std::fs::read_to_string(&journal).unwrap_or_default();
+        let note = swapped.split_once('\n').map(|(_, n)| n.to_string());
+        commit(&targets)?;
+        if lock.is_ok() && note == std::fs::read_to_string(pending_file(data_dir)).ok() {
+            let _ = unmark_held(data_dir);
+        }
+        return Ok(Applied::Replaced(exe.to_path_buf()));
+    }
+    let _lock = lock?;
     for t in &targets {
         remove_any(&old_of(t));
         remove_any(&beside(t, "new"));
@@ -1159,9 +1243,24 @@ fn apply_with(data_dir: &Path, exe: &Path, current: &str, keys: &[&str]) -> R<Ap
     let Ok(text) = std::fs::read_to_string(pending_file(data_dir)) else {
         return Ok(Applied::Nothing);
     };
-    let Some(found) = accepted(&text, keys, current).and_then(|s| payload(&s).ok()) else {
-        let _ = unmark(data_dir);
+    seam("apply");
+    let Some(named) = accepted(&text, keys, current) else {
+        let _ = unmark_held(data_dir);
         return Ok(Applied::Nothing);
+    };
+    // Only `updates/<version>/<name>` as real folders: a tree behind a link is refused aloud.
+    let tree = staged_folder(data_dir, &text);
+    let linked = [Some(named.as_path()), named.parent()]
+        .into_iter()
+        .flatten()
+        .any(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink()));
+    let Some(found) = tree.and_then(|t| payload(&t).ok()) else {
+        let _ = unmark_held(data_dir);
+        return if linked {
+            Err(LINKED.into())
+        } else {
+            Ok(Applied::Nothing)
+        };
     };
     let pairs = match (found, bundle) {
         (Payload::Bundle(new), Some(b)) => vec![(new, b)],
@@ -1178,12 +1277,16 @@ fn apply_with(data_dir: &Path, exe: &Path, current: &str, keys: &[&str]) -> R<Ap
             })
             .collect(),
         _ => {
-            let _ = unmark(data_dir);
+            let _ = unmark_held(data_dir);
             return Err("The staged update does not fit this install; it was dropped.".into());
         }
     };
-    swap(&pairs)?;
-    let _ = unmark(data_dir);
+    swap(&pairs, &text)?;
+    seam("applied");
+    // Only the marker this start put in place.
+    if std::fs::read_to_string(pending_file(data_dir)).is_ok_and(|now| now == text) {
+        let _ = unmark_held(data_dir);
+    }
     Ok(Applied::Replaced(exe.to_path_buf()))
 }
 
@@ -1313,6 +1416,11 @@ mod tests {
         })
     }
     struct Stopped;
+    thread_local!(static LOCK_WAIT: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) });
+    /// How long [`update_lock`] waits in this test, when it sets one.
+    pub(super) fn lock_wait() -> Option<Duration> {
+        LOCK_WAIT.with(|w| w.get())
+    }
     thread_local!(static NO_EXCHANGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
     /// Whether [`exchange`] answers as a volume that cannot swap.
     pub(super) fn no_exchange() -> bool {
@@ -1728,19 +1836,28 @@ mod tests {
         );
     }
 
+    /// A tree where a download leaves one, `updates/<version>/t` under `data`, holding the build "new" in `layout`
+    /// ("bundle" on a Mac, "files" anywhere).
+    fn staged_tree(data: &Path, layout: &str, version: &str) -> PathBuf {
+        let tree = updates_dir(data).join(version).join("t");
+        let bundle = layout == "bundle";
+        let bin = if bundle {
+            tree.join(APP_BUNDLE).join("Contents/MacOS")
+        } else {
+            tree.clone()
+        };
+        std::fs::create_dir_all(&bin).unwrap();
+        let name = |s: &str| if bundle { s.to_string() } else { exe_name(s) };
+        put(&bin.join(name("sequence")), "app new");
+        put(&bin.join(name("seqd")), "seqd new");
+        tree
+    }
+
     /// An install of `layout` under `d` ("bundle" on a Mac, "files" anywhere) running "old", and "new" staged.
     fn staged_install(d: &Path, layout: &str) -> (PathBuf, PathBuf, PathBuf) {
         let _ = std::fs::remove_dir_all(d);
         let (data, install) = (d.join("data"), d.join("install"));
-        let new = if layout == "bundle" {
-            build(&d.join("staged"), "new")
-        } else {
-            let new = d.join("staged");
-            std::fs::create_dir_all(&new).unwrap();
-            put(&new.join(exe_name("sequence")), "app new");
-            put(&new.join(exe_name("seqd")), "seqd new");
-            new
-        };
+        let new = staged_tree(&data, layout, "9.0.0");
         let exe = if layout == "bundle" {
             build(&install, "old")
                 .join(APP_BUNDLE)
@@ -1852,7 +1969,7 @@ mod tests {
             );
             let bin = |p: &Path| std::fs::read_to_string(p.join("Contents/MacOS/Nova")).ok();
             // Steps: prepare, journal, exchange; stopped before the old bundle goes to `.old`.
-            assert!(stopped(3, || swap(&[(new.clone(), target.clone())])).is_none());
+            assert!(stopped(3, || swap(&[(new.clone(), target.clone())], "")).is_none());
             assert_eq!(
                 bin(&target).as_deref(),
                 Some("new"),
@@ -1883,14 +2000,236 @@ mod tests {
         assert!(a.join("y").exists() && b.join("x").exists());
     }
 
+    /// Whether another process could take the update lock now.
+    fn lock_free(data: &Path) -> bool {
+        std::fs::create_dir_all(updates_dir(data)).unwrap();
+        let f = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(updates_dir(data).join(".lock"))
+            .unwrap();
+        f.try_lock().is_ok()
+    }
+
+    #[test]
+    fn the_update_lock_is_held_across_a_stage_a_withdrawal_and_a_start() {
+        let (good, _, _) = signed_feed("lock", "9.0.0");
+        let data = good.parent().unwrap().join("data");
+        let r = newer(&url(&good), "0.2.0").unwrap().unwrap();
+        let p = download(&r, &data, &mut |_, _| {}).unwrap();
+        assert!(lock_free(&data), "the control: free between them");
+        let held = std::rc::Rc::new(std::cell::Cell::new(Vec::new()));
+        let start = good.parent().unwrap().join("start").join("data");
+        for (at_, dd) in [("mark", &data), ("unmark", &data), ("apply", &start)] {
+            let (dd, h) = (dd.clone(), held.clone());
+            at(at_, move || {
+                let mut v = h.take();
+                v.push((at_, !lock_free(&dd)));
+                h.set(v);
+            });
+        }
+        stage(&data, &p).unwrap();
+        unmark(&data).unwrap();
+        let d = good.parent().unwrap().join("start");
+        let (sdata, exe, _) = staged_install(&d, "files");
+        apply(&sdata, &exe).unwrap();
+        assert_eq!(
+            held.take(),
+            vec![("mark", true), ("unmark", true), ("apply", true)]
+        );
+        assert!(lock_free(&data) && lock_free(&sdata), "and free after");
+    }
+
+    /// Two starts at once: the second waited for the lock while the first swapped the install under it. It hands over
+    /// to the installed app and removes nothing, never booting its old image beside the new seqd.
+    #[test]
+    fn a_start_whose_install_changed_while_it_waited_hands_over_and_removes_nothing() {
+        let d = tmp("waited");
+        let (data, exe, _) = staged_install(&d, "files");
+        let first = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let (dd, ee, f) = (data.clone(), exe.clone(), first.clone());
+        at("locking", move || *f.borrow_mut() = Some(apply(&dd, &ee)));
+        let second = apply(&data, &exe);
+        assert_eq!(
+            first.take(),
+            Some(Ok(Applied::Replaced(exe.clone()))),
+            "the first start swapped"
+        );
+        assert_eq!(
+            second,
+            Ok(Applied::Replaced(exe.clone())),
+            "the second hands over"
+        );
+        let old = std::fs::read_to_string(old_of(&exe)).ok();
+        assert_eq!(
+            (installed(&exe), old.as_deref()),
+            (Ok("new"), Some("app old"))
+        );
+    }
+
+    /// A start puts in place only the tree `updates/<version>/<name>` holds as real folders: a linked version folder
+    /// is refused aloud, and nothing behind it moves.
+    #[cfg(unix)]
+    #[test]
+    fn a_start_never_takes_a_tree_through_a_linked_version_folder() {
+        let d = tmp("linked-start");
+        let (data, exe, _) = staged_install(&d, "files");
+        let tree = d.join("outside").join("1");
+        std::fs::create_dir_all(&tree).unwrap();
+        put(&tree.join(exe_name("sequence")), "app new");
+        put(&tree.join(exe_name("seqd")), "seqd new");
+        let version = updates_dir(&data).join("9.0.5");
+        std::os::unix::fs::symlink(d.join("outside"), &version).unwrap();
+        put(
+            &pending_file(&data),
+            marker("9.0.5", &key_hex(&test_key()), &version.join("1")),
+        );
+        assert_eq!(apply(&data, &exe), Err(LINKED.to_string()));
+        let kept = tree.join(exe_name("sequence")).exists();
+        assert_eq!((kept, installed(&exe)), (true, Ok("old")));
+    }
+
+    /// A start that finishes a swap a stop cut short removes the marker only when it is the one that swap put in place.
+    #[test]
+    fn a_start_that_rolls_a_swap_forward_keeps_a_marker_staged_since() {
+        let d = tmp("roll-later");
+        let (data, exe, _) = staged_install(&d, "files");
+        // Steps: two moves beside the targets, the journal, then the first rename: stopped there.
+        assert!(apply_stopped_at(3, &data, &exe).is_none());
+        assert!(beside(&exe, "swap").exists(), "a journal left");
+        let later = updates_dir(&data).join("9.1.0").join("2");
+        std::fs::create_dir_all(&later).unwrap();
+        put(&later.join(exe_name("sequence")), "app later");
+        put(&later.join(exe_name("seqd")), "seqd later");
+        mark_pending(&data, &later, "9.1.0", &key_hex(&test_key())).unwrap();
+        let text = std::fs::read_to_string(pending_file(&data)).ok();
+        assert_eq!(apply(&data, &exe), Ok(Applied::Replaced(exe.clone())));
+        let now = std::fs::read_to_string(pending_file(&data)).ok();
+        assert_eq!(
+            (installed(&exe), now, later.exists()),
+            (Ok("new"), text, true)
+        );
+    }
+
+    /// A stage checks its tree is whole under the lock, so a start cannot take the tree between the check and the marker.
+    #[test]
+    fn a_stage_checks_its_tree_under_the_lock() {
+        let d = tmp("mark-under-lock");
+        let (data, tree) = (d.join("data"), build(&d, "t"));
+        let t = tree.clone();
+        at("marking", move || std::fs::remove_dir_all(&t).unwrap());
+        let got = mark_pending(&data, &tree, "9.0.0", &key_hex(&test_key()));
+        assert_eq!(
+            (got, pending_file(&data).exists()),
+            (Err(MISSING.to_string()), false)
+        );
+    }
+
+    /// A start waits for a lock another holds only so long, then goes on as it is, the stage kept for the next start.
+    #[test]
+    fn a_start_waits_for_a_held_lock_only_so_long_then_goes_on_as_it_is() {
+        let d = tmp("held");
+        let (data, exe, _) = staged_install(&d, "files");
+        let (locked, done) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
+        let path = updates_dir(&data).join(".lock");
+        let holder = std::thread::spawn(move || {
+            let f = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+            f.lock().unwrap();
+            locked.0.send(()).unwrap();
+            // Held until the start answered, or two seconds.
+            let _ = done.1.recv_timeout(Duration::from_secs(2));
+        });
+        locked.1.recv().unwrap();
+        LOCK_WAIT.with(|w| w.set(Some(Duration::from_millis(100))));
+        let got = apply(&data, &exe);
+        LOCK_WAIT.with(|w| w.set(None));
+        let _ = done.0.send(());
+        holder.join().unwrap();
+        let kept = pending_file(&data).exists();
+        assert_eq!(
+            (got, installed(&exe), kept),
+            (Err(BUSY.to_string()), Ok("old"), true)
+        );
+    }
+
+    /// `updates/.lock` left as a link by a restore is refused, and nothing is made behind it.
+    #[cfg(unix)]
+    #[test]
+    fn a_lock_file_that_is_a_link_is_refused() {
+        let d = tmp("linked-lock");
+        let data = d.join("data");
+        std::fs::create_dir_all(updates_dir(&data)).unwrap();
+        std::os::unix::fs::symlink(d.join("elsewhere"), updates_dir(&data).join(".lock")).unwrap();
+        assert_eq!(unmark(&data), Err(LINKED.to_string()));
+        assert!(!d.join("elsewhere").exists(), "nothing behind the link");
+    }
+
+    #[test]
+    fn a_start_removes_only_the_marker_it_put_in_place() {
+        let d = tmp("later-marker");
+        let (data, exe, _) = staged_install(&d, "files");
+        let dd = data.clone();
+        at("applied", move || {
+            put(
+                &pending_file(&dd),
+                "a marker staged after this start read its own",
+            )
+        });
+        assert_eq!(apply(&data, &exe), Ok(Applied::Replaced(exe.clone())));
+        assert_eq!(
+            std::fs::read_to_string(pending_file(&data)).ok().as_deref(),
+            Some("a marker staged after this start read its own")
+        );
+    }
+
+    /// A restore can leave `updates` or a version folder as a link: nothing is written or read through it.
+    #[cfg(unix)]
+    #[test]
+    fn an_update_folder_that_is_a_link_is_never_written_through() {
+        let (good, _, _) = signed_feed("linked", "9.0.0");
+        let d = good.parent().unwrap();
+        let (data, outside) = (d.join("data"), d.join("outside"));
+        let r = newer(&url(&good), "0.2.0").unwrap().unwrap();
+        let listing = |p: &Path| {
+            let mut v: Vec<_> = std::fs::read_dir(p)
+                .unwrap()
+                .flatten()
+                .map(|e| e.file_name())
+                .collect();
+            v.sort();
+            v
+        };
+        std::fs::create_dir_all(&outside).unwrap();
+        put(&outside.join("keep"), "x");
+        std::fs::create_dir_all(&data).unwrap();
+        std::os::unix::fs::symlink(&outside, updates_dir(&data)).unwrap();
+        let before = listing(&outside);
+        assert!(download(&r, &data, &mut |_, _| {}).is_err());
+        let tree = build(d, "tree");
+        assert!(mark_pending(&data, &tree, "9.0.0", &key_hex(&test_key())).is_err());
+        assert_eq!(listing(&outside), before, "a linked updates folder");
+        put(
+            &outside.join("pending.txt"),
+            marker("9.0.0", &key_hex(&test_key()), &tree),
+        );
+        let (_, exe, _) = staged_install(&d.join("start"), "files");
+        let before = listing(&outside);
+        assert!(apply(&data, &exe).is_err());
+        assert_eq!((listing(&outside), installed(&exe)), (before, Ok("old")));
+        std::fs::remove_file(updates_dir(&data)).unwrap();
+        std::fs::create_dir_all(updates_dir(&data)).unwrap();
+        std::os::unix::fs::symlink(&outside, updates_dir(&data).join("9.0.0")).unwrap();
+        let before = listing(&outside);
+        assert!(download(&r, &data, &mut |_, _| {}).is_err());
+        assert_eq!(listing(&outside), before, "a linked version folder");
+    }
+
     #[test]
     fn a_windows_update_swaps_the_app_and_seqd_and_keeps_both_old_ones() {
         let d = tmp("files");
-        let new = d.join("app");
-        std::fs::create_dir_all(&new).unwrap();
-        std::fs::write(new.join(exe_name("sequence")), "app new").unwrap();
-        std::fs::write(new.join(exe_name("seqd")), "seqd new").unwrap();
         let data = d.join("data");
+        let new = staged_tree(&data, "files", "9.0.0");
         let install = d.join("Programs").join("SequenceNova");
         std::fs::create_dir_all(&install).unwrap();
         // The running exe keeps whatever name it was installed under.
@@ -1925,7 +2264,7 @@ mod tests {
         let na = d.join("na");
         std::fs::write(&na, "a new").unwrap();
         let missing = d.join("nb-missing");
-        assert!(swap(&[(na.clone(), a.clone()), (missing, b.clone())]).is_err());
+        assert!(swap(&[(na.clone(), a.clone()), (missing, b.clone())], "").is_err());
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "a old");
         assert_eq!(std::fs::read_to_string(&b).unwrap(), "b old");
         assert!(!old_of(&a).exists() && !old_of(&b).exists());
@@ -2278,7 +2617,8 @@ mod tests {
             (Ok(Applied::Nothing), false, b"app old".to_vec()),
             "the old one-line form"
         );
-        mark_pending(&data, &new, "9.0.0", &key_hex(&test_key())).unwrap();
+        let tree = staged_tree(&data, "files", "9.0.0");
+        mark_pending(&data, &tree, "9.0.0", &key_hex(&test_key())).unwrap();
         assert_eq!(
             apply(&data, &exe),
             Ok(Applied::Replaced(exe.clone())),
