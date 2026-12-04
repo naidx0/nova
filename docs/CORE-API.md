@@ -2131,10 +2131,14 @@ History: the next turn's prompt carries text messages only (`Store::text_message
 - `exit_code?: number`: Claude `Bash` and `PowerShell` (an error result whose first line is `Exit code N`; 0 only for a foreground result that is no error, not interrupted and not reinterpreted by `returnCodeInterpretation`), Codex `commandExecution` (`exitCode` / `exit_code`; a non-zero exit is now `status: "failed"`).
 - `output_hash?: string`: SHA-256, lowercase hex, of the whole output the tool returned (Claude: every `tool_result`'s text; Codex: `aggregatedOutput`). Only a command's (`kind: term`) reaches the page, the message history and peers; any other step's hash (a file read's above all) stays in this machine's proof record (`proof::shared_step`), so nobody who sees the step can confirm a guess about what was read.
 - `duration_ms?: number`: Claude: the gap between the `timestamp` of the `tool_use` line and of its `tool_result` line (UTC `Z` stamps only); Codex: `durationMs`.
-- `tool?: {server, tool}`: the MCP server and tool the call went through, as the agent's stream names them: Claude
-  `mcp__<server>__<tool>`; Codex an `mcpToolCall`'s `server` and `tool`; ACP `mcp__<server>__<tool>`, or
-  `mcp_<server>_<tool>` and `<server>_<tool>` for a server the session was given. Absent for the agent's own tools. A step
-  stored or sent before the field, or one whose `tool` this build cannot read, has none and is kept whole.
+- `tool?: {server, tool}`: the MCP server and tool the agent reported the call went through; when in doubt, none.
+  Claude: a `tool_use` named `mcp__<server>__<tool>` that splits one way (one `__`, no part starting or ending with
+  `_`). Codex: an `mcpToolCall`'s `server` and `tool` as they came. ACP: the call's programmatic `name` at its start
+  (never its title, never an update), on a server the session was given, as `mcp__<server>__<tool>`,
+  `mcp_<server>_<tool>` or `<server>_<tool>`, and none when two given servers could own the name; it lasts to the call's
+  end in its own session, and a diff's first edit row keeps it. Each part is non-empty, has no whitespace and is at
+  most 128 bytes, or there is none. Absent for the agent's own tools. A step stored or sent before the field, or one
+  whose `tool` this build cannot read, has none and is kept whole. It is what the stream said, not proof the call ran.
 
 The output itself never leaves the process: `Step.output` is `#[serde(skip)]`, so the page, peers and the message history never get it. The live pump keeps one `proof_steps` row per finished step (`thread_id`, `msg_id` of the message that finished it, `doc` = the file it wrote, `tool_id`, `agent`, `model` from the session, `exit_code`, `output_sha256`, `duration_ms`, `output_bytes`), and for a command a kept copy: this computer's folders hidden with the peers scrubber (`sanitize::Hide`: the project folder by name, the home folder as `~`), secrets and emails redacted (`proof::redact`, the rules of `pages.ts` `redact`), capped at 16 KiB with its `[N bytes cut]` line included (the first 4 KiB, then the end), with its own `stored_sha256`. `output_bytes` is the whole output's size as the agent's stream gave it, not the kept copy's, and N is the real cut.
 

@@ -82,14 +82,30 @@ impl StepTool {
             .and_then(|v| serde_json::from_value(v).ok()))
     }
 
-    /// Claude Code's wire name for an MCP tool, `mcp__<server>__<tool>`; `None` for any other name.
-    pub fn of_wire(name: &str) -> Option<Self> {
-        let (server, tool) = name.strip_prefix("mcp__")?.split_once("__")?;
-        let word = |w: &str| !w.is_empty() && !w.contains(char::is_whitespace);
+    /// The longest server or tool name an identity keeps: a longer one is no identity, so a step stays small.
+    pub const MAX: usize = 128;
+
+    /// The pair as the agent reported its two parts: each non-empty, without whitespace and at most [`Self::MAX`] bytes;
+    /// `None` otherwise.
+    pub fn new(server: &str, tool: &str) -> Option<Self> {
+        let word =
+            |w: &str| !w.is_empty() && w.len() <= Self::MAX && !w.contains(char::is_whitespace);
         (word(server) && word(tool)).then(|| Self {
             server: server.into(),
             tool: tool.into(),
         })
+    }
+
+    /// Claude Code's wire name for an MCP tool, `mcp__<server>__<tool>`, read only when it splits one way: exactly one
+    /// `__`, and neither part starts or ends with `_` (`mcp__a___x` could be `a_` or `a`). `None` for any other name.
+    pub fn of_wire(name: &str) -> Option<Self> {
+        let rest = name.strip_prefix("mcp__")?;
+        let (server, tool) = rest.split_once("__")?;
+        let edge = |w: &str| w.starts_with('_') || w.ends_with('_');
+        if tool.contains("__") || edge(server) || edge(tool) {
+            return None;
+        }
+        Self::new(server, tool)
     }
 }
 
@@ -954,8 +970,7 @@ fn codex_item(item: &Value) -> Option<AgentEvent> {
             let kind = mcp_call_kind(&s(item, "server"), &s(item, "tool"));
             let mut ev = step(kind, &label, target);
             if let AgentEvent::Step { tool, .. } = &mut ev {
-                *tool =
-                    StepTool::of_wire(&format!("mcp__{}__{}", s(item, "server"), s(item, "tool")));
+                *tool = StepTool::new(&s(item, "server"), &s(item, "tool"));
             }
             if let (true, AgentEvent::Step { status, detail, .. }) = (failed, &mut ev) {
                 *status = StepStatus::Failed;
@@ -1499,6 +1514,70 @@ mod tests {
             ),
             None
         );
+        let pair = |server: &str, tool: &str| {
+            Some(StepTool {
+                server: server.into(),
+                tool: tool.into(),
+            })
+        };
+        for (server, tool) in [
+            ("seqc_web_search__other", "lookup"),
+            ("seqc_web_search", "fire__crawl"),
+            ("a_", "x"),
+        ] {
+            assert_eq!(
+                tool_of(json!({"type": "mcpToolCall", "id": "m3", "server": server, "tool": tool})),
+                pair(server, tool),
+                "the two fields as they came"
+            );
+        }
+        assert_eq!(
+            tool_of(json!({"type": "mcpToolCall", "id": "m4", "tool": "firecrawl_scrape"})),
+            None,
+            "no server"
+        );
+        assert_eq!(
+            tool_of(json!({"type": "mcpToolCall", "id": "m5", "server": "seqc_web_search"})),
+            None,
+            "no tool"
+        );
+        let long = "\u{00e9}".repeat(StepTool::MAX);
+        assert_eq!(
+            tool_of(
+                json!({"type": "mcpToolCall", "id": "m6", "server": "seqc_web_search", "tool": long})
+            ),
+            None,
+            "too long to keep"
+        );
+    }
+
+    /// Claude Code's flat name is read only when it splits one way; the harness's own browser is its server, never a
+    /// connector's.
+    #[test]
+    fn a_flat_tool_name_is_read_only_when_it_splits_one_way() {
+        let of = |n: &str| StepTool::of_wire(n).map(|t| (t.server, t.tool));
+        let pair = |s: &str, t: &str| Some((s.to_string(), t.to_string()));
+        assert_eq!(
+            of("mcp__seqc_web_search__firecrawl_scrape"),
+            pair("seqc_web_search", "firecrawl_scrape")
+        );
+        assert_eq!(
+            of("mcp__seq__browser_read"),
+            pair("seq", "browser_read"),
+            "the browser is the harness's"
+        );
+        for n in [
+            "mcp__a__b__x",
+            "mcp__a___x",
+            "mcp___a__x",
+            "mcp__a__x_",
+            "mcp__a__",
+            "mcp____x",
+            "mcp__a",
+            "WebFetch",
+        ] {
+            assert_eq!(of(n), None, "{n}");
+        }
     }
 
     /// A step stored or sent by a build before the field reads with no identity and is kept whole; one with it round

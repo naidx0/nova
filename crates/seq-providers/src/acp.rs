@@ -654,33 +654,24 @@ fn tool_phrase(
     (sequence_core::StepKind::Tool, label, String::new())
 }
 
-/// The server and tool an ACP call names in `name` or its title: `mcp__<server>__<tool>` for any server, and
-/// `mcp_<server>_<tool>` or `<server>_<tool>` for one of `servers` (the longest that fits). None for any other title.
-fn call_tool(
-    servers: &[String],
-    title: &str,
-    name: Option<&str>,
-) -> Option<sequence_core::StepTool> {
-    let titled = title.strip_prefix("Run ").unwrap_or(title);
-    [name.unwrap_or_default(), titled]
-        .into_iter()
-        .find_map(|raw| {
-            sequence_core::StepTool::of_wire(raw).or_else(|| {
-                let raw = raw.strip_prefix("mcp_").unwrap_or(raw);
-                servers
-                    .iter()
-                    .filter_map(|s| {
-                        let tool = raw.strip_prefix(s.as_str())?.strip_prefix('_')?;
-                        (!tool.is_empty() && !tool.contains(char::is_whitespace)).then(|| {
-                            sequence_core::StepTool {
-                                server: s.clone(),
-                                tool: tool.into(),
-                            }
-                        })
-                    })
-                    .max_by_key(|t| t.server.len())
-            })
+/// The server and tool an ACP call's programmatic `name` names (never its title, which is words for a person), on one of
+/// `servers`: `mcp__<server>__<tool>` ([`sequence_core::StepTool::of_wire`]), `mcp_<server>_<tool>` or
+/// `<server>_<tool>`. `None` when no given server owns it, or when two readings could (servers `a` and `a_b` both own
+/// `a_b_x`).
+fn call_tool(servers: &[String], name: Option<&str>) -> Option<sequence_core::StepTool> {
+    let name = name?;
+    if let Some(t) = sequence_core::StepTool::of_wire(name) {
+        return servers.contains(&t.server).then_some(t);
+    }
+    let bare = [Some(name), name.strip_prefix("mcp_")];
+    let mut owners = bare.into_iter().flatten().flat_map(|raw| {
+        servers.iter().filter_map(move |s| {
+            let tool = raw.strip_prefix(s.as_str())?.strip_prefix('_')?;
+            sequence_core::StepTool::new(s, tool)
         })
+    });
+    let one = owners.next()?;
+    owners.next().is_none().then_some(one)
 }
 
 /// ACP updates to Sequence events, remembering each tool call so its later updates (which often carry no title or
@@ -700,8 +691,10 @@ pub struct Mapper {
     modes: HashMap<String, String>,
     /// The MCP servers the session was given.
     servers: Vec<String>,
-    /// The server and tool each call named ([`call_tool`]).
+    /// The server and tool each call under way named at its start ([`call_tool`]), for the session in `session`.
     tools: HashMap<String, sequence_core::StepTool>,
+    /// The session the calls in `tools` belong to: call ids are a session's own.
+    session: String,
 }
 
 /// One file a call changed, as its edit step says it.
@@ -788,7 +781,13 @@ impl Mapper {
             }],
             SessionUpdate::CurrentModeUpdate(m) => vec![self.mode(m.current_mode_id.to_string())],
             SessionUpdate::ConfigOptionUpdate(c) => config_events(session, &c.config_options),
-            SessionUpdate::ToolCall(_) | SessionUpdate::ToolCallUpdate(_) => self.tool_events(u),
+            SessionUpdate::ToolCall(_) | SessionUpdate::ToolCallUpdate(_) => {
+                if self.session != session {
+                    self.session = session.to_string();
+                    self.tools.clear();
+                }
+                self.tool_events(u)
+            }
             _ => self.map(u).into_iter().collect(),
         }
     }
@@ -859,10 +858,12 @@ impl Mapper {
                         added,
                         removed,
                         patch,
+                        tool,
                         ..
                     } = &mut step
                     {
                         *kind = sequence_core::StepKind::Edit;
+                        *tool = (i == 0).then(|| self.tools.get(&id).cloned()).flatten();
                         *sid = Some(match i {
                             0 => id.clone(),
                             _ => format!("{id}:{}", e.path),
@@ -902,6 +903,7 @@ impl Mapper {
         if ended {
             self.diffs.remove(&id);
             self.outputs.remove(&id);
+            self.tools.remove(&id);
         }
         out
     }
@@ -911,9 +913,10 @@ impl Mapper {
             SessionUpdate::ToolCall(t) => {
                 let id = t.tool_call_id.to_string();
                 let phrase = tool_phrase(&t.title, t.name.as_deref(), t.raw_input.as_ref());
-                if let Some(tool) = call_tool(&self.servers, &t.title, t.name.as_deref()) {
-                    self.tools.insert(id.clone(), tool);
-                }
+                match call_tool(&self.servers, t.name.as_deref()) {
+                    Some(tool) => self.tools.insert(id.clone(), tool),
+                    None => self.tools.remove(&id),
+                };
                 self.titles.insert(
                     id.clone(),
                     if t.title.is_empty() {
@@ -932,9 +935,6 @@ impl Mapper {
                 let id = x.tool_call_id.to_string();
                 if let Some(title) = x.fields.title.as_deref().filter(|t| !t.trim().is_empty()) {
                     self.titles.insert(id.clone(), title.to_string());
-                    if let Some(tool) = call_tool(&self.servers, title, None) {
-                        self.tools.insert(id.clone(), tool);
-                    }
                 }
                 if let Some(raw) = x.fields.raw_input.as_ref() {
                     self.inputs.insert(id.clone(), raw.clone());
@@ -1979,52 +1979,164 @@ mod tests {
         SessionUpdate::ToolCall(t)
     }
 
-    /// An ACP call says which server and tool it went through when its name or title spells a server the session was
-    /// given (`mcp__s__t`, `mcp_s_t`, `s_t`), on its start and on a later update with only a status. A title that only
-    /// reads like the connector's, a tool of a server the session was not given, and a bare server name carry none.
+    /// An ACP call says which server and tool it went through only from its programmatic `name` at its start, on a
+    /// server the session was given (`mcp__s__t`, `mcp_s_t`, `s_t`); a status-only end keeps it. A title, however it is
+    /// spelled, never gives one, and a titled update never changes one. A name two given servers could own, or one on a
+    /// server the session was not given, gives none.
     #[test]
-    fn an_acp_call_carries_the_server_and_tool_it_names() {
+    fn an_acp_call_carries_the_server_and_tool_its_name_names() {
         let tool_of = |ev: Option<AgentEvent>| match ev {
             Some(AgentEvent::Step { tool, .. }) => tool,
             e => panic!("{e:?}"),
         };
-        let want = |t: &str| {
+        let web = |t: &str| {
             Some(sequence_core::StepTool {
                 server: "seqc_web_search".into(),
                 tool: t.into(),
             })
         };
-        for (title, name, t) in [
-            (
-                "mcp__seqc_web_search__firecrawl_search",
-                None,
-                "firecrawl_search",
-            ),
-            (
-                "Run mcp_seqc_web_search_firecrawl_scrape",
-                Some("mcp_seqc_web_search_firecrawl_scrape"),
-                "firecrawl_scrape",
-            ),
-            ("seqc_web_search_firecrawl_parse", None, "firecrawl_parse"),
-        ] {
-            let mut m = Mapper::with_servers(["seqc_web_search".to_string()]);
-            assert_eq!(tool_of(m.map(&call(title, name, None))), want(t), "{title}");
-            let done = SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+        let given = || Mapper::with_servers(["seqc_web_search".to_string()]);
+        let end = |status| {
+            SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
                 "t1",
-                ToolCallUpdateFields::new().status(ToolCallStatus::Completed),
-            ));
-            assert_eq!(tool_of(m.map(&done)), want(t), "{title}: its end");
-        }
-        for title in [
-            "Read the page",
-            "Searched the web for",
-            "firecrawl_search",
-            "seqc_web_search",
-            "mcp_seqc_other_firecrawl_search",
+                ToolCallUpdateFields::new().status(status),
+            ))
+        };
+        for (name, t) in [
+            ("mcp__seqc_web_search__firecrawl_search", "firecrawl_search"),
+            ("mcp_seqc_web_search_firecrawl_scrape", "firecrawl_scrape"),
+            ("seqc_web_search_firecrawl_parse", "firecrawl_parse"),
         ] {
-            let mut m = Mapper::with_servers(["seqc_web_search".to_string()]);
-            assert_eq!(tool_of(m.map(&call(title, None, None))), None, "{title}");
+            let mut m = given();
+            assert_eq!(
+                tool_of(m.map(&call("Searching", Some(name), None))),
+                web(t),
+                "{name}"
+            );
+            assert_eq!(
+                tool_of(m.map(&end(ToolCallStatus::Completed))),
+                web(t),
+                "{name}: its end"
+            );
         }
+        for (title, name) in [
+            ("mcp__seqc_web_search__firecrawl_search", Some("Bash")),
+            ("mcp__seqc_web_search__firecrawl_search", None),
+            ("Run mcp_seqc_web_search_firecrawl_scrape", None),
+            ("Read the page", Some("mcp__seqc_other__firecrawl_scrape")),
+            ("Read the page", Some("seqc_web_search")),
+            ("Read the page", Some("mcp__seqc_web_search__fire__crawl")),
+        ] {
+            let mut m = given();
+            assert_eq!(
+                tool_of(m.map(&call(title, name, None))),
+                None,
+                "{title} {name:?}"
+            );
+        }
+        let mut m = given();
+        m.map(&call(
+            "Searching",
+            Some("seqc_web_search_firecrawl_search"),
+            None,
+        ));
+        let mut titled = ToolCallUpdateFields::new().status(ToolCallStatus::InProgress);
+        titled.title = Some("mcp__seqc_web_search__firecrawl_scrape".into());
+        let update = SessionUpdate::ToolCallUpdate(ToolCallUpdate::new("t1", titled));
+        assert_eq!(
+            tool_of(m.map(&update)),
+            web("firecrawl_search"),
+            "a titled update changes nothing"
+        );
+        let both = || Mapper::with_servers(["seqc_web".to_string(), "seqc_web_search".to_string()]);
+        let flat = call("Searching", Some("seqc_web_search_firecrawl_search"), None);
+        assert_eq!(tool_of(both().map(&flat)), None, "two servers could own it");
+        assert_eq!(
+            tool_of(given().map(&flat)),
+            web("firecrawl_search"),
+            "control: one server owns it"
+        );
+    }
+
+    /// A call's identity lasts from its start to its end in its own session: a later start with the same id and no
+    /// identity, another session's call with the same id, and a late status-only update after the end carry none.
+    #[test]
+    fn an_acp_calls_identity_goes_with_its_call_and_session() {
+        let mut m = Mapper::with_servers(["seqc_web_search".to_string()]);
+        let tool_of = |evs: Vec<AgentEvent>| {
+            evs.into_iter()
+                .filter_map(|e| match e {
+                    AgentEvent::Step { tool, .. } => Some(tool),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let start = |name: Option<&str>| {
+            let mut v = json!({"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Working", "status": "pending"});
+            if let Some(n) = name {
+                v["name"] = n.into();
+            }
+            up(v)
+        };
+        let done = up(
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed"}),
+        );
+        let web = Some(sequence_core::StepTool {
+            server: "seqc_web_search".into(),
+            tool: "firecrawl_search".into(),
+        });
+        let named = Some("mcp__seqc_web_search__firecrawl_search");
+        assert_eq!(tool_of(m.events("s1", &start(named))), [web.clone()]);
+        assert_eq!(
+            tool_of(m.events("s1", &done)),
+            [web.clone()],
+            "control: its own end"
+        );
+        assert_eq!(
+            tool_of(m.events("s1", &done)),
+            [None],
+            "a late update after the end"
+        );
+        assert_eq!(tool_of(m.events("s1", &start(named))), [web.clone()]);
+        assert_eq!(
+            tool_of(m.events("s1", &start(None))),
+            [None],
+            "a new start replaces it"
+        );
+        assert_eq!(tool_of(m.events("s1", &start(named))), [web]);
+        assert_eq!(
+            tool_of(m.events("s2", &start(None))),
+            [None],
+            "another session's call"
+        );
+        assert_eq!(tool_of(m.events("s2", &done)), [None], "its end");
+    }
+
+    /// A call whose content is a diff keeps its identity on its first edit row, the call's own; the other files' rows
+    /// carry none.
+    #[test]
+    fn a_diff_keeps_the_calls_identity_on_its_first_row() {
+        let mut m = Mapper::with_servers(["seqc_files".to_string()]);
+        let got = m.events(
+            "s1",
+            &up(json!({"sessionUpdate": "tool_call", "toolCallId": "e1", "title": "Write", "name": "mcp__seqc_files__write",
+                "kind": "edit", "status": "in_progress", "content": [
+                {"type": "diff", "path": "/w/a.rs", "oldText": "a\n", "newText": "b\n"},
+                {"type": "diff", "path": "/w/b.rs", "oldText": null, "newText": "c\n"}
+            ]})),
+        );
+        let tools: Vec<_> = got
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::Step { tool, .. } => Some(tool.clone()),
+                _ => None,
+            })
+            .collect();
+        let files = Some(sequence_core::StepTool {
+            server: "seqc_files".into(),
+            tool: "write".into(),
+        });
+        assert_eq!(tools, [files, None]);
     }
     fn step(ev: Option<AgentEvent>) -> (StepKind, String, String) {
         match ev {
