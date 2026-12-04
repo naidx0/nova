@@ -416,6 +416,11 @@ pub struct Machine {
     pub(crate) team_dir: HashMap<KeyId, (String, Vec<seq_peer::social::TeamChatCard>)>,
     /// When a team's chain and chat list last went to each teammate.
     pub(crate) team_sent: HashMap<(KeyId, String), i64>,
+    /// Workspace invites sent and received (`peers/ws_invites.rs`), when each owed frame last went, and which of
+    /// the friends owed one were online at the last tick.
+    pub(crate) ws: super::ws_invites::WsBook,
+    pub(crate) ws_sent: HashMap<String, i64>,
+    pub(crate) ws_online: HashSet<KeyId>,
     /// Requests for access this machine sent, by chat: the frame's number, for its answer.
     pub(crate) access_asked: HashMap<String, u64>,
     /// An agent's board change or handoff (chat, frame number) that waits for the host's answer.
@@ -535,6 +540,7 @@ impl Machine {
         add(self.book.next_deadline());
         add(self.social.next_deadline(now));
         add(self.team_next_deadline(now));
+        add(self.ws_next_deadline(now));
         add(self.restarted.iter().map(|c| c.expires_at).min());
         add(self.mail.next_deadline(now));
         for h in self.hosted.values() {
@@ -697,6 +703,9 @@ impl Machine {
             expected_teams: HashMap::new(),
             team_dir: HashMap::new(),
             team_sent: HashMap::new(),
+            ws: Default::default(),
+            ws_sent: HashMap::new(),
+            ws_online: HashSet::new(),
             access_asked: HashMap::new(),
             waits: HashMap::new(),
             online: false,
@@ -790,6 +799,7 @@ impl Machine {
             }
         }
         self.load_devices(now)?;
+        self.load_ws();
         self.invitations = self
             .db
             .get::<Vec<ChatInvitation>>("invitations")?
@@ -2356,6 +2366,7 @@ impl Machine {
         self.sync_parting(now);
         self.sync_links();
         self.team_tick(now);
+        self.ws_tick(now);
         self.note_presence(now);
         // Store, then send.
         match self.persist() {
@@ -3154,10 +3165,10 @@ impl Machine {
                     }
                     self.emit("devices://changed", json!({}));
                 }
-                // Workspace invites are not taken on this machine yet.
-                SocialEvent::WsInvite { .. }
-                | SocialEvent::WsAnswer { .. }
-                | SocialEvent::WsClosed { .. } => {}
+                SocialEvent::WsInvite { from, invite } => self.on_ws_invite(from, invite, now),
+                SocialEvent::WsAnswer { from, answer } => self.on_ws_answer(from, answer),
+                // Withdrawals are not taken on this machine yet.
+                SocialEvent::WsClosed { .. } => {}
                 SocialEvent::Dropped { .. } => {}
             }
         }

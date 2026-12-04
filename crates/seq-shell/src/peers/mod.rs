@@ -24,6 +24,7 @@ mod teams;
 pub mod vault;
 pub mod views;
 pub mod watch;
+mod ws_invites;
 
 #[cfg(feature = "peers")]
 pub mod iroh_net;
