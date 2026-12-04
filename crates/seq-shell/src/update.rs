@@ -769,8 +769,14 @@ fn fetch_into(
     }
     #[cfg(test)]
     tests::unpacking(into);
-    unpack(part, into)?;
-    payload(into)?;
+    // Unpacked once to refuse a broken archive before Ready; that copy goes, and the start unpacks its own.
+    let check = into.join("check");
+    let whole = std::fs::create_dir(&check)
+        .map_err(crate::e)
+        .and_then(|_| unpack(part, &check))
+        .and_then(|_| payload(&check).map(|_| ()));
+    let _ = std::fs::remove_dir_all(&check);
+    whole?;
     // What a start verifies again: the manifest and signature the check verified, and the archive they name.
     for (name, bytes) in [(MANIFEST, &proof.manifest), (SIGNATURE, &proof.sig)] {
         new_file(&into.join(name))
@@ -879,6 +885,38 @@ pub fn stage(data_dir: &Path, unpacked: &Path) -> R<PathBuf> {
     })
 }
 
+/// `Ok` when `tree` holds what a start verifies: the archive, its manifest and signature. [`MISSING`] otherwise.
+fn kept(tree: &Path) -> R<()> {
+    [ARCHIVE, MANIFEST, SIGNATURE]
+        .iter()
+        .all(|f| tree.join(f).is_file())
+        .then_some(())
+        .ok_or_else(|| MISSING.to_string())
+}
+
+/// The app a start puts in place from the staged `tree`, unpacked afresh into `<tree>/start` from its archive: only
+/// when the manifest beside it is signed by one of the starting build's `keys` (never a key the marker or the tree
+/// names), by the marker's `key`, for the marker's `version`, and gives the archive's size and sha256.
+/// [`UNVERIFIED`] otherwise.
+fn unpacked_at_start(tree: &Path, version: &str, key: &str, keys: &[&str]) -> R<Payload> {
+    let unverified = || UNVERIFIED.to_string();
+    let read = |n: &str| std::fs::read(tree.join(n)).map_err(|_| unverified());
+    let (manifest, sig) = (read(MANIFEST)?, read(SIGNATURE)?);
+    let (r, proof) = verified(&manifest, &sig, platform(), keys)
+        .ok()
+        .flatten()
+        .ok_or_else(unverified)?;
+    let (len, sum) = sha256_file(&tree.join(ARCHIVE)).map_err(|_| unverified())?;
+    if r.version != version || proof.key != key || len != r.size || sum != r.sha256 {
+        return Err(unverified());
+    }
+    let into = tree.join("start");
+    remove_any(&into);
+    std::fs::create_dir(&into).map_err(crate::e)?;
+    unpack(&tree.join(ARCHIVE), &into)?;
+    payload(&into)
+}
+
 /// The first line of a pending file a verifying build wrote: [`apply_pending`] drops one without it.
 pub const STAGED: &str = "nova-staged-verified-v1";
 
@@ -886,7 +924,7 @@ pub const STAGED: &str = "nova-staged-verified-v1";
 fn mark_pending(data_dir: &Path, unpacked: &Path, version: &str, key: &str) -> R<PathBuf> {
     let _lock = update_lock(data_dir)?;
     seam("marking");
-    payload(unpacked).map_err(|_| MISSING.to_string())?;
+    kept(unpacked)?;
     let f = pending_file(data_dir);
     let old = std::fs::read_to_string(&f)
         .ok()
@@ -1290,13 +1328,26 @@ fn apply_with(data_dir: &Path, exe: &Path, current: &str, keys: &[&str]) -> R<Ap
         .into_iter()
         .flatten()
         .any(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink()));
-    let Some(found) = tree.and_then(|t| payload(&t).ok()) else {
+    let Some(tree) = tree else {
         let _ = unmark_held(data_dir);
         return if linked {
             Err(LINKED.into())
         } else {
             Ok(Applied::Nothing)
         };
+    };
+    // The bytes decide, not the marker's text: a stage that does not verify is dropped.
+    let mut said = text.lines().skip(1).map(str::trim);
+    let (version, key) = (
+        said.next().unwrap_or_default(),
+        said.next().unwrap_or_default(),
+    );
+    let found = match unpacked_at_start(&tree, version, key, keys) {
+        Ok(found) => found,
+        Err(e) => {
+            let _ = unmark_held(data_dir);
+            return Err(e);
+        }
     };
     let pairs = match (found, bundle) {
         (Payload::Bundle(new), Some(b)) => vec![(new, b)],
