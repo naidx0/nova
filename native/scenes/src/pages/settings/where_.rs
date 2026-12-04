@@ -2731,6 +2731,8 @@ mod devices_tests {
             desk.pump(clock).unwrap();
             home.with(|m| m.pump(nova_data::now_ms())).unwrap();
             cx.run_until_parked();
+            // The event crosses from the node's thread: a round is microseconds, so the bound is the rounds' wall time.
+            std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert_eq!(ended(&api), ["Desk PC"]);
         assert!(cx.debug_bounds("device-gone-0").is_some(), "the desk PC's row says the link ended there");
@@ -2767,6 +2769,8 @@ mod devices_tests {
             desk.pump(clock).unwrap();
             home.with(|m| m.pump(nova_data::now_ms())).unwrap();
             cx.run_until_parked();
+            // The event crosses from the node's thread: a round is microseconds, so the bound is the rounds' wall time.
+            std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert_eq!(api.devices_rejoin(), Some(Rejoin::Out));
         // Signed in to GitHub here: the sample's sign-in, so no GitHub is reached.
