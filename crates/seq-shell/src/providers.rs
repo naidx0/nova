@@ -1486,17 +1486,19 @@ mod tests {
         let reader = {
             let (db, done) = (accounts_at(&dir)().unwrap(), done.clone());
             std::thread::spawn(move || {
-                let (mut reads, mut seen) = (0, vec![]);
+                let (mut reads, mut seen) = (vec![], vec![]);
                 while !done.load(std::sync::atomic::Ordering::SeqCst) {
                     let list = db.list().unwrap();
-                    reads += 1;
+                    reads.push(std::time::Instant::now());
                     seen.extend(list.into_iter().map(|a| a.id));
                     std::thread::sleep(std::time::Duration::from_millis(10));
                 }
                 (reads, seen)
             })
         };
+        let start = std::time::Instant::now();
         let (got, steps) = connect_steps(&dir, "claude", "fake-claude", &[]).await;
+        let end = std::time::Instant::now();
         done.store(true, std::sync::atomic::Ordering::SeqCst);
         let (reads, seen) = reader.join().unwrap();
         assert_eq!(got.unwrap_err(), NOTHING_ADDED);
@@ -1504,9 +1506,21 @@ mod tests {
             matches!(steps.last(), Some(Connect::Already { .. })),
             "it found the login: {steps:?}"
         );
+        // The reader listed through the look: every 200 ms of it holds a read. Not a count of reads, which measured the
+        // runner's sleeps (a macOS runner made 33 in a 1.87 s look, twice): a reader held off by the look shows as a gap.
+        let gap = reads
+            .windows(2)
+            .map(|w| w[1] - w[0])
+            .chain(reads.first().map(|f| f.saturating_duration_since(start)))
+            .chain(reads.last().map(|l| end.saturating_duration_since(*l)))
+            .max()
+            .unwrap_or(end - start);
         assert!(
-            reads >= 50,
-            "the reader listed through the look: {reads} reads"
+            end - start >= std::time::Duration::from_millis(1500)
+                && gap < std::time::Duration::from_millis(200),
+            "the reader listed through the look: {} reads in {:?}, the longest gap {gap:?}",
+            reads.len(),
+            end - start
         );
         assert!(seen.is_empty(), "listed while looking: {seen:?}");
     }
