@@ -2434,11 +2434,16 @@ mod peer_run_tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("sequence.db");
+        let folder = dir.to_string_lossy().into_owned();
         let store = Arc::new(Mutex::new(Store::open(&db).unwrap()));
         let (studio, home) = {
             let s = store.lock().unwrap();
             let ws = s.create_workspace("Studio", "me").unwrap().id;
-            let studio = s.create_thread("Studio", "fakepeer", None).unwrap();
+            let thread = |name| {
+                s.create_thread_as(name, "fakepeer", None, "chat", Some(&folder))
+                    .unwrap()
+            };
+            let studio = thread("Studio");
             s.set_thread_workspace(studio, &ws).unwrap();
             rusqlite::Connection::open(&db)
                 .unwrap()
@@ -2447,7 +2452,7 @@ mod peer_run_tests {
                     [&ws],
                 )
                 .unwrap();
-            (studio, s.create_thread("Home", "fakepeer", None).unwrap())
+            (studio, thread("Home"))
         };
         let app = Api {
             store: store.clone(),
@@ -2465,7 +2470,7 @@ mod peer_run_tests {
             mode: Mode::Skip,
             model: None,
             effort: None,
-            project: None,
+            project: Some(folder.clone()),
             unattended: false,
             role: None,
             peer: false,

@@ -23193,20 +23193,26 @@ for line in sys.stdin:
         let _ = std::fs::remove_dir_all(&g.dir);
     }
 
-    /// Thread `tid` moved into a workspace whose admins' policy is a row that does not parse, written past the store at
-    /// `db`. Returns the workspace.
-    fn policy_unreadable(store: &Store, db: &std::path::Path, tid: i64) -> String {
+    /// Thread `tid` moved into a new workspace. Returns the workspace.
+    fn in_workspace(store: &Store, tid: i64) -> String {
         let ws = store.create_workspace("Studio", "me").unwrap().id;
         store.set_thread_workspace(tid, &ws).unwrap();
-        rusqlite::Connection::open(db)
-            .unwrap()
-            .execute(
+        ws
+    }
+
+    /// Workspace `ws`'s admins' policy, written past the store at `db`: a row that does not parse when `unreadable`,
+    /// else no row.
+    fn policy_row(db: &std::path::Path, ws: &str, unreadable: bool) {
+        let raw = rusqlite::Connection::open(db).unwrap();
+        raw.execute("DELETE FROM workspace_policies WHERE workspace=?1", [ws])
+            .unwrap();
+        if unreadable {
+            raw.execute(
                 "INSERT INTO workspace_policies(workspace, policy, updated_at) VALUES(?1, '{not json', 0)",
-                [&ws],
+                [ws],
             )
             .unwrap();
-        assert!(store.workspace_policy(&ws).is_err(), "the read fails");
-        ws
+        }
     }
 
     /// A side thread is not started beside a lead whose workspace's policy cannot be read: the lead is told why and no
@@ -23219,7 +23225,7 @@ for line in sys.stdin:
         let app = live_app_on(&dir, store, vec![("claude", fake_bin("fake-claude"))]);
         let live = &app.live;
         let (lead, free) = (thread_of(live, "claude"), thread_of(live, "claude"));
-        policy_unreadable(&live.store.lock().unwrap(), &db, lead);
+        policy_row(&db, &in_workspace(&live.store.lock().unwrap(), lead), true);
         let side = |parent: i64| SideSpawn {
             parent,
             agent: "claude".into(),
@@ -23256,18 +23262,16 @@ for line in sys.stdin:
         let app = live_app_on(&dir, store, vec![("codex", codex.clone())]);
         let live = app.live.clone();
         let thread = thread_of(&live, "codex");
+        let ws = in_workspace(&live.store.lock().unwrap(), thread);
         let first = chat_turn(&live, thread, "codex", &codex, "first ask", vec![]).await;
         assert_eq!(first.outcome, fo::Outcome::Finished, "{}", first.text);
         live.close_sessions();
-        let ws = policy_unreadable(&live.store.lock().unwrap(), &db, thread);
+        policy_row(&db, &ws, true);
         let spawned = logs.spawns().len();
         let no = live.fork_thread(thread).await.expect_err("nothing starts");
         assert_eq!(no, sequence_core::workspace_rules::UNREADABLE);
         assert_eq!(logs.spawns().len(), spawned, "no CLI was started");
-        rusqlite::Connection::open(&db)
-            .unwrap()
-            .execute("DELETE FROM workspace_policies WHERE workspace=?1", [&ws])
-            .unwrap();
+        policy_row(&db, &ws, false);
         live.fork_thread(thread)
             .await
             .expect("control: the row reads again");
@@ -23282,7 +23286,8 @@ for line in sys.stdin:
         let calls = json!([["Bash", { "command": "git fetch" }]]);
         let mut g = group_fake_in("unreadable-group", Mode::Ask, "claude", calls, true);
         let db = g.dir.join("sequence.db");
-        let ws = policy_unreadable(&g.live.store.lock().unwrap(), &db, g.thread);
+        let ws = in_workspace(&g.live.store.lock().unwrap(), g.thread);
+        policy_row(&db, &ws, true);
         let argv = g.dir.join("argv");
         let reply = |g: &GroupFake| {
             let (_heard, turn) = group_reply(g, "@Ada clean up");
@@ -23301,10 +23306,7 @@ for line in sys.stdin:
         );
         assert!(!argv.exists(), "her CLI never started");
         assert!(g.questions.try_recv().is_err(), "the hub heard nothing");
-        rusqlite::Connection::open(&db)
-            .unwrap()
-            .execute("DELETE FROM workspace_policies WHERE workspace=?1", [&ws])
-            .unwrap();
+        policy_row(&db, &ws, false);
         let said = reply(&g).await;
         assert!(argv.exists(), "control: she starts once it reads: {said}");
         g.live.close_sessions();
