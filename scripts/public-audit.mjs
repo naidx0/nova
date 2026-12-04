@@ -86,7 +86,7 @@ export function isInternal(f, firstLine = () => "") {
 const BIG = 5 * 1024 * 1024;
 const FAKE_WORD = /abcdefgh|ABCDEFGH|FAKE|EXAMPLE|MARKER|TOKEN|0000|1234|xxxx|XXXX/;
 /** A key-shaped match is a fixture when it reads as made up: a known fake word, or few distinct characters. */
-const isFakeKey = (k) => FAKE_WORD.test(k) || new Set(k.slice(8)).size < 12;
+export const isFakeKey = (k) => FAKE_WORD.test(k) || new Set(k.slice(8)).size < 12;
 /** A PEM header is real only when a base64 body line of 40 or more characters follows it. */
 /** On the line itself, a body after an escaped newline (a key in a JSON string) is real too, and so is an encrypted
  *  block's Proc-Type line. */
