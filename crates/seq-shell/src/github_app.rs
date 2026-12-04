@@ -386,6 +386,28 @@ fn save(store: &dyn Store, s: &Session) -> Result<(), VaultError> {
     seq_vault::connector_store_in(store, VAULT_ID, VAULT_KEY, &text)
 }
 
+/// A debug run's sign-in to a fake GitHub (a scripted run's `github` step): `access` kept as the session, with no
+/// expiry. Refused where the sign-in may reach github.com, so it never writes the person's own store.
+pub fn keep_debug(store: &dyn Store, site: &Site, access: &str) -> Result<(), String> {
+    if site.reaches_github() {
+        return Err("Only a test profile keeps a made-up GitHub sign-in.".into());
+    }
+    if access.is_empty()
+        || !access
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return Err("A GitHub token is letters, digits and _.".into());
+    }
+    let s = Session {
+        access: access.into(),
+        access_expires_ms: None,
+        refresh: None,
+        refresh_expires_ms: None,
+    };
+    save(store, &s).map_err(|e| e.to_string())
+}
+
 /// Whether a session is kept.
 pub fn signed_in(store: &dyn Store) -> bool {
     load(store).is_some()
@@ -743,6 +765,30 @@ mod tests {
         );
         sign_out(&store).unwrap();
         assert!(!signed_in(&store) && token(&store, &gh, "cid", 0).is_none());
+    }
+
+    /// A scripted debug run signs in to a fake GitHub (`SEQUENCE_GITHUB_API`) with a made-up token: kept as the session
+    /// and read back as the token, with no renewal. A run whose sign-in may reach github.com (the OS store) is refused
+    /// and keeps nothing, so a script can never write the person's own sign-in.
+    #[test]
+    fn a_debug_run_keeps_a_fake_sign_in_and_a_normal_run_refuses_it() {
+        use seq_vault::Backend;
+        let store = MemStore::default();
+        let e = keep_debug(&store, &Site::on(&Backend::Os), "fake_ana").unwrap_err();
+        assert!(e.contains("test profile"), "{e}");
+        assert!(!signed_in(&store), "a normal run keeps nothing");
+        let debug = Site::on(&Backend::Profile(std::env::temp_dir()));
+        assert!(
+            keep_debug(&store, &debug, "fake ana").is_err(),
+            "a token a GitHub call cannot carry"
+        );
+        keep_debug(&store, &debug, "fake_ana").unwrap();
+        let gh = Fake::new(&[]);
+        assert_eq!(
+            token(&store, &gh, CLIENT_ID, now_ms()).as_deref(),
+            Some("fake_ana")
+        );
+        assert!(gh.sent().is_empty(), "never renewed");
     }
 
     #[test]
