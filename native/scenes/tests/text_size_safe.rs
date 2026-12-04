@@ -92,8 +92,9 @@ pub fn faults(drawn: &[(String, Bounds<Pixels>)]) -> BTreeSet<String> {
 }
 
 /// The regions that clip what scrolls inside them (the sidebar's list scrolls under its profile footer; a Pilot's home
-/// scrolls its cards above the chat box and what stands on it; a ticket's talk scrolls above its chat box).
-const SCROLLERS: [&str; 3] = ["sidebar-scroll", "dm-home", "ticket-scroll"];
+/// scrolls its cards above the chat box and what stands on it; a ticket's talk scrolls above its chat box; a dialog's
+/// body scrolls above its foot).
+const SCROLLERS: [&str; 4] = ["sidebar-scroll", "dm-home", "ticket-scroll", "dialog-scroll"];
 
 /// The transcript's viewport: a row that starts above it is scrolled up under the top bar, and what shows is the part
 /// inside it (chat prose follows the text size, so a transcript is taller at Large and its first row
