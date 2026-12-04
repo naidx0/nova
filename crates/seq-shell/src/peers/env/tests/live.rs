@@ -665,9 +665,13 @@ async fn a_turn_going_when_its_computer_restarts_ends_on_screen_here() {
 /// Waits for two whole passes of `env`'s channel after now, waking it: what was asked of it before has been done.
 async fn two_passes(env: &EnvHandle) {
     let p = env.passes.load(SeqCst);
+    // Looked at before each wake: the poll that sees the passes asks for no more (a wake left then ran one more pass).
     until("two passes of the channel", || {
-        env.wake.notify();
-        env.passes.load(SeqCst) >= p + 2
+        let done = env.passes.load(SeqCst) >= p + 2;
+        if !done {
+            env.wake.notify();
+        }
+        done
     })
     .await;
 }
@@ -772,6 +776,124 @@ async fn quiet(env: &EnvHandle) {
             "timed out: the channel never went quiet"
         );
     }
+}
+
+/// How soon the soonest thing a pass left its channel waiting on is due at `now` (ms since the epoch), from its ledger
+/// line ("<at>: feeds in 9950 ms, a probe in 300 ms"): measured from the pass's own time, so an old line reads its
+/// waits nearer. A wait already due, or one this cannot read, counts as 0. None when the pass waits on nothing.
+fn due_in(pass: &str, now: i64) -> Option<u64> {
+    let Some((at, waits)) = pass.split_once(": ") else {
+        return Some(0);
+    };
+    let Ok(at) = at.parse::<i64>() else {
+        return Some(0);
+    };
+    (waits.split(", ").filter(|w| !w.is_empty()))
+        .map(|w| {
+            let ms = (w.rsplit_once(" in "))
+                .and_then(|(_, t)| t.strip_suffix(" ms")?.parse::<i64>().ok());
+            ms.map_or(0, |ms| (at + ms - now).max(0) as u64)
+        })
+        .min()
+}
+
+/// Nothing due sooner than this reads as settled: the shell's own reread every 10 s is the only wait then.
+const SETTLED_MS: u64 = 5_000;
+
+/// Waits until every channel in `envs` is settled by its own schedule: no pass ran for 100 ms (a wake already asked,
+/// or a message in flight, has had its pass), and the last pass, read after that, waits on nothing due sooner than
+/// [`SETTLED_MS`] (no resend, probe, retry, look or time out). A count started then counts only what comes next.
+async fn settled(envs: &[(&str, &EnvHandle)]) {
+    let end = Instant::now() + WAIT;
+    loop {
+        let before: Vec<u64> = envs.iter().map(|(_, e)| e.passes.load(SeqCst)).collect();
+        // wait: a pass a wake already asked for runs within milliseconds; silence is how it shows it has run.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let now = now_ms();
+        let calm = envs.iter().all(|(_, e)| {
+            let last = e.ledger.lock().unwrap().passes.back().cloned();
+            last.is_some_and(|l| due_in(&l, now).is_none_or(|ms| ms >= SETTLED_MS))
+        });
+        let still = envs.iter().map(|(_, e)| e.passes.load(SeqCst)).eq(before);
+        if calm && still {
+            return;
+        }
+        assert!(
+            Instant::now() < end,
+            "timed out: the channels settle; {}",
+            ledgers(envs)
+        );
+    }
+}
+
+/// The last passes of each channel and what each left it waiting on, for a failing count to say why it woke.
+fn ledgers(envs: &[(&str, &EnvHandle)]) -> String {
+    (envs.iter())
+        .map(|(name, e)| {
+            let passes = e.ledger.lock().unwrap().passes.clone();
+            format!("{name}'s last passes: {passes:?}")
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// The helpers that settle a channel leave no wake of their own behind: after `two_passes` and `settled`, a channel with
+/// nothing to do makes no pass. A wake asked on the poll that already saw its passes ran one more pass right after, and
+/// a count started then took it as the channel's own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_settling_helpers_leave_no_wake_behind() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let here = start(&laptop);
+    let there = start(&studio);
+    settled(&[("laptop", &here), ("studio", &there)]).await;
+    for round in 0..5 {
+        two_passes(&here).await;
+        settled(&[("laptop", &here), ("studio", &there)]).await;
+        let p = here.passes.load(SeqCst);
+        // wait: what is counted is what the channel does on its own, so real time has to pass.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let extra = here.passes.load(SeqCst) - p;
+        assert_eq!(
+            extra,
+            0,
+            "round {round}: {extra} passes after the helpers; {}",
+            ledgers(&[("laptop", &here), ("studio", &there)])
+        );
+    }
+}
+
+#[test]
+fn due_in_reads_the_nearest_wait_of_a_pass_from_now() {
+    assert_eq!(
+        due_in("1000: feeds in 9950 ms, a probe in 300 ms", 1000),
+        Some(300)
+    );
+    assert_eq!(
+        due_in("1000: feeds in 9950 ms, a held end in 9800 ms", 1000),
+        Some(9800)
+    );
+    // Measured from the pass's own time: a line 200 ms old has its waits 200 ms nearer.
+    assert_eq!(
+        due_in("1000: a time out in 40 ms, a look in 500 ms", 1200),
+        Some(0)
+    );
+    assert_eq!(due_in("1000: feeds in 9950 ms", 1200), Some(9750));
+    assert_eq!(
+        due_in("1000: feeds in -3 ms", 1000),
+        Some(0),
+        "a wait already due"
+    );
+    // What this cannot read counts as due now: unread is not calm.
+    assert_eq!(
+        due_in("1000: feeds in 9950 ms, something new", 1000),
+        Some(0)
+    );
+    assert_eq!(due_in("no time: feeds in 9950 ms", 1000), Some(0));
+    assert_eq!(due_in("garbled", 1000), Some(0));
+    // Control: a pass that waits on nothing.
+    assert_eq!(due_in("1000: ", 1000), None);
 }
 
 /// Twenty words of a turn, each sent once, `gap` ms apart (each its own event, not one batch of text); the turn's end
@@ -890,7 +1012,9 @@ async fn a_turn_streaming_here_reads_the_store_only_when_what_it_shows_may_move(
         lw.text(lc) == "w " && here.live_status(lc).as_deref() == Some("running")
     })
     .await;
-    quiet(&here).await;
+    // Counted from a settled schedule, not 100 ms of silence. A CI run read the store once here (twice seen, cause not
+    // found): the message prints both channels' last passes so the next one names it.
+    settled(&[("laptop", &here), ("studio", &there)]).await;
 
     let (reads, items) = (here.reads.load(SeqCst), lw.of(lc).len());
     words(&tx, 60).await;
@@ -900,8 +1024,10 @@ async fn a_turn_streaming_here_reads_the_store_only_when_what_it_shows_may_move(
     let (read, heard) = (here.reads.load(SeqCst) - reads, lw.of(lc).len() - items);
     assert!(heard >= 10, "control: the words came apart: {heard}");
     assert_eq!(
-        read, 0,
-        "the words and the passes read the store {read} times"
+        read,
+        0,
+        "the words and the passes read the store {read} times; {}",
+        ledgers(&[("laptop", &here), ("studio", &there)])
     );
     tx.send(end()).await.unwrap();
     drop(tx);
@@ -1987,13 +2113,16 @@ async fn a_runs_end_held_for_its_messages_waits_on_the_device_sync_and_wakes_not
         lw.text(lc) == "Done."
     })
     .await;
-    quiet(&there).await;
     two_passes(&here).await;
+    // Counted from a settled schedule, not 100 ms of silence. A CI run saw 2 passes here (cause not found): the
+    // message prints both channels' last passes so the next one names it.
+    settled(&[("laptop", &here), ("studio", &there)]).await;
     let idle = passes_in_a_second(&here).await;
     assert!(!lw.ended(lc), "control: the end is held for its messages");
     assert!(
         idle <= 1,
-        "the laptop waits on the device sync: {idle} passes"
+        "the laptop waits on the device sync: {idle} passes; {}",
+        ledgers(&[("laptop", &here), ("studio", &there)])
     );
     sync(&studio, &laptop);
     until("control: the sync's rows tell the end", || lw.ended(lc)).await;
@@ -2039,9 +2168,10 @@ async fn a_watch_whose_ask_was_lost_waits_on_its_time_out_and_wakes_nothing() {
 }
 
 /// The laptop's network starts again while its link to the studio is down, and the push the studio makes on the
-/// laptop's old thread watch as the link comes back is lost: the laptop stops the watches of its old network once the
-/// link is up, so the studio serves exactly the laptop's new ones. Controls: the studio served the old watch, and its
-/// push as the link came back was lost.
+/// laptop's old thread watch as the link comes back is lost, and so are the laptop's stops of its old watches: the
+/// laptop sends each stop again until the studio answers it, so the studio serves exactly the laptop's new ones.
+/// Controls: the studio served the old watch, and its push and the laptop's first stops as the link came back were
+/// lost.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_computer_whose_network_starts_again_stops_the_watches_of_its_old_network() {
     network_starts_again(false).await;
@@ -2076,7 +2206,15 @@ async fn network_starts_again(slow_studio: bool) {
     net.cut(laptop.key, studio.key);
     restart(&laptop);
     two_passes(&here).await;
-    net.lose(studio.key, laptop.key, seq_peer::env::CHANNEL, 1);
+    net.lose_data(studio.key, laptop.key, seq_peer::env::CHANNEL, 1);
+    // The laptop's first frames as the link comes back: the end of the studio's watch its old network served, then its
+    // stops.
+    net.lose_data(
+        laptop.key,
+        studio.key,
+        seq_peer::env::CHANNEL,
+        1 + old.len(),
+    );
     let (locked, go) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
     let busy = slow_studio.then(|| {
         let peers = studio.peers.clone();
@@ -2115,8 +2253,13 @@ async fn network_starts_again(slow_studio: bool) {
         busy.join().unwrap();
     }
     until(
-        "control: the studio's first frame as the link came back is lost",
-        || net.losing(studio.key, laptop.key, seq_peer::env::CHANNEL) == 0,
+        "control: the studio's push as the link came back is lost",
+        || net.losing_data(studio.key, laptop.key, seq_peer::env::CHANNEL) == 0,
+    )
+    .await;
+    until(
+        "control: the laptop's first stops as the link came back are lost",
+        || net.losing_data(laptop.key, studio.key, seq_peer::env::CHANNEL) == 0,
     )
     .await;
     // The laptop asks again for a watch it heard nothing of PROBE_MS after the link came back, so what it holds is

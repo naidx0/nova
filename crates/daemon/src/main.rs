@@ -233,6 +233,7 @@ async fn main() {
                 .unwrap_or("agent")
                 .to_string();
             let (hub, mut asks) = ApprovalHub::new(mode);
+            hub.refuse_unseated();
             // Always-allow rules are shared with the app through the same database.
             let rule_db = db.clone();
             hub.load_rules(store.rules().unwrap_or_default(), move |r| {

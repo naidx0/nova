@@ -318,6 +318,8 @@ pub(crate) fn boot_with_seqd(
     // Chats start with the person's saved permission mode (Full access when nothing is saved; never wider than a broken
     // file's saved mode, `router::load`).
     let (hub, mut asks) = ApprovalHub::new(sequence_core::router::load(&paths.data.join("agent-settings.json")).permission);
+    // A run no start seated is refused, never judged at that saved mode.
+    hub.refuse_unseated();
     let rules = store.lock().unwrap().rules().unwrap_or_default();
     let s2 = store.clone();
     hub.load_rules(rules, move |r| {
