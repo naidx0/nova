@@ -5,7 +5,7 @@
 use super::{PROBE_MS, RETRY_MS};
 
 /// Where one watch stands.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub(super) struct Watched {
     pub watch: Option<u64>,
     /// Heard from since its link last came back: what its view says holds now (a shell's status is read only then).
@@ -26,14 +26,16 @@ pub(super) enum Event {
     Answered,
     /// Its answer came: refused or timed out. A thread waits [`RETRY_MS`] from now; a shell from when it asked.
     Refused { at: i64, wait: bool },
-    /// The computer watched pushed to it; `read` when the item could be read.
-    Pushed { read: bool },
+    /// Something came on it, read or not: a sign of life (a thread's push, before it is read).
+    Heard,
+    /// An item came on it and was read: what its view says holds now (a shell's push).
+    Read,
     /// The computer watched ended it (restarted, or let it go): asked again at once.
     Ended { at: i64 },
     /// Its link dropped.
     Down,
-    /// Its link came back.
-    Back { at: i64 },
+    /// Its link came back. `waiting`: its watch still waits for its answer, so there is nothing to say again.
+    Back { at: i64, waiting: bool },
     /// A pass at `at` while it waits for a sign of life.
     Probe { at: i64 },
     /// It is watched no more here (its computer left the circle).
@@ -55,9 +57,9 @@ pub(super) enum Effect {
     Lost,
 }
 
-/// [`Watched`]'s one transition. `asked` says whether its watch still waits for its answer.
-pub(super) fn step(w: &Watched, event: Event, asked: bool) -> (Watched, Vec<Effect>) {
-    let mut n = w.clone();
+/// [`Watched`]'s one transition.
+pub(super) fn step(w: &Watched, event: Event) -> (Watched, Vec<Effect>) {
+    let mut n = *w;
     let mut fx = Vec::new();
     match event {
         Event::Tick { at } => {
@@ -78,11 +80,10 @@ pub(super) fn step(w: &Watched, event: Event, asked: bool) -> (Watched, Vec<Effe
                 n.retry_at = at + RETRY_MS;
             }
         }
-        Event::Pushed { read } => {
-            if read {
-                n.up = true;
-                n.probe = None;
-            }
+        Event::Heard => n.probe = None,
+        Event::Read => {
+            n.up = true;
+            n.probe = None;
         }
         Event::Ended { at } => {
             n.watch = None;
@@ -93,10 +94,10 @@ pub(super) fn step(w: &Watched, event: Event, asked: bool) -> (Watched, Vec<Effe
             n.up = false;
             n.probe = None;
         }
-        Event::Back { at } => {
+        Event::Back { at, waiting } => {
             n.retry_at = 0;
             n.probe = Some(at + PROBE_MS);
-            if let Some(id) = n.watch.filter(|_| !asked) {
+            if let Some(id) = n.watch.filter(|_| !waiting) {
                 fx.push(Effect::Resend(id));
             }
         }
@@ -121,8 +122,8 @@ pub(super) fn step(w: &Watched, event: Event, asked: bool) -> (Watched, Vec<Effe
 }
 
 /// [`step`] in place: the watch moves on and the effects come back.
-pub(super) fn go(w: &mut Watched, event: Event, asked: bool) -> Vec<Effect> {
-    let (next, fx) = step(w, event, asked);
+pub(super) fn go(w: &mut Watched, event: Event) -> Vec<Effect> {
+    let (next, fx) = step(w, event);
     *w = next;
     fx
 }

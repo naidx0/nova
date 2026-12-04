@@ -696,7 +696,7 @@ impl Viewing {
         self.restatus |= gone;
         changed |= gone;
         for o in (self.threads.values_mut()).filter(|o| !circle.contains(&o.owner)) {
-            for fx in go(&mut o.w, WatchEvent::Close, false) {
+            for fx in go(&mut o.w, WatchEvent::Close) {
                 if let WatchEffect::Unwatch(id) = fx {
                     ep.unwatch(t, id);
                 }
@@ -705,9 +705,9 @@ impl Viewing {
         }
         for k in circle {
             let sh = self.shells.entry(*k).or_default();
-            if go(&mut sh.w, WatchEvent::Tick { at }, false).contains(&WatchEffect::Ask) {
+            if go(&mut sh.w, WatchEvent::Tick { at }).contains(&WatchEffect::Ask) {
                 if let Ok(id) = ep.watch(t, *k, SHELL_WATCH, json!({})) {
-                    go(&mut sh.w, WatchEvent::Asked { id }, true);
+                    go(&mut sh.w, WatchEvent::Asked { id });
                     self.starting.push(id);
                 }
             }
@@ -716,10 +716,10 @@ impl Viewing {
             if !circle.contains(&o.owner) {
                 continue;
             }
-            if go(&mut o.w, WatchEvent::Tick { at }, false).contains(&WatchEffect::Ask) {
+            if go(&mut o.w, WatchEvent::Tick { at }).contains(&WatchEffect::Ask) {
                 let args = json!({ "thread": o.uid, "after": o.after });
                 if let Ok(id) = ep.watch(t, o.owner, THREAD_WATCH, args) {
-                    go(&mut o.w, WatchEvent::Asked { id }, true);
+                    go(&mut o.w, WatchEvent::Asked { id });
                     self.starting.push(id);
                 }
             }
@@ -741,8 +741,8 @@ impl Viewing {
             .iter_mut()
             .filter(|(key, _)| k.is_none_or(|k| **key == k))
         {
-            let held = sh.w.watch.is_some_and(|id| asked.contains(&id));
-            for fx in go(&mut sh.w, WatchEvent::Back { at }, held) {
+            let waiting = sh.w.watch.is_some_and(|id| asked.contains(&id));
+            for fx in go(&mut sh.w, WatchEvent::Back { at, waiting }) {
                 if let WatchEffect::Resend(id) = fx {
                     let mut c = sh.view.cursor();
                     c.resend = true;
@@ -755,8 +755,8 @@ impl Viewing {
             .values_mut()
             .filter(|o| k.is_none_or(|k| o.owner == k))
         {
-            let held = o.w.watch.is_some_and(|id| asked.contains(&id));
-            let resend = go(&mut o.w, WatchEvent::Back { at }, held);
+            let waiting = o.w.watch.is_some_and(|id| asked.contains(&id));
+            let resend = go(&mut o.w, WatchEvent::Back { at, waiting });
             let Some(WatchEffect::Resend(id)) = resend.first().copied() else {
                 continue;
             };
@@ -789,10 +789,10 @@ impl Viewing {
             .iter_mut()
             .filter(|(key, _)| k.is_none_or(|k| **key == k))
         {
-            go(&mut sh.w, WatchEvent::Down, false);
+            go(&mut sh.w, WatchEvent::Down);
         }
         for o in (self.threads.values_mut()).filter(|o| k.is_none_or(|k| o.owner == k)) {
-            go(&mut o.w, WatchEvent::Down, false);
+            go(&mut o.w, WatchEvent::Down);
         }
     }
 
@@ -801,7 +801,7 @@ impl Viewing {
     fn unheard(&mut self, ep: &mut Endpoint, t: &mut dyn Transport, at: i64) -> bool {
         let mut changed = false;
         for sh in self.shells.values_mut() {
-            for fx in go(&mut sh.w, WatchEvent::Probe { at }, false) {
+            for fx in go(&mut sh.w, WatchEvent::Probe { at }) {
                 match fx {
                     WatchEffect::Unwatch(id) => ep.unwatch(t, id),
                     WatchEffect::Lost => self.restatus = true,
@@ -810,7 +810,7 @@ impl Viewing {
             }
         }
         for o in self.threads.values_mut() {
-            for fx in go(&mut o.w, WatchEvent::Probe { at }, false) {
+            for fx in go(&mut o.w, WatchEvent::Probe { at }) {
                 match fx {
                     WatchEffect::Unwatch(id) => ep.unwatch(t, id),
                     WatchEffect::Lost => changed |= o.drop_live(),
@@ -880,13 +880,13 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
             host.threads.clear();
             // What each shell said holds no more: a computer not reached on the new network reads off.
             for sh in view.shells.values_mut() {
-                go(&mut sh.w, WatchEvent::Restart, false);
+                go(&mut sh.w, WatchEvent::Restart);
             }
             view.restatus = true;
             // What open threads showed live ends on screen: a watch that starts again never carries a run that ended
             // meanwhile, and joins one still going from the run so far.
             for o in view.threads.values_mut() {
-                go(&mut o.w, WatchEvent::Restart, false);
+                go(&mut o.w, WatchEvent::Restart);
                 o.drop_live();
             }
             view.starting.clear();
@@ -1205,10 +1205,10 @@ fn view_started(
     at: i64,
 ) -> bool {
     if let Some((_, sh)) = view.shells.iter_mut().find(|(_, s)| s.w.watch == Some(id)) {
-        // An answer is a sign of life, whatever it says.
+        // An answer is a sign of life, whatever it says: either arm ends the probe.
         return match a {
             Answer::Value(v) => {
-                go(&mut sh.w, WatchEvent::Answered, false);
+                go(&mut sh.w, WatchEvent::Answered);
                 let item: ShellItem = serde_json::from_value(v).unwrap_or_default();
                 // Where a watch starts replaces what an earlier one held (kept till now, so a computer away reads off):
                 // the computer watched numbers the items of each watch from the start.
@@ -1219,7 +1219,7 @@ fn view_started(
                 true
             }
             _ => {
-                go(&mut sh.w, WatchEvent::Refused { at, wait: false }, false);
+                go(&mut sh.w, WatchEvent::Refused { at, wait: false });
                 false
             }
         };
@@ -1227,7 +1227,7 @@ fn view_started(
     if let Some(o) = view.threads.values_mut().find(|o| o.w.watch == Some(id)) {
         match a {
             Answer::Value(v) => {
-                go(&mut o.w, WatchEvent::Answered, false);
+                go(&mut o.w, WatchEvent::Answered);
                 let page: envapi::EnvMessages =
                     serde_json::from_value(v).unwrap_or(envapi::EnvMessages {
                         messages: vec![],
@@ -1240,7 +1240,7 @@ fn view_started(
                     .collect();
             }
             _ => {
-                go(&mut o.w, WatchEvent::Refused { at, wait: true }, false);
+                go(&mut o.w, WatchEvent::Refused { at, wait: true });
             }
         }
     }
@@ -1305,14 +1305,14 @@ fn note(
                 };
                 let folded = sh.view.accept(item) == Folded::Changed;
                 view.restatus |= folded || !sh.w.up;
-                go(&mut sh.w, WatchEvent::Pushed { read: true }, false);
+                go(&mut sh.w, WatchEvent::Read);
                 let _ = ep.ack(t, id, sh.view.cursor());
                 return folded;
             }
             let Some(o) = view.threads.values_mut().find(|o| o.w.watch == Some(id)) else {
                 return false;
             };
-            go(&mut o.w, WatchEvent::Pushed { read: true }, false);
+            go(&mut o.w, WatchEvent::Heard);
             let Ok(item) = serde_json::from_value::<ThreadItem>(item) else {
                 return false;
             };
@@ -1336,13 +1336,13 @@ fn note(
         }
         Note::Ended { id } => {
             for sh in view.shells.values_mut().filter(|s| s.w.watch == Some(id)) {
-                go(&mut sh.w, WatchEvent::Ended { at }, false);
+                go(&mut sh.w, WatchEvent::Ended { at });
             }
             // A thread's watch ended (the computer watched restarted, or let it go): what it showed live ends on
             // screen, and the watch starts again.
             let mut changed = false;
             for o in view.threads.values_mut().filter(|o| o.w.watch == Some(id)) {
-                go(&mut o.w, WatchEvent::Ended { at }, false);
+                go(&mut o.w, WatchEvent::Ended { at });
                 changed |= o.drop_live();
             }
             changed
