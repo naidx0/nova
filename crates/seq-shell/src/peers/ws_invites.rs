@@ -70,10 +70,13 @@ pub(crate) struct In {
     ended: Option<WsWhy>,
 }
 
-/// An id that shows nothing if it comes again, until the invite it named would have expired.
+/// An id that shows nothing if it comes again from the friend it names, until the invite it named would have expired.
+/// One saved before the friend was kept (`from` none) holds for anyone.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Closed {
     id: String,
+    #[serde(default)]
+    from: Option<KeyId>,
     until: i64,
 }
 
@@ -95,19 +98,24 @@ pub(crate) struct WsBook {
 const UNREAD: &str = "the saved workspace invites do not read, so nothing is saved over them";
 
 impl WsBook {
-    fn is_closed(&self, id: &str) -> bool {
-        self.closed.iter().any(|c| c.id == id)
+    fn is_closed(&self, id: &str, from: KeyId) -> bool {
+        (self.closed.iter()).any(|c| c.id == id && c.from.is_none_or(|f| f == from))
     }
 
-    fn close_id(&mut self, id: &str, until: i64) {
-        if self.is_closed(id) {
+    /// Closes `id` for invites from `from`. Each friend keeps at most [`MAX_CLOSED`]: one friend's closes push out
+    /// only that friend's oldest.
+    fn close_id(&mut self, id: &str, from: KeyId, until: i64) {
+        if self.is_closed(id, from) {
             return;
         }
-        if self.closed.len() >= MAX_CLOSED {
-            self.closed.remove(0);
+        let theirs = |c: &Closed| c.from == Some(from);
+        if self.closed.iter().filter(|c| theirs(c)).count() >= MAX_CLOSED {
+            if let Some(n) = self.closed.iter().position(theirs) {
+                self.closed.remove(n);
+            }
         }
-        let id = id.into();
-        self.closed.push(Closed { id, until });
+        let (id, from) = (id.into(), Some(from));
+        self.closed.push(Closed { id, from, until });
     }
 
     fn close_inc(&mut self, gone: impl Fn(&In) -> bool) -> bool {
@@ -115,14 +123,14 @@ impl WsBook {
             std::mem::take(&mut self.inc).into_iter().partition(gone);
         self.inc = kept;
         for i in &gone {
-            self.close_id(&i.invite.id, i.invite.expires_at);
+            self.close_id(&i.invite.id, i.from, i.invite.expires_at);
         }
         !gone.is_empty()
     }
 
     /// The invitee side: a checked invite from a friend. True when it is kept here (new or again), so `seen` is owed.
     pub(crate) fn take_invite(&mut self, from: KeyId, invite: WsInvite) -> bool {
-        if self.is_closed(&invite.id) {
+        if self.is_closed(&invite.id, from) {
             return false;
         }
         if let Some(i) = self.inc.iter().find(|i| i.invite.id == invite.id) {
@@ -215,7 +223,7 @@ impl WsBook {
     pub(crate) fn on_closed(&mut self, from: KeyId, c: &WsClosed, now: i64) -> bool {
         let mine = |i: &In| i.invite.id == c.id && i.from == from;
         let Some(i) = self.inc.iter_mut().find(|i| mine(i)) else {
-            self.close_id(&c.id, now.saturating_add(WS_INVITE_TTL_MS));
+            self.close_id(&c.id, from, now.saturating_add(WS_INVITE_TTL_MS));
             return false;
         };
         if i.ended.is_some() {
@@ -225,7 +233,7 @@ impl WsBook {
         if i.accept.is_some() && c.why != WsWhy::Declined {
             (i.accept, i.ended) = (None, Some(c.why));
             let until = i.invite.expires_at;
-            self.close_id(&c.id, until);
+            self.close_id(&c.id, from, until);
             return true;
         }
         self.close_inc(mine)
@@ -709,6 +717,54 @@ mod tests {
         assert!(!b.take_invite(ana.key(), other));
         assert_eq!((b.inc.len(), b.inc[0].invite.name.as_str()), (1, "Studio"));
         assert_eq!(b.refused, 1, "counted");
+    }
+
+    fn closed(id: &str) -> WsClosed {
+        WsClosed {
+            id: id.into(),
+            why: WsWhy::Withdrawn,
+            at: 5,
+        }
+    }
+
+    /// A close that comes before its invite counts only for an invite from the same friend: a third friend's close
+    /// does not hide Ana's invite. The control: Ana's own close before her invite hides it.
+    #[test]
+    fn a_close_before_its_invite_counts_only_from_the_invites_sender() {
+        let (ana, bo, cy) = (who(1), who(2), who(3));
+        let mut b = WsBook::default();
+        b.on_closed(cy.key(), &closed(ID), 5);
+        assert!(
+            b.take_invite(ana.key(), invite(ID, &bo)),
+            "a third friend's close hides nothing"
+        );
+        let mut b = WsBook::default();
+        b.on_closed(ana.key(), &closed(ID), 5);
+        assert!(
+            !b.take_invite(ana.key(), invite(ID, &bo)),
+            "the host's own close does"
+        );
+    }
+
+    /// One friend's made-up closes cannot push another friend's closed ids out. The control: past the bound, that
+    /// friend's own oldest id does go.
+    #[test]
+    fn one_friends_closes_cannot_evict_another_friends_closed_ids() {
+        let (ana, bo, cy) = (who(1), who(2), who(3));
+        let mut b = WsBook::default();
+        b.on_closed(ana.key(), &closed(ID), 5);
+        for n in 0..=MAX_CLOSED {
+            b.on_closed(cy.key(), &closed(&format!("{n:032x}")), 5);
+        }
+        assert!(
+            !b.take_invite(ana.key(), invite(ID, &bo)),
+            "Ana's closed id is still closed"
+        );
+        let oldest = format!("{:032x}", 0);
+        assert!(
+            b.take_invite(cy.key(), invite(&oldest, &bo)),
+            "Cy's own oldest went"
+        );
     }
 
     /// Ana's book with one invite to Bo, sent and not yet answered.
