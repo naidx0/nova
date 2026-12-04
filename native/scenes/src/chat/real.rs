@@ -2310,8 +2310,7 @@ pub fn group_for_thread(api: &Api, id: i64) -> Option<crate::real::Group> {
 }
 
 /// The sticky model a new thread starts on (after T3 Code's sticky composer model): the default set in Settings, else
-/// the one picked last, while a connected provider still lists it, else the lead Pilot's (the first Pilot whose provider is added), else the first
-/// connected provider's first model.
+/// the one picked last, while a connected provider still lists it, else the first connected provider's first model.
 pub const NEW_MODEL_KEY: &str = "new_thread.model";
 /// The level the kept pick was made at (a level id; empty for none): New starts its box and its picker on both.
 pub const NEW_EFFORT_KEY: &str = "new_thread.effort";
@@ -2320,37 +2319,27 @@ pub fn new_thread_model(api: &Api) -> Option<(String, String)> {
     new_thread_choice(api).map(|(a, m, _)| (a, m))
 }
 
-/// The agent, model and level a new thread starts on.
+/// The agent, model and level a new thread starts on, from the default-model order (`default_model`): the default set
+/// in Settings for the workspace New opens in (where a thread made from it lands), then the pick kept in New, each while an added provider lists it, then the first added provider's first
+/// listed model. The kept pick's level goes with the model it was kept for; any other start has none (the box then runs
+/// the model's recommended one).
 fn new_thread_choice(api: &Api) -> Option<(String, String, Option<String>)> {
+    use nova_data::sequence_core::groupchat::{default_model, settings_model_in, MemberModel, ModelAsk, Pinned};
     let reg = Api::list_models();
     // Only a provider the person added, never one the registry happens to list first. With none
     // added there is no model to start on (`None`): the box says the way on and a send starts nothing.
     let added: Vec<String> = api.accounts_list().unwrap_or_default().into_iter().filter(|p| !p.accounts.is_empty()).map(|p| p.provider).collect();
-    let listed = |a: &str, m: &str| reg.provider(a).filter(|_| added.iter().any(|x| x == a)).and_then(|p| p.models.iter().find(|x| x.id == m));
-    // A level the model still offers, else none (the box then runs the model's recommended one).
-    let level = |a: &str, m: &str, e: Option<String>| e.filter(|e| listed(a, m).is_some_and(|x| x.efforts.contains(e)));
     let kept = ui_read(api, |s| s.kv(NEW_MODEL_KEY).ok().flatten());
-    let kept = kept.and_then(|v| v.split_once('/').map(|(a, m)| (a.to_string(), m.to_string())));
-    let kept_level = || ui_read(api, |s| s.kv(NEW_EFFORT_KEY).ok().flatten());
-    // The default the person set in Settings leads; the kept pick's level goes with it when it is the same model.
-    let set = ui_read(api, |s| s.app_settings(None).ok()).and_then(|a| {
-        let d = &a.values["default_model"];
-        Some((d["provider"].as_str()?.to_string(), d["model"].as_str()?.to_string()))
-    });
-    if let Some((a, m)) = set.filter(|(a, m)| listed(a, m).is_some()) {
-        let e = level(&a, &m, kept_level().filter(|_| kept.as_ref() == Some(&(a.clone(), m.clone()))));
-        return Some((a, m, e));
-    }
-    if let Some((a, m)) = kept.filter(|(a, m)| listed(a, m).is_some()) {
-        let e = level(&a, &m, kept_level());
-        return Some((a, m, e));
-    }
-    let pilot = api.teammates_list(None).unwrap_or_default().into_iter().find_map(|t| t.model.clone().filter(|m| listed(&t.agent, m).is_some()).map(|m| (t.agent.clone(), m, t.effort.clone())));
-    if let Some((a, m, e)) = pilot {
-        let e = level(&a, &m, e);
-        return Some((a, m, e));
-    }
-    added.iter().find_map(|a| reg.provider(a).and_then(|p| p.models.first()).map(|m| (a.clone(), m.id.clone(), None)))
+    let kept = kept.and_then(|v| v.split_once('/').map(|(a, m)| (a.to_string(), MemberModel { model: m.to_string(), effort: None })));
+    let workspace = crate::pages::foundations::workspace::current_id(api);
+    let settings = ui_read(api, |s| settings_model_in(s, workspace.as_deref()));
+    let ask = ModelAsk { agent: None, pinned: Pinned::None, pilot: None, settings, kept: kept.clone(), added: &added, shown: true };
+    let (a, m) = default_model(&ask, &reg)?;
+    let level = ui_read(api, |s| s.kv(NEW_EFFORT_KEY).ok().flatten());
+    let same = kept.is_some_and(|(ka, km)| ka == a && km.model == m.model);
+    let listed = reg.provider(&a).and_then(|p| p.model(&m.model));
+    let e = level.filter(|e| same && listed.is_some_and(|x| x.efforts.contains(e)));
+    Some((a, m.model, e))
 }
 
 /// A test's person has added a provider, so New has an agent to start on (a program that is only found on the
@@ -2361,7 +2350,7 @@ pub(crate) fn add_test_provider(cx: &gpui::App) {
     api.accounts_add("claude", "Work", nova_data::seq_shell::accounts::NewAccount::CliSignIn).expect("an added provider");
 }
 
-/// The level a new thread on `agent`'s `model` starts at: the kept pick's, or the lead Pilot's.
+/// The level a new thread on `agent`'s `model` starts at: the kept pick's, when that is the model.
 pub fn new_thread_effort(api: &Api, agent: &str, model: &str) -> Option<String> {
     new_thread_choice(api).filter(|(a, m, _)| a == agent && m == model).and_then(|(_, _, e)| e)
 }
@@ -2923,6 +2912,27 @@ mod tests {
         assert_eq!(super::new_thread_effort(&api, "codex", "gpt-6-luna").as_deref(), Some("high"), "the kept level of the same model");
     }
 
+    /// New reads the default of the workspace it opens in: one that sets its own gives that model while Main holds
+    /// another, and one that sets none gives Main's.
+    #[gpui::test]
+    fn a_new_thread_starts_on_the_default_of_the_workspace_it_opens_in(cx: &mut gpui::TestAppContext) {
+        use crate::pages::foundations::workspace;
+        cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes("new-workspace-default"), cx));
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        new_on_claude_alone(&api);
+        let own = api.workspaces_create("Studio".into(), "me".into()).unwrap().id;
+        let bare = api.workspaces_create("Lab".into(), "me".into()).unwrap().id;
+        let set = |w: Option<&str>, m: &str| {
+            api.store.lock().unwrap().app_settings_set(w, &serde_json::json!({ "default_model": { "provider": "claude", "model": m } })).unwrap();
+        };
+        set(None, "opus");
+        set(Some(&own), "sonnet");
+        workspace::keep_current(&api, &own).unwrap();
+        assert_eq!(super::new_thread_model(&api), Some(("claude".to_string(), "sonnet".to_string())), "the workspace's own default");
+        workspace::keep_current(&api, &bare).unwrap();
+        assert_eq!(super::new_thread_model(&api), Some(("claude".to_string(), "opus".to_string())), "a workspace with none: Main's");
+    }
+
     /// The composer's picker read "Claude Code High" on a thread with no model of its own: a provider, not a model. It
     /// names the model the provider runs by default ("Opus 5.5"), without the "(default)" tail. Control: a thread's own
     /// model is named as before.
@@ -2963,6 +2973,32 @@ mod tests {
         assert_eq!(opened(&real), (label("opus"), Some("opus".into())), "control: the pick");
         api.store.lock().unwrap().turn_clear_model(id, "claude").unwrap();
         assert_eq!(opened(&real), (label("default"), Some("default".into())), "Agent default: the first listed");
+    }
+
+    /// The label and the model a thread sends follow the order's fallbacks together: Settings' default on another
+    /// provider leaves the agent's first listed model, and a Settings model the provider does not list is passed over
+    /// for it too. Control: Settings' default on this agent is named and sent.
+    #[gpui::test]
+    fn a_threads_label_and_sent_model_fall_back_together(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes("c1b-fallback"), cx));
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let id = api.store.lock().unwrap().create_thread("Fix the form", "claude", None).unwrap();
+        let real = super::Real(api.clone());
+        let set = |p: &str, m: &str| {
+            api.store.lock().unwrap().app_settings_set(None, &serde_json::json!({ "default_model": { "provider": p, "model": m } })).unwrap();
+        };
+        let opened = || {
+            let m = crate::chat::data::ChatSource::thread(&real, &format!("t{id}"));
+            (m.model.to_string(), m.real.and_then(|r| r.model))
+        };
+        let first = nova_data::Api::list_models().provider("claude").and_then(|p| p.models.first()).map(|m| m.id.clone()).expect("a first model");
+        let named = |m: &str| (real.model_label("claude", Some(m)).0.to_string(), Some(m.to_string()));
+        set("codex", "gpt-6-sol");
+        assert_eq!(opened(), named(&first), "another provider's default: the first listed");
+        set("claude", "claude-not-listed-1");
+        assert_eq!(opened(), named(&first), "a model the provider does not list: passed over");
+        set("claude", "sonnet");
+        assert_eq!(opened(), named("sonnet"), "control: this agent's default");
     }
 
     /// Only the person's own added provider, and every Pilot gone: the test owns its New.
@@ -3119,22 +3155,24 @@ mod tests {
         assert!(cx.debug_bounds("composer-new-model-access").is_none(), "Plan: no icon in the box");
     }
 
-    /// With no pick kept, New starts on the lead Pilot's model and level (the first Pilot's, while its provider is added),
-    /// not on the provider's first model; a kept pick still comes first.
+    /// Contract change (the default-model order agreed Dec 3): with no pick kept and no Settings default, New starts on
+    /// the first added provider's first listed model, the one its box names, and no longer on some Pilot's model (which
+    /// a New thread never runs as). A kept pick still comes first. Was a_new_thread_with_no_pick_kept_starts_on_the_pilots_model.
     #[gpui::test]
-    fn a_new_thread_with_no_pick_kept_starts_on_the_pilots_model(cx: &mut gpui::TestAppContext) {
+    fn a_new_thread_with_no_pick_kept_starts_on_the_first_listed_model_not_a_pilots(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes("new-pilot-default"), cx));
         let api = cx.update(|cx| nova_data::api(cx).unwrap());
         new_on_claude_alone(&api);
         let (_, model, level) = second_model_and_level(&api);
         let draft = nova_data::sequence_core::teammates::Draft { name: "Lead".into(), agent: "claude".into(), model: Some(model.clone()), effort: Some(level.clone()), ..Default::default() };
         api.teammate_save(draft, None, None).expect("a Pilot");
-        assert_eq!(super::new_thread_model(&api), Some(("claude".to_string(), model.clone())), "the Pilot's model");
-        assert_eq!(super::new_thread_effort(&api, "claude", &model).as_deref(), Some(level.as_str()), "at the Pilot's level");
         let reg = nova_data::Api::list_models();
         let first = reg.provider("claude").unwrap().models.first().unwrap().id.clone();
-        super::keep_new_thread_model(&api, "claude", &first, None);
-        assert_eq!(super::new_thread_model(&api), Some(("claude".to_string(), first)), "a kept pick comes first");
+        assert_eq!(super::new_thread_model(&api), Some(("claude".to_string(), first.clone())), "the first listed, not the Pilot's");
+        assert_eq!(super::new_thread_effort(&api, "claude", &model), None, "nothing at the Pilot's level");
+        super::keep_new_thread_model(&api, "claude", &model, Some(&level));
+        assert_eq!(super::new_thread_model(&api), Some(("claude".to_string(), model.clone())), "a kept pick comes first");
+        assert_eq!(super::new_thread_effort(&api, "claude", &model).as_deref(), Some(level.as_str()), "at its kept level");
     }
 
     /// Text streams as smoothly as it can: a long live reply streams into rows of at most a paragraph past

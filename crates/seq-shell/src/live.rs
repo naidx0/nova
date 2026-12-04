@@ -7433,12 +7433,26 @@ impl Harness for AppHarness {
         {
             true => {
                 let agent = task.agent.trim().to_string();
-                let settings = sequence_core::router::load(&live.data.join("agent-settings.json"));
-                let app = {
+                // The default-model order a room's member starts on: Settings' default for this agent (the lead's
+                // workspace's, else Main's), else the card asks; no label shows a handoff's model before it runs.
+                let settings = {
                     let s = live.store.lock().unwrap();
-                    s.app_settings(None).map(|a| a.values).unwrap_or_default()
+                    sequence_core::groupchat::settings_model(&s, Some(ask_in))
                 };
-                let m = match sequence_core::groupchat::pick_model(None, &app, &settings, &agent) {
+                let ask = sequence_core::groupchat::ModelAsk {
+                    agent: Some(&agent),
+                    pinned: sequence_core::groupchat::Pinned::None,
+                    pilot: None,
+                    settings,
+                    kept: None,
+                    added: &[],
+                    shown: false,
+                };
+                let found = sequence_core::groupchat::default_model(
+                    &ask,
+                    sequence_core::providers::registry(),
+                );
+                let m = match found.map(|(_, m)| m) {
                     Some(m) => m,
                     None => {
                         let names: Vec<String> = sequence_core::providers::registry()

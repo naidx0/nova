@@ -4,7 +4,7 @@
 //! T3 Tools Inc.). The logic is theirs, the look is ours (BRAND.md): open rows on hairlines, no boxed cards.
 //!
 //! Every row is a setting the engine already honours: `default_model` and `permission` in the app settings (new chats
-//! start on them, `groupchat::default_member_model`, `turn::mode`), `archive_idle_minutes` in `agent-settings.json`
+//! start on them, `groupchat::default_model`, `turn::mode`), `archive_idle_minutes` in `agent-settings.json`
 //! (`routines::start_idle_archive`), and each thread's `archived` flag (`Api::thread_set_archived`).
 
 use gpui::prelude::FluentBuilder;

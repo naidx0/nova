@@ -1535,45 +1535,6 @@ pub fn named_model(agent: &str, text: &str) -> Option<MemberModel> {
     })
 }
 
-/// The model a plain agent starts on when nothing picked one: Settings' default model when it is this agent's, else a
-/// cell the person set for this agent in the agent table. `None`: a card asks which model and effort.
-pub fn default_member_model(
-    app: &serde_json::Value,
-    agent_settings: &crate::router::AgentSettings,
-    agent: &str,
-) -> Option<MemberModel> {
-    let d = &app["default_model"];
-    if d["provider"].as_str() == Some(agent) {
-        if let Some(model) = d["model"].as_str() {
-            return Some(MemberModel {
-                model: model.into(),
-                effort: None,
-            });
-        }
-    }
-    agent_settings
-        .table
-        .values()
-        .flat_map(|row| row.values())
-        .find(|t| t.provider == agent)
-        .map(|t| MemberModel {
-            model: t.model.clone(),
-            effort: t.effort.clone(),
-        })
-}
-
-/// The model an agent starts on, the one function a room's member and a handed-off coding thread share: the model the
-/// caller named, else the person's default for that agent ([`default_member_model`]). `None`: a card asks which model
-/// and effort.
-pub fn pick_model(
-    named: Option<MemberModel>,
-    app: &serde_json::Value,
-    agent_settings: &crate::router::AgentSettings,
-    agent: &str,
-) -> Option<MemberModel> {
-    named.or_else(|| default_member_model(app, agent_settings, agent))
-}
-
 /// What a thread or a member pins: nothing, a model, or the person's "Agent default" (the agent's first listed model,
 /// which never falls through to a Pilot's or Settings' model).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1656,7 +1617,12 @@ pub fn default_model(
 /// Settings' default model as `(provider, model)`: thread `thread`'s workspace's when it sets one, else Main's.
 pub fn settings_model(s: &Store, thread: Option<i64>) -> Option<(String, MemberModel)> {
     let workspace = thread.and_then(|t| s.thread_workspace(t).ok().flatten());
-    let app = (s.app_settings(workspace.as_deref()))
+    settings_model_in(s, workspace.as_deref())
+}
+
+/// Settings' default model as `(provider, model)`: `workspace`'s when it sets one, else Main's.
+pub fn settings_model_in(s: &Store, workspace: Option<&str>) -> Option<(String, MemberModel)> {
+    let app = (s.app_settings(workspace))
         .or_else(|_| s.app_settings(None))
         .ok()?;
     let d = &app.values["default_model"];
@@ -4652,62 +4618,51 @@ Signup form shipped; copy review open."
         assert!(prompt.contains("Do not guess the project"), "{prompt}");
     }
 
-    /// A provider asks which model to run on when it is called. A handed-off coding
-    /// thread and a room's member start on the same pick: the model named, else the person's default for that agent,
-    /// else none, and the card asks.
+    /// A provider asks which model to run on when it is called. A handed-off coding thread and a room's member start on
+    /// the same order (`default_model` with no label shown): the model named, else the person's Settings default for that
+    /// agent, else none, and the card asks. Rewritten from `pick_model` and `default_member_model` (the default-model
+    /// order agreed Dec 3): a cell of the router's table is no longer a default, so the card asks there too; the room
+    /// test `a_rooms_members_start_on_the_named_then_the_pilots_then_settings_then_the_card` pins that.
     #[test]
     fn the_model_named_wins_then_the_persons_default_then_the_card_asks() {
-        let none = crate::router::AgentSettings::default();
-        let app =
-            serde_json::json!({ "default_model": { "provider": "codex", "model": "gpt-6-sol" } });
+        let reg = crate::providers::builtin_registry();
+        let ask = |agent, named: Option<MemberModel>, settings: Option<(&str, &str)>| {
+            let a = ModelAsk {
+                agent: Some(agent),
+                pinned: named.map_or(Pinned::None, Pinned::Model),
+                pilot: None,
+                settings: settings.map(|(p, m)| {
+                    let m = MemberModel {
+                        model: m.into(),
+                        effort: None,
+                    };
+                    (p.to_string(), m)
+                }),
+                kept: None,
+                added: &[],
+                shown: false,
+            };
+            default_model(&a, &reg).map(|(_, m)| m)
+        };
         let named = MemberModel {
             model: "gpt-6-luna".into(),
             effort: Some("high".into()),
         };
+        let codex = Some(("codex", "gpt-6-sol"));
+        assert_eq!(ask("codex", Some(named.clone()), codex), Some(named));
         assert_eq!(
-            pick_model(Some(named.clone()), &app, &none, "codex"),
-            Some(named)
-        );
-        assert_eq!(
-            pick_model(None, &app, &none, "codex").map(|m| m.model),
+            ask("codex", None, codex).map(|m| m.model),
             Some("gpt-6-sol".into())
         );
         assert_eq!(
-            pick_model(None, &app, &none, "claude"),
-            None,
-            "the card asks"
-        );
-    }
-
-    #[test]
-    fn the_default_model_comes_from_settings_for_that_agent_only() {
-        let none = crate::router::AgentSettings::default();
-        let app =
-            serde_json::json!({ "default_model": { "provider": "claude", "model": "sonnet" } });
-        assert_eq!(
-            default_member_model(&app, &none, "claude").map(|m| m.model),
-            Some("sonnet".into())
-        );
-        assert_eq!(
-            default_member_model(&app, &none, "codex"),
+            ask("claude", None, codex),
             None,
             "Settings names another agent: the card asks"
         );
-        let mut table = crate::router::AgentSettings::default();
-        let cell = crate::router::Target {
-            provider: "codex".into(),
-            model: "gpt-6-sol".into(),
-            effort: Some("high".into()),
-        };
-        table
-            .table
-            .entry(Default::default())
-            .or_default()
-            .insert(crate::router::TaskClass::Basic, cell);
-        let m = default_member_model(&serde_json::Value::Null, &table, "codex").unwrap();
         assert_eq!(
-            (m.model.as_str(), m.effort.as_deref()),
-            ("gpt-6-sol", Some("high"))
+            ask("claude", None, None),
+            None,
+            "nothing set: the card asks"
         );
     }
 
@@ -4906,5 +4861,54 @@ Signup form shipped; copy review open."
         assert_eq!(level(Some("high")).as_deref(), Some("high"));
         assert_eq!(level(Some("turbo")), rec, "a level it does not list");
         assert_eq!(level(None), rec);
+    }
+
+    /// Settings' default as a run reads it: a thread in a workspace that sets its own reads the workspace's, one in a
+    /// workspace that sets none inherits Main's, and a thread in no workspace reads Main's. Settings keeps no level with
+    /// it (only `provider` and `model` are taken), so its level is none and the model's recommended one runs.
+    #[test]
+    fn settings_model_reads_the_threads_workspace_then_main() {
+        let s = Store::memory_db().unwrap();
+        let set = |w: Option<&str>, p: &str, m: &str| {
+            let v = serde_json::json!({ "default_model": { "provider": p, "model": m } });
+            s.app_settings_set(w, &v).unwrap();
+        };
+        let own = s.create_workspace("Studio", "me").unwrap().id;
+        let bare = s.create_workspace("Lab", "me").unwrap().id;
+        set(None, "claude", "sonnet");
+        set(Some(&own), "codex", "gpt-6-sol");
+        let thread = |w: Option<&str>| {
+            let t = s.create_thread("T", "claude", None).unwrap();
+            if let Some(w) = w {
+                s.set_thread_workspace(t, w).unwrap();
+            }
+            t
+        };
+        let read = |t: i64| settings_model(&s, Some(t)).map(|(p, m)| (p, m.model, m.effort));
+        let is = |p: &str, m: &str| Some((p.to_string(), m.to_string(), None));
+        assert_eq!(
+            read(thread(Some(&own))),
+            is("codex", "gpt-6-sol"),
+            "the workspace's own"
+        );
+        assert_eq!(
+            read(thread(Some(&bare))),
+            is("claude", "sonnet"),
+            "a workspace with none: Main's"
+        );
+        let main = s.create_thread("T", "claude", None).unwrap();
+        assert_eq!(
+            s.thread_workspace(main)
+                .unwrap()
+                .as_deref()
+                .filter(|w| *w == own || *w == bare),
+            None
+        );
+        assert_eq!(read(main), is("claude", "sonnet"), "Main's");
+        let with_level = serde_json::json!({ "default_model": { "provider": "claude", "model": "opus", "effort": "high" } });
+        assert!(
+            s.app_settings_set(None, &with_level).is_err(),
+            "Settings keeps no level with its default"
+        );
     }
 }
