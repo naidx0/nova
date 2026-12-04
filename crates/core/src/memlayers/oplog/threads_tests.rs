@@ -270,6 +270,143 @@ fn a_channel_and_its_side_thread_arrive_as_a_channel_and_a_side_thread() {
     assert_eq!(bodies(&mac, ch_m), ["hi"]);
 }
 
+/// The parent each thread has on `s`, and its workspace there, by title.
+fn tree(s: &Store, titles: &[&str]) -> Vec<(String, Option<String>, String)> {
+    titles
+        .iter()
+        .map(|t| {
+            let id = titled(s, t);
+            let parent: Option<String> = s
+                .conn
+                .query_row(
+                    "SELECT up.title FROM threads t JOIN threads up ON up.id=t.parent_id WHERE t.id=?1",
+                    [id],
+                    |r| r.get(0),
+                )
+                .ok();
+            (t.to_string(), parent, s.thread_workspace(id).unwrap().unwrap())
+        })
+        .collect()
+}
+
+/// A side or reply thread the Mac makes under the PC's chat is, on the PC, under that chat and in its workspace (Studio,
+/// which links the chat's folder), as one made on the PC is, whatever order its rows come in: the parent's op folded
+/// first, or after it (a side thread renamed once a reply was made under it, so its newest op is the newer). Through a
+/// rebuild too, and on a third computer that takes the Mac's ops before the PC's: the same parents, each in its parent's
+/// workspace. Control: under a chat in Personal it is in Personal, and a chat the Mac starts is in Personal.
+#[test]
+fn a_side_thread_from_another_computer_is_in_its_chats_workspace_in_any_order() {
+    use crate::workspaces::LinkKind;
+    let pc = Store::memory_db().unwrap();
+    let mac = Store::memory_db().unwrap();
+    let mac_dev = mac.mem_device().unwrap();
+    let studio = pc.create_workspace("Studio", "me").unwrap().id;
+    pc.workspace_link(&studio, "me", LinkKind::Project, "/site")
+        .unwrap();
+    let chat = pc
+        .create_thread_as("Site", "claude", None, "chat", Some("/site"))
+        .unwrap();
+    pc.create_thread("Errands", "claude", None).unwrap();
+    sync(&pc, &mac);
+    let (chat_m, home_m) = (titled(&mac, "Site"), titled(&mac, "Errands"));
+    let side = mac.create_thread("Side", "claude", Some(chat_m)).unwrap();
+    mac.create_thread("Reply", "claude", Some(side)).unwrap();
+    let late = mac.create_thread("Late", "claude", Some(chat_m)).unwrap();
+    mac.create_thread("Free", "claude", Some(home_m)).unwrap();
+    mac.create_thread("Mac chat", "claude", None).unwrap();
+    mac.mem_ops_since(&mac_dev, 0).unwrap();
+    mac.create_thread("Under late", "claude", Some(late))
+        .unwrap();
+    mac.mem_ops_since(&mac_dev, 0).unwrap();
+    mac.rename_thread(late, "Late, renamed").unwrap();
+    let third = Store::memory_db().unwrap();
+    sync(&mac, &third);
+    sync(&mac, &pc);
+    sync(&pc, &third);
+
+    let personal = pc.personal_workspace().unwrap();
+    let under = |parent: &str, ws: &str| (Some(parent.to_string()), ws.to_string());
+    let want = [
+        under("Site", &studio),
+        under("Side", &studio),
+        under("Site", &studio),
+        under("Late, renamed", &studio),
+        under("Errands", &personal),
+        (None, personal.clone()),
+    ];
+    let titles = [
+        "Side",
+        "Reply",
+        "Late, renamed",
+        "Under late",
+        "Free",
+        "Mac chat",
+    ];
+    let got = |s: &Store| {
+        tree(s, &titles)
+            .into_iter()
+            .map(|(_, p, w)| (p, w))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(got(&pc), want, "on the PC: {:?}", tree(&pc, &titles));
+    super::rebuild(&pc.conn).unwrap();
+    assert_eq!(got(&pc), want, "after a rebuild");
+    assert_eq!(chat, titled(&pc, "Site"));
+
+    let ws = |t: &str| third.thread_workspace(titled(&third, t)).unwrap().unwrap();
+    let parents: Vec<_> = tree(&third, &titles)
+        .into_iter()
+        .map(|(_, p, _)| p)
+        .collect();
+    let want_parents: Vec<_> = want.iter().map(|(p, _)| p.clone()).collect();
+    assert_eq!(
+        parents, want_parents,
+        "the third computer: the same parents"
+    );
+    for (t, parent) in titles.iter().zip(&want_parents) {
+        if let Some(p) = parent {
+            assert_eq!(ws(t), ws(p), "the third computer: {t} in {p}'s workspace");
+        }
+    }
+}
+
+/// A plain copy of a DM folds into the Pilot's DM with the side thread made under it: there the side thread is under
+/// the DM and in its workspace (Studio, which links the DM's folder on the Mac), not left where the copy was.
+#[test]
+fn a_side_thread_of_a_plain_copy_that_folds_into_a_dm_is_in_the_dms_workspace() {
+    use crate::workspaces::LinkKind;
+    let pc = Store::memory_db().unwrap();
+    let mac = Store::memory_db().unwrap();
+    for s in [&pc, &mac] {
+        s.put_teammate(&pilot("shipper", "Donny")).unwrap();
+    }
+    let studio = mac.create_workspace("Studio", "me").unwrap().id;
+    mac.workspace_link(&studio, "me", LinkKind::Project, "/ship")
+        .unwrap();
+    let dm = mac
+        .create_thread_as("Donny", "codex", None, "chat", Some("/ship"))
+        .unwrap();
+    mac.set_kv("teammate.shipper.dm", &dm.to_string()).unwrap();
+    mac.set_kv(&crate::teammates::dm_thread_key(dm), "shipper")
+        .unwrap();
+    let x = pc.create_thread("Donny", "codex", None).unwrap();
+    pc.add_message(x, "user", "text", "before the DM was known")
+        .unwrap();
+    pc.create_thread("Check the deploy", "codex", Some(x))
+        .unwrap();
+    sync(&pc, &mac);
+    pc.set_kv("teammate.shipper.dm", &x.to_string()).unwrap();
+    pc.set_kv(&crate::teammates::dm_thread_key(x), "shipper")
+        .unwrap();
+    pc.rename_thread(x, "Donny").unwrap();
+    sync(&pc, &mac);
+    assert_eq!(
+        tree(&mac, &["Check the deploy"]),
+        [("Check the deploy".into(), Some("Donny".into()), studio)]
+    );
+    assert_eq!(thread_count(&mac), 2, "the copy is gone");
+}
+
 /// A thread that took a message from another computer moves up the list there, as it does where it was written.
 #[test]
 fn a_thread_that_took_a_message_from_the_other_computer_is_newer_there() {

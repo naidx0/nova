@@ -72,8 +72,8 @@ A Pilot on Full access has no guardrails: the words under **Always ask before** 
 before** do not apply to it and are not shown for it, and what you saved there applies again once it leaves Full
 access. A team workspace's admin policy can still cap that workspace's runs (a personal workspace has none). A chat's
 side threads and reply threads stay in the workspace the chat was made in, and so do what they start, unless their own
-folder is one a workspace links; then they are in that workspace. A prompt
-from another person's computer or a friend's chat never runs with your full autonomy; it follows what you chose when
+folder is one a workspace links; then they are in that workspace. One made on another of your computers is in its
+chat's workspace on this one too. A prompt from another person's computer or a friend's chat never runs with your full autonomy; it follows what you chose when
 you added them. A Pilot's own question to you (which option to take, a plan waiting for your go-ahead, or a sign-in
 page it opened for you to sign in yourself) is a question, not a permission, and still waits for you.
 

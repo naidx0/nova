@@ -741,10 +741,14 @@ fn fold_into(c: &rusqlite::Connection, from: i64, into: i64) -> rusqlite::Result
         "UPDATE messages SET thread_id=?2 WHERE thread_id=?1",
         [from, into],
     )?;
-    c.execute(
-        "UPDATE threads SET parent_id=?2 WHERE parent_id=?1",
-        [from, into],
-    )?;
+    let kids: Vec<i64> = c
+        .prepare_cached("SELECT id FROM threads WHERE parent_id=?1")?
+        .query_map([from], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for kid in kids {
+        c.execute("UPDATE threads SET parent_id=?2 WHERE id=?1", [kid, into])?;
+        crate::workspaces::place_again(c, kid)?;
+    }
     c.execute(
         "DELETE FROM sync_uids WHERE kind='thread' AND local=?1",
         [from.to_string()],
@@ -996,19 +1000,26 @@ fn thread_fold(c: &rusqlite::Connection, uid: &str, body: &str) -> rusqlite::Res
             )?;
         }
     }
-    // A side thread keeps the parent it was made under; one not here yet leaves it a thread of its own.
-    if let Some(parent) = b
-        .parent
-        .as_deref()
-        .map(|p| mapped(c, p))
-        .transpose()?
-        .flatten()
-    {
-        if parent != id {
-            c.execute(
+    // A side thread keeps the parent it was made under, and is placed as one made under it is. A parent not made here
+    // yet whose state the log holds (its newest op folds later, being newer) is made from that first; one the log does
+    // not hold yet leaves it a thread of its own until a fold finds both (the parent's first op is the older, so it
+    // folds the log again).
+    if let Some(p) = b.parent.as_deref() {
+        let mut parent = mapped(c, p)?;
+        if parent.is_none() {
+            if let Some((body, ..)) = newest_thread(c, p)? {
+                thread_fold(c, p, &body)?;
+                parent = mapped(c, p)?;
+            }
+        }
+        if let Some(parent) = parent.filter(|&p| p != id) {
+            let set = c.execute(
                 "UPDATE threads SET parent_id=?2 WHERE id=?1 AND parent_id IS NULL",
                 [id, parent],
             )?;
+            if set > 0 {
+                crate::workspaces::place_again(c, id)?;
+            }
         }
     }
     c.execute("DELETE FROM sync_threads_dirty WHERE id=?1", [id])?;

@@ -85,6 +85,27 @@ fn follow_parents(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// Thread `id`, given its parent after it was made (a copy from another computer, a side thread moved under another
+/// chat), and every thread under it, placed as [`placed`] says, as if each were made now: a parent before its children.
+pub(crate) fn place_again(conn: &Connection, id: i64) -> rusqlite::Result<()> {
+    let put = format!(
+        "UPDATE threads SET workspace={} WHERE id=?1",
+        placed("threads.project", "threads.parent_id")
+    );
+    let (mut next, mut seen) = (vec![id], std::collections::HashSet::new());
+    while let Some(t) = next.pop() {
+        if !seen.insert(t) {
+            continue;
+        }
+        conn.prepare_cached(&put)?.execute([t])?;
+        let mut kids = conn.prepare_cached("SELECT id FROM threads WHERE parent_id=?1")?;
+        for k in kids.query_map([t], |r| r.get::<_, i64>(0))? {
+            next.push(k?);
+        }
+    }
+    Ok(())
+}
+
 /// On open, once: a store whose placing trigger predates a thread following its parent gets the new trigger, and the
 /// side and reply threads the old one put in Personal under a chat in another workspace move to that workspace
 /// ([`follow_parents`]). A store whose trigger reads the parent, or has none yet (the upgrade makes it), is left alone.
