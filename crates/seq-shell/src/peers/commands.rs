@@ -2822,4 +2822,42 @@ mod tests {
             "the turn's own pick, as it is"
         );
     }
+
+    /// "Agent default" picked on a thread reaches the computer that runs as the agent's first listed model, never
+    /// Settings' default or the Pilot's own: the pick keeps the agent with no model (`turn_clear_model`). Control: with no
+    /// pick at all, Settings' model is sent.
+    #[test]
+    fn an_agent_default_pick_sends_the_first_listed_model_never_settings() {
+        use crate::peers::devices::DevicePick;
+        let s = sequence_core::Store::memory_db().unwrap();
+        let thread = s.create_thread("work", "claude", None).unwrap();
+        let key = "ab".repeat(32);
+        let t: sequence_core::teammates::Teammate = serde_json::from_value(json!({ "id": "home", "name": "Home", "agent": "claude", "model": "opus", "device": { "key": key, "name": "Studio" } })).unwrap();
+        let set = json!({ "default_model": { "provider": "codex", "model": "gpt-6-sol" } });
+        s.app_settings_set(None, &set).unwrap();
+        let routed = DevicePick {
+            provider: "codex".into(),
+            model: None,
+            effort: None,
+        };
+        let sent =
+            |pick: Option<&DevicePick>| device_pick(&s, thread, &t, pick).and_then(|p| p.model);
+        assert_eq!(
+            sent(Some(&routed)).as_deref(),
+            Some("gpt-6-sol"),
+            "control: no pick, Settings' model"
+        );
+        s.turn_clear_model(thread, "codex").unwrap();
+        assert_eq!(
+            sent(Some(&routed)).as_deref(),
+            Some("gpt-6.1-sol"),
+            "Agent default: Codex's first listed"
+        );
+        s.turn_clear_model(thread, "claude").unwrap();
+        assert_eq!(
+            sent(None).as_deref(),
+            Some("default"),
+            "Agent default: Claude's first listed, not the Pilot's opus"
+        );
+    }
 }

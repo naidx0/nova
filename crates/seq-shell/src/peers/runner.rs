@@ -249,18 +249,31 @@ mod tests {
         );
     }
 
-    /// A model another of the person's computers sent that this computer's provider does not list is refused in one
-    /// sentence naming this computer, the provider and the model; never swapped for another model.
+    /// A model another of the person's computers sent runs as sent, by the id this computer's provider knows it by: an
+    /// alias or a retired id an older computer still sends ("claude-sonnet-4-6", "Haiku 4.5") is normalized, not refused.
+    /// One the provider cannot name is refused in one sentence naming this computer, the provider and the model; never
+    /// swapped for another model.
     #[test]
-    fn a_sent_model_the_provider_here_does_not_list_is_refused_naming_this_computer() {
-        assert_eq!(unlisted("Studio", "claude", "sonnet"), None);
+    fn a_sent_model_runs_by_the_id_known_here_or_is_refused_naming_this_computer() {
+        let sent = |p: &str, m: &str| sent_model("Studio", p, m);
+        assert_eq!(sent("claude", "sonnet"), Ok("sonnet".to_string()));
         assert_eq!(
-            unlisted("Studio", "claude", "gpt-6-sol").as_deref(),
-            Some("Studio's Claude Code does not list gpt-6-sol.")
+            sent("claude", "claude-sonnet-4-6"),
+            Ok("claude-sonnet-4-6".to_string()),
+            "a retired id"
         );
         assert_eq!(
-            unlisted("Studio", "gemini-x", "pro").as_deref(),
-            Some("Studio does not run gemini-x.")
+            sent("claude", "Haiku 4.5"),
+            Ok("claude-haiku-4-5".to_string()),
+            "a name"
+        );
+        assert_eq!(
+            sent("claude", "gpt-6-sol"),
+            Err("Studio's Claude Code does not list gpt-6-sol.".to_string())
+        );
+        assert_eq!(
+            sent("gemini-x", "pro"),
+            Err("Studio does not run gemini-x.".to_string())
         );
     }
 }
