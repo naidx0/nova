@@ -262,14 +262,6 @@ fn said_el(said: &Said, cx: &App) -> Div {
     d.child(div().flex_1().min_w_0().child(label(rest, super::ui::ROW_DETAIL, t.text2).whitespace_normal().flex_shrink(1.)))
 }
 
-/// The core's refusal as a sentence: the risk notice first, else the plain error.
-fn refused(e: &str) -> String {
-    match e {
-        "consent_needed" => "Accept the peer chats notice in People first.".into(),
-        e => nova_data::plain_error(e).0,
-    }
-}
-
 /// Invite a friend: the workspace is shared on the first invite, then the invite is stored and sent.
 fn do_invite_friend(ws: &str, key: &str, cx: &mut App) {
     let Some(api) = nova_data::api(cx) else { return overlays::toast(Toast::done("Sample team"), cx) };
@@ -279,7 +271,7 @@ fn do_invite_friend(ws: &str, key: &str, cx: &mut App) {
         false => api.ws_share(ws.into()).map(|_| ()),
     };
     if let Err(e) = sent.and_then(|_| api.ws_invite(ws.into(), key.into(), None).map(|_| ())) {
-        bad("Could not invite", refused(&e), cx);
+        bad("Could not invite", e, cx);
     }
     cx.refresh_windows();
 }
@@ -287,7 +279,7 @@ fn do_invite_friend(ws: &str, key: &str, cx: &mut App) {
 fn do_withdraw(id: &str, cx: &mut App) {
     let Some(api) = nova_data::api(cx) else { return overlays::toast(Toast::done("Sample team"), cx) };
     if let Err(e) = api.ws_withdraw(id.into()) {
-        bad("Could not withdraw", refused(&e), cx);
+        bad("Could not withdraw", e, cx);
     }
     cx.refresh_windows();
 }
@@ -295,7 +287,7 @@ fn do_withdraw(id: &str, cx: &mut App) {
 fn do_leave(ws: &str, cx: &mut App) {
     let Some(api) = nova_data::api(cx) else { return overlays::toast(Toast::done("Sample team"), cx) };
     if let Err(e) = api.ws_leave(ws.into()) {
-        bad("Could not leave", refused(&e), cx);
+        bad("Could not leave", e, cx);
     }
     cx.refresh_windows();
 }
