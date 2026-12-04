@@ -513,8 +513,7 @@ fn check_in(
 ) -> R<(Checked, Vec<Effect>)> {
     let n = CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (signed, refused) = read_feed(feed_url, platform(), keys, first)?;
-    #[cfg(test)]
-    tests::between();
+    seam();
     let feed = feed_url.to_string();
     let event = Event::Checked {
         feed: feed.clone(),
@@ -744,13 +743,18 @@ pub fn pending_file(data_dir: &Path) -> PathBuf {
     updates_dir(data_dir).join("pending.txt")
 }
 
+/// Where a test runs its hook: between a check's read and its answer, and between a stage's check and its write.
+fn seam() {
+    #[cfg(test)]
+    tests::between();
+}
+
 /// Marks an unpacked release to replace the app on its next start: only a folder [`download`] returned whose release
 /// is still verified. The check and the write hold [`CORE`], so a refusal comes wholly before or after them.
 pub fn stage(data_dir: &Path, unpacked: &Path) -> R<PathBuf> {
     stepped(Event::Stage(unpacked.to_path_buf()), |_, effects| {
         refusal(&effects)?;
-        #[cfg(test)]
-        tests::between();
+        seam();
         match effects.into_iter().next() {
             Some(Effect::Mark {
                 folder,
