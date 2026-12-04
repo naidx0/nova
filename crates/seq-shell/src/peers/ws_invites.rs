@@ -1021,6 +1021,17 @@ impl crate::Api {
         let now = super::commands::now_ms();
         self.peers()?.with(|m| m.ws_remove(&team, &member, now))
     }
+
+    /// The people of a shared workspace, from its chain, and which computer hosts it.
+    pub fn ws_people(&self, workspace: String) -> R<Value> {
+        let w = self.ws_store(|s| s.workspace(&workspace).map_err(|e| e.to_string()))?;
+        let team = w
+            .and_then(|w| w.team)
+            .ok_or("this workspace is not shared")?;
+        let all = self.peers()?.with(|m| Ok(m.ws_workspaces()))?;
+        let it = all.into_iter().find(|w| w["team"] == team.as_str());
+        Ok(it.unwrap_or(Value::Null))
+    }
 }
 
 #[cfg(test)]
