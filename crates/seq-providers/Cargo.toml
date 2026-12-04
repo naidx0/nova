@@ -40,6 +40,8 @@ jiff.workspace = true
 seq-usage = { version = "0.2.0", path = "../seq-usage" }
 proptest = "1"
 tempfile = "3"
+# Reads back the `-c projects=` value as Codex's TOML parser does (codex.rs tests).
+toml = "1"
 
 [build-dependencies]
 serde_json = { workspace = true, optional = true }

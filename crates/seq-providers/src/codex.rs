@@ -172,6 +172,104 @@ fn read_only_list(tools: &[String]) -> bool {
 /// ignored by Codex, so listing both is safe.
 const NATIVE_SUBAGENT_FEATURES: &[&str] = &["multi_agent", "collab"];
 
+/// What a Codex run that holds an Ask rule (`SessionSpec::ask_rules`) adds to `codex app-server` on Full access, or when
+/// its folder or a parent holds a project's own `.codex`: `-c projects=` with the folder and every parent untrusted.
+/// Codex then loads none of that project's `.codex` (its exec-policy rules, config and hooks) nor its AGENTS.md: a
+/// project rule that allows a command runs it unasked and outside the sandbox (codex-rs exec_policy.rs
+/// `bypass_sandbox`), past the hub. Full access has no sandbox, so a `.codex` planted mid-run by a write no word names
+/// would load at Codex's next start or config reload; Ask and Auto keep `.codex` read-only. Empty otherwise. A process flag, not thread/start's `config`: app-server decides trust again from the process's own
+/// flags alone when it reloads a running thread's config (config_manager.rs `load_config_layers`).
+pub fn project_off_args(spec: &SessionSpec) -> Vec<String> {
+    let mut homes: Vec<std::path::PathBuf> = sequence_core::skills::home_dir()
+        .map(|h| h.join(".codex"))
+        .into_iter()
+        .collect();
+    homes.extend(
+        spec.account
+            .env
+            .iter()
+            .filter(|(k, _)| k == "CODEX_HOME")
+            .map(|(_, v)| std::path::PathBuf::from(v)),
+    );
+    project_off_args_in(spec, &homes)
+}
+
+fn project_off_args_in(spec: &SessionSpec, homes: &[std::path::PathBuf]) -> Vec<String> {
+    // Full access's own sandbox (none), named once, in `policy_for_with`.
+    let unsandboxed = thread_start_params(spec)["sandbox"]
+        == policy_for_with(sequence_core::approval::Mode::Skip, false).1;
+    if !spec.ask_rules || !(unsandboxed || ships_codex_folder(&spec.cwd, homes)) {
+        return Vec::new();
+    }
+    let entries: Vec<String> = trust_keys(&spec.cwd)
+        .iter()
+        .map(|k| format!("{}={{trust_level=\"untrusted\"}}", toml_string(k)))
+        .collect();
+    vec!["-c".into(), format!("projects={{{}}}", entries.join(","))]
+}
+
+/// Whether the folder or a parent holds a `.codex` folder other than a Codex home, which Codex never loads as a
+/// project's. Codex walks up to the nearest `.git` (loader `discover_project_layers`); this walks to the top, so a root
+/// it finds by the person's own markers is covered too.
+fn ships_codex_folder(cwd: &std::path::Path, homes: &[std::path::PathBuf]) -> bool {
+    let homes: Vec<_> = homes
+        .iter()
+        .filter_map(|h| std::fs::canonicalize(h).ok())
+        .collect();
+    let given: std::path::PathBuf = proc::plain_path(cwd).components().collect();
+    let canonical = std::fs::canonicalize(&given).ok();
+    given
+        .ancestors()
+        .chain(canonical.iter().flat_map(|c| c.ancestors()))
+        .any(|d| {
+            let dot = d.join(".codex");
+            dot.is_dir() && std::fs::canonicalize(&dot).map_or(true, |c| !homes.contains(&c))
+        })
+}
+
+/// Every spelling Codex may look a folder's trust up by, for the folder and each parent: the path as given and its
+/// canonical one, lowercased on Windows as Codex compares them (loader `normalized_project_trust_keys`). Codex reads a
+/// folder's own entry before its project root's, so these outrank a `trusted` entry the person's config holds.
+fn trust_keys(cwd: &std::path::Path) -> std::collections::BTreeSet<String> {
+    let key = |p: &std::path::Path| {
+        let s = proc::plain_path(p).to_string_lossy().into_owned();
+        if cfg!(windows) {
+            s.to_ascii_lowercase()
+        } else {
+            s
+        }
+    };
+    let given: std::path::PathBuf = proc::plain_path(cwd).components().collect();
+    let canonical = std::fs::canonicalize(&given).ok();
+    let mut keys = std::collections::BTreeSet::new();
+    for d in given
+        .ancestors()
+        .chain(canonical.iter().flat_map(|c| c.ancestors()))
+    {
+        keys.insert(key(d));
+        if let Ok(c) = std::fs::canonicalize(d) {
+            keys.insert(key(&c));
+        }
+    }
+    keys
+}
+
+/// `s` as a TOML basic string: Codex reads a `-c` value as TOML.
+fn toml_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if c.is_control() => out.push_str(&format!("\\u{:04X}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 /// `thread/start` for a spec: the folder, the policy and sandbox of the run's mode ([`policy_for`]), and the MCP
 /// servers (Sequence's harness `seq`) as `config` overrides. The keys are dotted paths, like `codex -c`, so
 /// `mcp_servers.seq` is added next to the person's own servers instead of replacing them; their config file is never
@@ -701,7 +799,9 @@ impl CodexSession {
             .await
     }
     pub async fn start(spec: SessionSpec) -> Result<Self> {
-        let (mut child, tail) = proc::spawn_tailed(&spec, &["app-server".to_string()])?;
+        let mut transport = vec!["app-server".to_string()];
+        transport.extend(project_off_args(&spec));
+        let (mut child, tail) = proc::spawn_tailed(&spec, &transport)?;
         let stdin = Arc::new(AMutex::new(child.stdin().take().ok_or(Error::Closed)?));
         let stdout = child.stdout().take().ok_or(Error::Closed)?;
         let child = Arc::new(AMutex::new(child));
@@ -1444,6 +1544,108 @@ mod tests {
         assert!(
             p["approvalPolicy"] == "on-request" && p.get("sandbox").is_none(),
             "no mode: {p}"
+        );
+    }
+
+    /// A run that holds an Ask rule in a project that ships its own `.codex` starts Codex with that project untrusted,
+    /// so a rule there cannot run a rule's act unasked: one `-c projects=` that Codex's TOML reads back, naming the folder
+    /// and every parent in each spelling (a link's and its target's), each `untrusted`. The folder's path has a space, a
+    /// quote, a backslash on Windows and non-ASCII letters. Controls: no rule, no `.codex` anywhere, and only a home's own
+    /// `.codex` (Codex's home, which it never loads as a project's) each start Codex with no such argument.
+    #[test]
+    fn a_run_with_an_ask_rule_starts_codex_with_a_projects_own_codex_folder_off() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().join("home");
+        let root = home.join("Ünïcode proj 'q'");
+        let cwd = root
+            .join("src")
+            .join(if cfg!(windows) { "a b" } else { "a\\b" });
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::create_dir_all(home.join(".codex")).unwrap();
+        // The machine's own Codex home stays out of every case, should the temporary folder sit under it.
+        let real: Vec<_> = sequence_core::skills::home_dir()
+            .map(|h| h.join(".codex"))
+            .into_iter()
+            .collect();
+        let homes: Vec<_> = real.iter().cloned().chain([home.join(".codex")]).collect();
+        let mut spec = crate::SessionSpec::new("codex", crate::AccountEnv::default());
+        spec.cwd = cwd.clone();
+        spec.ask_rules = true;
+        assert!(
+            super::project_off_args_in(&spec, &homes).is_empty(),
+            "only the home's own .codex"
+        );
+        // Full access has no sandbox, so a `.codex` planted mid-run by a write no word names would load at Codex's next
+        // start or config reload: there the flag is on with no `.codex` at start. Control: Auto, whose sandbox keeps
+        // `.codex` read-only, keeps the check at start.
+        spec.permission = Some(sequence_core::approval::Mode::Skip);
+        assert_eq!(
+            super::project_off_args_in(&spec, &homes).len(),
+            2,
+            "Full access"
+        );
+        spec.permission = Some(sequence_core::approval::Mode::Auto);
+        assert!(
+            super::project_off_args_in(&spec, &homes).is_empty(),
+            "Auto, no .codex"
+        );
+        std::fs::create_dir_all(root.join(".codex")).unwrap();
+        spec.ask_rules = false;
+        assert!(
+            super::project_off_args_in(&spec, &homes).is_empty(),
+            "no rule"
+        );
+        spec.ask_rules = true;
+        let args = super::project_off_args_in(&spec, &homes);
+        assert_eq!(args.len(), 2, "{args:?}");
+        assert_eq!(args[0], "-c");
+        let value = args[1]
+            .strip_prefix("projects=")
+            .expect("one projects table");
+        let read: toml::Table =
+            toml::from_str(&format!("x = {value}")).expect("Codex's TOML reads it");
+        let projects = read["x"].as_table().unwrap();
+        let key = |p: &std::path::Path| {
+            let s = crate::proc::plain_path(p).to_string_lossy().into_owned();
+            if cfg!(windows) {
+                s.to_ascii_lowercase()
+            } else {
+                s
+            }
+        };
+        let canonical = std::fs::canonicalize(&cwd).unwrap();
+        for d in cwd.ancestors().chain(canonical.ancestors()) {
+            let k = key(d);
+            assert_eq!(
+                projects
+                    .get(&k)
+                    .and_then(|p| p.get("trust_level"))
+                    .and_then(|v| v.as_str()),
+                Some("untrusted"),
+                "{k} in {value}"
+            );
+        }
+        assert!(projects.contains_key(&key(&root)), "the project's own root");
+        // A `.codex` in the folder itself counts too, and so does a home's when it is not the run's Codex home.
+        std::fs::remove_dir(root.join(".codex")).unwrap();
+        std::fs::create_dir_all(cwd.join(".codex")).unwrap();
+        assert_eq!(
+            super::project_off_args_in(&spec, &homes).len(),
+            2,
+            "the folder's own .codex"
+        );
+        std::fs::remove_dir(cwd.join(".codex")).unwrap();
+        assert_eq!(
+            super::project_off_args_in(&spec, &real).len(),
+            2,
+            "a home that is not Codex's"
+        );
+        // A plain file named `.codex` is no folder Codex loads.
+        std::fs::remove_dir(home.join(".codex")).unwrap();
+        std::fs::write(home.join(".codex"), "").unwrap();
+        assert!(
+            super::project_off_args_in(&spec, &real).is_empty(),
+            "a file named .codex"
         );
     }
 

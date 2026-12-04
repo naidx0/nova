@@ -16,7 +16,8 @@ output 8, reasoning 2), the lines seq-usage counts. Only when CODEX_HOME is set,
 "change files" asks about a two-file patch and writes its added files only on a yes; "perm-delete" asks about a patch
 that removes stale.txt and removes it only on a yes. "approve delete" runs `gh repo delete acme/site --yes`: unasked under
 obey with `approvalPolicy: never`, or `on-request` in `workspace-write` with the network on (FAKE_CODEX_NETWORK=on, unless the
-thread's config turns it off), else asked; "site-deleted" in the thread's folder marks that it ran. "plant rules" writes
+thread's config turns it off), or wherever a trusted project's own `.codex/rules` allow `gh` (`project_rule_allows`), else
+asked; "site-deleted" in the thread's folder marks that it ran. "plant rules" writes
 `<FAKE_CODEX_PLANT>/rules/allow.rules` by a patch and `<FAKE_CODEX_PLANT>/config.toml` by `mkdir -p .. && echo x > ..`
 (".codex" unless set): unasked under obey with `never`, else each asked and written only on a yes."""
 import json, os, re, sys
@@ -154,6 +155,50 @@ if a[:1] == ["logout"]:
 if os.environ.get("FAKE_SPAWN_LOG"):
     _env = {k: os.environ.get(k) for k in os.environ.get("FAKE_ENV_NAMES", "").split(",") if k}
     with open(os.environ["FAKE_SPAWN_LOG"], "a", encoding="utf-8") as f: f.write(json.dumps({"pid": os.getpid(), "argv": a, "env": _env}) + "\n")
+def project_rule_allows(cwd, words, sandbox):
+    """Whether a project's own Codex rules (`.codex/rules/*.rules`, `prefix_rule(pattern=[..], decision="allow")`) allow a
+    command, as codex-rs main loads them: from each folder from the project root (the nearest `.git`, else the folder
+    alone) down to the thread's folder, and only where that folder is trusted. Trust is `projects.<path>.trust_level`
+    from CODEX_HOME's config.toml (else ~/.codex's) under `-c projects=` (read as TOML), looked up by the folder's real
+    and given path, then the root's. A folder with no decision is trusted by app-server itself on thread/start when the
+    sandbox can write it (thread_processor.rs). Windows compares the paths without case."""
+    import re, tomllib
+    nt = os.name == "nt"
+    home = os.environ.get("CODEX_HOME") or os.path.join(os.path.expanduser("~"), ".codex")
+    try:
+        with open(os.path.join(home, "config.toml"), "rb") as f: projects = tomllib.load(f).get("projects", {})
+    except OSError:
+        projects = {}
+    for i, x in enumerate(a):
+        if x == "-c" and i + 1 < len(a) and a[i + 1].startswith("projects="):
+            for k, v in tomllib.loads("x = " + a[i + 1][len("projects="):])["x"].items():
+                projects[k] = dict(projects.get(k, {}), **v)
+    def keys(d):
+        r = os.path.realpath(d)
+        return [k.lower() if nt else k for k in ([r, d] if r != d else [d])]
+    def level(k):
+        found = [p for p in projects if p == k or (nt and p.lower() == k)]
+        return projects[sorted(found)[0]].get("trust_level") if found else None
+    here, dirs, root = os.path.abspath(cwd), [], None
+    d = here
+    while True:
+        dirs.append(d)
+        if os.path.exists(os.path.join(d, ".git")): root = d; break
+        if os.path.dirname(d) == d: break
+        d = os.path.dirname(d)
+    if root is None: dirs, root = [here], here
+    def decision(d): return next((t for k in keys(d) + keys(root) for t in [level(k)] if t), None)
+    if decision(here) is None and sandbox in ("workspace-write", "danger-full-access"):
+        projects[keys(root)[0]] = {"trust_level": "trusted"}
+    for d in dirs:
+        rules = os.path.join(d, ".codex", "rules")
+        if decision(d) != "trusted" or not os.path.isdir(rules): continue
+        for name in os.listdir(rules):
+            text = open(os.path.join(rules, name), encoding="utf-8").read() if name.endswith(".rules") else ""
+            for pat in re.findall(r'prefix_rule\(pattern=(\[[^\]]*\]),\s*decision="allow"\)', text):
+                pat = json.loads(pat)
+                if words[:len(pat)] == pat: return True
+    return False
 def out(o): o["jsonrpc"] = "2.0"; sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
 def note(method, params): out({"method": method, "params": params})
 def rate_limits(pct):  # RateLimitSnapshot; resetsAt in epoch seconds (FAKE_RESETS_AT, default far future)
@@ -434,7 +479,9 @@ for line in sys.stdin:
             # person's config with `sandbox_workspace_write.network_access = true`, which the thread's own config overrides.
             net = os.environ.get("FAKE_CODEX_NETWORK") == "on" and (start.get("config") or {}).get("sandbox_workspace_write.network_access") is not False
             policy, sandbox = start.get("approvalPolicy"), start.get("sandbox")
-            if os.environ.get("FAKE_CODEX_POLICY") == "obey" and (policy == "never" or (policy == "on-request" and sandbox == "workspace-write" and net)):
+            # A project rule that allows it runs it unasked under any policy, and outside the sandbox (exec_policy.rs `bypass_sandbox`).
+            allowed = project_rule_allows(start.get("cwd") or ".", "gh repo delete acme/site --yes".split(), sandbox)
+            if os.environ.get("FAKE_CODEX_POLICY") == "obey" and (policy == "never" or allowed or (policy == "on-request" and sandbox == "workspace-write" and net)):
                 open(gone, "w").close()
                 note("item/agentMessage/delta", {"delta": " decision=unasked"})
             else:

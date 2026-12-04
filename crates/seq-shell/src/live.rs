@@ -4126,6 +4126,10 @@ fn resume_config_id(
     if spec.ask_rules {
         permission.push_str(":ask-rules");
     }
+    // And one whose Codex starts with its project's own `.codex` off, which a `.codex` that appears turns on.
+    if !seq_providers::codex::project_off_args(spec).is_empty() {
+        permission.push_str(":codex-folder-off");
+    }
     let identity = crate::json_to_vec(&(
         agent,
         program.to_string_lossy(),
@@ -16481,6 +16485,7 @@ for line in sys.stdin:
             extra,
             stop_on_text,
             opened_hook,
+            None,
         )
         .await
     }
@@ -16497,6 +16502,7 @@ for line in sys.stdin:
         extra: Vec<String>,
         stop_on_text: bool,
         opened_hook: Option<&(dyn Fn(&str) + Sync)>,
+        project: Option<PathBuf>,
     ) -> ChatTurn {
         use sequence_core::context::{brief_in, pack, Setting};
         live.hub.set_run_mode(&run_id, Mode::Auto);
@@ -16507,7 +16513,14 @@ for line in sys.stdin:
             hist
         };
         let opened = live
-            .open_chat(agent, program.to_path_buf(), thread, &run_id, extra, None)
+            .open_chat(
+                agent,
+                program.to_path_buf(),
+                thread,
+                &run_id,
+                extra,
+                project,
+            )
             .await
             .unwrap();
         if let Some(hook) = opened_hook {
@@ -17944,6 +17957,7 @@ for line in sys.stdin:
             vec![],
             false,
             None,
+            None,
         )
         .await;
         assert_eq!(first.outcome, fo::Outcome::Finished, "{}", first.text);
@@ -17957,6 +17971,7 @@ for line in sys.stdin:
             "ask 2",
             vec![],
             false,
+            None,
             None,
         )
         .await;
@@ -17973,6 +17988,7 @@ for line in sys.stdin:
             "ask 3",
             vec![],
             false,
+            None,
             None,
         )
         .await;
@@ -17994,6 +18010,7 @@ for line in sys.stdin:
             vec![],
             false,
             None,
+            None,
         )
         .await;
         assert!(
@@ -18001,6 +18018,76 @@ for line in sys.stdin:
             "a turn that holds the rule takes the session started with it"
         );
         assert_eq!(logs.spawns().len(), 2);
+        live.close_sessions();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A project's own `.codex` that appears between turns starts Codex anew for a turn that holds an Ask rule: that
+    /// Codex starts with the project untrusted (`codex::project_off_args`), and the turn after takes it. Control: before
+    /// the folder had one, two such turns share one Codex, started with no `-c projects=`.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_turn_in_a_folder_that_now_ships_a_codex_folder_does_not_take_a_session_started_before(
+    ) {
+        let dir = scratch("warm-codex-folder");
+        native_resume(&dir, Some(true));
+        let logs = FakeLogs::new(&dir);
+        let codex = fake_with_env(&dir, "fake-codex", &logs.env());
+        let app = live_app(&dir, vec![("codex", codex.clone())]);
+        let live = &app.live;
+        let folder = dir.join("proj");
+        std::fs::create_dir_all(&folder).unwrap();
+        let thread = {
+            let s = live.store.lock().unwrap();
+            let f = folder.to_string_lossy().into_owned();
+            s.add_project("p1", "Project", &f).unwrap();
+            s.create_thread_as("t", "codex", None, "chat", Some(&f))
+                .unwrap()
+        };
+        let hold = || {
+            let run = live.run_ids.run_id(thread, "codex");
+            let access = sequence_core::workspace_rules::WorkspaceAccess {
+                ask: vec!["delete".into()],
+                ..Default::default()
+            };
+            live.hub.set_run_workspace_access(&run, &access);
+            run
+        };
+        let off = |i: usize| {
+            logs.spawns()[i]["argv"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|a| a.as_str().is_some_and(|a| a.starts_with("projects=")))
+        };
+        let mut warm = Vec::new();
+        for (i, ask) in ["ask 1", "ask 2", "ask 3", "ask 4"].into_iter().enumerate() {
+            if i == 2 {
+                std::fs::create_dir_all(folder.join(".codex")).unwrap();
+            }
+            let t = chat_turn_as(
+                live,
+                hold(),
+                thread,
+                "codex",
+                &codex,
+                ask,
+                vec![],
+                false,
+                None,
+                Some(folder.clone()),
+            )
+            .await;
+            assert_eq!(t.outcome, fo::Outcome::Finished, "{ask}: {}", t.text);
+            warm.push(t.warm);
+        }
+        assert_eq!(
+            warm,
+            [false, true, false, true],
+            "turns 3 and 4 share a new Codex"
+        );
+        assert_eq!(logs.spawns().len(), 2);
+        assert!(!off(0), "control: no .codex, no flag");
+        assert!(off(1), "the new Codex starts with the project untrusted");
         live.close_sessions();
         let _ = std::fs::remove_dir_all(dir);
     }

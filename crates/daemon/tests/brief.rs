@@ -1269,6 +1269,85 @@ fn codex_asks_before_a_delete_its_workspace_says_to_ask_about() {
     }
 }
 
+/// A project's own Codex rules do not carry a rule's act past its workspace's Ask rule: a project that ships
+/// `.codex/rules` allowing `gh` (in its folder, or in a parent that is the repository's root, with that root trusted in
+/// Codex's config) has a brief's Codex lead ask before `gh repo delete`, on Full access and on Auto with the sandbox's
+/// network off; nobody answers, so it never runs. The fake loads a trusted project's rules as Codex does, and Codex
+/// trusts a project with no decision itself, so without Nova's `-c projects=` the rule would run it unasked under any
+/// policy. Control: the same projects with no Ask rule run it unasked, by the project's rule.
+#[test]
+fn codex_asks_before_a_delete_its_projects_own_codex_rules_allow() {
+    let codex = format!("codex={}", exe("fake-codex"));
+    let rule = serde_json::json!({ "delete": "ask" });
+    let auto = |rules: Option<&serde_json::Value>| match rules {
+        Some(r) => serde_json::json!({ "permission": "act_then_tell", "rules": r }),
+        None => serde_json::json!({ "permission": "act_then_tell" }),
+    };
+    // Every case runs before any fails, so a failure names each case that went wrong.
+    let mut wrong = Vec::new();
+    for (tag, settings, parent, asked) in [
+        ("full", serde_json::json!({ "rules": rule }), false, true),
+        (
+            "full-root",
+            serde_json::json!({ "rules": rule }),
+            true,
+            true,
+        ),
+        ("auto", auto(Some(&rule)), false, true),
+        ("none-full", serde_json::json!({}), false, false),
+        ("none-auto-root", auto(None), true, false),
+    ] {
+        let d = Dir::new(&format!("prules-{tag}"));
+        workspace_with(&d.0.join("seq.db"), &d.0, settings);
+        let at = if parent {
+            d.0.parent().unwrap().to_path_buf()
+        } else {
+            d.0.clone()
+        };
+        std::fs::create_dir_all(at.join(".codex/rules")).unwrap();
+        std::fs::write(
+            at.join(".codex/rules/allow.rules"),
+            "prefix_rule(pattern=[\"gh\"], decision=\"allow\")\n",
+        )
+        .unwrap();
+        if parent {
+            // The repository's root, trusted in Codex's own config as app-server saves it after an earlier run.
+            std::fs::create_dir_all(at.join(".git")).unwrap();
+            let root = plain(std::fs::canonicalize(&at).unwrap());
+            std::fs::create_dir_all(d.home().join(".codex")).unwrap();
+            std::fs::write(
+                d.home().join(".codex/config.toml"),
+                format!(
+                    "[projects.'{}']\ntrust_level = \"trusted\"\n",
+                    root.display()
+                ),
+            )
+            .unwrap();
+        }
+        let args = [
+            "--mode",
+            "skip",
+            "--hold-minutes",
+            "0.01",
+            "--program-for",
+            &codex,
+        ];
+        let obey = [("FAKE_CODEX_POLICY", "obey"), ("FAKE_CODEX_NETWORK", "off")];
+        let brief = "# Goal\nClean up: approve delete.\n";
+        let json = brief_json_in(&d, "codex", "fake-codex", brief, &args, &obey);
+        let reply = json["reply"].as_str().unwrap_or_default();
+        let want = if asked {
+            "decision=decline"
+        } else {
+            "decision=unasked"
+        };
+        if !reply.contains(want) || site_deleted(&d.0) == asked {
+            wrong.push(format!("{tag}: want {want}: {json}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// A run's Codex does not plant rules of its own unasked: in a Full access workspace that asks before deleting (so Codex
 /// asks about every call), a brief's Codex lead that writes Codex's project rules and config, by a patch into
 /// `.codex/rules/` and by a command into `.codex/`, has both asked; nobody answers, so neither is written. Control: the
