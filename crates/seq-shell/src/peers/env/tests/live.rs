@@ -665,9 +665,13 @@ async fn a_turn_going_when_its_computer_restarts_ends_on_screen_here() {
 /// Waits for two whole passes of `env`'s channel after now, waking it: what was asked of it before has been done.
 async fn two_passes(env: &EnvHandle) {
     let p = env.passes.load(SeqCst);
+    // Looked at before each wake: the poll that sees the passes asks for no more (a wake left then ran one more pass).
     until("two passes of the channel", || {
-        env.wake.notify();
-        env.passes.load(SeqCst) >= p + 2
+        let done = env.passes.load(SeqCst) >= p + 2;
+        if !done {
+            env.wake.notify();
+        }
+        done
     })
     .await;
 }
@@ -774,37 +778,52 @@ async fn quiet(env: &EnvHandle) {
     }
 }
 
-/// The soonest thing a pass left its channel waiting on, in ms from that pass (its ledger line: "<at>: feeds in 9950 ms,
-/// a probe in 300 ms"); a wait already due counts as 0. None when it waits on nothing.
-fn soonest(pass: &str) -> Option<u64> {
-    (pass.split(", "))
-        .filter_map(|w| {
-            w.rsplit_once(" in ")?
-                .1
-                .strip_suffix(" ms")?
-                .parse::<i64>()
-                .ok()
+/// How soon the soonest thing a pass left its channel waiting on is due at `now` (ms since the epoch), from its ledger
+/// line ("<at>: feeds in 9950 ms, a probe in 300 ms"): measured from the pass's own time, so an old line reads its
+/// waits nearer. A wait already due, or one this cannot read, counts as 0. None when the pass waits on nothing.
+fn due_in(pass: &str, now: i64) -> Option<u64> {
+    let Some((at, waits)) = pass.split_once(": ") else {
+        return Some(0);
+    };
+    let Ok(at) = at.parse::<i64>() else {
+        return Some(0);
+    };
+    (waits.split(", ").filter(|w| !w.is_empty()))
+        .map(|w| {
+            let ms = (w.rsplit_once(" in "))
+                .and_then(|(_, t)| t.strip_suffix(" ms")?.parse::<i64>().ok());
+            ms.map_or(0, |ms| (at + ms - now).max(0) as u64)
         })
-        .map(|ms| ms.max(0) as u64)
         .min()
 }
 
-/// Nothing sooner than this left waiting reads as settled: the shell's own reread every 10 s is the only wait then.
+/// Nothing due sooner than this reads as settled: the shell's own reread every 10 s is the only wait then.
 const SETTLED_MS: u64 = 5_000;
 
-/// Waits until every channel in `envs` is settled by its own schedule: its last pass waits on nothing sooner than
-/// [`SETTLED_MS`] (no resend, probe, retry, look or time out due), and no pass ran while that was read. Not a stretch
-/// of silence: a wake scheduled past a silence would land in what the caller counts next.
-async fn settled(envs: &[&EnvHandle]) {
-    until("the channels settle", || {
-        envs.iter().all(|e| {
-            let p = e.passes.load(SeqCst);
+/// Waits until every channel in `envs` is settled by its own schedule: no pass ran for 100 ms (a wake already asked,
+/// or a message in flight, has had its pass), and the last pass, read after that, waits on nothing due sooner than
+/// [`SETTLED_MS`] (no resend, probe, retry, look or time out). A count started then counts only what comes next.
+async fn settled(envs: &[(&str, &EnvHandle)]) {
+    let end = Instant::now() + WAIT;
+    loop {
+        let before: Vec<u64> = envs.iter().map(|(_, e)| e.passes.load(SeqCst)).collect();
+        // wait: a pass a wake already asked for runs within milliseconds; silence is how it shows it has run.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let now = now_ms();
+        let calm = envs.iter().all(|(_, e)| {
             let last = e.ledger.lock().unwrap().passes.back().cloned();
-            let calm = last.is_some_and(|l| soonest(&l).is_none_or(|ms| ms >= SETTLED_MS));
-            calm && e.passes.load(SeqCst) == p
-        })
-    })
-    .await;
+            last.is_some_and(|l| due_in(&l, now).is_none_or(|ms| ms >= SETTLED_MS))
+        });
+        let still = envs.iter().map(|(_, e)| e.passes.load(SeqCst)).eq(before);
+        if calm && still {
+            return;
+        }
+        assert!(
+            Instant::now() < end,
+            "timed out: the channels settle; {}",
+            ledgers(envs)
+        );
+    }
 }
 
 /// The last passes of each channel and what each left it waiting on, for a failing count to say why it woke.
@@ -818,23 +837,63 @@ fn ledgers(envs: &[(&str, &EnvHandle)]) -> String {
         .join("; ")
 }
 
+/// The helpers that settle a channel leave no wake of their own behind: after `two_passes` and `settled`, a channel with
+/// nothing to do makes no pass. A wake asked on the poll that already saw its passes ran one more pass right after, and
+/// a count started then took it as the channel's own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_settling_helpers_leave_no_wake_behind() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let here = start(&laptop);
+    let there = start(&studio);
+    settled(&[("laptop", &here), ("studio", &there)]).await;
+    for round in 0..5 {
+        two_passes(&here).await;
+        settled(&[("laptop", &here), ("studio", &there)]).await;
+        let p = here.passes.load(SeqCst);
+        // wait: what is counted is what the channel does on its own, so real time has to pass.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let extra = here.passes.load(SeqCst) - p;
+        assert_eq!(
+            extra,
+            0,
+            "round {round}: {extra} passes after the helpers; {}",
+            ledgers(&[("laptop", &here), ("studio", &there)])
+        );
+    }
+}
+
 #[test]
-fn soonest_reads_the_nearest_wait_of_a_pass() {
+fn due_in_reads_the_nearest_wait_of_a_pass_from_now() {
     assert_eq!(
-        soonest("17: feeds in 9950 ms, a probe in 300 ms"),
+        due_in("1000: feeds in 9950 ms, a probe in 300 ms", 1000),
         Some(300)
     );
     assert_eq!(
-        soonest("17: feeds in 9950 ms, a held end in 9800 ms"),
+        due_in("1000: feeds in 9950 ms, a held end in 9800 ms", 1000),
         Some(9800)
     );
+    // Measured from the pass's own time: a line 200 ms old has its waits 200 ms nearer.
     assert_eq!(
-        soonest("17: a time out in 40 ms, a look in 500 ms"),
-        Some(40)
+        due_in("1000: a time out in 40 ms, a look in 500 ms", 1200),
+        Some(0)
     );
-    assert_eq!(soonest("17: feeds in -3 ms"), Some(0), "a wait already due");
+    assert_eq!(due_in("1000: feeds in 9950 ms", 1200), Some(9750));
+    assert_eq!(
+        due_in("1000: feeds in -3 ms", 1000),
+        Some(0),
+        "a wait already due"
+    );
+    // What this cannot read counts as due now: unread is not calm.
+    assert_eq!(
+        due_in("1000: feeds in 9950 ms, something new", 1000),
+        Some(0)
+    );
+    assert_eq!(due_in("no time: feeds in 9950 ms", 1000), Some(0));
+    assert_eq!(due_in("garbled", 1000), Some(0));
     // Control: a pass that waits on nothing.
-    assert_eq!(soonest("17: "), None);
+    assert_eq!(due_in("1000: ", 1000), None);
 }
 
 /// Twenty words of a turn, each sent once, `gap` ms apart (each its own event, not one batch of text); the turn's end
@@ -955,7 +1014,7 @@ async fn a_turn_streaming_here_reads_the_store_only_when_what_it_shows_may_move(
     .await;
     // Counted from a settled schedule, not 100 ms of silence. A CI run read the store once here (twice seen, cause not
     // found): the message prints both channels' last passes so the next one names it.
-    settled(&[&here, &there]).await;
+    settled(&[("laptop", &here), ("studio", &there)]).await;
 
     let (reads, items) = (here.reads.load(SeqCst), lw.of(lc).len());
     words(&tx, 60).await;
@@ -2057,7 +2116,7 @@ async fn a_runs_end_held_for_its_messages_waits_on_the_device_sync_and_wakes_not
     two_passes(&here).await;
     // Counted from a settled schedule, not 100 ms of silence. A CI run saw 2 passes here (cause not found): the
     // message prints both channels' last passes so the next one names it.
-    settled(&[&here, &there]).await;
+    settled(&[("laptop", &here), ("studio", &there)]).await;
     let idle = passes_in_a_second(&here).await;
     assert!(!lw.ended(lc), "control: the end is held for its messages");
     assert!(
