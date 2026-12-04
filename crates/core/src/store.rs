@@ -1042,7 +1042,9 @@ const HISTORY_COLS: &str =
 ///    thread (a message from them unsettles it, by trigger) and the colour it wears (a `project_look` colour name).
 /// 51: a stored Lead profile with the demo preset job is rewritten to the generic Lead job.
 /// 52: `invite_links` is emptied: a join link was known only to the store that made it, and nothing makes one now.
-pub(crate) const SCHEMA_VERSION: i64 = 52;
+/// 53: a thread an older build deleted, whose portable id stayed mapped to its row number, is kept as gone and the
+///    mapping dropped (`memlayers::oplog::GONE_V53`).
+pub(crate) const SCHEMA_VERSION: i64 = 53;
 
 /// Schema 42: `threads.imported` is the key of the past session a thread was imported from (`claude:<session id>`;
 /// NULL for a thread made here), one thread per key. Such a thread is read-only: no path adds a message to it.
@@ -2129,6 +2131,10 @@ ALTER TABLE memory_v12 RENAME TO memory;"
         // Version 52: join links go; a row made before would still admit through a code nobody else knows.
         if v < 52 {
             conn.execute_batch("DELETE FROM invite_links")?;
+        }
+        // Version 53: a thread an older build deleted is kept as gone, and its portable id's mapping goes.
+        if v < 53 {
+            conn.execute_batch(crate::memlayers::oplog::GONE_V53)?;
         }
         conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION}"))?;
         Ok(())

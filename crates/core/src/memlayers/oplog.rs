@@ -366,6 +366,16 @@ macro_rules! continues {
 #[cfg(test)]
 pub(crate) use continues;
 
+/// Schema 53, once, in the store's upgrade: a thread an older build deleted kept its portable id mapped to its row
+/// number. It is kept as gone and the mapping goes, as the delete trigger in [`THREADS_SCHEMA`] does for a delete from
+/// now on. Run on every open, the write would make opening an up-to-date store wait for the app's write lock.
+pub(crate) const GONE_V53: &str = "
+CREATE TABLE IF NOT EXISTS sync_thread_gone(uid TEXT PRIMARY KEY);
+INSERT OR IGNORE INTO sync_thread_gone(uid) SELECT uid FROM sync_uids
+  WHERE kind='thread' AND NOT EXISTS(SELECT 1 FROM threads WHERE id=CAST(sync_uids.local AS INTEGER));
+DELETE FROM sync_uids WHERE kind='thread' AND NOT EXISTS(SELECT 1 FROM threads WHERE id=CAST(sync_uids.local AS INTEGER));
+";
+
 /// Threads changed here since their state was last logged (a trigger marks them; [`thread_pending`] logs them). A
 /// thread another computer's operations changed is unmarked in the same fold, so taking a change never echoes it back.
 /// A message written here binds the uid it is logged under as it is written (`sync_msg_uid`), so its live event can
@@ -388,16 +398,14 @@ CREATE TABLE IF NOT EXISTS sync_thread_owner(id INTEGER PRIMARY KEY, device TEXT
 CREATE TRIGGER IF NOT EXISTS threads_sync_gone AFTER DELETE ON threads
 BEGIN DELETE FROM sync_thread_owner WHERE id=OLD.id; DELETE FROM sync_threads_dirty WHERE id=OLD.id; END;
 -- A thread deleted here stays deleted: its portable id is kept as gone, so no op makes it again ([`home`]), and goes
--- from its row's number, so a row that takes the number later is never read as it. One an older build left goes now.
+-- from its row's number, so a row that takes the number later is never read as it. One an older build left goes in the
+-- store's upgrade ([`GONE_V53`]).
 CREATE TABLE IF NOT EXISTS sync_thread_gone(uid TEXT PRIMARY KEY);
 CREATE TRIGGER IF NOT EXISTS threads_sync_uid_gone AFTER DELETE ON threads
 BEGIN
   INSERT OR IGNORE INTO sync_thread_gone(uid) SELECT uid FROM sync_uids WHERE kind='thread' AND local=CAST(OLD.id AS TEXT);
   DELETE FROM sync_uids WHERE kind='thread' AND local=CAST(OLD.id AS TEXT);
 END;
-INSERT OR IGNORE INTO sync_thread_gone(uid) SELECT uid FROM sync_uids
-  WHERE kind='thread' AND NOT EXISTS(SELECT 1 FROM threads WHERE id=CAST(sync_uids.local AS INTEGER));
-DELETE FROM sync_uids WHERE kind='thread' AND NOT EXISTS(SELECT 1 FROM threads WHERE id=CAST(sync_uids.local AS INTEGER));
 DROP TRIGGER IF EXISTS messages_msg_uid;
 DROP TRIGGER IF EXISTS run_messages_msg_uid;
 DROP TRIGGER IF EXISTS messages_msg_uid_author;

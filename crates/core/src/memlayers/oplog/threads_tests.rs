@@ -508,6 +508,46 @@ fn a_rename_by_sync_brings_back_no_deleted_chat_and_moves_no_thread() {
     assert_eq!(tree(&mac, &titles), want, "after a rebuild");
 }
 
+/// A store from before the delete record (schema 52) kept a deleted thread's portable id mapped to its row number. Its
+/// upgrade keeps that thread as gone and drops the mapping, once; a mapping to a row that is still here stays. The
+/// "once" is `review_ux_rust::opening_an_up_to_date_store_does_not_need_the_write_lock`: an up-to-date open writes
+/// nothing.
+#[test]
+fn an_older_stores_mapping_of_a_deleted_thread_is_kept_as_gone_when_it_upgrades() {
+    let dir = std::env::temp_dir().join(format!("seq-gone-upgrade-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("sequence.db");
+    let s = Store::open(&path).unwrap();
+    let kept = s.create_thread("Kept", "claude", None).unwrap();
+    s.conn
+        .execute_batch(&format!(
+            "DELETE FROM sync_uids WHERE kind='thread';
+             INSERT INTO sync_uids(kind, local, uid) VALUES('thread', '{kept}', 'uid-kept'), ('thread', '{}', 'uid-deleted');
+             DELETE FROM sync_thread_gone;
+             PRAGMA user_version=52;",
+            kept + 1
+        ))
+        .unwrap();
+    drop(s);
+    let s = Store::open(&path).unwrap();
+    let col = |sql: &str| -> Vec<String> {
+        let mut q = s.conn.prepare(sql).unwrap();
+        q.query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    assert_eq!(col("SELECT uid FROM sync_thread_gone"), ["uid-deleted"]);
+    assert_eq!(
+        col("SELECT uid FROM sync_uids WHERE kind='thread' ORDER BY uid"),
+        ["uid-kept"],
+        "the deleted thread's mapping goes; the kept one's stays"
+    );
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A plain copy of a DM folds into the Pilot's DM with the side threads made under it: there they are under the DM, and
 /// one that shared the copy's workspace is in the DM's (Studio, which links the DM's folder on the Mac), not left where
 /// the copy was. One put in another workspace by hand keeps it.
