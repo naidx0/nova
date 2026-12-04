@@ -650,11 +650,15 @@ pub struct Builder {
     /// The files this run edited that were there before it ("Edited" steps): the pane keeps each one's artifact, the
     /// chat draws no chip for it.
     edited: Vec<String>,
-    /// The Web search calls this computer sent in the thread ([`web_search_sent`]), read only when a step needs them.
-    pub sent: Option<Box<dyn Fn() -> Vec<StepTool> + Send>>,
-    /// The steps marked as one of those calls, by id: never more than were sent.
-    marked: Vec<(String, StepTool)>,
+    /// The steps out of Web search's credits in the thread, as `(run, step id)` ([`web_search_marks`]): read from the
+    /// run log only when a step needs them.
+    pub marks: Option<Box<dyn Fn() -> Marks + Send>>,
+    /// What [`Self::marks`] read: once a build, and again by a live build for a step it does not know yet.
+    read_marks: Option<Marks>,
 }
+
+/// `(run, step id)` of each step the chat marks out of Web search's credits.
+pub type Marks = std::collections::HashSet<(String, String)>;
 
 /// Codex replies stored before the Oct 29 2026 dedupe (seq-providers `Streamed`) hold their streamed deltas and then the
 /// whole text again in one row; a stored row before this time that repeats the deltas just before it is not drawn.
@@ -694,22 +698,42 @@ pub fn merge_tails(items: &mut Vec<Item>) -> bool {
 
 impl Builder {
     pub fn new(dm: bool, base: Mark) -> Self {
-        Self { dm, base, speaker: base, live: false, open_text: false, activity_at: None, joined: Vec::new(), names: Vec::new(), touched: None, echo: (String::new(), 0), react: Default::default(), said: None, turn: None, open_call: None, pending: None, thinks: false, edited: Vec::new(), sent: None, marked: Vec::new() }
+        Self { dm, base, speaker: base, live: false, open_text: false, activity_at: None, joined: Vec::new(), names: Vec::new(), touched: None, echo: (String::new(), 0), react: Default::default(), said: None, turn: None, open_call: None, pending: None, thinks: false, edited: Vec::new(), marks: None, read_marks: None }
     }
 
-    /// Whether step `id`, which says it went through `tool`, is one of the Web search calls sent: each sent call stands
-    /// behind one step.
-    fn sent_call(&mut self, id: &str, tool: StepTool) -> bool {
-        if !id.is_empty() && self.marked.iter().any(|(m, _)| m == id) {
+    /// A builder for thread `id`: the names "@" can call, and the run log's credits marks ([`web_search_marks`]).
+    pub fn of_thread(api: &Api, id: i64, dm: bool, base: Mark) -> Self {
+        let mut b = Self::new(dm, base);
+        b.names = mention_names(api);
+        b.marks = Some(web_search_marks(api, id));
+        b
+    }
+
+    /// Whether step `id` of the row's run is marked out of Web search's credits ([`Marks`]): decided from the run log
+    /// alone, so every build marks the same steps. A live build streams one run whose id it does not hold: its step
+    /// is known by id, and its run log lines are written before it streams, so a step it does not know yet reads the
+    /// log again.
+    fn credits_marked(&mut self, id: &str) -> bool {
+        let Some(read) = self.marks.as_ref() else { return false };
+        if id.is_empty() {
+            return false;
+        }
+        let known = |m: &Marks, live: bool, run: Option<&str>| match live {
+            true => m.iter().any(|(_, s)| s == id),
+            false => run.is_some_and(|r| m.contains(&(r.to_string(), id.to_string()))),
+        };
+        let run = self.turn.clone();
+        let run = run.as_deref();
+        if self.read_marks.as_ref().is_some_and(|m| known(m, self.live, run)) {
             return true;
         }
-        let sent = self.sent.as_ref().map(|read| read()).unwrap_or_default();
-        let used = self.marked.iter().filter(|(_, t)| *t == tool).count();
-        let free = sent.iter().filter(|t| **t == tool).count() > used;
-        if free {
-            self.marked.push((id.to_string(), tool));
+        if self.read_marks.is_some() && !self.live {
+            return false;
         }
-        free
+        let m = read();
+        let yes = known(&m, self.live, run);
+        self.read_marks = Some(m);
+        yes
     }
 
     /// A work product (a doc, sheet, diagram, CSV or artifact) lands in the chat as a chip anyone can open, on the
@@ -997,7 +1021,7 @@ impl Builder {
         // Only a call of the Web search connector this computer sent stands behind one, never a step that says so.
         let tool = (v["kind"] == "tool").then(|| nova_data::serde_json::from_value::<StepTool>(v["tool"].clone()).ok()).flatten();
         if let Some(said) = nova_data::sequence_core::connectors::credits_sentence(&s("detail")).filter(|_| step.failed) {
-            if tool.is_some_and(|t| self.sent_call(&id, t)) {
+            if tool.is_some() && self.credits_marked(&id) {
                 step.call.get_or_insert_with(Default::default).out_of_credits = Some(said.to_string().into());
             }
         }
@@ -1623,9 +1647,7 @@ pub fn items_drawn(api: &Api, id: i64, dm: bool, base: Mark, after: Option<Drawn
 pub fn items_range(api: &Api, id: i64, dm: bool, base: Mark, after: Option<Drawn>, from: Option<i64>, page: i64) -> Option<(Vec<Item>, Drawn)> {
     // A live row drawn before: the whole thread is read again (1198).
     let after = after.filter(|d| !d.live);
-    let mut b = Builder::new(dm, base);
-    b.names = mention_names(api);
-    b.sent = web_search_sent(api, id);
+    let mut b = Builder::of_thread(api, id, dm, base);
     let mut items = Vec::new();
     let mut last = after.map_or(0, |d| d.last_at);
     // The turn an Auto continue is: the person's own send is 1.
@@ -2068,9 +2090,7 @@ pub fn tool_rows_after(api: &Api, id: i64, items: &mut Vec<Item>, base: Mark, af
     let authors = group_authors(api, id);
     // A card's answer comes after it: the picks for these rows are among the rows after them (1056).
     let picks = ui_read(api, |s| picks_of(&s.messages(id, after, 4000).unwrap_or_default()));
-    let mut b = Builder::new(false, base);
-    b.names = mention_names(api);
-    b.sent = web_search_sent(api, id);
+    let mut b = Builder::of_thread(api, id, false, base);
     // A shared thread's member writes under their own name (share-thread S3), as `items_range` draws them.
     let people: HashMap<String, String> = chat_of(api, id).into_iter().filter(|m| m.kind == MemberKind::Person && m.id != "me").map(|m| (m.id, m.name)).collect();
     let said: HashMap<i64, String> = if people.is_empty() { HashMap::new() } else { ui_read(api, |s| s.message_authors(id).unwrap_or_default()).into_iter().collect() };
@@ -2730,19 +2750,23 @@ pub fn connected_agents(api: &Api) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The names "@" can call in a sent message, longest first when read back: the person's Pilots with their marks, then
-/// the agent programs the app knows (no mark: an agent's mention reads in the text colour).
-/// Reads the Web search calls this computer sent in thread `thread`, from its run log and the stored rows
-/// (`connectors::web_search_sent`); `None` for a store that keeps no run log.
-pub fn web_search_sent(api: &Api, thread: i64) -> Option<Box<dyn Fn() -> Vec<StepTool> + Send>> {
-    let root = api.store.lock().ok()?.runlog_root()?.to_path_buf();
-    let rows = ui_read(api, |s| s.connectors().unwrap_or_default());
-    Some(Box::new(move || {
+/// Reads the steps marked out of Web search's credits in thread `thread` from its run log and the stored rows
+/// (`connectors::web_search_marks`), through the UI's reader, only when called: a build calls it once, on its first
+/// failed step with the credits sentence. A store that keeps no run log, or a log that can't be read, marks none.
+pub fn web_search_marks(api: &Api, thread: i64) -> Box<dyn Fn() -> Marks + Send> {
+    let store = api.ui_store();
+    Box::new(move || {
+        let Ok((root, rows)) = store.lock().map(|s| (s.runlog_root().map(std::path::Path::to_path_buf), s.connectors().unwrap_or_default())) else {
+            return Marks::new();
+        };
+        let Some(root) = root else { return Marks::new() };
         let records = nova_data::sequence_core::runlog::RunLog::at(&root).read(thread, 1, None).unwrap_or_default();
-        nova_data::sequence_core::connectors::web_search_sent(&records, &rows)
-    }))
+        nova_data::sequence_core::connectors::web_search_marks(&records, &rows)
+    })
 }
 
+/// The names "@" can call in a sent message, longest first when read back: the person's Pilots with their marks, then
+/// the agent programs the app knows (no mark: an agent's mention reads in the text colour).
 pub fn mention_names(api: &Api) -> Vec<(SharedString, Option<Mark>)> {
     let pilots = ui_read(api, |s| s.teammates().unwrap_or_default()).into_iter().filter(|t| t.device.is_none()).map(|t| (SharedString::from(t.name.clone()), Some(mark_of(&t))));
     let agents = nova_data::sequence_core::detect::KNOWN.iter().map(|k| (SharedString::from(k.1), None));
