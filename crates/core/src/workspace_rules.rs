@@ -669,13 +669,17 @@ mod tests {
             }
         }
 
-        /// An Allowed install never runs a script of this project: a bare install or `ci` runs the project's own lifecycle
-        /// scripts from a package.json the agent can edit in the same run, so it asks unless it says `--ignore-scripts`.
-        /// Control: the same commands with `--ignore-scripts` are covered.
+        /// An Allowed install never runs a script of this project, which the agent can edit in the same run. Every JS
+        /// manager runs some on an install: a bare one or `ci` runs all of them; a named one runs npm's `dependencies` hook
+        /// when the tree changes, and pnpm's (11 and later), yarn's and bun's install scripts. So each asks unless it says
+        /// `--ignore-scripts`. `uv add` syncs, which builds this project, so it asks unless it says `--no-sync`. Control:
+        /// each with its scripts off is covered, and so are `pip install` and `cargo add` of a named package, which run
+        /// nothing of this project.
         #[tokio::test]
         async fn an_allowed_install_never_runs_this_projects_own_scripts() {
             let (hub, mut rx) = ApprovalHub::new(Mode::Skip);
-            for bare in [
+            let mut cases: Vec<(String, bool)> = vec![];
+            for js in [
                 "npm install",
                 "npm i",
                 "npm ci",
@@ -683,21 +687,29 @@ mod tests {
                 "pnpm i",
                 "yarn install",
                 "bun install",
+                "npm install left-pad",
+                "npm add left-pad",
+                "pnpm add zod",
+                "yarn add react",
+                "bun add zod",
             ] {
-                for (command, covered) in [
-                    (bare.to_string(), false),
-                    (format!("{bare} --ignore-scripts"), true),
-                ] {
-                    let run = format!("scripts-{command}");
-                    hub.set_run_mode(&run, Mode::Skip);
-                    hub.set_run_workspace_access(&run, &allowing());
-                    let input = json!({ "command": command });
-                    assert_eq!(
-                        ran_call(&hub, &mut rx, &run, "Bash", input).await,
-                        covered,
-                        "{command}"
-                    );
-                }
+                cases.push((js.to_string(), false));
+                cases.push((format!("{js} --ignore-scripts"), true));
+            }
+            cases.push(("uv add httpx".into(), false));
+            cases.push(("uv add httpx --no-sync".into(), true));
+            cases.push(("pip install requests".into(), true));
+            cases.push(("cargo add serde".into(), true));
+            for (command, covered) in cases {
+                let run = format!("scripts-{command}");
+                hub.set_run_mode(&run, Mode::Skip);
+                hub.set_run_workspace_access(&run, &allowing());
+                let input = json!({ "command": command });
+                assert_eq!(
+                    ran_call(&hub, &mut rx, &run, "Bash", input).await,
+                    covered,
+                    "{command}"
+                );
             }
         }
 

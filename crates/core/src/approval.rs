@@ -3641,8 +3641,8 @@ const ALLOW_ACTS: &[(&str, &str, &[&str])] = &[
     ),
 ];
 
-/// The options an install may carry: saving the package as a dev or exact dependency, upgrading it, or turning install
-/// scripts off (a bare install needs that).
+/// The options an install may carry: saving the package as a dev or exact dependency, upgrading it, turning install
+/// scripts off (every JS install needs that), or not syncing the project (`uv add` needs that).
 const INSTALL_OPTIONS: &[&str] = &[
     "-D",
     "-d",
@@ -3654,6 +3654,7 @@ const INSTALL_OPTIONS: &[&str] = &[
     "-U",
     "--upgrade",
     "--ignore-scripts",
+    "--no-sync",
 ];
 
 /// The words each manager reads as a local archive, never a registry name, by its own rule, so an archive the agent wrote
@@ -3752,12 +3753,17 @@ fn allowed_act(tool: &str, input: &Value) -> Option<&'static str> {
                     registry_package(w, program)
                 }
             });
-            // A bare install or `ci` runs this project's own lifecycle scripts, which the agent can edit: covered only
-            // with them off.
-            let no_scripts = rest.contains(&"--ignore-scripts");
-            let bare_ok = matches!(program, "npm" | "pnpm" | "yarn" | "bun") && no_scripts;
+            // Every JS install runs scripts of this project, which the agent can edit: a bare one or `ci` all of them, a
+            // named one npm's `dependencies` hook and pnpm's, yarn's and bun's install scripts. `uv add` syncs, which
+            // builds this project. So each is covered only with that turned off.
+            let js = matches!(program, "npm" | "pnpm" | "yarn" | "bun");
+            let own_off = match program {
+                "uv" => rest.contains(&"--no-sync"),
+                _ => !js || rest.contains(&"--ignore-scripts"),
+            };
             let ci = sub == "ci";
-            all && (packages > 0 || bare_ok)
+            all && own_off
+                && (packages > 0 || js)
                 && !(ci && rest.iter().any(|w| *w != "--ignore-scripts"))
         }
         "publish" => rest.iter().all(|w| *w == "--dry-run"),
