@@ -80,9 +80,9 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: System libraries (dbus for the keyring, ALSA for the sound cue)
+        timeout-minutes: 12
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q libasound2-dev libdbus-1-dev pkg-config
+          sh scripts/ci-apt.sh libasound2-dev libdbus-1-dev pkg-config
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           components: rustfmt, clippy
@@ -125,9 +125,9 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: System libraries (dbus for the keyring, ALSA for the sound cue)
+        timeout-minutes: 12
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q libasound2-dev libdbus-1-dev pkg-config
+          sh scripts/ci-apt.sh libasound2-dev libdbus-1-dev pkg-config
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
@@ -302,9 +302,9 @@ jobs:
       # GPUI's X11 and Wayland platform and fonts, the webview (GTK, WebKit), ALSA for the sound cue, dbus for the keyring.
       # And a desktop's home folders: a chat with no folder picked works in Documents, which a bare runner lacks.
       - name: System libraries, and a home with a Documents folder
+        timeout-minutes: 12
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q pkg-config clang libclang-dev libasound2-dev libdbus-1-dev libssl-dev \
+          sh scripts/ci-apt.sh pkg-config clang libclang-dev libasound2-dev libdbus-1-dev libssl-dev \
             libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev \
             libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev libx11-xcb-dev libxcb1-dev \
             libfontconfig1-dev libfreetype-dev libpipewire-0.3-dev libvulkan-dev mesa-vulkan-drivers xdg-user-dirs

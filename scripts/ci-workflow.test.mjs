@@ -219,6 +219,15 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.match(runner("lint"), /ubuntu/); assert.match(run("lint"), /cargo fmt --all -- --check/);
   assert.match(run("lint"), /cargo clippy --workspace --all-targets --locked -- -D warnings/);
   assert.match(run("lint"), /libdbus-1-dev/, "the keyring's dbus headers, or clippy cannot build on Linux");
+  // System packages go through scripts/ci-apt.sh (a time limit on each apt call, a second try, a sentence naming what stuck:
+  // one run sat 28 minutes in apt), and its step has a time limit of its own. Every Linux job that builds Rust installs them.
+  const steps = Object.entries(doc.jobs).flatMap(([j, d]) => d.steps.map((st) => [j, st]));
+  for (const [j, st] of steps) assert.doesNotMatch(st.run ?? "", /\bapt(-get)?\s|\bdpkg\s+-i/, `${j}: "${st.name}" installs through scripts/ci-apt.sh, not apt itself`);
+  const apt = steps.filter(([, st]) => /^\s*sh scripts\/ci-apt\.sh \S/m.test(st.run ?? ""));
+  for (const [j, st] of apt) assert.ok(Number(st["timeout-minutes"]) > 0 && Number(st["timeout-minutes"]) <= 12, `${j}: "${st.name}" has a time limit of 12 minutes at most`);
+  const builders = Object.keys(doc.jobs).filter((j) => /ubuntu/.test(runner(j)) && /\bcargo /.test(run(j)));
+  assert.ok(builders.length >= 3, `the Linux jobs that build Rust, found ${builders}`);
+  assert.deepEqual([...new Set(apt.map(([j]) => j))].sort(), builders.sort(), "every Linux job that builds Rust installs through scripts/ci-apt.sh");
   assert.match(runner("scripts"), /ubuntu/); assert.match(run("scripts"), /node --test 'scripts\/\*\.test\.mjs'/); assert.match(run("scripts"), /pyyaml/);
   // A typical pull request's checks finish in 7 minutes, a contributor's included. The account runs 5 macOS jobs at once and
   // 20 Linux ones, and pull requests queued for macOS: the root workspace's tests run on Linux, split over runners; macOS
