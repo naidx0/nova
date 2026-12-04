@@ -211,6 +211,10 @@ pub const STAGES: &[Scene] = &[
     Scene { id: "i-people-asks", name: "settings-people-asks", route: || Route::Page("people/asks".into()), width: WINDOW_W, height: 1064.0, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     // 839: the same page in the 720 px minimum window: the asks' age and pills stack under their two lines.
     Scene { id: "i-people-asks-720", name: "settings-people-asks-720", route: || Route::Page("people/asks".into()), width: nova_kit::units::WINDOW_MIN_W, height: 1064.0, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
+    // Workspace invites a friend sent: one waiting for an answer (the notice said before the yes), one joining, one
+    // withdrawn; then the same in the 720 px minimum window, the pills under the words.
+    Scene { id: "i-people-ws", name: "settings-people-ws", route: || Route::Page("people/ws".into()), width: WINDOW_W, height: WINDOW_H, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
+    Scene { id: "i-people-ws-720", name: "settings-people-ws-720", route: || Route::Page("people/ws".into()), width: nova_kit::units::WINDOW_MIN_W, height: WINDOW_H, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     // 839: the invitation's sheet from a stranger, open over that page: the caution, the key, the quiet Accept.
     Scene { id: "i-people-add", name: "settings-people-add-friend", route: || Route::Foundation("i-people-add"), width: WINDOW_W, height: WINDOW_H, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     Scene { id: "i-people-inbox", name: "sidebar-people-inbox", route: || Route::Foundation("i-people-inbox"), width: WINDOW_W, height: WINDOW_H, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
