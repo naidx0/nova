@@ -33,6 +33,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
+use watched::{go, Effect as WatchEffect, Event as WatchEvent, Watched};
 
 /// What the window hears when a watched computer's threads change their status, or its link comes or goes.
 pub const LIVE_EVENT: &str = "threads://live";
@@ -354,13 +355,9 @@ struct Hosting {
 /// One other computer's shell, watched from here.
 #[derive(Default)]
 struct Shelled {
-    watch: Option<u64>,
+    /// Its watch ([`Watched`]): `up` once heard from since its link last came back, when what the view says holds now.
+    w: Watched,
     view: ShellView,
-    /// Its watch was heard from since its link last came back: what the view says holds now.
-    up: bool,
-    retry_at: i64,
-    /// After its link came back: when its watch is let go if nothing of it was heard ([`PROBE_MS`]).
-    probe: Option<i64>,
 }
 
 /// The end of a watched run, waiting for the device sync to bring its messages.
@@ -378,14 +375,12 @@ struct Opened {
     uid: String,
     /// The newest message the store here holds of it, by uid: the watch starts after it.
     after: Option<String>,
-    watch: Option<u64>,
+    /// Its watch ([`Watched`]).
+    w: Watched,
     view: ThreadView,
     /// Finished messages the computer watched has that the store here did not when the watch started.
     missing: BTreeSet<String>,
     held: Vec<Held>,
-    retry_at: i64,
-    /// After its owner's link came back: when its watch is let go if nothing of it was heard ([`PROBE_MS`]).
-    probe: Option<i64>,
     /// The windows' holds on it ([`EnvHandle::watch_thread`]): one watch, however many windows show it.
     holds: BTreeSet<u64>,
     /// What the window is told at the end of the pass, once the uids it reads ([`EnvHandle::live_uids`]) moved.
@@ -638,7 +633,7 @@ impl Viewing {
                     continue;
                 };
                 let busy = ThreadStatus::parse(&t.status).is_some_and(ThreadStatus::is_working);
-                match (sh.up, busy) {
+                match (sh.w.up, busy) {
                     (true, _) => {
                         status.insert(copy, t.status.clone());
                     }
@@ -652,7 +647,7 @@ impl Viewing {
         // A run shown live here whose computer is away reads off, whatever that computer's shell last said of its
         // thread (a run that began with words may not have moved it yet, and the shell names only the newest threads).
         for o in self.threads.values().filter(|o| o.view.busy()) {
-            if !self.shells.get(&o.owner).is_some_and(|sh| sh.up) {
+            if !self.shells.get(&o.owner).is_some_and(|sh| sh.w.up) {
                 status.insert(o.copy, OFF.into());
             }
         }
@@ -692,7 +687,7 @@ impl Viewing {
         let mut gone = false;
         self.shells.retain(|k, sh| {
             let kept = circle.contains(k);
-            if let (false, Some(id)) = (kept, sh.watch) {
+            if let (false, Some(id)) = (kept, sh.w.watch) {
                 ep.unwatch(t, id);
             }
             gone |= !kept;
@@ -701,28 +696,30 @@ impl Viewing {
         self.restatus |= gone;
         changed |= gone;
         for o in (self.threads.values_mut()).filter(|o| !circle.contains(&o.owner)) {
-            if let Some(id) = o.watch.take() {
-                ep.unwatch(t, id);
+            for fx in go(&mut o.w, WatchEvent::Close, false) {
+                if let WatchEffect::Unwatch(id) = fx {
+                    ep.unwatch(t, id);
+                }
             }
-            o.probe = None;
             changed |= o.drop_live();
         }
         for k in circle {
             let sh = self.shells.entry(*k).or_default();
-            if sh.watch.is_none() && at >= sh.retry_at {
-                sh.retry_at = at + RETRY_MS;
+            if go(&mut sh.w, WatchEvent::Tick { at }, false).contains(&WatchEffect::Ask) {
                 if let Ok(id) = ep.watch(t, *k, SHELL_WATCH, json!({})) {
-                    sh.watch = Some(id);
+                    go(&mut sh.w, WatchEvent::Asked { id }, true);
                     self.starting.push(id);
                 }
             }
         }
         for o in self.threads.values_mut() {
-            if o.watch.is_none() && at >= o.retry_at && circle.contains(&o.owner) {
-                o.retry_at = at + RETRY_MS;
+            if !circle.contains(&o.owner) {
+                continue;
+            }
+            if go(&mut o.w, WatchEvent::Tick { at }, false).contains(&WatchEffect::Ask) {
                 let args = json!({ "thread": o.uid, "after": o.after });
                 if let Ok(id) = ep.watch(t, o.owner, THREAD_WATCH, args) {
-                    o.watch = Some(id);
+                    go(&mut o.w, WatchEvent::Asked { id }, true);
                     self.starting.push(id);
                 }
             }
@@ -744,12 +741,13 @@ impl Viewing {
             .iter_mut()
             .filter(|(key, _)| k.is_none_or(|k| **key == k))
         {
-            sh.retry_at = 0;
-            sh.probe = Some(at + PROBE_MS);
-            if let Some(id) = sh.watch.filter(|id| !asked.contains(id)) {
-                let mut c = sh.view.cursor();
-                c.resend = true;
-                let _ = ep.ack(t, id, c);
+            let held = sh.w.watch.is_some_and(|id| asked.contains(&id));
+            for fx in go(&mut sh.w, WatchEvent::Back { at }, held) {
+                if let WatchEffect::Resend(id) = fx {
+                    let mut c = sh.view.cursor();
+                    c.resend = true;
+                    let _ = ep.ack(t, id, c);
+                }
             }
         }
         for o in self
@@ -757,9 +755,9 @@ impl Viewing {
             .values_mut()
             .filter(|o| k.is_none_or(|k| o.owner == k))
         {
-            o.retry_at = 0;
-            o.probe = Some(at + PROBE_MS);
-            let Some(id) = o.watch.filter(|id| !asked.contains(id)) else {
+            let held = o.w.watch.is_some_and(|id| asked.contains(&id));
+            let resend = go(&mut o.w, WatchEvent::Back { at }, held);
+            let Some(WatchEffect::Resend(id)) = resend.first().copied() else {
                 continue;
             };
             let going = o.view.going();
@@ -791,11 +789,10 @@ impl Viewing {
             .iter_mut()
             .filter(|(key, _)| k.is_none_or(|k| **key == k))
         {
-            sh.up = false;
-            sh.probe = None;
+            go(&mut sh.w, WatchEvent::Down, false);
         }
         for o in (self.threads.values_mut()).filter(|o| k.is_none_or(|k| o.owner == k)) {
-            o.probe = None;
+            go(&mut o.w, WatchEvent::Down, false);
         }
     }
 
@@ -803,20 +800,22 @@ impl Viewing {
     /// live view ends on screen: a new watch starts from the runs going then). Whether what the window reads changed.
     fn unheard(&mut self, ep: &mut Endpoint, t: &mut dyn Transport, at: i64) -> bool {
         let mut changed = false;
-        for sh in (self.shells.values_mut()).filter(|s| s.probe.is_some_and(|p| at >= p)) {
-            sh.probe = None;
-            if let Some(id) = sh.watch.take() {
-                ep.unwatch(t, id);
-                sh.retry_at = at;
-                self.restatus = true;
+        for sh in self.shells.values_mut() {
+            for fx in go(&mut sh.w, WatchEvent::Probe { at }, false) {
+                match fx {
+                    WatchEffect::Unwatch(id) => ep.unwatch(t, id),
+                    WatchEffect::Lost => self.restatus = true,
+                    _ => {}
+                }
             }
         }
-        for o in (self.threads.values_mut()).filter(|o| o.probe.is_some_and(|p| at >= p)) {
-            o.probe = None;
-            if let Some(id) = o.watch.take() {
-                ep.unwatch(t, id);
-                o.retry_at = at;
-                changed |= o.drop_live();
+        for o in self.threads.values_mut() {
+            for fx in go(&mut o.w, WatchEvent::Probe { at }, false) {
+                match fx {
+                    WatchEffect::Unwatch(id) => ep.unwatch(t, id),
+                    WatchEffect::Lost => changed |= o.drop_live(),
+                    _ => {}
+                }
             }
         }
         changed
@@ -824,8 +823,8 @@ impl Viewing {
 
     /// When a watch is let go for want of a sign of life.
     fn next_probe(&self) -> Option<i64> {
-        (self.shells.values().filter_map(|s| s.probe))
-            .chain(self.threads.values().filter_map(|o| o.probe))
+        (self.shells.values().filter_map(|s| s.w.probe))
+            .chain(self.threads.values().filter_map(|o| o.w.probe))
             .min()
     }
 }
@@ -881,18 +880,13 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
             host.threads.clear();
             // What each shell said holds no more: a computer not reached on the new network reads off.
             for sh in view.shells.values_mut() {
-                sh.watch = None;
-                sh.up = false;
-                sh.retry_at = 0;
-                sh.probe = None;
+                go(&mut sh.w, WatchEvent::Restart, false);
             }
             view.restatus = true;
             // What open threads showed live ends on screen: a watch that starts again never carries a run that ended
             // meanwhile, and joins one still going from the run so far.
             for o in view.threads.values_mut() {
-                o.watch = None;
-                o.retry_at = 0;
-                o.probe = None;
+                go(&mut o.w, WatchEvent::Restart, false);
                 o.drop_live();
             }
             view.starting.clear();
@@ -932,7 +926,7 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
                     }
                     let copy = o.copy;
                     if let Some(o) = view.threads.remove(&copy) {
-                        if let (Some(id), Some((_, t))) = (o.watch, chan.as_mut()) {
+                        if let (Some(id), Some((_, t))) = (o.w.watch, chan.as_mut()) {
                             ep.unwatch(&mut **t, id);
                         }
                         changed = true;
@@ -1059,8 +1053,8 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
                     .copied()
                     .collect(),
                 held: (view.shells.iter())
-                    .filter_map(|(k, s)| Some((*k, s.watch?)))
-                    .chain((view.threads.values()).filter_map(|o| Some((o.owner, o.watch?))))
+                    .filter_map(|(k, s)| Some((*k, s.w.watch?)))
+                    .chain((view.threads.values()).filter_map(|o| Some((o.owner, o.w.watch?))))
                     .collect(),
             };
         }
@@ -1077,13 +1071,13 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
             (
                 "a retry",
                 (view.shells.values())
-                    .filter(|s| s.watch.is_none())
-                    .map(|s| s.retry_at)
+                    .filter(|s| s.w.watch.is_none())
+                    .map(|s| s.w.retry_at)
                     .chain(
                         // A thread whose computer left the circle is watched no more: nothing waits for it.
                         (view.threads.values())
-                            .filter(|o| o.watch.is_none() && circle.contains(&o.owner))
-                            .map(|o| o.retry_at),
+                            .filter(|o| o.w.watch.is_none() && circle.contains(&o.owner))
+                            .map(|o| o.w.retry_at),
                     )
                     .min()
                     .filter(|_| chan.is_some() && !circle.is_empty()),
@@ -1187,12 +1181,13 @@ fn opened(store: &Mutex<Store>, copy: i64, at: i64) -> Option<Opened> {
         owner,
         uid,
         after,
-        watch: None,
+        w: Watched {
+            retry_at: at,
+            ..Watched::default()
+        },
         view: ThreadView::default(),
         missing: BTreeSet::new(),
         held: vec![],
-        retry_at: at,
-        probe: None,
         holds: BTreeSet::new(),
         out: vec![],
     })
@@ -1209,12 +1204,11 @@ fn view_started(
     a: Answer,
     at: i64,
 ) -> bool {
-    if let Some((_, sh)) = view.shells.iter_mut().find(|(_, s)| s.watch == Some(id)) {
+    if let Some((_, sh)) = view.shells.iter_mut().find(|(_, s)| s.w.watch == Some(id)) {
         // An answer is a sign of life, whatever it says.
-        sh.probe = None;
         return match a {
             Answer::Value(v) => {
-                sh.up = true;
+                go(&mut sh.w, WatchEvent::Answered, false);
                 let item: ShellItem = serde_json::from_value(v).unwrap_or_default();
                 // Where a watch starts replaces what an earlier one held (kept till now, so a computer away reads off):
                 // the computer watched numbers the items of each watch from the start.
@@ -1225,15 +1219,15 @@ fn view_started(
                 true
             }
             _ => {
-                sh.watch = None;
+                go(&mut sh.w, WatchEvent::Refused { at, wait: false }, false);
                 false
             }
         };
     }
-    if let Some(o) = view.threads.values_mut().find(|o| o.watch == Some(id)) {
-        o.probe = None;
+    if let Some(o) = view.threads.values_mut().find(|o| o.w.watch == Some(id)) {
         match a {
             Answer::Value(v) => {
+                go(&mut o.w, WatchEvent::Answered, false);
                 let page: envapi::EnvMessages =
                     serde_json::from_value(v).unwrap_or(envapi::EnvMessages {
                         messages: vec![],
@@ -1246,8 +1240,7 @@ fn view_started(
                     .collect();
             }
             _ => {
-                o.watch = None;
-                o.retry_at = at + RETRY_MS;
+                go(&mut o.w, WatchEvent::Refused { at, wait: true }, false);
             }
         }
     }
@@ -1306,21 +1299,20 @@ fn note(
             false
         }
         Note::Pushed { id, item } => {
-            if let Some(sh) = view.shells.values_mut().find(|s| s.watch == Some(id)) {
+            if let Some(sh) = view.shells.values_mut().find(|s| s.w.watch == Some(id)) {
                 let Ok(item) = serde_json::from_value::<ShellItem>(item) else {
                     return false;
                 };
                 let folded = sh.view.accept(item) == Folded::Changed;
-                view.restatus |= folded || !sh.up;
-                sh.up = true;
-                sh.probe = None;
+                view.restatus |= folded || !sh.w.up;
+                go(&mut sh.w, WatchEvent::Pushed { read: true }, false);
                 let _ = ep.ack(t, id, sh.view.cursor());
                 return folded;
             }
-            let Some(o) = view.threads.values_mut().find(|o| o.watch == Some(id)) else {
+            let Some(o) = view.threads.values_mut().find(|o| o.w.watch == Some(id)) else {
                 return false;
             };
-            o.probe = None;
+            go(&mut o.w, WatchEvent::Pushed { read: true }, false);
             let Ok(item) = serde_json::from_value::<ThreadItem>(item) else {
                 return false;
             };
@@ -1343,18 +1335,14 @@ fn note(
             true
         }
         Note::Ended { id } => {
-            for sh in view.shells.values_mut().filter(|s| s.watch == Some(id)) {
-                sh.watch = None;
-                sh.retry_at = at;
-                sh.probe = None;
+            for sh in view.shells.values_mut().filter(|s| s.w.watch == Some(id)) {
+                go(&mut sh.w, WatchEvent::Ended { at }, false);
             }
             // A thread's watch ended (the computer watched restarted, or let it go): what it showed live ends on
             // screen, and the watch starts again.
             let mut changed = false;
-            for o in view.threads.values_mut().filter(|o| o.watch == Some(id)) {
-                o.watch = None;
-                o.retry_at = at;
-                o.probe = None;
+            for o in view.threads.values_mut().filter(|o| o.w.watch == Some(id)) {
+                go(&mut o.w, WatchEvent::Ended { at }, false);
                 changed |= o.drop_live();
             }
             changed
@@ -1383,6 +1371,8 @@ fn note(
         }
     }
 }
+
+mod watched;
 
 #[cfg(test)]
 mod tests;
