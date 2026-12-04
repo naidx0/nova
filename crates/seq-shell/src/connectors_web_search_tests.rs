@@ -1571,7 +1571,8 @@ fn a_kept_dispatch_is_what_the_runs_receipt_counts() {
         0,
         "control: none yet"
     );
-    keep_dispatch(&store, thread, &c, "firecrawl_search");
+    keep_dispatch(&store, thread, &c, "firecrawl_search")
+        .expect("a run-log folder that takes the write");
     assert_eq!(
         sequence_core::receipt::from_run(&records(), rows)
             .scopes
