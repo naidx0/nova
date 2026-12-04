@@ -14,20 +14,30 @@
 // instruction file (AGENTS.md, CLAUDE.md) is a note unless its first line is PUBLIC_MARK. scripts/public-tree.mjs
 // imports isInternal and audit from here.
 //
-//   node scripts/public-audit.mjs --commits <base> [--repo <dir>]
+//   node scripts/public-audit.mjs --push | --commits <base> [--repo <dir>]
 //
-// The pre-push step (hk.pkl): reads only the commits in <base>..HEAD, their messages and added lines, and fails naming
-// the commit when one carries a key shape or a real name (pr-shape.mjs's namesPerson, the rules of seq-guards'
-// no_person). Under a second: the whole tree's guards run on GitHub; a push only keeps what it adds from going public.
+// The pre-push step (hk.pkl, --push): reads only the commits the push adds (scripts/push-refs.mjs), their messages and
+// added lines (a merge's resolution too), and fails naming the commit and file when one carries a key shape or a real
+// name (pr-shape.mjs's namesPerson: no_person's person and private-name rules, not its walk, shot or review ones). It
+// skips what no_person skips, read from the guard. It prints where, never a key, and never a line that holds one. A key
+// already in a remote's main is not new. A key split across lines or built by joining strings is not seen. Under a
+// second; the whole tree's guards and gitleaks run on GitHub. --commits <base> reads <base>..HEAD instead.
 import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { namesPerson } from "./pr-shape.mjs";
+import { pushRevs } from "./push-refs.mjs";
 
-// seq-guards' no_person skips its own file (which plants names for its controls) and its baseline: read from the guard.
+// What seq-guards' no_person never reads, read from the guard: its own file (it plants names for its controls), its
+// baseline, its skipped folders (vendored code among them) and its binary extensions.
 const GUARD_SRC = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "crates", "seq-guards", "tests", "no_person.rs"), "utf8");
-const UNREAD = ["SELF", "BASELINE"].map((c) => new RegExp(`const ${c}: &str = "([^"]+)"`).exec(GUARD_SRC)[1]);
+const guardConst = (name) => new RegExp(`const ${name}: [^=]+= ([^;]+);`).exec(GUARD_SRC)[1];
+const guardStrings = (name) => [...guardConst(name).matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+const [SELF, BASELINE] = ["SELF", "BASELINE"].map((c) => guardStrings(c)[0]);
+const SKIP_DIRS = guardStrings("SKIP_DIRS"), BINARY = guardStrings("BINARY");
+/** Whether no_person leaves `file` (repo-relative) unread. */
+export const unread = (file) => file === SELF || file === BASELINE || file.split("/").slice(0, -1).some((d) => SKIP_DIRS.includes(d)) || BINARY.includes(path.extname(file).slice(1).toLowerCase());
 
 const SECRETS = [
   ["AWS access key", /\bAKIA[0-9A-Z]{16}\b/],
@@ -98,32 +108,39 @@ export function audit(repo) {
 return { files: files.length, ...found };
 }
 
-/** The key kind `line` carries, or null; `next` is the line after it (a PEM block's body). */
-const secretIn = (line, next) => {
-  for (const [kind, re] of SECRETS) {
-    const m = line.match(re);
-    if (m && !(kind === "private key block" ? !/^[A-Za-z0-9+/=]{40,}$/.test((next ?? "").trim()) : isFakeKey(m[0]))) return kind;
-  }
-  return null;
-};
+/** The real keys in lines[i]: every match of every shape that does not read as a fixture, as { kind, key }. */
+const keysIn = (lines, i) => SECRETS.flatMap(([kind, re]) => [...lines[i].matchAll(new RegExp(re.source, "g"))]
+  .filter((m) => !(kind === "private key block" ? isFakePem(lines, i) : isFakeKey(m[0]))).map((m) => ({ kind, key: m[0] })));
 
-/** What the commits in base..HEAD would make public that must not be: one sentence per message or added line. */
-export function exposed(repo, base) {
-  const r = spawnSync("git", ["-C", repo, "log", "-p", "-U0", "--no-color", "--no-ext-diff", "--format=%x1e%H%n%B%x1f", `${base}..HEAD`], { encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true });
-  if (r.status !== 0) throw new Error(`git log ${base}..HEAD: ${r.stderr.trim()}`);
+/** What the commits `revs` names (rev-list arguments) would make public that must not be: one sentence per finding. */
+export function exposed(repo, revs) {
+  const git = (args) => {
+    const r = spawnSync("git", ["-C", repo, "-c", "core.quotePath=false", ...args], { encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true });
+    if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.trim()}`);
+    return r.stdout;
+  };
+  // A key a remote's main already holds (a test fixture the shapes take for real) is public already: not new.
+  const mains = git(["for-each-ref", "--format=%(objectname)", "refs/remotes/*/main"]).split("\n").filter(Boolean);
+  const known = (key) => mains.length > 0 && spawnSync("git", ["-C", repo, "grep", "-q", "-F", "-e", key, ...mains], { windowsHide: true }).status === 0;
   const out = [];
-  for (const commit of r.stdout.split("\x1e").filter(Boolean)) {
-    const [head, diff = ""] = commit.split("\x1f");
-    const sha = head.slice(0, 8);
+  for (const sha of git(["rev-list", ...revs]).split("\n").filter(Boolean)) {
+    const at = sha.slice(0, 8);
     const check = (lines, where) => lines.forEach((l, i) => {
-      const kind = secretIn(l, lines[i + 1]);
-      if (kind) out.push(`${kind} in ${where}`);
-      if (namesPerson(l)) out.push(`a real name in ${where}: "${l.trim().slice(0, 80)}"`);
+      for (const { kind } of keysIn(lines, i).filter((k) => !known(k.key))) out.push(`${kind} in ${where}`);
+      // A line with any key shape in it is never printed.
+      if (namesPerson(l)) out.push(`a real name in ${where}${SECRETS.some(([, re]) => re.test(l)) ? "" : `: "${l.trim().slice(0, 80)}"`}`);
     });
-    check(head.slice(41).split("\n"), `the message of commit ${sha}`);
+    check(git(["show", "-s", "--format=%B", sha]).split("\n"), `the message of commit ${at}`);
+    // One prefix whatever the user's diff settings; a merge shows what its resolution added.
+    const diff = git(["show", "--format=", "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--diff-merges=remerge", "--src-prefix=a/", "--dst-prefix=b/", sha]);
     for (const file of diff.split(/^diff --git /m).slice(1)) {
-      const name = /^\+\+\+ b\/(.*)$/m.exec(file)?.[1];
-      if (name && !UNREAD.includes(name)) check(file.split("\n").filter((l) => l.startsWith("+") && !l.startsWith("+++ ")).map((l) => l.slice(1)), `${name}, commit ${sha}`);
+      const [head, ...hunks] = file.split(/^@@.*$/m);
+      const added = hunks.join("\n").split("\n").filter((l) => l.startsWith("+")).map((l) => l.slice(1));
+      if (!added.length) continue;
+      const name = /^\+\+\+ b\/(.*)$/m.exec(head)?.[1];
+      // Fail closed: added lines whose file the diff does not name (a quoted name) are not passed unread.
+      if (!name) throw new Error(`commit ${at}: added lines in a file the diff does not name`);
+      if (!unread(name)) check(added, `${name}, commit ${at}`);
     }
   }
   return out;
@@ -133,8 +150,11 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
   const args = process.argv.slice(2);
   const repo = path.resolve(args.includes("--repo") ? args[args.indexOf("--repo") + 1] : process.cwd());
   const asJson = args.includes("--json");
-  if (args.includes("--commits")) {
-    const found = exposed(repo, args[args.indexOf("--commits") + 1]);
+  if (args.includes("--commits") || args.includes("--push")) {
+    const revs = args.includes("--push") ? pushRevs() : [`${args[args.indexOf("--commits") + 1]}..HEAD`];
+    if (!revs) { console.log("public: the push adds no commit"); process.exit(0); }
+    let found;
+    try { found = exposed(repo, revs); } catch (e) { console.error(`public: could not read the pushed commits, so the push is refused: ${e.message}`); process.exit(1); }
     for (const f of found) console.error(`public: ${f}`);
     console.log(found.length ? "public: these would go public with the push; rewrite the commits before pushing" : "public: no key or real name in the pushed commits");
     process.exit(found.length ? 1 : 0);

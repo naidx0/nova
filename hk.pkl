@@ -15,21 +15,20 @@ local rustfmt = new Step {
   fix = "rustfmt --edition 2021 {{files}}"
 }
 
+// Both pre-push steps read the commits the push adds and no remote holds yet (scripts/push-refs.mjs): every pushed ref,
+// from any checkout; a delete adds none.
 // A push whose new commits carry a co-author trailer, an agent attribution line or an agent author is refused
-// (scripts/authorship.mjs; `node scripts/authorship.mjs fix <base>` rewrites them): commits are the maintainer's. The commit-msg hook
-// (scripts/hooks/commit-msg, installed by setup-dev.sh) refuses one when it is made; this step stays as the backstop.
-// A push with no commit beyond origin/main (deleting a branch, from a checkout on main) carries nothing to check.
+// (scripts/authorship.mjs; `node scripts/authorship.mjs fix <base>` rewrites them): commits are the maintainer's. The
+// commit-msg hook (scripts/hooks/commit-msg, installed by setup-dev.sh) refuses one when it is made; this is the backstop.
 local authorship = new Step {
-  check = "if [ \"$(git rev-list --count origin/main..HEAD)\" = 0 ]; then echo 'authorship: no commit beyond origin/main'; else node scripts/authorship.mjs check \"$(git merge-base HEAD origin/main)\"; fi"
-  // POSIX sh on every machine: hk on Windows runs a step through cmd.exe, which cannot read `if [ ... ]` or `$(...)`.
+  check = "node scripts/authorship.mjs check --push"
   shell = "sh -o errexit -c"
 }
 
 // A push whose new commits carry a key shape or a real name, in a message or an added line, is refused: once public, a
 // rewrite does not take it back. seq-guards' no_person and the gitleaks job read the whole tree on GitHub.
 local public = new Step {
-  check = "if [ \"$(git rev-list --count origin/main..HEAD)\" = 0 ]; then echo 'public: no commit beyond origin/main'; else node scripts/public-audit.mjs --commits \"$(git merge-base HEAD origin/main)\"; fi"
-  // POSIX sh on every machine: hk on Windows runs a step through cmd.exe, which cannot read `if [ ... ]` or `$(...)`.
+  check = "node scripts/public-audit.mjs --push"
   shell = "sh -o errexit -c"
 }
 

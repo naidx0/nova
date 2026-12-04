@@ -148,3 +148,32 @@ test("setup-dev.sh installs the commit-msg hook into the shared hooks dir whethe
   assert.ok(!/command -v hk/.test(line), "not behind the hk check");
   assert.match(line, /--git-common-dir/);
 });
+
+test("check --push reads the pushed refs from any checkout, and never a commit a remote already holds", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "authorship-push-"));
+  try {
+    const env = { ...process.env };
+    for (const k of Object.keys(env)) if (k.startsWith("GIT_") || k === "NOVA_PUSH_REFS" || k === "HK_TO_REF") delete env[k];
+    const git = (...a) => { const r = spawnSync("git", a, { cwd: dir, env, encoding: "utf8", windowsHide: true }); assert.equal(r.status, 0, `git ${a.join(" ")}: ${r.stderr}`); return r.stdout.trim(); };
+    git("init", "-q", "-b", "main");
+    git("config", "user.name", "devuser");
+    git("config", "user.email", "you@mail.test");
+    git("config", "core.hooksPath", "/dev/null");
+    git("commit", "-q", "--allow-empty", "-m", "base");
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    git("switch", "-qc", "lane");
+    git("commit", "-q", "--allow-empty", "-m", "work\n\nCo-authored-by: Devin <d@example.com>");
+    const bad = git("rev-parse", "HEAD");
+    git("switch", "-q", "main");
+    const refs = path.join(dir, ".git", "nova-push-refs");
+    const push = (line) => { fs.writeFileSync(refs, `${line}\n`); return spawnSync(process.execPath, [SCRIPT, "check", "--push"], { cwd: dir, env: { ...env, NOVA_PUSH_REFS: refs }, encoding: "utf8", windowsHide: true }); };
+    const p = push(`refs/heads/lane ${bad} refs/heads/lane ${"0".repeat(40)}`);
+    assert.equal(p.status, 1, "a lane pushed from a checkout on main is read");
+    assert.match(p.stderr, /attribution/);
+    git("update-ref", "refs/remotes/origin/lane", bad);
+    git("switch", "-q", "lane");
+    git("commit", "-q", "--allow-empty", "-m", "more");
+    assert.equal(push(`refs/heads/lane ${git("rev-parse", "HEAD")} refs/heads/lane ${bad}`).status, 0, "the commit already on the remote is not read again");
+    assert.equal(push(`(delete) ${"0".repeat(40)} refs/heads/lane ${bad}`).status, 0, "a delete adds nothing");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

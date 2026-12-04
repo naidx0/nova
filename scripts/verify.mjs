@@ -2525,7 +2525,7 @@ export function trainSkip({ head, clean, env = process.env, dir = trainDir() }) 
 
 /**
  * Merge `branches` onto `main` in one checkout and gate the union once (`gate(checkout, mainSha)` resolves an exit code). Green: every
- * lane head is recorded as covered (trainCovered), so its own pre-push reuses the result. Red: bisect the merge order for the first
+ * lane head is recorded as covered (trainCovered), so a by-hand `verify push` of it reuses the result. Red: bisect the merge order for the first
  * lane whose merge turns the gate red, drop it and train the rest again. A lane that does not merge onto the ones before it is named
  * as a conflict and left out. The union's diff holds every lane's diff, so each lane gets every check its own push would select, and
  * more: the train never narrows a push. `main` and the lanes' own branches and checkouts are never moved.

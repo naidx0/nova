@@ -1,7 +1,11 @@
 #!/bin/sh
 # Nova's pre-push hook, installed by scripts/setup-dev.sh over hk's own: hk's steps (hk.pkl) take about a second, so a
-# push waits for nothing. This file adds only Homebrew to PATH (a GUI git client's PATH lacks it) and a usable TMPDIR.
+# push waits for nothing. hk keeps the hook's stdin and passes on only its first ref, so the ref lines git hands the hook
+# are saved and named in NOVA_PUSH_REFS for the steps (scripts/push-refs.mjs). Also Homebrew on PATH (a GUI git
+# client's PATH lacks it) and a usable TMPDIR.
 test "${HK:-1}" = "0" && exit 0
 PATH="$PATH":/opt/homebrew/bin; export PATH
 case "${TMPDIR:-}" in */antigravity-tmp/*) _t="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || true)"; [ -n "$_t" ] && export TMPDIR="$_t" ;; esac
-exec hk run pre-push --from-hook "$@"
+NOVA_PUSH_REFS="$(git rev-parse --absolute-git-dir)/nova-push-refs"; export NOVA_PUSH_REFS
+cat > "$NOVA_PUSH_REFS"
+exec hk run pre-push --from-hook "$@" < "$NOVA_PUSH_REFS"

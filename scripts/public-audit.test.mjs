@@ -159,3 +159,109 @@ test("--commits reads only the new commits: a key or a real name in a message or
     assert.equal(run().status, 0, "an added line in the guard itself is not read");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// --push: the pre-push step. A planted repository whose remote is played by remote-tracking refs (what a push compares
+// against); the ref lines are the ones git hands the hook, saved where scripts/hooks/pre-push saves them.
+function pushRepo() {
+  const dir = repo({ "a.txt": "base\n" });
+  const git = (...a) => {
+    const r = spawnSync("git", ["-C", dir, "-c", "user.name=A", "-c", "user.email=a@test.invalid", ...a], { encoding: "utf8", windowsHide: true });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  git("commit", "-qm", "base");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const commit = (file, text, msg = `adds ${file}`) => { mkdirSync(path.dirname(path.join(dir, file)), { recursive: true }); writeFileSync(path.join(dir, file), text); git("add", file); git("commit", "-qm", msg); return git("rev-parse", "HEAD"); };
+  const push = (lines, env = {}) => {
+    const refs = path.join(dir, ".git", "nova-push-refs");
+    writeFileSync(refs, lines.map((l) => l.join(" ")).join("\n") + "\n");
+    return spawnSync(process.execPath, [SCRIPT, "--repo", dir, "--push"], { encoding: "utf8", windowsHide: true, env: { ...process.env, NOVA_PUSH_REFS: refs, ...env } });
+  };
+  return { dir, git, commit, push };
+}
+const ZERO = "0".repeat(40);
+// Built at run time, so this file holds neither a key shape nor a name.
+const plantKey = () => "sk-ant-" + "api03-" + randomBytes(30).toString("base64url");
+const plantName = () => ["M", "ax"].join("") + " saw it";
+
+test("--push reads every ref the push names, from any checkout, and never a commit a remote already holds", () => {
+  const r = pushRepo();
+  try {
+    // A lane's branch pushed from a checkout on main (verify train --push does this): HEAD is clean, the branch is not.
+    r.git("switch", "-qc", "lane");
+    const bad = r.commit("b.txt", `const K = "${plantKey()}";\n`);
+    r.git("switch", "-q", "main");
+    let p = r.push([["refs/heads/lane", bad, "refs/heads/lane", ZERO]]);
+    assert.equal(p.status, 1, p.stdout + p.stderr);
+    assert.match(p.stderr, /Anthropic key in b\.txt, commit [0-9a-f]{8}/);
+    // Several refs: the second carries it.
+    r.git("switch", "-qc", "clean");
+    const clean = r.commit("c.txt", "fine\n");
+    assert.equal(r.push([["refs/heads/clean", clean, "refs/heads/clean", ZERO]]).status, 0, "a clean branch alone passes");
+    assert.equal(r.push([["refs/heads/clean", clean, "refs/heads/clean", ZERO], ["refs/heads/lane", bad, "refs/heads/lane", ZERO]]).status, 1);
+    // A tag that adds the commit.
+    r.git("tag", "-a", "-m", "t", "t1", bad);
+    assert.equal(r.push([["refs/tags/t1", r.git("rev-parse", "t1"), "refs/tags/t1", ZERO]]).status, 1, "a tag adds its commits");
+    // A delete adds nothing.
+    p = r.push([["(delete)", ZERO, "refs/heads/lane", bad]]);
+    assert.equal(p.status, 0);
+    assert.match(p.stdout, /the push adds no commit/);
+    // Once the flagged commit is on the remote it is public already: a clean commit on top passes.
+    r.git("update-ref", "refs/remotes/origin/lane", bad);
+    r.git("switch", "-q", "lane");
+    const next = r.commit("d.txt", "fine\n");
+    p = r.push([["refs/heads/lane", next, "refs/heads/lane", bad]]);
+    assert.equal(p.status, 0, p.stderr);
+    // A hook installed before the refs file: hk's one ref (HK_TO_REF).
+    const fallback = spawnSync(process.execPath, [SCRIPT, "--repo", r.dir, "--push"], { encoding: "utf8", windowsHide: true, env: { ...process.env, NOVA_PUSH_REFS: "", HK_TO_REF: clean } });
+    assert.equal(fallback.status, 0, fallback.stderr);
+  } finally { rmSync(r.dir, { recursive: true, force: true }); }
+});
+
+test("--push never prints a key, even on a line that also names a person; a key a remote's main holds is not new", () => {
+  const r = pushRepo();
+  try {
+    const key = plantKey();
+    const sha = r.commit("b.txt", `// ${plantName()}: ${key}\n`, `fix: ${plantName()} ${key}`);
+    const p = r.push([["refs/heads/main", sha, "refs/heads/main", ZERO]]);
+    assert.equal(p.status, 1);
+    assert.match(p.stderr, /a real name in b\.txt, commit/);
+    assert.match(p.stderr, /a real name in the message of commit/);
+    for (let i = 0; i + 16 <= key.length; i++) assert.ok(!(p.stdout + p.stderr).includes(key.slice(i, i + 16)), "no slice of the key is printed");
+    // The same key moved to another file once main holds it (a fixture the shapes take for real) passes.
+    r.git("update-ref", "refs/remotes/origin/main", sha);
+    const moved = r.commit("c.txt", `const K = "${key}";\n`, "moves the fixture");
+    assert.equal(r.push([["refs/heads/main", moved, "refs/heads/main", sha]]).status, 0);
+  } finally { rmSync(r.dir, { recursive: true, force: true }); }
+});
+
+test("--push skips what no_person skips (vendored code, binaries) and reads a merge's resolution; an unnamed file fails closed", () => {
+  const r = pushRepo();
+  try {
+    const line = `    ${["M", "ax"].join("")},\n`;
+    const vendored = r.commit("native/vendor/x/src/a.rs", line);
+    assert.equal(r.push([["refs/heads/main", vendored, "refs/heads/main", ZERO]]).status, 0, "a vendored line passes, as on GitHub");
+    const own = r.commit("crates/x/src/a.rs", line);
+    assert.equal(r.push([["refs/heads/main", own, "refs/heads/main", ZERO]]).status, 1, "the same line in a crate does not");
+    r.git("reset", "-q", "--hard", vendored);
+    // A key typed into a conflict's resolution.
+    r.git("switch", "-qc", "side");
+    r.commit("m.txt", "side\n");
+    r.git("switch", "-q", "main");
+    r.commit("m.txt", "main\n");
+    spawnSync("git", ["-C", r.dir, "-c", "user.name=A", "-c", "user.email=a@test.invalid", "merge", "-q", "side"], { windowsHide: true });
+    writeFileSync(path.join(r.dir, "m.txt"), `${plantKey()}\n`);
+    r.git("add", "m.txt");
+    r.git("commit", "-qm", "merge side");
+    const merge = r.git("rev-parse", "HEAD");
+    r.git("update-ref", "refs/remotes/origin/main", "HEAD~1");
+    r.git("update-ref", "refs/remotes/origin/side", "side");
+    assert.equal(r.push([["refs/heads/main", merge, "refs/heads/main", ZERO]]).status, 1, "the merge's resolution is read");
+    // A file whose name git quotes (a tab in it) is not passed unread.
+    r.git("update-ref", "refs/remotes/origin/main", merge);
+    const odd = r.commit("odd\tname.txt", "x\n");
+    const p = r.push([["refs/heads/main", odd, "refs/heads/main", merge]]);
+    assert.equal(p.status, 1);
+    assert.match(p.stderr, /could not read the pushed commits/);
+  } finally { rmSync(r.dir, { recursive: true, force: true }); }
+});
