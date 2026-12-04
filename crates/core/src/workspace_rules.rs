@@ -37,6 +37,30 @@ impl WorkspaceAccess {
             allow: vec![],
         }
     }
+
+    /// What a run held by both `self` and `other` is held to: the narrower mode, every kind either asks before, and an
+    /// Allow only for a kind neither holds back (each allows it, or leaves the mode as it is).
+    pub fn and(&self, other: &WorkspaceAccess) -> WorkspaceAccess {
+        let free = |a: &WorkspaceAccess, w: &String| {
+            a.allow.contains(w) || a.cap.is_none_or(|c| c == Mode::Skip)
+        };
+        let mut ask = self.ask.clone();
+        ask.extend(other.ask.iter().filter(|w| !self.ask.contains(w)).cloned());
+        let mut allow: Vec<String> = vec![];
+        for w in self.allow.iter().chain(&other.allow) {
+            if free(self, w) && free(other, w) && !ask.contains(w) && !allow.contains(w) {
+                allow.push(w.clone());
+            }
+        }
+        WorkspaceAccess {
+            cap: match (self.cap, other.cap) {
+                (Some(a), b) => Some(effective_mode(a, b)),
+                (None, b) => b,
+            },
+            ask,
+            allow,
+        }
+    }
 }
 
 /// The mode a run that starts in `mode` is judged in under `access`: never wider than either.
@@ -338,6 +362,62 @@ mod tests {
         }
     }
 
+    /// Two workspaces hold a run together: the narrower mode, every Ask of either, and an Allow only where neither holds
+    /// that kind back; their admins' lists keep only what both allow. Either order gives the same.
+    #[test]
+    fn two_workspaces_hold_a_run_by_the_narrower_of_each() {
+        let words = |w: &[&str]| w.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        let sorted = |mut a: WorkspaceAccess| {
+            a.ask.sort();
+            a.allow.sort();
+            a
+        };
+        let auto = |ask: &[&str], allow: &[&str]| WorkspaceAccess {
+            cap: Some(Mode::Auto),
+            ask: words(ask),
+            allow: words(allow),
+        };
+        let studio = auto(&["delete"], &["install", "publish"]);
+        let closed = WorkspaceAccess::closed();
+        for (a, b, want) in [
+            (&WorkspaceAccess::default(), &studio, studio.clone()),
+            (
+                &auto(&[], &["install"]),
+                &studio,
+                auto(&["delete"], &["install"]),
+            ),
+            (
+                &auto(&["install"], &[]),
+                &studio,
+                auto(&["delete", "install"], &[]),
+            ),
+            (&closed, &studio, closed.clone()),
+        ] {
+            assert_eq!(sorted(a.and(b)), sorted(want.clone()), "{a:?} and {b:?}");
+            assert_eq!(sorted(b.and(a)), sorted(want), "{b:?} and {a:?}");
+        }
+        let list = |n: &[&str]| Some(words(n));
+        let one = WorkspacePolicy {
+            allowed_agents: list(&["claude", "codex"]),
+            allowed_connectors: list(&["c-notes"]),
+            ..Default::default()
+        };
+        let two = WorkspacePolicy {
+            highest_mode: Mode::Auto,
+            allowed_agents: list(&["Codex"]),
+            ..Default::default()
+        };
+        let both = WorkspacePolicy {
+            highest_mode: Mode::Auto,
+            allowed_agents: list(&["codex"]),
+            allowed_connectors: list(&["c-notes"]),
+            allowed_plugins: None,
+        };
+        assert_eq!(one.and(&two), both);
+        assert_eq!(two.and(&one).highest_mode, Mode::Auto);
+        assert_eq!(two.and(&one).allowed_connectors, list(&["c-notes"]));
+    }
+
     /// A known kind with an answer this build does not know (a newer build's word) asks: it never falls back to the mode.
     #[test]
     fn a_known_kind_with_an_unknown_answer_asks() {
@@ -544,6 +624,40 @@ mod tests {
                 ran(&hub, &mut rx, "home").await,
                 "control: a workspace with no rule runs it"
             );
+        }
+
+        /// A pin only narrows: a run that inherited a workspace on Auto with "Deletes: Ask" and a connector list stays
+        /// held so when a workspace with no mode, rules or policy is pinned over it (as a start pins its own thread's over
+        /// what it inherited). Control: a run with no pin before takes that workspace as it is.
+        #[tokio::test]
+        async fn a_pin_never_leaves_a_run_less_held_than_it_was() {
+            let (hub, mut rx) = ApprovalHub::new(Mode::Skip);
+            let studio = WorkspaceAccess {
+                cap: Some(Mode::Auto),
+                ask: vec!["delete".into()],
+                ..Default::default()
+            };
+            let policy = WorkspacePolicy {
+                allowed_connectors: Some(vec!["c-notes".into()]),
+                ..Default::default()
+            };
+            let mail = json!({ "connector": "c-mail" });
+            hub.set_run_mode("lead", Mode::Skip);
+            hub.set_run_workspace_policy("lead", &policy);
+            hub.set_run_workspace_access("lead", &studio);
+            hub.inherit_run("lead", "child");
+            hub.set_run_mode("fresh", Mode::Skip);
+            for (run, held) in [("child", true), ("fresh", false)] {
+                hub.set_run_workspace_policy(run, &WorkspacePolicy::default());
+                hub.set_run_workspace_access(run, &WorkspaceAccess::default());
+                let want = if held { Mode::Auto } else { Mode::Skip };
+                assert_eq!(hub.run_mode(run), want, "{run}");
+                let barred = hub
+                    .workspace_tool_denial(run, crate::connectors::APPROVAL_TOOL, &mail)
+                    .is_some();
+                assert_eq!(barred, held, "{run}: the connector list");
+                assert_eq!(ran(&hub, &mut rx, run).await, !held, "{run}: the delete");
+            }
         }
 
         /// A workspace on Auto runs as Auto, and so does what its run starts; another run keeps Full access.

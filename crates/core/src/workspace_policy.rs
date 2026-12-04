@@ -65,6 +65,24 @@ impl WorkspacePolicy {
         }
     }
 
+    /// What a run held by both `self` and `other` is held to: the lower highest mode, and on each list only the names
+    /// both allow (no list on one side: the other's).
+    pub fn and(&self, other: &WorkspacePolicy) -> WorkspacePolicy {
+        let both = |a: &Option<Vec<String>>, b: &Option<Vec<String>>| match (a, b) {
+            (Some(a), Some(b)) => Some(a.iter().filter(|n| listed(b, n)).cloned().collect()),
+            (a, b) => a.clone().or_else(|| b.clone()),
+        };
+        WorkspacePolicy {
+            highest_mode: crate::profiles::effective_mode(
+                self.highest_mode,
+                Some(other.highest_mode),
+            ),
+            allowed_agents: both(&self.allowed_agents, &other.allowed_agents),
+            allowed_plugins: both(&self.allowed_plugins, &other.allowed_plugins),
+            allowed_connectors: both(&self.allowed_connectors, &other.allowed_connectors),
+        }
+    }
+
     /// Why the agent `agent` may not start a turn in this workspace, else `None` when it may (the
     /// check the live path calls before a turn starts).
     pub fn agent_denial(&self, agent: &str) -> Option<String> {

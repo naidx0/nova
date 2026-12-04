@@ -4608,29 +4608,33 @@ impl ApprovalHub {
     }
     /// Pin the workspace's admin `policy` to `run_id` ([`crate::workspace_policy`]): the run is capped
     /// at its `highest_mode` like a setup's ceiling, its connector and plugin calls are checked
-    /// against the allow lists, and computer use under a policy still asks in every mode.
+    /// against the allow lists, and computer use under a policy still asks in every mode. A second policy narrows the
+    /// first ([`WorkspacePolicy::and`]): a run is held by every workspace pinned to it.
     pub fn set_run_workspace_policy(&self, run_id: &str, policy: &WorkspacePolicy) {
-        self.states
-            .lock()
-            .unwrap()
-            .entry(run_id.into())
-            .or_default()
-            .ws_policy = Some(policy.clone());
+        {
+            let mut states = self.states.lock().unwrap();
+            let st = states.entry(run_id.into()).or_default();
+            st.ws_policy = Some(match &st.ws_policy {
+                Some(held) => held.and(policy),
+                None => policy.clone(),
+            });
+        }
         self.set_run_ceiling(run_id, policy.highest_mode);
     }
     /// Pin what the run's workspace adds ([`crate::workspace_rules`]): its mode caps the run and every later switch and
-    /// child, its Ask rules hold in every mode, and its Allow rules answer only as the run would without that cap.
+    /// child, its Ask rules hold in every mode, and its Allow rules answer only as the run would without that cap. A
+    /// second access narrows the first ([`crate::workspace_rules::WorkspaceAccess::and`]).
     pub fn set_run_workspace_access(
         &self,
         run_id: &str,
         access: &crate::workspace_rules::WorkspaceAccess,
     ) {
-        self.states
-            .lock()
-            .unwrap()
-            .entry(run_id.into())
-            .or_default()
-            .ws_access = Some(access.clone());
+        let mut states = self.states.lock().unwrap();
+        let st = states.entry(run_id.into()).or_default();
+        st.ws_access = Some(match &st.ws_access {
+            Some(held) => held.and(access),
+            None => access.clone(),
+        });
     }
     /// An Allow rule of the run's workspace names this call, and the run without its workspace's mode would run it:
     /// the person's own attended run on Full access after every ceiling. A friend's, a guest's, another computer's or
