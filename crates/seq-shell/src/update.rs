@@ -37,6 +37,8 @@ pub const MANIFEST: &str = "nova.json";
 pub const SIGNATURE: &str = "nova.json.sig";
 /// What a release key signs: this line, then the manifest's bytes, so the key signs nothing that means something else.
 pub const SIGNED_PREFIX: &[u8] = b"nova-release-manifest-v1\n";
+/// The archive a download keeps beside its manifest and signature, in its own tree.
+const ARCHIVE: &str = "release.zip";
 /// The public keys (hex) whose signature makes a manifest Nova's. Rotation lists the old and the new key for a release
 /// signed by the old one (docs/SIGNING.md).
 pub const RELEASE_KEYS: &[&str] =
@@ -275,14 +277,27 @@ pub fn verify_manifest(manifest: &[u8], sig: &[u8], keys: &[&str]) -> bool {
     signer(manifest, sig, keys).is_some()
 }
 
-/// A release and the listed key that verified its manifest.
-type Signed = (Release, String);
+/// What verified a release: the listed key, and the manifest bytes and signature it verified, which a download keeps.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+struct Proof {
+    key: String,
+    manifest: Vec<u8>,
+    sig: Vec<u8>,
+}
+
+/// A release and what verified its manifest.
+type Signed = (Release, Proof);
 
 /// A manifest's release once its signature verified; any failure is an error.
 fn verified(manifest: &[u8], sig: &[u8], platform: &str, keys: &[&str]) -> R<Option<Signed>> {
     let key = signer(manifest, sig, keys).ok_or("its signature is not a release key's")?;
     let r = parse_manifest(std::str::from_utf8(manifest).map_err(crate::e)?, platform)?;
-    Ok(r.map(|r| (r, key.to_string())))
+    let proof = Proof {
+        key: key.to_string(),
+        manifest: manifest.to_vec(),
+        sig: sig.to_vec(),
+    };
+    Ok(r.map(|r| (r, proof)))
 }
 
 /// One published release of a GitHub releases list that carries [`MANIFEST`]: its tag and its own assets' URLs.
@@ -415,12 +430,15 @@ enum Effect {
 }
 
 impl Core {
-    fn signed_by(&self, r: &Release) -> Option<String> {
+    fn proof_of(&self, r: &Release) -> Option<&Proof> {
         self.verified
             .values()
             .flat_map(|(_, _, s)| s)
             .find(|(v, _)| v == r)
-            .map(|(_, k)| k.clone())
+            .map(|(_, p)| p)
+    }
+    fn signed_by(&self, r: &Release) -> Option<String> {
+        self.proof_of(r).map(|p| p.key.clone())
     }
 }
 
@@ -633,8 +651,10 @@ pub fn download(
     data_dir: &Path,
     progress: &mut dyn FnMut(u64, u64),
 ) -> R<PathBuf> {
-    stepped(Event::Download(release.clone()), |_, e| refusal(&e))?;
-    let app = fetch(release, data_dir, progress)?;
+    let proof = stepped(Event::Download(release.clone()), |core, e| {
+        refusal(&e).map(|_| core.proof_of(release).cloned().unwrap_or_default())
+    })?;
+    let app = fetch(release, &proof, data_dir, progress)?;
     stepped(Event::Downloaded(release.clone(), app.clone()), |_, e| {
         refusal(&e)
     })
@@ -642,7 +662,12 @@ pub fn download(
     Ok(app)
 }
 
-fn fetch(release: &Release, data_dir: &Path, progress: &mut dyn FnMut(u64, u64)) -> R<PathBuf> {
+fn fetch(
+    release: &Release,
+    proof: &Proof,
+    data_dir: &Path,
+    progress: &mut dyn FnMut(u64, u64),
+) -> R<PathBuf> {
     let up = updates_dir(data_dir);
     std::fs::create_dir_all(&up).map_err(crate::e)?;
     real(&up)?;
@@ -651,7 +676,7 @@ fn fetch(release: &Release, data_dir: &Path, progress: &mut dyn FnMut(u64, u64))
     real(&dir)?;
     let into = claim(&dir)?;
     let part = into.with_extension("part");
-    let got = fetch_into(release, &part, &into, progress);
+    let got = fetch_into(release, proof, &part, &into, progress);
     let _ = std::fs::remove_file(&part);
     if got.is_err() {
         discard(&into);
@@ -694,6 +719,7 @@ fn discard(tree: &Path) {
 
 fn fetch_into(
     release: &Release,
+    proof: &Proof,
     part: &Path,
     into: &Path,
     progress: &mut dyn FnMut(u64, u64),
@@ -743,8 +769,21 @@ fn fetch_into(
     }
     #[cfg(test)]
     tests::unpacking(into);
-    unpack(part, into)?;
-    payload(into)?;
+    // Unpacked once to refuse a broken archive before Ready; that copy goes, and the start unpacks its own.
+    let check = into.join("check");
+    let whole = std::fs::create_dir(&check)
+        .map_err(crate::e)
+        .and_then(|_| unpack(part, &check))
+        .and_then(|_| payload(&check).map(|_| ()));
+    let _ = std::fs::remove_dir_all(&check);
+    whole?;
+    // What a start verifies again: the manifest and signature the check verified, and the archive they name.
+    for (name, bytes) in [(MANIFEST, &proof.manifest), (SIGNATURE, &proof.sig)] {
+        new_file(&into.join(name))
+            .and_then(|mut f| f.write_all(bytes))
+            .map_err(crate::e)?;
+    }
+    std::fs::rename(part, into.join(ARCHIVE)).map_err(crate::e)?;
     progress(total, total);
     Ok(())
 }
@@ -846,6 +885,38 @@ pub fn stage(data_dir: &Path, unpacked: &Path) -> R<PathBuf> {
     })
 }
 
+/// `Ok` when `tree` holds what a start verifies: the archive, its manifest and signature. [`MISSING`] otherwise.
+fn kept(tree: &Path) -> R<()> {
+    [ARCHIVE, MANIFEST, SIGNATURE]
+        .iter()
+        .all(|f| tree.join(f).is_file())
+        .then_some(())
+        .ok_or_else(|| MISSING.to_string())
+}
+
+/// The app a start puts in place from the staged `tree`, unpacked afresh into `<tree>/start` from its archive: only
+/// when the manifest beside it is signed by one of the starting build's `keys` (never a key the marker or the tree
+/// names), by the marker's `key`, for the marker's `version`, and gives the archive's size and sha256.
+/// [`UNVERIFIED`] otherwise.
+fn unpacked_at_start(tree: &Path, version: &str, key: &str, keys: &[&str]) -> R<Payload> {
+    let unverified = || UNVERIFIED.to_string();
+    let read = |n: &str| std::fs::read(tree.join(n)).map_err(|_| unverified());
+    let (manifest, sig) = (read(MANIFEST)?, read(SIGNATURE)?);
+    let (r, proof) = verified(&manifest, &sig, platform(), keys)
+        .ok()
+        .flatten()
+        .ok_or_else(unverified)?;
+    let (len, sum) = sha256_file(&tree.join(ARCHIVE)).map_err(|_| unverified())?;
+    if r.version != version || proof.key != key || len != r.size || sum != r.sha256 {
+        return Err(unverified());
+    }
+    let into = tree.join("start");
+    remove_any(&into);
+    std::fs::create_dir(&into).map_err(crate::e)?;
+    unpack(&tree.join(ARCHIVE), &into)?;
+    payload(&into)
+}
+
 /// The first line of a pending file a verifying build wrote: [`apply_pending`] drops one without it.
 pub const STAGED: &str = "nova-staged-verified-v1";
 
@@ -853,7 +924,7 @@ pub const STAGED: &str = "nova-staged-verified-v1";
 fn mark_pending(data_dir: &Path, unpacked: &Path, version: &str, key: &str) -> R<PathBuf> {
     let _lock = update_lock(data_dir)?;
     seam("marking");
-    payload(unpacked).map_err(|_| MISSING.to_string())?;
+    kept(unpacked)?;
     let f = pending_file(data_dir);
     let old = std::fs::read_to_string(&f)
         .ok()
@@ -887,6 +958,9 @@ fn staged_folder(data_dir: &Path, text: &str) -> Option<PathBuf> {
         .all(|p| real(p));
     (lines.first() == Some(&STAGED) && named == tree && contained).then_some(tree)
 }
+
+/// What a start says when the staged update does not verify: it is dropped and the running version starts.
+pub const UNVERIFIED: &str = "The downloaded update did not verify, so it was not installed.";
 
 /// [`unmark`] could not withdraw the staged update.
 pub const UNWITHDRAWN: &str =
@@ -1254,13 +1328,26 @@ fn apply_with(data_dir: &Path, exe: &Path, current: &str, keys: &[&str]) -> R<Ap
         .into_iter()
         .flatten()
         .any(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink()));
-    let Some(found) = tree.and_then(|t| payload(&t).ok()) else {
+    let Some(tree) = tree else {
         let _ = unmark_held(data_dir);
         return if linked {
             Err(LINKED.into())
         } else {
             Ok(Applied::Nothing)
         };
+    };
+    // The bytes decide, not the marker's text: a stage that does not verify is dropped.
+    let mut said = text.lines().skip(1).map(str::trim);
+    let (version, key) = (
+        said.next().unwrap_or_default(),
+        said.next().unwrap_or_default(),
+    );
+    let found = match unpacked_at_start(&tree, version, key, keys) {
+        Ok(found) => found,
+        Err(e) => {
+            let _ = unmark_held(data_dir);
+            return Err(e);
+        }
     };
     let pairs = match (found, bundle) {
         (Payload::Bundle(new), Some(b)) => vec![(new, b)],
@@ -1727,7 +1814,7 @@ mod tests {
         let mut short = r.clone();
         short.sha256 = sha(&std::fs::read(&a).unwrap());
         short.size = 99;
-        assert!(fetch(&short, &data, &mut |_, _| {})
+        assert!(fetch(&short, &Proof::default(), &data, &mut |_, _| {})
             .unwrap_err()
             .contains("bytes"));
         assert_eq!(
@@ -1804,7 +1891,8 @@ mod tests {
         let mut seen = Vec::new();
         let unpacked = download(&r, &data, &mut |done, total| seen.push((done, total))).unwrap();
         assert_eq!(seen.last(), Some(&(r.size, r.size)));
-        assert!(matches!(payload(&unpacked), Ok(Payload::Bundle(_))));
+        // A download keeps the archive and what verified it; the start unpacks the bundle (1c).
+        assert_eq!(kept(&unpacked), Ok(()));
 
         // Installed somewhere other than ~/Applications.
         let installed = build(&d.join("Somewhere Else"), "old").join(APP_BUNDLE);
@@ -1836,28 +1924,44 @@ mod tests {
         );
     }
 
-    /// A tree where a download leaves one, `updates/<version>/t` under `data`, holding the build "new" in `layout`
-    /// ("bundle" on a Mac, "files" anywhere).
-    fn staged_tree(data: &Path, layout: &str, version: &str) -> PathBuf {
-        let tree = updates_dir(data).join(version).join("t");
-        let bundle = layout == "bundle";
-        let bin = if bundle {
-            tree.join(APP_BUNDLE).join("Contents/MacOS")
+    /// A tree under `data` as a download leaves it, for the build "new" in `layout` ("bundle" on a Mac, "files"
+    /// anywhere) at `version`: its archive and the manifest naming it, signed by `key`.
+    fn signed_tree(
+        d: &Path,
+        data: &Path,
+        layout: &str,
+        version: &str,
+        key: &SigningKey,
+    ) -> PathBuf {
+        let a = if cfg!(target_os = "macos") && layout == "files" {
+            let (root, a) = (d.join("files-new"), d.join("files-new.zip"));
+            std::fs::create_dir_all(&root).unwrap();
+            put(&root.join("sequence"), "app new");
+            put(&root.join("seqd"), "seqd new");
+            let _ = std::fs::remove_file(&a);
+            let mut c = std::process::Command::new("ditto");
+            c.args(["-c", "-k"]).arg(&root).arg(&a);
+            sequence_core::process::hide_console(&mut c);
+            assert!(c.status().unwrap().success());
+            a
         } else {
-            tree.clone()
+            zip(d, "new")
         };
-        std::fs::create_dir_all(&bin).unwrap();
-        let name = |s: &str| if bundle { s.to_string() } else { exe_name(s) };
-        put(&bin.join(name("sequence")), "app new");
-        put(&bin.join(name("seqd")), "seqd new");
+        let m = unsigned(d, version, &a, &sha(&read(&a)));
+        let tree = updates_dir(data).join(version).join("t");
+        std::fs::create_dir_all(&tree).unwrap();
+        std::fs::copy(&a, tree.join(ARCHIVE)).unwrap();
+        std::fs::copy(&m, tree.join(MANIFEST)).unwrap();
+        put(&tree.join(SIGNATURE), sign(key, &read(&m)));
         tree
     }
 
     /// An install of `layout` under `d` ("bundle" on a Mac, "files" anywhere) running "old", and "new" staged.
     fn staged_install(d: &Path, layout: &str) -> (PathBuf, PathBuf, PathBuf) {
         let _ = std::fs::remove_dir_all(d);
+        std::fs::create_dir_all(d).unwrap();
         let (data, install) = (d.join("data"), d.join("install"));
-        let new = staged_tree(&data, layout, "9.0.0");
+        let new = signed_tree(d, &data, layout, "9.0.0", &test_key());
         let exe = if layout == "bundle" {
             build(&install, "old")
                 .join(APP_BUNDLE)
@@ -1906,7 +2010,8 @@ mod tests {
                 let at = format!("{layout} {no_exchange}, stopped at step {k}");
                 let Some(_) = apply_stopped_at(k, &data, &exe).map(|a| a.unwrap()) else {
                     let journaled = beside(&targets[0], "swap").exists();
-                    let whole = payload(&staged).is_ok();
+                    // The start unpacks its own copy, so a stop before the journal no longer cuts into the stage (1c).
+                    let whole = kept(&staged).is_ok();
                     if !journaled {
                         before += 1;
                         assert_eq!(installed(&exe), Ok("old"), "{at}: untouched");
@@ -2100,8 +2205,10 @@ mod tests {
         assert!(beside(&exe, "swap").exists(), "a journal left");
         let later = updates_dir(&data).join("9.1.0").join("2");
         std::fs::create_dir_all(&later).unwrap();
-        put(&later.join(exe_name("sequence")), "app later");
-        put(&later.join(exe_name("seqd")), "seqd later");
+        // What a stage keeps (1c): an archive and its proof.
+        for f in [ARCHIVE, MANIFEST, SIGNATURE] {
+            put(&later.join(f), "later");
+        }
         mark_pending(&data, &later, "9.1.0", &key_hex(&test_key())).unwrap();
         let text = std::fs::read_to_string(pending_file(&data)).ok();
         assert_eq!(apply(&data, &exe), Ok(Applied::Replaced(exe.clone())));
@@ -2225,11 +2332,80 @@ mod tests {
         assert_eq!(listing(&outside), before, "a linked version folder");
     }
 
+    /// What goes in is what the start unpacks from the archive it verified, never an app found in the tree.
+    #[test]
+    fn a_start_puts_in_place_only_what_its_verified_archive_unpacks_to() {
+        let d = tmp("planted");
+        let (data, exe, tree) = staged_install(&d, "files");
+        put(&tree.join(exe_name("sequence")), "app planted");
+        assert_eq!(apply(&data, &exe), Ok(Applied::Replaced(exe.clone())));
+        assert_eq!(installed(&exe), Ok("new"));
+    }
+
+    /// A stage that does not verify with the starting build's own keys is dropped, and the app starts as it is.
+    #[test]
+    fn a_start_that_cannot_verify_the_stage_drops_it_and_keeps_the_app() {
+        let flip = |p: &Path| {
+            let mut b = read(p);
+            let i = b.len() / 2;
+            b[i] ^= 1;
+            put(p, b)
+        };
+        let (k1, k2) = (key_hex(&test_key()), key_hex(&other_key()));
+        let resign =
+            |t: &Path, k: &SigningKey| put(&t.join(SIGNATURE), sign(k, &read(&t.join(MANIFEST))));
+        type Spoil<'a> = &'a dyn Fn(&Path, &Path, &Path);
+        let cases: [(&str, &[&str], Spoil); 6] = [
+            ("a flipped byte in the archive", &[&k1], &|_, _, t| {
+                flip(&t.join(ARCHIVE))
+            }),
+            ("a flipped byte in the manifest", &[&k1], &|_, _, t| {
+                flip(&t.join(MANIFEST))
+            }),
+            (
+                "signed by a key the build does not list",
+                &[&k1],
+                &|_, _, t| resign(t, &other_key()),
+            ),
+            (
+                "the marker naming another listed key",
+                &[&k1, &k2],
+                &|_, data, t| put(&pending_file(data), marker("9.0.0", &k2, t)),
+            ),
+            ("a manifest of another version", &[&k1], &|d, _, t| {
+                let m = unsigned(d, "9.0.1", &t.join(ARCHIVE), &sha(&read(&t.join(ARCHIVE))));
+                std::fs::copy(m, t.join(MANIFEST)).unwrap();
+                resign(t, &test_key());
+            }),
+            ("no proof, only an app", &[&k1], &|_, _, t| {
+                for f in [ARCHIVE, MANIFEST, SIGNATURE] {
+                    std::fs::remove_file(t.join(f)).unwrap();
+                }
+            }),
+        ];
+        for (i, (case, keys, spoil)) in cases.into_iter().enumerate() {
+            let d = tmp(&format!("unverified-{i}"));
+            let (data, exe, tree) = staged_install(&d, "files");
+            spoil(&d, &data, &tree);
+            let got = apply_with(&data, &exe, "0.2.0", keys);
+            assert_eq!(
+                (
+                    got,
+                    installed(&exe),
+                    pending_file(&data).exists(),
+                    tree.exists()
+                ),
+                (Err(UNVERIFIED.to_string()), Ok("old"), false, false),
+                "{case}"
+            );
+        }
+    }
+
     #[test]
     fn a_windows_update_swaps_the_app_and_seqd_and_keeps_both_old_ones() {
         let d = tmp("files");
         let data = d.join("data");
-        let new = staged_tree(&data, "files", "9.0.0");
+        let new = signed_tree(&d, &data, "files", "9.0.0", &test_key());
         let install = d.join("Programs").join("SequenceNova");
         std::fs::create_dir_all(&install).unwrap();
         // The running exe keeps whatever name it was installed under.
@@ -2617,7 +2793,7 @@ mod tests {
             (Ok(Applied::Nothing), false, b"app old".to_vec()),
             "the old one-line form"
         );
-        let tree = staged_tree(&data, "files", "9.0.0");
+        let tree = signed_tree(&d, &data, "files", "9.0.0", &test_key());
         mark_pending(&data, &tree, "9.0.0", &key_hex(&test_key())).unwrap();
         assert_eq!(
             apply(&data, &exe),
@@ -2881,6 +3057,34 @@ mod tests {
         assert!(safe_version("..").is_err() && safe_version(".").is_err());
     }
 
+    /// A download keeps, in its own tree, the manifest bytes and the signature its check verified, and the archive
+    /// whose size and sha256 that manifest names: what a start verifies again.
+    #[test]
+    fn a_download_keeps_the_manifest_the_signature_and_the_archive_its_check_verified() {
+        let (m, a, _) = signed_feed("proof", "9.0.0");
+        let data = m.parent().unwrap().join("data");
+        let r = newer(&url(&m), "0.2.0").unwrap().unwrap();
+        let tree = download(&r, &data, &mut |_, _| {}).unwrap();
+        for (kept, from) in [(MANIFEST, m.clone()), (SIGNATURE, sig_of(&m)), (ARCHIVE, a)] {
+            assert_eq!(
+                std::fs::read(tree.join(kept)).ok(),
+                Some(read(&from)),
+                "{kept}"
+            );
+        }
+        // And nothing else: the copy unpacked to prove the archive is gone, so an update costs about two app sizes.
+        let mut held: Vec<_> = std::fs::read_dir(&tree)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        held.sort();
+        assert_eq!(
+            held,
+            [MANIFEST, SIGNATURE, ARCHIVE].map(std::ffi::OsString::from)
+        );
+    }
+
     #[test]
     fn two_downloads_of_one_version_at_once_each_publish_their_own_tree_and_one_stays_staged() {
         let (good, _, _) = signed_feed("twice", "9.0.0");
@@ -2908,7 +3112,8 @@ mod tests {
         let (a, b) = (run(both.clone()), run(both));
         let (p, q) = (a.join().unwrap().unwrap(), b.join().unwrap().unwrap());
         assert_ne!(p, q, "each download publishes its own tree");
-        assert!(payload(&p).is_ok() && payload(&q).is_ok());
+        // A whole tree is its archive and proof; the start unpacks the app (1c).
+        assert!(kept(&p).is_ok() && kept(&q).is_ok());
         stage(&data, &p).unwrap();
         stage(&data, &q).unwrap();
         assert_eq!(
@@ -2948,7 +3153,8 @@ mod tests {
         at("unmark", move || {
             let order = (
                 pending_file(&dd).exists(),
-                qq.join("resource").exists() || payload(&qq).is_ok(),
+                // A whole tree is its archive and proof (1c).
+                qq.join("resource").exists() || kept(&qq).is_ok(),
             );
             assert_eq!(
                 order,
@@ -3541,7 +3747,10 @@ mod tests {
                 refused: None,
             };
             let mark = |d: &Path, p: &Path| mark_pending(d, p, "9.9.9", "");
-            let seen = act(&f, Ok(old), &data, &stray, (&fetch, &mark), false);
+            let get = |r: &Release, d: &Path, p: &mut dyn FnMut(u64, u64)| {
+                fetch(r, &Proof::default(), d, p)
+            };
+            let seen = act(&f, Ok(old), &data, &stray, (&get, &mark), false);
             unverified += found(&f, &seen, "without verifying") as u32;
             let Ok((signed, failed)) =
                 read_feed(&f.url, platform(), &[keys[0].as_str()], FIRST_SIGNED)
