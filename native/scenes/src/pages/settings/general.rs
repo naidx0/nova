@@ -536,7 +536,7 @@ pub fn updates_card(arg: &str, cx: &mut App) -> Div {
     let mut card = open_section("Updates", None, cx).child(status);
     // A start's refusal, whole on its own line under the title: never cut.
     if let Some(words) = start_refused {
-        card = card.child(div().debug_selector(|| "update-start-refused".into()).w_full().min_w_0().px(u(16.)).pb(u(12.)).child(meta(words, cx).w_full().min_w_0().whitespace_normal()));
+        card = card.child(div().debug_selector(|| "update-start-refused".into()).w_full().min_w_0().px(u(nova_kit::units::sp_8)).pb(u(nova_kit::units::sp_6)).child(meta(words, cx).w_full().min_w_0().whitespace_normal()));
         if let Some(dir) = cx.global_mut::<super::state::Ui>().update_refusal.as_mut().and_then(|(d, _)| d.take()) {
             nova_data::seq_shell::update::refused::clear(&dir);
         }
