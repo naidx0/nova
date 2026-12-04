@@ -87,6 +87,34 @@ impl mcp::Fetch for Firecrawl {
     }
 }
 
+/// [`http_call`], keeping a limit in `store` (none: not kept).
+#[allow(clippy::too_many_arguments)]
+async fn http_call_in<F, Fut, D, Dut, H, G, Gut>(
+    store: Option<&Mutex<sequence_core::Store>>,
+    c: &Connector,
+    session: &str,
+    message: serde_json::Value,
+    approve: F,
+    deny: D,
+    headers: H,
+    renew: G,
+) -> Result<Vec<serde_json::Value>, String>
+where
+    F: FnOnce(serde_json::Value) -> Fut,
+    Fut: std::future::Future<Output = bool>,
+    D: FnOnce(String) -> Dut,
+    Dut: std::future::Future<Output = ()>,
+    H: Fn() -> Result<Vec<(String, String)>, String>,
+    G: FnOnce(Challenge) -> Gut,
+    Gut: std::future::Future<Output = Option<Vec<(String, String)>>>,
+{
+    let none = |_: &str| {};
+    http_call_at(
+        store, c, session, message, approve, deny, headers, renew, none,
+    )
+    .await
+}
+
 fn query(url: &str, k: &str) -> String {
     let v = url
         .split(['?', '&'])
@@ -1389,6 +1417,119 @@ fn the_apps_start_wires_the_connectors() {
     let body = &start[..start.find("\n}\n").unwrap()];
     assert!(body.contains("    wire(&live);"), "{body}");
     assert!(src.contains("crate::connectors::start(&live.store, &live.events);"));
+}
+
+/// Holds every answer until [`RELEASE`]: a call still waiting when the app would die.
+static RELEASE: AtomicBool = AtomicBool::new(false);
+/// Lets the held answers go however the test ends, so a failed assertion never leaves the server waiting.
+struct Release;
+impl Drop for Release {
+    fn drop(&mut self) {
+        RELEASE.store(true, Ordering::SeqCst);
+    }
+}
+fn held(tool: &str) -> (u16, Value) {
+    while !RELEASE.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    ok_result(tool)
+}
+
+/// This computer's record of a call is written as it goes out: one sent and answered with a failure, and one a 402
+/// answered (the month's credits are learned from the send), each write one; one off the list or declined never goes
+/// out and writes none. The record is there before the answer, so an app that dies while it waits still has it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dispatch_is_written_when_the_call_goes_out() {
+    let _one = ONE.lock().await;
+    let (url, _) = firecrawl_mcp(limits).await;
+    let (_store, v, c) = at_loopback(&url);
+    let sent = Arc::new(Mutex::new(Vec::<String>::new()));
+    for (i, tool, yes) in [
+        (1, "firecrawl_parse", true),
+        (2, "firecrawl_search", true),
+        (3, "firecrawl_crawl", true),
+        (4, "firecrawl_scrape", false),
+    ] {
+        let kept = sent.clone();
+        http_call_sent(
+            &c,
+            "s-dispatch",
+            call(i, tool),
+            move |_| async move { yes },
+            |_| async {},
+            || header_secrets(&*v, &c),
+            |_| async { None },
+            move |t: &str| lock(&kept).push(t.into()),
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(*lock(&sent), ["firecrawl_parse", "firecrawl_search"]);
+
+    RELEASE.store(false, Ordering::SeqCst);
+    let release = Release;
+    let (url, _) = firecrawl_mcp(held).await;
+    let (_store, v, c) = at_loopback(&url);
+    let waiting = Arc::new(Mutex::new(Vec::<String>::new()));
+    let kept = waiting.clone();
+    let call = tokio::spawn(async move {
+        http_call_sent(
+            &c,
+            "s-held",
+            call(5, "firecrawl_scrape"),
+            |_| async { true },
+            |_| async {},
+            || header_secrets(&*v, &c),
+            |_| async { None },
+            move |t: &str| lock(&kept).push(t.into()),
+        )
+        .await
+    });
+    let until = Instant::now() + Duration::from_secs(10);
+    while lock(&waiting).is_empty() && Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(
+        *lock(&waiting),
+        ["firecrawl_scrape"],
+        "written before the answer"
+    );
+    assert!(!call.is_finished(), "control: the answer has not come");
+    drop(release);
+    assert!(text(&call.await.unwrap().unwrap()[0]).contains("a page"));
+}
+
+/// What `keep_dispatch` writes is what the run's receipt counts, scoped by the row it went to.
+#[test]
+fn a_kept_dispatch_is_what_the_runs_receipt_counts() {
+    let _one = ONE.blocking_lock();
+    let dir = std::env::temp_dir().join(format!("nova-web-search-dispatch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let s = Store::memory_db().unwrap().with_runlog(&dir);
+    let thread = s.create_thread("search", "claude", None).unwrap();
+    let c = row_at(cx::WEB_SEARCH_KEY_URL);
+    let store = Mutex::new(s);
+    let records = || {
+        sequence_core::runlog::RunLog::at(&dir)
+            .read(thread, 1, None)
+            .unwrap()
+    };
+    let rows = std::slice::from_ref(&c);
+    assert_eq!(
+        sequence_core::receipt::from_run(&records(), rows)
+            .scopes
+            .read,
+        0,
+        "control: none yet"
+    );
+    keep_dispatch(&store, thread, &c, "firecrawl_search");
+    assert_eq!(
+        sequence_core::receipt::from_run(&records(), rows)
+            .scopes
+            .read,
+        1
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A store that refuses the write tells nobody: the page would read what is not there. Control: the writer's same

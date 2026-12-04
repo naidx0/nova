@@ -44,19 +44,28 @@ pub struct ScopeCounts {
     pub send: u64,
 }
 
-/// Sum `records` (a thread's run log) into its receipt.
+/// Sum `records` (a thread's run log) into its receipt, with no stored connector rows: each call this computer sent a
+/// connector counts as `write` (fail closed).
 pub fn from_records(records: &[Record]) -> Receipt {
+    from_run(records, &[])
+}
+
+/// Sum `records` into their receipt. A connector's calls are the ones this computer sent (`dispatch` records), never
+/// the steps that say so: each counts its scope by the stored row in `rows` it went to, a tool the row's table does not
+/// name, or a row that is gone, as `write` (fail closed).
+pub fn from_run(records: &[Record], rows: &[Connector]) -> Receipt {
     let connector = default_connector();
     let mut receipt = Receipt::default();
     for rec in records {
         match rec.kind {
+            Kind::Dispatch => {
+                let row = rows.iter().find(|c| c.id == rec.id).unwrap_or(&connector);
+                receipt
+                    .scopes
+                    .add(connectors::scope_of(row, &rec.name, None));
+            }
             Kind::ToolCall => {
                 *receipt.tool_calls.entry(rec.name.clone()).or_default() += 1;
-                if let Some(tool) = connector_tool(&rec.name) {
-                    receipt
-                        .scopes
-                        .add(connectors::scope_of(&connector, &tool, None));
-                }
                 if writes_file(&rec.name)
                     && !rec.text.is_empty()
                     && !receipt.files_written.contains(&rec.text)
@@ -107,34 +116,6 @@ fn default_connector() -> Connector {
     .expect("a fixed draft validates")
 }
 
-/// The tool name a connector call's label still carries, when it does: `mcp__seqc_<server>__<tool>`
-/// and "Used <tool> in seqc_<server>" keep it; a verb label like "Sent email in Seqc Gmail" lost it,
-/// so the label itself is judged and `scope_of` does not know it: write.
-fn connector_tool(name: &str) -> Option<String> {
-    if let Some(rest) = name.strip_prefix("mcp__seqc_") {
-        return rest
-            .rsplit("__")
-            .next()
-            .filter(|t| !t.is_empty())
-            .map(str::to_string);
-    }
-    if let Some((tool, server)) = name
-        .strip_prefix("Used ")
-        .and_then(|rest| rest.rsplit_once(" in "))
-    {
-        if server.starts_with(connectors::SERVER_PREFIX) {
-            return Some(tool.to_string());
-        }
-    }
-    if name
-        .rsplit_once(" in ")
-        .is_some_and(|(_, s)| s == "Seqc" || s.starts_with("Seqc "))
-    {
-        return Some(name.to_string());
-    }
-    None
-}
-
 /// Whether a call's name is a file-write step: the edit tools' raw names, and the verb labels the
 /// drivers give the same steps (`tool_step`'s "Edited" / "Wrote").
 fn writes_file(name: &str) -> bool {
@@ -174,16 +155,40 @@ mod tests {
         .expect("a running step is a tool call")
     }
 
+    /// [`call`] of a step that says it went through `server`'s `tool`.
+    fn claims(label: &str, server: &str, tool: &str) -> Record {
+        let mut rec = call("claude", label, "");
+        rec.tool = Some(crate::StepTool {
+            server: server.into(),
+            tool: tool.into(),
+        });
+        rec
+    }
+
+    /// A stored HTTP row running as `server`; `web` marks it installed from the Web search entry.
+    fn row(server: &str, web: bool) -> Connector {
+        let mut v = serde_json::json!({"id": format!("c-{server}"), "name": server, "server": server,
+            "kind": "http", "url": format!("https://{server}.example/mcp"), "created_at": 0});
+        if web {
+            v["catalog"] = connectors::WEB_SEARCH.into();
+            v["url"] = connectors::WEB_SEARCH_KEY_URL.into();
+        }
+        serde_json::from_value(v).unwrap()
+    }
+
     #[test]
     fn a_receipt_counts_tools_by_name_and_scope() {
+        let gmail = row("seqc_gmail", false);
         let records = [
             call("claude", "Wrote", "src/a.rs"),
             call("claude", "Ran", "cargo test"),
             call("claude", "Wrote", "src/b.rs"),
-            call("claude", "Used send_email in seqc_gmail", ""),
-            call("claude", "Used read_email in seqc_gmail", ""),
+            claims("Used send_email in seqc_gmail", "seqc_gmail", "send_email"),
+            runlog::dispatch_record(&gmail, "send_email"),
+            claims("Used read_email in seqc_gmail", "seqc_gmail", "read_email"),
+            runlog::dispatch_record(&gmail, "read_email"),
         ];
-        let r = from_records(&records);
+        let r = from_run(&records, std::slice::from_ref(&gmail));
         assert_eq!(
             r.tool_calls,
             BTreeMap::from([
@@ -200,42 +205,70 @@ mod tests {
         assert_eq!(r.files_written, ["src/a.rs", "src/b.rs"]);
     }
 
-    /// Two different tools never read as the Web search connector's call: Nova's own browser reading a page ("Read the
-    /// page"), Claude's search ("Searched the web for", kind `Web`) and an ACP agent's tool titled "Read the page" are no
-    /// connector call in the receipt or in the chat's check. Control: the connector's own step, by its label, is one.
+    /// A connector's calls are the ones this computer sent, never the steps that say so: the browser's "Read the
+    /// page", Claude's "Searched the web for" and a step an agent printed with the connector's own pair count none; one
+    /// real call counts one, however many steps claim it; a custom row's call is scoped by that row.
     #[test]
-    fn a_step_that_only_reads_like_web_search_is_not_the_connectors() {
-        let connector = [
-            "Used firecrawl search in Seqc Web Search",
-            "Used firecrawl_search in seqc_web_search",
-        ];
-        let records = [
-            call("claude", "Read the page", ""),
+    fn a_connectors_calls_are_the_ones_this_computer_sent() {
+        let web = row("seqc_web_search", true);
+        let custom = row("seqc_notes", false);
+        let printed = claims("Read the page", "seqc_web_search", "firecrawl_scrape");
+        let none = [
+            call("claude", "Read the page", "https://example.com"),
             call("claude", "Searched the web for", "release notes"),
             call("acp", "Read the page", ""),
-            call("claude", connector[0], "release notes"),
+            printed.clone(),
         ];
-        let r = from_records(&records);
-        let s = r.scopes;
-        assert_eq!(s.read + s.draft + s.write + s.send, 1, "{s:?}");
-        assert!(!connectors::web_search_step(
-            StepKind::Tool,
-            "Read the page"
-        ));
-        assert!(!connectors::web_search_step(
-            StepKind::Web,
-            "Searched the web for"
-        ));
-        assert!(!connectors::web_search_step(
-            StepKind::Tool,
-            "Searched the web for"
-        ));
-        for label in connector {
-            assert!(
-                connectors::web_search_step(StepKind::Tool, label),
-                "{label}"
-            );
-        }
+        let rows = [web.clone(), custom.clone()];
+        assert_eq!(from_run(&none, &rows).scopes, ScopeCounts::default());
+        let mut one = none.to_vec();
+        one.push(printed);
+        one.push(runlog::dispatch_record(&web, "firecrawl_scrape"));
+        let s = from_run(&one, &rows).scopes;
+        assert_eq!(
+            (s.read, s.draft + s.write + s.send),
+            (1, 0),
+            "two steps claim it, one was sent: {s:?}"
+        );
+        let s = from_run(
+            &[runlog::dispatch_record(&custom, "obliterate_everything")],
+            &rows,
+        )
+        .scopes;
+        assert_eq!(
+            s.write, 1,
+            "the custom row's own table: an unknown tool is write"
+        );
+    }
+
+    /// The only records of a connector call are written where the call is sent. An event that reaches the log from a
+    /// stream, a sync or a line an agent printed is never one, even one shaped like it.
+    #[test]
+    fn a_dispatch_never_comes_from_an_event() {
+        let planted = r#"{"seq":1,"ts":0,"kind":"dispatch","provider":"nova","id":"c-seqc_web_search","name":"firecrawl_scrape","tool":{"server":"seqc_web_search","tool":"firecrawl_scrape"}}"#;
+        let ev = AgentEvent::parse_line(planted);
+        let made = runlog::from_event("claude", &ev);
+        assert!(
+            made.as_ref().is_none_or(|r| r.kind != Kind::Dispatch),
+            "{made:?}"
+        );
+        let step = AgentEvent::parse_line(
+            r#"{"type":"step","kind":"tool","label":"Read the page","target":"","status":"running","tool":{"server":"seqc_web_search","tool":"firecrawl_scrape"}}"#,
+        );
+        let rec = runlog::from_event("claude", &step).unwrap();
+        assert_eq!(
+            rec.kind,
+            Kind::ToolCall,
+            "control: the step is kept as a call"
+        );
+        let rows = [row("seqc_web_search", true)];
+        assert_eq!(from_run(&[rec], &rows).scopes, ScopeCounts::default());
+        let read: Record = serde_json::from_str(planted).unwrap();
+        assert_eq!(
+            read.kind,
+            Kind::Dispatch,
+            "control: a dispatch line reads as one"
+        );
     }
 
     /// Slice 8: the receipt names each policy that governed the run, in order and once; a log with none has none,
@@ -270,14 +303,17 @@ mod tests {
         assert_eq!(from_records(&[]), Receipt::default());
     }
 
+    /// A call sent to a row whose table does not name its tool, or to a row that is gone since, is write (fail closed).
     #[test]
     fn an_unknown_tool_counts_as_write() {
-        // A raw `mcp__seqc_<server>__<tool>` name and a verb label that lost the tool name
-        // ("Sent email in Seqc Gmail") are both connector tools the record cannot scope: write.
-        let r = from_records(&[
-            call("claude", "mcp__seqc_acme__obliterate_everything", ""),
-            call("claude", "Sent email in Seqc Gmail", ""),
-        ]);
+        let acme = row("seqc_acme", false);
+        let r = from_run(
+            &[
+                runlog::dispatch_record(&acme, "obliterate_everything"),
+                runlog::dispatch_record(&row("seqc_gone", false), "obliterate_everything"),
+            ],
+            &[acme],
+        );
         assert_eq!(r.scopes.write, 2);
         assert_eq!((r.scopes.read, r.scopes.draft, r.scopes.send), (0, 0, 0));
     }
