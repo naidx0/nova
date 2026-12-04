@@ -27,3 +27,20 @@ never handed out again), and the swap (`a_swap_stopped_at_any_step_leaves_an_app
 before each of its disk steps in turn and starts again). The effects' own orders have tests in `update.rs`: a withdrawal under the lock, a
 marker replaced in one rename before the old tree goes, and what a withdrawal may remove. A change to `fetch`,
 `stage`, `unmark` or `apply_with` changes the model in the same commit.
+
+## A computer leaves
+
+`crates/seq-shell/src/peers/leave.rs`: `Leave` (the computers removed here, those that removed this one, and how this
+one stands with linking again) and `step(&Leave, Event)`. The walk is
+`peers::leave::model::every_order_of_leaving_events_to_the_depth_keeps_the_five_sentences` in
+`crates/seq-shell/src/peers/leave/model.rs`, to depth 14 (about 4,200 states, closed by depth 12, under a second); its
+controls are `each_sentence_breaks_in_the_walk_when_one_transition_does`. Two computers, A and X. Events: A removes X,
+A's unlink and circle reach X, X reads the account's list that says so, either turns on or off or restarts, A holds
+something for X, X sends A something of the link, X drops mail while A is off, A reads its mailbox, the person links
+them again or asks to at X, X links a server over SSH. Sentences: (1) after the removal nothing X sends is acted on;
+(2) once both are on and the unlink has gone, X says A ended the link; (3) nothing A held for X remains once the link
+ended, and no mail of X's stays in A's mailbox after A reads it; (4) X says it was removed exactly while it is out and
+not linked; (5) hearing its removal never ends a server link. The links, the circle, the wire and what each side holds
+are a hand model of `unlink`, `end_link`, `on_ended_there` (devices.rs), `circle_changed`, `drop_circle` (social.rs)
+and `mail_in` (mailbox.rs); the circle's own fold has its every-order test in `seq-peer`. Left out: a third computer,
+read replies and answered approvals (keyed by request, not by computer), the store failing mid-write.

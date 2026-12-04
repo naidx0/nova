@@ -1236,7 +1236,9 @@ impl Social {
                         took: vec![],
                     });
                 }
-                self.devices.clear()
+                // Only the links with the person's computers end, as when the account's list says so
+                // ([`Social::drop_circle`]): a server linked over SSH is no part of the circle.
+                self.devices.retain(|d| d.kind != DeviceKind::Computer)
             }
             Some(c) => {
                 self.devices.retain(|d| {
@@ -3001,6 +3003,42 @@ mod tests {
         s.handle(alex.key(), &crate::json_to_vec(&frame).unwrap(), 5_000);
         let got = &s.invitations()[0];
         assert_eq!((got.sender, got.at), (Some(alex.key()), Some(5_000)));
+    }
+
+    /// A computer that hears it was removed ends its links with the
+    /// person's computers only, by the circle as by the account's list: a server it linked over SSH stays linked.
+    #[test]
+    fn a_computer_that_hears_it_was_removed_keeps_its_server_link() {
+        let (h, l, srv) = (
+            Identity::from_seed(&[1; 32]),
+            Identity::from_seed(&[3; 32]),
+            Identity::from_seed(&[9; 32]),
+        );
+        let mut c = Circle::found(&h, "Home", 1);
+        c.add(&h, l.key(), "Laptop", 3).unwrap();
+        let before = c.entries().to_vec();
+        let mut gone = c.clone();
+        assert_eq!(gone.remove(&h, &l.key(), vec![], 5), Ok(true));
+        let server = DeviceLink {
+            kind: DeviceKind::Remote,
+            ..computer(srv.key(), "Server", 4)
+        };
+        for by_circle in [true, false] {
+            let mut s = Social::new(l.clone(), Profile::new("Laptop", 1), None).unwrap();
+            assert!(s.set_circle(&before));
+            assert!(s.link_device(computer(h.key(), "Home", 4)));
+            assert!(s.link_device(server.clone()));
+            if by_circle {
+                s.handle(h.key(), &circle_frame(gone.entries()), 10);
+            } else {
+                s.drop_circle();
+            }
+            assert_eq!(
+                s.device_keys(),
+                vec![srv.key()],
+                "by the circle: {by_circle}"
+            );
+        }
     }
 
     /// A computer that hears it was removed says so whether or not a remover can be named. Desk removes the laptop
