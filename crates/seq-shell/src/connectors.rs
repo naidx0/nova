@@ -1613,10 +1613,14 @@ const RATE_FOR: Duration = Duration::from_secs(60);
 /// What each row ran into, read from the store once per page ([`limits`]).
 type Limits = HashMap<String, (cx::Limit, SystemTime)>;
 
-/// Where a changed limit is told: the app's events, so the page drawn from them reads again (a run's call has no handle
-/// on the app).
-static TELL: LazyLock<Mutex<Option<std::sync::Weak<dyn crate::Events>>>> =
-    LazyLock::new(Default::default);
+/// Where a changed limit is told: the events of the app on the store it was written to, so the page drawn from them
+/// reads again (a run's call has no handle on the app). Keyed by the store's address, kept alive by its weak handle.
+static TELL: LazyLock<Mutex<HashMap<usize, Hears>>> = LazyLock::new(Default::default);
+
+type Hears = (
+    std::sync::Weak<Mutex<sequence_core::Store>>,
+    std::sync::Weak<dyn crate::Events>,
+);
 
 /// The app's store, where a run's call records a limit (the call has no handle on the app): set when the app starts.
 static APP_STORE: LazyLock<Mutex<Option<std::sync::Weak<Mutex<sequence_core::Store>>>>> =
@@ -1626,28 +1630,112 @@ static APP_STORE: LazyLock<Mutex<Option<std::sync::Weak<Mutex<sequence_core::Sto
 /// `events`, whether or not anything has read Tools. What the month turning ended since the last session goes.
 pub(crate) fn start(store: &Arc<Mutex<sequence_core::Store>>, events: &Arc<dyn crate::Events>) {
     *lock(&APP_STORE) = Some(Arc::downgrade(store));
-    *lock(&TELL) = Some(Arc::downgrade(events));
-    sweep(&lock(store), SystemTime::now());
+    let s = lock(store);
+    hear(&s, store, events);
+    sweep(&s, SystemTime::now());
 }
 
-/// Lets go, at `now`, of every limit kept in `s` that no longer holds.
+/// Lets go, at `now`, of every limit kept in `s` that no longer holds, and tells the page when one went.
 fn sweep(s: &sequence_core::Store, now: SystemTime) {
     for c in s.connectors().unwrap_or_default() {
-        if limit_of(s, &c.id).is_some_and(|(l, at)| !holds(l, at, now)) {
-            let _ = s.delete_kv(&kept_key(&c.id));
+        match limit_of(s, &c.id) {
+            Some((l, at)) if !holds(l, at, now) => forget_written(s, &c.id),
+            Some(_) => lapse_later(s, &c.id),
+            None => {}
         }
     }
 }
 
-/// Remembers `app`'s events as where a changed limit is told ([`TELL`]): an app whose engine has not started yet.
-fn listen(app: &Api) {
-    if let Some(lv) = app.live.get() {
-        *lock(&TELL) = Some(Arc::downgrade(&lv.events));
+/// The connectors whose limit a [`lapse_later`] task is waiting out, as `store address\nid`.
+static LAPSING: LazyLock<Mutex<std::collections::HashSet<String>>> =
+    LazyLock::new(Default::default);
+
+/// Called under `s`'s lock: lets go of connector `id`'s limit in `s` when it lapses and tells the page then, so Tools
+/// open across a rate minute's end or the month's turn moves by itself. One task per row, re-reading the wall clock at
+/// least hourly (a sleeping computer), ended when the limit lapses or goes.
+fn lapse_later(s: &sequence_core::Store, id: &str) {
+    let key = format!("{}\n{id}", store_key(s));
+    let store = lock(&TELL).get(&(store_key(s))).map(|(st, _)| st.clone());
+    let Some(store) = store.filter(|st| st.strong_count() > 0) else {
+        return;
+    };
+    if !lock(&LAPSING).insert(key.clone()) {
+        return;
+    }
+    let id = id.to_string();
+    crate::rt::spawn(async move {
+        loop {
+            let Some(st) = store.upgrade() else {
+                lock(&LAPSING).remove(&key);
+                return;
+            };
+            let left = {
+                let s = lock(&st);
+                let now = SystemTime::now();
+                match limit_of(&s, &id) {
+                    Some((l, at)) if holds(l, at, now) => until_lapse(l, at, now),
+                    kept => {
+                        if kept.is_some() {
+                            forget_written(&s, &id);
+                        }
+                        lock(&LAPSING).remove(&key);
+                        return;
+                    }
+                }
+            };
+            drop(st);
+            tokio::time::sleep(left.min(Duration::from_secs(3600))).await;
+        }
+    });
+}
+
+/// How long limit `l`, met at `at`, still holds at `now`: a rate limit to its minute's end, the month's credits to the
+/// next UTC midnight (the month turns at one).
+fn until_lapse(l: cx::Limit, at: SystemTime, now: SystemTime) -> Duration {
+    match l {
+        cx::Limit::Rate => (at + RATE_FOR).duration_since(now).unwrap_or_default(),
+        cx::Limit::Credits => {
+            let day = now
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default();
+            Duration::from_secs(86_400) - Duration::from_secs(day.as_secs() % 86_400)
+        }
     }
 }
 
-fn tell() {
-    let events = lock(&TELL).as_ref().and_then(std::sync::Weak::upgrade);
+/// Remembers `app`'s events as where a limit changed in its store is told ([`TELL`]): an app whose engine has not
+/// started yet. A store a run holds is left as it is ([`start`] has it).
+fn listen(app: &Api) {
+    if let (Some(lv), Ok(s)) = (app.live.get(), app.store.try_lock()) {
+        hear(&s, &app.store, &lv.events);
+    }
+}
+
+/// `events` hears what changes in `s`, the store `store` holds.
+fn hear(
+    s: &sequence_core::Store,
+    store: &Arc<Mutex<sequence_core::Store>>,
+    events: &Arc<dyn crate::Events>,
+) {
+    let mut all = lock(&TELL);
+    all.retain(|_, (st, ev)| st.strong_count() > 0 && ev.strong_count() > 0);
+    all.insert(
+        store_key(s),
+        (Arc::downgrade(store), Arc::downgrade(events)),
+    );
+}
+
+/// Where store `s` is, which names it in [`TELL`] and [`LAPSING`] while it lives.
+fn store_key(s: &sequence_core::Store) -> usize {
+    std::ptr::from_ref(s) as usize
+}
+
+/// Tells the app on `s` that a limit in it changed.
+fn tell(s: &sequence_core::Store) {
+    let events = lock(&TELL)
+        .get(&(store_key(s)))
+        .filter(|(st, _)| st.strong_count() > 0)
+        .and_then(|(_, ev)| ev.upgrade());
     if let Some(ev) = events {
         let _ = ev.send("connectors://changed", json!({}));
     }
@@ -1701,17 +1789,19 @@ fn spent(s: &sequence_core::Store, c: &Connector, l: cx::Limit, at: SystemTime) 
         .unwrap_or_default()
         .as_micros()
         .div_ceil(1000);
-    let _ = s.set_kv(&kept_key(&c.id), &format!("{kind} {ms}"));
-    if was.map(|(w, _)| w) != Some(l) {
-        tell();
+    let written = s.set_kv(&kept_key(&c.id), &format!("{kind} {ms}")).is_ok();
+    if written && was.map(|(w, _)| w) != Some(l) {
+        tell(s);
+    }
+    if written {
+        lapse_later(s, &c.id);
     }
 }
 
 /// Clears what connector `id` ran into from `s`, then tells the page: the page's read finds it cleared.
 fn forget_spent(s: &sequence_core::Store, id: &str) {
     if s.kv(&kept_key(id)).ok().flatten().is_some() {
-        let _ = s.delete_kv(&kept_key(id));
-        tell();
+        forget_written(s, id);
     }
 }
 
@@ -1719,8 +1809,14 @@ fn forget_spent(s: &sequence_core::Store, id: &str) {
 /// when another ran into it) says nothing about it now.
 fn forget_spent_since(s: &sequence_core::Store, id: &str, sent: SystemTime) {
     if limit_of(s, id).is_some_and(|(_, at)| at <= sent) {
-        let _ = s.delete_kv(&kept_key(id));
-        tell();
+        forget_written(s, id);
+    }
+}
+
+/// Deletes what connector `id` ran into from `s` and tells the page only once the store has let it go.
+fn forget_written(s: &sequence_core::Store, id: &str) {
+    if s.delete_kv(&kept_key(id)).is_ok() {
+        tell(s);
     }
 }
 

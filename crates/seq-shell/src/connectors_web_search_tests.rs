@@ -14,6 +14,9 @@ const CONNECTOR: &str = "c-web_search";
 const AS: &str = "https://www.firecrawl.dev";
 const KEY: &str = "fc-PLANTED0123456789abcdef";
 const LISTED: [&str; 3] = ["firecrawl_search", "firecrawl_scrape", "firecrawl_parse"];
+/// Held by each test here: they share the one connector id, and what the app keeps per connector (its kept 401, its
+/// bridges, its open sign-in) is the process's, as it is for the one app a process runs.
+static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 struct In<'a>(&'a MemStore);
 impl cx::Secrets for In<'_> {
@@ -131,6 +134,7 @@ fn token(v: &MemStore) -> Option<String> {
 /// does in its one line and nothing else (`web_search_row` in the scenes checks no second line is drawn).
 #[test]
 fn the_catalogue_offers_web_search_opt_in_naming_firecrawl() {
+    let _one = ONE.blocking_lock();
     let k = CATALOG
         .iter()
         .find(|k| k.id == ID)
@@ -156,6 +160,7 @@ fn the_catalogue_offers_web_search_opt_in_naming_firecrawl() {
 /// sends as its Authorization header.
 #[test]
 fn sign_in_discovers_registers_trades_and_refreshes_and_the_token_is_the_header() {
+    let _one = ONE.blocking_lock();
     let (s, v) = (Store::memory_db().unwrap(), Arc::new(MemStore::default()));
     let c = connect(&s, &In(&v), ID, None, PROVIDERS).unwrap();
     assert_eq!(c.id, CONNECTOR);
@@ -234,6 +239,7 @@ fn sign_in_discovers_registers_trades_and_refreshes_and_the_token_is_the_header(
 /// with the old bridge; pasting again drops the sign-in's token and refresh and moves back.
 #[test]
 fn a_pasted_key_connects_on_the_second_address_and_switching_forgets_the_other_way() {
+    let _one = ONE.blocking_lock();
     let (s, v) = (Store::memory_db().unwrap(), MemStore::default());
     let c = connect(&s, &In(&v), ID, Some(KEY), PROVIDERS).unwrap();
     assert_eq!(c.url, cx::WEB_SEARCH_KEY_URL);
@@ -396,6 +402,7 @@ fn text(v: &Value) -> String {
 
 #[tokio::test]
 async fn a_server_listing_34_tools_shows_three_counts_three_and_a_fourth_is_never_sent() {
+    let _one = ONE.lock().await;
     let (url, seen) = firecrawl_mcp(ok_result).await;
     let (store, v, c) = at_loopback(&url);
     let headers = || header_secrets(&*v, &c);
@@ -528,6 +535,7 @@ fn limits(tool: &str) -> (u16, Value) {
 
 #[tokio::test]
 async fn out_of_credits_and_rate_limits_read_as_our_words_once_and_the_run_goes_on() {
+    let _one = ONE.lock().await;
     let (url, seen) = firecrawl_mcp(limits).await;
     let (store, v, c) = at_loopback(&url);
     let headers = || header_secrets(&*v, &c);
@@ -595,6 +603,7 @@ async fn out_of_credits_and_rate_limits_read_as_our_words_once_and_the_run_goes_
 /// it reaches the server only as the header, and an answer that echoes it is scrubbed.
 #[tokio::test]
 async fn a_planted_key_is_in_no_argument_file_or_log_line() {
+    let _one = ONE.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let s = Store::open(dir.path().join("nova.db")).unwrap();
     let v = Arc::new(MemStore::default());
@@ -697,6 +706,7 @@ async fn a_planted_key_is_in_no_argument_file_or_log_line() {
 /// issuer: the pin is what refuses it.
 #[test]
 fn a_sign_in_or_refresh_whose_server_names_another_issuer_is_refused_before_the_browser_opens() {
+    let _one = ONE.blocking_lock();
     let (s, v) = (Store::memory_db().unwrap(), Arc::new(MemStore::default()));
     connect(&s, &In(&v), ID, None, PROVIDERS).unwrap();
     let store = Mutex::new(s);
@@ -787,6 +797,7 @@ fn a_sign_in_or_refresh_whose_server_names_another_issuer_is_refused_before_the_
 /// keeps is the sign-in's, sent at the sign-in's address.
 #[test]
 fn signing_in_on_a_row_connected_by_key_moves_it_to_the_sign_in_address_and_the_key_goes() {
+    let _one = ONE.blocking_lock();
     let (s, v) = (Store::memory_db().unwrap(), Arc::new(MemStore::default()));
     let c = connect(&s, &In(&v), ID, Some(KEY), PROVIDERS).unwrap();
     assert_eq!(c.url, cx::WEB_SEARCH_KEY_URL);
@@ -876,6 +887,7 @@ fn credits_on_search(tool: &str) -> (u16, Value) {
 #[tokio::test]
 async fn out_of_credits_holds_through_try_again_and_goes_with_a_call_that_went_through_or_a_new_key(
 ) {
+    let _one = ONE.lock().await;
     let (url, _) = firecrawl_mcp(credits_on_search).await;
     let (store, v, c) = at_loopback(&url);
     let headers = || header_secrets(&*v, &c);
@@ -986,6 +998,7 @@ fn credits_on_search_and_a_failed_scrape(tool: &str) -> (u16, Value) {
 /// it. Only a call that went through does.
 #[tokio::test]
 async fn a_failed_call_that_is_not_a_limit_neither_sets_nor_clears_out_of_credits() {
+    let _one = ONE.lock().await;
     let (url, _) = firecrawl_mcp(credits_on_search_and_a_failed_scrape).await;
     let (store, v, c) = at_loopback(&url);
     let headers = || header_secrets(&*v, &c);
@@ -1030,6 +1043,7 @@ async fn a_failed_call_that_is_not_a_limit_neither_sets_nor_clears_out_of_credit
         "a failed scrape did not go through, so it does not clear it"
     );
 
+    past_the_limits_ms();
     send(4, "firecrawl_parse").await.unwrap();
     assert_eq!(
         state(),
@@ -1038,9 +1052,16 @@ async fn a_failed_call_that_is_not_a_limit_neither_sets_nor_clears_out_of_credit
     );
 }
 
+/// A limit is kept to the millisecond, rounded up: a call sent in the same millisecond reads as sent before it. A call
+/// meant as sent after it waits for the next one.
+fn past_the_limits_ms() {
+    std::thread::sleep(Duration::from_millis(2));
+}
+
 /// Item 3: the month's credits come back when the month (UTC) turns; a rate limit lapses after a minute.
 #[test]
 fn a_credits_limit_lapses_when_the_month_turns_and_a_rate_limit_after_a_minute() {
+    let _one = ONE.blocking_lock();
     let at = |s: u64| UNIX_EPOCH + Duration::from_secs(s);
     let dec1 = 1_796_083_200; // 2026-12-01 00:00:00 UTC
     let credits = cx::Limit::Credits;
@@ -1060,6 +1081,7 @@ fn a_credits_limit_lapses_when_the_month_turns_and_a_rate_limit_after_a_minute()
 /// still at December 31 23:59 UTC, and is no longer out of credits at January 1 00:00 UTC.
 #[test]
 fn the_row_says_until_january_1_and_lets_go_at_january_1_utc() {
+    let _one = ONE.blocking_lock();
     let at = |s: u64| UNIX_EPOCH + Duration::from_secs(s);
     let jan1 = 1_798_761_600; // 2027-01-01 00:00:00 UTC
     let mid_december = 1_797_335_999; // 2026-12-15 11:59:59 UTC
@@ -1091,6 +1113,7 @@ fn why_at(s: &Store, c: &Connector, now: SystemTime) -> Option<String> {
 /// A rate limit met while the month's credits are used up never hides them: a minute on, the row still says until when.
 #[test]
 fn a_rate_limit_never_replaces_credits_that_still_hold() {
+    let _one = ONE.blocking_lock();
     let at = |s: u64| UNIX_EPOCH + Duration::from_secs(s);
     let mid_december = 1_797_335_999; // 2026-12-15 11:59:59 UTC
     let s = Store::memory_db().unwrap();
@@ -1131,6 +1154,7 @@ fn credits_on_search_and_a_scrape_held_back(tool: &str) -> (u16, Value) {
 /// says nothing about them now; a scrape sent after they ran out that goes through clears them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_call_sent_before_the_credits_ran_out_does_not_clear_them() {
+    let _one = ONE.lock().await;
     let (url, seen) = firecrawl_mcp(credits_on_search_and_a_scrape_held_back).await;
     let (store, v, c) = at_loopback(&url);
     let send = |session: &'static str, i: u32, tool: &'static str| {
@@ -1172,6 +1196,7 @@ async fn a_call_sent_before_the_credits_ran_out_does_not_clear_them() {
         Some(words.as_str()),
         "a call sent before they ran out"
     );
+    past_the_limits_ms();
     let got = send("s-search", 3, "firecrawl_scrape").await;
     assert!(text(&got[0]).contains("a page"));
     assert_eq!(
@@ -1191,6 +1216,7 @@ fn kept(store: &Mutex<Store>) -> Option<String> {
 /// minute.
 #[test]
 fn out_of_credits_outlives_a_restart_until_the_month_turns() {
+    let _one = ONE.blocking_lock();
     let at = |s: u64| UNIX_EPOCH + Duration::from_secs(s);
     let (mid_december, jan1) = (1_797_335_999, 1_798_761_600);
     let (store, _v, c) = at_loopback("http://127.0.0.1:9/mcp");
@@ -1236,13 +1262,12 @@ impl crate::Events for Heard {
 /// Item 3: a limit met or lifted tells the app that last read Tools, so the page moves without anything else redrawing.
 #[test]
 fn a_limit_met_or_lifted_tells_the_page() {
+    let _one = ONE.blocking_lock();
     let heard = Arc::new(Heard(Mutex::default()));
     let events: Arc<dyn crate::Events> = heard.clone();
-    *lock(&TELL) = Some(Arc::downgrade(&events));
-    let (s, c) = (
-        Store::memory_db().unwrap(),
-        row_at("https://mcp.firecrawl.dev/v2/mcp"),
-    );
+    let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
+    start(&store, &events);
+    let (s, c) = (lock(&store), row_at("https://mcp.firecrawl.dev/v2/mcp"));
     spent(&s, &c, cx::Limit::Credits, SystemTime::now());
     spent(&s, &c, cx::Limit::Credits, SystemTime::now());
     forget_spent(&s, &c.id);
@@ -1252,6 +1277,72 @@ fn a_limit_met_or_lifted_tells_the_page() {
         ["connectors://changed", "connectors://changed"],
         "once each way"
     );
+}
+
+/// A limit that lapses while the page is open (here a rate minute's end) is let go of and told, with no read and no
+/// restart. Control: one that still holds is kept and not told.
+#[test]
+fn a_limit_that_lapses_while_tools_is_open_tells_the_page() {
+    let _one = ONE.blocking_lock();
+    let heard = Arc::new(Heard(Mutex::default()));
+    let events: Arc<dyn crate::Events> = heard.clone();
+    let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
+    start(&store, &events);
+    let (lapsing, holding) = (row_at("https://a.example/mcp"), {
+        let mut c = row_at("https://b.example/mcp");
+        c.id = "c-held".into();
+        c
+    });
+    let almost = SystemTime::now() - RATE_FOR + Duration::from_millis(300);
+    spent(&lock(&store), &lapsing, cx::Limit::Rate, almost);
+    spent(&lock(&store), &holding, cx::Limit::Rate, SystemTime::now());
+    let until = Instant::now() + Duration::from_secs(5);
+    while heard.0.lock().unwrap().len() < 3 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        heard.0.lock().unwrap().len(),
+        3,
+        "met twice, then lapsed once"
+    );
+    let s = lock(&store);
+    assert_eq!(s.kv(&kept_key(&lapsing.id)).unwrap(), None, "let go of");
+    assert!(
+        s.kv(&kept_key(&holding.id)).unwrap().is_some(),
+        "control: what still holds stays"
+    );
+}
+
+/// A store that refuses the write tells nobody: the page would read what is not there. Control: the writer's same
+/// three changes are each told.
+#[test]
+fn a_limit_the_store_did_not_write_is_not_told() {
+    let _one = ONE.blocking_lock();
+    let (dir, store, _v, c) = file_store("unwritten");
+    let heard = Arc::new(Heard(Mutex::default()));
+    let events: Arc<dyn crate::Events> = heard.clone();
+    let refuses = Arc::new(Mutex::new(
+        Store::open_read_only(dir.join("store.db")).unwrap(),
+    ));
+    start(&refuses, &events);
+    start(&store, &events);
+    let sent = SystemTime::now();
+    let later = sent + Duration::from_secs(1);
+    spent(&lock(&refuses), &c, cx::Limit::Credits, sent);
+    assert_eq!(
+        kept(&store),
+        None,
+        "control: the read-only store wrote nothing"
+    );
+    spent(&lock(&store), &c, cx::Limit::Credits, sent);
+    forget_spent(&lock(&refuses), &c.id);
+    forget_spent_since(&lock(&refuses), &c.id, later);
+    assert!(kept(&store).is_some(), "control: nothing was deleted");
+    assert_eq!(heard.0.lock().unwrap().len(), 1, "only the write told");
+    forget_spent_since(&lock(&store), &c.id, later);
+    spent(&lock(&store), &c, cx::Limit::Credits, sent);
+    forget_spent(&lock(&store), &c.id);
+    assert_eq!(heard.0.lock().unwrap().len(), 4, "each written change told");
 }
 
 fn row_at(url: &str) -> Connector {
@@ -1282,6 +1373,7 @@ fn scrape_failed(tool: &str) -> (u16, Value) {
 /// as they came, and the row stays connected.
 #[tokio::test]
 async fn a_page_about_credits_or_a_page_that_answered_429_is_not_a_limit() {
+    let _one = ONE.lock().await;
     let (url, _) = firecrawl_mcp(scrape_failed).await;
     let (store, v, c) = at_loopback(&url);
     let headers = || header_secrets(&*v, &c);
@@ -1319,6 +1411,7 @@ fn string_id(_: &str) -> (u16, Value) {
 /// Item 8: a server answering call 7 as "7" is the same call, as the agent's SDK pairs them.
 #[tokio::test]
 async fn a_limit_answered_under_the_calls_id_as_a_string_is_still_read() {
+    let _one = ONE.lock().await;
     let (url, _) = firecrawl_mcp(string_id).await;
     let (store, v, c) = at_loopback(&url);
     let headers = || header_secrets(&*v, &c);
@@ -1345,6 +1438,7 @@ async fn a_limit_answered_under_the_calls_id_as_a_string_is_still_read() {
 /// is never sent one.
 #[test]
 fn a_store_that_refuses_the_row_keeps_no_key_for_the_old_address() {
+    let _one = ONE.blocking_lock();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("nova.db");
     let s = Store::open(&path).unwrap();
@@ -1372,6 +1466,7 @@ fn a_store_that_refuses_the_row_keeps_no_key_for_the_old_address() {
 /// Agents > Tools and in the totals, before its next probe.
 #[test]
 fn a_row_stored_with_34_tools_counts_and_shows_three_before_its_next_probe() {
+    let _one = ONE.blocking_lock();
     let (s, v) = (Store::memory_db().unwrap(), MemStore::default());
     let mut c = connect(&s, &In(&v), ID, Some(KEY), PROVIDERS).unwrap();
     let mut all: Vec<String> = LISTED.map(String::from).to_vec();
@@ -1463,12 +1558,13 @@ fn app_with_engine(
 /// known from the moment the app starts its background work (`services::start`), not from the first read of Tools.
 #[tokio::test(flavor = "multi_thread")]
 async fn out_of_credits_met_before_anything_read_tools_is_kept() {
+    let _one = ONE.lock().await;
     let (url, _) = firecrawl_mcp(credits_on_search).await;
     let (dir, store, v, mut c) = file_store("met-first");
     c.url = url;
     lock(&store).put_connector(&c).unwrap();
     let app = app_with_engine(&dir, store.clone(), Arc::new(crate::NoEvents));
-    crate::services::start(app.live.get().unwrap().clone(), &dir, false);
+    crate::services::wire(app.live.get().unwrap());
     let headers = || header_secrets(&*v, &c);
     let got = http_call(
         &c,
@@ -1502,6 +1598,7 @@ fn left_by_last_session(store: &Mutex<Store>, at: SystemTime) {
 /// limit.
 #[test]
 fn after_a_restart_a_sign_in_a_new_key_or_remove_clears_what_was_kept() {
+    let _one = ONE.blocking_lock();
     let ways: [(&str, Ends); 3] = [
         ("a sign-in", |store, v| {
             let f = Firecrawl::default();
@@ -1573,6 +1670,7 @@ impl crate::Events for Page {
 /// could only land after the page read.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_clear_is_written_before_the_page_hears_of_it() {
+    let _one = ONE.lock().await;
     let (url, _) = firecrawl_mcp(credits_on_search).await;
     let (dir, store, v, mut c) = file_store("clear-order");
     c.url = url;
@@ -1582,7 +1680,7 @@ async fn a_clear_is_written_before_the_page_hears_of_it() {
         Mutex::default(),
     ));
     let app = app_with_engine(&dir, store.clone(), page.clone());
-    crate::services::start(app.live.get().unwrap().clone(), &dir, false);
+    crate::services::wire(app.live.get().unwrap());
     listen(&app);
     let headers = || header_secrets(&*v, &c);
     http_call(
@@ -1623,6 +1721,7 @@ async fn a_clear_is_written_before_the_page_hears_of_it() {
 /// connection and takes no lock of the writer's. Control: a read through the writer waits for it.
 #[test]
 fn agent_tools_answers_while_a_run_holds_the_writer_store() {
+    let _one = ONE.blocking_lock();
     let dir = std::env::temp_dir().join(format!("nova-web-search-busy-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -1646,7 +1745,7 @@ fn agent_tools_answers_while_a_run_holds_the_writer_store() {
         std::thread::spawn(move || {
             let _ = tx.send(f(&app));
         });
-        rx.recv_timeout(Duration::from_secs(3))
+        rx.recv_timeout(Duration::from_millis(200))
     };
     assert!(
         ask(|a| a.connectors_list(None).is_ok()).is_err(),
