@@ -492,6 +492,10 @@ fn read_allowed(
     let mut f = match open_unlinked(&real) {
         Ok(f) => f,
         Err(_) if is_link(&real) => return Err(ApiError::refused(OUTSIDE)),
+        // Windows does not open a folder as a file, so a folder is told here, not taken for a missing file.
+        Err(_) if std::fs::symlink_metadata(&real).is_ok_and(|m| m.is_dir()) => {
+            return Err(ApiError::invalid(format!("{path} is not a file.")))
+        }
         Err(_) => return Err(ApiError::not_found(format!("{path} is not there."))),
     };
     // What was opened, not the name again: a link swapped in after the check is not followed.
