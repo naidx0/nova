@@ -30,6 +30,8 @@ pub mod control;
 pub mod dm;
 pub mod docs;
 pub mod dream;
+#[cfg(test)]
+mod explore;
 pub mod facts;
 pub mod first_run;
 pub mod flows;

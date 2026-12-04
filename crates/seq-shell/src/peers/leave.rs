@@ -90,3 +90,6 @@ pub(crate) fn step(l: &Leave, event: Event) -> (Leave, Vec<Effect>) {
     }
     (next, effects)
 }
+
+#[cfg(test)]
+mod model;

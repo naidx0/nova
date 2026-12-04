@@ -328,6 +328,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-shell/src/dm.rs` | direct messages with a teammate: one store thread per AI teammate |
 | `crates/seq-shell/src/docs.rs` | shared docs: Yrs edits, merges and state-vector diffs; the store keeps state and text |
 | `crates/seq-shell/src/dream.rs` | memory dreams while the app is open: the rules, then a cheap model, when one is due |
+| `crates/seq-shell/src/explore.rs` | the walk the model tests share: every sequence of a machine's events up to a bound, breadth first, the shortest that breaks a sentence printed |
 | `crates/seq-shell/src/facts.rs` | after a chat's turn, asks the cheap model what the new exchange leaves and keeps it as facts |
 | `crates/seq-shell/src/first_run.rs` | first run's back end: the providers found on this computer (arriving picked), the plan when known, and the shown-once flag |
 | `crates/seq-shell/src/flows.rs` | connect, usage and CLI-update screens wired to core through seqd |
