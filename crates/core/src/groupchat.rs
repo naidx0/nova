@@ -4907,4 +4907,53 @@ Signup form shipped; copy review open."
         assert_eq!(level(Some("turbo")), rec, "a level it does not list");
         assert_eq!(level(None), rec);
     }
+
+    /// Settings' default as a run reads it: a thread in a workspace that sets its own reads the workspace's, one in a
+    /// workspace that sets none inherits Main's, and a thread in no workspace reads Main's. Settings keeps no level with
+    /// it (only `provider` and `model` are taken), so its level is none and the model's recommended one runs.
+    #[test]
+    fn settings_model_reads_the_threads_workspace_then_main() {
+        let s = Store::memory_db().unwrap();
+        let set = |w: Option<&str>, p: &str, m: &str| {
+            let v = serde_json::json!({ "default_model": { "provider": p, "model": m } });
+            s.app_settings_set(w, &v).unwrap();
+        };
+        let own = s.create_workspace("Studio", "me").unwrap().id;
+        let bare = s.create_workspace("Lab", "me").unwrap().id;
+        set(None, "claude", "sonnet");
+        set(Some(&own), "codex", "gpt-6-sol");
+        let thread = |w: Option<&str>| {
+            let t = s.create_thread("T", "claude", None).unwrap();
+            if let Some(w) = w {
+                s.set_thread_workspace(t, w).unwrap();
+            }
+            t
+        };
+        let read = |t: i64| settings_model(&s, Some(t)).map(|(p, m)| (p, m.model, m.effort));
+        let is = |p: &str, m: &str| Some((p.to_string(), m.to_string(), None));
+        assert_eq!(
+            read(thread(Some(&own))),
+            is("codex", "gpt-6-sol"),
+            "the workspace's own"
+        );
+        assert_eq!(
+            read(thread(Some(&bare))),
+            is("claude", "sonnet"),
+            "a workspace with none: Main's"
+        );
+        let main = s.create_thread("T", "claude", None).unwrap();
+        assert_eq!(
+            s.thread_workspace(main)
+                .unwrap()
+                .as_deref()
+                .filter(|w| *w == own || *w == bare),
+            None
+        );
+        assert_eq!(read(main), is("claude", "sonnet"), "Main's");
+        let with_level = serde_json::json!({ "default_model": { "provider": "claude", "model": "opus", "effort": "high" } });
+        assert!(
+            s.app_settings_set(None, &with_level).is_err(),
+            "Settings keeps no level with its default"
+        );
+    }
 }
