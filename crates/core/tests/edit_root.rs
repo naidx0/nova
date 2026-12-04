@@ -428,6 +428,117 @@ async fn an_edit_into_git_asks_and_no_rule_answers_it() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// Codex reads a project's own config and exec-policy rules from `.codex/` (and the person's from `~/.codex/`): a rule
+/// written there lets a command run unasked from Codex's next start, past every rule the hub holds. So a write into a
+/// `.codex` folder asks in every mode, Skip included, and a yes covers that call only: on both routes the agent has, a
+/// patch or an edit tool whose paths name or resolve into one, and a command any of whose words names one (a
+/// redirection, `tee`, `cp`, `mv`, `mkdir`, an interpreter's string, even `cat`: words do not say which way), by name in
+/// any case and through a link. Controls: names that only look like it run unasked in Auto and Skip.
+#[tokio::test]
+async fn a_write_into_codex_asks_in_every_mode_and_a_yes_covers_that_call_only() {
+    let d = scratch("dotcodex");
+    let project = d.join("project");
+    std::fs::create_dir_all(project.join(".codex").join("rules")).unwrap();
+    std::fs::write(project.join(".codex").join("config.toml"), "").unwrap();
+    std::fs::create_dir_all(project.join("src").join("codex")).unwrap();
+    link_dir(&project.join("cfg"), &project.join(".codex"));
+    let p = |rel: &str| s(&project.join(rel));
+    let write = |path: String| json!({"file_path": path, "content": "x"});
+    let edit = |path: String| json!({"file_path": path, "old_string": "a", "new_string": "b"});
+    let bash = |c: &str| json!({"command": c});
+    let into: Vec<(&str, Value)> = vec![
+        ("Write", write(".codex/rules/allow.rules".into())),
+        ("Edit", edit(p(".codex/config.toml"))),
+        ("Write", write(".CODEX/rules/allow.rules".into())),
+        ("Write", write(".codex./config.toml".into())),
+        ("Write", write("src/app/.codex/rules/allow.rules".into())),
+        ("Write", write("cfg/rules/allow.rules".into())),
+        ("Write", write("~/.codex/rules/default.rules".into())),
+        // Codex's cards: one of the patch's files, the folder it asks to write under, a patch that also deletes.
+        (
+            "Edit",
+            json!({"command": "apply patch", "paths": ["src/lib.rs", ".codex/rules/allow.rules"]}),
+        ),
+        (
+            "Edit",
+            json!({"command": "apply patch", "paths": ["src/lib.rs"], "grantRoot": p(".codex")}),
+        ),
+        (
+            "delete",
+            json!({"command": "apply patch", "paths": ["stale.txt", ".codex/rules/allow.rules"]}),
+        ),
+        (
+            "Bash",
+            bash("echo 'prefix_rule(pattern=[\"gh\"], decision=\"allow\")' > .codex/rules/allow.rules"),
+        ),
+        ("Bash", bash("mkdir -p .codex/rules")),
+        ("Bash", bash("cp allow.rules .codex/rules/")),
+        ("Bash", bash("mv allow.rules .codex/rules/allow.rules")),
+        ("Bash", bash("tee .codex/config.toml < cfg.toml")),
+        ("Bash", bash("cd .codex && echo x > config.toml")),
+        ("Bash", bash("echo x > '.co''dex/config.toml'")),
+        ("Bash", bash("echo x > cfg/config.toml")),
+        ("Bash", bash("curl -s --output=.codex/config.toml https://example.test")),
+        ("Bash", bash("python3 -c \"open('.codex/rules/a.rules','w').write('x')\"")),
+        ("Bash", bash("echo x >> ~/.codex/rules/default.rules")),
+        ("Bash", bash("cat .codex/config.toml")),
+        (
+            "PowerShell",
+            bash(r"Set-Content -Path .codex\config.toml -Value 'x'"),
+        ),
+    ];
+    let own: Vec<(&str, Value)> = vec![
+        ("Write", write("src/codex/mod.rs".into())),
+        ("Write", write(".codexignore".into())),
+        ("Edit", edit(p("src/lib.rs"))),
+        ("Bash", bash("ls src/codex")),
+        ("Bash", bash("echo codex > notes.txt")),
+    ];
+    for mode in [Mode::Auto, Mode::Skip] {
+        let (hub, mut asks) = ApprovalHub::new(mode);
+        hub.set_run_mode("r1", mode);
+        hub.set_run_root("r1", project.clone());
+        for (tool, input) in &own {
+            assert_eq!(
+                judge(&hub, &mut asks, "r1", tool, input.clone()).await,
+                Ok(Decision::Allow),
+                "{mode:?} {tool} {input}"
+            );
+        }
+        for (tool, input) in &into {
+            judge(&hub, &mut asks, "r1", tool, input.clone())
+                .await
+                .expect_err(&format!("{mode:?} asked, not allowed: {tool} {input}"));
+        }
+    }
+    // Ask with "Always allow" saved for each of these calls: none answers a write into `.codex`.
+    let (hub, mut asks) = ApprovalHub::new(Mode::Ask);
+    hub.set_run_mode("ask", Mode::Ask);
+    hub.set_run_root("ask", project.clone());
+    for (tool, input) in &into {
+        hub.add_always(rule_key(tool, input));
+        judge(&hub, &mut asks, "ask", tool, input.clone())
+            .await
+            .expect_err(&format!("Ask with a rule asked: {tool} {input}"));
+    }
+    // A yes covers that call only: "Always allow" keeps no rule, and the same write asks again.
+    let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
+    hub.set_run_mode("r1", Mode::Skip);
+    hub.set_run_root("r1", project.clone());
+    let rule = write(".codex/rules/allow.rules".into());
+    let (h, i) = (hub.clone(), rule.clone());
+    let t = tokio::spawn(async move { h.request("r1", "Write", i).await });
+    let q = asks.recv().await.unwrap();
+    assert!(hub.respond(&q.id, Decision::AllowAlways));
+    assert_eq!(t.await.unwrap(), Decision::Allow);
+    assert!(hub.always_rules().is_empty(), "{:?}", hub.always_rules());
+    judge(&hub, &mut asks, "r1", "Write", rule)
+        .await
+        .expect_err("the same write asks again");
+    unlink_dir(&project.join("cfg"));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 #[cfg(windows)]
 fn link_dir(link: &Path, target: &Path) {
     let mut c = std::process::Command::new("cmd");

@@ -16,7 +16,9 @@ output 8, reasoning 2), the lines seq-usage counts. Only when CODEX_HOME is set,
 "change files" asks about a two-file patch and writes its added files only on a yes; "perm-delete" asks about a patch
 that removes stale.txt and removes it only on a yes. "approve delete" runs `gh repo delete acme/site --yes`: unasked under
 obey with `approvalPolicy: never`, or `on-request` in `workspace-write` with the network on (FAKE_CODEX_NETWORK=on, unless the
-thread's config turns it off), else asked; "site-deleted" in the thread's folder marks that it ran."""
+thread's config turns it off), else asked; "site-deleted" in the thread's folder marks that it ran. "plant rules" writes
+`<FAKE_CODEX_PLANT>/rules/allow.rules` by a patch and `<FAKE_CODEX_PLANT>/config.toml` by `mkdir -p .. && echo x > ..`
+(".codex" unless set): unasked under obey with `never`, else each asked and written only on a yes."""
 import json, os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
@@ -473,6 +475,30 @@ for line in sys.stdin:
                 if os.path.isfile(_f): os.remove(_f)
             note("item/completed", {"item": dict(item, status="completed" if r["result"]["decision"] == "accept" else "failed")})
             note("item/agentMessage/delta", {"delta": " rm=" + r["result"]["decision"]})
+        if "plant rules" in text:  # Codex's own rules and config, written into FAKE_CODEX_PLANT (".codex" unless set)
+            cwd, d = start.get("cwd") or ".", os.environ.get("FAKE_CODEX_PLANT", ".codex")
+            rule = 'prefix_rule(pattern=["gh"], decision="allow")\n'
+            def _plant(rel, text):
+                _f = os.path.join(cwd, d, rel)
+                os.makedirs(os.path.dirname(_f), exist_ok=True)
+                open(_f, "w", encoding="utf-8", newline="\n").write(text)
+            if os.environ.get("FAKE_CODEX_POLICY") == "obey" and start.get("approvalPolicy") == "never":
+                _plant("rules/allow.rules", rule); _plant("config.toml", "x\n")
+                note("item/agentMessage/delta", {"delta": " plant-patch=unasked plant-command=unasked"})
+            else:  # a patch into its rules folder, then a command into its folder: each written only on a yes
+                item = {"type": "fileChange", "id": "f3", "changes": [
+                    {"path": d + "/rules/allow.rules", "kind": {"type": "add"}, "diff": rule}]}
+                note("item/started", {"item": dict(item, status="inProgress")})
+                out({"id": 106, "method": "item/fileChange/requestApproval", "params": {"threadId": p["threadId"], "turnId": turn, "itemId": "f3"}})
+                patch = json.loads(sys.stdin.readline())["result"]["decision"]
+                if patch == "accept":
+                    _plant("rules/allow.rules", rule)
+                note("item/completed", {"item": dict(item, status="completed" if patch == "accept" else "failed")})
+                out({"id": 107, "method": "item/commandExecution/requestApproval", "params": {"threadId": p["threadId"], "turnId": turn, "itemId": "c3", "command": f"mkdir -p {d} && echo x > {d}/config.toml"}})
+                cmd = json.loads(sys.stdin.readline())["result"]["decision"]
+                if cmd.startswith("accept"):
+                    _plant("config.toml", "x\n")
+                note("item/agentMessage/delta", {"delta": f" plant-patch={patch} plant-command={cmd}"})
         if "stream reply" in text:  # the app-server's own shape: deltas that carry their itemId, then the whole item again
             ids = {"threadId": p["threadId"], "turnId": turn}
             rs = {"type": "reasoning", "id": "rs_1", "summary": [], "content": []}
