@@ -45,7 +45,10 @@ pub fn git_paths(project: &Path) -> Result<GitPaths, String> {
         "--git-path",
         "hooks",
         "--git-common-dir",
-        "--show-toplevel",
+        // The way up from the project to the top, not `--show-toplevel`: git names the top by its real path (symlinks
+        // resolved, a short Windows name long), so it came in another form than the folders it gives relative to the
+        // project, and no folder was found inside another.
+        "--show-cdup",
     ]);
     let out = crate::process::run_bounded(c, std::time::Duration::from_secs(10), 64 * 1024)
         .map_err(|e| format!("git is not available: {e}"))?;
@@ -60,13 +63,26 @@ pub fn git_paths(project: &Path) -> Result<GitPaths, String> {
     if lines.len() < 3 {
         return Err("git gave an unexpected answer".into());
     }
+    // Every folder in the form the project was given: a relative answer is joined to it, its `..` taken off by name.
     let abs = |p: &str| {
         let p = PathBuf::from(p);
-        if p.is_absolute() {
-            p
-        } else {
-            project.join(p)
+        let p = if p.is_absolute() { p } else { project.join(p) };
+        let mut out = PathBuf::new();
+        for c in p.components() {
+            match c {
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir
+                    if matches!(
+                        out.components().next_back(),
+                        Some(std::path::Component::Normal(_))
+                    ) =>
+                {
+                    out.pop();
+                }
+                c => out.push(c.as_os_str()),
+            }
         }
+        out
     };
     Ok(GitPaths {
         hooks_dir: abs(lines[0]),
@@ -1688,6 +1704,55 @@ fn tail_text_string(text: &str) -> String {
 #[cfg(test)]
 mod tail_tests {
     use super::*;
+
+    /// The folders git names are in the form the project was given, so one is found inside another. git resolves the
+    /// top folder to its real path: through a symlinked folder (macOS's /var), or on Windows a short 8.3 name
+    /// (C:\Users\RUNNER~1), it named the top folder in another form than the hooks folder it gave relative to the
+    /// project, and every gate install refused with "The gate folder is outside the Git folder".
+    #[cfg(unix)]
+    #[test]
+    fn git_paths_are_in_the_form_the_project_was_given() {
+        let base = std::env::temp_dir().join(format!("seq-gate-form-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let real = base.join("real");
+        std::fs::create_dir_all(real.join("repo/sub")).unwrap();
+        std::os::unix::fs::symlink(&real, base.join("alias")).unwrap();
+        let git = |args: &[&str]| {
+            assert!(Command::new("git")
+                .arg("-C")
+                .arg(real.join("repo"))
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success())
+        };
+        git(&["init", "-q"]);
+        let repo = base.join("alias/repo");
+        for project in [repo.clone(), repo.join("sub")] {
+            let p = git_paths(&project).unwrap();
+            assert_eq!(p.top, repo, "the top folder, from {}", project.display());
+            assert_eq!(
+                p.hooks_dir,
+                repo.join(".git/hooks"),
+                "the hooks folder, from {}",
+                project.display()
+            );
+            assert_eq!(
+                p.common_dir,
+                repo.join(".git"),
+                "the common folder, from {}",
+                project.display()
+            );
+            assert!(
+                p.hooks_dir.strip_prefix(&p.top).is_ok()
+                    && p.hooks_dir.strip_prefix(&p.common_dir).is_ok()
+            );
+        }
+        // Control: the alias is another form of the same folder (git itself reads it as the real one).
+        assert_ne!(std::fs::canonicalize(&repo).unwrap(), repo);
+        let _ = std::fs::remove_dir_all(base);
+    }
 
     #[cfg(unix)]
     #[test]
