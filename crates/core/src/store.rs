@@ -1400,6 +1400,7 @@ fn init(conn: &Connection) -> Result<()> {
     )?;
     add_failover_order(conn)?;
     add_workspace_icon(conn)?;
+    crate::workspaces::place_under_parents(conn)?;
     add_chat_account(conn)?;
     add_handoffs_claimed_at(conn)?;
     add_contacts_key(conn)?;
