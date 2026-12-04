@@ -1,35 +1,46 @@
 #!/bin/sh
 # CI only: installs the Ubuntu packages a job names: sh scripts/ci-apt.sh <package>...
-# A package mirror sometimes trickles (one run sat 28 minutes downloading at 38 kB/s). The download runs on its own under a
-# 3-minute limit and is tried once more, keeping what it fetched; a good run's 146 MB took 3 minutes at the slowest seen.
-# The install then reads only the downloaded files. A second failure of any call fails the step and says which call.
+# A package mirror sometimes trickles (one run sat 28 minutes downloading at 38 kB/s). So the lists and the download are
+# each tried twice under a limit, the second download keeping what the first fetched (a good run's 146 MB took 3 minutes at
+# the slowest seen), and the install then reads only the downloaded files, once: a stopped dpkg refuses a second go.
+# Each call runs as root under `timeout`, which kills apt and its children 10 s after the limit if TERM did not.
+# The worst case, 2 x 70 + 2 x 190 + 160 = 680 s, ends inside the step's 12 minutes, so this script has the last word.
 # Only the packages named, no recommends, and no man-page index rebuilt after the install.
 set -u
 [ "$#" -gt 0 ] || { echo "usage: sh scripts/ci-apt.sh <package>..." >&2; exit 2; }
-OPTS="-o Acquire::Retries=3 -o Acquire::http::Timeout=30"
+NET="-o Acquire::Retries=3 -o Acquire::http::Timeout=30"
 
-# step <what> <seconds> <apt-get arguments>...
-step() {
+# One try of an apt call: sets `did` to what happened and returns its exit status.
+try() {
+  limit=$1
+  shift
+  sudo timeout -k 10 "$limit" apt-get "$@"
+  s=$?
+  case "$s" in
+    0) did="finished" ;;
+    124 | 137) did="ran past $limit s" ;;
+    *) did="failed (exit $s)" ;;
+  esac
+  return "$s"
+}
+
+# A network phase: two tries, then one sentence with both.
+fetch() {
   what=$1 limit=$2
   shift 2
-  for try in 1 2; do
-    timeout "$limit" sudo apt-get "$@"
-    s=$?
-    [ "$s" = 0 ] && return 0
-    if [ "$s" = 124 ]; then how="ran past $limit s"; else how="failed (exit $s)"; fi
-    echo "apt: $what $how (try $try of 2)" >&2
-  done
-  if [ "$s" = 124 ]; then
-    echo "apt: $what ran past $limit s twice: the package mirror is too slow or down; re-run the job" >&2
-  else
-    echo "apt: $what failed twice (exit $s); the lines above say why" >&2
-  fi
+  try "$limit" "$@" && return 0
+  first=$did
+  echo "apt: $what: try 1 $first; trying once more" >&2
+  try "$limit" "$@" && return 0
+  echo "apt: $what did not finish: try 1 $first, try 2 $did; the package mirror is slow or down: re-run the job" >&2
   exit 1
 }
 
 sudo rm -f /var/lib/man-db/auto-update
 # shellcheck disable=SC2086
-step "reading the package lists" 120 update -q $OPTS
+fetch "reading the package lists" 60 update -q $NET
 # shellcheck disable=SC2086
-step "downloading the packages" 180 install -y -q --no-install-recommends --download-only $OPTS "$@"
-step "installing the downloaded packages" 300 install -y -q --no-install-recommends --no-download "$@"
+fetch "downloading the packages" 180 install -y -q --no-install-recommends --download-only $NET "$@"
+try 150 install -y -q --no-install-recommends --no-download -o DPkg::Lock::Timeout=60 "$@" && exit 0
+echo "apt: installing the downloaded packages did not finish: it $did; it reads no network, so the lines above say why" >&2
+exit 1

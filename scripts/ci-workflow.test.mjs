@@ -222,7 +222,7 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   // System packages go through scripts/ci-apt.sh (a time limit on each apt call, a second try, a sentence naming what stuck:
   // one run sat 28 minutes in apt), and its step has a time limit of its own. Every Linux job that builds Rust installs them.
   const steps = Object.entries(doc.jobs).flatMap(([j, d]) => d.steps.map((st) => [j, st]));
-  for (const [j, st] of steps) assert.doesNotMatch(st.run ?? "", /\bapt(-get)?\s|\bdpkg\s+-i/, `${j}: "${st.name}" installs through scripts/ci-apt.sh, not apt itself`);
+  for (const [j, st] of steps) assert.doesNotMatch(st.run ?? "", /\bapt(-get)?(\s|\\|$)|\bdpkg\s+(.*\s)?(-i|--install)\b/m, `${j}: "${st.name}" installs through scripts/ci-apt.sh, not apt itself`);
   const apt = steps.filter(([, st]) => /^\s*sh scripts\/ci-apt\.sh \S/m.test(st.run ?? ""));
   for (const [j, st] of apt) assert.ok(Number(st["timeout-minutes"]) > 0 && Number(st["timeout-minutes"]) <= 12, `${j}: "${st.name}" has a time limit of 12 minutes at most`);
   const builders = Object.keys(doc.jobs).filter((j) => /ubuntu/.test(runner(j)) && /\bcargo /.test(run(j)));
