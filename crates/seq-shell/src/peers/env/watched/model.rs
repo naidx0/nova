@@ -371,12 +371,16 @@ fn apply(w: &World, e: &Ev, b: Break) -> Result<Option<World>, String> {
 fn settle(w: &World, b: Break) -> Result<World, String> {
     let mut w = w.clone();
     for _ in 0..12 {
-        let e = match () {
-            _ if w.bounced => Ev::Up,
-            _ if w.asking => Ev::Answer,
-            _ if w.resent.is_some() => Ev::Reply,
-            _ if wake(&w).is_some_and(|d| d > 0) => Ev::Wait,
-            _ => break,
+        let e = if w.bounced {
+            Ev::Up
+        } else if w.asking {
+            Ev::Answer
+        } else if w.resent.is_some() {
+            Ev::Reply
+        } else if wake(&w).is_some_and(|d| d > 0) {
+            Ev::Wait
+        } else {
+            break;
         };
         match apply(&w, &e, b)? {
             Some(n) => w = n,
@@ -419,8 +423,10 @@ fn sentences(w: &World, b: Break) -> Result<(), String> {
         let held = s.w.watch.is_some() || s.asking || s.stop.is_some();
         if held || wake(&s).is_some() {
             return Err(format!(
-                "sentence 3: closed or discarded, it still holds watch {:?} or a timer {:?}",
+                "sentence 3: closed or discarded, it still holds watch {:?} (asking={}, stop {:?}, timer {:?})",
                 s.w.watch,
+                s.asking,
+                s.stop,
                 wake(&s)
             ));
         }
