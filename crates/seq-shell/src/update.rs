@@ -277,14 +277,27 @@ pub fn verify_manifest(manifest: &[u8], sig: &[u8], keys: &[&str]) -> bool {
     signer(manifest, sig, keys).is_some()
 }
 
-/// A release and the listed key that verified its manifest.
-type Signed = (Release, String);
+/// What verified a release: the listed key, and the manifest bytes and signature it verified, which a download keeps.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+struct Proof {
+    key: String,
+    manifest: Vec<u8>,
+    sig: Vec<u8>,
+}
+
+/// A release and what verified its manifest.
+type Signed = (Release, Proof);
 
 /// A manifest's release once its signature verified; any failure is an error.
 fn verified(manifest: &[u8], sig: &[u8], platform: &str, keys: &[&str]) -> R<Option<Signed>> {
     let key = signer(manifest, sig, keys).ok_or("its signature is not a release key's")?;
     let r = parse_manifest(std::str::from_utf8(manifest).map_err(crate::e)?, platform)?;
-    Ok(r.map(|r| (r, key.to_string())))
+    let proof = Proof {
+        key: key.to_string(),
+        manifest: manifest.to_vec(),
+        sig: sig.to_vec(),
+    };
+    Ok(r.map(|r| (r, proof)))
 }
 
 /// One published release of a GitHub releases list that carries [`MANIFEST`]: its tag and its own assets' URLs.
@@ -417,12 +430,15 @@ enum Effect {
 }
 
 impl Core {
-    fn signed_by(&self, r: &Release) -> Option<String> {
+    fn proof_of(&self, r: &Release) -> Option<&Proof> {
         self.verified
             .values()
             .flat_map(|(_, _, s)| s)
             .find(|(v, _)| v == r)
-            .map(|(_, k)| k.clone())
+            .map(|(_, p)| p)
+    }
+    fn signed_by(&self, r: &Release) -> Option<String> {
+        self.proof_of(r).map(|p| p.key.clone())
     }
 }
 
@@ -635,8 +651,10 @@ pub fn download(
     data_dir: &Path,
     progress: &mut dyn FnMut(u64, u64),
 ) -> R<PathBuf> {
-    stepped(Event::Download(release.clone()), |_, e| refusal(&e))?;
-    let app = fetch(release, data_dir, progress)?;
+    let proof = stepped(Event::Download(release.clone()), |core, e| {
+        refusal(&e).map(|_| core.proof_of(release).cloned().unwrap_or_default())
+    })?;
+    let app = fetch(release, &proof, data_dir, progress)?;
     stepped(Event::Downloaded(release.clone(), app.clone()), |_, e| {
         refusal(&e)
     })
@@ -644,7 +662,12 @@ pub fn download(
     Ok(app)
 }
 
-fn fetch(release: &Release, data_dir: &Path, progress: &mut dyn FnMut(u64, u64)) -> R<PathBuf> {
+fn fetch(
+    release: &Release,
+    proof: &Proof,
+    data_dir: &Path,
+    progress: &mut dyn FnMut(u64, u64),
+) -> R<PathBuf> {
     let up = updates_dir(data_dir);
     std::fs::create_dir_all(&up).map_err(crate::e)?;
     real(&up)?;
@@ -653,7 +676,7 @@ fn fetch(release: &Release, data_dir: &Path, progress: &mut dyn FnMut(u64, u64))
     real(&dir)?;
     let into = claim(&dir)?;
     let part = into.with_extension("part");
-    let got = fetch_into(release, &part, &into, progress);
+    let got = fetch_into(release, proof, &part, &into, progress);
     let _ = std::fs::remove_file(&part);
     if got.is_err() {
         discard(&into);
@@ -696,6 +719,7 @@ fn discard(tree: &Path) {
 
 fn fetch_into(
     release: &Release,
+    proof: &Proof,
     part: &Path,
     into: &Path,
     progress: &mut dyn FnMut(u64, u64),
@@ -747,6 +771,13 @@ fn fetch_into(
     tests::unpacking(into);
     unpack(part, into)?;
     payload(into)?;
+    // What a start verifies again: the manifest and signature the check verified, and the archive they name.
+    for (name, bytes) in [(MANIFEST, &proof.manifest), (SIGNATURE, &proof.sig)] {
+        new_file(&into.join(name))
+            .and_then(|mut f| f.write_all(bytes))
+            .map_err(crate::e)?;
+    }
+    std::fs::rename(part, into.join(ARCHIVE)).map_err(crate::e)?;
     progress(total, total);
     Ok(())
 }
@@ -1729,7 +1760,7 @@ mod tests {
         let mut short = r.clone();
         short.sha256 = sha(&std::fs::read(&a).unwrap());
         short.size = 99;
-        assert!(fetch(&short, &data, &mut |_, _| {})
+        assert!(fetch(&short, &Proof::default(), &data, &mut |_, _| {})
             .unwrap_err()
             .contains("bytes"));
         assert_eq!(
@@ -3560,7 +3591,10 @@ mod tests {
                 refused: None,
             };
             let mark = |d: &Path, p: &Path| mark_pending(d, p, "9.9.9", "");
-            let seen = act(&f, Ok(old), &data, &stray, (&fetch, &mark), false);
+            let get = |r: &Release, d: &Path, p: &mut dyn FnMut(u64, u64)| {
+                fetch(r, &Proof::default(), d, p)
+            };
+            let seen = act(&f, Ok(old), &data, &stray, (&get, &mark), false);
             unverified += found(&f, &seen, "without verifying") as u32;
             let Ok((signed, failed)) =
                 read_feed(&f.url, platform(), &[keys[0].as_str()], FIRST_SIGNED)

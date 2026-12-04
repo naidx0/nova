@@ -100,7 +100,16 @@ fn read(r: Read, keys: &[&str]) -> (Vec<Signed>, bool) {
     };
     let ok = |i: usize| r != Read::Tampered && keys.contains(&RELEASES[i].1);
     let signed = named.iter().filter(|&&i| ok(i));
-    let signed = signed.map(|&i| (release(i), RELEASES[i].1.to_string()));
+    let signed = signed.map(|&i| {
+        let key = RELEASES[i].1.to_string();
+        (
+            release(i),
+            Proof {
+                key,
+                ..Proof::default()
+            },
+        )
+    });
     (signed.collect(), named.iter().any(|&i| !ok(i)))
 }
 
