@@ -7,7 +7,8 @@
 // run of main so adds a new entry of each family (about 3.4 GB in all), and the repository's caches are capped at
 // 10 GB: past it GitHub evicts whatever was read longest ago, which took main's newest macOS target while its readers
 // sat in the runner queue, and every pull request then built cold. Only main saves these (ci.yml), and after each of
-// its runs this deletes all but the newest entry of each family, so the total stays near one run's worth.
+// its runs this deletes all but the newest entry of each family, so the total stays near one run's worth. A family nothing
+// saves any more (the Linux native target) loses every entry.
 // It touches nothing else: not a pull request's entries, not the registry caches rust-cache keeps.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -17,6 +18,8 @@ export const MAIN = "refs/heads/main";
 /** A target-dir key as ci.yml writes it: `<family>-<run id>-<attempt>`. The family holds the job, the OS and the lock
  *  file's hash. */
 const KEY = /^((?:rust|native)-.+)-\d+-\d+$/;
+/** Families nothing saves any more: main keeps none of their entries. The Linux app is built by hand, cold (linux-app.yml). */
+const RETIRED = /^native-Linux-/;
 
 /** The entries to delete: of each target-dir family on main, all but the newest. `caches`: GitHub's list
  *  (`{ id, key, ref, created_at }`). */
@@ -25,7 +28,7 @@ export function stale(caches) {
   const mine = caches.filter((c) => c.ref === MAIN && KEY.test(c.key)).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
   for (const c of mine) {
     const family = KEY.exec(c.key)[1];
-    if (newest.has(family)) out.push(c); else newest.set(family, c);
+    if (newest.has(family) || RETIRED.test(c.key)) out.push(c); else newest.set(family, c);
   }
   return out;
 }

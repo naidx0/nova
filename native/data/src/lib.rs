@@ -494,9 +494,14 @@ pub mod testing {
     /// Creates `d` as a new directory only this user can open (0700 on unix): a path already there is an error,
     /// never reused, and no parent is made.
     pub(crate) fn create_private(d: &Path) -> std::io::Result<()> {
-        let mut b = std::fs::DirBuilder::new();
         #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+        let b = {
+            let mut b = std::fs::DirBuilder::new();
+            std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+            b
+        };
+        #[cfg(not(unix))]
+        let b = std::fs::DirBuilder::new();
         b.create(d)
     }
 
