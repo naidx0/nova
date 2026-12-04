@@ -413,6 +413,54 @@ fn a_side_thread_put_in_a_workspace_by_hand_keeps_it_when_its_chat_comes() {
     );
 }
 
+/// A chat deleted on this computer stays deleted when a side thread made under it on the other computer comes later:
+/// the side thread arrives as a thread of its own, never under another thread. Three Macs: the chat was the newest row
+/// (the side thread's row takes its number); a thread made before the delete is newer; one made after takes the
+/// chat's number. Each Mac's own thread reaches the PC before the side thread is made, so the side thread's op is the
+/// newest and folds on its own (a fold of the whole log brings a deleted chat back: no delete is logged).
+#[test]
+fn a_chat_deleted_here_is_not_brought_back_by_a_side_thread_made_under_it() {
+    let pc = Store::memory_db().unwrap();
+    let chat = pc.create_thread("Site", "claude", None).unwrap();
+    pc.add_message(chat, "user", "text", "hi").unwrap();
+    let macs: Vec<Store> = (0..3).map(|_| Store::memory_db().unwrap()).collect();
+    let mut gone = vec![];
+    for (k, mac) in macs.iter().enumerate() {
+        sync(&pc, mac);
+        if k == 1 {
+            mac.create_thread("Mine", "claude", None).unwrap();
+        }
+        let site = titled(mac, "Site");
+        assert!(mac.discard_thread(site).unwrap());
+        gone.push(site);
+        if k == 2 {
+            assert_eq!(
+                mac.create_thread("Mine", "claude", None).unwrap(),
+                site,
+                "mac 2: its number again"
+            );
+        }
+        // The PC takes it, so the PC's clock is past it.
+        sync(mac, &pc);
+    }
+    pc.create_thread("Side", "claude", Some(chat)).unwrap();
+    for (k, mac) in macs.iter().enumerate() {
+        sync(&pc, mac);
+        let titles: Vec<String> = mac
+            .conn
+            .prepare("SELECT title FROM threads ORDER BY title")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let want: &[&str] = if k == 0 { &["Side"] } else { &["Mine", "Side"] };
+        assert_eq!(titles, want, "mac {k}: the deleted chat is not made again");
+        assert_eq!(tree(mac, &["Side"])[0].1, None, "mac {k}: under no thread");
+    }
+    assert_eq!(titled(&macs[0], "Side"), gone[0], "mac 0: its number again");
+}
+
 /// A plain copy of a DM folds into the Pilot's DM with the side threads made under it: there they are under the DM, and
 /// one that shared the copy's workspace is in the DM's (Studio, which links the DM's folder on the Mac), not left where
 /// the copy was. One put in another workspace by hand keeps it.

@@ -387,6 +387,11 @@ BEGIN INSERT OR IGNORE INTO sync_threads_dirty(id) VALUES(NEW.id); END;
 CREATE TABLE IF NOT EXISTS sync_thread_owner(id INTEGER PRIMARY KEY, device TEXT NOT NULL, project TEXT, key TEXT, guess INTEGER);
 CREATE TRIGGER IF NOT EXISTS threads_sync_gone AFTER DELETE ON threads
 BEGIN DELETE FROM sync_thread_owner WHERE id=OLD.id; DELETE FROM sync_threads_dirty WHERE id=OLD.id; END;
+-- A thread's portable id goes with its row, so a row that takes its number later is never read as it; one left by an
+-- older build goes now.
+CREATE TRIGGER IF NOT EXISTS threads_sync_uid_gone AFTER DELETE ON threads
+BEGIN DELETE FROM sync_uids WHERE kind='thread' AND local=CAST(OLD.id AS TEXT); END;
+DELETE FROM sync_uids WHERE kind='thread' AND NOT EXISTS(SELECT 1 FROM threads WHERE id=CAST(sync_uids.local AS INTEGER));
 DROP TRIGGER IF EXISTS messages_msg_uid;
 DROP TRIGGER IF EXISTS run_messages_msg_uid;
 DROP TRIGGER IF EXISTS messages_msg_uid_author;
@@ -569,6 +574,22 @@ fn newest_thread(
             let t = crate::json_from_str(&b).unwrap_or_default();
             (b, t, by)
         }))
+}
+
+/// Parent `uid`'s newest `thread` op as logged, when it is newer than child `child`'s newest.
+fn newer_parent(
+    c: &rusqlite::Connection,
+    uid: &str,
+    child: &str,
+) -> rusqlite::Result<Option<String>> {
+    c.prepare_cached(
+        "SELECT p.body FROM mem_ops p WHERE p.uid=?1 AND p.kind='thread'
+           AND (p.hlc, p.device, p.seq) > (SELECT k.hlc, k.device, k.seq FROM mem_ops k WHERE k.uid=?2 AND k.kind='thread'
+                                           ORDER BY k.hlc DESC, k.device DESC, k.seq DESC LIMIT 1)
+         ORDER BY p.hlc DESC, p.device DESC, p.seq DESC LIMIT 1",
+    )?
+    .query_row([uid, child], |r| r.get(0))
+    .optional()
 }
 
 /// A `thread` op for each thread changed here whose state the log does not hold yet, inside the caller's transaction.
@@ -1008,14 +1029,14 @@ fn thread_fold(c: &rusqlite::Connection, uid: &str, body: &str) -> rusqlite::Res
         }
     }
     // A side thread keeps the parent it was made under, and is placed as one made under it is (unless it was put
-    // elsewhere by hand). A parent not made here
-    // yet whose state the log holds (its newest op folds later, being newer) is made from that first; one the log does
-    // not hold yet leaves it a thread of its own until a fold finds both (the parent's first op is the older, so it
-    // folds the log again).
+    // elsewhere by hand). A parent not made here yet whose newest op is newer than the side thread's (it folds later
+    // in this pass) is made from that op first; each step up is to a newer op, so this ends. One whose newest op is
+    // older folded here before, so it was deleted here and stays deleted. One the log does not hold yet leaves it a
+    // thread of its own until a fold finds both (the parent's first op is the older, so it folds the log again).
     if let Some(p) = b.parent.as_deref() {
         let mut parent = mapped(c, p)?;
         if parent.is_none() {
-            if let Some((body, ..)) = newest_thread(c, p)? {
+            if let Some(body) = newer_parent(c, p, uid)? {
                 thread_fold(c, p, &body)?;
                 parent = mapped(c, p)?;
             }
