@@ -119,3 +119,43 @@ fn scroll_to(cx: &mut VisualTestContext, sel: &'static str) {
     let b = cx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel} drawn"));
     assert!(f32::from(b.bottom()) < 2400.0, "{sel} in the tall window: {b:?}");
 }
+
+/// At the narrowest window the agent column (agent and model) ends before the access words on the right, for every
+/// access a Pilot can have; at the default width (the control) it is drawn whole.
+#[gpui::test]
+fn the_agent_column_ends_before_the_access_words_at_720(cx: &mut TestAppContext) {
+    let api = boot(cx, "pilot-rows-720");
+    for (n, p) in [("Ada", "full_autonomy"), ("Bo", "ask_first"), ("Cy", "read_only")] {
+        let id = api.pilot_create(&Draft { name: n.into(), agent: "claude".into(), ..Default::default() }).unwrap().id;
+        api.pilot_set(&id, &nova_data::serde_json::json!({ "permission": p })).unwrap();
+    }
+    cx.update(|cx| cx.global_mut::<Ui>().reload());
+    let slugs: Vec<String> = cx.update(|cx| cx.global::<Ui>().real.as_ref().unwrap().lists.details.iter().map(|d| d.id.clone()).collect());
+    let check = |cx: &mut TestAppContext, w: f32| {
+        let (_nova, vcx) = cx.add_window_view(|_, _| {
+            let mut n = Nova::new(Route::SettingsPage("pilots".into()), Chrome::Mac);
+            n.settings_sheet = true;
+            n
+        });
+        vcx.simulate_resize(gpui::size(gpui::px(w), gpui::px(nova_kit::units::WINDOW_H)));
+        for _ in 0..3 {
+            vcx.update(|w, cx| {
+                w.refresh();
+                w.draw(cx).clear(cx)
+            });
+            vcx.run_until_parked();
+        }
+        let mut rows = 0;
+        for s in &slugs {
+            let leak = |x: String| -> &'static str { Box::leak(x.into_boxed_str()) };
+            let (Some(agent), Some(right)) = (vcx.debug_bounds(leak(format!("pilot-agent-{s}"))), vcx.debug_bounds(leak(format!("pilot-{s}-right")))) else { continue };
+            let cell = vcx.debug_bounds(leak(format!("pilot-{s}-col-0"))).expect("the agent's cell");
+            rows += 1;
+            let seen = f32::from(agent.right().min(cell.right()));
+            assert!(seen <= f32::from(right.left()), "{w}: {s}'s agent column ends at {seen}, past the access words at {:?}", right.left());
+        }
+        assert!(rows >= 3, "{w}: the rows are drawn");
+    };
+    check(cx, 720.);
+    check(cx, nova_kit::units::WINDOW_W);
+}
