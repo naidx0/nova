@@ -699,7 +699,10 @@ pub fn ask_device_with(
         .and_then(|t| t.project);
     // Each thread here has its own thread there, in the folder it was started in there.
     let place = crate::peers::devices::device_place_of(&live.store.lock().unwrap(), parent, &d.key);
-    let pick = device_pick(&live.store.lock().unwrap(), parent, t, pick);
+    let pick = {
+        let s = live.store.lock().map_err(|e| e.to_string())?;
+        device_pick(&s, parent, t, pick)
+    };
     let (tid, task) = live.open_remote(parent, t, prompt)?;
     let sent = peers.with(|m| {
         let sent = m.device_ask_placed(
@@ -1036,7 +1039,8 @@ fn mark_placed(store: &Mutex<sequence_core::Store>, thread: i64, placed: bool) -
 /// A peer prompt for this machine's agent: the app's own run path (`start_turn`) in the chat agent's thread here,
 /// with this person's settings for it; its events go back to the chat through the glue.
 fn start_run(live: &Arc<crate::live::Live>, peers: Peers, req: RunRequest) {
-    let settings = sequence_core::groupchat::settings_model(&live.store.lock().unwrap(), None);
+    let settings =
+        (live.store.lock().ok()).and_then(|s| sequence_core::groupchat::settings_model(&s, None));
     let plan = match super::runner::plan(&req, settings) {
         Ok(p) => p,
         Err(why) => {
