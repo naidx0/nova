@@ -29,7 +29,7 @@ pub mod picture;
 pub(crate) mod providers;
 pub use people::{sample_ask, sample_github, sample_inbox, sample_preview};
 pub(crate) use account::github_now;
-pub use where_::{sample_confirm, sample_joined, sample_sandbox_add, sample_sandbox_setup};
+pub use where_::{sample_confirm, sample_joined, sample_remove, sample_sandbox_add, sample_sandbox_setup};
 #[cfg(any(test, feature = "catalog"))]
 pub use account::stage_acct;
 pub use providers::{checked_picks as provider_checks, reads as provider_reads};

@@ -1235,6 +1235,19 @@ fn ages_fit() -> bool {
 }
 
 /// The scenes' confirm sheet (840), over the sample row of `devices/confirm`.
+/// Remove's ask for computer `name`: what removing it does ([`REMOVE_SAYS`]), then Remove.
+///
+/// [`REMOVE_SAYS`]: nova_data::seq_shell::peers::devices::REMOVE_SAYS
+fn confirm_remove(name: &str, yes: impl Fn(&mut Window, &mut App) + 'static, w: &mut Window, cx: &mut App) {
+    let says = nova_data::seq_shell::peers::devices::REMOVE_SAYS;
+    overlays::context::confirm("devices-remove", format!("Remove {name}?"), Some(says.into()), "Remove", true, yes, w, cx);
+}
+
+/// The scenes' Remove ask, for a sample computer.
+pub fn sample_remove(window: &mut Window, cx: &mut App) {
+    confirm_remove("Desk PC", |_, _| {}, window, cx);
+}
+
 pub fn sample_confirm(window: &mut Window, cx: &mut App) {
     confirm_sheet("Studio", SAMPLE_NUMBER, "Link", |_, _| {}, window, cx);
 }
@@ -1852,11 +1865,14 @@ fn device_detail(d: &Dev, n: &where_map::Node, nested: Vec<AnyElement>, api: Opt
                             where_map::state(cx).chosen = None;
                             w.refresh();
                         };
-                        overlays::context::confirm("devices-remove", format!("Remove {name}?"), None, "Remove", true, yes, w, cx);
+                        confirm_remove(&name, yes, w, cx);
                     });
                     (run.on_click(on(api, move || what.clone())), screen.on_click(on(api, move || Action::Screen(screen_key.clone()))), remove)
                 }
-                None => (run, screen, remove),
+                None => {
+                    let name = d.name.to_string();
+                    (run, screen, remove.on_click(move |_, w, cx| confirm_remove(&name, |_, _| {}, w, cx)))
+                }
             };
             kcard::decision_row("dev-detail-foot", [run, screen, remove])
         }
@@ -4239,6 +4255,31 @@ mod tests {
         }
         click(cx, "map-node-1");
         assert!(!drawn(cx, "dev-detail"), "a second press closes it");
+    }
+
+    /// Remove on a computer's detail asks first, and the ask says what removal does, in the one sentence seq-shell keeps
+    /// for it (its chat with this computer ends, it can read nothing here, nothing more goes to it, its server link
+    /// stays). Control: before Remove, the sentence is nowhere on the page.
+    #[gpui::test]
+    fn remove_says_what_removing_a_computer_does(cx: &mut TestAppContext) {
+        use nova_data::seq_shell::peers::devices::REMOVE_SAYS;
+        cx.update(nova_kit::theme::init);
+        let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage("devices/map".into()), Chrome::Mac));
+        // Tall enough that the detail's foot is on screen to press.
+        cx.simulate_resize(gpui::size(gpui::px(nova_kit::units::WINDOW_W), gpui::px(1400.)));
+        placed(cx);
+        click(cx, "map-node-1");
+        let said = |cx: &mut VisualTestContext| {
+            let ((), words) = nova_kit::typeface::words_in(|| {
+                cx.update(|w, _| w.refresh());
+                cx.run_until_parked();
+            });
+            words.iter().any(|w| w.as_ref() == REMOVE_SAYS)
+        };
+        assert!(!said(cx), "control: not before Remove");
+        click(cx, "dev-detail-foot-2");
+        assert!(drawn(cx, "devices-remove-dialog"), "Remove asks first");
+        assert!(said(cx), "and says what removal does");
     }
 
     /// 617ms: the search is the kit's, kept by name; its words dim the computers they do not name.

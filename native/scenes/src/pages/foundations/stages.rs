@@ -227,6 +227,9 @@ pub const STAGES: &[Scene] = &[
     // 840: the other computer said yes; its row waits for this person's Link, which asks whether all six groups match.
     Scene { id: "i-device-held", name: "settings-device-held", route: || Route::SettingsPage("devices/confirm".into()), width: WINDOW_W, height: 1700.0, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     stage!("i-device-confirm", "devices-pairing-confirm"),
+    // Remove on a linked computer asks first and says what removal does; at the default window and the narrowest.
+    stage!("i-device-remove", "devices-remove-confirm"),
+    Scene { id: "i-device-remove-narrow", name: "devices-remove-confirm-narrow", route: || Route::Foundation("i-device-remove-narrow"), width: 720.0, height: 720.0, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     // The pop-ups with no scene of their own: a sandbox's Add sheet and its Run setup question over Devices, Send to
     // on a message and a computer step's shot full size over the thread, the update alert over General.
     stage!("i-sandbox-add", "devices-sandbox-add"),
@@ -465,6 +468,7 @@ pub fn backdrop(id: &str) -> Option<Route> {
         "i-pilot-gallery" | "i-pilot-draw" | "i-pilot-describe" => Route::SettingsPage("pilots/scout/mark".into()),
         "i-pilot-swatch-amber" | "i-pilot-swatch-violet" => Route::SettingsPage("pilots/researcher/mark".into()),
         "i-device-confirm" => Route::SettingsPage("devices/confirm".into()),
+        "i-device-remove" | "i-device-remove-narrow" => Route::SettingsPage("devices".into()),
         "i-sandbox-add" | "i-sandbox-setup" => Route::SettingsPage("devices".into()),
         "i-update-alert" => Route::SettingsPage("general".into()),
         _ => return None,
@@ -665,6 +669,7 @@ pub fn stage(id: &str, window: &mut Window, cx: &mut App) {
         "i-people-github" => crate::pages::settings::sample_github("@ana-kim", window, cx),
         "i-people-github-missing" => crate::pages::settings::sample_github("@sam-ortiz", window, cx),
         "i-device-confirm" => crate::pages::settings::sample_confirm(window, cx),
+        "i-device-remove" | "i-device-remove-narrow" => crate::pages::settings::sample_remove(window, cx),
         "i-device-joined" | "i-device-joined-circle" => crate::pages::settings::sample_joined(id == "i-device-joined", cx),
         "i-sandbox-add" => crate::pages::settings::sample_sandbox_add(window, cx),
         "i-sandbox-setup" => crate::pages::settings::sample_sandbox_setup(window, cx),

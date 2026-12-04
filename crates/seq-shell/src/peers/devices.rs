@@ -1394,6 +1394,12 @@ pub(crate) fn shown(name: &str) -> String {
     views::clean_name(name, "Unnamed", 32)
 }
 
+/// What removing a linked computer does, as the person reads it before Remove: its link's chat ends and what it held
+/// here goes (`end_link`), its read and corpus grants end, nothing more is sent to it (`sync_links` leaves it out), and a
+/// server it links to stays linked. Each part has its test: `a_removed_computer_leaves_nothing_of_its_links_chat_held_here`,
+/// `a_removed_computer_loses_its_corpus_grant_and_is_not_let_in`, `a_removed_computer_stays_out_when_it_links_a_server`.
+pub const REMOVE_SAYS: &str = "Its chat with this computer ends, it can no longer read anything here and nothing more is sent to it, while a server it links to stays linked.";
+
 impl Machine {
     pub(crate) fn device_name(&self) -> String {
         if name_shown(&self.dev.name) {
@@ -2569,7 +2575,7 @@ impl Machine {
         json!({ "name": self.device_name(), "devices": list, "asks": asks })
     }
 
-    /// Remove a link from this side: gone here at once, the other computer told (now or when it is next online), the
+    /// Remove a link from this side ([`REMOVE_SAYS`] says it to the person): gone here at once, the other computer told (now or when it is next online), the
     /// link's chat ended, runs asked of it failed.
     pub fn unlink(&mut self, key: &str, now: i64) -> R<bool> {
         let k = key_of(key)?;
