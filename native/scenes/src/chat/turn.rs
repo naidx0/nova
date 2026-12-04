@@ -3539,6 +3539,34 @@ mod tests {
         (api, id)
     }
 
+    /// A room's members start on the default-model order: a model the message names, then a Pilot's own, then Settings'
+    /// default for its agent, then the card. A cell of the router's table is no default (it answered before when nothing
+    /// was set), and a model the message names comes before a Pilot's own (it came after).
+    #[gpui::test]
+    fn a_rooms_members_start_on_the_named_then_the_pilots_then_settings_then_the_card(cx: &mut TestAppContext) {
+        use nova_data::sequence_core::router::{AgentSettings, Target, TaskClass};
+        let (api, id) = plain_agent_thread("c1b-room", cx);
+        let data = cx.update(|cx| cx.global::<nova_data::Data>().paths.data.clone());
+        let mut table = AgentSettings::default();
+        let cell = Target { provider: "codex".into(), model: "gpt-6-sol".into(), effort: Some("high".into()) };
+        table.table.entry(Default::default()).or_default().insert(TaskClass::Basic, cell);
+        nova_data::sequence_core::router::save(&data.join("agent-settings.json"), &table).unwrap();
+        let chat = super::super::real::chat_id(id);
+        let turn = |plain: Vec<(String, String, String)>, pilots: Vec<PilotRow>| {
+            let callees = plain.iter().map(|p| p.0.clone()).chain(pilots.iter().map(|p| p.0.clone())).collect();
+            GroupTurn { chat: chat.clone(), from: "me".into(), marks: vec![], callees, plain, pilots, note: None }
+        };
+        let codex = || vec![("codex".to_string(), "Codex".to_string(), "codex".to_string())];
+        assert!(missing_model(&api, &turn(codex(), vec![]), "hi", &data).is_some(), "a router cell is no default: the card asks");
+        let ada = vec![("ada".to_string(), "Ada".to_string(), "claude".to_string(), Some("haiku".to_string()), None)];
+        assert!(missing_model(&api, &turn(vec![], ada), "use Sonnet please", &data).is_none());
+        let kept = |m: &str| api.store.lock().unwrap().member_model(&chat, m).map(|m| m.model);
+        assert_eq!(kept("ada").as_deref(), Some("sonnet"), "the model named before the Pilot's own");
+        api.store.lock().unwrap().app_settings_set(None, &serde_json::json!({ "default_model": { "provider": "codex", "model": "gpt-6-luna" } })).unwrap();
+        assert!(missing_model(&api, &turn(codex(), vec![]), "hi", &data).is_none());
+        assert_eq!(kept("codex").as_deref(), Some("gpt-6-luna"), "control: Settings' default for its agent");
+    }
+
     /// Contract change (T59 and T60, revised by 363: calling @codex or
     /// @claude opens an approval-style card to choose model and effort): a plain call on an agent
     /// with no model posts the card and holds the turn; the card's Start keeps the pick (its own
