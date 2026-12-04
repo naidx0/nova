@@ -534,18 +534,14 @@ pub fn apply_guardrails(hub: &ApprovalHub, store: &sequence_core::store::Store, 
 }
 
 /// The workspace admin policy a run of `thread_id` is capped by (lane p7): the stored record of the thread's
-/// workspace (`threads.workspace`), `None` when its admins set none. Pinned with
-/// [`ApprovalHub::set_run_workspace_policy`] after the run's mode is set — the policy's ceiling binds under it — and
-/// checked for the run's agent first ([`WorkspacePolicy::agent_denial`]): a denied agent never starts the turn.
+/// workspace (`threads.workspace`), `None` when its admins set none, the narrowest policy when it cannot be read
+/// ([`sequence_core::workspace_rules::thread_policy`]). A start asks `workspace_rules::agent_barred` first and pins
+/// with `workspace_rules::pin_workspace`.
 pub fn workspace_policy_of(
     store: &sequence_core::store::Store,
     thread_id: i64,
 ) -> Option<sequence_core::workspace_policy::WorkspacePolicy> {
-    store
-        .thread_workspace(thread_id)
-        .ok()
-        .flatten()
-        .and_then(|ws| store.workspace_policy(&ws).ok().flatten())
+    sequence_core::workspace_rules::thread_policy(store, thread_id)
 }
 
 /// Pin the folder's own policy to `run_id` ([`sequence_core::project_policy`]): its `highest_mode`
@@ -1744,8 +1740,7 @@ impl Live {
             let s = live.store.lock().unwrap();
             // The lead's workspace limits bind what is started beside it: a session, a teammate's ask, a routine and
             // a delegate alike (rules map, Nov 20 2026). An agent its admins bar never gets a thread.
-            let ws_policy = workspace_policy_of(&s, parent);
-            if let Some(why) = ws_policy.as_ref().and_then(|p| p.agent_denial(&agent)) {
+            if let Some(why) = sequence_core::workspace_rules::agent_barred(&s, parent, &agent) {
                 return Err(why);
             }
             // Checked under the same lock that makes the thread, so parallel delegates cannot both pass the cap.
@@ -3381,8 +3376,12 @@ impl Live {
             })?;
         let run_id = self.run_ids.run_id(thread_id, &agent);
         // A fork is a run of the same thread: the workspace policy bars its agent and caps it like a turn's (lane p7).
-        let ws_policy = workspace_policy_of(&self.store.lock().unwrap(), thread_id);
-        if let Some(why) = ws_policy.as_ref().and_then(|p| p.agent_denial(&agent)) {
+        let barred = sequence_core::workspace_rules::agent_barred(
+            &self.store.lock().unwrap(),
+            thread_id,
+            &agent,
+        );
+        if let Some(why) = barred {
             return Err(why);
         }
         self.hub.set_run_mode(&run_id, self.hub.mode());
@@ -21012,6 +21011,12 @@ for line in sys.stdin:
 
     /// [`group_fake`] whose Ada asks for `calls` (`[[tool, input]]`) in every turn.
     fn group_fake_asking(tag: &str, mode: Mode, agent: &str, calls: Value) -> GroupFake {
+        group_fake_in(tag, mode, agent, calls, false)
+    }
+
+    /// [`group_fake_asking`], its store kept at `<dir>/sequence.db` when `on_disk`: a test can then write a row no
+    /// writer of the store would.
+    fn group_fake_in(tag: &str, mode: Mode, agent: &str, calls: Value, on_disk: bool) -> GroupFake {
         let dir = scratch(tag);
         let project = dir.join("project");
         std::fs::create_dir_all(&project).unwrap();
@@ -21027,7 +21032,12 @@ for line in sys.stdin:
         let accounts = seq_accounts::Accounts::open(dir.join("data"), dir.join("home")).unwrap();
         accounts.add("claude", "First", None, false).unwrap();
         let second = accounts.add("claude", "Second", None, false).unwrap();
-        let TestApp { live, _asks, .. } = live_app(&dir, vec![("claude", claude)]);
+        let store = match on_disk {
+            true => Store::open(dir.join("sequence.db")).unwrap(),
+            false => Store::memory_db().unwrap(),
+        };
+        let TestApp { live, _asks, .. } =
+            live_app_on(&dir, Arc::new(Mutex::new(store)), vec![("claude", claude)]);
         live.hub.set_mode(mode);
         let api = Arc::new(crate::Api {
             store: live.store.clone(),
@@ -23148,30 +23158,155 @@ for line in sys.stdin:
     }
 
     /// Lane 29: a group chat teammate runs in the chat's workspace. In Full access, with the workspace on Auto and
-    /// "Deletes: Ask", Ada's delete asks and her run is Auto.
+    /// "Deletes: Ask", Ada's fetch (which Auto asks before) and her delete (which the rule asks before) each ask and her
+    /// run is Auto, with Home's "Pilots decide" on as a new profile has it.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_group_chat_teammate_runs_in_the_chats_workspace_on_auto_with_its_rules() {
-        let delete = json!([["Bash", { "command": A_DELETE }]]);
-        let mut g = group_fake_asking("ws-rules-group", Mode::Skip, "claude", delete);
-        pilots_do_not_decide(&g.live.store.lock().unwrap());
+        let calls =
+            json!([["Bash", { "command": "git fetch" }], ["Bash", { "command": A_DELETE }]]);
+        let mut g = group_fake_asking("ws-rules-group", Mode::Skip, "claude", calls);
+        assert!(
+            pilots_decide(&g.live.store.lock().unwrap()),
+            "a new profile's"
+        );
         workspace_on_auto_asking_deletes(&g.live.store.lock().unwrap(), g.thread);
         let (_heard, mut turn) = group_reply(&g, "@Ada clean up");
-        let questions = &mut g.questions;
-        let asked = async {
-            tokio::select! {
-                q = questions.recv() => q.expect("the hub's question"),
-                r = &mut turn => panic!("the reply ended without asking: {r:?}"),
+        for want in ["git fetch", A_DELETE] {
+            let questions = &mut g.questions;
+            let asked = async {
+                tokio::select! {
+                    q = questions.recv() => q.expect("the hub's question"),
+                    r = &mut turn => panic!("the reply ended without asking before {want}: {r:?}"),
+                }
+            };
+            let q = tokio::time::timeout(std::time::Duration::from_secs(60), asked)
+                .await
+                .expect("a question in 60 s");
+            assert_eq!(q.input["command"], want, "{q:?}");
+            assert_eq!(g.live.hub.run_mode(&q.run_id), Mode::Auto);
+            g.live
+                .hub
+                .respond(&q.id, sequence_core::approval::Decision::Deny);
+        }
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(60), turn).await;
+        g.live.close_sessions();
+        let _ = std::fs::remove_dir_all(&g.dir);
+    }
+
+    /// Thread `tid` moved into a workspace whose admins' policy is a row that does not parse, written past the store at
+    /// `db`. Returns the workspace.
+    fn policy_unreadable(store: &Store, db: &std::path::Path, tid: i64) -> String {
+        let ws = store.create_workspace("Studio", "me").unwrap().id;
+        store.set_thread_workspace(tid, &ws).unwrap();
+        rusqlite::Connection::open(db)
+            .unwrap()
+            .execute(
+                "INSERT INTO workspace_policies(workspace, policy, updated_at) VALUES(?1, '{not json', 0)",
+                [&ws],
+            )
+            .unwrap();
+        assert!(store.workspace_policy(&ws).is_err(), "the read fails");
+        ws
+    }
+
+    /// A side thread is not started beside a lead whose workspace's policy cannot be read: the lead is told why and no
+    /// thread is made. Control: beside a lead in no workspace it starts.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_side_thread_does_not_start_while_its_leads_policy_cannot_be_read() {
+        let dir = scratch("unreadable-side");
+        let db = dir.join("sequence.db");
+        let store = Arc::new(Mutex::new(Store::open(&db).unwrap()));
+        let app = live_app_on(&dir, store, vec![("claude", fake_bin("fake-claude"))]);
+        let live = &app.live;
+        let (lead, free) = (thread_of(live, "claude"), thread_of(live, "claude"));
+        policy_unreadable(&live.store.lock().unwrap(), &db, lead);
+        let side = |parent: i64| SideSpawn {
+            parent,
+            agent: "claude".into(),
+            run: Default::default(),
+            prompt: "look".into(),
+            title: None,
+            depth: 1,
+            judge: Judge::Mode(Mode::Skip),
+            teammate: None,
+            capped: false,
+        };
+        let made = || live.store.lock().unwrap().threads().unwrap().len();
+        let before = made();
+        let no = live
+            .spawn_side(side(lead))
+            .expect_err("nothing starts there");
+        assert_eq!(no, sequence_core::workspace_rules::UNREADABLE);
+        assert_eq!(made(), before, "no thread was made");
+        assert!(live.spawn_side(side(free)).is_ok(), "control: no workspace");
+        live.close_sessions();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A cold fork does not start while its thread's workspace policy cannot be read: no CLI is started. Control: the
+    /// same fork starts once the row reads again.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_fork_does_not_start_while_its_threads_policy_cannot_be_read() {
+        let dir = scratch("unreadable-fork");
+        native_resume(&dir, Some(true));
+        let logs = FakeLogs::new(&dir);
+        let codex = fake_with_env(&dir, "fake-codex", &logs.env());
+        let db = dir.join("sequence.db");
+        let store = Arc::new(Mutex::new(Store::open(&db).unwrap()));
+        let app = live_app_on(&dir, store, vec![("codex", codex.clone())]);
+        let live = app.live.clone();
+        let thread = thread_of(&live, "codex");
+        let first = chat_turn(&live, thread, "codex", &codex, "first ask", vec![]).await;
+        assert_eq!(first.outcome, fo::Outcome::Finished, "{}", first.text);
+        live.close_sessions();
+        let ws = policy_unreadable(&live.store.lock().unwrap(), &db, thread);
+        let spawned = logs.spawns().len();
+        let no = live.fork_thread(thread).await.expect_err("nothing starts");
+        assert_eq!(no, sequence_core::workspace_rules::UNREADABLE);
+        assert_eq!(logs.spawns().len(), spawned, "no CLI was started");
+        rusqlite::Connection::open(&db)
+            .unwrap()
+            .execute("DELETE FROM workspace_policies WHERE workspace=?1", [&ws])
+            .unwrap();
+        live.fork_thread(thread)
+            .await
+            .expect("control: the row reads again");
+        live.close_sessions();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A group chat teammate does not start while the chat's workspace policy cannot be read: the reply says why, her CLI
+    /// never starts and the hub hears nothing. Control: she starts once the row reads again.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_group_chat_teammate_does_not_start_while_the_policy_cannot_be_read() {
+        let calls = json!([["Bash", { "command": "git fetch" }]]);
+        let mut g = group_fake_in("unreadable-group", Mode::Ask, "claude", calls, true);
+        let db = g.dir.join("sequence.db");
+        let ws = policy_unreadable(&g.live.store.lock().unwrap(), &db, g.thread);
+        let argv = g.dir.join("argv");
+        let reply = |g: &GroupFake| {
+            let (_heard, turn) = group_reply(g, "@Ada clean up");
+            async move {
+                let r = tokio::time::timeout(std::time::Duration::from_secs(60), turn)
+                    .await
+                    .expect("the reply ends")
+                    .unwrap();
+                format!("{r:?}")
             }
         };
-        let q = tokio::time::timeout(std::time::Duration::from_secs(60), asked)
-            .await
-            .expect("a question in 60 s");
-        assert_eq!(q.input["command"], A_DELETE, "{q:?}");
-        assert_eq!(g.live.hub.run_mode(&q.run_id), Mode::Auto);
-        g.live
-            .hub
-            .respond(&q.id, sequence_core::approval::Decision::Deny);
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(60), turn).await;
+        let said = reply(&g).await;
+        assert!(
+            said.contains(sequence_core::workspace_rules::UNREADABLE),
+            "{said}"
+        );
+        assert!(!argv.exists(), "her CLI never started");
+        assert!(g.questions.try_recv().is_err(), "the hub heard nothing");
+        rusqlite::Connection::open(&db)
+            .unwrap()
+            .execute("DELETE FROM workspace_policies WHERE workspace=?1", [&ws])
+            .unwrap();
+        let said = reply(&g).await;
+        assert!(argv.exists(), "control: she starts once it reads: {said}");
         g.live.close_sessions();
         let _ = std::fs::remove_dir_all(&g.dir);
     }

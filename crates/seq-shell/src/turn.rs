@@ -861,10 +861,11 @@ pub async fn start_turn_inner(
             return Err(why);
         }
     }
-    // A workspace policy that bars this agent refuses the turn before anything is stored or started (lane p7); the
-    // same record pins the run's ceiling once it has a run id.
-    let ws_policy = live::workspace_policy_of(&app.store.lock().unwrap(), thread_id);
-    if let Some(why) = ws_policy.as_ref().and_then(|p| p.agent_denial(&agent)) {
+    // A workspace policy that bars this agent, or a workspace or policy that cannot be read, refuses the turn before
+    // anything is stored or started (lane p7); the same record pins the run's ceiling once it has a run id.
+    let barred =
+        sequence_core::workspace_rules::agent_barred(&app.store.lock().unwrap(), thread_id, &agent);
+    if let Some(why) = barred {
         let _ = app
             .store
             .lock()
@@ -2421,6 +2422,82 @@ mod peer_run_tests {
             asks.try_recv().is_err(),
             "control: another workspace's turn runs on Main's Full access"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A turn in a workspace whose admins' policy cannot be read does not start: the thread says why and who can mend
+    /// it. Control: a turn in a thread in no workspace starts and ends.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_turn_in_a_workspace_whose_policy_cannot_be_read_does_not_start() {
+        let (hub, _asks) = ApprovalHub::new(Mode::Skip);
+        let dir = std::env::temp_dir().join(format!("seq-ws-unreadable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("sequence.db");
+        let store = Arc::new(Mutex::new(Store::open(&db).unwrap()));
+        let (studio, home) = {
+            let s = store.lock().unwrap();
+            let ws = s.create_workspace("Studio", "me").unwrap().id;
+            let studio = s.create_thread("Studio", "fakepeer", None).unwrap();
+            s.set_thread_workspace(studio, &ws).unwrap();
+            rusqlite::Connection::open(&db)
+                .unwrap()
+                .execute(
+                    "INSERT INTO workspace_policies(workspace, policy, updated_at) VALUES(?1, '{not json', 0)",
+                    [&ws],
+                )
+                .unwrap();
+            (studio, s.create_thread("Home", "fakepeer", None).unwrap())
+        };
+        let app = Api {
+            store: store.clone(),
+            trace_db_path: None,
+            hub: hub.clone(),
+            socket: dir.join("approvals.sock"),
+            runs: Arc::default(),
+            events: Arc::new(crate::NoEvents),
+            live: std::sync::OnceLock::new(),
+        };
+        let turn = |thread_id| Turn {
+            thread_id,
+            prompt: "tidy up".into(),
+            agent: "fakepeer".into(),
+            mode: Mode::Skip,
+            model: None,
+            effort: None,
+            project: None,
+            unattended: false,
+            role: None,
+            peer: false,
+            device: false,
+            teammate: None,
+            class: seq_usage::RunClass::ChatTurn,
+        };
+        let unreadable = sequence_core::workspace_rules::UNREADABLE;
+        let err = start_turn(&app, turn(studio), Arc::new(|_| true), None)
+            .await
+            .unwrap_err();
+        assert_eq!(err, unreadable);
+        let said = store.lock().unwrap().messages(studio, 0, 50).unwrap();
+        assert!(
+            said.iter().any(|m| m.body == unreadable),
+            "the thread says why: {said:?}"
+        );
+        let (done, ended) = tokio::sync::oneshot::channel();
+        start_turn(
+            &app,
+            turn(home),
+            Arc::new(|_| true),
+            Some(Box::new(move |_| {
+                let _ = done.send(());
+            })),
+        )
+        .await
+        .expect("control: a thread in no workspace starts");
+        tokio::time::timeout(Duration::from_secs(30), ended)
+            .await
+            .expect("the turn ends")
+            .unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
