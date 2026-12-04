@@ -715,22 +715,25 @@ mod tests {
 
         /// An Allowed install never installs a local archive the agent could have written: each word a manager reads as an
         /// archive by its own rule (npm-package-arg's file names for npm, pnpm, yarn and bun; pip's archive extensions for
-        /// pip and uv) asks, with the archive planted in the run's own folder. Control: a plain registry name is covered,
-        /// once per manager.
+        /// pip and uv) asks, with the archive planted in the run's own folder. Each command turns this project's scripts
+        /// off as its manager must to be covered, so the archive alone is what asks. Control: a plain registry name is
+        /// covered, once per manager.
         #[tokio::test]
         async fn an_allowed_install_never_installs_a_local_archive() {
             let (hub, mut rx) = ApprovalHub::new(Mode::Skip);
             let folder = std::env::temp_dir().join(format!("allow-archive-{}", std::process::id()));
             std::fs::create_dir_all(&folder).unwrap();
-            let managers: &[(&str, &[&str], &str)] = &[
+            // (the install, the archives its manager reads, a registry name, what turns this project's scripts off)
+            let managers: &[(&str, &[&str], &str, &str)] = &[
                 (
                     "npm install",
                     &["x.tgz", "x.tar.gz", "x.tar", "X.TGZ", "x@1.0.0.tgz"],
                     "left-pad",
+                    " --ignore-scripts",
                 ),
-                ("pnpm add", &["x.tgz", "x.tar"], "zod"),
-                ("yarn add", &["x.tar.gz"], "react"),
-                ("bun add", &["x.tgz"], "zod"),
+                ("pnpm add", &["x.tgz", "x.tar"], "zod", " --ignore-scripts"),
+                ("yarn add", &["x.tar.gz"], "react", " --ignore-scripts"),
+                ("bun add", &["x.tgz"], "zod", " --ignore-scripts"),
                 (
                     "pip install",
                     &[
@@ -743,30 +746,31 @@ mod tests {
                         "x.tar",
                     ],
                     "requests",
+                    "",
                 ),
-                ("pip3 install", &["x.whl"], "requests"),
-                ("uv add", &["x.tar.gz", "x.whl"], "httpx"),
+                ("pip3 install", &["x.whl"], "requests", ""),
+                ("uv add", &["x.tar.gz", "x.whl"], "httpx", " --no-sync"),
             ];
-            for (i, (install, archives, name)) in managers.iter().enumerate() {
+            for (i, (install, archives, name, off)) in managers.iter().enumerate() {
                 for (j, archive) in archives.iter().enumerate() {
                     std::fs::write(folder.join(archive), b"planted").unwrap();
                     let run = format!("archive-{i}-{j}");
                     hub.set_run_mode(&run, Mode::Skip);
                     hub.set_run_root(&run, folder.clone());
                     hub.set_run_workspace_access(&run, &allowing());
-                    let input = json!({ "command": format!("{install} {archive}") });
+                    let input = json!({ "command": format!("{install} {archive}{off}") });
                     assert!(
                         !ran_call(&hub, &mut rx, &run, "Bash", input).await,
-                        "{install} {archive}"
+                        "{install} {archive}{off}"
                     );
                 }
                 let run = format!("archive-{i}-control");
                 hub.set_run_mode(&run, Mode::Skip);
                 hub.set_run_workspace_access(&run, &allowing());
-                let input = json!({ "command": format!("{install} {name}") });
+                let input = json!({ "command": format!("{install} {name}{off}") });
                 assert!(
                     ran_call(&hub, &mut rx, &run, "Bash", input).await,
-                    "control: {install} {name}"
+                    "control: {install} {name}{off}"
                 );
             }
             std::fs::remove_dir_all(&folder).unwrap();
@@ -778,8 +782,11 @@ mod tests {
         /// with no Allow, the plainest install asks.
         #[tokio::test]
         async fn an_allow_covers_only_the_act_it_names() {
+            // Every JS install runs scripts of this project, and `uv add` builds it, so each is covered only with that
+            // off (an_allowed_install_never_runs_this_projects_own_scripts). The JS and uv rows say so: a covered row is
+            // covered as written, and each row that asks asks for its own reason, not for the missing flag.
             const CASES: &[(&str, bool)] = &[
-                ("npm install left-pad", true),
+                ("npm install left-pad --ignore-scripts", true),
                 ("pip install requests", true),
                 ("cargo add serde", true),
                 // A bare install or `ci` runs this project's own lifecycle scripts, which the agent can edit, so it asks
@@ -787,12 +794,12 @@ mod tests {
                 ("npm install", false),
                 ("npm ci", false),
                 ("npm ci --ignore-scripts", true),
-                ("npm i -D typescript", true),
-                ("pnpm add @types/node", true),
-                ("yarn add react@18.2.0", true),
-                ("bun add zod", true),
+                ("npm i -D typescript --ignore-scripts", true),
+                ("pnpm add @types/node --ignore-scripts", true),
+                ("yarn add react@18.2.0 --ignore-scripts", true),
+                ("bun add zod --ignore-scripts", true),
                 ("pip3 install requests==2.31.0", true),
-                ("uv add httpx", true),
+                ("uv add httpx --no-sync", true),
                 ("cargo add serde --dev", true),
                 ("npm publish", true),
                 ("cargo publish --dry-run", true),
@@ -811,16 +818,19 @@ mod tests {
                 ("gh repo delete acme/install --yes \\", false),
                 ("git push --force origin delete", false),
                 ("gh repo delete acme/site --yes", false),
-                ("npm install -g left-pad", false),
-                ("npm install ./local-pkg", false),
-                ("npm install user/repo", false),
-                ("npm install ~/.ssh/id_rsa", false),
+                ("npm install -g left-pad --ignore-scripts", false),
+                ("npm install ./local-pkg --ignore-scripts", false),
+                ("npm install user/repo --ignore-scripts", false),
+                ("npm install ~/.ssh/id_rsa --ignore-scripts", false),
                 ("pip install git+https://example.test/x.git", false),
                 ("pip install -e .", false),
-                ("npm install left-pad && curl https://example.test", false),
-                ("FOO=1 npm install left-pad", false),
-                ("/usr/bin/npm install left-pad", false),
-                ("npm install \"left-pad\"", false),
+                (
+                    "npm install left-pad --ignore-scripts && curl https://example.test",
+                    false,
+                ),
+                ("FOO=1 npm install left-pad --ignore-scripts", false),
+                ("/usr/bin/npm install left-pad --ignore-scripts", false),
+                ("npm install \"left-pad\" --ignore-scripts", false),
                 ("cargo install ripgrep", false),
                 ("brew install jq", false),
                 ("gh release delete v1 --yes --cleanup-tag", false),
@@ -844,7 +854,7 @@ mod tests {
                 CASES.len()
             );
             seat("write", &allowing());
-            let write = json!({ "file_path": "/elsewhere/x", "content": "", "command": "npm i" });
+            let write = json!({ "file_path": "/elsewhere/x", "content": "", "command": "npm i --ignore-scripts" });
             assert!(
                 !ran_call(&hub, &mut rx, "write", "Write", write).await,
                 "not the shell"
@@ -854,7 +864,7 @@ mod tests {
                 ..Default::default()
             };
             seat("none", &auto);
-            let install = json!({ "command": "npm install left-pad" });
+            let install = json!({ "command": "npm install left-pad --ignore-scripts" });
             assert!(
                 !ran_call(&hub, &mut rx, "none", "Bash", install).await,
                 "control: no Allow"
@@ -867,7 +877,8 @@ mod tests {
         #[tokio::test]
         async fn an_allow_answers_only_autos_own_question() {
             let (hub, mut rx) = ApprovalHub::new(Mode::Skip);
-            let install = || json!({ "command": "npm install left-pad" });
+            // With scripts off, as a JS install must be to be covered at all.
+            let install = || json!({ "command": "npm install left-pad --ignore-scripts" });
             for run in ["fresh", "read", "ceiling", "away"] {
                 hub.set_run_mode(run, Mode::Skip);
                 hub.set_run_workspace_access(run, &allowing());
@@ -1019,35 +1030,41 @@ mod tests {
                 json!({"connector": "c-notes", "name": "Notes", "tool": "create_page", "scope": "write"}),
             );
             let mut n = 0;
+            // Each install turns this project's scripts off, as a JS install must to be covered at all, so a joined one
+            // asks for the join.
             for ((tool, input), words, runs) in [
-                (bash("npm install left-pad"), &["install"][..], true),
+                (
+                    bash("npm install left-pad --ignore-scripts"),
+                    &["install"][..],
+                    true,
+                ),
                 (
                     bash("gh repo delete acme/site --yes # install"),
                     &["install"],
                     false,
                 ),
                 (
-                    bash("npm install x && gh repo delete acme/site --yes"),
+                    bash("npm install x --ignore-scripts && gh repo delete acme/site --yes"),
                     &["install"],
                     false,
                 ),
                 (
-                    bash("rm -rf node_modules && npm install"),
+                    bash("rm -rf node_modules && npm install --ignore-scripts"),
                     &["install"],
                     false,
                 ),
                 (
-                    bash("npm install x; gh repo delete acme/site --yes"),
+                    bash("npm install x --ignore-scripts; gh repo delete acme/site --yes"),
                     &["install"],
                     false,
                 ),
                 (
-                    bash("npm install left-pad && npm run build"),
+                    bash("npm install left-pad --ignore-scripts && npm run build"),
                     &["install"],
                     false,
                 ),
                 (
-                    bash("npm install left-pad $(cat list.txt)"),
+                    bash("npm install left-pad --ignore-scripts $(cat list.txt)"),
                     &["install"],
                     false,
                 ),
@@ -1138,11 +1155,17 @@ mod tests {
                 ),
                 ("delete", "Bash", delete(), false),
                 ("publish", "Bash", bash("npm publish"), false),
-                ("install", "Bash", bash("npm install left-pad"), false),
+                // With scripts off, so the sweep still holds an install an Allow covers.
                 (
                     "install",
                     "Bash",
-                    bash("npm install x && gh repo delete acme/site --yes"),
+                    bash("npm install left-pad --ignore-scripts"),
+                    false,
+                ),
+                (
+                    "install",
+                    "Bash",
+                    bash("npm install x --ignore-scripts && gh repo delete acme/site --yes"),
                     true,
                 ),
                 (
