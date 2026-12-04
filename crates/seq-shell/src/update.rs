@@ -502,15 +502,17 @@ fn refusal(effects: &[Effect]) -> R<()> {
 /// failed, unless its tag is a version before `first`. What this check verified replaces what the feed's last one did,
 /// unless a check that began after it answered first: then it answers what that one found.
 pub fn check_with(feed_url: &str, current: &str, keys: &[&str], first: &str) -> R<Checked> {
-    check_in(feed_url, current, keys, first).map(|(c, _)| c)
+    check_in(feed_url, current, keys, first, None)
 }
 
+/// A check; with `withdraw_in`, a refusal withdraws what that data folder staged before the lock lets go.
 fn check_in(
     feed_url: &str,
     current: &str,
     keys: &[&str],
     first: &str,
-) -> R<(Checked, Vec<Effect>)> {
+    withdraw_in: Option<&Path>,
+) -> R<Checked> {
     let n = CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (signed, refused) = read_feed(feed_url, platform(), keys, first)?;
     seam("read");
@@ -521,11 +523,19 @@ fn check_in(
         signed,
         refused,
     };
-    let ((refused, releases), effects) = stepped(event, |core, e| {
+    let (refused, releases, withdrawn) = stepped(event, |core, effects| {
         let (_, refused, signed) = &core.verified[&feed];
         let releases: Vec<Release> = signed.iter().map(|(r, _)| r.clone()).collect();
-        ((*refused, releases), e)
+        let withdrawn = match withdraw_in.filter(|_| effects.contains(&Effect::Withdraw)) {
+            Some(data_dir) => {
+                seam("withdraw");
+                unmark(data_dir)
+            }
+            None => Ok(()),
+        };
+        (*refused, releases, withdrawn)
     });
+    withdrawn?;
     let newer = releases
         .iter()
         .find(|r| cmp_versions(&r.version, current) == std::cmp::Ordering::Greater)
@@ -535,18 +545,19 @@ fn check_in(
         newer,
         refused: refused.then_some(REFUSED),
     };
-    Ok((checked, effects))
+    Ok(checked)
 }
 
 /// [`check_with`] Nova's [`RELEASE_KEYS`] and [`FIRST_SIGNED`]. A refusal also withdraws the update `data_dir` has
-/// staged, so the next start keeps the running version.
+/// staged, in the same step, so the next start keeps the running version; [`UNWITHDRAWN`] when it could not.
 pub fn check_all(feed_url: &str, current: &str, data_dir: &Path) -> R<Checked> {
-    let (c, effects) = check_in(feed_url, current, RELEASE_KEYS, FIRST_SIGNED)?;
-    seam("withdraw");
-    if effects.contains(&Effect::Withdraw) {
-        unmark(data_dir);
-    }
-    Ok(c)
+    check_in(
+        feed_url,
+        current,
+        RELEASE_KEYS,
+        FIRST_SIGNED,
+        Some(data_dir),
+    )
 }
 
 /// The automatic check: with the switch off it reads nothing and finds nothing.
@@ -569,6 +580,7 @@ pub fn updates_dir(data_dir: &Path) -> PathBuf {
 
 fn safe_version(v: &str) -> R<&str> {
     let ok = !v.is_empty()
+        && v.chars().any(|c| c != '.')
         && v.chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'));
     ok.then_some(v)
@@ -595,7 +607,8 @@ fn sha256_file(p: &Path) -> R<(u64, String)> {
 }
 
 /// Downloads `release` to `<dir>/updates/<version>/`, calling `progress(done, total)` as bytes arrive; once its size and
-/// sha256 match the manifest it is unpacked beside `<version>/app`, put in its place whole, and that folder is returned. A mismatched file is removed.
+/// sha256 match the manifest it is unpacked into a folder of its own, `<version>/<n>`, that no other download or marker
+/// holds, and that folder is returned. A mismatched file, or a tree refused once the bytes are in, is removed.
 /// A release the verifier did not produce in this process, or a refused check has forgotten since, is [`REFUSED`]
 /// before a byte moves and again once the bytes are in.
 pub fn download(
@@ -607,22 +620,57 @@ pub fn download(
     let app = fetch(release, data_dir, progress)?;
     stepped(Event::Downloaded(release.clone(), app.clone()), |_, e| {
         refusal(&e)
-    })?;
+    })
+    .inspect_err(|_| discard(&app))?;
     Ok(app)
 }
 
 fn fetch(release: &Release, data_dir: &Path, progress: &mut dyn FnMut(u64, u64)) -> R<PathBuf> {
     let dir = updates_dir(data_dir).join(safe_version(&release.version)?);
     std::fs::create_dir_all(&dir).map_err(crate::e)?;
-    let name = archive_name(platform());
-    let dest = dir.join(&name);
-    let part = dir.join(format!("{name}.part"));
+    let into = claim(&dir)?;
+    let part = into.with_extension("part");
+    let got = fetch_into(release, &part, &into, progress);
+    let _ = std::fs::remove_file(&part);
+    if got.is_err() {
+        discard(&into);
+    }
+    got.map(|_| into)
+}
+
+/// A new folder under `dir`, the first free number, made here: no other download or marker holds it.
+fn claim(dir: &Path) -> R<PathBuf> {
+    let mut n = 1u64;
+    loop {
+        let p = dir.join(n.to_string());
+        match std::fs::create_dir(&p) {
+            Ok(()) => return Ok(p),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) => return Err(crate::e(e)),
+        }
+    }
+}
+
+/// Removes a tree [`fetch`] made, and its `<version>` folder once that is empty.
+fn discard(tree: &Path) {
+    let _ = std::fs::remove_dir_all(tree);
+    if let Some(v) = tree.parent() {
+        let _ = std::fs::remove_dir(v);
+    }
+}
+
+fn fetch_into(
+    release: &Release,
+    part: &Path,
+    into: &Path,
+    progress: &mut dyn FnMut(u64, u64),
+) -> R<()> {
     let total = release.size;
     progress(0, total);
     if let Some(src) = file_path(&release.url) {
         let mut from =
             std::fs::File::open(&src).map_err(|e| format!("Could not read the download: {e}"))?;
-        let mut to = std::fs::File::create(&part).map_err(crate::e)?;
+        let mut to = std::fs::File::create(part).map_err(crate::e)?;
         let mut buf = vec![0u8; 64 * 1024];
         let mut done = 0u64;
         loop {
@@ -640,42 +688,31 @@ fn fetch(release: &Release, data_dir: &Path, progress: &mut dyn FnMut(u64, u64))
         loop {
             if let Some(st) = child.try_wait().map_err(crate::e)? {
                 if !st.success() {
-                    let _ = std::fs::remove_file(&part);
                     return Err("The download did not finish. Try again.".into());
                 }
                 break;
             }
-            let done = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+            let done = std::fs::metadata(part).map(|m| m.len()).unwrap_or(0);
             progress(done.min(total), total);
             std::thread::sleep(Duration::from_millis(250));
         }
     }
-    let (len, sum) = sha256_file(&part)?;
+    let (len, sum) = sha256_file(part)?;
     if len != release.size {
-        let _ = std::fs::remove_file(&part);
         return Err(format!(
             "The download is {len} bytes, the release says {}. It was not kept.",
             release.size
         ));
     }
     if sum != release.sha256 {
-        let _ = std::fs::remove_file(&part);
         return Err("The download's checksum does not match the release. It was not kept.".into());
     }
-    let _ = std::fs::remove_file(&dest);
-    std::fs::rename(&part, &dest).map_err(crate::e)?;
-    // Unpacked beside `app` and put in its place whole: a staged `app` is never half written.
-    let (app, into) = (dir.join("app"), dir.join("app.new"));
-    let _ = std::fs::remove_dir_all(&into);
-    std::fs::create_dir_all(&into).map_err(crate::e)?;
     #[cfg(test)]
-    tests::unpacking(&into);
-    unpack(&dest, &into)?;
-    payload(&into)?;
-    let _ = std::fs::remove_dir_all(&app);
-    std::fs::rename(&into, &app).map_err(crate::e)?;
+    tests::unpacking(into);
+    unpack(part, into)?;
+    payload(into)?;
     progress(total, total);
-    Ok(app)
+    Ok(())
 }
 
 /// Unpacks a zip with the system's own tool: `ditto` on a Mac (it keeps the bundle's modes), Windows' `tar.exe`.
@@ -775,12 +812,20 @@ pub const STAGED: &str = "nova-staged-verified-v1";
 /// `pending.txt`: [`STAGED`], the release's version, the listed key that verified it, the folder.
 fn mark_pending(data_dir: &Path, unpacked: &Path, version: &str, key: &str) -> R<PathBuf> {
     payload(unpacked).map_err(|_| MISSING.to_string())?;
-    if marked_folder(data_dir).as_deref().and_then(Path::parent) != unpacked.parent() {
-        unmark(data_dir);
-    }
     let f = pending_file(data_dir);
     std::fs::create_dir_all(updates_dir(data_dir)).map_err(crate::e)?;
-    std::fs::write(&f, marker(version, key, unpacked)).map_err(crate::e)?;
+    let old = std::fs::read_to_string(&f)
+        .ok()
+        .and_then(|t| staged_folder(data_dir, &t));
+    // The new marker replaces the old one in one rename; only then does the old tree go.
+    let new = f.with_extension("txt.new");
+    std::fs::write(&new, marker(version, key, unpacked))
+        .and_then(|_| std::fs::rename(&new, &f))
+        .map_err(crate::e)?;
+    seam("mark");
+    if let Some(old) = old.filter(|o| o != unpacked) {
+        discard(&old);
+    }
     Ok(f)
 }
 
@@ -788,19 +833,45 @@ fn marker(version: &str, key: &str, folder: &Path) -> String {
     format!("{STAGED}\n{version}\n{key}\n{}\n", folder.display())
 }
 
-/// The folder the marker names.
-fn marked_folder(data_dir: &Path) -> Option<PathBuf> {
-    let text = std::fs::read_to_string(pending_file(data_dir)).ok()?;
-    text.lines().nth(3).map(|l| PathBuf::from(l.trim()))
+/// What a withdrawal may remove for the marker's `text`: only when a verifying build wrote it, and only
+/// `updates/<its version>/<one plain name>`, each a real folder, no link. Never another path the text names.
+fn staged_folder(data_dir: &Path, text: &str) -> Option<PathBuf> {
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let (version, named) = (*lines.get(1)?, PathBuf::from(lines.get(3)?));
+    let name = named.file_name()?.to_str()?;
+    let up = updates_dir(data_dir);
+    let tree = up
+        .join(safe_version(version).ok()?)
+        .join(safe_version(name).ok()?);
+    let real = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
+    let contained = [up.as_path(), tree.parent()?, tree.as_path()]
+        .iter()
+        .all(|p| real(p));
+    (lines.first() == Some(&STAGED) && named == tree && contained).then_some(tree)
 }
 
-/// Removes the marker and the `<version>` folder of what it names, so nothing it staged outlives it.
-fn unmark(data_dir: &Path) {
-    let version_dir = marked_folder(data_dir).and_then(|p| p.parent().map(Path::to_path_buf));
-    if let Some(v) = version_dir.filter(|v| v.parent() == Some(&updates_dir(data_dir))) {
-        let _ = std::fs::remove_dir_all(v);
+/// [`unmark`] could not withdraw the staged update.
+pub const UNWITHDRAWN: &str =
+    "Nova could not withdraw the update it had staged. It may still go in at the next start.";
+
+/// Withdraws what is staged: the marker first (removed, else emptied, which a start drops), so nothing ever names a
+/// half-removed tree, then the tree [`staged_folder`] allows. [`UNWITHDRAWN`] when the marker stays and still names a
+/// tree a start would take.
+fn unmark(data_dir: &Path) -> R<()> {
+    let f = pending_file(data_dir);
+    let text = std::fs::read_to_string(&f).unwrap_or_default();
+    let gone = match std::fs::remove_file(&f) {
+        Ok(()) => true,
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound || std::fs::write(&f, "").is_ok(),
+    };
+    seam("unmark");
+    let tree = staged_folder(data_dir, &text);
+    if let Some(t) = &tree {
+        discard(t);
     }
-    let _ = std::fs::remove_file(pending_file(data_dir));
+    (gone || tree.is_some_and(|t| !t.exists()))
+        .then_some(())
+        .ok_or_else(|| UNWITHDRAWN.to_string())
 }
 
 /// The folder a start puts in place from the marker's text: only what a verifying build staged, with a key in `keys`
@@ -928,7 +999,7 @@ fn apply_with(data_dir: &Path, exe: &Path, current: &str, keys: &[&str]) -> R<Ap
         return Ok(Applied::Nothing);
     };
     let Some(found) = accepted(&text, keys, current).and_then(|s| payload(&s).ok()) else {
-        unmark(data_dir);
+        let _ = unmark(data_dir);
         return Ok(Applied::Nothing);
     };
     let pairs = match (found, bundle) {
@@ -946,12 +1017,12 @@ fn apply_with(data_dir: &Path, exe: &Path, current: &str, keys: &[&str]) -> R<Ap
             })
             .collect(),
         _ => {
-            unmark(data_dir);
+            let _ = unmark(data_dir);
             return Err("The staged update does not fit this install; it was dropped.".into());
         }
     };
     swap(&pairs)?;
-    unmark(data_dir);
+    let _ = unmark(data_dir);
     Ok(Applied::Replaced(exe.to_path_buf()))
 }
 
@@ -1083,6 +1154,11 @@ mod tests {
         if let Some(f) = f {
             f()
         }
+    }
+    /// The folder the marker names.
+    fn marked_folder(data_dir: &Path) -> Option<PathBuf> {
+        let text = std::fs::read_to_string(pending_file(data_dir)).ok()?;
+        text.lines().nth(3).map(|l| PathBuf::from(l.trim()))
     }
     fn at(name: &'static str, f: impl FnOnce() + 'static) {
         HOOKS.with(|h| h.borrow_mut().push((name, Box::new(f))));

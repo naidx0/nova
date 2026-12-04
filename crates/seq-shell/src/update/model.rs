@@ -1,7 +1,12 @@
-//! The staged update walked through every order of its events up to a bound: two checks in flight that answer in
-//! either order, a download asked, unpacked and ended, Later on any folder, a restart between any two steps, a hand
-//! install of a build that lists another key, the staged folder removed by hand. [`step`] and [`accepted`] are the
-//! real ones; the disk is the smallest model of what each caller does with their answer.
+//! The staged update's decisions walked through every order of their events up to a bound: two checks in flight that
+//! answer in either order, a download asked, unpacked and ended, Later on any folder, a restart between any two
+//! events, a hand install of a build that lists another key, the staged folder removed by hand. [`step`] and
+//! [`accepted`] are the real ones; the disk is a hand model of what each caller does with their answer, one event
+//! each. It is a test of the decisions, not a proof about the filesystem: the effects' own orders are tested in
+//! `update.rs` (a withdrawal under the lock, a marker replaced in one rename before the old tree goes, a path the
+//! marker names). Left out: a crash inside an effect, a delete that fails, and a second download in flight: each
+//! download unpacks into a folder of its own (`claim`), so two never share a file, and the model keeps one folder per
+//! version.
 use super::*;
 use std::collections::HashSet;
 use std::fmt::Debug;
@@ -302,8 +307,9 @@ fn next(w: &World, e: &Ev, b: Break) -> Result<World, String> {
         }
         Ev::Downloaded => {
             let (i, _) = w.fetch.take().unwrap_or_default();
-            (w.folders[i], w.lost[i]) = (Some(Folder::Whole), false);
-            on(&mut w, Event::Downloaded(release(i), folder(i)), b);
+            if refusal(&on(&mut w, Event::Downloaded(release(i), folder(i)), b)).is_ok() {
+                (w.folders[i], w.lost[i]) = (Some(Folder::Whole), false);
+            }
         }
         Ev::Later(i) => {
             let effects = on(&mut w, Event::Stage(folder(i)), b);

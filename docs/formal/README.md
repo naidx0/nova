@@ -10,12 +10,15 @@ catch. A change to the machine adds its event and its sentence to the walk first
 
 `crates/seq-shell/src/update.rs`: `Core` (what this run verified and unpacked) and `step(&Core, Event)`, and
 `accepted` (what a start takes from the marker). The walk is `update::model::every_order_of_update_events_to_the_depth_keeps_the_four_sentences`
-in `crates/seq-shell/src/update/model.rs`, to depth 13 (about 38,000 states, under a second); its controls are
+in `crates/seq-shell/src/update/model.rs`, to depth 13 (about 37,000 states, under a second); its controls are
 `each_sentence_breaks_in_the_walk_when_one_transition_does`. Events: a check begins (two at once, answering in either
 order), a check answers, a download is asked, unpacks and ends, Later on any folder, a restart, a hand install of a
 build that lists another key, the staged folder removed by hand. Sentences: (1) a start puts in place only what, when
 staged, the newest check to answer in that run verified, with a key the starting build lists, and no refusal answered
 since; (2) only a version above the starting build's; (3) only a whole unpacked app, else the install is unchanged;
-(4) the marker names a whole folder of its version, and a folder it stops naming goes with it. The disk is a model:
-each caller's effect on it is mirrored by hand, so a change to `fetch`, `stage`, `unmark` or `apply_with` changes the
-model in the same commit.
+(4) the marker names a whole folder of its version, and a folder it stops naming goes with it. It checks every order
+of the decisions, with the disk as a hand model (one event per effect); it is not a proof about the filesystem.
+Left out: a crash inside an effect, a delete that fails, a second download in flight (each download unpacks into a
+folder of its own), and the swap. The effects' own orders have tests in `update.rs`: a withdrawal under the lock, a
+marker replaced in one rename before the old tree goes, and what a withdrawal may remove. A change to `fetch`,
+`stage`, `unmark` or `apply_with` changes the model in the same commit.
