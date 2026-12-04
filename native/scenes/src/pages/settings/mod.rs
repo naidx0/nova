@@ -1651,21 +1651,19 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("start-refused-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let said = || ui::DRAWN_DETAILS.with(|d| d.borrow().iter().any(|(_, s, _)| s == BUSY));
         cx.update(nova_kit::theme::init);
         cx.update(|cx| {
             state::ensure(cx);
             general::start_refusal(&dir, cx);
         });
-        ui::DRAWN_DETAILS.with(|d| d.borrow_mut().clear());
-        let _ = drawn("general", cx);
-        assert!(!said(), "control: nothing kept, nothing said");
+        let mut vcx = drawn("general", cx);
+        assert!(vcx.debug_bounds("update-start-refused").is_none(), "control: nothing kept, nothing said");
         refused::keep(&dir, BUSY);
         cx.update(|cx| general::start_refusal(&dir, cx));
         assert_eq!(refused::kept(&dir), Some(BUSY), "kept until the card draws it");
-        ui::DRAWN_DETAILS.with(|d| d.borrow_mut().clear());
         let mut vcx = drawn("general", cx);
-        assert!(said(), "the sentence under the card's title");
+        assert!(vcx.debug_bounds("update-start-refused").is_some(), "the sentence under the card's title");
+        assert_eq!(vcx.update(|_, cx| state::ui(cx).update_refusal.clone().map(|(_, w)| w)), Some(BUSY.into()), "these words");
         assert!(vcx.debug_bounds("check-updates").is_some(), "and Check now");
         assert_eq!(refused::kept(&dir), None, "seen once: the next start says nothing");
         vcx.update(|_, cx| general::auto_checked(Checked::default(), cx));

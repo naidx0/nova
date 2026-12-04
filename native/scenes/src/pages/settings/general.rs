@@ -530,15 +530,17 @@ pub fn updates_card(arg: &str, cx: &mut App) -> Div {
         _ => None,
     };
     let mut status = row("update-status", title).flush().right(div().debug_selector(move || sel.into()).child(div().debug_selector(move || control.into()).child(action)));
-    if let Some(words) = start_refused {
-        status = status.sub(words);
-        if let Some(dir) = cx.global_mut::<super::state::Ui>().update_refusal.as_mut().and_then(|(d, _)| d.take()) {
-            nova_data::seq_shell::update::refused::clear(&dir);
-        }
-    } else if let Some(at) = checked.filter(|_| !refused) {
+    if let Some(at) = checked.filter(|_| !refused && start_refused.is_none()) {
         status = status.sub(checked_words(at, now_secs()));
     }
     let mut card = open_section("Updates", None, cx).child(status);
+    // A start's refusal, whole on its own line under the title: never cut.
+    if let Some(words) = start_refused {
+        card = card.child(div().debug_selector(|| "update-start-refused".into()).px(u(16.)).pb(u(12.)).child(meta(words, cx)));
+        if let Some(dir) = cx.global_mut::<super::state::Ui>().update_refusal.as_mut().and_then(|(d, _)| d.take()) {
+            nova_data::seq_shell::update::refused::clear(&dir);
+        }
+    }
     if let Some(n) = notes {
         let fold = Button::new("update-notes", ButtonKind::Text).label(if notes_open { "Hide notes" } else { "Notes" }).on_click(|_, w, cx| update(w, cx, |s| s.update_notes = !s.update_notes));
         card = card.child(row("update-notes-row", "What is new").flush().right(div().debug_selector(|| "update-notes".into()).child(fold)));
