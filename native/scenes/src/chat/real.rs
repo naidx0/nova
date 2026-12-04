@@ -2965,6 +2965,32 @@ mod tests {
         assert_eq!(opened(&real), (label("default"), Some("default".into())), "Agent default: the first listed");
     }
 
+    /// The label and the model a thread sends follow the order's fallbacks together: Settings' default on another
+    /// provider leaves the agent's first listed model, and a Settings model the provider does not list is passed over
+    /// for it too. Control: Settings' default on this agent is named and sent.
+    #[gpui::test]
+    fn a_threads_label_and_sent_model_fall_back_together(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes("c1b-fallback"), cx));
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let id = api.store.lock().unwrap().create_thread("Fix the form", "claude", None).unwrap();
+        let real = super::Real(api.clone());
+        let set = |p: &str, m: &str| {
+            api.store.lock().unwrap().app_settings_set(None, &serde_json::json!({ "default_model": { "provider": p, "model": m } })).unwrap();
+        };
+        let opened = || {
+            let m = crate::chat::data::ChatSource::thread(&real, &format!("t{id}"));
+            (m.model.to_string(), m.real.and_then(|r| r.model))
+        };
+        let first = nova_data::Api::list_models().provider("claude").and_then(|p| p.models.first()).map(|m| m.id.clone()).expect("a first model");
+        let named = |m: &str| (real.model_label("claude", Some(m)).0.to_string(), Some(m.to_string()));
+        set("codex", "gpt-6-sol");
+        assert_eq!(opened(), named(&first), "another provider's default: the first listed");
+        set("claude", "claude-not-listed-1");
+        assert_eq!(opened(), named(&first), "a model the provider does not list: passed over");
+        set("claude", "sonnet");
+        assert_eq!(opened(), named("sonnet"), "control: this agent's default");
+    }
+
     /// Only the person's own added provider, and every Pilot gone: the test owns its New.
     fn new_on_claude_alone(api: &nova_data::Api) {
         for p in api.accounts_list().unwrap() {
