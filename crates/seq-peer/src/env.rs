@@ -602,6 +602,9 @@ impl Endpoint {
                         true => self.notes.push_back(Note::Unwatched { from, id }),
                         false => self.stats.dropped += 1,
                     }
+                    // A watch read in this same pump is not started yet: its stop takes it back before the app does.
+                    let asked = |n: &Note| matches!(n, Note::Watch { from: f, id: i, .. } if (*f, *i) == (from, id));
+                    self.notes.retain(|n| !asked(n));
                 }
                 Frame::End { id } => {
                     match members.contains(&from) && self.watching.get(&id) == Some(&from) {
@@ -1287,6 +1290,36 @@ mod tests {
             "the stop got there once the link came back"
         );
         assert!(!b.serves(ka, id));
+    }
+
+    /// A watch and its stop are read together (the watcher let it go before the computer watched read its ask): the
+    /// watch is not started, so nothing serves it. Control: a watch read alone is started and served.
+    #[test]
+    fn a_watch_stopped_before_it_was_read_is_not_started() {
+        let hub = MemHub::new(64);
+        let (ka, kb) = (key(1), key(2));
+        let (mut ta, mut tb) = (hub.connect(ka), hub.connect(kb));
+        let (mut a, mut b, none) = (Endpoint::new(), Endpoint::new(), Echo::default());
+        let start_asked = |b: &mut Endpoint, tb: &mut dyn Transport| {
+            b.pump(tb, &none, &[ka]);
+            for n in b.notes() {
+                if let Note::Watch { from, id, .. } = n {
+                    b.start(tb, from, id, Ok(json!({}))).unwrap();
+                }
+            }
+        };
+        let kept = a.watch(&mut ta, kb, "thread_watch", json!({})).unwrap();
+        start_asked(&mut b, &mut tb);
+        assert!(b.serves(ka, kept), "control: a watch read alone is served");
+
+        let gone = a.watch(&mut ta, kb, "thread_watch", json!({})).unwrap();
+        a.unwatch(&mut ta, gone);
+        start_asked(&mut b, &mut tb);
+        assert!(
+            !b.serves(ka, gone),
+            "a watch stopped before it was read is not served"
+        );
+        assert!(b.serves(ka, kept));
     }
 
     /// The watcher's network starts again while the link to the computer watched is down: once that link is up on the
