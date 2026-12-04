@@ -24,6 +24,8 @@ pub mod host;
 pub mod id;
 #[cfg(feature = "iroh")]
 pub mod iroh;
+#[cfg(feature = "local-relay-ca")]
+pub mod local_relay_ca;
 pub mod mailbox;
 pub mod member;
 pub mod policy;

@@ -60,6 +60,9 @@ mod iroh_e2e;
 #[path = "key_cap.rs"]
 mod key_cap;
 
+#[path = "local_relay_ca.rs"]
+mod local_relay_ca;
+
 #[path = "mailbox_frames.rs"]
 mod mailbox_frames;
 
