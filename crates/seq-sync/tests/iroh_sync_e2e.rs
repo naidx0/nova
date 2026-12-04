@@ -295,8 +295,17 @@ fn a_drop_mid_batch_resumes_with_no_duplicates() {
     a.circle(Box::new(both.clone()), &[b.key()]);
     b.circle(Box::new(both), &[a.key()]);
     meet(&a, &b);
-    assert!(step(&mut [&mut a, &mut b], 60, |p| p[1].eng.stats().ops_in
-        >= 200));
+    assert!(
+        step(&mut [&mut a, &mut b], 60, |p| p[1].eng.stats().ops_in
+            >= 200),
+        "the offer never got going: laptop {:?} {:?} connected {}; studio {:?} {:?} connected {}",
+        a.eng.stats(),
+        a.eng.last_error(),
+        a.node.connected(&b.key()),
+        b.eng.stats(),
+        b.eng.last_error(),
+        b.node.connected(&a.key())
+    );
     let arrived = b.eng.stats().ops_in;
     assert!(
         arrived < 1000,

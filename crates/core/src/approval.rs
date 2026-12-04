@@ -4191,7 +4191,7 @@ fn exact_rule(tool: &str, input: &Value, root: Option<&std::path::Path>) -> Opti
 pub const ONCE_REMOTE: &str = "Asked for from another computer: a yes covers this call only.";
 pub const ONCE_SECRET: &str =
     "Nova never keeps a yes to read a sign-in or key: a yes covers this read only.";
-pub const ONCE_CAPPED: &str = "Your team workspace asks every time: a yes covers this call only.";
+pub const ONCE_CAPPED: &str = "This workspace never keeps a yes: a yes covers this call only.";
 pub const ONCE_WORD: &str = "This Pilot asks before this every time: a yes covers this call only.";
 pub const ONCE_RULE: &str =
     "This workspace asks before this every time: a yes covers this call only.";
@@ -4528,6 +4528,20 @@ struct RunState {
     read_outside: HashSet<String>,
 }
 
+impl RunState {
+    /// Its workspace holds it below Skip, by the admins' ceiling or by the workspace's own mode: no "Always allow" rule
+    /// answers it and it never approves on its own.
+    fn held_by_workspace(&self) -> bool {
+        self.ws_policy
+            .as_ref()
+            .is_some_and(|p| p.highest_mode != Mode::Skip)
+            || self
+                .ws_access
+                .as_ref()
+                .is_some_and(|a| a.cap.is_some_and(|c| c != Mode::Skip))
+    }
+}
+
 impl ApprovalHub {
     /// Returns the hub and the stream of questions for the UI.
     pub fn new(mode: Mode) -> (Arc<Self>, mpsc::UnboundedReceiver<ApprovalRequest>) {
@@ -4594,29 +4608,33 @@ impl ApprovalHub {
     }
     /// Pin the workspace's admin `policy` to `run_id` ([`crate::workspace_policy`]): the run is capped
     /// at its `highest_mode` like a setup's ceiling, its connector and plugin calls are checked
-    /// against the allow lists, and computer use under a policy still asks in every mode.
+    /// against the allow lists, and computer use under a policy still asks in every mode. A second policy narrows the
+    /// first ([`WorkspacePolicy::and`]): a run is held by every workspace pinned to it.
     pub fn set_run_workspace_policy(&self, run_id: &str, policy: &WorkspacePolicy) {
-        self.states
-            .lock()
-            .unwrap()
-            .entry(run_id.into())
-            .or_default()
-            .ws_policy = Some(policy.clone());
+        {
+            let mut states = self.states.lock().unwrap();
+            let st = states.entry(run_id.into()).or_default();
+            st.ws_policy = Some(match &st.ws_policy {
+                Some(held) => held.and(policy),
+                None => policy.clone(),
+            });
+        }
         self.set_run_ceiling(run_id, policy.highest_mode);
     }
     /// Pin what the run's workspace adds ([`crate::workspace_rules`]): its mode caps the run and every later switch and
-    /// child, its Ask rules hold in every mode, and its Allow rules answer only as the run would without that cap.
+    /// child, its Ask rules hold in every mode, and its Allow rules answer only as the run would without that cap. A
+    /// second access narrows the first ([`crate::workspace_rules::WorkspaceAccess::and`]).
     pub fn set_run_workspace_access(
         &self,
         run_id: &str,
         access: &crate::workspace_rules::WorkspaceAccess,
     ) {
-        self.states
-            .lock()
-            .unwrap()
-            .entry(run_id.into())
-            .or_default()
-            .ws_access = Some(access.clone());
+        let mut states = self.states.lock().unwrap();
+        let st = states.entry(run_id.into()).or_default();
+        st.ws_access = Some(match &st.ws_access {
+            Some(held) => held.and(access),
+            None => access.clone(),
+        });
     }
     /// An Allow rule of the run's workspace names this call, and the run without its workspace's mode would run it:
     /// the person's own attended run on Full access after every ceiling. A friend's, a guest's, another computer's or
@@ -5126,10 +5144,14 @@ impl ApprovalHub {
         };
         self.add_always(rule);
     }
-    /// A team workspace's policy that caps the run below Skip: no "Always allow" rule answers it, and a yes keeps none.
+    /// The run's workspace holds it below Skip ([`RunState::held_by_workspace`]): no "Always allow" rule answers it, and
+    /// a yes keeps none.
     fn ws_capped(&self, run_id: &str) -> bool {
-        self.ws_policy(run_id)
-            .is_some_and(|p| p.highest_mode != Mode::Skip)
+        self.states
+            .lock()
+            .unwrap()
+            .get(run_id)
+            .is_some_and(RunState::held_by_workspace)
     }
     pub fn add_always(&self, key: String) {
         let fresh = self.always.lock().unwrap().insert(key.clone());
@@ -5252,7 +5274,7 @@ impl ApprovalHub {
     }
     /// The run's Pilot has full autonomy (T55): what would ask the person is approved on its own and logged as one
     /// quiet activity row ([`ON_ITS_OWN`]), a connector send and its first call included. Its Pilot's ask-before words
-    /// and the person's guardrails do not apply. A peer's run, a team workspace's policy below Skip
+    /// and the person's guardrails do not apply. A peer's run, a workspace that holds the run below Skip
     /// ([`run_on_its_own`](Self::run_on_its_own)) and a credential read in a chat that asks still ask.
     pub fn set_run_on_its_own(&self, run_id: &str) {
         self.states
@@ -5269,16 +5291,15 @@ impl ApprovalHub {
             st.on_its_own = false;
         }
     }
-    /// Whether the run approves on its own ([`set_run_on_its_own`](Self::set_run_on_its_own)). Never under a team
-    /// workspace's policy that caps below Skip: the admin's cap wins over a Pilot's full autonomy, for every class.
+    /// Whether the run approves on its own ([`set_run_on_its_own`](Self::set_run_on_its_own)). Never while its workspace
+    /// holds it below Skip ([`RunState::held_by_workspace`]): the workspace's mode wins over a Pilot's full autonomy,
+    /// for every class.
     pub fn run_on_its_own(&self, run_id: &str) -> bool {
-        self.states.lock().unwrap().get(run_id).is_some_and(|st| {
-            st.on_its_own
-                && st
-                    .ws_policy
-                    .as_ref()
-                    .is_none_or(|p| p.highest_mode == Mode::Skip)
-        })
+        self.states
+            .lock()
+            .unwrap()
+            .get(run_id)
+            .is_some_and(|st| st.on_its_own && !st.held_by_workspace())
     }
     /// The run runs as a Pilot: `read_only` refuses every call that changes files in every mode, Skip included
     /// ([`READ_ONLY_PILOT`]), and each `ask_before` word asks before its calls outside full autonomy

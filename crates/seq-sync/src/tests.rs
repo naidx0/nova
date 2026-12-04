@@ -289,7 +289,6 @@ fn two_devices_take_each_others_notes_and_end_with_the_same_export() {
 /// `n` notes written on each of two computers one at a time, each synced before the next: the steps SQLite ran on
 /// both computers for the syncs (the writes themselves not counted) and the bytes the syncs put on the wire.
 fn one_at_a_time(n: usize) -> (u64, usize) {
-    use std::sync::atomic::{AtomicU64, Ordering};
     let w = Wire::default();
     let mut d = devs(&w, 2, Config::default());
     w.link(d[0].key(), d[1].key());
@@ -300,15 +299,12 @@ fn one_at_a_time(n: usize) -> (u64, usize) {
             remember(&d[k].store, &format!("note {i} from {k}"), false);
             d[k].eng.nudge();
             let sent = w.w().sent.len();
-            let counted = Arc::new(AtomicU64::new(0));
-            for dev in d.iter_mut() {
-                dev.store.count_steps(Some(counted.clone())).unwrap();
-            }
+            let counted: Vec<_> = d
+                .iter_mut()
+                .map(|dev| dev.store.count_steps().unwrap())
+                .collect();
             settle(&w, &mut d);
-            for dev in d.iter_mut() {
-                dev.store.count_steps(None).unwrap();
-            }
-            steps += counted.load(Ordering::Relaxed);
+            steps += counted.iter().map(|c| c.get()).sum::<u64>();
             bytes += w.w().sent[sent..]
                 .iter()
                 .map(|(_, _, f)| f.len())
@@ -324,19 +320,34 @@ fn one_at_a_time(n: usize) -> (u64, usize) {
 /// Notes written one at a time, each synced before the next, both ways: each take folds onto the receiver's tables
 /// (it was a full rebuild per take, about 13 s for 400). The cost is counted, not timed, since a slow runner's CPU
 /// time reached a fixed budget with the fold working: 200 notes each way cost ten times what 20 do, in SQLite steps
-/// and in bytes on the wire. Anything a sync reads in full (a rebuild, a scan of the log) adds a square.
+/// and in bytes on the wire. Anything a sync reads in full (a rebuild, one row-reading scan of the log on either side)
+/// adds a square. The counts are exact (within a step and 0.2% of bytes, run to run), so the bounds sit close: measured
+/// ratios 9.94 (steps) and 10.05 (bytes), 7,091 to 7,132 steps and 1,382 to 1,388 bytes an exchange (both computers);
+/// the ceiling catches the same work done twice at both sizes. SQLite counts a bare `count(*)` in one step, unseen.
 #[test]
 fn two_hundred_notes_each_way_one_at_a_time_cost_ten_times_twenty() {
+    const STEPS_AN_EXCHANGE: u64 = 7_500;
+    const BYTES_AN_EXCHANGE: usize = 1_500;
     let wall = std::time::Instant::now();
     let (steps20, bytes20) = one_at_a_time(20);
     let (steps, bytes) = one_at_a_time(200);
     println!("20 each way: {steps20} steps, {bytes20} bytes; 200: {steps} steps, {bytes} bytes");
+    for (exchanges, steps, bytes) in [(40, steps20, bytes20), (400, steps, bytes)] {
+        assert!(
+            steps < STEPS_AN_EXCHANGE * exchanges as u64,
+            "{steps} steps for {exchanges} exchanges"
+        );
+        assert!(
+            bytes < BYTES_AN_EXCHANGE * exchanges,
+            "{bytes} bytes for {exchanges} exchanges"
+        );
+    }
     assert!(
-        steps < 11 * steps20,
+        steps * 10 < 103 * steps20,
         "{steps} steps for 200 against {steps20} for 20"
     );
     assert!(
-        bytes < 11 * bytes20,
+        bytes * 10 < 103 * bytes20,
         "{bytes} bytes for 200 against {bytes20} for 20"
     );
     // A hang guard only, far above any runner: the cost is the counts above.
