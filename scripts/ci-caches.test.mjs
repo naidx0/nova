@@ -73,3 +73,15 @@ test("of each rust-cache registry family on main, all but the newest entry is st
   assert.deepEqual(stale(caches).map((x) => x.id).sort(), [1, 4]);
   assert.deepEqual(stale([...caches].reverse()).map((x) => x.id).sort(), [1, 4], "whatever order GitHub lists them in");
 });
+
+test("a registry key whose hashes are not two of 8 hex digits names no family: never stale", () => {
+  const keep = [
+    c(1, "v0-rust-lint-Linux-x64-0c0b627-32521bff", "2026-12-01T10:00:00Z"),
+    c(2, "v0-rust-lint-Linux-x64-0c0b627-32521bff", "2026-12-01T11:00:00Z"),
+    c(3, "v0-rust-lint-Linux-x64-0c0b627bb-32521bff", "2026-12-01T10:00:00Z"),
+    c(4, "v0-rust-lint-Linux-x64-0c0b627bb-32521bff", "2026-12-01T11:00:00Z"),
+    c(5, "v0-rust-lint-Linux-x64-0c0b627g-32521bff", "2026-12-01T10:00:00Z"),
+    c(6, "v0-rust-lint-Linux-x64-0c0b627g-32521bff", "2026-12-01T11:00:00Z"),
+  ];
+  assert.deepEqual(stale(keep), []);
+});
