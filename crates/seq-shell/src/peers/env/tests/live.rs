@@ -2051,12 +2051,28 @@ async fn a_computer_whose_network_starts_again_stops_the_watches_of_its_old_netw
     })
     .await;
     let new = here.ledger.lock().unwrap().held.clone();
-    until("the studio serves the laptop's new watches", || {
+    let served_new = || {
         let l = there.ledger.lock().unwrap();
         new.iter()
             .all(|(_, id)| l.served.contains(&(laptop.key, *id)))
-    })
-    .await;
+    };
+    let waited = tokio::time::timeout(WAIT, async {
+        while !served_new() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    if waited.await.is_err() {
+        // What each side saw, for a failure no run here has reproduced.
+        let (h, s) = (
+            here.ledger.lock().unwrap().clone(),
+            there.ledger.lock().unwrap().clone(),
+        );
+        panic!(
+            "timed out: the studio serves the laptop's new watches {new:?}: it serves {:?}, the laptop holds {:?}; \
+             the studio's last passes {:?}; the laptop's {:?}",
+            s.served, h.held, s.passes, h.passes
+        );
+    }
     two_passes(&here).await;
     two_passes(&there).await;
     let served: BTreeSet<u64> = (there.ledger.lock().unwrap().served.iter())
