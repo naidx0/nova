@@ -770,8 +770,11 @@ mod tests {
                 ("npm install left-pad", true),
                 ("pip install requests", true),
                 ("cargo add serde", true),
-                ("npm install", true),
-                ("npm ci", true),
+                // A bare install or `ci` runs this project's own lifecycle scripts, which the agent can edit, so it asks
+                // unless scripts are off (an_allowed_install_never_runs_this_projects_own_scripts).
+                ("npm install", false),
+                ("npm ci", false),
+                ("npm ci --ignore-scripts", true),
                 ("npm i -D typescript", true),
                 ("pnpm add @types/node", true),
                 ("yarn add react@18.2.0", true),
