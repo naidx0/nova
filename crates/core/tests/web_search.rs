@@ -278,6 +278,60 @@ fn out_of_credits_and_rate_limits_read_as_our_words_with_the_rows_id() {
     }
 }
 
+/// A Web search call reads as a person says it, the same in Claude Code's words and in Codex and ACP's: a search, a page
+/// read, a document read, then what it searched for or read; on the server's second name (`_2`) too.
+#[test]
+fn a_web_search_call_reads_as_a_person_says_it() {
+    use sequence_core::event::{mcp_call_phrase, mcp_tool_label};
+    let url = "https://example.test/notes";
+    let cases = [
+        (
+            "firecrawl_search",
+            json!({"query": "release notes"}),
+            "Searched the web for",
+            "release notes",
+        ),
+        (
+            "firecrawl_scrape",
+            json!({"url": url}),
+            "Read the page",
+            url,
+        ),
+        (
+            "firecrawl_parse",
+            json!({"url": url}),
+            "Read the document",
+            url,
+        ),
+    ];
+    for server in ["seqc_web_search", "seqc_web_search_2"] {
+        for (tool, args, label, target) in &cases {
+            let said = mcp_call_phrase(server, tool, args);
+            assert_eq!(
+                (said.0.as_str(), said.1.as_str()),
+                (*label, *target),
+                "{server} {tool}, Codex and ACP"
+            );
+            assert_eq!(
+                mcp_tool_label(server, tool),
+                *label,
+                "{server} {tool}, Claude Code"
+            );
+        }
+    }
+    assert_eq!(
+        mcp_call_phrase("seqc_web_search_tools", "firecrawl_search", &json!({})).0,
+        "Used firecrawl_search in Web Search Tools",
+        "control: another server that only starts the same keeps the tool's name"
+    );
+    let listed = cx::allowlist_at(WEB_SEARCH_KEY_URL).unwrap().len();
+    assert_eq!(
+        listed,
+        cases.len(),
+        "every tool on the allow list has its words"
+    );
+}
+
 /// The chat's credits marks come from the run log alone: in each run, one failed out-of-credits step per call this
 /// computer sent to the Web search row in that run, through the same server and tool, in the log's order, for every
 /// tool on the allow list. A second step claiming one call, a step of another run (printed or synced) while a call of

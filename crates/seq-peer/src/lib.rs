@@ -45,6 +45,7 @@ pub mod wire;
 pub mod workspace;
 #[cfg(feature = "ws")]
 pub mod ws;
+pub mod ws_invite;
 
 pub use consent::{Consent, ConsentError, RISK_NOTICE};
 pub use host::{ChatSpec, HostEvent, HostSession, HostState, OpenError};

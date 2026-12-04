@@ -709,6 +709,41 @@ pub fn credits_used_up(words: &str) -> bool {
     credits_sentence(words).is_some()
 }
 
+/// How a step reads each tool on the Web search row's allow list, as a person says it, and the argument it shows after
+/// the words: a search, a page read, a document read. Every driver's step reads these ([`web_search_phrase`]).
+const WEB_SEARCH_WORDS: &[(&str, &str, &str)] = &[
+    ("firecrawl_search", "Searched the web for", "query"),
+    ("firecrawl_scrape", "Read the page", "url"),
+    ("firecrawl_parse", "Read the document", "url"),
+];
+
+/// A call of `tool` on `server` as its step reads, when `server` is the name the Web search row runs under
+/// (`seqc_web_search`, or `seqc_web_search_2` when another row took it): the words and what it acted on. Claude Code's
+/// step ([`crate::event::mcp_tool_label`]) and Codex and ACP's ([`crate::event::mcp_call_phrase`]) both read these. The
+/// words only name the call; whether the connector made it is the run log's
+/// ([`web_search_marks`]).
+pub fn web_search_phrase(
+    server: &str,
+    tool: &str,
+    args: &serde_json::Value,
+) -> Option<(String, String)> {
+    let ours = format!("{SERVER_PREFIX}{}", WEB_SEARCH.replace('-', "_"));
+    let again = server
+        .strip_prefix(ours.as_str())
+        .and_then(|r| r.strip_prefix('_'));
+    if server != ours
+        && !again.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return None;
+    }
+    let (_, words, arg) = WEB_SEARCH_WORDS.iter().find(|(t, _, _)| *t == tool)?;
+    let on = args
+        .get(*arg)
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    Some(((*words).into(), on.chars().take(80).collect()))
+}
+
 /// The steps the chat marks out of Web search's credits, as `(run, step id)`, from a thread's run log `records` alone,
 /// so every build of the thread marks the same ones whatever part of it it draws. In each run, the calls this computer
 /// sent to a stored Web search row (`dispatch` records with that run, to a row of `rows` with the Web search list,

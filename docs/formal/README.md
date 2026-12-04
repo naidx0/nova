@@ -15,7 +15,9 @@ in `crates/seq-shell/src/update/model.rs`, to depth 13 (about 34,000 states, und
 order), a check answers, a download is asked, unpacks and ends, Later on any folder, a restart, a hand install of a
 build that lists another key, the staged folder removed by hand. Sentences: (1) a start puts in place only what, when
 staged, the newest check to answer in that run verified, with a key the starting build lists, and no refusal answered
-since; (2) only a version above the starting build's; (3) only a whole unpacked app, else the install is unchanged;
+since; (2) only a version above the starting build's; (3) only a whole unpacked app, else the install is unchanged (the app a start puts in place is the one it unpacks
+from the staged archive, after the manifest beside it verifies with the starting build's own keys and gives the
+archive's size and sha256: `a_start_that_cannot_verify_the_stage_drops_it_and_keeps_the_app`);
 (4) the marker names a whole folder of its version, and a folder it stops naming goes with it. It checks every order
 of the decisions, with the disk as a hand model (one event per effect); it is not a proof about the filesystem.
 A restart is one atomic event that overlaps no other process. Left out: a crash inside an effect, a delete that

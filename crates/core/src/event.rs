@@ -1036,6 +1036,9 @@ pub fn teammate_memory_phrase(args: &Value) -> (String, String) {
 /// `mcpToolCall`, ACP tool calls): the harness's `artifact` and `show` are "Published artifact <title>" and
 /// "Showed <widget kind>", the other harness tools keep their phrases, anything else is "Used <tool> in <server>".
 pub fn mcp_call_phrase(server: &str, tool: &str, args: &Value) -> (String, String) {
+    if let Some(said) = crate::connectors::web_search_phrase(server, tool, args) {
+        return said;
+    }
     let g = |k: &str| {
         args.get(k)
             .and_then(Value::as_str)
@@ -1147,6 +1150,11 @@ pub fn mcp_call_phrase(server: &str, tool: &str, args: &Value) -> (String, Strin
             other => (format!("Used {other}"), String::new()),
         };
     }
+    // A connector Nova gave the agent reads by its name, never its wire name.
+    let server = match server.starts_with(crate::connectors::SERVER_PREFIX) {
+        true => mcp_server_name(server),
+        false => server.to_string(),
+    };
     let label = if server.is_empty() {
         format!("Used {tool}")
     } else {
@@ -1268,10 +1276,14 @@ pub fn name_words(s: &str) -> Vec<String> {
     words
 }
 
-/// A server name a person reads: `claude_ai_Figma` is "Figma", `plugin_design_google_calendar` is "Google Calendar".
+/// A server name a person reads: `claude_ai_Figma` is "Figma", `plugin_design_google_calendar` is "Google Calendar",
+/// a connector's `seqc_web_search` is "Web Search".
 /// A server registered under an id (a UUID) has no name worth showing, so it is empty.
 pub fn mcp_server_name(raw: &str) -> String {
     let s = raw.strip_prefix("claude_ai_").unwrap_or(raw);
+    let s = s
+        .strip_prefix(crate::connectors::SERVER_PREFIX)
+        .unwrap_or(s);
     let s = match s.strip_prefix("plugin_") {
         Some(rest) => rest.split_once('_').map_or(rest, |(_, server)| server),
         None => s,
@@ -1293,8 +1305,12 @@ pub fn mcp_server_name(raw: &str) -> String {
 }
 
 /// An MCP tool call's words as Claude Code's steps read: the tool's verb in the past tense, the rest of its name, and the
-/// server by its name ("Got design context in Figma", "Used firecrawl search in Seqc Web Search").
+/// server by its name ("Got design context in Figma"); the Web search row's tools read as a person says them
+/// ([`crate::connectors::web_search_phrase`]).
 pub fn mcp_tool_label(server: &str, tool: &str) -> String {
+    if let Some((words, _)) = crate::connectors::web_search_phrase(server, tool, &Value::Null) {
+        return words;
+    }
     let words = name_words(tool);
     let phrase = match words.split_first() {
         Some((verb, rest)) => match MCP_VERBS.iter().find(|(w, _)| w == verb) {

@@ -20,6 +20,7 @@ use crate::devblob::{DevBlob, DevBlobs, DevOut, DeviceBlob};
 use crate::id::{sha256_hex, Identity, KeyId};
 use crate::team::{Signed, Team};
 use crate::transport::{LinkEvent, PeerAddr, Received, Route, Transport, TransportError};
+use crate::ws_invite::{WsAnswer, WsClosed, WsInvite, WS_SKEW_MS};
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -387,6 +388,18 @@ pub enum SocialFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },
+    /// Between friends only ([`crate::ws_invite`]): a workspace host invites this machine.
+    WsInvite {
+        invite: Signed,
+    },
+    /// Between friends only: the invited machine's answer.
+    WsAnswer {
+        answer: Signed,
+    },
+    /// Between friends only: the workspace host closes an invite.
+    WsClosed {
+        closed: Signed,
+    },
 }
 
 /// Where a linked computer's prompt runs on the computer it asks: each of the person's threads in a thread of its own
@@ -624,6 +637,19 @@ pub enum SocialEvent {
     /// [`Social::told_forms`] or [`Social::told_names`] changed.
     DeviceFolder {
         key: KeyId,
+    },
+    /// A friend's workspace invite for this machine, checked ([`WsInvite::open`]) and no older than the friendship.
+    WsInvite {
+        from: KeyId,
+        invite: WsInvite,
+    },
+    WsAnswer {
+        from: KeyId,
+        answer: WsAnswer,
+    },
+    WsClosed {
+        from: KeyId,
+        closed: WsClosed,
     },
     /// A frame that was not taken: from someone who is not a friend or teammate, forged, or malformed.
     Dropped {
@@ -1017,6 +1043,29 @@ impl Social {
 
     pub fn is_friend(&self, key: &KeyId) -> bool {
         self.friends.iter().any(|f| &f.key == key)
+    }
+
+    /// Who workspace invites go to and come from: a friend, never one of this person's own computers or a remote.
+    fn ws_peer(&self, key: &KeyId) -> bool {
+        self.is_friend(key) && !self.is_device(key) && !self.is_remote(key)
+    }
+
+    /// Queue one of the workspace invite frames for a friend; any other frame or recipient is refused.
+    pub fn ws_send(&mut self, to: KeyId, frame: &SocialFrame) -> Result<(), &'static str> {
+        let ws = matches!(
+            frame,
+            SocialFrame::WsInvite { .. }
+                | SocialFrame::WsAnswer { .. }
+                | SocialFrame::WsClosed { .. }
+        );
+        if !ws {
+            return Err("not a workspace invite frame");
+        }
+        if !self.ws_peer(&to) {
+            return Err("workspace invites go to friends only");
+        }
+        self.queue(to, frame);
+        Ok(())
     }
 
     pub fn devices(&self) -> &[DeviceLink] {
@@ -1971,6 +2020,34 @@ impl Social {
                     _ => self.events.push(drop("invitation does not verify")),
                 }
             }
+            SocialFrame::WsInvite { .. }
+            | SocialFrame::WsAnswer { .. }
+            | SocialFrame::WsClosed { .. }
+                if !self.ws_peer(&from) =>
+            {
+                self.events
+                    .push(drop("workspace invites come from friends only"));
+            }
+            SocialFrame::WsInvite { invite } => {
+                let since = self.friends.iter().find(|f| f.key == from).map(|f| f.since);
+                match (since, WsInvite::open(&invite, &from, &self.key(), now)) {
+                    // An invite made before this friendship is a replay from an earlier one.
+                    (Some(since), Some(invite))
+                        if invite.created_at.saturating_add(WS_SKEW_MS) >= since =>
+                    {
+                        self.events.push(SocialEvent::WsInvite { from, invite })
+                    }
+                    _ => self.events.push(drop("workspace invite does not verify")),
+                }
+            }
+            SocialFrame::WsAnswer { answer } => match WsAnswer::open(&answer, &from) {
+                Some(answer) => self.events.push(SocialEvent::WsAnswer { from, answer }),
+                None => self.events.push(drop("workspace answer does not verify")),
+            },
+            SocialFrame::WsClosed { closed } => match WsClosed::open(&closed, &from) {
+                Some(closed) => self.events.push(SocialEvent::WsClosed { from, closed }),
+                None => self.events.push(drop("workspace close does not verify")),
+            },
             SocialFrame::Unlink { unlink } => {
                 let verified = (unlink.key == from && unlink.check(UNLINK_DOMAIN))
                     .then(|| crate::json_from_str::<Unlink>(&unlink.body).ok())
