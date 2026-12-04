@@ -22,7 +22,7 @@ export function pushPlan({ env = process.env, cwd = process.cwd(), read = (f) =>
     ? read(env.NOVA_PUSH_REFS).split(/\r?\n/).filter(Boolean).map((l) => l.split(" "))
     : [["HEAD", git("rev-parse", "HEAD").stdout.trim(), "", ""]];
   for (const l of lines) if (l.length !== 4 || !/^[0-9a-f]{40,64}$/.test(l[1]) || (l[3] && !/^[0-9a-f]{40,64}$/.test(l[3]))) throw new Error(`a pushed ref line git did not write: ${l.join(" ")}`);
-  if (!lines.length) throw new Error("the hook saved no pushed ref lines");
+  // No ref lines is git's up-to-date push: it adds nothing. A save that failed is refused by the hook itself.
   const tips = lines.map((l) => l[1]).filter((s) => !ZERO.test(s));
   if (!tips.length) return null;
   // What is read is a commit, or a tag of a commit (its message too); anything else (a blob, a tree, a tag of a tag) is

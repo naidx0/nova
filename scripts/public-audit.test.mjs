@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { randomBytes } from "node:crypto";
 import path from "node:path";
@@ -414,11 +414,13 @@ test("--push takes a key as already public only when the remote holds that same 
   } finally { rmSync(r.dir, { recursive: true, force: true }); }
 });
 
-test("--push refuses what it does not read: no ref lines, a ref to a blob or a tree, a tag of a tag", () => {
+test("--push refuses what it does not read: a ref to a blob or a tree, a tag of a tag; no ref lines adds nothing", () => {
   const r = pushRepo();
   try {
     const sha = r.commit("c.txt", "fine\n");
-    assert.match(r.push([]).stderr, /could not read the pushed commits.*no pushed ref lines/s);
+    const none = r.push([]);
+    assert.equal(none.status, 0, "no ref lines is an up-to-date push: it adds nothing");
+    assert.match(none.stdout, /the push adds no commit/);
     const blob = r.git("rev-parse", `${sha}:c.txt`), tree = r.git("rev-parse", `${sha}^{tree}`);
     assert.match(r.push([["refs/heads/b", blob, "refs/heads/b", ZERO]]).stderr, /points at a blob/);
     assert.match(r.push([["refs/heads/t", tree, "refs/heads/t", ZERO]]).stderr, /points at a tree/);
@@ -427,4 +429,36 @@ test("--push refuses what it does not read: no ref lines, a ref to a blob or a t
     assert.match(r.push([["refs/tags/out1", r.git("rev-parse", "out1"), "refs/tags/out1", ZERO]]).stderr, /tag of something other than a commit/);
     assert.equal(r.push([["refs/tags/in1", r.git("rev-parse", "in1"), "refs/tags/in1", ZERO]]).status, 0, "control: a tag of a commit is read and passes");
   } finally { rmSync(r.dir, { recursive: true, force: true }); }
+});
+
+test("the real pre-push hook: an up-to-date push (git hands it no ref lines) passes; refs it cannot save refuse", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "public-hook-"));
+  try {
+    const env = { ...cleanEnv(), TMPDIR: tmpdir() };
+    const git = (args, extra = {}) => spawnSync("git", ["-C", path.join(dir, "w"), "-c", "user.name=A", "-c", "user.email=a@test.invalid", ...args], { encoding: "utf8", windowsHide: true, env: { ...env, ...extra } });
+    spawnSync("git", ["init", "-q", "--bare", path.join(dir, "remote.git")], { windowsHide: true, env });
+    spawnSync("git", ["init", "-q", "-b", "main", path.join(dir, "w")], { windowsHide: true, env });
+    // The hook as setup-dev installs it, and a stand-in for hk that runs the public step the way hk.pkl does.
+    const hooks = path.join(dir, "hooks"), bin = path.join(dir, "bin");
+    mkdirSync(hooks); mkdirSync(bin);
+    writeFileSync(path.join(hooks, "pre-push"), readFileSync(path.join(path.dirname(SCRIPT), "hooks", "pre-push")), { mode: 0o755 });
+    writeFileSync(path.join(bin, "hk"), `#!/bin/sh\nexec "${process.execPath}" "${SCRIPT}" --push\n`, { mode: 0o755 });
+    const PATH = `${bin}${path.delimiter}${process.env.PATH}`;
+    writeFileSync(path.join(dir, "w", "a.txt"), "fine\n");
+    git(["add", "a.txt"]); git(["commit", "-qm", "base"]);
+    git(["remote", "add", "origin", path.join(dir, "remote.git")]);
+    const push = (extra = {}) => git(["-c", `core.hooksPath=${hooks}`, "push", "origin", "main"], { PATH, ...extra });
+    let p = push();
+    assert.equal(p.status, 0, p.stdout + p.stderr);
+    assert.match(p.stdout + p.stderr, /no key or real name in the pushed commits/);
+    p = push();
+    assert.equal(p.status, 0, `an up-to-date push passes: ${p.stdout}${p.stderr}`);
+    assert.match(p.stdout + p.stderr, /the push adds no commit/);
+    // Control: refs the hook cannot save (no temp folder to write to) refuse.
+    writeFileSync(path.join(dir, "w", "b.txt"), "more\n");
+    git(["add", "b.txt"]); git(["commit", "-qm", "more"]);
+    p = push({ TMPDIR: path.join(dir, "no-such-folder") });
+    assert.notEqual(p.status, 0);
+    assert.match(p.stderr, /could not save the pushed refs/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
