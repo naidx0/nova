@@ -7785,13 +7785,13 @@ impl Harness for AppHarness {
             let _ = live.store.lock().unwrap().set_status(thread_id, "running");
         }
         live.hub.inherit_run(&caller.run_id, &run_id);
-        // The lead's pins are from when its turn began: the workspace as it is now holds this run.
-        sequence_core::workspace_rules::pin_workspace(
-            &live.hub,
-            &live.store.lock().unwrap_or_else(|e| e.into_inner()),
-            parent,
-            &run_id,
-        );
+        // The lead's pins are from when its turn began: its workspace as it is now, and the thread's own (a delegate
+        // into another workspace's folder), hold this run too.
+        {
+            let store = live.store.lock().unwrap_or_else(|e| e.into_inner());
+            sequence_core::workspace_rules::pin_workspace(&live.hub, &store, parent, &run_id);
+            sequence_core::workspace_rules::pin_workspace(&live.hub, &store, thread_id, &run_id);
+        }
         // `inherit_run` copied the lead's limits over the thread's own; its teammate's setup holds again.
         apply_thread_setup(&live.hub, &live.store.lock().unwrap(), &run_id, thread_id);
         let task_id = sequence_core::team::task_id(thread_id);
@@ -23746,6 +23746,67 @@ for line in sys.stdin:
         assert_eq!(logs.spawns().len(), spawned, "no CLI was started");
         live.close_sessions();
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Messaging a side thread in another workspace's folder holds its run by both workspaces, as delegating there did.
+    /// A lead in Personal messages a finished side thread working in a folder Studio (on Auto) links: the run is on Auto
+    /// and its delete asks, while Main and the lead's run are on Full access. Control: a side thread in a folder no
+    /// workspace links runs on Full access and its delete runs with no card.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn thread_message_to_a_side_thread_in_another_workspace_is_held_by_both() {
+        use sequence_core::workspaces::LinkKind;
+        let dir = scratch("ws-both-message");
+        let [free, studio] = ["free", "studio"].map(|f| {
+            let p = dir.join(f);
+            std::fs::create_dir_all(&p).unwrap();
+            p.to_string_lossy().into_owned()
+        });
+        let app = live_app(&dir, vec![("claude", fake_bin("fake-claude"))]);
+        let live = &app.live;
+        live.hub.set_mode(Mode::Skip);
+        let (lead, sides) = {
+            let s = live.store.lock().unwrap();
+            let ws = s.create_workspace("Studio", "me").unwrap().id;
+            s.workspace_link(&ws, "me", LinkKind::Project, &studio)
+                .unwrap();
+            s.app_settings_set(Some(&ws), &json!({ "permission": "act_then_tell" }))
+                .unwrap();
+            let lead = s
+                .create_thread_as("lead", "claude", None, "chat", Some(&free))
+                .unwrap();
+            let sides = [&studio, &free].map(|folder| {
+                let t = s
+                    .create_thread_as("side", "claude", Some(lead), "chat", Some(folder))
+                    .unwrap();
+                let _ = s.set_status(t, "done");
+                t
+            });
+            (lead, sides)
+        };
+        live.runs.lock().unwrap().insert("lead-run".into(), lead);
+        live.hub.set_run_mode("lead-run", Mode::Skip);
+        let caller = Caller {
+            run_id: "lead-run".into(),
+            depth: 0,
+        };
+        for (side, held) in sides.into_iter().zip([true, false]) {
+            let got = AppHarness(Arc::clone(live))
+                .thread_message(&caller, side, &format!("ASK Bash {A_DELETE}"))
+                .await;
+            assert_eq!(got.ok(), Some(sequence_core::team::task_id(side)), "{side}");
+            let run = live.child_runs.lock().unwrap().get(&side).cloned().unwrap();
+            if held {
+                let q = delete_card(live, &run, 30)
+                    .await
+                    .expect("Studio holds the run: its delete asks");
+                assert_eq!(live.hub.run_mode(&run), Mode::Auto);
+                live.hub
+                    .respond(&q.id, sequence_core::approval::Decision::Deny);
+            }
+            assert!(!ends_asking(live, side, &run).await, "side {side}");
+        }
+        live.close_sessions();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A delegate into another workspace's folder is held by both workspaces, its lead's and its own thread's, never by
