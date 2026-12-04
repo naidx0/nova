@@ -348,9 +348,6 @@ jobs:
           path: ${{ env.DEV_DRIVE_WORKSPACE }}/native/target
           key: ${{ steps.target.outputs.cache-primary-key }}
 
-  # The Windows native tests, on two runners (nextest --partition), each building from main's target and running half.
-  # `checks` does not wait for them: they cannot fail their job until the Windows reds are fixed, and their reds show on
-  # the pull request.
   # The native workspace's clippy, denying every warning, beside the Windows build rather than after it: the build sets the
   # wall time of a pull request that does not reach macOS-only code. It reads the Windows code paths; macOS-only code is
   # linted by no job yet. It builds on the target main's windows job saves after linting.
@@ -395,6 +392,9 @@ jobs:
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
         run: cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
 
+  # The Windows native tests, on two runners (nextest --partition), each building from main's target and running half.
+  # `checks` does not wait for them: they cannot fail their job until the Windows reds are fixed, and their reds show on
+  # the pull request.
   windows-tests:
     name: native app tests (Windows, ${{ matrix.part }}/2)
     needs: changes
