@@ -513,7 +513,7 @@ fn check_in(
 ) -> R<(Checked, Vec<Effect>)> {
     let n = CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (signed, refused) = read_feed(feed_url, platform(), keys, first)?;
-    seam();
+    seam("read");
     let feed = feed_url.to_string();
     let event = Event::Checked {
         feed: feed.clone(),
@@ -542,6 +542,7 @@ fn check_in(
 /// staged, so the next start keeps the running version.
 pub fn check_all(feed_url: &str, current: &str, data_dir: &Path) -> R<Checked> {
     let (c, effects) = check_in(feed_url, current, RELEASE_KEYS, FIRST_SIGNED)?;
+    seam("withdraw");
     if effects.contains(&Effect::Withdraw) {
         unmark(data_dir);
     }
@@ -743,10 +744,12 @@ pub fn pending_file(data_dir: &Path) -> PathBuf {
     updates_dir(data_dir).join("pending.txt")
 }
 
-/// Where a test runs its hook: between a check's read and its answer, and between a stage's check and its write.
-fn seam() {
+/// Where a test runs its hook, named by `at`: `read` (a check between its read and its answer), `stage` (a stage
+/// between its check and its write), `withdraw` (a refusal between its answer and its withdrawal), `mark` (a stage
+/// between its new marker and the old folder's removal), `unmark` (between the marker's removal and its folder's).
+fn seam(_at: &str) {
     #[cfg(test)]
-    tests::between();
+    tests::hook(_at);
 }
 
 /// Marks an unpacked release to replace the app on its next start: only a folder [`download`] returned whose release
@@ -754,7 +757,7 @@ fn seam() {
 pub fn stage(data_dir: &Path, unpacked: &Path) -> R<PathBuf> {
     stepped(Event::Stage(unpacked.to_path_buf()), |_, effects| {
         refusal(&effects)?;
-        seam();
+        seam("stage");
         match effects.into_iter().next() {
             Some(Effect::Mark {
                 folder,
@@ -1064,6 +1067,25 @@ mod tests {
         if let Some(f) = BETWEEN.with(|b| b.borrow_mut().take()) {
             f()
         }
+    }
+    type Hooks = Vec<(&'static str, Box<dyn FnOnce()>)>;
+    thread_local!(static HOOKS: std::cell::RefCell<Hooks> = const { std::cell::RefCell::new(Vec::new()) });
+    /// Runs at `seam(at)`: [`between`] at `read` and `stage`, then the first hook a test set for `at`.
+    pub(super) fn hook(at: &str) {
+        if matches!(at, "read" | "stage") {
+            between();
+        }
+        let f = HOOKS.with(|h| {
+            let mut h = h.borrow_mut();
+            let i = h.iter().position(|(name, _)| *name == at)?;
+            Some(h.remove(i).1)
+        });
+        if let Some(f) = f {
+            f()
+        }
+    }
+    fn at(name: &'static str, f: impl FnOnce() + 'static) {
+        HOOKS.with(|h| h.borrow_mut().push((name, Box::new(f))));
     }
     type Unpacking = Option<Box<dyn FnOnce(&Path)>>;
     thread_local!(static UNPACKING: std::cell::RefCell<Unpacking> = const { std::cell::RefCell::new(None) });
@@ -2031,6 +2053,162 @@ mod tests {
             (p.exists(), q.exists()),
             (false, true),
             "another version staged in its place"
+        );
+    }
+
+    #[test]
+    fn a_withdrawal_removes_only_a_version_folder_under_updates_never_a_path_the_marker_names() {
+        let d = tmp("unmark-paths");
+        let (data, outside) = (d.join("data"), d.join("outside"));
+        let up = updates_dir(&data);
+        let staged = |line: &Path, header: &str| {
+            std::fs::create_dir_all(&up).unwrap();
+            let text = format!("{header}\n9.0.0\nk\n{}\n", line.display());
+            put(&pending_file(&data), text);
+        };
+        let kept = |what: &str| {
+            for p in [data.join("store.db"), outside.join("x").join("keep")] {
+                assert!(p.exists(), "{what}: {} removed", p.display());
+            }
+        };
+        std::fs::create_dir_all(outside.join("x")).unwrap();
+        put(&outside.join("x").join("keep"), "x");
+        std::fs::create_dir_all(&up).unwrap();
+        put(&data.join("store.db"), "the person's store");
+        for line in [
+            up.join(".."),
+            up.join("..").join("x"),
+            outside.join("x"),
+            up.join("9.0.0").join(".."),
+        ] {
+            staged(&line, STAGED);
+            let _ = unmark(&data);
+            kept(&line.display().to_string());
+        }
+        let folder = up.join("9.0.0").join("1");
+        std::fs::create_dir_all(&folder).unwrap();
+        staged(&folder, "nova-staged-v0");
+        let _ = unmark(&data);
+        assert!(
+            folder.exists(),
+            "a marker this build did not write names nothing it removes"
+        );
+        #[cfg(unix)]
+        {
+            std::fs::remove_dir_all(up.join("9.0.0")).unwrap();
+            std::os::unix::fs::symlink(&outside, up.join("9.0.0")).unwrap();
+            staged(&up.join("9.0.0").join("x"), STAGED);
+            let _ = unmark(&data);
+            kept("through a link");
+            std::fs::remove_file(up.join("9.0.0")).unwrap();
+        }
+        std::fs::create_dir_all(&folder).unwrap();
+        staged(&folder, STAGED);
+        let _ = unmark(&data);
+        assert!(
+            !folder.exists() && !pending_file(&data).exists(),
+            "the control: a staged version goes"
+        );
+        assert!(safe_version("..").is_err() && safe_version(".").is_err());
+    }
+
+    #[test]
+    fn two_downloads_of_one_version_at_once_each_publish_their_own_tree_and_one_stays_staged() {
+        let (good, _, _) = signed_feed("twice", "9.0.0");
+        let data = good.parent().unwrap().join("data");
+        let r = newer(&url(&good), "0.2.0").unwrap().unwrap();
+        // Both pause after their bytes are checked, until the other gets there too (or two seconds pass).
+        let both = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let run = |both: std::sync::Arc<std::sync::atomic::AtomicUsize>| {
+            let (r, data) = (r.clone(), data.clone());
+            std::thread::spawn(move || {
+                UNPACKING.with(|u| {
+                    *u.borrow_mut() = Some(Box::new(move |_: &Path| {
+                        both.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        let until = std::time::Instant::now() + Duration::from_secs(2);
+                        while both.load(std::sync::atomic::Ordering::SeqCst) < 2
+                            && std::time::Instant::now() < until
+                        {
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                    }))
+                });
+                download(&r, &data, &mut |_, _| {})
+            })
+        };
+        let (a, b) = (run(both.clone()), run(both));
+        let (p, q) = (a.join().unwrap().unwrap(), b.join().unwrap().unwrap());
+        assert_ne!(p, q, "each download publishes its own tree");
+        assert!(payload(&p).is_ok() && payload(&q).is_ok());
+        stage(&data, &p).unwrap();
+        stage(&data, &q).unwrap();
+        assert_eq!(
+            (p.exists(), marked_folder(&data)),
+            (false, Some(q.clone())),
+            "one whole tree stays staged"
+        );
+    }
+
+    /// The re-download's fix must not clear the folder a live marker names: a resource beside the binaries survives.
+    #[test]
+    fn a_download_never_touches_the_folder_a_live_marker_names() {
+        let (good, _, _) = signed_feed("live", "9.0.0");
+        let data = good.parent().unwrap().join("data");
+        let r = newer(&url(&good), "0.2.0").unwrap().unwrap();
+        let p = download(&r, &data, &mut |_, _| {}).unwrap();
+        stage(&data, &p).unwrap();
+        put(&p.join("resource"), "a file the binaries need");
+        let q = download(&r, &data, &mut |_, _| {}).unwrap();
+        assert!(
+            p.join("resource").exists(),
+            "the staged tree is whole while its marker lives"
+        );
+        let (dd, pp, qq) = (data.clone(), p.clone(), q.clone());
+        at("mark", move || {
+            assert_eq!(marked_folder(&dd), Some(qq), "the new marker first");
+            assert!(pp.join("resource").exists(), "then the old tree goes");
+        });
+        stage(&data, &q).unwrap();
+        assert!(!p.exists());
+        let dd = data.clone();
+        at("unmark", move || {
+            assert!(
+                !pending_file(&dd).exists(),
+                "the marker goes before its tree"
+            )
+        });
+        let _ = unmark(&data);
+        assert!(!q.exists());
+    }
+
+    #[test]
+    fn a_refusal_withdraws_under_the_lock_so_a_stage_that_says_ok_stays_staged() {
+        let (good, _, _) = signed_feed("withdraw-lock", "9.0.0");
+        let d = good.parent().unwrap().to_path_buf();
+        let feed = list(&d, &[("v9.0.0", vec![(MANIFEST, good.clone())])]);
+        let data = d.join("data");
+        let r = newer(&feed, "0.2.0").unwrap().unwrap();
+        let p = download(&r, &data, &mut |_, _| {}).unwrap();
+        stage(&data, &p).unwrap();
+        // A refusal has answered; before it withdraws, a check that began after it verifies again and a stage lands.
+        let slot = std::sync::Arc::new(Mutex::new(None));
+        let (out, f, dd, pp) = (slot.clone(), feed.clone(), data.clone(), p.clone());
+        at("withdraw", move || {
+            let t = std::thread::spawn(move || {
+                let _ = check(&f, "0.2.0");
+                stage(&dd, &pp)
+            });
+            let until = std::time::Instant::now() + Duration::from_secs(1);
+            while !t.is_finished() && std::time::Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            *held(&out) = Some(t);
+        });
+        assert!(check_all(&feed, "0.2.0", &data).is_ok_and(|c| c.refused.is_some()));
+        let staged = held(&slot).take().unwrap().join().unwrap();
+        assert!(
+            staged.is_err() || pending_file(&data).exists(),
+            "a stage that said Ok is staged"
         );
     }
 
