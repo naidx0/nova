@@ -4,9 +4,12 @@
 //! [`accepted`] are the real ones; the disk is a hand model of what each caller does with their answer, one event
 //! each. It is a test of the decisions, not a proof about the filesystem: the effects' own orders are tested in
 //! `update.rs` (a withdrawal under the lock, a marker replaced in one rename before the old tree goes, a path the
-//! marker names). Left out: a crash inside an effect, a delete that fails, and a second download in flight: each
-//! download unpacks into a folder of its own (`claim`), so two never share a file, and the model keeps one folder per
-//! version.
+//! marker names, a withdrawal that cannot remove its marker). A restart is one atomic event that overlaps no other
+//! process's effect. Left out: a crash inside an effect, a delete that fails, a second process, and a second download
+//! in flight: each download unpacks into a tree of its own under a number this process never hands out again
+//! (`claim`), so two never share a file; the model keeps one tree per version and retires it in the core when it is
+//! withdrawn or replaced, so a stale Restart now (Later on any folder, at any time) is refused until a new download
+//! ends. Tree identity across downloads of one version is tested in `update.rs`.
 use super::*;
 use std::collections::HashSet;
 use std::fmt::Debug;
@@ -195,10 +198,11 @@ fn on(w: &mut World, event: Event, b: Break) -> Vec<Effect> {
     effects
 }
 
-/// `unmark`: the marker goes, and the folder it names with it.
+/// `unmark`: the marker goes, then the tree it names, which the core retires.
 fn withdraw(w: &mut World, b: Break) {
     if let Some((i, _)) = w.marked.take().filter(|_| b != Break::KeepFolder) {
         (w.folders[i], w.owned[i]) = (None, false);
+        on(w, Event::Retired(folder(i)), b);
     }
     w.marker = None;
 }
@@ -297,7 +301,7 @@ fn next(w: &World, e: &Ev, b: Break) -> Result<World, String> {
                 w.fetch = Some((i, false));
             }
         }
-        // `fetch` unpacks beside the folder and renames it in whole (a start between the two finds no folder: Lose).
+        // `fetch` unpacks into a tree of its own; the staged one is never written.
         Ev::Unpack => {
             let (i, _) = w.fetch.take().unwrap_or_default();
             w.fetch = Some((i, true));

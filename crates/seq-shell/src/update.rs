@@ -395,6 +395,8 @@ enum Event {
     Downloaded(Release, PathBuf),
     /// Later or Restart now on this folder.
     Stage(PathBuf),
+    /// This tree was withdrawn or replaced: it is never staged again.
+    Retired(PathBuf),
 }
 
 /// What the caller of [`step`] does.
@@ -466,6 +468,10 @@ fn step(core: &Core, event: Event) -> (Core, Vec<Effect>) {
                 None => vec![Effect::Refuse(MISSING)],
             }
         }
+        Event::Retired(tree) => {
+            next.unpacked.retain(|(_, p)| *p != tree);
+            Vec::new()
+        }
     };
     (next, effects)
 }
@@ -480,11 +486,16 @@ fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// Steps [`CORE`] and runs `then` on it and the effects while the lock is held.
-fn stepped<T>(event: Event, then: impl FnOnce(&Core, Vec<Effect>) -> T) -> T {
+fn stepped<T>(event: Event, then: impl FnOnce(&mut Core, Vec<Effect>) -> T) -> T {
     let mut core = held(&CORE);
     let (next, effects) = step(&core, event);
     *core = next;
-    then(&core, effects)
+    then(&mut core, effects)
+}
+
+/// Steps [`Event::Retired`] for `tree`, the lock already held.
+fn retire(core: &mut Core, tree: PathBuf) {
+    *core = step(core, Event::Retired(tree)).0;
 }
 
 /// Each check's place in the order checks began.
@@ -525,15 +536,21 @@ fn check_in(
     };
     let (refused, releases, withdrawn) = stepped(event, |core, effects| {
         let (_, refused, signed) = &core.verified[&feed];
-        let releases: Vec<Release> = signed.iter().map(|(r, _)| r.clone()).collect();
+        let (refused, releases): (bool, Vec<Release>) =
+            (*refused, signed.iter().map(|(r, _)| r.clone()).collect());
         let withdrawn = match withdraw_in.filter(|_| effects.contains(&Effect::Withdraw)) {
             Some(data_dir) => {
                 seam("withdraw");
-                unmark(data_dir)
+                let tree = marked_tree(data_dir);
+                let done = unmark(data_dir);
+                if let Some(t) = tree.filter(|_| done.is_ok()) {
+                    retire(core, t);
+                }
+                done
             }
             None => Ok(()),
         };
-        (*refused, releases, withdrawn)
+        (refused, releases, withdrawn)
     });
     withdrawn?;
     let newer = releases
@@ -638,17 +655,29 @@ fn fetch(release: &Release, data_dir: &Path, progress: &mut dyn FnMut(u64, u64))
     got.map(|_| into)
 }
 
-/// A new folder under `dir`, the first free number, made here: no other download or marker holds it.
+/// A new folder under `dir`, made here under a number this process never handed out: no other download, marker or
+/// window holds it.
 fn claim(dir: &Path) -> R<PathBuf> {
-    let mut n = 1u64;
     loop {
+        let n = TREES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         let p = dir.join(n.to_string());
         match std::fs::create_dir(&p) {
             Ok(()) => return Ok(p),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(crate::e(e)),
         }
     }
+}
+
+/// The numbers [`claim`] has handed out in this process: a path that named one download never names another.
+static TREES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A new file at `p`, never one already there or a link.
+fn new_file(p: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(p)
 }
 
 /// Removes a tree [`fetch`] made, and its `<version>` folder once that is empty.
@@ -670,7 +699,7 @@ fn fetch_into(
     if let Some(src) = file_path(&release.url) {
         let mut from =
             std::fs::File::open(&src).map_err(|e| format!("Could not read the download: {e}"))?;
-        let mut to = std::fs::File::create(part).map_err(crate::e)?;
+        let mut to = new_file(part).map_err(crate::e)?;
         let mut buf = vec![0u8; 64 * 1024];
         let mut done = 0u64;
         loop {
@@ -683,6 +712,7 @@ fn fetch_into(
             progress(done.min(total), total);
         }
     } else {
+        new_file(part).map_err(crate::e)?;
         let part_s = part.to_string_lossy().into_owned();
         let mut child = curl(&["-o", &part_s, &release.url])?;
         loop {
@@ -792,17 +822,23 @@ fn seam(_at: &str) {
 /// Marks an unpacked release to replace the app on its next start: only a folder [`download`] returned whose release
 /// is still verified. The check and the write hold [`CORE`], so a refusal comes wholly before or after them.
 pub fn stage(data_dir: &Path, unpacked: &Path) -> R<PathBuf> {
-    stepped(Event::Stage(unpacked.to_path_buf()), |_, effects| {
+    stepped(Event::Stage(unpacked.to_path_buf()), |core, effects| {
         refusal(&effects)?;
         seam("stage");
-        match effects.into_iter().next() {
-            Some(Effect::Mark {
-                folder,
-                version,
-                key,
-            }) => mark_pending(data_dir, &folder, &version, &key),
-            _ => Err(MISSING.into()),
+        let Some(Effect::Mark {
+            folder,
+            version,
+            key,
+        }) = effects.into_iter().next()
+        else {
+            return Err(MISSING.into());
+        };
+        let old = marked_tree(data_dir);
+        let f = mark_pending(data_dir, &folder, &version, &key)?;
+        if let Some(old) = old.filter(|o| *o != folder) {
+            retire(core, old);
         }
+        Ok(f)
     })
 }
 
@@ -819,7 +855,9 @@ fn mark_pending(data_dir: &Path, unpacked: &Path, version: &str, key: &str) -> R
         .and_then(|t| staged_folder(data_dir, &t));
     // The new marker replaces the old one in one rename; only then does the old tree go.
     let new = f.with_extension("txt.new");
-    std::fs::write(&new, marker(version, key, unpacked))
+    let _ = std::fs::remove_file(&new);
+    new_file(&new)
+        .and_then(|mut w| w.write_all(marker(version, key, unpacked).as_bytes()))
         .and_then(|_| std::fs::rename(&new, &f))
         .map_err(crate::e)?;
     seam("mark");
@@ -854,24 +892,29 @@ fn staged_folder(data_dir: &Path, text: &str) -> Option<PathBuf> {
 pub const UNWITHDRAWN: &str =
     "Nova could not withdraw the update it had staged. It may still go in at the next start.";
 
-/// Withdraws what is staged: the marker first (removed, else emptied, which a start drops), so nothing ever names a
-/// half-removed tree, then the tree [`staged_folder`] allows. [`UNWITHDRAWN`] when the marker stays and still names a
-/// tree a start would take.
+/// Withdraws what is staged: the marker first, so nothing ever names a half-removed tree, then the tree
+/// [`staged_folder`] allows. [`UNWITHDRAWN`] when the marker cannot be removed: its tree then stays whole.
 fn unmark(data_dir: &Path) -> R<()> {
     let f = pending_file(data_dir);
     let text = std::fs::read_to_string(&f).unwrap_or_default();
-    let gone = match std::fs::remove_file(&f) {
-        Ok(()) => true,
-        Err(e) => e.kind() == std::io::ErrorKind::NotFound || std::fs::write(&f, "").is_ok(),
-    };
-    seam("unmark");
-    let tree = staged_folder(data_dir, &text);
-    if let Some(t) = &tree {
-        discard(t);
+    match std::fs::remove_file(&f) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(UNWITHDRAWN.into()),
     }
-    (gone || tree.is_some_and(|t| !t.exists()))
-        .then_some(())
-        .ok_or_else(|| UNWITHDRAWN.to_string())
+    seam("unmark");
+    if let Some(t) = staged_folder(data_dir, &text) {
+        discard(&t);
+    }
+    Ok(())
+}
+
+/// The tree a withdrawal of the current marker would remove.
+fn marked_tree(data_dir: &Path) -> Option<PathBuf> {
+    staged_folder(
+        data_dir,
+        &std::fs::read_to_string(pending_file(data_dir)).ok()?,
+    )
 }
 
 /// The folder a start puts in place from the marker's text: only what a verifying build staged, with a key in `keys`
