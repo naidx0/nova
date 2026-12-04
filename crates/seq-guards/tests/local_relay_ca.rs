@@ -85,40 +85,40 @@ fn the_relay_root_option_does_not_compile_without_debug_assertions() {
     );
 }
 
-/// Every source file under crates/ and native/ (not build folders, not these guards, whose plants name the asserts).
-fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for e in entries.flatten() {
-        let p = e.path();
-        let name = e.file_name().to_string_lossy().into_owned();
-        if p.is_dir() {
-            if !matches!(name.as_str(), "target" | "node_modules" | "seq-guards")
-                && !name.starts_with('.')
-            {
-                sources(&p, out);
-            }
-        } else if name.ends_with(".rs") || name == "Cargo.toml" {
-            out.push(p);
-        }
-    }
-}
-
+/// Every file in the repository (tracked, or new and not ignored) whose path ends with `ending`, with its text. The
+/// set comes from git, never from chosen folders. These guards' own tests are left out: their plants name what they
+/// scan for.
 fn files(ending: &str) -> Vec<(String, String)> {
     let r = root();
-    let mut all = vec![];
-    sources(&r.join("crates"), &mut all);
-    sources(&r.join("native"), &mut all);
-    all.into_iter()
-        .filter(|p| p.to_string_lossy().ends_with(ending))
-        .map(|p| {
-            let rel = p
-                .strip_prefix(&r)
-                .unwrap()
-                .to_string_lossy()
-                .replace('\\', "/");
-            (rel, std::fs::read_to_string(&p).unwrap())
+    let mut cmd = Command::new("git");
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
+    let out = cmd
+        .arg("-C")
+        .arg(&r)
+        .args([
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ])
+        .output()
+        .expect("run git ls-files");
+    assert!(
+        out.status.success(),
+        "git ls-files: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout)
+        .expect("utf-8 paths")
+        .split('\0')
+        .filter(|p| p.ends_with(ending) && !p.starts_with("crates/seq-guards/tests/"))
+        .filter_map(|p| match std::fs::read_to_string(r.join(p)) {
+            Ok(t) => Some((p.to_string(), t)),
+            // Deleted in this checkout and not yet staged.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => panic!("read {p}: {e}"),
         })
         .collect()
 }
@@ -238,7 +238,8 @@ fn the_assert_scan_finds_a_missing_or_ungated_assert() {
 }
 
 /// Lines that turn the feature on where a shipped build follows them: a dependencies table that is not a
-/// dev-dependencies one, or the `default` feature list.
+/// dev-dependencies one (a `[patch]` or `[replace]` table counts, as it stands in for the package), or the `default`
+/// feature list.
 fn turned_on(text: &str) -> Vec<String> {
     const FEATURE: &str = "local-relay-ca";
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
@@ -252,7 +253,9 @@ fn turned_on(text: &str) -> Vec<String> {
         if t.starts_with('#') {
             continue;
         }
-        let deps = table.contains("dependencies") && !table.contains("dev-dependencies");
+        let deps = (table.contains("dependencies") && !table.contains("dev-dependencies"))
+            || table.starts_with("[patch")
+            || table.starts_with("[replace");
         if deps && t.contains(FEATURE) {
             found.push(format!("{table} {t}"));
         }
@@ -268,6 +271,13 @@ fn turned_on(text: &str) -> Vec<String> {
     found
 }
 
+/// Every line of `all` (manifest, text) that turns the feature on, named by its manifest.
+fn manifest_problems(all: &[(String, String)]) -> Vec<String> {
+    all.iter()
+        .flat_map(|(m, t)| turned_on(t).into_iter().map(move |l| format!("{m}: {l}")))
+        .collect()
+}
+
 #[test]
 fn no_manifest_turns_the_relay_root_option_on_for_a_shipped_build() {
     let all = files("Cargo.toml");
@@ -279,10 +289,7 @@ fn no_manifest_turns_the_relay_root_option_on_for_a_shipped_build() {
         naming >= 2,
         "the scan reads the manifests that define and pass the feature (found {naming})"
     );
-    let bad: Vec<String> = all
-        .iter()
-        .flat_map(|(m, t)| turned_on(t).into_iter().map(move |l| format!("{m}: {l}")))
-        .collect();
+    let bad = manifest_problems(&all);
     assert!(
         bad.is_empty(),
         "RULE local-relay-ca: a shipped build would trust a run's own relay root. FIX: name the feature only in \
@@ -299,6 +306,14 @@ fn the_manifest_scan_finds_a_planted_feature() {
     ] {
         assert_eq!(turned_on(planted).len(), 1, "{planted}");
     }
+    // A patch or a replacement stands in for the package itself, so its table is a dependency table too.
+    for planted in [
+        "[patch.crates-io]\nseq-peer = { path = \"x\", features = [\"local-relay-ca\"] }\n",
+        "[patch.'https://example.com/seq.git'.seq-peer]\npath = \"x\"\nfeatures = [\"local-relay-ca\"]\n",
+        "[replace]\n\"seq-peer:0.1.0\" = { path = \"x\", features = [\"local-relay-ca\"] }\n",
+    ] {
+        assert_eq!(turned_on(planted).len(), 1, "{planted}");
+    }
     for kept in [
         "[features]\nlocal-relay-ca = [\"nova-data/local-relay-ca\"]\ndefault = [\"terminal\"]\n",
         "[dev-dependencies]\nseq-peer = { path = \"x\", features = [\"local-relay-ca\"] }\n",
@@ -306,6 +321,37 @@ fn the_manifest_scan_finds_a_planted_feature() {
     ] {
         assert!(turned_on(kept).is_empty(), "{kept}");
     }
+}
+
+/// The manifests come from git, not from chosen folders: one outside crates/ and native/ (the perf probe, an
+/// optimised build of the app) is read, and a feature planted in it is caught.
+#[test]
+fn the_manifest_scan_reads_every_manifest_in_the_repository() {
+    const PROBE: &str = "tools/perf/probe/Cargo.toml";
+    let all = files("Cargo.toml");
+    assert!(
+        all.iter().any(|(m, _)| m == PROBE),
+        "the scan reads every manifest, {PROBE} among them; it read {:?}",
+        all.iter().map(|(m, _)| m).collect::<Vec<_>>()
+    );
+    let planted: Vec<(String, String)> = all
+        .into_iter()
+        .map(|(m, t)| {
+            let t = if m == PROBE {
+                format!(
+                    "{t}\n[dependencies.seq-peer]\npath = \"x\"\nfeatures = [\"local-relay-ca\"]\n"
+                )
+            } else {
+                t
+            };
+            (m, t)
+        })
+        .collect();
+    let bad = manifest_problems(&planted);
+    assert!(
+        bad.iter().any(|l| l.starts_with(&format!("{PROBE}: "))),
+        "a feature planted in {PROBE} is caught: {bad:?}"
+    );
 }
 
 /// Tables of a profile that builds like a release (`release`, `bench`, or one that inherits from either, at any
