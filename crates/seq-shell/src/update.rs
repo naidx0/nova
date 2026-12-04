@@ -1418,6 +1418,10 @@ mod tests {
         assert!(err.contains("checksum"), "{err}");
         let v = updates_dir(&data).join("9.0.0");
         assert!(!v.join(archive_name(platform())).exists() && !v.join("app").exists());
+        assert!(
+            !v.exists(),
+            "nor a tree, a .part or the version folder of the failed download"
+        );
         let mut short = r.clone();
         short.sha256 = sha(&std::fs::read(&a).unwrap());
         short.size = 99;
@@ -2246,14 +2250,26 @@ mod tests {
         });
         stage(&data, &q).unwrap();
         assert!(!p.exists());
-        let dd = data.clone();
+        let (dd, qq, ran) = (
+            data.clone(),
+            q.clone(),
+            std::rc::Rc::new(std::cell::Cell::new(false)),
+        );
+        let seen = ran.clone();
         at("unmark", move || {
-            assert!(
-                !pending_file(&dd).exists(),
-                "the marker goes before its tree"
-            )
+            let order = (
+                pending_file(&dd).exists(),
+                qq.join("resource").exists() || payload(&qq).is_ok(),
+            );
+            assert_eq!(
+                order,
+                (false, true),
+                "the marker goes, its tree still whole"
+            );
+            seen.set(true);
         });
         let _ = unmark(&data);
+        assert!(ran.get(), "the seam ran");
         assert!(!q.exists());
     }
 
@@ -2266,26 +2282,139 @@ mod tests {
         let r = newer(&feed, "0.2.0").unwrap().unwrap();
         let p = download(&r, &data, &mut |_, _| {}).unwrap();
         stage(&data, &p).unwrap();
-        // A refusal has answered; before it withdraws, a check that began after it verifies again and a stage lands.
-        let slot = std::sync::Arc::new(Mutex::new(None));
-        let (out, f, dd, pp) = (slot.clone(), feed.clone(), data.clone(), p.clone());
-        at("withdraw", move || {
-            let t = std::thread::spawn(move || {
-                let _ = check(&f, "0.2.0");
-                stage(&dd, &pp)
-            });
-            let until = std::time::Instant::now() + Duration::from_secs(1);
-            while !t.is_finished() && std::time::Instant::now() < until {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            *held(&out) = Some(t);
-        });
+        // The withdrawal runs while the refusal's step still holds the lock a stage takes: no stage falls between.
+        let held_then = std::rc::Rc::new(std::cell::Cell::new(None));
+        let seen = held_then.clone();
+        at("withdraw", move || seen.set(Some(CORE.try_lock().is_err())));
         assert!(check_all(&feed, "0.2.0", &data).is_ok_and(|c| c.refused.is_some()));
-        let staged = held(&slot).take().unwrap().join().unwrap();
-        assert!(
-            staged.is_err() || pending_file(&data).exists(),
-            "a stage that said Ok is staged"
+        assert_eq!(held_then.get(), Some(true), "the seam ran, under the lock");
+        assert!(!pending_file(&data).exists() && !p.exists());
+        assert_eq!(
+            stage(&data, &p),
+            Err(MISSING.into()),
+            "what it withdrew is not staged again"
         );
+    }
+
+    /// Stage tree 1, stage tree 2 in its place, then a Restart now still on screen for tree 1 while a third download
+    /// unpacks.
+    #[test]
+    fn a_replaced_tree_is_never_staged_again_and_its_path_never_names_another_download() {
+        let (good, _, _) = signed_feed("retired", "9.0.0");
+        let data = good.parent().unwrap().join("data");
+        let r = newer(&url(&good), "0.2.0").unwrap().unwrap();
+        let first = download(&r, &data, &mut |_, _| {}).unwrap();
+        stage(&data, &first).unwrap();
+        let second = download(&r, &data, &mut |_, _| {}).unwrap();
+        stage(&data, &second).unwrap();
+        let (dd, ff) = (data.clone(), first.clone());
+        UNPACKING.with(|u| {
+            *u.borrow_mut() = Some(Box::new(move |into: &Path| {
+                assert_ne!(into, ff.as_path(), "a retired path names no new download");
+                let bin = if cfg!(target_os = "macos") {
+                    into.join(APP_BUNDLE).join("Contents").join("MacOS")
+                } else {
+                    into.to_path_buf()
+                };
+                std::fs::create_dir_all(&bin).unwrap();
+                put(&bin.join(exe_name("sequence")), "app half");
+                put(&bin.join(exe_name("seqd")), "seqd half");
+                assert_eq!(
+                    stage(&dd, &ff),
+                    Err(MISSING.into()),
+                    "the stale Restart now"
+                );
+                assert_ne!(
+                    marked_folder(&dd).as_deref(),
+                    Some(into),
+                    "no marker names a half tree"
+                );
+            }))
+        });
+        let third = download(&r, &data, &mut |_, _| {}).unwrap();
+        assert_eq!(stage(&data, &first), Err(MISSING.into()));
+        assert_eq!(marked_folder(&data), Some(second));
+        assert_ne!(third, first);
+    }
+
+    /// The marker can be neither removed nor emptied: the tree it names stays whole, and the answer says so.
+    #[cfg(unix)]
+    #[test]
+    fn a_withdrawal_that_cannot_remove_the_marker_leaves_its_tree_whole_and_says_so() {
+        use std::os::unix::fs::PermissionsExt;
+        let (good, _, _) = signed_feed("stuck", "9.0.0");
+        let data = good.parent().unwrap().join("data");
+        let r = newer(&url(&good), "0.2.0").unwrap().unwrap();
+        let p = download(&r, &data, &mut |_, _| {}).unwrap();
+        stage(&data, &p).unwrap();
+        let files = |p: &Path| {
+            let mut out = Vec::new();
+            let mut todo = vec![p.to_path_buf()];
+            while let Some(d) = todo.pop() {
+                for e in std::fs::read_dir(&d).unwrap().flatten() {
+                    let path = e.path();
+                    if path.is_dir() {
+                        todo.push(path)
+                    } else {
+                        out.push(path)
+                    }
+                }
+            }
+            out.sort();
+            out
+        };
+        let before = files(&p);
+        let mode = |p: &Path, m: u32| {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap()
+        };
+        mode(&pending_file(&data), 0o444);
+        mode(&updates_dir(&data), 0o555);
+        let got = (
+            unmark(&data),
+            check_all(&url(&good), "0.2.0", &data).map(|c| c.refused),
+        );
+        mode(&updates_dir(&data), 0o755);
+        mode(&pending_file(&data), 0o644);
+        assert_eq!(got, (Err(UNWITHDRAWN.into()), Err(UNWITHDRAWN.into())));
+        assert!(pending_file(&data).exists());
+        assert_eq!(files(&p), before, "every file of the tree is still there");
+    }
+
+    /// A marker in the four-line shape the build before this one wrote names `<version>/app`.
+    #[test]
+    fn a_marker_the_previous_build_wrote_is_applied_or_withdrawn_whole() {
+        let (good, _, _) = signed_feed("legacy", "9.0.0");
+        let d = good.parent().unwrap();
+        let (data, root) = (d.join("data"), build(&d.join("install"), "old"));
+        let exe = if cfg!(target_os = "macos") {
+            root.join(APP_BUNDLE).join("Contents/MacOS/sequence")
+        } else {
+            root.join(exe_name("sequence"))
+        };
+        let r = newer(&url(&good), "0.2.0").unwrap().unwrap();
+        let legacy = updates_dir(&data).join("9.0.0").join("app");
+        let staged = || {
+            let p = download(&r, &data, &mut |_, _| {}).unwrap();
+            let _ = std::fs::remove_dir_all(&legacy);
+            std::fs::rename(&p, &legacy).unwrap();
+            put(
+                &pending_file(&data),
+                marker("9.0.0", &key_hex(&test_key()), &legacy),
+            );
+        };
+        staged();
+        let _ = unmark(&data);
+        assert!(
+            !legacy.exists() && !pending_file(&data).exists(),
+            "a withdrawal takes it"
+        );
+        staged();
+        assert_eq!(
+            apply(&data, &exe),
+            Ok(Applied::Replaced(exe.clone())),
+            "a start puts it in"
+        );
+        assert_eq!(read(&exe), b"app legacy".to_vec());
     }
 
     #[test]
