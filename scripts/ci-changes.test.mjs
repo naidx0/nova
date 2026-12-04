@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { TARGETS, crateClosure, inputs, literals, macTestModules, macosOnly, touching, verdict } from "./ci-changes.mjs";
+import { TARGETS, crateClosure, inputs, literals, macTestModules, osOnly, touching, verdict } from "./ci-changes.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = path.join(ROOT, "scripts", "ci-changes.mjs");
@@ -135,7 +135,7 @@ test("the command: a docs-only change skips both jobs, a change to a linked crat
       assert.equal(p.status, 0, p.stderr);
       const text = fs.readFileSync(out, "utf8");
       // One line per answer, in TARGETS' order; the planted repository has no site, fidelity or formal folder.
-      const m = /^native=(true|false)\ndesktop=(true|false)\nsite=(true|false)\nfidelity=(true|false)\nformal=(true|false)\n$/.exec(text);
+      const m = /^native=(true|false)\ndesktop=(true|false)\nwindows-root=(true|false)\nsite=(true|false)\nfidelity=(true|false)\nformal=(true|false)\n$/.exec(text);
       assert.ok(m, `one line for each answer: ${text}`);
       for (const line of text.trim().split("\n")) assert.ok(p.stdout.includes(`${line} (`), "the log says the same, and why");
       return { native: m[1] === "true", desktop: m[2] === "true", log: p.stdout };
@@ -178,7 +178,7 @@ test("macOS-only code (what the desktop tests take, and the app's macOS-only par
       // The app's macOS-only part, by the same rules: no job reads it as an answer any more (the macOS app job runs on
       // every native change), but the desktop answer is made by these rules, so they stay checked on the app's tree too.
       const changed = r.git("diff", "--name-only", a, b).split("\n").filter(Boolean);
-      const macos = macosOnly(r.dir, { ...TARGETS.native, mac: true }, touching(inputs(r.dir, TARGETS.native), changed), { base: a, head: b }).length > 0;
+      const macos = osOnly(r.dir, { ...TARGETS.native, mac: true }, touching(inputs(r.dir, TARGETS.native), changed), { base: a, head: b }).length > 0;
       return { native: said.native, macos, desktop: said.desktop };
     };
     const cases = [
@@ -214,6 +214,40 @@ test("macOS-only code (what the desktop tests take, and the app's macOS-only par
     r.git("commit", "-q", "-m", "rm");
     const gone = r.git("rev-parse", "HEAD");
     assert.equal(answers(at, gone).macos, true, "a deleted module that only macOS declared");
+    fs.rmSync(out, { force: true });
+  } finally { fs.rmSync(r.dir, { recursive: true, force: true }); }
+});
+
+test("Windows-only code (what the Windows root job takes): a cfg naming Windows, a module declared under one, the build's own files; not the macOS tests' modules", () => {
+  const r = repo();
+  try {
+    const out = path.join(r.dir, "..", `${path.basename(r.dir)}.out`);
+    const commit = (f, text) => { r.write(f, text); r.git("add", "-A"); r.git("commit", "-q", "-m", f); return r.git("rev-parse", "HEAD"); };
+    const answers = (a, b) => {
+      fs.writeFileSync(out, "");
+      const p = cli(r.dir, ["reach", a, b], { GITHUB_OUTPUT: out });
+      assert.equal(p.status, 0, p.stderr);
+      const said = Object.fromEntries(fs.readFileSync(out, "utf8").trim().split("\n").map((l) => l.split("=")).map(([k, v]) => [k, v === "true"]));
+      return { desktop: said.desktop, windows: said["windows-root"] };
+    };
+    const cases = [
+      // [file, a new text, desktop (macOS), windows, why]
+      ["crates/d/src/lib.rs", "pub fn more() {}\n", false, false, "plain code: Linux runs its tests"],
+      ["crates/d/src/lib.rs", "#[cfg(windows)]\npub fn more() {}\n", false, true, "a cfg naming Windows"],
+      ["crates/d/src/lib.rs", "pub fn more() {}\n", false, true, "it named one before the change"],
+      ["crates/d/src/lib.rs", 'pub fn more() { if cfg!(any(windows, target_os = "macos")) {} }\n', true, true, "a cfg! naming both"],
+      ["crates/d/src/lib.rs", "#[cfg(target_family = \"windows\")]\nmod win;\n", true, true, "a module declared under a Windows cfg (and macOS's: it named macOS before)"],
+      ["crates/d/src/win.rs", "pub fn open() {}\n", false, true, "the module itself"],
+      ["crates/d/res/app.rc", "1 ICON x\n", false, true, "a Windows resource: the build's own"],
+      ["crates/shell/src/browser/tab.rs", "pub fn open2() {}\n", true, false, "a module only the macOS tests run: macOS's"],
+      [".github/workflows/ci.yml", null, true, true, "the workflow: any doubt runs the job"],
+    ];
+    let at = r.git("rev-parse", "HEAD");
+    for (const [f, text, desktop, windows, why] of cases) {
+      const next = commit(f, text ?? fs.readFileSync(path.join(r.dir, f), "utf8") + "\n# touched\n");
+      assert.deepEqual(answers(at, next), { desktop, windows }, `${f}: ${why}`);
+      at = next;
+    }
     fs.rmSync(out, { force: true });
   } finally { fs.rmSync(r.dir, { recursive: true, force: true }); }
 });
@@ -259,8 +293,8 @@ test("this repository: the app links the core and the shell crates and reads the
   for (const f of ["README.md", "CONTRIBUTING.md", "docs/USING.md", "docs/CODEMAP.md", "scripts/ci-changes.test.mjs", "crates/seq-guards/src/lib.rs", "crates/daemon/src/main.rs", "Cargo.lock"]) assert.ok(!reach(native, f), `${f} does not reach the native app`);
   for (const f of ["crates/seq-shell/src/browser.rs", "crates/core/src/approval.rs", "crates/core/tests/rev1174.rs", "crates/seq-guards/src/lib.rs", "crates/daemon/src/main.rs", "Cargo.lock", "Cargo.toml", ".config/nextest.toml", ".github/workflows/ci.yml", "tests/fixtures/fake-bins/fake-claude"]) assert.ok(reach(desktop, f), `${f} reaches the desktop tests`);
   for (const f of ["README.md", "docs/USING.md", "site/index.html"]) assert.ok(!reach(desktop, f), `${f} does not reach the desktop tests`);
-  // Of what reaches them, the macOS-only part by macosOnly's rules (the desktop job's answer; on the app's tree too).
-  const mac = (target, files) => macosOnly(ROOT, target, files, { base: "HEAD", head: "HEAD" });
+  // Of what reaches them, the macOS-only part by osOnly's rules (the desktop job's answer; on the app's tree too).
+  const mac = (target, files) => osOnly(ROOT, target, files, { base: "HEAD", head: "HEAD" });
   const nativeMac = ["native/scenes/src/computers.rs", "native/Cargo.lock", "native/Cargo.toml", "native/app/build.rs", "native/vendor/gpui-pre-macos/src/lib.rs", "native/tools/bundle_macos_test.py", ".github/workflows/ci.yml"];
   const nativeNot = ["native/scenes/src/chat/view.rs", "native/kit/src/lib.rs", "crates/core/src/approval.rs", "assets/icons/more-h.svg"];
   assert.deepEqual(mac({ ...TARGETS.native, mac: true }, [...nativeMac, ...nativeNot]), nativeMac);
