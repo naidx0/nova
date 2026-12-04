@@ -280,3 +280,56 @@ fn sandboxes_are_added_changed_and_removed_through_seqd_home() {
     assert_eq!(refused["error"]["code"], "conflict", "{refused}");
     let _ = std::fs::remove_dir_all(&data);
 }
+
+/// `seqd run` on Skip in a folder of a workspace on Ask runs on Ask: the agent's `cargo test` is asked on stdout and
+/// refused on stdin, so it does not run. Control: in a folder of no workspace it runs with no question. (With the default
+/// internet setting a run here is held at Auto already, so the workspace's narrower Ask is what shows.)
+#[test]
+fn seqd_run_in_a_workspace_on_ask_runs_on_ask_whatever_mode_it_was_started_in() {
+    use std::io::{BufRead, Write};
+    for (tag, held) in [("run-ws-ask", true), ("run-ws-none", false)] {
+        let data = tmpdir(tag);
+        // Beside the data folder: a run in a folder that holds Nova's own data is refused.
+        let folder = tmpdir(&format!("{tag}-project"));
+        if held {
+            let s = sequence_core::Store::open(data.join("sequence.db")).unwrap();
+            let ws = s.create_workspace("Studio", "me").unwrap().id;
+            let at = std::fs::canonicalize(&folder).unwrap();
+            let at = at.to_string_lossy();
+            let at = at.strip_prefix("\\\\?\\").unwrap_or(&at);
+            s.workspace_link(&ws, "me", sequence_core::workspaces::LinkKind::Project, at)
+                .unwrap();
+            s.app_settings_set(Some(&ws), &json!({ "permission": "ask_first" }))
+                .unwrap();
+        }
+        let mut c = Command::new(env!("CARGO_BIN_EXE_seqd"));
+        sequence_core::process::hide_console(&mut c);
+        let mut child = c
+            .args(["run", "--mode", "skip", "--rpc"])
+            .arg(fake_agent())
+            .args(["--approval", "stdio", "--ask", "cargo test"])
+            .current_dir(&folder)
+            .env("SEQUENCE_DATA", &data)
+            .env("FAKE_AGENT_DELAY", "0")
+            .env_remove("SEQUENCE_DB")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut answer = child.stdin.take().unwrap();
+        let (mut asked, mut ran) = (false, false);
+        for line in std::io::BufReader::new(child.stdout.take().unwrap()).lines() {
+            let Ok(v) = serde_json::from_str::<Value>(&line.unwrap()) else {
+                continue;
+            };
+            if v["type"] == "approval" {
+                asked = true;
+                writeln!(answer, "{} deny", v["id"].as_str().unwrap()).unwrap();
+            }
+            ran |= v["type"] == "step" && v["target"] == "cargo test";
+        }
+        drop(answer);
+        child.wait().unwrap();
+        assert_eq!((asked, ran), (held, !held), "{tag}");
+    }
+}

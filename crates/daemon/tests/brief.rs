@@ -1144,3 +1144,46 @@ fn the_report_names_the_agents_own_connectors() {
     assert_eq!(own[0]["waited_sign_in"], true, "{json}");
     assert_eq!(own[1]["waited_sign_in"], false, "{json}");
 }
+
+/// Folder `dir` linked to a new workspace on Auto in the store at `db`, by the path a run there is known by.
+fn workspace_on_auto(db: &Path, dir: &Path) {
+    let s = Store::open(db).unwrap();
+    let ws = s.create_workspace("Studio", "me").unwrap().id;
+    let folder = plain(std::fs::canonicalize(dir).unwrap());
+    s.workspace_link(
+        &ws,
+        "me",
+        sequence_core::workspaces::LinkKind::Project,
+        folder.to_str().unwrap(),
+    )
+    .unwrap();
+    s.app_settings_set(
+        Some(&ws),
+        &serde_json::json!({ "permission": "act_then_tell" }),
+    )
+    .unwrap();
+}
+
+/// A brief in a folder of a workspace on Auto runs on Auto although it was started on Skip: its `git fetch` waits for the
+/// person and is refused when nobody answers. Control: the same brief in a folder of no workspace runs it unasked.
+#[test]
+fn a_brief_in_a_workspace_on_auto_runs_on_auto_whatever_mode_it_was_started_in() {
+    for (tag, auto) in [("ws-auto", true), ("ws-none", false)] {
+        let d = Dir::new(tag);
+        if auto {
+            workspace_on_auto(&d.0.join("seq.db"), &d.0);
+        }
+        let brief = d.0.join("approve.md");
+        // fake-claude asks to run `git fetch` when its task says "approve".
+        std::fs::write(&brief, "Fetch first, approve it.\n").unwrap();
+        let (out, report) = seqd_brief(&d.0, &brief, &["--mode", "skip", "--hold-minutes", "0.01"]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let md = std::fs::read_to_string(report).unwrap();
+        assert_eq!(md.contains("tool deny"), auto, "{tag}: {md}");
+        assert_eq!(md.contains("tool allow"), !auto, "{tag}: {md}");
+    }
+}

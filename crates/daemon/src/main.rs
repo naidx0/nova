@@ -241,10 +241,29 @@ async fn main() {
                 }
             });
             tokio::spawn(async move { while asks.recv().await.is_some() {} });
+            // The run is known by the folder it runs in, so that folder's workspace (its mode, rules and admins' policy)
+            // holds it.
+            let folder = std::env::current_dir()
+                .and_then(std::fs::canonicalize)
+                .map(brief::plain)
+                .ok();
             let th = store
-                .create_thread(&rest[1..].join(" "), &name, None)
+                .create_thread_as(
+                    &rest[1..].join(" "),
+                    &name,
+                    None,
+                    "chat",
+                    folder.as_deref().and_then(|f| f.to_str()),
+                )
                 .unwrap();
             let run_id = sequence_core::runs::RunRegistry::default().run_id(th, &name);
+            hub.set_run_mode(&run_id, mode);
+            sequence_core::workspace_rules::pin_workspace(&hub, &store, th, &run_id);
+            if let Some(why) = sequence_core::workspace_rules::agent_barred(&store, th, &name) {
+                let _ = store.set_status(th, "failed");
+                println!("{}", serde_json::json!({ "error": why }));
+                std::process::exit(1);
+            }
             store
                 .add_run_message(&run_id, th, "user", "text", &rest[1..].join(" "))
                 .unwrap();
