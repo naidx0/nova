@@ -1877,18 +1877,41 @@ fn spent_why_at(limits: &Limits, id: &str, now: SystemTime) -> Option<String> {
 }
 
 /// Writes this computer's record of sending stored row `c` a call of `tool` into run thread `thread`'s log
-/// (`runlog::dispatch_record`): the only place one is written, so a receipt counts the calls that were sent.
+/// (`runlog::dispatch_record`): the only place one is written, so a receipt counts the calls that were sent. A write
+/// the log refuses is logged and returned, for the run's chat to say ([`post_not_kept`]); a store that keeps no log
+/// has nothing to write.
 pub(crate) fn keep_dispatch(
     store: &Mutex<sequence_core::Store>,
     thread: i64,
     c: &Connector,
     tool: &str,
-) {
+) -> Result<(), std::io::ErrorKind> {
     let root = lock(store).runlog_root().map(std::path::Path::to_path_buf);
-    if let Some(root) = root {
-        let rec = sequence_core::runlog::dispatch_record(c, tool);
-        let _ = sequence_core::runlog::RunLog::at(root).append(thread, rec);
+    let Some(root) = root else {
+        return Ok(());
+    };
+    let rec = sequence_core::runlog::dispatch_record(c, tool);
+    match sequence_core::runlog::RunLog::at(root).append(thread, rec) {
+        Ok(_) => Ok(()),
+        Err(e) => {
+            eprintln!(
+                "connectors: the record of a call to {} was not kept: {:?}",
+                c.id,
+                e.kind()
+            );
+            Err(e.kind())
+        }
     }
+}
+
+/// Says on run `run_id` that the record of a call of `tool` to `c` was not kept ([`cx::dispatch_not_kept`]).
+pub(crate) async fn post_not_kept(
+    hub: &sequence_core::approval::ApprovalHub,
+    run_id: &str,
+    c: &Connector,
+    tool: &str,
+) -> bool {
+    hub.post(run_id, cx::dispatch_not_kept(c, tool)).await
 }
 
 /// Called under the store lock: the one lock order is the store's, then BRIDGES.

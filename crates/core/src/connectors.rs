@@ -906,6 +906,33 @@ pub fn refusal(c: &Connector, id: &Value, tool: &str) -> Option<String> {
 pub const CONNECT_KIND: &str = "connect";
 
 /// The Connect card a run sees when connector `c`'s call needs a sign-in the app does not have yet.
+/// What a run's chat says under a connector call this computer sent but could not write down: its receipt leaves it out.
+pub const DISPATCH_NOT_KEPT: &str =
+    "The run's receipt leaves this call out: Nova could not write it down.";
+
+/// The failed step a run's chat shows when the record of a call of `tool` sent to row `c` could not be written
+/// ([`DISPATCH_NOT_KEPT`]): beside the call's own step, so the person knows its count is missing.
+pub fn dispatch_not_kept(c: &Connector, tool: &str) -> crate::event::AgentEvent {
+    crate::event::AgentEvent::Step {
+        place: None,
+        kind: crate::StepKind::Tool,
+        label: "Could not record a call to".into(),
+        target: format!("{} {tool}", c.name),
+        status: crate::StepStatus::Failed,
+        id: None,
+        detail: Some(DISPATCH_NOT_KEPT.into()),
+        added: None,
+        removed: None,
+        patch: None,
+        exit_code: None,
+        output_hash: None,
+        duration_ms: None,
+        output: None,
+        output_bytes: None,
+        tool: None,
+    }
+}
+
 pub fn connect_event(c: &Connector) -> crate::event::AgentEvent {
     crate::event::AgentEvent::Widget {
         kind: CONNECT_KIND.into(),

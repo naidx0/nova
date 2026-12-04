@@ -7159,15 +7159,23 @@ impl Harness for AppHarness {
             }
         };
         // This computer's record of the call, written as it is sent: what the run's receipt counts.
+        let lost = std::sync::Mutex::new(None::<String>);
         let sent = |tool: &str| {
             if let Ok(thread) = mapped_run_thread(&self.0.runs, &caller.run_id) {
-                crate::connectors::keep_dispatch(&self.0.store, thread, &c, tool);
+                if crate::connectors::keep_dispatch(&self.0.store, thread, &c, tool).is_err() {
+                    *lost.lock().unwrap() = Some(tool.to_string());
+                }
             }
         };
         let call = crate::connectors::http_call_sent(
             &c, session, message, approve, deny, headers, renew, sent,
         );
-        match call.await.inspect(stored) {
+        let got = call.await.inspect(stored);
+        let not_kept = lost.lock().unwrap().take();
+        if let (true, Some(tool)) = (known, not_kept) {
+            crate::connectors::post_not_kept(&self.0.hub, &caller.run_id, &c, &tool).await;
+        }
+        match got {
             Err(_) if known && crate::connectors::kept_401(&c).is_some() => {
                 // The server wants a sign-in: one Connect card on the run, and the call gets a refusal the agent can
                 // answer ("try again once it is connected") instead of an exception that ends its turn.
