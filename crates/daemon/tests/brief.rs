@@ -995,7 +995,7 @@ fn a_run_on_a_model_with_no_price_is_reported_unpriced_never_as_zero_dollars() {
 
 /// Waits for the brief `child` to record its turn as running: the event, read from the store. A brief that exits first
 /// fails the wait at once with what it said on stderr (`said`); 10 s, where a turn starts in under half a second, only
-/// a hang reaches.
+/// a hang reaches, and that brief is stopped before the wait fails with what it said.
 #[cfg(unix)]
 fn turn_runs(db: &Path, child: &mut std::process::Child, said: &Path) {
     let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -1011,10 +1011,12 @@ fn turn_runs(db: &Path, child: &mut std::process::Child, said: &Path) {
             let said = std::fs::read_to_string(said).unwrap_or_default();
             panic!("the brief ended ({exit}) before its turn started: {said}");
         }
-        assert!(
-            std::time::Instant::now() < end,
-            "the brief's turn did not start within 10 s"
-        );
+        if std::time::Instant::now() >= end {
+            let _ = child.kill();
+            let _ = child.wait();
+            let said = std::fs::read_to_string(said).unwrap_or_default();
+            panic!("the brief's turn did not start within 10 s (the brief is stopped): {said}");
+        }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }

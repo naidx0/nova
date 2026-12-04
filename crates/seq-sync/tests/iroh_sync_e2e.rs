@@ -211,10 +211,8 @@ fn run(pcs: &mut [&mut Pc], secs: u64, mut done: impl FnMut(&[&mut Pc]) -> bool)
 
 #[test]
 fn a_thousand_operations_each_way_converge_to_equal_exports() {
-    let (mut a, mut b) = (
-        Pc::new(11, Config::default()),
-        Pc::new(12, Config::default()),
-    );
+    let cfg = Config::default();
+    let (mut a, mut b) = (Pc::new(11, cfg), Pc::new(12, cfg));
     let t = Instant::now();
     a.notes(1000, "laptop");
     b.notes(1000, "studio");
@@ -240,6 +238,15 @@ fn a_thousand_operations_each_way_converge_to_equal_exports() {
     // A Hello is asked for again when the other's has not come within `ask_ms`, which a loaded runner's timing
     // decides. Each repeat replaces a round, and what was in flight of the old one arrives stale: on either side at most
     // a window of batches (its own repeat) or of receipts (the other's). With no repeat, nothing is stale.
+    // A side's hellos are its first, one per `ask_ms` it went unanswered, and one answer to each of the other's: at most
+    // 2 + 2 per `ask_ms` elapsed, so hello after hello does not widen its own allowance.
+    let most = 2 + 2 * (took.as_millis() as u64 / cfg.ask_ms as u64);
+    assert!(
+        sa.hellos <= most && sb.hellos <= most,
+        "hellos a {} b {} in {took:?}, at most {most}",
+        sa.hellos,
+        sb.hellos
+    );
     let repeats = sa.hellos.saturating_sub(1) + sb.hellos.saturating_sub(1);
     for p in [&a, &b] {
         let s = p.eng.stats();
@@ -255,7 +262,7 @@ fn a_thousand_operations_each_way_converge_to_equal_exports() {
             p.eng.last_error()
         );
         assert!(
-            s.stale <= repeats * Config::default().window as u64,
+            s.stale <= repeats * cfg.window as u64,
             "{} stale frames for {repeats} repeated hellos: {s:?}",
             s.stale
         );

@@ -1352,7 +1352,8 @@ fn memory_keyed_by_scope_and_key(conn: &Connection) -> Result<bool> {
 /// Openers of one store file run its schema steps one at a time. Each step reads before it alters, and the switch to
 /// WAL refuses a second opener outright, so two programs opening a new store at once failed ("duplicate column name",
 /// "database is locked"). The lock is the OS's, on `<file>.open-lock` beside it, held until the steps end (or the
-/// process does); where that file cannot be made the steps run as before.
+/// process does). Where that file cannot be made, or another holds it past [`OPEN_LOCK_WAIT`] (a stopped process, a
+/// hung share), the steps run without it, as they did before: a start is never held longer than that.
 fn init_alone(path: &Path, conn: &Connection) -> Result<()> {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(".open-lock");
@@ -1361,12 +1362,24 @@ fn init_alone(path: &Path, conn: &Connection) -> Result<()> {
         .truncate(false)
         .write(true)
         .open(path.with_file_name(name));
-    let _held = lock.as_ref().ok().filter(|f| f.lock().is_ok());
+    let end = std::time::Instant::now() + OPEN_LOCK_WAIT;
+    let _held = lock.as_ref().ok().filter(|f| loop {
+        match f.try_lock() {
+            Ok(()) => break true,
+            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < end => {
+                std::thread::sleep(std::time::Duration::from_millis(10))
+            }
+            Err(_) => break false,
+        }
+    });
     init(conn)
 }
 
+/// How long an opener waits for another's schema steps: the store's own busy budget (`init`).
+const OPEN_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 fn init(conn: &Connection) -> Result<()> {
-    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    conn.busy_timeout(OPEN_LOCK_WAIT)?;
     // A deleted or replaced row is zeroed, not left in a free page: a dropped memory snapshot holds every note's text,
     // purged ones included (#1060).
     conn.pragma_update(None, "secure_delete", "ON")?;
@@ -5806,6 +5819,38 @@ mod tests {
                 r.unwrap();
             }
         }
+    }
+
+    /// A lock on `<file>.open-lock` that is never let go (a stopped process, a hung share) costs an opener the store's
+    /// busy budget, not its start: past it the open goes on without the lock, as it does where the file cannot be made.
+    #[test]
+    fn a_lock_never_let_go_delays_an_open_by_the_busy_budget_and_no_more() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("sequence.db");
+        let held = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.path().join("sequence.db.open-lock"))
+            .unwrap();
+        held.lock().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let path = db.clone();
+        let started = std::time::Instant::now();
+        std::thread::spawn(move || {
+            let opened = Store::open(&path).and_then(|s| s.create_thread("a", "claude", None));
+            tx.send(opened.map(drop)).ok();
+        });
+        let opened = rx
+            .recv_timeout(OPEN_LOCK_WAIT + std::time::Duration::from_secs(5))
+            .expect("the open returned within the busy budget");
+        opened.unwrap();
+        assert!(
+            started.elapsed() >= OPEN_LOCK_WAIT,
+            "{:?}",
+            started.elapsed()
+        );
+        drop(held);
     }
 
     /// Still-open S1: a thread settles and unsettles, wears a palette colour (any other name is refused), and the
