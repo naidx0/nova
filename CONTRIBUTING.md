@@ -46,9 +46,12 @@ is, and each runs the command beside it:
 
 | Job | Runs on | Command |
 |---|---|---|
-| changes | Linux | `node scripts/ci-changes.mjs reach <base> <head>`: does the change reach the native app, its macOS-only code, and the desktop tests |
+| changes | Linux | `node scripts/ci-changes.mjs reach <base> <head>`: does the change reach the native app, its macOS-only code, the desktop tests, the site, the fidelity scorer or the formal specs |
 | lint | Linux | `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings` |
-| scripts | Linux | `node --test 'scripts/*.test.mjs'` (Python with pyyaml and pillow) |
+| scripts | Linux | `node --test 'scripts/*.test.mjs'` (Python with pyyaml and pillow), then every `tools/**/*.test.mjs` but fidelity's and anatomy's |
+| site | Linux | `npm ci --prefix site`, `npm run build --prefix site`, then `node --test` on `site/tests` (but `browser.test.mjs`) and `site-nova/tests` |
+| fidelity | Linux | `python -m pytest tools/fidelity/tests -q` (with `tools/fidelity/requirements.txt`) |
+| formal | Linux | `TLA2TOOLS=<tla2tools.jar> node scripts/formal-check.mjs` (TLA+ and Lean) |
 | rust | Linux, in three parts | `cargo nextest run --workspace --locked` |
 | rust-macos | macOS | the root tests that need a desktop (a browser, the keyring): `cargo nextest run --locked -p seq-shell` with the workflow's `MACOS_TESTS` filter and `SEQUENCE_TEST_OS_KEYRING=1` |
 | macos | macOS | `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run` (builds the app and the tests), `python3 native/tools/bundle_macos_test.py`, then `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace` |
@@ -63,7 +66,16 @@ the bundle test), `windows` (the app and its tests built) and `native-clippy` (t
 `rust-macos` runs only for a change to macOS-only code, since macOS runners are the scarce ones: a source that names a
 macOS cfg (`target_os = "macos"`) or a module declared under one, a manifest, lock file, build script, workflow or
 vendored crate, or the modules its `MACOS_TESTS` filter runs. `scripts/ci-changes.mjs` derives these lists from the
-tree, and `checks` still has to be green. A push to `main` runs every job.
+tree, and `checks` still has to be green. `site`, `fidelity` and `formal` run only for a change that reaches their folders
+(`site/` and `site-nova/`, `tools/fidelity/`, `docs/formal/` and `scripts/formal-check.mjs`), the files their sources
+name (the brand book, for the site) or a workflow. A push to `main` runs every job.
+
+Two things are left out by name, each red for a reason outside the change: `tools/anatomy`'s test imports a kit that is
+not in this tree, and the site's `browser.test.mjs` reads parts of the landing that load late before they arrive on
+the slower runner (it passes on a Mac: `node --test site/tests/browser.test.mjs` after the build). The dependency check
+(`node scripts/deps-check.mjs`: unused crates, advisories) runs in `.github/workflows/deps.yml`, which is not required: a
+new advisory or the advisory database being down is news from outside, not the change's fault. It runs daily on
+`main`, by hand, and on a pull request that changes a manifest, a lock file, a `deny.toml` or the check itself.
 
 The Windows native tests run on every pull request that reaches the native app too, in `.github/workflows/windows-tests.yml`
 (`cargo nextest run --locked --manifest-path native/Cargo.toml --workspace`, in two parts, on the target the windows
