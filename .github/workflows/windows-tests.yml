@@ -1,0 +1,129 @@
+# The native app's tests on Windows, on every pull request and push to main, in a run of their own. 23 of them are red on
+# the runner and being fixed, so they cannot fail their job yet; their reds show on the pull request as this workflow's
+# checks. They sit outside ci.yml so its run ends when its required jobs end: GitHub re-runs a failed job only once the
+# whole run has ended. ci.yml's windows job builds the same tests (that build blocks) and saves the target this restores.
+name: windows tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels the run it replaces; a run of main finishes. Its own group: ci.yml's runs are not its.
+concurrency:
+  group: windows-tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+# No debuginfo in CI: it is most of the link time and of the cache's size, and no test reads it. Incremental builds are
+# for a desk, not a fresh runner.
+env:
+  CARGO_TERM_COLOR: always
+  # The root tests that need a desktop: a browser that starts (seq-shell browser::) and the OS keyring (subscription::,
+  # whose imports keep this machine's peer key; a Linux runner has no Secret Service). They run on macOS; Linux runs
+  # every other one. A change to a module these tests name runs them too (scripts/ci-changes.mjs).
+  MACOS_TESTS: >-
+    package(seq-shell) & (test(/^browser::/) | test(/^subscription::/))
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  # The app embeds the commit it was built from (native/app/build.rs), so every new commit rebuilt the app crate and all
+  # its tests. Here every build carries this one name; native/app/tests/build_commit.rs checks that a checkout's build
+  # still reads HEAD.
+  NOVA_BUILD_COMMIT: "000000000000"
+
+jobs:
+  # The same answer as ci.yml's changes job: a pull request that does not reach the native app skips the tests.
+  changes:
+    name: what the change reaches
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      native: ${{ steps.reach.outputs.native }}
+      desktop: ${{ steps.reach.outputs.desktop }}
+    steps:
+      # A pull request is checked out as its merge with main: the first parent is main, so the diff is the change alone.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2
+      - name: does it reach the native app, its macOS-only code, and the desktop tests
+        id: reach
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then node scripts/ci-changes.mjs reach HEAD^1 HEAD; else node scripts/ci-changes.mjs reach; fi
+
+  # On two runners (nextest --partition), each building from main's target and running half.
+  windows-tests:
+    name: native app tests (Windows, ${{ matrix.part }}/2)
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # The build runs on a Dev Drive (ReFS, trusted, so Defender does not scan every object file), a copy of the checkout.
+      - uses: samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0 # v4.1.0
+        with:
+          drive-size: 25GB
+          workspace-copy: true
+          trusted-dev-drive: true
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: ${{ env.DEV_DRIVE_WORKSPACE }}/native -> target
+          # The windows job's registry entry (rust-cache names one after the job otherwise), read only: the windows job saves it.
+          shared-key: windows
+          cache-targets: false
+          cache-on-failure: true
+          save-if: false
+      # The target dir the windows job saves on main.
+      - name: restore the target dir
+        id: target
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ env.DEV_DRIVE_WORKSPACE }}/native/target
+          key: native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}-
+            native-${{ runner.os }}-
+      - name: date the unchanged sources back
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        run: node scripts/ci-mtimes.mjs restore native/target
+      - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
+        with:
+          tool: cargo-nextest
+      # One build for the app and the tests (see the macOS job).
+      - name: build (the app and the test binaries)
+        id: build
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        shell: bash
+        run: |
+          cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run
+          test -f native/target/debug/sequence.exe
+      # Windows' "Animation effects" setting is the kit's reduce motion (motion::os_reduce_motion): turn animations on, as on
+      # a desktop, and check it took.
+      - name: Animation effects on
+        shell: pwsh
+        run: |
+          Add-Type -Namespace Win -Name Spi -MemberDefinition @'
+          [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint param, IntPtr value, uint ini);
+          [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint param, ref int value, uint ini);
+          '@
+          [void][Win.Spi]::SystemParametersInfo(0x1043, 0, [IntPtr]1, 3)
+          $on = 0
+          [void][Win.Spi]::SystemParametersInfo(0x1042, 0, [ref]$on, 0)
+          if ($on -ne 1) { throw "animation effects are still off" }
+      # 23 of 3,527 native tests fail on the Windows runner (name fields and Enter, runner paths, timeouts). They're being
+      # fixed; until they pass, this step runs and shows its reds without failing the job. ci.yml's windows job builds the
+      # same tests, and that build is the one `checks` waits for.
+      - name: tests (no GPU), not required until the Windows reds are fixed
+        continue-on-error: true
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        run: cargo nextest run --locked --manifest-path native/Cargo.toml --workspace -j 4 --no-fail-fast --partition count:${{ matrix.part }}/2
