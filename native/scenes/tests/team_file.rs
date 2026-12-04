@@ -532,3 +532,23 @@ fn the_sheet_names_what_differs_and_sets_the_files_words_apart(cx: &mut TestAppC
     let line = nova_kit::typeface::line_of(nova_kit::typeface::Role::NAME);
     assert!(f32::from(name.size.height) > line * 1.5, "it wraps: {name:?}");
 }
+
+/// A file staged for Export team (a scripted run) is taken by Export team alone: Import team still asks for its file,
+/// and the staged one is written by the next Export.
+#[gpui::test]
+fn a_pick_staged_for_export_is_not_taken_by_import(cx: &mut TestAppContext) {
+    let api = boot(cx, "team-staged");
+    pilot(&api, "Scout");
+    let dir = Folder::new("staged");
+    let out = dir.0.join("Staged.nova-team.json");
+    let (_nova, vcx) = page(cx, nova_kit::units::WINDOW_W);
+    team_file::stage_pick(team_file::Picked::Export, out.clone());
+    click(vcx, "import-team");
+    assert!(vcx.did_prompt_for_paths(), "Import team asks: the staged file is Export's");
+    vcx.simulate_path_prompt_response(|_| None);
+    vcx.run_until_parked();
+    assert!(!sheet_open(vcx) && !out.exists(), "nothing imported, nothing written");
+    click(vcx, "export-team");
+    assert!(!vcx.did_prompt_for_new_path(), "Export team takes the staged file without asking");
+    assert_eq!(dir.names(), ["Staged.nova-team.json"], "written where it was staged");
+}

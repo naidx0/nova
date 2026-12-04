@@ -32,8 +32,8 @@
 //!   size small|default|large   the text size setting
 //!   window <w> <h>      the window resized to that many points across and down (the smallest is 720 480)
 //!   scroll <selector> <px>     a wheel scroll of that many px over the element, positive up the page
-//!   pick <path>         the next Export team or Import team takes that file instead of the system's dialog (`~/` is
-//!                       the run's home)
+//!   pick export|import <path>  that button's next dialog is answered with the file, the other button still asks
+//!                       (`~/` is the run's home)
 //!   shot <name>         the window as <name>.png in `SEQUENCE_SCRIPT_OUT` (else beside the script)
 //!   quit
 //!
@@ -75,7 +75,8 @@ pub enum Step {
     Size(String),
     Window(u32, u32),
     Scroll(String, i32),
-    Pick(String),
+    /// The file the next Export team (`true`) or Import team (`false`) takes instead of its dialog.
+    Pick(bool, String),
     Shot(String),
     Quit,
 }
@@ -162,7 +163,17 @@ pub fn parse(text: &str) -> Result<Vec<Step>, String> {
                 let (sel, px) = r.rsplit_once(' ').ok_or_else(|| format!("line {}: scroll <selector> <px>", n + 1))?;
                 Step::Scroll(sel.to_string(), px.parse().map_err(|_| format!("line {}: scroll {px}", n + 1))?)
             }
-            "pick" => Step::Pick(need("a path")?),
+            "pick" => {
+                let r = need("export or import and a path")?;
+                let usage = || format!("line {}: pick export|import <path>", n + 1);
+                let (button, path) = r.split_once(' ').ok_or_else(usage)?;
+                let export = match button {
+                    "export" => true,
+                    "import" => false,
+                    _ => return Err(usage()),
+                };
+                Step::Pick(export, path.trim().into())
+            }
             "shot" => Step::Shot(need("a name")?),
             "quit" => Step::Quit,
             _ => return Err(format!("line {}: unknown step {word}", n + 1)),
@@ -183,7 +194,7 @@ enum Route {
 fn route(step: &Step) -> Route {
     match step {
         Step::WaitMs(_) | Step::WaitFor(_) | Step::Shot(_) | Step::Quit => Route::Runner,
-        Step::Type(_) | Step::Key(_) | Step::Click(_) | Step::RightClick(_) | Step::Hover(_) | Step::Press(_) | Step::Release(_) | Step::Clock(_) | Step::Theme(_) | Step::Chrome(_) | Step::Size(_) | Step::Window(..) | Step::Scroll(..) | Step::Pick(_) => Route::Window,
+        Step::Type(_) | Step::Key(_) | Step::Click(_) | Step::RightClick(_) | Step::Hover(_) | Step::Press(_) | Step::Release(_) | Step::Clock(_) | Step::Theme(_) | Step::Chrome(_) | Step::Size(_) | Step::Window(..) | Step::Scroll(..) | Step::Pick(..) => Route::Window,
         Step::Connect(_) | Step::Pilot(_) | Step::PilotAs(..) | Step::Work(..) | Step::Channel(..) | Step::Coding(..) | Step::Open(_) => Route::Root,
     }
 }
@@ -193,7 +204,7 @@ fn route(step: &Step) -> Route {
 fn draws_first(step: &Step) -> bool {
     match step {
         Step::WaitFor(_) | Step::WaitMs(_) => true,
-        Step::Connect(_) | Step::Pilot(_) | Step::PilotAs(..) | Step::Work(..) | Step::Channel(..) | Step::Coding(..) | Step::Open(_) | Step::Type(_) | Step::Key(_) | Step::Click(_) | Step::RightClick(_) | Step::Hover(_) | Step::Press(_) | Step::Release(_) | Step::Clock(_) | Step::Theme(_) | Step::Chrome(_) | Step::Size(_) | Step::Window(..) | Step::Scroll(..) | Step::Pick(_) | Step::Shot(_) | Step::Quit => false,
+        Step::Connect(_) | Step::Pilot(_) | Step::PilotAs(..) | Step::Work(..) | Step::Channel(..) | Step::Coding(..) | Step::Open(_) | Step::Type(_) | Step::Key(_) | Step::Click(_) | Step::RightClick(_) | Step::Hover(_) | Step::Press(_) | Step::Release(_) | Step::Clock(_) | Step::Theme(_) | Step::Chrome(_) | Step::Size(_) | Step::Window(..) | Step::Scroll(..) | Step::Pick(..) | Step::Shot(_) | Step::Quit => false,
     }
 }
 
@@ -353,10 +364,11 @@ fn act(handle: gpui::WindowHandle<nova_scenes::Nova>, step: &Step, out: &Path, c
                     stage_now(Some(Now { choice: "nova", available: true, yours: Some(yours), attached: false }));
                     window.refresh();
                 }
-                Step::Pick(path) => {
+                Step::Pick(export, path) => {
+                    use nova_scenes::pages::settings::team_file::{stage_pick, Picked};
                     let home = nova_data::sequence_core::fakeguard::user_home()?;
                     let path = path.strip_prefix("~/").map_or_else(|| PathBuf::from(path), |rest| home.join(rest));
-                    nova_scenes::pages::settings::team_file::stage_pick(path);
+                    stage_pick(if *export { Picked::Export } else { Picked::Import }, path);
                 }
                 Step::Window(w, h) => {
                     window.resize(gpui::size(gpui::px(*w as f32), gpui::px(*h as f32)));
@@ -512,13 +524,17 @@ mod tests {
         assert!(parse("chrome maybe").is_err(), "only on or off");
     }
 
-    /// A native file dialog cannot be driven from the window: `pick` hands the next Export team or Import team its file.
+    /// A native file dialog cannot be driven from the window: `pick export|import` hands that button's next dialog its
+    /// file, and only that one's.
     #[test]
     fn pick_names_the_next_team_file() {
-        assert_eq!(parse("pick ~/Team files/Studio.nova-team.json").unwrap(), [Step::Pick("~/Team files/Studio.nova-team.json".into())]);
-        assert_eq!(route(&Step::Pick("x".into())), Route::Window);
-        assert!(parse("pick").is_err(), "a path is needed");
-        assert!(!draws_first(&Step::Pick("x".into())), "it changes nothing drawn");
+        assert_eq!(parse("pick import ~/Team files/Studio.nova-team.json").unwrap(), [Step::Pick(false, "~/Team files/Studio.nova-team.json".into())]);
+        assert_eq!(parse("pick export ~/Out.nova-team.json").unwrap(), [Step::Pick(true, "~/Out.nova-team.json".into())]);
+        assert_eq!(route(&Step::Pick(false, "x".into())), Route::Window);
+        assert!(parse("pick").is_err(), "a button and a path are needed");
+        assert!(parse("pick import").is_err(), "a path is needed");
+        assert!(parse("pick ~/Studio.nova-team.json").is_err(), "the button it is for is named");
+        assert!(!draws_first(&Step::Pick(false, "x".into())), "it changes nothing drawn");
     }
 
     /// A `wait 500` after a change used to pause on an undrawn window: the shot after it was the first frame of the

@@ -5,7 +5,7 @@
 
 use gpui::prelude::FluentBuilder;
 use gpui::{div, AnyElement, App, Div, Global, InteractiveElement, IntoElement, ParentElement, PathPromptOptions, Styled, Window};
-use nova_data::sequence_core::teamfile::{self, FilePilot, Plan};
+use nova_data::sequence_core::teamfile::{FilePilot, Plan};
 use nova_data::sequence_core::teammates::Teammate;
 use nova_kit::controls::{pill_tag, Button, ButtonKind};
 use nova_kit::overlays::{self, Toast};
@@ -13,7 +13,7 @@ use nova_kit::typeface::{label, Role};
 use nova_kit::units::{sp_2, sp_4, sp_8, sp_12};
 use nova_kit::{u, ActiveTheme, Theme};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use super::master_detail as md;
 use super::state::{ui, update};
@@ -129,16 +129,37 @@ fn asking(cx: &App) -> bool {
     cx.try_global::<Asking>().is_some_and(|a| a.0)
 }
 
-/// A path the next Export team or Import team takes instead of asking (a scripted run of a debug profile).
-static PICK: Mutex<Option<PathBuf>> = Mutex::new(None);
-
-/// The next Export team or Import team uses `path` instead of the system's dialog.
-pub fn stage_pick(path: PathBuf) {
-    *PICK.lock().unwrap_or_else(|e| e.into_inner()) = Some(path);
+/// The button a staged file is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Picked {
+    Export,
+    Import,
 }
 
-fn take_pick() -> Option<PathBuf> {
-    PICK.lock().unwrap_or_else(|e| e.into_inner()).take()
+/// A path the next Export team or Import team takes instead of asking (a scripted run of a debug profile), with the
+/// button it was staged for. Only the catalog build (scenes, shots, scripted runs) has it.
+#[cfg(any(test, feature = "catalog"))]
+static PICK: std::sync::Mutex<Option<(Picked, PathBuf)>> = std::sync::Mutex::new(None);
+
+/// The next `button` uses `path` instead of the system's dialog; the other button still asks.
+#[cfg(any(test, feature = "catalog"))]
+pub fn stage_pick(button: Picked, path: PathBuf) {
+    *PICK.lock().unwrap_or_else(|e| e.into_inner()) = Some((button, path));
+}
+
+#[cfg(any(test, feature = "catalog"))]
+fn take_pick(button: Picked) -> Option<PathBuf> {
+    let mut staged = PICK.lock().unwrap_or_else(|e| e.into_inner());
+    if staged.as_ref().is_some_and(|(b, _)| *b == button) {
+        return staged.take().map(|(_, p)| p);
+    }
+    None
+}
+
+/// The shipped build never stages a file: each button asks.
+#[cfg(not(any(test, feature = "catalog")))]
+fn take_pick(_: Picked) -> Option<PathBuf> {
+    None
 }
 
 fn real(cx: &mut App) -> Option<(Arc<nova_data::Api>, PathBuf)> {
@@ -173,7 +194,7 @@ fn export(cx: &mut App) {
         return;
     }
     let Some((api, home)) = real(cx) else { return };
-    let staged = take_pick();
+    let staged = take_pick(Picked::Export);
     let rx = staged.is_none().then(|| {
         cx.set_global(Asking(true));
         cx.prompt_for_new_path(&home, Some(SUGGESTED))
@@ -208,7 +229,7 @@ fn import(cx: &mut App) {
         return;
     }
     let Some((api, home)) = real(cx) else { return };
-    let staged = take_pick();
+    let staged = take_pick(Picked::Import);
     let rx = staged.is_none().then(|| {
         cx.set_global(Asking(true));
         cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(TITLE.into()) })
@@ -288,11 +309,9 @@ fn sheet(_window: &mut Window, cx: &mut App) -> Div {
     }
     if !plan.channels.is_empty() {
         let mut c = div().flex().flex_col().gap(u(sp_2)).child(label(CHANNELS, Role::CAPTION, t.text3));
-        let mut c_at = 0;
-        for (name, ids) in &plan.channels {
+        for (k, (name, ids)) in plan.channels.iter().enumerate() {
             let names: Vec<&str> = ids.iter().filter_map(|id| plan.pilots.iter().find(|p| &p.id == id)).map(|p| p.name.as_str()).collect();
-            let sel = format!("team-channel-{}", c_at);
-            c_at += 1;
+            let sel = format!("team-channel-{k}");
             c = c.child(div().flex().flex_col().child(label(name.clone(), Role::NAME, t.text1).w_full().min_w_0().whitespace_normal().debug_selector(move || sel)).child(text(channel_line(&names), t.text2)));
         }
         body = body.child(c);
@@ -369,6 +388,7 @@ fn pilot(i: usize, p: &Teammate, f: &FilePilot, t: &Theme, cx: &App) -> Div {
         .child(field("tools", TOOLS, None, vec![tools]))
 }
 
+#[cfg(any(test, feature = "catalog"))]
 thread_local! {
     /// Scenes: what the Pilots page opens once drawn: 1 the sheet on the sample team, 2 a refused file's sentence.
     static STAGE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
@@ -387,6 +407,7 @@ pub fn stage_refused() {
 }
 
 /// Scenes: opens what was staged, once (the Pilots page calls it with its window).
+#[cfg(any(test, feature = "catalog"))]
 pub fn open_staged(window: &mut Window, cx: &mut App) {
     match STAGE.with(|s| s.replace(0)) {
         1 => window.defer(cx, |w, cx| {
@@ -394,21 +415,27 @@ pub fn open_staged(window: &mut Window, cx: &mut App) {
                 show_in(plan, w, cx);
             }
         }),
-        2 => cx.set_global(Said(Some(teamfile::say::runnable("command")))),
+        2 => cx.set_global(Said(Some(nova_data::sequence_core::teamfile::say::runnable("command")))),
         _ => {}
     }
 }
 
+/// The shipped build stages nothing.
+#[cfg(not(any(test, feature = "catalog")))]
+pub fn open_staged(_: &mut Window, _: &mut App) {}
+
 /// The sample team of three on a profile that has a Scout: Scout comes in as Scout-2, Bo on a default model, and Ana
 /// without a connector's tool this profile does not have.
+#[cfg(any(test, feature = "catalog"))]
 fn sample_plan() -> Option<Plan> {
     use nova_data::sequence_core::teammates::Draft;
     let s = nova_data::sequence_core::Store::memory_db().ok()?;
     s.pilot_create(&Draft { name: "Scout".into(), agent: "claude".into(), ..Default::default() }).ok()?;
-    let file = teamfile::read(SAMPLE).ok()?;
+    let file = nova_data::sequence_core::teamfile::read(SAMPLE).ok()?;
     s.team_plan(&file, None).ok()
 }
 
+#[cfg(any(test, feature = "catalog"))]
 const SAMPLE: &str = r#"{"nova_team":1,"name":"Studio","pilots":[
 {"name":"Ana","role":"Writer","job":"Drafts the launch notes.","agent":"claude","tools":["Read","mcp__linear__create_issue"]},
 {"name":"Bo","job":"Checks every number before it goes out.","agent":"claude","model":"no-such-model"},
