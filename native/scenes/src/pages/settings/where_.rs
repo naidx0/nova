@@ -1234,6 +1234,19 @@ fn ages_fit() -> bool {
     super::card_w(super::Sub::Devices) >= 700.
 }
 
+/// Remove's ask for computer `name`: what removing it does ([`REMOVE_SAYS`]), then Remove.
+///
+/// [`REMOVE_SAYS`]: nova_data::seq_shell::peers::devices::REMOVE_SAYS
+fn confirm_remove(name: &str, yes: impl Fn(&mut Window, &mut App) + 'static, w: &mut Window, cx: &mut App) {
+    let says = nova_data::seq_shell::peers::devices::REMOVE_SAYS;
+    overlays::context::confirm("devices-remove", format!("Remove {name}?"), Some(says.into()), "Remove", true, yes, w, cx);
+}
+
+/// The scenes' Remove ask, for a sample computer.
+pub fn sample_remove(window: &mut Window, cx: &mut App) {
+    confirm_remove("Desk PC", |_, _| {}, window, cx);
+}
+
 /// The scenes' confirm sheet (840), over the sample row of `devices/confirm`.
 pub fn sample_confirm(window: &mut Window, cx: &mut App) {
     confirm_sheet("Studio", SAMPLE_NUMBER, "Link", |_, _| {}, window, cx);
@@ -1852,7 +1865,7 @@ fn device_detail(d: &Dev, n: &where_map::Node, nested: Vec<AnyElement>, api: Opt
                             where_map::state(cx).chosen = None;
                             w.refresh();
                         };
-                        overlays::context::confirm("devices-remove", format!("Remove {name}?"), None, "Remove", true, yes, w, cx);
+                        confirm_remove(&name, yes, w, cx);
                     });
                     (run.on_click(on(api, move || what.clone())), screen.on_click(on(api, move || Action::Screen(screen_key.clone()))), remove)
                 }
@@ -4239,6 +4252,27 @@ mod tests {
         }
         click(cx, "map-node-1");
         assert!(!drawn(cx, "dev-detail"), "a second press closes it");
+    }
+
+    /// Remove's ask (`confirm_remove`, the one a computer's detail opens) says what removal does, in the one sentence
+    /// seq-shell keeps for it. Control: before the ask, the sentence is nowhere on the page.
+    #[gpui::test]
+    fn remove_says_what_removing_a_computer_does(cx: &mut TestAppContext) {
+        use nova_data::seq_shell::peers::devices::REMOVE_SAYS;
+        cx.update(nova_kit::theme::init);
+        let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage("devices".into()), Chrome::Mac));
+        placed(cx);
+        let said = |cx: &mut VisualTestContext| {
+            let ((), words) = nova_kit::typeface::words_in(|| {
+                cx.update(|w, _| w.refresh());
+                cx.run_until_parked();
+            });
+            words.iter().any(|w| w.as_ref() == REMOVE_SAYS)
+        };
+        assert!(!said(cx), "control: not before Remove");
+        cx.update(super::sample_remove);
+        assert!(drawn(cx, "devices-remove-dialog"), "Remove asks first");
+        assert!(said(cx), "and says what removal does");
     }
 
     /// 617ms: the search is the kit's, kept by name; its words dim the computers they do not name.
