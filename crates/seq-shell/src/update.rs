@@ -1835,8 +1835,9 @@ mod tests {
             root.join(exe_name("sequence"))
         };
         let r = newer(&url(&good), "0.2.0").unwrap().unwrap();
-        let p = download(&r, &data, &mut |_, _| {}).unwrap();
+        // A start that drops the staged update removes its folder too, so each start here downloads it again.
         let start = |running: &str, keys: &[&str]| {
+            let p = download(&r, &data, &mut |_, _| {}).unwrap();
             stage(&data, &p).unwrap();
             let got = apply_with(&data, &exe, running, keys);
             (got, pending_file(&data).exists(), read(&exe))
