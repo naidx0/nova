@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// CI only: main keeps one cached target dir per family.
+// CI only: main keeps one cached target dir per family, and one rust-cache registry per job.
 //
-//   node scripts/ci-caches.mjs prune     deletes main's older entries of each target-dir family ($GH_TOKEN, $REPO)
+//   node scripts/ci-caches.mjs prune     deletes main's older entries of each target-dir and registry family ($GH_TOKEN, $REPO)
 //
 // ci.yml saves a target dir under a key that ends in the run's id, because a cache entry cannot be overwritten. Every
 // run of main so adds a new entry of each family (about 3.4 GB in all), and the repository's caches are capped at
@@ -9,7 +9,8 @@
 // sat in the runner queue, and every pull request then built cold. Only main saves these (ci.yml), and after each of
 // its runs this deletes all but the newest entry of each family, so the total stays near one run's worth. A family nothing
 // saves any more (the Linux native target) loses every entry.
-// It touches nothing else: not a pull request's entries, not the registry caches rust-cache keeps.
+// rust-cache's registry entries end in an environment hash and a lock-file hash, so a new toolchain or lock file leaves
+// the old one behind: of those too, main keeps the newest per job. It touches nothing else, and never a pull request's entries.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -20,14 +21,17 @@ export const MAIN = "refs/heads/main";
 const KEY = /^((?:rust|native)-.+)-\d+-\d+$/;
 /** Families nothing saves any more: main keeps none of their entries. The Linux app is built by hand, cold (linux-app.yml). */
 const RETIRED = /^native-Linux-/;
+/** A rust-cache registry key: `v0-rust-<job>-<os>-<arch>-<env hash>-<lock hash>`. The family is the job, OS and arch. */
+const REGISTRY = /^(v0-rust-.+)-[0-9a-f]{8}-[0-9a-f]{8}$/;
+const familyOf = (key) => (KEY.exec(key) ?? REGISTRY.exec(key))?.[1];
 
-/** The entries to delete: of each target-dir family on main, all but the newest. `caches`: GitHub's list
+/** The entries to delete: of each target-dir and registry family on main, all but the newest. `caches`: GitHub's list
  *  (`{ id, key, ref, created_at }`). */
 export function stale(caches) {
   const newest = new Map(), out = [];
-  const mine = caches.filter((c) => c.ref === MAIN && KEY.test(c.key)).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+  const mine = caches.filter((c) => c.ref === MAIN && familyOf(c.key)).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
   for (const c of mine) {
-    const family = KEY.exec(c.key)[1];
+    const family = familyOf(c.key);
     if (newest.has(family) || RETIRED.test(c.key)) out.push(c); else newest.set(family, c);
   }
   return out;

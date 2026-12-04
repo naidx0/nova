@@ -1,4 +1,5 @@
-# After each CI run of main: main keeps one cached target dir per family (scripts/ci-caches.mjs says why). ci.yml saves a
+# After each CI run of main: main keeps one cached target dir per family and one rust-cache registry per job
+# (scripts/ci-caches.mjs says why). ci.yml saves a
 # new entry per run, the repository's caches are capped at 10 GB, and past the cap GitHub evicts what was read longest
 # ago, which was once main's newest macOS target. This deletes main's older entries; it never touches a pull
 # request's. It runs from the default branch and checks out only its own script.
