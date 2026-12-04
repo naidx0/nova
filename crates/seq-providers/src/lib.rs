@@ -315,6 +315,10 @@ pub struct SessionSpec {
     pub access: Option<&'static str>,
     /// Codex only: Ask runs in Codex's read-only sandbox ([`codex::policy_for_with`]). Off until a real run on the hard set holds.
     pub codex_ask_readonly: bool,
+    /// The run holds an Ask rule (`ApprovalHub::run_holds_ask_rules`): a provider that would run a rule's act unasked is
+    /// started so that it asks about every call (Codex on Full access: `untrusted`, not `never`), and the hub answers by
+    /// the run's rules.
+    pub ask_rules: bool,
     /// The tools the run's setup (profile or teammate) allows. Claude denies the built-in tools outside it at the CLI
     /// ([`claude::setup_disallowed`]); Codex runs read-only when it names no write or shell tool. `None`: no limit.
     pub setup_tools: Option<Vec<String>>,
@@ -352,6 +356,7 @@ impl std::fmt::Debug for SessionSpec {
             .field("permission", &self.permission)
             .field("access", &self.access)
             .field("codex_ask_readonly", &self.codex_ask_readonly)
+            .field("ask_rules", &self.ask_rules)
             .field("codes_elsewhere", &self.codes_elsewhere)
             .field(
                 "keepalive",
@@ -417,6 +422,7 @@ impl SessionSpec {
             permission: None,
             access: None,
             codex_ask_readonly: false,
+            ask_rules: false,
             setup_tools: None,
             codes_elsewhere: false,
             keepalive: vec![],

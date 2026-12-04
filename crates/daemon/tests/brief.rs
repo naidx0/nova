@@ -1196,6 +1196,15 @@ fn the_report_names_the_agents_own_connectors() {
 
 /// Folder `dir` linked to a new workspace on Auto in the store at `db`, by the path a run there is known by: its id.
 fn workspace_on_auto(db: &Path, dir: &Path) -> String {
+    workspace_with(
+        db,
+        dir,
+        serde_json::json!({ "permission": "act_then_tell" }),
+    )
+}
+
+/// Folder `dir` linked to a new workspace whose own settings document is `settings`, in the store at `db`: its id.
+fn workspace_with(db: &Path, dir: &Path, settings: serde_json::Value) -> String {
     let s = Store::open(db).unwrap();
     let ws = s.create_workspace("Studio", "me").unwrap().id;
     let folder = plain(std::fs::canonicalize(dir).unwrap());
@@ -1206,12 +1215,95 @@ fn workspace_on_auto(db: &Path, dir: &Path) -> String {
         folder.to_str().unwrap(),
     )
     .unwrap();
-    s.app_settings_set(
-        Some(&ws),
-        &serde_json::json!({ "permission": "act_then_tell" }),
-    )
-    .unwrap();
+    s.app_settings_set(Some(&ws), &settings).unwrap();
     ws
+}
+
+/// Whether the fake's `gh repo delete acme/site --yes` ran: it leaves "site-deleted" in the folder.
+fn site_deleted(dir: &Path) -> bool {
+    dir.join("site-deleted").exists()
+}
+
+/// A workspace's rule to ask before deleting holds with Codex: a brief's Codex lead asks before a `gh repo delete`,
+/// nobody answers, so it is refused and it never runs. On Full access Codex on `never` would run it unasked; on Auto a
+/// person's Codex config with the sandbox's network on would. The fake runs it unasked wherever the real CLI would.
+/// Control: the same workspaces with no rule let Codex run it unasked.
+#[test]
+fn codex_asks_before_a_delete_its_workspace_says_to_ask_about() {
+    let codex = format!("codex={}", exe("fake-codex"));
+    let rule = serde_json::json!({ "delete": "ask" });
+    let auto = |rules: Option<&serde_json::Value>| match rules {
+        Some(r) => serde_json::json!({ "permission": "act_then_tell", "rules": r }),
+        None => serde_json::json!({ "permission": "act_then_tell" }),
+    };
+    for (tag, settings, net, asked) in [
+        ("full", serde_json::json!({ "rules": rule }), false, true),
+        ("auto-net", auto(Some(&rule)), true, true),
+        ("none-full", serde_json::json!({}), false, false),
+        ("none-auto-net", auto(None), true, false),
+    ] {
+        let obey = [
+            ("FAKE_CODEX_POLICY", "obey"),
+            ("FAKE_CODEX_NETWORK", if net { "on" } else { "off" }),
+        ];
+        let d = Dir::new(&format!("del-{tag}"));
+        workspace_with(&d.0.join("seq.db"), &d.0, settings);
+        let args = [
+            "--mode",
+            "skip",
+            "--hold-minutes",
+            "0.01",
+            "--program-for",
+            &codex,
+        ];
+        let brief = "# Goal\nClean up: approve delete.\n";
+        let json = brief_json_in(&d, "codex", "fake-codex", brief, &args, &obey);
+        let reply = json["reply"].as_str().unwrap_or_default();
+        let want = if asked {
+            "decision=decline"
+        } else {
+            "decision=unasked"
+        };
+        assert!(reply.contains(want), "{tag}: {json}");
+        assert_eq!(site_deleted(&d.0), !asked, "{tag}: the delete ran");
+    }
+}
+
+/// A helper's ask reaches the hub with the command it asks about, so its workspace's rule reads it: a Full access brief
+/// whose Claude lead delegates a `gh repo delete` to a Codex helper, in a workspace that asks before deleting, has that
+/// delete asked; nobody answers, so it is refused and it never runs. Control: with no rule the helper's delete runs.
+#[test]
+fn a_helpers_delete_is_asked_where_its_workspace_says_to_ask() {
+    let codex = format!("codex={}", exe("fake-codex"));
+    for (tag, settings, asked) in [
+        (
+            "rule",
+            serde_json::json!({ "rules": { "delete": "ask" } }),
+            true,
+        ),
+        ("none", serde_json::json!({}), false),
+    ] {
+        let d = Dir::new(&format!("helper-del-{tag}"));
+        workspace_with(&d.0.join("seq.db"), &d.0, settings);
+        let args = [
+            "--mode",
+            "skip",
+            "--hold-minutes",
+            "0.01",
+            "--program-for",
+            &codex,
+        ];
+        let brief = "Delete the old site repository: delegate it.\n";
+        let json = brief_json_in(&d, "claude", "fake-claude", brief, &args, &[]);
+        let reply = json["reply"].as_str().unwrap_or_default();
+        let want = if asked {
+            "decision=decline"
+        } else {
+            "decision=accept"
+        };
+        assert!(reply.contains(want), "{tag}: {json}");
+        assert_eq!(site_deleted(&d.0), !asked, "{tag}: the delete ran");
+    }
 }
 
 /// A brief in a folder of a workspace on Auto runs on Auto although it was started on Skip: its `git fetch` waits for the
