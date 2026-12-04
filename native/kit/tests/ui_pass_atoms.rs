@@ -371,7 +371,7 @@ fn the_off_switch_and_track_contrast_with_page_and_card() {
     // (the old #3d3d3f track reads once the card darkened to #1c1c1e; the old #333336 still misses).
     for (name, old) in [
         ("a track at the card's own #1c1c1e", gpui::rgb(0x1c1c1e).into()),
-        // The Good Company card is #0c0c0c, so the old #333336 now clears; a #262626 track still misses.
+        // The Good Company card is #121212, so the old #333336 now clears; a #262626 track still misses.
         ("a #262626 track", gpui::rgb(0x262626).into()),
         ("ink at 8%", Hsla { a: 0.08, ..t.text1 }),
     ] {

@@ -4,8 +4,8 @@
 //! [`WORKSPACE_TEAM_PREFIX`]; the computer that shared it owns the team and is its host. Three signed frames carry an
 //! invite between two friends' machines, each under its own domain and always signed by the machine that sends it:
 //! - [`WsInvite`], from the host to one friend's machine;
-//! - [`WsAnswer`], from that machine: `seen` once the invite is stored there, `decline`, or `closed` once a close is
-//!   stored there;
+//! - [`WsAnswer`], from that machine: `seen` once the invite is stored there, `decline`, `accept` with that machine's
+//!   own signed enrollment into the team, or `closed` once a close is stored there;
 //! - [`WsClosed`], from the host: the invite was withdrawn, declined or expired.
 //!
 //! What arrives is held to sizes and plain lines here, and the expiry a sender wrote is capped by this computer's
@@ -109,6 +109,8 @@ pub enum WsAnswerKind {
     /// The invite is stored on the invitee's machine.
     Seen,
     Decline,
+    /// A yes: the answer carries the invitee machine's enrollment request ([`crate::team::TeamLog::enroll_request`]).
+    Accept,
     /// A [`WsClosed`] is stored on the invitee's machine.
     Closed,
 }
@@ -119,6 +121,9 @@ pub struct WsAnswer {
     pub id: String,
     pub kind: WsAnswerKind,
     pub at: i64,
+    /// With `accept` only: the enrollment, signed by the machine that answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enroll: Option<Signed>,
 }
 
 impl WsAnswer {
@@ -126,8 +131,15 @@ impl WsAnswer {
         sign(id, ANSWER_DOMAIN, self)
     }
 
+    /// An answer `from` signed; an `accept` carries an enrollment `from` signed too, and nothing else does.
     pub fn open(s: &Signed, from: &KeyId) -> Option<WsAnswer> {
-        open_body::<WsAnswer>(s, from, ANSWER_DOMAIN).filter(|a| hex32(&a.id))
+        let a = open_body::<WsAnswer>(s, from, ANSWER_DOMAIN)?;
+        let enroll_ok = match (&a.kind, &a.enroll) {
+            (WsAnswerKind::Accept, Some(e)) => e.key == *from,
+            (WsAnswerKind::Accept, None) | (_, Some(_)) => false,
+            (_, None) => true,
+        };
+        (hex32(&a.id) && enroll_ok).then_some(a)
     }
 }
 
@@ -373,6 +385,7 @@ mod tests {
                 id: ID.into(),
                 kind,
                 at: NOW,
+                enroll: None,
             }
             .sign(by);
             frame(SocialFrame::WsAnswer { answer })
@@ -477,5 +490,50 @@ mod tests {
         );
         let id = new_invite_id().unwrap();
         assert!(hex32(&id) && id != new_invite_id().unwrap());
+    }
+
+    /// A yes carries the enrollment of the machine that answers, signed by it; nothing else carries one.
+    #[test]
+    fn an_accept_carries_an_enrollment_its_sender_signed_and_nothing_else_carries_one() {
+        let (mut s, ana, bo) = bo_with_ana();
+        let enroll = |by: &Identity| TeamLog::request(by, TEAM, TeamOp::Leave, NOW);
+        let answer = |kind, enroll: Option<Signed>| {
+            let (id, at) = (ID.into(), NOW);
+            let answer = WsAnswer {
+                id,
+                kind,
+                at,
+                enroll,
+            }
+            .sign(&ana);
+            frame(SocialFrame::WsAnswer { answer })
+        };
+        let evs = hear(
+            &mut s,
+            &ana,
+            &answer(WsAnswerKind::Accept, Some(enroll(&ana))),
+        );
+        let taken = |a: &WsAnswer| a.kind == WsAnswerKind::Accept && a.enroll.is_some();
+        assert!(
+            matches!(&evs[..], [SocialEvent::WsAnswer { answer, .. }] if taken(answer)),
+            "{evs:?}"
+        );
+        let cases = [
+            (
+                "a yes with no enrollment",
+                answer(WsAnswerKind::Accept, None),
+            ),
+            (
+                "someone else's enrollment",
+                answer(WsAnswerKind::Accept, Some(enroll(&bo))),
+            ),
+            (
+                "an enrollment on a receipt",
+                answer(WsAnswerKind::Seen, Some(enroll(&ana))),
+            ),
+        ];
+        for (why, f) in cases {
+            assert!(drops(&mut s, &ana, &f), "{why}");
+        }
     }
 }

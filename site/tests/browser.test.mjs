@@ -822,7 +822,8 @@ test('the cards and the close stand on the page’s own hills: day in light, nig
     }
   }
   assert.deepEqual([...new Set(grounds.light)], ['rgb(191, 225, 255)'], 'in light, all five are on the day sky');
-  assert.deepEqual([...new Set(grounds.dark)], ['rgb(12, 12, 12)'], 'in dark, all five are on the night');
+  // The night is the book's (tokens.json night, #121212 since the design tokens of #69), not the site's old #0c0c0c.
+  assert.deepEqual([...new Set(grounds.dark)], ['rgb(18, 18, 18)'], 'in dark, all five are on the night');
   assert.equal(grounds.light.length, 5);
 });
 
@@ -868,7 +869,7 @@ test('the page starts in its own mode and fetches one sky: the night’s in dark
     await page.route(/\/assets\//, (r) => r.abort());
     await page.goto(`${site.origin}/`, { waitUntil: 'domcontentloaded' });
     assert.equal(await page.getAttribute('html', 'data-mode'), opts.colorScheme);
-    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), opts.colorScheme === 'dark' ? 'rgb(12, 12, 12)' : 'rgb(191, 225, 255)');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), opts.colorScheme === 'dark' ? 'rgb(18, 18, 18)' : 'rgb(191, 225, 255)');
     await page.unroute(/\/assets\//);
     await page.goto(`${site.origin}/`, { waitUntil: 'networkidle' });
     assert.deepEqual([...new Set(skies)], [want], JSON.stringify(opts));
