@@ -2910,6 +2910,7 @@ impl Live {
         // Codex stores these settings on the provider thread. A mode or Nova connector change
         // therefore invalidates the saved session instead of silently restoring old capabilities.
         spec.permission = Some(self.hub.run_mode(run_id));
+        spec.ask_rules = self.hub.run_holds_ask_rules(run_id);
         // Ask asks before an edit on Codex too: its read-only sandbox sends each write to the hub.
         spec.codex_ask_readonly = codex_ask_readonly(std::env::var("SEQ_CODEX_ASK_READONLY").ok());
         spec.setup_tools = self.hub.run_setup_tools(run_id);
@@ -4120,6 +4121,10 @@ fn resume_config_id(
     // A run that hands code off starts the CLI otherwise too.
     if spec.codes_elsewhere {
         permission.push_str(":codes-elsewhere");
+    }
+    // So does a run that holds an Ask rule (`SessionSpec::ask_rules`).
+    if spec.ask_rules {
+        permission.push_str(":ask-rules");
     }
     let identity = crate::json_to_vec(&(
         agent,
@@ -11612,6 +11617,11 @@ mod tests {
             "another turn's run id is the same connector"
         );
         assert_ne!(base, id(&spec, &[], &Some(mate)), "persona");
+        // A run that holds an Ask rule starts Codex on another policy (`SessionSpec::ask_rules`): a session started
+        // without one, warm or saved, is not that run's.
+        let mut ruled = spec.clone();
+        ruled.ask_rules = true;
+        assert_ne!(base, id(&ruled, &[], &None), "an Ask rule");
     }
 
     /// A Claude run's scratch folder is inside bounds for Auto. The app tells the hub which

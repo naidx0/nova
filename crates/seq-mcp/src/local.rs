@@ -792,15 +792,16 @@ impl LocalHarness {
                         id: aid,
                         label,
                         tool,
-                        ..
+                        input,
                     } => {
-                        // Sub-agent approvals surface to the same human, tagged with the task.
+                        // Sub-agent approvals surface to the same human, tagged with the task, with the call's own
+                        // input: the hub's rules read the command, so a workspace's Ask rule holds for a helper too.
                         let d = me
                             .ask(ApprovalAsk {
                                 run_id: run_id.clone(),
                                 tool,
                                 label,
-                                input: Value::Null,
+                                input,
                             })
                             .await;
                         if session.respond(&aid, d).await.is_err() {

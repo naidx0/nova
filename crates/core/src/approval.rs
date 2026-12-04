@@ -5531,6 +5531,25 @@ impl ApprovalHub {
             .get(run_id)
             .is_some_and(|st| st.codes_elsewhere)
     }
+
+    /// Whether the run holds an Ask rule, for the provider spawn: its workspace's Ask rules, which hold in every mode
+    /// ([`rule_hold`](Self::rule_hold)), or `ask_before` words outside full autonomy ([`pilot_hold`](Self::pilot_hold)).
+    /// A provider that would run a rule's act unasked is then started so that it asks (`SessionSpec::ask_rules`).
+    pub fn run_holds_ask_rules(&self, run_id: &str) -> bool {
+        let (rules, words) = {
+            let states = self.states.lock().unwrap();
+            let st = states.get(run_id);
+            (
+                st.and_then(|s| s.ws_access.as_ref())
+                    .is_some_and(|a| !a.ask.is_empty()),
+                st.and_then(|s| s.pilot.as_ref())
+                    .is_some_and(|(_, w)| !w.is_empty()),
+            )
+        };
+        let full = self.skips_asking(run_id)
+            || (!self.policy_of(run_id).seat.remote() && self.run_on_its_own(run_id));
+        rules || (words && !full)
+    }
     /// Whether the run is a read only Pilot's ([`set_run_pilot`](Self::set_run_pilot)), for the provider spawn.
     pub fn run_read_only(&self, run_id: &str) -> bool {
         self.states
