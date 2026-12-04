@@ -1274,6 +1274,20 @@ async fn a_computer_that_restarts_is_read_as_it_is_after_the_restart() {
         || there.reads.load(SeqCst) > reads,
     )
     .await;
+    // The laptop watches the restarted studio's shell again, and the studio serves that watch, before the status moves:
+    // a watch started after it would read the new status itself, not through the link's return.
+    until(
+        "the studio serves the laptop's new watch of its shell",
+        || {
+            let held = here.ledger.lock().unwrap().held.clone();
+            let l = there.ledger.lock().unwrap();
+            !held.is_empty()
+                && held
+                    .iter()
+                    .all(|(k, id)| *k == studio.key && l.served.contains(&(laptop.key, *id)))
+        },
+    )
+    .await;
     studio
         .store
         .lock()
