@@ -14546,6 +14546,8 @@ first ask"
             )
             .unwrap();
         let run_id = live.run_ids.run_id(thread, "claude");
+        // A session opens only for a run a start seated (`open_with`), so the test seats it as a turn does.
+        live.hub.set_run_mode(&run_id, Mode::Auto);
         let extra = sequence_core::providers::registry()
             .provider("claude")
             .unwrap()
