@@ -12476,6 +12476,9 @@ mod never_chose_pins {
         json!({ "command": "rm -rf build" })
     }
 
+    /// Whether `run`'s delete asks, decided by events and never by a clock: the question arriving is a yes (it is
+    /// denied), the request answering with none asked is a no. A request that does neither fails the test (the bound
+    /// only a hang reaches), never reads as "not asked".
     async fn asks(
         hub: &Arc<ApprovalHub>,
         rx: &mut mpsc::UnboundedReceiver<ApprovalRequest>,
@@ -12483,17 +12486,26 @@ mod never_chose_pins {
     ) -> bool {
         let h = hub.clone();
         let r = run.to_string();
-        let t = tokio::spawn(async move { h.request(&r, "Bash", rm()).await });
-        let asked = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv()).await;
-        let asked = match asked {
-            Ok(Some(q)) => {
-                hub.respond(&q.id, Decision::Deny);
-                true
+        let mut t = tokio::spawn(async move { h.request(&r, "Bash", rm()).await });
+        let decided = async {
+            tokio::select! {
+                q = rx.recv() => {
+                    hub.respond(&q.expect("the hub's questions stay open").id, Decision::Deny);
+                    (&mut t).await.expect("the request answers once denied");
+                    true
+                }
+                _ = &mut t => match rx.try_recv() {
+                    Ok(q) => {
+                        hub.respond(&q.id, Decision::Deny);
+                        true
+                    }
+                    Err(_) => false,
+                },
             }
-            _ => false,
         };
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), t).await;
-        asked
+        tokio::time::timeout(std::time::Duration::from_secs(30), decided)
+            .await
+            .expect("the request neither asked nor answered")
     }
 
     #[tokio::test]
@@ -12505,7 +12517,9 @@ mod never_chose_pins {
             asks(&hub, &mut rx, "friend").await,
             "a friend's prompt still asks before a delete"
         );
-        hub.set_run_device("desk", default, 1, Some("Desk PC"));
+        // Held a minute, as another computer's question is held for its owner: a 1 ms hold could run out before the
+        // question went, and read as a run that does not ask.
+        hub.set_run_device("desk", default, 60_000, Some("Desk PC"));
         assert!(
             asks(&hub, &mut rx, "desk").await,
             "another computer's ask still asks before a delete"
