@@ -85,7 +85,7 @@ You need Rust through rustup (stable, 1.90 or newer), Node 20 or newer and Pytho
 ```sh
 sh scripts/setup-dev.sh                                               # once: dev venv, git hooks, seqd
 cargo build --release -p sequence-daemon                              # target/release/seqd
-cargo run --manifest-path native/Cargo.toml -p sequence               # the app
+SEQUENCE_DEBUG_PROFILE="$(mktemp -d)" cargo run --manifest-path native/Cargo.toml -p sequence  # the app, on a throwaway profile
 ```
 
 On Windows, `powershell -ExecutionPolicy Bypass -File scripts\setup-windows.ps1` installs the toolchain and builds both.

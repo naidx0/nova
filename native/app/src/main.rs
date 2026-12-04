@@ -67,10 +67,52 @@ fn parse_args() -> Args {
                 println!("{}", version_line(option_env!("NOVA_BUILD_COMMIT")));
                 std::process::exit(0);
             }
+            "--help" | "-h" => {
+                print!("{HELP}");
+                std::process::exit(0);
+            }
             other => eprintln!("ignoring unknown argument {other}"),
         }
     }
     a
+}
+
+/// `--help`: the flags and the variables a run reads.
+const HELP: &str = "\
+Nova: the desktop app.
+
+Usage: sequence [flags]
+
+  --version             print the version and the commit it was built from
+  --help, -h            print this
+  --background          run the app's work with no window (Start at login)
+  --quiet-window        open the window without taking focus
+  --exit-after <s>      quit after that many seconds
+  --startup-report      print the startup phases on the first frame
+  --scene <id>          show one scene (a build with --features catalog)
+  --scenes <ids>        render many scenes, one process each (--features shot)
+  --shot <png>          render the scene to that file (--features shot)
+  --out <dir>           where --scenes writes
+  --jobs <n>            renders at a time for --scenes
+  --theme light|dark    the scene's theme
+  --chrome <state>      stage the person's Chrome for a scene
+  --bench-ui            the UI benchmark (--features bench-ui)
+
+Variables:
+  SEQUENCE_DEBUG_PROFILE <folder>  a throwaway profile: store, data and secrets in that folder. A debug build opens
+                                   no other profile, so it refuses to start without it (scenes and SEQUENCE_EMPTY=1
+                                   read no profile)
+  SEQUENCE_DATA <folder>           where seqd's data lives
+  SEQUENCE_EMPTY=1                 open with no data at all
+";
+
+/// Why this run may not start: a debug build that would open a real profile with no `SEQUENCE_DEBUG_PROFILE` folder
+/// named. A bare run of a dev build opened the person's own profile and upgraded its store; a debug build opens only
+/// a throwaway one. A release build, a scene and an empty run start as before.
+fn debug_refusal(debug: bool, real: bool, profile: Option<&std::ffi::OsStr>) -> Option<&'static str> {
+    (debug && real && profile.is_none_or(|p| p.is_empty())).then_some(
+        "This is a debug build of Nova, which opens only a throwaway profile: set SEQUENCE_DEBUG_PROFILE to a folder (see --help).",
+    )
 }
 
 /// `--version`: the commit a release build was made from (scripts/release-local.sh sets NOVA_BUILD_COMMIT), so an installed
@@ -219,9 +261,15 @@ fn isolate_render() {
 const _: () = assert!(!seq_vault::TEST_SWITCH, "a release build linked seq-vault's test switch (`testing`, a dev-dependency feature)");
 
 fn main() {
+    let args = parse_args();
+    // Before the crash handler, a store, a folder or the keychain is touched.
+    let real = nova_data::wants_real(args.scene.is_some() || args.scenes.is_some() || args.shot.is_some());
+    if let Some(why) = debug_refusal(cfg!(debug_assertions), real, std::env::var_os("SEQUENCE_DEBUG_PROFILE").as_deref()) {
+        eprintln!("{why}");
+        std::process::exit(2);
+    }
     crash::install();
     crash::note_recent();
-    let args = parse_args();
     // A render request on a build without the shot feature fails loudly before GPUI boots (#779).
     #[cfg(not(feature = "shot"))]
     if args.scenes.is_some() || (args.scene.is_some() && args.shot.is_some()) {
@@ -876,6 +924,30 @@ fn bench_ui(handle: gpui::WindowHandle<Nova>, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_debug_build_refuses_a_real_profile_without_a_debug_profile() {
+        use std::ffi::OsStr;
+        let folder = Some(OsStr::new("/tmp/p"));
+        assert!(super::debug_refusal(true, true, None).is_some(), "a bare debug run");
+        assert!(super::debug_refusal(true, true, Some(OsStr::new(""))).is_some(), "an empty profile names no folder");
+        assert!(super::debug_refusal(true, true, folder).is_none(), "control: a debug profile starts");
+        assert!(super::debug_refusal(false, true, None).is_none(), "a release build starts as before");
+        assert!(super::debug_refusal(true, false, None).is_none(), "a scene or an empty run reads no profile");
+        let why = super::debug_refusal(true, true, None).unwrap();
+        assert!(why.contains("SEQUENCE_DEBUG_PROFILE") && why.matches(". ").count() == 0, "one sentence: {why}");
+    }
+
+    #[test]
+    fn help_names_every_flag_parse_args_reads() {
+        let src = include_str!("main.rs");
+        let parse = &src[src.find("fn parse_args").unwrap()..src.find("fn version_line").unwrap()];
+        let flags: Vec<&str> = parse.split('"').filter(|w| w.starts_with("--")).collect();
+        assert!(flags.len() >= 14, "control: the flags are read: {flags:?}");
+        for f in flags {
+            assert!(super::HELP.contains(f), "--help names {f}");
+        }
+    }
+
     use super::{isolate_render, ms_since_process_start, render_profile, start_route, version_line};
 
     #[test]

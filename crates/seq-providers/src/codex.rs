@@ -190,6 +190,12 @@ pub fn thread_start_params(spec: &SessionSpec) -> Value {
         p["approvalPolicy"] = json!("on-request");
         p["sandbox"] = json!("read-only");
     }
+    // A run with an Ask rule on Full access: `never` runs every command unasked, so the rule (a send, a payment, a remote
+    // delete, a publish, an install) would not hold. `untrusted` asks before every command no exec-policy rule allows and
+    // before every patch (codex-rs exec_policy.rs, safety.rs); the hub answers each by the run's mode and rules.
+    if spec.ask_rules && p["approvalPolicy"] == "never" {
+        p["approvalPolicy"] = json!("untrusted");
+    }
     // Codex reads no MCP server instructions: the environment notice goes in its own developer message.
     if let Some(i) = spec
         .instructions
@@ -228,6 +234,12 @@ pub fn thread_start_params(spec: &SessionSpec) -> Value {
             config.insert(format!("features.{key}"), json!(false));
         }
         p["config"] = config.into();
+    }
+    // Ask and Auto keep `on-request` in `workspace-write`: every rule's act needs the network (or writes `.git`, which
+    // the sandbox keeps read-only), so the sandbox stops it and Codex asks. The network stays off for this thread
+    // whatever the person's own Codex config says (`sandbox_workspace_write.network_access`); their file is not written.
+    if spec.ask_rules && p["sandbox"] == "workspace-write" {
+        p["config"]["sandbox_workspace_write.network_access"] = json!(false);
     }
     p
 }
@@ -1383,6 +1395,56 @@ mod tests {
             "{p}"
         );
         assert!(p.get("collaborationMode").is_none(), "{p}");
+    }
+
+    /// A run with an Ask rule on Full access starts Codex on `untrusted`, which asks before every command no exec-policy
+    /// rule allows and every patch, in Full access's own sandbox, on start and on resume alike. Ask and Auto keep
+    /// `on-request` with the sandbox's network pinned off, whatever the person's Codex config says. Control: with no rule
+    /// each mode keeps its policy and the network is the config's, and a spec with no mode leaves Codex's own
+    /// configuration alone.
+    #[test]
+    fn a_run_with_an_ask_rule_on_full_access_starts_codex_on_untrusted() {
+        use sequence_core::approval::Mode;
+        let mut spec = crate::SessionSpec::new("codex", crate::AccountEnv::default());
+        assert!(!spec.ask_rules, "off in a fresh spec");
+        for (mode, policy, sandbox) in [
+            (Mode::Ask, "on-request", "workspace-write"),
+            (Mode::Edits, "on-request", "workspace-write"),
+            (Mode::Auto, "on-request", "workspace-write"),
+            (Mode::Skip, "never", "danger-full-access"),
+        ] {
+            spec.permission = Some(mode);
+            let ruled = if mode == Mode::Skip {
+                "untrusted"
+            } else {
+                policy
+            };
+            for (rules, want) in [(false, policy), (true, ruled)] {
+                spec.ask_rules = rules;
+                for p in [
+                    super::thread_start_params(&spec),
+                    super::thread_resume_params(&spec, "t1"),
+                ] {
+                    assert_eq!(
+                        (&p["approvalPolicy"], &p["sandbox"]),
+                        (&want.into(), &sandbox.into()),
+                        "{mode:?} rules {rules}"
+                    );
+                    let pinned = rules && sandbox == "workspace-write";
+                    assert_eq!(
+                        p["config"].get("sandbox_workspace_write.network_access"),
+                        pinned.then_some(&serde_json::Value::Bool(false)),
+                        "{mode:?} rules {rules}: {p}"
+                    );
+                }
+            }
+        }
+        spec.permission = None;
+        let p = super::thread_start_params(&spec);
+        assert!(
+            p["approvalPolicy"] == "on-request" && p.get("sandbox").is_none(),
+            "no mode: {p}"
+        );
     }
 
     #[test]
