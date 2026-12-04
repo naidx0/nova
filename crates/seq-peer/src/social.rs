@@ -1046,7 +1046,7 @@ impl Social {
     }
 
     /// Who workspace invites go to and come from: a friend, never one of this person's own computers or a remote.
-    fn ws_peer(&self, key: &KeyId) -> bool {
+    pub fn ws_peer(&self, key: &KeyId) -> bool {
         self.is_friend(key) && !self.is_device(key) && !self.is_remote(key)
     }
 

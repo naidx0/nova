@@ -2589,3 +2589,115 @@ fn test_dirs_made_at_the_same_moment_are_distinct() {
         "two tests were given the same directory"
     );
 }
+
+/// How often owed workspace invite frames go again (`TEAM_RESEND_MS`).
+const RESEND_MS: i64 = 60_000;
+
+/// The state of Alex's one workspace invite, as the Team page reads it.
+fn ws_sent_state(w: &mut World, pc: usize) -> String {
+    let now = w.now;
+    w.pcs[pc].m().ws_invites(now)["sent"][0]["state"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn ws_received(w: &mut World, pc: usize) -> Vec<Value> {
+    let now = w.now;
+    w.pcs[pc].m().ws_invites(now)["received"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Alex and Bo, friends, and the workspace "Studio" Alex's computer shared and hosts: its team id.
+fn shared_studio(w: &mut World) -> String {
+    let now = w.now;
+    w.pcs[0].m().ws_share("Studio", now).unwrap()
+}
+
+fn ws_invite_bo(w: &mut World, team: &str) -> String {
+    let (now, bo) = (w.now, w.pcs[1].identity().key().to_hex());
+    let role = seq_peer::team::TeamRole::Member;
+    w.pcs[0].m().ws_invite(team, &bo, role, now).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+/// Alex invites Bo: "sending" until Bo's computer says it stored the invite, never "delivered" before; Bo sees it
+/// named by Alex's friend record, and it is still there when Bo's computer opens again from its store.
+#[test]
+fn a_workspace_invite_is_delivered_only_once_the_friends_computer_stored_it() {
+    let root = Tmp::new("ws-receipt");
+    let net = MemNetwork::new();
+    let mut w = friends(&root, &net);
+    let (alex, bo) = (0, 1);
+    let team = shared_studio(&mut w);
+    ws_invite_bo(&mut w, &team);
+    assert_eq!(ws_sent_state(&mut w, alex), "sending");
+    let mut states = vec![];
+    w.until("delivered", |w| {
+        let s = ws_sent_state(w, alex);
+        if s == "delivered" {
+            assert_eq!(ws_received(w, bo).len(), 1, "delivered only once Bo has it");
+        }
+        states.push(s);
+        states.last().unwrap() == "delivered"
+    });
+    assert!(
+        states.iter().all(|s| s == "sending" || s == "delivered"),
+        "{states:?}"
+    );
+    let got = ws_received(&mut w, bo);
+    assert_eq!(
+        (got[0]["name"].as_str(), got[0]["friend"].as_str()),
+        (Some("Studio"), Some("Alex"))
+    );
+    w.pcs[bo].m = None;
+    w.pcs[bo].open(&net, w.now);
+    assert_eq!(
+        ws_received(&mut w, bo).len(),
+        1,
+        "on disk before the receipt"
+    );
+    assert!(
+        w.pcs[alex].m().team_view().is_none(),
+        "a workspace is not the Team page's team"
+    );
+}
+
+/// Bo's computer is off: Alex's invite waits, is not sent, survives Alex's restart, and is delivered when Bo's computer
+/// comes back with nothing more done by either person.
+#[test]
+fn an_invite_to_a_friend_who_is_off_waits_through_a_restart_and_goes_when_they_are_back() {
+    let root = Tmp::new("ws-offline");
+    let net = MemNetwork::new();
+    let mut w = friends(&root, &net);
+    let (alex, bo) = (0, 1);
+    let team = shared_studio(&mut w);
+    w.pcs[bo].m = None;
+    ws_invite_bo(&mut w, &team);
+    w.until("waiting", |w| ws_sent_state(w, alex) == "waiting");
+    let sent = w.pcs[alex].sent().matches("ws_invite").count();
+    w.now += 3 * RESEND_MS;
+    w.run(50);
+    assert_eq!(ws_sent_state(&mut w, alex), "waiting");
+    assert_eq!(
+        w.pcs[alex].sent().matches("ws_invite").count(),
+        sent,
+        "nothing goes to a computer that is off"
+    );
+    w.pcs[alex].m = None;
+    w.pcs[alex].open(&net, w.now);
+    assert_eq!(
+        ws_sent_state(&mut w, alex),
+        "waiting",
+        "kept through a restart"
+    );
+    w.pcs[bo].open(&net, w.now);
+    w.until("delivered when Bo is back", |w| {
+        ws_sent_state(w, alex) == "delivered"
+    });
+    assert_eq!(ws_received(&mut w, bo).len(), 1);
+}

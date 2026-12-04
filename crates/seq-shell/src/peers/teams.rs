@@ -10,6 +10,7 @@ use seq_peer::roster::{invite_hash, MemberOp};
 use seq_peer::social::TeamChatCard;
 use seq_peer::team::{team_permitted, TeamAction, TeamLog, TeamOp, TeamRole};
 use seq_peer::workspace::FetchConfig;
+use seq_peer::ws_invite::is_workspace_team;
 use seq_peer::{MemberSession, Policy};
 use serde_json::{json, Value};
 
@@ -82,10 +83,15 @@ impl Machine {
         self.save("teams", &all)
     }
 
+    /// The teams the Team page shows: every team but a shared workspace's.
+    fn page_teams(&self) -> impl Iterator<Item = &TeamLog> {
+        self.teams.values().filter(|l| !is_workspace_team(l.team()))
+    }
+
     /// The team this person is in (the first, by id) and their role there.
     pub fn team_current(&self) -> Option<Value> {
         let me = self.key();
-        self.teams.values().find_map(|l| {
+        self.page_teams().find_map(|l| {
             let t = l.team();
             let role = t.role_of(&me)?;
             Some(json!({ "id": t.id, "name": t.name, "me": role }))
@@ -96,7 +102,7 @@ impl Machine {
     /// change), name and role.
     pub fn team_view(&self) -> Option<Value> {
         let me = self.key();
-        self.teams.values().find_map(|l| {
+        self.page_teams().find_map(|l| {
             let t = l.team();
             let role = t.role_of(&me)?;
             let people: Vec<Value> = t
@@ -328,10 +334,9 @@ impl Machine {
     pub fn team_op(&mut self, op: &Value, now: i64) -> R<Value> {
         let me = self.key();
         let (tid, team) = self
-            .teams
-            .iter()
-            .find(|(_, l)| l.team().person_by_key(&me).is_some())
-            .map(|(k, l)| (k.clone(), l.team().clone()))
+            .page_teams()
+            .find(|l| l.team().person_by_key(&me).is_some())
+            .map(|l| (l.team().id.clone(), l.team().clone()))
             .ok_or("not in a team")?;
         let person = |k: &str| -> R<String> {
             let key = KeyId::from_hex(k).ok_or("not a machine key")?;
