@@ -2902,3 +2902,60 @@ fn a_withdrawal_wins_over_a_yes_that_crosses_it() {
     assert!(w.pcs[bo].m().ws_workspaces().is_empty(), "never joined");
     assert_eq!(ws_received_state(&mut w, bo), "withdrawn");
 }
+
+/// Alex and Bo, both in Alex's shared workspace "Studio": its team id.
+fn bo_joined_studio(w: &mut World) -> String {
+    let team = shared_studio(w);
+    let id = ws_invite_bo(w, &team);
+    w.until("delivered", |w| ws_sent_state(w, 0) == "delivered");
+    let now = w.now;
+    w.pcs[1].m().ws_join(&id, now).unwrap();
+    w.until("Bo is in", |w| !w.pcs[1].m().ws_workspaces().is_empty());
+    team
+}
+
+/// Bo leaves while Alex's computer is off: "leaving" until Alex's computer is back and its chain without Bo comes;
+/// then the workspace is gone from Bo's computer and Bo from Alex's.
+#[test]
+fn leaving_a_shared_workspace_reaches_its_host_and_is_done_only_when_the_host_says_so() {
+    let root = Tmp::new("ws-leave");
+    let net = MemNetwork::new();
+    let mut w = friends(&root, &net);
+    let (alex, bo) = (0, 1);
+    let team = bo_joined_studio(&mut w);
+    w.pcs[alex].m = None;
+    let now = w.now;
+    assert!(w.pcs[bo].m().ws_leave(&team, now).unwrap());
+    w.now += 3 * RESEND_MS;
+    w.run(50);
+    let ws = w.pcs[bo].m().ws_workspaces();
+    assert_eq!(
+        ws[0]["leaving"],
+        json!(true),
+        "still there, leaving, while its host is off"
+    );
+    w.pcs[alex].open(&net, w.now);
+    w.until("gone from Bo's computer", |w| {
+        w.pcs[bo].m().ws_workspaces().is_empty()
+    });
+    let alex_key = w.pcs[alex].key().to_hex();
+    w.until("Bo gone from Alex's", |w| {
+        ws_people(w, alex) == [alex_key.clone()]
+    });
+}
+
+/// Alex takes Bo out: Bo's computer is told and drops the workspace.
+#[test]
+fn a_member_the_host_takes_out_has_the_workspace_dropped_on_their_computer() {
+    let root = Tmp::new("ws-remove");
+    let mut w = friends(&root, &MemNetwork::new());
+    let (alex, bo) = (0, 1);
+    let team = bo_joined_studio(&mut w);
+    let (now, bo_key) = (w.now, w.pcs[bo].key().to_hex());
+    w.pcs[alex].m().ws_remove(&team, &bo_key, now).unwrap();
+    let alex_key = w.pcs[alex].key().to_hex();
+    assert_eq!(ws_people(&mut w, alex), [alex_key]);
+    w.until("dropped on Bo's computer", |w| {
+        w.pcs[bo].m().ws_workspaces().is_empty()
+    });
+}

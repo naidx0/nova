@@ -210,8 +210,11 @@ impl Machine {
             return;
         };
         let t = log.team();
-        if t.owner().map(|o| o.key) != Some(from) || t.person_by_key(&self.key()).is_none() {
+        if t.owner().map(|o| o.key) != Some(from) {
             return;
+        }
+        if t.person_by_key(&self.key()).is_none() {
+            return self.on_ws_left(from, log);
         }
         let tid = t.id.clone();
         let expected = self.expected_teams.get(&tid) == Some(&from);
@@ -371,8 +374,9 @@ impl Machine {
         self.append_team_request(&tid, &req, now)
     }
 
-    /// On the team owner's machine: check `req` against the chain, append it, and send the chain to everyone.
-    fn append_team_request(
+    /// On the team owner's machine: check `req` against the chain, append it, and send the chain to everyone (and,
+    /// for a shared workspace, to whoever it took out).
+    pub(crate) fn append_team_request(
         &mut self,
         tid: &str,
         req: &seq_peer::team::Signed,
@@ -380,8 +384,11 @@ impl Machine {
     ) -> R<Value> {
         let id = self.id.clone();
         let log = self.teams.get_mut(tid).ok_or("no such team here")?;
+        let before = log.team().removed.clone();
         let (_, changes) = log.append(&id, req, now).map_err(|e| format!("{e:?}"))?;
         let team = log.team().clone();
+        let gone = team.removed.iter().filter(|k| !before.contains(k));
+        self.ws_parted(&team, gone.copied().collect(), now);
         self.social.set_team(&team);
         self.save_teams()?;
         self.team_changed(tid);
