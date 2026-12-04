@@ -1,5 +1,7 @@
 //! Team: who is in the workspace, what each is there (their role), and, only for an admin, Invite and Remove. Reads the
-//! store's `workspace_overview` (the roster the machine holds, no network); the sample draws three members.
+//! store's `workspace_overview` (the roster the machine holds, no network); the sample draws three members. A workspace
+//! shared with friends adds its people from the shared chain, the friends to invite with each invite's state, or, on a
+//! computer that joined it, where it is hosted and Leave. Every sentence is `ws_sentence`'s.
 
 use gpui::{div, App, AppContext, Div, Entity, InteractiveElement, ParentElement, SharedString, Styled, Window};
 use nova_data::sequence_core::members::{NotSent, Role};
@@ -8,6 +10,8 @@ use nova_kit::controls::{pill_host_h, pill_tag, Button, ButtonKind, TextField};
 use nova_kit::overlays::{self, Toast};
 use nova_kit::typeface::{label, Role as Type};
 use nova_kit::{u, ActiveTheme};
+
+use nova_data::seq_shell::peers::ws_invites::{ws_sentence, WS_SHARED_NOTICE};
 
 use super::real::ME;
 use super::state::ui;
@@ -20,6 +24,25 @@ pub struct Member {
     pub name: String,
     pub role: String,
     pub agents: usize,
+    /// In the shared chain only (a friend's computer): its machine key, which Remove takes.
+    pub key: Option<String>,
+}
+
+/// A friend in Invite a friend: their machine key and name, and this workspace's last invite to them (id, state).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Friend {
+    pub key: String,
+    pub name: String,
+    pub invite: Option<(String, String)>,
+}
+
+/// How a workspace is shared with friends.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Sharing {
+    /// This computer shares it, or can: the friends to invite. `shared` is false until the first invite.
+    Here { shared: bool, friends: Vec<Friend> },
+    /// Another computer hosts it (its person's name); `leaving` until that computer confirms.
+    Joined { host: String, leaving: bool },
 }
 
 /// What the page shows of one workspace.
@@ -31,6 +54,7 @@ pub struct View {
     pub members: Vec<Member>,
     pub projects: usize,
     pub repos: usize,
+    pub sharing: Option<Sharing>,
 }
 
 fn capital(s: &str) -> String {
@@ -40,7 +64,7 @@ fn capital(s: &str) -> String {
 
 /// The sample: Ana owns it, the person is an admin, Cy is a viewer.
 pub fn sample() -> View {
-    let m = |id: &str, name: &str, role: &str, agents| Member { id: id.into(), name: name.into(), role: role.into(), agents };
+    let m = |id: &str, name: &str, role: &str, agents| Member { id: id.into(), name: name.into(), role: role.into(), agents, key: None };
     View {
         id: "sample".into(),
         my_role: "Admin".into(),
@@ -48,6 +72,7 @@ pub fn sample() -> View {
         members: vec![m("ana", "Ana Ruiz", "Owner", 2), m(ME, "You", "Admin", 1), m("cy", "Cy Okafor", "Viewer", 0)],
         projects: 3,
         repos: 5,
+        sharing: None,
     }
 }
 
@@ -58,15 +83,69 @@ pub fn read(store: &nova_data::sequence_core::Store, ws: &str, person: &str) -> 
         id: ws.to_string(),
         my_role: capital(o.my_role.as_str()),
         can_admin: o.can_admin,
-        members: o.members.iter().map(|m| Member { id: m.member_id.clone(), name: m.name.clone(), role: capital(m.role.as_str()), agents: m.agents.len() }).collect(),
+        members: o.members.iter().map(|m| Member { id: m.member_id.clone(), name: m.name.clone(), role: capital(m.role.as_str()), agents: m.agents.len(), key: None }).collect(),
         projects: o.project_count,
         repos: o.repo_count,
+        sharing: None,
     })
+}
+
+/// A name another computer wrote (the shared chain's), as the page shows it.
+fn clean(raw: &str, key: &str) -> String {
+    let short: String = key.chars().take(8).collect();
+    nova_data::seq_shell::peers::views::clean_name(raw, &short, 32)
+}
+
+/// How workspace `ws` is shared, from the shared chain and this computer's invites: `None` for Personal and while
+/// peer chats are off. The chain's people other than this computer join `v.members`.
+fn shared(api: &nova_data::Api, ws: &str, v: &mut View, cx: &mut App) -> Option<Sharing> {
+    let w = api.store.lock().ok()?.workspace(ws).ok()??;
+    let p = nova_data::peers(cx).filter(|p| p.running())?;
+    if w.personal {
+        return None;
+    }
+    let friends = nova_data::peers::friends(&p);
+    let name_of = |key: &str, raw: &str| friends.iter().find(|f| f.key == key).map(|f| f.name.clone()).unwrap_or_else(|| clean(raw, key));
+    let chain = match w.team {
+        Some(_) => api.ws_people(ws.into()).unwrap_or_default(),
+        None => nova_data::serde_json::Value::Null,
+    };
+    let me = p.with(|m| Ok(m.key().to_hex())).unwrap_or_default();
+    let people = chain["people"].as_array().cloned().unwrap_or_default();
+    for q in people.iter().filter(|q| q["key"] != me.as_str()) {
+        let key = q["key"].as_str().unwrap_or_default();
+        let role = capital(q["role"].as_str().unwrap_or("member"));
+        v.members.push(Member { id: key.into(), name: name_of(key, q["name"].as_str().unwrap_or_default()), role, agents: 0, key: Some(key.into()) });
+    }
+    if w.joined {
+        // Here the chain says what this person is, not the local row this computer made when it joined.
+        let mine = people.iter().find(|q| q["key"] == me.as_str()).and_then(|q| q["role"].as_str()).unwrap_or("member");
+        v.my_role = capital(mine);
+        v.can_admin = false;
+        v.members.iter_mut().filter(|m| m.id == ME).for_each(|m| m.role = capital(mine));
+        let host = chain["host"].as_str().unwrap_or_default();
+        let raw = people.iter().find(|q| q["key"] == host).and_then(|q| q["name"].as_str()).unwrap_or_default();
+        return Some(Sharing::Joined { host: name_of(host, raw), leaving: chain["leaving"] == true });
+    }
+    let invites = api.ws_invites().unwrap_or_default();
+    let sent: Vec<_> = invites["sent"].as_array().into_iter().flatten().filter(|i| w.team.as_deref().is_some_and(|t| i["team"] == t)).collect();
+    let rows = friends.iter().filter(|f| !people.iter().any(|q| q["key"] == f.key.as_str())).map(|f| {
+        let last = sent.iter().rev().find(|i| i["to"] == f.key.as_str());
+        let invite = last.map(|i| (i["id"].as_str().unwrap_or_default().to_string(), i["state"].as_str().unwrap_or_default().to_string()));
+        Friend { key: f.key.clone(), name: f.name.clone(), invite }
+    });
+    Some(Sharing::Here { shared: w.team.is_some(), friends: rows.filter(|f| f.invite.as_ref().is_none_or(|(_, s)| s != "joined")).collect() })
 }
 
 /// Remove is offered for anyone but the person and an owner (the core refuses those too).
 pub fn can_remove(v: &View, m: &Member) -> bool {
-    v.can_admin && m.id != ME && m.role != capital(Role::Owner.as_str())
+    let hosted = matches!(v.sharing, Some(Sharing::Here { .. }));
+    v.can_admin && m.id != ME && m.role != capital(Role::Owner.as_str()) && (m.key.is_none() || hosted)
+}
+
+/// An invite this computer can still take back.
+fn open(state: &str) -> bool {
+    matches!(state, "sending" | "waiting" | "delivered")
 }
 
 /// What the last Invite came to: it left this computer for the person named, or it did not, and why.
@@ -104,12 +183,22 @@ struct State {
     invitee: Entity<TextField>,
     /// The workspace the last Invite was pressed on, and what it came to: drawn on that workspace's page only.
     said: Option<(String, Said)>,
+    /// Scenes: how the sample workspace is shared, as staged.
+    sample_sharing: Option<Sharing>,
 }
 impl gpui::Global for State {}
 
 thread_local! {
     /// Scenes: the page draws as the last Invite left it.
     static STAGE: std::cell::RefCell<Option<Said>> = const { std::cell::RefCell::new(None) };
+    /// Scenes: how the sample workspace is shared.
+    static SHARING: std::cell::RefCell<Option<Sharing>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Scenes: the sample workspace is shared as `sharing` says.
+#[cfg(any(test, feature = "catalog"))]
+pub fn stage_sharing(sharing: Sharing) {
+    SHARING.with(|s| *s.borrow_mut() = Some(sharing));
 }
 
 /// Scenes: the Invite row reads `said`, as a press of Invite leaves it.
@@ -121,7 +210,7 @@ pub fn stage(said: Said) {
 fn state(cx: &mut App) -> &mut State {
     if cx.try_global::<State>().is_none() {
         let invitee = cx.new(|cx| TextField::new("Name or email", Type::BODY, cx));
-        cx.set_global(State { invitee, said: None });
+        cx.set_global(State { invitee, said: None, sample_sharing: None });
     }
     cx.global_mut::<State>()
 }
@@ -173,9 +262,105 @@ fn said_el(said: &Said, cx: &App) -> Div {
     d.child(div().flex_1().min_w_0().child(label(rest, super::ui::ROW_DETAIL, t.text2).whitespace_normal().flex_shrink(1.)))
 }
 
-fn do_remove(ws: &str, id: &str, cx: &mut App) {
+/// Invite a friend: the workspace is shared on the first invite, then the invite is stored and sent.
+fn do_invite_friend(ws: &str, key: &str, cx: &mut App) {
     let Some(api) = nova_data::api(cx) else { return overlays::toast(Toast::done("Sample team"), cx) };
-    match api.members_remove(member_key(ws), ME.into(), id.into()) {
+    let shared = api.store.lock().ok().and_then(|s| s.workspace(ws).ok().flatten()).is_some_and(|w| w.team.is_some());
+    let sent = match shared {
+        true => Ok(()),
+        false => api.ws_share(ws.into()).map(|_| ()),
+    };
+    if let Err(e) = sent.and_then(|_| api.ws_invite(ws.into(), key.into(), None).map(|_| ())) {
+        bad("Could not invite", e, cx);
+    }
+    cx.refresh_windows();
+}
+
+fn do_withdraw(id: &str, cx: &mut App) {
+    let Some(api) = nova_data::api(cx) else { return overlays::toast(Toast::done("Sample team"), cx) };
+    if let Err(e) = api.ws_withdraw(id.into()) {
+        bad("Could not withdraw", e, cx);
+    }
+    cx.refresh_windows();
+}
+
+fn do_leave(ws: &str, cx: &mut App) {
+    let Some(api) = nova_data::api(cx) else { return overlays::toast(Toast::done("Sample team"), cx) };
+    if let Err(e) = api.ws_leave(ws.into()) {
+        bad("Could not leave", e, cx);
+    }
+    cx.refresh_windows();
+}
+
+/// Invite a friend: the notice before the first share, then a row per friend with Invite, or their invite's sentence
+/// and Withdraw while it can be taken back.
+fn friends_el(ws: &SharedString, shared: bool, friends: &[Friend], cx: &App) -> Div {
+    let mut sec = open_section("Invite a friend", None, cx).debug_selector(|| "team-friends".into());
+    if !shared {
+        let t = cx.theme();
+        let notice = label(WS_SHARED_NOTICE, super::ui::ROW_DETAIL, t.text2).whitespace_normal().flex_shrink(1.);
+        sec = sec.child(div().debug_selector(|| "team-shared-notice".into()).px(u(super::ui::ROW_PAD)).pb(u(nova_kit::units::sp_8)).child(notice));
+    }
+    for (i, f) in friends.iter().enumerate() {
+        let state = f.invite.as_ref().map(|(_, s)| s.as_str()).unwrap_or_default();
+        let line = ws_sentence(state, &f.name, "", "");
+        let (ws, key) = (ws.clone(), f.key.clone());
+        let right = match &f.invite {
+            Some((id, s)) if open(s) => {
+                let id = id.clone();
+                Some(div().debug_selector(move || format!("team-friend-withdraw-{i}")).flex_none().child(
+                    Button::quiet_text(gpui::ElementId::Name(format!("team-friend-withdraw-btn-{i}").into()), "Withdraw").on_click(move |_, _, cx| do_withdraw(&id, cx)),
+                ))
+            }
+            Some((_, s)) if s == "withdrawing" => None,
+            _ => Some(div().debug_selector(move || format!("team-friend-invite-{i}")).flex_none().child(
+                Button::setting(gpui::ElementId::Name(format!("team-friend-invite-btn-{i}").into()), "Invite", ButtonKind::Secondary).on_click(move |_, _, cx| do_invite_friend(&ws, &key, cx)),
+            )),
+        };
+        sec = sec.child(entry(format!("team-friend-{i}"), Some(f.name.clone()), line, right, cx));
+    }
+    sec
+}
+
+/// One entry of a sharing section: a name, its sentence wrapped under it (never cut), and its button on the right.
+fn entry(sel: String, title: Option<String>, line: String, right: Option<Div>, cx: &App) -> Div {
+    let t = cx.theme();
+    let text = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(u(nova_kit::controls::card::DETAIL_GAP))
+        .children(title.map(|n| label(n, super::ui::ROW_LABEL, t.text1).whitespace_normal()))
+        .children((!line.is_empty()).then(|| label(line, super::ui::ROW_DETAIL, t.text2).whitespace_normal()));
+    div()
+        .debug_selector(move || sel)
+        .min_h(u(super::ui::ONE_LINE_H))
+        .px(u(super::ui::ROW_PAD))
+        .py(u(nova_kit::units::sp_6))
+        .flex()
+        .items_center()
+        .gap(u(nova_kit::units::sp_8))
+        .child(text)
+        .children(right)
+}
+
+/// A workspace another computer hosts: where, and Leave (or that leaving waits for that computer).
+fn joined_el(ws: &SharedString, host: &str, leaving: bool, cx: &App) -> Div {
+    let line = ws_sentence(if leaving { "leaving" } else { "hosted" }, host, "", "");
+    let ws = ws.clone();
+    let leave = (!leaving).then(|| div().debug_selector(|| "team-leave".into()).flex_none().child(Button::setting("team-leave-btn", "Leave", ButtonKind::Secondary).on_click(move |_, _, cx| do_leave(&ws, cx))));
+    open_section("Shared", None, cx).debug_selector(|| "team-shared".into()).child(entry("team-hosted".into(), None, line, leave, cx))
+}
+
+/// Remove a member: one in the shared chain by its key, through the computer that hosts it; else from this store.
+fn do_remove(ws: &str, id: &str, key: Option<&str>, cx: &mut App) {
+    let Some(api) = nova_data::api(cx) else { return overlays::toast(Toast::done("Sample team"), cx) };
+    let removed = match key {
+        Some(k) => api.ws_remove(ws.into(), k.into()).map(|_| ()),
+        None => api.members_remove(member_key(ws), ME.into(), id.into()).map(|_| ()),
+    };
+    match removed {
         Ok(_) => overlays::toast(Toast::done("Removed"), cx),
         Err(e) => bad("Could not remove", e, cx),
     }
@@ -192,9 +377,26 @@ pub(super) fn workspace_id(arg: &str, cx: &mut App) -> Option<String> {
 
 pub fn page(arg: &str, _window: &mut Window, cx: &mut App) -> Div {
     let view = match nova_data::api(cx) {
-        None => Ok(sample()),
+        None => {
+            if let Some(staged) = SHARING.with(|s| s.borrow_mut().take()) {
+                state(cx).sample_sharing = Some(staged);
+            }
+            let mut v = View { sharing: state(cx).sample_sharing.clone(), ..sample() };
+            if matches!(v.sharing, Some(Sharing::Joined { .. })) {
+                // As on a computer that joined: the shared chain's role, and nothing to manage here.
+                (v.my_role, v.can_admin) = ("Member".into(), false);
+                v.members.iter_mut().filter(|m| m.id == ME).for_each(|m| m.role = "Member".into());
+            }
+            Ok(v)
+        }
         Some(api) => match workspace_id(arg, cx) {
-            Some(ws) => read(&api.store.lock().unwrap(), &ws, ME),
+            Some(ws) => {
+                let read = read(&api.store.lock().unwrap(), &ws, ME);
+                read.map(|mut v| {
+                    v.sharing = shared(&api, &ws, &mut v, cx);
+                    v
+                })
+            }
             // No workspace: the title alone (no empty-state filler).
             None => return column("Team", None, cx),
         },
@@ -219,16 +421,26 @@ pub fn page(arg: &str, _window: &mut Window, cx: &mut App) -> Div {
             r = r.sub(s);
         }
         if can_remove(&v, m) {
-            let (ws, id) = (ws.clone(), m.id.clone());
+            let (ws, id, key) = (ws.clone(), m.id.clone(), m.key.clone());
             r = r.right(div().debug_selector({ let id = id.clone(); move || format!("team-remove-{id}") }).flex_none().child(
-                Button::setting(gpui::ElementId::Name(format!("team-remove-btn-{id}").into()), "Remove", ButtonKind::Secondary).on_click(move |_, _, cx| do_remove(&ws, &id, cx)),
+                Button::setting(gpui::ElementId::Name(format!("team-remove-btn-{id}").into()), "Remove", ButtonKind::Secondary).on_click(move |_, _, cx| do_remove(&ws, &id, key.as_deref(), cx)),
             ));
         }
         members = members.child(r);
     }
     let mut page = page.child(super::ui::lead(members));
 
-    if v.can_admin {
+    match &v.sharing {
+        Some(Sharing::Here { shared, friends }) if v.can_admin && !friends.is_empty() => {
+            page = page.child(super::ui::gap(super::ui::SECTION_GAP, friends_el(&ws, *shared, friends, cx)));
+        }
+        Some(Sharing::Joined { host, leaving }) => {
+            page = page.child(super::ui::gap(super::ui::SECTION_GAP, joined_el(&ws, host, *leaving, cx)));
+        }
+        _ => {}
+    }
+
+    if v.can_admin && !matches!(v.sharing, Some(Sharing::Joined { .. })) {
         let field = invitee(cx);
         if let Some(staged) = STAGE.with(|s| s.borrow_mut().take()) {
             state(cx).said = Some((v.id.clone(), staged));
@@ -505,8 +717,54 @@ mod tests {
         assert_eq!(ana.role, "Owner");
         assert!(!can_remove(&v, ana));
         assert!(!can_remove(&v, v.members.iter().find(|m| m.id == ME).unwrap()));
-        let viewer = Member { id: "cy".into(), name: "Cy".into(), role: "Viewer".into(), agents: 0 };
+        let viewer = Member { id: "cy".into(), name: "Cy".into(), role: "Viewer".into(), agents: 0, key: None };
         assert!(can_remove(&v, &viewer));
         assert!(read(&s, "nope", ME).is_err());
+    }
+
+    /// The sample drawn as `sharing` stages it, at the app's size, with no store.
+    fn staged(sharing: Sharing, cx: &mut TestAppContext) -> &mut gpui::VisualTestContext {
+        cx.update(nova_kit::theme::init);
+        stage_sharing(sharing);
+        let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(Route::Page("team".into()), Chrome::Mac));
+        vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(900.)));
+        vcx.run_until_parked();
+        vcx
+    }
+
+    /// The words every label drew in one frame.
+    fn drawn(vcx: &mut gpui::VisualTestContext) -> Vec<String> {
+        vcx.run_until_parked();
+        vcx.update(|w, cx| {
+            w.refresh();
+            let ((), words) = nova_kit::typeface::words_in(|| w.draw(cx).clear(cx));
+            words.into_iter().map(|s| s.to_string()).collect()
+        })
+    }
+
+    /// Invite a friend: the notice before the first share, each friend's sentence from `ws_sentence`, Withdraw only
+    /// while an invite can be taken back, Invite otherwise.
+    #[gpui::test]
+    fn invite_a_friend_says_each_invites_state_in_its_one_sentence(cx: &mut TestAppContext) {
+        let f = |name: &str, state: Option<&str>| Friend { key: name.into(), name: name.into(), invite: state.map(|s| ("i".to_string(), s.to_string())) };
+        let vcx = staged(Sharing::Here { shared: false, friends: vec![f("Bo", Some("delivered")), f("Cy", Some("waiting")), f("Dee", Some("declined")), f("Eli", None)] }, cx);
+        let words = drawn(vcx).join(" ");
+        for line in [WS_SHARED_NOTICE.to_string(), ws_sentence("delivered", "Bo", "", ""), ws_sentence("waiting", "Cy", "", ""), ws_sentence("declined", "Dee", "", "")] {
+            assert!(words.contains(&line), "{line:?} in {words:?}");
+        }
+        assert!(vcx.debug_bounds("team-friend-withdraw-0").is_some() && vcx.debug_bounds("team-friend-withdraw-1").is_some());
+        assert!(vcx.debug_bounds("team-friend-invite-0").is_none(), "an open invite is withdrawn, not sent again");
+        assert!(vcx.debug_bounds("team-friend-invite-2").is_some() && vcx.debug_bounds("team-friend-invite-3").is_some());
+        assert!(!words.contains("Sent to"), "nothing reads as sent");
+    }
+
+    /// On a computer that joined: where it is hosted and Leave, and no Invite of any kind.
+    #[gpui::test]
+    fn a_joined_workspace_says_where_it_is_hosted_and_offers_leave_not_invite(cx: &mut TestAppContext) {
+        let vcx = staged(Sharing::Joined { host: "Ana Ruiz".into(), leaving: false }, cx);
+        assert!(drawn(vcx).join(" ").contains(&ws_sentence("hosted", "Ana Ruiz", "", "")));
+        assert!(vcx.debug_bounds("team-leave").is_some(), "Leave");
+        assert!(vcx.debug_bounds("team-invite-go").is_none() && vcx.debug_bounds("team-friends").is_none(), "no Invite");
+        assert!(vcx.debug_bounds("team-remove-cy").is_none(), "nothing to manage on a computer that joined");
     }
 }

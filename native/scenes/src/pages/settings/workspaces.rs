@@ -360,7 +360,8 @@ fn list_action(id: &'static str, glyph: &'static str, text: &'static str, act: f
     div()
         .id(eid)
         .debug_selector(move || id.into())
-        .h(u(40.))
+        .min_h(u(40.))
+        .min_w_0()
         .px(u(10.))
         .flex()
         .items_center()
@@ -371,7 +372,8 @@ fn list_action(id: &'static str, glyph: &'static str, text: &'static str, act: f
         .on_hover(nova_kit::controls::row_fade_listener(hs))
         .on_click(move |_, w, cx| act(w, cx))
         .child(centered(16., 16.).child(icon(glyph, 14., t.text2)))
-        .child(label(text, Role::BODY, t.text2))
+        // The whole sentence, wrapped inside the list column: never cut, never under the pane beside it.
+        .child(label(text, Role::BODY, t.text2).whitespace_normal().flex_1().min_w_0().debug_selector(move || format!("{id}-text")))
 }
 
 /// The leading glyph a setting's select shows (pilot mark or model brand).
@@ -994,6 +996,18 @@ mod tests {
         });
         vcx.run_until_parked();
         (vcx, ids)
+    }
+
+    /// The Join row's sentence, beside the detail at a wide window, ends inside the list column (it wraps there),
+    /// so it never runs under the detail pane.
+    #[gpui::test]
+    fn the_join_rows_sentence_stays_inside_the_list_column(cx: &mut TestAppContext) {
+        let (vcx, _) = on_store(cx, "ws-join-wrap", &["Studio"]);
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        let list = vcx.debug_bounds("ws-list").expect("the list draws");
+        let text = vcx.debug_bounds("ws-join-text").expect("the Join row's sentence draws");
+        assert!(vcx.debug_bounds("ws-detail").is_some_and(|d| d.left() > list.right()), "control: the detail is beside the list");
+        assert!(text.right() <= list.right(), "{text:?} runs past the list {list:?}");
     }
 
     fn names(vcx: &mut VisualTestContext) -> Vec<String> {
