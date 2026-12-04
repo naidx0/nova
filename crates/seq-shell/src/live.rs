@@ -7468,16 +7468,38 @@ impl Harness for AppHarness {
             }
             false => task,
         };
+        // A delegation that names no model runs the order a label names for its agent (Settings' default for the lead's
+        // workspace, then its first listed); a Pilot starts on its own, then the same. A read-only one keeps its cheap
+        // child model.
+        let filled;
+        let task = match mate.is_none() {
+            true => {
+                let (model, effort) = {
+                    let s = (live.store.lock()).map_err(|e| HarnessError::Failed(e.to_string()))?;
+                    sequence_core::groupchat::delegate_default(
+                        &s,
+                        Some(ask_in),
+                        &task.agent,
+                        task.model.as_deref(),
+                        task.effort.as_deref(),
+                        task.readonly,
+                    )
+                };
+                filled = DelegateArgs {
+                    model,
+                    effort,
+                    ..task.clone()
+                };
+                &filled
+            }
+            false => task,
+        };
         let (agent, run) = match &mate {
-            Some(t) => (
-                t.agent.clone(),
-                sequence_core::providers::delegate_args(
-                    &t.agent,
-                    t.model.as_deref(),
-                    t.effort.as_deref(),
-                )
-                .map_err(HarnessError::Failed)?,
-            ),
+            Some(t) => (t.agent.clone(), {
+                let s = (live.store.lock()).map_err(|e| HarnessError::Failed(e.to_string()))?;
+                sequence_core::groupchat::spawn_run(&s, ask_in, &t.agent, Some(t))
+                    .map_err(HarnessError::Failed)?
+            }),
             // The model and effort the lead asked for, or the reason they cannot be honoured (before anything is made).
             // The connected check is a direct message's: its pilot cannot otherwise see what it may delegate to, so the
             // refusal names what is connected. Every other lead delegates as it always did; a provider without a

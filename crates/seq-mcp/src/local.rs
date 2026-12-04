@@ -1067,14 +1067,27 @@ impl Harness for Arc<LocalHarness> {
             )));
         }
         let (agent, prompt) = (task.agent.as_str(), task.prompt.as_str());
+        let lead = self.thread_of(&caller.run_id)?;
+        // No model named: the order a label names for the agent (Settings' default for the lead's workspace, then its
+        // first listed); a read-only one keeps its cheap child model.
+        let (model, effort) = {
+            let s = (self.store.lock()).map_err(|e| HarnessError::Failed(e.to_string()))?;
+            sequence_core::groupchat::delegate_default(
+                &s,
+                Some(lead),
+                agent,
+                task.model.as_deref(),
+                task.effort.as_deref(),
+                task.readonly,
+            )
+        };
         let run = sequence_core::providers::delegate_args_for(
             agent,
-            task.model.as_deref(),
-            task.effort.as_deref(),
+            model.as_deref(),
+            effort.as_deref(),
             task.readonly,
         )
         .map_err(HarnessError::Failed)?;
-        let lead = self.thread_of(&caller.run_id)?;
         let task_id = format!("task-{}", self.next.fetch_add(1, Ordering::Relaxed));
         let permit = self.slots.try_acquire(lead);
         let title = task

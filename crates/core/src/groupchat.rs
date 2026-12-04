@@ -1670,6 +1670,22 @@ pub fn spawn_run(
     agent: &str,
     pilot: Option<&Teammate>,
 ) -> Result<crate::providers::DelegateRun, String> {
+    let m = spawn_model(s, Some(lead), agent, pilot);
+    let (model, effort) = match &m {
+        Some(m) => (Some(m.model.as_str()), m.effort.as_deref()),
+        None => (None, None),
+    };
+    crate::providers::delegate_args(agent, model, effort)
+}
+
+/// [`spawn_run`]'s model: the Pilot's own, then Settings' default for `agent` (`lead`'s workspace, then Main; Main with
+/// no lead), then its first listed. `None`: an agent the registry does not list.
+pub fn spawn_model(
+    s: &Store,
+    lead: Option<i64>,
+    agent: &str,
+    pilot: Option<&Teammate>,
+) -> Option<MemberModel> {
     let own = pilot.and_then(|t| {
         let model = t.model.clone()?;
         Some(MemberModel {
@@ -1681,17 +1697,35 @@ pub fn spawn_run(
         agent: Some(agent),
         pinned: Pinned::None,
         pilot: own,
-        settings: settings_model(s, Some(lead)),
+        settings: settings_model(s, lead),
         kept: None,
         added: &[],
         shown: true,
     };
-    let m = default_model(&ask, crate::providers::registry()).map(|(_, m)| m);
-    let (model, effort) = match &m {
-        Some(m) => (Some(m.model.as_str()), m.effort.as_deref()),
-        None => (None, None),
-    };
-    crate::providers::delegate_args(agent, model, effort)
+    default_model(&ask, crate::providers::registry()).map(|(_, m)| m)
+}
+
+/// The model and effort a delegation runs (the `delegate` tool, in the app and in the standalone server; `seqd brief`
+/// with no lead): a named model as named; with none, the order a label names for `agent` ([`spawn_model`]), at the
+/// effort asked else the model's recommended. A read-only one with none keeps the cheap child model it is given later
+/// (`providers::READONLY_CHILD_MODEL`).
+pub fn delegate_default(
+    s: &Store,
+    lead: Option<i64>,
+    agent: &str,
+    model: Option<&str>,
+    effort: Option<&str>,
+    readonly: bool,
+) -> (Option<String>, Option<String>) {
+    let named = model.map(str::trim).filter(|m| !m.is_empty());
+    let asked = (named.map(str::to_string), effort.map(str::to_string));
+    if named.is_some() || readonly {
+        return asked;
+    }
+    match spawn_model(s, lead, agent, None) {
+        Some(m) => (Some(m.model), asked.1.or(m.effort)),
+        None => asked,
+    }
 }
 
 /// The prompt of one teammate's turn: who it is, who is in the chat, the conversation so far, and whose turn it is.
@@ -4956,21 +4990,11 @@ Signup form shipped; copy review open."
             (None, None),
             "read-only keeps its cheap child model"
         );
-        let sonnet = crate::providers::registry()
-            .provider("claude")
-            .unwrap()
-            .model("haiku")
-            .unwrap()
-            .efforts
-            .first()
-            .cloned();
-        if let Some(e) = sonnet {
-            assert_eq!(
-                got(None, Some(&e), false),
-                (Some("haiku".to_string()), Some(e.clone())),
-                "the effort asked"
-            );
-        }
+        assert_eq!(
+            got(None, Some("high"), false),
+            (Some("haiku".to_string()), Some("high".to_string())),
+            "the effort asked"
+        );
         assert_eq!(
             delegate_default(&s, None, "claude", None, None, false)
                 .0
