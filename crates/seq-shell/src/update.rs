@@ -1159,6 +1159,7 @@ fn apply_with(data_dir: &Path, exe: &Path, current: &str, keys: &[&str]) -> R<Ap
     let Ok(text) = std::fs::read_to_string(pending_file(data_dir)) else {
         return Ok(Applied::Nothing);
     };
+    seam("apply");
     let Some(found) = accepted(&text, keys, current).and_then(|s| payload(&s).ok()) else {
         let _ = unmark(data_dir);
         return Ok(Applied::Nothing);
@@ -1183,6 +1184,7 @@ fn apply_with(data_dir: &Path, exe: &Path, current: &str, keys: &[&str]) -> R<Ap
         }
     };
     swap(&pairs)?;
+    seam("applied");
     let _ = unmark(data_dir);
     Ok(Applied::Replaced(exe.to_path_buf()))
 }
@@ -1881,6 +1883,107 @@ mod tests {
         }
         exchange(&a, &b).unwrap();
         assert!(a.join("y").exists() && b.join("x").exists());
+    }
+
+    /// Whether another process could take the update lock now.
+    fn lock_free(data: &Path) -> bool {
+        std::fs::create_dir_all(updates_dir(data)).unwrap();
+        let f = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(updates_dir(data).join(".lock"))
+            .unwrap();
+        f.try_lock().is_ok()
+    }
+
+    #[test]
+    fn the_update_lock_is_held_across_a_stage_a_withdrawal_and_a_start() {
+        let (good, _, _) = signed_feed("lock", "9.0.0");
+        let data = good.parent().unwrap().join("data");
+        let r = newer(&url(&good), "0.2.0").unwrap().unwrap();
+        let p = download(&r, &data, &mut |_, _| {}).unwrap();
+        assert!(lock_free(&data), "the control: free between them");
+        let held = std::rc::Rc::new(std::cell::Cell::new(Vec::new()));
+        let start = good.parent().unwrap().join("start").join("data");
+        for (at_, dd) in [("mark", &data), ("unmark", &data), ("apply", &start)] {
+            let (dd, h) = (dd.clone(), held.clone());
+            at(at_, move || {
+                let mut v = h.take();
+                v.push((at_, !lock_free(&dd)));
+                h.set(v);
+            });
+        }
+        stage(&data, &p).unwrap();
+        unmark(&data).unwrap();
+        let d = good.parent().unwrap().join("start");
+        let (sdata, exe, _) = staged_install(&d, "files");
+        apply(&sdata, &exe).unwrap();
+        assert_eq!(
+            held.take(),
+            vec![("mark", true), ("unmark", true), ("apply", true)]
+        );
+        assert!(lock_free(&data) && lock_free(&sdata), "and free after");
+    }
+
+    #[test]
+    fn a_start_removes_only_the_marker_it_put_in_place() {
+        let d = tmp("later-marker");
+        let (data, exe, _) = staged_install(&d, "files");
+        let dd = data.clone();
+        at("applied", move || {
+            put(
+                &pending_file(&dd),
+                "a marker staged after this start read its own",
+            )
+        });
+        assert_eq!(apply(&data, &exe), Ok(Applied::Replaced(exe.clone())));
+        assert_eq!(
+            std::fs::read_to_string(pending_file(&data)).ok().as_deref(),
+            Some("a marker staged after this start read its own")
+        );
+    }
+
+    /// A restore can leave `updates` or a version folder as a link: nothing is written or read through it.
+    #[cfg(unix)]
+    #[test]
+    fn an_update_folder_that_is_a_link_is_never_written_through() {
+        let (good, _, _) = signed_feed("linked", "9.0.0");
+        let d = good.parent().unwrap();
+        let (data, outside) = (d.join("data"), d.join("outside"));
+        let r = newer(&url(&good), "0.2.0").unwrap().unwrap();
+        let listing = |p: &Path| {
+            let mut v: Vec<_> = std::fs::read_dir(p)
+                .unwrap()
+                .flatten()
+                .map(|e| e.file_name())
+                .collect();
+            v.sort();
+            v
+        };
+        std::fs::create_dir_all(&outside).unwrap();
+        put(&outside.join("keep"), "x");
+        std::fs::create_dir_all(&data).unwrap();
+        std::os::unix::fs::symlink(&outside, updates_dir(&data)).unwrap();
+        let before = listing(&outside);
+        assert!(download(&r, &data, &mut |_, _| {}).is_err());
+        let tree = build(d, "tree");
+        assert!(mark_pending(&data, &tree, "9.0.0", &key_hex(&test_key())).is_err());
+        assert_eq!(listing(&outside), before, "a linked updates folder");
+        put(
+            &outside.join("pending.txt"),
+            marker("9.0.0", &key_hex(&test_key()), &tree),
+        );
+        let (_, exe, _) = staged_install(&d.join("start"), "files");
+        let before = listing(&outside);
+        assert!(apply(&data, &exe).is_err());
+        assert_eq!((listing(&outside), installed(&exe)), (before, Ok("old")));
+        std::fs::remove_file(updates_dir(&data)).unwrap();
+        std::fs::create_dir_all(updates_dir(&data)).unwrap();
+        std::os::unix::fs::symlink(&outside, updates_dir(&data).join("9.0.0")).unwrap();
+        let before = listing(&outside);
+        assert!(download(&r, &data, &mut |_, _| {}).is_err());
+        assert_eq!(listing(&outside), before, "a linked version folder");
     }
 
     #[test]
