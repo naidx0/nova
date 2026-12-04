@@ -133,6 +133,45 @@ fn a_trailing_partial_line_is_dropped_on_the_next_open() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A read never writes the log: a record half written while the run appends is skipped, the file's bytes stay as they
+/// are, and every whole record still comes back. Only the writer repairs the cut line (control: the next append).
+#[test]
+fn a_read_leaves_a_half_written_last_line_to_the_writer() {
+    let root = tmp("half");
+    let log = RunLog::open(&root).unwrap();
+    log.append(1, runlog::user_record("codex", "one")).unwrap();
+    log.append(1, runlog::user_record("codex", "two")).unwrap();
+    let path = log.path(1);
+    let mut bytes = std::fs::read(&path).unwrap();
+    // Cut inside a two-byte character, as a write can be.
+    bytes.extend_from_slice(b"{\"seq\":3,\"text\":\"caf\xc3");
+    std::fs::write(&path, &bytes).unwrap();
+    for reader in [&log, &RunLog::at(&root)] {
+        let recs = reader.read(1, 1, None).unwrap();
+        assert_eq!(
+            recs.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
+            ["one", "two"]
+        );
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            bytes,
+            "the read wrote the log"
+        );
+    }
+    assert_eq!(
+        log.append(1, runlog::user_record("codex", "three"))
+            .unwrap(),
+        3,
+        "control: the writer cuts the half line and goes on"
+    );
+    let recs = log.read(1, 1, None).unwrap();
+    assert_eq!(
+        recs.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
+        ["one", "two", "three"]
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn a_large_tool_result_is_a_blob_and_reads_back_in_full() {
     let root = tmp("blob");
