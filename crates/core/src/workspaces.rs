@@ -30,6 +30,12 @@ pub struct Workspace {
     /// The person's Personal workspace: the same on all their computers, private, never deleted or shared.
     #[serde(default)]
     pub personal: bool,
+    /// Shared with friends: the id of the workspace team that carries it between computers (`seq_peer::ws_invite`).
+    #[serde(default)]
+    pub team: Option<String>,
+    /// Shared by another computer and joined here (this computer does not host it).
+    #[serde(default)]
+    pub joined: bool,
 }
 
 /// Personal's id on every computer of a device circle: a domain-separated hash of the circle's id (the hash of its
@@ -309,7 +315,14 @@ impl Store {
         let Some((id, name, created_at, icon_id, personal)) = row else {
             return Ok(None);
         };
+        let team: Option<(String, bool)> = (self.conn)
+            .prepare_cached("SELECT team, joined FROM workspace_teams WHERE workspace=?1")?
+            .query_row([&id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        let (team, joined) = team.map_or((None, false), |(t, j)| (Some(t), j));
         Ok(Some(Workspace {
+            team,
+            joined,
             projects: self.ws_list(
                 "SELECT project FROM workspace_projects WHERE workspace=?1 ORDER BY project",
                 &id,
@@ -409,6 +422,7 @@ impl Store {
             "DELETE FROM project_invites WHERE project='workspace:'||?1",
             "DELETE FROM invite_links WHERE project='workspace:'||?1",
             "DELETE FROM workspaces WHERE id=?1",
+            "DELETE FROM workspace_teams WHERE workspace=?1",
             // Its settings (`crate::workspace_rules`): a workspace made again under the name starts from Main.
             "DELETE FROM app_kv WHERE key='settings.workspace.'||?1",
         ] {
@@ -416,6 +430,64 @@ impl Store {
         }
         tx.commit()?;
         Ok(())
+    }
+
+    /// Share a workspace this computer has with friends: link it to the workspace team that carries it. Personal, a
+    /// joined workspace and one already shared are refused.
+    pub fn share_workspace(&self, ws: &str, team: &str) -> R<Workspace> {
+        self.not_personal(ws, "shared")?;
+        let w = self
+            .workspace(ws)?
+            .ok_or_else(|| MemberError::NoSuchMember(format!("workspace {ws}")))?;
+        if w.team.is_some() {
+            return Err(MemberError::NotAllowed(format!(
+                "workspace {ws} is shared already"
+            )));
+        }
+        self.conn.execute(
+            "INSERT INTO workspace_teams(workspace,team,joined) VALUES(?1,?2,0)",
+            params![ws, team],
+        )?;
+        Ok(self.workspace(ws)?.expect("it is there"))
+    }
+
+    /// The local row of a workspace a friend's computer shared and this computer joined: made once per team, under a
+    /// fresh local id (never the friend's id, never one of this person's own).
+    pub fn joined_workspace(&self, team: &str, name: &str) -> R<Workspace> {
+        let have: Option<String> = (self.conn)
+            .query_row(
+                "SELECT workspace FROM workspace_teams WHERE team=?1",
+                [team],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(w) = have.map(|id| self.workspace(&id)).transpose()?.flatten() {
+            return Ok(w);
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        let w = self.create_workspace(name, "me")?;
+        tx.execute(
+            "INSERT INTO workspace_teams(workspace,team,joined) VALUES(?1,?2,1)",
+            params![w.id, team],
+        )?;
+        tx.commit()?;
+        Ok(self.workspace(&w.id)?.expect("just made"))
+    }
+
+    /// This computer is no longer in a shared workspace it joined: its local row goes. One it shares is never dropped.
+    pub fn drop_joined_workspace(&self, team: &str) -> R<bool> {
+        let ws: Option<String> = (self.conn)
+            .query_row(
+                "SELECT workspace FROM workspace_teams WHERE team=?1 AND joined=1",
+                [team],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(ws) = ws else {
+            return Ok(false);
+        };
+        self.delete_workspace(&ws, "me")?;
+        Ok(true)
     }
 
     /// Every workspace, by name. With `person`, only those they are a member of (for the switcher).

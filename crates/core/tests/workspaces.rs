@@ -341,3 +341,72 @@ fn deleting_a_workspace_takes_its_join_link_rows() {
         "the deleted workspace's row goes; another's is not touched"
     );
 }
+
+/// A workspace a friend shared arrives as a row of its own, under a fresh local id, linked to the shared team: this
+/// person's own "Main" (same name) and Personal keep their ids, links and members, and leaving drops only it.
+#[test]
+fn a_joined_shared_workspace_is_its_own_row_and_never_touches_this_persons_main_or_personal() {
+    let s = store("joined");
+    let main = s.create_workspace("Main", "me").unwrap();
+    s.workspace_link(&main.id, "me", LinkKind::Project, "/work/app")
+        .unwrap();
+    let personal = s.personal_workspace().unwrap();
+    let team = "ws-0123456789abcdef0123456789abcdef";
+
+    let joined = s.joined_workspace(team, "Main").unwrap();
+    assert_ne!(
+        joined.id, main.id,
+        "a fresh local id, never the friend's or this person's"
+    );
+    assert_eq!(
+        (joined.name.as_str(), joined.team.as_deref(), joined.joined),
+        ("Main", Some(team), true)
+    );
+    assert!(joined.projects.is_empty(), "folders stay on each computer");
+    assert_eq!(
+        s.joined_workspace(team, "Main").unwrap().id,
+        joined.id,
+        "once per team"
+    );
+    let mine = s.workspace(&main.id).unwrap().unwrap();
+    assert_eq!(
+        (mine.projects, mine.team, mine.joined),
+        (vec!["/work/app".to_string()], None, false)
+    );
+    assert!(s.workspace(&personal).unwrap().unwrap().team.is_none());
+
+    assert!(
+        s.share_workspace(&personal, "ws-ffffffffffffffffffffffffffffffff")
+            .is_err(),
+        "Personal is never shared"
+    );
+    assert!(
+        s.share_workspace(&joined.id, "ws-ffffffffffffffffffffffffffffffff")
+            .is_err(),
+        "nor a joined one"
+    );
+    let shared = s
+        .share_workspace(&main.id, "ws-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee")
+        .unwrap();
+    assert_eq!(
+        (shared.team.as_deref(), shared.joined),
+        (Some("ws-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"), false)
+    );
+    assert!(
+        s.share_workspace(&main.id, "ws-dddddddddddddddddddddddddddddddd")
+            .is_err(),
+        "shared once"
+    );
+
+    assert!(s.drop_joined_workspace(team).unwrap());
+    assert!(
+        s.workspace(&joined.id).unwrap().is_none(),
+        "leaving drops the joined row"
+    );
+    assert!(
+        !s.drop_joined_workspace("ws-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee")
+            .unwrap(),
+        "never one this computer shared"
+    );
+    assert!(s.workspace(&main.id).unwrap().is_some() && s.workspace(&personal).unwrap().is_some());
+}
