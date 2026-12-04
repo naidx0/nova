@@ -225,7 +225,9 @@ mod tests {
         matches!(hear(s, from, bytes)[..], [SocialEvent::Dropped { .. }])
     }
 
-    fn with(to: &Identity, change: fn(&mut WsInvite)) -> WsInvite {
+    type Change = fn(&mut WsInvite);
+
+    fn with(to: &Identity, change: Change) -> WsInvite {
         let mut i = invite(to);
         change(&mut i);
         i
@@ -310,7 +312,7 @@ mod tests {
     #[test]
     fn a_friends_invite_that_is_not_for_this_machine_or_not_well_formed_is_dropped() {
         let (mut s, ana, bo) = bo_with_ana();
-        let cases: [(&str, fn(&mut WsInvite)); 11] = [
+        let cases: [(&str, Change); 11] = [
             ("for another machine", |i| i.to = who(9).key()),
             ("an owner role", |i| i.role = TeamRole::Owner),
             ("a technical staff role", |i| {
