@@ -234,7 +234,7 @@ pub fn box_mode(cx: &App) -> Mode {
 fn chosen_mode(cx: &App) -> Option<Mode> {
     if let Some(api) = nova_data::api(cx) {
         if let Ok(s) = api.store.lock() {
-            if let Some(m) = s.app_settings_explicit_permission(None) {
+            if let Some(m) = s.app_settings_explicit_permission() {
                 return Some(m);
             }
         }
@@ -2299,7 +2299,7 @@ mod tests {
         let api = cx.update(|cx| nova_data::api(cx).unwrap());
         let data = cx.update(|cx| cx.global::<nova_data::Data>().paths.data.clone());
         assert!(!data.join("agent-settings.json").exists(), "control: nothing saved");
-        assert_eq!(api.store.lock().unwrap().app_settings_explicit_permission(None), None, "control: nothing chosen");
+        assert_eq!(api.store.lock().unwrap().app_settings_explicit_permission(), None, "control: nothing chosen");
         assert_eq!(cx.update(|cx| mode(cx)), Mode::Skip, "a chat's turns");
         assert_eq!(api.hub.mode(), Mode::Skip, "the hub's default");
     }

@@ -2927,7 +2927,7 @@ mod tests {
         let data = cx.update(|cx| cx.global::<nova_data::Data>().paths.data.clone());
         let _ = std::fs::remove_file(data.join("agent-settings.json"));
         assert_eq!(api.agent_mode_get("claude".into()).unwrap().filter(|m| !m.is_empty()), None, "control: no mode kept for Claude Code");
-        assert_eq!(api.store.lock().unwrap().app_settings_explicit_permission(None), None, "control: no mode chosen for every chat");
+        assert_eq!(api.store.lock().unwrap().app_settings_explicit_permission(), None, "control: no mode chosen for every chat");
         let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::NewThread, nova_shell::Chrome::Mac));
         let draw = |cx: &mut gpui::VisualTestContext| {
             for _ in 0..3 {

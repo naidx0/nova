@@ -472,21 +472,14 @@ impl Store {
         self.app_settings(Some(workspace))
     }
 
-    /// The permission mode stored explicitly in `app_settings` for Main, narrowed by `workspace`'s own
-    /// ([`crate::workspace_rules::applies`]), or `None` when the person has never saved one for Main (so existing
-    /// callers fall back to `agent-settings.json`).
-    pub fn app_settings_explicit_permission(
-        &self,
-        workspace: Option<&str>,
-    ) -> Option<crate::approval::Mode> {
-        let main = self.settings_doc(MAIN).ok().and_then(|doc| {
+    /// The permission mode stored explicitly in `app_settings` for Main, or `None` when the person has never saved one
+    /// (so callers fall back to `agent-settings.json`). A workspace narrows a run's mode where the run starts, through
+    /// [`crate::workspace_rules::pin_workspace`], never here.
+    pub fn app_settings_explicit_permission(&self) -> Option<crate::approval::Mode> {
+        self.settings_doc(MAIN).ok().and_then(|doc| {
             doc.get("permission")
                 .and_then(Value::as_str)
                 .and_then(crate::workspace_rules::mode_of)
-        })?;
-        Some(match workspace {
-            Some(w) => crate::workspace_rules::applies(main, &self.workspace_access(w)),
-            None => main,
         })
     }
 
