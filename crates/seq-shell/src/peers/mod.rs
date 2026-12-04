@@ -11,6 +11,7 @@ pub mod git;
 pub mod github_friend;
 pub mod github_link;
 pub mod keyfile;
+mod leave;
 pub mod machine;
 pub mod mailbox;
 pub mod mailbox_net;
