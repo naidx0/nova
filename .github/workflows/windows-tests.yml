@@ -1,7 +1,7 @@
 # The native app's tests on Windows, on every pull request and push to main, in a run of their own. 23 of them are red on
 # the runner and being fixed, so their step has continue-on-error: a failing test shows in that step's log and as an
-# annotation, while the check ends green (a failed build or setup still turns it red). They sit outside ci.yml so its run ends when its required jobs end: GitHub re-runs a failed job only once the
-# whole run has ended. ci.yml's windows job builds the same tests (that build blocks) and saves the target this restores.
+# annotation, while the check ends green (a failed build or setup still turns it red). They sit outside ci.yml so its
+# run ends when its required jobs end: GitHub re-runs a failed job only once the whole run has ended. ci.yml's windows job builds the same tests (that build blocks) and saves the target this restores.
 name: windows tests
 
 on:
