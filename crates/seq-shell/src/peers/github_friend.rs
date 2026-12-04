@@ -133,9 +133,10 @@ fn delete(api: &dyn GhApi, token: &str, id: &str) -> Result<(), String> {
 
 impl Machine {
     /// "Friends can find me by my GitHub name" on this computer and when it was set (on, at 0, until set).
-    pub fn github_findable(&self) -> Findable {
-        (self.db.get::<Findable>("github_findable").ok().flatten())
-            .unwrap_or(Findable { on: true, at: 0 })
+    /// One that does not read is an error: never "on", and never the choice the account's list is told.
+    pub fn github_findable(&self) -> R<Findable> {
+        let kept = self.db.get::<Findable>("github_findable")?;
+        Ok(kept.unwrap_or(Findable { on: true, at: 0 }))
     }
 
     /// Sets it here; the account's list carries it to the person's other computers (`github_link`).
@@ -190,7 +191,7 @@ impl Publisher {
             let open = (self.live.as_ref().and_then(|l| l.code.as_deref()))
                 .is_some_and(|id| m.code_open(id));
             Ok((
-                m.github_findable().on,
+                m.github_findable()?.on,
                 m.key().to_hex(),
                 m.me().name.clone(),
                 open,

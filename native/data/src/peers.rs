@@ -389,7 +389,7 @@ pub async fn preview_card(p: Peers, (login, card): (String, seq_shell::peers::gi
 
 /// "Friends can find me by my GitHub name" (on until turned off; the person's other computers follow).
 pub fn github_findable(p: &Peers) -> bool {
-    p.with(|m| Ok(m.github_findable().on)).unwrap_or(true)
+    p.with(|m| Ok(m.github_findable()?.on)).unwrap_or(true)
 }
 
 pub fn set_github_findable(p: &Peers, on: bool) -> R<()> {
