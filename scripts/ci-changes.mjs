@@ -48,8 +48,23 @@ const TEXT = /\.(?:m?js|cjs|tsx?|jsx|py|css|html|json|toml|cfg|tla|lean)$/;
 const WORKFLOWS = ".github/workflows";
 /** A Rust source that names a macOS or Apple cfg (`#[cfg(...)]`, `cfg!(...)`, a target table). */
 const MAC_CFG = /target_os\s*=\s*"(?:macos|ios)"|target_vendor\s*=\s*"apple"/;
-/** One that names a Windows cfg: `cfg(windows)`, `cfg!(windows)`, `any(windows, ...)`, `target_os = "windows"`. */
-const WIN_CFG = /\bcfg(?:_attr)?!?\s*\([^\n]*\bwindows\b|target_os\s*=\s*"windows"|target_family\s*=\s*"windows"/;
+/** The insides of each `cfg(...)`, `cfg!(...)` and `cfg_attr(...)` of a source, its parentheses matched across lines (the
+ *  layout rustfmt gives a long one). */
+function cfgBodies(text) {
+  const out = [];
+  for (const m of text.matchAll(/\bcfg(?:_attr)?!?\s*\(/g)) {
+    let depth = 1, i = m.index + m[0].length;
+    const start = i;
+    for (; i < text.length && depth > 0; i++) depth += text[i] === "(" ? 1 : text[i] === ")" ? -1 : 0;
+    out.push(text.slice(start, i));
+  }
+  return out;
+}
+/** One that names a Windows cfg: `windows` anywhere inside a cfg's parentheses (`cfg(windows)`, `cfg!(any(windows, ...))`,
+ *  over several lines too), or a Windows key: `target_os = "windows"`, `target_family = "windows"`,
+ *  `target_env = "msvc"`, any `target_abi`. */
+const WIN_KEY = /target_os\s*=\s*"windows"|target_family\s*=\s*"windows"|target_env\s*=\s*"msvc"|\btarget_abi\b/;
+const WIN_CFG = { test: (text) => WIN_KEY.test(text) || cfgBodies(text).some((b) => /\bwindows\b/.test(b)) };
 /** Per desktop OS: the cfg its own code is under, and the file names that are its build's own (a bundle, an icon). */
 const OS = {
   macos: { name: "macOS", cfg: MAC_CFG, build: /mac|apple|darwin|\.plist$|\.icns$/i },
@@ -189,7 +204,21 @@ function declaredFor(cfg, text, name) {
   for (let i = 0; i < lines.length; i++) {
     if (!decl.test(lines[i])) continue;
     if (cfg.test(lines[i])) return true;
-    for (let j = i - 1; j >= 0 && /^\s*(#\[|\/\/)/.test(lines[j]); j--) if (cfg.test(lines[j])) return true;
+    // The attributes and comments right above it, an attribute split over lines taken whole (from the `#[` that opens it).
+    const above = [];
+    for (let j = i - 1; j >= 0; ) {
+      if (/^\s*(#\[|\/\/)/.test(lines[j])) {
+        above.unshift(lines[j--]);
+        continue;
+      }
+      if (!/\]\s*$/.test(lines[j])) break;
+      let k = j;
+      while (k >= 0 && !/^\s*#\[/.test(lines[k])) k--;
+      if (k < 0) break;
+      above.unshift(...lines.slice(k, j + 1));
+      j = k - 1;
+    }
+    if (cfg.test(above.join("\n"))) return true;
   }
   return false;
 }

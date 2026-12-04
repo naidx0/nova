@@ -288,6 +288,7 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.equal(rwtTests.shell, "bash", "the filter is read by bash, not PowerShell");
   for (const st of rwt.steps) if (st["continue-on-error"]) assert.equal(st, rwtTests, `rust-windows-tests: only the tests may continue on error: "${st.name}"`);
   assert.equal(wt.jobs.changes.outputs["windows-root"], "${{ steps.reach.outputs.windows-root }}", "windows-tests has the answer");
+  assert.equal(wt.env.MACOS_TESTS, doc.env.MACOS_TESTS, "windows-tests leaves out the same macOS tests as ci.yml");
   // A red test run still lets the others report: each step after the first test run runs once the build passed.
   const after = job("rust-macos").steps.filter((s) => /cargo (nextest run|clippy)/.test(s.run ?? "") && s.id !== "build").slice(1);
   assert.equal(after.length, 2, "the keyring tests and clippy");
