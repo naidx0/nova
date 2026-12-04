@@ -154,3 +154,7 @@ impl<'de> serde::de::Visitor<'de> for Repeats {
 pub(crate) fn json_from_str<T: serde::de::DeserializeOwned>(s: &str) -> serde_json::Result<T> {
     json_from_slice(s.as_bytes())
 }
+
+/// Whether this build trusts a run's own relay root (the `local-relay-ca` feature): only a debug build. A shipped binary asserts
+/// it is off.
+pub const LOCAL_RELAY_CA: bool = cfg!(feature = "local-relay-ca");

@@ -12,6 +12,12 @@ const _: () = assert!(
     !seq_vault::TEST_SWITCH,
     "a release build linked seq-vault's test switch (`testing`, a dev-dependency feature)"
 );
+// Nor trusts a run's own relay root (seq-peer's `local-relay-ca`, debug builds only).
+#[cfg(not(debug_assertions))]
+const _: () = assert!(
+    !seq_shell::LOCAL_RELAY_CA,
+    "a release build linked seq-peer's `local-relay-ca`"
+);
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
