@@ -2,7 +2,7 @@
 # another connector (GitHub) and reads a page in the built-in browser. Each step reads as a person says it ("Searched
 # the web for release notes", "Read the page https://example.test/notes", "Searched issues in Github", "Read the page"),
 # and no row says "seqc". The fake Claude reports the calls (TOOL lines); light and dark, default width and the
-# narrowest (720).
+# narrowest (720). The four calls fold into one row ("Performed 4 other actions"), opened before the shots.
 connect claude
 pilot Ada
 coding ada Release notes
@@ -20,6 +20,8 @@ type TOOL mcp__seq__browser_read {}
 send
 wait 6000
 click work-row-1
+wait step-group-words-Performed 4 other actions
+click step-group-words-Performed 4 other actions
 wait 1500
 shot 01-steps-light
 theme dark
