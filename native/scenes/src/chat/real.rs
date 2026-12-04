@@ -2465,6 +2465,7 @@ impl Real {
         let agent = next.and_then(|n| n.agent).unwrap_or(agent);
         // A Pilot's direct thread runs on the Pilot's agent and, when it has one, its own model (CM2).
         let mate = teammate.as_ref().filter(|_| kind == Kind::Dm).and_then(|id| self.pilots().into_iter().find(|t| t.id == *id));
+        let pilots_dm = mate.is_some();
         let (agent, model) = match mate {
             Some(_) if deliberate_default => (agent, None),
             Some(t) => (t.agent, model.or(t.model)),
@@ -2484,13 +2485,32 @@ impl Real {
         // profile, a plain agent's on its chip in the header. A thread from before chats shows the agent it ran on as
         // that chip, read from its last switch. A handoff's thread runs nothing itself: no chip either.
         let chat = ui_read(api, |s| s.chat_members(&nova_data::sequence_core::groupchat::chat_id_of(id)).is_ok_and(|m| !m.is_empty())) || api.handoff_thread(id).is_ok();
+        // A thread that names its own model (a DM, one agent's thread) names and sends the model the run's order picks
+        // (`default_model`): its pick ("Agent default" is the agent's first listed), the Pilot's own, Settings' default
+        // for its agent, the agent's first listed. A sub-thread keeps the model it was started on.
+        let model = if chat || th.as_ref().is_some_and(|t| t.parent_id.is_some()) {
+            model
+        } else {
+            use nova_data::sequence_core::groupchat::{default_model, settings_model, MemberModel, ModelAsk, Pinned};
+            let pinned = match (deliberate_default, model.clone()) {
+                (true, _) => Pinned::AgentDefault,
+                (false, Some(model)) => Pinned::Model(MemberModel { model, effort: None }),
+                (false, None) => Pinned::None,
+            };
+            let settings = ui_read(api, |s| settings_model(s, Some(id)));
+            let ask = ModelAsk { agent: Some(&agent), pinned, pilot: None, settings, kept: None, added: &[], shown: true };
+            let reg = Api::list_models();
+            let resolved = default_model(&ask, &reg).map(|(_, m)| m.model);
+            let first = reg.provider(&agent).and_then(|p| p.models.first()).map(|m| m.id.clone());
+            // A Pilot's DM on its agent's first listed model keeps no model of its own: its header says "Agent default",
+            // and its run (`direct_turn_in`) names that first listed model.
+            match pilots_dm && model.is_none() && resolved == first {
+                true => None,
+                false => resolved.or(model),
+            }
+        };
         let (label, icon) = if chat {
             (SharedString::default(), "")
-        } else if deliberate_default && kind == Kind::Dm {
-            // The agent's default model, by name (its first listed), in place of the Pilot's own.
-            let reg = Api::list_models();
-            let first = reg.provider(&agent).and_then(|p| p.models.first().map(|m| m.id.clone()));
-            self.model_label(&agent, first.as_deref())
         } else {
             let (label, icon) = self.model_label(&agent, model.as_deref());
             // A sub-thread's marker keeps the label its lead asked for ("Haiku 5.5"), even for a model no list names.
@@ -2921,6 +2941,28 @@ mod tests {
         assert_ne!(label.as_ref(), claude.name, "never the provider's name");
         let sonnet = claude.models.iter().find(|m| m.id == "sonnet").expect("Sonnet is listed");
         assert_eq!(real.model_label("claude", Some("sonnet")).0.as_ref(), sonnet.label.clone().unwrap_or(sonnet.name.clone()), "control: its own model");
+    }
+
+    /// A plain agent's thread with nothing picked named the provider's first model and sent none, so the CLI's own
+    /// default ran. It now names Settings' default for its agent and sends that same model. Controls: a pick wins, and
+    /// "Agent default" names and sends the agent's first listed model.
+    #[gpui::test]
+    fn a_plain_agents_thread_names_and_sends_settings_default_model(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes("c1-plain-thread"), cx));
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let id = api.store.lock().unwrap().create_thread("Fix the form", "claude", None).unwrap();
+        api.store.lock().unwrap().app_settings_set(None, &serde_json::json!({ "default_model": { "provider": "claude", "model": "sonnet" } })).unwrap();
+        let real = super::Real(api.clone());
+        let opened = |real: &super::Real| {
+            let m = crate::chat::data::ChatSource::thread(real, &format!("t{id}"));
+            (m.model.to_string(), m.real.and_then(|r| r.model))
+        };
+        let label = |m: &str| real.model_label("claude", Some(m)).0.to_string();
+        assert_eq!(opened(&real), (label("sonnet"), Some("sonnet".into())), "Settings' default, named and sent");
+        api.store.lock().unwrap().turn_switch_model(id, "claude", "opus", None).unwrap();
+        assert_eq!(opened(&real), (label("opus"), Some("opus".into())), "control: the pick");
+        api.store.lock().unwrap().turn_clear_model(id, "claude").unwrap();
+        assert_eq!(opened(&real), (label("default"), Some("default".into())), "Agent default: the first listed");
     }
 
     /// Only the person's own added provider, and every Pilot gone: the test owns its New.

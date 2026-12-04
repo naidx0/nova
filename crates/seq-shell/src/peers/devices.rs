@@ -1394,6 +1394,13 @@ pub(crate) fn shown(name: &str) -> String {
     views::clean_name(name, "Unnamed", 32)
 }
 
+/// What removing a linked computer does, as the person reads it before Remove: its link's chat ends and what it held
+/// here goes (`end_link`), its read and corpus grants end, the only thing still sent to it is its unlink (word that it
+/// was removed), and a server it links to stays linked. Each part has its test: `a_removed_computer_leaves_nothing_of_its_links_chat_held_here`,
+/// `a_removed_computer_loses_its_corpus_grant_and_is_not_let_in`, `a_removed_computer_is_sent_only_word_that_it_was_removed`,
+/// `a_removed_computer_stays_out_when_it_links_a_server`.
+pub const REMOVE_SAYS: &str = "Its chat with this computer ends and it can no longer read anything here; it is told it was removed and sent nothing else, while a server it links to stays linked.";
+
 impl Machine {
     pub(crate) fn device_name(&self) -> String {
         if name_shown(&self.dev.name) {
@@ -2569,7 +2576,7 @@ impl Machine {
         json!({ "name": self.device_name(), "devices": list, "asks": asks })
     }
 
-    /// Remove a link from this side: gone here at once, the other computer told (now or when it is next online), the
+    /// Remove a link from this side ([`REMOVE_SAYS`] says it to the person): gone here at once, the other computer told (now or when it is next online), the
     /// link's chat ended, runs asked of it failed.
     pub fn unlink(&mut self, key: &str, now: i64) -> R<bool> {
         let k = key_of(key)?;
@@ -5799,6 +5806,48 @@ mod tests {
                 "restart_laptop={restart_laptop}: home's circle still lists home after the laptop removed it"
             );
         }
+    }
+
+    /// [`REMOVE_SAYS`] promises only what holds: after Remove, the one thing still to go to the removed computer is
+    /// word that it was removed (its unlink, now or when it is next online). Its link's chat is gone here, so nothing
+    /// of a chat or a run goes to it, and it is no linked device, so no sync goes to it. Control: before Remove, both.
+    #[test]
+    fn a_removed_computer_is_sent_only_word_that_it_was_removed() {
+        let net = MemNetwork::new();
+        let mut p = paired(&net, None);
+        let hk = p.home.key();
+        let chat = p.laptop.device_chat(&hk);
+        assert!(
+            p.laptop.social.is_device(&hk) && p.laptop.has_chat(&chat),
+            "control: linked, with its chat"
+        );
+        assert!(
+            p.laptop.social.parting_keys().is_empty(),
+            "control: no unlink waiting"
+        );
+        assert!(p.laptop.unlink(&hk.to_hex(), p.now).unwrap());
+        assert!(
+            !p.laptop.social.is_device(&hk),
+            "no sync: it is no linked device"
+        );
+        assert!(
+            !p.laptop.has_chat(&chat),
+            "no chat or run: its link's chat is gone here"
+        );
+        assert_eq!(
+            p.laptop.social.parting_keys(),
+            vec![hk],
+            "the unlink alone waits for it"
+        );
+        let live = (p.laptop.dev.device_asks.iter())
+            .filter(|a| a.recipient_key == hk.to_hex())
+            .filter(|a| matches!(a.status, DeviceAskStatus::Queued | DeviceAskStatus::Running))
+            .count();
+        assert_eq!(live, 0, "no ask still goes to it");
+        assert!(
+            REMOVE_SAYS.contains("told it was removed and sent nothing else"),
+            "and the sentence says no more"
+        );
     }
 
     /// Removing a computer lets go of what its link's chat held here: the
