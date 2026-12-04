@@ -387,10 +387,16 @@ BEGIN INSERT OR IGNORE INTO sync_threads_dirty(id) VALUES(NEW.id); END;
 CREATE TABLE IF NOT EXISTS sync_thread_owner(id INTEGER PRIMARY KEY, device TEXT NOT NULL, project TEXT, key TEXT, guess INTEGER);
 CREATE TRIGGER IF NOT EXISTS threads_sync_gone AFTER DELETE ON threads
 BEGIN DELETE FROM sync_thread_owner WHERE id=OLD.id; DELETE FROM sync_threads_dirty WHERE id=OLD.id; END;
--- A thread's portable id goes with its row, so a row that takes its number later is never read as it; one left by an
--- older build goes now.
+-- A thread deleted here stays deleted: its portable id is kept as gone, so no op makes it again ([`home`]), and goes
+-- from its row's number, so a row that takes the number later is never read as it. One an older build left goes now.
+CREATE TABLE IF NOT EXISTS sync_thread_gone(uid TEXT PRIMARY KEY);
 CREATE TRIGGER IF NOT EXISTS threads_sync_uid_gone AFTER DELETE ON threads
-BEGIN DELETE FROM sync_uids WHERE kind='thread' AND local=CAST(OLD.id AS TEXT); END;
+BEGIN
+  INSERT OR IGNORE INTO sync_thread_gone(uid) SELECT uid FROM sync_uids WHERE kind='thread' AND local=CAST(OLD.id AS TEXT);
+  DELETE FROM sync_uids WHERE kind='thread' AND local=CAST(OLD.id AS TEXT);
+END;
+INSERT OR IGNORE INTO sync_thread_gone(uid) SELECT uid FROM sync_uids
+  WHERE kind='thread' AND NOT EXISTS(SELECT 1 FROM threads WHERE id=CAST(sync_uids.local AS INTEGER));
 DELETE FROM sync_uids WHERE kind='thread' AND NOT EXISTS(SELECT 1 FROM threads WHERE id=CAST(sync_uids.local AS INTEGER));
 DROP TRIGGER IF EXISTS messages_msg_uid;
 DROP TRIGGER IF EXISTS run_messages_msg_uid;
@@ -790,16 +796,16 @@ fn fold_into(c: &rusqlite::Connection, from: i64, into: i64) -> rusqlite::Result
     Ok(())
 }
 
-/// The local thread portable id `uid` names, made when this computer has none. A Pilot's DM (`dm`, a Pilot this
-/// computer has) is that Pilot's DM here: its own when it has one, so both computers read one conversation (a plain copy
-/// an older build made folds into it), else this thread becomes it.
+/// The local thread portable id `uid` names, made when this computer has none; none when this computer deleted it. A
+/// Pilot's DM (`dm`, a Pilot this computer has) is that Pilot's DM here: its own when it has one, so both computers read
+/// one conversation (a plain copy an older build made folds into it), else this thread becomes it.
 fn home(
     c: &rusqlite::Connection,
     uid: &str,
     seed: &Seed,
     dm: Option<&str>,
     by: Option<&str>,
-) -> rusqlite::Result<i64> {
+) -> rusqlite::Result<Option<i64>> {
     let here = mapped(c, uid)?;
     let pilot = match dm {
         Some(p) => c
@@ -810,7 +816,14 @@ fn home(
     };
     let Some(p) = pilot else {
         return match here {
-            Some(id) => Ok(id),
+            Some(id) => Ok(Some(id)),
+            // Deleted on this computer: no op makes it again.
+            None if c
+                .prepare_cached("SELECT 1 FROM sync_thread_gone WHERE uid=?1")?
+                .exists([uid])? =>
+            {
+                Ok(None)
+            }
             None => {
                 let id = make(c, uid, seed)?;
                 // First seen here in another computer's op (`by`, its writer): never this computer's by having no owner
@@ -824,26 +837,26 @@ fn home(
                     }
                     _ => {}
                 }
-                Ok(id)
+                Ok(Some(id))
             }
         };
     };
-    match (here, dm_here(c, p)?) {
+    Ok(Some(match (here, dm_here(c, p)?) {
         (Some(copy), Some(own)) if copy != own => {
             fold_into(c, copy, own)?;
-            Ok(own)
+            own
         }
-        (None, Some(own)) => Ok(own),
+        (None, Some(own)) => own,
         (Some(id), _) => {
             link_dm(c, p, id)?;
-            Ok(id)
+            id
         }
         (None, None) => {
             let id = make(c, uid, seed)?;
             link_dm(c, p, id)?;
-            Ok(id)
+            id
         }
-    }
+    }))
 }
 
 /// The owner thread `uid`'s `thread` ops name, read off the log alone so every computer holding the same ops agrees
@@ -1007,7 +1020,9 @@ fn thread_fold(c: &rusqlite::Connection, uid: &str, body: &str) -> rusqlite::Res
         created_at: b.created_at,
     };
     let by = newest.as_ref().map(|(_, _, by)| by.as_str());
-    let id = home(c, uid, &seed, b.dm.as_deref(), by)?;
+    let Some(id) = home(c, uid, &seed, b.dm.as_deref(), by)? else {
+        return Ok(());
+    };
     // Whose it is: another computer's (a copy here), or this one's own coming back.
     fold_owner(c, uid, id, b.dm.is_some())?;
     let text = |s: &str| Some(s.to_string()).filter(|s| !s.is_empty());
@@ -1154,8 +1169,8 @@ pub(crate) fn msg_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
 /// its message carried, mapped to the uid so its later messages find it. A mapping whose row is gone is remade. A
 /// Pilot's DM (named by the message, or by its thread's state for a message an older build logged) is that Pilot's DM.
 /// A thread first seen in another computer's message (`op`, the message's uid) is a guess of that computer's until an op
-/// names its owner ([`home`]).
-fn thread_of(c: &rusqlite::Connection, op: &str, m: &MsgBody) -> rusqlite::Result<i64> {
+/// names its owner ([`home`]). None for a thread this computer deleted.
+fn thread_of(c: &rusqlite::Connection, op: &str, m: &MsgBody) -> rusqlite::Result<Option<i64>> {
     let dm = match &m.dm {
         Some(p) => Some(p.clone()),
         None => newest_thread(c, &m.thread)?.and_then(|(_, t, _)| t.dm),
@@ -1752,7 +1767,10 @@ impl Fold {
         }
         if kind == "msg" {
             let m: MsgBody = crate::json_from_str(body).unwrap_or_default();
-            let tid = thread_of(c, uid, &m)?;
+            // A message of a thread deleted here is not kept.
+            let Some(tid) = thread_of(c, uid, &m)? else {
+                return Ok(());
+            };
             let new = c.execute(
                 "INSERT OR IGNORE INTO messages(thread_id,role,kind,body,created_at,uid) VALUES(?1,?2,?3,?4,?5,?6)",
                 params![tid, m.role, m.kind, m.body, m.created_at, uid],

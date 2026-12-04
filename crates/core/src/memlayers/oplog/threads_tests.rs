@@ -292,8 +292,8 @@ fn tree(s: &Store, titles: &[&str]) -> Vec<(String, Option<String>, String)> {
 /// A side or reply thread the Mac makes under the PC's chat is, on the PC, under that chat and in its workspace (Studio,
 /// which links the chat's folder), as one made on the PC is, whatever order its rows come in: the parent's op folded
 /// first, or after it (a side thread renamed once a reply was made under it, so its newest op is the newer). Through a
-/// rebuild too, and on a third computer that takes the Mac's ops before the PC's: the same parents, each in its parent's
-/// workspace. Control: under a chat in Personal it is in Personal, and a chat the Mac starts is in Personal.
+/// rebuild too, and on a third computer that takes the Mac's ops before the PC's: the same parents. Control: under a
+/// chat in Personal it is in Personal, and a chat the Mac starts is in Personal.
 #[test]
 fn a_side_thread_from_another_computer_is_in_its_chats_workspace_in_any_order() {
     use crate::workspaces::LinkKind;
@@ -353,7 +353,6 @@ fn a_side_thread_from_another_computer_is_in_its_chats_workspace_in_any_order() 
     assert_eq!(got(&pc), want, "after a rebuild");
     assert_eq!(chat, titled(&pc, "Site"));
 
-    let ws = |t: &str| third.thread_workspace(titled(&third, t)).unwrap().unwrap();
     let parents: Vec<_> = tree(&third, &titles)
         .into_iter()
         .map(|(_, p, _)| p)
@@ -363,11 +362,8 @@ fn a_side_thread_from_another_computer_is_in_its_chats_workspace_in_any_order() 
         parents, want_parents,
         "the third computer: the same parents"
     );
-    for (t, parent) in titles.iter().zip(&want_parents) {
-        if let Some(p) = parent {
-            assert_eq!(ws(t), ws(p), "the third computer: {t} in {p}'s workspace");
-        }
-    }
+    // There every chat is a copy in Personal; the same late heal placing into Studio is
+    // `a_side_thread_put_in_a_workspace_by_hand_keeps_it_when_its_chat_comes`.
 }
 
 /// A side thread that came before its chat and was put in a workspace by hand keeps it when its chat comes and it is
@@ -459,6 +455,57 @@ fn a_chat_deleted_here_is_not_brought_back_by_a_side_thread_made_under_it() {
         assert_eq!(tree(mac, &["Side"])[0].1, None, "mac {k}: under no thread");
     }
     assert_eq!(titled(&macs[0], "Side"), gone[0], "mac 0: its number again");
+}
+
+/// A rename by sync is no placement. On the Mac, chat Site is in Studio with its coding side thread Kept, and chat Plan
+/// is in Studio with side thread Aside put in Personal by hand. The Mac deletes Site: Kept stays, detached, in Studio.
+/// The PC then renames both side threads: Site does not come back, Kept stays in Studio with no parent, and Aside stays
+/// in Personal under Plan. The same after a fold of the whole log.
+#[test]
+fn a_rename_by_sync_brings_back_no_deleted_chat_and_moves_no_thread() {
+    let pc = Store::memory_db().unwrap();
+    let mac = Store::memory_db().unwrap();
+    let site = pc.create_thread("Site", "claude", None).unwrap();
+    let plan = pc.create_thread("Plan", "claude", None).unwrap();
+    sync(&pc, &mac);
+    let studio = mac.create_workspace("Studio", "me").unwrap().id;
+    let personal = mac.personal_workspace().unwrap();
+    for t in ["Site", "Plan"] {
+        mac.set_thread_workspace(titled(&mac, t), &studio).unwrap();
+    }
+    let kept = pc.create_thread("Kept", "claude", Some(site)).unwrap();
+    let aside = pc.create_thread("Aside", "claude", Some(plan)).unwrap();
+    sync(&pc, &mac);
+    let (kept_m, aside_m) = (titled(&mac, "Kept"), titled(&mac, "Aside"));
+    mac.set_thread_workspace(aside_m, &personal).unwrap();
+    mac.conn
+        .execute(
+            "UPDATE threads SET worktree='/wt/kept' WHERE id=?1",
+            [kept_m],
+        )
+        .unwrap();
+    assert!(mac.discard_thread(titled(&mac, "Site")).unwrap());
+    let count = thread_count(&mac);
+    // The Mac's own change (Kept detached) reaches the PC first, so the renames are the newest ops.
+    sync(&mac, &pc);
+    pc.rename_thread(kept, "Kept, renamed").unwrap();
+    pc.rename_thread(aside, "Aside, renamed").unwrap();
+    sync(&pc, &mac);
+    let want = [
+        ("Kept, renamed".into(), None, studio),
+        ("Aside, renamed".into(), Some("Plan".into()), personal),
+    ];
+    let titles = ["Kept, renamed", "Aside, renamed"];
+    assert_eq!(thread_count(&mac), count, "Site does not come back");
+    assert_eq!(tree(&mac, &titles), want);
+    assert_eq!(
+        [titled(&mac, titles[0]), titled(&mac, titles[1])],
+        [kept_m, aside_m]
+    );
+    // A fold of the whole log makes every thread it holds again, Site's newest op included: still not Site.
+    super::rebuild(&mac.conn).unwrap();
+    assert_eq!(thread_count(&mac), count, "nor after a rebuild");
+    assert_eq!(tree(&mac, &titles), want, "after a rebuild");
 }
 
 /// A plain copy of a DM folds into the Pilot's DM with the side threads made under it: there they are under the DM, and
