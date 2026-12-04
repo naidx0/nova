@@ -268,6 +268,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-peer/src/wire.rs` | the wire: a signed envelope around one frame |
 | `crates/seq-peer/src/workspace.rs` | keeping a shared project's branches honest: each machine publishes its checkout's state |
 | `crates/seq-peer/src/ws.rs` | WebSocket client transport to a seq-relay (feature ws, wss with feature tls) |
+| `crates/seq-peer/src/ws_invite.rs` | inviting a friend to a shared workspace: the signed invite, answer and close frames between friends' machines, and how a workspace team is told from a team |
 
 ## crates/seq-providers/src: modules
 

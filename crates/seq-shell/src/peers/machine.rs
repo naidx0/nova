@@ -3154,6 +3154,10 @@ impl Machine {
                     }
                     self.emit("devices://changed", json!({}));
                 }
+                // Workspace invites are not taken on this machine yet.
+                SocialEvent::WsInvite { .. }
+                | SocialEvent::WsAnswer { .. }
+                | SocialEvent::WsClosed { .. } => {}
                 SocialEvent::Dropped { .. } => {}
             }
         }
