@@ -273,7 +273,9 @@ async fn a_send_asks_in_every_mode_seat_and_door_but_full_autonomy() {
 
 /// A call whose row is gone (unknown id, deleted mid-run) is a send: it asks in attended Auto with every rule but the
 /// send one saved, and a forged scope does not change that. (Changed contract: Skip, full autonomy, runs a send, so
-/// Auto is where it shows; and the person's own send rule answers a send, so it is left out here.)
+/// Auto is where it shows; and the person's own send rule answers a send, so it is left out here.) Its card names the
+/// connector by its id: with no row there is no stored name, and the name the asker sent is not read (changed
+/// contract: it used to show the asker's "Gmail").
 #[tokio::test]
 async fn a_call_with_no_row_asks_as_a_send_in_auto() {
     for id in [GMAIL, "c-unknown", ""] {
@@ -285,7 +287,7 @@ async fn a_call_with_no_row_asks_as_a_send_in_auto() {
             let o = judge(&hub, &mut asks, door, "r", read, Decision::Allow).await;
             assert_eq!(
                 o,
-                Out::Asked("read_email in Gmail (send)".into()),
+                Out::Asked(format!("read_email in {id} (send)")),
                 "{id:?} {door:?}"
             );
         }

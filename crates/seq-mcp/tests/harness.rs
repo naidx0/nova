@@ -3841,7 +3841,9 @@ async fn local_approve_drops_a_connector_calls_claimed_scope() {
         "{a}"
     );
     assert_eq!(a["arguments"]["to"], "x", "{a}");
-    assert_eq!(seen[0].label, "send_email in Gmail (send)");
+    // This harness keeps no row, so the card names the connector by its id, never the name the asker sent (changed
+    // contract: it used to show the asker's "Gmail").
+    assert_eq!(seen[0].label, "send_email in c-gmail (send)");
     assert_eq!(seen[1].input, other);
 }
 
