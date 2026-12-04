@@ -355,14 +355,27 @@ impl Store {
     }
 
     /// Delete a workspace (its manager only): its links, members, invitations and any old join-link rows go, and its
-    /// threads go back to Personal.
+    /// threads are placed again without it ([`placed`]): a side or reply thread goes to its chat's workspace, a thread
+    /// whose folder another workspace links to that one, and the rest to Personal.
     pub fn delete_workspace(&self, ws: &str, by: &str) -> R<()> {
         self.not_personal(ws, "deleted")?;
         self.ws_manager(ws, by)?;
         let tx = self.conn.unchecked_transaction()?;
+        // Its folder links go first; then each tree of its threads from the top, a parent before what is under it.
+        tx.execute("DELETE FROM workspace_projects WHERE workspace=?1", [ws])?;
+        let tops: Vec<i64> = tx
+            .prepare(
+                "SELECT t.id FROM threads t WHERE t.workspace=?1
+                 AND NOT EXISTS(SELECT 1 FROM threads up WHERE up.id=t.parent_id AND up.workspace=?1)",
+            )?
+            .query_map([ws], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for t in tops {
+            place_again(&tx, t)?;
+        }
         for sql in [
+            // A ring of threads each under another, with no top (no product makes one).
             "UPDATE threads SET workspace=(SELECT id FROM workspaces WHERE personal=1) WHERE workspace=?1",
-            "DELETE FROM workspace_projects WHERE workspace=?1",
             "DELETE FROM workspace_repos WHERE workspace=?1",
             "DELETE FROM workspace_links WHERE workspace=?1 OR other=?1",
             "DELETE FROM project_members WHERE project='workspace:'||?1",
@@ -608,6 +621,46 @@ mod tests {
             ws, personal,
             "the deleted workspace's thread goes back to Personal"
         );
+    }
+
+    /// Deleting a workspace places each of its threads by the rule again, without it: a side thread in Lab because Lab
+    /// linked its folder goes to its chat's workspace (Studio), and the reply under it follows; a thread whose folder Team
+    /// links too goes to Team. Control: Lab's own chat goes to Personal, and its side thread with it.
+    #[test]
+    fn a_deleted_workspaces_threads_fall_back_as_the_placement_rule_says() {
+        let s = Store::memory_db().unwrap();
+        let studio = s.create_workspace("Studio", "me").unwrap().id;
+        let lab = s.create_workspace("Lab", "me").unwrap().id;
+        let team = s.create_workspace("Team", "me").unwrap().id;
+        s.workspace_link(&lab, "me", LinkKind::Project, "/lab")
+            .unwrap();
+        s.workspace_link(&lab, "me", LinkKind::Project, "/shared")
+            .unwrap();
+        s.workspace_link(&team, "me", LinkKind::Project, "/shared")
+            .unwrap();
+        let chat = s.create_thread("planning", "claude", None).unwrap();
+        s.set_thread_workspace(chat, &studio).unwrap();
+        let under = |parent, folder: Option<&str>| {
+            s.create_thread_as("t", "claude", parent, "chat", folder)
+                .unwrap()
+        };
+        let side = under(Some(chat), Some("/lab"));
+        let reply = under(Some(side), None);
+        let shared = under(None, Some("/shared"));
+        let own = under(None, Some("/lab"));
+        let own_side = under(Some(own), None);
+        let ws = |t| s.thread_workspace(t).unwrap().unwrap();
+        for t in [side, reply, shared, own, own_side] {
+            assert_eq!(ws(t), lab, "thread {t} starts in Lab");
+        }
+        s.delete_workspace(&lab, "me").unwrap();
+        let personal = s.personal_workspace().unwrap();
+        assert_eq!(ws(side), studio, "the side thread: its chat's");
+        assert_eq!(ws(reply), studio, "the reply under it follows");
+        assert_eq!(ws(shared), team, "a folder Team links too");
+        assert_eq!(ws(own), personal, "control: Lab's own chat");
+        assert_eq!(ws(own_side), personal, "and its side thread with it");
+        assert_eq!(ws(chat), studio, "the chat stays");
     }
 
     /// A store as schema 40 left it: no Personal, no `threads.workspace`, no `workspaces.personal`.
