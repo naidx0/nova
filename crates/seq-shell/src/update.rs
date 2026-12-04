@@ -1869,28 +1869,47 @@ mod tests {
         );
     }
 
-    /// A tree where a download leaves one, `updates/<version>/t` under `data`, holding the build "new" in `layout`
-    /// ("bundle" on a Mac, "files" anywhere).
-    fn staged_tree(data: &Path, layout: &str, version: &str) -> PathBuf {
-        let tree = updates_dir(data).join(version).join("t");
-        let bundle = layout == "bundle";
-        let bin = if bundle {
-            tree.join(APP_BUNDLE).join("Contents/MacOS")
+    /// A tree under `data` as a download leaves it, for the build "new" in `layout` ("bundle" on a Mac, "files"
+    /// anywhere) at `version`: its archive, the manifest naming it signed by `key`, and the archive unpacked.
+    fn signed_tree(
+        d: &Path,
+        data: &Path,
+        layout: &str,
+        version: &str,
+        key: &SigningKey,
+    ) -> PathBuf {
+        let a = if cfg!(target_os = "macos") && layout == "files" {
+            let (root, a) = (d.join("files-new"), d.join("files-new.zip"));
+            std::fs::create_dir_all(&root).unwrap();
+            put(&root.join("sequence"), "app new");
+            put(&root.join("seqd"), "seqd new");
+            let _ = std::fs::remove_file(&a);
+            let st = std::process::Command::new("ditto")
+                .args(["-c", "-k"])
+                .arg(&root)
+                .arg(&a)
+                .status();
+            assert!(st.unwrap().success());
+            a
         } else {
-            tree.clone()
+            zip(d, "new")
         };
-        std::fs::create_dir_all(&bin).unwrap();
-        let name = |s: &str| if bundle { s.to_string() } else { exe_name(s) };
-        put(&bin.join(name("sequence")), "app new");
-        put(&bin.join(name("seqd")), "seqd new");
+        let m = unsigned(d, version, &a, &sha(&read(&a)));
+        let tree = updates_dir(data).join(version).join("t");
+        std::fs::create_dir_all(&tree).unwrap();
+        std::fs::copy(&a, tree.join(ARCHIVE)).unwrap();
+        std::fs::copy(&m, tree.join(MANIFEST)).unwrap();
+        put(&tree.join(SIGNATURE), sign(key, &read(&m)));
+        unpack(&tree.join(ARCHIVE), &tree).unwrap();
         tree
     }
 
     /// An install of `layout` under `d` ("bundle" on a Mac, "files" anywhere) running "old", and "new" staged.
     fn staged_install(d: &Path, layout: &str) -> (PathBuf, PathBuf, PathBuf) {
         let _ = std::fs::remove_dir_all(d);
+        std::fs::create_dir_all(d).unwrap();
         let (data, install) = (d.join("data"), d.join("install"));
-        let new = staged_tree(&data, layout, "9.0.0");
+        let new = signed_tree(d, &data, layout, "9.0.0", &test_key());
         let exe = if layout == "bundle" {
             build(&install, "old")
                 .join(APP_BUNDLE)
@@ -2262,7 +2281,7 @@ mod tests {
     fn a_windows_update_swaps_the_app_and_seqd_and_keeps_both_old_ones() {
         let d = tmp("files");
         let data = d.join("data");
-        let new = staged_tree(&data, "files", "9.0.0");
+        let new = signed_tree(&d, &data, "files", "9.0.0", &test_key());
         let install = d.join("Programs").join("SequenceNova");
         std::fs::create_dir_all(&install).unwrap();
         // The running exe keeps whatever name it was installed under.
@@ -2650,7 +2669,7 @@ mod tests {
             (Ok(Applied::Nothing), false, b"app old".to_vec()),
             "the old one-line form"
         );
-        let tree = staged_tree(&data, "files", "9.0.0");
+        let tree = signed_tree(&d, &data, "files", "9.0.0", &test_key());
         mark_pending(&data, &tree, "9.0.0", &key_hex(&test_key())).unwrap();
         assert_eq!(
             apply(&data, &exe),
