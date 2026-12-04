@@ -54,6 +54,7 @@ is, and each runs the command beside it:
 | formal | Linux | `TLA2TOOLS=<tla2tools.jar> node scripts/formal-check.mjs` (TLA+ and Lean) |
 | rust | Linux, in three parts | `cargo nextest run --workspace --locked` |
 | rust-macos | macOS | the root workspace on macOS: `cargo nextest run --workspace --locked`, its `MACOS_TESTS` (the tests that need a browser or the keyring, run on macOS alone) with `SEQUENCE_TEST_OS_KEYRING=1`, then the lint job's `cargo clippy` |
+| rust-windows | Windows | the root workspace on Windows: `cargo nextest run --workspace --locked --no-run` (its tests built), then the lint job's `cargo clippy`. `windows-tests.yml` runs the tests (all but `MACOS_TESTS`) without blocking: 17 are red on the runner and being fixed |
 | macos | macOS | `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run` (builds the app and the tests), `python3 native/tools/bundle_macos_test.py`, then `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace` |
 | windows | Windows | `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run` (builds the app and the tests; runs none) |
 | native-clippy | Windows | `cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings` (the native app's lint, on its Windows code paths) |
@@ -66,7 +67,9 @@ the bundle test), `windows` (the app and its tests built) and `native-clippy` (t
 `rust-macos` runs only for a change to the root workspace's macOS-only code, since macOS runners are the scarce ones: a
 source of a root crate that names a macOS cfg (`target_os = "macos"`) or a module declared under one, a manifest, lock
 file, build script, workflow or vendored crate, or the modules its `MACOS_TESTS` filter runs. An app source a root test
-reads as text (seq-guards) is data to it, not macOS code. `scripts/ci-changes.mjs` derives these lists from the
+reads as text (seq-guards) is data to it, not macOS code. `rust-windows` runs by the same rules for the root workspace's Windows-only code: a cfg naming
+Windows (`cfg(windows)`, `target_os = "windows"`), a module declared under one, the build's own files, or a file named for
+Windows (a `.rc` resource, a manifest). `scripts/ci-changes.mjs` derives these lists from the
 tree, and `checks` still has to be green. `site`, `fidelity` and `formal` run only for a change that reaches their folders
 (`site/` and `site-nova/`, `tools/fidelity/`, `docs/formal/` and `scripts/formal-check.mjs`), the files their sources
 name (the brand book, for the site), a workflow or a script a workflow runs. `formal` also runs for a change to a state

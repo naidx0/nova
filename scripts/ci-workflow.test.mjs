@@ -275,6 +275,20 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.match(run("rust-macos"), /cargo nextest run --workspace --locked --no-run/, "the whole root workspace is built");
   assert.match(run("rust-macos"), /cargo nextest run --workspace --locked --no-fail-fast -E "not \(\$MACOS_TESTS\)"/, "every other root test runs on macOS too");
   assert.ok(run("rust-macos").includes(run("lint").match(/cargo clippy [^\n]*/)[0]), "the lint job's clippy, on macOS");
+  // And on Windows, as the PC's local gate did: the root tests built and the lint here, and the tests (every one but the
+  // macOS ones) in windows-tests.yml, which shows their reds without blocking until they are fixed.
+  assert.match(runner("rust-windows"), /windows/);
+  assert.match(run("rust-windows"), /cargo nextest run --workspace --locked --no-run/);
+  assert.ok(run("rust-windows").includes(run("lint").match(/cargo clippy [^\n]*/)[0]), "the lint job's clippy, on Windows");
+  const rwt = wt.jobs["rust-windows-tests"];
+  assert.match(rwt["runs-on"], /windows/);
+  assert.equal(rwt.if, "needs.changes.outputs.windows-root == 'true'", "the Windows root tests run on the Windows root job's answer");
+  const rwtTests = rwt.steps.find((st) => /cargo nextest run --workspace --locked --no-fail-fast -E "not \(\$MACOS_TESTS\)"/.test(st.run ?? ""));
+  assert.ok(rwtTests, "windows-tests runs every root test but the macOS ones");
+  assert.equal(rwtTests.shell, "bash", "the filter is read by bash, not PowerShell");
+  for (const st of rwt.steps) if (st["continue-on-error"]) assert.equal(st, rwtTests, `rust-windows-tests: only the tests may continue on error: "${st.name}"`);
+  assert.equal(wt.jobs.changes.outputs["windows-root"], "${{ steps.reach.outputs.windows-root }}", "windows-tests has the answer");
+  assert.equal(wt.env.MACOS_TESTS, doc.env.MACOS_TESTS, "windows-tests leaves out the same macOS tests as ci.yml");
   // A red test run still lets the others report: each step after the first test run runs once the build passed.
   const after = job("rust-macos").steps.filter((s) => /cargo (nextest run|clippy)/.test(s.run ?? "") && s.id !== "build").slice(1);
   assert.equal(after.length, 2, "the keyring tests and clippy");
@@ -347,7 +361,8 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   // on Windows before 7 of tests, and a job cut off there fails the pull request for a cache it could not have. They
   // keep 35 until a pull request has been seen to restore main's target; then they go to 15.
   // rust-macos builds, tests and lints the whole root workspace, cold when main's target is not cached: 30.
-  const slow = { "native-clippy": 35, macos: 35, windows: 35, "windows-tests": 35, "rust-macos": 30 };
+  // rust-windows: the same on a Windows runner, which built the native app for 20 minutes cold: 35.
+  const slow = { "native-clippy": 35, macos: 35, windows: 35, "windows-tests": 35, "rust-macos": 30, "rust-windows": 35, "rust-windows-tests": 35 };
   // Both workflows that build on a pull request are held to the same cache rules: ci.yml and windows-tests.yml.
   const built = [...Object.entries(doc.jobs), ...Object.entries(wt.jobs).filter(([j]) => j !== "changes")];
   for (const [j, d] of built) {
@@ -357,7 +372,7 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   // The cached target dirs. Only main saves one, and only after its build finished; a pull request restores main's and
   // never saves. The repository's caches are capped at 10 GB: with a gigabyte saved per pull request GitHub evicted
   // main's newest macOS target, and every pull request built cold (19 minutes) until its job was cut off.
-  for (const j of ["rust", "rust-macos", "macos", "windows"]) {
+  for (const j of ["rust", "rust-macos", "rust-windows", "macos", "windows"]) {
     const st = job(j).steps;
     const build = st.find((s) => s.id === "build");
     assert.match(build.run, /--no-run/, `${j}: the build step builds the tests`);
@@ -367,7 +382,7 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   }
   // No step of a pull request's run saves any cache: the registry caches rust-cache keeps are main's to save too.
   for (const [j, st] of built.flatMap(([j, d]) => d.steps.map((st) => [j, st]))) {
-    if (/Swatinem\/rust-cache@/.test(st.uses ?? "")) assert.equal(st.with["save-if"], ["windows-tests", "native-clippy"].includes(j) ? false : "${{ github.ref == 'refs/heads/main' }}", `${j}: rust-cache saves on main only, and windows-tests never`);
+    if (/Swatinem\/rust-cache@/.test(st.uses ?? "")) assert.equal(st.with["save-if"], ["windows-tests", "rust-windows-tests", "native-clippy"].includes(j) ? false : "${{ github.ref == 'refs/heads/main' }}", `${j}: rust-cache saves on main only, and windows-tests never`);
     if (/actions\/cache@/.test(st.uses ?? "")) assert.fail(`${j}: actions/cache saves on every ref; use cache/restore and a main-only cache/save`);
     if (/actions\/cache\/save@/.test(st.uses ?? "")) assert.match(st.if, /github\.ref == 'refs\/heads\/main'/, `${j}: only main saves`);
   }
@@ -404,11 +419,14 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   // and `checks` takes a skip as a pass only on that job's word (scripts/ci-changes.test.mjs).
   const answer = Object.fromEntries(others.flatMap((j) => {
     if (run(j).includes(`--manifest-path ${TARGETS.native.manifest}`)) return [[j, "native"]];
-    if (/macos/.test(runner(j)) && /cargo nextest run --workspace --locked/.test(run(j)) && !run(j).includes("--manifest-path")) return [[j, "desktop"]];
+    if (/cargo nextest run --workspace --locked/.test(run(j)) && !run(j).includes("--manifest-path")) {
+      if (/macos/.test(runner(j))) return [[j, "desktop"]];
+      if (/windows/.test(runner(j))) return [[j, "windows-root"]];
+    }
     if (TARGETS[j]?.dirs) return [[j, j]];
     return [];
   }));
-  assert.deepEqual(answer, { "rust-macos": "desktop", "native-clippy": "native", macos: "native", windows: "native", site: "site", fidelity: "fidelity", formal: "formal" });
+  assert.deepEqual(answer, { "rust-macos": "desktop", "rust-windows": "windows-root", "native-clippy": "native", macos: "native", windows: "native", site: "site", fidelity: "fidelity", formal: "formal" });
   for (const t of ["site", "fidelity", "formal"]) for (const d of TARGETS[t].dirs) assert.ok(run(t).includes(d), `the ${t} job runs what ${d} holds`);
   // Each runs the command the local gate ran (verify.mjs), and every download is checked against its sha256 before use.
   assert.match(run("site"), /npm ci --prefix site[\s\S]*npm run build --prefix site[\s\S]*files="\$\(ls site\/tests\/\*\.test\.mjs \| grep -v '\/browser\\\.test\\\.mjs\$'\)"[\s\S]*node --test --test-reporter=tap --test-skip-pattern='\^every colour in the source is one the book names\$' \$files site-nova\/tests\/\*\.test\.mjs/);
@@ -448,7 +466,7 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.match(wt.concurrency.group, /github\.ref/);
   assert.notEqual(wt.concurrency.group, doc.concurrency.group, "its own group: a shared one would cancel ci.yml's run");
   assert.deepEqual(wt.jobs.changes, doc.jobs.changes, "the same changes job as ci.yml");
-  assert.deepEqual(Object.keys(wt.jobs).sort(), ["changes", "windows-tests"]);
+  assert.deepEqual(Object.keys(wt.jobs).sort(), ["changes", "rust-windows-tests", "windows-tests"]);
   assert.equal(wt.jobs["windows-tests"].if, "needs.changes.outputs.native == 'true'");
   assert.deepEqual([wt.jobs["windows-tests"].needs].flat(), ["changes"]);
   assert.ok(Number(wt.jobs["windows-tests"]["timeout-minutes"]) <= 35);

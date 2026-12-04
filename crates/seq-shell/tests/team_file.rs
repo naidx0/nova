@@ -271,6 +271,7 @@ fn a_team_file_named_in_capitals_is_named_for_the_team() {
 #[test]
 fn a_path_that_is_not_a_regular_file_is_not_a_team_file() {
     let dir = Folder::new("not-a-file");
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut paths = vec![dir.0.clone()];
     #[cfg(unix)]
     paths.push(fifo(&dir, "pipe.nova-team.json"));

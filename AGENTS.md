@@ -36,7 +36,7 @@ its jobs runs; run the same lines locally before you push.
 ```
 sh scripts/setup-dev.sh                                               # once per checkout
 cargo fmt --all -- --check                                            # ci: lint
-cargo clippy --workspace --all-targets --locked -- -D warnings        # ci: lint; and rust-macos (macOS)
+cargo clippy --workspace --all-targets --locked -- -D warnings        # ci: lint; and rust-macos, rust-windows
 node --test 'scripts/*.test.mjs'                                      # ci: scripts (Python with pyyaml and pillow)
 npm ci --prefix site && npm run build --prefix site                   # ci: site, then node --test site/tests site-nova/tests
 python -m pytest tools/fidelity/tests -q                              # ci: fidelity
