@@ -289,6 +289,9 @@ def init():
         out(line)
 # Like the real CLI with --input-format stream-json: init only appears once the first stdin line
 # (a user turn or a control_request) arrives. --lazy-init selects that; the default is eager.
+# FAKE_LAUNCHES: a line per session started, so a test counts the launches.
+if os.environ.get("FAKE_LAUNCHES"):
+    with open(os.environ["FAKE_LAUNCHES"], "a") as f: f.write(f"{os.getpid()}\n")
 if "--lazy-init" not in a: init()
 
 def mcp_delegate(agent, prompt, extra=None):

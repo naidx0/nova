@@ -334,7 +334,19 @@ fn brief_json(
     brief: &str,
     env: &[(&str, &str)],
 ) -> serde_json::Value {
-    let d = Dir::new(tag);
+    brief_json_in(&Dir::new(tag), agent, fake, brief, &[], env)
+}
+
+/// [`brief_json`] in the folder `d`, with `extra` arguments.
+fn brief_json_in(
+    d: &Dir,
+    agent: &str,
+    fake: &str,
+    brief: &str,
+    extra: &[&str],
+    env: &[(&str, &str)],
+) -> serde_json::Value {
+    let tag = d.0.display();
     let file = d.0.join("goal.md");
     std::fs::write(&file, brief).unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_seqd"));
@@ -346,7 +358,8 @@ fn brief_json(
         .arg(&file)
         .args(["--project", d.0.to_str().unwrap()])
         .args(["--agent", agent, "--program", &exe(fake)])
-        .args(["--report", d.0.join("out.md").to_str().unwrap(), "--json"]);
+        .args(["--report", d.0.join("out.md").to_str().unwrap(), "--json"])
+        .args(extra);
     for (k, v) in env {
         cmd.env(k, v);
     }
@@ -1145,8 +1158,8 @@ fn the_report_names_the_agents_own_connectors() {
     assert_eq!(own[1]["waited_sign_in"], false, "{json}");
 }
 
-/// Folder `dir` linked to a new workspace on Auto in the store at `db`, by the path a run there is known by.
-fn workspace_on_auto(db: &Path, dir: &Path) {
+/// Folder `dir` linked to a new workspace on Auto in the store at `db`, by the path a run there is known by: its id.
+fn workspace_on_auto(db: &Path, dir: &Path) -> String {
     let s = Store::open(db).unwrap();
     let ws = s.create_workspace("Studio", "me").unwrap().id;
     let folder = plain(std::fs::canonicalize(dir).unwrap());
@@ -1162,6 +1175,7 @@ fn workspace_on_auto(db: &Path, dir: &Path) {
         &serde_json::json!({ "permission": "act_then_tell" }),
     )
     .unwrap();
+    ws
 }
 
 /// A brief in a folder of a workspace on Auto runs on Auto although it was started on Skip: its `git fetch` waits for the
@@ -1185,5 +1199,100 @@ fn a_brief_in_a_workspace_on_auto_runs_on_auto_whatever_mode_it_was_started_in()
         let md = std::fs::read_to_string(report).unwrap();
         assert_eq!(md.contains("tool deny"), auto, "{tag}: {md}");
         assert_eq!(md.contains("tool allow"), !auto, "{tag}: {md}");
+    }
+}
+
+/// A brief opens its provider in the mode its run is held at, the lead and every helper alike. In a folder of a
+/// workspace on Auto, a brief started on Skip opens Codex on its asking policy: its `git fetch` is asked, and refused
+/// when nobody answers. The Codex fake asks nothing only when its policy says never, as the real CLI does. Control: in a
+/// folder of no workspace the run is held at Skip, and Codex runs the command unasked.
+#[test]
+fn a_brief_opens_its_lead_and_helpers_in_the_mode_its_run_is_held_at() {
+    let codex = format!("codex={}", exe("fake-codex"));
+    let obey = [("FAKE_CODEX_POLICY", "obey")];
+    for (tag, held) in [("open-ws-auto", true), ("open-ws-none", false)] {
+        let want = if held {
+            "decision=decline"
+        } else {
+            "decision=unasked"
+        };
+        // The lead is Codex; then a Claude lead whose "delegate" starts a Codex helper that asks to run `git fetch`.
+        for (who, agent, fake, brief) in [
+            (
+                "lead",
+                "codex",
+                "fake-codex",
+                "# Goal\nFetch first, approve it.\n",
+            ),
+            (
+                "helper",
+                "claude",
+                "fake-claude",
+                "Split the work: delegate it.\n",
+            ),
+        ] {
+            let d = Dir::new(&format!("{tag}-{who}"));
+            if held {
+                workspace_on_auto(&d.0.join("seq.db"), &d.0);
+            }
+            let args = [
+                "--mode",
+                "skip",
+                "--hold-minutes",
+                "0.01",
+                "--program-for",
+                &codex,
+            ];
+            let json = brief_json_in(&d, agent, fake, brief, &args, &obey);
+            let reply = json["reply"].as_str().unwrap_or_default();
+            assert!(reply.contains(want), "{tag}: the {who}: {json}");
+        }
+    }
+}
+
+/// A brief whose lead its folder's workspace bars ends before the lead starts: Claude is never launched, and the brief
+/// says why. Control: with Claude on the workspace's list the lead starts once.
+#[test]
+fn a_brief_never_starts_a_lead_its_workspace_bars() {
+    for (tag, listed) in [("lead-barred", "codex"), ("lead-listed", "claude")] {
+        let d = Dir::new(tag);
+        let db = d.0.join("seq.db");
+        let ws = workspace_on_auto(&db, &d.0);
+        let policy = sequence_core::workspace_policy::WorkspacePolicy {
+            allowed_agents: Some(vec![listed.into()]),
+            ..Default::default()
+        };
+        Store::open(&db)
+            .unwrap()
+            .set_workspace_policy(&ws, "me", &policy)
+            .unwrap();
+        let brief = d.0.join("goal.md");
+        std::fs::write(&brief, "Say hello.\n").unwrap();
+        let launches = d.home().join("launches");
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_seqd"));
+        hide_console(&mut cmd);
+        let out = cmd
+            .env("SEQUENCE_DB", &db)
+            .env("HOME", d.home())
+            .env("USERPROFILE", d.home())
+            .env("FAKE_LAUNCHES", &launches)
+            .arg("brief")
+            .arg(&brief)
+            .args(["--project", d.0.to_str().unwrap()])
+            .args(["--agent", "claude", "--program", &exe("fake-claude")])
+            .args(["--report", d.0.join("out.md").to_str().unwrap()])
+            .args(["--hold-minutes", "0.01"])
+            .output()
+            .unwrap();
+        let started = std::fs::read_to_string(&launches).map_or(0, |s| s.lines().count());
+        let err = String::from_utf8_lossy(&out.stderr);
+        let barred = listed != "claude";
+        assert_eq!(
+            (out.status.success(), started),
+            (!barred, usize::from(!barred)),
+            "{tag}: {err}"
+        );
+        let why = sequence_core::refusal::Refusal::agent("claude").message();
+        assert_eq!(err.contains(&why), barred, "{tag}: {err}");
     }
 }
