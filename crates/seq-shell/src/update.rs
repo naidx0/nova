@@ -980,6 +980,12 @@ fn remove_any(p: &Path) {
     }
 }
 
+/// Where a test stops the process: before each step of a swap that touches the disk.
+fn swap_step() {
+    #[cfg(test)]
+    tests::swap_step();
+}
+
 /// Puts each `(new, target)` in place, moving what was there to `<target>.old`; on a failure every step taken is undone.
 fn swap(pairs: &[(PathBuf, PathBuf)]) -> R<()> {
     for (_, target) in pairs {
@@ -994,12 +1000,14 @@ fn swap(pairs: &[(PathBuf, PathBuf)]) -> R<()> {
     for (new, target) in pairs {
         let old = old_of(target);
         let had = target.exists();
+        swap_step();
         let step = (if had {
             std::fs::rename(target, &old)
         } else {
             Ok(())
         })
         .and_then(|_| {
+            swap_step();
             move_path(new, target).inspect_err(|_| {
                 if had {
                     let _ = std::fs::rename(&old, target);
@@ -1180,6 +1188,30 @@ mod tests {
     pub(super) fn between() {
         if let Some(f) = BETWEEN.with(|b| b.borrow_mut().take()) {
             f()
+        }
+    }
+    thread_local!(static STOP: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) });
+    /// The process stops (a panic the test catches) at the `k`th step of a swap, counting from 0.
+    pub(super) fn swap_step() {
+        STOP.with(|s| match s.get() {
+            Some(0) => {
+                s.set(None);
+                std::panic::panic_any(Stopped);
+            }
+            Some(k) => s.set(Some(k - 1)),
+            None => {}
+        })
+    }
+    struct Stopped;
+    /// `apply` with the process stopped at swap step `k`: `None` when it stopped there.
+    fn apply_stopped_at(k: usize, data: &Path, exe: &Path) -> Option<R<Applied>> {
+        STOP.with(|s| s.set(Some(k)));
+        let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| apply(data, exe)));
+        STOP.with(|s| s.set(None));
+        match got {
+            Ok(a) => Some(a),
+            Err(p) if p.is::<Stopped>() => None,
+            Err(p) => std::panic::resume_unwind(p),
         }
     }
     type Hooks = Vec<(&'static str, Box<dyn FnOnce()>)>;
@@ -1575,6 +1607,75 @@ mod tests {
             !old_of(&installed).exists(),
             "the new app's start removes the old one"
         );
+    }
+
+    /// An install of `layout` under `d` ("bundle" on a Mac, "files" anywhere) running "old", and "new" staged.
+    fn staged_install(d: &Path, layout: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let _ = std::fs::remove_dir_all(d);
+        let (data, install) = (d.join("data"), d.join("install"));
+        let new = if layout == "bundle" {
+            build(&d.join("staged"), "new")
+        } else {
+            let new = d.join("staged");
+            std::fs::create_dir_all(&new).unwrap();
+            put(&new.join(exe_name("sequence")), "app new");
+            put(&new.join(exe_name("seqd")), "seqd new");
+            new
+        };
+        let exe = if layout == "bundle" {
+            build(&install, "old")
+                .join(APP_BUNDLE)
+                .join("Contents/MacOS/sequence")
+        } else {
+            std::fs::create_dir_all(&install).unwrap();
+            put(&install.join(exe_name("seqd")), "seqd old");
+            put(&install.join(exe_name("sequence")), "app old");
+            install.join(exe_name("sequence"))
+        };
+        mark_pending(&data, &new, "9.0.0", &key_hex(&test_key())).unwrap();
+        (data, exe, new)
+    }
+
+    /// The app and its seqd as they are now: both of one build, or what is wrong.
+    fn installed(exe: &Path) -> Result<&'static str, String> {
+        let seqd = exe.with_file_name(exe_name("seqd"));
+        let (app, d) = (std::fs::read_to_string(exe), std::fs::read_to_string(&seqd));
+        match (app.as_deref(), d.as_deref()) {
+            (Ok("app old"), Ok("seqd old")) => Ok("old"),
+            (Ok("app new"), Ok("seqd new")) => Ok("new"),
+            other => Err(format!("{other:?}")),
+        }
+    }
+
+    /// The process stopped before each step of the swap in turn, then started again: an app that starts, whole.
+    #[test]
+    fn a_swap_stopped_at_any_step_leaves_an_app_that_starts() {
+        let layouts: &[&str] = if cfg!(target_os = "macos") {
+            &["files", "bundle"]
+        } else {
+            &["files"]
+        };
+        for &layout in layouts {
+            let d = tmp(&format!("stop-{layout}"));
+            for k in 0.. {
+                let (data, exe, _) = staged_install(&d, layout);
+                let Some(_) = apply_stopped_at(k, &data, &exe).map(|a| a.unwrap()) else {
+                    // The next start, and the one it hands over to.
+                    let _ = apply(&data, &exe);
+                    let _ = apply(&data, &exe);
+                    let now = installed(&exe);
+                    assert!(now.is_ok(), "{layout}, stopped at step {k}: {now:?}");
+                    continue;
+                };
+                assert_eq!(
+                    installed(&exe),
+                    Ok("new"),
+                    "{layout}: a swap that was not stopped"
+                );
+                assert!(k > 1, "{layout}: the swap has steps to stop at");
+                break;
+            }
+        }
     }
 
     #[test]
