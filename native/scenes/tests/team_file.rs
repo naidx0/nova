@@ -615,3 +615,46 @@ fn a_refused_files_sentence_goes_when_the_person_leaves_the_page(cx: &mut TestAp
     assert!(vcx.debug_bounds("import-team").is_some(), "back on Pilots");
     assert!(vcx.debug_bounds("team-said").is_none(), "the sentence went when the person left");
 }
+
+/// The other way round: a file staged for Import team is never written by Export team, which still asks.
+#[gpui::test]
+fn a_pick_staged_for_import_is_never_written_by_export(cx: &mut TestAppContext) {
+    let api = boot(cx, "team-staged-import");
+    pilot(&api, "Scout");
+    let dir = Folder::new("staged-import");
+    let staged = dir.file("Studio.nova-team.json", three());
+    let before = std::fs::read(&staged).unwrap();
+    let (_nova, vcx) = page(cx, nova_kit::units::WINDOW_W);
+    team_file::stage_pick(team_file::Picked::Import, staged.clone());
+    click(vcx, "export-team");
+    assert!(vcx.did_prompt_for_new_path(), "Export team asks: the staged file is Import's");
+    vcx.simulate_new_path_selection(|_| None);
+    vcx.run_until_parked();
+    assert_eq!(std::fs::read(&staged).unwrap(), before, "the staged file is never written");
+    click(vcx, "import-team");
+    assert!(!vcx.did_prompt_for_paths(), "Import team takes it without asking");
+    assert!(sheet_open(vcx), "and opens its sheet");
+}
+
+/// A long Pilot name and its name in the file, each from the file, stay inside the sheet at the narrowest window and
+/// Large text, wrapping when they must.
+#[gpui::test]
+fn a_long_pilot_name_and_its_file_name_stay_inside_the_sheet(cx: &mut TestAppContext) {
+    let api = boot(cx, "team-long-name");
+    let long = "Wilhelmina Waverley Wainwright W";
+    assert_eq!(long.chars().count(), 32);
+    pilot(&api, long);
+    cx.update(|cx| nova_kit::theme::set_text_size(nova_kit::typeface::TextSize::Large, cx));
+    let dir = Folder::new("long-name");
+    let file = dir.file("Studio.nova-team.json", team(vec![json!({ "name": long, "agent": "claude" })], vec![]));
+    let (_nova, vcx) = page(cx, 720.);
+    import(vcx, &file);
+    assert!(sheet_open(vcx));
+    let said = words(vcx);
+    assert!(said.iter().any(|w| w == &team_file::renamed(long)), "the file's name beside the one it gets: {said:?}");
+    let sheet = vcx.debug_bounds("team-sheet").expect("the sheet");
+    for sel in ["team-pilot-0-name", "team-pilot-0-renamed"] {
+        let b = vcx.debug_bounds(leak(sel.into())).unwrap_or_else(|| panic!("{sel} drawn"));
+        assert!(b.right() <= sheet.right(), "{sel} inside the sheet: {b:?} in {sheet:?}");
+    }
+}
