@@ -337,6 +337,42 @@ fn brief_json(
     brief_json_in(&Dir::new(tag), agent, fake, brief, &[], env)
 }
 
+/// What `cmd` printed and how it ended, waiting at most 120 s (then it is stopped and the test fails).
+fn output_within(cmd: &mut Command) -> Output {
+    use std::io::Read;
+    let mut child = cmd
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let read = |mut r: Box<dyn Read + Send>| {
+        std::thread::spawn(move || {
+            let mut b = vec![];
+            let _ = r.read_to_end(&mut b);
+            b
+        })
+    };
+    let out = read(Box::new(child.stdout.take().unwrap()));
+    let err = read(Box::new(child.stderr.take().unwrap()));
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if std::time::Instant::now() > until {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("seqd brief was still running after 120 s");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    Output {
+        status,
+        stdout: out.join().unwrap(),
+        stderr: err.join().unwrap(),
+    }
+}
+
 /// [`brief_json`] in the folder `d`, with `extra` arguments.
 fn brief_json_in(
     d: &Dir,
@@ -363,7 +399,7 @@ fn brief_json_in(
     for (k, v) in env {
         cmd.env(k, v);
     }
-    let out = cmd.output().unwrap();
+    let out = output_within(&mut cmd);
     serde_json::from_str(String::from_utf8_lossy(&out.stdout).trim()).unwrap_or_else(|e| {
         panic!(
             "{tag}: --json prints the report: {e}: {}{}",
@@ -1271,8 +1307,7 @@ fn a_brief_never_starts_a_lead_its_workspace_bars() {
         let launches = d.home().join("launches");
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_seqd"));
         hide_console(&mut cmd);
-        let out = cmd
-            .env("SEQUENCE_DB", &db)
+        cmd.env("SEQUENCE_DB", &db)
             .env("HOME", d.home())
             .env("USERPROFILE", d.home())
             .env("FAKE_LAUNCHES", &launches)
@@ -1281,9 +1316,8 @@ fn a_brief_never_starts_a_lead_its_workspace_bars() {
             .args(["--project", d.0.to_str().unwrap()])
             .args(["--agent", "claude", "--program", &exe("fake-claude")])
             .args(["--report", d.0.join("out.md").to_str().unwrap()])
-            .args(["--hold-minutes", "0.01"])
-            .output()
-            .unwrap();
+            .args(["--hold-minutes", "0.01"]);
+        let out = output_within(&mut cmd);
         let started = std::fs::read_to_string(&launches).map_or(0, |s| s.lines().count());
         let err = String::from_utf8_lossy(&out.stderr);
         let barred = listed != "claude";

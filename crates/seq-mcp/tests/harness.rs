@@ -3952,6 +3952,16 @@ async fn await_task(
 /// allowed helper starts.
 #[tokio::test]
 async fn a_helper_its_workspace_bars_is_never_opened() {
+    // Every wait below is on a fake CLI's process: the whole test fails after two minutes rather than hang.
+    tokio::time::timeout(
+        std::time::Duration::from_secs(120),
+        a_helper_its_workspace_bars_is_never_opened_within(),
+    )
+    .await
+    .expect("the test ran past two minutes");
+}
+
+async fn a_helper_its_workspace_bars_is_never_opened_within() {
     use sequence_core::workspace_policy::WorkspacePolicy;
     let dir = std::env::temp_dir().join(format!("seq-mcp-barred-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
