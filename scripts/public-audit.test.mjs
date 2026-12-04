@@ -170,6 +170,7 @@ function pushRepo() {
     return r.stdout.trim();
   };
   git("commit", "-qm", "base");
+  git("branch", "-M", "main"); // whatever init.defaultBranch says on this machine
   git("update-ref", "refs/remotes/origin/main", "HEAD");
   const commit = (file, text, msg = `adds ${file}`) => { mkdirSync(path.dirname(path.join(dir, file)), { recursive: true }); writeFileSync(path.join(dir, file), text); git("add", file); git("commit", "-qm", msg); return git("rev-parse", "HEAD"); };
   const push = (lines, env = {}) => {
