@@ -76,7 +76,7 @@ pub struct StepTool {
 
 impl StepTool {
     /// A stored or received identity: one this build cannot read is none, and the step stays.
-    fn read<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Self>, D::Error> {
+    pub(crate) fn read<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Self>, D::Error> {
         Ok(Value::deserialize(d)
             .ok()
             .and_then(|v| serde_json::from_value(v).ok()))

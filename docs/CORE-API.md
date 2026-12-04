@@ -789,6 +789,11 @@ hash. A provider_switch made by failover carries the error that ended the turn i
 stays the page's history. `RunLog::search(query, thread?, kinds, limit)` ranks with FTS5 and falls back to a linear
 scan when the index is missing or broken; search does not rebuild it. `RunLog::rebuild_index()` explicitly replaces the derived index from all thread logs and blob bodies, returning errors without replacing the old index if rebuilding fails. `RunLog::read(thread, from, to)` returns the inclusive seq range. `RunLog::read_recent(thread)` returns the last 20 raw records in sequence order, or fewer when fewer exist; it propagates read errors and does not hydrate blobs. A full context window (`is_context_full_message`,
 not a plan limit) writes `provider_switch` with name `context`; a model or agent change writes one with name `model`.
+A tool_call or tool_result line keeps its step's `tool` (`{server, tool}`, absent before the field). A `dispatch` line
+is this computer sending a connector's call (`id` the stored row, `name` and `tool.tool` the tool, `tool.server` the
+row's server), written by `connector_http` as the call goes out (after its grant and approval, before the send) and by
+nothing else: `runlog::from_event` never makes one, so no streamed, synced or printed event is one. A build that does
+not know a kind skips its line.
 The next fresh vendor session then packs a continue header plus the last turns (`pack_continue_at`) instead of the
 compact digest. The chat UI does not yet draw a continue divider, a run-log lookup chip, or a Memory toggle: kit and
 SPEC have no values for them (mainplane T8). Those three stay TODOs until the kit names spacing, colour and copy.
@@ -1000,7 +1005,7 @@ per app inside each call.
 // with no script and secrets and email addresses removed.
 
 // run_search: words to match in this chat's run log; thread_id defaults to the calling run; kinds: user, assistant,
-// tool_call, tool_result, provider_switch, claim, evidence, verdict, policy. Another thread is refused.
+// tool_call, tool_result, provider_switch, claim, evidence, verdict, policy, dispatch. Another thread is refused.
 // A `policy` record (system design slice 8) is written after each turn's prompt: its `text` is what governs the turn
 // as the approval hub enforces it, `{ mode, seat, ceiling, read_only, ask_before, on_its_own, workspace, setup }`
 // (`approval::EffectivePolicy`: the workspace's, the folder's, the person's and the Pilot's limits in one record;
@@ -2719,8 +2724,11 @@ kind and label, never its output) and whose first line starts with that sentence
 the sentence and opens Tools. A Codex MCP call that fails (its status, an `error`, or a result with `isError` true)
 takes that first line from `error.message`, `error` or the result's text (an empty one is no words). A failed step's
 first line is plain text: escape sequences, bidirectional controls and other control characters are dropped. A receipt
-counts a connector's call from its label, which names the server ("Used firecrawl_search in seqc_web_search"); a step
-that only reads like one (the browser's "Read the page", a search with the globe) is no connector call.
+counts a connector's calls by the run's `dispatch` lines, one each, never by the steps that claim them
+(`receipt::from_run`): each is scoped by the stored row it went to (a tool its table does not name, or a row gone since,
+is `write`). A call sent and answered with a failure, or one a 402 or 429 answered, was sent and counts; one refused by
+its grant or declined was never sent and counts none; one sent when the app died before its answer counts. A log
+written before `dispatch` counts no connector calls.
 
 **What one agent gets** (`connectors::agent_servers`; the app command `agent_tools`, agent id, which a provider's page
 draws under Tools). One `AgentServer` per server in that agent's run config, Nova's own first:

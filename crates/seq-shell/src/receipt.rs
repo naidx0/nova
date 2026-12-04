@@ -8,17 +8,16 @@ impl Api {
     /// switches, the files write steps named. A thread with no log receipts empty; a store that
     /// keeps none (in memory) errors.
     pub fn run_receipt(&self, thread_id: i64) -> R<Receipt> {
-        let root = self
-            .store
-            .lock()
-            .unwrap()
-            .runlog_root()
-            .map(|r| r.to_path_buf())
-            .ok_or_else(|| "run log unavailable".to_string())?;
+        let (root, rows) = {
+            let s = self.store.lock().unwrap();
+            let root = s.runlog_root().map(|r| r.to_path_buf());
+            (root, s.connectors().unwrap_or_default())
+        };
+        let root = root.ok_or_else(|| "run log unavailable".to_string())?;
         let records = RunLog::at(root)
             .read(thread_id, 1, None)
             .map_err(crate::e)?;
-        Ok(receipt::from_records(&records))
+        Ok(receipt::from_run(&records, &rows))
     }
 }
 

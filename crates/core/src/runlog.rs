@@ -34,6 +34,9 @@ pub enum Kind {
     Verdict,
     /// What governs the turn (`id` the hash of its [`crate::approval::EffectivePolicy`], `text` the record).
     Policy,
+    /// This computer sent a connector's call (`id` the stored row, `tool` its server and the tool): written only where
+    /// the call is sent ([`dispatch_record`]), never made from an event, so nothing streamed, synced or printed is one.
+    Dispatch,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,6 +79,14 @@ pub struct Record {
     pub from: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<String>,
+    /// A tool call's MCP server and tool, as its step said them (`AgentEvent::Step` `tool`); `None` for the agent's
+    /// own tools and for a record written before the field.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::event::StepTool::read"
+    )]
+    pub tool: Option<crate::event::StepTool>,
 }
 
 /// One search hit.
@@ -114,6 +125,7 @@ impl Record {
             blob: None,
             from: None,
             to: None,
+            tool: None,
         }
     }
 
@@ -718,6 +730,18 @@ pub fn verdicts(records: &[Record]) -> Result<Verdicts, String> {
     })
 }
 
+/// The record of this computer sending stored connector row `c` a call of `tool`, written as it is sent.
+pub fn dispatch_record(c: &crate::connectors::Connector, tool: &str) -> Record {
+    let mut rec = Record::blank(Kind::Dispatch, "nova");
+    rec.id = c.id.clone();
+    rec.name = tool.to_string();
+    rec.tool = Some(crate::event::StepTool {
+        server: c.server.clone(),
+        tool: tool.to_string(),
+    });
+    rec
+}
+
 pub fn user_record(provider: &str, text: &str) -> Record {
     user_record_by(provider, text, None)
 }
@@ -744,9 +768,11 @@ pub fn from_event(provider: &str, ev: &AgentEvent) -> Option<Record> {
             id,
             label,
             target,
+            tool,
             ..
         } => {
             let mut rec = Record::blank(Kind::ToolCall, provider);
+            rec.tool = tool.clone();
             rec.id = id.clone().unwrap_or_default();
             rec.name = if label.is_empty() {
                 target.clone()
@@ -763,9 +789,11 @@ pub fn from_event(provider: &str, ev: &AgentEvent) -> Option<Record> {
             target,
             output,
             detail,
+            tool,
             ..
         } => {
             let mut rec = Record::blank(Kind::ToolResult, provider);
+            rec.tool = tool.clone();
             rec.id = id.clone().unwrap_or_default();
             rec.name = if label.is_empty() {
                 target.clone()

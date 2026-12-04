@@ -35,6 +35,41 @@ fn step(status: StepStatus, id: &str, output: Option<&str>) -> AgentEvent {
     }
 }
 
+/// A tool call's record keeps the MCP server and tool its step said, and its result's too; a step with none keeps
+/// none; a record written before the field reads back with none and loses nothing else.
+#[test]
+fn a_records_tool_is_kept_and_an_older_record_has_none() {
+    let root = tmp("tool");
+    let log = RunLog::open(&root).unwrap();
+    let web = sequence_core::StepTool {
+        server: "seqc_web_search".into(),
+        tool: "firecrawl_scrape".into(),
+    };
+    for status in [StepStatus::Running, StepStatus::Done] {
+        let mut ev = step(status, "t1", Some("ok"));
+        if let AgentEvent::Step { tool, .. } = &mut ev {
+            *tool = Some(web.clone());
+        }
+        log.append(7, runlog::from_event("claude", &ev).unwrap())
+            .unwrap();
+    }
+    log.append(
+        7,
+        runlog::from_event("claude", &step(StepStatus::Running, "t2", None)).unwrap(),
+    )
+    .unwrap();
+    let recs = log.read(7, 1, None).unwrap();
+    let tools: Vec<_> = recs.iter().map(|r| r.tool.clone()).collect();
+    assert_eq!(tools, [Some(web.clone()), Some(web), None]);
+    let old = r#"{"seq":3,"ts":5,"kind":"tool_call","provider":"claude","id":"t3","name":"Read the page","text":"https://example.com"}"#;
+    let rec: runlog::Record = serde_json::from_str(old).unwrap();
+    assert_eq!(
+        (rec.tool, rec.name.as_str(), rec.text.as_str(), rec.seq),
+        (None, "Read the page", "https://example.com", 3)
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn a_thread_appends_one_jsonl_line_per_record() {
     let root = tmp("append");

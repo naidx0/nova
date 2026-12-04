@@ -1352,21 +1352,39 @@ where
     G: FnOnce(Challenge) -> Gut,
     Gut: std::future::Future<Output = Option<Vec<(String, String)>>>,
 {
+    http_call_sent(c, session, message, approve, deny, headers, renew, |_| {}).await
+}
+
+/// [`http_call`] that calls `sent(tool)` once a `tools/call` passed its grant and its approval and is about to go out:
+/// where `connector_http` writes this computer's record of the call ([`keep_dispatch`]).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn http_call_sent<F, Fut, D, Dut, H, G, Gut, S>(
+    c: &Connector,
+    session: &str,
+    message: serde_json::Value,
+    approve: F,
+    deny: D,
+    headers: H,
+    renew: G,
+    sent: S,
+) -> Result<Vec<serde_json::Value>, String>
+where
+    F: FnOnce(serde_json::Value) -> Fut,
+    Fut: std::future::Future<Output = bool>,
+    D: FnOnce(String) -> Dut,
+    Dut: std::future::Future<Output = ()>,
+    H: Fn() -> Result<Vec<(String, String)>, String>,
+    G: FnOnce(Challenge) -> Gut,
+    Gut: std::future::Future<Output = Option<Vec<(String, String)>>>,
+    S: FnOnce(&str),
+{
     let store = app_store();
-    http_call_in(
-        store.as_deref(),
-        c,
-        session,
-        message,
-        approve,
-        deny,
-        headers,
-        renew,
-    )
-    .await
+    let at = store.as_deref();
+    http_call_at(at, c, session, message, approve, deny, headers, renew, sent).await
 }
 
 /// [`http_call`], keeping a limit in `store` (none: not kept).
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 async fn http_call_in<F, Fut, D, Dut, H, G, Gut>(
     store: Option<&Mutex<sequence_core::Store>>,
@@ -1386,6 +1404,36 @@ where
     H: Fn() -> Result<Vec<(String, String)>, String>,
     G: FnOnce(Challenge) -> Gut,
     Gut: std::future::Future<Output = Option<Vec<(String, String)>>>,
+{
+    let none = |_: &str| {};
+    http_call_at(
+        store, c, session, message, approve, deny, headers, renew, none,
+    )
+    .await
+}
+
+/// [`http_call_in`] with its `sent` ([`http_call_sent`]).
+#[allow(clippy::too_many_arguments)]
+async fn http_call_at<F, Fut, D, Dut, H, G, Gut, S>(
+    store: Option<&Mutex<sequence_core::Store>>,
+    c: &Connector,
+    session: &str,
+    message: serde_json::Value,
+    approve: F,
+    deny: D,
+    headers: H,
+    renew: G,
+    sent: S,
+) -> Result<Vec<serde_json::Value>, String>
+where
+    F: FnOnce(serde_json::Value) -> Fut,
+    Fut: std::future::Future<Output = bool>,
+    D: FnOnce(String) -> Dut,
+    Dut: std::future::Future<Output = ()>,
+    H: Fn() -> Result<Vec<(String, String)>, String>,
+    G: FnOnce(Challenge) -> Gut,
+    Gut: std::future::Future<Output = Option<Vec<(String, String)>>>,
+    S: FnOnce(&str),
 {
     if c.kind != cx::Kind::Http {
         return Err(format!("{} is not an HTTP connector", c.name));
@@ -1428,6 +1476,9 @@ where
     let bridge = BRIDGES.get_or_make(&key, || {
         seq_http_bridge::Bridge::new(&c.url, &headers()?, seq_http_bridge::REQUEST_TIMEOUT)
     })?;
+    if message["method"] == "tools/call" {
+        sent(message["params"]["name"].as_str().unwrap_or_default());
+    }
     let sent = SystemTime::now();
     let got = bridge.send(&message).await;
     let got = once_more(c, &bridge, got, renew, || bridge.send(&message)).await;
@@ -1852,6 +1903,21 @@ fn spent_why(limits: &Limits, id: &str) -> Option<String> {
 fn spent_why_at(limits: &Limits, id: &str, now: SystemTime) -> Option<String> {
     let &(l, at) = limits.get(id)?;
     holds(l, at, now).then(|| cx::limit_words(l, at))
+}
+
+/// Writes this computer's record of sending stored row `c` a call of `tool` into run thread `thread`'s log
+/// (`runlog::dispatch_record`): the only place one is written, so a receipt counts the calls that were sent.
+pub(crate) fn keep_dispatch(
+    store: &Mutex<sequence_core::Store>,
+    thread: i64,
+    c: &Connector,
+    tool: &str,
+) {
+    let root = lock(store).runlog_root().map(std::path::Path::to_path_buf);
+    if let Some(root) = root {
+        let rec = sequence_core::runlog::dispatch_record(c, tool);
+        let _ = sequence_core::runlog::RunLog::at(root).append(thread, rec);
+    }
 }
 
 /// Called under the store lock: the one lock order is the store's, then BRIDGES.

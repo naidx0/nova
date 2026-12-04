@@ -7154,10 +7154,16 @@ impl Harness for AppHarness {
                 let _ = s.step_done(*thread, key, &caller.run_id, &got);
             }
         };
-        match crate::connectors::http_call(&c, session, message, approve, deny, headers, renew)
-            .await
-            .inspect(stored)
-        {
+        // This computer's record of the call, written as it is sent: what the run's receipt counts.
+        let sent = |tool: &str| {
+            if let Ok(thread) = mapped_run_thread(&self.0.runs, &caller.run_id) {
+                crate::connectors::keep_dispatch(&self.0.store, thread, &c, tool);
+            }
+        };
+        let call = crate::connectors::http_call_sent(
+            &c, session, message, approve, deny, headers, renew, sent,
+        );
+        match call.await.inspect(stored) {
             Err(_) if known && crate::connectors::kept_401(&c).is_some() => {
                 // The server wants a sign-in: one Connect card on the run, and the call gets a refusal the agent can
                 // answer ("try again once it is connected") instead of an exception that ends its turn.

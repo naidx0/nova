@@ -1174,10 +1174,16 @@ fn run_receipt_for_peers(
     folder: &Path,
 ) -> Option<sequence_core::receipt::Receipt> {
     use sequence_core::runlog::{Kind, RunLog};
-    let root = store.lock().ok()?.runlog_root()?.to_path_buf();
+    let (root, rows) = {
+        let s = store.lock().ok()?;
+        (
+            s.runlog_root()?.to_path_buf(),
+            s.connectors().unwrap_or_default(),
+        )
+    };
     let records = RunLog::at(root).read(thread, 1, None).ok()?;
     let from = records.iter().rposition(|r| r.kind == Kind::User)?;
-    let mut receipt = sequence_core::receipt::from_records(&records[from..]);
+    let mut receipt = sequence_core::receipt::from_run(&records[from..], &rows);
     let real = std::fs::canonicalize(folder).ok();
     for f in &mut receipt.files_written {
         let p = Path::new(f.as_str());
