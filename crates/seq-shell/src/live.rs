@@ -23351,24 +23351,22 @@ for line in sys.stdin:
         None
     }
 
-    /// Waits (up to a minute) until thread `tid` is neither running nor queued; whether a card for [`A_DELETE`] came on
-    /// `run` meanwhile.
+    /// Waits (up to a minute) until thread `tid`'s turn has ended, its last step included; whether a card for
+    /// [`A_DELETE`] came on `run` meanwhile. It waits on the turn's task result, which comes after that last step: the
+    /// thread already reads done once its exit is stored, and a turn started before the last step (it lets go of the
+    /// thread's stop) was stopped at once.
     async fn ends_asking(live: &Live, tid: i64, run: &str) -> bool {
         let mut asked = false;
+        let task = sequence_core::team::task_id(tid);
         for _ in 0..6000 {
             asked |= delete_card(live, run, 0).await.is_some();
-            let status = live
-                .store
+            let ended = live
+                .tasks
                 .lock()
                 .unwrap()
-                .thread(tid)
-                .unwrap()
-                .unwrap()
-                .status;
-            if !matches!(
-                ThreadStatus::parse(&status),
-                Some(ThreadStatus::Running | ThreadStatus::Queued)
-            ) {
+                .get(&task)
+                .is_some_and(|rx| rx.borrow().status != TaskStatus::Running);
+            if ended {
                 return asked;
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
