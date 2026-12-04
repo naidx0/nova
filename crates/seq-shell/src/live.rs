@@ -7163,7 +7163,7 @@ impl Harness for AppHarness {
         let sent = |tool: &str| {
             if let Ok(thread) = mapped_run_thread(&self.0.runs, &caller.run_id) {
                 if crate::connectors::keep_dispatch(&self.0.store, thread, &c, tool).is_err() {
-                    *lost.lock().unwrap() = Some(tool.to_string());
+                    *lost.lock().expect("only this call holds it") = Some(tool.to_string());
                 }
             }
         };
@@ -7171,7 +7171,7 @@ impl Harness for AppHarness {
             &c, session, message, approve, deny, headers, renew, sent,
         );
         let got = call.await.inspect(stored);
-        let not_kept = lost.lock().unwrap().take();
+        let not_kept = lost.lock().expect("only this call holds it").take();
         if let (true, Some(tool)) = (known, not_kept) {
             crate::connectors::post_not_kept(&self.0.hub, &caller.run_id, &c, &tool).await;
         }
