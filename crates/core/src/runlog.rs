@@ -587,14 +587,21 @@ impl RunLog {
         Ok(records)
     }
 
-    /// Records with `from <= seq <= to` (`to` is inclusive; `None` means through the end).
+    /// Records with `from <= seq <= to` (`to` is inclusive; `None` means through the end). A read never writes: a last
+    /// line with no newline is one the writer is still writing (or a crash cut), so it is skipped and left for the
+    /// writer to repair ([`Self::append`]).
     pub fn read(&self, thread_id: i64, from: u64, to: Option<u64>) -> io::Result<Vec<Record>> {
         let path = self.path(thread_id);
         if !path.exists() {
             return Ok(Vec::new());
         }
-        recover(&path)?;
-        let text = fs::read_to_string(&path)?;
+        let bytes = fs::read(&path)?;
+        let whole = bytes
+            .iter()
+            .rposition(|&b| b == b'\n')
+            .map_or(&[][..], |i| &bytes[..=i]);
+        let text = std::str::from_utf8(whole)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         let mut out = Vec::new();
         for line in text.lines() {
             if line.is_empty() {
