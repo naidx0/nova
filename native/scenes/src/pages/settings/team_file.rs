@@ -33,21 +33,33 @@ pub const ROUTINE: &str = "Routine";
 pub const PAUSED_TAG: &str = "Paused";
 pub const TOOLS: &str = "Tool list";
 /// A Pilot with no tool list comes in with no tool limit, as one made by hand does.
-pub const NO_LIST: &str = "none";
+pub const NO_LIST: &str = "Any tool (no list)";
+/// A Pilot whose every listed tool was left out comes in with no tool at all, never "no limit".
+pub const NO_TOOLS: &str = "No tools";
 pub const CHANNELS: &str = "Channels";
 pub const EXPORTED: &str = "Team exported";
 pub const IMPORTED: &str = "Team imported";
 /// The save dialog's name; the team is named for the file.
 const SUGGESTED: &str = "Team.nova-team.json";
 
+/// Words from the file, set apart from the app's own.
+pub fn quoted(words: &str) -> String {
+    format!("\u{201c}{words}\u{201d}")
+}
+
+/// The team's name as the file gives it, under the sheet's title.
+pub fn team_name(name: &str) -> String {
+    quoted(name)
+}
+
 /// The file's name for a Pilot that comes in under another.
 pub fn renamed(from: &str) -> String {
-    format!("{from} in the file")
+    format!("{} in the file", quoted(from))
 }
 
 /// A tool or skill this profile does not have, with the Pilot it was for.
 pub fn left_out(name: &str, what: &str) -> String {
-    format!("{name}: {what}")
+    format!("{name} comes without {}, which this profile does not have.", quoted(what))
 }
 
 /// The effort a Pilot runs at.
@@ -276,9 +288,12 @@ fn sheet(_window: &mut Window, cx: &mut App) -> Div {
     }
     if !plan.channels.is_empty() {
         let mut c = div().flex().flex_col().gap(u(sp_2)).child(label(CHANNELS, Role::CAPTION, t.text3));
+        let mut c_at = 0;
         for (name, ids) in &plan.channels {
             let names: Vec<&str> = ids.iter().filter_map(|id| plan.pilots.iter().find(|p| &p.id == id)).map(|p| p.name.as_str()).collect();
-            c = c.child(div().flex().flex_wrap().gap_x(u(sp_8)).child(label(name.clone(), Role::NAME, t.text1)).child(text(channel_line(&names), t.text2)));
+            let sel = format!("team-channel-{}", c_at);
+            c_at += 1;
+            c = c.child(div().flex().flex_col().child(label(name.clone(), Role::NAME, t.text1).w_full().min_w_0().whitespace_normal().debug_selector(move || sel)).child(text(channel_line(&names), t.text2)));
         }
         body = body.child(c);
     }
@@ -290,7 +305,7 @@ fn sheet(_window: &mut Window, cx: &mut App) -> Div {
         md::foot_button("team-import-no", "Cancel", ButtonKind::Text, overlays::close),
     ];
     let tallest = u(overlays::root_size().1 - sp_8);
-    md::dialog("team-sheet", TITLE, Some(plan.file.name.clone().into()), "team-sheet-close", div(), body, md::dialog_foot(acts, cx), cx).max_h(tallest)
+    md::dialog("team-sheet", TITLE, Some(team_name(&plan.file.name).into()), "team-sheet-close", div(), body, md::dialog_foot(acts, cx), cx).max_h(tallest)
 }
 
 /// Words that wrap and are never cut.
@@ -309,12 +324,14 @@ fn pilot(i: usize, p: &Teammate, f: &FilePilot, t: &Theme, cx: &App) -> Div {
         div().flex().flex_col().gap(u(sp_2)).child(head).child(body)
     };
     let one = |s: &Option<String>| s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| vec![s.to_string()]);
-    let mut name = div().flex().flex_wrap().items_center().gap_x(u(sp_8)).child(label(p.name.clone(), Role::ITEM_NAME, t.text1).debug_selector(move || format!("team-pilot-{i}-name")));
+    let mut name = div().flex().flex_wrap().items_center().gap_x(u(sp_8)).child(label(p.name.clone(), Role::ITEM_NAME, t.text1).min_w_0().whitespace_normal().debug_selector(move || format!("team-pilot-{i}-name")));
     if p.name != f.name {
         name = name.child(label(renamed(&f.name), Role::CAPTION, t.text3));
     }
     let c = &p.pilot;
-    let runs: Vec<String> = [Some(super::real::agent_name(&p.agent)), p.model.clone(), p.effort.as_deref().map(effort)].into_iter().flatten().collect();
+    // The model it will run on by name: its own, else its agent's default (a Pilot moved to a default model among them).
+    let model = p.model.clone().unwrap_or_else(|| super::real::default_model(&p.agent).to_string());
+    let runs: Vec<String> = [Some(super::real::agent_name(&p.agent)), Some(model), p.effort.as_deref().map(effort)].into_iter().flatten().collect();
     let voice: Vec<String> = c
         .voice
         .as_ref()
@@ -327,7 +344,11 @@ fn pilot(i: usize, p: &Teammate, f: &FilePilot, t: &Theme, cx: &App) -> Div {
         }
         [vec![r.prompt.clone()], when].concat()
     });
-    let tools = p.tools.as_ref().map_or(NO_LIST.to_string(), |l| l.join(", "));
+    let tools = match p.tools.as_deref() {
+        None => NO_LIST.to_string(),
+        Some([only]) if only == nova_data::sequence_core::approval::NO_TOOL => NO_TOOLS.to_string(),
+        Some(l) => l.join(", "),
+    };
     let filled = |v: Vec<String>| (!v.is_empty()).then_some(v);
     div()
         .debug_selector(move || format!("team-pilot-{i}"))

@@ -377,7 +377,7 @@ fn the_sheet_says_each_pilot_the_notes_and_each_left_out_tool(cx: &mut TestAppCo
     assert!(at.windows(2).all(|w| w[0] < w[1]), "in the core's order: {at:?}");
     assert!(has(&team_file::left_out("Ana", "mcp__linear__create_issue")), "each left-out tool with its Pilot: {said:?}");
     assert!(has(team_file::TITLE), "the sheet's title");
-    assert!(has("Studio"), "the team's name: {said:?}");
+    assert!(has(&team_file::team_name("Studio")), "the team's name: {said:?}");
     // What differs from the file is read before any Pilot: the notes and the left-out tools sit above the first one.
     let notes = vcx.debug_bounds("team-notes").expect("the notes");
     let first = vcx.debug_bounds("team-pilot-0").expect("the first Pilot");
@@ -489,4 +489,46 @@ fn one_file_dialog_and_one_sheet_at_a_time(cx: &mut TestAppContext) {
     vcx.simulate_path_prompt_response(|_| None);
     vcx.run_until_parked();
     assert!(!vcx.did_prompt_for_paths(), "one file dialog at a time");
+}
+
+/// What differs from the file is said in words, and the file's own words are set apart from the app's: the left-out
+/// line says what it is, a Pilot on a default model names that model, a Pilot whose every tool was left out reads
+/// differently from one with no list, the team's name sits apart in the subtitle, and a long channel name from the file
+/// wraps inside the sheet at the narrowest window.
+#[gpui::test]
+fn the_sheet_names_what_differs_and_sets_the_files_words_apart(cx: &mut TestAppContext) {
+    let api = boot(cx, "team-words");
+    let dir = Folder::new("words");
+    let channel = "Where the northern survey team posts every finding it makes this week and the".to_string();
+    assert!(channel.chars().count() <= 80);
+    let file = dir.file(
+        "Studio.nova-team.json",
+        team(
+            vec![
+                json!({ "name": "Ana", "agent": "claude", "tools": ["mcp__linear__create_issue"] }),
+                json!({ "name": "Bo", "agent": "claude", "model": "no-such-model" }),
+                json!({ "name": "Cy", "agent": "claude" }),
+            ],
+            vec![json!({ "name": channel, "pilots": ["Ana", "Bo"] })],
+        ),
+    );
+    let (_nova, vcx) = page(cx, 720.);
+    import(vcx, &file);
+    assert!(sheet_open(vcx));
+    let said = words(vcx);
+    let has = |s: &str| said.iter().any(|w| w == s);
+    assert!(has(&team_file::team_name("Studio")), "the team's name set apart: {said:?}");
+    let gone = team_file::left_out("Ana", "mcp__linear__create_issue");
+    assert!(has(&gone) && gone.contains("Ana") && gone.contains("does not have"), "the left-out line says what it is: {gone:?}");
+    let model = nova_scenes::pages::settings::real::default_model("claude");
+    let named = said.iter().filter(|w| *w == model.as_ref()).count();
+    assert_eq!(named, 3, "each Pilot's Runs on names the model it gets, Bo's default among them: {model:?} in {said:?}");
+    assert_ne!(team_file::NO_TOOLS, team_file::NO_LIST);
+    assert!(has(team_file::NO_TOOLS) && has(team_file::NO_LIST), "no tools and no list read apart: {said:?}");
+    assert!(!has("(no tool)"), "never the store's placeholder");
+    let sheet = vcx.debug_bounds("team-sheet").expect("the sheet");
+    let name = vcx.debug_bounds("team-channel-0").expect("the channel's name");
+    assert!(name.right() <= sheet.right() && name.left() >= sheet.left(), "the channel's name inside the sheet: {name:?} in {sheet:?}");
+    let line = nova_kit::typeface::line_of(nova_kit::typeface::Role::NAME);
+    assert!(f32::from(name.size.height) > line * 1.5, "it wraps: {name:?}");
 }
