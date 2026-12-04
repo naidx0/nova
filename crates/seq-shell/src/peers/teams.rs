@@ -383,14 +383,22 @@ impl Machine {
         now: i64,
     ) -> R<Value> {
         let id = self.id.clone();
-        let log = self.teams.get_mut(tid).ok_or("no such team here")?;
+        let mut log = self.teams.get(tid).cloned().ok_or("no such team here")?;
         let before = log.team().removed.clone();
         let (_, changes) = log.append(&id, req, now).map_err(|e| format!("{e:?}"))?;
         let team = log.team().clone();
+        // Stored before anything acts on it: a save that fails leaves the chain in memory as it was, nothing parting
+        // and nothing shared.
+        let was = self.teams.insert(tid.into(), log);
+        if let Err(e) = self.save_teams() {
+            if let Some(w) = was {
+                self.teams.insert(tid.into(), w);
+            }
+            return Err(e);
+        }
         let gone = team.removed.iter().filter(|k| !before.contains(k));
         self.ws_parted(&team, gone.copied().collect(), now);
         self.social.set_team(&team);
-        self.save_teams()?;
         self.team_changed(tid);
         self.sync_links();
         Ok(json!(changes))

@@ -111,6 +111,23 @@ struct Parting {
 const UNREAD: &str = "the saved workspace invites do not read, so nothing is saved over them";
 
 impl WsBook {
+    /// The host side: `key` was taken out of `team`; its chain goes to that key until `until`. One entry per pair:
+    /// taken out again, it parts until the later time.
+    fn part(&mut self, team: &str, key: KeyId, until: i64) {
+        match self
+            .parting
+            .iter_mut()
+            .find(|p| p.team == team && p.key == key)
+        {
+            Some(p) => p.until = p.until.max(until),
+            None => self.parting.push(Parting {
+                team: team.into(),
+                key,
+                until,
+            }),
+        }
+    }
+
     fn is_closed(&self, id: &str, from: KeyId) -> bool {
         (self.closed.iter()).any(|c| c.id == id && c.from.is_none_or(|f| f == from))
     }
@@ -688,8 +705,8 @@ impl Machine {
             return;
         }
         for key in gone {
-            let (team, until) = (team.id.clone(), now.saturating_add(WS_INVITE_TTL_MS));
-            self.ws.parting.push(Parting { team, key, until });
+            self.ws
+                .part(&team.id, key, now.saturating_add(WS_INVITE_TTL_MS));
         }
         self.ws_changed();
     }
@@ -857,6 +874,18 @@ mod tests {
 
     fn who(seed: u8) -> Identity {
         Identity::from_seed(&[seed; 32])
+    }
+
+    /// A key taken out of a workspace twice is parting once, until the later time.
+    #[test]
+    fn a_key_taken_out_twice_is_parting_once_until_the_later_time() {
+        let (bo, team) = (who(2), "ws-fedcba9876543210fedcba9876543210");
+        let mut b = WsBook::default();
+        b.part(team, bo.key(), 10);
+        b.part(team, bo.key(), 20);
+        b.part(team, who(3).key(), 15);
+        let got: Vec<(KeyId, i64)> = b.parting.iter().map(|p| (p.key, p.until)).collect();
+        assert_eq!(got, [(bo.key(), 20), (who(3).key(), 15)]);
     }
 
     /// The host puts a yes into the chain only when its enrollment is an enrollment by the invited machine, into this
