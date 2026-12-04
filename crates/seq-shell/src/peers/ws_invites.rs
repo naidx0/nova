@@ -70,7 +70,16 @@ pub(crate) struct WsBook {
     inc: Vec<In>,
     #[serde(default)]
     closed: Vec<Closed>,
+    /// Invites refused because a known id came with another body, since this machine opened.
+    #[serde(skip)]
+    pub(crate) refused: u32,
+    /// The saved book did not read (another version wrote it, or the read failed): nothing is taken, sent or saved
+    /// over it until it does.
+    #[serde(skip)]
+    unread: bool,
 }
+
+const UNREAD: &str = "the saved workspace invites do not read, so nothing is saved over them";
 
 impl WsBook {
     fn is_closed(&self, id: &str) -> bool {
@@ -104,7 +113,14 @@ impl WsBook {
             return false;
         }
         if let Some(i) = self.inc.iter().find(|i| i.invite.id == invite.id) {
-            return i.from == from;
+            // An id is bound to its body; only the expiry, capped on receipt, may differ.
+            let same = WsInvite {
+                expires_at: i.invite.expires_at,
+                ..invite
+            };
+            let kept = i.from == from && i.invite == same;
+            self.refused += u32::from(!kept);
+            return kept;
         }
         self.close_inc(|i| i.from == from && i.invite.team == invite.team);
         if self.inc.len() >= MAX_RECEIVED {
@@ -235,11 +251,20 @@ impl Machine {
     pub(crate) fn load_ws(&mut self) {
         match self.db.get::<WsBook>("ws_invites") {
             Ok(b) => self.ws = b.unwrap_or_default(),
-            Err(e) => self.note_error(format!("the saved workspace invites do not read: {e}")),
+            Err(e) => {
+                self.ws = WsBook {
+                    unread: true,
+                    ..WsBook::default()
+                };
+                self.note_error(format!("{UNREAD}: {e}"));
+            }
         }
     }
 
     fn save_ws(&mut self) -> R<()> {
+        if self.ws.unread {
+            return Err(UNREAD.into());
+        }
         let b = self.ws.clone();
         self.save("ws_invites", &b)
     }
@@ -262,6 +287,9 @@ impl Machine {
     /// once that machine says it stored it.
     pub fn ws_invite(&mut self, team_id: &str, friend: &str, role: TeamRole, now: i64) -> R<Value> {
         let to = KeyId::from_hex(friend).ok_or("not a machine key")?;
+        if self.ws.unread {
+            return Err(UNREAD.into());
+        }
         let team = self.teams.get(team_id).map(|l| l.team().clone());
         let team = team.ok_or("no such workspace here")?;
         if !is_workspace_team(&team) || team.owner().map(|o| o.key) != Some(self.key()) {
@@ -377,7 +405,7 @@ impl Machine {
 
     pub(crate) fn on_ws_invite(&mut self, from: KeyId, invite: WsInvite, now: i64) {
         let id = invite.id.clone();
-        if !self.ws.take_invite(from, invite) {
+        if self.ws.unread || !self.ws.take_invite(from, invite) {
             return;
         }
         // The receipt goes only once the invite is on disk here.
@@ -390,6 +418,9 @@ impl Machine {
     }
 
     pub(crate) fn on_ws_answer(&mut self, from: KeyId, a: WsAnswer, now: i64) {
+        if self.ws.unread {
+            return;
+        }
         let id = self.id.clone();
         let (changed, reply) = self.ws.on_answer(&id, from, &a, now);
         if changed {
@@ -401,6 +432,9 @@ impl Machine {
     }
 
     pub(crate) fn on_ws_closed(&mut self, from: KeyId, c: WsClosed, now: i64) {
+        if self.ws.unread {
+            return;
+        }
         self.ws.on_closed(from, &c, now);
         // Stored before the answer, as an invite is.
         if let Err(e) = self.save_ws() {
@@ -475,6 +509,30 @@ mod tests {
             created_at: 10,
             expires_at: 10 + WS_INVITE_TTL_MS,
         }
+    }
+
+    /// An invite id is bound to its body: the same id from the same friend with another body is dropped and counted.
+    /// The controls: the same invite again is taken (and so answered again), and so is its expiry capped on receipt.
+    #[test]
+    fn a_known_invite_id_with_another_body_is_dropped_and_counted() {
+        let (ana, bo) = (who(1), who(2));
+        let mut b = WsBook::default();
+        assert!(b.take_invite(ana.key(), invite(ID, &bo)));
+        assert!(
+            b.take_invite(ana.key(), invite(ID, &bo)),
+            "the same invite again"
+        );
+        let mut capped = invite(ID, &bo);
+        capped.expires_at -= 1_000;
+        assert!(
+            b.take_invite(ana.key(), capped),
+            "the same invite, its expiry capped"
+        );
+        let mut other = invite(ID, &bo);
+        other.name = "Other".into();
+        assert!(!b.take_invite(ana.key(), other));
+        assert_eq!((b.inc.len(), b.inc[0].invite.name.as_str()), (1, "Studio"));
+        assert_eq!(b.refused, 1, "counted");
     }
 
     /// Ana's book with one invite to Bo, sent and not yet answered.

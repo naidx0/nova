@@ -18,6 +18,7 @@ use seq_peer::Sealed;
 use seq_shell::peers::machine::{Machine, NetFactory};
 use seq_shell::peers::mailbox::MemPost;
 use seq_shell::peers::net::{Chan, MemNetwork, Net, Tap};
+use seq_shell::peers::store::PeerDb;
 use seq_shell::peers::testing::MemVault;
 use seq_shell::peers::{runner, PeersSettings, RelaysSetting, RunRequest};
 use sequence_core::approval::Mode;
@@ -2664,6 +2665,47 @@ fn a_workspace_invite_is_delivered_only_once_the_friends_computer_stored_it() {
     assert!(
         w.pcs[alex].m().team_view().is_none(),
         "a workspace is not the Team page's team"
+    );
+}
+
+/// Alex's saved workspace invites are written by a version this one cannot read: an invite is refused while they do
+/// not read, and their bytes are still there after. The control: the same invite over a book that reads is saved.
+#[test]
+fn an_unreadable_store_of_workspace_invites_is_never_written_over() {
+    let root = Tmp::new("ws-unread");
+    let net = MemNetwork::new();
+    let mut w = friends(&root, &net);
+    let alex = 0;
+    let team = shared_studio(&mut w);
+    let stored = |w: &mut World, put: Option<Value>| {
+        w.pcs[alex].m = None;
+        let mut db = PeerDb::open(&w.pcs[alex].data.join("peers.db")).unwrap();
+        if let Some(v) = put {
+            db.write(|t| t.put("ws_invites", &v)).unwrap();
+        }
+        let got = db.get::<Value>("ws_invites").unwrap();
+        drop(db);
+        w.pcs[alex].open(&net, w.now);
+        got
+    };
+    let newer = json!({ "out": "from a newer version" });
+    stored(&mut w, Some(newer.clone()));
+    let (now, bo) = (w.now, w.pcs[1].identity().key().to_hex());
+    let role = seq_peer::team::TeamRole::Member;
+    assert!(
+        w.pcs[alex].m().ws_invite(&team, &bo, role, now).is_err(),
+        "refused while the saved invites do not read"
+    );
+    w.run(20);
+    assert_eq!(stored(&mut w, None), Some(newer), "never written over");
+    stored(&mut w, Some(json!({ "out": [], "inc": [] })));
+    let now = w.now;
+    assert!(w.pcs[alex].m().ws_invite(&team, &bo, role, now).is_ok());
+    let saved = stored(&mut w, None).unwrap();
+    assert_eq!(
+        saved["out"].as_array().map(Vec::len),
+        Some(1),
+        "saved: {saved}"
     );
 }
 
