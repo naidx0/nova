@@ -129,6 +129,12 @@ throwaway profile: started without `SEQUENCE_DEBUG_PROFILE` set to a folder, it 
 store or the keychain (`sequence --help` lists the flags and variables). A release build
 (`cargo build --release --manifest-path native/Cargo.toml -p sequence`) runs against your own profile and keychain.
 
+seq-peer's `local-relay-ca` feature (the app's and seq-shell's pass it through) lets a debug build trust a relay root
+the run gives it, for a relay on this machine. It never ships either: its module does not compile without debug
+assertions; the app and seq-node assert it off in release; no manifest turns it on outside `[features]` and
+dev-dependencies, and the shipped builds resolve without it; and no release-like profile turns debug assertions on
+(`crates/seq-guards/tests/local_relay_ca.rs`).
+
 ## Commits and pull requests
 
 - Small commits, each one buildable, with a message that says what changed and why in plain words.

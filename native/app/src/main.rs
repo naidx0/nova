@@ -259,6 +259,9 @@ fn isolate_render() {
 // A shipped build never has seq-vault's test switch, which keeps secrets in a throwaway store (CONTRIBUTING.md).
 #[cfg(not(debug_assertions))]
 const _: () = assert!(!seq_vault::TEST_SWITCH, "a release build linked seq-vault's test switch (`testing`, a dev-dependency feature)");
+// Nor trusts a run's own relay root (seq-peer's `local-relay-ca`, debug builds only).
+#[cfg(not(debug_assertions))]
+const _: () = assert!(!nova_data::seq_shell::LOCAL_RELAY_CA, "a release build linked seq-peer's `local-relay-ca`");
 
 fn main() {
     let args = parse_args();

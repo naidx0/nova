@@ -59,6 +59,9 @@ peers = ["seq-peer/iroh"]
 static-node = ["seq-vault/vendored-dbus"]
 # Test helpers other crates' tests use (`Machine::redeem_blocking`, 841); never on in the app.
 testing = []
+# Debug builds only: a run may name a relay root to trust, for a relay on this machine (seq-peer's `local-relay-ca`;
+# crates/seq-guards/tests/local_relay_ca.rs keeps it out of every shipped build).
+local-relay-ca = ["peers", "seq-peer/local-relay-ca"]
 
 # A linked environment with no window (a server): `cargo build --release -p seq-shell --features peers --bin seq-node`,
 # shipped beside `seqd`, which it starts for runs.

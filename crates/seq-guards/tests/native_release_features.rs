@@ -136,6 +136,82 @@ fn the_release_app_turns_no_testing_feature_on() {
     }
 }
 
+/// native/Cargo.lock beside tools/perf/probe while it lives, as the probe's scripts copy it before building
+/// (tools/perf/step-render.ps1); removed after unless one was there already (the file is ignored).
+struct ProbeLock(Option<PathBuf>);
+
+impl ProbeLock {
+    fn new(probe: &Path) -> Self {
+        let lock = probe.join("Cargo.lock");
+        if lock.exists() {
+            return ProbeLock(None);
+        }
+        std::fs::copy(native().join("Cargo.lock"), &lock)
+            .expect("copy native/Cargo.lock beside the probe");
+        ProbeLock(Some(lock))
+    }
+}
+
+impl Drop for ProbeLock {
+    fn drop(&mut self) {
+        if let Some(lock) = &self.0 {
+            let _ = std::fs::remove_file(lock);
+        }
+    }
+}
+
+/// seq-peer's `local-relay-ca` (a debug run trusts its own relay root, crates/seq-guards/tests/local_relay_ca.rs) is in
+/// no shipped or release-like build: the release app, its scene renders, seq-node (as release.yml builds it, with and
+/// without `static-node`) and the perf probe's release build (`--release --features shot`, step-render.ps1; a profile
+/// changes no feature) resolve without it. Asked for, it resolves, so the scan can fail.
+#[test]
+fn the_shipped_builds_leave_the_relay_root_option_out() {
+    let (app, root) = (native(), native().join(".."));
+    let probe = root.join("tools/perf/probe");
+    let _lock = ProbeLock::new(&probe);
+    let resolved = |ws: &Path, args: &[&str]| {
+        let t = tree_with(
+            ws,
+            "normal,build,features",
+            &[&["--target", "all"], args, &["-i", "seq-peer"]].concat(),
+        );
+        let f = features_of(&t, "seq-peer");
+        assert!(
+            f.iter().any(|f| f == "iroh"),
+            "{args:?}: no seq-peer feature found; the probe is broken:\n{t}"
+        );
+        f.iter().any(|f| f == "local-relay-ca")
+    };
+    let shipped: [(&Path, &[&str]); 5] = [
+        (&app, &["-p", "sequence"]),
+        (&app, &["-p", "sequence", "--features", "shot"]),
+        (&probe, &["--features", "shot"]),
+        (&root, &["-p", "seq-shell", "--features", "peers"]),
+        (
+            &root,
+            &["-p", "seq-shell", "--features", "peers,static-node"],
+        ),
+    ];
+    for (ws, args) in shipped {
+        assert!(
+            !resolved(ws, args),
+            "RULE local-relay-ca: {args:?} turns on seq-peer's `local-relay-ca`, so it would trust a run's own relay \
+             root. FIX: keep it out of default features, out of `shot`, and out of every [dependencies] table."
+        );
+    }
+    assert!(
+        resolved(&app, &["-p", "sequence", "--features", "local-relay-ca"]),
+        "the app passes the feature through"
+    );
+    assert!(
+        resolved(
+            &root,
+            &["-p", "seq-shell", "--features", "peers,local-relay-ca"]
+        ),
+        "seq-node passes it through"
+    );
+}
+
 #[test]
 fn the_resolved_image_codecs_stay_within_the_used_set() {
     // png and jpeg: the app (Files pane); bmp, gif, webp, rayon: gpui-pre's own decoder use.
