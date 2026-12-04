@@ -2039,9 +2039,10 @@ async fn a_watch_whose_ask_was_lost_waits_on_its_time_out_and_wakes_nothing() {
 }
 
 /// The laptop's network starts again while its link to the studio is down, and the push the studio makes on the
-/// laptop's old thread watch as the link comes back is lost: the laptop stops the watches of its old network once the
-/// link is up, so the studio serves exactly the laptop's new ones. Controls: the studio served the old watch, and its
-/// push as the link came back was lost.
+/// laptop's old thread watch as the link comes back is lost, and so are the laptop's stops of its old watches: the
+/// laptop sends each stop again until the studio answers it, so the studio serves exactly the laptop's new ones.
+/// Controls: the studio served the old watch, and its push and the laptop's first stops as the link came back were
+/// lost.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_computer_whose_network_starts_again_stops_the_watches_of_its_old_network() {
     network_starts_again(false).await;
@@ -2076,7 +2077,15 @@ async fn network_starts_again(slow_studio: bool) {
     net.cut(laptop.key, studio.key);
     restart(&laptop);
     two_passes(&here).await;
-    net.lose(studio.key, laptop.key, seq_peer::env::CHANNEL, 1);
+    net.lose_data(studio.key, laptop.key, seq_peer::env::CHANNEL, 1);
+    // The laptop's first frames as the link comes back: the end of the studio's watch its old network served, then its
+    // stops.
+    net.lose_data(
+        laptop.key,
+        studio.key,
+        seq_peer::env::CHANNEL,
+        1 + old.len(),
+    );
     let (locked, go) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
     let busy = slow_studio.then(|| {
         let peers = studio.peers.clone();
@@ -2115,8 +2124,13 @@ async fn network_starts_again(slow_studio: bool) {
         busy.join().unwrap();
     }
     until(
-        "control: the studio's first frame as the link came back is lost",
-        || net.losing(studio.key, laptop.key, seq_peer::env::CHANNEL) == 0,
+        "control: the studio's push as the link came back is lost",
+        || net.losing_data(studio.key, laptop.key, seq_peer::env::CHANNEL) == 0,
+    )
+    .await;
+    until(
+        "control: the laptop's first stops as the link came back are lost",
+        || net.losing_data(laptop.key, studio.key, seq_peer::env::CHANNEL) == 0,
     )
     .await;
     // The laptop asks again for a watch it heard nothing of PROBE_MS after the link came back, so what it holds is
