@@ -802,6 +802,14 @@ async fn the_preview_says_what_the_next_send_does_and_writes_nothing() {
     .await
     .unwrap();
     let (rows_before, ledger_before) = (rows(&api, t).len(), ledger(&api, t));
+    // Contract change (one default-model order): a send to Gemini with no model runs Gemini's first listed model, the one
+    // its label names, so the preview and the handoff it records name that model; they named none before.
+    let gemini = sequence_core::providers::registry()
+        .provider("gemini")
+        .unwrap()
+        .models[0]
+        .id
+        .clone();
     assert_eq!(
         api.handoff_preview(t, "claude", Some("opus"), None)
             .unwrap(),
@@ -819,7 +827,7 @@ async fn the_preview_says_what_the_next_send_does_and_writes_nothing() {
         api.handoff_preview(t, "gemini", None, None).unwrap(),
         Preview::Handoff {
             from: vec![side("claude", "opus")],
-            to: side("gemini", ""),
+            to: side("gemini", &gemini),
         }
     );
     assert_eq!(rows(&api, t).len(), rows_before, "asking wrote no row");
@@ -831,7 +839,7 @@ async fn the_preview_says_what_the_next_send_does_and_writes_nothing() {
     assert_eq!(handed.len(), 1, "{handed:?}");
     assert_eq!(
         (handed[0].from.clone(), handed[0].to.clone()),
-        (vec![side("claude", "opus")], side("gemini", ""))
+        (vec![side("claude", "opus")], side("gemini", &gemini))
     );
     assert_eq!(
         api.handoff_preview(t, "gemini", None, None).unwrap(),
