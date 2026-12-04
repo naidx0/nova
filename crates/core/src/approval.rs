@@ -1460,6 +1460,15 @@ fn git_name(n: &str) -> bool {
     n.trim_end_matches(['.', ' ']).eq_ignore_ascii_case(".git")
 }
 
+/// Whether one name on a path is `.codex`, read as [`git_name`] reads `.git`. Codex loads a project's config and its
+/// exec-policy rules from there (the person's from `~/.codex`): a rule written there runs a command unasked from Codex's
+/// next start, past every rule the hub holds.
+fn codex_name(n: &str) -> bool {
+    let n = n.split(':').next().unwrap_or_default();
+    n.trim_end_matches(['.', ' '])
+        .eq_ignore_ascii_case(".codex")
+}
+
 /// A Windows device name (`CON`, `NUL`, `COM1`, `LPT1`, with any extension): writing to it writes to the device, in any
 /// folder.
 fn device_name(part: &str) -> bool {
@@ -3447,34 +3456,75 @@ fn resolve_in(root: &std::path::Path, p: &str) -> Option<std::path::PathBuf> {
 /// the shell-write check makes ([`writes_inside`]): a path or Codex's `grantRoot` that names one ([`git_name`]), or
 /// resolves into one from the run's folder `root` through links and junctions ([`resolve_in`]; on Windows an 8.3 name such
 /// as `GIT~1` resolves to `.git` too). Below the run's folder only its own names count; a path that leaves it counts
-/// every name. A call whose paths cannot be read is not judged here (Auto asks about it as an escape).
-fn edit_into_git(input: &Value, root: Option<&std::path::Path>) -> bool {
+/// every name. A call whose paths cannot be read is not judged here (Auto asks about it as an escape). `name` is the
+/// folder's name check: [`git_name`], or [`codex_name`] for [`writes_codex`].
+fn edit_into(input: &Value, root: Option<&std::path::Path>, name: fn(&str) -> bool) -> bool {
     let Some(mut paths) = edit_paths(input) else {
         return false;
     };
     if let Some(g) = input.get("grantRoot").and_then(Value::as_str) {
         paths.push(g.to_string());
     }
+    paths.iter().any(|p| path_into(p, root, name))
+}
+
+/// Whether path `p` names a folder `name` reads, or resolves into one from the run's folder `root` ([`edit_into`]).
+fn path_into(p: &str, root: Option<&std::path::Path>, name: fn(&str) -> bool) -> bool {
+    if p.split(['/', '\\']).any(name) {
+        return true;
+    }
     let root = root.and_then(|r| std::fs::canonicalize(r).ok());
-    let names_git = |p: &std::path::Path| {
+    let names = |p: &std::path::Path| {
         p.components()
-            .any(|c| git_name(&c.as_os_str().to_string_lossy()))
+            .any(|c| name(&c.as_os_str().to_string_lossy()))
     };
-    paths.iter().any(|p| {
-        if p.split(['/', '\\']).any(git_name) {
-            return true;
-        }
-        // A relative path is the run's folder's; with no folder known only an absolute one can be looked up.
-        let base = match &root {
-            Some(r) => r.clone(),
-            None if is_absolute_like(p) => std::path::PathBuf::new(),
-            None => return false,
-        };
-        resolve_in(&base, p).is_some_and(|full| match full.strip_prefix(&base) {
-            Ok(rest) if root.is_some() => names_git(rest),
-            _ => names_git(&full),
-        })
+    // A relative path is the run's folder's; with no folder known only an absolute one can be looked up.
+    let base = match &root {
+        Some(r) => r.clone(),
+        None if is_absolute_like(p) => std::path::PathBuf::new(),
+        None => return false,
+    };
+    resolve_in(&base, p).is_some_and(|full| match full.strip_prefix(&base) {
+        Ok(rest) if root.is_some() => names(rest),
+        _ => names(&full),
     })
+}
+
+/// Whether a call writes into a `.codex` folder ([`codex_name`]), on either route an agent has: an edit (the Write and
+/// Edit tools, a Codex patch, one that also deletes) whose paths or `grantRoot` name or resolve into one ([`edit_into`]),
+/// or a command any of whose words does, as a path through links ([`path_into`]) or as a name anywhere in it (an
+/// option's value, an interpreter's string). `.git`'s command check reads only the files a redirection, `tee` or
+/// `Set-Content` writes ([`writes_inside`]), and only Auto asks on it; `cp`, `mv` and `mkdir` ask there as any unknown
+/// command does, so a standing rule for them would answer. A command counts whatever it does with the name: its words do
+/// not say whether it reads or writes (Auto runs `python3 -c <code>` as it runs `cat`). One that cannot be read counts
+/// when its text says `.codex` at all.
+fn writes_codex(tool: &str, input: &Value, place: Place) -> bool {
+    if is_edit_tool(tool) || tool == "delete" {
+        return edit_into(input, place.root, codex_name);
+    }
+    let cmd = command_text(input);
+    if cmd.is_empty() {
+        return false;
+    }
+    let shell = Shell::of(tool);
+    let Some(script) = commands(cmd, shell, 0) else {
+        return cmd.to_ascii_lowercase().contains(".codex");
+    };
+    let hit = |w: &str| {
+        w.split(|c: char| !(c.is_alphanumeric() || "._ -~".contains(c)))
+            .any(codex_name)
+            || word_paths(w, shell)
+                .iter()
+                .any(|p| path_into(p, place.root, codex_name))
+    };
+    fn walk(s: &Script, hit: &dyn Fn(&str) -> bool) -> bool {
+        s.parts
+            .iter()
+            .flat_map(|p| p.words.iter().chain(&p.reads).chain(&p.writes))
+            .any(|w| hit(&w.text))
+            || s.inner.iter().any(|x| walk(x, hit))
+    }
+    walk(&script, &hit)
 }
 
 /// What an agent is told when a call it asked for is denied because nobody answered ([`ApprovalHub::request_why`]): a
@@ -6003,6 +6053,15 @@ impl ApprovalHub {
         let governed_control = class == Class::Control && self.ws_policy(run_id).is_some();
         let control_forbidden =
             class == Class::Control && !matches!(run.seat, Seat::Attended | Seat::Device(_));
+        // A write into `.codex` ([`writes_codex`]) asks in every mode, Skip included: a rule written there would run the
+        // next command unasked from Codex's next start. A yes covers that call only.
+        if writes_codex(tool, &input, place) {
+            let label = label_for(tool, &input);
+            let (d, unanswered, _) = self
+                .ask_kept(run_id, tool, input, label.clone(), Some(ONCE_ASK))
+                .await;
+            return (d, self.refused_why(run_id, &label, d, unanswered, false));
+        }
         let skips = self.skips_asking(run_id);
         if skips && !governed_control && !control_forbidden {
             return (Decision::Allow, None);
@@ -6065,11 +6124,11 @@ impl ApprovalHub {
             && !self.edit_inside_root(run_id, &input);
         // An edit into `.git` (a hook, `core.fsmonitor`) changes what git runs next: in Ask and Auto it asks, and only
         // the exact rule its own Always allow keeps answers it, the same check the shell-write one makes
-        // ([`edit_into_git`]). Skip is unchanged.
+        // ([`edit_into`]). Skip is unchanged.
         let edit_git = run.mode != Mode::Skip
             && class == Class::Edit
             && is_edit_tool(tool)
-            && edit_into_git(&input, root.as_deref());
+            && edit_into(&input, root.as_deref(), git_name);
         let edit_escapes = edit_escapes || edit_git;
         // A read of a credential location that is not the run's own (an ssh key, a cloud or CLI login, a browser's saved
         // passwords, another folder's `.env`) asks in Ask and Auto, whatever reads it ([`reads_secret`]), and no rule

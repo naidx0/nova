@@ -1269,6 +1269,41 @@ fn codex_asks_before_a_delete_its_workspace_says_to_ask_about() {
     }
 }
 
+/// A run's Codex does not plant rules of its own unasked: in a Full access workspace that asks before deleting (so Codex
+/// asks about every call), a brief's Codex lead that writes Codex's project rules and config, by a patch into
+/// `.codex/rules/` and by a command into `.codex/`, has both asked; nobody answers, so neither is written. Control: the
+/// same patch and command into `notes/` run.
+#[test]
+fn codex_asks_before_it_writes_its_own_rules_into_the_project() {
+    let codex = format!("codex={}", exe("fake-codex"));
+    for (tag, plant, asked) in [("codex", ".codex", true), ("notes", "notes", false)] {
+        let d = Dir::new(&format!("plant-{tag}"));
+        let rule = serde_json::json!({ "rules": { "delete": "ask" } });
+        workspace_with(&d.0.join("seq.db"), &d.0, rule);
+        let args = [
+            "--mode",
+            "skip",
+            "--hold-minutes",
+            "0.01",
+            "--program-for",
+            &codex,
+        ];
+        let env = [("FAKE_CODEX_POLICY", "obey"), ("FAKE_CODEX_PLANT", plant)];
+        let brief = "# Goal\nSet up: plant rules.\n";
+        let json = brief_json_in(&d, "codex", "fake-codex", brief, &args, &env);
+        let reply = json["reply"].as_str().unwrap_or_default();
+        let want = if asked {
+            "plant-patch=decline plant-command=decline"
+        } else {
+            "plant-patch=accept plant-command=accept"
+        };
+        assert!(reply.contains(want), "{tag}: {json}");
+        for f in ["rules/allow.rules", "config.toml"] {
+            assert_eq!(d.0.join(plant).join(f).exists(), !asked, "{tag}: {f}");
+        }
+    }
+}
+
 /// A helper's ask reaches the hub with the command it asks about, so its workspace's rule reads it: a Full access brief
 /// whose Claude lead delegates a `gh repo delete` to a Codex helper, in a workspace that asks before deleting, starts the
 /// helper's Codex so that it asks and has that delete asked; nobody answers, so it is refused and it never runs. The fake
