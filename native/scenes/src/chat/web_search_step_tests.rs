@@ -5,6 +5,7 @@
 use gpui::{Modifiers, TestAppContext};
 use nova_data::serde_json::{json, Value};
 use nova_data::sequence_core::connectors::{limit_words, Limit};
+use nova_data::sequence_core::StepTool;
 use nova_kit::icons::Mark;
 
 use super::data::{Item, Step};
@@ -18,11 +19,26 @@ fn search_step(id: &str, status: &str, detail: Option<&str>) -> Value {
 fn search_for(id: &str, status: &str, detail: Option<&str>, query: &str) -> Value {
     let args = json!({"query": query});
     let (label, target) = nova_data::sequence_core::event::mcp_call_phrase("seqc_web_search", "firecrawl_search", &args);
-    let mut v = json!({"type": "step", "kind": "tool", "label": label, "target": target, "status": status, "id": id});
+    let mut v = json!({"type": "step", "kind": "tool", "label": label, "target": target, "status": status, "id": id,
+        "tool": {"server": SERVER, "tool": "firecrawl_search"}});
     if let Some(d) = detail {
         v["detail"] = json!(d);
     }
     v
+}
+
+/// The server the Web search row runs as in these tests.
+const SERVER: &str = "seqc_web_search";
+
+fn via(tool: &str) -> StepTool {
+    StepTool { server: SERVER.into(), tool: tool.into() }
+}
+
+/// A thread's builder where this computer sent the Web search row the calls `sent`.
+fn builder(sent: Vec<StepTool>) -> Builder {
+    let mut b = Builder::new(true, Mark::Lead);
+    b.sent = Some(Box::new(move || sent.clone()));
+    b
 }
 
 /// The one sentence out of credits reads, on December 15 (UTC).
@@ -50,7 +66,7 @@ fn spent(s: &Step) -> Option<String> {
 
 #[test]
 fn a_search_stopped_by_the_credits_is_marked_and_another_failure_is_not() {
-    let mut b = Builder::new(true, Mark::Lead);
+    let mut b = builder(vec![via("firecrawl_search"); 3]);
     let mut items = vec![];
     let words = spent_words();
     let events = [
@@ -71,41 +87,53 @@ fn a_search_stopped_by_the_credits_is_marked_and_another_failure_is_not() {
     assert_eq!(spent(&steps[2]), None, "a call that went through is not out of credits: {:?}", steps[2]);
 }
 
-/// A failed step event of `kind` and `label`, its first line the out-of-credits answer.
-fn failed(id: &str, kind: &str, label: &str) -> Value {
-    json!({"type": "step", "kind": kind, "label": label, "target": "release notes", "status": "failed", "id": id, "detail": spent_words()})
+/// A failed step event of `kind` and `label`, its first line the out-of-credits answer, saying it went through `tool`.
+fn failed(id: &str, kind: &str, label: &str, tool: Option<StepTool>) -> Value {
+    let mut v = json!({"type": "step", "kind": kind, "label": label, "target": "release notes", "status": "failed", "id": id, "detail": spent_words()});
+    if let Some(t) = tool {
+        v["tool"] = json!({"server": t.server, "tool": t.tool});
+    }
+    v
 }
 
-/// Only a call of the Web search connector is marked, by the step's own kind and label in each driver's words (Claude
-/// Code's, and Codex and ACP's), for every tool on its allow list. A command that printed the same sentence, or another
-/// connector's call that did, stays a plain failed step.
+/// Only a Web search call this computer sent is marked, one step per call sent, for every tool on its allow list. The
+/// connector's words with no identity, a command that printed the sentence, another connector's call, a custom server
+/// that took the name, and a second step claiming a call already stood behind all stay plain failed steps.
 #[test]
 fn only_a_web_search_call_is_marked_whatever_printed_the_sentence() {
     use nova_data::sequence_core::connectors::{allowlist_at, WEB_SEARCH_KEY_URL};
     use nova_data::sequence_core::event::{mcp_call_phrase, mcp_tool_label};
-    let server = "seqc_web_search";
-    let mut b = Builder::new(true, Mark::Lead);
+    let tools: Vec<&str> = allowlist_at(WEB_SEARCH_KEY_URL).expect("the Web search allow list").iter().map(|(t, _)| *t).collect();
+    let mut b = builder(tools.iter().map(|t| via(t)).collect());
     let mut items = vec![];
-    let mut events = vec![];
-    for (tool, _) in allowlist_at(WEB_SEARCH_KEY_URL).expect("the Web search allow list") {
-        events.push(failed(&format!("claude-{tool}"), "tool", &mcp_tool_label(server, tool)));
-        events.push(failed(&format!("codex-{tool}"), "tool", &mcp_call_phrase(server, tool, &json!({})).0));
-    }
+    let mut events: Vec<Value> = tools.iter().map(|t| failed(&format!("s-{t}"), "tool", &mcp_tool_label(SERVER, t), Some(via(t)))).collect();
     let searches = events.len();
-    events.push(failed("bash", "term", "Ran"));
-    events.push(failed("github", "tool", &mcp_tool_label("seqc_github", "search_issues")));
-    events.push(failed("github-codex", "tool", &mcp_call_phrase("seqc_github", "search_issues", &json!({})).0));
+    events.push(failed("again", "tool", &mcp_tool_label(SERVER, tools[0]), Some(via(tools[0]))));
+    events.push(failed("words", "tool", &mcp_call_phrase(SERVER, "firecrawl_search", &json!({})).0, None));
+    events.push(failed("bash", "term", "Ran", None));
+    events.push(failed("github", "tool", &mcp_tool_label("seqc_github", "search_issues"), Some(StepTool { server: "seqc_github".into(), tool: "search_issues".into() })));
+    events.push(failed("custom", "tool", "Searched the web for", Some(StepTool { server: "seqc_web_search_custom".into(), tool: "firecrawl_search".into() })));
     for (i, v) in events.iter().enumerate() {
         b.event(&mut items, v, 10_000 + i as i64 * 500);
     }
     let steps = steps_of(&items);
     assert_eq!(steps.len(), events.len(), "{items:?}");
     for s in &steps[..searches] {
-        assert_eq!(spent(s), Some(sentence()), "a Web search call: {s:?}");
+        assert_eq!(spent(s), Some(sentence()), "a Web search call sent: {s:?}");
     }
     for s in &steps[searches..] {
-        assert!(s.failed && spent(s).is_none(), "not a Web search call, so a plain failed step: {s:?}");
+        assert!(s.failed && spent(s).is_none(), "no sent call stands behind it, so a plain failed step: {s:?}");
     }
+}
+
+/// With no call sent in the thread, the connector's own step with its identity is a plain failed step.
+#[test]
+fn a_step_no_sent_call_stands_behind_is_not_marked() {
+    let mut b = builder(vec![]);
+    let mut items = vec![];
+    b.event(&mut items, &failed("s1", "tool", "Searched the web for", Some(via("firecrawl_search"))), 10_000);
+    let steps = steps_of(&items);
+    assert!(steps[0].failed && spent(&steps[0]).is_none(), "{:?}", steps[0]);
 }
 
 #[gpui::test]
@@ -118,7 +146,7 @@ fn the_step_says_the_sentence_and_its_one_action_opens_tools_at_web_search(cx: &
     // The narrowest window the app opens at: the sentence and its action stay whole and inside the window.
     let narrow = nova_kit::units::WINDOW_MIN_W;
     cx.simulate_resize(gpui::size(gpui::px(narrow), gpui::px(720.)));
-    let mut b = Builder::new(true, Mark::Lead);
+    let mut b = builder(vec![via("firecrawl_search")]);
     let mut items = vec![];
     let words = spent_words();
     let query = "release notes for every version shipped this year and the year before, with dates";

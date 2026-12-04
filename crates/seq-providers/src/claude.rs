@@ -2836,26 +2836,24 @@ mod tests {
         (l, t)
     }
 
-    /// The chat marks a step out of Web search's credits by its kind and label alone
-    /// (`connectors::web_search_step`): the words this driver gives each allow-listed tool on the row's server are
-    /// those, and another connector's are not.
+    /// The chat marks a step out of Web search's credits when a call sent to the row stands behind it
+    /// (`connectors::web_search_sent`): the identity this driver gives each allow-listed tool on the row's server is
+    /// the server and tool such a call records, and another connector's and a command's are not.
     #[test]
     fn a_web_search_call_reads_as_the_chat_knows_it() {
+        let row: sequence_core::connectors::Connector = serde_json::from_value(json!({"id": "c-web_search",
+            "name": "Web search", "server": "seqc_web_search", "kind": "http", "url": cx::WEB_SEARCH_KEY_URL,
+            "created_at": 0}))
+        .unwrap();
         let tools = cx::allowlist_at(cx::WEB_SEARCH_KEY_URL).unwrap();
         for (tool, _) in tools {
-            let (kind, label, _) = tool_step(
-                &format!("mcp__seqc_web_search__{tool}"),
-                &json!({"query": "q"}),
-            );
-            assert!(cx::web_search_step(kind, &label), "{tool}: {label}");
+            let named = sequence_core::StepTool::of_wire(&format!("mcp__seqc_web_search__{tool}"));
+            let sent = sequence_core::runlog::dispatch_record(&row, tool).tool;
+            assert_eq!(named, sent, "{tool}");
         }
-        let (kind, label, _) = tool_step("mcp__seqc_github__search_issues", &json!({"query": "q"}));
-        assert!(
-            !cx::web_search_step(kind, &label),
-            "another connector: {label}"
-        );
-        let (kind, label, _) = tool_step("Bash", &json!({"command": "echo"}));
-        assert!(!cx::web_search_step(kind, &label), "a command: {label}");
+        let github = sequence_core::StepTool::of_wire("mcp__seqc_github__search_issues").unwrap();
+        assert_ne!(github.server, row.server, "another connector");
+        assert_eq!(sequence_core::StepTool::of_wire("Bash"), None, "a command");
     }
 
     /// A harness thread tool reads as the same phrase Codex and ACP calls get, never its raw name

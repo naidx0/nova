@@ -709,16 +709,20 @@ pub fn credits_used_up(words: &str) -> bool {
     credits_sentence(words).is_some()
 }
 
-/// Whether a step, by its kind and label, is a call of the Web search connector: the words each driver gives one of
-/// its allow-listed tools on its server, Claude Code's ([`crate::event::mcp_tool_label`]) or Codex and ACP's
-/// ([`crate::event::mcp_call_phrase`]). A step's title changes with those functions, and this answer with it.
-pub fn web_search_step(kind: crate::StepKind, label: &str) -> bool {
-    let server = format!("{SERVER_PREFIX}{}", WEB_SEARCH.replace('-', "_"));
-    kind == crate::StepKind::Tool
-        && WEB_SEARCH_TOOLS.iter().any(|(tool, _)| {
-            label == crate::event::mcp_tool_label(&server, tool)
-                || label == crate::event::mcp_call_phrase(&server, tool, &serde_json::Value::Null).0
-        })
+/// The Web search calls this computer sent, one per `dispatch` record in `records` (a thread's run log) that went to a
+/// stored row of `rows` with the Web search list ([`allowlist`]), each as the server and tool it went to. A step is the
+/// connector's call only when one of these stands behind it; a custom row that took the connector's server name has no
+/// list, so none of its calls is one.
+pub fn web_search_sent(
+    records: &[crate::runlog::Record],
+    rows: &[Connector],
+) -> Vec<crate::StepTool> {
+    let web = |id: &str| rows.iter().any(|c| c.id == id && allowlist(c).is_some());
+    records
+        .iter()
+        .filter(|r| r.kind == crate::runlog::Kind::Dispatch && web(&r.id))
+        .filter_map(|r| r.tool.clone())
+        .collect()
 }
 
 /// The out-of-credits sentence that `words` start with, through its full stop and nothing after it.

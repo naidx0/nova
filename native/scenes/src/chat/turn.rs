@@ -664,6 +664,7 @@ impl ThreadView {
         let (dm, base) = (self.model.kind.direct(), self.base_mark());
         let mut b = Builder::new(dm, base);
         b.names = super::real::mention_names(&api);
+        b.sent = super::real::web_search_sent(&api, id);
         let before = self.model.items.len();
         // A model answers: a send that calls nobody (a line to a person) runs no agent, so it hands nothing over.
         let calls = here && group.as_ref().is_none_or(|g| !g.callees.is_empty());
@@ -1600,6 +1601,7 @@ impl ThreadView {
         let (Some(api), Some(id)) = (Self::api(cx), self.real_thread()) else { return };
         let mut b = Builder::new(self.model.kind.direct(), self.base_mark());
         b.names = super::real::mention_names(&api);
+        b.sent = super::real::web_search_sent(&api, id);
         b.continuing(&mut self.model.items, n);
         b.live = true;
         self.live = Some(b);

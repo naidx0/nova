@@ -2719,8 +2719,9 @@ and a change sends `connectors://changed` once the store has it. The store is th
 (`services::start`) whether or not anything read Tools, so it outlives a restart; each way it ends deletes it, and the
 start lets go of what the month ended; a limit that lapses while the app runs is deleted at its lapse and sends
 `connectors://changed` then (after the computer slept, up to an hour late: the clock is read again at least
-hourly). Out of credits, the Tools row offers Sign in and a key under Advanced, not Try again. A failed step that is a call of the Web search connector (`connectors::web_search_step`: its
-kind and label, never its output) and whose first line starts with that sentence (`connectors::credits_sentence`) shows
+hourly). Out of credits, the Tools row offers Sign in and a key under Advanced, not Try again. A failed step that is a call this computer sent to the Web search connector (its `tool`
+matches a `dispatch` record of a Web search row, `connectors::web_search_sent`, one step per record; never its kind,
+label or output) and whose first line starts with that sentence (`connectors::credits_sentence`) shows
 the sentence and opens Tools. A Codex MCP call that fails (its status, an `error`, or a result with `isError` true)
 takes that first line from `error.message`, `error` or the result's text (an empty one is no words). A failed step's
 first line is plain text: escape sequences, bidirectional controls and other control characters are dropped. A receipt

@@ -278,38 +278,55 @@ fn out_of_credits_and_rate_limits_read_as_our_words_with_the_rows_id() {
     }
 }
 
-/// A step is a Web search call by its kind and label in each driver's words, for every tool on the allow list; a
-/// command, another connector's call or a plain tool name is not.
+/// The Web search calls are the ones this computer sent to the Web search row, one per `dispatch` record, for every
+/// tool on the allow list, as the server and tool each went to. A step that only says so, a dispatch to a custom row
+/// that took the connector's server name, and one to a row no longer stored are none.
 #[test]
-fn a_web_search_step_is_known_by_its_kind_and_label() {
-    use sequence_core::event::{mcp_call_phrase, mcp_tool_label};
-    use sequence_core::StepKind;
-    let server = "seqc_web_search";
-    for (tool, _) in cx::allowlist_at(WEB_SEARCH_KEY_URL).unwrap() {
-        for label in [
-            mcp_tool_label(server, tool),
-            mcp_call_phrase(server, tool, &json!({})).0,
-        ] {
-            assert!(
-                cx::web_search_step(StepKind::Tool, &label),
-                "{tool}: {label}"
-            );
-            assert!(
-                !cx::web_search_step(StepKind::Term, &label),
-                "{tool} as another kind: {label}"
-            );
+fn the_web_search_calls_are_the_ones_sent_to_its_row() {
+    use sequence_core::runlog::{dispatch_record, from_event};
+    use sequence_core::{event::AgentEvent, StepTool};
+    let row = |id: &str, server: &str, url: &str, web: bool| -> cx::Connector {
+        let mut v = json!({"id": id, "name": "Web search", "server": server, "kind": "http", "url": url,
+            "created_at": 0});
+        if web {
+            v["catalog"] = WEB_SEARCH.into();
         }
-    }
-    let github = mcp_tool_label("seqc_github", "search_issues");
-    assert!(
-        !cx::web_search_step(StepKind::Tool, &github),
-        "another connector: {github}"
+        serde_json::from_value(v).unwrap()
+    };
+    let web = row(
+        "c-web_search-2",
+        "seqc_web_search_2",
+        WEB_SEARCH_KEY_URL,
+        true,
     );
-    assert!(!cx::web_search_step(StepKind::Term, "Ran"), "a command");
-    assert!(
-        !cx::web_search_step(StepKind::Tool, "Used firecrawl_map in seqc_web_search"),
-        "a tool off the allow list"
+    let custom = row(
+        "c-web_search",
+        "seqc_web_search",
+        "https://custom.example/mcp",
+        false,
     );
+    let gone = row("c-gone", "seqc_web_search_3", WEB_SEARCH_KEY_URL, true);
+    let tools: Vec<&str> = cx::allowlist_at(WEB_SEARCH_KEY_URL)
+        .unwrap()
+        .iter()
+        .map(|(t, _)| *t)
+        .collect();
+    let mut records: Vec<_> = tools.iter().map(|t| dispatch_record(&web, t)).collect();
+    records.push(dispatch_record(&custom, "firecrawl_search"));
+    records.push(dispatch_record(&gone, "firecrawl_search"));
+    let claimed = AgentEvent::parse_line(
+        r#"{"type":"step","kind":"tool","label":"Searched the web for","target":"q","status":"running","tool":{"server":"seqc_web_search_2","tool":"firecrawl_search"}}"#,
+    );
+    records.push(from_event("claude", &claimed).unwrap());
+    let sent = cx::web_search_sent(&records, &[web, custom]);
+    let want: Vec<StepTool> = tools
+        .iter()
+        .map(|t| StepTool {
+            server: "seqc_web_search_2".into(),
+            tool: t.to_string(),
+        })
+        .collect();
+    assert_eq!(sent, want);
 }
 
 /// Out of credits names the day the code stops holding it: the first of the next month, UTC, whenever in the month the
