@@ -1187,7 +1187,9 @@ impl Social {
                         took: vec![],
                     });
                 }
-                self.devices.clear()
+                // Only the links with the person's computers end, as when the account's list says so
+                // ([`Social::drop_circle`]): a server linked over SSH is no part of the circle.
+                self.devices.retain(|d| d.kind != DeviceKind::Computer)
             }
             Some(c) => {
                 self.devices.retain(|d| {

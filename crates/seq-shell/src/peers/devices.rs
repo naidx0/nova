@@ -2647,10 +2647,22 @@ impl Machine {
         self.dev.device_asks = asks;
         self.dev.asks_dirty = false;
         self.dev.leave.removed = removed;
+        self.revoke_corpus_grant(&k);
         // The circle without it (removed on every member as they hear it).
         let saved = self.save_devices();
         self.end_link(&k);
         saved.map(|()| true)
+    }
+
+    /// A removed computer reaches nothing of this person's: its corpus grant goes too (granting again is by hand).
+    fn revoke_corpus_grant(&self, k: &KeyId) {
+        let db = sequence_core::corpus::db_path(&self.dir);
+        if self.dir.as_os_str().is_empty() || !db.is_file() {
+            return;
+        }
+        if let Ok(store) = sequence_core::corpus::CorpusStore::open(&db) {
+            let _ = store.revoke_grant(&k.to_hex());
+        }
     }
 
     /// 1020: removing this computer failed because the circle is full, so "Start again without it" can be offered
@@ -2692,6 +2704,7 @@ impl Machine {
         self.social.restart_circle_without(&k, now);
         self.dev.parting = parting;
         self.dev.leave.removed = removed;
+        self.revoke_corpus_grant(&k);
         // The other ended links end as this one does, on their `Unlinked` events at the next pump.
         self.on_unlinked(k, now).map(|()| true)
     }
@@ -2835,6 +2848,10 @@ impl Machine {
     fn end_link(&mut self, k: &KeyId) {
         let chat = self.device_chat(k);
         self.device_chat_ended(&chat);
+        // What the link's chat held here goes with it: replies so far, frames being pulled, agent offers sent.
+        self.dev.replies.retain(|(c, _), _| *c != chat);
+        self.dev.frame_blobs.retain(|_, (c, ..)| *c != chat);
+        self.dev.agents_sent.retain(|(c, _)| *c != chat);
         self.dev.asks.retain(|_, a| a.key != *k);
         // Consent ends with the link: pairing the same computer again asks again.
         self.dev.read_grants.retain(|g| g.peer != *k);
@@ -5818,6 +5835,9 @@ mod tests {
         let net = MemNetwork::new();
         let mut p = paired(&net, None);
         let hk = p.home.key();
+        // A data folder of its own for the corpus (the paired machines have none).
+        let dir = tempfile::tempdir().unwrap();
+        p.laptop.dir = dir.path().to_path_buf();
         let db = sequence_core::corpus::db_path(&p.laptop.dir);
         let store = || sequence_core::corpus::CorpusStore::open(&db).unwrap();
         store().set_grant(&hk.to_hex(), &[]).unwrap();
