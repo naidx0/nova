@@ -1040,10 +1040,25 @@ fn update_lock(data_dir: &Path) -> R<std::fs::File> {
     }
 }
 
-/// What tells one install of a target from another: a swap under a waiting start changes it.
-fn stamp(target: &Path) -> Option<(Option<u64>, u64, Option<std::time::SystemTime>)> {
+/// What tells one install of a target from another: a swap under a waiting start changes it. Its identity when that
+/// can be read (a read that fails on one side only reads as a change); when it cannot, its modified time as well,
+/// which a rename keeps and NTFS does not hand down like the creation time. Never "changed" for every unread
+/// identity: a start that is told so hands over to the installed app, and that app would hand over to itself.
+type Stamp = (
+    Option<u64>,
+    u64,
+    Option<std::time::SystemTime>,
+    Option<std::time::SystemTime>,
+);
+fn stamp(target: &Path) -> Option<Stamp> {
     let m = std::fs::symlink_metadata(target).ok()?;
-    Some((identity(target), m.len(), m.created().ok()))
+    let id = identity(target);
+    let modified = if id.is_none() {
+        m.modified().ok()
+    } else {
+        None
+    };
+    Some((id, m.len(), m.created().ok(), modified))
 }
 
 /// The tree a withdrawal of the current marker would remove.
