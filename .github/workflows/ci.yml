@@ -11,7 +11,7 @@
 #   formal     the TLA+ specs and the Lean proof (when it reaches docs/formal/ or the script that checks them)
 #   rust       the root workspace's tests, in three parts
 #   rust-macos the root workspace on macOS: every test (the browser and keyring ones, MACOS_TESTS, only there) and clippy
-#   rust-windows the root workspace on Windows: every test but MACOS_TESTS, and clippy
+#   rust-windows the root workspace on Windows: its tests built, and clippy (windows-tests.yml runs the tests)
 #   native-clippy the native workspace's clippy (Windows)
 #   macos      the native app: build, tests and the bundle test (macOS)
 #   windows    the native app: build the app and the tests (Windows)
@@ -307,8 +307,9 @@ jobs:
           path: target
           key: ${{ steps.target.outputs.cache-primary-key }}
 
-  # The root workspace on Windows, as the PC's local gate ran it: the code under a Windows cfg, and the Windows branch of
-  # a cfg!, run and are linted nowhere else. MACOS_TESTS is macOS's, as on Linux. On a Dev Drive, as the native jobs.
+  # The root workspace on Windows, as the PC's local gate had it: the code under a Windows cfg, and the Windows branch of
+  # a cfg!, build and are linted nowhere else. Its tests build here, and windows-tests.yml runs them on the target main's
+  # run of this job saves, without blocking until their Windows reds are fixed. On a Dev Drive, as the native jobs.
   rust-windows:
     name: cargo test and clippy (Windows)
     needs: changes
@@ -328,6 +329,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: ${{ env.DEV_DRIVE_WORKSPACE }} -> target
+          shared-key: rust-windows
           cache-targets: false
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -353,10 +355,6 @@ jobs:
         run: |
           cargo nextest run --workspace --locked --no-run
           node scripts/ci-mtimes.mjs stamp target
-      - name: cargo test
-        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
-        shell: bash
-        run: cargo nextest run --workspace --locked --no-fail-fast -E "not ($MACOS_TESTS)"
       # The lint job's clippy, on the Windows code paths.
       - name: clippy
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

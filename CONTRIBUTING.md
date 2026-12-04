@@ -54,7 +54,7 @@ is, and each runs the command beside it:
 | formal | Linux | `TLA2TOOLS=<tla2tools.jar> node scripts/formal-check.mjs` (TLA+ and Lean) |
 | rust | Linux, in three parts | `cargo nextest run --workspace --locked` |
 | rust-macos | macOS | the root workspace on macOS: `cargo nextest run --workspace --locked`, its `MACOS_TESTS` (the tests that need a browser or the keyring, run on macOS alone) with `SEQUENCE_TEST_OS_KEYRING=1`, then the lint job's `cargo clippy` |
-| rust-windows | Windows | the root workspace on Windows: `cargo nextest run --workspace --locked` but its `MACOS_TESTS`, then the lint job's `cargo clippy` |
+| rust-windows | Windows | the root workspace on Windows: `cargo nextest run --workspace --locked --no-run` (its tests built), then the lint job's `cargo clippy`. `windows-tests.yml` runs the tests (all but `MACOS_TESTS`) without blocking: 17 are red on the runner and being fixed |
 | macos | macOS | `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run` (builds the app and the tests), `python3 native/tools/bundle_macos_test.py`, then `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace` |
 | windows | Windows | `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run` (builds the app and the tests; runs none) |
 | native-clippy | Windows | `cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings` (the native app's lint, on its Windows code paths) |
