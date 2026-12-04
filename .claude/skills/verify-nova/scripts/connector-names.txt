@@ -1,0 +1,59 @@
+# connector names: the person adds two servers in Settings > Tools ("GitHub" and a made-up "Studio Tracker"), then a
+# coding run's agent calls each. Each step reads with the name the person gave the row ("Searched GitHub issues for
+# release", "Listed Studio Tracker items"), never the server's wire name. The fake Claude reports the calls (TOOL
+# lines); light and dark, default width and the narrowest (720). The calls fold into one row, opened before the shots.
+connect claude
+pilot Ada
+open settings:tools
+wait tools-connectors
+click add-mcp
+wait mcp-add-card
+click mcp-add-name
+type GitHub
+click mcp-add-next
+wait mcp-add-command
+click mcp-add-command
+type true
+click mcp-add-next
+wait mcp-add-save
+click mcp-add-save
+wait 3000
+click add-mcp
+wait mcp-add-card
+click mcp-add-name
+type Studio Tracker
+click mcp-add-next
+wait mcp-add-command
+click mcp-add-command
+type true
+click mcp-add-next
+wait mcp-add-save
+click mcp-add-save
+wait 3000
+coding ada Release notes
+wait composer-column
+wait 1500
+theme light
+click composer-column
+type TOOL mcp__seqc_github__search_issues {"query":"release"}
+key shift-enter
+type TOOL mcp__seqc_studio_tracker__list_items {}
+key shift-enter
+type TOOL mcp__seqc_web_search__firecrawl_search {"query":"release notes"}
+send
+wait 6000
+click work-row-1
+wait step-group-words-Performed 3 other actions
+click step-group-words-Performed 3 other actions
+wait 1500
+shot 01-steps-light
+theme dark
+wait 500
+shot 02-steps-dark
+window 720 720
+wait 600
+shot 03-steps-narrow-dark
+theme light
+wait 500
+shot 04-steps-narrow-light
+quit

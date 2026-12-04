@@ -1039,6 +1039,9 @@ per app inside each call.
   (`connectors::web_search_phrase`, on `seqc_web_search` and its `_2`, `_3` names): `firecrawl_search` is "Searched the
   web for <query>", `firecrawl_scrape` "Read the page <url>", `firecrawl_parse` "Read the document <url>". The words only
   name the call; whether the connector made it is its `dispatch` record's.
+- The app draws another connector's step (its `tool.server` a stored row's `server`) by the row's `name`, else its
+  catalogue entry's (seq-shell `connectors::shown_name`), whatever the driver's label: `search_issues` on GitHub's row
+  reads "Searched GitHub issues for <target>" (`event::connector_call_phrase`). A server no row runs keeps the label.
 - Persisted live `artifact` events carry `artifact_id` (the stored row ID) and `version` (the version for its key in that thread). Unpersisted events omit both. Metadata snapshots and event delivery may arrive in either order; clients reconcile stored rows by `artifact_id`.
 - Markdown and JSON from the harness (an `artifact` event with an empty `path`) show as artifacts; a markdown or JSON file an
   agent edited (a `path`) stays a file change, as before.
