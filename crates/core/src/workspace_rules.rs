@@ -275,7 +275,9 @@ mod tests {
     }
 
     /// A start in a workspace whose policy cannot be read is refused for any agent, with one sentence that says who can
-    /// mend it. Control: a thread in no workspace starts any agent.
+    /// mend it: a row that does not parse and a mode word this build does not know alike. A row with a field this
+    /// build does not know keeps the rest: its listed agent starts and another is barred. Control: a thread in no
+    /// workspace starts any agent.
     #[test]
     fn a_start_is_refused_while_the_policy_cannot_be_read() {
         let s = Store::memory_db().unwrap();
@@ -283,16 +285,37 @@ mod tests {
         let t = s.create_thread("Tidy up", "claude", None).unwrap();
         s.set_thread_workspace(t, &ws).unwrap();
         let home = s.create_thread("Home", "claude", None).unwrap();
-        s.conn
-            .execute(
-                "INSERT INTO workspace_policies(workspace, policy, updated_at) VALUES(?1, '{not json', 0)",
-                [&ws],
-            )
-            .unwrap();
-        for agent in ["claude", "codex"] {
-            assert_eq!(agent_barred(&s, t, agent).as_deref(), Some(UNREADABLE));
-            assert_eq!(agent_barred(&s, home, agent), None, "control: {agent}");
+        let row = |policy: &str| {
+            s.conn
+                .execute(
+                    "INSERT OR REPLACE INTO workspace_policies(workspace, policy, updated_at) VALUES(?1, ?2, 0)",
+                    [&ws, policy],
+                )
+                .unwrap();
+        };
+        for bad in ["{not json", r#"{"highest_mode":"turbo"}"#] {
+            row(bad);
+            for agent in ["claude", "codex"] {
+                assert_eq!(
+                    agent_barred(&s, t, agent).as_deref(),
+                    Some(UNREADABLE),
+                    "{bad}"
+                );
+                assert_eq!(agent_barred(&s, home, agent), None, "control: {agent}");
+            }
+            assert_eq!(
+                thread_policy(&s, t),
+                Some(WorkspacePolicy::closed()),
+                "{bad}"
+            );
         }
+        row(r#"{"highest_mode":"auto","allowed_agents":["claude"],"from_a_newer_build":1}"#);
+        assert_eq!(agent_barred(&s, t, "claude"), None, "the valid half stays");
+        assert!(agent_barred(&s, t, "codex").is_some_and(|w| w != UNREADABLE));
+        assert_eq!(
+            thread_policy(&s, t).map(|p| p.highest_mode),
+            Some(Mode::Auto)
+        );
         assert_eq!(crate::refusal::check(UNREADABLE), Ok(()));
     }
 
