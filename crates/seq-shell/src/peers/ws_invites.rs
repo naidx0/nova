@@ -868,6 +868,36 @@ impl Machine {
     }
 }
 
+/// Said before a workspace is shared and before one is joined: what a shared workspace lets its people do.
+pub const WS_SHARED_NOTICE: &str = "People in a shared workspace can add each other to chats.";
+
+/// The sentence for one invite's state, the one place every screen takes it from. `friend` is the name on the friend
+/// record; `workspace` and `role` only shape an invite waiting for an answer. Nothing says sent, delivered or joined
+/// before the other computer said so.
+pub fn ws_sentence(state: &str, friend: &str, workspace: &str, role: &str) -> String {
+    let a = if role == "admin" {
+        "an admin"
+    } else {
+        "a member"
+    };
+    match state {
+        "sending" => format!("Sending to {friend}."),
+        "waiting" => format!("{friend}'s computer is off. It goes when it is on."),
+        "delivered" => format!("Delivered to {friend}. Waiting for an answer."),
+        "declined" => format!("{friend} declined."),
+        "withdrawing" => format!("Withdrawn. {friend}'s computer clears it when it is on."),
+        "withdrawn" => "Withdrawn.".into(),
+        "expired" => format!("{friend} did not answer in time."),
+        "joined" => format!("{friend} joined."),
+        "pending" => format!("{friend} invites you to {workspace} as {a}."),
+        "joining" => format!("Waiting for {friend}'s computer to confirm."),
+        "withdrawn_here" => format!("{friend} withdrew this invitation."),
+        "hosted" => format!("Hosted on {friend}'s computer."),
+        "leaving" => format!("Leaving. {friend}'s computer confirms it when it is on."),
+        _ => String::new(),
+    }
+}
+
 /// The shared workspaces this machine is in, read from the team chains it holds ([`Machine::ws_held`]): the only
 /// input the store's joined rows follow, so nothing else can hand it entries that drop a row.
 pub(super) struct WsHeld {
@@ -1318,6 +1348,51 @@ mod tests {
                 .unwrap()
                 .is_some_and(|w| w.team.is_some()),
             "the shared one stays"
+        );
+    }
+
+    /// Every state has its own sentence, each names the friend where it is about them, and none says it was sent,
+    /// delivered or joined before the other computer said so.
+    #[test]
+    fn each_invite_state_has_one_sentence_and_none_claims_more_than_is_known() {
+        let early = ["sending", "waiting", "pending", "joining", "leaving"];
+        let later = [
+            "delivered",
+            "declined",
+            "withdrawing",
+            "withdrawn",
+            "expired",
+            "joined",
+            "withdrawn_here",
+            "hosted",
+        ];
+        let all: Vec<String> = early
+            .iter()
+            .chain(&later)
+            .map(|s| ws_sentence(s, "Bo", "Studio", "member"))
+            .collect();
+        let distinct: std::collections::HashSet<&String> = all.iter().collect();
+        assert_eq!(distinct.len(), all.len(), "{all:?}");
+        for (s, line) in early.iter().zip(&all) {
+            let l = line.to_lowercase();
+            assert!(
+                !["sent", "delivered", "joined"]
+                    .iter()
+                    .any(|w| l.contains(w)),
+                "{s}: {line}"
+            );
+        }
+        assert!(all
+            .iter()
+            .all(|l| !l.is_empty() && !l.contains('\u{b7}') && !l.contains(" - ")));
+        assert_eq!(
+            ws_sentence("pending", "Ana", "Studio", "admin"),
+            "Ana invites you to Studio as an admin."
+        );
+        assert_eq!(
+            ws_sentence("nonsense", "Bo", "Studio", "member"),
+            "",
+            "an unknown state says nothing"
         );
     }
 }
