@@ -811,7 +811,18 @@ impl Machine {
         self.tiers = tiers.into_iter().collect();
         self.mail_load()?;
         for row in self.db.chats()? {
-            let meta: ChatMeta = crate::json_from_str(&row.meta).unwrap_or_default();
+            // Settings that do not read leave the chat as it is on disk, as a saved state that does not read does: it
+            // is not opened with made-up ones (fetch on, no title) that the next save would write over them.
+            let meta: ChatMeta = match crate::json_from_str(&row.meta) {
+                Ok(m) => m,
+                Err(e) => {
+                    self.note_error(format!(
+                        "chat {}: its settings do not read: {e}",
+                        row.chat_id
+                    ));
+                    continue;
+                }
+            };
             match row.role.as_str() {
                 "host" => {
                     let Some(consent) = self.consent.clone() else {
@@ -1157,33 +1168,38 @@ impl Machine {
     }
 
     /// The store thread a chat's agent runs in on this machine (`chat/agent`), if one was made.
-    pub fn thread_for(&self, chat: &str, agent: &str) -> Option<i64> {
+    pub fn thread_for(&self, chat: &str, agent: &str) -> R<Option<i64>> {
         self.thread_asked(chat, agent, None)
     }
 
     /// The store thread a chat's agent runs in on this machine for the thread `asked` from (a linked computer's thread,
     /// by its portable id: `chat/agent/asked`, each of the person's threads in its own), else for the chat
     /// (`chat/agent`), if one was made.
-    pub fn thread_asked(&self, chat: &str, agent: &str, asked: Option<&str>) -> Option<i64> {
-        let all: BTreeMap<String, i64> = self.db.get("threads").ok().flatten().unwrap_or_default();
-        all.get(&thread_key(chat, agent, asked)).copied()
+    pub fn thread_asked(&self, chat: &str, agent: &str, asked: Option<&str>) -> R<Option<i64>> {
+        let all: BTreeMap<String, i64> = self.db.get("threads")?.unwrap_or_default();
+        Ok(all.get(&thread_key(chat, agent, asked)).copied())
     }
 
     /// The chat and the agent whose turns run in store thread `thread` on this machine.
-    pub fn chat_agent_of(&self, thread: i64) -> Option<(String, String)> {
-        let all: BTreeMap<String, i64> = self.db.get("threads").ok().flatten().unwrap_or_default();
-        let key = all.into_iter().find(|(_, t)| *t == thread)?.0;
+    pub fn chat_agent_of(&self, thread: i64) -> R<Option<(String, String)>> {
+        let all: BTreeMap<String, i64> = self.db.get("threads")?.unwrap_or_default();
+        let Some((key, _)) = all.into_iter().find(|(_, t)| *t == thread) else {
+            return Ok(None);
+        };
         // Neither a chat id nor an agent id has a `/` (views::valid_id): `chat/agent`, then the asking thread.
         let mut parts = key.splitn(3, '/');
-        Some((parts.next()?.into(), parts.next()?.into()))
+        Ok(parts
+            .next()
+            .zip(parts.next())
+            .map(|(c, a)| (c.into(), a.into())))
     }
 
     /// The store threads the chat `chat` opened here for the threads it asks from, each with its key.
-    pub fn asked_threads(&self, chat: &str) -> Vec<(String, i64)> {
-        let all: BTreeMap<String, i64> = self.db.get("threads").ok().flatten().unwrap_or_default();
-        (all.into_iter())
+    pub fn asked_threads(&self, chat: &str) -> R<Vec<(String, i64)>> {
+        let all: BTreeMap<String, i64> = self.db.get("threads")?.unwrap_or_default();
+        Ok((all.into_iter())
             .filter(|(k, _)| asked_by(k, chat))
-            .collect()
+            .collect())
     }
 
     /// Forget the threads the chat `chat` opened here for threads it asks from that are `gone` (deleted here), by key and
@@ -1949,7 +1965,8 @@ impl Machine {
         if self.hosted.contains_key(&own) {
             return Some(own);
         }
-        let (chat, _) = self.chat_agent_of(thread)?;
+        // A thread map that does not read taps nothing: the turn runs as before, and nothing is written.
+        let (chat, _) = self.chat_agent_of(thread).ok().flatten()?;
         (self.hosted.contains_key(&chat) && self.device_of_chat(&chat).is_some()).then_some(chat)
     }
 
@@ -3409,7 +3426,7 @@ impl Machine {
     /// What the sync keeps between runs (heads to pass chains on with). One that does not read starts over: the heads
     /// come again with the chains.
     pub fn sync_state(&self) -> R<seq_sync::SyncState> {
-        Ok(self.db.get("sync").ok().flatten().unwrap_or_default())
+        Ok(self.db.get("sync")?.unwrap_or_default())
     }
 
     pub fn save_sync_state(&mut self, s: &seq_sync::SyncState) -> R<()> {
