@@ -452,6 +452,8 @@ pub struct Row {
     sub_role: Role,
     after: Option<AnyElement>,
     cols: Vec<(f32, AnyElement)>,
+    /// The last column, laid out in the row's flow so it ends 12 before the right-hand controls.
+    fill_col: Option<(f32, AnyElement)>,
     right: Vec<AnyElement>,
     height: f32,
     tinted: bool,
@@ -497,6 +499,7 @@ pub fn row(id: impl Into<ElementId>, title: impl Into<SharedString>) -> Row {
         sub_role: ROW_DETAIL,
         after: None,
         cols: Vec::new(),
+        fill_col: None,
         right: Vec::new(),
         height: ONE_LINE_H,
         tinted: false,
@@ -576,6 +579,12 @@ impl Row {
     /// A column at `x` from the card's left edge (aligned across rows).
     pub fn col(mut self, x: f32, e: impl IntoElement) -> Self {
         self.cols.push((x, e.into_any_element()));
+        self
+    }
+    /// The last column at `x`, ending 12 before the right-hand controls: at a narrow card it gives way (its content
+    /// shrinks or is cut) instead of running under them.
+    pub fn col_fill(mut self, x: f32, e: impl IntoElement) -> Self {
+        self.fill_col = Some((x, e.into_any_element()));
         self
     }
     pub fn right(mut self, e: impl IntoElement) -> Self {
@@ -664,6 +673,9 @@ impl RenderOnce for Row {
             for c in &mut self.cols {
                 c.0 += inset;
             }
+            if let Some(c) = &mut self.fill_col {
+                c.0 += inset;
+            }
             self.detail_x = self.detail_x.map(|x| x + inset);
         }
         let title_color = self.title_color.unwrap_or(t.text1);
@@ -733,11 +745,15 @@ impl RenderOnce for Row {
         );
         // The title, and each cell but the last, ends 12 before the next column (a person's long repo name ran under
         // Loads in on Rules at every width, #613).
-        let xs: Vec<f32> = self.cols.iter().map(|c| c.0).collect();
+        let mut xs: Vec<f32> = self.cols.iter().map(|c| c.0).collect();
+        let fill_x = self.fill_col.as_ref().map(|c| c.0);
+        xs.extend(fill_x);
         let title = div()
             .debug_selector(move || text_sel)
             .ml(u(self.title_x))
             .when_some(xs.first(), |d, x| d.max_w(u(x - self.title_x - 12.)))
+            // A column in the flow starts at its x whatever the title's length: the title holds the room before it.
+            .when(self.cols.is_empty() && fill_x.is_some(), |d| d.flex_none().when_some(fill_x, |d, x| d.w(u(x - self.title_x - 12.))))
             .flex_shrink(1.)
             .min_w_0()
             // The title keeps the detail's column while there is room, and gives way (to an ellipsis) only once the
@@ -779,7 +795,11 @@ impl RenderOnce for Row {
                 let room = xs.get(k + 1).map(|next| next - x - 12.);
                 div().debug_selector(move || cell).absolute().left(u(x)).top_0().h_full().flex().items_center().when_some(room, |d, w| d.max_w(u(w)).overflow_hidden()).child(e)
             }))
-            .when(!self.fill && inline_x.is_none(), |d| d.child(div().flex_1()))
+            .children(self.fill_col.map(|(_, e)| {
+                let cell = format!("{sel}-col-{}", xs.len() - 1);
+                div().debug_selector(move || cell).ml(u(12.)).flex_1().min_w_0().h_full().flex().items_center().overflow_hidden().child(e)
+            }))
+            .when(!self.fill && inline_x.is_none() && fill_x.is_none(), |d| d.child(div().flex_1()))
             .child(
                 div()
                     .debug_selector(move || right_sel)

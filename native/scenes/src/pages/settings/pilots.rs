@@ -74,22 +74,34 @@ pub fn list(window: &mut Window, cx: &mut App) -> Div {
     let n = list.len();
     for (i, c) in list.into_iter().enumerate() {
         // The agent it runs on; its own model pick, when it has one, follows in muted text (council CM1).
-        let mut agent = div().flex().items_center().gap(u(6.)).debug_selector({
-            let s = format!("pilot-agent-{}", c.slug);
-            move || s.clone()
-        });
-        agent = agent.child(brand(c.provider, 12., cx)).child(label(c.agent.clone(), Role::BODY, t.text1));
-        // The model it really runs: its own pick, else its agent's default by name, never "Agent default".
-        let model = if c.model.is_empty() || c.model.as_ref() == data::AGENT_DEFAULT { real::default_model(&real::agent_kind(&c.agent)) } else { c.model.clone() };
-        if model.as_ref() != data::AGENT_DEFAULT {
-            agent = agent.child(label(model.clone(), Role::BODY, t.text3));
-        }
+        let logo_sel = format!("pilot-{}-logo", c.slug);
+        let logo = div().flex_none().debug_selector(move || logo_sel).child(brand(c.provider, 12., cx));
+        // The room the agent column has: from its start to the access words and chevron (`right` holds the 12 before
+        // them). Where it cannot hold the agent's name (the narrowest window), the logo stands alone just before the
+        // access words, whole at every width; otherwise the model gives way to an ellipsis first.
+        let right = 12. + nova_kit::typeface::text_width(&c.permission, Role::META, window) + 10. + 16. + super::ui::ROW_PAD;
+        let room = super::column_w() - (AGENT_X + super::ui::ROW_PAD) - right;
+        let words = room >= 12. + 6. + nova_kit::typeface::text_width(&c.agent, Role::BODY, window);
+        let agent_sel = format!("pilot-agent-{}", c.slug);
+        let agent = if words {
+            let mut agent = div().flex().items_center().min_w_0().gap(u(6.)).debug_selector(move || agent_sel);
+            agent = agent.child(logo).child(label(c.agent.clone(), Role::BODY, t.text1).flex_none());
+            // The model it really runs: its own pick, else its agent's default by name, never "Agent default".
+            let model = if c.model.is_empty() || c.model.as_ref() == data::AGENT_DEFAULT { real::default_model(&real::agent_kind(&c.agent)) } else { c.model.clone() };
+            if model.as_ref() != data::AGENT_DEFAULT {
+                agent = agent.child(label(model.clone(), Role::BODY, t.text3).min_w_0().flex_shrink(100.).text_ellipsis());
+            }
+            agent
+        } else {
+            div().flex_none().debug_selector(move || agent_sel).child(logo)
+        };
+        let r = row(ElementId::Name(format!("pilot-{}", c.slug).into()), c.name.clone()).flush()
+            .lead(face(&c.slug, nova_kit::controls::LEAD, t.card, cx), super::ui::LIST_PAD, super::ui::LIST_TITLE_X)
+            .role(nova_kit::controls::item::ITEM_TITLE)
+            .sub(c.status.clone());
+        let r = if words { r.col_fill(AGENT_X, agent) } else { r.right(agent) };
         yours = yours.child(
-            row(ElementId::Name(format!("pilot-{}", c.slug).into()), c.name.clone()).flush()
-                .lead(face(&c.slug, nova_kit::controls::LEAD, t.card, cx), super::ui::LIST_PAD, super::ui::LIST_TITLE_X)
-                .role(nova_kit::controls::item::ITEM_TITLE)
-                .sub(c.status.clone())
-                .col(228., agent)
+            r
                 .right(meta(c.permission.clone(), cx))
                 .chevron()
                 .height(super::ui::LIST_ROW)
@@ -101,6 +113,9 @@ pub fn list(window: &mut Window, cx: &mut App) -> Div {
     // Pilot asks its mode, and its model is picked in its DM).
     column("Pilots", team, cx).children(said).child(super::ui::lead(yours))
 }
+
+/// Where the Pilots rows' agent column starts, aligned across rows.
+const AGENT_X: f32 = 228.;
 
 /// The brand key of an agent by its name ("Claude Code"): its logo.
 fn agent_brand(word: &str) -> &'static str {

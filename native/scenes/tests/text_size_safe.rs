@@ -153,19 +153,26 @@ pub fn seen(drawn: Vec<(String, Bounds<Pixels>)>) -> Vec<(String, Bounds<Pixels>
         .filter(|((n, _), _)| !OVERLAYS.contains(&n.as_str()) && !n.ends_with("-end"))
         .filter_map(|((n, b), clip)| match clip {
             Some(c) => {
-                let cut = b.intersect(&c);
+                let cut = down_cut(b, c);
                 (cut.size.width > px(0.) && cut.size.height > px(0.)).then_some((n, cut))
             }
             None => Some((n, b)),
         })
         .map(|(n, b)| match clips.iter().find(|c| !SCROLLERS.contains(&n.as_str()) && c.contains(&b.origin)) {
-            Some(c) => (n, b.intersect(c)),
+            Some(c) => (n, down_cut(b, *c)),
             None => match transcript {
                 Some(t) if n != TRANSCRIPT && b.top() < t.top() && b.bottom() > t.top() && b.left() >= t.left() && b.right() <= t.right() => (n, b.intersect(&t)),
                 _ => (n, b),
             },
         })
         .collect()
+}
+
+/// `b` cut to the scroller `c` on the axis it scrolls, down: what runs past its top or foot is hidden, what runs past
+/// its sides is not (a row wider than the body is a clip the measure must still see).
+fn down_cut(b: Bounds<Pixels>, c: Bounds<Pixels>) -> Bounds<Pixels> {
+    let (top, bottom) = (b.top().max(c.top()), b.bottom().min(c.bottom()));
+    Bounds::from_corners(point(b.left(), top), point(b.right(), bottom.max(top)))
 }
 
 fn drawn_at(cx: &mut TestAppContext, route: Route, w: f32, h: f32, text: TextSize) -> BTreeSet<String> {
@@ -308,6 +315,25 @@ fn text_size_never_clips_or_overlaps_the_busiest_screens(cx: &mut TestAppContext
     }
     cx.update(|cx| nova_kit::theme::set_text_size(TextSize::Default, cx));
     assert!(bad.is_empty(), "text size broke {} things:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// Controls: a scroller scrolls down only, so it cuts what runs past its foot and never what runs past its sides. A row
+/// in a dialog's body wider than the dialog keeps its width and is still a clip past the body; one half under the foot
+/// is cut to what shows.
+#[test]
+fn a_scroller_cuts_only_on_the_axis_it_scrolls() {
+    let b = |x: f32, y: f32, w: f32, h: f32| Bounds { origin: gpui::point(px(x), px(y)), size: gpui::size(px(w), px(h)) };
+    let drawn = vec![
+        ("dialog-scroll".to_string(), b(0., 0., 100., 100.)),
+        ("wide".to_string(), b(10., 10., 200., 20.)),
+        ("low".to_string(), b(10., 90., 50., 30.)),
+        ("dialog-scroll-end".to_string(), b(0., 0., 0., 0.)),
+    ];
+    let shown = seen(drawn.clone());
+    let at = |n: &str| shown.iter().find(|(m, _)| m == n).map(|(_, b)| *b).unwrap_or_else(|| panic!("{n} seen"));
+    assert_eq!(f32::from(at("wide").size.width), 200., "past the side: its whole width");
+    assert_eq!(f32::from(at("low").size.height), 10., "control: past the foot, cut to what shows");
+    assert!(faults(&shown).contains("clip wide past dialog-scroll"), "a row wider than the dialog is a clip: {:?}", faults(&shown));
 }
 
 /// Controls: the measure finds a planted overlap and a planted clip, and passes two rows stacked apart.

@@ -43,8 +43,13 @@ pub const IMPORTED: &str = "Team imported";
 const SUGGESTED: &str = "Team.nova-team.json";
 
 /// Words from the file, set apart from the app's own.
+/// The quotes are the first pair whose closing mark the words do not hold, so the quote never seems to end early. Words
+/// that hold all three closing marks (” ’ ») are set in « », and a » inside them then reads as an early close: the
+/// words are still whole, only the frame is ambiguous.
 pub fn quoted(words: &str) -> String {
-    format!("\u{201c}{words}\u{201d}")
+    const PAIRS: [(char, char); 3] = [('\u{201c}', '\u{201d}'), ('\u{2018}', '\u{2019}'), ('\u{ab}', '\u{bb}')];
+    let (open, close) = PAIRS.into_iter().find(|(_, c)| !words.contains(*c)).unwrap_or(PAIRS[2]);
+    format!("{open}{words}{close}")
 }
 
 /// The team's name as the file gives it, under the sheet's title.
@@ -59,7 +64,7 @@ pub fn renamed(from: &str) -> String {
 
 /// A tool or skill this profile does not have, with the Pilot it was for.
 pub fn left_out(name: &str, what: &str) -> String {
-    format!("{name} comes without {}, which this profile does not have.", quoted(what))
+    format!("{} comes without {}, which this profile does not have.", quoted(name), quoted(what))
 }
 
 /// The effort a Pilot runs at.
@@ -115,6 +120,24 @@ pub fn cite(on: bool) -> &'static str {
 /// What it does when something is unclear, as the Pilot's profile says it.
 pub fn asks(word: &str) -> String {
     super::real::ASKS.iter().find(|a| a.1 == word).map_or(word.to_string(), |a| a.0.to_string())
+}
+
+/// A tool list as the run will have it, as the core reads it: no list, or an empty one, is no limit
+/// (`ApprovalHub::set_run_setup_tools` ignores an empty list, and a stored one reads back as none); a list that names
+/// only `(no tool)` allows nothing.
+pub fn tool_list(tools: Option<&[String]>) -> String {
+    use nova_data::sequence_core::approval::NO_TOOL;
+    match tools {
+        None | Some([]) => NO_LIST.to_string(),
+        Some(l) if l.iter().all(|t| t == NO_TOOL) => NO_TOOLS.to_string(),
+        Some(l) => l.iter().filter(|t| *t != NO_TOOL).cloned().collect::<Vec<_>>().join(", "),
+    }
+}
+
+/// The model a Pilot will run on, by name: its own, else its agent's default; none for an agent with no model list
+/// (the agent alone is shown, never "Agent default", as on the Pilots rows).
+pub fn model_word(agent: &str, own: Option<String>) -> Option<String> {
+    own.or_else(|| Some(super::real::default_model(agent).to_string()).filter(|m| m != super::data::AGENT_DEFAULT))
 }
 
 /// A channel's Pilots by the names they get.
@@ -323,8 +346,11 @@ fn sheet(own: &std::rc::Rc<std::cell::RefCell<Sheet>>, cx: &mut App) -> Div {
     for n in plan.notes() {
         notes = notes.child(text(n, t.text2));
     }
+    // The left-out tool's Pilot by its name in the file: the line quotes only the file's words (the name it gets, Ana-2,
+    // is the app's, and its "“Ana” in the file" caption ties the two).
     for (who, what) in &plan.dropped {
-        notes = notes.child(text(left_out(who, what), t.text3));
+        let in_file = plan.pilots.iter().zip(&plan.file.pilots).find(|(p, _)| &p.name == who).map_or(who.as_str(), |(_, f)| f.name.as_str());
+        notes = notes.child(text(left_out(in_file, what), t.text3));
     }
     body = body.child(notes);
     for (i, (p, f)) in plan.pilots.iter().zip(&plan.file.pilots).enumerate() {
@@ -371,12 +397,11 @@ fn pilot(i: usize, p: &Teammate, f: &FilePilot, t: &Theme, cx: &App) -> Div {
     let one = |s: &Option<String>| s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| vec![s.to_string()]);
     let mut name = div().flex().flex_wrap().items_center().gap_x(u(sp_8)).child(label(p.name.clone(), Role::ITEM_NAME, t.text1).min_w_0().whitespace_normal().debug_selector(move || format!("team-pilot-{i}-name")));
     if p.name != f.name {
-        name = name.child(label(renamed(&f.name), Role::CAPTION, t.text3));
+        name = name.child(label(renamed(&f.name), Role::CAPTION, t.text3).min_w_0().whitespace_normal().debug_selector(move || format!("team-pilot-{i}-renamed")));
     }
     let c = &p.pilot;
     // The model it will run on by name: its own, else its agent's default (a Pilot moved to a default model among them).
-    let model = p.model.clone().unwrap_or_else(|| super::real::default_model(&p.agent).to_string());
-    let runs: Vec<String> = [Some(super::real::agent_name(&p.agent)), Some(model), p.effort.as_deref().map(effort)].into_iter().flatten().collect();
+    let runs: Vec<String> = [Some(super::real::agent_name(&p.agent)), model_word(&p.agent, p.model.clone()), p.effort.as_deref().map(effort)].into_iter().flatten().collect();
     let voice: Vec<String> = c
         .voice
         .as_ref()
@@ -389,11 +414,7 @@ fn pilot(i: usize, p: &Teammate, f: &FilePilot, t: &Theme, cx: &App) -> Div {
         }
         [vec![r.prompt.clone()], when].concat()
     });
-    let tools = match p.tools.as_deref() {
-        None => NO_LIST.to_string(),
-        Some([only]) if only == nova_data::sequence_core::approval::NO_TOOL => NO_TOOLS.to_string(),
-        Some(l) => l.join(", "),
-    };
+    let tools = tool_list(p.tools.as_deref());
     let filled = |v: Vec<String>| (!v.is_empty()).then_some(v);
     div()
         .debug_selector(move || format!("team-pilot-{i}"))
@@ -470,7 +491,6 @@ const SAMPLE: &str = r#"{"nova_team":1,"name":"Studio","pilots":[
 
 #[cfg(test)]
 mod tests {
-    /// The scenes' sample is the team the sheet's shots promise: a rename, a default model and a left-out tool.
     /// The routine's words read right at their edges: one minute, and a time of day on no named days.
     #[test]
     fn a_routine_reads_right_at_one_minute_and_every_day() {
@@ -504,6 +524,44 @@ mod tests {
         });
     }
 
+    /// "No tools" exactly when the run will have none: the core allows nothing for a list that names only `(no tool)`;
+    /// no list, or an empty one, is no limit (the run's setup ignores an empty list).
+    #[test]
+    fn no_tools_exactly_when_the_run_has_none() {
+        use nova_data::sequence_core::approval::NO_TOOL;
+        let list = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(super::tool_list(None), super::NO_LIST);
+        assert_eq!(super::tool_list(Some(&[])), super::NO_LIST, "an empty list is no limit");
+        assert_eq!(super::tool_list(Some(&list(&[NO_TOOL]))), super::NO_TOOLS);
+        assert_eq!(super::tool_list(Some(&list(&[NO_TOOL, NO_TOOL]))), super::NO_TOOLS);
+        assert_eq!(super::tool_list(Some(&list(&["Read", NO_TOOL]))), "Read", "control: a tool it has is listed");
+        assert_eq!(super::tool_list(Some(&list(&["Read", "Grep"]))), "Read, Grep");
+    }
+
+    /// The file's words are set apart one way in every sentence: in quotes whose closing mark is not in the words, so a
+    /// name holding a quote mark never reads as if the quote ended early.
+    #[test]
+    fn the_files_words_are_quoted_by_a_mark_they_do_not_hold() {
+        assert_eq!(super::quoted("Studio"), "\u{201c}Studio\u{201d}");
+        let odd = super::quoted("Al \u{201d}the Ace\u{201d}");
+        assert_eq!(odd, "\u{2018}Al \u{201d}the Ace\u{201d}\u{2019}");
+        let both = super::quoted("x\u{201d}y\u{2019}z");
+        assert!(both.starts_with('\u{ab}') && both.ends_with('\u{bb}'), "{both}");
+        // All three closing marks in the words: « », the words whole (the frame is the one ambiguity left).
+        assert_eq!(super::quoted("a\u{201d}b\u{2019}c\u{bb}d"), "\u{ab}a\u{201d}b\u{2019}c\u{bb}d\u{bb}");
+        assert!(super::left_out("Ana", "Read").starts_with(&super::quoted("Ana")), "the Pilot's name is the file's word too");
+        assert!(super::renamed("Scout").starts_with(&super::quoted("Scout")));
+        assert!(super::team_name("Studio").contains(&super::quoted("Studio")));
+    }
+
+    /// Runs on names the model; an agent with no model list shows the agent alone, never "Agent default".
+    #[test]
+    fn runs_on_never_says_agent_default() {
+        assert_eq!(super::model_word("no-such-agent", None), None);
+        assert_eq!(super::model_word("no-such-agent", Some("x-1".into())).as_deref(), Some("x-1"), "control: its own model");
+    }
+
+    /// The scenes' sample is the team the sheet's shots promise: a rename, a default model and a left-out tool.
     #[test]
     fn the_sample_team_has_a_rename_a_default_model_and_a_left_out_tool() {
         let plan = super::sample_plan().expect("the sample plans");
