@@ -412,7 +412,7 @@ for line in turns:
             _tu = f"tu_edit_{n}_{_k}"
             out({"type": "assistant", "message": {"id": f"msg_{n}e{_k}", "content": [{"type": "tool_use", "id": _tu, "name": _tool, "input": _input}]}})
             os.makedirs(os.path.dirname(_f), exist_ok=True)
-            with open(_f, "w", encoding="utf-8") as _h: _h.write(_body + "\n")
+            with open(_f, "w", encoding="utf-8", newline="") as _h: _h.write(_body + "\n")
             _said = f"The file {_f} has been updated successfully." if _old is not None else f"File created successfully at: {_f}"
             out({"type": "user", "message": {"role": "user", "content": [{"tool_use_id": _tu, "type": "tool_result", "content": _said}]}})
         text = _re.sub(r"^WRITE \S+\n.*?\nEND$\n?", "", text, flags=_re.S | _re.M)
@@ -584,7 +584,7 @@ for line in turns:
         f = _inside(rel)
         if not f: continue
         os.makedirs(os.path.dirname(f), exist_ok=True)
-        with open(f, "w", encoding="utf-8") as h: h.write(body + "\n")
+        with open(f, "w", encoding="utf-8", newline="") as h: h.write(body + "\n")
         wrote.append(rel)
     if wrote:
         out({"type": "assistant", "message": {"id": f"msg_{n}w", "content": [{"type": "text", "text": " wrote " + ",".join(wrote)}]}})
