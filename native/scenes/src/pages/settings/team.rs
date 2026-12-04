@@ -112,11 +112,7 @@ fn shared(api: &nova_data::Api, ws: &str, v: &mut View, cx: &mut App) -> Option<
     };
     let me = p.with(|m| Ok(m.key().to_hex())).unwrap_or_default();
     let people = chain["people"].as_array().cloned().unwrap_or_default();
-    for q in people.iter().filter(|q| q["key"] != me.as_str()) {
-        let key = q["key"].as_str().unwrap_or_default();
-        let role = capital(q["role"].as_str().unwrap_or("member"));
-        v.members.push(Member { id: key.into(), name: name_of(key, q["name"].as_str().unwrap_or_default()), role, agents: 0, key: Some(key.into()) });
-    }
+    add_chain_people(&mut v.members, &people, &me, name_of);
     if w.joined {
         // Here the chain says what this person is, not the local row this computer made when it joined.
         let mine = people.iter().find(|q| q["key"] == me.as_str()).and_then(|q| q["role"].as_str()).unwrap_or("member");
@@ -129,12 +125,55 @@ fn shared(api: &nova_data::Api, ws: &str, v: &mut View, cx: &mut App) -> Option<
     }
     let invites = api.ws_invites().unwrap_or_default();
     let sent: Vec<_> = invites["sent"].as_array().into_iter().flatten().filter(|i| w.team.as_deref().is_some_and(|t| i["team"] == t)).collect();
-    let rows = friends.iter().filter(|f| !people.iter().any(|q| q["key"] == f.key.as_str())).map(|f| {
+    let rows = friends.iter().filter(|f| invitable(&v.members, &f.key)).map(|f| {
         let last = sent.iter().rev().find(|i| i["to"] == f.key.as_str());
         let invite = last.map(|i| (i["id"].as_str().unwrap_or_default().to_string(), i["state"].as_str().unwrap_or_default().to_string()));
         Friend { key: f.key.clone(), name: f.name.clone(), invite }
     });
     Some(Sharing::Here { shared: w.team.is_some(), friends: rows.filter(|f| f.invite.as_ref().is_none_or(|(_, s)| s != "joined")).collect() })
+}
+
+/// The shared chain's people other than this computer (`me`) join `members`, once each: a key already there, as a
+/// local row or an earlier chain entry, adds nothing.
+fn add_chain_people(members: &mut Vec<Member>, people: &[nova_data::serde_json::Value], me: &str, name_of: impl Fn(&str, &str) -> String) {
+    for q in people.iter().filter(|q| q["key"] != me) {
+        let key = q["key"].as_str().unwrap_or_default();
+        if !invitable(members, key) {
+            continue;
+        }
+        let role = capital(q["role"].as_str().unwrap_or("member"));
+        members.push(Member { id: key.into(), name: name_of(key, q["name"].as_str().unwrap_or_default()), role, agents: 0, key: Some(key.into()) });
+    }
+}
+
+/// Whether the person with machine key `key` is no member yet: a friend gets an invite row only then.
+fn invitable(members: &[Member], key: &str) -> bool {
+    !members.iter().any(|m| m.id == key || m.key.as_deref() == Some(key))
+}
+
+/// What a failed press says: each failure the core is expected to give in a plain sentence of its own, anything else
+/// as the app says any error.
+fn plain(e: &str) -> String {
+    let said = match e {
+        "consent_needed" => "Peer chats are off on this computer.",
+        "not a machine key" => "That computer could not be found.",
+        "no such workspace here" | "no such workspace" => "This workspace is no longer on this computer.",
+        "only the computer that shared the workspace invites to it" | "another computer hosts this workspace" => "This workspace is hosted on another computer.",
+        "this workspace is not shared that way" => "This workspace is no longer shared this way.",
+        "this workspace is not shared" => "Nobody has been invited to this workspace yet.",
+        "this workspace cannot be shared" => "This workspace is Personal or shared already.",
+        "only a friend can be invited" => "They are no longer your friend.",
+        "already in the workspace" => "They are already in this workspace.",
+        "too many open invites" => "Too many invites are waiting. Withdraw one, then invite again.",
+        "no such invite" => "That invite is no longer here.",
+        "only a member who does not host it leaves a workspace" => "This computer hosts this workspace, so it stays.",
+        "not in the workspace" => "They are no longer in this workspace.",
+        "the store is unavailable" => "This computer's data could not be opened. Try again.",
+        e if e.starts_with("the saved workspace invites do not read") => "This computer's saved invites could not be read, so nothing was changed.",
+        e if e.starts_with("not connected yet") => "Peer chats are not running on this computer.",
+        e => return nova_data::plain_error(e).0,
+    };
+    said.into()
 }
 
 /// Remove is offered for anyone but the person and an owner (the core refuses those too).
@@ -241,7 +280,7 @@ fn do_invite(ws: &str, cx: &mut App) {
         Err(e) => match not_sent(&e) {
             Some(why) => Some(Said::NotSent(who, why)),
             None => {
-                bad("Could not invite", e, cx);
+                bad("Could not invite", plain(&e), cx);
                 None
             }
         },
@@ -271,7 +310,7 @@ fn do_invite_friend(ws: &str, key: &str, cx: &mut App) {
         false => api.ws_share(ws.into()).map(|_| ()),
     };
     if let Err(e) = sent.and_then(|_| api.ws_invite(ws.into(), key.into(), None).map(|_| ())) {
-        bad("Could not invite", e, cx);
+        bad("Could not invite", plain(&e), cx);
     }
     cx.refresh_windows();
 }
@@ -279,7 +318,7 @@ fn do_invite_friend(ws: &str, key: &str, cx: &mut App) {
 fn do_withdraw(id: &str, cx: &mut App) {
     let Some(api) = nova_data::api(cx) else { return overlays::toast(Toast::done("Sample team"), cx) };
     if let Err(e) = api.ws_withdraw(id.into()) {
-        bad("Could not withdraw", e, cx);
+        bad("Could not withdraw", plain(&e), cx);
     }
     cx.refresh_windows();
 }
@@ -287,7 +326,7 @@ fn do_withdraw(id: &str, cx: &mut App) {
 fn do_leave(ws: &str, cx: &mut App) {
     let Some(api) = nova_data::api(cx) else { return overlays::toast(Toast::done("Sample team"), cx) };
     if let Err(e) = api.ws_leave(ws.into()) {
-        bad("Could not leave", e, cx);
+        bad("Could not leave", plain(&e), cx);
     }
     cx.refresh_windows();
 }
@@ -362,7 +401,7 @@ fn do_remove(ws: &str, id: &str, key: Option<&str>, cx: &mut App) {
     };
     match removed {
         Ok(_) => overlays::toast(Toast::done("Removed"), cx),
-        Err(e) => bad("Could not remove", e, cx),
+        Err(e) => bad("Could not remove", plain(&e), cx),
     }
     cx.refresh_windows();
 }
@@ -756,6 +795,55 @@ mod tests {
         assert!(vcx.debug_bounds("team-friend-invite-0").is_none(), "an open invite is withdrawn, not sent again");
         assert!(vcx.debug_bounds("team-friend-invite-2").is_some() && vcx.debug_bounds("team-friend-invite-3").is_some());
         assert!(!words.contains("Sent to"), "nothing reads as sent");
+    }
+
+    /// The same person is one row: a chain entry already a local row (by key), or listed twice, adds nothing; this
+    /// computer is never one of them. A friend who is a member gets no invite row.
+    #[test]
+    fn a_person_in_both_the_store_and_the_chain_is_one_member_and_never_invited() {
+        let local = |id: &str| Member { id: id.into(), name: id.into(), role: "Member".into(), agents: 0, key: None };
+        let mut members = vec![local(ME), local("bbbb")];
+        let q = |key: &str, name: &str| nova_data::serde_json::json!({ "key": key, "name": name, "role": "member" });
+        let people = [q("mmmm", "Me"), q("bbbb", "Bo"), q("cccc", "Cy"), q("cccc", "Cy again")];
+        add_chain_people(&mut members, &people, "mmmm", |_, raw| raw.to_string());
+        let ids: Vec<_> = members.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, [ME, "bbbb", "cccc"], "one row per person");
+        assert_eq!(members[2].key.as_deref(), Some("cccc"), "a chain person is removed by key");
+        assert!(!invitable(&members, "bbbb") && !invitable(&members, "cccc"), "members are not invited");
+        assert!(invitable(&members, "dddd"), "control: a friend who is not in it is");
+    }
+
+    /// Every failure the core is expected to give reads as a plain sentence of its own, never the core's words.
+    #[test]
+    fn an_expected_failure_reads_as_a_plain_sentence() {
+        let expected = [
+            "consent_needed",
+            "not a machine key",
+            "no such workspace here",
+            "no such workspace",
+            "only the computer that shared the workspace invites to it",
+            "another computer hosts this workspace",
+            "only a friend can be invited",
+            "already in the workspace",
+            "too many open invites",
+            "no such invite",
+            "only a member who does not host it leaves a workspace",
+            "not in the workspace",
+            "this workspace cannot be shared",
+            "this workspace is not shared",
+            "this workspace is not shared that way",
+            "the saved workspace invites do not read, so nothing is saved over them",
+            "not connected yet: peer chats are not started",
+        ];
+        let mut seen = std::collections::BTreeSet::new();
+        for e in expected {
+            let said = plain(e);
+            assert!(said.starts_with(char::is_uppercase) && said.ends_with('.'), "{e:?}: {said:?}");
+            assert!(!said.to_lowercase().contains(e), "{e:?} is not shown as it is: {said:?}");
+            seen.insert(said);
+        }
+        assert!(seen.len() >= 10, "not one catch-all: {seen:?}");
+        assert_eq!(plain("database disk image is malformed"), nova_data::PLAIN_ERROR, "control: the rest as the app says it");
     }
 
     /// On a computer that joined: where it is hosted and Leave, and no Invite of any kind.

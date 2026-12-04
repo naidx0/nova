@@ -3066,7 +3066,7 @@ pub const SCENES: &[Scene] = &[
         route: || {
             use crate::pages::settings::team::{stage_sharing, Friend, Sharing};
             let f = |key: &str, name: &str, state: Option<&str>| Friend { key: key.into(), name: name.into(), invite: state.map(|s| ("i".to_string(), s.to_string())) };
-            stage_sharing(Sharing::Here { shared: true, friends: vec![f("b", "Bo Chen", Some("delivered")), f("c", "Cy Okafor", Some("waiting")), f("d", "Dee Park", Some("declined")), f("e", "Eli Moss", None)] });
+            stage_sharing(Sharing::Here { shared: true, friends: vec![f("b", "Bo Chen", Some("delivered")), f("c", "Fay Lin", Some("waiting")), f("d", "Dee Park", Some("declined")), f("e", "Eli Moss", None)] });
             Route::Page("team".into())
         },
         width: WINDOW_W,
