@@ -120,9 +120,12 @@ Import team shows the plan before anything is written. First what differs from t
 (a Pilot moved to a default model among them) and each left-out tool or skill with its Pilot. Then each Pilot by the
 name it gets (and its name in the file when that one is taken), with every carried-in field that changes what it does,
 says or runs on, whole: role, job, agent, model and effort, when to hand it work, instructions, done when, each rule,
-its voice, its skills, the routine prompt with when it runs (tagged paused), and its tool list ("none": no list, so
-no tool limit, as a Pilot made by hand). Only its colour and mark, which are looks, are not drawn. Then each channel
-with its Pilots. Import hands the core the plan the sheet shows; Cancel and closing write nothing. One file dialog and
-one sheet are open at a time. A refused file, a refused export or a profile that changed while the sheet was open
-shows the core's sentence, and nothing is written; a profile whose store cannot be read or written says
+its voice, its skills, the routine prompt with when it runs (tagged paused), and its tool list ("Any tool (no
+list)": no tool limit, as a Pilot made by hand; "No tools" when every tool it listed was left out). The model is named
+even when it is the agent's default. The file's own words (the team's name, a Pilot's name in the file, a left-out tool)
+are set in quotes, apart from the app's. Only its colour and mark, which are looks, are not drawn. Then each channel
+with its Pilots. Import hands the core the plan that sheet drew (each sheet holds its own); Cancel and closing write
+nothing. One file dialog is open at a time, and the sheet covers every window, so one sheet is open at a time. A
+refused file, a refused export or a profile that changed while the sheet was open shows the core's sentence, and
+nothing is written (a refused file's sentence stays on Settings > Pilots until the person leaves the page); a profile whose store cannot be read or written says
 `say::UNREACHABLE`, never the database's words. Export writes `<file>.part` and renames it; the team is named for the file.

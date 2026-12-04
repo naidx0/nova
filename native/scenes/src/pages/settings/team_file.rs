@@ -5,7 +5,7 @@
 
 use gpui::prelude::FluentBuilder;
 use gpui::{div, AnyElement, App, Div, Global, InteractiveElement, IntoElement, ParentElement, PathPromptOptions, Styled, Window};
-use nova_data::sequence_core::teamfile::{self, FilePilot, Plan};
+use nova_data::sequence_core::teamfile::{FilePilot, Plan};
 use nova_data::sequence_core::teammates::Teammate;
 use nova_kit::controls::{pill_tag, Button, ButtonKind};
 use nova_kit::overlays::{self, Toast};
@@ -13,7 +13,7 @@ use nova_kit::typeface::{label, Role};
 use nova_kit::units::{sp_2, sp_4, sp_8, sp_12};
 use nova_kit::{u, ActiveTheme, Theme};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use super::master_detail as md;
 use super::state::{ui, update};
@@ -33,21 +33,33 @@ pub const ROUTINE: &str = "Routine";
 pub const PAUSED_TAG: &str = "Paused";
 pub const TOOLS: &str = "Tool list";
 /// A Pilot with no tool list comes in with no tool limit, as one made by hand does.
-pub const NO_LIST: &str = "none";
+pub const NO_LIST: &str = "Any tool (no list)";
+/// A Pilot whose every listed tool was left out comes in with no tool at all, never "no limit".
+pub const NO_TOOLS: &str = "No tools";
 pub const CHANNELS: &str = "Channels";
 pub const EXPORTED: &str = "Team exported";
 pub const IMPORTED: &str = "Team imported";
 /// The save dialog's name; the team is named for the file.
 const SUGGESTED: &str = "Team.nova-team.json";
 
+/// Words from the file, set apart from the app's own.
+pub fn quoted(words: &str) -> String {
+    format!("\u{201c}{words}\u{201d}")
+}
+
+/// The team's name as the file gives it, under the sheet's title.
+pub fn team_name(name: &str) -> String {
+    quoted(name)
+}
+
 /// The file's name for a Pilot that comes in under another.
 pub fn renamed(from: &str) -> String {
-    format!("{from} in the file")
+    format!("{} in the file", quoted(from))
 }
 
 /// A tool or skill this profile does not have, with the Pilot it was for.
 pub fn left_out(name: &str, what: &str) -> String {
-    format!("{name}: {what}")
+    format!("{name} comes without {}, which this profile does not have.", quoted(what))
 }
 
 /// The effort a Pilot runs at.
@@ -57,7 +69,10 @@ pub fn effort(level: &str) -> String {
 
 /// A routine that runs on an interval.
 pub fn every(minutes: u32) -> String {
-    format!("Every {minutes} minutes")
+    match minutes {
+        1 => "Every minute".into(),
+        n => format!("Every {n} minutes"),
+    }
 }
 
 /// A routine that wakes on an event (`teammates::ROUTINE_EVENTS`); one this build does not know reads as its word.
@@ -76,6 +91,15 @@ pub fn days(weekdays: &[u8]) -> String {
         return "every day".into();
     }
     weekdays.iter().map(|d| NAMES.get(*d as usize).copied().unwrap_or("?")).collect::<Vec<_>>().join(", ")
+}
+
+/// A routine at a time of day, on its days (none is every day).
+pub fn at(time: &str, weekdays: &[u8]) -> String {
+    if weekdays.is_empty() {
+        format!("At {time} every day")
+    } else {
+        format!("At {time} on {}", days(weekdays))
+    }
 }
 
 /// How long a reply runs.
@@ -103,30 +127,60 @@ pub fn channel_line(names: &[&str]) -> String {
 struct Said(Option<String>);
 impl Global for Said {}
 
-/// The open sheet: the plan the core made, handed back unchanged on Import, and why Import was refused.
-#[derive(Default)]
-struct Open(Option<(Plan, Option<String>)>);
-impl Global for Open {}
+/// One sheet's own state: the plan the core made, which this sheet draws and hands back unchanged on Import, and why
+/// Import was refused. Each sheet holds its own, so no other sheet or window can change what it imports.
+struct Sheet {
+    plan: Plan,
+    refused: Option<String>,
+}
 
-/// A file dialog is open: Export team and Import team ask for one file at a time.
+/// A file dialog is open: Export team and Import team ask for one file at a time. The task waiting for the dialog's
+/// answer holds the token, so the wait ends (and the buttons ask again) however it ends: answered, cancelled or dropped.
 #[derive(Default)]
-struct Asking(bool);
+struct Asking(std::rc::Weak<()>);
 impl Global for Asking {}
 
 fn asking(cx: &App) -> bool {
-    cx.try_global::<Asking>().is_some_and(|a| a.0)
+    cx.try_global::<Asking>().is_some_and(|a| a.0.strong_count() > 0)
 }
 
-/// A path the next Export team or Import team takes instead of asking (a scripted run of a debug profile).
-static PICK: Mutex<Option<PathBuf>> = Mutex::new(None);
-
-/// The next Export team or Import team uses `path` instead of the system's dialog.
-pub fn stage_pick(path: PathBuf) {
-    *PICK.lock().unwrap_or_else(|e| e.into_inner()) = Some(path);
+fn begin_asking(cx: &mut App) -> std::rc::Rc<()> {
+    let token = std::rc::Rc::new(());
+    cx.set_global(Asking(std::rc::Rc::downgrade(&token)));
+    token
 }
 
-fn take_pick() -> Option<PathBuf> {
-    PICK.lock().unwrap_or_else(|e| e.into_inner()).take()
+/// The button a staged file is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Picked {
+    Export,
+    Import,
+}
+
+/// A path the next Export team or Import team takes instead of asking (a scripted run of a debug profile), with the
+/// button it was staged for. Only the catalog build (scenes, shots, scripted runs) has it.
+#[cfg(any(test, feature = "catalog"))]
+static PICK: std::sync::Mutex<Option<(Picked, PathBuf)>> = std::sync::Mutex::new(None);
+
+/// The next `button` uses `path` instead of the system's dialog; the other button still asks.
+#[cfg(any(test, feature = "catalog"))]
+pub fn stage_pick(button: Picked, path: PathBuf) {
+    *PICK.lock().unwrap_or_else(|e| e.into_inner()) = Some((button, path));
+}
+
+#[cfg(any(test, feature = "catalog"))]
+fn take_pick(button: Picked) -> Option<PathBuf> {
+    let mut staged = PICK.lock().unwrap_or_else(|e| e.into_inner());
+    if staged.as_ref().is_some_and(|(b, _)| *b == button) {
+        return staged.take().map(|(_, p)| p);
+    }
+    None
+}
+
+/// The shipped build never stages a file: each button asks.
+#[cfg(not(any(test, feature = "catalog")))]
+fn take_pick(_: Picked) -> Option<PathBuf> {
+    None
 }
 
 fn real(cx: &mut App) -> Option<(Arc<nova_data::Api>, PathBuf)> {
@@ -150,6 +204,13 @@ pub fn buttons(any: bool) -> Vec<AnyElement> {
     v
 }
 
+/// A refused file's sentence belongs to the Pilots page: leaving it clears the sentence.
+pub fn leave_unless(on_pilots: bool, cx: &mut App) {
+    if !on_pilots && cx.try_global::<Said>().is_some_and(|s| s.0.is_some()) {
+        cx.set_global(Said(None));
+    }
+}
+
 /// The last refusal, in the core's words, never cut.
 pub fn said(cx: &App) -> Option<Div> {
     let words = cx.try_global::<Said>().and_then(|s| s.0.clone())?;
@@ -161,17 +222,14 @@ fn export(cx: &mut App) {
         return;
     }
     let Some((api, home)) = real(cx) else { return };
-    let staged = take_pick();
-    let rx = staged.is_none().then(|| {
-        cx.set_global(Asking(true));
-        cx.prompt_for_new_path(&home, Some(SUGGESTED))
-    });
+    let staged = take_pick(Picked::Export);
+    let rx = staged.is_none().then(|| (begin_asking(cx), cx.prompt_for_new_path(&home, Some(SUGGESTED))));
     cx.spawn(async move |cx| {
         let path = match (staged, rx) {
             (Some(p), _) => p,
-            (None, Some(rx)) => {
+            (None, Some((token, rx))) => {
                 let picked = rx.await;
-                cx.update(|cx| cx.set_global(Asking(false)));
+                drop(token);
                 match picked {
                     Ok(Ok(Some(p))) => p,
                     _ => return,
@@ -196,17 +254,14 @@ fn import(cx: &mut App) {
         return;
     }
     let Some((api, home)) = real(cx) else { return };
-    let staged = take_pick();
-    let rx = staged.is_none().then(|| {
-        cx.set_global(Asking(true));
-        cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(TITLE.into()) })
-    });
+    let staged = take_pick(Picked::Import);
+    let rx = staged.is_none().then(|| (begin_asking(cx), cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(TITLE.into()) })));
     cx.spawn(async move |cx| {
         let path = match (staged, rx) {
             (Some(p), _) => p,
-            (None, Some(rx)) => {
+            (None, Some((token, rx))) => {
                 let picked = rx.await;
-                cx.update(|cx| cx.set_global(Asking(false)));
+                drop(token);
                 match picked {
                     Ok(Ok(Some(mut p))) if !p.is_empty() => p.remove(0),
                     _ => return,
@@ -233,16 +288,16 @@ fn show(plan: Plan, cx: &mut App) {
 }
 
 fn show_in(plan: Plan, window: &mut Window, cx: &mut App) {
-    cx.set_global(Open(Some((plan, None))));
-    let o = crate::pages::modal::overlay_plain(md::DIALOG_W, false, |w, cx| sheet(w, cx).into_any_element());
-    overlays::open_over(o.on_close(|_, cx| cx.set_global(Open(None))), window, cx);
+    let own = std::rc::Rc::new(std::cell::RefCell::new(Sheet { plan, refused: None }));
+    let o = crate::pages::modal::overlay_plain(md::DIALOG_W, false, move |_, cx| sheet(&own, cx).into_any_element());
+    overlays::open_over(o, window, cx);
 }
 
 /// Import: the plan the sheet shows, as the core made it. A profile that changed since gives the core's sentence on
 /// the sheet and nothing is written.
-fn confirm(w: &mut Window, cx: &mut App) {
+fn confirm(own: &std::rc::Rc<std::cell::RefCell<Sheet>>, w: &mut Window, cx: &mut App) {
     let Some((api, home)) = real(cx) else { return };
-    let Some(plan) = cx.try_global::<Open>().and_then(|o| o.0.as_ref()).map(|(p, _)| p.clone()) else { return };
+    let plan = own.borrow().plan.clone();
     match api.team_import(&plan, &home, &nova_kit::platform::me().name) {
         Ok(_) => {
             overlays::close(w, cx);
@@ -250,16 +305,17 @@ fn confirm(w: &mut Window, cx: &mut App) {
             overlays::toast(Toast::done(IMPORTED), cx);
         }
         Err(e) => {
-            if let Some((_, said)) = cx.global_mut::<Open>().0.as_mut() {
-                *said = Some(e);
-            }
+            own.borrow_mut().refused = Some(e);
             w.refresh();
         }
     }
 }
 
-fn sheet(_window: &mut Window, cx: &mut App) -> Div {
-    let Some((plan, refused)) = cx.try_global::<Open>().and_then(|o| o.0.clone()) else { return div() };
+fn sheet(own: &std::rc::Rc<std::cell::RefCell<Sheet>>, cx: &mut App) -> Div {
+    let (plan, refused) = {
+        let s = own.borrow();
+        (s.plan.clone(), s.refused.clone())
+    };
     let t = cx.theme().clone();
     let mut body = div().px(u(md::DETAIL_PAD)).pb(u(sp_8)).flex().flex_col().gap(u(sp_12));
     // What differs from the file first: the notes (a default model among them) and each left-out tool or skill.
@@ -276,9 +332,10 @@ fn sheet(_window: &mut Window, cx: &mut App) -> Div {
     }
     if !plan.channels.is_empty() {
         let mut c = div().flex().flex_col().gap(u(sp_2)).child(label(CHANNELS, Role::CAPTION, t.text3));
-        for (name, ids) in &plan.channels {
+        for (k, (name, ids)) in plan.channels.iter().enumerate() {
             let names: Vec<&str> = ids.iter().filter_map(|id| plan.pilots.iter().find(|p| &p.id == id)).map(|p| p.name.as_str()).collect();
-            c = c.child(div().flex().flex_wrap().gap_x(u(sp_8)).child(label(name.clone(), Role::NAME, t.text1)).child(text(channel_line(&names), t.text2)));
+            let sel = format!("team-channel-{k}");
+            c = c.child(div().flex().flex_col().child(label(name.clone(), Role::NAME, t.text1).w_full().min_w_0().whitespace_normal().debug_selector(move || sel)).child(text(channel_line(&names), t.text2)));
         }
         body = body.child(c);
     }
@@ -286,11 +343,14 @@ fn sheet(_window: &mut Window, cx: &mut App) -> Div {
         body = body.child(div().debug_selector(|| "team-sheet-said".into()).child(text(e.clone(), t.bad_text)));
     }
     let acts = vec![
-        md::foot_primary("team-import-yes", "Import", refused.is_none(), confirm),
+        md::foot_primary("team-import-yes", "Import", refused.is_none(), {
+            let own = own.clone();
+            move |w, cx| confirm(&own, w, cx)
+        }),
         md::foot_button("team-import-no", "Cancel", ButtonKind::Text, overlays::close),
     ];
     let tallest = u(overlays::root_size().1 - sp_8);
-    md::dialog("team-sheet", TITLE, Some(plan.file.name.clone().into()), "team-sheet-close", div(), body, md::dialog_foot(acts, cx), cx).max_h(tallest)
+    md::dialog("team-sheet", TITLE, Some(team_name(&plan.file.name).into()), "team-sheet-close", div(), body, md::dialog_foot(acts, cx), cx).max_h(tallest)
 }
 
 /// Words that wrap and are never cut.
@@ -309,12 +369,14 @@ fn pilot(i: usize, p: &Teammate, f: &FilePilot, t: &Theme, cx: &App) -> Div {
         div().flex().flex_col().gap(u(sp_2)).child(head).child(body)
     };
     let one = |s: &Option<String>| s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| vec![s.to_string()]);
-    let mut name = div().flex().flex_wrap().items_center().gap_x(u(sp_8)).child(label(p.name.clone(), Role::ITEM_NAME, t.text1).debug_selector(move || format!("team-pilot-{i}-name")));
+    let mut name = div().flex().flex_wrap().items_center().gap_x(u(sp_8)).child(label(p.name.clone(), Role::ITEM_NAME, t.text1).min_w_0().whitespace_normal().debug_selector(move || format!("team-pilot-{i}-name")));
     if p.name != f.name {
         name = name.child(label(renamed(&f.name), Role::CAPTION, t.text3));
     }
     let c = &p.pilot;
-    let runs: Vec<String> = [Some(super::real::agent_name(&p.agent)), p.model.clone(), p.effort.as_deref().map(effort)].into_iter().flatten().collect();
+    // The model it will run on by name: its own, else its agent's default (a Pilot moved to a default model among them).
+    let model = p.model.clone().unwrap_or_else(|| super::real::default_model(&p.agent).to_string());
+    let runs: Vec<String> = [Some(super::real::agent_name(&p.agent)), Some(model), p.effort.as_deref().map(effort)].into_iter().flatten().collect();
     let voice: Vec<String> = c
         .voice
         .as_ref()
@@ -323,11 +385,15 @@ fn pilot(i: usize, p: &Teammate, f: &FilePilot, t: &Theme, cx: &App) -> Div {
     let routine = p.routine.as_ref().map(|r| {
         let mut when: Vec<String> = [r.every_minutes.map(every), r.on.as_deref().map(wake)].into_iter().flatten().collect();
         if let Some(at) = &r.at {
-            when.push(format!("At {} on {}", at.time, days(&at.weekdays)));
+            when.push(self::at(&at.time, &at.weekdays));
         }
         [vec![r.prompt.clone()], when].concat()
     });
-    let tools = p.tools.as_ref().map_or(NO_LIST.to_string(), |l| l.join(", "));
+    let tools = match p.tools.as_deref() {
+        None => NO_LIST.to_string(),
+        Some([only]) if only == nova_data::sequence_core::approval::NO_TOOL => NO_TOOLS.to_string(),
+        Some(l) => l.join(", "),
+    };
     let filled = |v: Vec<String>| (!v.is_empty()).then_some(v);
     div()
         .debug_selector(move || format!("team-pilot-{i}"))
@@ -348,6 +414,7 @@ fn pilot(i: usize, p: &Teammate, f: &FilePilot, t: &Theme, cx: &App) -> Div {
         .child(field("tools", TOOLS, None, vec![tools]))
 }
 
+#[cfg(any(test, feature = "catalog"))]
 thread_local! {
     /// Scenes: what the Pilots page opens once drawn: 1 the sheet on the sample team, 2 a refused file's sentence.
     static STAGE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
@@ -366,6 +433,7 @@ pub fn stage_refused() {
 }
 
 /// Scenes: opens what was staged, once (the Pilots page calls it with its window).
+#[cfg(any(test, feature = "catalog"))]
 pub fn open_staged(window: &mut Window, cx: &mut App) {
     match STAGE.with(|s| s.replace(0)) {
         1 => window.defer(cx, |w, cx| {
@@ -373,21 +441,27 @@ pub fn open_staged(window: &mut Window, cx: &mut App) {
                 show_in(plan, w, cx);
             }
         }),
-        2 => cx.set_global(Said(Some(teamfile::say::runnable("command")))),
+        2 => cx.set_global(Said(Some(nova_data::sequence_core::teamfile::say::runnable("command")))),
         _ => {}
     }
 }
 
+/// The shipped build stages nothing.
+#[cfg(not(any(test, feature = "catalog")))]
+pub fn open_staged(_: &mut Window, _: &mut App) {}
+
 /// The sample team of three on a profile that has a Scout: Scout comes in as Scout-2, Bo on a default model, and Ana
 /// without a connector's tool this profile does not have.
+#[cfg(any(test, feature = "catalog"))]
 fn sample_plan() -> Option<Plan> {
     use nova_data::sequence_core::teammates::Draft;
     let s = nova_data::sequence_core::Store::memory_db().ok()?;
     s.pilot_create(&Draft { name: "Scout".into(), agent: "claude".into(), ..Default::default() }).ok()?;
-    let file = teamfile::read(SAMPLE).ok()?;
+    let file = nova_data::sequence_core::teamfile::read(SAMPLE).ok()?;
     s.team_plan(&file, None).ok()
 }
 
+#[cfg(any(test, feature = "catalog"))]
 const SAMPLE: &str = r#"{"nova_team":1,"name":"Studio","pilots":[
 {"name":"Ana","role":"Writer","job":"Drafts the launch notes.","agent":"claude","tools":["Read","mcp__linear__create_issue"]},
 {"name":"Bo","job":"Checks every number before it goes out.","agent":"claude","model":"no-such-model"},
@@ -397,6 +471,39 @@ const SAMPLE: &str = r#"{"nova_team":1,"name":"Studio","pilots":[
 #[cfg(test)]
 mod tests {
     /// The scenes' sample is the team the sheet's shots promise: a rename, a default model and a left-out tool.
+    /// The routine's words read right at their edges: one minute, and a time of day on no named days.
+    #[test]
+    fn a_routine_reads_right_at_one_minute_and_every_day() {
+        assert_eq!(super::every(1), "Every minute");
+        assert_eq!(super::every(45), "Every 45 minutes");
+        assert_eq!(super::at("07:35", &[]), "At 07:35 every day");
+        assert_eq!(super::at("07:35", &[1, 3]), "At 07:35 on Mon, Wed");
+    }
+
+    /// The buttons ask again however a dialog's wait ends: a wait that is dropped (its answer never comes) ends the
+    /// asking as surely as one that is answered.
+    #[gpui::test]
+    fn asking_ends_however_the_wait_ends(cx: &mut gpui::TestAppContext) {
+        let task = cx.update(|cx| {
+            let token = super::begin_asking(cx);
+            let never = cx.background_executor().timer(std::time::Duration::from_secs(3600));
+            cx.spawn(async move |_| {
+                never.await;
+                drop(token);
+            })
+        });
+        cx.run_until_parked();
+        assert!(cx.update(|cx| super::asking(cx)), "asking while the dialog is open");
+        drop(task);
+        cx.run_until_parked();
+        assert!(!cx.update(|cx| super::asking(cx)), "the wait was dropped: the buttons ask again");
+        cx.update(|cx| {
+            let token = super::begin_asking(cx);
+            drop(token);
+            assert!(!super::asking(cx), "answered: the buttons ask again");
+        });
+    }
+
     #[test]
     fn the_sample_team_has_a_rename_a_default_model_and_a_left_out_tool() {
         let plan = super::sample_plan().expect("the sample plans");
