@@ -7688,6 +7688,13 @@ impl Harness for AppHarness {
                     "thread {thread_id} is still working. await it, then message it."
                 )));
             }
+            // The lead's workspace and the thread's own, as they are now, may bar its agent or be unreadable: then
+            // nothing is written and no turn starts, as a new side thread would be refused.
+            for th in [parent, thread_id] {
+                if let Some(why) = sequence_core::workspace_rules::agent_barred(&s, th, &t.agent) {
+                    return Err(HarnessError::Failed(why));
+                }
+            }
             // #1042: a Pilot's side thread at or over its spend limit takes no new turn; the lead's call gets why.
             if let Some(m) = crate::teammates::of_thread(&s, thread_id) {
                 crate::home::pilot_cap(&s, Some(&live.data), &m.id)
@@ -7774,6 +7781,13 @@ impl Harness for AppHarness {
             let _ = live.store.lock().unwrap().set_status(thread_id, "running");
         }
         live.hub.inherit_run(&caller.run_id, &run_id);
+        // The lead's pins are from when its turn began: the workspace as it is now holds this run.
+        sequence_core::workspace_rules::pin_workspace(
+            &live.hub,
+            &live.store.lock().unwrap_or_else(|e| e.into_inner()),
+            parent,
+            &run_id,
+        );
         // `inherit_run` copied the lead's limits over the thread's own; its teammate's setup holds again.
         apply_thread_setup(&live.hub, &live.store.lock().unwrap(), &run_id, thread_id);
         let task_id = sequence_core::team::task_id(thread_id);
@@ -23311,5 +23325,105 @@ for line in sys.stdin:
         assert!(argv.exists(), "control: she starts once it reads: {said}");
         g.live.close_sessions();
         let _ = std::fs::remove_dir_all(&g.dir);
+    }
+
+    /// A lead messaging an earlier side thread starts that thread's agent only if its workspace, as it is now, lets it.
+    /// The lead (Claude) is in Studio with a finished Codex side thread. Studio then listing only Claude refuses the
+    /// message, and so does a policy row that cannot be read (with `UNREADABLE`): nothing is written and no turn starts.
+    /// Control: with the row cleared the message starts a turn, and Studio's mode as it is now (Auto) holds the run,
+    /// not the lead's from before (Full access).
+    #[tokio::test]
+    async fn thread_message_starts_a_side_threads_agent_only_if_the_workspace_now_lets_it() {
+        use sequence_core::workspace_policy::WorkspacePolicy;
+        let dir = scratch("barred-thread-message");
+        let db = dir.join("sequence.db");
+        let store = Arc::new(Mutex::new(Store::open(&db).unwrap()));
+        let clis = vec![
+            ("claude", dir.join("no-such-claude")),
+            ("codex", dir.join("no-such-codex")),
+        ];
+        let app = live_app_on(&dir, store, clis);
+        let live = &app.live;
+        let (lead, side, ws) = {
+            let s = live.store.lock().unwrap();
+            let lead = s.create_thread("lead", "claude", None).unwrap();
+            let ws = in_workspace(&s, lead);
+            let side = s
+                .create_thread_as("side", "codex", Some(lead), "chat", None)
+                .unwrap();
+            s.set_thread_workspace(side, &ws).unwrap();
+            let _ = s.set_status(side, "done");
+            (lead, side, ws)
+        };
+        live.runs.lock().unwrap().insert("lead-run".into(), lead);
+        live.hub.set_run_mode("lead-run", Mode::Skip);
+        let caller = Caller {
+            run_id: "lead-run".into(),
+            depth: 0,
+        };
+        let count = || {
+            live.store
+                .lock()
+                .unwrap()
+                .messages(side, 0, 1000)
+                .unwrap()
+                .len()
+        };
+        let started = || {
+            live.tasks
+                .lock()
+                .unwrap()
+                .contains_key(&sequence_core::team::task_id(side))
+        };
+        let claude_only = WorkspacePolicy {
+            allowed_agents: Some(vec!["claude".into()]),
+            ..Default::default()
+        };
+        live.store
+            .lock()
+            .unwrap()
+            .set_workspace_policy(&ws, "me", &claude_only)
+            .unwrap();
+        let before = count();
+        for (what, want) in [("barred", "codex"), ("unreadable", "")] {
+            if what == "unreadable" {
+                policy_row(&db, &ws, true);
+            }
+            let got = AppHarness(live.clone())
+                .thread_message(&caller, side, "check it")
+                .await;
+            match got {
+                Err(HarnessError::Failed(why)) if what == "barred" => {
+                    assert!(why.contains(want), "{why}")
+                }
+                Err(HarnessError::Failed(why)) => {
+                    assert_eq!(why, sequence_core::workspace_rules::UNREADABLE)
+                }
+                other => panic!("{what}: the message must be refused: {other:?}"),
+            }
+            assert_eq!(count(), before, "{what}: nothing written");
+            assert!(!started(), "{what}: no turn started");
+        }
+        policy_row(&db, &ws, false);
+        live.store
+            .lock()
+            .unwrap()
+            .app_settings_set(Some(&ws), &json!({ "permission": "act_then_tell" }))
+            .unwrap();
+        let got = AppHarness(live.clone())
+            .thread_message(&caller, side, "check it")
+            .await;
+        assert_eq!(
+            got.ok(),
+            Some(sequence_core::team::task_id(side)),
+            "control"
+        );
+        let run = live.child_runs.lock().unwrap().get(&side).cloned().unwrap();
+        assert_eq!(
+            live.hub.run_mode(&run),
+            Mode::Auto,
+            "the workspace as it is now"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
