@@ -260,7 +260,7 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.match(runner("scripts"), /ubuntu/); assert.match(run("scripts"), /node --test 'scripts\/\*\.test\.mjs'/); assert.match(run("scripts"), /pyyaml/);
   // A typical pull request's checks finish in 7 minutes, a contributor's included. The account runs 5 macOS jobs at once and
   // 20 Linux ones, and pull requests queued for macOS: the root workspace's tests run on Linux, split over runners; macOS
-  // runs only the app, which ships there.
+  // runs the app, which ships there, and the root workspace only for a change to its macOS-only code.
   assert.match(runner("rust"), /ubuntu/); assert.match(run("rust"), /cargo nextest run --workspace --locked/, "a process per test");
   assert.match(run("rust"), /--partition count:\$\{\{ matrix\.part \}\}\//, "the root tests split over runners");
   assert.ok(!job("macos").strategy, "the macOS app is one job: macOS runners are the scarce ones");
@@ -269,7 +269,16 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.match(String(doc.env.MACOS_TESTS ?? ""), /browser::/);
   assert.match(run("rust"), /-E "not \(\$MACOS_TESTS\)"/, "Linux leaves out exactly the macOS ones");
   assert.match(runner("rust-macos"), /macos/);
-  assert.match(run("rust-macos"), /cargo nextest run --locked -p seq-shell --no-fail-fast -E "\$MACOS_TESTS"/, "macOS runs exactly them");
+  assert.match(run("rust-macos"), /cargo nextest run --workspace --locked --no-fail-fast -E "\$MACOS_TESTS"/, "macOS runs them");
+  // And every other root test and the lint, as the Mac's local gate did: the code under a macOS cfg, and the macOS branch
+  // of a cfg!, run and are linted nowhere else.
+  assert.match(run("rust-macos"), /cargo nextest run --workspace --locked --no-run/, "the whole root workspace is built");
+  assert.match(run("rust-macos"), /cargo nextest run --workspace --locked --no-fail-fast -E "not \(\$MACOS_TESTS\)"/, "every other root test runs on macOS too");
+  assert.ok(run("rust-macos").includes(run("lint").match(/cargo clippy [^\n]*/)[0]), "the lint job's clippy, on macOS");
+  // A red test run still lets the others report: each step after the first test run runs once the build passed.
+  const after = job("rust-macos").steps.filter((s) => /cargo (nextest run|clippy)/.test(s.run ?? "") && s.id !== "build").slice(1);
+  assert.equal(after.length, 2, "the keyring tests and clippy");
+  for (const st of after) assert.equal(st.if, "${{ !cancelled() && steps.build.outcome == 'success' }}", `${st.name} runs after a red test run`);
   // There they run against the real OS keyring on purpose, asked for by name; every other test run keeps its secrets in a
   // throwaway store (seq-vault's test switch), so a local run never reaches the person's keychain.
   const macTests = job("rust-macos").steps.find((s) => /-E "\$MACOS_TESTS"/.test(s.run ?? ""));
@@ -337,7 +346,8 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   // Every job stops at 15 minutes, but the native ones: with no cached target they build for 19 minutes on macOS and 20
   // on Windows before 7 of tests, and a job cut off there fails the pull request for a cache it could not have. They
   // keep 35 until a pull request has been seen to restore main's target; then they go to 15.
-  const slow = { "native-clippy": 35, macos: 35, windows: 35, "windows-tests": 35 };
+  // rust-macos builds, tests and lints the whole root workspace, cold when main's target is not cached: 30.
+  const slow = { "native-clippy": 35, macos: 35, windows: 35, "windows-tests": 35, "rust-macos": 30 };
   // Both workflows that build on a pull request are held to the same cache rules: ci.yml and windows-tests.yml.
   const built = [...Object.entries(doc.jobs), ...Object.entries(wt.jobs).filter(([j]) => j !== "changes")];
   for (const [j, d] of built) {
@@ -394,7 +404,7 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   // and `checks` takes a skip as a pass only on that job's word (scripts/ci-changes.test.mjs).
   const answer = Object.fromEntries(others.flatMap((j) => {
     if (run(j).includes(`--manifest-path ${TARGETS.native.manifest}`)) return [[j, "native"]];
-    if (TARGETS.desktop.packages.some((p) => run(j).includes(`-p ${p} `)) && /macos/.test(runner(j))) return [[j, "desktop"]];
+    if (/macos/.test(runner(j)) && /cargo nextest run --workspace --locked/.test(run(j)) && !run(j).includes("--manifest-path")) return [[j, "desktop"]];
     if (TARGETS[j]?.dirs) return [[j, j]];
     return [];
   }));
@@ -408,7 +418,8 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.equal(fetches.length, 2, "the TLA+ jar and elan, each with its hash");
   assert.match(run("formal"), /fetch\(\) \{ curl [^\n]*-o "\$t\/\$1" "\$2" [^\n]*; echo "\$3  \$t\/\$1" \| sha256sum -c -; \}/, "fetch checks the hash right after the download");
   assert.ok(TARGETS.desktop.mac && !TARGETS.native.mac, "the desktop tests take only macOS-only code; the app takes all of it");
-  assert.ok(String(doc.env.MACOS_TESTS).startsWith(`package(${TARGETS.desktop.packages[0]}) & `), "the desktop tests are that package's");
+  assert.ok(TARGETS.desktop.manifest === "Cargo.toml" && !TARGETS.desktop.packages, "the desktop job takes the whole root workspace");
+  assert.match(String(doc.env.MACOS_TESTS), /^package\(seq-shell\) & /, "the macOS-only tests are one package's (ci-changes reads it from there)");
   for (const j of others) {
     assert.equal(job(j).if, answer[j] ? `needs.changes.outputs.${answer[j]} == 'true'` : undefined, `${j}: only these jobs may be skipped`);
     if (answer[j]) assert.deepEqual([job(j).needs].flat(), ["changes"], `${j} waits for the changes job`);

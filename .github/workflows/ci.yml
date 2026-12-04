@@ -2,14 +2,14 @@
 # only when every job above it is. CONTRIBUTING.md lists the local commands that run the same checks. The Windows
 # native tests, which cannot fail yet, run in windows-tests.yml.
 #   changes    which of the long jobs the pull request reaches (scripts/ci-changes.mjs): the native jobs run only when
-#              it reaches what they build or read, and rust-macos only when it reaches macOS-only code
+#              it reaches what they build or read, and rust-macos only when it reaches the root workspace's macOS-only code
 #   lint       fmt and clippy of the root workspace (on a Linux runner, as the next three)
 #   scripts    the script tests
 #   site       the site's build and tests (when the change reaches site/, site-nova/ or what they read)
 #   fidelity   the fidelity scorer's tests (when it reaches tools/fidelity/)
 #   formal     the TLA+ specs and the Lean proof (when it reaches docs/formal/ or the script that checks them)
 #   rust       the root workspace's tests, in three parts
-#   rust-macos the root tests that need macOS: the browser, the keyring, the hub's asks (MACOS_TESTS)
+#   rust-macos the root workspace on macOS: every test (the browser and keyring ones, MACOS_TESTS, only there) and clippy
 #   native-clippy the native workspace's clippy (Windows)
 #   macos      the native app: build, tests and the bundle test (macOS)
 #   windows    the native app: build the app and the tests (Windows)
@@ -39,8 +39,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   # The root tests that need a desktop: a browser that starts (seq-shell browser::) and the OS keyring (subscription::,
-  # whose imports keep this machine's peer key; a Linux runner has no Secret Service). They run on macOS; Linux runs
-  # every other one. A change to a module these tests name runs them too (scripts/ci-changes.mjs).
+  # whose imports keep this machine's peer key; a Linux runner has no Secret Service). They run on macOS alone; Linux
+  # runs every other one. A change to a module these tests name runs them too (scripts/ci-changes.mjs).
   MACOS_TESTS: >-
     package(seq-shell) & (test(/^browser::/) | test(/^subscription::/))
   CARGO_INCREMENTAL: "0"
@@ -54,8 +54,9 @@ env:
 jobs:
   # A pull request that touches nothing the native app builds or reads (docs, a script, a crate it never links) skips the
   # native jobs: they are the long ones. One that reaches it builds it on macOS and Windows and runs its tests on macOS.
-  # The root desktop tests (rust-macos) run only for a change to macOS-only code: a source that names a macOS cfg or a
-  # module declared under one, the build's own files, or the modules those tests run. A push to main runs everything.
+  # The root workspace on macOS (rust-macos) runs only for a change to its macOS-only code: a source that names a macOS
+  # cfg or a module declared under one, the build's own files, or the modules MACOS_TESTS runs. A push to main runs
+  # everything.
   changes:
     name: what the change reaches
     runs-on: ubuntu-latest
@@ -248,11 +249,11 @@ jobs:
           key: ${{ steps.target.outputs.cache-primary-key }}
 
   rust-macos:
-    name: cargo test (macOS, browser and keyring)
+    name: cargo test and clippy (macOS)
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -261,7 +262,7 @@ jobs:
           cache-targets: false
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # The target dir as in the jobs above; this one builds seq-shell only.
+      # The target dir as in the jobs above, for the root workspace built on macOS.
       - name: restore the target dir
         id: target
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
@@ -279,13 +280,22 @@ jobs:
       - name: build the tests
         id: build
         run: |
-          cargo nextest run --locked -p seq-shell --no-run
+          cargo nextest run --workspace --locked --no-run
           node scripts/ci-mtimes.mjs stamp target
+      # Every root test on macOS, as the Mac's local gate ran them: the code under a macOS cfg, and the macOS branch of a
+      # cfg!, run nowhere else. The MACOS_TESTS ones apart, with the real keyring.
       - name: cargo test
+        run: cargo nextest run --workspace --locked --no-fail-fast -E "not ($MACOS_TESTS)"
+      - name: cargo test (browser and keyring)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         # These run against the runner's real keyring on purpose; every other test run keeps a throwaway store.
         env:
           SEQUENCE_TEST_OS_KEYRING: "1"
-        run: cargo nextest run --locked -p seq-shell --no-fail-fast -E "$MACOS_TESTS"
+        run: cargo nextest run --workspace --locked --no-fail-fast -E "$MACOS_TESTS"
+      # The lint job's clippy, on the macOS code paths.
+      - name: clippy
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # Only main saves, as above.
       - name: save the target dir
         if: always() && github.ref == 'refs/heads/main' && steps.build.outcome == 'success'
