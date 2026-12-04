@@ -1644,11 +1644,11 @@ mod tests {
     }
 
     /// A start that refused a staged update says why under the Updates card's title, beside Check now, at every start
-    /// until it is no longer true. Drawing the card does not end it; a check that answers does, kept file and all, even
-    /// with the card never drawn. Control: nothing kept, nothing said.
+    /// until what it says stops being true: a newly staged download (the card's Ready) ends it, kept file and all;
+    /// drawing the card and a check that answers do not. Control: nothing kept, nothing said.
     #[gpui::test]
-    fn a_start_that_refused_an_update_says_so_until_a_check_answers(cx: &mut gpui::TestAppContext) {
-        use nova_data::seq_shell::update::{refused, Checked, BUSY};
+    fn a_start_that_refused_an_update_says_so_until_a_new_download_is_staged(cx: &mut gpui::TestAppContext) {
+        use nova_data::seq_shell::update::{refused, Checked, Release, UpdateState, BUSY};
         let dir = std::env::temp_dir().join(format!("start-refused-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1659,7 +1659,7 @@ mod tests {
                 general::start_refusal(&dir, cx);
             })
         };
-        let shown = |cx: &mut gpui::TestAppContext| cx.update(|cx| state::ui(cx).update_refusal.clone().map(|(_, w)| w));
+        let shown = |cx: &mut gpui::TestAppContext| cx.update(|cx| state::ui(cx).update_refusal.clone());
         cx.update(nova_kit::theme::init);
         start(cx);
         let mut vcx = drawn("general", cx);
@@ -1668,18 +1668,15 @@ mod tests {
         start(cx);
         let mut vcx = drawn("general", cx);
         assert!(vcx.debug_bounds("update-start-refused").is_some() && vcx.debug_bounds("check-updates").is_some(), "the sentence, and Check now");
-        assert_eq!(shown(cx), Some(BUSY.into()));
         start(cx);
         assert_eq!(shown(cx), Some(BUSY.into()), "drawn once, still true: the next start says it again");
         cx.update(|cx| general::auto_checked(Checked::default(), cx));
-        assert_eq!(shown(cx), None, "a check that answers says what is true now");
+        assert_eq!(shown(cx), Some(BUSY.into()), "a check that answers with nothing new: the update still did not go in");
         start(cx);
-        assert_eq!(shown(cx), None, "and the next start says nothing");
-        refused::keep(&dir, BUSY);
-        start(cx);
-        cx.update(|cx| general::auto_checked(Checked::default(), cx));
-        start(cx);
-        assert_eq!(shown(cx), None, "a check that answered with the card never drawn ends it too");
+        assert_eq!(shown(cx), Some(BUSY.into()), "nor after a restart");
+        let release = Release { version: "9.1.0".into(), notes: String::new(), url: "file:///x".into(), sha256: "00".into(), size: 3 };
+        cx.update(|cx| general::set_update(Some(UpdateState::Ready { release, path: String::new() }), None, cx));
+        assert_eq!(shown(cx), None, "a new download staged: a fresh try supersedes it");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

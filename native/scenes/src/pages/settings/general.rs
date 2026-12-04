@@ -297,8 +297,12 @@ fn sample_releases() -> Vec<Release> {
     vec![sample_release(), running, older]
 }
 
-fn set_update(state: Option<UpdateState>, line: Option<String>, cx: &mut App) {
+pub(crate) fn set_update(state: Option<UpdateState>, line: Option<String>, cx: &mut App) {
     let ui = cx.global_mut::<super::state::Ui>();
+    // A new download staged supersedes the start's refusal (`update::stage` cleared the kept one).
+    if matches!(state, Some(UpdateState::Ready { .. })) {
+        ui.update_refusal = None;
+    }
     ui.update = state;
     ui.update_line = line.map(SharedString::from);
     cx.refresh_windows();
@@ -314,9 +318,6 @@ fn apply_checked(c: nova_data::seq_shell::update::Checked, cx: &mut App) {
     let ui = cx.global_mut::<super::state::Ui>();
     ui.update_releases = c.releases;
     ui.update_checked = Some(at);
-    if let Some((dir, _)) = ui.update_refusal.take() {
-        nova_data::seq_shell::update::refused::clear(&dir);
-    }
     if state == UpdateState::Refused {
         ui.update_back = None;
     }
@@ -391,11 +392,11 @@ pub fn at_launch(cx: &mut App) {
     .detach();
 }
 
-/// The update this start refused (`update::refused`): the card says it under its title, at every start, until a check
-/// answers ([`apply_checked`] clears the kept one).
+/// The update this start refused (`update::refused`): the card says it under its title, at every start, until an update
+/// goes in or a new download is staged.
 pub(crate) fn start_refusal(data_dir: &std::path::Path, cx: &mut App) {
     let Some(words) = nova_data::seq_shell::update::refused::kept(data_dir) else { return };
-    cx.global_mut::<super::state::Ui>().update_refusal = Some((data_dir.to_path_buf(), words.into()));
+    cx.global_mut::<super::state::Ui>().update_refusal = Some(words.into());
 }
 
 /// The alert, once per version: "Nova 0.x.y is available", Update and Later.
@@ -518,7 +519,7 @@ pub fn updates_card(arg: &str, cx: &mut App) -> Div {
     let back = ui(cx).update_back.clone();
     let notes_open = ui(cx).update_notes;
     let note_line = ui(cx).update_line.clone();
-    let start_refused = ui(cx).update_refusal.as_ref().map(|(_, w)| w.clone()).or_else(|| (scene && arg == "update-start-refused").then(|| nova_data::seq_shell::update::BUSY.into()));
+    let start_refused = ui(cx).update_refusal.clone().or_else(|| (scene && arg == "update-start-refused").then(|| nova_data::seq_shell::update::BUSY.into()));
     let title = version_title(state.as_ref());
     let refused = state == Some(UpdateState::Refused);
     let (sel, control, action): (&'static str, &'static str, gpui::AnyElement) = match state.clone() {

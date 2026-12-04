@@ -1,6 +1,6 @@
 //! The update a start refused, kept for Settings, General, Updates to say. A start runs before any window, so the
-//! refusal waits in the data folder as one of Nova's own sentences until it is no longer true: a check that answers or
-//! a later update that goes in clears it.
+//! refusal waits in the data folder as one of Nova's own sentences until it is no longer true: an update that goes in,
+//! or a new download staged ([`super::stage`]), clears it.
 
 use std::path::{Path, PathBuf};
 
@@ -73,7 +73,7 @@ pub fn kept(data_dir: &Path) -> Option<&'static str> {
     Some(words(&text))
 }
 
-/// A check answered, or an update went in: the refusal is no longer true, and nothing is kept.
+/// An update went in, or a new download was staged: the refusal is no longer true, and nothing is kept.
 pub fn clear(data_dir: &Path) {
     let _ = std::fs::remove_file(file(data_dir));
 }

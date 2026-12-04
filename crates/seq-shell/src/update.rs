@@ -881,6 +881,7 @@ pub fn stage(data_dir: &Path, unpacked: &Path) -> R<PathBuf> {
         if let Some(old) = old.filter(|o| *o != folder) {
             retire(core, old);
         }
+        refused::clear(data_dir);
         Ok(f)
     })
 }
@@ -2640,7 +2641,13 @@ mod tests {
             "the same release, verified"
         );
         let p = download(&r, &data, &mut |_, _| {}).unwrap();
+        refused::keep(&data, BUSY);
         assert!(stage(&data, &p).is_ok() && pending_file(&data).exists());
+        assert_eq!(
+            refused::kept(&data),
+            None,
+            "a new stage supersedes a start's refusal"
+        );
     }
 
     #[test]
