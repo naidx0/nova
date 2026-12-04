@@ -84,7 +84,7 @@ pub fn archive_name(platform: &str) -> String {
 }
 
 /// One Nova release, with this platform's download.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Release {
     pub version: String,
     #[serde(default)]
@@ -369,54 +369,212 @@ fn read_feed(feed_url: &str, platform: &str, keys: &[&str], first: &str) -> R<(V
     Ok((out, refused))
 }
 
-type Verified = BTreeMap<String, Vec<Signed>>;
-/// Each feed's releases its last check verified in this process, with their keys: [`download`] takes no other.
-static VERIFIED: Mutex<Verified> = Mutex::new(BTreeMap::new());
-/// What [`download`] unpacked in this process: [`stage`] takes only a folder whose release is still verified.
-static UNPACKED: Mutex<Vec<(Release, PathBuf)>> = Mutex::new(Vec::new());
+/// The staged update in this process, with no disk, network or lock: for each feed, the newest check to answer (newest
+/// by when it began), whether it refused and the releases it verified with their keys ([`download`] takes no other);
+/// and what [`download`] unpacked ([`stage`] takes only a folder whose release is still verified). `update/model.rs`
+/// walks it through every order of events.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+struct Core {
+    verified: BTreeMap<String, (u64, bool, Vec<Signed>)>,
+    unpacked: Vec<(Release, PathBuf)>,
+}
+
+/// What happens to [`Core`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Event {
+    /// The check of this feed that began `n`th read these verified releases and whether any other release failed.
+    Checked {
+        feed: String,
+        n: u64,
+        signed: Vec<Signed>,
+        refused: bool,
+    },
+    /// A download of this release is asked, before a byte moves.
+    Download(Release),
+    /// Its bytes are in, checked and unpacked to this folder.
+    Downloaded(Release, PathBuf),
+    /// Later or Restart now on this folder.
+    Stage(PathBuf),
+    /// This tree was withdrawn or replaced: it is never staged again.
+    Retired(PathBuf),
+}
+
+/// What the caller of [`step`] does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Effect {
+    /// Remove the marker: a refused check withdraws the staged update.
+    Withdraw,
+    /// Stop with this sentence.
+    Refuse(&'static str),
+    /// Write the marker: this folder, its version, the key that verified it.
+    Mark {
+        folder: PathBuf,
+        version: String,
+        key: String,
+    },
+}
+
+impl Core {
+    fn signed_by(&self, r: &Release) -> Option<String> {
+        self.verified
+            .values()
+            .flat_map(|(_, _, s)| s)
+            .find(|(v, _)| v == r)
+            .map(|(_, k)| k.clone())
+    }
+}
+
+/// [`Core`]'s one transition.
+fn step(core: &Core, event: Event) -> (Core, Vec<Effect>) {
+    let mut next = core.clone();
+    let effects = match event {
+        Event::Checked { feed, n, .. } if core.verified.get(&feed).is_some_and(|a| a.0 > n) => {
+            Vec::new()
+        }
+        Event::Checked {
+            feed,
+            n,
+            signed,
+            refused,
+        } => {
+            let signed = if refused { Vec::new() } else { signed };
+            next.verified.insert(feed, (n, refused, signed));
+            if refused {
+                vec![Effect::Withdraw]
+            } else {
+                Vec::new()
+            }
+        }
+        Event::Download(r) | Event::Downloaded(r, _) if core.signed_by(&r).is_none() => {
+            vec![Effect::Refuse(REFUSED)]
+        }
+        Event::Download(_) => Vec::new(),
+        Event::Downloaded(r, folder) => {
+            next.unpacked.push((r, folder));
+            Vec::new()
+        }
+        Event::Stage(folder) => {
+            let found = core
+                .unpacked
+                .iter()
+                .filter(|(_, p)| *p == folder)
+                .find_map(|(r, _)| Some((r.version.clone(), core.signed_by(r)?)));
+            match found {
+                Some((version, key)) => vec![Effect::Mark {
+                    folder,
+                    version,
+                    key,
+                }],
+                None => vec![Effect::Refuse(MISSING)],
+            }
+        }
+        Event::Retired(tree) => {
+            next.unpacked.retain(|(_, p)| *p != tree);
+            Vec::new()
+        }
+    };
+    (next, effects)
+}
+
+static CORE: Mutex<Core> = Mutex::new(Core {
+    verified: BTreeMap::new(),
+    unpacked: Vec::new(),
+});
 
 fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn signed_by(verified: &Verified, r: &Release) -> Option<String> {
-    verified
-        .values()
-        .flatten()
-        .find(|(v, _)| v == r)
-        .map(|(_, k)| k.clone())
+/// Steps [`CORE`] and runs `then` on it and the effects while the lock is held.
+fn stepped<T>(event: Event, then: impl FnOnce(&mut Core, Vec<Effect>) -> T) -> T {
+    let mut core = held(&CORE);
+    let (next, effects) = step(&core, event);
+    *core = next;
+    then(&mut core, effects)
 }
 
-fn is_verified(r: &Release) -> bool {
-    signed_by(&held(&VERIFIED), r).is_some()
+/// Steps [`Event::Retired`] for `tree`, the lock already held.
+fn retire(core: &mut Core, tree: PathBuf) {
+    *core = step(core, Event::Retired(tree)).0;
+}
+
+/// Each check's place in the order checks began.
+static CHECKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// `Err` for a [`Effect::Refuse`] among `effects`.
+fn refusal(effects: &[Effect]) -> R<()> {
+    effects.iter().try_for_each(|e| match e {
+        Effect::Refuse(s) => Err(s.to_string()),
+        _ => Ok(()),
+    })
 }
 
 /// The feed's releases that `keys` verify and the newest above `current`; [`REFUSED`] alone when any other release
-/// failed, unless its tag is a version before `first`. What this check verified replaces what the feed's last one did.
+/// failed, unless its tag is a version before `first`. What this check verified replaces what the feed's last one did,
+/// unless a check that began after it answered first: then it answers what that one found.
 pub fn check_with(feed_url: &str, current: &str, keys: &[&str], first: &str) -> R<Checked> {
+    check_in(feed_url, current, keys, first, None)
+}
+
+/// A check; with `withdraw_in`, a refusal withdraws what that data folder staged before the lock lets go.
+fn check_in(
+    feed_url: &str,
+    current: &str,
+    keys: &[&str],
+    first: &str,
+    withdraw_in: Option<&Path>,
+) -> R<Checked> {
+    let n = CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (signed, refused) = read_feed(feed_url, platform(), keys, first)?;
-    let signed = if refused { Vec::new() } else { signed };
-    let releases: Vec<Release> = signed.iter().map(|(r, _)| r.clone()).collect();
-    held(&VERIFIED).insert(feed_url.to_string(), signed);
+    seam("read");
+    let feed = feed_url.to_string();
+    let event = Event::Checked {
+        feed: feed.clone(),
+        n,
+        signed,
+        refused,
+    };
+    let (refused, releases, withdrawn) = stepped(event, |core, effects| {
+        let (_, refused, signed) = &core.verified[&feed];
+        let (refused, releases): (bool, Vec<Release>) =
+            (*refused, signed.iter().map(|(r, _)| r.clone()).collect());
+        let withdrawn = match withdraw_in.filter(|_| effects.contains(&Effect::Withdraw)) {
+            Some(data_dir) => {
+                seam("withdraw");
+                let tree = marked_tree(data_dir);
+                let done = unmark(data_dir);
+                if let Some(t) = tree.filter(|_| done.is_ok()) {
+                    retire(core, t);
+                }
+                done
+            }
+            None => Ok(()),
+        };
+        (refused, releases, withdrawn)
+    });
+    withdrawn?;
     let newer = releases
         .iter()
         .find(|r| cmp_versions(&r.version, current) == std::cmp::Ordering::Greater)
         .cloned();
-    Ok(Checked {
+    let checked = Checked {
         releases,
         newer,
         refused: refused.then_some(REFUSED),
-    })
+    };
+    Ok(checked)
 }
 
 /// [`check_with`] Nova's [`RELEASE_KEYS`] and [`FIRST_SIGNED`]. A refusal also withdraws the update `data_dir` has
-/// staged, so the next start keeps the running version.
+/// staged, in the same step, so the next start keeps the running version; [`UNWITHDRAWN`] when it could not.
 pub fn check_all(feed_url: &str, current: &str, data_dir: &Path) -> R<Checked> {
-    let c = check_with(feed_url, current, RELEASE_KEYS, FIRST_SIGNED)?;
-    if c.refused.is_some() {
-        let _ = std::fs::remove_file(pending_file(data_dir));
-    }
-    Ok(c)
+    check_in(
+        feed_url,
+        current,
+        RELEASE_KEYS,
+        FIRST_SIGNED,
+        Some(data_dir),
+    )
 }
 
 /// The automatic check: with the switch off it reads nothing and finds nothing.
@@ -439,6 +597,7 @@ pub fn updates_dir(data_dir: &Path) -> PathBuf {
 
 fn safe_version(v: &str) -> R<&str> {
     let ok = !v.is_empty()
+        && v.chars().any(|c| c != '.')
         && v.chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'));
     ok.then_some(v)
@@ -465,7 +624,8 @@ fn sha256_file(p: &Path) -> R<(u64, String)> {
 }
 
 /// Downloads `release` to `<dir>/updates/<version>/`, calling `progress(done, total)` as bytes arrive; once its size and
-/// sha256 match the manifest it is unpacked to `<version>/app` and that folder is returned. A mismatched file is removed.
+/// sha256 match the manifest it is unpacked into a folder of its own, `<version>/<n>`, that no other download or marker
+/// holds, and that folder is returned. A mismatched file, or a tree refused once the bytes are in, is removed.
 /// A release the verifier did not produce in this process, or a refused check has forgotten since, is [`REFUSED`]
 /// before a byte moves and again once the bytes are in.
 pub fn download(
@@ -473,29 +633,73 @@ pub fn download(
     data_dir: &Path,
     progress: &mut dyn FnMut(u64, u64),
 ) -> R<PathBuf> {
-    if !is_verified(release) {
-        return Err(REFUSED.into());
-    }
+    stepped(Event::Download(release.clone()), |_, e| refusal(&e))?;
     let app = fetch(release, data_dir, progress)?;
-    if !is_verified(release) {
-        return Err(REFUSED.into());
-    }
-    held(&UNPACKED).push((release.clone(), app.clone()));
+    stepped(Event::Downloaded(release.clone(), app.clone()), |_, e| {
+        refusal(&e)
+    })
+    .inspect_err(|_| discard(&app))?;
     Ok(app)
 }
 
 fn fetch(release: &Release, data_dir: &Path, progress: &mut dyn FnMut(u64, u64)) -> R<PathBuf> {
     let dir = updates_dir(data_dir).join(safe_version(&release.version)?);
     std::fs::create_dir_all(&dir).map_err(crate::e)?;
-    let name = archive_name(platform());
-    let dest = dir.join(&name);
-    let part = dir.join(format!("{name}.part"));
+    let into = claim(&dir)?;
+    let part = into.with_extension("part");
+    let got = fetch_into(release, &part, &into, progress);
+    let _ = std::fs::remove_file(&part);
+    if got.is_err() {
+        discard(&into);
+    }
+    got.map(|_| into)
+}
+
+/// A new folder under `dir`, made here under a number this process never handed out: no other download, marker or
+/// window holds it.
+fn claim(dir: &Path) -> R<PathBuf> {
+    loop {
+        let n = TREES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        let p = dir.join(n.to_string());
+        match std::fs::create_dir(&p) {
+            Ok(()) => return Ok(p),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(crate::e(e)),
+        }
+    }
+}
+
+/// The numbers [`claim`] has handed out in this process: a path that named one download never names another.
+static TREES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A new file at `p`, never one already there or a link.
+fn new_file(p: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(p)
+}
+
+/// Removes a tree [`fetch`] made, and its `<version>` folder once that is empty.
+fn discard(tree: &Path) {
+    let _ = std::fs::remove_dir_all(tree);
+    if let Some(v) = tree.parent() {
+        let _ = std::fs::remove_dir(v);
+    }
+}
+
+fn fetch_into(
+    release: &Release,
+    part: &Path,
+    into: &Path,
+    progress: &mut dyn FnMut(u64, u64),
+) -> R<()> {
     let total = release.size;
     progress(0, total);
     if let Some(src) = file_path(&release.url) {
         let mut from =
             std::fs::File::open(&src).map_err(|e| format!("Could not read the download: {e}"))?;
-        let mut to = std::fs::File::create(&part).map_err(crate::e)?;
+        let mut to = new_file(part).map_err(crate::e)?;
         let mut buf = vec![0u8; 64 * 1024];
         let mut done = 0u64;
         loop {
@@ -508,42 +712,37 @@ fn fetch(release: &Release, data_dir: &Path, progress: &mut dyn FnMut(u64, u64))
             progress(done.min(total), total);
         }
     } else {
+        new_file(part).map_err(crate::e)?;
         let part_s = part.to_string_lossy().into_owned();
         let mut child = curl(&["-o", &part_s, &release.url])?;
         loop {
             if let Some(st) = child.try_wait().map_err(crate::e)? {
                 if !st.success() {
-                    let _ = std::fs::remove_file(&part);
                     return Err("The download did not finish. Try again.".into());
                 }
                 break;
             }
-            let done = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+            let done = std::fs::metadata(part).map(|m| m.len()).unwrap_or(0);
             progress(done.min(total), total);
             std::thread::sleep(Duration::from_millis(250));
         }
     }
-    let (len, sum) = sha256_file(&part)?;
+    let (len, sum) = sha256_file(part)?;
     if len != release.size {
-        let _ = std::fs::remove_file(&part);
         return Err(format!(
             "The download is {len} bytes, the release says {}. It was not kept.",
             release.size
         ));
     }
     if sum != release.sha256 {
-        let _ = std::fs::remove_file(&part);
         return Err("The download's checksum does not match the release. It was not kept.".into());
     }
-    let _ = std::fs::remove_file(&dest);
-    std::fs::rename(&part, &dest).map_err(crate::e)?;
-    let app = dir.join("app");
-    let _ = std::fs::remove_dir_all(&app);
-    std::fs::create_dir_all(&app).map_err(crate::e)?;
-    unpack(&dest, &app)?;
-    payload(&app)?;
+    #[cfg(test)]
+    tests::unpacking(into);
+    unpack(part, into)?;
+    payload(into)?;
     progress(total, total);
-    Ok(app)
+    Ok(())
 }
 
 /// Unpacks a zip with the system's own tool: `ditto` on a Mac (it keeps the bundle's modes), Windows' `tar.exe`.
@@ -612,20 +811,35 @@ pub fn pending_file(data_dir: &Path) -> PathBuf {
     updates_dir(data_dir).join("pending.txt")
 }
 
-/// Marks an unpacked release to replace the app on its next start: only a folder [`download`] returned whose release
-/// is still verified. The check and the write hold [`VERIFIED`], so a refusal comes wholly before or after them.
-pub fn stage(data_dir: &Path, unpacked: &Path) -> R<PathBuf> {
-    let verified = held(&VERIFIED);
-    let found = held(&UNPACKED)
-        .iter()
-        .filter(|(_, p)| p == unpacked)
-        .find_map(|(r, _)| Some((r.version.clone(), signed_by(&verified, r)?)));
-    let Some((version, key)) = found else {
-        return Err(MISSING.into());
-    };
+/// Where a test runs its hook, named by `at`: `read` (a check between its read and its answer), `stage` (a stage
+/// between its check and its write), `withdraw` (a refusal between its answer and its withdrawal), `mark` (a stage
+/// between its new marker and the old folder's removal), `unmark` (between the marker's removal and its folder's).
+fn seam(_at: &str) {
     #[cfg(test)]
-    tests::between();
-    mark_pending(data_dir, unpacked, &version, &key)
+    tests::hook(_at);
+}
+
+/// Marks an unpacked release to replace the app on its next start: only a folder [`download`] returned whose release
+/// is still verified. The check and the write hold [`CORE`], so a refusal comes wholly before or after them.
+pub fn stage(data_dir: &Path, unpacked: &Path) -> R<PathBuf> {
+    stepped(Event::Stage(unpacked.to_path_buf()), |core, effects| {
+        refusal(&effects)?;
+        seam("stage");
+        let Some(Effect::Mark {
+            folder,
+            version,
+            key,
+        }) = effects.into_iter().next()
+        else {
+            return Err(MISSING.into());
+        };
+        let old = marked_tree(data_dir);
+        let f = mark_pending(data_dir, &folder, &version, &key)?;
+        if let Some(old) = old.filter(|o| *o != folder) {
+            retire(core, old);
+        }
+        Ok(f)
+    })
 }
 
 /// The first line of a pending file a verifying build wrote: [`apply_pending`] drops one without it.
@@ -636,9 +850,83 @@ fn mark_pending(data_dir: &Path, unpacked: &Path, version: &str, key: &str) -> R
     payload(unpacked).map_err(|_| MISSING.to_string())?;
     let f = pending_file(data_dir);
     std::fs::create_dir_all(updates_dir(data_dir)).map_err(crate::e)?;
-    let text = format!("{STAGED}\n{version}\n{key}\n{}\n", unpacked.display());
-    std::fs::write(&f, text).map_err(crate::e)?;
+    let old = std::fs::read_to_string(&f)
+        .ok()
+        .and_then(|t| staged_folder(data_dir, &t));
+    // The new marker replaces the old one in one rename; only then does the old tree go.
+    let new = f.with_extension("txt.new");
+    let _ = std::fs::remove_file(&new);
+    new_file(&new)
+        .and_then(|mut w| w.write_all(marker(version, key, unpacked).as_bytes()))
+        .and_then(|_| std::fs::rename(&new, &f))
+        .map_err(crate::e)?;
+    seam("mark");
+    if let Some(old) = old.filter(|o| o != unpacked) {
+        discard(&old);
+    }
     Ok(f)
+}
+
+fn marker(version: &str, key: &str, folder: &Path) -> String {
+    format!("{STAGED}\n{version}\n{key}\n{}\n", folder.display())
+}
+
+/// What a withdrawal may remove for the marker's `text`: only when a verifying build wrote it, and only
+/// `updates/<its version>/<one plain name>`, each a real folder, no link. Never another path the text names.
+fn staged_folder(data_dir: &Path, text: &str) -> Option<PathBuf> {
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let (version, named) = (*lines.get(1)?, PathBuf::from(lines.get(3)?));
+    let name = named.file_name()?.to_str()?;
+    let up = updates_dir(data_dir);
+    let tree = up
+        .join(safe_version(version).ok()?)
+        .join(safe_version(name).ok()?);
+    let real = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
+    let contained = [up.as_path(), tree.parent()?, tree.as_path()]
+        .iter()
+        .all(|p| real(p));
+    (lines.first() == Some(&STAGED) && named == tree && contained).then_some(tree)
+}
+
+/// [`unmark`] could not withdraw the staged update.
+pub const UNWITHDRAWN: &str =
+    "Nova could not withdraw the update it had staged. It may still go in at the next start.";
+
+/// Withdraws what is staged: the marker first, so nothing ever names a half-removed tree, then the tree
+/// [`staged_folder`] allows. [`UNWITHDRAWN`] when the marker cannot be removed: its tree then stays whole.
+fn unmark(data_dir: &Path) -> R<()> {
+    let f = pending_file(data_dir);
+    let text = std::fs::read_to_string(&f).unwrap_or_default();
+    match std::fs::remove_file(&f) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(UNWITHDRAWN.into()),
+    }
+    seam("unmark");
+    if let Some(t) = staged_folder(data_dir, &text) {
+        discard(&t);
+    }
+    Ok(())
+}
+
+/// The tree a withdrawal of the current marker would remove.
+fn marked_tree(data_dir: &Path) -> Option<PathBuf> {
+    staged_folder(
+        data_dir,
+        &std::fs::read_to_string(pending_file(data_dir)).ok()?,
+    )
+}
+
+/// The folder a start puts in place from the marker's text: only what a verifying build staged, with a key in `keys`
+/// and a version above `current`.
+fn accepted(text: &str, keys: &[&str], current: &str) -> Option<PathBuf> {
+    let mut lines = text.lines();
+    let mut next = || lines.next().unwrap_or_default().trim();
+    let (marker, version, key, staged) = (next(), next(), next(), PathBuf::from(next()));
+    (marker == STAGED
+        && keys.contains(&key)
+        && cmp_versions(version, current) == std::cmp::Ordering::Greater)
+        .then_some(staged)
 }
 
 /// What `apply_pending` did.
@@ -750,18 +1038,11 @@ fn apply_with(data_dir: &Path, exe: &Path, current: &str, keys: &[&str]) -> R<Ap
             remove_any(&old_of(&dir.join(exe_name("seqd"))));
         }
     }
-    let f = pending_file(data_dir);
-    let Ok(text) = std::fs::read_to_string(&f) else {
+    let Ok(text) = std::fs::read_to_string(pending_file(data_dir)) else {
         return Ok(Applied::Nothing);
     };
-    let mut lines = text.lines();
-    let mut next = || lines.next().unwrap_or_default().trim();
-    let (marker, version, key, staged) = (next(), next(), next(), PathBuf::from(next()));
-    let accepted = marker == STAGED
-        && keys.contains(&key)
-        && cmp_versions(version, current) == std::cmp::Ordering::Greater;
-    let Some(found) = accepted.then(|| payload(&staged).ok()).flatten() else {
-        let _ = std::fs::remove_file(&f);
+    let Some(found) = accepted(&text, keys, current).and_then(|s| payload(&s).ok()) else {
+        let _ = unmark(data_dir);
         return Ok(Applied::Nothing);
     };
     let pairs = match (found, bundle) {
@@ -779,18 +1060,12 @@ fn apply_with(data_dir: &Path, exe: &Path, current: &str, keys: &[&str]) -> R<Ap
             })
             .collect(),
         _ => {
-            let _ = std::fs::remove_file(&f);
+            let _ = unmark(data_dir);
             return Err("The staged update does not fit this install; it was dropped.".into());
         }
     };
     swap(&pairs)?;
-    let _ = std::fs::remove_file(&f);
-    if let Some(version_dir) = staged
-        .parent()
-        .filter(|p| p.starts_with(updates_dir(data_dir)))
-    {
-        let _ = std::fs::remove_dir_all(version_dir);
-    }
+    let _ = unmark(data_dir);
     Ok(Applied::Replaced(exe.to_path_buf()))
 }
 
@@ -859,6 +1134,9 @@ impl crate::Api {
 }
 
 #[cfg(test)]
+mod model;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
@@ -897,10 +1175,43 @@ mod tests {
         apply_with(data, exe, "0.2.0", &[&key_hex(&test_key())])
     }
     thread_local!(static BETWEEN: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) });
-    /// What a test runs inside [`stage`], between its check and its write.
+    /// What a test runs inside [`stage`] between its check and its write, or inside a check between its read and its
+    /// answer.
     pub(super) fn between() {
         if let Some(f) = BETWEEN.with(|b| b.borrow_mut().take()) {
             f()
+        }
+    }
+    type Hooks = Vec<(&'static str, Box<dyn FnOnce()>)>;
+    thread_local!(static HOOKS: std::cell::RefCell<Hooks> = const { std::cell::RefCell::new(Vec::new()) });
+    /// Runs at `seam(at)`: [`between`] at `read` and `stage`, then the first hook a test set for `at`.
+    pub(super) fn hook(at: &str) {
+        if matches!(at, "read" | "stage") {
+            between();
+        }
+        let f = HOOKS.with(|h| {
+            let mut h = h.borrow_mut();
+            let i = h.iter().position(|(name, _)| *name == at)?;
+            Some(h.remove(i).1)
+        });
+        if let Some(f) = f {
+            f()
+        }
+    }
+    /// The folder the marker names.
+    fn marked_folder(data_dir: &Path) -> Option<PathBuf> {
+        let text = std::fs::read_to_string(pending_file(data_dir)).ok()?;
+        text.lines().nth(3).map(|l| PathBuf::from(l.trim()))
+    }
+    fn at(name: &'static str, f: impl FnOnce() + 'static) {
+        HOOKS.with(|h| h.borrow_mut().push((name, Box::new(f))));
+    }
+    type Unpacking = Option<Box<dyn FnOnce(&Path)>>;
+    thread_local!(static UNPACKING: std::cell::RefCell<Unpacking> = const { std::cell::RefCell::new(None) });
+    /// What a test runs as [`fetch`] begins to unpack into a folder.
+    pub(super) fn unpacking(into: &Path) {
+        if let Some(f) = UNPACKING.with(|u| u.borrow_mut().take()) {
+            f(into)
         }
     }
 
@@ -1150,6 +1461,10 @@ mod tests {
         assert!(err.contains("checksum"), "{err}");
         let v = updates_dir(&data).join("9.0.0");
         assert!(!v.join(archive_name(platform())).exists() && !v.join("app").exists());
+        assert!(
+            !v.exists(),
+            "nor a tree, a .part or the version folder of the failed download"
+        );
         let mut short = r.clone();
         short.sha256 = sha(&std::fs::read(&a).unwrap());
         short.size = 99;
@@ -1679,8 +1994,9 @@ mod tests {
             root.join(exe_name("sequence"))
         };
         let r = newer(&url(&good), "0.2.0").unwrap().unwrap();
-        let p = download(&r, &data, &mut |_, _| {}).unwrap();
+        // A start that drops the staged update removes its folder too, so each start here downloads it again.
         let start = |running: &str, keys: &[&str]| {
+            let p = download(&r, &data, &mut |_, _| {}).unwrap();
             stage(&data, &p).unwrap();
             let got = apply_with(&data, &exe, running, keys);
             (got, pending_file(&data).exists(), read(&exe))
@@ -1743,6 +2059,408 @@ mod tests {
         // The refusal first: the stage after it is refused.
         assert_eq!(stage(&data, &p), Err(MISSING.into()));
         assert!(!pending_file(&data).exists());
+    }
+
+    /// update/model.rs: Begin(Two), Begin(Three), Answer(1), Answer(0), Download(1), Unpack, Downloaded, Later(1),
+    /// Restart.
+    #[test]
+    fn a_check_that_read_the_feed_first_never_brings_back_what_a_later_refusal_forgot() {
+        let (good, a, s) = signed_feed("stale", "9.0.0");
+        let d = good.parent().unwrap().to_path_buf();
+        let g = ("v9.0.0", vec![(MANIFEST, good.clone())]);
+        let (feed, data) = (list(&d, std::slice::from_ref(&g)), d.join("data"));
+        let r = newer(&feed, "0.2.0").unwrap().unwrap();
+        let f = feed.clone();
+        BETWEEN.with(|b| {
+            *b.borrow_mut() = Some(Box::new(move || {
+                list(
+                    &d,
+                    &[
+                        ("v9.1.0", vec![(MANIFEST, unsigned(&d, "9.1.0", &a, &s))]),
+                        g,
+                    ],
+                );
+                assert!(refused(&f), "a check that reads after it answers before it");
+            }))
+        });
+        let first = check(&feed, "0.2.0").unwrap();
+        assert_eq!(
+            (first.refused, first.newer),
+            (Some(REFUSED), None),
+            "it answers what the later read found"
+        );
+        assert_eq!(download(&r, &data, &mut |_, _| {}), Err(REFUSED.into()));
+    }
+
+    /// update/model.rs: Begin(Two), Answer(0), Download(0), Unpack, Downloaded, Download(0), Unpack, Later(0).
+    #[test]
+    fn the_staged_version_downloaded_again_is_never_put_in_place_half_unpacked() {
+        let (good, _, _) = signed_feed("again", "9.0.0");
+        let d = good.parent().unwrap();
+        let (data, root) = (d.join("data"), build(&d.join("install"), "old"));
+        let exe = if cfg!(target_os = "macos") {
+            root.join(APP_BUNDLE).join("Contents/MacOS/sequence")
+        } else {
+            root.join(exe_name("sequence"))
+        };
+        let r = newer(&url(&good), "0.2.0").unwrap().unwrap();
+        let p = download(&r, &data, &mut |_, _| {}).unwrap();
+        stage(&data, &p).unwrap();
+        let (dd, pp, ee) = (data.clone(), p.clone(), exe.clone());
+        // The second unpack is cut after the two binaries: Restart now on the first, or the app quits and starts.
+        UNPACKING.with(|u| {
+            *u.borrow_mut() = Some(Box::new(move |into: &Path| {
+                let bin = if cfg!(target_os = "macos") {
+                    into.join(APP_BUNDLE).join("Contents").join("MacOS")
+                } else {
+                    into.to_path_buf()
+                };
+                std::fs::create_dir_all(&bin).unwrap();
+                put(&bin.join(exe_name("sequence")), "app half");
+                put(&bin.join(exe_name("seqd")), "seqd half");
+                let _ = stage(&dd, &pp);
+                let _ = apply(&dd, &ee);
+            }))
+        });
+        let _ = download(&r, &data, &mut |_, _| {});
+        assert_eq!(
+            read(&exe),
+            b"app again".to_vec(),
+            "the whole staged app, never the half one"
+        );
+    }
+
+    /// update/model.rs: Begin(Two), Answer(0), Download(0), Unpack, Downloaded, Later(0), Restart.
+    #[test]
+    fn an_update_withdrawn_dropped_or_replaced_takes_its_folder_with_it() {
+        let (good, a, s) = signed_feed("unmark", "9.0.0");
+        let d = good.parent().unwrap();
+        let g = ("v9.0.0", vec![(MANIFEST, good.clone())]);
+        let h = ("v9.0.1", vec![(MANIFEST, manifest(d, "9.0.1", &a, &s))]);
+        let (feed, data) = (list(d, &[g.clone(), h.clone()]), d.join("data"));
+        let exe = d.join("install").join(exe_name("sequence"));
+        let staged = |version: &str| {
+            let c = check(&feed, "0.2.0").unwrap();
+            let r = c
+                .releases
+                .into_iter()
+                .find(|r| r.version == version)
+                .unwrap();
+            let p = download(&r, &data, &mut |_, _| {}).unwrap();
+            stage(&data, &p).unwrap();
+            p
+        };
+        let p = staged("9.0.0");
+        list(
+            d,
+            &[
+                ("v9.1.0", vec![(MANIFEST, unsigned(d, "9.1.0", &a, &s))]),
+                g.clone(),
+                h.clone(),
+            ],
+        );
+        assert_eq!(
+            check_all(&feed, "0.2.0", &data).map(|c| c.refused),
+            Ok(Some(REFUSED))
+        );
+        assert!(!p.exists(), "a refusal withdraws it");
+        list(d, &[g, h]);
+        let p = staged("9.0.0");
+        assert_eq!(
+            apply_with(&data, &exe, "9.0.0", &[&key_hex(&test_key())]),
+            Ok(Applied::Nothing)
+        );
+        assert!(!p.exists(), "a start that would not take it drops it");
+        let (p, q) = (staged("9.0.0"), staged("9.0.1"));
+        assert_eq!(
+            (p.exists(), q.exists()),
+            (false, true),
+            "another version staged in its place"
+        );
+    }
+
+    #[test]
+    fn a_withdrawal_removes_only_a_version_folder_under_updates_never_a_path_the_marker_names() {
+        let d = tmp("unmark-paths");
+        let (data, outside) = (d.join("data"), d.join("outside"));
+        let up = updates_dir(&data);
+        let staged = |line: &Path, header: &str| {
+            std::fs::create_dir_all(&up).unwrap();
+            let text = format!("{header}\n9.0.0\nk\n{}\n", line.display());
+            put(&pending_file(&data), text);
+        };
+        let kept = |what: &str| {
+            for p in [data.join("store.db"), outside.join("x").join("keep")] {
+                assert!(p.exists(), "{what}: {} removed", p.display());
+            }
+        };
+        std::fs::create_dir_all(outside.join("x")).unwrap();
+        put(&outside.join("x").join("keep"), "x");
+        std::fs::create_dir_all(&up).unwrap();
+        put(&data.join("store.db"), "the person's store");
+        for line in [
+            up.join(".."),
+            up.join("..").join("x"),
+            outside.join("x"),
+            up.join("9.0.0").join(".."),
+        ] {
+            staged(&line, STAGED);
+            let _ = unmark(&data);
+            kept(&line.display().to_string());
+        }
+        let folder = up.join("9.0.0").join("1");
+        std::fs::create_dir_all(&folder).unwrap();
+        staged(&folder, "nova-staged-v0");
+        let _ = unmark(&data);
+        assert!(
+            folder.exists(),
+            "a marker this build did not write names nothing it removes"
+        );
+        #[cfg(unix)]
+        {
+            std::fs::remove_dir_all(up.join("9.0.0")).unwrap();
+            std::os::unix::fs::symlink(&outside, up.join("9.0.0")).unwrap();
+            staged(&up.join("9.0.0").join("x"), STAGED);
+            let _ = unmark(&data);
+            kept("through a link");
+            std::fs::remove_file(up.join("9.0.0")).unwrap();
+        }
+        std::fs::create_dir_all(&folder).unwrap();
+        staged(&folder, STAGED);
+        let _ = unmark(&data);
+        assert!(
+            !folder.exists() && !pending_file(&data).exists(),
+            "the control: a staged version goes"
+        );
+        assert!(safe_version("..").is_err() && safe_version(".").is_err());
+    }
+
+    #[test]
+    fn two_downloads_of_one_version_at_once_each_publish_their_own_tree_and_one_stays_staged() {
+        let (good, _, _) = signed_feed("twice", "9.0.0");
+        let data = good.parent().unwrap().join("data");
+        let r = newer(&url(&good), "0.2.0").unwrap().unwrap();
+        // Both pause after their bytes are checked, until the other gets there too (or two seconds pass).
+        let both = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let run = |both: std::sync::Arc<std::sync::atomic::AtomicUsize>| {
+            let (r, data) = (r.clone(), data.clone());
+            std::thread::spawn(move || {
+                UNPACKING.with(|u| {
+                    *u.borrow_mut() = Some(Box::new(move |_: &Path| {
+                        both.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        let until = std::time::Instant::now() + Duration::from_secs(2);
+                        while both.load(std::sync::atomic::Ordering::SeqCst) < 2
+                            && std::time::Instant::now() < until
+                        {
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                    }))
+                });
+                download(&r, &data, &mut |_, _| {})
+            })
+        };
+        let (a, b) = (run(both.clone()), run(both));
+        let (p, q) = (a.join().unwrap().unwrap(), b.join().unwrap().unwrap());
+        assert_ne!(p, q, "each download publishes its own tree");
+        assert!(payload(&p).is_ok() && payload(&q).is_ok());
+        stage(&data, &p).unwrap();
+        stage(&data, &q).unwrap();
+        assert_eq!(
+            (p.exists(), marked_folder(&data)),
+            (false, Some(q.clone())),
+            "one whole tree stays staged"
+        );
+    }
+
+    /// The re-download's fix must not clear the folder a live marker names: a resource beside the binaries survives.
+    #[test]
+    fn a_download_never_touches_the_folder_a_live_marker_names() {
+        let (good, _, _) = signed_feed("live", "9.0.0");
+        let data = good.parent().unwrap().join("data");
+        let r = newer(&url(&good), "0.2.0").unwrap().unwrap();
+        let p = download(&r, &data, &mut |_, _| {}).unwrap();
+        stage(&data, &p).unwrap();
+        put(&p.join("resource"), "a file the binaries need");
+        let q = download(&r, &data, &mut |_, _| {}).unwrap();
+        assert!(
+            p.join("resource").exists(),
+            "the staged tree is whole while its marker lives"
+        );
+        let (dd, pp, qq) = (data.clone(), p.clone(), q.clone());
+        at("mark", move || {
+            assert_eq!(marked_folder(&dd), Some(qq), "the new marker first");
+            assert!(pp.join("resource").exists(), "then the old tree goes");
+        });
+        stage(&data, &q).unwrap();
+        assert!(!p.exists());
+        let (dd, qq, ran) = (
+            data.clone(),
+            q.clone(),
+            std::rc::Rc::new(std::cell::Cell::new(false)),
+        );
+        let seen = ran.clone();
+        at("unmark", move || {
+            let order = (
+                pending_file(&dd).exists(),
+                qq.join("resource").exists() || payload(&qq).is_ok(),
+            );
+            assert_eq!(
+                order,
+                (false, true),
+                "the marker goes, its tree still whole"
+            );
+            seen.set(true);
+        });
+        let _ = unmark(&data);
+        assert!(ran.get(), "the seam ran");
+        assert!(!q.exists());
+    }
+
+    #[test]
+    fn a_refusal_withdraws_under_the_lock_so_a_stage_that_says_ok_stays_staged() {
+        let (good, _, _) = signed_feed("withdraw-lock", "9.0.0");
+        let d = good.parent().unwrap().to_path_buf();
+        let feed = list(&d, &[("v9.0.0", vec![(MANIFEST, good.clone())])]);
+        let data = d.join("data");
+        let r = newer(&feed, "0.2.0").unwrap().unwrap();
+        let p = download(&r, &data, &mut |_, _| {}).unwrap();
+        stage(&data, &p).unwrap();
+        // The withdrawal runs while the refusal's step still holds the lock a stage takes: no stage falls between.
+        let held_then = std::rc::Rc::new(std::cell::Cell::new(None));
+        let seen = held_then.clone();
+        at("withdraw", move || seen.set(Some(CORE.try_lock().is_err())));
+        assert!(check_all(&feed, "0.2.0", &data).is_ok_and(|c| c.refused.is_some()));
+        assert_eq!(held_then.get(), Some(true), "the seam ran, under the lock");
+        assert!(!pending_file(&data).exists() && !p.exists());
+        assert_eq!(
+            stage(&data, &p),
+            Err(MISSING.into()),
+            "what it withdrew is not staged again"
+        );
+    }
+
+    /// Stage tree 1, stage tree 2 in its place, then a Restart now still on screen for tree 1 while a third download
+    /// unpacks.
+    #[test]
+    fn a_replaced_tree_is_never_staged_again_and_its_path_never_names_another_download() {
+        let (good, _, _) = signed_feed("retired", "9.0.0");
+        let data = good.parent().unwrap().join("data");
+        let r = newer(&url(&good), "0.2.0").unwrap().unwrap();
+        let first = download(&r, &data, &mut |_, _| {}).unwrap();
+        stage(&data, &first).unwrap();
+        let second = download(&r, &data, &mut |_, _| {}).unwrap();
+        stage(&data, &second).unwrap();
+        let (dd, ff) = (data.clone(), first.clone());
+        UNPACKING.with(|u| {
+            *u.borrow_mut() = Some(Box::new(move |into: &Path| {
+                assert_ne!(into, ff.as_path(), "a retired path names no new download");
+                let bin = if cfg!(target_os = "macos") {
+                    into.join(APP_BUNDLE).join("Contents").join("MacOS")
+                } else {
+                    into.to_path_buf()
+                };
+                std::fs::create_dir_all(&bin).unwrap();
+                put(&bin.join(exe_name("sequence")), "app half");
+                put(&bin.join(exe_name("seqd")), "seqd half");
+                assert_eq!(
+                    stage(&dd, &ff),
+                    Err(MISSING.into()),
+                    "the stale Restart now"
+                );
+                assert_ne!(
+                    marked_folder(&dd).as_deref(),
+                    Some(into),
+                    "no marker names a half tree"
+                );
+                // Back to the empty folder the unpack expects: unzip (Linux) will not overwrite a file and fails.
+                std::fs::remove_dir_all(into).unwrap();
+                std::fs::create_dir(into).unwrap();
+            }))
+        });
+        let third = download(&r, &data, &mut |_, _| {}).unwrap();
+        assert_eq!(stage(&data, &first), Err(MISSING.into()));
+        assert_eq!(marked_folder(&data), Some(second));
+        assert_ne!(third, first);
+    }
+
+    /// The marker can be neither removed nor emptied: the tree it names stays whole, and the answer says so.
+    #[cfg(unix)]
+    #[test]
+    fn a_withdrawal_that_cannot_remove_the_marker_leaves_its_tree_whole_and_says_so() {
+        use std::os::unix::fs::PermissionsExt;
+        let (good, _, _) = signed_feed("stuck", "9.0.0");
+        let data = good.parent().unwrap().join("data");
+        let r = newer(&url(&good), "0.2.0").unwrap().unwrap();
+        let p = download(&r, &data, &mut |_, _| {}).unwrap();
+        stage(&data, &p).unwrap();
+        let files = |p: &Path| {
+            let mut out = Vec::new();
+            let mut todo = vec![p.to_path_buf()];
+            while let Some(d) = todo.pop() {
+                for e in std::fs::read_dir(&d).unwrap().flatten() {
+                    let path = e.path();
+                    if path.is_dir() {
+                        todo.push(path)
+                    } else {
+                        out.push(path)
+                    }
+                }
+            }
+            out.sort();
+            out
+        };
+        let before = files(&p);
+        let mode = |p: &Path, m: u32| {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap()
+        };
+        mode(&pending_file(&data), 0o444);
+        mode(&updates_dir(&data), 0o555);
+        let got = (
+            unmark(&data),
+            check_all(&url(&good), "0.2.0", &data).map(|c| c.refused),
+        );
+        mode(&updates_dir(&data), 0o755);
+        mode(&pending_file(&data), 0o644);
+        assert_eq!(got, (Err(UNWITHDRAWN.into()), Err(UNWITHDRAWN.into())));
+        assert!(pending_file(&data).exists());
+        assert_eq!(files(&p), before, "every file of the tree is still there");
+    }
+
+    /// A marker in the four-line shape the build before this one wrote names `<version>/app`.
+    #[test]
+    fn a_marker_the_previous_build_wrote_is_applied_or_withdrawn_whole() {
+        let (good, _, _) = signed_feed("legacy", "9.0.0");
+        let d = good.parent().unwrap();
+        let (data, root) = (d.join("data"), build(&d.join("install"), "old"));
+        let exe = if cfg!(target_os = "macos") {
+            root.join(APP_BUNDLE).join("Contents/MacOS/sequence")
+        } else {
+            root.join(exe_name("sequence"))
+        };
+        let r = newer(&url(&good), "0.2.0").unwrap().unwrap();
+        let legacy = updates_dir(&data).join("9.0.0").join("app");
+        let staged = || {
+            let p = download(&r, &data, &mut |_, _| {}).unwrap();
+            let _ = std::fs::remove_dir_all(&legacy);
+            std::fs::rename(&p, &legacy).unwrap();
+            put(
+                &pending_file(&data),
+                marker("9.0.0", &key_hex(&test_key()), &legacy),
+            );
+        };
+        staged();
+        let _ = unmark(&data);
+        assert!(
+            !legacy.exists() && !pending_file(&data).exists(),
+            "a withdrawal takes it"
+        );
+        staged();
+        assert_eq!(
+            apply(&data, &exe),
+            Ok(Applied::Replaced(exe.clone())),
+            "a start puts it in"
+        );
+        assert_eq!(read(&exe), b"app legacy".to_vec());
     }
 
     #[test]
