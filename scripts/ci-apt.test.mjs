@@ -13,8 +13,11 @@ import { fileURLToPath } from "node:url";
 
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "ci-apt.sh");
 const which = (n) => spawnSync("/bin/sh", ["-c", `command -v ${n}`], { encoding: "utf8", windowsHide: true }).stdout.trim();
-const REAL_TIMEOUT = process.platform === "win32" ? "" : which("timeout") || which("gtimeout");
-const skip = process.platform === "win32" ? "a CI script for Ubuntu runners" : !REAL_TIMEOUT && "needs GNU timeout (coreutils)";
+// The runner's `timeout` is uutils' (Ubuntu 26.04), which kills only its own child; GNU's kills the child's whole group.
+// CI_APT_TIMEOUT runs these with another one (a Mac: `uu-timeout` from uutils-coreutils, `timeout` from coreutils).
+const REAL_TIMEOUT = process.platform === "win32" ? "" : process.env.CI_APT_TIMEOUT || which("timeout") || which("gtimeout");
+const REAL_SETSID = process.platform === "win32" ? "" : which("setsid");
+const skip = process.platform === "win32" ? "a CI script for Ubuntu runners" : !REAL_TIMEOUT && "needs a timeout command (coreutils)";
 
 /** `act`: per apt verb (update, download, install), what each try does in order: "ok", "fail" (exit 100), "slow" (runs
  *  past the limit), "stubborn" (runs past it and ignores TERM). Tries beyond the list are "ok". */
@@ -24,7 +27,9 @@ function run(act = {}, args = ["libdbus-1-dev", "pkg-config"]) {
   fs.mkdirSync(bin);
   const fake = (name, body) => fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
   fake("sudo", 'echo "sudo $1" >> "$LOG"; exec "$@"');
-  fake("rm", 'echo "rm $*" >> "$LOG"');
+  fake("rm", 'case "$*" in *man-db*) echo "rm $*" >> "$LOG";; *) exec /bin/rm "$@";; esac');
+  // util-linux's setsid on Linux; a Mac has none, so the same system call through perl.
+  if (!REAL_SETSID) fake("setsid", 'exec perl -MPOSIX -e \'POSIX::setsid(); exec @ARGV or die "setsid: $!"\' -- "$@"');
   // timeout [-k <grace>] <limit> cmd...: logged as given, then the real one with 1 s for the limit (and the grace, if any).
   fake("timeout", [
     'if [ "$1" = -k ]; then echo "timeout $1 $2 $3" >> "$LOG"; shift 3; kill="-k 1"; else echo "timeout $1" >> "$LOG"; shift; kill=; fi',
@@ -72,6 +77,7 @@ test("a download that ignores TERM is killed after the grace and the second try 
   assert.equal(count(r, /--download-only/), 2);
   assert.ok(r.ms < 15000, `killed within the grace, not left to the step's limit (${r.ms} ms)`);
   assert.match(r.stderr, /apt: downloading the packages: try 1 ran past 180 s/);
+  assert.ok(!r.log.some((l) => /apt-get clean/.test(l)), "the packages already fetched stay for the second try");
 });
 
 test("two failed downloads fail the step with one sentence that says what each try did and blames the mirror", { skip }, () => {

@@ -3,7 +3,10 @@
 # A package mirror sometimes trickles (one run sat 28 minutes downloading at 38 kB/s). So the lists and the download are
 # each tried twice under a limit, the second download keeping what the first fetched (a good run's 146 MB took 3 minutes at
 # the slowest seen), and the install then reads only the downloaded files, once: a stopped dpkg refuses a second go.
-# Each call runs as root under `timeout`, which kills apt and its children 10 s after the limit if TERM did not.
+# Each call runs as root under `timeout`, which kills it 10 s after the limit if TERM did not. The runner's `timeout`
+# (uutils, Ubuntu 26.04) kills only its own child, where GNU's kills the child's group: so apt starts in a process group of
+# its own (setsid), and after a try that did not finish that whole group is killed too (its download methods, dpkg), before
+# the next try reaches for apt's locks.
 # The worst case, 2 x 70 + 2 x 190 + 160 = 680 s, ends inside the step's 12 minutes, so this script has the last word.
 # Only the packages named, no recommends, and no man-page index rebuilt after the install.
 set -u
@@ -14,8 +17,13 @@ NET="-o Acquire::Retries=3 -o Acquire::http::Timeout=30"
 try() {
   limit=$1
   shift
-  sudo timeout -k 10 "$limit" apt-get "$@"
+  group=$(mktemp)
+  # shellcheck disable=SC2016
+  sudo timeout -k 10 "$limit" setsid sh -c 'echo $$ > "$0"; exec apt-get "$@"' "$group" "$@"
   s=$?
+  pgid=$(cat "$group")
+  rm -f "$group"
+  [ "$s" != 0 ] && [ -n "$pgid" ] && sudo kill -KILL -- "-$pgid" 2>/dev/null
   case "$s" in
     0) did="finished" ;;
     124 | 137) did="ran past $limit s" ;;
