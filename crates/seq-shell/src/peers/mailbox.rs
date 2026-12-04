@@ -329,10 +329,23 @@ impl Machine {
         }
     }
 
-    /// Who may drop into this machine's mailbox: friends, teammates, linked computers, and the people of its chats;
-    /// and which other keys may keep a mailbox beside it (this person's other computers).
+    /// Who may drop into this machine's mailbox (at most `MAX_KEYS` of [`Machine::droppers`]), and which other keys
+    /// may keep a mailbox beside it (this person's other computers).
     fn list_keys(&self) -> (Vec<KeyId>, Vec<KeyId>) {
         let me = self.key();
+        let mut owners = self.answering_keys();
+        owners.retain(|k| *k != me);
+        owners.sort();
+        owners.dedup();
+        (
+            self.droppers().into_iter().take(mb::MAX_KEYS).collect(),
+            owners,
+        )
+    }
+
+    /// Everyone who may drop into this machine's mailbox: friends, teammates, linked computers, and the people of its
+    /// chats.
+    fn droppers(&self) -> BTreeSet<KeyId> {
         let mut keys: BTreeSet<KeyId> = self.trusted_keys();
         for c in self.hosted_ids() {
             if let Some(s) = self.hosted(&c) {
@@ -347,12 +360,8 @@ impl Machine {
                 }
             }
         }
-        keys.remove(&me);
-        let mut owners = self.answering_keys();
-        owners.retain(|k| *k != me);
-        owners.sort();
-        owners.dedup();
-        (keys.into_iter().take(mb::MAX_KEYS).collect(), owners)
+        keys.remove(&self.key());
+        keys
     }
 
     /// Store this machine's list again when who may drop changed (or it never went), and keep subscribed.
@@ -396,6 +405,7 @@ impl Machine {
     /// Before the sessions receive: what the mailbox client heard. Mail goes to its chat's session (a member's frame to
     /// the chat this machine hosts, the host's log entry to a chat it is in); results move what waits.
     pub(crate) fn mail_in(&mut self, now: i64) {
+        let may_drop = self.droppers();
         let Some(net) = self.mail.net.as_mut() else {
             return;
         };
@@ -426,14 +436,14 @@ impl Machine {
                             .joined_session(&chat)
                             .is_some_and(|s| s.host() == o.key)
                             && matches!(o.payload.frame, Frame::Log { .. } | Frame::LogSkip { .. });
-                        if for_host || for_member {
-                            frames.push((chat, o.key, o.payload.seq, item.id, plain));
-                        } else if self.hosted(&chat).is_some()
-                            || self.joined_session(&chat).is_some()
-                        {
-                            junk.push(item.id);
+                        let have =
+                            self.hosted(&chat).is_some() || self.joined_session(&chat).is_some();
+                        match mail_for(for_host || for_member, have, may_drop.contains(&o.key)) {
+                            Mail::Take => frames.push((chat, o.key, o.payload.seq, item.id, plain)),
+                            Mail::Junk => junk.push(item.id),
+                            // A chat this machine does not have (yet): left in the mailbox, it comes again next time.
+                            Mail::Wait => {}
                         }
-                        // A chat this machine does not have (yet): left in the mailbox, it comes again next time.
                     }
                     // A member's frames apply in its own order.
                     frames.sort_by(|a, b| (&a.0, a.1, a.2).cmp(&(&b.0, b.1, b.2)));
@@ -919,5 +929,49 @@ impl Mailboxes for MemMailbox {
             }
         }
         self.events.drain(..).collect()
+    }
+}
+
+/// What a mailbox item becomes.
+#[derive(Debug, PartialEq, Eq)]
+enum Mail {
+    Take,
+    Junk,
+    Wait,
+}
+
+/// Taken when its chat's session takes it; junk when its chat is here and does not; otherwise it waits for a chat
+/// not here yet.
+fn mail_for(takes: bool, have_chat: bool, _sender_may_drop: bool) -> Mail {
+    if takes {
+        Mail::Take
+    } else if have_chat {
+        Mail::Junk
+    } else {
+        Mail::Wait
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// L3 (lane 33's walk: `Mail, Remove, MailIn`): mail from a computer no longer let drop here (removed, say), for a
+    /// chat that went with it, is junk, not left to come again every time. The controls: mail for a chat here is
+    /// taken or junked, and mail from someone still let drop waits for its chat.
+    #[test]
+    fn mail_from_a_sender_no_longer_let_drop_is_junk_not_left_for_good() {
+        assert_eq!(
+            mail_for(false, false, false),
+            Mail::Junk,
+            "a removed sender"
+        );
+        assert_eq!(
+            mail_for(false, false, true),
+            Mail::Wait,
+            "a chat not here yet"
+        );
+        assert_eq!(mail_for(true, true, true), Mail::Take);
+        assert_eq!(mail_for(false, true, true), Mail::Junk);
     }
 }
