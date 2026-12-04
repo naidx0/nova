@@ -595,7 +595,7 @@ fn sha256_file(p: &Path) -> R<(u64, String)> {
 }
 
 /// Downloads `release` to `<dir>/updates/<version>/`, calling `progress(done, total)` as bytes arrive; once its size and
-/// sha256 match the manifest it is unpacked to `<version>/app` and that folder is returned. A mismatched file is removed.
+/// sha256 match the manifest it is unpacked beside `<version>/app`, put in its place whole, and that folder is returned. A mismatched file is removed.
 /// A release the verifier did not produce in this process, or a refused check has forgotten since, is [`REFUSED`]
 /// before a byte moves and again once the bytes are in.
 pub fn download(
@@ -664,13 +664,16 @@ fn fetch(release: &Release, data_dir: &Path, progress: &mut dyn FnMut(u64, u64))
     }
     let _ = std::fs::remove_file(&dest);
     std::fs::rename(&part, &dest).map_err(crate::e)?;
-    let app = dir.join("app");
-    let _ = std::fs::remove_dir_all(&app);
-    std::fs::create_dir_all(&app).map_err(crate::e)?;
+    // Unpacked beside `app` and put in its place whole: a staged `app` is never half written.
+    let (app, into) = (dir.join("app"), dir.join("app.new"));
+    let _ = std::fs::remove_dir_all(&into);
+    std::fs::create_dir_all(&into).map_err(crate::e)?;
     #[cfg(test)]
-    tests::unpacking(&app);
-    unpack(&dest, &app)?;
-    payload(&app)?;
+    tests::unpacking(&into);
+    unpack(&dest, &into)?;
+    payload(&into)?;
+    let _ = std::fs::remove_dir_all(&app);
+    std::fs::rename(&into, &app).map_err(crate::e)?;
     progress(total, total);
     Ok(app)
 }

@@ -145,6 +145,7 @@ enum Break {
     AnyKey,
     AnyVersion,
     NoPayload,
+    InPlace,
 }
 
 fn events(w: &World) -> Vec<Ev> {
@@ -286,9 +287,13 @@ fn next(w: &World, e: &Ev, b: Break) -> Result<World, String> {
                 w.fetch = Some((i, false));
             }
         }
+        // `fetch` unpacks beside the folder and renames it in whole (a start between the two finds no folder: Lose).
         Ev::Unpack => {
             let (i, _) = w.fetch.take().unwrap_or_default();
-            (w.fetch, w.folders[i]) = (Some((i, true)), Some(Folder::Half));
+            w.fetch = Some((i, true));
+            if b == Break::InPlace {
+                w.folders[i] = Some(Folder::Half);
+            }
         }
         Ev::Downloaded => {
             let (i, _) = w.fetch.take().unwrap_or_default();
