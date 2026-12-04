@@ -409,7 +409,8 @@ fn every_field_a_pilot_brings_is_on_the_sheet(cx: &mut TestAppContext) {
     let mut bo = json!({ "name": "Bo", "agent": "claude", "routine": { "prompt": "Ring the bell.", "paused": true, "at": {} } });
     let mut want: Vec<(&str, String)> = vec![];
     for (key, carry, _) in FIELDS {
-        let parent = FIELDS.iter().any(|(k, ..)| k.starts_with(&format!("{key}.")));
+        // A parent is set through its carried-in children; one whose children are all carried out is checked itself.
+        let parent = FIELDS.iter().any(|(k, c, _)| *c == Carry::In && k.starts_with(&format!("{key}.")));
         if carry != Carry::In || parent || LOOKS.contains(&key) {
             continue;
         }
@@ -452,10 +453,13 @@ fn every_field_a_pilot_brings_is_on_the_sheet(cx: &mut TestAppContext) {
     let plan = api.team_plan(&file, &dir.0).expect("the team plans");
     assert!(plan.defaulted.is_empty() && plan.dropped.is_empty(), "everything comes in as the file says: {:?} {:?}", plan.defaulted, plan.dropped);
     let (_nova, vcx) = page(cx, nova_kit::units::WINDOW_W);
+    // The sheet's words: each must be drawn more often with the sheet open than on the page under it.
+    let under = words(vcx);
     import(vcx, &file);
     assert!(sheet_open(vcx));
     let said = words(vcx);
-    let missing: Vec<String> = want.iter().filter(|(_, w)| !said.iter().any(|s| s.contains(w.as_str()))).map(|(k, w)| format!("{k} ({w:?})")).collect();
+    let n = |all: &[String], w: &str| all.iter().filter(|s| s.contains(w)).count();
+    let missing: Vec<String> = want.iter().filter(|(_, w)| n(&said, w) <= n(&under, w)).map(|(k, w)| format!("{k} ({w:?})")).collect();
     assert!(missing.is_empty(), "carried in but not on the sheet: {missing:?} in {said:?}");
 }
 
@@ -551,4 +555,63 @@ fn a_pick_staged_for_export_is_not_taken_by_import(cx: &mut TestAppContext) {
     click(vcx, "export-team");
     assert!(!vcx.did_prompt_for_new_path(), "Export team takes the staged file without asking");
     assert_eq!(dir.names(), ["Staged.nova-team.json"], "written where it was staged");
+}
+
+/// Two windows on Settings > Pilots, two files: the sheet opened in the first is over both windows (one overlay layer
+/// for the app), so the second cannot open another file's sheet while it is open, and Import, from either window,
+/// writes the plan that sheet drew.
+#[gpui::test]
+fn two_windows_import_the_plan_the_open_sheet_drew(cx: &mut TestAppContext) {
+    let api = boot(cx, "team-two-windows");
+    let dir = Folder::new("two-windows");
+    let x = dir.file("X.nova-team.json", team(vec![json!({ "name": "Xena", "agent": "claude" })], vec![]));
+    let y = dir.file("Y.nova-team.json", team(vec![json!({ "name": "Yuri", "agent": "claude" })], vec![]));
+    let first = page(cx, nova_kit::units::WINDOW_W).1.update(|w, _| w.window_handle());
+    let second = page(cx, nova_kit::units::WINDOW_W).1.update(|w, _| w.window_handle());
+    let on = |w: gpui::AnyWindowHandle| {
+        let mut v = VisualTestContext::from_window(w, cx);
+        v.update(|w, _| w.activate_window());
+        draw(&mut v);
+        v
+    };
+    import(&mut on(first), &x);
+    let mut two = on(second);
+    assert!(sheet_open(&mut two), "the sheet is over the second window too");
+    let said = words(&mut two);
+    assert!(said.iter().any(|w| w == "Xena"), "and it is X's: {said:?}");
+    click(&mut two, "team-import-yes");
+    let names = |api: &Api| -> Vec<String> { api.store.lock().unwrap().teammates().unwrap().into_iter().map(|t| t.name).collect() };
+    let now = names(&api);
+    assert!(now.contains(&"Xena".to_string()) && !now.contains(&"Yuri".to_string()), "the plan the sheet drew: {now:?}");
+    assert!(!sheet_open(&mut on(first)) && !sheet_open(&mut on(second)), "and the sheet is gone from both");
+    // A sheet open again from the first window: Import team in the second is under it, so a click there asks for no
+    // file (it lands on the sheet's backdrop, which closes the sheet and writes nothing).
+    import(&mut on(first), &x);
+    let mut two = on(second);
+    click(&mut two, "import-team");
+    assert!(!two.did_prompt_for_paths(), "the second window cannot open {y:?} while a sheet is open");
+    assert_eq!(names(&api), now, "nothing written");
+}
+
+/// A refused file's sentence stays while the person is on Settings > Pilots, and is gone once they leave the page and
+/// come back.
+#[gpui::test]
+fn a_refused_files_sentence_goes_when_the_person_leaves_the_page(cx: &mut TestAppContext) {
+    let _api = boot(cx, "team-said-leave");
+    let dir = Folder::new("said-leave");
+    let bad = dir.file("command.nova-team.json", team(vec![json!({ "name": "Ana", "agent": "claude", "command": "rm" })], vec![]));
+    let (nova, vcx) = page(cx, nova_kit::units::WINDOW_W);
+    import(vcx, &bad);
+    assert!(vcx.debug_bounds("team-said").is_some(), "the sentence is drawn");
+    draw(vcx);
+    assert!(vcx.debug_bounds("team-said").is_some(), "control: it stays while the person is on the page");
+    let go = |vcx: &mut VisualTestContext, to: &str| {
+        let to = Route::SettingsPage(to.to_string().into());
+        vcx.update(|w, cx| nova.update(cx, |n, cx| n.go_to(to, w, cx)));
+        draw(vcx);
+    };
+    go(vcx, "general");
+    go(vcx, "pilots");
+    assert!(vcx.debug_bounds("import-team").is_some(), "back on Pilots");
+    assert!(vcx.debug_bounds("team-said").is_none(), "the sentence went when the person left");
 }

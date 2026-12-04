@@ -1138,6 +1138,10 @@ impl Render for Nova {
         let on_ws = matches!(pages::settings::shown_page(&self.route, cx).as_ref().unwrap_or(&self.route), Route::SettingsPage(s) if s.starts_with("workspaces"))
             || pages::settings::sheet::shown(cx).is_some_and(|s| s.starts_with("workspaces"));
         pages::settings::workspaces::leave_unless(on_ws, cx);
+        // On Settings > Pilots itself (the route's page or the sheet's): a refused team file's sentence stays only there.
+        let on_pilots = matches!(pages::settings::shown_page(&self.route, cx).as_ref().unwrap_or(&self.route), Route::SettingsPage(s) if s.as_ref() == "pilots")
+            || pages::settings::sheet::shown(cx).is_some_and(|s| s.as_ref() == "pilots");
+        pages::settings::team_file::leave_unless(on_pilots, cx);
         nova_kit::overlays::set_layer_size(f32::from(size.width) / nova_kit::zoom(), f32::from(size.height) / nova_kit::zoom());
         // Settings beside its nav is a page, named by the route (#613); the move is still judged by where it was asked
         // to go (the gear is a lateral move, not one level deeper).
