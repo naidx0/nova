@@ -12,16 +12,18 @@ import { TARGETS, crateClosure, inputs, literals, macTestModules, macosOnly, tou
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = path.join(ROOT, "scripts", "ci-changes.mjs");
-// The planted repository's targets, named as the real ones are: a whole workspace, and one package of the root one.
+// The planted repository's targets, named as the real ones are: a whole workspace, one package of the root one, and
+// the root one whole.
 const NATIVE = { manifest: "native/Cargo.toml" };
 const SHELL = { manifest: "Cargo.toml", packages: ["seq-shell"] };
+const ROOT_WS = { manifest: "Cargo.toml" };
 
 // A planted repository: a native workspace (one app crate) beside a root workspace of six crates.
 //   app -> a -> b      linked into the app
 //   app -(dev)-> t     the app's tests link it
 //   a -(dev)-> d       only a's own tests link it: the app never builds it
 //   c                  nothing links it
-//   seq-shell -> b, -(dev)-> c     the package the desktop job tests
+//   seq-shell -> b, -(dev)-> c     the package whose tests MACOS_TESTS runs on macOS alone
 function repo() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ci-changes-"));
   const git = (...a) => {
@@ -39,7 +41,8 @@ function repo() {
   crate("crates/a", "a", 'b = { path = "../b" }\n', 'd = { path = "../d" }\n');
   for (const n of ["b", "c", "d", "t"]) crate(`crates/${n}`, n);
   crate("crates/shell", "seq-shell", 'b = { path = "../b" }\n', 'c = { path = "../c" }\n');
-  write("crates/shell/tests/t.rs", 'const F: &str = "tests/fixtures/shell.json";\n');
+  // A root test that reads the app's sources as text (as seq-guards does): to it they are data.
+  write("crates/shell/tests/t.rs", 'const F: &str = "tests/fixtures/shell.json";\nconst M: &str = "native/app/src/mac.rs";\n');
   write("crates/shell/src/lib.rs", "pub mod browser;\npub mod live;\npub mod paths;\npub mod through;\n");
   write("crates/shell/src/browser/mod.rs", "pub mod tab;\nuse crate::paths;\n");
   write("crates/shell/src/paths.rs", "pub fn home() {}\n");
@@ -94,7 +97,12 @@ test("the crates a job builds come from cargo metadata: dependencies all the way
     assert.deepEqual(shell.crates, ["crates/b", "crates/c", "crates/shell"], "b is linked, c by its own tests; a, d and t are not its to build");
     assert.deepEqual(shell.files, [".config", "Cargo.lock", "Cargo.toml"]);
     assert.throws(() => crateClosure(r.dir, { manifest: "Cargo.toml", packages: ["nope"] }), /has no package nope/);
-    assert.throws(() => crateClosure(r.dir, { manifest: "Cargo.toml" }), /name its packages/, "the root workspace as a whole would be every file");
+    // The root workspace whole (the desktop job's): every crate of it, and no folder, since its folder is every file.
+    const all = crateClosure(r.dir, ROOT_WS);
+    assert.equal(all.folder, null, "the repository's own folder would make every file count");
+    assert.deepEqual(all.members, ["crates/a", "crates/b", "crates/c", "crates/d", "crates/shell", "crates/t"]);
+    assert.deepEqual(all.crates, all.members);
+    assert.deepEqual(all.files, [".config", "Cargo.lock", "Cargo.toml"]);
   } finally { fs.rmSync(r.dir, { recursive: true, force: true }); }
 });
 
@@ -108,7 +116,7 @@ test("a path a source names in a string reaches the job; a comment, a bare word,
     for (const f of ["native/app/src/lib.rs", "native/Cargo.toml", "native/Cargo.lock", "crates/a/src/lib.rs", "crates/b/tests/t.rs", "crates/t/Cargo.toml", "Cargo.toml", "assets/icons/new.svg", "docs/brand/BRAND.md", "docs/API.md", "fixtures/page.json", ".github/workflows/ci.yml", ".github/workflows/new.yml", "scripts/used.mjs"]) assert.ok(reach(native, f), `${f} reaches the native app`);
     for (const f of ["README.md", "docs/guide.md", "docs/brand/other.md", "assets/other/b.svg", "crates/c/src/lib.rs", "crates/d/src/lib.rs", "crates/shell/src/lib.rs", "tests/fixtures/only-b.json", "scripts/unused.mjs", "native-notes.md", "crates/abc/src/lib.rs", "Cargo.lock"]) assert.ok(!reach(native, f), `${f} does not reach the native app`);
     const shell = inputs(r.dir, SHELL);
-    assert.deepEqual(shell.named, ["docs/API.md", "tests/fixtures/shell.json"], "its own tests' fixture, and what the crate below it includes");
+    assert.deepEqual(shell.named, ["docs/API.md", "native/app/src/mac.rs", "tests/fixtures/shell.json"], "its own tests' fixture and the app source one reads, and what the crate below it includes");
     for (const f of ["crates/shell/tests/t.rs", "crates/b/src/lib.rs", "crates/c/src/lib.rs", "Cargo.lock", "Cargo.toml", ".config/nextest.toml", "tests/fixtures/shell.json", "docs/API.md", ".github/workflows/ci.yml", "scripts/used.mjs"]) assert.ok(reach(shell, f), `${f} reaches the package`);
     for (const f of ["native/app/src/lib.rs", "native/Cargo.lock", "crates/a/src/lib.rs", "crates/t/src/lib.rs", "docs/guide.md", "assets/icons/a.svg", "tests/fixtures/only-b.json", "README.md"]) assert.ok(!reach(shell, f), `${f} does not reach the package`);
   } finally { fs.rmSync(r.dir, { recursive: true, force: true }); }
@@ -176,7 +184,7 @@ test("macOS-only code (what the desktop tests take, and the app's macOS-only par
     const cases = [
       // [file, a new text, native, macos, desktop, why]
       ["native/app/src/plain.rs", "pub fn page2() {}\n", true, false, false, "plain app code: Linux and Windows build it the same"],
-      ["native/app/src/mac.rs", "pub mod deep;\npub fn menu2() {}\n", true, true, false, "a module only macOS declares"],
+      ["native/app/src/mac.rs", "pub mod deep;\npub fn menu2() {}\n", true, true, false, "a module only macOS declares (a root test reads it, as data)"],
       ["native/app/src/mac/deep.rs", "pub fn bar2() {}\n", true, true, false, "a module inside one only macOS declares"],
       ["native/app/src/apple.rs", "pub fn dock() {}\n", true, true, false, "it named a macOS cfg before the change"],
       ["native/app/src/plain.rs", '#[cfg(target_os = "macos")]\npub fn page3() {}\n', true, true, false, "it names a macOS cfg after the change"],
@@ -190,6 +198,9 @@ test("macOS-only code (what the desktop tests take, and the app's macOS-only par
       ["crates/shell/src/through.rs", "pub fn pick2() {}\n", false, false, true, "a module the macOS tests use (seq_shell::through)"],
       ["crates/shell/src/paths.rs", "pub fn home2() {}\n", false, false, true, "a module a macOS tests' module uses (crate::paths)"],
       ["crates/shell/src/live.rs", "pub fn turn2() {}\n", false, false, false, "the package's code the macOS tests leave to Linux"],
+      ["crates/d/src/lib.rs", "pub fn more() {}\n", false, false, false, "another root crate's plain code: Linux runs its tests"],
+      ["crates/d/src/lib.rs", '#[cfg(target_os = "macos")]\npub fn more() {}\n', false, false, true, "another root crate's macOS-only code: only the macOS job runs it"],
+      ["crates/b/tests/t.rs", 'const F: &str = "tests/fixtures/only-b.json";\n#[cfg(target_os = "macos")]\n#[test]\nfn mac() {}\n', true, true, true, "a root crate's macOS-only test (the app's crate folder holds it too)"],
       [".github/workflows/ci.yml", null, true, true, true, "the workflow: any doubt runs the job"],
     ];
     let at = base;
@@ -238,29 +249,37 @@ test("the verdict: every job passed; a job may be skipped only when the changes 
 test("this repository: the app links the core and the shell crates and reads the brand book and the fixtures; a docs page skips both jobs", () => {
   const native = inputs(ROOT, TARGETS.native), desktop = inputs(ROOT, TARGETS.desktop);
   assert.equal(native.folder, "native");
-  assert.deepEqual(desktop.members, ["crates/seq-shell"]);
+  // The desktop job's crates are the root workspace's members, read here from its manifest.
+  const members = JSON.parse(/^members\s*=\s*(\[[^\]]*\])/m.exec(fs.readFileSync(path.join(ROOT, "Cargo.toml"), "utf8"))[1]);
+  assert.ok(members.length > 10, "control: the root workspace's members are read");
+  assert.deepEqual(desktop.members, [...members].sort());
   for (const d of [...native.crates, ...desktop.crates]) assert.ok(fs.existsSync(path.join(ROOT, d, "Cargo.toml")), `${d} is a crate`);
   const reach = (i, f) => touching(i, [f]).length > 0;
   for (const f of ["native/kit/src/lib.rs", "crates/core/src/approval.rs", "crates/seq-shell/src/live.rs", "Cargo.toml", ".github/workflows/ci.yml", "scripts/ci-changes.mjs", "scripts/ci-mtimes.mjs", "assets/icons/more-h.svg", "docs/brand/concepts/good-company/BRAND.md", "tests/fixtures/fake-bins/fake-claude"]) assert.ok(reach(native, f), `${f} reaches the native app`);
   for (const f of ["README.md", "CONTRIBUTING.md", "docs/USING.md", "docs/CODEMAP.md", "scripts/ci-changes.test.mjs", "crates/seq-guards/src/lib.rs", "crates/daemon/src/main.rs", "Cargo.lock"]) assert.ok(!reach(native, f), `${f} does not reach the native app`);
-  for (const f of ["crates/seq-shell/src/browser.rs", "crates/core/src/approval.rs", "Cargo.lock", "Cargo.toml", ".config/nextest.toml", ".github/workflows/ci.yml", "tests/fixtures/fake-bins/fake-claude"]) assert.ok(reach(desktop, f), `${f} reaches the desktop tests`);
-  for (const f of ["native/kit/src/lib.rs", "native/scenes/src/chat/view.rs", "native/Cargo.lock", "README.md", "docs/USING.md", "crates/seq-guards/src/lib.rs", "crates/daemon/src/main.rs", "site/index.html"]) assert.ok(!reach(desktop, f), `${f} does not reach the desktop tests`);
+  for (const f of ["crates/seq-shell/src/browser.rs", "crates/core/src/approval.rs", "crates/core/tests/rev1174.rs", "crates/seq-guards/src/lib.rs", "crates/daemon/src/main.rs", "Cargo.lock", "Cargo.toml", ".config/nextest.toml", ".github/workflows/ci.yml", "tests/fixtures/fake-bins/fake-claude"]) assert.ok(reach(desktop, f), `${f} reaches the desktop tests`);
+  for (const f of ["README.md", "docs/USING.md", "site/index.html"]) assert.ok(!reach(desktop, f), `${f} does not reach the desktop tests`);
   // Of what reaches them, the macOS-only part by macosOnly's rules (the desktop job's answer; on the app's tree too).
   const mac = (target, files) => macosOnly(ROOT, target, files, { base: "HEAD", head: "HEAD" });
   const nativeMac = ["native/scenes/src/computers.rs", "native/Cargo.lock", "native/Cargo.toml", "native/app/build.rs", "native/vendor/gpui-pre-macos/src/lib.rs", "native/tools/bundle_macos_test.py", ".github/workflows/ci.yml"];
   const nativeNot = ["native/scenes/src/chat/view.rs", "native/kit/src/lib.rs", "crates/core/src/approval.rs", "assets/icons/more-h.svg"];
   assert.deepEqual(mac({ ...TARGETS.native, mac: true }, [...nativeMac, ...nativeNot]), nativeMac);
   // Contract change: the code the subscription tests check is macOS's too (through_agents.rs, #96; live.rs, which
-  // they name). A module none of the macOS tests name stays Linux's.
-  const desktopMac = ["crates/seq-shell/src/browser/cdp.rs", "crates/seq-shell/src/subscription.rs", "crates/seq-shell/src/through_agents.rs", "crates/seq-shell/src/live.rs", "Cargo.lock", ".github/workflows/ci.yml"];
-  const desktopNot = ["crates/seq-shell/src/turn.rs", "crates/core/src/approval.rs"];
+  // they name). A module none of the macOS tests name stays Linux's. A macOS-only test outside seq-shell (core's
+  // rev1174, seq-accounts' tests) is macOS's: it ran nowhere before the job took the whole root workspace.
+  const desktopMac = ["crates/seq-shell/src/browser/cdp.rs", "crates/seq-shell/src/subscription.rs", "crates/seq-shell/src/through_agents.rs", "crates/seq-shell/src/live.rs", "crates/core/tests/rev1174.rs", "crates/seq-accounts/src/lib.rs", "Cargo.lock", ".github/workflows/ci.yml"];
+  // The app's sources a root test reads as text (seq-guards): data, even its macOS-only module and its manifest.
+  for (const f of ["native/app/src/mac.rs", "native/Cargo.toml"]) assert.ok(reach(desktop, f), `control: a root test reads ${f}`);
+  const desktopNot = ["crates/seq-shell/src/turn.rs", "crates/core/src/approval.rs", "native/app/src/mac.rs", "native/Cargo.toml", "native/tools/bundle_macos.py"];
   assert.deepEqual(mac(TARGETS.desktop, [...desktopMac, ...desktopNot]), desktopMac);
   // The macOS-only tests check more than their own modules: every module of the package they name runs them when it
   // changes (#96 changed through_agents.rs, which only subscription:: tests, and the pull request skipped them). Read
   // here on its own: the tests' files from the workflow's filter, the names by a plain scan.
   const pkg = "crates/seq-shell";
   const tracked = spawnSync("git", ["ls-files", pkg], { cwd: ROOT, encoding: "utf8", windowsHide: true }).stdout.split("\n").filter((f) => f.endsWith(".rs"));
-  const names = macTestModules(fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8"));
+  const filter = macTestModules(fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8"));
+  assert.equal(filter.package, "seq-shell", "the filter names its package");
+  const names = filter.modules;
   const macTests = tracked.filter((f) => names.some((n) => [`${pkg}/src/${n}`, `${pkg}/tests/${n}`].some((p) => f === `${p}.rs` || f.startsWith(`${p}/`))));
   assert.ok(macTests.length > 0, "control: the macOS-only tests' files are found");
   const used = new Set();

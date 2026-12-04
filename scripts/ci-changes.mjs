@@ -7,7 +7,7 @@
 //   node scripts/ci-changes.mjs verdict                 exit 0 when every job in $NEEDS passed (see `verdict`)
 //
 //   native    the native app's jobs on macOS and Windows: the whole native workspace
-//   desktop   the root tests that need a desktop, on macOS: one package of the root workspace, its macOS-only part
+//   desktop   the root workspace's tests and clippy on macOS: the whole root workspace, its macOS-only part
 //   site      the site's build and tests: site/ and site-nova/
 //   fidelity  the fidelity scorer's tests: tools/fidelity/
 //   formal    the TLA+ specs and the Lean proof: docs/formal/, the script that checks them, and the state machines
@@ -30,10 +30,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** What each answer is about: a whole workspace, or the named packages of one. The workflow contract test holds the
- *  jobs to these (the native jobs build the manifest; the desktop job tests the package). */
+ *  jobs to these (the native jobs build the manifest; the desktop job tests and lints the root workspace). */
 export const TARGETS = {
   native: { manifest: "native/Cargo.toml" },
-  desktop: { manifest: "Cargo.toml", packages: ["seq-shell"], mac: true },
+  desktop: { manifest: "Cargo.toml", mac: true },
   site: { dirs: ["site", "site-nova"] },
   fidelity: { dirs: ["tools/fidelity"] },
   formal: { dirs: ["docs/formal", "scripts/formal-check.mjs"], also: "FORMAL_PATHS" },
@@ -83,8 +83,8 @@ export function crateClosure(repo, { manifest, packages = null }) {
   const all = meta.packages.map((p) => rel(path.dirname(p.manifest_path)));
   const members = new Set(packages ? all.filter((d) => packages.includes(pkgs.get(d).name)) : all);
   if (packages && members.size !== packages.length) throw new Error(`${manifest} has no package ${packages.filter((n) => ![...members].some((d) => pkgs.get(d).name === n)).join(", ")}`);
-  const folder = packages ? null : workspace;
-  if (folder === "") throw new Error(`${manifest} is the repository's root workspace: name its packages`);
+  // The repository's root workspace as a folder would be every file: there it is its crates, like named packages.
+  const folder = packages || workspace === "" ? null : workspace;
   const seen = new Set(), files = new Set([path.posix.join(workspace, "Cargo.lock"), path.posix.join(workspace, ".config")]);
   const queue = [...members];
   while (queue.length) {
@@ -216,18 +216,22 @@ function macBuild(f) {
     under("scripts", f) || /(^|\/)vendor\//.test(f) || /mac|apple|darwin|\.plist$|\.icns$/i.test(f);
 }
 
-/** The modules a workflow's MACOS_TESTS filter runs on macOS alone (`test(/^browser::/)`): their files are macOS's. */
+/** The package and the modules a workflow's MACOS_TESTS filter runs on macOS alone (`package(seq-shell) &
+ *  (test(/^browser::/) | ...)`): their files are macOS's. null when there is no such filter. */
 export function macTestModules(workflow) {
   const m = /MACOS_TESTS:\s*>-?\s*\n((?:[ \t]+.*\n?)+)/.exec(workflow);
-  return m ? [...m[1].matchAll(/test\(\/\^(\w+)::\//g)].map((x) => x[1]) : null;
+  const pkg = m && /^\s*package\(([\w-]+)\) & /.exec(m[1]);
+  return pkg ? { package: pkg[1], modules: [...m[1].matchAll(/test\(\/\^(\w+)::\//g)].map((x) => x[1]) } : null;
 }
 
 /** A manifest's package name. */
 const pkgName = (toml) => /^\s*name\s*=\s*"([^"]+)"/m.exec(toml ?? "")?.[1] ?? "";
 
 /** Of `changed` (files that reach `target`), those only a macOS build or test can check (see `macRust` and `macBuild`),
- *  judged at both `base` and `head` so a change that adds or removes macOS-only code counts. A desktop package also
- *  counts the modules its macOS tests run, and the modules of the package those tests name. */
+ *  judged at both `base` and `head` so a change that adds or removes macOS-only code counts. The modules the
+ *  workflow's MACOS_TESTS filter runs (on macOS alone) count too, and the modules of their package those tests name.
+ *  A file outside the target's crates that its sources name (a guard reads the app's sources) is data, read the same on
+ *  every desktop; of the files outside, only the workflows, the scripts and the target's own build files count. */
 export function macosOnly(repo, target, changed, { base, head }) {
   const cache = new Map();
   const at = (rev) => (f) => {
@@ -239,11 +243,12 @@ export function macosOnly(repo, target, changed, { base, head }) {
     return cache.get(k);
   };
   let modules = [];
-  if (target.packages) {
-    const names = macTestModules(at(head)(`${WORKFLOWS}/ci.yml`) ?? "");
-    if (names === null) return changed;
+  if (target.manifest === "Cargo.toml") {
+    const filter = macTestModules(at(head)(`${WORKFLOWS}/ci.yml`) ?? "");
+    if (filter === null) return changed;
+    const names = filter.modules;
     const files = run("git", ["ls-tree", "-r", "--name-only", head], repo).split("\n").filter((f) => f.endsWith(".rs"));
-    for (const m of crateClosure(repo, target).members) {
+    for (const m of crateClosure(repo, { manifest: target.manifest, packages: [filter.package] }).members) {
       const ident = pkgName(at(head)(`${m}/Cargo.toml`)).replace(/-/g, "_");
       // The tests the filter names: a module of the crate, or an integration test of that name under tests/.
       const own = names.flatMap((n) => [`${m}/src/${n}.rs`, `${m}/src/${n}`, `${m}/tests/${n}.rs`, `${m}/tests/${n}`]);
@@ -255,8 +260,11 @@ export function macosOnly(repo, target, changed, { base, head }) {
       modules.push(...own, ...[...used].flatMap((n) => [`${m}/src/${n}.rs`, `${m}/src/${n}`]));
     }
   }
+  const c = crateClosure(repo, target);
+  const own = [...(c.folder ? [c.folder] : []), ...c.crates];
   return changed.filter((f) => {
     if (modules.some((m) => under(m, f))) return true;
+    if (!own.some((d) => under(d, f))) return under(WORKFLOWS, f) || under("scripts", f) || c.files.some((p) => under(p, f));
     if (macBuild(f)) return true;
     if (!f.endsWith(".rs")) return false;
     const there = [at(base)(f), at(head)(f)];
