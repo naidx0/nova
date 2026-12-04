@@ -3035,7 +3035,8 @@ member of the workspace, which grants access to its linked projects and repos (`
 referenced workspaces or unlinked projects; a project invite (`members::invite`) grants only that project.
 App commands: `workspaces_list`, `workspaces_create`, `workspaces_rename`, `workspace_link_project`, `workspace_link_repo`,
 `workspace_unlink` (no app command invites to a workspace: one sent through the one-machine loopback reached nobody, so the
-app's invite is Team's relay-only `members_invite`). `workspace_teammates` takes required string arguments
+app's relay invite is Team's relay-only `members_invite`; a friend is invited over the friend link with `ws_invite`,
+below). `workspace_teammates` takes required string arguments
 `workspace` and `person`; the person must belong to the workspace. It returns `Member[]` (project, member_id, name, role,
 invited_by, joined_at) excluding the caller, or a coded error if access is denied. Linked projects and referenced workspaces
 do not widen the roster. CLI: `seqd workspaces <list|create|rename|link|unlink|invite|members>`. Like `seqd members
@@ -3063,6 +3064,39 @@ nearest-rank); a run whose cost is not fully known counts in `unpriced_runs`, ne
 `finished / (finished + failed + limit)` — `stopped` excluded — and `null` while `n` is under 5. `first_event_ms` is
 the first assistant-side record (text, step or thinking) minus the run's first user record, nearest-rank over the
 settled runs that have one. A workspace with no settled runs reports the stats as null.
+
+### Shared with a friend (`seq_shell::peers::ws_invites`, `seq_peer::ws_invite`)
+
+A workspace is shared with friends over the friend link, never a relay. The computer that shares it hosts it: a
+workspace team (`seq_peer::team`) whose signed id starts `ws-`, its members machine keys, kept off the Team page. A
+`Workspace` carries `team` (that id, or `null`) and `joined` (`true` when another computer hosts it). A joined workspace
+is a row of its own under a fresh local id (table `workspace_teams`), made when the host's chain with this computer in it
+arrives and dropped when a chain says it is out; this person's own workspaces are never touched. Folders, repos and
+threads stay on each computer.
+
+```jsonc
+// WsInvites (ws_invites)
+{ "sent": [{ "id": "0123…", "team": "ws-…", "name": "Studio", "to": "<key hex>", "friend": "Bo", "role": "member",
+             "state": "delivered", "expires_at": 1792600000000 }],
+  "received": [{ "id": "4567…", "team": "ws-…", "name": "Design", "from": "<key hex>", "friend": "Ana",
+                 "role": "admin", "state": "pending", "expires_at": 1792600000000 }] }
+// sent state: sending | waiting (their computer is off) | delivered (their computer stored it) | declined | withdrawing
+// (their computer is told when it is on) | withdrawn | expired | joined. received state: pending | joining (the yes is
+// sent; joined only when the host's chain comes) | withdrawn (the host withdrew it while the yes was in flight).
+// `friend` is the name on the friend record, never the frame's.
+```
+
+| command | arguments | returns |
+|---|---|---|
+| `ws_share` | `workspace` | `Workspace`; refused for Personal, a joined workspace or one shared already, and without the risk notice (`consent_needed`) |
+| `ws_invite` | `workspace, friend` (machine key hex), `role?` (`member` default, or `admin`) | `{ id }`; friends only; only on the computer that hosts it |
+| `ws_invites` | none | `WsInvites`; empty while peer chats are off |
+| `ws_withdraw` / `ws_decline` / `ws_join` | `invite` (id) | `bool`: false when it was answered already |
+| `ws_leave` | `workspace` (joined) | `bool`; the workspace stays, `leaving`, until the host's chain without this computer comes |
+| `ws_remove` | `workspace` (hosted), `member` (key hex) | the chain's changes |
+| `ws_people` | `workspace` | `{ team, name, host, people: [{ key, name, role }], leaving }` or `null` |
+
+Events: `peers://ws_invite` `{}` when either list changes; `peers://team` `{ team_id }` when a chain changes.
 
 ## Teammate tasks (G)
 

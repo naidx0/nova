@@ -909,6 +909,7 @@ CREATE INDEX IF NOT EXISTS workspace_projects_project ON workspace_projects(proj
 CREATE TABLE IF NOT EXISTS workspace_repos(workspace TEXT NOT NULL, repo TEXT NOT NULL, linked_at INTEGER NOT NULL, PRIMARY KEY(workspace, repo));
 CREATE INDEX IF NOT EXISTS workspace_repos_repo ON workspace_repos(repo);
 CREATE TABLE IF NOT EXISTS workspace_links(workspace TEXT NOT NULL, other TEXT NOT NULL, linked_at INTEGER NOT NULL, PRIMARY KEY(workspace, other));
+CREATE TABLE IF NOT EXISTS workspace_teams(workspace TEXT PRIMARY KEY, team TEXT NOT NULL UNIQUE, joined INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS workspace_policies(workspace TEXT PRIMARY KEY, policy TEXT NOT NULL, updated_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS project_policies(folder TEXT PRIMARY KEY, policy TEXT NOT NULL, updated_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS archive_log(id INTEGER PRIMARY KEY, thread_id INTEGER NOT NULL, source TEXT NOT NULL, at INTEGER NOT NULL);

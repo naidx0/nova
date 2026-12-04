@@ -18,6 +18,8 @@ use seq_peer::ws_invite::{
     is_workspace_team, new_invite_id, WsAnswer, WsAnswerKind, WsClosed, WsInvite, WsWhy,
     WS_INVITE_TTL_MS,
 };
+use sequence_core::workspaces::Workspace;
+use sequence_core::Store;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -866,6 +868,118 @@ impl Machine {
     }
 }
 
+/// The shared workspaces this machine joined ([`Machine::ws_workspaces`] it does not host) made local rows of the
+/// store, and the rows of ones it is no longer in dropped. Ones this machine shares are never touched.
+pub(crate) fn ws_reconcile(s: &Store, me: &KeyId, workspaces: &[Value]) -> R<()> {
+    let me = me.to_hex();
+    let joined: Vec<(&str, &str)> = (workspaces.iter())
+        .filter(|w| w["host"].as_str() != Some(me.as_str()))
+        .filter_map(|w| Some((w["team"].as_str()?, w["name"].as_str()?)))
+        .collect();
+    for (team, name) in &joined {
+        s.joined_workspace(team, name).map_err(|e| e.to_string())?;
+    }
+    let held = s.workspaces(None).map_err(|e| e.to_string())?;
+    for w in held.iter().filter(|w| w.joined) {
+        let team = w.team.as_deref().unwrap_or_default();
+        if !joined.iter().any(|(t, _)| *t == team) {
+            s.drop_joined_workspace(team).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+/// Shared workspaces for the app: share one, invite a friend, answer an invite, leave, take someone out.
+impl crate::Api {
+    fn ws_store<T>(&self, f: impl FnOnce(&Store) -> R<T>) -> R<T> {
+        let s = self.store.lock().map_err(|_| "the store is unavailable")?;
+        f(&s)
+    }
+
+    /// The workspace's team, for the computer that shares it (`hosted`) or one that joined it.
+    fn ws_team(&self, workspace: &str, hosted: bool) -> R<String> {
+        let w = self.ws_store(|s| s.workspace(workspace).map_err(|e| e.to_string()))?;
+        let w = w.ok_or("no such workspace")?;
+        match (w.team, w.joined == hosted) {
+            (Some(t), false) => Ok(t),
+            (Some(_), true) if hosted => Err("another computer hosts this workspace".into()),
+            _ => Err("this workspace is not shared that way".into()),
+        }
+    }
+
+    /// Share a workspace with friends; this computer hosts it.
+    pub fn ws_share(&self, workspace: String) -> R<Workspace> {
+        let w = self.ws_store(|s| s.workspace(&workspace).map_err(|e| e.to_string()))?;
+        let w = w.ok_or("no such workspace")?;
+        if w.personal || w.team.is_some() {
+            return Err("this workspace cannot be shared".into());
+        }
+        let now = super::commands::now_ms();
+        let team = self.peers()?.with(|m| m.ws_share(&w.name, now))?;
+        self.ws_store(|s| {
+            s.share_workspace(&workspace, &team)
+                .map_err(|e| e.to_string())
+        })
+    }
+
+    /// Invite a friend (by machine key) into a workspace this computer shares, as `member` (the default) or `admin`.
+    pub fn ws_invite(&self, workspace: String, friend: String, role: Option<String>) -> R<Value> {
+        let role: TeamRole = serde_json::from_value(json!(role.unwrap_or_else(|| "member".into())))
+            .map_err(|_| "not a role")?;
+        let team = self.ws_team(&workspace, true)?;
+        let now = super::commands::now_ms();
+        self.peers()?
+            .with(|m| m.ws_invite(&team, &friend, role, now))
+    }
+
+    /// The invites this computer sent and the ones waiting for this person's answer; none while peers are off.
+    pub fn ws_invites(&self) -> R<Value> {
+        let now = super::commands::now_ms();
+        match self.peers() {
+            Ok(p) if p.running() => p.with(|m| Ok(m.ws_invites(now))),
+            _ => Ok(json!({ "sent": [], "received": [] })),
+        }
+    }
+
+    pub fn ws_withdraw(&self, invite: String) -> R<bool> {
+        let now = super::commands::now_ms();
+        self.peers()?.with(|m| m.ws_withdraw(&invite, now))
+    }
+
+    pub fn ws_decline(&self, invite: String) -> R<bool> {
+        let now = super::commands::now_ms();
+        self.peers()?.with(|m| m.ws_decline(&invite, now))
+    }
+
+    pub fn ws_join(&self, invite: String) -> R<bool> {
+        let now = super::commands::now_ms();
+        self.peers()?.with(|m| m.ws_join(&invite, now))
+    }
+
+    pub fn ws_leave(&self, workspace: String) -> R<bool> {
+        let team = self.ws_team(&workspace, false)?;
+        let now = super::commands::now_ms();
+        self.peers()?.with(|m| m.ws_leave(&team, now))
+    }
+
+    pub fn ws_remove(&self, workspace: String, member: String) -> R<Value> {
+        let team = self.ws_team(&workspace, true)?;
+        let now = super::commands::now_ms();
+        self.peers()?.with(|m| m.ws_remove(&team, &member, now))
+    }
+
+    /// The people of a shared workspace, from its chain, and which computer hosts it.
+    pub fn ws_people(&self, workspace: String) -> R<Value> {
+        let w = self.ws_store(|s| s.workspace(&workspace).map_err(|e| e.to_string()))?;
+        let team = w
+            .and_then(|w| w.team)
+            .ok_or("this workspace is not shared")?;
+        let all = self.peers()?.with(|m| Ok(m.ws_workspaces()))?;
+        let it = all.into_iter().find(|w| w["team"] == team.as_str());
+        Ok(it.unwrap_or(Value::Null))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1137,5 +1251,40 @@ mod tests {
         assert!(b.admit_for(bo.key(), &yes(&bo)).is_some(), "control: Bo");
         b.out[0].state = Sent::Withdrawing;
         assert!(b.admit_for(bo.key(), &yes(&bo)).is_none(), "withdrawn");
+    }
+
+    /// The store follows the workspaces this machine joined: a row each, under its own id, dropped when it is out;
+    /// a workspace this machine shares is never touched, and a second pass changes nothing.
+    #[test]
+    fn the_store_follows_the_shared_workspaces_this_machine_joined() {
+        let (me, ana) = (who(2).key(), who(1).key().to_hex());
+        let s = Store::memory_db().unwrap();
+        let main = s.create_workspace("Main", "me").unwrap().id;
+        s.share_workspace(&main, "ws-cccccccccccccccccccccccccccccccc")
+            .unwrap();
+        let theirs =
+            json!({ "team": "ws-fedcba9876543210fedcba9876543210", "name": "Main", "host": ana });
+        let mine = json!({ "team": "ws-cccccccccccccccccccccccccccccccc", "name": "Main", "host": me.to_hex() });
+        ws_reconcile(&s, &me, &[theirs.clone(), mine.clone()]).unwrap();
+        ws_reconcile(&s, &me, &[theirs, mine.clone()]).unwrap();
+        let joined: Vec<_> = s
+            .workspaces(None)
+            .unwrap()
+            .into_iter()
+            .filter(|w| w.joined)
+            .collect();
+        assert_eq!(joined.len(), 1);
+        assert_ne!(joined[0].id, main);
+        ws_reconcile(&s, &me, &[mine]).unwrap();
+        assert!(
+            s.workspaces(None).unwrap().iter().all(|w| !w.joined),
+            "out, so dropped"
+        );
+        assert!(
+            s.workspace(&main)
+                .unwrap()
+                .is_some_and(|w| w.team.is_some()),
+            "the shared one stays"
+        );
     }
 }
