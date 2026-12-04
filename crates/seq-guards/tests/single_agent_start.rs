@@ -678,11 +678,6 @@ const UNPINNED: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// Test code by its file: a `tests/` folder, a `tests.rs` or a `*_tests.rs` (each reached through `#[cfg(test)] mod`).
-fn test_file(rel: &str) -> bool {
-    rel.contains("/tests/") || rel.ends_with("/tests.rs") || rel.ends_with("_tests.rs")
-}
-
 /// The hub module's source under `root`: its file and every file of its child modules, which reach the same state.
 fn hub_module(root: &Path) -> String {
     let mut files = vec![root.join(HUB_FILE)];
@@ -1162,6 +1157,110 @@ fn unpinned_starts(file: &str, code: &str, helpers: &[Helper]) -> Vec<String> {
     out
 }
 
+/// The name of the module a `mod` item declares on line `t` (blanked and trimmed), if it is one.
+fn mod_name(t: &str) -> Option<&str> {
+    let t = ["pub(crate) ", "pub(super) ", "pub "]
+        .iter()
+        .find_map(|p| t.strip_prefix(p))
+        .unwrap_or(t);
+    let rest = t.strip_prefix("mod ")?.trim_start();
+    let name = rest
+        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .next()?;
+    (!name.is_empty() && rest[name.len()..].trim_start().starts_with([';', '{'])).then_some(name)
+}
+
+/// The module files `file` declares (`mod x;`), each with whether it is declared under `#[cfg(test)]`, directly or
+/// inside a `#[cfg(test)]` inline module. A `#[path]` is followed.
+fn module_decls(file: &Path, source: &str) -> Vec<(PathBuf, bool)> {
+    let dir = file.parent().unwrap_or(Path::new(""));
+    let stem = file.file_stem().unwrap_or_default().to_string_lossy();
+    let base = match stem.as_ref() {
+        "mod" | "lib" | "main" => dir.to_path_buf(),
+        _ => dir.join(stem.as_ref()),
+    };
+    let code = blank(source);
+    let mut out = vec![];
+    let mut inline: Vec<(i32, PathBuf, bool)> = vec![];
+    let (mut depth, mut test, mut path) = (0i32, false, None::<String>);
+    for (b, raw) in code.lines().zip(source.lines()) {
+        let t = b.trim();
+        if t.starts_with("#[") {
+            test |= test_only(t);
+            if t.starts_with("#[path") {
+                path = raw.split('"').nth(1).map(String::from);
+            }
+        } else if let Some(name) = mod_name(t) {
+            let (at, in_test) = inline
+                .last()
+                .map_or((base.clone(), false), |(_, d, t)| (d.clone(), *t));
+            if t.ends_with('{') {
+                inline.push((depth + 1, at.join(name), test || in_test));
+            } else {
+                let child = match &path {
+                    Some(p) if inline.is_empty() => dir.join(p),
+                    Some(p) => at.join(p),
+                    None if at.join(format!("{name}.rs")).exists() => at.join(format!("{name}.rs")),
+                    None => at.join(name).join("mod.rs"),
+                };
+                out.push((child, test || in_test));
+            }
+            (test, path) = (false, None);
+        } else if !t.is_empty() {
+            (test, path) = (false, None);
+        }
+        for ch in b.chars() {
+            match ch {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    while inline.last().is_some_and(|(d, ..)| *d > depth) {
+                        inline.pop();
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// The files of `files` that are test code: a crate's `tests/` targets, each module file declared under `#[cfg(test)]`,
+/// and every module a test module declares in turn. Told by the declarations, never by a file's name.
+fn test_files(files: &[PathBuf]) -> std::collections::HashSet<PathBuf> {
+    let mut tests: std::collections::HashSet<PathBuf> = files
+        .iter()
+        .filter(|f| {
+            f.ancestors().skip(1).any(|a| {
+                a.file_name().is_some_and(|n| n == "tests")
+                    && a.parent().is_some_and(|c| c.join("Cargo.toml").exists())
+            })
+        })
+        .cloned()
+        .collect();
+    let decls: Vec<(PathBuf, Vec<(PathBuf, bool)>)> = files
+        .iter()
+        .map(|f| {
+            let source = std::fs::read_to_string(f).unwrap_or_default();
+            (f.clone(), module_decls(f, &source))
+        })
+        .collect();
+    loop {
+        let before = tests.len();
+        for (f, children) in &decls {
+            let parent_test = tests.contains(f);
+            for (child, test) in children {
+                if *test || parent_test {
+                    tests.insert(child.clone());
+                }
+            }
+        }
+        if tests.len() == before {
+            return tests;
+        }
+    }
+}
+
 #[test]
 fn a_run_start_pins_its_workspace_through_one_function() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -1170,6 +1269,7 @@ fn a_run_start_pins_its_workspace_through_one_function() {
         rust_files(&entry.path().join("src"), &mut files);
     }
     rust_files(&root.join("native"), &mut files);
+    let tests = test_files(&files);
     let (mut misses, mut callers, mut product) = (vec![], vec![], vec![]);
     for f in &files {
         let rel = f
@@ -1188,7 +1288,7 @@ fn a_run_start_pins_its_workspace_through_one_function() {
                 callers.push(format!("{rel}:{name}"));
             }
         }
-        if !test_file(&rel) && rel != HUB_FILE && !rel.starts_with(HUB_DIR) {
+        if !tests.contains(f) && rel != HUB_FILE && !rel.starts_with(HUB_DIR) {
             product.push((rel, code));
         }
     }
@@ -1212,6 +1312,15 @@ fn a_run_start_pins_its_workspace_through_one_function() {
         Vec::<String>::new(),
         "a run start seats a run and pins no workspace: call sequence_core::workspace_rules::pin_workspace after it, in the same scope"
     );
+    // The test code the scan leaves out was found by its declarations: a module file declared under `#[cfg(test)]`.
+    for test in [
+        "crates/seq-shell/src/live/tests/rev1259.rs",
+        "crates/core/src/connectors_rev1259_tests.rs",
+        "crates/seq-shell/src/pilot_morning_tests.rs",
+    ] {
+        assert!(tests.contains(&root.join(test)), "{test} is test code");
+    }
+    assert!(!tests.contains(&root.join("crates/seq-shell/src/live.rs")));
     // The scan reached every run start this lane wired (derived from the source, so a new start is counted too).
     for start in [
         "crates/seq-shell/src/turn.rs:start_turn_inner",
@@ -1431,9 +1540,6 @@ mod unix_tests {
             .contains(&format!("{other}:sandbox_setup:set_run_mode")),
         "a listed start in another file is not listed"
     );
-    assert!(test_file("crates/seq-shell/src/live/tests/rev1259.rs"));
-    assert!(test_file("crates/core/src/connectors_rev1259_tests.rs"));
-    assert!(!test_file("crates/seq-shell/src/live.rs"));
 }
 
 /// Seat helpers are derived, to a fixpoint, never listed: a function that seats a run it was given (as a free function
@@ -1521,6 +1627,62 @@ fn sandbox_setup(hub: &ApprovalHub, run: &str) {
         ["crates/seq-shell/src/home.rs:sandbox_setup"],
         "a listed start that seats a run it is given"
     );
+}
+
+/// Test code is told by its declarations, never by its name: a module declared under `#[cfg(test)]` or
+/// `#[cfg(all(test, ..))]` (by its own name, by `#[path]`, or inside such an inline module), every module such a module
+/// declares, and a crate's `tests/` targets. A file named `*_tests.rs` that is declared as product code is product code,
+/// and so is one under `#[cfg(any(test, ..))]`.
+#[test]
+fn test_code_is_told_by_cfg_test_not_by_its_name() {
+    let root = std::env::temp_dir().join(format!("guard-test-files-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let files = [
+        ("Cargo.toml", ""),
+        (
+            "src/lib.rs",
+            "pub mod live;\nmod shipped_tests;\n#[cfg(test)]\n#[path = \"lib_tests.rs\"]\nmod by_path;\n#[cfg(test)]\nmod tests;\n#[cfg(all(test, unix))]\nmod unix_tests;\n#[cfg(any(test, feature = \"demo\"))]\nmod demo;\n",
+        ),
+        ("src/unix_tests.rs", ""),
+        ("src/demo.rs", ""),
+        ("src/lib_tests.rs", ""),
+        ("src/shipped_tests.rs", ""),
+        ("src/tests.rs", "mod nested;\n"),
+        ("src/tests/nested.rs", ""),
+        ("src/live.rs", "fn run() {}\n#[cfg(test)]\nmod tests {\n    mod rev;\n}\n"),
+        ("src/live/tests/rev.rs", ""),
+        ("tests/it.rs", ""),
+    ];
+    let mut paths = vec![];
+    for (rel, text) in files {
+        let at = root.join(rel);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(&at, text).unwrap();
+        if rel.ends_with(".rs") {
+            paths.push(at);
+        }
+    }
+    let tests = test_files(&paths);
+    let is_test = |rel: &str| tests.contains(&root.join(rel));
+    for rel in [
+        "src/lib_tests.rs",
+        "src/tests.rs",
+        "src/tests/nested.rs",
+        "src/live/tests/rev.rs",
+        "src/unix_tests.rs",
+        "tests/it.rs",
+    ] {
+        assert!(is_test(rel), "{rel} is test code");
+    }
+    for rel in [
+        "src/lib.rs",
+        "src/shipped_tests.rs",
+        "src/live.rs",
+        "src/demo.rs",
+    ] {
+        assert!(!is_test(rel), "{rel} is product code");
+    }
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// The seats the scan looks for are the hub module's own, derived from its source: every function of the module, its child
