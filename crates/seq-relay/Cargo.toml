@@ -20,10 +20,10 @@ ed25519-dalek = { version = "3", default-features = false, features = ["zeroize"
 getrandom = "0.4"
 
 [dev-dependencies]
-# `iroh` and `iroh-mdns` too: in the workspace test run, features unify, so seq-peer's own iroh tests
-# (crates/seq-peer/tests/iroh_e2e.rs, 127.0.0.1 only) run as well. (A dev-dependency of seq-peer on itself did the
-# same, but the workspace test build under -j 2 then failed twice in a row to find seq_peer, E0463.)
-seq-peer = { path = "../seq-peer", features = ["ws", "tls", "iroh", "iroh-mdns"] }
+# `iroh`, `iroh-mdns` and `local-relay-ca` too: in the workspace test run, features unify, so seq-peer's own iroh tests
+# (crates/seq-peer/tests/iroh_e2e.rs, local_relay_ca.rs, 127.0.0.1 only) run as well. (A dev-dependency of seq-peer on
+# itself did the same, but the workspace test build under -j 2 then failed twice in a row to find seq_peer, E0463.)
+seq-peer = { path = "../seq-peer", features = ["ws", "tls", "iroh", "iroh-mdns", "local-relay-ca"] }
 sequence-core = { path = "../core" }
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect"] }
 # The TLS tests: a test CA made in the test, and a TLS front for the relay (what Caddy does in a deployment).

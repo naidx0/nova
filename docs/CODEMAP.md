@@ -249,6 +249,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-peer/src/host.rs` | the host: the chat owner's machine, where the chat runs, orders and logs frames |
 | `crates/seq-peer/src/id.rs` | machine identity: one ed25519 keypair per machine, never derived from a provider login |
 | `crates/seq-peer/src/iroh.rs` | the iroh transport (feature iroh): direct QUIC connections with hole punching |
+| `crates/seq-peer/src/local_relay_ca.rs` | the `local-relay-ca` feature's release gate: a debug build may trust a run's own relay root (examples/local_relay), never a release one |
 | `crates/seq-peer/src/mailbox.rs` | a person's own mailbox (protocol `seq-mailbox/1`, Worker in deploy/mailbox): the signed allow list, sealed drops, pickup signatures and the socket's messages |
 | `crates/seq-peer/src/member.rs` | a member's machine: talks to the host, keeps an outbox, applies the host's log, runs its own agents |
 | `crates/seq-peer/src/policy.rs` | inbound policy: what a machine does with a peer's request before any agent sees it |

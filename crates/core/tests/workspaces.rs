@@ -368,6 +368,17 @@ fn a_joined_shared_workspace_is_its_own_row_and_never_touches_this_persons_main_
         joined.id,
         "once per team"
     );
+    let renamed = s.joined_workspace(team, "Design").unwrap();
+    assert_eq!(
+        (renamed.id.as_str(), renamed.name.as_str()),
+        (joined.id.as_str(), "Design"),
+        "the host renamed it: the same row takes the chain's name"
+    );
+    assert_eq!(
+        s.joined_workspace(team, " ").unwrap().name,
+        "Design",
+        "a name the store would refuse keeps the one there"
+    );
     let mine = s.workspace(&main.id).unwrap().unwrap();
     assert_eq!(
         (mine.projects, mine.team, mine.joined),

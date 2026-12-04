@@ -452,7 +452,8 @@ impl Store {
     }
 
     /// The local row of a workspace a friend's computer shared and this computer joined: made once per team, under a
-    /// fresh local id (never the friend's id, never one of this person's own).
+    /// fresh local id (never the friend's id, never one of this person's own). It takes the chain's name when the host
+    /// renames it; a name the store would refuse keeps the one there.
     pub fn joined_workspace(&self, team: &str, name: &str) -> R<Workspace> {
         let have: Option<String> = (self.conn)
             .query_row(
@@ -462,7 +463,14 @@ impl Store {
             )
             .optional()?;
         if let Some(w) = have.map(|id| self.workspace(&id)).transpose()?.flatten() {
-            return Ok(w);
+            return match name_ok(name) {
+                Ok(n) if n != w.name => {
+                    let sql = "UPDATE workspaces SET name=?2 WHERE id=?1";
+                    self.conn.execute(sql, params![w.id, n])?;
+                    Ok(self.workspace(&w.id)?.unwrap_or(w))
+                }
+                _ => Ok(w),
+            };
         }
         let tx = self.conn.unchecked_transaction()?;
         let w = self.create_workspace(name, "me")?;
