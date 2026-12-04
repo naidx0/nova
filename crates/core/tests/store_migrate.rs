@@ -47,6 +47,8 @@ impl Drop for Tmp {
 /// The one place that pins the number (ticket 966): a schema bump edits this line and adds its line to the list, and
 /// every other test reads `current_schema_version()`.
 /// Changed contract, newest first:
+/// - 53 keeps as gone a thread an older build deleted while its portable id stayed mapped, and drops the mapping, once
+///   (an up-to-date open writes nothing).
 /// - 52 empties invite_links: a join link was known only to the store that made it, and nothing makes one now.
 /// - 50 adds threads.settled_at and threads.color, and the thread_unsettle trigger (still-open S1).
 /// - 49 adds projects.style, a project tile filled or plain.
@@ -71,7 +73,7 @@ impl Drop for Tmp {
 /// - 9 adds memory.chat_id and memory.thread_id; 8 memory.project; 7 threads.archived; 6 the chat topic column.
 #[test]
 fn the_schema_version_is_pinned_here_and_nowhere_else() {
-    assert_eq!(current_schema_version(), 52);
+    assert_eq!(current_schema_version(), 53);
 }
 
 /// Positive and negative control for the old-store fixtures' helper: what reads the dropped column goes with it, what

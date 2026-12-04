@@ -366,6 +366,16 @@ macro_rules! continues {
 #[cfg(test)]
 pub(crate) use continues;
 
+/// Schema 53, once, in the store's upgrade: a thread an older build deleted kept its portable id mapped to its row
+/// number. It is kept as gone and the mapping goes, as the delete trigger in [`THREADS_SCHEMA`] does for a delete from
+/// now on. Run on every open, the write would make opening an up-to-date store wait for the app's write lock.
+pub(crate) const GONE_V53: &str = "
+CREATE TABLE IF NOT EXISTS sync_thread_gone(uid TEXT PRIMARY KEY);
+INSERT OR IGNORE INTO sync_thread_gone(uid) SELECT uid FROM sync_uids
+  WHERE kind='thread' AND NOT EXISTS(SELECT 1 FROM threads WHERE id=CAST(sync_uids.local AS INTEGER));
+DELETE FROM sync_uids WHERE kind='thread' AND NOT EXISTS(SELECT 1 FROM threads WHERE id=CAST(sync_uids.local AS INTEGER));
+";
+
 /// Threads changed here since their state was last logged (a trigger marks them; [`thread_pending`] logs them). A
 /// thread another computer's operations changed is unmarked in the same fold, so taking a change never echoes it back.
 /// A message written here binds the uid it is logged under as it is written (`sync_msg_uid`), so its live event can
@@ -387,6 +397,15 @@ BEGIN INSERT OR IGNORE INTO sync_threads_dirty(id) VALUES(NEW.id); END;
 CREATE TABLE IF NOT EXISTS sync_thread_owner(id INTEGER PRIMARY KEY, device TEXT NOT NULL, project TEXT, key TEXT, guess INTEGER);
 CREATE TRIGGER IF NOT EXISTS threads_sync_gone AFTER DELETE ON threads
 BEGIN DELETE FROM sync_thread_owner WHERE id=OLD.id; DELETE FROM sync_threads_dirty WHERE id=OLD.id; END;
+-- A thread deleted here stays deleted: its portable id is kept as gone, so no op makes it again ([`home`]), and goes
+-- from its row's number, so a row that takes the number later is never read as it. One an older build left goes in the
+-- store's upgrade ([`GONE_V53`]).
+CREATE TABLE IF NOT EXISTS sync_thread_gone(uid TEXT PRIMARY KEY);
+CREATE TRIGGER IF NOT EXISTS threads_sync_uid_gone AFTER DELETE ON threads
+BEGIN
+  INSERT OR IGNORE INTO sync_thread_gone(uid) SELECT uid FROM sync_uids WHERE kind='thread' AND local=CAST(OLD.id AS TEXT);
+  DELETE FROM sync_uids WHERE kind='thread' AND local=CAST(OLD.id AS TEXT);
+END;
 DROP TRIGGER IF EXISTS messages_msg_uid;
 DROP TRIGGER IF EXISTS run_messages_msg_uid;
 DROP TRIGGER IF EXISTS messages_msg_uid_author;
@@ -571,6 +590,22 @@ fn newest_thread(
         }))
 }
 
+/// Parent `uid`'s newest `thread` op as logged, when it is newer than child `child`'s newest.
+fn newer_parent(
+    c: &rusqlite::Connection,
+    uid: &str,
+    child: &str,
+) -> rusqlite::Result<Option<String>> {
+    c.prepare_cached(
+        "SELECT p.body FROM mem_ops p WHERE p.uid=?1 AND p.kind='thread'
+           AND (p.hlc, p.device, p.seq) > (SELECT k.hlc, k.device, k.seq FROM mem_ops k WHERE k.uid=?2 AND k.kind='thread'
+                                           ORDER BY k.hlc DESC, k.device DESC, k.seq DESC LIMIT 1)
+         ORDER BY p.hlc DESC, p.device DESC, p.seq DESC LIMIT 1",
+    )?
+    .query_row([uid, child], |r| r.get(0))
+    .optional()
+}
+
 /// A `thread` op for each thread changed here whose state the log does not hold yet, inside the caller's transaction.
 /// The first time, every thread made here joins (one another computer sent is that computer's to log).
 pub(crate) fn thread_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
@@ -741,10 +776,21 @@ fn fold_into(c: &rusqlite::Connection, from: i64, into: i64) -> rusqlite::Result
         "UPDATE messages SET thread_id=?2 WHERE thread_id=?1",
         [from, into],
     )?;
-    c.execute(
-        "UPDATE threads SET parent_id=?2 WHERE parent_id=?1",
-        [from, into],
-    )?;
+    // A side thread that shared the copy's workspace follows the DM's; one put elsewhere keeps its place.
+    let was: Option<String> =
+        c.query_row("SELECT workspace FROM threads WHERE id=?1", [from], |r| {
+            r.get(0)
+        })?;
+    let kids: Vec<i64> = c
+        .prepare_cached("SELECT id FROM threads WHERE parent_id=?1")?
+        .query_map([from], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for kid in kids {
+        c.execute("UPDATE threads SET parent_id=?2 WHERE id=?1", [kid, into])?;
+        if let Some(was) = &was {
+            crate::workspaces::place_again(c, kid, was)?;
+        }
+    }
     c.execute(
         "DELETE FROM sync_uids WHERE kind='thread' AND local=?1",
         [from.to_string()],
@@ -758,16 +804,16 @@ fn fold_into(c: &rusqlite::Connection, from: i64, into: i64) -> rusqlite::Result
     Ok(())
 }
 
-/// The local thread portable id `uid` names, made when this computer has none. A Pilot's DM (`dm`, a Pilot this
-/// computer has) is that Pilot's DM here: its own when it has one, so both computers read one conversation (a plain copy
-/// an older build made folds into it), else this thread becomes it.
+/// The local thread portable id `uid` names, made when this computer has none; none when this computer deleted it. A
+/// Pilot's DM (`dm`, a Pilot this computer has) is that Pilot's DM here: its own when it has one, so both computers read
+/// one conversation (a plain copy an older build made folds into it), else this thread becomes it.
 fn home(
     c: &rusqlite::Connection,
     uid: &str,
     seed: &Seed,
     dm: Option<&str>,
     by: Option<&str>,
-) -> rusqlite::Result<i64> {
+) -> rusqlite::Result<Option<i64>> {
     let here = mapped(c, uid)?;
     let pilot = match dm {
         Some(p) => c
@@ -778,7 +824,14 @@ fn home(
     };
     let Some(p) = pilot else {
         return match here {
-            Some(id) => Ok(id),
+            Some(id) => Ok(Some(id)),
+            // Deleted on this computer: no op makes it again.
+            None if c
+                .prepare_cached("SELECT 1 FROM sync_thread_gone WHERE uid=?1")?
+                .exists([uid])? =>
+            {
+                Ok(None)
+            }
             None => {
                 let id = make(c, uid, seed)?;
                 // First seen here in another computer's op (`by`, its writer): never this computer's by having no owner
@@ -792,26 +845,26 @@ fn home(
                     }
                     _ => {}
                 }
-                Ok(id)
+                Ok(Some(id))
             }
         };
     };
-    match (here, dm_here(c, p)?) {
+    Ok(Some(match (here, dm_here(c, p)?) {
         (Some(copy), Some(own)) if copy != own => {
             fold_into(c, copy, own)?;
-            Ok(own)
+            own
         }
-        (None, Some(own)) => Ok(own),
+        (None, Some(own)) => own,
         (Some(id), _) => {
             link_dm(c, p, id)?;
-            Ok(id)
+            id
         }
         (None, None) => {
             let id = make(c, uid, seed)?;
             link_dm(c, p, id)?;
-            Ok(id)
+            id
         }
-    }
+    }))
 }
 
 /// The owner thread `uid`'s `thread` ops name, read off the log alone so every computer holding the same ops agrees
@@ -975,7 +1028,9 @@ fn thread_fold(c: &rusqlite::Connection, uid: &str, body: &str) -> rusqlite::Res
         created_at: b.created_at,
     };
     let by = newest.as_ref().map(|(_, _, by)| by.as_str());
-    let id = home(c, uid, &seed, b.dm.as_deref(), by)?;
+    let Some(id) = home(c, uid, &seed, b.dm.as_deref(), by)? else {
+        return Ok(());
+    };
     // Whose it is: another computer's (a copy here), or this one's own coming back.
     fold_owner(c, uid, id, b.dm.is_some())?;
     let text = |s: &str| Some(s.to_string()).filter(|s| !s.is_empty());
@@ -996,19 +1051,29 @@ fn thread_fold(c: &rusqlite::Connection, uid: &str, body: &str) -> rusqlite::Res
             )?;
         }
     }
-    // A side thread keeps the parent it was made under; one not here yet leaves it a thread of its own.
-    if let Some(parent) = b
-        .parent
-        .as_deref()
-        .map(|p| mapped(c, p))
-        .transpose()?
-        .flatten()
-    {
-        if parent != id {
-            c.execute(
+    // A side thread keeps the parent it was made under, and is placed as one made under it is (unless it was put
+    // elsewhere by hand). A parent not made here yet whose newest op is newer than the side thread's (it folds later
+    // in this pass) is made from that op first; each step up is to a newer op, so this ends. One whose newest op is
+    // older folded here before, so it was deleted here and stays deleted. One the log does not hold yet leaves it a
+    // thread of its own until a fold finds both (the parent's first op is the older, so it folds the log again).
+    if let Some(p) = b.parent.as_deref() {
+        let mut parent = mapped(c, p)?;
+        if parent.is_none() {
+            if let Some(body) = newer_parent(c, p, uid)? {
+                thread_fold(c, p, &body)?;
+                parent = mapped(c, p)?;
+            }
+        }
+        if let Some(parent) = parent.filter(|&p| p != id) {
+            // Where it was put as a thread of its own; one put elsewhere by hand keeps its place.
+            let was = crate::workspaces::placed_alone(c, id)?;
+            let set = c.execute(
                 "UPDATE threads SET parent_id=?2 WHERE id=?1 AND parent_id IS NULL",
                 [id, parent],
             )?;
+            if let (1.., Some(was)) = (set, was) {
+                crate::workspaces::place_again(c, id, &was)?;
+            }
         }
     }
     c.execute("DELETE FROM sync_threads_dirty WHERE id=?1", [id])?;
@@ -1112,8 +1177,8 @@ pub(crate) fn msg_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
 /// its message carried, mapped to the uid so its later messages find it. A mapping whose row is gone is remade. A
 /// Pilot's DM (named by the message, or by its thread's state for a message an older build logged) is that Pilot's DM.
 /// A thread first seen in another computer's message (`op`, the message's uid) is a guess of that computer's until an op
-/// names its owner ([`home`]).
-fn thread_of(c: &rusqlite::Connection, op: &str, m: &MsgBody) -> rusqlite::Result<i64> {
+/// names its owner ([`home`]). None for a thread this computer deleted.
+fn thread_of(c: &rusqlite::Connection, op: &str, m: &MsgBody) -> rusqlite::Result<Option<i64>> {
     let dm = match &m.dm {
         Some(p) => Some(p.clone()),
         None => newest_thread(c, &m.thread)?.and_then(|(_, t, _)| t.dm),
@@ -1710,7 +1775,10 @@ impl Fold {
         }
         if kind == "msg" {
             let m: MsgBody = crate::json_from_str(body).unwrap_or_default();
-            let tid = thread_of(c, uid, &m)?;
+            // A message of a thread deleted here is not kept.
+            let Some(tid) = thread_of(c, uid, &m)? else {
+                return Ok(());
+            };
             let new = c.execute(
                 "INSERT OR IGNORE INTO messages(thread_id,role,kind,body,created_at,uid) VALUES(?1,?2,?3,?4,?5,?6)",
                 params![tid, m.role, m.kind, m.body, m.created_at, uid],

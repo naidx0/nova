@@ -241,10 +241,29 @@ async fn main() {
                 }
             });
             tokio::spawn(async move { while asks.recv().await.is_some() {} });
+            // The run is known by the folder it runs in, so that folder's workspace (its mode, rules and admins' policy)
+            // holds it.
+            let folder = std::env::current_dir()
+                .and_then(std::fs::canonicalize)
+                .map(brief::plain)
+                .ok();
             let th = store
-                .create_thread(&rest[1..].join(" "), &name, None)
+                .create_thread_as(
+                    &rest[1..].join(" "),
+                    &name,
+                    None,
+                    "chat",
+                    folder.as_deref().and_then(|f| f.to_str()),
+                )
                 .unwrap();
             let run_id = sequence_core::runs::RunRegistry::default().run_id(th, &name);
+            hub.set_run_mode(&run_id, mode);
+            sequence_core::workspace_rules::pin_workspace(&hub, &store, th, &run_id);
+            if let Some(why) = sequence_core::workspace_rules::agent_barred(&store, th, &name) {
+                let _ = store.set_status(th, "failed");
+                println!("{}", serde_json::json!({ "error": why }));
+                std::process::exit(1);
+            }
             store
                 .add_run_message(&run_id, th, "user", "text", &rest[1..].join(" "))
                 .unwrap();
@@ -268,7 +287,21 @@ async fn main() {
                 }
             });
             let d = day();
-            for _ in 0..=limits.retries {
+            for attempt in 0..=limits.retries {
+                if attempt > 0 {
+                    // The runner let go of the run's state as the last attempt ended: the retry is seated, pinned to
+                    // its folder's workspace, checked against it and limited again, as the first was.
+                    hub.set_run_mode(&run_id, mode);
+                    sequence_core::workspace_rules::pin_workspace(&hub, &store, th, &run_id);
+                    if let Some(why) =
+                        sequence_core::workspace_rules::agent_barred(&store, th, &name)
+                    {
+                        let _ = store.set_status(th, "failed");
+                        println!("{}", serde_json::json!({ "error": why }));
+                        std::process::exit(1);
+                    }
+                    sequence_core::limits::apply_internet(&hub, &run_id, limits.internet);
+                }
                 let mut h = AgentRun::spawn(&spec).expect("spawn agent");
                 let until = tokio::time::Instant::now()
                     + std::time::Duration::from_millis(limits.timeout_ms);

@@ -131,7 +131,7 @@ fn account(agent: &str, config_dir: Option<&Path>) -> AccountEnv {
 
 /// `canonicalize` on Windows gives a `\\?\` path. The CLI sees the plain one as its working folder and names its logs by
 /// it (Claude's project slug), so the plain one is what the run is known by.
-fn plain(p: PathBuf) -> PathBuf {
+pub(crate) fn plain(p: PathBuf) -> PathBuf {
     let s = p.to_string_lossy();
     match s.strip_prefix("\\\\?\\") {
         Some(rest) => match rest.strip_prefix("UNC\\") {
@@ -820,6 +820,8 @@ pub async fn run(args: &[String], store: &Store, db: &Path) -> Result<String, St
     // Nobody is here: the question goes nowhere, and the hold denies it.
     tokio::spawn(async move { while asks.recv().await.is_some() {} });
     hub.set_run_held_with_mode(&run_id, hold_ms, mode);
+    // The brief's folder places its thread in a workspace: that workspace's mode, rules and admins' policy hold the run.
+    sequence_core::workspace_rules::pin_workspace(&hub, store, thread, &run_id);
     let mut cleanup = BriefRunCleanup {
         hub: hub.clone(),
         run_id: run_id.clone(),
@@ -830,6 +832,9 @@ pub async fn run(args: &[String], store: &Store, db: &Path) -> Result<String, St
         thread,
         completed: false,
     };
+    if let Some(why) = sequence_core::workspace_rules::agent_barred(store, thread, &agent) {
+        return Err(why);
+    }
 
     // The harness: delegate and await for the lead, on a socket only this run can use.
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -907,6 +912,7 @@ pub async fn run(args: &[String], store: &Store, db: &Path) -> Result<String, St
                 let home = lead_home.filter(|_| sp.agent == lead_agent);
                 let prog = program_of(&overrides, &sp.agent, &(lead_agent, program));
                 let mut spec = SessionSpec::new(prog, account(&sp.agent, home.as_deref()));
+                spec.permission = Some(hub.run_mode(&sp.run_id));
                 spec.cwd = project;
                 spec.args = seq_providers::start_args(&sp.agent, sp.args);
                 if sp.agent == "claude" {
@@ -1023,7 +1029,8 @@ pub async fn run(args: &[String], store: &Store, db: &Path) -> Result<String, St
     let mut spec = SessionSpec::new(program.clone(), lead_account.clone());
     spec.cwd = project.clone();
     spec.args = lead_args;
-    spec.permission = Some(mode);
+    // The CLI starts in the mode the run is held at (its workspace's may be narrower than `--mode`), as the app's does.
+    spec.permission = Some(hub.run_mode(&run_id));
     let transport = seq_providers::transport_for(&agent);
     if transport != seq_providers::Transport::ClaudeStreamJson {
         let run_scope = brief_scope(thread, &agent, false, false);

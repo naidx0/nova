@@ -85,6 +85,53 @@ fn follow_parents(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// Thread `id` placed again as [`placed`] says, now that its parent or a link changed, if it still has the workspace
+/// its old placement gave it (`was`): a thread put elsewhere (by hand, or by a link since removed) keeps its place, and
+/// so does everything under it. Each thread under a moved one that shared its old workspace follows it the same way,
+/// a parent before its children.
+pub(crate) fn place_again(conn: &Connection, id: i64, was: &str) -> rusqlite::Result<()> {
+    let put = format!(
+        "UPDATE threads SET workspace={} WHERE id=?1 AND workspace=?2",
+        placed("threads.project", "threads.parent_id")
+    );
+    let (mut next, mut seen) = (
+        vec![(id, was.to_string())],
+        std::collections::HashSet::new(),
+    );
+    while let Some((t, was)) = next.pop() {
+        if !seen.insert(t) || conn.prepare_cached(&put)?.execute(params![t, was])? == 0 {
+            continue;
+        }
+        let now: Option<String> =
+            conn.query_row("SELECT workspace FROM threads WHERE id=?1", [t], |r| {
+                r.get(0)
+            })?;
+        if now.as_deref() == Some(was.as_str()) {
+            continue;
+        }
+        let mut kids = conn.prepare_cached("SELECT id FROM threads WHERE parent_id=?1")?;
+        for k in kids.query_map([t], |r| r.get::<_, i64>(0))? {
+            next.push((k?, was.clone()));
+        }
+    }
+    Ok(())
+}
+
+/// The workspace [`placed`] gives thread `id` as a thread of its own, with no parent: where a copy that came before
+/// its parent was put.
+pub(crate) fn placed_alone(conn: &Connection, id: i64) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        &format!(
+            "SELECT {} FROM threads WHERE id=?1",
+            placed("threads.project", "NULL")
+        ),
+        [id],
+        |r| r.get(0),
+    )
+    .optional()
+    .map(Option::flatten)
+}
+
 /// On open, once: a store whose placing trigger predates a thread following its parent gets the new trigger, and the
 /// side and reply threads the old one put in Personal under a chat in another workspace move to that workspace
 /// ([`follow_parents`]). A store whose trigger reads the parent, or has none yet (the upgrade makes it), is left alone.
@@ -334,14 +381,28 @@ impl Store {
     }
 
     /// Delete a workspace (its manager only): its links, members, invitations and any old join-link rows go, and its
-    /// threads go back to Personal.
+    /// threads are placed again without it ([`placed`]): a side or reply thread goes to its chat's workspace, a thread
+    /// whose folder another workspace links to that one, and the rest to Personal.
     pub fn delete_workspace(&self, ws: &str, by: &str) -> R<()> {
         self.not_personal(ws, "deleted")?;
         self.ws_manager(ws, by)?;
         let tx = self.conn.unchecked_transaction()?;
+        // Its folder links go first; then each tree of its threads from the top, a parent before what is under it. A
+        // thread in another workspace keeps it, and so does what is under it.
+        tx.execute("DELETE FROM workspace_projects WHERE workspace=?1", [ws])?;
+        let tops: Vec<i64> = tx
+            .prepare(
+                "SELECT t.id FROM threads t WHERE t.workspace=?1
+                 AND NOT EXISTS(SELECT 1 FROM threads up WHERE up.id=t.parent_id AND up.workspace=?1)",
+            )?
+            .query_map([ws], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for t in tops {
+            place_again(&tx, t, ws)?;
+        }
         for sql in [
+            // A ring of threads each under another, with no top (no product makes one).
             "UPDATE threads SET workspace=(SELECT id FROM workspaces WHERE personal=1) WHERE workspace=?1",
-            "DELETE FROM workspace_projects WHERE workspace=?1",
             "DELETE FROM workspace_repos WHERE workspace=?1",
             "DELETE FROM workspace_links WHERE workspace=?1 OR other=?1",
             "DELETE FROM project_members WHERE project='workspace:'||?1",
@@ -589,6 +650,91 @@ mod tests {
         );
     }
 
+    /// Deleting a workspace places each of its threads by the rule again, without it: a side thread in Lab because Lab
+    /// linked its folder goes to its chat's workspace (Studio), and the reply under it follows; a thread whose folder Team
+    /// links too goes to Team. Control: Lab's own chat goes to Personal, and its side thread with it.
+    #[test]
+    fn a_deleted_workspaces_threads_fall_back_as_the_placement_rule_says() {
+        let s = Store::memory_db().unwrap();
+        let studio = s.create_workspace("Studio", "me").unwrap().id;
+        let lab = s.create_workspace("Lab", "me").unwrap().id;
+        let team = s.create_workspace("Team", "me").unwrap().id;
+        s.workspace_link(&lab, "me", LinkKind::Project, "/lab")
+            .unwrap();
+        s.workspace_link(&lab, "me", LinkKind::Project, "/shared")
+            .unwrap();
+        s.workspace_link(&team, "me", LinkKind::Project, "/shared")
+            .unwrap();
+        let chat = s.create_thread("planning", "claude", None).unwrap();
+        s.set_thread_workspace(chat, &studio).unwrap();
+        let under = |parent, folder: Option<&str>| {
+            s.create_thread_as("t", "claude", parent, "chat", folder)
+                .unwrap()
+        };
+        let side = under(Some(chat), Some("/lab"));
+        let reply = under(Some(side), None);
+        let shared = under(None, Some("/shared"));
+        let own = under(None, Some("/lab"));
+        let own_side = under(Some(own), None);
+        let ws = |t| s.thread_workspace(t).unwrap().unwrap();
+        for t in [side, reply, shared, own, own_side] {
+            assert_eq!(ws(t), lab, "thread {t} starts in Lab");
+        }
+        s.delete_workspace(&lab, "me").unwrap();
+        let personal = s.personal_workspace().unwrap();
+        assert_eq!(ws(side), studio, "the side thread: its chat's");
+        assert_eq!(ws(reply), studio, "the reply under it follows");
+        assert_eq!(ws(shared), team, "a folder Team links too");
+        assert_eq!(ws(own), personal, "control: Lab's own chat");
+        assert_eq!(ws(own_side), personal, "and its side thread with it");
+        assert_eq!(ws(chat), studio, "the chat stays");
+    }
+
+    /// Deleting a workspace changes the workspace of its own threads only. Under Lab's chat, a side thread put in Keep by
+    /// hand, and one in Keep because Keep linked its folder before it unlinked it, stay in Keep; a thread of Lab under
+    /// one of them follows its parent there. Lab's chat goes to Personal, and a tree in Studio is left as it was.
+    #[test]
+    fn deleting_a_workspace_moves_only_its_own_threads() {
+        let s = Store::memory_db().unwrap();
+        let studio = s.create_workspace("Studio", "me").unwrap().id;
+        let lab = s.create_workspace("Lab", "me").unwrap().id;
+        let keep = s.create_workspace("Keep", "me").unwrap().id;
+        s.workspace_link(&lab, "me", LinkKind::Project, "/lab")
+            .unwrap();
+        s.workspace_link(&keep, "me", LinkKind::Project, "/old")
+            .unwrap();
+        let under = |parent, folder: Option<&str>| {
+            s.create_thread_as("t", "claude", parent, "chat", folder)
+                .unwrap()
+        };
+        let chat = under(None, Some("/lab"));
+        let by_hand = under(Some(chat), None);
+        s.set_thread_workspace(by_hand, &keep).unwrap();
+        let grandchild = under(Some(by_hand), Some("/lab"));
+        let was_linked = under(Some(chat), Some("/old"));
+        s.workspace_unlink(&keep, "me", LinkKind::Project, "/old")
+            .unwrap();
+        let other = s.create_thread("elsewhere", "claude", None).unwrap();
+        s.set_thread_workspace(other, &studio).unwrap();
+        let other_side = under(Some(other), None);
+        let ws = |t| s.thread_workspace(t).unwrap().unwrap();
+        assert_eq!(
+            [ws(chat), ws(by_hand), ws(grandchild), ws(was_linked)],
+            [lab.clone(), keep.clone(), lab.clone(), keep.clone()],
+            "before"
+        );
+        s.delete_workspace(&lab, "me").unwrap();
+        assert_eq!(ws(by_hand), keep, "put in Keep by hand");
+        assert_eq!(ws(was_linked), keep, "its folder's link removed since");
+        assert_eq!(ws(grandchild), keep, "Lab's thread under it follows it");
+        assert_eq!(ws(chat), s.personal_workspace().unwrap(), "Lab's chat");
+        assert_eq!(
+            [ws(other), ws(other_side)],
+            [studio.clone(), studio],
+            "another tree"
+        );
+    }
+
     /// A store as schema 40 left it: no Personal, no `threads.workspace`, no `workspaces.personal`.
     fn v40(s: &Store) {
         if s.conn
@@ -783,7 +929,8 @@ mod tests {
 
     /// A store placed before a thread followed its parent: on open, once, the side and reply threads the old trigger put
     /// in Personal under a chat in Studio move to Studio, and a new one is placed there. One whose folder Team links stays
-    /// in Team, and one under a chat in Personal stays. Opening again moves nothing: a thread put back by hand stays.
+    /// in Team, one whose folder Personal links stays in Personal (the folder wins there too), and one under a chat in
+    /// Personal stays. Opening again moves nothing: a thread put back by hand stays.
     #[test]
     fn an_older_stores_side_threads_move_to_their_chats_workspace_once() {
         let dir = tempfile::tempdir().unwrap();
@@ -794,6 +941,8 @@ mod tests {
         s.workspace_link(&team, "me", LinkKind::Project, "/team")
             .unwrap();
         let personal = s.personal_workspace().unwrap();
+        s.workspace_link(&personal, "me", LinkKind::Project, "/mine")
+            .unwrap();
         let chat = s.create_thread("planning", "claude", None).unwrap();
         s.set_thread_workspace(chat, &studio).unwrap();
         let home = s.create_thread("errands", "claude", None).unwrap();
@@ -814,6 +963,7 @@ mod tests {
         let side = under(&s, chat, None);
         let reply = under(&s, side, None);
         let linked = under(&s, chat, Some("/team"));
+        let mine = under(&s, chat, Some("/mine"));
         let free = under(&s, home, None);
         let ws = |s: &Store, t| s.thread_workspace(t).unwrap().unwrap();
         assert_eq!(ws(&s, side), personal, "the old trigger's place");
@@ -822,11 +972,47 @@ mod tests {
         assert_eq!(ws(&s, side), studio);
         assert_eq!(ws(&s, reply), studio, "a reply under the side thread");
         assert_eq!(ws(&s, linked), team, "its linked folder");
+        assert_eq!(ws(&s, mine), personal, "its folder Personal links");
         assert_eq!(ws(&s, free), personal, "control: under a chat in Personal");
         assert_eq!(ws(&s, under(&s, chat, None)), studio, "a new one");
         s.set_thread_workspace(side, &personal).unwrap();
         drop(s);
         let s = Store::open(&db).unwrap();
         assert_eq!(ws(&s, side), personal, "once");
+    }
+
+    /// Schema 41 on a schema 40 store: a chat in a folder Studio links goes to Studio, and its side thread with no
+    /// folder, and a reply under that, follow it there. Control: a side thread under a chat in no linked folder goes to
+    /// Personal.
+    #[test]
+    fn the_upgrade_puts_a_side_thread_in_its_chats_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("sequence.db");
+        let s = Store::open(&db).unwrap();
+        let studio = s.create_workspace("Studio", "me").unwrap().id;
+        // Two workspaces, so the upgrade makes Personal beside them rather than adopting one.
+        s.create_workspace("Team", "me").unwrap();
+        s.workspace_link(&studio, "me", LinkKind::Project, "/site")
+            .unwrap();
+        let under = |parent, folder: Option<&str>| {
+            s.create_thread_as("t", "claude", parent, "chat", folder)
+                .unwrap()
+        };
+        let chat = under(None, Some("/site"));
+        let side = under(Some(chat), None);
+        let reply = under(Some(side), None);
+        let free = under(Some(under(None, None)), None);
+        v40(&s);
+        drop(s);
+        let s = Store::open(&db).unwrap();
+        let ws = |t| s.thread_workspace(t).unwrap().unwrap();
+        assert_eq!(ws(chat), studio, "its folder's");
+        assert_eq!(ws(side), studio, "the side thread follows its chat");
+        assert_eq!(ws(reply), studio, "and a reply under it");
+        assert_eq!(
+            ws(free),
+            s.personal_workspace().unwrap(),
+            "control: under a chat in Personal"
+        );
     }
 }

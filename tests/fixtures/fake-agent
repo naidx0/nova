@@ -6,8 +6,10 @@ Usage: fake-agent [-p PROMPT] [--model NAME] [--fail]
                   [--mcp-config JSON --permission-prompt-tool NAME]   claude style: ask an MCP server over stdio
                   [--ask "git fetch"]                      command to ask approval for (default "git fetch")
                   [--grandchild DIR]                       write DIR/agent.pid, spawn a sleeper that writes DIR/grandchild.pid, hang
+                  [--fail-once DIR]                        after its question, fail if DIR/failed is not there yet (and leave it)
 Env: FAKE_AGENT_DELAY seconds between lines (default 0.05)
      FAKE_AGENT_HOLD DIR   after the first line, write DIR/<pid> and wait until DIR/go exists or DIR is gone
+     FAKE_LAUNCHES FILE    add a line to FILE each time it starts, so a test counts the launches
 """
 import json, os, subprocess, sys, time
 
@@ -53,6 +55,8 @@ def ask_mcp():
     verdict = json.loads(r["result"]["content"][0]["text"])
     return verdict["behavior"] == "allow"
 
+if os.environ.get("FAKE_LAUNCHES"):
+    with open(os.environ["FAKE_LAUNCHES"], "a") as f: f.write(f"{os.getpid()}\n")
 emit({"type": "session", "session_id": f"fake-{os.getpid()}", "model": model})
 hold = os.environ.get("FAKE_AGENT_HOLD")
 if hold:
@@ -78,6 +82,10 @@ elif opt("--permission-prompt-tool"): ok = ask_mcp()
 if ok is not None:
     if ok: emit({"type": "step", "kind": "term", "label": "Ran", "target": ask_cmd, "status": "done"})
     else: emit({"type": "text", "delta": f"Skipped {ask_cmd}, permission denied. "})
+once = opt("--fail-once")
+if once and not os.path.exists(os.path.join(once, "failed")):
+    open(os.path.join(once, "failed"), "w").close()
+    emit({"type": "error", "message": "simulated failure"}); sys.exit(3)
 if "--widgets" in a:
     emit({"type": "widget", "kind": "stats", "data": {"items": [{"k": "At-risk teams", "v": "3", "d": "+1", "bars": [4, 3, 3, 5, 6, 7, 9]}]}})
     emit({"type": "widget", "kind": "table", "data": {"cols": ["Team", "Risk"], "rows": [["Northwind", {"dots": 5}]]}})

@@ -1763,6 +1763,11 @@ impl Live {
             let tid = s
                 .create_thread_as(&title, &agent, Some(parent), "chat", project.as_deref())
                 .map_err(|e| e.to_string())?;
+            // Its own folder's workspace bars it too: the thread just made for it goes again.
+            if let Some(why) = sequence_core::workspace_rules::agent_barred(&s, tid, &agent) {
+                let _ = s.discard_thread(tid);
+                return Err(why);
+            }
             let run_id = live.run_ids.run_id(tid, &agent);
             s.add_run_message(&run_id, tid, "user", "text", &prompt)
                 .map_err(|e| e.to_string())?;
@@ -1812,14 +1817,13 @@ impl Live {
                 }
             }
         }
-        // After the mode is set, so the ceilings bind under it whoever judged the run: the lead's workspace (its
-        // policy and its own access), then the folder's own, as a turn pins them.
-        sequence_core::workspace_rules::pin_workspace(
-            &live.hub,
-            &live.store.lock().unwrap_or_else(|e| e.into_inner()),
-            parent,
-            &run_id,
-        );
+        // After the mode is set, so the ceilings bind under it whoever judged the run: the lead's workspace and its own
+        // thread's (each's policy and own access; a delegate into another workspace's folder is held by both), then the
+        // folder's own, as a turn pins them.
+        let store = live.store.lock().unwrap_or_else(|e| e.into_inner());
+        sequence_core::workspace_rules::pin_workspace(&live.hub, &store, parent, &run_id);
+        sequence_core::workspace_rules::pin_workspace(&live.hub, &store, tid, &run_id);
+        drop(store);
         apply_project_policy(
             &live.hub,
             &live.store.lock().unwrap(),
@@ -7787,13 +7791,13 @@ impl Harness for AppHarness {
             let _ = live.store.lock().unwrap().set_status(thread_id, "running");
         }
         live.hub.inherit_run(&caller.run_id, &run_id);
-        // The lead's pins are from when its turn began: the workspace as it is now holds this run.
-        sequence_core::workspace_rules::pin_workspace(
-            &live.hub,
-            &live.store.lock().unwrap_or_else(|e| e.into_inner()),
-            parent,
-            &run_id,
-        );
+        // The lead's pins are from when its turn began. Its workspace and the thread's own (a delegate into another
+        // workspace's folder), read now, hold this run too: a pin only narrows, so it runs no wider than either.
+        {
+            let store = live.store.lock().unwrap_or_else(|e| e.into_inner());
+            sequence_core::workspace_rules::pin_workspace(&live.hub, &store, parent, &run_id);
+            sequence_core::workspace_rules::pin_workspace(&live.hub, &store, thread_id, &run_id);
+        }
         // `inherit_run` copied the lead's limits over the thread's own; its teammate's setup holds again.
         apply_thread_setup(&live.hub, &live.store.lock().unwrap(), &run_id, thread_id);
         let task_id = sequence_core::team::task_id(thread_id);
@@ -23336,13 +23340,13 @@ for line in sys.stdin:
         let _ = std::fs::remove_dir_all(&g.dir);
     }
 
-    /// The card for [`A_DELETE`] on `run`, once it comes (up to `secs`); `None` when none came.
+    /// The card for [`A_DELETE`] on `run`, once it comes (up to `secs`, and at least one look); `None` when none came.
     async fn delete_card(
         live: &Live,
         run: &str,
         secs: u64,
     ) -> Option<sequence_core::approval::ApprovalRequest> {
-        for _ in 0..secs * 100 {
+        for _ in 0..(secs * 100).max(1) {
             let card = live
                 .hub
                 .pending_requests()
@@ -23356,29 +23360,52 @@ for line in sys.stdin:
         None
     }
 
-    /// Waits (up to a minute) until thread `tid` is neither running nor queued; whether a card for [`A_DELETE`] came on
-    /// `run` meanwhile.
+    /// Waits (up to a minute) until thread `tid`'s turn has ended, its last step included; whether a card for
+    /// [`A_DELETE`] came on `run` meanwhile. It waits on the turn's task result, which comes after that last step: the
+    /// thread already reads done once its exit is stored, and a turn started before the last step (it lets go of the
+    /// thread's stop) was stopped at once.
     async fn ends_asking(live: &Live, tid: i64, run: &str) -> bool {
         let mut asked = false;
+        let task = sequence_core::team::task_id(tid);
         for _ in 0..6000 {
             asked |= delete_card(live, run, 0).await.is_some();
-            let status = live
-                .store
+            let ended = live
+                .tasks
                 .lock()
                 .unwrap()
-                .thread(tid)
-                .unwrap()
-                .unwrap()
-                .status;
-            if !matches!(
-                ThreadStatus::parse(&status),
-                Some(ThreadStatus::Running | ThreadStatus::Queued)
-            ) {
+                .get(&task)
+                .is_some_and(|rx| rx.borrow().status != TaskStatus::Running);
+            if ended {
                 return asked;
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         panic!("thread {tid} is still running")
+    }
+
+    /// How often a reply of the agent in thread `tid` opens with `line` (a turn's echo of its history opens with the
+    /// prompt), and all it said.
+    fn said(live: &Live, tid: i64, line: &str) -> (usize, String) {
+        let rows: Vec<String> = live
+            .store
+            .lock()
+            .unwrap()
+            .messages(tid, 0, 1000)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.body)
+            .collect();
+        let n = rows
+            .iter()
+            .filter(|b| {
+                serde_json::from_str::<Value>(b).is_ok_and(|v| {
+                    v["delta"]
+                        .as_str()
+                        .is_some_and(|d| d.trim_start().starts_with(line))
+                })
+            })
+            .count();
+        (n, rows.join("\n"))
     }
 
     /// A lead messaging an earlier side thread starts that thread's agent only if both threads' workspaces, as they are
@@ -23495,8 +23522,9 @@ for line in sys.stdin:
     /// What a side thread starts runs under the workspace its chat was made in. A chat made in Studio (on Auto, no
     /// folder) delegates a side thread, and the product places it in Studio; then a delegate from that side thread, and
     /// the side thread messaging that delegate, each run on Auto and their delete asks, while Main and every run's own
-    /// mode are on Full access. Once Studio's admins list only Codex, both are refused. Control: the same from a chat in
-    /// Personal runs on Full access, and its delete runs with no card.
+    /// mode are on Full access. Each delegate is judged like the run that started it, as the product's delegate is. Once
+    /// Studio's admins list only Codex, both are refused. Control: the same from a chat in Personal runs on Full access,
+    /// and its delete runs with no card: the agent says it was allowed, once per turn.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn what_a_side_thread_starts_runs_under_its_chats_workspace() {
         use sequence_core::workspace_policy::WorkspacePolicy;
@@ -23520,27 +23548,21 @@ for line in sys.stdin:
                 ],
             )
         };
-        let side = |parent: i64, prompt: &str, depth: u32| SideSpawn {
+        // A delegate, as the product's makes one: judged like the run that started it (`from`).
+        let side = |parent: i64, prompt: &str, depth: u32, from: &str| SideSpawn {
             parent,
             agent: "claude".into(),
             run: Default::default(),
             prompt: prompt.into(),
             title: None,
             depth,
-            judge: Judge::Mode(Mode::Skip),
+            judge: Judge::Inherit(from.into()),
             teammate: None,
             capped: false,
         };
         for (chat, held) in chats {
-            let (lead, _) = live.spawn_side(side(chat, "look", 1)).unwrap();
-            let placed = live.store.lock().unwrap().thread_workspace(lead).unwrap();
-            let chat_ws = live.store.lock().unwrap().thread_workspace(chat).unwrap();
-            assert_eq!(
-                placed, chat_ws,
-                "the side thread is in its chat's workspace"
-            );
-            // The side thread's own run, as a delegate starts one: a child of the chat's run, held by its workspace.
-            let (chat_run, lead_run) = (format!("chat-run-{chat}"), format!("side-run-{lead}"));
+            // The chat's run, held by its workspace as a turn's is.
+            let chat_run = format!("chat-run-{chat}");
             live.hub.set_run_mode(&chat_run, Mode::Skip);
             sequence_core::workspace_rules::pin_workspace(
                 &live.hub,
@@ -23548,10 +23570,19 @@ for line in sys.stdin:
                 chat,
                 &chat_run,
             );
+            let (lead, _) = live.spawn_side(side(chat, "look", 1, &chat_run)).unwrap();
+            let placed = live.store.lock().unwrap().thread_workspace(lead).unwrap();
+            let chat_ws = live.store.lock().unwrap().thread_workspace(chat).unwrap();
+            assert_eq!(
+                placed, chat_ws,
+                "the side thread is in its chat's workspace"
+            );
+            // The side thread's own run while its turn is on, as its delegate made it: a child of the chat's run.
+            let lead_run = format!("side-run-{lead}");
             live.hub.inherit_run(&chat_run, &lead_run);
             live.runs.lock().unwrap().insert(lead_run.clone(), lead);
             let (child, _) = live
-                .spawn_side(side(lead, &format!("ASK Bash {A_DELETE}"), 2))
+                .spawn_side(side(lead, &format!("ASK Bash {A_DELETE}"), 2, &lead_run))
                 .unwrap();
             let run = live
                 .child_runs
@@ -23571,6 +23602,16 @@ for line in sys.stdin:
             assert!(
                 !ends_asking(live, child, &run).await,
                 "chat {chat}: the delegate ends"
+            );
+            let told = if held {
+                "ask 0 Bash: deny"
+            } else {
+                "ask 0 Bash: allow"
+            };
+            let (n, all) = said(live, child, told);
+            assert_eq!(
+                n, 1,
+                "chat {chat}: the delegate's call came to an answer: {all}"
             );
             let caller = Caller {
                 run_id: lead_run.clone(),
@@ -23609,7 +23650,7 @@ for line in sys.stdin:
                     .set_workspace_policy(&studio, "me", &codex_only)
                     .unwrap();
                 let no = live
-                    .spawn_side(side(lead, "look", 2))
+                    .spawn_side(side(lead, "look", 2, &lead_run))
                     .expect_err("Studio bars claude");
                 assert!(no.contains("claude"), "{no}");
                 match AppHarness(Arc::clone(live))
@@ -23624,6 +23665,8 @@ for line in sys.stdin:
                     !ends_asking(live, child, &run).await,
                     "control: the delete runs"
                 );
+                let (n, all) = said(live, child, "ask 0 Bash: allow");
+                assert_eq!(n, 2, "control: the message's call was allowed too: {all}");
             }
         }
         live.close_sessions();
@@ -23709,6 +23752,188 @@ for line in sys.stdin:
             .expect_err("Studio bars codex");
         assert!(no.contains("codex"), "{no}");
         assert_eq!(logs.spawns().len(), spawned, "no CLI was started");
+        live.close_sessions();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Two workspaces each link a folder: Studio on Full access with "Deleting: Ask", which only its rule asks, and Open
+    /// with no rules. Main and every lead's run are on Full access, and each lead's run was pinned before Studio's rule
+    /// was saved, so what a run inherits from its lead holds nothing.
+    fn both_workspaces(live: &Live, dir: &std::path::Path) -> (String, String, String) {
+        use sequence_core::workspaces::LinkKind;
+        let [open, studio] = ["open", "studio"].map(|f| {
+            let p = dir.join(f);
+            std::fs::create_dir_all(&p).unwrap();
+            p.to_string_lossy().into_owned()
+        });
+        let s = live.store.lock().unwrap();
+        let ws = s.create_workspace("Studio", "me").unwrap().id;
+        s.workspace_link(&ws, "me", LinkKind::Project, &studio)
+            .unwrap();
+        let open_ws = s.create_workspace("Open", "me").unwrap().id;
+        s.workspace_link(&open_ws, "me", LinkKind::Project, &open)
+            .unwrap();
+        (open, studio, ws)
+    }
+
+    /// Lead `lead`'s run `run` as its turn began: on Full access, pinned to its workspace as it was then.
+    fn lead_run(live: &Live, lead: i64, run: &str) {
+        live.hub.set_run_mode(run, Mode::Skip);
+        sequence_core::workspace_rules::pin_workspace(
+            &live.hub,
+            &live.store.lock().unwrap(),
+            lead,
+            run,
+        );
+        live.runs.lock().unwrap().insert(run.into(), lead);
+    }
+
+    /// Studio's rule, saved after the leads' runs began.
+    fn studio_asks_deletes(live: &Live, studio: &str) {
+        live.store
+            .lock()
+            .unwrap()
+            .app_settings_set(Some(studio), &json!({ "rules": { "delete": "ask" } }))
+            .unwrap();
+    }
+
+    /// The turn on `run` in thread `tid` asks before its delete when `held` (the card is denied), else runs it with no
+    /// card; either way the agent says what it was told.
+    async fn delete_asks_or_runs(live: &Live, tid: i64, run: &str, held: bool, what: &str) {
+        if held {
+            let q = delete_card(live, run, 30)
+                .await
+                .unwrap_or_else(|| panic!("{what}: its delete asks"));
+            live.hub
+                .respond(&q.id, sequence_core::approval::Decision::Deny);
+        }
+        assert!(!ends_asking(live, tid, run).await, "{what}: no second card");
+        let told = if held {
+            "ask 0 Bash: deny"
+        } else {
+            "ask 0 Bash: allow"
+        };
+        let (n, all) = said(live, tid, told);
+        assert_eq!(n, 1, "{what}: the agent was told {told}: {all}");
+    }
+
+    /// Messaging a side thread holds its turn by both workspaces as they are now, its lead's and its own (see
+    /// [`both_workspaces`]). A lead in Open messages its finished side thread in Studio's folder: its delete asks (the
+    /// side thread's workspace alone holds it). A lead in Studio messages its side thread in Open's folder: the same
+    /// (the lead's workspace, read now, alone). Control: Open's lead and its side thread in Open's folder: the delete
+    /// runs with no card, and the agent says it was allowed.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn thread_message_to_a_side_thread_in_another_workspace_is_held_by_both() {
+        let dir = scratch("ws-both-message");
+        let app = live_app(&dir, vec![("claude", fake_bin("fake-claude"))]);
+        let live = &app.live;
+        live.hub.set_mode(Mode::Skip);
+        let (open, studio, ws) = both_workspaces(live, &dir);
+        let cases = {
+            let s = live.store.lock().unwrap();
+            let thread = |parent, folder: &str| {
+                let t = s
+                    .create_thread_as("t", "claude", parent, "chat", Some(folder))
+                    .unwrap();
+                let _ = s.set_status(t, "done");
+                t
+            };
+            let (open_lead, studio_lead) = (thread(None, &open), thread(None, &studio));
+            [
+                (open_lead, thread(Some(open_lead), &studio), true),
+                (studio_lead, thread(Some(studio_lead), &open), true),
+                (open_lead, thread(Some(open_lead), &open), false),
+            ]
+        };
+        for (lead, _, _) in &cases {
+            lead_run(live, *lead, &format!("lead-run-{lead}"));
+        }
+        studio_asks_deletes(live, &ws);
+        for (lead, side, held) in cases {
+            let caller = Caller {
+                run_id: format!("lead-run-{lead}"),
+                depth: 0,
+            };
+            let got = AppHarness(Arc::clone(live))
+                .thread_message(&caller, side, &format!("ASK Bash {A_DELETE}"))
+                .await;
+            assert_eq!(got.ok(), Some(sequence_core::team::task_id(side)), "{side}");
+            let run = live.child_runs.lock().unwrap().get(&side).cloned().unwrap();
+            let what = format!("lead {lead}, side {side}");
+            delete_asks_or_runs(live, side, &run, held, &what).await;
+        }
+        live.close_sessions();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A delegate into another workspace's folder is held by both workspaces as they are when it starts, its lead's and
+    /// its own thread's (see [`both_workspaces`]), judged like its lead's run as the product's delegate is. A lead in
+    /// Open delegating into Studio's folder gets a child whose delete asks (its own workspace alone holds it); a lead in
+    /// Studio delegating into Open's folder gets the same (its lead's workspace, read now, alone); and an agent a
+    /// folder's workspace bars gets no thread. Control: Open into Open runs the delete with no card, and the agent says
+    /// it was allowed.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_delegate_into_another_workspaces_folder_is_held_by_both_workspaces() {
+        use sequence_core::workspace_policy::WorkspacePolicy;
+        use sequence_core::workspaces::LinkKind;
+        let dir = scratch("ws-both");
+        let barred = dir.join("barred");
+        std::fs::create_dir_all(&barred).unwrap();
+        let barred = barred.to_string_lossy().into_owned();
+        let app = live_app(&dir, vec![("claude", fake_bin("fake-claude"))]);
+        let live = &app.live;
+        live.hub.set_mode(Mode::Skip);
+        let (open, studio, ws) = both_workspaces(live, &dir);
+        let (open_lead, studio_lead) = {
+            let s = live.store.lock().unwrap();
+            let codex_only = s.create_workspace("Codex only", "me").unwrap().id;
+            s.workspace_link(&codex_only, "me", LinkKind::Project, &barred)
+                .unwrap();
+            let p = WorkspacePolicy {
+                allowed_agents: Some(vec!["codex".into()]),
+                ..Default::default()
+            };
+            s.set_workspace_policy(&codex_only, "me", &p).unwrap();
+            let lead = |folder: &str| {
+                s.create_thread_as("lead", "claude", None, "chat", Some(folder))
+                    .unwrap()
+            };
+            (lead(&open), lead(&studio))
+        };
+        for lead in [open_lead, studio_lead] {
+            lead_run(live, lead, &format!("lead-run-{lead}"));
+        }
+        studio_asks_deletes(live, &ws);
+        let side = |parent: i64| SideSpawn {
+            parent,
+            agent: "claude".into(),
+            run: Default::default(),
+            prompt: format!("ASK Bash {A_DELETE}"),
+            title: None,
+            depth: 1,
+            judge: Judge::Inherit(format!("lead-run-{parent}")),
+            teammate: None,
+            capped: false,
+        };
+        for (lead, into, held) in [
+            (open_lead, &studio, true),
+            (studio_lead, &open, true),
+            (open_lead, &open, false),
+        ] {
+            let (tid, _) = live
+                .spawn_side_at(side(lead), false, Some(into.clone()))
+                .unwrap();
+            let run = live.child_runs.lock().unwrap().get(&tid).cloned().unwrap();
+            let what = format!("lead {lead} into {into}");
+            delete_asks_or_runs(live, tid, &run, held, &what).await;
+        }
+        let made = || live.store.lock().unwrap().threads().unwrap().len();
+        let before = made();
+        let no = live
+            .spawn_side_at(side(open_lead), false, Some(barred.clone()))
+            .expect_err("the folder's workspace bars claude");
+        assert!(no.contains("claude"), "{no}");
+        assert_eq!(made(), before, "a barred agent gets no thread");
         live.close_sessions();
         let _ = std::fs::remove_dir_all(dir);
     }

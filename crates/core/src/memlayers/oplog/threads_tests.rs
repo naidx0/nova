@@ -270,6 +270,329 @@ fn a_channel_and_its_side_thread_arrive_as_a_channel_and_a_side_thread() {
     assert_eq!(bodies(&mac, ch_m), ["hi"]);
 }
 
+/// The parent each thread has on `s`, and its workspace there, by title.
+fn tree(s: &Store, titles: &[&str]) -> Vec<(String, Option<String>, String)> {
+    titles
+        .iter()
+        .map(|t| {
+            let id = titled(s, t);
+            let parent: Option<String> = s
+                .conn
+                .query_row(
+                    "SELECT up.title FROM threads t JOIN threads up ON up.id=t.parent_id WHERE t.id=?1",
+                    [id],
+                    |r| r.get(0),
+                )
+                .ok();
+            (t.to_string(), parent, s.thread_workspace(id).unwrap().unwrap())
+        })
+        .collect()
+}
+
+/// A side or reply thread the Mac makes under the PC's chat is, on the PC, under that chat and in its workspace (Studio,
+/// which links the chat's folder), as one made on the PC is, whatever order its rows come in: the parent's op folded
+/// first, or after it (a side thread renamed once a reply was made under it, so its newest op is the newer). Through a
+/// rebuild too, and on a third computer that takes the Mac's ops before the PC's: the same parents. Control: under a
+/// chat in Personal it is in Personal, and a chat the Mac starts is in Personal.
+#[test]
+fn a_side_thread_from_another_computer_is_in_its_chats_workspace_in_any_order() {
+    use crate::workspaces::LinkKind;
+    let pc = Store::memory_db().unwrap();
+    let mac = Store::memory_db().unwrap();
+    let mac_dev = mac.mem_device().unwrap();
+    let studio = pc.create_workspace("Studio", "me").unwrap().id;
+    pc.workspace_link(&studio, "me", LinkKind::Project, "/site")
+        .unwrap();
+    let chat = pc
+        .create_thread_as("Site", "claude", None, "chat", Some("/site"))
+        .unwrap();
+    pc.create_thread("Errands", "claude", None).unwrap();
+    sync(&pc, &mac);
+    let (chat_m, home_m) = (titled(&mac, "Site"), titled(&mac, "Errands"));
+    let side = mac.create_thread("Side", "claude", Some(chat_m)).unwrap();
+    mac.create_thread("Reply", "claude", Some(side)).unwrap();
+    let late = mac.create_thread("Late", "claude", Some(chat_m)).unwrap();
+    mac.create_thread("Free", "claude", Some(home_m)).unwrap();
+    mac.create_thread("Mac chat", "claude", None).unwrap();
+    mac.mem_ops_since(&mac_dev, 0).unwrap();
+    mac.create_thread("Under late", "claude", Some(late))
+        .unwrap();
+    mac.mem_ops_since(&mac_dev, 0).unwrap();
+    mac.rename_thread(late, "Late, renamed").unwrap();
+    let third = Store::memory_db().unwrap();
+    sync(&mac, &third);
+    sync(&mac, &pc);
+    sync(&pc, &third);
+
+    let personal = pc.personal_workspace().unwrap();
+    let under = |parent: &str, ws: &str| (Some(parent.to_string()), ws.to_string());
+    let want = [
+        under("Site", &studio),
+        under("Side", &studio),
+        under("Site", &studio),
+        under("Late, renamed", &studio),
+        under("Errands", &personal),
+        (None, personal.clone()),
+    ];
+    let titles = [
+        "Side",
+        "Reply",
+        "Late, renamed",
+        "Under late",
+        "Free",
+        "Mac chat",
+    ];
+    let got = |s: &Store| {
+        tree(s, &titles)
+            .into_iter()
+            .map(|(_, p, w)| (p, w))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(got(&pc), want, "on the PC: {:?}", tree(&pc, &titles));
+    super::rebuild(&pc.conn).unwrap();
+    assert_eq!(got(&pc), want, "after a rebuild");
+    assert_eq!(chat, titled(&pc, "Site"));
+
+    let parents: Vec<_> = tree(&third, &titles)
+        .into_iter()
+        .map(|(_, p, _)| p)
+        .collect();
+    let want_parents: Vec<_> = want.iter().map(|(p, _)| p.clone()).collect();
+    assert_eq!(
+        parents, want_parents,
+        "the third computer: the same parents"
+    );
+    // There every chat is a copy in Personal; the same late heal placing into Studio is
+    // `a_side_thread_put_in_a_workspace_by_hand_keeps_it_when_its_chat_comes`.
+}
+
+/// A side thread that came before its chat and was put in a workspace by hand keeps it when its chat comes and it is
+/// placed under it. The chat is a side thread of a chat this computer keeps in Studio; control: a side thread left
+/// where it came (Personal) follows its chat into Studio.
+#[test]
+fn a_side_thread_put_in_a_workspace_by_hand_keeps_it_when_its_chat_comes() {
+    let pc = Store::memory_db().unwrap();
+    let mac = Store::memory_db().unwrap();
+    let third = Store::memory_db().unwrap();
+    let home = pc.create_thread("Home", "claude", None).unwrap();
+    sync(&pc, &mac);
+    sync(&pc, &third);
+    let studio = third.create_workspace("Studio", "me").unwrap().id;
+    let keep = third.create_workspace("Keep", "me").unwrap().id;
+    third
+        .set_thread_workspace(titled(&third, "Home"), &studio)
+        .unwrap();
+    pc.create_thread("Site", "claude", Some(home)).unwrap();
+    sync(&pc, &mac);
+    let site_m = titled(&mac, "Site");
+    mac.create_thread("Moved", "claude", Some(site_m)).unwrap();
+    mac.create_thread("Left", "claude", Some(site_m)).unwrap();
+    sync(&mac, &third);
+    let parents = |s: &Store| {
+        tree(s, &["Moved", "Left"])
+            .into_iter()
+            .map(|(_, p, _)| p)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(parents(&third), [None, None], "their chat is not here yet");
+    third
+        .set_thread_workspace(titled(&third, "Moved"), &keep)
+        .unwrap();
+    sync(&pc, &third);
+    assert_eq!(
+        tree(&third, &["Site", "Moved", "Left"]),
+        [
+            ("Site".into(), Some("Home".into()), studio.clone()),
+            ("Moved".into(), Some("Site".into()), keep),
+            ("Left".into(), Some("Site".into()), studio),
+        ]
+    );
+}
+
+/// A chat deleted on this computer stays deleted when a side thread made under it on the other computer comes later:
+/// the side thread arrives as a thread of its own, never under another thread. Three Macs: the chat was the newest row
+/// (the side thread's row takes its number); a thread made before the delete is newer; one made after takes the
+/// chat's number. Each Mac's own thread reaches the PC before the side thread is made, so the side thread's op is the
+/// newest and folds on its own (a fold of the whole log brings a deleted chat back: no delete is logged).
+#[test]
+fn a_chat_deleted_here_is_not_brought_back_by_a_side_thread_made_under_it() {
+    let pc = Store::memory_db().unwrap();
+    let chat = pc.create_thread("Site", "claude", None).unwrap();
+    pc.add_message(chat, "user", "text", "hi").unwrap();
+    let macs: Vec<Store> = (0..3).map(|_| Store::memory_db().unwrap()).collect();
+    let mut gone = vec![];
+    for (k, mac) in macs.iter().enumerate() {
+        sync(&pc, mac);
+        if k == 1 {
+            mac.create_thread("Mine", "claude", None).unwrap();
+        }
+        let site = titled(mac, "Site");
+        assert!(mac.discard_thread(site).unwrap());
+        gone.push(site);
+        if k == 2 {
+            assert_eq!(
+                mac.create_thread("Mine", "claude", None).unwrap(),
+                site,
+                "mac 2: its number again"
+            );
+        }
+        // The PC takes it, so the PC's clock is past it.
+        sync(mac, &pc);
+    }
+    pc.create_thread("Side", "claude", Some(chat)).unwrap();
+    for (k, mac) in macs.iter().enumerate() {
+        sync(&pc, mac);
+        let titles: Vec<String> = mac
+            .conn
+            .prepare("SELECT title FROM threads ORDER BY title")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let want: &[&str] = if k == 0 { &["Side"] } else { &["Mine", "Side"] };
+        assert_eq!(titles, want, "mac {k}: the deleted chat is not made again");
+        assert_eq!(tree(mac, &["Side"])[0].1, None, "mac {k}: under no thread");
+    }
+    assert_eq!(titled(&macs[0], "Side"), gone[0], "mac 0: its number again");
+}
+
+/// A rename by sync is no placement. On the Mac, chat Site is in Studio with its coding side thread Kept, and chat Plan
+/// is in Studio with side thread Aside put in Personal by hand. The Mac deletes Site: Kept stays, detached, in Studio.
+/// The PC then renames both side threads: Site does not come back, Kept stays in Studio with no parent, and Aside stays
+/// in Personal under Plan. The same after a fold of the whole log.
+#[test]
+fn a_rename_by_sync_brings_back_no_deleted_chat_and_moves_no_thread() {
+    let pc = Store::memory_db().unwrap();
+    let mac = Store::memory_db().unwrap();
+    let site = pc.create_thread("Site", "claude", None).unwrap();
+    let plan = pc.create_thread("Plan", "claude", None).unwrap();
+    sync(&pc, &mac);
+    let studio = mac.create_workspace("Studio", "me").unwrap().id;
+    let personal = mac.personal_workspace().unwrap();
+    for t in ["Site", "Plan"] {
+        mac.set_thread_workspace(titled(&mac, t), &studio).unwrap();
+    }
+    let kept = pc.create_thread("Kept", "claude", Some(site)).unwrap();
+    let aside = pc.create_thread("Aside", "claude", Some(plan)).unwrap();
+    sync(&pc, &mac);
+    let (kept_m, aside_m) = (titled(&mac, "Kept"), titled(&mac, "Aside"));
+    mac.set_thread_workspace(aside_m, &personal).unwrap();
+    mac.conn
+        .execute(
+            "UPDATE threads SET worktree='/wt/kept' WHERE id=?1",
+            [kept_m],
+        )
+        .unwrap();
+    assert!(mac.discard_thread(titled(&mac, "Site")).unwrap());
+    let count = thread_count(&mac);
+    // The Mac's own change (Kept detached) reaches the PC first, so the renames are the newest ops.
+    sync(&mac, &pc);
+    pc.rename_thread(kept, "Kept, renamed").unwrap();
+    pc.rename_thread(aside, "Aside, renamed").unwrap();
+    sync(&pc, &mac);
+    let want = [
+        ("Kept, renamed".into(), None, studio),
+        ("Aside, renamed".into(), Some("Plan".into()), personal),
+    ];
+    let titles = ["Kept, renamed", "Aside, renamed"];
+    assert_eq!(thread_count(&mac), count, "Site does not come back");
+    assert_eq!(tree(&mac, &titles), want);
+    assert_eq!(
+        [titled(&mac, titles[0]), titled(&mac, titles[1])],
+        [kept_m, aside_m]
+    );
+    // A fold of the whole log makes every thread it holds again, Site's newest op included: still not Site.
+    super::rebuild(&mac.conn).unwrap();
+    assert_eq!(thread_count(&mac), count, "nor after a rebuild");
+    assert_eq!(tree(&mac, &titles), want, "after a rebuild");
+}
+
+/// A store from before the delete record (schema 52) kept a deleted thread's portable id mapped to its row number. Its
+/// upgrade keeps that thread as gone and drops the mapping, once; a mapping to a row that is still here stays. The
+/// "once" is `review_ux_rust::opening_an_up_to_date_store_does_not_need_the_write_lock`: an up-to-date open writes
+/// nothing.
+#[test]
+fn an_older_stores_mapping_of_a_deleted_thread_is_kept_as_gone_when_it_upgrades() {
+    let dir = std::env::temp_dir().join(format!("seq-gone-upgrade-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("sequence.db");
+    let s = Store::open(&path).unwrap();
+    let kept = s.create_thread("Kept", "claude", None).unwrap();
+    s.conn
+        .execute_batch(&format!(
+            "DELETE FROM sync_uids WHERE kind='thread';
+             INSERT INTO sync_uids(kind, local, uid) VALUES('thread', '{kept}', 'uid-kept'), ('thread', '{}', 'uid-deleted');
+             DELETE FROM sync_thread_gone;
+             PRAGMA user_version=52;",
+            kept + 1
+        ))
+        .unwrap();
+    drop(s);
+    let s = Store::open(&path).unwrap();
+    let col = |sql: &str| -> Vec<String> {
+        let mut q = s.conn.prepare(sql).unwrap();
+        q.query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    assert_eq!(col("SELECT uid FROM sync_thread_gone"), ["uid-deleted"]);
+    assert_eq!(
+        col("SELECT uid FROM sync_uids WHERE kind='thread' ORDER BY uid"),
+        ["uid-kept"],
+        "the deleted thread's mapping goes; the kept one's stays"
+    );
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A plain copy of a DM folds into the Pilot's DM with the side threads made under it: there they are under the DM, and
+/// one that shared the copy's workspace is in the DM's (Studio, which links the DM's folder on the Mac), not left where
+/// the copy was. One put in another workspace by hand keeps it.
+#[test]
+fn a_side_thread_of_a_plain_copy_that_folds_into_a_dm_is_in_the_dms_workspace() {
+    use crate::workspaces::LinkKind;
+    let pc = Store::memory_db().unwrap();
+    let mac = Store::memory_db().unwrap();
+    for s in [&pc, &mac] {
+        s.put_teammate(&pilot("shipper", "Donny")).unwrap();
+    }
+    let studio = mac.create_workspace("Studio", "me").unwrap().id;
+    mac.workspace_link(&studio, "me", LinkKind::Project, "/ship")
+        .unwrap();
+    let dm = mac
+        .create_thread_as("Donny", "codex", None, "chat", Some("/ship"))
+        .unwrap();
+    mac.set_kv("teammate.shipper.dm", &dm.to_string()).unwrap();
+    mac.set_kv(&crate::teammates::dm_thread_key(dm), "shipper")
+        .unwrap();
+    let x = pc.create_thread("Donny", "codex", None).unwrap();
+    pc.add_message(x, "user", "text", "before the DM was known")
+        .unwrap();
+    pc.create_thread("Check the deploy", "codex", Some(x))
+        .unwrap();
+    pc.create_thread("Kept aside", "codex", Some(x)).unwrap();
+    sync(&pc, &mac);
+    let aside = mac.create_workspace("Aside", "me").unwrap().id;
+    mac.set_thread_workspace(titled(&mac, "Kept aside"), &aside)
+        .unwrap();
+    pc.set_kv("teammate.shipper.dm", &x.to_string()).unwrap();
+    pc.set_kv(&crate::teammates::dm_thread_key(x), "shipper")
+        .unwrap();
+    pc.rename_thread(x, "Donny").unwrap();
+    sync(&pc, &mac);
+    assert_eq!(
+        tree(&mac, &["Check the deploy", "Kept aside"]),
+        [
+            ("Check the deploy".into(), Some("Donny".into()), studio),
+            ("Kept aside".into(), Some("Donny".into()), aside),
+        ]
+    );
+    assert_eq!(thread_count(&mac), 3, "the copy is gone");
+}
+
 /// A thread that took a message from another computer moves up the list there, as it does where it was written.
 #[test]
 fn a_thread_that_took_a_message_from_the_other_computer_is_newer_there() {

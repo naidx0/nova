@@ -4,7 +4,8 @@ turn/interrupt, thread/fork, account/rateLimits/read, an account/rateLimits/upda
 prompt contains "limits", and a commandExecution approval request when the prompt contains "approve".
 FAKE_LIMIT in the env makes every turn fail with the plan usage-limit error notification; FAKE_AUTH with a signed-out
 401 (its URL, header names and request id, as the real CLI says it).
-FAKE_CODEX_START names a file that gets the thread/start params. "save notes" writes notes.md in the thread's cwd
+FAKE_CODEX_START names a file that gets the thread/start params. FAKE_CODEX_POLICY=obey: under thread/start's
+`approvalPolicy: never` "approve" asks nothing and runs, as the real CLI does. "save notes" writes notes.md in the thread's cwd
 only under a writable sandbox (workspace-write, danger-full-access), as Codex does; without one it answers that the
 workspace is read-only (Codex's default for a folder it does not trust). "publish" calls the harness artifact and
 show tools on the MCP server thread/start configured (config "mcp_servers.seq"), with mcpToolCall items.
@@ -422,7 +423,9 @@ for line in sys.stdin:
                            "read": len(read["messages"]), "again_thread": again["thread_id"] == first, "again_status": again["status"],
                            "refused": refused}
                 note("item/agentMessage/delta", {"delta": " team=" + json.dumps(summary, sort_keys=True)})
-        if "approve" in text:
+        if "approve" in text and os.environ.get("FAKE_CODEX_POLICY") == "obey" and start.get("approvalPolicy") == "never":
+            note("item/agentMessage/delta", {"delta": " decision=unasked"})  # as the real CLI: never asks, it runs
+        elif "approve" in text:
             out({"id": 100, "method": "item/commandExecution/requestApproval", "params": {"threadId": p["threadId"], "turnId": turn, "itemId": "c1", "command": "git fetch"}})
             r = json.loads(sys.stdin.readline())
             note("item/agentMessage/delta", {"delta": fake_shot.decided(r["result"]["decision"].startswith("accept")) if fake_shot.on() else " decision=" + r["result"]["decision"]})
