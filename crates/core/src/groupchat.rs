@@ -4924,6 +4924,67 @@ Signup form shipped; copy review open."
         assert_eq!(level(None), rec);
     }
 
+    /// A delegation that names no model (the `delegate` tool, in the app and in the standalone server) runs the order a
+    /// label names for its agent: Settings' default for the lead's workspace, then its first listed, at the effort asked
+    /// else the model's recommended. A named model stays as named, and a read-only one with none keeps the cheap child
+    /// model it is given (`providers::READONLY_CHILD_MODEL`). With no lead (`seqd brief`), Main's default.
+    #[test]
+    fn a_delegation_that_names_no_model_runs_the_order() {
+        let s = Store::memory_db().unwrap();
+        let lead = s.create_thread("T", "claude", None).unwrap();
+        let v = serde_json::json!({ "default_model": { "provider": "claude", "model": "sonnet" } });
+        s.app_settings_set(None, &v).unwrap();
+        let w = s.create_workspace("Studio", "me").unwrap().id;
+        s.set_thread_workspace(lead, &w).unwrap();
+        let v = serde_json::json!({ "default_model": { "provider": "claude", "model": "haiku" } });
+        s.app_settings_set(Some(&w), &v).unwrap();
+        let got = |model: Option<&str>, effort: Option<&str>, readonly: bool| {
+            delegate_default(&s, Some(lead), "claude", model, effort, readonly)
+        };
+        assert_eq!(
+            got(None, None, false).0.as_deref(),
+            Some("haiku"),
+            "the lead's workspace default"
+        );
+        assert_eq!(
+            got(Some("opus"), None, false),
+            (Some("opus".to_string()), None),
+            "a named model stays"
+        );
+        assert_eq!(
+            got(None, None, true),
+            (None, None),
+            "read-only keeps its cheap child model"
+        );
+        let sonnet = crate::providers::registry()
+            .provider("claude")
+            .unwrap()
+            .model("haiku")
+            .unwrap()
+            .efforts
+            .first()
+            .cloned();
+        if let Some(e) = sonnet {
+            assert_eq!(
+                got(None, Some(&e), false),
+                (Some("haiku".to_string()), Some(e.clone())),
+                "the effort asked"
+            );
+        }
+        assert_eq!(
+            delegate_default(&s, None, "claude", None, None, false)
+                .0
+                .as_deref(),
+            Some("sonnet"),
+            "no lead: Main's"
+        );
+        assert_eq!(
+            delegate_default(&s, Some(lead), "fakepeer", None, None, false),
+            (None, None),
+            "an unlisted agent"
+        );
+    }
+
     /// A session spawned off a lead with no model of its own (one the person starts, a Pilot's ask, a routine, a member
     /// an agent spawns) starts on the order a label names: the Pilot's own model, then Settings' default for its agent
     /// (the lead's workspace before Main), then its first listed. An agent the registry does not list gets no flags.
