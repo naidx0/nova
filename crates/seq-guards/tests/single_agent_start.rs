@@ -620,6 +620,19 @@ const SEATS: &[&str] = &[
     "set_run_unattended",
     "set_run_declining",
 ];
+/// The hub's functions that write a run's seat themselves, past `put_policy` (the writer every seat setter goes
+/// through), each with why it is no seat. [`SEATS`] and this list are checked against the hub's source
+/// (`the_scan_knows_every_seat_setter_the_hub_has`).
+const NOT_SEATS: &[(&str, &str)] = &[
+    (
+        "set_run_ceiling",
+        "it only lowers the seat a start already gave the run",
+    ),
+    (
+        "inherit_run",
+        "a child keeps its lead's mode and both of its pins",
+    ),
+];
 /// Functions that seat the run they are given, as (file, function): a call of one is a start where it is called, and the
 /// setters inside it are not.
 const SEAT_HELPERS: &[(&str, &str)] = &[("crates/seq-shell/src/turn.rs", "judge_unattended")];
@@ -667,6 +680,40 @@ const UNPINNED: &[(&str, &str, &str)] = &[
 /// Test code by its file: a `tests/` folder, a `tests.rs` or a `*_tests.rs` (each reached through `#[cfg(test)] mod`).
 fn test_file(rel: &str) -> bool {
     rel.contains("/tests/") || rel.ends_with("/tests.rs") || rel.ends_with("_tests.rs")
+}
+
+/// The seat setters in `hub` (the hub's source), derived: each function that writes a run's seat through `put_policy`,
+/// or calls one that does; and each other function that writes a seat itself (`.policy = Some(`).
+fn seat_setters(hub: &str) -> (Vec<String>, Vec<String>) {
+    let code = product_code(hub);
+    let fns = function_bodies(&code);
+    let body = |f: &FnBody| &code[f.start..f.end];
+    let mut seats: Vec<String> = vec![];
+    loop {
+        let found: Vec<String> = fns
+            .iter()
+            .filter(|f| f.name != "put_policy" && !seats.contains(&f.name))
+            .filter(|f| {
+                !named_calls(body(f), "put_policy").is_empty()
+                    || seats.iter().any(|s| !calls_at(body(f), s).is_empty())
+            })
+            .map(|f| f.name.clone())
+            .collect();
+        if found.is_empty() {
+            break;
+        }
+        seats.extend(found);
+    }
+    let mut direct: Vec<String> = fns
+        .iter()
+        .filter(|f| f.name != "put_policy" && body(f).contains(".policy = Some("))
+        .map(|f| f.name.clone())
+        .collect();
+    seats.sort();
+    seats.dedup();
+    direct.sort();
+    direct.dedup();
+    (seats, direct)
 }
 
 fn prev_char(code: &str, at: usize) -> Option<char> {
@@ -1102,4 +1149,37 @@ fn by_helper_pinned() {
     assert!(test_file("crates/seq-shell/src/live/tests/rev1259.rs"));
     assert!(test_file("crates/core/src/connectors_rev1259_tests.rs"));
     assert!(!test_file("crates/seq-shell/src/live.rs"));
+}
+
+/// The seats the scan looks for are the hub's own, derived from its source: a new seat setter fails here until the scan
+/// knows it, and a function that writes a seat by itself, past `put_policy`, is one of [`NOT_SEATS`] or fails here.
+/// Planted control: a setter, a function that calls it, a direct writer and a reader are told apart.
+#[test]
+fn the_scan_knows_every_seat_setter_the_hub_has() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let (seats, direct) = seat_setters(&std::fs::read_to_string(root.join(HUB_FILE)).unwrap());
+    let mut listed: Vec<String> = SEATS.iter().map(|s| s.to_string()).collect();
+    listed.sort();
+    assert_eq!(seats, listed, "SEATS is the hub's seat setters");
+    let mut not: Vec<String> = NOT_SEATS.iter().map(|(n, _)| n.to_string()).collect();
+    not.sort();
+    assert_eq!(
+        direct, not,
+        "every other writer of a seat is named, with why"
+    );
+    let planted = "impl Hub {
+    fn put_policy(&self) { st.policy = Some(p); }
+    pub fn seat(&self, r: &str) { self.put_policy(r, |c| p); }
+    pub fn seat_again(&self, r: &str) { self.seat(r); }
+    pub fn lower(&self) { st.policy = Some(p); }
+    pub fn read(&self) -> Mode { self.mode() }
+}
+";
+    assert_eq!(
+        seat_setters(planted),
+        (
+            vec!["seat".to_string(), "seat_again".to_string()],
+            vec!["lower".to_string()]
+        )
+    );
 }
