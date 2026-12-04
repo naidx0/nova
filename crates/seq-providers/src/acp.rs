@@ -2086,10 +2086,10 @@ mod tests {
             tool: "firecrawl_search".into(),
         });
         let named = Some("mcp__seqc_web_search__firecrawl_search");
-        assert_eq!(tool_of(m.events("s1", &start(named))), [web.clone()]);
+        assert_eq!(tool_of(m.events("s1", &start(named))), vec![web.clone()]);
         assert_eq!(
             tool_of(m.events("s1", &done)),
-            [web.clone()],
+            vec![web.clone()],
             "control: its own end"
         );
         assert_eq!(
@@ -2097,7 +2097,7 @@ mod tests {
             [None],
             "a late update after the end"
         );
-        assert_eq!(tool_of(m.events("s1", &start(named))), [web.clone()]);
+        assert_eq!(tool_of(m.events("s1", &start(named))), vec![web.clone()]);
         assert_eq!(
             tool_of(m.events("s1", &start(None))),
             [None],
