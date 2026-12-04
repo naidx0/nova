@@ -875,7 +875,7 @@ mod tests {
     }
 
     /// CM3: the chat's own model pick is the model a direct turn passes to the CLI; without a pick the Pilot's; with
-    /// neither, no model argument at all.
+    /// neither (and no Settings default for its agent), the agent's first listed model.
     #[test]
     fn a_direct_turn_runs_on_the_chats_pick_then_the_pilots_model_then_the_default() {
         let s = Store::memory_db().unwrap();
@@ -883,12 +883,15 @@ mod tests {
         j.agent = "claude".into();
         s.put_teammate(&j).unwrap();
         let chat = s.create_thread("Chat", "claude", None).unwrap();
+        // Neither: the agent's first listed model, the one the DM's label names, not the CLI's unnamed pick (the
+        // default-model order agreed Dec 3: what a label says is what runs; it used to pass no model argument).
         let (_, none) = direct_turn_in(&s, "juniper", Some(chat)).unwrap();
         assert_eq!(
-            (none.model, none.args),
-            (None, vec![]),
+            none.model.as_deref(),
+            Some("default"),
             "neither: the agent's default"
         );
+        assert!(!none.args.is_empty(), "named on the command line");
         j.model = Some("haiku".into());
         s.put_teammate(&j).unwrap();
         let (_, own) = direct_turn_in(&s, "juniper", Some(chat)).unwrap();
@@ -965,8 +968,8 @@ mod tests {
         );
     }
 
-    /// B10b: "Agent default" in a chat clears its pick; the direct turn then passes no model, even when the Pilot has
-    /// one, and another chat keeps the Pilot's.
+    /// B10b: "Agent default" in a chat clears its pick; the direct turn then runs the agent's first listed model, even
+    /// when the Pilot has one, and another chat keeps the Pilot's.
     #[test]
     fn a_cleared_pick_runs_the_agents_default_not_the_pilots_model() {
         let s = Store::memory_db().unwrap();
@@ -984,11 +987,13 @@ mod tests {
             (n.agent.as_deref(), n.model, n.effort),
             (Some("claude"), None, None)
         );
+        // "Agent default" is the agent's first listed model, named as its label names it (it used to pass no model
+        // argument, so the label and the run could differ).
         let (_, cleared) = direct_turn_in(&s, "juniper", Some(chat)).unwrap();
         assert_eq!(
-            (cleared.model, cleared.args),
-            (None, vec![]),
-            "no model argument"
+            cleared.model.as_deref(),
+            Some("default"),
+            "the agent's default, not the Pilot's"
         );
         let (_, kept) = direct_turn_in(&s, "juniper", Some(other)).unwrap();
         assert_eq!(
