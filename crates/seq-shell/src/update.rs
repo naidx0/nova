@@ -37,6 +37,8 @@ pub const MANIFEST: &str = "nova.json";
 pub const SIGNATURE: &str = "nova.json.sig";
 /// What a release key signs: this line, then the manifest's bytes, so the key signs nothing that means something else.
 pub const SIGNED_PREFIX: &[u8] = b"nova-release-manifest-v1\n";
+/// The archive a download keeps beside its manifest and signature, in its own tree.
+const ARCHIVE: &str = "release.zip";
 /// The public keys (hex) whose signature makes a manifest Nova's. Rotation lists the old and the new key for a release
 /// signed by the old one (docs/SIGNING.md).
 pub const RELEASE_KEYS: &[&str] =
@@ -2879,6 +2881,23 @@ mod tests {
             "the control: a staged version goes"
         );
         assert!(safe_version("..").is_err() && safe_version(".").is_err());
+    }
+
+    /// A download keeps, in its own tree, the manifest bytes and the signature its check verified, and the archive
+    /// whose size and sha256 that manifest names: what a start verifies again.
+    #[test]
+    fn a_download_keeps_the_manifest_the_signature_and_the_archive_its_check_verified() {
+        let (m, a, _) = signed_feed("proof", "9.0.0");
+        let data = m.parent().unwrap().join("data");
+        let r = newer(&url(&m), "0.2.0").unwrap().unwrap();
+        let tree = download(&r, &data, &mut |_, _| {}).unwrap();
+        for (kept, from) in [(MANIFEST, m.clone()), (SIGNATURE, sig_of(&m)), (ARCHIVE, a)] {
+            assert_eq!(
+                std::fs::read(tree.join(kept)).ok(),
+                Some(read(&from)),
+                "{kept}"
+            );
+        }
     }
 
     #[test]
