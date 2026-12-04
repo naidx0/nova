@@ -4891,6 +4891,63 @@ Signup form shipped; copy review open."
         assert_eq!(level(None), rec);
     }
 
+    /// A session spawned off a lead with no model of its own (one the person starts, a Pilot's ask, a routine, a member
+    /// an agent spawns) starts on the order a label names: the Pilot's own model, then Settings' default for its agent
+    /// (the lead's workspace before Main), then its first listed. An agent the registry does not list gets no flags.
+    #[test]
+    fn a_spawned_session_starts_on_the_pilots_then_settings_then_the_first_listed() {
+        let s = Store::memory_db().unwrap();
+        let lead = s.create_thread("T", "claude", None).unwrap();
+        let ran = |agent: &str, pilot: Option<&Teammate>| {
+            spawn_run(&s, lead, agent, pilot).unwrap().model
+        };
+        let first = crate::providers::registry()
+            .provider("claude")
+            .unwrap()
+            .models[0]
+            .id
+            .clone();
+        assert_eq!(
+            ran("claude", None),
+            Some(first.clone()),
+            "nothing set: the first listed"
+        );
+        let set = |w: Option<&str>, p: &str, m: &str| {
+            let v = serde_json::json!({ "default_model": { "provider": p, "model": m } });
+            s.app_settings_set(w, &v).unwrap();
+        };
+        set(None, "codex", "gpt-6-sol");
+        assert_eq!(ran("claude", None), Some(first), "another agent's default");
+        set(None, "claude", "sonnet");
+        assert_eq!(
+            ran("claude", None).as_deref(),
+            Some("sonnet"),
+            "Settings' default"
+        );
+        let w = s.create_workspace("Studio", "me").unwrap().id;
+        s.set_thread_workspace(lead, &w).unwrap();
+        set(Some(&w), "claude", "haiku");
+        assert_eq!(
+            ran("claude", None).as_deref(),
+            Some("haiku"),
+            "the lead's workspace before Main"
+        );
+        let ada: Teammate = serde_json::from_value(
+            serde_json::json!({ "id": "ada", "name": "Ada", "agent": "claude", "model": "opus" }),
+        )
+        .unwrap();
+        assert_eq!(
+            ran("claude", Some(&ada)).as_deref(),
+            Some("opus"),
+            "the Pilot's own first"
+        );
+        assert_eq!(
+            spawn_run(&s, lead, "fakepeer", None).unwrap(),
+            crate::providers::DelegateRun::default(),
+            "an unlisted agent: no flags"
+        );
+    }
+
     /// The model a turn nobody passed one to runs (an automation, PR watch, Leave, a resume): the thread's own pick for
     /// the turn's agent, a switched model or "Agent default" (its first listed, never Settings'); then Settings' default
     /// for that agent, the thread's workspace's before Main's; then its first listed. An agent the registry does not
