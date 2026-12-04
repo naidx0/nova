@@ -421,6 +421,19 @@ impl LocalHarness {
             corpus: Mutex::default(),
         })
     }
+    /// Open a side thread's CLI, unless its thread's workspace bars the agent: the one door a helper starts through (a
+    /// delegate, a queued turn, a message), so a barred agent is never opened and the lead is told why.
+    async fn open(&self, sp: Spawn) -> Result<Box<dyn Session>, String> {
+        let barred = sequence_core::workspace_rules::agent_barred(
+            &self.store.lock().unwrap(),
+            sp.thread,
+            &sp.agent,
+        );
+        match barred {
+            Some(why) => Err(why),
+            None => (self.spawner)(sp).await,
+        }
+    }
     /// The store thread of a caller's run, made on first use (its artifacts and its side threads live under it).
     fn thread_of(&self, run_id: &str) -> Result<i64, HarnessError> {
         let mut threads = self.threads.lock().unwrap();
@@ -658,7 +671,7 @@ impl LocalHarness {
             };
             let mut session = match session {
                 Some(s) => s,
-                None => match (me.spawner)(spawn).await {
+                None => match me.open(spawn).await {
                     Ok(s) => s,
                     Err(e) => {
                         run_cleanup.finish().await;
@@ -1119,7 +1132,7 @@ impl Harness for Arc<LocalHarness> {
         // A free slot: the CLI starts now, and a refusal is the lead's error with the new thread taken back, so nothing
         // is left behind. A full batch: the thread is `queued` and starts when a slot frees.
         let session = match permit {
-            Some(_) => match (self.spawner)(spawn.clone()).await {
+            Some(_) => match self.open(spawn.clone()).await {
                 Ok(s) => Some(s),
                 Err(e) => {
                     run_cleanup.finish().await;

@@ -3925,3 +3925,137 @@ async fn seqd_harness_stops_the_leads_own_working_side_thread() {
         started.elapsed()
     );
 }
+
+/// What a tool call said, as plain text.
+fn said(v: &Value) -> String {
+    v.as_str().map_or_else(|| v.to_string(), str::to_string)
+}
+
+/// `await` on the task a `delegate` or `thread` message gave, for at most `ms`.
+async fn await_task(
+    c: &rmcp::service::RunningService<rmcp::RoleClient, C>,
+    v: &Value,
+    ms: u64,
+) -> Value {
+    call(
+        c,
+        "await",
+        json!({"task_id": v["task_id"], "timeout_ms": ms}),
+    )
+    .await
+    .1
+}
+
+/// An agent its lead's workspace bars is never opened as a helper, whichever way the helper would start: a delegate with
+/// a free slot (its new thread is taken back), a delegate that waits for a slot, and a message to a side thread the lead
+/// already has. The barred agent is launched no time after the bar, and each time the lead is told why. Control: an
+/// allowed helper starts.
+#[tokio::test]
+async fn a_helper_its_workspace_bars_is_never_opened() {
+    use sequence_core::workspace_policy::WorkspacePolicy;
+    let dir = std::env::temp_dir().join(format!("seq-mcp-barred-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("seq.db");
+    let s = sequence_core::Store::open(&db).unwrap();
+    let ws = s.create_workspace("Studio", "me").unwrap().id;
+    let lead = s.create_thread("Lead", "codex", None).unwrap();
+    s.set_thread_workspace(lead, &ws).unwrap();
+    // One slot, so a second side thread waits for it, and room for several in all.
+    sequence_core::team::set_child_cap(&s, lead, 5).unwrap();
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let (inner, log) = (fake_spawner(), seen.clone());
+    let spawner: Spawner = Arc::new(move |sp: Spawn| {
+        log.lock().unwrap().push(sp.agent.clone());
+        inner(sp)
+    });
+    let approver: Approver = Arc::new(|_a: ApprovalAsk| async { Decision::Allow }.boxed());
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let store = sequence_core::Store::open(&db).unwrap();
+    let h = LocalHarness::with_team_limit(store, approver, spawner, DEFAULT_MAX_DEPTH, tx, 1);
+    h.bind_run("run-d0", lead);
+    let c = client(Arc::new(h.clone()), 0).await;
+    let launched = |agent: &str| seen.lock().unwrap().iter().filter(|a| *a == agent).count();
+
+    // Before any bar: a Claude side thread runs and ends.
+    let (ok, v) = call(
+        &c,
+        "delegate",
+        json!({"agent": "claude", "prompt": "hello"}),
+    )
+    .await;
+    assert!(ok, "{v}");
+    let side = await_task(&c, &v, 30_000).await;
+    assert_eq!(side["status"], "done", "{side}");
+    let side = side["thread_id"].as_i64().unwrap();
+    assert_eq!(launched("claude"), 1);
+
+    // The workspace's admins now list Codex alone.
+    let codex_only = WorkspacePolicy {
+        allowed_agents: Some(vec!["codex".into()]),
+        ..Default::default()
+    };
+    s.set_workspace_policy(&ws, "me", &codex_only).unwrap();
+    let why = sequence_core::refusal::Refusal::agent("claude").message();
+
+    // A free slot: the delegate is refused with why, and its thread is taken back.
+    let (ok, v) = call(
+        &c,
+        "delegate",
+        json!({"agent": "claude", "prompt": "hello again"}),
+    )
+    .await;
+    assert!(!ok && said(&v).contains(&why), "{v}");
+    let (_, listed) = call(&c, "thread", json!({"action": "list"})).await;
+    assert_eq!(listed.as_array().unwrap().len(), 1, "{listed}");
+
+    // Control: Codex is on the list; it starts and holds the one slot ("hold" keeps its turn open).
+    let (ok, holder) = call(
+        &c,
+        "delegate",
+        json!({"agent": "codex", "prompt": "hold the slot"}),
+    )
+    .await;
+    assert!(ok, "{holder}");
+    assert_eq!(launched("codex"), 1, "the allowed helper started");
+    // A full batch: the Claude delegate waits as queued, and when the slot frees it is refused with why.
+    let (ok, queued) = call(
+        &c,
+        "delegate",
+        json!({"agent": "claude", "prompt": "your turn"}),
+    )
+    .await;
+    assert!(ok, "{queued}");
+    let holder = await_task(&c, &holder, 50).await["thread_id"]
+        .as_i64()
+        .unwrap();
+    let (ok, v) = call(&c, "thread", json!({"action": "stop", "thread_id": holder})).await;
+    assert!(ok, "{v}");
+    let r = await_task(&c, &queued, 30_000).await;
+    assert!(
+        r["status"] == "failed" && said(&r["result"]).contains(&why),
+        "{r}"
+    );
+
+    // A message to the Claude side thread made before the bar: refused with why.
+    let (ok, v) = call(
+        &c,
+        "thread",
+        json!({"action": "message", "thread_id": side, "prompt": "again"}),
+    )
+    .await;
+    assert!(ok, "{v}");
+    let r = await_task(&c, &v, 30_000).await;
+    assert!(
+        r["status"] == "failed" && said(&r["result"]).contains(&why),
+        "{r}"
+    );
+
+    assert_eq!(
+        launched("claude"),
+        1,
+        "no Claude helper was opened after the bar"
+    );
+    drop(c);
+    let _ = std::fs::remove_dir_all(&dir);
+}
