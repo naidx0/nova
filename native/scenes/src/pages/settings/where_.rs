@@ -4270,7 +4270,7 @@ mod tests {
             words.iter().any(|w| w.as_ref() == REMOVE_SAYS)
         };
         assert!(!said(cx), "control: not before Remove");
-        cx.update(|w, cx| super::sample_remove(w, cx));
+        cx.update(super::sample_remove);
         assert!(drawn(cx, "devices-remove-dialog"), "Remove asks first");
         assert!(said(cx), "and says what removal does");
     }
