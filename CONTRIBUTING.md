@@ -64,7 +64,8 @@ tree, and `checks` still has to be green. A push to `main` runs every job.
 The Windows native tests run on every pull request that reaches the native app too, in `.github/workflows/windows-tests.yml`
 (`cargo nextest run --locked --manifest-path native/Cargo.toml --workspace`, in two parts, on the target the windows
 job saves). 23 of them are still red on the runner, so they cannot fail their job and `checks` does not wait for them;
-their reds show on the pull request as that workflow's checks, beside `checks`.
+their checks show on the pull request beside `checks`, but a failing test there shows only in the test step's log and
+as an annotation: the step continues on error, so the check ends green (a failed build or setup still turns it red).
 
 Nova ships on macOS and Windows; Linux comes later. Until then the Linux build of the app is not checked on pull
 requests: `.github/workflows/linux-app.yml` builds it, runs its tests with no display and lints its Linux code paths,
