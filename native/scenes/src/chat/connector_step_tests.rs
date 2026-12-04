@@ -98,8 +98,8 @@ fn a_connector_step_reads_with_the_name_the_person_knows_it_by() {
 fn a_thread_with_no_connector_step_reads_no_rows() {
     let (mut b, reads) = builder(vec![row("seqc_github", "GitHub", None)]);
     let mut items = vec![];
-    b.event(&mut items, &step("s1", "Got design context in Figma", "", Some(("claude_ai_Figma", "get_design_context"))), 10_000);
+    b.event(&mut items, &step("s1", "Got page in Studio Notes", "", Some(("claude_ai_Studio_Notes", "get_page"))), 10_000);
     b.event(&mut items, &json!({"type": "step", "kind": "term", "label": "Ran", "target": "ls", "status": "done", "id": "s2"}), 10_500);
-    assert_eq!(texts(&items), ["Got design context in Figma", "Ran ls"]);
+    assert_eq!(texts(&items), ["Got page in Studio Notes", "Ran ls"]);
     assert_eq!(reads.load(Ordering::SeqCst), 0);
 }
