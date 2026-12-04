@@ -368,7 +368,7 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   // The one required job waits on every other job of this workflow, so the run ends when the required jobs end and a red one
   // can be re-run at once. The Windows tests cannot fail their job, so they run in windows-tests.yml.
   // Inside this workflow they held a red required job's re-run until they ended, since GitHub re-runs a job only once its run
-  // has ended. Their reds still show on the pull request, as that workflow's checks.
+  // has ended. Their checks still show on the pull request; a failing test shows in its step's log, the check stays green.
   const required = others;
   assert.deepEqual([doc.jobs.checks.needs].flat().sort(), required.sort(), "no job outside checks.needs sits in the checks' workflow");
   assert.ok(!job("windows-tests").steps.some((s) => /actions\/cache\/save@/.test(s.uses ?? "")), "windows-tests saves nothing: the required windows job saves the target");

@@ -47,7 +47,7 @@ if (process.platform === "darwin" && /\/antigravity-tmp\//.test(process.env.TMPD
 export const NOT_PROVED = {
   touched: ["everything the changed paths did not select: the skipped table in the report names the rule for each", "dependents of changed crates beyond the direct ones, and the whole Rust workspace unless a shared input changed",
     "checks shown as cached: they passed at an earlier report with the same inputs and tools, and were not run again (--no-cache runs them)", "a red test's label (already red on base, new red) reads one run of that test alone on the base commit: a test that depends on order or on load can read differently there", "the native app end to end and release size budgets (the nightly full run, T2, covers what touched skips)"],
-  get preflight() { return ["the Rust and native test runs of what changed: preflight runs only the last gate's red tests and the small checks; the pre-push gate runs the rest", ...this.touched]; },
+  get preflight() { return ["the Rust and native test runs of what changed: preflight runs only the last gate's red tests and the small checks; `verify push` runs the rest", ...this.touched]; },
   fast: ["the whole Rust workspace (only changed packages and the guards ran)", "the native app end to end", "release size budgets"],
   rust: ["the native app UI", "behaviour against real vendor CLIs (fake binaries only)"],
   all: ["flows that need a signed-in agent or a real CLI", "two machines (peers)", "the native app end to end"],
@@ -1796,7 +1796,8 @@ export function repeatReds(entries, branch, opts = {}) {
 }
 
 /** preflight: the last gate's red tests alone first, then every small check (fmt, clippy, guards, script tests, the rest of tier 1),
- *  never the full Rust or native suites. Runs ahead of every gate in the queue; the pre-push hook runs it before the gate. */
+ *  never the full Rust or native suites. Runs ahead of every gate in the queue; `verify push` runs it beside
+ *  touched. */
 async function preflight(r) {
   const branch = r.flags.branch || sh("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: ROOT }).out;
   let entries = []; try { entries = readLedger(reportsDir()); } catch {}
@@ -2524,7 +2525,7 @@ export function trainSkip({ head, clean, env = process.env, dir = trainDir() }) 
 
 /**
  * Merge `branches` onto `main` in one checkout and gate the union once (`gate(checkout, mainSha)` resolves an exit code). Green: every
- * lane head is recorded as covered (trainCovered), so its own pre-push reuses the result. Red: bisect the merge order for the first
+ * lane head is recorded as covered (trainCovered), so a by-hand `verify push` of it reuses the result. Red: bisect the merge order for the first
  * lane whose merge turns the gate red, drop it and train the rest again. A lane that does not merge onto the ones before it is named
  * as a conflict and left out. The union's diff holds every lane's diff, so each lane gets every check its own push would select, and
  * more: the train never narrows a push. `main` and the lanes' own branches and checkouts are never moved.
@@ -2590,8 +2591,8 @@ async function trainIn({ root, branches, main, checkout, dir, gate, say }) {
 }
 
 /** `verify train [--main REF] [--push] <branch ...>`: runTrain with the real push gate (preflight and touched, `verify push`) run by
- *  the train checkout's own verify.mjs. --push then pushes each green lane in order; its pre-push hook finds the train's record and
- *  does not gate again. Without --push nothing leaves this machine. */
+ *  the train checkout's own verify.mjs. --push then pushes each green lane in order (the pre-push
+ *  hook gates nothing: hk.pkl). Without --push nothing leaves this machine. */
 async function trainMain(rest) {
   const flags = { main: "origin/main", push: false }, branches = [];
   for (let i = 0; i < rest.length; i++) { if (rest[i] === "--main") flags.main = rest[++i]; else if (rest[i] === "--push") flags.push = true; else branches.push(rest[i]); }
@@ -2609,14 +2610,15 @@ async function trainMain(rest) {
       const p = spawnSync("git", ["push", "origin", b], { cwd: ROOT, stdio: "inherit", windowsHide: true });
       if (p.status !== 0) { console.log(`train: push of ${b} failed (exit ${p.status}); stopped`); return 1; }
     }
-  } else if (res.green.length) console.log(`train: covered; push each with \`git push origin <branch>\` (its hook reuses this train) or rerun with --push`);
+  } else if (res.green.length) console.log(`train: covered; push each with \`git push origin <branch>\` (its pre-push hook runs no tests) or rerun with --push`);
   const code = res.red.length || res.conflicts.length ? 1 : 0;
   console.log(`verify exit code: ${code} (${code ? "FAIL" : "PASS"})`);
   return code;
 }
 
 /**
- * The pre-push gate: preflight and touched at once, not one after the other (Nov 23 2026: preflight p50 18 s, p90 126 s, ran ahead of
+ * The push gate, run by hand (`verify push`; the pre-push hook does not run it).
+ * Preflight and touched at once, not one after the other (Nov 23 2026: preflight p50 18 s, p90 126 s, ran ahead of
  * a touched gate that waits in the queue or runs on the PC anyway). Preflight still answers first on a red: it stops touched and the
  * push fails at once. `start(mode)` returns { done: Promise<exit code>, stop() }; resolves the push's exit code.
  */

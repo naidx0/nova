@@ -1737,11 +1737,65 @@ test("setup-dev picks a python whose arch matches the machine's under either nam
 
 test("every hk step written in POSIX sh names its shell, so hk on Windows does not hand it to cmd.exe", () => {
   const pkl = fs.readFileSync(path.join(path.dirname(path.dirname(fileURLToPath(import.meta.url))), "hk.pkl"), "utf8");
-  const steps = [...pkl.matchAll(/local (\w+) = new Step \{([\s\S]*?)\n\}/g)].map((m) => ({ name: m[1], body: m[2] }));
-  const posix = steps.filter((s) => /check = ".*(\$\(|\bif \[|\]; then|&&)/.test(s.body));
-  assert.ok(posix.length >= 2, `the subject set is hk.pkl's own POSIX steps: ${posix.map((s) => s.name)}`);
-  const bare = posix.filter((s) => !/\n\s*shell = "sh -o errexit -c"/.test(s.body)).map((s) => s.name);
-  assert.deepEqual(bare, [], "these steps run through cmd.exe on Windows");
+  // The pre-push steps used to hold the shell's `if [ ... ]`; now each is one command, so the subject set may be empty.
+  // A planted POSIX step without a shell is the control that the scan still finds one.
+  const bare = (text) => [...text.matchAll(/local (\w+) = new Step \{([\s\S]*?)\n\}/g)].map((m) => ({ name: m[1], body: m[2] }))
+    .filter((s) => /check = ".*(\$\(|\bif \[|\]; then|&&)/.test(s.body) && !/\n\s*shell = "sh -o errexit -c"/.test(s.body)).map((s) => s.name);
+  assert.deepEqual(bare(pkl), [], "these steps run through cmd.exe on Windows");
+  assert.deepEqual(bare(pkl + 'local planted = new Step {\n  check = "if [ -n \\"$(git rev-parse HEAD)\\" ]; then true; fi"\n}\n'), ["planted"]);
+});
+
+// A push takes seconds: pre-push keeps only what GitHub cannot take back once it is public (the authorship of the
+// pushed commits, a real name or a key in them). What builds or tests runs on GitHub, where `checks` blocks a merge.
+const PRE_PUSH = { authorship: "node scripts/authorship.mjs check --push", public: "node scripts/public-audit.mjs --push" };
+const HEAVY = /\bcargo\b|nextest|clippy|node --test|verify\.mjs|touched\.mjs|rustfmt/;
+/** What is wrong with hk.pkl's pre-push hook: a step beyond PRE_PUSH, or a step whose command builds or tests. */
+function prePushProblems(pkl) {
+  const steps = Object.fromEntries([...pkl.matchAll(/local (\w+) = new Step \{([\s\S]*?)\n\}/g)].map((m) => [m[1], m[2]]));
+  const hook = pkl.match(/\["pre-push"\] \{([\s\S]*?)\n  \}/);
+  if (!hook) return ["hk.pkl has no pre-push hook"];
+  const named = [...hook[1].matchAll(/\["([\w-]+)"\] = (\w+)/g)].map((m) => ({ name: m[1], body: steps[m[2]] ?? hook[1] }));
+  const out = [];
+  if (named.map((s) => s.name).join() !== Object.keys(PRE_PUSH).join()) out.push(`pre-push steps ${named.map((s) => s.name)} are not ${Object.keys(PRE_PUSH)}`);
+  for (const s of named) {
+    // Any other way to write a check (a raw or multi-line string, a typed local) is not read: refused.
+    const checks = [...s.body.matchAll(/check\b.*/g)].map((m) => m[0]);
+    if (checks.length !== 1 || checks[0] !== `check = "${PRE_PUSH[s.name]}"`) out.push(`pre-push step ${s.name} runs ${checks.join(" | ") || "nothing"}, not ${PRE_PUSH[s.name]}`);
+    if (HEAVY.test(checks.join(" "))) out.push(`pre-push step ${s.name} builds or tests`);
+  }
+  // An inline step (`["x"] { check = ... }`) has no local: its command sits in the hook itself.
+  for (const c of hook[1].matchAll(/check = "(.*)"/g)) if (HEAVY.test(c[1])) out.push("an inline pre-push step builds or tests");
+  return out;
+}
+
+test("pre-push runs only the authorship and public checks: nothing that compiles, lints or runs a test suite", () => {
+  const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+  const pkl = fs.readFileSync(path.join(root, "hk.pkl"), "utf8");
+  assert.deepEqual(prePushProblems(pkl), []);
+  // Controls: the old gate step, a clippy step or an inline nextest step put back each turn it red.
+  const gate = 'local gate = new Step {\n  check = "node scripts/verify.mjs push --base x"\n}\n';
+  const lint = 'local lint = new Step {\n  check = "cargo clippy --workspace -- -D warnings"\n}\n';
+  assert.notDeepEqual(prePushProblems(gate + pkl.replace(/(\["pre-push"\] \{\s*steps \{)/, '$1\n      ["gate"] = gate')), []);
+  assert.notDeepEqual(prePushProblems(lint + pkl.replace(/(\["public"\] = )\w+/, "$1lint")), []);
+  assert.notDeepEqual(prePushProblems(pkl.replace(/(\["pre-push"\] \{)/, '$1\n    steps { ["t"] { check = "cargo nextest run --workspace" } }')), []);
+  assert.notDeepEqual(prePushProblems(pkl.replace('check = "node scripts/public-audit.mjs --push"', 'check = "echo ok"')), [], "the public step runs the scan");
+  // The hook setup-dev installs over hk's runs hk's steps straight away, after saving the pushed refs and the remote's
+  // name for them. Its only early exit is HK=0's, which says so: an exit before hk is how the old copy let pushes through.
+  const hookProblems = (text) => [
+    ...(HEAVY.test(text) || /slot/.test(text) ? ["the hook builds, tests or queues"] : []),
+    ...(/\nNOVA_PUSH_REMOTE="\$1"; export NOVA_PUSH_REMOTE\nNOVA_PUSH_REFS="\$\(mktemp [^\n]*\)"; export NOVA_PUSH_REFS\ncat > "\$NOVA_PUSH_REFS" \|\| \{ echo "[^"]*refused" >&2; rm -f "\$NOVA_PUSH_REFS"; exit 1; \}\nhk run pre-push --from-hook "\$@" < "\$NOVA_PUSH_REFS"\nstatus=\$\?\nrm -f "\$NOVA_PUSH_REFS"\nexit \$status\n$/.test(text) ? [] : ["the hook does not end by saving the refs and running hk on them"]),
+    // Three exits: HK=0's, a refusal when the refs cannot be saved, and hk's own status.
+    ...(text.match(/\bexit\b/g)?.length === 3 && /then echo "[^"]*neither the authorship nor the public check ran" >&2; exit 0; fi/.test(text) ? [] : ["the hook may exit before hk"]),
+  ];
+  const hookFile = fs.readFileSync(path.join(root, "scripts", "hooks", "pre-push"), "utf8");
+  assert.deepEqual(hookProblems(hookFile), []);
+  for (const line of ["cargo clippy --workspace -- -D warnings", "cargo nextest run --workspace", 'node "$main/scripts/verify.mjs" slot -- true', '[ "$(git rev-list --count origin/main..HEAD)" = 0 ] && exit 0']) {
+    assert.notDeepEqual(hookProblems(hookFile.replace("NOVA_PUSH_REMOTE=", `${line}\nNOVA_PUSH_REMOTE=`)), [], `${line} in the hook turns it red`);
+  }
+  // A hook installed before this one (a copy in .git/hooks) runs hk straight away only while the worktree's verify.mjs
+  // holds this word, and through the main checkout's gate queue otherwise. The steps refuse under such a copy (it gives
+  // them one ref) and name the reinstall, so the word only keeps that refusal quick.
+  assert.match(fs.readFileSync(path.join(root, "scripts", "verify.mjs"), "utf8"), /takeGateSlot/);
 });
 
 test("the pre-commit hook never runs git stash: the stash stack is shared by every worktree", () => {
