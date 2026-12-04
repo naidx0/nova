@@ -2923,6 +2923,28 @@ mod tests {
         assert_eq!(real.model_label("claude", Some("sonnet")).0.as_ref(), sonnet.label.clone().unwrap_or(sonnet.name.clone()), "control: its own model");
     }
 
+    /// A plain agent's thread with nothing picked named the provider's first model and sent none, so the CLI's own
+    /// default ran. It now names Settings' default for its agent and sends that same model. Controls: a pick wins, and
+    /// "Agent default" names and sends the agent's first listed model.
+    #[gpui::test]
+    fn a_plain_agents_thread_names_and_sends_settings_default_model(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes("c1-plain-thread"), cx));
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let id = api.store.lock().unwrap().create_thread("Fix the form", "claude", None).unwrap();
+        api.store.lock().unwrap().app_settings_set(None, &serde_json::json!({ "default_model": { "provider": "claude", "model": "sonnet" } })).unwrap();
+        let real = super::Real(api.clone());
+        let opened = |real: &super::Real| {
+            let m = crate::chat::data::ChatSource::thread(real, &format!("t{id}"));
+            (m.model.to_string(), m.real.and_then(|r| r.model))
+        };
+        let label = |m: &str| real.model_label("claude", Some(m)).0.to_string();
+        assert_eq!(opened(&real), (label("sonnet"), Some("sonnet".into())), "Settings' default, named and sent");
+        api.store.lock().unwrap().turn_switch_model(id, "claude", "opus", None).unwrap();
+        assert_eq!(opened(&real), (label("opus"), Some("opus".into())), "control: the pick");
+        api.store.lock().unwrap().turn_clear_model(id, "claude").unwrap();
+        assert_eq!(opened(&real), (label("default"), Some("default".into())), "Agent default: the first listed");
+    }
+
     /// Only the person's own added provider, and every Pilot gone: the test owns its New.
     fn new_on_claude_alone(api: &nova_data::Api) {
         for p in api.accounts_list().unwrap() {
