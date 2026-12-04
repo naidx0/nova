@@ -1783,19 +1783,28 @@ mod tests {
         );
     }
 
+    /// A tree where a download leaves one, `updates/<version>/t` under `data`, holding the build "new" in `layout`
+    /// ("bundle" on a Mac, "files" anywhere).
+    fn staged_tree(data: &Path, layout: &str, version: &str) -> PathBuf {
+        let tree = updates_dir(data).join(version).join("t");
+        let bundle = layout == "bundle";
+        let bin = if bundle {
+            tree.join(APP_BUNDLE).join("Contents/MacOS")
+        } else {
+            tree.clone()
+        };
+        std::fs::create_dir_all(&bin).unwrap();
+        let name = |s: &str| if bundle { s.to_string() } else { exe_name(s) };
+        put(&bin.join(name("sequence")), "app new");
+        put(&bin.join(name("seqd")), "seqd new");
+        tree
+    }
+
     /// An install of `layout` under `d` ("bundle" on a Mac, "files" anywhere) running "old", and "new" staged.
     fn staged_install(d: &Path, layout: &str) -> (PathBuf, PathBuf, PathBuf) {
         let _ = std::fs::remove_dir_all(d);
         let (data, install) = (d.join("data"), d.join("install"));
-        let new = if layout == "bundle" {
-            build(&d.join("staged"), "new")
-        } else {
-            let new = d.join("staged");
-            std::fs::create_dir_all(&new).unwrap();
-            put(&new.join(exe_name("sequence")), "app new");
-            put(&new.join(exe_name("seqd")), "seqd new");
-            new
-        };
+        let new = staged_tree(&data, layout, "9.0.0");
         let exe = if layout == "bundle" {
             build(&install, "old")
                 .join(APP_BUNDLE)
@@ -2017,11 +2026,11 @@ mod tests {
         std::fs::create_dir_all(&tree).unwrap();
         put(&tree.join(exe_name("sequence")), "app new");
         put(&tree.join(exe_name("seqd")), "seqd new");
-        let version = updates_dir(&data).join("9.0.0");
+        let version = updates_dir(&data).join("9.0.5");
         std::os::unix::fs::symlink(d.join("outside"), &version).unwrap();
         put(
             &pending_file(&data),
-            marker("9.0.0", &key_hex(&test_key()), &version.join("1")),
+            marker("9.0.5", &key_hex(&test_key()), &version.join("1")),
         );
         assert_eq!(apply(&data, &exe), Err(LINKED.to_string()));
         let kept = tree.join(exe_name("sequence")).exists();
@@ -2166,11 +2175,8 @@ mod tests {
     #[test]
     fn a_windows_update_swaps_the_app_and_seqd_and_keeps_both_old_ones() {
         let d = tmp("files");
-        let new = d.join("app");
-        std::fs::create_dir_all(&new).unwrap();
-        std::fs::write(new.join(exe_name("sequence")), "app new").unwrap();
-        std::fs::write(new.join(exe_name("seqd")), "seqd new").unwrap();
         let data = d.join("data");
+        let new = staged_tree(&data, "files", "9.0.0");
         let install = d.join("Programs").join("SequenceNova");
         std::fs::create_dir_all(&install).unwrap();
         // The running exe keeps whatever name it was installed under.
@@ -2558,7 +2564,8 @@ mod tests {
             (Ok(Applied::Nothing), false, b"app old".to_vec()),
             "the old one-line form"
         );
-        mark_pending(&data, &new, "9.0.0", &key_hex(&test_key())).unwrap();
+        let tree = staged_tree(&data, "files", "9.0.0");
+        mark_pending(&data, &tree, "9.0.0", &key_hex(&test_key())).unwrap();
         assert_eq!(
             apply(&data, &exe),
             Ok(Applied::Replaced(exe.clone())),
