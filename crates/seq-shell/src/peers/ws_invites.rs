@@ -202,14 +202,17 @@ impl Machine {
             Sent::Delivered => "delivered",
             Sent::Expired => "expired",
         };
-        let sent: Vec<Value> = (self.ws.out.iter())
+        let sent: Vec<Value> = self.ws.out.iter()
             .map(|o| {
                 let i = &o.invite;
                 json!({ "id": i.id, "team": i.team, "name": i.name, "to": i.to.to_hex(), "friend": name(&i.to),
                     "role": i.role, "state": state(o), "expires_at": i.expires_at })
             })
             .collect();
-        let received: Vec<Value> = (self.ws.inc.iter())
+        let received: Vec<Value> = self
+            .ws
+            .inc
+            .iter()
             .filter(|i| i.invite.expires_at > now)
             .filter_map(|x| {
                 let i = &x.invite;
@@ -251,7 +254,9 @@ impl Machine {
         let owed = self.ws.owed();
         self.ws_sent
             .retain(|id, _| owed.iter().any(|(_, i, _)| i == id));
-        let online: HashSet<KeyId> = (owed.iter().map(|(k, _, _)| *k))
+        let online: HashSet<KeyId> = owed
+            .iter()
+            .map(|(k, _, _)| *k)
             .filter(|k| self.social.is_online(k))
             .collect();
         for (to, id, frame) in owed {
