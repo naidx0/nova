@@ -626,9 +626,15 @@ impl Machine {
         let req = TeamLog::request(&id, &invite.team, op, now);
         log.append(&id, &req, now).map_err(|e| format!("{e:?}"))?;
         log.append(&id, enroll, now).map_err(|e| format!("{e:?}"))?;
+        // Stored before this run acts on it: a save that fails puts the chain in memory back as it was.
+        let was = self.teams.insert(invite.team.clone(), log.clone());
+        if let Err(e) = self.save_teams() {
+            if let Some(w) = was {
+                self.teams.insert(invite.team.clone(), w);
+            }
+            return Err(e);
+        }
         self.social.set_team(log.team());
-        self.teams.insert(invite.team.clone(), log);
-        self.save_teams()?;
         self.team_changed(&invite.team);
         self.sync_links();
         self.emit("peers://team", json!({ "team_id": invite.team }));
@@ -851,6 +857,50 @@ mod tests {
 
     fn who(seed: u8) -> Identity {
         Identity::from_seed(&[seed; 32])
+    }
+
+    /// The host puts a yes into the chain only when its enrollment is an enrollment by the invited machine, into this
+    /// invite's team, with this invite's id as its code: any other leaves the stored chain and the one in memory as
+    /// they were. The control: the invited machine's own enrollment for this invite goes in.
+    #[test]
+    fn only_the_invites_own_enrollment_changes_the_hosts_chain() {
+        use crate::peers::github_link::fake::{person, T0};
+        let mut ana = person(&crate::peers::net::MemNetwork::new(), "Ana");
+        let bo = who(2);
+        let team = ana.ws_share("Studio", T0).unwrap();
+        let inv = WsInvite {
+            team: team.clone(),
+            created_at: T0,
+            expires_at: T0 + WS_INVITE_TTL_MS,
+            ..invite(ID, &bo)
+        };
+        let consent = seq_peer::consent::Consent::acknowledge(&bo, T0);
+        let me = bo.key().to_hex();
+        let enroll = |team: &str, code: &str| {
+            TeamLog::enroll_request(&bo, &consent, team, &me, "Bo", code, T0).unwrap()
+        };
+        let stored = |m: &Machine| m.db.get::<Value>("teams").unwrap();
+        let (before, held) = (stored(&ana), ana.teams[&team].entries().len());
+        let other = "fedcba98765432100123456789abcdef";
+        let wrong = [
+            (
+                "not an enrollment",
+                TeamLog::request(&bo, &team, TeamOp::Leave, T0),
+            ),
+            ("another team", enroll(&format!("ws-{other}"), ID)),
+            ("another invite", enroll(&team, other)),
+        ];
+        for (why, e) in wrong {
+            assert!(ana.ws_admit(&inv, &e, T0).is_err(), "{why}");
+            assert_eq!(stored(&ana), before, "{why}: the stored chain is as it was");
+            assert_eq!(
+                ana.teams[&team].entries().len(),
+                held,
+                "{why}: and the one in memory"
+            );
+        }
+        ana.ws_admit(&inv, &enroll(&team, ID), T0).unwrap();
+        assert_ne!(stored(&ana), before, "the invite's own enrollment goes in");
     }
 
     fn invite(id: &str, to: &Identity) -> WsInvite {

@@ -2903,6 +2903,37 @@ fn a_withdrawal_wins_over_a_yes_that_crosses_it() {
     assert_eq!(ws_received_state(&mut w, bo), "withdrawn");
 }
 
+/// Alex's computer cannot save the chain with Bo in it: Bo is not in the workspace in this run either, and Alex's
+/// invite is not joined. Once the store takes it, Bo's yes sent again lets Bo in (the control).
+#[test]
+fn a_yes_the_host_cannot_save_admits_no_one_in_memory() {
+    let root = Tmp::new("ws-admit-save");
+    let mut w = friends(&root, &MemNetwork::new());
+    let (alex, bo) = (0, 1);
+    let team = shared_studio(&mut w);
+    let id = ws_invite_bo(&mut w, &team);
+    w.until("delivered", |w| ws_sent_state(w, alex) == "delivered");
+    // The disk refuses this one write, as a full disk would; the app is not told how.
+    let db = rusqlite::Connection::open(w.pcs[alex].data.join("peers.db")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER full BEFORE UPDATE ON kv WHEN NEW.key = 'teams'
+         BEGIN SELECT RAISE(ABORT, 'the disk is full'); END;",
+    )
+    .unwrap();
+    let now = w.now;
+    w.pcs[bo].m().ws_join(&id, now).unwrap();
+    w.now += 3 * RESEND_MS;
+    w.run(50);
+    let alex_key = w.pcs[alex].key().to_hex();
+    assert_eq!(ws_people(&mut w, alex), [alex_key], "not in memory either");
+    assert_eq!(ws_sent_state(&mut w, alex), "delivered");
+    db.execute_batch("DROP TRIGGER full").unwrap();
+    w.now += RESEND_MS;
+    w.until("Bo is in once it is saved", |w| {
+        ws_people(w, alex).len() == 2
+    });
+}
+
 /// Alex and Bo, both in Alex's shared workspace "Studio": its team id.
 fn bo_joined_studio(w: &mut World) -> String {
     let team = shared_studio(w);
