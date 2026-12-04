@@ -12561,6 +12561,40 @@ first ask"
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A delegation that names no model, through the harness door, starts its child on Settings' default for the agent:
+    /// the model its thread header names. (It started on the CLI's own default, with no model named.)
+    #[tokio::test]
+    async fn a_delegation_that_names_no_model_starts_on_settings_default() {
+        let dir = scratch("delegate-settings-default");
+        let app = live_app(&dir, vec![("claude", fake_bin("fake-claude"))]);
+        let live = &app.live;
+        let lead = {
+            let s = live.store.lock().unwrap();
+            let v = json!({ "default_model": { "provider": "claude", "model": "sonnet" } });
+            s.app_settings_set(None, &v).unwrap();
+            s.create_thread("lead", "claude", None).unwrap()
+        };
+        live.runs.lock().unwrap().insert("lead-run".into(), lead);
+        live.hub.set_run_mode("lead-run", Mode::Auto);
+        let caller = Caller {
+            run_id: "lead-run".into(),
+            depth: 0,
+        };
+        let h = AppHarness(live.clone());
+        let id = h
+            .delegate(&caller, &DelegateArgs::new("claude", "look at the diff"))
+            .await
+            .unwrap();
+        let done = h.await_task(&caller, &id, 30_000).await.unwrap();
+        assert_eq!(done.status, TaskStatus::Done, "{done:?}");
+        let sonnet = DelegateArgs {
+            model: Some("sonnet".into()),
+            ..DelegateArgs::new("claude", "x")
+        };
+        assert_eq!(done.model, delegation_run(&sonnet).unwrap().label);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test]
     async fn a_delegated_claude_thread_starts_on_the_model_the_lead_asked_for() {
         let task = DelegateArgs {
