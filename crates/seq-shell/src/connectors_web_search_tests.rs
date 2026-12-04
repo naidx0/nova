@@ -1419,6 +1419,51 @@ fn the_apps_start_wires_the_connectors() {
     assert!(src.contains("crate::connectors::start(&live.store, &live.events);"));
 }
 
+/// No label a person reads says "seqc", for any catalogue connector in any driver's words (Claude Code's, and Codex and
+/// ACP's), nor for a second row of the same name (`_2`). Control: each server name itself says it, and the check finds
+/// it in a planted label.
+#[test]
+fn no_connector_step_label_says_seqc() {
+    let _one = ONE.blocking_lock();
+    use sequence_core::event::{mcp_call_phrase, mcp_tool_label};
+    let says = |label: &str| label.to_ascii_lowercase().contains("seqc");
+    assert!(
+        says("Used firecrawl search in Seqc Web Search"),
+        "control: a planted label"
+    );
+    let mut servers = vec![];
+    for k in CATALOG {
+        let d = cx::Draft {
+            name: k.name.into(),
+            kind: k.kind,
+            command: k.command.into(),
+            args: k.args.iter().map(|a| a.to_string()).collect(),
+            url: k.url.into(),
+        };
+        let first = cx::validate(&d, &[], &[]).unwrap();
+        let again = cx::Draft {
+            name: format!("{}!", k.name),
+            ..d.clone()
+        };
+        let second = cx::validate(&again, &[], std::slice::from_ref(&first)).unwrap();
+        assert!(second.server.ends_with("_2"), "{}", second.server);
+        servers.extend([first.server, second.server]);
+    }
+    assert_eq!(servers.len(), 2 * CATALOG.len());
+    for server in &servers {
+        assert!(says(server), "control: {server} says it");
+        for tool in ["search_issues", "send_email", "firecrawl_search", "do"] {
+            let labels = [
+                mcp_tool_label(server, tool),
+                mcp_call_phrase(server, tool, &json!({})).0,
+            ];
+            for label in labels {
+                assert!(!says(&label), "{server} {tool}: {label}");
+            }
+        }
+    }
+}
+
 /// Holds every answer until [`RELEASE`]: a call still waiting when the app would die.
 static RELEASE: AtomicBool = AtomicBool::new(false);
 /// Lets the held answers go however the test ends, so a failed assertion never leaves the server waiting.
