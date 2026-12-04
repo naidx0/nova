@@ -1939,12 +1939,10 @@ mod tests {
             put(&root.join("sequence"), "app new");
             put(&root.join("seqd"), "seqd new");
             let _ = std::fs::remove_file(&a);
-            let st = std::process::Command::new("ditto")
-                .args(["-c", "-k"])
-                .arg(&root)
-                .arg(&a)
-                .status();
-            assert!(st.unwrap().success());
+            let mut c = std::process::Command::new("ditto");
+            c.args(["-c", "-k"]).arg(&root).arg(&a);
+            sequence_core::process::hide_console(&mut c);
+            assert!(c.status().unwrap().success());
             a
         } else {
             zip(d, "new")
