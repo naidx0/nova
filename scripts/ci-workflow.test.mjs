@@ -329,7 +329,9 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   // on Windows before 7 of tests, and a job cut off there fails the pull request for a cache it could not have. They
   // keep 35 until a pull request has been seen to restore main's target; then they go to 15.
   const slow = { "native-clippy": 35, macos: 35, windows: 35, "windows-tests": 35 };
-  for (const [j, d] of Object.entries(doc.jobs)) {
+  // Both workflows that build on a pull request are held to the same cache rules: ci.yml and windows-tests.yml.
+  const built = [...Object.entries(doc.jobs), ...Object.entries(wt.jobs).filter(([j]) => j !== "changes")];
+  for (const [j, d] of built) {
     assert.ok(Number(d["timeout-minutes"]) <= (slow[j] ?? 15), `${j}: timeout-minutes ${d["timeout-minutes"]} is over ${slow[j] ?? 15}`);
     for (const st of d.steps) if (/Swatinem\/rust-cache@/.test(st.uses ?? "")) assert.equal(String(st.with?.["cache-on-failure"]), "true", `${j}: rust-cache keeps a failed run's build`);
   }
@@ -345,7 +347,7 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
     assert.equal(st.find((s) => /actions\/cache\/save@/.test(s.uses ?? "")).if, `always() && ${first}github.ref == 'refs/heads/main' && steps.build.outcome == 'success'`, `${j}: when the target is saved`);
   }
   // No step of a pull request's run saves any cache: the registry caches rust-cache keeps are main's to save too.
-  for (const [j, st] of Object.entries(doc.jobs).flatMap(([j, d]) => d.steps.map((st) => [j, st]))) {
+  for (const [j, st] of built.flatMap(([j, d]) => d.steps.map((st) => [j, st]))) {
     if (/Swatinem\/rust-cache@/.test(st.uses ?? "")) assert.equal(st.with["save-if"], ["windows-tests", "native-clippy"].includes(j) ? false : "${{ github.ref == 'refs/heads/main' }}", `${j}: rust-cache saves on main only, and windows-tests never`);
     if (/actions\/cache@/.test(st.uses ?? "")) assert.fail(`${j}: actions/cache saves on every ref; use cache/restore and a main-only cache/save`);
     if (/actions\/cache\/save@/.test(st.uses ?? "")) assert.match(st.if, /github\.ref == 'refs\/heads\/main'/, `${j}: only main saves`);
