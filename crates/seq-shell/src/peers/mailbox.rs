@@ -956,7 +956,7 @@ fn mail_for(takes: bool, have_chat: bool, sender_may_drop: bool) -> Mail {
 mod tests {
     use super::*;
 
-    /// L3 (lane 33's walk: `Mail, Remove, MailIn`): mail from a computer no longer let drop here (removed, say), for a
+    /// Mail from a computer no longer let drop here (removed, say), for a
     /// chat that went with it, is junk, not left to come again every time. The controls: mail for a chat here is
     /// taken or junked, and mail from someone still let drop waits for its chat.
     #[test]

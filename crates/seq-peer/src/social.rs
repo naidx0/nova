@@ -2928,7 +2928,7 @@ mod tests {
         assert_eq!((got.sender, got.at), (Some(alex.key()), Some(5_000)));
     }
 
-    /// L2 (lane 33's walk: `Server, Remove, Deliver`): a computer that hears it was removed ends its links with the
+    /// A computer that hears it was removed ends its links with the
     /// person's computers only, by the circle as by the account's list: a server it linked over SSH stays linked.
     #[test]
     fn a_computer_that_hears_it_was_removed_keeps_its_server_link() {

@@ -5801,7 +5801,7 @@ mod tests {
         }
     }
 
-    /// L1 (lane 33's walk: `Hold(Reply), Remove`): removing a computer lets go of what its link's chat held here: the
+    /// Removing a computer lets go of what its link's chat held here: the
     /// reply so far of its turns, the screen frames still being pulled, the agent offers sent.
     #[test]
     fn a_removed_computer_leaves_nothing_of_its_links_chat_held_here() {
@@ -5828,7 +5828,7 @@ mod tests {
         );
     }
 
-    /// L4 (lane 33's walk: `Hold(Corpus), Remove`): removing a computer revokes every corpus grant to its key, so once
+    /// Removing a computer revokes every corpus grant to its key, so once
     /// its unlink has gone it is not let in. The control: granted and still linked, it is let in.
     #[test]
     fn a_removed_computer_loses_its_corpus_grant_and_is_not_let_in() {
