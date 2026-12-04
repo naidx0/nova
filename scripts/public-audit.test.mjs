@@ -121,3 +121,41 @@ test("the built-in agent profiles the core compiles are not notes; the rest of .
     assert.deepEqual(audit(dir).out.internal.sort(), [".agents/skills/x/a.tsx", ".claude/skills/x/SKILL.md"]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("--commits reads only the new commits: a key or a real name in a message or an added line fails, naming the commit", () => {
+  // Built at run time, so this file holds neither a key shape nor a name.
+  const key = "sk-ant-" + "api03-" + randomBytes(30).toString("base64url");
+  const name = ["M", "ax"].join("") + " saw it";
+  const dir = repo({ "a.txt": `old line ${key}\n` });
+  const git = (...a) => spawnSync("git", ["-C", dir, "-c", "user.name=A", "-c", "user.email=a@test.invalid", ...a], { encoding: "utf8", windowsHide: true });
+  try {
+    git("commit", "-qm", "base");
+    const base = git("rev-parse", "HEAD").stdout.trim();
+    const run = () => spawnSync(process.execPath, [SCRIPT, "--repo", dir, "--commits", base], { encoding: "utf8", windowsHide: true });
+    writeFileSync(path.join(dir, "b.txt"), "a clean line\n");
+    git("add", "b.txt");
+    git("commit", "-qm", "clean: the key already on main is not this push's");
+    assert.equal(run().status, 0, "a clean push passes, and a line already on the base is not read");
+    writeFileSync(path.join(dir, "b.txt"), `a clean line\nconst K = "${key}";\n`);
+    git("commit", "-qam", "adds a key");
+    let r = run();
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /Anthropic key in b\.txt, commit [0-9a-f]{8}/);
+    git("reset", "-q", "--hard", "HEAD~1");
+    git("commit", "-q", "--allow-empty", "-m", `fix: what ${name}`);
+    r = run();
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /a real name in the message of commit [0-9a-f]{8}/);
+    git("reset", "-q", "--hard", "HEAD~1");
+    writeFileSync(path.join(dir, "b.txt"), `// ${name}\n`);
+    git("commit", "-qam", "names in a line");
+    assert.match(run().stderr, /a real name in b\.txt, commit [0-9a-f]{8}/);
+    // The guard's own file plants names for its controls, and seq-guards skips it and its baseline: so does this.
+    git("reset", "-q", "--hard", "HEAD~1");
+    mkdirSync(path.join(dir, "crates/seq-guards/tests"), { recursive: true });
+    writeFileSync(path.join(dir, "crates/seq-guards/tests/no_person.rs"), `// ${name}\n`);
+    git("add", "crates");
+    git("commit", "-qm", "the guard's control");
+    assert.equal(run().status, 0, "an added line in the guard itself is not read");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

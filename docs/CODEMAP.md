@@ -433,7 +433,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `scripts/gate-fast.sh` | the fast gate for native UI work: build the app, then only the tests of the modules the branch touched |
 | `scripts/gate-stats.mjs` | summarizes verify ledger.jsonl: red rate, red minutes, first-gate-red branches, first failing checks, and model breakdown |
 | `scripts/harness-bytes.mjs` | what Nova adds to every model request: the seq tool list, MCP instructions and the preamble |
-| `scripts/hooks/` | `pre-push`, the hook setup-dev installs over hk's: every push waits its turn in the gate queue (the main checkout's `verify.mjs slot`), then runs hk's gate |
+| `scripts/hooks/` | `pre-push`, the hook setup-dev installs over hk's: runs hk's pre-push steps (authorship, public: about a second) with Homebrew on PATH; `commit-msg` |
 | `scripts/install-node.sh` | the one-paste server setup: picks the seq-node build for the OS and CPU, checks its SHA-256, installs it with no root, links with `--join <code>` and the typed yes, then keeps it running (systemd, launchd or a background process) |
 | `scripts/install.ps1` | the one-paste Windows install from naidx0/nova (`irm .../install.ps1 \| iex`): checks the zip's SHA-256, puts sequence.exe and seqd.exe in %LOCALAPPDATA%\Programs\SequenceNova, adds Nova to the Start menu and opens it; `-Fresh` lists Nova's own data, asks once and removes only that |
 | `scripts/install.sh` | the one-paste Mac install from naidx0/nova: downloads Nova-aarch64-apple-darwin.zip, checks its SHA-256 before unpacking, needs seqd in the app, replaces only a Nova in ~/Applications and opens it; `--fresh` lists Nova's own data, asks once and removes only that |
@@ -448,7 +448,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `scripts/pr-shots.mjs` | CI only: a pull request's screenshots. Reads the `shots` block of its body, renders each scene and real-app script at the base and the head, light and dark, and (from the workflow that never runs the pull request's code) stores the PNGs at refs/shots/pr-<n> and keeps the one comment; checks that a scene's tiles agree (`seam`) |
 | `scripts/precheck.mjs` | checks new units have documented purposes before commit |
 | `scripts/prune-targets.mjs` | deletes cargo target dirs nobody needs (dry run by default) |
-| `scripts/public-audit.mjs` | what must not reach a public mirror, from tracked files: fails on a real key or private key (test fixtures are counted), lists home paths, non-test emails, internal notes and files over 5 MB |
+| `scripts/public-audit.mjs` | what must not reach a public mirror, from tracked files: fails on a real key or private key (test fixtures are counted), lists home paths, non-test emails, internal notes and files over 5 MB; `--commits <base>` is the pre-push step: a key or a real name in the pushed commits fails |
 | `scripts/relay-clients.mjs` | connects N authenticated clients to a seq-relay room for the relay measurement |
 | `scripts/release-linux-node.sh` | adds the Linux servers' seq-node (aarch64 and x86_64 musl) to a local release, built in Docker on the Mac, each with a checksum |
 | `scripts/release-local.sh` | the Mac release built on this machine: builds seqd, seq-node and the app in a slot, checks the size cap, and packs release.yml's archives with checksums into dist-release/ |
@@ -457,7 +457,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `scripts/remote-gate.mjs` | second gate runner: every eligible touched gate goes over ssh to another machine first (WSL Linux on the PC); native changes stay here |
 | `scripts/render-captures.mjs` | renders shots/core-*.txt to PNG with headless Chrome |
 | `scripts/repomap.mjs` | writes .sequence/map.md and map-index.json: defs and imports per file, most-imported first, at 1k/4k/16k token budgets |
-| `scripts/setup-dev.sh` | macOS/Linux: makes `.venv-dev` (PyYAML, Pillow pinned) and builds seqd once, so the script tests run; installs the hk hooks and the queued pre-push |
+| `scripts/setup-dev.sh` | macOS/Linux: makes `.venv-dev` (PyYAML, Pillow pinned) and builds seqd once, so the script tests run; installs the hk hooks and the pre-push |
 | `scripts/setup-windows.ps1` | checks a Windows machine, installs what is missing, builds the sidecar and the app |
 | `scripts/sidecar-lib.mjs` | the cargo target directory logic shared by the sidecar script |
 | `scripts/stress-lib.mjs` | pure helpers of the stress harness: statistics, tables, long-chat generator, budgets |

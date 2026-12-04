@@ -1744,6 +1744,40 @@ test("every hk step written in POSIX sh names its shell, so hk on Windows does n
   assert.deepEqual(bare, [], "these steps run through cmd.exe on Windows");
 });
 
+// A push takes seconds: pre-push keeps only what GitHub cannot take back once it is public (the authorship of the
+// pushed commits, a real name or a key in them). What builds or tests runs on GitHub, where `checks` blocks a merge.
+const PRE_PUSH = ["authorship", "public"];
+const HEAVY = /\bcargo\b|nextest|clippy|node --test|verify\.mjs|touched\.mjs|rustfmt/;
+/** What is wrong with hk.pkl's pre-push hook: a step beyond PRE_PUSH, or a step whose command builds or tests. */
+function prePushProblems(pkl) {
+  const steps = Object.fromEntries([...pkl.matchAll(/local (\w+) = new Step \{([\s\S]*?)\n\}/g)].map((m) => [m[1], m[2]]));
+  const hook = pkl.match(/\["pre-push"\] \{([\s\S]*?)\n  \}/);
+  if (!hook) return ["hk.pkl has no pre-push hook"];
+  const named = [...hook[1].matchAll(/\["([\w-]+)"\] = (\w+)/g)].map((m) => ({ name: m[1], body: steps[m[2]] ?? hook[1] }));
+  const out = [];
+  if (named.map((s) => s.name).join() !== PRE_PUSH.join()) out.push(`pre-push steps ${named.map((s) => s.name)} are not ${PRE_PUSH}`);
+  for (const s of named) if (HEAVY.test(s.body.match(/check = "(.*)"/)?.[1] ?? "")) out.push(`pre-push step ${s.name} builds or tests`);
+  // An inline step (`["x"] { check = ... }`) has no local: its command sits in the hook itself.
+  for (const c of hook[1].matchAll(/check = "(.*)"/g)) if (HEAVY.test(c[1])) out.push("an inline pre-push step builds or tests");
+  return out;
+}
+
+test("pre-push runs only the authorship and public checks: nothing that compiles, lints or runs a test suite", () => {
+  const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+  const pkl = fs.readFileSync(path.join(root, "hk.pkl"), "utf8");
+  assert.deepEqual(prePushProblems(pkl), []);
+  // Controls: the old gate step, a clippy step or an inline nextest step put back each turn it red.
+  const gate = 'local gate = new Step {\n  check = "node scripts/verify.mjs push --base x"\n}\n';
+  const lint = 'local lint = new Step {\n  check = "cargo clippy --workspace -- -D warnings"\n}\n';
+  assert.notDeepEqual(prePushProblems(gate + pkl.replace(/(\["pre-push"\] \{\s*steps \{)/, '$1\n      ["gate"] = gate')), []);
+  assert.notDeepEqual(prePushProblems(lint + pkl.replace(/(\["public"\] = )\w+/, "$1lint")), []);
+  assert.notDeepEqual(prePushProblems(pkl.replace(/(\["pre-push"\] \{)/, '$1\n    steps { ["t"] { check = "cargo nextest run --workspace" } }')), []);
+  // The hook setup-dev installs over hk's runs hk's steps straight away: no gate queue, no verify.mjs.
+  const hookFile = fs.readFileSync(path.join(root, "scripts", "hooks", "pre-push"), "utf8");
+  assert.doesNotMatch(hookFile, /verify\.mjs|slot/);
+  assert.match(hookFile, /exec hk run pre-push --from-hook/);
+});
+
 test("the pre-commit hook never runs git stash: the stash stack is shared by every worktree", () => {
   const pkl = fs.readFileSync(path.join(path.dirname(path.dirname(fileURLToPath(import.meta.url))), "hk.pkl"), "utf8");
   const pre = pkl.match(/\["pre-commit"\] \{([\s\S]*?)\n  \}/);

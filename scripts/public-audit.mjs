@@ -13,10 +13,21 @@
 // A note is a document: code, test fixtures and bench tasks named like a handoff or a ledger are specimens. An agent
 // instruction file (AGENTS.md, CLAUDE.md) is a note unless its first line is PUBLIC_MARK. scripts/public-tree.mjs
 // imports isInternal and audit from here.
+//
+//   node scripts/public-audit.mjs --commits <base> [--repo <dir>]
+//
+// The pre-push step (hk.pkl): reads only the commits in <base>..HEAD, their messages and added lines, and fails naming
+// the commit when one carries a key shape or a real name (pr-shape.mjs's namesPerson, the rules of seq-guards'
+// no_person). Under a second: the whole tree's guards run on GitHub; a push only keeps what it adds from going public.
 import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { namesPerson } from "./pr-shape.mjs";
+
+// seq-guards' no_person skips its own file (which plants names for its controls) and its baseline: read from the guard.
+const GUARD_SRC = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "crates", "seq-guards", "tests", "no_person.rs"), "utf8");
+const UNREAD = ["SELF", "BASELINE"].map((c) => new RegExp(`const ${c}: &str = "([^"]+)"`).exec(GUARD_SRC)[1]);
 
 const SECRETS = [
   ["AWS access key", /\bAKIA[0-9A-Z]{16}\b/],
@@ -87,10 +98,47 @@ export function audit(repo) {
 return { files: files.length, ...found };
 }
 
+/** The key kind `line` carries, or null; `next` is the line after it (a PEM block's body). */
+const secretIn = (line, next) => {
+  for (const [kind, re] of SECRETS) {
+    const m = line.match(re);
+    if (m && !(kind === "private key block" ? !/^[A-Za-z0-9+/=]{40,}$/.test((next ?? "").trim()) : isFakeKey(m[0]))) return kind;
+  }
+  return null;
+};
+
+/** What the commits in base..HEAD would make public that must not be: one sentence per message or added line. */
+export function exposed(repo, base) {
+  const r = spawnSync("git", ["-C", repo, "log", "-p", "-U0", "--no-color", "--no-ext-diff", "--format=%x1e%H%n%B%x1f", `${base}..HEAD`], { encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true });
+  if (r.status !== 0) throw new Error(`git log ${base}..HEAD: ${r.stderr.trim()}`);
+  const out = [];
+  for (const commit of r.stdout.split("\x1e").filter(Boolean)) {
+    const [head, diff = ""] = commit.split("\x1f");
+    const sha = head.slice(0, 8);
+    const check = (lines, where) => lines.forEach((l, i) => {
+      const kind = secretIn(l, lines[i + 1]);
+      if (kind) out.push(`${kind} in ${where}`);
+      if (namesPerson(l)) out.push(`a real name in ${where}: "${l.trim().slice(0, 80)}"`);
+    });
+    check(head.slice(41).split("\n"), `the message of commit ${sha}`);
+    for (const file of diff.split(/^diff --git /m).slice(1)) {
+      const name = /^\+\+\+ b\/(.*)$/m.exec(file)?.[1];
+      if (name && !UNREAD.includes(name)) check(file.split("\n").filter((l) => l.startsWith("+") && !l.startsWith("+++ ")).map((l) => l.slice(1)), `${name}, commit ${sha}`);
+    }
+  }
+  return out;
+}
+
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const repo = path.resolve(args.includes("--repo") ? args[args.indexOf("--repo") + 1] : process.cwd());
   const asJson = args.includes("--json");
+  if (args.includes("--commits")) {
+    const found = exposed(repo, args[args.indexOf("--commits") + 1]);
+    for (const f of found) console.error(`public: ${f}`);
+    console.log(found.length ? "public: these would go public with the push; rewrite the commits before pushing" : "public: no key or real name in the pushed commits");
+    process.exit(found.length ? 1 : 0);
+  }
   const result = audit(repo);
   if (!result) { console.error(`not a git repository: ${repo}`); process.exit(2); }
   const { files: count, ...found } = result;

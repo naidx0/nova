@@ -2,9 +2,9 @@
 amends ".config/hk/Config.pkl"
 
 // Git hooks. A hook, not a line in AGENTS.md: agents skip steps.
-// pre-commit checks the staged Rust files' format. pre-push runs the lane gate itself (`verify touched`
-// against the branch point with origin/main, Rust tests included: no --defer-big), so nothing leaves the machine
-// unchecked. Green steps with unchanged inputs come from the gate's result cache.
+// pre-commit checks the staged Rust files' format. pre-push takes about a second: it keeps only what GitHub cannot take
+// back once the commits are public (their authorship, a key or a real name in them). Builds, lints and tests run on
+// GitHub, where the `checks` job of ci.yml blocks the merge; `node scripts/verify.mjs push` still runs them by hand.
 
 local rustfmt = new Step {
   glob = List("**/*.rs")
@@ -15,22 +15,20 @@ local rustfmt = new Step {
   fix = "rustfmt --edition 2021 {{files}}"
 }
 
-// A push with no commit beyond origin/main (deleting a branch, from a checkout on main) carries nothing to check: the gate
-// would read the checkout's untracked files as the change.
-// The gate: preflight (the last red tests alone, then the small checks; ahead of every gate in the queue) and the whole
-// touched gate at once (verify.mjs push). A red preflight stops the touched gate, so it still costs a minute, not the suite.
-local gate = new Step {
-  check = "if [ \"$(git rev-list --count origin/main..HEAD)\" = 0 ]; then echo 'gate: no commit beyond origin/main, nothing to check'; else b=\"$(git merge-base HEAD origin/main)\" && node scripts/verify.mjs push --base \"$b\"; fi"
-  exclusive = true
+// A push whose new commits carry a co-author trailer, an agent attribution line or an agent author is refused
+// (scripts/authorship.mjs; `node scripts/authorship.mjs fix <base>` rewrites them): commits are the maintainer's. The commit-msg hook
+// (scripts/hooks/commit-msg, installed by setup-dev.sh) refuses one when it is made; this step stays as the backstop.
+// A push with no commit beyond origin/main (deleting a branch, from a checkout on main) carries nothing to check.
+local authorship = new Step {
+  check = "if [ \"$(git rev-list --count origin/main..HEAD)\" = 0 ]; then echo 'authorship: no commit beyond origin/main'; else node scripts/authorship.mjs check \"$(git merge-base HEAD origin/main)\"; fi"
   // POSIX sh on every machine: hk on Windows runs a step through cmd.exe, which cannot read `if [ ... ]` or `$(...)`.
   shell = "sh -o errexit -c"
 }
 
-// A push whose new commits carry a co-author trailer, an agent attribution line or an agent author is refused
-// (scripts/authorship.mjs; `node scripts/authorship.mjs fix <base>` rewrites them): commits are the maintainer's. The commit-msg hook
-// (scripts/hooks/commit-msg, installed by setup-dev.sh) refuses one when it is made; this step stays as the backstop.
-local authorship = new Step {
-  check = "if [ \"$(git rev-list --count origin/main..HEAD)\" = 0 ]; then echo 'authorship: no commit beyond origin/main'; else node scripts/authorship.mjs check \"$(git merge-base HEAD origin/main)\"; fi"
+// A push whose new commits carry a key shape or a real name, in a message or an added line, is refused: once public, a
+// rewrite does not take it back. seq-guards' no_person and the gitleaks job read the whole tree on GitHub.
+local public = new Step {
+  check = "if [ \"$(git rev-list --count origin/main..HEAD)\" = 0 ]; then echo 'public: no commit beyond origin/main'; else node scripts/public-audit.mjs --commits \"$(git merge-base HEAD origin/main)\"; fi"
   // POSIX sh on every machine: hk on Windows runs a step through cmd.exe, which cannot read `if [ ... ]` or `$(...)`.
   shell = "sh -o errexit -c"
 }
@@ -46,7 +44,7 @@ hooks {
   ["pre-push"] {
     steps {
       ["authorship"] = authorship
-      ["gate"] = gate
+      ["public"] = public
     }
   }
 }
