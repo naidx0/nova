@@ -274,6 +274,8 @@ struct World {
     cut: HashSet<(KeyId, KeyId)>,
     /// Tests: frames still to be lost on the way, by sender, receiver and channel ([`MemNetwork::lose`]).
     lose: HashMap<(KeyId, KeyId, String), usize>,
+    /// Tests: sealed data frames still to be lost on the way ([`MemNetwork::lose_data`]).
+    lose_data: HashMap<(KeyId, KeyId, String), usize>,
     /// Tests: frames still to be answered `Offline` with the link up, by sender, receiver and channel
     /// ([`MemNetwork::refuse`]).
     refuse: HashMap<(KeyId, KeyId, String), usize>,
@@ -418,6 +420,21 @@ impl MemNetwork {
     /// Tests: the next `n` frames `from` sends to `to` on channel `name` are lost on the way (each send goes).
     pub fn lose(&self, from: KeyId, to: KeyId, name: &str, n: usize) {
         self.lock().lose.insert((from, to, name.into()), n);
+    }
+
+    /// Tests: the next `n` sealed data frames `from` sends to `to` on channel `name` are lost on the way (each send
+    /// goes); handshakes and resets pass.
+    pub fn lose_data(&self, from: KeyId, to: KeyId, name: &str, n: usize) {
+        self.lock().lose_data.insert((from, to, name.into()), n);
+    }
+
+    /// Tests: sealed data frames [`MemNetwork::lose_data`] has still to lose.
+    pub fn losing_data(&self, from: KeyId, to: KeyId, name: &str) -> usize {
+        let w = self.lock();
+        w.lose_data
+            .get(&(from, to, name.into()))
+            .copied()
+            .unwrap_or(0)
     }
 
     /// Tests: the next `n` frames `from` sends to `to` on channel `name` are answered `Offline` with the link still up
@@ -576,6 +593,14 @@ impl Transport for MemChannel {
                 res = Ok(());
                 continue;
             }
+            let data = sealed_data(&bytes);
+            let lost = (w.lose_data.get_mut(&(self.key, k, self.name.clone())))
+                .filter(|n| data && **n > 0);
+            if let Some(n) = lost {
+                *n -= 1;
+                res = Ok(());
+                continue;
+            }
             let Some(n) = w.nodes.get_mut(&k) else {
                 continue;
             };
@@ -624,6 +649,15 @@ impl Transport for MemChannel {
     fn wake(&self) -> Option<Wake> {
         self.net.lock().wake(&self.key)
     }
+}
+
+/// Whether `bytes` is a sealed data frame: its second byte, once decoded, is the data kind (3).
+fn sealed_data(bytes: &[u8]) -> bool {
+    use base64::Engine;
+    let head = bytes.strip_prefix(seq_peer::seal::PREFIX.as_bytes());
+    let head = head.and_then(|b| b.get(..4));
+    let kind = head.and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok());
+    kind.is_some_and(|b| b.get(1) == Some(&3))
 }
 
 struct MemCode {

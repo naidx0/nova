@@ -19,7 +19,8 @@ since; (2) only a version above the starting build's; (3) only a whole unpacked 
 (4) the marker names a whole folder of its version, and a folder it stops naming goes with it. It checks every order
 of the decisions, with the disk as a hand model (one event per effect); it is not a proof about the filesystem.
 A restart is one atomic event that overlaps no other process. Left out: a crash inside an effect, a delete that
-fails, a second process, a second download in flight (each download unpacks into a tree of its own, under a number
+fails, a second process (`updates/.lock` runs each stage, withdrawal and start whole across processes:
+`the_update_lock_is_held_across_a_stage_a_withdrawal_and_a_start`), a second download in flight (each download unpacks into a tree of its own, under a number
 never handed out again), and the swap (`a_swap_stopped_at_any_step_leaves_an_app_that_starts` stops the process
 before each of its disk steps in turn and starts again). The effects' own orders have tests in `update.rs`: a withdrawal under the lock, a
 marker replaced in one rename before the old tree goes, and what a withdrawal may remove. A change to `fetch`,
