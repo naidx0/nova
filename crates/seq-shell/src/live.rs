@@ -6442,13 +6442,9 @@ impl Live {
                 }
             }
         };
-        let run = match &mate {
-            Some(t) => sequence_core::providers::delegate_args(
-                &t.agent,
-                t.model.as_deref(),
-                t.effort.as_deref(),
-            )?,
-            None => Default::default(),
+        let run = {
+            let s = self.store.lock().map_err(|e| e.to_string())?;
+            sequence_core::groupchat::spawn_run(&s, parent, &agent, mate.as_ref())?
         };
         let name = mate.as_ref().map(|t| t.name.clone()).unwrap_or_else(|| {
             sequence_core::providers::registry()

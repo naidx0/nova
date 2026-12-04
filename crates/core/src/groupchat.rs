@@ -1661,6 +1661,39 @@ pub fn thread_default(s: &Store, thread: i64, agent: &str) -> Option<MemberModel
     default_model(&ask, crate::providers::registry()).map(|(_, m)| m)
 }
 
+/// What a session spawned off thread `lead` with no model of its own starts with (one the person starts, a Pilot's ask,
+/// a routine, a member an agent spawns): the Pilot's own model, then Settings' default for `agent` (the lead's
+/// workspace, then Main), then its first listed, the order a label names; as the spawn's flags.
+pub fn spawn_run(
+    s: &Store,
+    lead: i64,
+    agent: &str,
+    pilot: Option<&Teammate>,
+) -> Result<crate::providers::DelegateRun, String> {
+    let own = pilot.and_then(|t| {
+        let model = t.model.clone()?;
+        Some(MemberModel {
+            model,
+            effort: t.effort.clone(),
+        })
+    });
+    let ask = ModelAsk {
+        agent: Some(agent),
+        pinned: Pinned::None,
+        pilot: own,
+        settings: settings_model(s, Some(lead)),
+        kept: None,
+        added: &[],
+        shown: true,
+    };
+    let m = default_model(&ask, crate::providers::registry()).map(|(_, m)| m);
+    let (model, effort) = match &m {
+        Some(m) => (Some(m.model.as_str()), m.effort.as_deref()),
+        None => (None, None),
+    };
+    crate::providers::delegate_args(agent, model, effort)
+}
+
 /// The prompt of one teammate's turn: who it is, who is in the chat, the conversation so far, and whose turn it is.
 pub fn turn_prompt(
     t: &Teammate,
