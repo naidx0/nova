@@ -42,6 +42,8 @@ pub const TOO_MANY: &str = "This computer is already watched as much as it can b
 pub const NOT_A_MEMBER: &str = "That is not one of your computers.";
 /// Stops that did not go (their link was down) this end still sends when the link comes back.
 const UNSENT_MAX: usize = 256;
+/// A stop sent as its link came back goes again this often until the computer watched answers it ([`TIMEOUT`] at most).
+const RESTOP: Duration = Duration::from_secs(1);
 
 /// One frame on the channel (JSON inside the sealed envelope).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -80,9 +82,12 @@ pub enum Frame {
         id: u64,
         cursor: StreamCursor,
     },
-    /// From the watcher: it stopped watch `id`, or holds no such watch (a push for it is answered so).
+    /// From the watcher: it stopped watch `id`, or holds no such watch (a push for it is answered so). With `ack`, the
+    /// computer watched answers `end`: the stop went as its link came back, when the first frames may be lost.
     Unwatch {
         id: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        ack: bool,
     },
     /// From the computer watched: watch `id` is over, or it serves no such watch (a cursor for it is answered so). Apart
     /// from `unwatch`, as each end numbers its own watches: the end of a watch held is never read as the stop of one
@@ -178,6 +183,8 @@ pub struct Endpoint {
     watching: HashMap<u64, KeyId>,
     /// The newest stops of this computer's watches that did not go: each goes when its link comes back.
     unsent: VecDeque<(KeyId, u64)>,
+    /// Stops sent as their link came back, each with when it first and last went: it goes again until it is answered.
+    stopping: HashMap<(KeyId, u64), (Instant, Instant)>,
     /// The watches an old network served, each to be told its end (tried on every pump until it goes).
     ended: VecDeque<(KeyId, u64)>,
     notes: VecDeque<Note>,
@@ -213,6 +220,9 @@ impl Endpoint {
             ..Self::default()
         };
         for (&id, &host) in &self.watching {
+            next.stop_later(host, id);
+        }
+        for &(host, id) in self.stopping.keys() {
             next.stop_later(host, id);
         }
         for &(to, id) in &self.served {
@@ -335,7 +345,7 @@ impl Endpoint {
 
     /// Tell `host` this computer's watch `id` is over; a stop that does not go now goes when the link comes back.
     fn stop(&mut self, t: &mut dyn Transport, host: KeyId, id: u64) {
-        if send(t, host, &Frame::Unwatch { id }).is_err() {
+        if send(t, host, &Frame::Unwatch { id, ack: false }).is_err() {
             self.stop_later(host, id);
         }
     }
@@ -418,7 +428,13 @@ impl Endpoint {
 
     /// When the oldest question or watch still waiting on its answer times out ([`TIMEOUT`]), if any is.
     pub fn next_expiry(&self) -> Option<Instant> {
-        (self.pending.values().map(|p| p.at + TIMEOUT)).min()
+        let up = |k: &KeyId| !self.all_down && !self.down.contains(k);
+        let restops = (self.stopping.iter())
+            .filter(|((k, _), _)| up(k))
+            .map(|(_, (first, last))| (*last + RESTOP).min(*first + TIMEOUT));
+        (self.pending.values().map(|p| p.at + TIMEOUT))
+            .chain(restops)
+            .min()
     }
 
     /// Give up on questions older than `after`: each becomes [`Answer::TimedOut`]. A watch given up on is stopped as
@@ -482,7 +498,12 @@ impl Endpoint {
                         let unsent = std::mem::take(&mut self.unsent);
                         for (host, id) in unsent {
                             let due = k.is_none_or(|k| k == host);
-                            if due && send(t, host, &Frame::Unwatch { id }).is_ok() {
+                            let stop = Frame::Unwatch { id, ack: true };
+                            if due && send(t, host, &stop).is_ok() {
+                                if self.stopping.len() < UNSENT_MAX {
+                                    let now = Instant::now();
+                                    self.stopping.insert((host, id), (now, now));
+                                }
                                 continue;
                             }
                             self.unsent.push_back((host, id));
@@ -581,7 +602,7 @@ impl Endpoint {
                     // A member feeding a watch this end does not hold (this end restarted, or its stop did not get
                     // there): told it is over, so it stops.
                     if member && !held {
-                        let _ = send(t, from, &Frame::Unwatch { id });
+                        let _ = send(t, from, &Frame::Unwatch { id, ack: false });
                     }
                 }
                 Frame::Ack { id, cursor } => {
@@ -597,10 +618,13 @@ impl Endpoint {
                         }
                     }
                 }
-                Frame::Unwatch { id } => {
+                Frame::Unwatch { id, ack } => {
                     match members.contains(&from) && self.served.remove(&(from, id)) {
                         true => self.notes.push_back(Note::Unwatched { from, id }),
                         false => self.stats.dropped += 1,
+                    }
+                    if ack && members.contains(&from) {
+                        let _ = send(t, from, &Frame::End { id });
                     }
                     // A watch read in this same pump is not started yet: its stop takes it back before the app does.
                     let asked = |n: &Note| matches!(n, Note::Watch { from: f, id: i, .. } if (*f, *i) == (from, id));
@@ -613,6 +637,8 @@ impl Endpoint {
                             self.pending.remove(&id);
                             self.notes.push_back(Note::Ended { id });
                         }
+                        // The answer to a stop that went as its link came back.
+                        false if self.stopping.remove(&(from, id)).is_some() => {}
                         false => self.stats.dropped += 1,
                     }
                 }
@@ -623,6 +649,8 @@ impl Endpoint {
         // for it that did not go is dropped too.
         self.served.retain(|(k, _)| members.contains(k));
         self.unsent.retain(|(k, _)| members.contains(k));
+        self.stopping.retain(|(k, _), _| members.contains(k));
+        self.restop(t);
         let gone: Vec<u64> = (self.watching.iter())
             .filter(|(_, k)| !members.contains(k))
             .map(|(id, _)| *id)
@@ -643,6 +671,24 @@ impl Endpoint {
             self.done.insert(id, Answer::Refused(no));
         }
         self.expire(t, TIMEOUT);
+    }
+
+    /// Send again each stop that went as its link came back and has no answer yet, while its link is up; one sent
+    /// [`TIMEOUT`] ago is given up (a computer that does not answer stops at all).
+    fn restop(&mut self, t: &mut dyn Transport) {
+        self.stopping
+            .retain(|_, (first, _)| first.elapsed() < TIMEOUT);
+        let up = |k: &KeyId| !self.all_down && !self.down.contains(k);
+        let due: Vec<(KeyId, u64)> = (self.stopping.iter())
+            .filter(|((k, _), (_, last))| up(k) && last.elapsed() >= RESTOP)
+            .map(|(k, _)| *k)
+            .collect();
+        for (host, id) in due {
+            let _ = send(t, host, &Frame::Unwatch { id, ack: true });
+            if let Some(s) = self.stopping.get_mut(&(host, id)) {
+                s.1 = Instant::now();
+            }
+        }
     }
 
     /// A reply counts only for a question still waiting, from the computer it was sent to, while that one is a member.
@@ -978,7 +1024,7 @@ mod tests {
             },
         )
         .unwrap();
-        send(&mut ta, kb, &Frame::Unwatch { id: 77 }).unwrap();
+        send(&mut ta, kb, &Frame::Unwatch { id: 77, ack: false }).unwrap();
         b.pump(&mut tb, &none, &[ka]);
         let heard: Vec<Note> = (b.notes().into_iter())
             .filter(|n| matches!(n, Note::Ack { .. } | Note::Unwatched { .. }))
@@ -1348,6 +1394,55 @@ mod tests {
             !b.serves(ka, id),
             "the old network's watch is stopped once the link is up"
         );
+    }
+
+    /// The same, with the stop lost on the way as the link comes back (the sealed channel's first frames may be): it
+    /// goes again until the computer watched answers it, then no more. Controls: the stop was lost and the watch still
+    /// served; a stop no one answers is given up after TIMEOUT and wakes nothing after.
+    #[test]
+    fn a_stop_of_the_old_network_lost_as_the_link_comes_back_goes_again_until_answered() {
+        let hub = MemHub::new(64);
+        let (ka, kb) = (key(1), key(2));
+        let (mut ta, mut tb) = (hub.connect(ka), hub.connect(kb));
+        let (mut a, mut b, none) = (Endpoint::new(), Endpoint::new(), Echo::default());
+        let id = a.watch(&mut ta, kb, "thread_watch", json!({})).unwrap();
+        b.pump(&mut tb, &none, &[ka]);
+        b.start(&mut tb, ka, id, Ok(json!({}))).unwrap();
+        a.pump(&mut ta, &none, &[kb]);
+        assert_eq!(a.take(id), Some(Answer::Value(json!({}))));
+
+        hub.disconnect(kb);
+        let (mut a, mut ta) = (a.restarted(), hub.connect(ka));
+        a.pump(&mut ta, &none, &[kb]);
+        let mut tb = hub.connect(kb);
+        a.pump(&mut ta, &none, &[kb]);
+        let lost = std::iter::from_fn(|| tb.try_recv())
+            .filter(|r| matches!(r, Received::Frame { .. }))
+            .count();
+        assert_eq!(lost, 1, "control: the stop went and was lost");
+        b.pump(&mut tb, &none, &[ka]);
+        assert!(b.serves(ka, id), "control: served after its stop was lost");
+        let due = a.next_expiry().expect("the stop goes again");
+        assert!(due <= Instant::now() + RESTOP);
+        a.stopping.values_mut().for_each(|s| s.1 -= RESTOP);
+        a.pump(&mut ta, &none, &[kb]);
+        b.pump(&mut tb, &none, &[ka]);
+        assert!(!b.serves(ka, id), "the stop went again and got there");
+        a.pump(&mut ta, &none, &[kb]);
+        assert!(a.stopping.is_empty(), "answered: it goes no more");
+        assert_eq!(a.next_expiry(), None);
+
+        let mut c = Endpoint::new();
+        c.unsent.push_back((kb, 9));
+        let mut c = c.restarted();
+        hub.disconnect(kb);
+        let _tb = hub.connect(kb);
+        c.pump(&mut ta, &none, &[kb]);
+        assert_eq!(c.stopping.len(), 1, "control: a stop waits on its answer");
+        c.stopping.values_mut().for_each(|s| s.0 -= TIMEOUT);
+        c.pump(&mut ta, &none, &[kb]);
+        assert!(c.stopping.is_empty(), "a stop no one answers is given up");
+        assert_eq!(c.next_expiry(), None);
     }
 
     /// The computer watched starts its network again: each watch the old network served ends at its watcher, which may
