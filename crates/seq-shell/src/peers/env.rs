@@ -592,10 +592,13 @@ impl Hosting {
     /// A watcher's link came back (`Some`), or every link did: what was in flight may be gone, so its feeds go on from
     /// what it acked and its shell goes whole, and each thread watch of it is told once that it is still served. A
     /// watcher that let one go answers with its stop, so a stop lost on the way ends the watch here all the same.
+    /// The shell goes whole as it is now: it may have moved while the link was down with nothing to wake this channel,
+    /// so this pass reads it again once ([`Hosting::reread`]) before it pushes.
     fn back(&mut self, ep: &mut Endpoint, t: &mut dyn Transport, k: Option<KeyId>) {
         let of = |w: &KeyId| k.is_none_or(|k| *w == k);
         for (_, f) in (self.shells.iter_mut()).filter(|((w, _), _)| of(w)) {
             f.rewind();
+            self.dirty.store(true, SeqCst);
         }
         for (&(w, id), f) in (self.threads.iter_mut()).filter(|((w, _), _)| of(w)) {
             f.rewind();
