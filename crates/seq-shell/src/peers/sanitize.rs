@@ -430,6 +430,7 @@ mod tests {
                 duration_ms: None,
                 output: None,
                 output_bytes: None,
+                tool: None,
             })
             .unwrap();
         let s = crate::json_to_string(&step).unwrap();
@@ -653,6 +654,7 @@ mod tests {
             duration_ms: None,
             output: None,
             output_bytes: None,
+            tool: None,
         };
         let out = s.push(step);
         assert_eq!(

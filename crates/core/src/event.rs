@@ -67,6 +67,48 @@ pub enum StepArea {
     Scratch,
 }
 
+/// The MCP server and tool a step's call went through: `{"server":"seqc_web_search","tool":"firecrawl_search"}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StepTool {
+    pub server: String,
+    pub tool: String,
+}
+
+impl StepTool {
+    /// A stored or received identity: one this build cannot read is none, and the step stays.
+    fn read<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Self>, D::Error> {
+        Ok(Value::deserialize(d)
+            .ok()
+            .and_then(|v| serde_json::from_value(v).ok()))
+    }
+
+    /// The longest server or tool name an identity keeps: a longer one is no identity, so a step stays small.
+    pub const MAX: usize = 128;
+
+    /// The pair as the agent reported its two parts: each non-empty, without whitespace and at most [`Self::MAX`] bytes;
+    /// `None` otherwise.
+    pub fn new(server: &str, tool: &str) -> Option<Self> {
+        let word =
+            |w: &str| !w.is_empty() && w.len() <= Self::MAX && !w.contains(char::is_whitespace);
+        (word(server) && word(tool)).then(|| Self {
+            server: server.into(),
+            tool: tool.into(),
+        })
+    }
+
+    /// Claude Code's wire name for an MCP tool, `mcp__<server>__<tool>`, read only when it splits one way: exactly one
+    /// `__`, and neither part starts or ends with `_` (`mcp__a___x` could be `a_` or `a`). `None` for any other name.
+    pub fn of_wire(name: &str) -> Option<Self> {
+        let rest = name.strip_prefix("mcp__")?;
+        let (server, tool) = rest.split_once("__")?;
+        let edge = |w: &str| w.starts_with('_') || w.ends_with('_');
+        if tool.contains("__") || edge(server) || edge(tool) {
+            return None;
+        }
+        Self::new(server, tool)
+    }
+}
+
 /// A step's origin when it touched the run's scratch folder: `{"area":"scratch","path":"<the path it named>"}` on the wire.
 /// A step with no `place` worked in the project folder (or touched nothing on disk).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -208,6 +250,14 @@ pub enum AgentEvent {
         /// record. Never serialized, like `output`.
         #[serde(skip)]
         output_bytes: Option<u64>,
+        /// The MCP server and tool the call went through, as the agent's stream names them; `None` for the agent's
+        /// own tools, and for a step stored or sent before the field.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "StepTool::read"
+        )]
+        tool: Option<StepTool>,
     },
     /// The agent's own to-do list (Claude Code `TodoWrite`), replaced whole on every update.
     Plan {
@@ -529,6 +579,7 @@ fn adapt_foreign(v: &Value) -> Option<AgentEvent> {
                             duration_ms: None,
                             output: None,
                             output_bytes: None,
+                            tool: None,
                         });
                     }
                     _ => {}
@@ -800,6 +851,7 @@ pub fn codex_file_steps(item: &Value) -> Vec<AgentEvent> {
                 duration_ms: None,
                 output: None,
                 output_bytes: None,
+                tool: None,
             })
         })
         .collect()
@@ -839,6 +891,7 @@ fn codex_item(item: &Value) -> Option<AgentEvent> {
         duration_ms: None,
         output: None,
         output_bytes: None,
+        tool: None,
     };
     match item.get("type").and_then(Value::as_str)? {
         "agent_message" | "agentMessage" => Some(AgentEvent::Text {
@@ -916,6 +969,9 @@ fn codex_item(item: &Value) -> Option<AgentEvent> {
                 || item.pointer("/result/isError") == Some(&Value::Bool(true));
             let kind = mcp_call_kind(&s(item, "server"), &s(item, "tool"));
             let mut ev = step(kind, &label, target);
+            if let AgentEvent::Step { tool, .. } = &mut ev {
+                *tool = StepTool::new(&s(item, "server"), &s(item, "tool"));
+            }
             if let (true, AgentEvent::Step { status, detail, .. }) = (failed, &mut ev) {
                 *status = StepStatus::Failed;
                 *detail = Some(first_error_line(&codex_mcp_said(item)));
@@ -1426,6 +1482,147 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// A Codex MCP call says its server and tool because the item names them; a command, and an item with no server,
+    /// carry none.
+    #[test]
+    fn a_codex_mcp_call_carries_its_server_and_tool() {
+        let tool_of = |item: Value| {
+            let line = json!({"method": "item/completed", "params": {"item": item}}).to_string();
+            match AgentEvent::parse_line(&line) {
+                AgentEvent::Step { tool, .. } => tool,
+                e => panic!("{e:?}"),
+            }
+        };
+        assert_eq!(
+            tool_of(
+                json!({"type": "mcpToolCall", "id": "m1", "server": "seqc_web_search",
+                "tool": "firecrawl_scrape", "status": "completed", "arguments": {"url": "https://example.com"}})
+            ),
+            Some(StepTool {
+                server: "seqc_web_search".into(),
+                tool: "firecrawl_scrape".into()
+            })
+        );
+        assert_eq!(
+            tool_of(json!({"type": "commandExecution", "id": "c1",
+                "command": "curl https://example.com", "status": "completed"})),
+            None
+        );
+        assert_eq!(
+            tool_of(
+                json!({"type": "mcpToolCall", "id": "m2", "server": "", "tool": "firecrawl_scrape"})
+            ),
+            None
+        );
+        let pair = |server: &str, tool: &str| {
+            Some(StepTool {
+                server: server.into(),
+                tool: tool.into(),
+            })
+        };
+        for (server, tool) in [
+            ("seqc_web_search__other", "lookup"),
+            ("seqc_web_search", "fire__crawl"),
+            ("a_", "x"),
+        ] {
+            assert_eq!(
+                tool_of(json!({"type": "mcpToolCall", "id": "m3", "server": server, "tool": tool})),
+                pair(server, tool),
+                "the two fields as they came"
+            );
+        }
+        assert_eq!(
+            tool_of(json!({"type": "mcpToolCall", "id": "m4", "tool": "firecrawl_scrape"})),
+            None,
+            "no server"
+        );
+        assert_eq!(
+            tool_of(json!({"type": "mcpToolCall", "id": "m5", "server": "seqc_web_search"})),
+            None,
+            "no tool"
+        );
+        let long = "\u{00e9}".repeat(StepTool::MAX);
+        assert_eq!(
+            tool_of(
+                json!({"type": "mcpToolCall", "id": "m6", "server": "seqc_web_search", "tool": long})
+            ),
+            None,
+            "too long to keep"
+        );
+    }
+
+    /// Claude Code's flat name is read only when it splits one way; the harness's own browser is its server, never a
+    /// connector's.
+    #[test]
+    fn a_flat_tool_name_is_read_only_when_it_splits_one_way() {
+        let of = |n: &str| StepTool::of_wire(n).map(|t| (t.server, t.tool));
+        let pair = |s: &str, t: &str| Some((s.to_string(), t.to_string()));
+        assert_eq!(
+            of("mcp__seqc_web_search__firecrawl_scrape"),
+            pair("seqc_web_search", "firecrawl_scrape")
+        );
+        assert_eq!(
+            of("mcp__seq__browser_read"),
+            pair("seq", "browser_read"),
+            "the browser is the harness's"
+        );
+        for n in [
+            "mcp__a__b__x",
+            "mcp__a___x",
+            "mcp___a__x",
+            "mcp__a__x_",
+            "mcp__a__",
+            "mcp____x",
+            "mcp__a",
+            "WebFetch",
+        ] {
+            assert_eq!(of(n), None, "{n}");
+        }
+    }
+
+    /// A step stored or sent by a build before the field reads with no identity and is kept whole; one with it round
+    /// trips; an identity this build cannot read is no identity, never a dropped step.
+    #[test]
+    fn a_step_from_before_the_field_reads_with_no_identity() {
+        let old = r#"{"type":"step","kind":"tool","label":"Read the page","target":"https://example.com","status":"done"}"#;
+        let ev = AgentEvent::parse_line(old);
+        let AgentEvent::Step { tool, label, .. } = &ev else {
+            panic!("{ev:?}")
+        };
+        assert_eq!((tool, label.as_str()), (&None, "Read the page"));
+        let line = crate::json_to_string(&ev).unwrap();
+        assert!(!line.contains(r#""tool":"#), "{line}");
+        let with = old.replace(
+            r#""status":"done""#,
+            r#""status":"done","tool":{"server":"seqc_web_search","tool":"firecrawl_scrape"}"#,
+        );
+        let ev = AgentEvent::parse_line(&with);
+        assert!(
+            matches!(&ev, AgentEvent::Step { tool: Some(t), .. } if t.server == "seqc_web_search"),
+            "{ev:?}"
+        );
+        assert_eq!(
+            AgentEvent::parse_line(&crate::json_to_string(&ev).unwrap()),
+            ev
+        );
+        for odd in [
+            r#""seqc_web_search""#,
+            r#"{"server":"seqc_web_search"}"#,
+            "7",
+        ] {
+            let line = old.replace(
+                r#""status":"done""#,
+                &format!(r#""status":"done","tool":{odd}"#),
+            );
+            match AgentEvent::parse_line(&line) {
+                AgentEvent::Step { tool, label, .. } => {
+                    assert_eq!((tool, label.as_str()), (None, "Read the page"), "{odd}")
+                }
+                e => panic!("{odd}: {e:?}"),
+            }
+        }
+    }
+
     /// `p` with the platform separator written as `/`, the way an agent's JSON carries a path.
     fn fwd(p: &std::path::Path) -> String {
         p.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/")
@@ -1508,6 +1705,7 @@ mod tests {
             place: at("C:/t/claude/slug/x.js".into()),
             output: None,
             output_bytes: None,
+            tool: None,
         };
         let wire = serde_json::to_value(&step).unwrap();
         assert_eq!(
@@ -1940,6 +2138,7 @@ mod tests {
             duration_ms: Some(1200),
             output: Some("test result: FAILED. token=s3cret".into()),
             output_bytes: None,
+            tool: None,
         };
         let line = crate::json_to_string(&ev).unwrap();
         assert!(line.contains(r#""exit_code":101"#), "{line}");

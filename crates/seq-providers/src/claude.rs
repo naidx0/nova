@@ -818,6 +818,7 @@ fn map_assistant(v: &Value, pending: &Mutex<HashMap<String, Value>>) -> Vec<Agen
                     duration_ms: None,
                     output: None,
                     output_bytes: None,
+                    tool: sequence_core::StepTool::of_wire(name),
                 });
                 if kind == StepKind::Edit {
                     let path = input["file_path"].as_str().unwrap_or(&target);
@@ -995,6 +996,7 @@ fn map_tool_results(v: &Value, pending: &Mutex<HashMap<String, Value>>) -> Vec<A
             output: matches!(name, "Bash" | "PowerShell")
                 .then(|| sequence_core::proof::keep_output(&text)),
             output_bytes: matches!(name, "Bash" | "PowerShell").then_some(text.len() as u64),
+            tool: sequence_core::StepTool::of_wire(name),
         });
     }
     out
@@ -1665,6 +1667,47 @@ mod tests {
     fn map_all(text: &str) -> Vec<AgentEvent> {
         let pending = Mutex::new(HashMap::new());
         text.lines().flat_map(|l| map_line(l, &pending)).collect()
+    }
+
+    /// A step says which MCP server and tool it went through because the call names them, never by its words: the
+    /// connector's scrape carries its identity on its start and its end; the agent's own WebSearch and WebFetch, whose
+    /// words can read the same, carry none.
+    #[test]
+    fn a_step_carries_the_mcp_tool_it_went_through() {
+        let pending = Mutex::new(HashMap::new());
+        let steps = |id: &str, name: &str, input: Value| {
+            let use_ = json!({"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": id, "name": name, "input": input}]}});
+            let result = json!({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": id, "content": "ok"}]}});
+            [use_, result]
+                .iter()
+                .flat_map(|l| map_line(&l.to_string(), &pending))
+                .filter_map(|e| match e {
+                    AgentEvent::Step { label, tool, .. } => Some((label, tool)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let web = Some(sequence_core::StepTool {
+            server: "seqc_web_search".into(),
+            tool: "firecrawl_scrape".into(),
+        });
+        let got = steps(
+            "t1",
+            "mcp__seqc_web_search__firecrawl_scrape",
+            json!({"url": "https://example.com"}),
+        );
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(got.iter().all(|(_, t)| *t == web), "{got:?}");
+        let got = steps("t2", "WebSearch", json!({"query": "release notes"}));
+        assert_eq!(got[0].0, "Searched the web for", "control: the same words");
+        assert!(got.iter().all(|(_, t)| t.is_none()), "{got:?}");
+        let got = steps("t3", "WebFetch", json!({"url": "https://example.com"}));
+        assert!(
+            !got.is_empty() && got.iter().all(|(_, t)| t.is_none()),
+            "{got:?}"
+        );
     }
     const REAL: &str = include_str!("../../../tests/fixtures/claude-stream-real.jsonl");
     const LONG: &str = include_str!("../../../tests/fixtures/claude-stream-long.jsonl");

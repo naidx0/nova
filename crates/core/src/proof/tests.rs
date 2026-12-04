@@ -24,6 +24,7 @@ fn a_file_reads_hash_does_not_leave_the_proof_store() {
         duration_ms: Some(3),
         output: None,
         output_bytes: None,
+        tool: None,
     };
     let hash = |ev: crate::AgentEvent| match ev {
         crate::AgentEvent::Step { output_hash, .. } => output_hash,
@@ -719,6 +720,7 @@ pub(super) fn step(
         duration_ms: None,
         output: None,
         output_bytes: None,
+        tool: None,
     }
 }
 
@@ -1073,6 +1075,7 @@ fn the_completion_record_says_whether_the_last_edit_was_checked() {
         duration_ms: None,
         output: None,
         output_bytes: None,
+        tool: None,
     };
     let mut c = Completion::default();
     assert!(c.verified, "a run that changed nothing is verified");

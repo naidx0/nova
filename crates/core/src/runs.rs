@@ -1211,6 +1211,7 @@ Tests pass.";
             place: None,
             output: None,
             output_bytes: None,
+            tool: None,
         };
         let text = |t: &str| AgentEvent::Text { delta: t.into() };
         // A fake child's run, persisted the way the live pump persists events, then settled the way

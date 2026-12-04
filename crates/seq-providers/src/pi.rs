@@ -116,6 +116,7 @@ pub fn map_event(v: &Value) -> Vec<AgentEvent> {
                 place: None,
                 output: None,
                 output_bytes: None,
+                tool: None,
             }]
         }
         "message_end" => {
