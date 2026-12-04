@@ -1,0 +1,16 @@
+{
+  "nova_team": 1,
+  "name": "Studio",
+  "pilots": [
+    { "name": "Ana", "role": "Writer", "job": "Drafts the launch notes.", "agent": "claude", "tools": ["Read", "mcp__linear__create_issue"] },
+    { "name": "Bo", "job": "Checks every number before it goes out.", "agent": "claude", "model": "no-such-model" },
+    {
+      "name": "Scout",
+      "job": "Finds what changed.",
+      "agent": "claude",
+      "instructions": "Read the sources first and cite each one. Say what is new since the last report, what is only rumour, and what you could not check. Keep it to the five changes that matter most to the launch, each in two sentences, and end with the questions you would ask the team.",
+      "routine": { "prompt": "Check the news and report what changed.", "every_minutes": 60, "paused": true }
+    }
+  ],
+  "channels": [{ "name": "Launch", "pilots": ["Ana", "Scout"] }]
+}

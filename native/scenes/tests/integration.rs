@@ -81,6 +81,8 @@ mod pane_split;
 mod perf_ui;
 #[path = "settings_fps.rs"]
 mod settings_fps;
+#[path = "team_file.rs"]
+mod team_file;
 #[path = "text_size_safe.rs"]
 mod text_size_safe;
 #[path = "toggle_speed.rs"]
