@@ -86,6 +86,12 @@ pub(crate) struct WsBook {
     inc: Vec<In>,
     #[serde(default)]
     closed: Vec<Closed>,
+    /// The host side: people a shared workspace took out, sent its chain until `until` so their computer drops it.
+    #[serde(default)]
+    parting: Vec<Parting>,
+    /// The member side: shared workspaces this machine asked to leave, until the host's chain without it comes.
+    #[serde(default)]
+    leaving: Vec<String>,
     /// Invites refused because a known id came with another body, since this machine opened.
     #[serde(skip)]
     pub(crate) refused: u32,
@@ -95,9 +101,33 @@ pub(crate) struct WsBook {
     unread: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Parting {
+    team: String,
+    key: KeyId,
+    until: i64,
+}
+
 const UNREAD: &str = "the saved workspace invites do not read, so nothing is saved over them";
 
 impl WsBook {
+    /// The host side: `key` was taken out of `team`; its chain goes to that key until `until`. One entry per pair:
+    /// taken out again, it parts until the later time.
+    fn part(&mut self, team: &str, key: KeyId, until: i64) {
+        match self
+            .parting
+            .iter_mut()
+            .find(|p| p.team == team && p.key == key)
+        {
+            Some(p) => p.until = p.until.max(until),
+            None => self.parting.push(Parting {
+                team: team.into(),
+                key,
+                until,
+            }),
+        }
+    }
+
     fn is_closed(&self, id: &str, from: KeyId) -> bool {
         (self.closed.iter()).any(|c| c.id == id && c.from.is_none_or(|f| f == from))
     }
@@ -484,6 +514,7 @@ impl Machine {
     /// The shared workspaces this machine is in, from their chains: which computer hosts each, and its people.
     pub fn ws_workspaces(&self) -> Vec<Value> {
         let me = self.key();
+        let leaving = |t: &str| self.ws.leaving.iter().any(|l| l == t);
         let ws = self
             .teams
             .values()
@@ -495,7 +526,7 @@ impl Machine {
                 let people: Vec<Value> = (t.people.iter())
                     .map(|p| json!({ "key": p.key.to_hex(), "name": p.name, "role": p.role }))
                     .collect();
-                json!({ "team": t.id, "name": t.name, "host": host, "people": people })
+                json!({ "team": t.id, "name": t.name, "host": host, "people": people, "leaving": leaving(&t.id) })
             })
             .collect()
     }
@@ -612,13 +643,154 @@ impl Machine {
         let req = TeamLog::request(&id, &invite.team, op, now);
         log.append(&id, &req, now).map_err(|e| format!("{e:?}"))?;
         log.append(&id, enroll, now).map_err(|e| format!("{e:?}"))?;
+        // Stored before this run acts on it: a save that fails puts the chain in memory back as it was.
+        let was = self.teams.insert(invite.team.clone(), log.clone());
+        if let Err(e) = self.save_teams() {
+            if let Some(w) = was {
+                self.teams.insert(invite.team.clone(), w);
+            }
+            return Err(e);
+        }
         self.social.set_team(log.team());
-        self.teams.insert(invite.team.clone(), log);
-        self.save_teams()?;
         self.team_changed(&invite.team);
         self.sync_links();
         self.emit("peers://team", json!({ "team_id": invite.team }));
         Ok(())
+    }
+
+    /// Leave a shared workspace this machine is in and does not host: "leaving" until the host's chain without it
+    /// comes, the request sent again until then.
+    pub fn ws_leave(&mut self, team_id: &str, now: i64) -> R<bool> {
+        if self.ws.unread {
+            return Err(UNREAD.into());
+        }
+        let me = self.key();
+        let team = self.teams.get(team_id).map(|l| l.team().clone());
+        let team = team
+            .filter(is_workspace_team)
+            .ok_or("no such workspace here")?;
+        if team.person_by_key(&me).is_none() || team.owner().map(|o| o.key) == Some(me) {
+            return Err("only a member who does not host it leaves a workspace".into());
+        }
+        if self.ws.leaving.iter().any(|t| t == team_id) {
+            return Ok(false);
+        }
+        self.ws.leaving.push(team_id.into());
+        self.ws_changed();
+        self.ws_tick(now);
+        Ok(true)
+    }
+
+    /// Take a member out of a shared workspace this machine hosts; their computer is sent the chain that says so.
+    pub fn ws_remove(&mut self, team_id: &str, member: &str, now: i64) -> R<Value> {
+        if self.ws.unread {
+            return Err(UNREAD.into());
+        }
+        let team = self.teams.get(team_id).map(|l| l.team().clone());
+        let team = team
+            .filter(is_workspace_team)
+            .ok_or("no such workspace here")?;
+        let key = KeyId::from_hex(member).ok_or("not a machine key")?;
+        let p = team.person_by_key(&key).ok_or("not in the workspace")?;
+        let op = TeamOp::Remove {
+            member_id: p.id.clone(),
+        };
+        let req = TeamLog::request(&self.id, team_id, op, now);
+        self.append_team_request(team_id, &req, now)
+    }
+
+    /// The host side: `gone` were just taken out of `team` (or left it); each is sent its chain for a while.
+    pub(crate) fn ws_parted(&mut self, team: &seq_peer::team::Team, gone: Vec<KeyId>, now: i64) {
+        if !is_workspace_team(team) || gone.is_empty() {
+            return;
+        }
+        for key in gone {
+            self.ws
+                .part(&team.id, key, now.saturating_add(WS_INVITE_TTL_MS));
+        }
+        self.ws_changed();
+    }
+
+    /// The member side: the host's chain for a shared workspace without this machine in it. Dropped here when it
+    /// extends the chain this machine holds and says this machine is out; a leave asked for is done.
+    pub(crate) fn on_ws_left(&mut self, from: KeyId, log: TeamLog) {
+        let (t, me) = (log.team(), self.key());
+        if !is_workspace_team(t) || !t.removed.contains(&me) {
+            return;
+        }
+        let tid = t.id.clone();
+        let extends = |old: &TeamLog| {
+            let n = old.entries().len();
+            n < log.entries().len() && old.entries() == &log.entries()[..n]
+        };
+        let held = self.teams.get(&tid);
+        if held.is_some_and(|old| old.team().owner().map(|o| o.key) == Some(from) && extends(old)) {
+            self.teams.remove(&tid);
+            self.social.leave_team(&tid);
+            if let Err(e) = self.save_teams() {
+                self.note_error(e);
+            }
+            self.sync_links();
+            self.emit("peers://team", json!({ "team_id": tid }));
+        }
+        if !self.teams.contains_key(&tid) && self.ws.leaving.contains(&tid) {
+            self.ws.leaving.retain(|t| *t != tid);
+            self.ws_changed();
+        }
+    }
+
+    /// What goes to the host of a workspace this machine leaves, and to whoever this host took out of one: when due.
+    fn ws_tick_teams(&mut self, now: i64) {
+        let me = self.key();
+        let gone = |t: &String, teams: &std::collections::BTreeMap<String, TeamLog>| {
+            !teams
+                .get(t)
+                .is_some_and(|l| l.team().person_by_key(&me).is_some())
+        };
+        let n = (self.ws.leaving.len(), self.ws.parting.len());
+        let teams = &self.teams;
+        self.ws.leaving.retain(|t| !gone(t, teams));
+        let back = |p: &Parting| {
+            teams
+                .get(&p.team)
+                .is_some_and(|l| l.team().person_by_key(&p.key).is_some())
+        };
+        self.ws.parting.retain(|p| p.until > now && !back(p));
+        if n != (self.ws.leaving.len(), self.ws.parting.len()) {
+            self.ws_changed();
+        }
+        for tid in self.ws.leaving.clone() {
+            let owner = self
+                .teams
+                .get(&tid)
+                .and_then(|l| l.team().owner().map(|o| o.key));
+            let Some(owner) = owner.filter(|o| self.social.is_online(o)) else {
+                continue;
+            };
+            if self.ws_due(format!("leave:{tid}"), now) {
+                let req = TeamLog::request(&self.id, &tid, TeamOp::Leave, now);
+                self.social.send_team_request(owner, &req);
+            }
+        }
+        for p in self.ws.parting.clone() {
+            let entries = self.teams.get(&p.team).map(|l| l.entries().to_vec());
+            let Some(entries) = entries.filter(|_| self.social.is_online(&p.key)) else {
+                continue;
+            };
+            if self.ws_due(format!("part:{}:{}", p.team, p.key.to_hex()), now) {
+                self.social.send_team(p.key, &entries);
+            }
+        }
+    }
+
+    /// Whether what `key` names is due to go now (never sent, or sent [`TEAM_RESEND_MS`] ago); marks it sent if so.
+    fn ws_due(&mut self, key: String, now: i64) -> bool {
+        let last = self.ws_sent.get(&key);
+        let due = last.is_none_or(|at| now.saturating_sub(*at) >= TEAM_RESEND_MS);
+        if due {
+            self.ws_sent.insert(key, now);
+        }
+        due
     }
 
     /// Unfriended: no invite is pending with them either way.
@@ -642,9 +814,15 @@ impl Machine {
         if self.ws.expire(now) || joined {
             self.ws_changed();
         }
+        self.ws_tick_teams(now);
         let owed = self.ws.owed();
-        self.ws_sent
-            .retain(|id, _| owed.iter().any(|(_, i, _)| i == id));
+        let (leaving, parting) = (&self.ws.leaving, &self.ws.parting);
+        let live = |k: &String| {
+            owed.iter().any(|(_, i, _)| i == k)
+                || leaving.iter().any(|t| *k == format!("leave:{t}"))
+                || (parting.iter()).any(|p| *k == format!("part:{}:{}", p.team, p.key.to_hex()))
+        };
+        self.ws_sent.retain(|k, _| live(k));
         let online: HashSet<KeyId> = owed
             .iter()
             .map(|(k, _, _)| *k)
@@ -669,7 +847,22 @@ impl Machine {
                 .get(id)
                 .map_or(now, |at| at.saturating_add(TEAM_RESEND_MS))
         };
-        online.map(|(_, id, _)| at(id)).min()
+        let owner = |t: &String| {
+            self.teams
+                .get(t)
+                .and_then(|l| l.team().owner().map(|o| o.key))
+        };
+        let leaves = (self.ws.leaving.iter())
+            .filter(|t| owner(t).is_some_and(|o| self.social.is_online(&o)))
+            .map(|t| at(&format!("leave:{t}")));
+        let parts = (self.ws.parting.iter())
+            .filter(|p| self.social.is_online(&p.key))
+            .map(|p| at(&format!("part:{}:{}", p.team, p.key.to_hex())).min(p.until));
+        online
+            .map(|(_, id, _)| at(id))
+            .chain(leaves)
+            .chain(parts)
+            .min()
     }
 }
 
@@ -681,6 +874,62 @@ mod tests {
 
     fn who(seed: u8) -> Identity {
         Identity::from_seed(&[seed; 32])
+    }
+
+    /// A key taken out of a workspace twice is parting once, until the later time.
+    #[test]
+    fn a_key_taken_out_twice_is_parting_once_until_the_later_time() {
+        let (bo, team) = (who(2), "ws-fedcba9876543210fedcba9876543210");
+        let mut b = WsBook::default();
+        b.part(team, bo.key(), 10);
+        b.part(team, bo.key(), 20);
+        b.part(team, who(3).key(), 15);
+        let got: Vec<(KeyId, i64)> = b.parting.iter().map(|p| (p.key, p.until)).collect();
+        assert_eq!(got, [(bo.key(), 20), (who(3).key(), 15)]);
+    }
+
+    /// The host puts a yes into the chain only when its enrollment is an enrollment by the invited machine, into this
+    /// invite's team, with this invite's id as its code: any other leaves the stored chain and the one in memory as
+    /// they were. The control: the invited machine's own enrollment for this invite goes in.
+    #[test]
+    fn only_the_invites_own_enrollment_changes_the_hosts_chain() {
+        use crate::peers::github_link::fake::{person, T0};
+        let mut ana = person(&crate::peers::net::MemNetwork::new(), "Ana");
+        let bo = who(2);
+        let team = ana.ws_share("Studio", T0).unwrap();
+        let inv = WsInvite {
+            team: team.clone(),
+            created_at: T0,
+            expires_at: T0 + WS_INVITE_TTL_MS,
+            ..invite(ID, &bo)
+        };
+        let consent = seq_peer::consent::Consent::acknowledge(&bo, T0);
+        let me = bo.key().to_hex();
+        let enroll = |team: &str, code: &str| {
+            TeamLog::enroll_request(&bo, &consent, team, &me, "Bo", code, T0).unwrap()
+        };
+        let stored = |m: &Machine| m.db.get::<Value>("teams").unwrap();
+        let (before, held) = (stored(&ana), ana.teams[&team].entries().len());
+        let other = "fedcba98765432100123456789abcdef";
+        let wrong = [
+            (
+                "not an enrollment",
+                TeamLog::request(&bo, &team, TeamOp::Leave, T0),
+            ),
+            ("another team", enroll(&format!("ws-{other}"), ID)),
+            ("another invite", enroll(&team, other)),
+        ];
+        for (why, e) in wrong {
+            assert!(ana.ws_admit(&inv, &e, T0).is_err(), "{why}");
+            assert_eq!(stored(&ana), before, "{why}: the stored chain is as it was");
+            assert_eq!(
+                ana.teams[&team].entries().len(),
+                held,
+                "{why}: and the one in memory"
+            );
+        }
+        ana.ws_admit(&inv, &enroll(&team, ID), T0).unwrap();
+        assert_ne!(stored(&ana), before, "the invite's own enrollment goes in");
     }
 
     fn invite(id: &str, to: &Identity) -> WsInvite {
