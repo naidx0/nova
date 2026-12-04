@@ -23486,8 +23486,9 @@ for line in sys.stdin:
     /// What a side thread starts runs under the workspace its chat was made in. A chat made in Studio (on Auto, no
     /// folder) delegates a side thread, and the product places it in Studio; then a delegate from that side thread, and
     /// the side thread messaging that delegate, each run on Auto and their delete asks, while Main and every run's own
-    /// mode are on Full access. Once Studio's admins list only Codex, both are refused. Control: the same from a chat in
-    /// Personal runs on Full access, and its delete runs with no card.
+    /// mode are on Full access. Each delegate is judged like the run that started it, as the product's delegate is. Once
+    /// Studio's admins list only Codex, both are refused. Control: the same from a chat in Personal runs on Full access,
+    /// and its delete runs with no card: the agent says it was allowed, once per turn.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn what_a_side_thread_starts_runs_under_its_chats_workspace() {
         use sequence_core::workspace_policy::WorkspacePolicy;
@@ -23511,27 +23512,45 @@ for line in sys.stdin:
                 ],
             )
         };
-        let side = |parent: i64, prompt: &str, depth: u32| SideSpawn {
+        // A delegate, as the product's makes one: judged like the run that started it (`from`).
+        let side = |parent: i64, prompt: &str, depth: u32, from: &str| SideSpawn {
             parent,
             agent: "claude".into(),
             run: Default::default(),
             prompt: prompt.into(),
             title: None,
             depth,
-            judge: Judge::Mode(Mode::Skip),
+            judge: Judge::Inherit(from.into()),
             teammate: None,
             capped: false,
         };
+        // How often a reply of the agent in thread `tid` opens with `line` (a turn's echo of its history opens with the
+        // prompt), and all it said.
+        let said = |tid: i64, line: &str| {
+            let rows: Vec<String> = live
+                .store
+                .lock()
+                .unwrap()
+                .messages(tid, 0, 1000)
+                .unwrap()
+                .into_iter()
+                .map(|m| m.body)
+                .collect();
+            let n = rows
+                .iter()
+                .filter(|b| {
+                    serde_json::from_str::<Value>(b).is_ok_and(|v| {
+                        v["delta"]
+                            .as_str()
+                            .is_some_and(|d| d.trim_start().starts_with(line))
+                    })
+                })
+                .count();
+            (n, rows.join("\n"))
+        };
         for (chat, held) in chats {
-            let (lead, _) = live.spawn_side(side(chat, "look", 1)).unwrap();
-            let placed = live.store.lock().unwrap().thread_workspace(lead).unwrap();
-            let chat_ws = live.store.lock().unwrap().thread_workspace(chat).unwrap();
-            assert_eq!(
-                placed, chat_ws,
-                "the side thread is in its chat's workspace"
-            );
-            // The side thread's own run, as a delegate starts one: a child of the chat's run, held by its workspace.
-            let (chat_run, lead_run) = (format!("chat-run-{chat}"), format!("side-run-{lead}"));
+            // The chat's run, held by its workspace as a turn's is.
+            let chat_run = format!("chat-run-{chat}");
             live.hub.set_run_mode(&chat_run, Mode::Skip);
             sequence_core::workspace_rules::pin_workspace(
                 &live.hub,
@@ -23539,10 +23558,19 @@ for line in sys.stdin:
                 chat,
                 &chat_run,
             );
+            let (lead, _) = live.spawn_side(side(chat, "look", 1, &chat_run)).unwrap();
+            let placed = live.store.lock().unwrap().thread_workspace(lead).unwrap();
+            let chat_ws = live.store.lock().unwrap().thread_workspace(chat).unwrap();
+            assert_eq!(
+                placed, chat_ws,
+                "the side thread is in its chat's workspace"
+            );
+            // The side thread's own run while its turn is on, as its delegate made it: a child of the chat's run.
+            let lead_run = format!("side-run-{lead}");
             live.hub.inherit_run(&chat_run, &lead_run);
             live.runs.lock().unwrap().insert(lead_run.clone(), lead);
             let (child, _) = live
-                .spawn_side(side(lead, &format!("ASK Bash {A_DELETE}"), 2))
+                .spawn_side(side(lead, &format!("ASK Bash {A_DELETE}"), 2, &lead_run))
                 .unwrap();
             let run = live
                 .child_runs
@@ -23562,6 +23590,16 @@ for line in sys.stdin:
             assert!(
                 !ends_asking(live, child, &run).await,
                 "chat {chat}: the delegate ends"
+            );
+            let told = if held {
+                "ask 0 Bash: deny"
+            } else {
+                "ask 0 Bash: allow"
+            };
+            let (n, all) = said(child, told);
+            assert_eq!(
+                n, 1,
+                "chat {chat}: the delegate's call came to an answer: {all}"
             );
             let caller = Caller {
                 run_id: lead_run.clone(),
@@ -23600,7 +23638,7 @@ for line in sys.stdin:
                     .set_workspace_policy(&studio, "me", &codex_only)
                     .unwrap();
                 let no = live
-                    .spawn_side(side(lead, "look", 2))
+                    .spawn_side(side(lead, "look", 2, &lead_run))
                     .expect_err("Studio bars claude");
                 assert!(no.contains("claude"), "{no}");
                 match AppHarness(Arc::clone(live))
@@ -23615,6 +23653,8 @@ for line in sys.stdin:
                     !ends_asking(live, child, &run).await,
                     "control: the delete runs"
                 );
+                let (n, all) = said(child, "ask 0 Bash: allow");
+                assert_eq!(n, 2, "control: the message's call was allowed too: {all}");
             }
         }
         live.close_sessions();

@@ -783,7 +783,8 @@ mod tests {
 
     /// A store placed before a thread followed its parent: on open, once, the side and reply threads the old trigger put
     /// in Personal under a chat in Studio move to Studio, and a new one is placed there. One whose folder Team links stays
-    /// in Team, and one under a chat in Personal stays. Opening again moves nothing: a thread put back by hand stays.
+    /// in Team, one whose folder Personal links stays in Personal (the folder wins there too), and one under a chat in
+    /// Personal stays. Opening again moves nothing: a thread put back by hand stays.
     #[test]
     fn an_older_stores_side_threads_move_to_their_chats_workspace_once() {
         let dir = tempfile::tempdir().unwrap();
@@ -794,6 +795,8 @@ mod tests {
         s.workspace_link(&team, "me", LinkKind::Project, "/team")
             .unwrap();
         let personal = s.personal_workspace().unwrap();
+        s.workspace_link(&personal, "me", LinkKind::Project, "/mine")
+            .unwrap();
         let chat = s.create_thread("planning", "claude", None).unwrap();
         s.set_thread_workspace(chat, &studio).unwrap();
         let home = s.create_thread("errands", "claude", None).unwrap();
@@ -814,6 +817,7 @@ mod tests {
         let side = under(&s, chat, None);
         let reply = under(&s, side, None);
         let linked = under(&s, chat, Some("/team"));
+        let mine = under(&s, chat, Some("/mine"));
         let free = under(&s, home, None);
         let ws = |s: &Store, t| s.thread_workspace(t).unwrap().unwrap();
         assert_eq!(ws(&s, side), personal, "the old trigger's place");
@@ -822,11 +826,47 @@ mod tests {
         assert_eq!(ws(&s, side), studio);
         assert_eq!(ws(&s, reply), studio, "a reply under the side thread");
         assert_eq!(ws(&s, linked), team, "its linked folder");
+        assert_eq!(ws(&s, mine), personal, "its folder Personal links");
         assert_eq!(ws(&s, free), personal, "control: under a chat in Personal");
         assert_eq!(ws(&s, under(&s, chat, None)), studio, "a new one");
         s.set_thread_workspace(side, &personal).unwrap();
         drop(s);
         let s = Store::open(&db).unwrap();
         assert_eq!(ws(&s, side), personal, "once");
+    }
+
+    /// Schema 41 on a schema 40 store: a chat in a folder Studio links goes to Studio, and its side thread with no
+    /// folder, and a reply under that, follow it there. Control: a side thread under a chat in no linked folder goes to
+    /// Personal.
+    #[test]
+    fn the_upgrade_puts_a_side_thread_in_its_chats_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("sequence.db");
+        let s = Store::open(&db).unwrap();
+        let studio = s.create_workspace("Studio", "me").unwrap().id;
+        // Two workspaces, so the upgrade makes Personal beside them rather than adopting one.
+        s.create_workspace("Team", "me").unwrap();
+        s.workspace_link(&studio, "me", LinkKind::Project, "/site")
+            .unwrap();
+        let under = |parent, folder: Option<&str>| {
+            s.create_thread_as("t", "claude", parent, "chat", folder)
+                .unwrap()
+        };
+        let chat = under(None, Some("/site"));
+        let side = under(Some(chat), None);
+        let reply = under(Some(side), None);
+        let free = under(Some(under(None, None)), None);
+        v40(&s);
+        drop(s);
+        let s = Store::open(&db).unwrap();
+        let ws = |t| s.thread_workspace(t).unwrap().unwrap();
+        assert_eq!(ws(chat), studio, "its folder's");
+        assert_eq!(ws(side), studio, "the side thread follows its chat");
+        assert_eq!(ws(reply), studio, "and a reply under it");
+        assert_eq!(
+            ws(free),
+            s.personal_workspace().unwrap(),
+            "control: under a chat in Personal"
+        );
     }
 }
