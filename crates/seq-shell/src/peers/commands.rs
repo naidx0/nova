@@ -2140,6 +2140,7 @@ mod tests {
                 duration_ms: None,
                 output: None,
                 output_bytes: None,
+                tool: None,
             };
             log.append(7, runlog::from_event("claude", &step).unwrap())
                 .unwrap();

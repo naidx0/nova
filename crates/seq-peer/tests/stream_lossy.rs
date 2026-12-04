@@ -32,6 +32,7 @@ fn step(id: &str, status: StepStatus) -> AgentEvent {
         duration_ms: None,
         output: None,
         output_bytes: None,
+        tool: None,
     }
 }
 
