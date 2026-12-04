@@ -78,12 +78,17 @@ pub fn list(window: &mut Window, cx: &mut App) -> Div {
             let s = format!("pilot-agent-{}", c.slug);
             move || s.clone()
         });
-        agent = agent.child(brand(c.provider, 12., cx)).child(label(c.agent.clone(), Role::BODY, t.text1));
+        // The room the column has before the access words and chevron. Where it cannot hold the agent's name (the
+        // narrowest window), the logo alone says which agent; otherwise the model gives way to an ellipsis first.
+        let right = 12. + nova_kit::typeface::text_width(&c.permission, Role::META, window) + 10. + 16. + super::ui::ROW_PAD;
+        let room = super::column_w() - (AGENT_X + super::ui::ROW_PAD) - right - 12.;
+        let words = room >= 12. + 6. + nova_kit::typeface::text_width(&c.agent, Role::BODY, window);
+        agent = agent.child(div().flex_none().child(brand(c.provider, 12., cx))).when(words, |a| a.child(label(c.agent.clone(), Role::BODY, t.text1).flex_none()));
         // The model it really runs: its own pick, else its agent's default by name, never "Agent default".
         let model = if c.model.is_empty() || c.model.as_ref() == data::AGENT_DEFAULT { real::default_model(&real::agent_kind(&c.agent)) } else { c.model.clone() };
-        if model.as_ref() != data::AGENT_DEFAULT {
+        if words && model.as_ref() != data::AGENT_DEFAULT {
             // At a narrow card the model gives way to an ellipsis before the access words.
-            agent = agent.child(label(model.clone(), Role::BODY, t.text3).min_w_0().flex_shrink(1.).text_ellipsis());
+            agent = agent.child(label(model.clone(), Role::BODY, t.text3).min_w_0().flex_shrink(100.).text_ellipsis());
         }
         yours = yours.child(
             row(ElementId::Name(format!("pilot-{}", c.slug).into()), c.name.clone()).flush()
