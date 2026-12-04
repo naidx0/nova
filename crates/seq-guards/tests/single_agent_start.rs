@@ -669,7 +669,7 @@ const UNPINNED: &[(&str, &str, &str)] = &[
     // read is refused after the hold: Ask is the floor, below anything a workspace could set.
     ("crates/daemon/src/brief.rs", "run", "set_run_held"),
     // The app's hub, made once at boot with the person's saved mode: it belongs to no thread and seats no run. A run
-    // on it that no start seated is judged at that default.
+    // on it that no start seated is refused (`refuse_unseated`, `unrefused_hubs`), never judged at that mode.
     ("crates/seq-shell/src/node.rs", "boot", "ApprovalHub::new"),
     (
         "native/data/src/boot.rs",
@@ -1042,6 +1042,46 @@ enum Verdict {
     Start,
 }
 
+/// Whether the call at `q` of blanked `code` is reached from `from` on every way on, in `from`'s scope, both in function
+/// `f`: after it, in the same scope of its own, and in no branch `from` is outside of.
+fn reached(
+    code: &str,
+    blocks: &[Block],
+    bare: &[(usize, usize)],
+    f: &FnBody,
+    from: usize,
+    q: usize,
+) -> bool {
+    let block = branch_at(code, blocks, q);
+    from < q
+        && scope_at(blocks, bare, f, q) == scope_at(blocks, bare, f, from)
+        && block.is_none_or(|b| b.open < from && from < b.close)
+}
+
+/// Each `ApprovalHub::new` in `code` (a file's [`product_code`]) that no `refuse_unseated` call reaches ([`reached`]),
+/// as `file:function`. Every hub the product makes is for its runs, so none judges a run no start seated at its default
+/// mode; a hub used as a library would be listed here with why.
+fn unrefused_hubs(file: &str, code: &str) -> Vec<String> {
+    let fns = function_bodies(code);
+    let (mut blocks, bare) = (blocks(code), bare_closures(code));
+    blocks.extend(arms(code));
+    let refusals = calls_at(code, "refuse_unseated");
+    let mut out = vec![];
+    for at in new_hubs_at(code) {
+        let Some(f) = function_at(&fns, at) else {
+            out.push(format!("{file}:"));
+            continue;
+        };
+        let refused = refusals
+            .iter()
+            .any(|&q| reached(code, &blocks, &bare, f, at, q));
+        if !refused {
+            out.push(format!("{file}:{}", f.name));
+        }
+    }
+    out
+}
+
 /// Each seat in `code` (a file's [`product_code`]) as (its function, the function's parameters, the call, its
 /// [`Verdict`]). Pinned when a `pin_workspace` call follows it in the same scope and in no branch the seat is outside of
 /// (so every way past the seat reaches the pin; a plain block counts as no branch). A later seat of a run that scope
@@ -1072,13 +1112,7 @@ fn judge_seats(code: &str, helpers: &[Helper]) -> Vec<(String, Vec<String>, Stri
             continue;
         };
         let scope = scope_at(&blocks, &bare, f, at);
-        // Pin `q` is reached from `from` on every way on, in `from`'s scope.
-        let reaches = |from: usize, q: usize| {
-            let block = branch_at(code, &blocks, q);
-            from < q
-                && scope_at(&blocks, &bare, f, q) == scope_at(&blocks, &bare, f, from)
-                && block.is_none_or(|b| b.open < from && from < b.close)
-        };
+        let reaches = |from: usize, q: usize| reached(code, &blocks, &bare, f, from, q);
         let pinned = pins.iter().any(|&q| {
             reaches(at, q)
                 || run.is_some()
@@ -1307,6 +1341,15 @@ fn a_run_start_pins_its_workspace_through_one_function() {
         .iter()
         .flat_map(|(rel, code)| unpinned_starts(rel, code, &helpers))
         .collect();
+    let unrefused: Vec<String> = product
+        .iter()
+        .flat_map(|(rel, code)| unrefused_hubs(rel, code))
+        .collect();
+    assert_eq!(
+        unrefused,
+        Vec::<String>::new(),
+        "a hub the product makes for its runs refuses a run no start seated: call refuse_unseated right after ApprovalHub::new"
+    );
     assert_eq!(
         unpinned,
         Vec::<String>::new(),
@@ -1539,6 +1582,51 @@ mod unix_tests {
         unpinned_starts(other, &product_code(planted), &[])
             .contains(&format!("{other}:sandbox_setup:set_run_mode")),
         "a listed start in another file is not listed"
+    );
+}
+
+/// The planted controls for app hubs. Found, once each: a hub made with no `refuse_unseated`, with it only in one branch
+/// or a closure, or before the hub is made. Not found: a hub refused right after it is made, or in a plain block after
+/// it, and a test module's hub.
+#[test]
+fn the_hub_scan_finds_a_planted_hub_that_would_judge_a_run_no_start_seated() {
+    let planted = r#"
+fn forgot() {
+    let (hub, _asks) = ApprovalHub::new(mode);
+}
+fn in_a_branch() {
+    let (hub, _asks) = ApprovalHub::new(mode);
+    if app {
+        hub.refuse_unseated();
+    }
+}
+fn in_a_closure() {
+    let (hub, _asks) = ApprovalHub::new(mode);
+    let later = || hub.refuse_unseated();
+}
+fn first() {
+    hub.refuse_unseated();
+    let (hub, _asks) = sequence_core::approval::ApprovalHub::new(mode);
+}
+fn refused() {
+    let (hub, _asks) = ApprovalHub::new(mode);
+    hub.refuse_unseated();
+}
+fn in_a_block() {
+    let (hub, mut asks) = ApprovalHub::new(mode);
+    {
+        hub.refuse_unseated();
+    }
+}
+#[cfg(test)]
+mod tests {
+    fn t() { let (hub, _a) = ApprovalHub::new(Mode::Skip); }
+}
+"#;
+    let boot = "crates/seq-shell/src/node.rs";
+    assert_eq!(
+        unrefused_hubs(boot, &product_code(planted)),
+        ["forgot", "in_a_branch", "in_a_closure", "first"].map(|f| format!("{boot}:{f}"))
     );
 }
 

@@ -2837,6 +2837,10 @@ impl Live {
         how: Opening<'_>,
         stop: Option<&mut oneshot::Receiver<()>>,
     ) -> Result<OpenedSession, String> {
+        // Only a run a start seated opens: one the hub never seated would be judged at its default mode.
+        if !self.hub.has_policy(run_id) {
+            return Err(sequence_core::refusal::Refusal::Unseated.message());
+        }
         let (chat, mate) = match how {
             Opening::Chat => (true, None),
             Opening::Member(mate) => (false, Some(mate)),
@@ -14459,6 +14463,45 @@ first ask"
         assert!(failover_args("codex", None, Some("turbo")).is_empty());
     }
 
+    /// A session opens only for a run a start seated: an unseated run id is refused before anything starts, with the
+    /// hub's sentence, and no agent is launched. Control: the same run seated opens.
+    #[tokio::test]
+    async fn a_session_opens_only_for_a_run_a_start_seated() {
+        let dir = scratch("open-unseated");
+        let launches = dir.join("launches");
+        let claude = fake_with_env(
+            &dir,
+            "fake-claude",
+            &[("FAKE_LAUNCHES", launches.to_string_lossy().into_owned())],
+        );
+        let accounts = seq_accounts::Accounts::open(dir.join("data"), dir.join("home")).unwrap();
+        accounts.add("claude", "Main", None, false).unwrap();
+        drop(accounts);
+        let app = live_app(&dir, vec![("claude", claude.clone())]);
+        let live = &app.live;
+        let thread = live
+            .store
+            .lock()
+            .unwrap()
+            .create_thread("t", "claude", None)
+            .unwrap();
+        let run_id = live.run_ids.run_id(thread, "claude");
+        let refused = live
+            .open_chat("claude", claude.clone(), thread, &run_id, vec![], None)
+            .await;
+        assert_eq!(
+            refused.err(),
+            Some(sequence_core::refusal::Refusal::Unseated.message())
+        );
+        assert!(!launches.exists(), "no agent was launched");
+        live.hub.set_run_mode(&run_id, Mode::Auto);
+        let opened = live
+            .open_chat("claude", claude, thread, &run_id, vec![], None)
+            .await;
+        assert!(opened.is_ok(), "a seated run opens");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// Polish plan 0.3: a turn that hits its limit on Claude goes on with Codex in the same project folder (it opened in
     /// the app's working folder before, with write access there), at the effort it asked for and without Claude's model
     /// name (Codex lists no such model). When the project folder is gone the failover is refused with the reason, and
@@ -14503,6 +14546,8 @@ first ask"
             )
             .unwrap();
         let run_id = live.run_ids.run_id(thread, "claude");
+        // A session opens only for a run a start seated (`open_with`), so the test seats it as a turn does.
+        live.hub.set_run_mode(&run_id, Mode::Auto);
         let extra = sequence_core::providers::registry()
             .provider("claude")
             .unwrap()

@@ -318,6 +318,7 @@ pub fn boot(store_dir: &Path, data: &Path, home: PathBuf, peers: Peers) -> R<Arc
     sequence_core::connectors::flip_old_agents(&store.lock().unwrap())?;
     let mode = sequence_core::router::load(&data.join("agent-settings.json")).permission;
     let (hub, mut asks) = ApprovalHub::new(mode);
+    hub.refuse_unseated();
     let rules = store.lock().unwrap().rules().unwrap_or_default();
     let s2 = store.clone();
     hub.load_rules(rules, move |r| {

@@ -93,3 +93,17 @@ fn a_workspaces_row_never_widens_main_and_auto_there_leaves_main_alone(cx: &mut 
     assert_eq!(cx.update(|cx| turn::mode(cx)), Mode::Skip, "Main keeps Full access");
     assert_eq!(api.hub.mode(), Mode::Skip);
 }
+
+/// The app's hub refuses a question from a run no start seated: Nova never judges it at the saved mode (Full access when
+/// nothing is saved). Control: the same run seated is judged as before.
+#[gpui::test]
+fn the_apps_hub_refuses_a_run_no_start_seated(cx: &mut TestAppContext) {
+    use nova_data::seq_shell::rt::block_on;
+    use nova_data::sequence_core::approval::Decision;
+    use nova_data::sequence_core::refusal::Refusal;
+    let (api, _) = boot_isolated(cx);
+    let ls = || serde_json::json!({ "command": "ls" });
+    assert_eq!(block_on(api.hub.request_why("never", "Bash", ls())), (Decision::Deny, Some(Refusal::Unseated.message())));
+    api.hub.set_run_mode("seated", Mode::Skip);
+    assert_eq!(block_on(api.hub.request("seated", "Bash", ls())), Decision::Allow);
+}

@@ -4480,6 +4480,9 @@ pub struct ApprovalHub {
     declined: Mutex<Vec<(String, String)>>,
     /// Rollback flag `setup_tools_enforced`: off, a setup's tool list is advice only, as before.
     setup_tools_enforced: std::sync::atomic::AtomicBool,
+    /// An app's hub ([`refuse_unseated`](Self::refuse_unseated)): a run no start seated is refused, never judged at
+    /// [`mode`](Self::mode).
+    refuses_unseated: std::sync::atomic::AtomicBool,
 }
 
 /// Everything one run is judged by and remembers (`ApprovalHub::states`), dropped whole by `detach`: no
@@ -4560,12 +4563,19 @@ impl ApprovalHub {
                 held: Mutex::default(),
                 declined: Mutex::default(),
                 setup_tools_enforced: std::sync::atomic::AtomicBool::new(true),
+                refuses_unseated: std::sync::atomic::AtomicBool::new(false),
             }),
             rx,
         )
     }
     pub fn mode(&self) -> Mode {
         *self.mode.lock().unwrap()
+    }
+    /// Make this an app's hub: from now on a question from a run no start seated ([`has_policy`](Self::has_policy)) is
+    /// refused ([`Refusal::Unseated`]) instead of judged at the default mode, which is Full access when nothing is saved.
+    /// Every hub the app or `seqd` makes for its runs calls it once, where it is made; a hub used as a library does not.
+    pub fn refuse_unseated(&self) {
+        self.refuses_unseated.store(true, Ordering::Relaxed);
     }
     /// The chat's mode switch: the default for runs without a mode of their own, and the mode of every
     /// attended run in flight (the switch always took effect mid-turn). Unattended runs keep Ask.
@@ -5633,6 +5643,9 @@ impl ApprovalHub {
         tool: &str,
         input: Value,
     ) -> (Decision, Option<String>) {
+        if self.refuses_unseated.load(Ordering::Relaxed) && !self.has_policy(run_id) {
+            return (Decision::Deny, Some(Refusal::Unseated.message()));
+        }
         let (root, scratch) = (self.run_root(run_id), self.run_scratch(run_id));
         let place = Place {
             root: root.as_deref(),
@@ -6579,6 +6592,27 @@ pub use mcp::{
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    /// An app's hub refuses a question from a run no start seated, with one sentence, where a library hub judges it at
+    /// its default mode (Full access here). Control: the same run seated on the app's hub is judged as before.
+    #[tokio::test]
+    async fn an_apps_hub_refuses_a_run_no_start_seated() {
+        let ls = || json!({ "command": "ls" });
+        let (app, _asks) = ApprovalHub::new(Mode::Skip);
+        app.refuse_unseated();
+        assert_eq!(
+            app.request_why("never", "Bash", ls()).await,
+            (Decision::Deny, Some(Refusal::Unseated.message()))
+        );
+        app.set_run_mode("seated", Mode::Skip);
+        assert_eq!(app.request("seated", "Bash", ls()).await, Decision::Allow);
+        let (library, _asks) = ApprovalHub::new(Mode::Skip);
+        assert_eq!(
+            library.request("never", "Bash", ls()).await,
+            Decision::Allow,
+            "a library hub"
+        );
+    }
 
     #[test]
     fn run_policy_seat_sequences_preserve_invariants() {
