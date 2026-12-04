@@ -1147,14 +1147,35 @@ fn write_whole(f: &Path, text: &str) -> std::io::Result<()> {
 }
 
 /// The inode of `target` itself (a folder keeps it through a rename and an exchange), so a start can tell a bundle
-/// that was swapped from one that was not, whatever is inside it. `None` where there is none to read.
+/// that was swapped from one that was not, whatever is inside it; on Windows its file index. Without it a swap to an
+/// exe of the same length went unseen there, since NTFS gives a file put in place of another the old one's creation
+/// time. `None` where there is none to read.
 fn identity(target: &Path) -> Option<u64> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         std::fs::symlink_metadata(target).ok().map(|m| m.ino())
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::Storage::FileSystem::{
+            GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS,
+            FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+        };
+        // Only its attributes, of the entry itself (a folder too, a link not followed), so a running exe is not held.
+        let f = std::fs::OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES.0)
+            .custom_flags((FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).0)
+            .open(target)
+            .ok()?;
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        // SAFETY: the handle is open for the call and `info` is a valid out parameter of the size it writes.
+        unsafe { GetFileInformationByHandle(HANDLE(f.as_raw_handle()), &mut info) }.ok()?;
+        Some(((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64)
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = target;
         None
