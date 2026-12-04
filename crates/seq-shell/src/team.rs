@@ -343,11 +343,14 @@ impl gc::MemberRunner for SessionRunner<'_> {
             || self.api.runs.run_id(self.thread, agent),
             |o| o.own.run.clone(),
         );
-        // The chat's workspace policy bars this agent or caps the run (lane p7); a barred teammate refuses before
-        // its session starts.
-        let ws_policy =
-            crate::live::workspace_policy_of(&self.api.store.lock().unwrap(), self.thread);
-        if let Some(why) = ws_policy.as_ref().and_then(|p| p.agent_denial(agent)) {
+        // The chat's workspace policy bars this agent or caps the run (lane p7); a barred teammate, and every one while
+        // the policy cannot be read, refuses before its session starts.
+        let barred = sequence_core::workspace_rules::agent_barred(
+            &self.api.store.lock().unwrap(),
+            self.thread,
+            agent,
+        );
+        if let Some(why) = barred {
             no_start(&own_turn);
             return Err(gc::TurnError::Spawn(why));
         }

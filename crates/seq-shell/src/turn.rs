@@ -861,10 +861,11 @@ pub async fn start_turn_inner(
             return Err(why);
         }
     }
-    // A workspace policy that bars this agent refuses the turn before anything is stored or started (lane p7); the
-    // same record pins the run's ceiling once it has a run id.
-    let ws_policy = live::workspace_policy_of(&app.store.lock().unwrap(), thread_id);
-    if let Some(why) = ws_policy.as_ref().and_then(|p| p.agent_denial(&agent)) {
+    // A workspace policy that bars this agent, or a workspace or policy that cannot be read, refuses the turn before
+    // anything is stored or started (lane p7); the same record pins the run's ceiling once it has a run id.
+    let barred =
+        sequence_core::workspace_rules::agent_barred(&app.store.lock().unwrap(), thread_id, &agent);
+    if let Some(why) = barred {
         let _ = app
             .store
             .lock()
@@ -2421,6 +2422,185 @@ mod peer_run_tests {
             asks.try_recv().is_err(),
             "control: another workspace's turn runs on Main's Full access"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A reply typed into a side thread runs under the workspace its chat was made in. A chat made in Studio (on Auto) has
+    /// a side thread in a folder no workspace links, made as a delegate or a reply makes one, and the product places it in
+    /// Studio: a reply there runs on Auto, so `git fetch` asks, while Main is on Full access; once Studio's admins list
+    /// only Claude, the reply is refused. Control: a side thread of a chat in Personal runs on Full access and ends.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_reply_typed_into_a_side_thread_runs_under_its_chats_workspace() {
+        let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
+        let dir = std::env::temp_dir().join(format!("seq-ws-side-reply-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let folder = dir.to_string_lossy().into_owned();
+        let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
+        let (studio, side, free) = {
+            let s = store.lock().unwrap();
+            let studio = s.create_workspace("Studio", "me").unwrap().id;
+            s.app_settings_set(Some(&studio), &json!({ "permission": "act_then_tell" }))
+                .unwrap();
+            let chat = |name| {
+                s.create_thread_as(name, "fakepeer", None, "chat", Some(&folder))
+                    .unwrap()
+            };
+            let (made, home) = (chat("Studio"), chat("Home"));
+            // A new chat made in Studio, as the composer places one; "Home" is placed by its folder: Personal.
+            s.set_thread_workspace(made, &studio).unwrap();
+            let side = |parent| {
+                s.create_thread_as("side", "fakepeer", Some(parent), "chat", Some(&folder))
+                    .unwrap()
+            };
+            (studio, side(made), side(home))
+        };
+        let app = Api {
+            store: store.clone(),
+            trace_db_path: None,
+            hub: hub.clone(),
+            socket: dir.join("approvals.sock"),
+            runs: Arc::default(),
+            events: Arc::new(crate::NoEvents),
+            live: std::sync::OnceLock::new(),
+        };
+        let turn = |thread_id| Turn {
+            thread_id,
+            prompt: "check the remote".into(),
+            agent: "fakepeer".into(),
+            mode: Mode::Skip,
+            model: None,
+            effort: None,
+            project: Some(folder.clone()),
+            unattended: false,
+            role: None,
+            peer: false,
+            device: false,
+            teammate: None,
+            class: seq_usage::RunClass::ChatTurn,
+        };
+        start_turn(&app, turn(side), Arc::new(|_| true), None)
+            .await
+            .unwrap();
+        let q = tokio::time::timeout(Duration::from_secs(30), asks.recv())
+            .await
+            .expect("Studio's Auto asks before going online")
+            .unwrap();
+        assert_eq!(hub.run_mode(&q.run_id), Mode::Auto);
+        hub.respond(&q.id, Decision::Deny);
+        let claude_only = sequence_core::workspace_policy::WorkspacePolicy {
+            allowed_agents: Some(vec!["claude".into()]),
+            ..Default::default()
+        };
+        store
+            .lock()
+            .unwrap()
+            .set_workspace_policy(&studio, "me", &claude_only)
+            .unwrap();
+        let no = start_turn(&app, turn(side), Arc::new(|_| true), None)
+            .await
+            .expect_err("Studio bars the agent");
+        assert!(no.contains("fakepeer"), "{no}");
+        let (done, ended) = tokio::sync::oneshot::channel();
+        start_turn(
+            &app,
+            turn(free),
+            Arc::new(|_| true),
+            Some(Box::new(move |_| {
+                let _ = done.send(());
+            })),
+        )
+        .await
+        .unwrap();
+        tokio::time::timeout(Duration::from_secs(30), ended)
+            .await
+            .expect("the turn ends")
+            .unwrap();
+        assert!(
+            asks.try_recv().is_err(),
+            "control: a side thread of a chat in Personal runs on Full access"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A turn in a workspace whose admins' policy cannot be read does not start: the thread says why and who can mend
+    /// it. Control: a turn in a thread in no workspace starts and ends.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_turn_in_a_workspace_whose_policy_cannot_be_read_does_not_start() {
+        let (hub, _asks) = ApprovalHub::new(Mode::Skip);
+        let dir = std::env::temp_dir().join(format!("seq-ws-unreadable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("sequence.db");
+        let folder = dir.to_string_lossy().into_owned();
+        let store = Arc::new(Mutex::new(Store::open(&db).unwrap()));
+        let (studio, home) = {
+            let s = store.lock().unwrap();
+            let ws = s.create_workspace("Studio", "me").unwrap().id;
+            let thread = |name| {
+                s.create_thread_as(name, "fakepeer", None, "chat", Some(&folder))
+                    .unwrap()
+            };
+            let studio = thread("Studio");
+            s.set_thread_workspace(studio, &ws).unwrap();
+            rusqlite::Connection::open(&db)
+                .unwrap()
+                .execute(
+                    "INSERT INTO workspace_policies(workspace, policy, updated_at) VALUES(?1, '{not json', 0)",
+                    [&ws],
+                )
+                .unwrap();
+            (studio, thread("Home"))
+        };
+        let app = Api {
+            store: store.clone(),
+            trace_db_path: None,
+            hub: hub.clone(),
+            socket: dir.join("approvals.sock"),
+            runs: Arc::default(),
+            events: Arc::new(crate::NoEvents),
+            live: std::sync::OnceLock::new(),
+        };
+        let turn = |thread_id| Turn {
+            thread_id,
+            prompt: "tidy up".into(),
+            agent: "fakepeer".into(),
+            mode: Mode::Skip,
+            model: None,
+            effort: None,
+            project: Some(folder.clone()),
+            unattended: false,
+            role: None,
+            peer: false,
+            device: false,
+            teammate: None,
+            class: seq_usage::RunClass::ChatTurn,
+        };
+        let unreadable = sequence_core::workspace_rules::UNREADABLE;
+        let err = start_turn(&app, turn(studio), Arc::new(|_| true), None)
+            .await
+            .unwrap_err();
+        assert_eq!(err, unreadable);
+        let said = store.lock().unwrap().messages(studio, 0, 50).unwrap();
+        assert!(
+            said.iter().any(|m| m.body == unreadable),
+            "the thread says why: {said:?}"
+        );
+        let (done, ended) = tokio::sync::oneshot::channel();
+        start_turn(
+            &app,
+            turn(home),
+            Arc::new(|_| true),
+            Some(Box::new(move |_| {
+                let _ = done.send(());
+            })),
+        )
+        .await
+        .expect("control: a thread in no workspace starts");
+        tokio::time::timeout(Duration::from_secs(30), ended)
+            .await
+            .expect("the turn ends")
+            .unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

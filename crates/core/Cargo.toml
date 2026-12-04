@@ -35,6 +35,9 @@ sha2 = "0.10"
 # Store::on_mem_ops, the device sync's nudge when the memory op log grows (rusqlite's hooks, no new crate). seq-sync
 # turns it on; seqd syncs nothing and stays without it (its 6 MiB budget, crates/seq-guards/tests/guards.rs).
 sync = ["rusqlite/hooks"]
+# Store::count_steps, for cost tests that count SQLite's steps instead of timing (seq-sync's dev-dependencies). Never in
+# a shipped build (crates/seq-guards/tests/native_release_features.rs).
+testing = ["rusqlite/hooks"]
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
