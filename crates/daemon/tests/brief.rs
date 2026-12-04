@@ -1270,8 +1270,9 @@ fn codex_asks_before_a_delete_its_workspace_says_to_ask_about() {
 }
 
 /// A helper's ask reaches the hub with the command it asks about, so its workspace's rule reads it: a Full access brief
-/// whose Claude lead delegates a `gh repo delete` to a Codex helper, in a workspace that asks before deleting, has that
-/// delete asked; nobody answers, so it is refused and it never runs. Control: with no rule the helper's delete runs.
+/// whose Claude lead delegates a `gh repo delete` to a Codex helper, in a workspace that asks before deleting, starts the
+/// helper's Codex so that it asks and has that delete asked; nobody answers, so it is refused and it never runs. The fake
+/// runs it unasked wherever the real CLI's policy would. Control: with no rule the helper's delete runs unasked.
 #[test]
 fn a_helpers_delete_is_asked_where_its_workspace_says_to_ask() {
     let codex = format!("codex={}", exe("fake-codex"));
@@ -1294,12 +1295,13 @@ fn a_helpers_delete_is_asked_where_its_workspace_says_to_ask() {
             &codex,
         ];
         let brief = "Delete the old site repository: delegate it.\n";
-        let json = brief_json_in(&d, "claude", "fake-claude", brief, &args, &[]);
+        let obey = [("FAKE_CODEX_POLICY", "obey")];
+        let json = brief_json_in(&d, "claude", "fake-claude", brief, &args, &obey);
         let reply = json["reply"].as_str().unwrap_or_default();
         let want = if asked {
             "decision=decline"
         } else {
-            "decision=accept"
+            "decision=unasked"
         };
         assert!(reply.contains(want), "{tag}: {json}");
         assert_eq!(site_deleted(&d.0), !asked, "{tag}: the delete ran");
