@@ -4780,7 +4780,9 @@ Signup form shipped; copy review open."
         let pick = |a: ModelAsk| default_model(&a, &reg).map(|(p, m)| (p, m.model));
         let is = |p: &str, m: &str| Some((p.to_string(), m.to_string()));
         let pilot = Some(mm("opus"));
-        let rows: Vec<(&str, ModelAsk, Option<(String, String)>)> = vec![
+        // What a row expects: the agent and model, or `None` for the card.
+        type Row<'a> = (&'a str, ModelAsk<'a>, Option<(String, String)>);
+        let rows: Vec<Row> = vec![
             (
                 "a plain agent's DM: Settings'",
                 base.clone(),
