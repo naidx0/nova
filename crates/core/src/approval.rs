@@ -3720,11 +3720,31 @@ fn registry_package(word: &str, program: &str) -> bool {
     named(n) && (v.is_empty() || versioned(v))
 }
 
+/// Whether an install's package word names something in the run's folder `root`, as itself or as its name before the
+/// version (`foo@1`, `@scope/kit@2`, `foo==1`): a folder, a file or a link, so a manager that would read it as a path
+/// never installs what the agent wrote there. A run whose folder is not known could name anything, so it does.
+fn names_a_path(word: &str, program: &str, root: Option<&std::path::Path>) -> bool {
+    let Some(root) = root else {
+        return true;
+    };
+    let name = match program {
+        "pip" | "pip3" | "uv" => word.split_once("==").map_or(word, |(n, _)| n),
+        _ => match word[1..].find('@') {
+            Some(i) => &word[..i + 1],
+            None => word,
+        },
+    };
+    [word, name]
+        .iter()
+        .any(|p| root.join(p).symlink_metadata().is_ok())
+}
+
 /// The Allow kind whose act ([`ALLOW_ACTS`]) a call is, if any: only the shell tool's one plain command. Every character
 /// is a letter, a digit, a space or one of `-_./@=^~`, so nothing is quoted, escaped, expanded, substituted, globbed,
 /// brace-expanded, joined, redirected, continued or run in the background, and the words are what the shell passes. Its
 /// program is named bare (no path, no assignment, no program that runs another), and every other word is its act's own.
-fn allowed_act(tool: &str, input: &Value) -> Option<&'static str> {
+/// An install names nothing in the run's folder `root` ([`names_a_path`]).
+fn allowed_act(tool: &str, input: &Value, root: Option<&std::path::Path>) -> Option<&'static str> {
     if tool != "Bash" {
         return None;
     }
@@ -3750,7 +3770,7 @@ fn allowed_act(tool: &str, input: &Value) -> Option<&'static str> {
             let all = rest.iter().all(|w| {
                 INSTALL_OPTIONS.contains(w) || {
                     packages += 1;
-                    registry_package(w, program)
+                    registry_package(w, program) && !names_a_path(w, program, root)
                 }
             });
             // Every JS install runs scripts of this project, which the agent can edit: a bare one or `ci` all of them, a
@@ -4813,19 +4833,19 @@ impl ApprovalHub {
     /// workspace on Auto. A friend's, a guest's, another computer's or an unattended run keeps every pin. It answers only
     /// the question Auto asks about that act ([`ApprovalHub::judge`]), after every other hold.
     fn rule_allows(&self, run_id: &str, tool: &str, input: &Value) -> bool {
-        let Some(access) = self
+        let Some((access, root)) = self
             .states
             .lock()
             .unwrap()
             .get(run_id)
             .filter(|st| st.read_outside.is_empty())
-            .and_then(|st| st.ws_access.clone())
+            .and_then(|st| Some((st.ws_access.clone()?, st.root.clone())))
         else {
             return false;
         };
         let bare = self.bare_policy(run_id);
         bare.seat == Seat::Attended
-            && allowed_act(tool, input).is_some_and(|k| {
+            && allowed_act(tool, input, root.as_deref()).is_some_and(|k| {
                 access.allow.iter().any(|a| a == k)
                     && crate::workspace_rules::allow_counts(bare.mode, &access, k)
             })

@@ -798,6 +798,67 @@ mod tests {
             std::fs::remove_dir_all(&folder).unwrap();
         }
 
+        /// An Allowed install never names a path in the run's folder: a word that is a folder or a file there, or whose
+        /// name before its version is, asks for every manager, whatever that manager would make of it. A named install in
+        /// a run whose folder is not known asks too. Control: in the same folder, a name nothing there has is covered.
+        #[tokio::test]
+        async fn an_allowed_install_never_names_a_path_in_the_folder() {
+            let (hub, mut rx) = ApprovalHub::new(Mode::Skip);
+            let dir = empty_folder("path");
+            let folder = dir.path().to_path_buf();
+            std::fs::create_dir_all(folder.join("foo")).unwrap();
+            std::fs::create_dir_all(folder.join("@scope").join("kit")).unwrap();
+            std::fs::write(folder.join("bar"), b"planted").unwrap();
+            // (the install, what turns this project's scripts off, the words that name what is planted)
+            let managers: &[(&str, &str, &[&str])] = &[
+                (
+                    "npm install",
+                    " --ignore-scripts",
+                    &["foo", "bar", "foo@1.0.0", "@scope/kit", "@scope/kit@2"],
+                ),
+                ("pnpm add", " --ignore-scripts", &["foo", "@scope/kit"]),
+                ("yarn add", " --ignore-scripts", &["bar", "foo@^1.0.0"]),
+                ("bun add", " --ignore-scripts", &["foo"]),
+                ("pip install", "", &["foo", "bar", "foo==1.0"]),
+                ("pip3 install", "", &["foo"]),
+                ("uv add", " --no-sync", &["foo", "bar"]),
+                ("cargo add", "", &["foo", "foo@1.0.0"]),
+            ];
+            let mut n = 0;
+            for (install, off, planted) in managers {
+                let mut run = |root: Option<&std::path::Path>| {
+                    n += 1;
+                    let run = format!("path-{n}");
+                    hub.set_run_mode(&run, Mode::Skip);
+                    if let Some(r) = root {
+                        hub.set_run_root(&run, r.to_path_buf());
+                    }
+                    hub.set_run_workspace_access(&run, &allowing());
+                    run
+                };
+                for word in *planted {
+                    let r = run(Some(&folder));
+                    let input = json!({ "command": format!("{install} {word}{off}") });
+                    assert!(
+                        !ran_call(&hub, &mut rx, &r, "Bash", input).await,
+                        "{install} {word}{off}"
+                    );
+                }
+                let r = run(None);
+                let input = json!({ "command": format!("{install} left-pad{off}") });
+                assert!(
+                    !ran_call(&hub, &mut rx, &r, "Bash", input).await,
+                    "no folder: {install} left-pad{off}"
+                );
+                let r = run(Some(&folder));
+                let input = json!({ "command": format!("{install} left-pad{off}") });
+                assert!(
+                    ran_call(&hub, &mut rx, &r, "Bash", input).await,
+                    "control: {install} left-pad{off}"
+                );
+            }
+        }
+
         /// Only the kinds with an act of their own can be allowed: installing, publishing and deleting. Sending email and
         /// spending cover none, and no word outside the guardrails covers anything.
         #[test]
