@@ -347,7 +347,8 @@ mod tests {
     }
 
     /// The scenes' stages put the sample's workspace on Auto (`:rules-auto`) or Ask first (`:rules-ask`), and its card
-    /// then says what core says there: Allow for the kinds with acts only, or every row locked with why.
+    /// then says what core says there: Allow for the kinds with acts only, or every row locked with why; at 720 and
+    /// beside the list it stays inside the detail pane (604w, 604y, 604z).
     #[gpui::test]
     fn the_rules_stages_draw_the_card_on_auto_and_on_ask_first(cx: &mut TestAppContext) {
         cx.update(nova_kit::theme::init);
@@ -361,6 +362,16 @@ mod tests {
             assert_eq!(vcx.update(|_, cx| rules_say_now("harbor", cx)), say, "{stage}");
             assert_eq!(vcx.update(|_, cx| rule_now("harbor", "email", cx)), (ASK_WORD, vec![]), "{stage}: email");
             assert_eq!(vcx.update(|_, cx| rule_now("harbor", "install", cx)), install, "{stage}: install");
+            // At the minimum window and beside the list, the sentence wraps and every row's answer stays in the pane.
+            for w in [720., 1404.] {
+                vcx.simulate_resize(gpui::size(gpui::px(w), gpui::px(1500.)));
+                vcx.run_until_parked();
+                let pane = vcx.debug_bounds("ws-detail").expect("the detail pane");
+                for sel in ["ws-rules-say", "ws-rule-email-pick", "ws-rule-install-pick"] {
+                    let b = vcx.debug_bounds(sel).unwrap_or_else(|| panic!("{stage} w={w}: {sel} drawn"));
+                    assert!(b.left() >= pane.left() && b.right() <= pane.right(), "{stage} w={w}: {sel} {b:?} runs past {pane:?}");
+                }
+            }
         }
     }
 
