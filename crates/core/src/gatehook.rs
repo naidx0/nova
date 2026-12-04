@@ -63,32 +63,61 @@ pub fn git_paths(project: &Path) -> Result<GitPaths, String> {
     if lines.len() < 3 {
         return Err("git gave an unexpected answer".into());
     }
-    // Every folder in the form the project was given: a relative answer is joined to it, its `..` taken off by name.
-    let abs = |p: &str| {
-        let p = PathBuf::from(p);
-        let p = if p.is_absolute() { p } else { project.join(p) };
-        let mut out = PathBuf::new();
-        for c in p.components() {
-            match c {
-                std::path::Component::CurDir => {}
-                std::path::Component::ParentDir
-                    if matches!(
-                        out.components().next_back(),
-                        Some(std::path::Component::Normal(_))
-                    ) =>
-                {
-                    out.pop();
-                }
-                c => out.push(c.as_os_str()),
-            }
-        }
-        out
-    };
     Ok(GitPaths {
-        hooks_dir: abs(lines[0]),
-        common_dir: abs(lines[1]),
-        top: abs(lines[2]),
+        hooks_dir: in_project_form(project, lines[0])?,
+        common_dir: in_project_form(project, lines[1])?,
+        top: in_project_form(project, lines[2])?,
     })
+}
+
+/// One folder git named, in the form the project was given: a relative answer is joined to it, its `..` taken off by
+/// name. The OS takes a `..` after following a link, which taking it off by name does not, so the folder is kept only
+/// when it is the one git means (the answer joined as given, for the OS to resolve). A Windows drive-relative path
+/// (`D:x`) is refused too.
+fn in_project_form(project: &Path, answer: &str) -> Result<PathBuf, String> {
+    let joined = project.join(answer);
+    let mut out = PathBuf::new();
+    for c in joined.components() {
+        match c {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir
+                if matches!(
+                    out.components().next_back(),
+                    Some(std::path::Component::Normal(_))
+                ) =>
+            {
+                out.pop();
+            }
+            c => out.push(c.as_os_str()),
+        }
+    }
+    let drive_relative = matches!(
+        out.components().next(),
+        Some(std::path::Component::Prefix(_))
+    ) && !out.is_absolute();
+    if !drive_relative && real(&out).is_some() && real(&out) == real(&joined) {
+        Ok(out)
+    } else {
+        Err(format!(
+            "git named a folder for {} that the app cannot place; open the repository by its own path",
+            project.display()
+        ))
+    }
+}
+
+/// A path with every link resolved: its deepest existing folder made canonical, then the rest as written (a hooks
+/// folder need not exist yet).
+fn real(p: &Path) -> Option<PathBuf> {
+    let mut rest = Vec::new();
+    let mut at = p;
+    loop {
+        if let Ok(mut r) = std::fs::canonicalize(at) {
+            r.extend(rest.iter().rev());
+            return Some(r);
+        }
+        rest.push(at.file_name()?.to_owned());
+        at = at.parent()?;
+    }
 }
 
 /// The shell script for one hook. LF line endings only: git runs hooks with its own sh.
@@ -1747,6 +1776,116 @@ mod tail_tests {
         }
         // Control: the alias is another form of the same folder (git itself reads it as the real one).
         assert_ne!(std::fs::canonicalize(&repo).unwrap(), repo);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// Windows: an answer that names no absolute folder (drive-relative `Z:foo`) is refused; a project given in the
+    /// verbatim `\\?\` form names the folders git means, or refuses.
+    #[cfg(windows)]
+    #[test]
+    fn git_paths_refuse_a_drive_relative_answer_and_place_a_verbatim_project() {
+        let base = std::env::temp_dir().join(format!("seq-gate-verbatim-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("repo")).unwrap();
+        assert!(
+            in_project_form(&base, "Z:foo").is_err(),
+            "a drive-relative answer"
+        );
+        // Control: a relative answer is placed under the project.
+        assert_eq!(
+            in_project_form(&base, "repo/.git").unwrap(),
+            base.join("repo").join(".git")
+        );
+        let mut c = Command::new("git");
+        hide_console(&mut c);
+        c.arg("-C").arg(base.join("repo")).args(["init", "-q"]);
+        assert!(c.output().unwrap().status.success());
+        let project = std::fs::canonicalize(base.join("repo")).unwrap();
+        assert!(
+            project.to_string_lossy().starts_with(r"\\?\"),
+            "a verbatim project: {}",
+            project.display()
+        );
+        if let Ok(p) = git_paths(&project) {
+            assert_eq!(
+                real(&p.top),
+                Some(project.clone()),
+                "the top folder: {}",
+                p.top.display()
+            );
+            assert_eq!(
+                real(&p.common_dir),
+                Some(project.join(".git")),
+                "{}",
+                p.common_dir.display()
+            );
+            assert_eq!(
+                real(&p.hooks_dir),
+                Some(project.join(".git").join("hooks")),
+                "{}",
+                p.hooks_dir.display()
+            );
+        }
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// The OS takes `..` after following a link, so `a/link/../repo` with `link` pointing at `x/inner` is `x/repo`.
+    /// Taking the `..` off by name gave `a/repo`; with a repository there, status, install, sync and remove all acted
+    /// on that other one. git_paths names only the folders git means, or refuses.
+    #[cfg(unix)]
+    #[test]
+    fn git_paths_never_name_a_folder_by_a_dotdot_the_os_takes_after_a_link() {
+        let base = std::env::temp_dir().join(format!("seq-gate-dotdot-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for d in ["a", "x/inner", "x/repo", "a/repo"] {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+        }
+        std::os::unix::fs::symlink(base.join("x/inner"), base.join("a/link")).unwrap();
+        for repo in ["x/repo", "a/repo"] {
+            let mut c = Command::new("git");
+            hide_console(&mut c);
+            c.arg("-C").arg(base.join(repo)).args(["init", "-q"]);
+            assert!(c.output().unwrap().status.success());
+        }
+        let real = std::fs::canonicalize(base.join("x/repo")).unwrap();
+        let decoy_hooks = base.join("a/repo/.git/hooks");
+        let hooks_before: Vec<_> = std::fs::read_dir(&decoy_hooks)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        let project = base.join("a/link/../repo");
+        // Control: the OS reads the project as the real repository, not the decoy.
+        assert_eq!(std::fs::canonicalize(&project).unwrap(), real);
+        if let Ok(p) = git_paths(&project) {
+            for (what, got, want) in [
+                ("top", &p.top, real.clone()),
+                ("common", &p.common_dir, real.join(".git")),
+                ("hooks", &p.hooks_dir, real.join(".git/hooks")),
+            ] {
+                assert_eq!(
+                    std::fs::canonicalize(got).ok(),
+                    Some(want),
+                    "the {what} folder: {}",
+                    got.display()
+                );
+            }
+        }
+        let _ = hook_install(&project, &[], true);
+        let _ = hook_remove(&project);
+        let hooks_after: Vec<_> = std::fs::read_dir(&decoy_hooks)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(
+            hooks_after, hooks_before,
+            "the decoy's hooks are never touched"
+        );
+        assert!(
+            !base.join("a/repo/.git/sequence-gates").exists(),
+            "nor its gate folder"
+        );
         let _ = std::fs::remove_dir_all(base);
     }
 
