@@ -8,8 +8,13 @@
 //
 //   native    the native app's jobs on macOS and Windows: the whole native workspace
 //   desktop   the root tests that need a desktop, on macOS: one package of the root workspace, its macOS-only part
+//   site      the site's build and tests: site/ and site-nova/
+//   fidelity  the fidelity scorer's tests: tools/fidelity/
+//   formal    the TLA+ specs and the Lean proof: docs/formal/, the script that checks them, and the state machines
+//             the specs model (FORMAL_PATHS)
 //
-// Nothing here is a hand-kept list. What a job reads is derived from the tree:
+// Nothing here is a hand-kept list beyond each answer's own folders. What a job reads is derived from the tree:
+//   - for an answer that is not Rust (site, fidelity, formal): its folders, and every tracked path their sources name;
 //   - its crates (cargo metadata, no network): the workspace's members or the named package, and every crate they
 //     link, followed through path dependencies. Dev-dependencies count for the crates whose tests run, and not for the
 //     crates below them. A whole workspace also counts everything in its folder;
@@ -29,7 +34,15 @@ import { fileURLToPath } from "node:url";
 export const TARGETS = {
   native: { manifest: "native/Cargo.toml" },
   desktop: { manifest: "Cargo.toml", packages: ["seq-shell"], mac: true },
+  site: { dirs: ["site", "site-nova"] },
+  fidelity: { dirs: ["tools/fidelity"] },
+  formal: { dirs: ["docs/formal", "scripts/formal-check.mjs"], also: "FORMAL_PATHS" },
 };
+/** What the formal checks read or model: the specs and their script, and the state machines the specs model, whose
+ *  change should be checked against them. The one list: scripts/touched.mjs selects the local formal checks by it too. */
+export const FORMAL_PATHS = /^(docs\/formal\/|scripts\/formal-check\.mjs$|crates\/core\/src\/(approval|failover)\.rs$|crates\/seq-providers\/src\/failover\.rs$)/;
+/** The sources of a folder target that can name a path: code, styles and data, not images. */
+const TEXT = /\.(?:m?js|cjs|tsx?|jsx|py|css|html|json|toml|cfg|tla|lean)$/;
 const WORKFLOWS = ".github/workflows";
 /** A Rust source that names a macOS or Apple cfg (`#[cfg(...)]`, `cfg!(...)`, a target table). */
 const MAC_CFG = /target_os\s*=\s*"(?:macos|ios)"|target_vendor\s*=\s*"apple"/;
@@ -88,12 +101,14 @@ export function crateClosure(repo, { manifest, packages = null }) {
   return { folder, members: [...members].sort(), crates: [...seen].filter(outside).sort(), files: [...files].filter(outside).sort() };
 }
 
-/** The string literals of a Rust source, whole-line comments left out. */
-export function literals(text) {
+/** The string literals of a Rust source, whole-line comments left out. `quotes` is the quote characters a string
+ *  opens with: a Rust source's one, or a script's three. */
+export function literals(text, quotes = '"') {
   const out = [];
+  const re = new RegExp(`([${quotes}])((?:(?!\\1)[^\\\\]|\\\\.)*)\\1`, "g");
   for (const line of text.split(/\r?\n/)) {
-    if (/^\s*\/\//.test(line)) continue;
-    for (const m of line.matchAll(/"((?:[^"\\]|\\.)*)"/g)) out.push(m[1]);
+    if (/^\s*\/\//.test(line) || (quotes !== '"' && /^\s*#/.test(line))) continue;
+    for (const m of line.matchAll(re)) out.push(m[2]);
   }
   return out;
 }
@@ -109,7 +124,7 @@ export function namedPaths(repo, tracked, dirs, sources) {
   for (const [crate, files] of sources) {
     for (const f of files) {
       const here = path.posix.dirname(f);
-      for (const lit of literals(fs.readFileSync(path.join(repo, f), "utf8"))) {
+      for (const lit of literals(fs.readFileSync(path.join(repo, f), "utf8"), f.endsWith(".rs") ? '"' : "\"'`")) {
         // A path, or the tail of one glued to CARGO_MANIFEST_DIR ("/../../assets"). Not prose, not a URL.
         if (!/^[\w.\/-]+$/.test(lit) || !/[\w]/.test(lit) || lit.length > 200) continue;
         const tail = lit.replace(/^\/+/, "").replace(/\/+$/, "");
@@ -131,6 +146,14 @@ export function namedPaths(repo, tracked, dirs, sources) {
 /** Everything a target's jobs build or read, as repo-relative paths: a folder stands for all it holds. */
 export function inputs(repo, target) {
   const tracked = new Set(run("git", ["ls-files", "-z"], repo).split("\0").filter(Boolean));
+  const workflows = [...tracked].filter((f) => under(WORKFLOWS, f));
+  const scripts = new Set();
+  for (const w of workflows) for (const m of fs.readFileSync(path.join(repo, w), "utf8").matchAll(/\bscripts\/[\w.\/-]+/g)) if (tracked.has(m[0])) scripts.add(m[0]);
+  if (target.dirs) {
+    const sources = new Map(target.dirs.map((d) => [d, [...tracked].filter((f) => under(d, f) && TEXT.test(f))]));
+    const named = namedPaths(repo, tracked, target.dirs, sources);
+    return { members: [], crates: [], files: [], named, paths: [...new Set([...target.dirs, ...named, WORKFLOWS, ...scripts])].sort(), ...(target.also ? { match: FORMAL_PATHS } : {}) };
+  }
   const c = crateClosure(repo, target);
   const dirs = [...(c.folder ? [c.folder] : []), ...c.crates];
   // The crates whose tests run: every Rust source. A crate below them: what compiles into them (src and build.rs).
@@ -140,15 +163,12 @@ export function inputs(repo, target) {
   for (const m of c.members) sources.set(m, [...tracked].filter((f) => under(m, f) && rust(f)));
   for (const d of c.crates) if (!sources.has(d)) sources.set(d, [...tracked].filter((f) => (under(`${d}/src`, f) || f === `${d}/build.rs`) && rust(f)));
   const named = namedPaths(repo, tracked, dirs, sources);
-  const workflows = [...tracked].filter((f) => under(WORKFLOWS, f));
-  const scripts = new Set();
-  for (const w of workflows) for (const m of fs.readFileSync(path.join(repo, w), "utf8").matchAll(/\bscripts\/[\w.\/-]+/g)) if (tracked.has(m[0])) scripts.add(m[0]);
   return { ...c, named, paths: [...new Set([...dirs, ...c.files, ...named, WORKFLOWS, ...scripts])].sort() };
 }
 
 /** The changed files that reach a target's jobs. */
 export function touching(inputs, changed) {
-  return changed.filter((f) => inputs.paths.some((p) => under(p, f)));
+  return changed.filter((f) => inputs.paths.some((p) => under(p, f)) || inputs.match?.test(f));
 }
 
 /** Whether `text` declares the module `name` under a cfg that names macOS (on the line itself or the attributes above). */

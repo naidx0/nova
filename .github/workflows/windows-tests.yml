@@ -44,12 +44,15 @@ jobs:
     outputs:
       native: ${{ steps.reach.outputs.native }}
       desktop: ${{ steps.reach.outputs.desktop }}
+      site: ${{ steps.reach.outputs.site }}
+      fidelity: ${{ steps.reach.outputs.fidelity }}
+      formal: ${{ steps.reach.outputs.formal }}
     steps:
       # A pull request is checked out as its merge with main: the first parent is main, so the diff is the change alone.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 2
-      - name: does it reach the native app, its macOS-only code, and the desktop tests
+      - name: does it reach the native app, its macOS-only code, the desktop tests, the site, fidelity or the formal specs
         id: reach
         env:
           EVENT: ${{ github.event_name }}

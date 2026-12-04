@@ -52,7 +52,8 @@ export const WIDE = [
 /** Every check `touched` can select, in report order. */
 export const CHECKS = ["fmt", "clippy", "dependency check", "guards", "script tests", "formal checks", "site tests", "tools tests", "fidelity tests", "rust tests", "native tests"];
 
-const FORMAL_PATHS = /^(docs\/formal\/|scripts\/formal-check\.mjs$|crates\/core\/src\/(approval|failover)\.rs$|crates\/seq-providers\/src\/failover\.rs$)/;
+// The formal checks' inputs and modelled state machines: one list, which ci.yml's formal job reaches by too.
+import { FORMAL_PATHS } from "./ci-changes.mjs";
 
 /** The contents of the string literals in a source text, one per entry. */
 export function literals(text) {

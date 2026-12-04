@@ -126,7 +126,8 @@ test("the command: a docs-only change skips both jobs, a change to a linked crat
       const p = cli(r.dir, args, { GITHUB_OUTPUT: out });
       assert.equal(p.status, 0, p.stderr);
       const text = fs.readFileSync(out, "utf8");
-      const m = /^native=(true|false)\ndesktop=(true|false)\n$/.exec(text);
+      // One line per answer, in TARGETS' order; the planted repository has no site, fidelity or formal folder.
+      const m = /^native=(true|false)\ndesktop=(true|false)\nsite=(true|false)\nfidelity=(true|false)\nformal=(true|false)\n$/.exec(text);
       assert.ok(m, `one line for each answer: ${text}`);
       for (const line of text.trim().split("\n")) assert.ok(p.stdout.includes(`${line} (`), "the log says the same, and why");
       return { native: m[1] === "true", desktop: m[2] === "true", log: p.stdout };
@@ -267,4 +268,24 @@ test("this repository: the app links the core and the shell crates and reads the
   const usedFiles = tracked.filter((f) => [...used].some((n) => f === `${pkg}/src/${n}.rs` || f.startsWith(`${pkg}/src/${n}/`)));
   const checked = [...new Set([...usedFiles, ...macTests])];
   assert.deepEqual(mac(TARGETS.desktop, checked), checked, "a module the macOS-only tests name runs them");
+});
+
+test("the site, fidelity and formal answers: their folders and the paths their sources name; nothing else reaches them", () => {
+  // A script's strings open with any of three quotes; a comment line names nothing.
+  assert.deepEqual(literals(`const a = 'docs/x'; const b = "y/z"; const c = \`w/v\`;\n// 'not/this'\n# "nor/this"`, "\"'`"), ["docs/x", "y/z", "w/v"]);
+  assert.deepEqual(literals(`#[path = "m/mod.rs"] mod m;`), ["m/mod.rs"], "a Rust attribute is not a comment");
+  const site = inputs(ROOT, TARGETS.site), fidelity = inputs(ROOT, TARGETS.fidelity), formal = inputs(ROOT, TARGETS.formal);
+  const reach = (i, f) => touching(i, [f]).length > 0;
+  // The site's tests read the brand book (support.mjs's BOOK): a token change reaches the site, as a site page does.
+  assert.ok(reach(site, "site/src/app/app.css") && reach(site, "site-nova/tests/build-config.test.mjs"));
+  assert.ok(reach(site, "docs/brand/concepts/good-company/tokens.json"), `the book is read: ${site.named}`);
+  assert.ok(reach(fidelity, "tools/fidelity/score.py") && reach(formal, "docs/formal/Approvals.tla") && reach(formal, "scripts/formal-check.mjs"));
+  // A state machine a spec models reaches formal (touched.mjs selects the local formal checks by the same list).
+  for (const f of ["crates/core/src/approval.rs", "crates/core/src/failover.rs", "crates/seq-providers/src/failover.rs"]) assert.ok(reach(formal, f) && !reach(site, f) && !reach(fidelity, f), `${f} reaches formal only`);
+  assert.ok(!reach(formal, "crates/core/src/approval_rules.rs"), "only the modelled files");
+  for (const f of ["native/app/src/main.rs", "crates/core/src/runner.rs", "docs/USING.md", "scripts/verify.mjs"]) {
+    assert.ok(!reach(site, f) && !reach(fidelity, f) && !reach(formal, f), `${f} reaches none of them`);
+  }
+  // A workflow change runs every job.
+  assert.ok([site, fidelity, formal].every((i) => reach(i, ".github/workflows/ci.yml")));
 });
