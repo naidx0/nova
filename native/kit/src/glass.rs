@@ -20,7 +20,7 @@ pub struct Glass {
 /// On the day sky: paper at 72%, a paper line at 80%, an ink hairline at 10%.
 pub const DAY: Glass = Glass { fill: 0xffffffb8, line: 0xffffffcc, hair: 0x1414141a };
 /// On the night sky: night at 54%, a paper line at 14%, a paper hairline at 12%.
-pub const NIGHT: Glass = Glass { fill: 0x0c0c0c8a, line: 0xffffff24, hair: 0xffffff1f };
+pub const NIGHT: Glass = Glass { fill: 0x1212128a, line: 0xffffff24, hair: 0xffffff1f };
 
 /// The glass for the sky on screen.
 pub fn of(night: bool) -> Glass {
