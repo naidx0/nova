@@ -5784,6 +5784,56 @@ mod tests {
         }
     }
 
+    /// L1 (lane 33's walk: `Hold(Reply), Remove`): removing a computer lets go of what its link's chat held here: the
+    /// reply so far of its turns, the screen frames still being pulled, the agent offers sent.
+    #[test]
+    fn a_removed_computer_leaves_nothing_of_its_links_chat_held_here() {
+        let net = MemNetwork::new();
+        let mut p = paired(&net, None);
+        let hk = p.home.key();
+        let chat = p.laptop.device_chat(&hk);
+        p.laptop
+            .dev
+            .replies
+            .insert((chat.clone(), "r1".into()), "so far".into());
+        (p.laptop.dev.frame_blobs).insert("h1".into(), (chat.clone(), "r1".into(), 1));
+        p.laptop
+            .dev
+            .agents_sent
+            .insert((chat.clone(), "agent".into()));
+        assert!(p.laptop.unlink(&hk.to_hex(), p.now).unwrap());
+        let d = &p.laptop.dev;
+        let held = (d.replies.len(), d.frame_blobs.len(), d.agents_sent.len());
+        assert_eq!(
+            held,
+            (0, 0, 0),
+            "replies, frames, offers held for the removed computer"
+        );
+    }
+
+    /// L4 (lane 33's walk: `Hold(Corpus), Remove`): removing a computer revokes every corpus grant to its key, so once
+    /// its unlink has gone it is not let in. The control: granted and still linked, it is let in.
+    #[test]
+    fn a_removed_computer_loses_its_corpus_grant_and_is_not_let_in() {
+        let net = MemNetwork::new();
+        let mut p = paired(&net, None);
+        let hk = p.home.key();
+        let db = sequence_core::corpus::db_path(&p.laptop.dir);
+        let store = || sequence_core::corpus::CorpusStore::open(&db).unwrap();
+        store().set_grant(&hk.to_hex(), &[]).unwrap();
+        p.laptop.sync_links();
+        assert!(p.laptop.allows(&hk), "the control: granted and linked");
+        assert!(p.laptop.unlink(&hk.to_hex(), p.now).unwrap());
+        assert_eq!(
+            store().corpus_grants().unwrap(),
+            vec![],
+            "the grant outlived the removal"
+        );
+        p.until("the removed computer is no longer let in", |p| {
+            !p.laptop.allows(&hk)
+        });
+    }
+
     /// The laptop removes Home while Home is away. Until Home hears it, Home lists the laptop as linked; once it hears,
     /// the laptop leaves Home's linked computers and Home says the link ended there, under the laptop's name, over a
     /// restart too, until Remove here forgets it.
