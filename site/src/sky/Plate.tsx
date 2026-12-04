@@ -137,6 +137,8 @@ function still(): SkyGL | null {
   return shared;
 }
 
+// Under the plate while it draws: white by day, and by night the sky's own darkest stop (12/255 in each channel, the last
+// band of sky.gen's night), not the page's night (the book's, a step lighter): the ground never seams with that band.
 const GROUND: Record<Mode, readonly [number, number, number]> = { day: [1, 1, 1], night: [12 / 255, 12 / 255, 12 / 255] };
 
 interface PlateProps {

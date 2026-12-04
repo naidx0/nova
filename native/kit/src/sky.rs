@@ -11,7 +11,9 @@ pub fn preset(night: bool) -> &'static Preset {
     if night { &NIGHT } else { &DAY }
 }
 
-/// The colour under the plate while it draws (the site's `--plate`): the day's pale blue stop, the night's ground.
+/// The colour under the plate while it draws: the day's pale blue stop (the site's `--plate`, #bfe1ff), and by night the
+/// artwork's own darkest stop, #0c0c0c, as the site's `GROUND` (`site/src/sky/Plate.tsx`). Not the night `--plate`
+/// (`var(--night)`, the book's #121212): the sky's last band is that stop, so a ground of the same colour never seams.
 pub fn ground(night: bool) -> gpui::Hsla {
     let s = if night { NIGHT.stops[4] } else { DAY.stops[3] };
     gpui::Rgba { r: s[1], g: s[2], b: s[3], a: 1. }.into()
@@ -58,9 +60,10 @@ mod tests {
         assert_eq!(differ(&planted, &stops_in(BLEND, "day")), vec![2], "control: a planted change is caught");
     }
 
-    /// The ground under the plate is the site's `--plate`: #bfe1ff by day, the night itself (#0c0c0c) by night.
+    /// The ground under the plate: the site's `--plate` by day (#bfe1ff), and by night the sky's own darkest stop
+    /// (#0c0c0c), the site's `GROUND`, not the book's #121212 night.
     #[test]
-    fn the_ground_is_the_sites_plate() {
+    fn the_ground_is_the_plates_day_and_the_skys_darkest_band_by_night() {
         let rgb = |c: gpui::Hsla| {
             let c = gpui::Rgba::from(c);
             [c.r, c.g, c.b].map(|v| (v * 255.).round() as u8)
