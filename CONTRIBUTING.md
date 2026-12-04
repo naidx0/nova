@@ -47,6 +47,7 @@ is, and each runs the command beside it:
 | changes | Linux | `node scripts/ci-changes.mjs reach <base> <head>`: does the change reach the native app, its macOS-only code, and the desktop tests |
 | lint | Linux | `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings` |
 | scripts | Linux | `node --test 'scripts/*.test.mjs'` (Python with pyyaml and pillow) |
+| more | Linux | `npm ci`, `npm run build` and `node --test` in `site/` (and `site-nova/tests`), `node --test 'tools/poke/*.test.mjs'`, `pytest tools/fidelity/tests`, `node scripts/deps-check.mjs` (cargo-machete, cargo-deny) and `node scripts/formal-check.mjs` (TLA+ and Lean) |
 | rust | Linux, in three parts | `cargo nextest run --workspace --locked` |
 | rust-macos | macOS | the root tests that need a desktop (a browser, the keyring): `cargo nextest run --locked -p seq-shell` with the workflow's `MACOS_TESTS` filter and `SEQUENCE_TEST_OS_KEYRING=1` |
 | macos | macOS | `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run` (builds the app and the tests), `python3 native/tools/bundle_macos_test.py`, then `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace` |
