@@ -83,9 +83,6 @@ Not run on GitHub, each by name:
   Mac.
 - The site's `browser.test.mjs` reads parts of the landing that load late before they arrive on the slower runner. It
   passes on a Mac: `node --test site/tests/browser.test.mjs` after the build.
-- The site's colour test ("every colour in the source is one the book names") is skipped by name: the site's night is
-  still #0c0c0c where the book says #121212, and the app's glass follows the site's CSS, so both move together in a
-  pull request of their own.
 
 The dependency check (`node scripts/deps-check.mjs`: unused crates, advisories) runs in `.github/workflows/deps.yml`,
 which is not required: a new advisory or the advisory database being down is news from outside, not the change's
