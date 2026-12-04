@@ -8,7 +8,7 @@ PATH="$PATH":/opt/homebrew/bin; export PATH
 case "${TMPDIR:-}" in */antigravity-tmp/*) _t="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || true)"; [ -n "$_t" ] && export TMPDIR="$_t" ;; esac
 NOVA_PUSH_REMOTE="$1"; export NOVA_PUSH_REMOTE
 NOVA_PUSH_REFS="$(mktemp "${TMPDIR:-/tmp}/nova-push-refs.XXXXXX")"; export NOVA_PUSH_REFS
-cat > "$NOVA_PUSH_REFS"
+cat > "$NOVA_PUSH_REFS" || { echo "pre-push: could not save the pushed refs, so the push is refused" >&2; rm -f "$NOVA_PUSH_REFS"; exit 1; }
 hk run pre-push --from-hook "$@" < "$NOVA_PUSH_REFS"
 status=$?
 rm -f "$NOVA_PUSH_REFS"

@@ -1783,8 +1783,9 @@ test("pre-push runs only the authorship and public checks: nothing that compiles
   // name for them. Its only early exit is HK=0's, which says so: an exit before hk is how the old copy let pushes through.
   const hookProblems = (text) => [
     ...(HEAVY.test(text) || /slot/.test(text) ? ["the hook builds, tests or queues"] : []),
-    ...(/\nNOVA_PUSH_REMOTE="\$1"; export NOVA_PUSH_REMOTE\nNOVA_PUSH_REFS="\$\(mktemp [^\n]*\)"; export NOVA_PUSH_REFS\ncat > "\$NOVA_PUSH_REFS"\nhk run pre-push --from-hook "\$@" < "\$NOVA_PUSH_REFS"\nstatus=\$\?\nrm -f "\$NOVA_PUSH_REFS"\nexit \$status\n$/.test(text) ? [] : ["the hook does not end by saving the refs and running hk on them"]),
-    ...(text.match(/\bexit\b/g)?.length === 2 && /then echo "[^"]*neither the authorship nor the public check ran" >&2; exit 0; fi/.test(text) ? [] : ["the hook may exit before hk"]),
+    ...(/\nNOVA_PUSH_REMOTE="\$1"; export NOVA_PUSH_REMOTE\nNOVA_PUSH_REFS="\$\(mktemp [^\n]*\)"; export NOVA_PUSH_REFS\ncat > "\$NOVA_PUSH_REFS" \|\| \{ echo "[^"]*refused" >&2; rm -f "\$NOVA_PUSH_REFS"; exit 1; \}\nhk run pre-push --from-hook "\$@" < "\$NOVA_PUSH_REFS"\nstatus=\$\?\nrm -f "\$NOVA_PUSH_REFS"\nexit \$status\n$/.test(text) ? [] : ["the hook does not end by saving the refs and running hk on them"]),
+    // Three exits: HK=0's, a refusal when the refs cannot be saved, and hk's own status.
+    ...(text.match(/\bexit\b/g)?.length === 3 && /then echo "[^"]*neither the authorship nor the public check ran" >&2; exit 0; fi/.test(text) ? [] : ["the hook may exit before hk"]),
   ];
   const hookFile = fs.readFileSync(path.join(root, "scripts", "hooks", "pre-push"), "utf8");
   assert.deepEqual(hookProblems(hookFile), []);

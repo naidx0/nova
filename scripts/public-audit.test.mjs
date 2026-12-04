@@ -390,3 +390,41 @@ test("the guard's skip lists are read whole or not at all: a comment adds nothin
   assert.throws(() => guardStrings(src.replace("[&str; 2]", "[&str; 3]"), "SKIP_DIRS"), /holds 2 strings, not 3/);
   assert.throws(() => guardStrings(src.replace("const SKIP_DIRS", "static SKIP_DIRS"), "SKIP_DIRS"), /no const SKIP_DIRS/);
 });
+
+test("--push takes a key as already public only when the remote holds that same whole credential: a key block's header alone exempts nothing", () => {
+  const r = pushRepo();
+  try {
+    const header = `-----BEGIN ${"PRIVATE"} KEY-----`;
+    const body = () => randomBytes(48).toString("base64");
+    const a = body(), key = plantKey();
+    // The remote's main holds a bare header (as the redaction tests do), a block with body A, and a key inside a longer token.
+    const held = r.commit("held.txt", `${header}\n\n${header}\n${a}\n-----END ${"PRIVATE"} KEY-----\nx${key}x\n`.replace(`x${key}x`, `${key}Z9`));
+    r.git("update-ref", "refs/remotes/origin/main", held);
+    const block = (b) => `${header}\n${b}\n-----END ${"PRIVATE"} KEY-----\n`;
+    let sha = r.commit("new.pem", block(body()));
+    let p = r.push([["refs/heads/main", sha, "refs/heads/main", held]]);
+    assert.equal(p.status, 1, "a new block whose header main holds is refused");
+    assert.match(p.stderr, /private key block in new\.pem, commit [0-9a-f]{8}, line 1/);
+    r.git("reset", "-q", "--hard", held);
+    sha = r.commit("moved.pem", block(a));
+    assert.equal(r.push([["refs/heads/main", sha, "refs/heads/main", held]]).status, 0, "body A, moved, is already public");
+    r.git("reset", "-q", "--hard", held);
+    sha = r.commit("k.txt", `const K = "${key}";\n`);
+    assert.equal(r.push([["refs/heads/main", sha, "refs/heads/main", held]]).status, 1, "a key main holds only inside a longer token is new");
+  } finally { rmSync(r.dir, { recursive: true, force: true }); }
+});
+
+test("--push refuses what it does not read: no ref lines, a ref to a blob or a tree, a tag of a tag", () => {
+  const r = pushRepo();
+  try {
+    const sha = r.commit("c.txt", "fine\n");
+    assert.match(r.push([]).stderr, /could not read the pushed commits.*no pushed ref lines/s);
+    const blob = r.git("rev-parse", `${sha}:c.txt`), tree = r.git("rev-parse", `${sha}^{tree}`);
+    assert.match(r.push([["refs/heads/b", blob, "refs/heads/b", ZERO]]).stderr, /points at a blob/);
+    assert.match(r.push([["refs/heads/t", tree, "refs/heads/t", ZERO]]).stderr, /points at a tree/);
+    r.git("tag", "-a", "-m", "inner", "in1", sha);
+    r.git("tag", "-a", "-m", "outer", "out1", "in1");
+    assert.match(r.push([["refs/tags/out1", r.git("rev-parse", "out1"), "refs/tags/out1", ZERO]]).stderr, /tag of something other than a commit/);
+    assert.equal(r.push([["refs/tags/in1", r.git("rev-parse", "in1"), "refs/tags/in1", ZERO]]).status, 0, "control: a tag of a commit is read and passes");
+  } finally { rmSync(r.dir, { recursive: true, force: true }); }
+});

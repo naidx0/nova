@@ -22,14 +22,22 @@ export function pushPlan({ env = process.env, cwd = process.cwd(), read = (f) =>
     ? read(env.NOVA_PUSH_REFS).split(/\r?\n/).filter(Boolean).map((l) => l.split(" "))
     : [["HEAD", git("rev-parse", "HEAD").stdout.trim(), "", ""]];
   for (const l of lines) if (l.length !== 4 || !/^[0-9a-f]{40,64}$/.test(l[1]) || (l[3] && !/^[0-9a-f]{40,64}$/.test(l[3]))) throw new Error(`a pushed ref line git did not write: ${l.join(" ")}`);
+  if (!lines.length) throw new Error("the hook saved no pushed ref lines");
   const tips = lines.map((l) => l[1]).filter((s) => !ZERO.test(s));
   if (!tips.length) return null;
+  // What is read is a commit, or a tag of a commit (its message too); anything else (a blob, a tree, a tag of a tag) is
+  // not read, so it is refused.
+  const type = (sha) => { const r = git("cat-file", "-t", sha); if (r.status !== 0) throw new Error(`git cat-file -t ${sha}: ${r.stderr.trim()}`); return r.stdout.trim(); };
+  for (const t of tips) {
+    const kind = type(t);
+    if (kind !== "commit" && !(kind === "tag" && /^type commit$/m.test(git("cat-file", "tag", t).stdout))) throw new Error(`a pushed ref points at a ${kind === "tag" ? "tag of something other than a commit" : kind}, which this does not read`);
+  }
   // Only what the pushed remote holds is public: its tracking refs when it is a named remote (a push by URL has none),
   // and each ref's old value on it. Another remote (a private mirror) proves nothing.
   const remote = env.NOVA_PUSH_REMOTE ?? (env.NOVA_PUSH_REFS ? "" : "origin");
   const named = remote !== "" && git("remote").stdout.split("\n").includes(remote);
   const old = lines.map((l) => l[3]).filter((s) => s && !ZERO.test(s) && has(s));
   const main = named ? ["HEAD", "main"].map((b) => git("rev-parse", "-q", "--verify", `refs/remotes/${remote}/${b}^{commit}`).stdout.trim()).find(Boolean) : "";
-  const tags = tips.filter((s) => git("cat-file", "-t", s).stdout.trim() === "tag");
+  const tags = tips.filter((s) => type(s) === "tag");
   return { revs: [...tips, "--not", ...(named ? [`--remotes=${remote}`] : []), ...old], tags, held: [...new Set([...(main ? [main] : []), ...old])] };
 }

@@ -124,9 +124,18 @@ export function audit(repo) {
 return { files: files.length, ...found };
 }
 
-/** The real keys in lines[i]: every match of every shape that does not read as a fixture, as { kind, key }. */
+/** A private key block's body, what identifies it: the first base64 line of 40 or more characters after its header,
+ *  escaped on the header's own line (a key in a JSON string) or on one of the lines below (past an encrypted block's
+ *  headers). A header alone is not a key; "" when no body is found. */
+const pemBody = (lines, i) => {
+  const escaped = /PRIVATE KEY( BLOCK)?-----(?:\\r)?\\n([A-Za-z0-9+/=]{40,})/.exec(lines[i]);
+  if (escaped) return escaped[2];
+  return lines.slice(i + 1, i + 6).map((l) => l.trim()).find((l) => /^[A-Za-z0-9+/=]{40,}$/.test(l)) ?? "";
+};
+/** The real keys in lines[i]: every match of every shape that does not read as a fixture, as { kind, key }; a key
+ *  block's `key` is its body. */
 const keysIn = (lines, i) => SECRETS.flatMap(([kind, re]) => [...lines[i].matchAll(new RegExp(re.source, "g"))]
-  .filter((m) => !(kind === "private key block" ? isFakePem(lines, i) : isFakeKey(m[0]))).map((m) => ({ kind, key: m[0] })));
+  .filter((m) => !(kind === "private key block" ? isFakePem(lines, i) : isFakeKey(m[0]))).map((m) => ({ kind, key: kind === "private key block" ? pemBody(lines, i) : m[0] })));
 
 /** What a push (`plan`, from scripts/push-refs.mjs) would make public that must not be: one sentence per finding. A
  *  finding names the commit or tag, the file and the line, and never what the line holds. */
@@ -138,7 +147,17 @@ export function exposed(repo, plan) {
   };
   // A key the pushed remote already holds (a test fixture the shapes take for real) is public already: not new. The key
   // goes to git on stdin, never on a command line.
-  const known = (key) => plan.held.length > 0 && spawnSync("git", ["-C", repo, "grep", "-q", "-F", "-f", "-", ...plan.held], { input: `${key}\n`, windowsHide: true }).status === 0;
+  // Only the same whole credential counts: a held line holding the key with no key character either side. A key block
+  // with no body found is never known.
+  const known = (key) => {
+    if (!key || plan.held.length === 0) return false;
+    const r = spawnSync("git", ["-C", repo, "grep", "-h", "-F", "-f", "-", ...plan.held], { input: `${key}\n`, encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true });
+    const edge = /[A-Za-z0-9_+/=-]/;
+    return r.status === 0 && r.stdout.split("\n").some((l) => {
+      for (let at = l.indexOf(key); at !== -1; at = l.indexOf(key, at + 1)) if (!edge.test(l[at - 1] ?? "") && !edge.test(l[at + key.length] ?? "")) return true;
+      return false;
+    });
+  };
   const out = [];
   /** `lines` are [{ n, text }]; names are read unless the file is one no_person leaves unread. */
   const check = (lines, where, names = true) => {
