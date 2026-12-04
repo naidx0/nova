@@ -4191,7 +4191,7 @@ fn exact_rule(tool: &str, input: &Value, root: Option<&std::path::Path>) -> Opti
 pub const ONCE_REMOTE: &str = "Asked for from another computer: a yes covers this call only.";
 pub const ONCE_SECRET: &str =
     "Nova never keeps a yes to read a sign-in or key: a yes covers this read only.";
-pub const ONCE_CAPPED: &str = "This workspace asks every time: a yes covers this call only.";
+pub const ONCE_CAPPED: &str = "This workspace never keeps a yes: a yes covers this call only.";
 pub const ONCE_WORD: &str = "This Pilot asks before this every time: a yes covers this call only.";
 pub const ONCE_RULE: &str =
     "This workspace asks before this every time: a yes covers this call only.";

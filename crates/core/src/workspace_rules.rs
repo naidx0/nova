@@ -319,6 +319,25 @@ mod tests {
         assert_eq!(crate::refusal::check(UNREADABLE), Ok(()));
     }
 
+    /// A thread whose workspace is NULL is in no workspace, not one that cannot be read: it starts any agent and pins
+    /// nothing. Control: a thread row that cannot be found reads the same.
+    #[test]
+    fn a_thread_with_no_workspace_is_in_none_not_unreadable() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("Tidy up", "claude", None).unwrap();
+        s.conn
+            .execute("UPDATE threads SET workspace=NULL WHERE id=?1", [t])
+            .unwrap();
+        for thread in [t, 9999] {
+            assert!(s.thread_workspace(thread).unwrap().is_none(), "{thread}");
+            assert_eq!(agent_barred(&s, thread, "claude"), None);
+            let (hub, _rx) = ApprovalHub::new(Mode::Skip);
+            hub.set_run_mode("r", Mode::Skip);
+            assert_eq!(pin_workspace(&hub, &s, thread, "r"), None);
+            assert_eq!(hub.run_mode("r"), Mode::Skip, "{thread}");
+        }
+    }
+
     /// A known kind with an answer this build does not know (a newer build's word) asks: it never falls back to the mode.
     #[test]
     fn a_known_kind_with_an_unknown_answer_asks() {
@@ -881,10 +900,15 @@ mod tests {
         }
 
         /// A saved "Always allow" answers nothing the workspace's own mode asks about: in a workspace on Auto, or one
-        /// that cannot be read, a command and a connector write that a rule answers elsewhere ask. Control: the same
-        /// rules answer the same calls in a run on Auto in no workspace.
+        /// that cannot be read, a command and a connector write that a rule answers elsewhere ask, and the card says its
+        /// yes covers that call only. Control: the same rules answer the same calls in a run on Auto in a workspace with
+        /// no mode of its own.
         #[tokio::test]
         async fn a_saved_always_allow_answers_nothing_the_workspaces_mode_asks() {
+            assert_eq!(
+                crate::approval::ONCE_CAPPED,
+                "This workspace never keeps a yes: a yes covers this call only."
+            );
             let (hub, mut rx) = ApprovalHub::new(Mode::Skip);
             let calls = [
                 ("Bash", json!({ "command": "git fetch" })),
@@ -902,19 +926,42 @@ mod tests {
             };
             let mut n = 0;
             for (main, access, asks) in [
-                (Mode::Auto, None, false),
-                (Mode::Skip, Some(auto), true),
-                (Mode::Skip, Some(WorkspaceAccess::closed()), true),
+                (Mode::Auto, WorkspaceAccess::default(), false),
+                (Mode::Skip, auto, true),
+                (Mode::Skip, WorkspaceAccess::closed(), true),
             ] {
                 for (tool, input) in &calls {
                     n += 1;
                     let run = format!("a{n}");
                     hub.set_run_mode(&run, main);
-                    if let Some(a) = &access {
-                        hub.set_run_workspace_access(&run, a);
+                    hub.set_run_workspace_access(&run, &access);
+                    let (h, r, t, i) = (hub.clone(), run.clone(), tool.to_string(), input.clone());
+                    let mut call = tokio::spawn(async move { h.request(&r, &t, i).await });
+                    let case = format!("{main:?} {:?} {input}", access.cap);
+                    let card = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                        tokio::select! {
+                            d = &mut call => Err(d.unwrap()),
+                            q = rx.recv() => Ok(q.unwrap()),
+                        }
+                    })
+                    .await
+                    .expect("the call ends or asks");
+                    match card {
+                        Ok(q) => {
+                            assert!(asks, "asked: {case}");
+                            assert_eq!(
+                                hub.always_terms(&q.id).and_then(|t| t.once),
+                                Some(crate::approval::ONCE_CAPPED),
+                                "{case}"
+                            );
+                            hub.respond(&q.id, Decision::Deny);
+                            assert!(!call.await.unwrap().allowed(), "{case}");
+                        }
+                        Err(d) => {
+                            assert!(!asks, "ran unasked: {case}");
+                            assert!(d.allowed(), "{case}");
+                        }
                     }
-                    let ran = ran_call(&hub, &mut rx, &run, tool, input.clone()).await;
-                    assert_eq!(ran, !asks, "{main:?} {access:?} {input}");
                 }
             }
         }

@@ -65,8 +65,8 @@ New Pilots start at full autonomy (**Full access**). How much a Pilot asks you c
 - **Always allow** on a card means that call is never asked again, after a restart too, for the Pilot that asked or,
   if you pick **Every Pilot** on the card, for every Pilot and agent, new ones included. You can see and remove what
   you allowed in **Settings > Security** under **Always allowed**; a card that says a yes covers that call only (a
-  request from another computer, a read of a key or saved login, a team workspace that asks every time) offers no
-  Always allow.
+  request from another computer, a read of a key or saved login, a workspace whose mode or limits are below Full
+  access) offers no Always allow.
 
 A Pilot on Full access has no guardrails: the words under **Always ask before** on a Pilot and the actions under **Ask
 before** do not apply to it and are not shown for it, and what you saved there applies again once it leaves Full

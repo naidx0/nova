@@ -442,14 +442,16 @@ impl Store {
     }
 
     /// The workspace the thread lives in (`threads.workspace`; the insert trigger keeps it): the key the run path
-    /// reads its admin policy under.
+    /// reads its admin policy under. `None` for a thread in no workspace (NULL) and for no such thread; only a failed
+    /// read is an error.
     pub fn thread_workspace(&self, thread: i64) -> R<Option<String>> {
         Ok(self
             .conn
             .query_row("SELECT workspace FROM threads WHERE id=?1", [thread], |r| {
-                r.get(0)
+                r.get::<_, Option<String>>(0)
             })
-            .optional()?)
+            .optional()?
+            .flatten())
     }
 
     /// Every thread's workspace (`threads.workspace`), by thread id: the sidebar lists a thread with no project only in
