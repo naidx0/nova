@@ -718,6 +718,67 @@ mod tests {
             }
         }
 
+        /// A helper holds an Ask rule exactly where its lead does: it inherits the lead's seat, mode, Pilot words, being on
+        /// its own and workspace rules ([`ApprovalHub::inherit_run`]), so a Codex helper starts on the same policy as a
+        /// Codex lead would. Over Full access and Auto, attended and held, on its own or not, with and without words and a
+        /// rule. Control: the answers are not all the same (a Full access lead with words only holds none; on Auto it
+        /// holds them).
+        #[test]
+        fn a_helper_holds_an_ask_rule_exactly_where_its_lead_does() {
+            let (hub, _rx) = ApprovalHub::new(Mode::Skip);
+            let rule = WorkspaceAccess {
+                ask: vec!["delete".into()],
+                ..Default::default()
+            };
+            let mut seen = std::collections::HashSet::new();
+            let mut n = 0;
+            for mode in [Mode::Skip, Mode::Auto] {
+                for held in [false, true] {
+                    for own in [false, true] {
+                        for words in [false, true] {
+                            for ruled in [false, true] {
+                                n += 1;
+                                let (lead, child) = (format!("lead-{n}"), format!("child-{n}"));
+                                if held {
+                                    hub.set_run_held_with_mode(&lead, 60_000, mode);
+                                } else {
+                                    hub.set_run_mode(&lead, mode);
+                                }
+                                if own {
+                                    hub.set_run_on_its_own(&lead);
+                                }
+                                if words {
+                                    hub.set_run_pilot(&lead, false, &["delete".to_string()]);
+                                }
+                                if ruled {
+                                    hub.set_run_workspace_access(&lead, &rule);
+                                }
+                                hub.inherit_run(&lead, &child);
+                                let want = hub.run_holds_ask_rules(&lead);
+                                assert_eq!(
+                                    hub.run_holds_ask_rules(&child),
+                                    want,
+                                    "{mode:?} held {held} own {own} words {words} rule {ruled}"
+                                );
+                                seen.insert(want);
+                            }
+                        }
+                    }
+                }
+            }
+            assert_eq!(seen.len(), 2, "control: both answers occur");
+            let words = |mode: Mode| {
+                let r = format!("words-{mode:?}");
+                hub.set_run_mode(&r, mode);
+                hub.set_run_pilot(&r, false, &["delete".to_string()]);
+                hub.run_holds_ask_rules(&r)
+            };
+            assert!(
+                !words(Mode::Skip) && words(Mode::Auto),
+                "words hold outside full autonomy"
+            );
+        }
+
         /// An Allowed install never runs a script of this project, which the agent can edit in the same run. Every JS
         /// manager runs some on an install: a bare one or `ci` runs all of them; a named one runs npm's `dependencies` hooks
         /// when the tree changes, pnpm's `pnpm:devPreinstall`, and yarn's and bun's install scripts. So each asks unless it
