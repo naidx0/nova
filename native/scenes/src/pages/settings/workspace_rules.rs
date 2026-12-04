@@ -362,12 +362,13 @@ mod tests {
             assert_eq!(vcx.update(|_, cx| rules_say_now("harbor", cx)), say, "{stage}");
             assert_eq!(vcx.update(|_, cx| rule_now("harbor", "email", cx)), (ASK_WORD, vec![]), "{stage}: email");
             assert_eq!(vcx.update(|_, cx| rule_now("harbor", "install", cx)), install, "{stage}: install");
-            // At the minimum window and beside the list, the sentence wraps and every row's answer stays in the pane.
+            // At the minimum window and beside the list, every row's answer stays in the pane (the sentence's wrap is the
+            // shots' to show: a line that does not wrap still reports its parent's width).
             for w in [720., 1404.] {
                 vcx.simulate_resize(gpui::size(gpui::px(w), gpui::px(1500.)));
                 vcx.run_until_parked();
                 let pane = vcx.debug_bounds("ws-detail").expect("the detail pane");
-                for sel in ["ws-rules-say", "ws-rule-email-pick", "ws-rule-install-pick"] {
+                for sel in ["ws-rule-email-pick", "ws-rule-install-pick"] {
                     let b = vcx.debug_bounds(sel).unwrap_or_else(|| panic!("{stage} w={w}: {sel} drawn"));
                     assert!(b.left() >= pane.left() && b.right() <= pane.right(), "{stage} w={w}: {sel} {b:?} runs past {pane:?}");
                 }
