@@ -1617,7 +1617,12 @@ pub fn default_model(
 /// Settings' default model as `(provider, model)`: thread `thread`'s workspace's when it sets one, else Main's.
 pub fn settings_model(s: &Store, thread: Option<i64>) -> Option<(String, MemberModel)> {
     let workspace = thread.and_then(|t| s.thread_workspace(t).ok().flatten());
-    let app = (s.app_settings(workspace.as_deref()))
+    settings_model_in(s, workspace.as_deref())
+}
+
+/// Settings' default model as `(provider, model)`: `workspace`'s when it sets one, else Main's.
+pub fn settings_model_in(s: &Store, workspace: Option<&str>) -> Option<(String, MemberModel)> {
+    let app = (s.app_settings(workspace))
         .or_else(|_| s.app_settings(None))
         .ok()?;
     let d = &app.values["default_model"];

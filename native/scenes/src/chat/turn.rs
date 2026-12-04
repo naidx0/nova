@@ -728,7 +728,7 @@ impl ThreadView {
     /// Runs the group turn, unless a plain agent it calls on has no model yet: one the message names ("use Opus 5.5
     /// medium") or Settings' default is kept for it; else a small card asks, and the turn waits for its Start.
     fn run_or_hold(&mut self, api: Arc<Api>, id: i64, g: GroupTurn, prompt: String, text: String, cx: &mut Context<Self>) {
-        let card = self.asks_model().then(|| missing_model(&api, &g, &text)).flatten();
+        let card = self.asks_model().then(|| missing_model(&api, id, &g, &text)).flatten();
         self.hold_or_run(card, api, id, g, prompt, text, cx)
     }
 
@@ -805,7 +805,7 @@ impl ThreadView {
         let (ask, store) = (self.asks_model(), api.clone());
         let work = cx.background_executor().spawn(async move {
             let kept = store.store.lock().map_err(|e| e.to_string()).and_then(|s| s.set_member_model(&held.turn.chat, &c.member, &pick).map_err(|e| e.to_string()));
-            let next = if kept.is_ok() && ask { missing_model(&store, &held.turn, &held.text) } else { None };
+            let next = if kept.is_ok() && ask { missing_model(&store, held.thread, &held.turn, &held.text) } else { None };
             (kept, next, held, c)
         });
         cx.spawn(async move |this, cx| {
@@ -2114,14 +2114,15 @@ impl ThreadView {
 
 /// The first plain agent `g` calls on that has no model in its chat, as the card asking one; on the way, every member it
 /// calls gets the model the default-model order picks (`default_model`) kept in the store: one `text` names, a Pilot's
-/// own, Settings' default for its agent. No label shows a room member's model before the send, so a plain agent with
+/// own, Settings' default for its agent (thread `thread`'s workspace's, else Main's). `text` is the sender's own words
+/// only, never the room's history or a reply's quote. No label shows a room member's model before the send, so a plain agent with
 /// none of these gets the card; a Pilot starts on its agent's first model (it knows what it runs on). It takes the store,
 /// so Start runs it off the UI thread.
-fn missing_model(api: &Api, g: &GroupTurn, text: &str) -> Option<ModelPick> {
+fn missing_model(api: &Api, thread: i64, g: &GroupTurn, text: &str) -> Option<ModelPick> {
     use nova_data::sequence_core::groupchat::{default_model, settings_model, ModelAsk, Pinned};
     let s = api.store.lock().ok()?;
     let reg = Api::list_models();
-    let settings = settings_model(&s, None);
+    let settings = settings_model(&s, Some(thread));
     let pick = |agent: &str, own: Option<MemberModel>| {
         let pinned = named_model(agent, text).map_or(Pinned::None, Pinned::Model);
         let ask = ModelAsk { agent: Some(agent), pinned, pilot: own, settings: settings.clone(), kept: None, added: &[], shown: false };
@@ -3556,13 +3557,13 @@ mod tests {
             GroupTurn { chat: chat.clone(), from: "me".into(), marks: vec![], callees, plain, pilots, note: None }
         };
         let codex = || vec![("codex".to_string(), "Codex".to_string(), "codex".to_string())];
-        assert!(missing_model(&api, &turn(codex(), vec![]), "hi").is_some(), "a router cell is no default: the card asks");
+        assert!(missing_model(&api, id, &turn(codex(), vec![]), "hi").is_some(), "a router cell is no default: the card asks");
         let ada = vec![("ada".to_string(), "Ada".to_string(), "claude".to_string(), Some("haiku".to_string()), None)];
-        assert!(missing_model(&api, &turn(vec![], ada), "use Sonnet please").is_none());
+        assert!(missing_model(&api, id, &turn(vec![], ada), "use Sonnet please").is_none());
         let kept = |m: &str| api.store.lock().unwrap().member_model(&chat, m).map(|m| m.model);
         assert_eq!(kept("ada").as_deref(), Some("sonnet"), "the model named before the Pilot's own");
         api.store.lock().unwrap().app_settings_set(None, &serde_json::json!({ "default_model": { "provider": "codex", "model": "gpt-6-luna" } })).unwrap();
-        assert!(missing_model(&api, &turn(codex(), vec![]), "hi").is_none());
+        assert!(missing_model(&api, id, &turn(codex(), vec![]), "hi").is_none());
         assert_eq!(kept("codex").as_deref(), Some("gpt-6-luna"), "control: Settings' default for its agent");
     }
 

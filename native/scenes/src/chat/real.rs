@@ -2320,18 +2320,19 @@ pub fn new_thread_model(api: &Api) -> Option<(String, String)> {
 }
 
 /// The agent, model and level a new thread starts on, from the default-model order (`default_model`): the default set
-/// in Settings, then the pick kept in New, each while an added provider lists it, then the first added provider's first
+/// in Settings for the workspace New opens in (where a thread made from it lands), then the pick kept in New, each while an added provider lists it, then the first added provider's first
 /// listed model. The kept pick's level goes with the model it was kept for; any other start has none (the box then runs
 /// the model's recommended one).
 fn new_thread_choice(api: &Api) -> Option<(String, String, Option<String>)> {
-    use nova_data::sequence_core::groupchat::{default_model, settings_model, MemberModel, ModelAsk, Pinned};
+    use nova_data::sequence_core::groupchat::{default_model, settings_model_in, MemberModel, ModelAsk, Pinned};
     let reg = Api::list_models();
     // Only a provider the person added, never one the registry happens to list first. With none
     // added there is no model to start on (`None`): the box says the way on and a send starts nothing.
     let added: Vec<String> = api.accounts_list().unwrap_or_default().into_iter().filter(|p| !p.accounts.is_empty()).map(|p| p.provider).collect();
     let kept = ui_read(api, |s| s.kv(NEW_MODEL_KEY).ok().flatten());
     let kept = kept.and_then(|v| v.split_once('/').map(|(a, m)| (a.to_string(), MemberModel { model: m.to_string(), effort: None })));
-    let settings = ui_read(api, |s| settings_model(s, None));
+    let workspace = crate::pages::foundations::workspace::current_id(api);
+    let settings = ui_read(api, |s| settings_model_in(s, workspace.as_deref()));
     let ask = ModelAsk { agent: None, pinned: Pinned::None, pilot: None, settings, kept: kept.clone(), added: &added, shown: true };
     let (a, m) = default_model(&ask, &reg)?;
     let level = ui_read(api, |s| s.kv(NEW_EFFORT_KEY).ok().flatten());
