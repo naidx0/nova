@@ -993,6 +993,34 @@ fn a_run_on_a_model_with_no_price_is_reported_unpriced_never_as_zero_dollars() {
     assert!(!md.contains("$0.0000"), "{md}");
 }
 
+/// Waits for the brief `child` to record its turn as running: the event, read from the store. A brief that exits first
+/// fails the wait at once with what it said on stderr (`said`); 10 s, where a turn starts in under half a second, only
+/// a hang reaches, and that brief is stopped before the wait fails with what it said.
+#[cfg(unix)]
+fn turn_runs(db: &Path, child: &mut std::process::Child, said: &Path) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let running = Store::open(db)
+            .ok()
+            .and_then(|s| s.threads().ok())
+            .is_some_and(|t| t.iter().any(|t| t.status == "running"));
+        if running {
+            return;
+        }
+        if let Some(exit) = child.try_wait().unwrap() {
+            let said = std::fs::read_to_string(said).unwrap_or_default();
+            panic!("the brief ended ({exit}) before its turn started: {said}");
+        }
+        if std::time::Instant::now() >= end {
+            let _ = child.kill();
+            let _ = child.wait();
+            let said = std::fs::read_to_string(said).unwrap_or_default();
+            panic!("the brief's turn did not start within 10 s (the brief is stopped): {said}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
 /// Nov 20: `timeout` killed a Devin brief and its thread stayed "running" for good, so the app showed a run that would
 /// never end. A brief told to stop (SIGTERM, as `timeout` and supervisors send; Ctrl-C) stops its turn, settles the
 /// thread as ended and still writes its report.
@@ -1014,19 +1042,12 @@ fn a_brief_told_to_stop_settles_its_thread_and_writes_its_report() {
         .args(["--agent", "gemini", "--program", &exe("fake-acp")])
         .args(["--report", report.to_str().unwrap()])
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(std::fs::File::create(d.0.join("brief.err")).unwrap())
         .spawn()
         .unwrap();
     // The turn is running (the fake holds it until cancelled).
     let db = d.0.join("seq.db");
-    let running = (0..100).any(|_| {
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        Store::open(&db)
-            .ok()
-            .and_then(|s| s.threads().ok())
-            .is_some_and(|t| t.iter().any(|t| t.status == "running"))
-    });
-    assert!(running, "the brief's turn started");
+    turn_runs(&db, &mut child, &d.0.join("brief.err"));
     let mut kill = Command::new("kill");
     hide_console(&mut kill);
     let killed = kill
@@ -1074,15 +1095,12 @@ fn the_next_brief_settles_a_brief_killed_outright() {
             .stderr(std::process::Stdio::null());
         cmd
     };
-    let mut first = run("# Goal\nhold until told.\n", "first").spawn().unwrap();
-    let running = (0..100).any(|_| {
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        Store::open(&db)
-            .ok()
-            .and_then(|s| s.threads().ok())
-            .is_some_and(|t| t.iter().any(|t| t.status == "running"))
-    });
-    assert!(running, "the first brief's turn started");
+    let said = d.0.join("first.err");
+    let mut first = run("# Goal\nhold until told.\n", "first")
+        .stderr(std::fs::File::create(&said).unwrap())
+        .spawn()
+        .unwrap();
+    turn_runs(&db, &mut first, &said);
     first.kill().unwrap();
     first.wait().unwrap();
     let left = Store::open(&db).unwrap().threads().unwrap();

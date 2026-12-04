@@ -410,7 +410,20 @@ pub fn dialog(id: &'static str, title: impl Into<SharedString>, sub: Option<Shar
         .child(nova_kit::controls::dialog::head(id, title, sub, cx))
         .child(div().pt(u(nova_kit::controls::dialog::GAP)).child(stepper))
         // On a window too short for the dialog (its caller caps the height) only the body gives way and scrolls.
-        .child(div().id(SharedString::from(format!("{id}-body"))).min_h_0().overflow_y_scroll().mt(u(sp_8)).pt(u(sp_8)).border_t(hair(1.)).border_color(t.hairline).child(div().relative().top(u((1.0 - body_in) * STEP_RISE)).opacity(body_in).debug_selector(|| "step-body".into()).child(body)))
+        // Named with an end mark (as `sidebar-scroll`), so a measure cuts what scrolls under the foot to what shows.
+        .child(
+            div()
+                .id(SharedString::from(format!("{id}-body")))
+                .debug_selector(|| "dialog-scroll".into())
+                .min_h_0()
+                .overflow_y_scroll()
+                .mt(u(sp_8))
+                .pt(u(sp_8))
+                .border_t(hair(1.))
+                .border_color(t.hairline)
+                .child(div().relative().top(u((1.0 - body_in) * STEP_RISE)).opacity(body_in).debug_selector(|| "step-body".into()).child(body))
+                .child(div().absolute().debug_selector(|| "dialog-scroll-end".into())),
+        )
         .child(foot)
         .child(nova_kit::controls::dialog::close(close))
 }

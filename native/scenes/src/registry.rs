@@ -2525,6 +2525,65 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
+    // Export team and Import team (docs/TEAM-FILE.md): the page at the narrowest window, the review sheet on a team of
+    // three (a rename, a default model, a left-out tool) and a refused file's sentence, at both widths.
+    Scene {
+        id: "605m",
+        name: "settings-pilots-min-window",
+        route: || Route::SettingsPage("pilots".into()),
+        width: 720.0,
+        height: WINDOW_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
+    Scene {
+        id: "605t",
+        name: "settings-pilots-team-import",
+        route: || {
+            crate::pages::settings::team_file::stage_sheet();
+            Route::SettingsPage("pilots".into())
+        },
+        width: WINDOW_W,
+        height: WINDOW_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
+    Scene {
+        id: "605tm",
+        name: "settings-pilots-team-import-min-window",
+        route: || {
+            crate::pages::settings::team_file::stage_sheet();
+            Route::SettingsPage("pilots".into())
+        },
+        width: 720.0,
+        height: WINDOW_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
+    Scene {
+        id: "605r",
+        name: "settings-pilots-team-refused",
+        route: || {
+            crate::pages::settings::team_file::stage_refused();
+            Route::SettingsPage("pilots".into())
+        },
+        width: WINDOW_W,
+        height: WINDOW_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
+    Scene {
+        id: "605rm",
+        name: "settings-pilots-team-refused-min-window",
+        route: || {
+            crate::pages::settings::team_file::stage_refused();
+            Route::SettingsPage("pilots".into())
+        },
+        width: 720.0,
+        height: WINDOW_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
     Scene {
         id: "605b",
         name: "settings-pilot-mark",

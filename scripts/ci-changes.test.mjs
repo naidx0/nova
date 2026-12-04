@@ -126,10 +126,10 @@ test("the command: a docs-only change skips both jobs, a change to a linked crat
       const p = cli(r.dir, args, { GITHUB_OUTPUT: out });
       assert.equal(p.status, 0, p.stderr);
       const text = fs.readFileSync(out, "utf8");
-      const m = /^native=(true|false)\nmacos=(true|false)\ndesktop=(true|false)\n$/.exec(text);
+      const m = /^native=(true|false)\ndesktop=(true|false)\n$/.exec(text);
       assert.ok(m, `one line for each answer: ${text}`);
       for (const line of text.trim().split("\n")) assert.ok(p.stdout.includes(`${line} (`), "the log says the same, and why");
-      return { native: m[1] === "true", macos: m[2] === "true", desktop: m[3] === "true", log: p.stdout };
+      return { native: m[1] === "true", desktop: m[2] === "true", log: p.stdout };
     };
     const answers = (args) => { const s = say(args); return [s.native, s.desktop]; };
     const docs = commit("docs/guide.md");
@@ -144,8 +144,8 @@ test("the command: a docs-only change skips both jobs, a change to a linked crat
     assert.match(hit.log, /native=true \(1 of 1 changed files reach it: crates\/b\/Cargo\.toml\)/);
     assert.deepEqual(answers(["reach", linked, linked]), [false, false], "nothing changed");
     // Doubt: no pull request to compare, a base git does not have, a manifest cargo cannot read.
-    assert.match(say(["reach"]).log, /^native=true \(not a pull request: the job runs\)\nmacos=true \(not a pull request: the job runs\)\ndesktop=true \(not a pull request/);
-    assert.match(say(["reach", "0".repeat(40), linked]).log, /^native=true \(could not tell .*\nmacos=true \(could not tell .*\ndesktop=true \(could not tell/);
+    assert.match(say(["reach"]).log, /^native=true \(not a pull request: the job runs\)\ndesktop=true \(not a pull request/);
+    assert.match(say(["reach", "0".repeat(40), linked]).log, /^native=true \(could not tell .*\ndesktop=true \(could not tell/);
     r.write("native/Cargo.toml", "not toml [");
     const broken = say(["reach", base, docs]);
     assert.match(broken.log, /^native=true \(could not tell/, "the job whose crates cannot be read runs");
@@ -155,7 +155,7 @@ test("the command: a docs-only change skips both jobs, a change to a linked crat
   } finally { fs.rmSync(r.dir, { recursive: true, force: true }); }
 });
 
-test("macOS runs only for macOS-only code: a cfg naming macOS, a module declared under one, the build's own files, the macOS tests' modules", () => {
+test("macOS-only code (what the desktop tests take, and the app's macOS-only part): a cfg naming macOS, a module declared under one, the build's own files, the macOS tests' modules", () => {
   const r = repo();
   try {
     const base = r.git("rev-parse", "HEAD");
@@ -165,7 +165,12 @@ test("macOS runs only for macOS-only code: a cfg naming macOS, a module declared
       fs.writeFileSync(out, "");
       const p = cli(r.dir, ["reach", a, b], { GITHUB_OUTPUT: out });
       assert.equal(p.status, 0, p.stderr);
-      return Object.fromEntries(fs.readFileSync(out, "utf8").trim().split("\n").map((l) => l.split("=")).map(([k, v]) => [k, v === "true"]));
+      const said = Object.fromEntries(fs.readFileSync(out, "utf8").trim().split("\n").map((l) => l.split("=")).map(([k, v]) => [k, v === "true"]));
+      // The app's macOS-only part, by the same rules: no job reads it as an answer any more (the macOS app job runs on
+      // every native change), but the desktop answer is made by these rules, so they stay checked on the app's tree too.
+      const changed = r.git("diff", "--name-only", a, b).split("\n").filter(Boolean);
+      const macos = macosOnly(r.dir, { ...TARGETS.native, mac: true }, touching(inputs(r.dir, TARGETS.native), changed), { base: a, head: b }).length > 0;
+      return { native: said.native, macos, desktop: said.desktop };
     };
     const cases = [
       // [file, a new text, native, macos, desktop, why]
@@ -239,11 +244,11 @@ test("this repository: the app links the core and the shell crates and reads the
   for (const f of ["README.md", "CONTRIBUTING.md", "docs/USING.md", "docs/CODEMAP.md", "scripts/ci-changes.test.mjs", "crates/seq-guards/src/lib.rs", "crates/daemon/src/main.rs", "Cargo.lock"]) assert.ok(!reach(native, f), `${f} does not reach the native app`);
   for (const f of ["crates/seq-shell/src/browser.rs", "crates/core/src/approval.rs", "Cargo.lock", "Cargo.toml", ".config/nextest.toml", ".github/workflows/ci.yml", "tests/fixtures/fake-bins/fake-claude"]) assert.ok(reach(desktop, f), `${f} reaches the desktop tests`);
   for (const f of ["native/kit/src/lib.rs", "native/scenes/src/chat/view.rs", "native/Cargo.lock", "README.md", "docs/USING.md", "crates/seq-guards/src/lib.rs", "crates/daemon/src/main.rs", "site/index.html"]) assert.ok(!reach(desktop, f), `${f} does not reach the desktop tests`);
-  // Of what reaches them, the macOS jobs take only the macOS-only part.
+  // Of what reaches them, the macOS-only part by macosOnly's rules (the desktop job's answer; on the app's tree too).
   const mac = (target, files) => macosOnly(ROOT, target, files, { base: "HEAD", head: "HEAD" });
   const nativeMac = ["native/scenes/src/computers.rs", "native/Cargo.lock", "native/Cargo.toml", "native/app/build.rs", "native/vendor/gpui-pre-macos/src/lib.rs", "native/tools/bundle_macos_test.py", ".github/workflows/ci.yml"];
   const nativeNot = ["native/scenes/src/chat/view.rs", "native/kit/src/lib.rs", "crates/core/src/approval.rs", "assets/icons/more-h.svg"];
-  assert.deepEqual(mac(TARGETS.macos, [...nativeMac, ...nativeNot]), nativeMac);
+  assert.deepEqual(mac({ ...TARGETS.native, mac: true }, [...nativeMac, ...nativeNot]), nativeMac);
   // Contract change: the code the subscription tests check is macOS's too (through_agents.rs, #96; live.rs, which
   // they name). A module none of the macOS tests name stays Linux's.
   const desktopMac = ["crates/seq-shell/src/browser/cdp.rs", "crates/seq-shell/src/subscription.rs", "crates/seq-shell/src/through_agents.rs", "crates/seq-shell/src/live.rs", "Cargo.lock", ".github/workflows/ci.yml"];

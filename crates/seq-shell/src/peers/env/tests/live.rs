@@ -166,8 +166,12 @@ fn end() -> AgentEvent {
     }
 }
 
-async fn until(what: &str, mut done: impl FnMut() -> bool) {
-    let end = Instant::now() + WAIT;
+async fn until(what: &str, done: impl FnMut() -> bool) {
+    until_within(what, WAIT, done).await
+}
+
+async fn until_within(what: &str, wait: Duration, mut done: impl FnMut() -> bool) {
+    let end = Instant::now() + wait;
     while !done() {
         assert!(Instant::now() < end, "timed out: {what}");
         tokio::time::sleep(Duration::from_millis(5)).await;
@@ -1278,9 +1282,13 @@ async fn a_computer_that_restarts_is_read_as_it_is_after_the_restart() {
         .unwrap();
     net.cut(laptop.key, studio.key);
     assert!(net.mend(laptop.key, studio.key));
-    until("back, the laptop reads what the studio says now", || {
-        here.live_status(lc).as_deref() == Some("running")
-    })
+    // At once: well inside the studio's periodic reread of a watched shell, which would bring it anyway.
+    let at_once = Duration::from_millis(SHELL_EVERY_MS as u64 / 2);
+    until_within(
+        "back, the laptop reads what the studio says now",
+        at_once,
+        || here.live_status(lc).as_deref() == Some("running"),
+    )
     .await;
 }
 
@@ -2126,6 +2134,9 @@ async fn a_watch_asked_as_its_link_comes_back_is_answered_and_kept() {
         .unwrap()
     });
     locked.1.recv().unwrap();
+    // A pass begun before the machine was taken (`two_passes` woke it) may still be ending: no pass begins now, so the
+    // channel goes quiet once that one has.
+    quiet(&there).await;
     let p = there.passes.load(SeqCst);
     let _held = here.watch_thread(lc);
     two_passes(&here).await;

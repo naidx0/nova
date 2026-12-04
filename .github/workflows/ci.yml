@@ -1,16 +1,17 @@
 # CI: every pull request to main and every push to main. The `checks` job at the end is the one to require: it is green
-# only when every job above it is, windows-tests aside. CONTRIBUTING.md lists the local commands that run the same checks.
+# only when every job above it is. CONTRIBUTING.md lists the local commands that run the same checks. The Windows
+# native tests, which cannot fail yet, run in windows-tests.yml.
 #   changes    which of the long jobs the pull request reaches (scripts/ci-changes.mjs): the native jobs run only when
-#              it reaches what they build or read, and the two macOS jobs only when it reaches macOS-only code
-#   lint       fmt and clippy of the root workspace (Linux)
-#   scripts    the script tests (Linux)
-#   rust       the root workspace's tests (Linux, in three parts)
+#              it reaches what they build or read, and rust-macos only when it reaches macOS-only code
+#   lint       fmt and clippy of the root workspace (on a Linux runner, as the next three)
+#   scripts    the script tests
+#   rust       the root workspace's tests, in three parts
 #   rust-macos the root tests that need macOS: the browser, the keyring, the hub's asks (MACOS_TESTS)
-#   linux      the native app: build, tests with no display, and clippy (Linux)
+#   native-clippy the native workspace's clippy (Windows)
 #   macos      the native app: build, tests and the bundle test (macOS)
 #   windows    the native app: build the app and the tests (Windows)
-#   windows-tests the native tests on Windows, in two parts; `checks` does not wait for them (they cannot fail yet)
 #   secrets    the secret scan (gitleaks)
+# Nova ships on macOS and Windows; the Linux app is built and tested by hand (linux-app.yml), not on pull requests.
 # Only main saves a cache; a pull request restores main's. caches.yml keeps main to one target dir per family.
 # Fake binaries only (tests/fixtures): no real CLI, account or network in tests. Actions are pinned to a commit.
 name: ci
@@ -49,17 +50,15 @@ env:
 
 jobs:
   # A pull request that touches nothing the native app builds or reads (docs, a script, a crate it never links) skips the
-  # native jobs: they are the long ones. macOS runners are the scarce ones (5 at once for the account), so the two macOS
-  # jobs run only for a change to macOS-only code: a source that names a macOS cfg or a module declared under one, the
-  # build's own files, or the modules the macOS tests run. Linux and Windows build and test the rest. A push to main
-  # runs everything, macOS included.
+  # native jobs: they are the long ones. One that reaches it builds it on macOS and Windows and runs its tests on macOS.
+  # The root desktop tests (rust-macos) run only for a change to macOS-only code: a source that names a macOS cfg or a
+  # module declared under one, the build's own files, or the modules those tests run. A push to main runs everything.
   changes:
     name: what the change reaches
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       native: ${{ steps.reach.outputs.native }}
-      macos: ${{ steps.reach.outputs.macos }}
       desktop: ${{ steps.reach.outputs.desktop }}
     steps:
       # A pull request is checked out as its merge with main: the first parent is main, so the diff is the change alone.
@@ -74,15 +73,15 @@ jobs:
           if [ "$EVENT" = pull_request ]; then node scripts/ci-changes.mjs reach HEAD^1 HEAD; else node scripts/ci-changes.mjs reach; fi
 
   lint:
-    name: fmt and clippy (Linux)
+    name: fmt and clippy
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: System libraries (dbus for the keyring, ALSA for the sound cue)
+        timeout-minutes: 12
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q libasound2-dev libdbus-1-dev pkg-config
+          sh scripts/ci-apt.sh libasound2-dev libdbus-1-dev pkg-config
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           components: rustfmt, clippy
@@ -96,7 +95,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   scripts:
-    name: script tests (Linux)
+    name: script tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -115,7 +114,7 @@ jobs:
   # The root workspace's tests run on Linux: the account runs 20 Linux jobs at once and only 5 macOS ones, and every pull
   # request queues for macOS. Three runners, each building from the same cache and running a third (nextest --partition).
   rust:
-    name: cargo test (Linux, ${{ matrix.part }}/3)
+    name: cargo test (${{ matrix.part }}/3)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -125,9 +124,9 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: System libraries (dbus for the keyring, ALSA for the sound cue)
+        timeout-minutes: 12
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q libasound2-dev libdbus-1-dev pkg-config
+          sh scripts/ci-apt.sh libasound2-dev libdbus-1-dev pkg-config
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
@@ -219,7 +218,7 @@ jobs:
   macos:
     name: native app (macOS)
     needs: changes
-    if: needs.changes.outputs.macos == 'true'
+    if: needs.changes.outputs.native == 'true'
     runs-on: macos-15
     timeout-minutes: 35
     steps:
@@ -282,80 +281,6 @@ jobs:
           path: native/target
           key: ${{ steps.target.outputs.cache-primary-key }}
 
-  # The native app on Linux, with no display: the same build and tests as on macOS and Windows, on the runners there are
-  # most of. Every pull request that reaches the app waits for this one and Windows; macOS runs on main and on changes to
-  # macOS-only code.
-  linux:
-    name: native app (Linux)
-    needs: changes
-    if: needs.changes.outputs.native == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    env:
-      # Tests that fail on Linux for a reason that is Linux's alone, each with it. They run on macOS and Windows.
-      #   the_startup_clock_reads_on_this_platform: the app reads its process start time on macOS and Windows, where it
-      #   ships; Linux has no branch for it.
-      LINUX_SKIP: >-
-        test(=tests::the_startup_clock_reads_on_this_platform)
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      # GPUI's X11 and Wayland platform and fonts, the webview (GTK, WebKit), ALSA for the sound cue, dbus for the keyring.
-      # And a desktop's home folders: a chat with no folder picked works in Documents, which a bare runner lacks.
-      - name: System libraries, and a home with a Documents folder
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q pkg-config clang libclang-dev libasound2-dev libdbus-1-dev libssl-dev \
-            libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev \
-            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev libx11-xcb-dev libxcb1-dev \
-            libfontconfig1-dev libfreetype-dev libpipewire-0.3-dev libvulkan-dev mesa-vulkan-drivers xdg-user-dirs
-          xdg-user-dirs-update
-          test -d "$(xdg-user-dir DOCUMENTS)"
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          components: clippy
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: native -> target
-          cache-targets: false
-          cache-on-failure: true
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      # The target dir as in the macOS job.
-      - name: restore the target dir
-        id: target
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: native/target
-          key: native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}-
-            native-${{ runner.os }}-
-      - name: date the unchanged sources back
-        run: node scripts/ci-mtimes.mjs restore native/target
-      - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
-        with:
-          tool: cargo-nextest
-      # One build for the app and the tests (see the macOS job).
-      - name: build (the app and the test binaries)
-        id: build
-        run: |
-          cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run
-          test -x native/target/debug/sequence
-          node scripts/ci-mtimes.mjs stamp native/target
-      - name: tests (no GPU, no display)
-        run: cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-fail-fast -E "not ($LINUX_SKIP)"
-      # The native workspace's clippy, here alone: it reads the Linux code paths, so macOS- and Windows-only code is
-      # not linted. It runs after a red test run too, so one push shows both.
-      - name: clippy (native)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
-      # Only main saves, as in the macOS job.
-      - name: save the target dir
-        if: always() && github.ref == 'refs/heads/main' && steps.build.outcome == 'success'
-        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: native/target
-          key: ${{ steps.target.outputs.cache-primary-key }}
-
   # The native app on Windows: the app and its tests built, none run. `checks` waits for this one.
   windows:
     name: native app (Windows)
@@ -372,6 +297,8 @@ jobs:
           workspace-copy: true
           trusted-dev-drive: true
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: ${{ env.DEV_DRIVE_WORKSPACE }}/native -> target
@@ -395,7 +322,7 @@ jobs:
       - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
         with:
           tool: cargo-nextest
-      # One build for the app and the tests (see the macOS job). The tests run in windows-tests, on the target this saves.
+      # One build for the app and the tests (see the macOS job). windows-tests.yml runs the tests, on the target this saves.
       - name: build (the app and the test binaries)
         id: build
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
@@ -404,6 +331,11 @@ jobs:
           cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run
           test -f native/target/debug/sequence.exe
           node scripts/ci-mtimes.mjs stamp native/target
+      # On main the native clippy runs here too, before the save, so the target native-clippy restores carries its build.
+      - name: clippy (native), so main's target carries it
+        if: github.ref == 'refs/heads/main' && steps.build.outcome == 'success'
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        run: cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
       # Only main saves, and only a target whose build finished: every pull request restores main's. The repository's
       # caches are capped at 10 GB, and a gigabyte per pull request evicted main's own. caches.yml then deletes main's
       # older entry of the family.
@@ -414,32 +346,29 @@ jobs:
           path: ${{ env.DEV_DRIVE_WORKSPACE }}/native/target
           key: ${{ steps.target.outputs.cache-primary-key }}
 
-  # The Windows native tests, on two runners (nextest --partition), each building from main's target and running half.
-  # `checks` does not wait for them: they cannot fail their job until the Windows reds are fixed, and their reds show on
-  # the pull request.
-  windows-tests:
-    name: native app tests (Windows, ${{ matrix.part }}/2)
+  # The native workspace's clippy, denying every warning, beside the Windows build rather than after it: the build sets the
+  # wall time of a pull request that does not reach macOS-only code. It reads the Windows code paths; macOS-only code is
+  # linted by no job yet. It builds on the target main's windows job saves after linting.
+  native-clippy:
+    name: native clippy (Windows)
     needs: changes
     if: needs.changes.outputs.native == 'true'
     runs-on: windows-latest
     timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      # The build runs on a Dev Drive (ReFS, trusted, so Defender does not scan every object file), a copy of the checkout.
       - uses: samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0 # v4.1.0
         with:
           drive-size: 25GB
           workspace-copy: true
           trusted-dev-drive: true
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: ${{ env.DEV_DRIVE_WORKSPACE }}/native -> target
-          # The windows job's registry entry (rust-cache names one after the job otherwise), read only: the windows job saves it.
+          # The windows job's registry entry, read only: the windows job saves it.
           shared-key: windows
           cache-targets: false
           cache-on-failure: true
@@ -457,37 +386,9 @@ jobs:
       - name: date the unchanged sources back
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
         run: node scripts/ci-mtimes.mjs restore native/target
-      - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
-        with:
-          tool: cargo-nextest
-      # One build for the app and the tests (see the macOS job).
-      - name: build (the app and the test binaries)
-        id: build
+      - name: clippy (native)
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
-        shell: bash
-        run: |
-          cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run
-          test -f native/target/debug/sequence.exe
-      # Windows' "Animation effects" setting is the kit's reduce motion (motion::os_reduce_motion): turn animations on, as on
-      # a desktop, and check it took.
-      - name: Animation effects on
-        shell: pwsh
-        run: |
-          Add-Type -Namespace Win -Name Spi -MemberDefinition @'
-          [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint param, IntPtr value, uint ini);
-          [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint param, ref int value, uint ini);
-          '@
-          [void][Win.Spi]::SystemParametersInfo(0x1043, 0, [IntPtr]1, 3)
-          $on = 0
-          [void][Win.Spi]::SystemParametersInfo(0x1042, 0, [ref]$on, 0)
-          if ($on -ne 1) { throw "animation effects are still off" }
-      # 23 of 3,527 native tests fail on the Windows runner (name fields and Enter, runner paths, timeouts). They're being
-      # fixed; until they pass, this step runs and shows its reds without failing the job. `checks` does not wait for this job;
-      # the windows job's build of the same tests is the one it waits for.
-      - name: tests (no GPU), not required until the Windows reds are fixed
-        continue-on-error: true
-        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
-        run: cargo nextest run --locked --manifest-path native/Cargo.toml --workspace -j 4 --no-fail-fast --partition count:${{ matrix.part }}/2
+        run: cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
 
   secrets:
     name: secret scan
@@ -504,13 +405,12 @@ jobs:
           # 8.26 or later: the action's default (8.24.3) ignores the [[allowlists]] in .gitleaks.toml.
           GITLEAKS_VERSION: "8.30.1"
 
-  # The one check to require in branch protection: green when every job above is, windows-tests aside (its tests cannot
-  # fail it yet; their reds show on the pull request). A job named in SKIPPABLE may be
+  # The one check to require in branch protection: green when every job above is. A job named in SKIPPABLE may be
   # skipped instead, and only when the changes job passed and gave that job's answer as false.
   checks:
     name: checks
     if: always()
-    needs: [changes, lint, scripts, rust, rust-macos, linux, macos, windows, secrets]
+    needs: [changes, lint, scripts, rust, rust-macos, macos, windows, native-clippy, secrets]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -521,5 +421,5 @@ jobs:
       - name: Every job passed
         env:
           NEEDS: ${{ toJSON(needs) }}
-          SKIPPABLE: linux:native macos:macos windows:native rust-macos:desktop
+          SKIPPABLE: macos:native windows:native native-clippy:native rust-macos:desktop
         run: node scripts/ci-changes.mjs verdict

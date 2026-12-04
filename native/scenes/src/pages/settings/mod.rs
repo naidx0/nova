@@ -52,6 +52,7 @@ pub mod github;
 pub mod github_import;
 pub mod gmail_import;
 pub mod steps;
+pub mod team_file;
 pub(crate) mod system;
 pub mod browser;
 pub(crate) mod tools;

@@ -307,6 +307,9 @@ pub mod say {
     pub const CHANGED: &str =
         "Your Pilots or channels changed while this was open, so open the file again.";
     pub const NOTHING: &str = "This profile has no Pilots to export.";
+    /// The profile's store could not be read or written; the database's own words never reach the person.
+    pub const UNREACHABLE: &str =
+        "Nova could not reach your Pilots just now, so nothing was written.";
     pub const UNKNOWN: &str = "This team file has a field Nova does not know.";
     pub const NO_PILOTS: &str = "This team file has no Pilots.";
     pub const NO_NAME: &str = "This team file has no name.";
@@ -736,6 +739,11 @@ fn check(f: &TeamFile, home: Option<&Path>) -> Result<(), String> {
     Ok(())
 }
 
+/// A store error, said for a person: the database's own words never reach the sheet.
+fn unreachable(_: impl std::fmt::Display) -> String {
+    say::UNREACHABLE.into()
+}
+
 /// A stored Pilot as the file carries it ([`FIELDS`]). Destructured whole, so a field added to [`Teammate`] or
 /// [`crate::pilots::Pilot`] does not build until it is placed here and in [`FIELDS`].
 pub fn file_pilot(t: &Teammate) -> FilePilot {
@@ -974,7 +982,7 @@ impl Store {
     pub fn team_export(&self, name: &str, home: Option<&Path>) -> Result<String, String> {
         let mates: Vec<Teammate> = self
             .teammates()
-            .map_err(|e| e.to_string())?
+            .map_err(unreachable)?
             .into_iter()
             .filter(|t| t.device.is_none())
             .collect();
@@ -994,10 +1002,8 @@ impl Store {
             pilots.push(p);
         }
         let mut channels = vec![];
-        for (id, title) in self.team_channels().map_err(|e| e.to_string())? {
-            let members = self
-                .chat_members(&chat_id_of(id))
-                .map_err(|e| e.to_string())?;
+        for (id, title) in self.team_channels().map_err(unreachable)? {
+            let members = self.chat_members(&chat_id_of(id)).map_err(unreachable)?;
             let mut in_it: Vec<String> = members
                 .iter()
                 .filter_map(|m| member_teammate(&m.id))
@@ -1027,7 +1033,7 @@ impl Store {
             channels,
         };
         check(&file, home)?;
-        let mut text = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
+        let mut text = serde_json::to_string_pretty(&file).map_err(unreachable)?;
         text.push('\n');
         if text.len() > MAX_BYTES {
             return Err(say::TEAM_TOO_BIG.into());
@@ -1040,16 +1046,16 @@ impl Store {
     /// and a model it cannot run for its agent's default, tools and skills it does not have left out, and routines paused. `home` finds the person's skills.
     pub fn team_plan(&self, file: &TeamFile, home: Option<&Path>) -> Result<Plan, String> {
         check(file, None)?;
-        let others = self.teammates().map_err(|e| e.to_string())?;
+        let others = self.teammates().map_err(unreachable)?;
         let mut taken: BTreeSet<String> = others
             .iter()
             .flat_map(|t| [t.id.clone(), handle_of(&t.name)])
             .collect();
         taken.extend(crate::teammates::TAKEN.map(String::from));
-        let def = self.pilot_defaults().map_err(|e| e.message)?;
+        let def = self.pilot_defaults().map_err(unreachable)?;
         let servers: BTreeSet<String> = self
             .connectors()
-            .map_err(|e| e.to_string())?
+            .map_err(unreachable)?
             .into_iter()
             .map(|c| c.server)
             .collect();
@@ -1183,7 +1189,7 @@ impl Store {
         }
         let mut titles: BTreeSet<String> = self
             .team_channels()
-            .map_err(|e| e.to_string())?
+            .map_err(unreachable)?
             .into_iter()
             .map(|(_, t)| t)
             .collect();
@@ -1220,7 +1226,7 @@ impl Store {
         person: &str,
         between: &mut dyn FnMut(usize) -> Result<(), String>,
     ) -> Result<Imported, String> {
-        let err = |e: rusqlite::Error| e.to_string();
+        let err = unreachable;
         let tx = self.conn.unchecked_transaction().map_err(err)?;
         let now_plan = self.team_plan(&plan.file, home)?;
         if now_plan.shown() != plan.shown() {
@@ -1247,12 +1253,11 @@ impl Store {
             let id = self
                 .create_thread_as(title, agent, None, "project", None)
                 .map_err(err)?;
-            let chat = self.ensure_thread_chat(id).map_err(|e| e.to_string())?;
+            let chat = self.ensure_thread_chat(id).map_err(unreachable)?;
             self.add_chat_member(&chat, &crate::group::ChatMember::person("me", person))
                 .map_err(err)?;
             for m in members {
-                self.add_thread_teammate(id, m, "me")
-                    .map_err(|e| e.to_string())?;
+                self.add_thread_teammate(id, m, "me").map_err(unreachable)?;
             }
             out.channels.push(id);
         }

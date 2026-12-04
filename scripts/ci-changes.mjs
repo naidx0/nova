@@ -2,12 +2,11 @@
 // CI only: says which of the long jobs a pull request reaches, so a change that reaches none of what a job builds or
 // reads (docs, a script, a crate it never links) skips it; and gives the `checks` job its verdict.
 //
-//   node scripts/ci-changes.mjs reach [<base> <head>]   prints native=, macos= and desktop=true|false, and writes
+//   node scripts/ci-changes.mjs reach [<base> <head>]   prints native= and desktop=true|false, and writes
 //                                                       them to $GITHUB_OUTPUT
 //   node scripts/ci-changes.mjs verdict                 exit 0 when every job in $NEEDS passed (see `verdict`)
 //
-//   native    the native app's jobs on Linux and Windows: the whole native workspace
-//   macos     the native app's job on macOS: the part of the same that only macOS builds (`macosOnly`)
+//   native    the native app's jobs on macOS and Windows: the whole native workspace
 //   desktop   the root tests that need a desktop, on macOS: one package of the root workspace, its macOS-only part
 //
 // Nothing here is a hand-kept list. What a job reads is derived from the tree:
@@ -29,7 +28,6 @@ import { fileURLToPath } from "node:url";
  *  jobs to these (the native jobs build the manifest; the desktop job tests the package). */
 export const TARGETS = {
   native: { manifest: "native/Cargo.toml" },
-  macos: { manifest: "native/Cargo.toml", mac: true },
   desktop: { manifest: "Cargo.toml", packages: ["seq-shell"], mac: true },
 };
 const WORKFLOWS = ".github/workflows";

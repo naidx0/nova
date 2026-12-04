@@ -234,8 +234,12 @@ impl Host {
     /// then the slots free.
     fn start_while_slots_are_full(&self, req: RunRequest, meanwhile: impl FnOnce()) {
         let pool = sequence_core::agent_slots::global();
-        self.live.close_sessions();
-        until("no agent holds a slot", || pool.running() == 0);
+        // A finished turn's session parks warm (holding its slot) after its thread reads settled: close what is parked
+        // until nothing holds a slot, not once.
+        until("no agent holds a slot", || {
+            self.live.close_sessions();
+            pool.running() == 0
+        });
         let held: Vec<_> = std::iter::from_fn(|| pool.try_acquire(0)).collect();
         self.start(req);
         until("the run waits for a slot", || pool.has_waiters());

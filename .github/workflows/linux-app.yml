@@ -1,0 +1,61 @@
+# The native app on Linux, by hand. Nova ships on macOS and Windows; Linux comes later, and until then its app build is not
+# checked on pull requests (ci.yml). This builds the app and its tests for Linux, runs them with no display, and lints the
+# native workspace's Linux code paths. It builds cold: nothing saves or restores a Linux native target.
+# Its own file rather than a condition in ci.yml, so a run by hand starts this job alone and not the whole of ci.
+name: linux app
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  NOVA_BUILD_COMMIT: "000000000000"
+
+jobs:
+  linux:
+    name: native app (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # Tests that fail on Linux for a reason that is Linux's alone, each with it. They run on macOS and Windows.
+      #   the_startup_clock_reads_on_this_platform: the app reads its process start time on macOS and Windows, where it
+      #   ships; Linux has no branch for it.
+      LINUX_SKIP: >-
+        test(=tests::the_startup_clock_reads_on_this_platform)
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # GPUI's X11 and Wayland platform and fonts, the webview (GTK, WebKit), ALSA for the sound cue, dbus for the keyring.
+      # And a desktop's home folders: a chat with no folder picked works in Documents, which a bare runner lacks.
+      - name: System libraries, and a home with a Documents folder
+        timeout-minutes: 12
+        run: |
+          sh scripts/ci-apt.sh pkg-config clang libclang-dev libasound2-dev libdbus-1-dev libssl-dev \
+            libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev libx11-xcb-dev libxcb1-dev \
+            libfontconfig1-dev libfreetype-dev libpipewire-0.3-dev libvulkan-dev mesa-vulkan-drivers xdg-user-dirs
+          xdg-user-dirs-update
+          test -d "$(xdg-user-dir DOCUMENTS)"
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          components: clippy
+      - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
+        with:
+          tool: cargo-nextest
+      # One build for the app and the tests (see ci.yml's macOS job).
+      - name: build (the app and the test binaries)
+        id: build
+        run: |
+          cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run
+          test -x native/target/debug/sequence
+      - name: tests (no GPU, no display)
+        run: cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-fail-fast -E "not ($LINUX_SKIP)"
+      # The native workspace's clippy on the Linux code paths. It runs after a red test run too, so one run shows both.
+      - name: clippy (native, Linux)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings

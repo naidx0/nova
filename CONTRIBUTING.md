@@ -38,7 +38,7 @@ Python 3.10 or newer. On Windows the setup script installs them; keep the checko
 ## Run the checks
 
 A pull request to `main` must pass the `checks` job of `.github/workflows/ci.yml`. It is green when every one of these
-is (windows-tests aside), and each runs the command beside it:
+is, and each runs the command beside it:
 
 | Job | Runs on | Command |
 |---|---|---|
@@ -47,19 +47,30 @@ is (windows-tests aside), and each runs the command beside it:
 | scripts | Linux | `node --test 'scripts/*.test.mjs'` (Python with pyyaml and pillow) |
 | rust | Linux, in three parts | `cargo nextest run --workspace --locked` |
 | rust-macos | macOS | the root tests that need a desktop (a browser, the keyring): `cargo nextest run --locked -p seq-shell` with the workflow's `MACOS_TESTS` filter and `SEQUENCE_TEST_OS_KEYRING=1` |
-| linux | Linux | `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run` (builds the app and the tests), then `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace` with no display, leaving out the tests the workflow's `LINUX_SKIP` names, each with its reason, and `cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings` (the native app's lint, on Linux alone) |
 | macos | macOS | `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run` (builds the app and the tests), `python3 native/tools/bundle_macos_test.py`, then `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace` |
 | windows | Windows | `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run` (builds the app and the tests; runs none) |
-| windows-tests | Windows, in two parts | `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace` on the windows job's target; `checks` does not wait for these, since 23 tests are still red on the runner and cannot fail the job, but their reds show on the pull request |
+| native-clippy | Windows | `cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings` (the native app's lint, on its Windows code paths) |
 | secrets | Linux | gitleaks with `.gitleaks.toml` |
 
 The native jobs are the long ones. A pull request that changes nothing the native app builds or reads skips them:
 that is the `native/` folder, the crates it links, the files its sources name (icons, fixtures, the brand book) and the
-workflows. macOS runners are the scarce ones, so the two macOS jobs run only for a change to macOS-only code: a source
-that names a macOS cfg (`target_os = "macos"`) or a module declared under one, a manifest, lock file, build script,
-workflow or vendored crate, or for `rust-macos` the modules its `MACOS_TESTS` filter runs. Linux and Windows build and
-test everything else. `scripts/ci-changes.mjs` derives these lists from the tree, and `checks` still has to be green. A
-push to `main` runs every job, macOS included, so main's run catches what only macOS can.
+workflows. One that reaches the app must pass all three: `macos` (the app and its tests built, every native test run,
+the bundle test), `windows` (the app and its tests built) and `native-clippy` (the lint, on the Windows code paths).
+`rust-macos` runs only for a change to macOS-only code, since macOS runners are the scarce ones: a source that names a
+macOS cfg (`target_os = "macos"`) or a module declared under one, a manifest, lock file, build script, workflow or
+vendored crate, or the modules its `MACOS_TESTS` filter runs. `scripts/ci-changes.mjs` derives these lists from the
+tree, and `checks` still has to be green. A push to `main` runs every job.
+
+The Windows native tests run on every pull request that reaches the native app too, in `.github/workflows/windows-tests.yml`
+(`cargo nextest run --locked --manifest-path native/Cargo.toml --workspace`, in two parts, on the target the windows
+job saves). 23 of them are still red on the runner, so they cannot fail their job and `checks` does not wait for them;
+their checks show on the pull request beside `checks`, but a failing test there shows only in the test step's log and
+as an annotation: the step continues on error, so the check ends green (a failed build or setup still turns it red).
+
+Nova ships on macOS and Windows; Linux comes later. Until then the Linux build of the app is not checked on pull
+requests: `.github/workflows/linux-app.yml` builds it, runs its tests with no display and lints its Linux code paths,
+run by hand from the Actions tab. The jobs above that run on a Linux runner (changes, lint, scripts, rust, secrets)
+check code every platform uses.
 
 Run the lines that cover your change before you push; `cargo install cargo-nextest` once if you have not. While you
 work, one package or one test is quicker: `cargo nextest run -p <package> <test name>`, or `node --test

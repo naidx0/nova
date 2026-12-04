@@ -1026,7 +1026,7 @@ pub fn store(api: &Api, lists: &Lists, base: Store) -> Store {
         let runtime = st.runtime_settings().ok().and_then(|r| serde_json::to_value(r).ok()).unwrap_or_default();
         let cap = st.spend_cap(&Err(String::new())).ok().and_then(|c| serde_json::to_value(c).ok()).unwrap_or_default();
         let defaults = st.pilot_defaults().ok().and_then(|d| serde_json::to_value(d).ok()).unwrap_or_default();
-        let explicit_perm = st.app_settings_explicit_permission(None);
+        let explicit_perm = st.app_settings_explicit_permission();
         let mut ws_docs = Vec::with_capacity(lists.workspaces.len());
         for w in &lists.workspaces {
             if let Ok(ws) = core::settingsapi::call(&st, "app_settings_get", &json!({ "workspace": w.id.as_ref() })) {

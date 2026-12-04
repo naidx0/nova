@@ -3,10 +3,9 @@
 A team file holds a person's Pilots, the channels they are in and their routines, so the set can be handed to someone
 else or to another profile. The core writes and reads one (`crates/core/src/teamfile.rs`): export writes
 `<team name>.nova-team.json`; import reads one, makes a plan that lists every Pilot with its instructions and the name it
-will get, and writes only when the plan is confirmed. The app's calls are `Api::team_export` (writes `<file>.part`,
-then renames it; the team is named for the file), `Api::team_plan` (sizes the file before reading it; a file that is
-not UTF-8 is not a team file) and `Api::team_import` (the plan it is handed, or nothing). **Export team and Import team
-are not in the app yet**: no screen reaches these calls until the next change adds them to Settings > Pilots.
+will get, and writes only when the plan is confirmed. In the app, **Settings > Pilots** has **Export team** and
+**Import team** beside New Pilot (`native/scenes/src/pages/settings/team_file.rs`, through `Api::team_export`,
+`Api::team_plan` and `Api::team_import`).
 
 ## The file
 
@@ -114,3 +113,20 @@ than import reads.
   same agent; a model it cannot run, for its own agent's default model. The sheet names those Pilots. A connector's
   tool with no such connector here, or a skill not found here, is left out and listed.
 - It is one transaction: all of it or none of it, also when the app stops halfway.
+
+## The sheet
+
+Import team shows the plan before anything is written. First what differs from the file: the plan's notes in order
+(a Pilot moved to a default model among them) and each left-out tool or skill with its Pilot. Then each Pilot by the
+name it gets (and its name in the file when that one is taken), with every carried-in field that changes what it does,
+says or runs on, whole: role, job, agent, model and effort, when to hand it work, instructions, done when, each rule,
+its voice, its skills, the routine prompt with when it runs (tagged paused), and its tool list ("Any tool (no
+list)": no tool limit, as a Pilot made by hand; "No tools" when every tool it listed was left out; an empty list is no limit, as the core reads it). The model is named,
+the agent's default by name when the Pilot has none; an agent with no model list shows the agent alone. The file's own
+words inside the app's sentences (the team's name, a Pilot's name in the file, and in a left-out line the Pilot by
+its name in the file and the tool) are set in quotes, the first pair whose closing mark the words do not hold (“ ”, then ‘ ’, then « »). Only its colour and mark, which are looks, are not drawn. Then each channel
+with its Pilots. Import hands the core the plan that sheet drew (each sheet holds its own); Cancel and closing write
+nothing. One file dialog is open at a time, and the sheet covers every window, so one sheet is open at a time. A
+refused file, a refused export or a profile that changed while the sheet was open shows the core's sentence, and
+nothing is written (a refused file's sentence stays on Settings > Pilots until the person leaves the page); a profile whose store cannot be read or written says
+`say::UNREACHABLE`, never the database's words. Export writes `<file>.part` and renames it; the team is named for the file.
