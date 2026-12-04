@@ -369,21 +369,23 @@ fn read_feed(feed_url: &str, platform: &str, keys: &[&str], first: &str) -> R<(V
     Ok((out, refused))
 }
 
-/// The staged update in this process, with no disk, network or lock: each feed's releases its last check verified,
-/// with their keys ([`download`] takes no other), and what [`download`] unpacked ([`stage`] takes only a folder whose
-/// release is still verified). `update/model.rs` walks it through every order of events.
+/// The staged update in this process, with no disk, network or lock: for each feed, the newest check to answer (newest
+/// by when it began), whether it refused and the releases it verified with their keys ([`download`] takes no other);
+/// and what [`download`] unpacked ([`stage`] takes only a folder whose release is still verified). `update/model.rs`
+/// walks it through every order of events.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 struct Core {
-    verified: BTreeMap<String, Vec<Signed>>,
+    verified: BTreeMap<String, (u64, bool, Vec<Signed>)>,
     unpacked: Vec<(Release, PathBuf)>,
 }
 
 /// What happens to [`Core`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Event {
-    /// A check of this feed read these verified releases and whether any other release failed.
+    /// The check of this feed that began `n`th read these verified releases and whether any other release failed.
     Checked {
         feed: String,
+        n: u64,
         signed: Vec<Signed>,
         refused: bool,
     },
@@ -414,7 +416,7 @@ impl Core {
     fn signed_by(&self, r: &Release) -> Option<String> {
         self.verified
             .values()
-            .flatten()
+            .flat_map(|(_, _, s)| s)
             .find(|(v, _)| v == r)
             .map(|(_, k)| k.clone())
     }
@@ -424,13 +426,17 @@ impl Core {
 fn step(core: &Core, event: Event) -> (Core, Vec<Effect>) {
     let mut next = core.clone();
     let effects = match event {
+        Event::Checked { feed, n, .. } if core.verified.get(&feed).is_some_and(|a| a.0 > n) => {
+            Vec::new()
+        }
         Event::Checked {
             feed,
+            n,
             signed,
             refused,
         } => {
-            next.verified
-                .insert(feed, if refused { Vec::new() } else { signed });
+            let signed = if refused { Vec::new() } else { signed };
+            next.verified.insert(feed, (n, refused, signed));
             if refused {
                 vec![Effect::Withdraw]
             } else {
@@ -473,13 +479,16 @@ fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Steps [`CORE`] and runs `then` on the effects while the lock is held.
-fn stepped<T>(event: Event, then: impl FnOnce(Vec<Effect>) -> T) -> T {
+/// Steps [`CORE`] and runs `then` on it and the effects while the lock is held.
+fn stepped<T>(event: Event, then: impl FnOnce(&Core, Vec<Effect>) -> T) -> T {
     let mut core = held(&CORE);
     let (next, effects) = step(&core, event);
     *core = next;
-    then(effects)
+    then(&core, effects)
 }
+
+/// Each check's place in the order checks began.
+static CHECKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// `Err` for a [`Effect::Refuse`] among `effects`.
 fn refusal(effects: &[Effect]) -> R<()> {
@@ -490,7 +499,8 @@ fn refusal(effects: &[Effect]) -> R<()> {
 }
 
 /// The feed's releases that `keys` verify and the newest above `current`; [`REFUSED`] alone when any other release
-/// failed, unless its tag is a version before `first`. What this check verified replaces what the feed's last one did.
+/// failed, unless its tag is a version before `first`. What this check verified replaces what the feed's last one did,
+/// unless a check that began after it answered first: then it answers what that one found.
 pub fn check_with(feed_url: &str, current: &str, keys: &[&str], first: &str) -> R<Checked> {
     check_in(feed_url, current, keys, first).map(|(c, _)| c)
 }
@@ -501,19 +511,22 @@ fn check_in(
     keys: &[&str],
     first: &str,
 ) -> R<(Checked, Vec<Effect>)> {
+    let n = CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (signed, refused) = read_feed(feed_url, platform(), keys, first)?;
     #[cfg(test)]
     tests::between();
-    let signed = if refused { Vec::new() } else { signed };
-    let releases: Vec<Release> = signed.iter().map(|(r, _)| r.clone()).collect();
-    let effects = stepped(
-        Event::Checked {
-            feed: feed_url.to_string(),
-            signed,
-            refused,
-        },
-        |e| e,
-    );
+    let feed = feed_url.to_string();
+    let event = Event::Checked {
+        feed: feed.clone(),
+        n,
+        signed,
+        refused,
+    };
+    let ((refused, releases), effects) = stepped(event, |core, e| {
+        let (_, refused, signed) = &core.verified[&feed];
+        let releases: Vec<Release> = signed.iter().map(|(r, _)| r.clone()).collect();
+        ((*refused, releases), e)
+    });
     let newer = releases
         .iter()
         .find(|r| cmp_versions(&r.version, current) == std::cmp::Ordering::Greater)
@@ -590,9 +603,9 @@ pub fn download(
     data_dir: &Path,
     progress: &mut dyn FnMut(u64, u64),
 ) -> R<PathBuf> {
-    stepped(Event::Download(release.clone()), |e| refusal(&e))?;
+    stepped(Event::Download(release.clone()), |_, e| refusal(&e))?;
     let app = fetch(release, data_dir, progress)?;
-    stepped(Event::Downloaded(release.clone(), app.clone()), |e| {
+    stepped(Event::Downloaded(release.clone(), app.clone()), |_, e| {
         refusal(&e)
     })?;
     Ok(app)
@@ -731,7 +744,7 @@ pub fn pending_file(data_dir: &Path) -> PathBuf {
 /// Marks an unpacked release to replace the app on its next start: only a folder [`download`] returned whose release
 /// is still verified. The check and the write hold [`CORE`], so a refusal comes wholly before or after them.
 pub fn stage(data_dir: &Path, unpacked: &Path) -> R<PathBuf> {
-    stepped(Event::Stage(unpacked.to_path_buf()), |effects| {
+    stepped(Event::Stage(unpacked.to_path_buf()), |_, effects| {
         refusal(&effects)?;
         #[cfg(test)]
         tests::between();

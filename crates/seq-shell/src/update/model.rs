@@ -105,9 +105,10 @@ enum Folder {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 struct World {
     core: Core,
-    /// Checks in flight in the order they read: what each read, the build reading, and whether one that read later has
-    /// answered.
-    checks: Vec<(Read, usize, bool)>,
+    /// Checks in flight in the order they began: what each read, the build reading, its place among all checks, and
+    /// whether one that began later has answered.
+    checks: Vec<(Read, usize, u64, bool)>,
+    began: u64,
     /// The download in flight and whether it is unpacking.
     fetch: Option<(usize, bool)>,
     marker: Option<String>,
@@ -115,7 +116,7 @@ struct World {
     install: usize,
     running: usize,
     /// What the sentences remember: the releases the newest check to answer in this run verified (newest by when it
-    /// read); the release the marker names and whether sentence 1 allowed it when staged; folders a marker named that
+    /// began); the release the marker names and whether sentence 1 allowed it when staged; folders a marker named that
     /// are still on disk; folders removed by hand.
     trusted: Vec<usize>,
     marked: Option<(usize, bool)>,
@@ -249,31 +250,31 @@ fn agree(w: &World) -> Result<(), String> {
 fn next(w: &World, e: &Ev, b: Break) -> Result<World, String> {
     let mut w = w.clone();
     match *e {
-        Ev::Begin(r) => w.checks.push((r, w.running, false)),
+        Ev::Begin(r) => {
+            w.checks.push((r, w.running, w.began, false));
+            w.began += 1;
+        }
         Ev::Answer(i) => {
-            let (r, build, stale) = w.checks.remove(i);
+            let (r, build, n, stale) = w.checks.remove(i);
             let (signed, refused) = read(r, BUILDS[build].1);
-            let signed = if refused { Vec::new() } else { signed };
-            let trusted = signed
-                .iter()
-                .filter_map(|(r, _)| RELEASES.iter().position(|(v, _)| *v == r.version));
-            let trusted = trusted.collect();
+            let named = |(r, _): &Signed| RELEASES.iter().position(|(v, _)| *v == r.version);
+            let trusted = if refused {
+                Vec::new()
+            } else {
+                signed.iter().filter_map(named).collect()
+            };
             let feed = "feed".to_string();
-            if on(
-                &mut w,
-                Event::Checked {
-                    feed,
-                    signed,
-                    refused,
-                },
-                b,
-            )
-            .contains(&Effect::Withdraw)
-            {
+            let event = Event::Checked {
+                feed,
+                n,
+                signed,
+                refused,
+            };
+            if on(&mut w, event, b).contains(&Effect::Withdraw) {
                 withdraw(&mut w);
             }
             if !stale {
-                w.checks[..i].iter_mut().for_each(|c| c.2 = true);
+                w.checks[..i].iter_mut().for_each(|c| c.3 = true);
                 w.trusted = trusted;
                 if let Some(m) = w.marked.as_mut().filter(|_| refused) {
                     m.1 = false;
