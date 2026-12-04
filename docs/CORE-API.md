@@ -1032,9 +1032,13 @@ per app inside each call.
 - Labels in the chat, the same for every agent (`event::mcp_call_phrase`): `artifact` is "Published artifact" (with an `id`:
   "Updated artifact") with the title as `target`; `show` is "Showed <kind>" with the card's `data.title` as `target`. Claude
   `mcp__seq__artifact` and `mcp__seq__show` tool uses, Codex `mcpToolCall` items (`server: "seq"`; other servers read
-  "Used <tool> in <server>") and ACP tool calls named or titled for the seq tools, or whose input has the tool's shape
+  "Used <tool> in <server>", a connector's server by its name: `seqc_gmail` is "Gmail", never "seqc") and ACP tool calls named or titled for the seq tools, or whose input has the tool's shape
   (Gemini titles a call with its JSON arguments), all map there. An ACP harness call is keyed by its tool call id
   (`Step.id`), so its later update without a title finishes the same row.
+- The Web search connector's calls read as a person says them, in every driver's words
+  (`connectors::web_search_phrase`, on `seqc_web_search` and its `_2`, `_3` names): `firecrawl_search` is "Searched the
+  web for <query>", `firecrawl_scrape` "Read the page <url>", `firecrawl_parse` "Read the document <url>". The words only
+  name the call; whether the connector made it is its `dispatch` record's.
 - Persisted live `artifact` events carry `artifact_id` (the stored row ID) and `version` (the version for its key in that thread). Unpersisted events omit both. Metadata snapshots and event delivery may arrive in either order; clients reconcile stored rows by `artifact_id`.
 - Markdown and JSON from the harness (an `artifact` event with an empty `path`) show as artifacts; a markdown or JSON file an
   agent edited (a `path`) stays a file change, as before.

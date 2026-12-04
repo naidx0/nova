@@ -1,0 +1,36 @@
+# web search words: a coding run whose agent searches the web and reads a page through the Web search connector, asks
+# another connector (GitHub) and reads a page in the built-in browser. Each step reads as a person says it ("Searched
+# the web for release notes", "Read the page https://example.test/notes", "Searched issues in Github", "Read the page"),
+# and no row says "seqc". The fake Claude reports the calls (TOOL lines); light and dark, default width and the
+# narrowest (720). The four calls fold into one row ("Performed 4 other actions"), opened before the shots.
+connect claude
+pilot Ada
+coding ada Release notes
+wait composer-column
+wait 1500
+theme light
+click composer-column
+type TOOL mcp__seqc_web_search__firecrawl_search {"query":"release notes"}
+key shift-enter
+type TOOL mcp__seqc_web_search__firecrawl_scrape {"url":"https://example.test/notes"}
+key shift-enter
+type TOOL mcp__seqc_github__search_issues {"query":"release"}
+key shift-enter
+type TOOL mcp__seq__browser_read {}
+send
+wait 6000
+click work-row-1
+wait step-group-words-Performed 4 other actions
+click step-group-words-Performed 4 other actions
+wait 1500
+shot 01-steps-light
+theme dark
+wait 500
+shot 02-steps-dark
+window 720 720
+wait 600
+shot 03-steps-narrow-dark
+theme light
+wait 500
+shot 04-steps-narrow-light
+quit
