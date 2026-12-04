@@ -1639,7 +1639,9 @@ pub(crate) fn start(store: &Arc<Mutex<sequence_core::Store>>, events: &Arc<dyn c
 fn sweep(s: &sequence_core::Store, now: SystemTime) {
     for c in s.connectors().unwrap_or_default() {
         match limit_of(s, &c.id) {
-            Some((l, at)) if !holds(l, at, now) => forget_written(s, &c.id),
+            Some((l, at)) if !holds(l, at, now) => {
+                forget_written(s, &c.id);
+            }
             Some(_) => lapse_later(s, &c.id),
             None => {}
         }
@@ -1647,21 +1649,29 @@ fn sweep(s: &sequence_core::Store, now: SystemTime) {
 }
 
 /// The connectors whose limit a [`lapse_later`] task is waiting out, as `store address\nid`.
-static LAPSING: LazyLock<Mutex<std::collections::HashSet<String>>> =
+static LAPSING: LazyLock<Mutex<HashMap<String, Arc<tokio::sync::Notify>>>> =
     LazyLock::new(Default::default);
 
 /// Called under `s`'s lock: lets go of connector `id`'s limit in `s` when it lapses and tells the page then, so Tools
-/// open across a rate minute's end or the month's turn moves by itself. One task per row, re-reading the wall clock at
-/// least hourly (a sleeping computer), ended when the limit lapses or goes.
+/// open across a rate minute's end or the month's turn moves by itself. One task per row: a limit kept while it waits
+/// wakes it to wait for that one. It re-reads the wall clock at least hourly (a sleeping computer), tries a refused
+/// delete again, and ends when the limit lapses or goes.
 fn lapse_later(s: &sequence_core::Store, id: &str) {
     let key = format!("{}\n{id}", store_key(s));
     let store = lock(&TELL).get(&(store_key(s))).map(|(st, _)| st.clone());
     let Some(store) = store.filter(|st| st.strong_count() > 0) else {
         return;
     };
-    if !lock(&LAPSING).insert(key.clone()) {
-        return;
-    }
+    let woken = {
+        let mut all = lock(&LAPSING);
+        if let Some(waiting) = all.get(&key) {
+            waiting.notify_one();
+            return;
+        }
+        let woken = Arc::new(tokio::sync::Notify::new());
+        all.insert(key.clone(), woken.clone());
+        woken
+    };
     let id = id.to_string();
     crate::rt::spawn(async move {
         loop {
@@ -1674,17 +1684,19 @@ fn lapse_later(s: &sequence_core::Store, id: &str) {
                 let now = SystemTime::now();
                 match limit_of(&s, &id) {
                     Some((l, at)) if holds(l, at, now) => until_lapse(l, at, now),
-                    kept => {
-                        if kept.is_some() {
-                            forget_written(&s, &id);
-                        }
+                    Some(_) if !forget_written(&s, &id) => RATE_FOR,
+                    _ => {
                         lock(&LAPSING).remove(&key);
                         return;
                     }
                 }
             };
             drop(st);
-            tokio::time::sleep(left.min(Duration::from_secs(3600))).await;
+            let wait = tokio::time::sleep(left.min(Duration::from_secs(3600)));
+            tokio::select! {
+                () = wait => {}
+                () = woken.notified() => {}
+            }
         }
     });
 }
@@ -1814,10 +1826,12 @@ fn forget_spent_since(s: &sequence_core::Store, id: &str, sent: SystemTime) {
 }
 
 /// Deletes what connector `id` ran into from `s` and tells the page only once the store has let it go.
-fn forget_written(s: &sequence_core::Store, id: &str) {
-    if s.delete_kv(&kept_key(id)).is_ok() {
+fn forget_written(s: &sequence_core::Store, id: &str) -> bool {
+    let gone = s.delete_kv(&kept_key(id)).is_ok();
+    if gone {
         tell(s);
     }
+    gone
 }
 
 /// Whether limit `l`, met at `at`, still holds at `now`: a rate limit for [`RATE_FOR`], the month's credits until the

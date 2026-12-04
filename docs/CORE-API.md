@@ -2705,8 +2705,8 @@ and a change sends `connectors://changed` once the store has it. The store is th
 `connectors.spent.<id>`: `credits <ms>` or `rate <ms>`, milliseconds since 1970, rounded up), from the app's start
 (`services::start`) whether or not anything read Tools, so it outlives a restart; each way it ends deletes it, and the
 start lets go of what the month ended; a limit that lapses while the app runs is deleted at its lapse and sends
-`connectors://changed` then. Out of credits, the Tools row offers Sign in and a key under Advanced, not Try
-again. A failed step that is a call of the Web search connector (`connectors::web_search_step`: its
+`connectors://changed` then (after the computer slept, up to an hour late: the clock is read again at least
+hourly). Out of credits, the Tools row offers Sign in and a key under Advanced, not Try again. A failed step that is a call of the Web search connector (`connectors::web_search_step`: its
 kind and label, never its output) and whose first line starts with that sentence (`connectors::credits_sentence`) shows
 the sentence and opens Tools. A Codex MCP call that fails (its status, an `error`, or a result with `isError` true)
 takes that first line from `error.message`, `error` or the result's text (an empty one is no words). A failed step's

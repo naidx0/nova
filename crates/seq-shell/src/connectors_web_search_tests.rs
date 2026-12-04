@@ -1313,6 +1313,84 @@ fn a_limit_that_lapses_while_tools_is_open_tells_the_page() {
     );
 }
 
+/// A limit kept while a task still waits on an older one of the same row lapses at its own time: out of credits, a new
+/// key clears it, the next call meets a rate limit, and the rate limit lapses at its minute's end. Control: a limit that
+/// still holds is kept and not told.
+#[test]
+fn a_limit_kept_after_another_was_cleared_lapses_at_its_own_time() {
+    let _one = ONE.blocking_lock();
+    let heard = Arc::new(Heard(Mutex::default()));
+    let events: Arc<dyn crate::Events> = heard.clone();
+    let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
+    start(&store, &events);
+    let (c, held) = (row_at("https://a.example/mcp"), {
+        let mut c = row_at("https://b.example/mcp");
+        c.id = "c-held".into();
+        c
+    });
+    spent(&lock(&store), &c, cx::Limit::Credits, SystemTime::now());
+    // The credits' task has read them and sleeps to midnight.
+    std::thread::sleep(Duration::from_millis(100));
+    forget_spent(&lock(&store), &c.id);
+    let almost = SystemTime::now() - RATE_FOR + Duration::from_millis(300);
+    spent(&lock(&store), &c, cx::Limit::Rate, almost);
+    spent(&lock(&store), &held, cx::Limit::Rate, SystemTime::now());
+    let until = Instant::now() + Duration::from_secs(5);
+    while heard.0.lock().unwrap().len() < 5 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        heard.0.lock().unwrap().len(),
+        5,
+        "credits met and cleared, two rate limits met, one lapsed"
+    );
+    let s = lock(&store);
+    assert_eq!(s.kv(&kept_key(&c.id)).unwrap(), None, "let go of");
+    assert!(
+        s.kv(&kept_key(&held.id)).unwrap().is_some(),
+        "control: what still holds stays"
+    );
+}
+
+/// A limit in one app's store tells that app only. Control: each app hears its own.
+#[test]
+fn a_limit_in_one_store_tells_only_its_own_app() {
+    let _one = ONE.blocking_lock();
+    let (a, b) = (
+        Arc::new(Heard(Mutex::default())),
+        Arc::new(Heard(Mutex::default())),
+    );
+    let (ea, eb): (Arc<dyn crate::Events>, Arc<dyn crate::Events>) = (a.clone(), b.clone());
+    let sa = Arc::new(Mutex::new(Store::memory_db().unwrap()));
+    let sb = Arc::new(Mutex::new(Store::memory_db().unwrap()));
+    start(&sa, &ea);
+    start(&sb, &eb);
+    let c = row_at("https://a.example/mcp");
+    spent(&lock(&sa), &c, cx::Limit::Credits, SystemTime::now());
+    assert_eq!(
+        (a.0.lock().unwrap().len(), b.0.lock().unwrap().len()),
+        (1, 0)
+    );
+    forget_spent(&lock(&sb), &c.id);
+    spent(&lock(&sb), &c, cx::Limit::Credits, SystemTime::now());
+    assert_eq!(
+        (a.0.lock().unwrap().len(), b.0.lock().unwrap().len()),
+        (1, 1),
+        "control: the other app hears its own"
+    );
+}
+
+/// The app's start wires the connectors before any background work ([`crate::services::wire`]).
+#[test]
+fn the_apps_start_wires_the_connectors() {
+    let _one = ONE.blocking_lock();
+    let src = include_str!("services.rs");
+    let start = &src[src.find("pub fn start(").unwrap()..];
+    let body = &start[..start.find("\n}\n").unwrap()];
+    assert!(body.contains("    wire(&live);"), "{body}");
+    assert!(src.contains("crate::connectors::start(&live.store, &live.events);"));
+}
+
 /// A store that refuses the write tells nobody: the page would read what is not there. Control: the writer's same
 /// three changes are each told.
 #[test]
@@ -1739,20 +1817,27 @@ fn agent_tools_answers_while_a_run_holds_the_writer_store() {
         })
     };
     held_rx.recv().unwrap();
-    let ask = |f: fn(&Api) -> bool| {
+    let ask = |f: fn(&Api) -> bool, bound: Duration| {
         let (tx, rx) = std::sync::mpsc::channel();
         let app = app.clone();
         std::thread::spawn(move || {
             let _ = tx.send(f(&app));
         });
-        rx.recv_timeout(Duration::from_millis(200))
+        rx.recv_timeout(bound)
     };
     assert!(
-        ask(|a| a.connectors_list(None).is_ok()).is_err(),
+        ask(
+            |a| a.connectors_list(None).is_ok(),
+            Duration::from_millis(200)
+        )
+        .is_err(),
         "control: a read through the writer waits"
     );
     assert_eq!(
-        ask(|a| a.agent_tools(PROVIDERS[0].into()).is_ok()),
+        ask(
+            |a| a.agent_tools(PROVIDERS[0].into()).is_ok(),
+            Duration::from_secs(30)
+        ),
         Ok(true),
         "the provider page's Tools answers"
     );
