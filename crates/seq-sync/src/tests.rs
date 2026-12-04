@@ -332,14 +332,18 @@ fn two_hundred_notes_each_way_one_at_a_time_cost_ten_times_twenty() {
     let (steps20, bytes20) = one_at_a_time(20);
     let (steps, bytes) = one_at_a_time(200);
     println!("20 each way: {steps20} steps, {bytes20} bytes; 200: {steps} steps, {bytes} bytes");
+    // Raise a ceiling only for work each exchange now does on purpose (a SQLite upgrade, a new query or trigger per
+    // exchange, a new field in every frame), to the new count plus the same margin; anything else is work done twice.
     for (exchanges, steps, bytes) in [(40, steps20, bytes20), (400, steps, bytes)] {
         assert!(
             steps < STEPS_AN_EXCHANGE * exchanges as u64,
-            "{steps} steps for {exchanges} exchanges"
+            "{steps} steps for {exchanges} exchanges, over the ceiling of {STEPS_AN_EXCHANGE} an exchange: raise it only \
+             for work each exchange does on purpose (a SQLite upgrade, a new query or trigger per exchange)"
         );
         assert!(
             bytes < BYTES_AN_EXCHANGE * exchanges,
-            "{bytes} bytes for {exchanges} exchanges"
+            "{bytes} bytes for {exchanges} exchanges, over the ceiling of {BYTES_AN_EXCHANGE} an exchange: raise it only \
+             for a new field in every frame"
         );
     }
     assert!(
