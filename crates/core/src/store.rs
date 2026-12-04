@@ -1349,6 +1349,22 @@ fn memory_keyed_by_scope_and_key(conn: &Connection) -> Result<bool> {
 
 /// Two processes open one database (the app and `seqd`): wait for the other's write instead of failing, and
 /// write at all only when the database is older than this build. An up-to-date database opens read-only.
+/// Openers of one store file run its schema steps one at a time. Each step reads before it alters, and the switch to
+/// WAL refuses a second opener outright, so two programs opening a new store at once failed ("duplicate column name",
+/// "database is locked"). The lock is the OS's, on `<file>.open-lock` beside it, held until the steps end (or the
+/// process does); where that file cannot be made the steps run as before.
+fn init_alone(path: &Path, conn: &Connection) -> Result<()> {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".open-lock");
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path.with_file_name(name));
+    let _held = lock.as_ref().ok().filter(|f| f.lock().is_ok());
+    init(conn)
+}
+
 fn init(conn: &Connection) -> Result<()> {
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
     // A deleted or replaced row is zeroed, not left in a free page: a dropped memory snapshot holds every note's text,
@@ -2358,7 +2374,7 @@ impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
         let conn = Connection::open(path)?;
-        init(&conn)?;
+        init_alone(path, &conn)?;
         let runlog = path.parent().map(|d| d.join("runlogs"));
         let s = Self {
             conn,
@@ -5769,6 +5785,28 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two programs opening one new store at the same moment (the app and `seqd`, or two briefs) both open it: each
+    /// schema step reads before it alters, and two at once added the same column twice ("duplicate column name").
+    #[test]
+    fn programs_opening_one_new_store_at_once_all_open_it() {
+        for _ in 0..20 {
+            let dir = tempfile::tempdir().unwrap();
+            let db = dir.path().join("sequence.db");
+            let start = std::sync::Barrier::new(4);
+            let opened: Vec<Result<()>> = std::thread::scope(|s| {
+                let open = || {
+                    start.wait();
+                    Store::open(&db).map(drop)
+                };
+                let all: Vec<_> = (0..4).map(|_| s.spawn(open)).collect();
+                all.into_iter().map(|h| h.join().unwrap()).collect()
+            });
+            for r in opened {
+                r.unwrap();
+            }
+        }
+    }
 
     /// Still-open S1: a thread settles and unsettles, wears a palette colour (any other name is refused), and the
     /// person writing to a settled thread unsettles it; an assistant reply does not.
