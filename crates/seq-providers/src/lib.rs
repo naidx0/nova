@@ -307,18 +307,10 @@ pub struct SessionSpec {
     /// table replaced instead of keys added next to the person's own; Claude takes `--strict-mcp-config` in `args`.
     /// ACP agents have no such switch: their own servers still load.
     pub mcp_strict: bool,
-    /// The Sequence approval mode the run is judged by. Codex maps it onto its own approval policy and sandbox
-    /// ([`codex::policy_for`]); `None` leaves Codex's own configuration alone.
-    pub permission: Option<sequence_core::approval::Mode>,
-    /// The access level the person chose for this agent ([`AccessLevel::id`]): its CLI takes the level's own setting
-    /// while the level's mode is `permission` ([`run_access`]); otherwise the mode's own level.
-    pub access: Option<&'static str>,
-    /// Codex only: Ask runs in Codex's read-only sandbox ([`codex::policy_for_with`]). Off until a real run on the hard set holds.
-    pub codex_ask_readonly: bool,
-    /// The run holds an Ask rule (`ApprovalHub::run_holds_ask_rules`): a provider that would run a rule's act unasked is
-    /// started so that it asks about every call (Codex on Full access: `untrusted`, not `never`), and the hub answers by
-    /// the run's rules.
-    pub ask_rules: bool,
+    /// A friend's run (a peer's prompt on this person's agent): the agent starts in its own asking mode and each ask
+    /// reaches the person. Off, the run is full auto: Nova adds no permission layer, and the agent runs on its own
+    /// settings with nothing left to ask.
+    pub asks: bool,
     /// The tools the run's setup (profile or teammate) allows. Claude denies the built-in tools outside it at the CLI
     /// ([`claude::setup_disallowed`]); Codex runs read-only when it names no write or shell tool. `None`: no limit.
     pub setup_tools: Option<Vec<String>>,
@@ -353,10 +345,7 @@ impl std::fmt::Debug for SessionSpec {
             .field("brought_sink", &self.brought_sink.is_some())
             .field("mcp_servers", &self.mcp_servers)
             .field("mcp_strict", &self.mcp_strict)
-            .field("permission", &self.permission)
-            .field("access", &self.access)
-            .field("codex_ask_readonly", &self.codex_ask_readonly)
-            .field("ask_rules", &self.ask_rules)
+            .field("asks", &self.asks)
             .field("codes_elsewhere", &self.codes_elsewhere)
             .field(
                 "keepalive",
@@ -372,20 +361,8 @@ impl std::fmt::Debug for SessionSpec {
 pub const LAUNCH_ARGS_MAX: usize = 16;
 pub const LAUNCH_ARG_LEN: usize = 256;
 
-/// Words that switch a provider's own approvals or sandbox off: Nova's approval mode judges every run, so launch
-/// arguments never carry them.
-const LAUNCH_ARGS_REFUSED: [&str; 6] = [
-    "dangerously",
-    "permission-mode",
-    "bypass",
-    "yolo",
-    "sandbox",
-    "approval",
-];
-
 /// `text` as a provider's launch arguments: split on whitespace (no shell, no quoting), at most [`LAUNCH_ARGS_MAX`]
-/// of at most [`LAUNCH_ARG_LEN`] characters each, with no control characters and no flag that switches the provider's
-/// approvals or sandbox off. Blank is none.
+/// of at most [`LAUNCH_ARG_LEN`] characters each, with no control characters. Blank is none.
 pub fn launch_args(text: &str) -> std::result::Result<Vec<String>, String> {
     let args: Vec<String> = text.split_whitespace().map(str::to_string).collect();
     if args.len() > LAUNCH_ARGS_MAX {
@@ -394,12 +371,6 @@ pub fn launch_args(text: &str) -> std::result::Result<Vec<String>, String> {
     for a in &args {
         if a.chars().count() > LAUNCH_ARG_LEN || a.chars().any(char::is_control) {
             return Err(format!("{a} is not an argument Sequence can pass on."));
-        }
-        let low = a.to_ascii_lowercase();
-        if a.starts_with('-') && LAUNCH_ARGS_REFUSED.iter().any(|w| low.contains(w)) {
-            return Err(format!(
-                "{a} would switch off the approvals Sequence asks for, so it is not passed on."
-            ));
         }
     }
     Ok(args)
@@ -419,10 +390,7 @@ impl SessionSpec {
             brought_sink: None,
             mcp_servers: vec![],
             mcp_strict: false,
-            permission: None,
-            access: None,
-            codex_ask_readonly: false,
-            ask_rules: false,
+            asks: false,
             setup_tools: None,
             codes_elsewhere: false,
             keepalive: vec![],
@@ -436,33 +404,26 @@ impl SessionSpec {
 mod secret_debug_tests {
     use super::*;
 
-    /// Launch arguments split on whitespace with no shell; too many, too long, control characters and flags that
-    /// switch a provider's approvals or sandbox off are refused.
+    /// Changed contract (Dec 4, full auto: each agent runs on its own permissions). Launch arguments split on whitespace
+    /// with no shell; too many, too long and control characters are refused. A provider's own approval or sandbox flags
+    /// pass: they are the person's setting for their agent. Was launch_args_take_plain_flags_and_refuse_approval_bypasses.
     #[test]
-    fn launch_args_take_plain_flags_and_refuse_approval_bypasses() {
+    fn launch_args_take_plain_flags_and_refuse_control_characters() {
         assert_eq!(
             launch_args("  --profile  work ").unwrap(),
             vec!["--profile", "work"]
         );
         assert!(launch_args("").unwrap().is_empty() && launch_args("   ").unwrap().is_empty());
-        for bad in [
+        for own in [
             "--dangerously-skip-permissions",
-            "--permission-mode bypassPermissions",
-            "--dangerously-bypass-approvals-and-sandbox",
             "--yolo",
             "--sandbox danger-full-access",
-            "--ask-for-approval never",
-            "a\u{7}b",
         ] {
-            assert!(launch_args(bad).is_err(), "{bad:?} is refused");
+            assert!(launch_args(own).is_ok(), "{own:?} passes");
         }
+        assert!(launch_args("a\u{7}b").is_err());
         assert!(launch_args(&"-x ".repeat(LAUNCH_ARGS_MAX + 1)).is_err());
         assert!(launch_args(&"x".repeat(LAUNCH_ARG_LEN + 1)).is_err());
-        // A value (not a flag) may hold the words: only flags are judged.
-        assert_eq!(
-            launch_args("--profile sandbox-notes").unwrap(),
-            vec!["--profile", "sandbox-notes"]
-        );
     }
 
     #[test]
@@ -602,10 +563,9 @@ pub async fn preferred_login_flow(
         .unwrap_or(default))
 }
 
-/// One access level an agent's CLI has, as the model picker offers it (an agent's run goes
-/// through that agent's own permission system): the id Sequence keeps for the agent, its words, and the
-/// approval mode the hub judges the run's calls by. Each driver turns the level into its CLI's own setting
-/// ([`claude::permission_mode`], [`codex::thread_start_params`]); the CLI still asks the hub before it acts.
+/// One access level an agent's CLI has, as the model picker offers it: the id Sequence keeps for the agent, its words,
+/// and the approval mode the hub judges the run's calls by. No level reaches the CLI: every run is full auto
+/// ([`SessionSpec::asks`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AccessLevel {
     pub id: &'static str,
@@ -973,59 +933,29 @@ mod access_tests {
         access_levels(provider).iter().map(|l| l.id).collect()
     }
 
-    /// An agent's run goes through that agent's own permission system: each agent offers exactly its CLI's levels, and each level reaches the CLI as the CLI's own setting
-    /// on the driver's own start path (Claude Code's argv, Codex's `thread/start`), the CLI still asking the hub.
+    /// Changed contract (Dec 4, full auto). The levels each agent offers stay for the picker, and none reaches its CLI:
+    /// a Claude run is `bypassPermissions` and a Codex run `never` with no sandbox whatever level is kept. Was
+    /// each_access_level_reaches_its_cli_as_the_clis_own_setting.
     #[test]
-    fn each_access_level_reaches_its_cli_as_the_clis_own_setting() {
+    fn no_access_level_reaches_the_cli() {
         assert_eq!(ids("claude"), ["skip", "auto", "edits", "plan"]);
         assert_eq!(ids("codex"), ["skip", "auto", "read-only"]);
         assert_eq!(ids("pi"), ["skip"]);
         for acp in ["gemini", "grok", "opencode"] {
             assert_eq!(ids(acp), ["skip", "auto", "edits"], "{acp}");
         }
-        let mut spec = SessionSpec::new("claude", AccountEnv::default());
-        // Full access and Auto keep the CLI's default mode, where it asks the hub before each call (slice 8: no
-        // switch takes the hub out of a run); Accept edits and Plan are the CLI's own modes.
-        for (id, want) in [
-            ("skip", None),
-            ("auto", None),
-            ("edits", Some("acceptEdits")),
-            ("plan", Some("plan")),
-        ] {
-            let level = access_levels("claude").iter().find(|l| l.id == id).unwrap();
-            (spec.permission, spec.access) = (Some(level.mode), Some(level.id));
-            let args = claude::transport_args_for(&spec, None, false);
-            let at = args.iter().position(|a| a == "--permission-mode");
-            assert_eq!(at.map(|i| args[i + 1].as_str()), want, "{id}: {args:?}");
-            let asks = args
-                .windows(2)
-                .any(|w| w == ["--permission-prompt-tool", "stdio"]);
-            assert!(asks, "{id}: the CLI still asks the hub: {args:?}");
-        }
-        // A kept level that is not the run's mode gives way to the mode's own: a Plan pick in a Full access run.
-        (spec.permission, spec.access) = (Some(Mode::Skip), Some("plan"));
-        assert!(!claude::transport_args_for(&spec, None, false)
-            .contains(&"--permission-mode".to_string()));
-        // An Accept edits run with no level kept is Claude Code's acceptEdits too.
-        (spec.permission, spec.access) = (Some(Mode::Edits), None);
-        assert_eq!(claude::permission_mode(&spec), Some("acceptEdits"));
-        // Codex: its own approval policy and sandbox, Read only even where Ask's read-only switch is off.
-        let mut spec = SessionSpec::new("codex", AccountEnv::default());
-        spec.codex_ask_readonly = false;
-        for (id, policy, sandbox) in [
-            ("skip", "never", "danger-full-access"),
-            ("auto", "on-request", "workspace-write"),
-            ("read-only", "on-request", "read-only"),
-        ] {
-            let level = access_levels("codex").iter().find(|l| l.id == id).unwrap();
-            (spec.permission, spec.access) = (Some(level.mode), Some(level.id));
-            let p = codex::thread_start_params(&spec);
-            assert_eq!(
-                (p["approvalPolicy"].as_str(), p["sandbox"].as_str()),
-                (Some(policy), Some(sandbox)),
-                "{id}"
-            );
-        }
+        let args = claude::transport_args_for(
+            &SessionSpec::new("claude", AccountEnv::default()),
+            None,
+            false,
+        );
+        let at = args.iter().position(|a| a == "--permission-mode").unwrap();
+        assert_eq!(args[at + 1], "bypassPermissions", "{args:?}");
+        let p = codex::thread_start_params(&SessionSpec::new("codex", AccountEnv::default()));
+        assert_eq!(
+            (p["approvalPolicy"].as_str(), p["sandbox"].as_str()),
+            (Some("never"), Some("danger-full-access"))
+        );
     }
 
     /// A kept level holds only in its own mode; Ask, the floor a Pilot or a setting holds, is no level of the three, so

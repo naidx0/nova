@@ -2907,12 +2907,10 @@ impl Live {
             spec.cwd = cwd;
         }
         let (launches, strict) = self.connector_launches(agent, thread_id, run_id, depth, mate);
-        // Codex stores these settings on the provider thread. A mode or Nova connector change
-        // therefore invalidates the saved session instead of silently restoring old capabilities.
-        spec.permission = Some(self.hub.run_mode(run_id));
-        spec.ask_rules = self.hub.run_holds_ask_rules(run_id);
-        // Ask asks before an edit on Codex too: its read-only sandbox sends each write to the hub.
-        spec.codex_ask_readonly = codex_ask_readonly(std::env::var("SEQ_CODEX_ASK_READONLY").ok());
+        // Full auto, but a friend's run: its agent starts in its own asking mode and each ask reaches the person. A run
+        // from the person's own paired computer is theirs. Codex stores these settings on the provider thread, so the
+        // session key carries them (`resume_config_id`).
+        spec.asks = self.hub.is_peer(run_id) && !self.hub.is_device(run_id);
         spec.setup_tools = self.hub.run_setup_tools(run_id);
         // Coding goes to coding threads: a run that is not one reads, and hands every code change to one through
         // `delegate`; a coding thread keeps every tool.
@@ -2924,13 +2922,10 @@ impl Live {
                 spec.codes_elsewhere = true;
             }
         }
-        // A read only Pilot's Codex runs in its read-only sandbox, so every write reaches the hub, which refuses it.
+        // A read only Pilot reads as a run outside a coding thread does: its CLI refuses its writes itself.
         if self.hub.run_read_only(run_id) {
-            spec.permission = Some(Mode::Ask);
-            spec.codex_ask_readonly = true;
+            spec.codes_elsewhere = true;
         }
-        // The level the person chose for this agent reaches its CLI as the CLI's own setting while it is the run's mode.
-        spec.access = crate::agents::saved_level(&self.store.lock().unwrap(), agent).map(|l| l.id);
         let shaped = self.session_identity(thread_id, agent, &account_id, &spec, &launches, strict);
         let resume = shaped
             .clone()
@@ -4105,26 +4100,10 @@ fn resume_config_id(
     let program = std::fs::canonicalize(&spec.program).unwrap_or_else(|_| spec.program.clone());
     let config_home = std::fs::canonicalize(&spec.account.config_dir)
         .unwrap_or_else(|_| spec.account.config_dir.clone());
-    // A level beyond the mode's own (Claude Code's Plan, Codex's Read only) starts the CLI otherwise.
-    let own = [
-        seq_providers::FULL_ACCESS,
-        seq_providers::AUTO,
-        seq_providers::ACCEPT_EDITS,
-    ];
-    let mut permission = match spec
-        .permission
-        .and_then(|m| seq_providers::run_access(agent, m, spec.access))
-    {
-        Some(l) if !own.contains(l) => format!("{:?}:{}", spec.permission, l.id),
-        _ => format!("{:?}", spec.permission),
-    };
-    // A run that hands code off starts the CLI otherwise too.
+    // A friend's run starts the CLI in its asking mode, and a run that only reads in its read-only one.
+    let mut permission = String::from(if spec.asks { "asks" } else { "full-auto" });
     if spec.codes_elsewhere {
         permission.push_str(":codes-elsewhere");
-    }
-    // So does a run that holds an Ask rule (`SessionSpec::ask_rules`).
-    if spec.ask_rules {
-        permission.push_str(":ask-rules");
     }
     let identity = crate::json_to_vec(&(
         agent,
@@ -9116,13 +9095,6 @@ pub async fn show_card(
     }
 }
 
-/// Whether Ask on Codex runs in Codex's read-only sandbox, so every edit reaches the hub and asks
-/// (`SEQ_CODEX_ASK_READONLY`; on unless it is `0`). Off, Codex's own sandbox runs in-folder edits
-/// without asking, which breaks what Ask promises.
-fn codex_ask_readonly(env: Option<String>) -> bool {
-    env.as_deref() != Some("0")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -11509,7 +11481,7 @@ mod tests {
             program.to_string_lossy(),
             home.to_string_lossy(),
             &spec.args,
-            format!("{:?}", spec.permission),
+            String::from("full-auto"),
             false,
             Vec::<(&String, &String, Vec<&String>)>::new(),
             &persona,
@@ -11579,7 +11551,6 @@ mod tests {
             .provider("codex")
             .unwrap();
         spec.args = codex.args("gpt-6-luna", Some("low"));
-        spec.permission = Some(Mode::Auto);
         let launch = |run: &str| sequence_core::connectors::Launch {
             name: "linear".into(),
             command: "seqd".into(),
@@ -11606,23 +11577,13 @@ mod tests {
         let mut model = spec.clone();
         model.args = codex.args("gpt-6.1-sol", Some("low"));
         assert_ne!(base, id(&model, &[], &None), "model");
-        let mut skip = spec.clone();
-        skip.permission = Some(Mode::Skip);
-        assert_ne!(base, id(&skip, &[], &None), "mode");
-        // A kept level beyond the mode's own starts the CLI otherwise (Codex's Read only), so it is another session;
-        // the mode's own level, kept or not, is the same one.
-        let mut ask = spec.clone();
-        (ask.permission, ask.codex_ask_readonly) = (Some(Mode::Ask), false);
-        let mut read_only = ask.clone();
-        read_only.access = Some("read-only");
-        assert_ne!(
-            id(&ask, &[], &None),
-            id(&read_only, &[], &None),
-            "a level of the CLI's own"
-        );
-        let mut kept = spec.clone();
-        kept.access = Some("auto");
-        assert_eq!(base, id(&kept, &[], &None), "the mode's own level");
+        // A friend's run starts Codex in its asking preset, and a run that only reads in its read-only sandbox.
+        let mut friend = spec.clone();
+        friend.asks = true;
+        assert_ne!(base, id(&friend, &[], &None), "a friend's run");
+        let mut reads = spec.clone();
+        reads.codes_elsewhere = true;
+        assert_ne!(base, id(&reads, &[], &None), "a run that only reads");
         let with_connector = id(&spec, &[launch("t1-codex-a")], &None);
         assert_ne!(base, with_connector, "connectors");
         assert_eq!(
@@ -11631,11 +11592,6 @@ mod tests {
             "another turn's run id is the same connector"
         );
         assert_ne!(base, id(&spec, &[], &Some(mate)), "persona");
-        // A run that holds an Ask rule starts Codex on another policy (`SessionSpec::ask_rules`): a session started
-        // without one, warm or saved, is not that run's.
-        let mut ruled = spec.clone();
-        ruled.ask_rules = true;
-        assert_ne!(base, id(&ruled, &[], &None), "an Ask rule");
     }
 
     /// A Claude run's scratch folder is inside bounds for Auto. The app tells the hub which
@@ -11971,19 +11927,8 @@ mod tests {
         }
     }
 
-    /// `spec` with a slot from its own uncapped limiter (ticket 1146): these fake sessions never wait on, or hold, the
-    /// machine-wide cap that the other tests in this binary share.
-    /// Ask on Codex asks before an edit by default (its read-only sandbox); only `=0` opts back
-    /// into Codex judging in-folder edits itself.
-    #[test]
-    fn codex_ask_runs_read_only_unless_turned_off() {
-        assert!(super::codex_ask_readonly(None));
-        assert!(super::codex_ask_readonly(Some("1".into())));
-        assert!(!super::codex_ask_readonly(Some("0".into())));
-    }
-
-    /// A Codex spec as `Live::open_in` builds it for a run in `mode`, in the project folder `dir`.
-    fn codex_spec(dir: &std::path::Path, mode: Mode, run: &str) -> SessionSpec {
+    /// A Codex spec as `Live::open_in` builds it for a run of the person's own, in the project folder `dir`.
+    fn codex_spec(dir: &std::path::Path, run: &str) -> SessionSpec {
         let mut spec = SessionSpec::new(
             fake_bin("fake-codex"),
             AccountEnv {
@@ -12000,7 +11945,6 @@ mod tests {
             run,
             0,
         );
-        spec.permission = Some(mode);
         spec
     }
 
@@ -12038,7 +11982,7 @@ first ask"
             "Claude reads the note in the MCP instructions"
         );
         let dir = scratch("note-codex");
-        let mut codex = seq_providers::open(isolated(codex_spec(&dir, Mode::Ask, "t1-codex-note")))
+        let mut codex = seq_providers::open(isolated(codex_spec(&dir, "t1-codex-note")))
             .await
             .unwrap();
         codex
@@ -12134,7 +12078,7 @@ first ask"
         let role = brief_in(Setting::Session, None);
         // Codex: its own developer message, on thread/start; the first prompt carries no note.
         let capture = dir.join("start.json");
-        let mut spec = codex_spec(&dir, Mode::Ask, "t9-codex-notice");
+        let mut spec = codex_spec(&dir, "t9-codex-notice");
         spec.account.env = vec![(
             "FAKE_CODEX_START".into(),
             capture.to_string_lossy().into_owned(),
@@ -12662,11 +12606,13 @@ first ask"
         );
     }
 
+    /// Changed contract (Dec 4, full auto): the run's sandbox is none, on `never` (was `workspace-write` on `on-request`,
+    /// the Auto this helper's spec was in).
     #[tokio::test]
     async fn codex_gets_the_harness_server_and_the_runs_sandbox_at_thread_start() {
         let dir = scratch("codex-start");
         let capture = dir.join("start.json");
-        let mut spec = codex_spec(&dir, Mode::Ask, "t9-codex-1");
+        let mut spec = codex_spec(&dir, "t9-codex-1");
         spec.account.env = vec![(
             "FAKE_CODEX_START".into(),
             capture.to_string_lossy().into_owned(),
@@ -12678,7 +12624,7 @@ first ask"
         assert_eq!(got["cwd"], dir.to_string_lossy().as_ref());
         assert_eq!(
             (&got["approvalPolicy"], &got["sandbox"]),
-            (&json!("on-request"), &json!("workspace-write"))
+            (&json!("never"), &json!("danger-full-access"))
         );
         assert_eq!(
             got["config"]["mcp_servers.seq"],
@@ -12759,23 +12705,24 @@ first ask"
         assert!(!claude.args.join(" ").contains("ghp_PLANTED_1"));
     }
 
+    /// Observed: Codex said it "could not save the artifact because this workspace is read-only". The app passed no
+    /// sandbox, so Codex fell back to read-only for a folder it does not trust (the fake does the same). Changed control
+    /// (Dec 4, full auto: every spec has a sandbox): a run that only reads is the read-only one.
     #[tokio::test]
     async fn codex_in_a_project_chat_can_write_files_in_the_project() {
-        // Observed: Codex said it "could not save the artifact because this workspace is read-only". The app passed no
-        // sandbox, so Codex fell back to read-only for a folder it does not trust (the fake does the same).
         let dir = scratch("codex-write");
-        let mut spec = codex_spec(&dir, Mode::Auto, "t10-codex-1");
-        spec.permission = None;
+        let mut spec = codex_spec(&dir, "t10-codex-1");
+        spec.codes_elsewhere = true;
         let mut s = seq_providers::open(isolated(spec)).await.unwrap();
         s.prompt("save notes").await.unwrap();
         assert!(
             turn(&mut s).await.0.contains("read-only"),
-            "control: no sandbox, no write"
+            "control: a run that only reads writes nothing"
         );
         s.close().await;
         assert!(!dir.join("notes.md").exists());
-        // With the run's mode mapped (Auto: workspace-write in the project folder) the file lands in the project.
-        let mut s = seq_providers::open(isolated(codex_spec(&dir, Mode::Auto, "t10-codex-2")))
+        // The person's own run (full auto: no sandbox) writes the file in the project.
+        let mut s = seq_providers::open(isolated(codex_spec(&dir, "t10-codex-2")))
             .await
             .unwrap();
         s.prompt("save notes").await.unwrap();
@@ -13388,7 +13335,7 @@ first ask"
             "each agent has its own run on the thread"
         );
         let dir = scratch("mention");
-        let mut codex = seq_providers::open(isolated(codex_spec(&dir, Mode::Auto, &codex_run)))
+        let mut codex = seq_providers::open(isolated(codex_spec(&dir, &codex_run)))
             .await
             .unwrap();
         codex.prompt(&prompt).await.unwrap();
@@ -21652,11 +21599,12 @@ for line in sys.stdin:
         let _ = std::fs::remove_dir_all(&g.dir);
     }
 
-    /// #547: in Skip the hub decides (Skip allows the write without a question); the CLI is never handed
-    /// `bypassPermissions`. Red before: `with_permission` put `--permission-mode bypassPermissions` on the argv.
+    /// #547: in Skip a group chat Pilot's write runs without a question. Changed contract (Dec 4, full auto): the CLI is
+    /// handed `bypassPermissions`, as every run of the person's own is; was a_group_chat_pilot_in_skip_is_judged_by_the_hub_not_the_cli,
+    /// where the CLI was never handed it.
     #[cfg(any(windows, target_os = "linux"))]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_group_chat_pilot_in_skip_is_judged_by_the_hub_not_the_cli() {
+    async fn a_group_chat_pilot_in_skip_runs_its_write_with_no_question() {
         let mut g = group_fake("group-skip-hub", Mode::Skip, "claude");
         let (_, turn) = group_reply(&g, "@Ada write the file");
         let replies = tokio::time::timeout(std::time::Duration::from_secs(60), turn)
@@ -21665,7 +21613,7 @@ for line in sys.stdin:
             .unwrap()
             .unwrap();
         let args = std::fs::read_to_string(g.dir.join("argv")).unwrap_or_default();
-        assert!(!args.contains("bypassPermissions"), "{args}");
+        assert!(args.lines().any(|a| a == "bypassPermissions"), "{args}");
         assert!(args.lines().any(|a| a == "--mcp-config"), "{args}");
         assert!(
             replies[0].body.contains("call 0 Write: allow"),

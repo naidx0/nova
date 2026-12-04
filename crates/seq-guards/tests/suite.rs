@@ -34,8 +34,6 @@ mod native_release_features;
 mod native_tests_never_run_alone;
 #[path = "nightly_tests_exist.rs"]
 mod nightly_tests_exist;
-#[path = "no_bypass.rs"]
-mod no_bypass;
 #[path = "no_cube_icon.rs"]
 mod no_cube_icon;
 #[path = "no_doc_tests.rs"]
