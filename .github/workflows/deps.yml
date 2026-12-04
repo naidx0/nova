@@ -33,6 +33,7 @@ jobs:
           tool: cargo-machete@0.9.2,cargo-deny@0.20.2
       # deps-check prints SKIP and passes when a tool is missing or fails without findings: here that is a failure.
       - name: deps-check
+        shell: bash
         run: |
           node scripts/deps-check.mjs | tee "$RUNNER_TEMP/deps.log"
           if grep -q '^SKIP' "$RUNNER_TEMP/deps.log"; then echo "::error::a tool did not run: the check proved nothing"; exit 1; fi

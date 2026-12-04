@@ -119,7 +119,11 @@ jobs:
       # Every node test under tools/, found as verify.mjs finds them; fidelity is Python (its own job), and tools/anatomy's
       # test imports a kit (.agents/skills/anatomy) that is not in this tree, so it is red on main and left out by name.
       - name: node --test tools
-        run: find tools -name '*.test.mjs' -not -path 'tools/fidelity/*' -not -path 'tools/anatomy/*' | sort | xargs node --test
+        shell: bash
+        run: |
+          files="$(find tools -name '*.test.mjs' -not -path 'tools/fidelity/*' -not -path 'tools/anatomy/*' | sort)"
+          test -n "$files" || { echo "::error::no tools tests found"; exit 1; }
+          node --test $files
 
   # A failed download from outside the repository (npm, PyPI, a pinned tool) fails its step with "could not check" and the
   # source: it says nothing about the change, and a re-run is the remedy.
@@ -143,7 +147,11 @@ jobs:
       # late before they arrive (they pass on a Mac; with Chrome's CPU slowed 4 to 8 times the footer comes 300 to 400 ms
       # after the network goes idle, which is when the tests read it).
       - name: tests
-        run: node --test $(ls site/tests/*.test.mjs | grep -v '/browser\.test\.mjs$') site-nova/tests/*.test.mjs
+        shell: bash
+        run: |
+          files="$(ls site/tests/*.test.mjs | grep -v '/browser\.test\.mjs$')"
+          test -n "$files" || { echo "::error::no site tests found"; exit 1; }
+          node --test $files site-nova/tests/*.test.mjs
 
   fidelity:
     name: fidelity tests
@@ -172,6 +180,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # Each download is pinned by version and checked against its sha256 before anything runs it. Java is the runner's.
       - name: TLA+ tools and elan
+        shell: bash
         run: |
           t="$RUNNER_TEMP"
           fetch() { curl -sSfL --retry 3 --retry-all-errors -o "$t/$1" "$2" || { echo "::error::could not check: $2 did not download"; exit 1; }; echo "$3  $t/$1" | sha256sum -c -; }

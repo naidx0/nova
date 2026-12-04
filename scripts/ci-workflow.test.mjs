@@ -401,13 +401,13 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.deepEqual(answer, { "rust-macos": "desktop", "native-clippy": "native", macos: "native", windows: "native", site: "site", fidelity: "fidelity", formal: "formal" });
   for (const t of ["site", "fidelity", "formal"]) for (const d of TARGETS[t].dirs) assert.ok(run(t).includes(d), `the ${t} job runs what ${d} holds`);
   // Each runs the command the local gate ran (verify.mjs), and every download is checked against its sha256 before use.
-  assert.match(run("site"), /npm ci --prefix site[\s\S]*npm run build --prefix site[\s\S]*node --test \$\(ls site\/tests\/\*\.test\.mjs \| grep -v '\/browser\\\.test\\\.mjs\$'\) site-nova\/tests\/\*\.test\.mjs/);
+  assert.match(run("site"), /npm ci --prefix site[\s\S]*npm run build --prefix site[\s\S]*files="\$\(ls site\/tests\/\*\.test\.mjs \| grep -v '\/browser\\\.test\\\.mjs\$'\)"[\s\S]*node --test \$files site-nova\/tests\/\*\.test\.mjs/);
   assert.match(run("fidelity"), /python -m pytest tools\/fidelity\/tests -q/);
   assert.match(run("formal"), /TLA2TOOLS="\$RUNNER_TEMP\/tla2tools\.jar" node scripts\/formal-check\.mjs/);
   const fetches = [...run("formal").matchAll(/^\s*fetch (\S+) (https:\S+) ([0-9a-f]{64})$/gm)];
   assert.equal(fetches.length, 2, "the TLA+ jar and elan, each with its hash");
   assert.match(run("formal"), /fetch\(\) \{ curl [^\n]*-o "\$t\/\$1" "\$2" [^\n]*; echo "\$3  \$t\/\$1" \| sha256sum -c -; \}/, "fetch checks the hash right after the download");
-  assert.match(run("scripts"), /find tools -name '\*\.test\.mjs' -not -path 'tools\/fidelity\/\*' -not -path 'tools\/anatomy\/\*' \| sort \| xargs node --test/);
+  assert.match(run("scripts"), /files="\$\(find tools -name '\*\.test\.mjs' -not -path 'tools\/fidelity\/\*' -not -path 'tools\/anatomy\/\*' \| sort\)"[\s\S]*node --test \$files/);
   assert.ok(TARGETS.desktop.mac && !TARGETS.native.mac, "the desktop tests take only macOS-only code; the app takes all of it");
   assert.ok(String(doc.env.MACOS_TESTS).startsWith(`package(${TARGETS.desktop.packages[0]}) & `), "the desktop tests are that package's");
   for (const j of others) {
@@ -533,5 +533,26 @@ test("the secret scan's allowlist names fixture files and fake values only, neve
   // A whole-file allow (no AND with a value) is for a test or fixture file only.
   for (const b of toml.split(/^\[\[allowlists\]\]\s*$/m).slice(1).filter((b) => !/condition\s*=\s*"AND"/.test(b))) {
     for (const p of b.match(/^paths = \[(.*)\]$/m)?.[1].split(",") ?? []) assert.match(p, /tests|fixtures/, `a whole-file allow is a test or fixture: ${p}`);
+  }
+});
+
+test("no workflow step loses an exit code through a pipe: a step that pipes runs under bash with pipefail", () => {
+  // A step with no shell runs as `bash -e {0}`, without pipefail: the pipe's status is its last command's, so a check
+  // piped into tee or grep passes when it fails. GitHub's `shell: bash` is `bash --noprofile --norc -eo pipefail {0}`.
+  const pipes = (run) => /(^|[^|])\|(?!\|)/.test(run.replace(/'[^'\n]*'|"(?:[^"\\\n]|\\.)*"/g, ""));
+  const losing = (doc) => Object.entries(doc.jobs ?? {}).flatMap(([j, job]) => (job.steps ?? [])
+    .filter((st) => st.run && pipes(st.run) && (st.shell ?? job.defaults?.run?.shell ?? doc.defaults?.run?.shell) !== "bash" && !/^\s*set -[a-z]*o pipefail/m.test(st.run))
+    .map((st) => `${j}: ${st.name ?? st.run.split("\n")[0]}`));
+  const all = [...PUB.keys()].flatMap((f) => losing(loadPublic(f)).map((x) => `${f} ${x}`));
+  assert.deepEqual(all, []);
+  const planted = { jobs: { j: { steps: [{ name: "planted", run: "node scripts/deps-check.mjs | tee out.log" }] } } };
+  assert.deepEqual(losing(planted), ["j: planted"], "control: a check piped into tee is caught");
+  assert.deepEqual(losing({ jobs: { j: { steps: [{ name: "or", run: "a || b" }] } } }), [], "`||` is not a pipe");
+  // A step that runs tests from a list it found fails when the list is empty, instead of running nothing (or, with
+  // node --test and no files, everything in the folder).
+  const ci = loadPublic("ci.yml");
+  for (const [j, name] of [["scripts", "node --test tools"], ["site", "tests"]]) {
+    const run = ci.jobs[j].steps.find((st) => st.name === name).run;
+    assert.match(run, /files="\$\([^\n]+\)"\ntest -n "\$files" \|\| \{ echo "::error::no [a-z]+ tests found"; exit 1; \}\nnode --test \$files/, `${j}: ${name}`);
   }
 });
