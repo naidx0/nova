@@ -4652,62 +4652,51 @@ Signup form shipped; copy review open."
         assert!(prompt.contains("Do not guess the project"), "{prompt}");
     }
 
-    /// A provider asks which model to run on when it is called. A handed-off coding
-    /// thread and a room's member start on the same pick: the model named, else the person's default for that agent,
-    /// else none, and the card asks.
+    /// A provider asks which model to run on when it is called. A handed-off coding thread and a room's member start on
+    /// the same order (`default_model` with no label shown): the model named, else the person's Settings default for that
+    /// agent, else none, and the card asks. Rewritten from `pick_model` and `default_member_model` (the default-model
+    /// order agreed Dec 3): a cell of the router's table is no longer a default, so the card asks there too; the room
+    /// test `a_rooms_members_start_on_the_named_then_the_pilots_then_settings_then_the_card` pins that.
     #[test]
     fn the_model_named_wins_then_the_persons_default_then_the_card_asks() {
-        let none = crate::router::AgentSettings::default();
-        let app =
-            serde_json::json!({ "default_model": { "provider": "codex", "model": "gpt-6-sol" } });
+        let reg = crate::providers::builtin_registry();
+        let ask = |agent, named: Option<MemberModel>, settings: Option<(&str, &str)>| {
+            let a = ModelAsk {
+                agent: Some(agent),
+                pinned: named.map_or(Pinned::None, Pinned::Model),
+                pilot: None,
+                settings: settings.map(|(p, m)| {
+                    let m = MemberModel {
+                        model: m.into(),
+                        effort: None,
+                    };
+                    (p.to_string(), m)
+                }),
+                kept: None,
+                added: &[],
+                shown: false,
+            };
+            default_model(&a, &reg).map(|(_, m)| m)
+        };
         let named = MemberModel {
             model: "gpt-6-luna".into(),
             effort: Some("high".into()),
         };
+        let codex = Some(("codex", "gpt-6-sol"));
+        assert_eq!(ask("codex", Some(named.clone()), codex), Some(named));
         assert_eq!(
-            pick_model(Some(named.clone()), &app, &none, "codex"),
-            Some(named)
-        );
-        assert_eq!(
-            pick_model(None, &app, &none, "codex").map(|m| m.model),
+            ask("codex", None, codex).map(|m| m.model),
             Some("gpt-6-sol".into())
         );
         assert_eq!(
-            pick_model(None, &app, &none, "claude"),
-            None,
-            "the card asks"
-        );
-    }
-
-    #[test]
-    fn the_default_model_comes_from_settings_for_that_agent_only() {
-        let none = crate::router::AgentSettings::default();
-        let app =
-            serde_json::json!({ "default_model": { "provider": "claude", "model": "sonnet" } });
-        assert_eq!(
-            default_member_model(&app, &none, "claude").map(|m| m.model),
-            Some("sonnet".into())
-        );
-        assert_eq!(
-            default_member_model(&app, &none, "codex"),
+            ask("claude", None, codex),
             None,
             "Settings names another agent: the card asks"
         );
-        let mut table = crate::router::AgentSettings::default();
-        let cell = crate::router::Target {
-            provider: "codex".into(),
-            model: "gpt-6-sol".into(),
-            effort: Some("high".into()),
-        };
-        table
-            .table
-            .entry(Default::default())
-            .or_default()
-            .insert(crate::router::TaskClass::Basic, cell);
-        let m = default_member_model(&serde_json::Value::Null, &table, "codex").unwrap();
         assert_eq!(
-            (m.model.as_str(), m.effort.as_deref()),
-            ("gpt-6-sol", Some("high"))
+            ask("claude", None, None),
+            None,
+            "nothing set: the card asks"
         );
     }
 
