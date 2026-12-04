@@ -10,18 +10,26 @@ click add-mcp
 wait mcp-add-card
 click mcp-add-name
 type GitHub
+click mcp-add-next
+wait mcp-add-command
 click mcp-add-command
 type true
+click mcp-add-next
+wait mcp-add-save
 click mcp-add-save
-wait connector-c-github
+wait 3000
 click add-mcp
 wait mcp-add-card
 click mcp-add-name
 type Studio Tracker
+click mcp-add-next
+wait mcp-add-command
 click mcp-add-command
 type true
+click mcp-add-next
+wait mcp-add-save
 click mcp-add-save
-wait connector-c-studio-tracker
+wait 3000
 coding ada Release notes
 wait composer-column
 wait 1500
