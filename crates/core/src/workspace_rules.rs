@@ -835,28 +835,37 @@ mod tests {
         async fn an_allow_rule_passes_no_pin_no_pilot_limit_and_no_ceiling() {
             let (hub, mut rx) = ApprovalHub::new(Mode::Skip);
             let allow = rule("delete", ALLOW);
+            // An Allow covers only the act it names (`approval::allowed_act`): an issue's delete is one, a repository's
+            // is not, so this test deletes an issue where it used to delete a repository.
+            let issue = || json!({ "command": "gh issue delete 12 --yes" });
             hub.set_run_mode("own", Mode::Skip);
             hub.set_run_workspace_access("own", &allow);
             assert!(
-                ran(&hub, &mut rx, "own").await,
+                ran_call(&hub, &mut rx, "own", "Bash", issue()).await,
                 "control: the person's own run"
             );
 
             hub.set_run_peer("friend", Mode::Skip);
             hub.set_run_workspace_access("friend", &allow);
             assert!(
-                !ran(&hub, &mut rx, "friend").await,
+                !ran_call(&hub, &mut rx, "friend", "Bash", issue()).await,
                 "a friend's or guest's run"
             );
 
             hub.set_run_device("desk", Mode::Skip, 50, Some("Desk PC"));
             hub.set_run_workspace_access("desk", &allow);
-            assert!(!ran(&hub, &mut rx, "desk").await, "another computer's run");
+            assert!(
+                !ran_call(&hub, &mut rx, "desk", "Bash", issue()).await,
+                "another computer's run"
+            );
 
             // Its starter pins it (`turn::automation_turn`: a plain agent's is Ask), never Main's mode.
             hub.set_run_held_with_mode("nobody", 50, Mode::Ask);
             hub.set_run_workspace_access("nobody", &allow);
-            assert!(!ran(&hub, &mut rx, "nobody").await, "a run nobody is at");
+            assert!(
+                !ran_call(&hub, &mut rx, "nobody", "Bash", issue()).await,
+                "a run nobody is at"
+            );
 
             hub.set_run_mode("capped", Mode::Skip);
             hub.set_run_workspace_policy(
@@ -867,12 +876,15 @@ mod tests {
                 },
             );
             hub.set_run_workspace_access("capped", &allow);
-            assert!(!ran(&hub, &mut rx, "capped").await, "a workspace ceiling");
+            assert!(
+                !ran_call(&hub, &mut rx, "capped", "Bash", issue()).await,
+                "a workspace ceiling"
+            );
 
             hub.set_run_mode("pilot", Mode::Auto);
             hub.set_run_workspace_access("pilot", &allow);
             assert!(
-                !ran(&hub, &mut rx, "pilot").await,
+                !ran_call(&hub, &mut rx, "pilot", "Bash", issue()).await,
                 "a Pilot's own narrower mode"
             );
 
@@ -880,7 +892,7 @@ mod tests {
             hub.set_run_pilot("words", false, &["delete".into()]);
             hub.set_run_workspace_access("words", &allow);
             assert!(
-                !ran(&hub, &mut rx, "words").await,
+                !ran_call(&hub, &mut rx, "words", "Bash", issue()).await,
                 "a Pilot's own ask before"
             );
         }
@@ -935,7 +947,9 @@ mod tests {
                 ),
                 (bash("rm -rf ~/install"), &["install"], false),
                 (invoice.clone(), &["spend"], false),
-                (invoice.clone(), &["spend", "email"], true),
+                // A connector call is never an act an Allow covers: Auto asks before each one, and that card is one an
+                // Allow does not waive (`approval::allowed_act`). It ran here before Allow covered acts only.
+                (invoice.clone(), &["spend", "email"], false),
                 // A connector call's kinds come from its connector id, name and tool words alone: words of no kind are
                 // covered by no Allow.
                 (
