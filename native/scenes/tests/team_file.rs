@@ -641,7 +641,8 @@ fn a_pick_staged_for_import_is_never_written_by_export(cx: &mut TestAppContext) 
 #[gpui::test]
 fn a_long_pilot_name_and_its_file_name_stay_inside_the_sheet(cx: &mut TestAppContext) {
     let api = boot(cx, "team-long-name");
-    let long = "Wilhelmina Waverley Wainwright W";
+    // The widest name the core takes: 32 of its widest letter, with no space to break at.
+    let long = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW";
     assert_eq!(long.chars().count(), 32);
     pilot(&api, long);
     cx.update(|cx| nova_kit::theme::set_text_size(nova_kit::typeface::TextSize::Large, cx));
@@ -657,4 +658,20 @@ fn a_long_pilot_name_and_its_file_name_stay_inside_the_sheet(cx: &mut TestAppCon
         let b = vcx.debug_bounds(leak(sel.into())).unwrap_or_else(|| panic!("{sel} drawn"));
         assert!(b.right() <= sheet.right(), "{sel} inside the sheet: {b:?} in {sheet:?}");
     }
+}
+
+/// A renamed Pilot's left-out tool: the line names the Pilot by the file's name, quoted, never the name the app made.
+#[gpui::test]
+fn the_left_out_line_quotes_only_the_files_words(cx: &mut TestAppContext) {
+    let api = boot(cx, "team-left-out-name");
+    pilot(&api, "Ana");
+    let dir = Folder::new("left-out-name");
+    let file = dir.file("Studio.nova-team.json", team(vec![json!({ "name": "Ana", "agent": "claude", "tools": ["Read", "mcp__linear__create_issue"] })], vec![]));
+    let (_nova, vcx) = page(cx, nova_kit::units::WINDOW_W);
+    import(vcx, &file);
+    let said = words(vcx);
+    assert!(said.iter().any(|w| w == "Ana-2"), "the name it gets: {said:?}");
+    assert!(said.iter().any(|w| w == &team_file::left_out("Ana", "mcp__linear__create_issue")), "the file's name in the line: {said:?}");
+    let made = team_file::quoted("Ana-2");
+    assert!(!said.iter().any(|w| w.contains(&made)), "never the app's name in quotes: {said:?}");
 }

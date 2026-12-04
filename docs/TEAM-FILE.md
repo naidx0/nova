@@ -121,10 +121,10 @@ Import team shows the plan before anything is written. First what differs from t
 name it gets (and its name in the file when that one is taken), with every carried-in field that changes what it does,
 says or runs on, whole: role, job, agent, model and effort, when to hand it work, instructions, done when, each rule,
 its voice, its skills, the routine prompt with when it runs (tagged paused), and its tool list ("Any tool (no
-list)": no tool limit, as a Pilot made by hand; "No tools" when every tool it listed was left out). The model is named,
+list)": no tool limit, as a Pilot made by hand; "No tools" when every tool it listed was left out; an empty list is no limit, as the core reads it). The model is named,
 the agent's default by name when the Pilot has none; an agent with no model list shows the agent alone. The file's own
-words inside the app's sentences (the team's name, a Pilot's name in the file, the Pilot and the tool in a left-out
-line) are set in quotes, the first pair whose closing mark the words do not hold (“ ”, then ‘ ’, then « »). Only its colour and mark, which are looks, are not drawn. Then each channel
+words inside the app's sentences (the team's name, a Pilot's name in the file, and in a left-out line the Pilot by
+its name in the file and the tool) are set in quotes, the first pair whose closing mark the words do not hold (“ ”, then ‘ ’, then « »). Only its colour and mark, which are looks, are not drawn. Then each channel
 with its Pilots. Import hands the core the plan that sheet drew (each sheet holds its own); Cancel and closing write
 nothing. One file dialog is open at a time, and the sheet covers every window, so one sheet is open at a time. A
 refused file, a refused export or a profile that changed while the sheet was open shows the core's sentence, and

@@ -149,13 +149,79 @@ fn the_agent_column_ends_before_the_access_words_at_720(cx: &mut TestAppContext)
         for s in &slugs {
             let leak = |x: String| -> &'static str { Box::leak(x.into_boxed_str()) };
             let (Some(agent), Some(right)) = (vcx.debug_bounds(leak(format!("pilot-agent-{s}"))), vcx.debug_bounds(leak(format!("pilot-{s}-right")))) else { continue };
-            let cell = vcx.debug_bounds(leak(format!("pilot-{s}-col-0"))).expect("the agent's cell");
             rows += 1;
-            let seen = f32::from(agent.right().min(cell.right()));
-            assert!(seen <= f32::from(right.left()), "{w}: {s}'s agent column ends at {seen}, past the access words at {:?}", right.left());
+            // Where the agent has its column, the column ends before the access words; where it has none (the logo
+            // alone, among the controls on the right), it is inside those controls, before the words.
+            match vcx.debug_bounds(leak(format!("pilot-{s}-col-0"))) {
+                Some(cell) => {
+                    let seen = f32::from(agent.right().min(cell.right()));
+                    assert!(seen <= f32::from(right.left()), "{w}: {s}'s agent column ends at {seen}, past the access words at {:?}", right.left());
+                }
+                None => assert!(agent.left() >= right.left() && agent.right() <= right.right(), "{w}: {s}'s logo among the controls: {agent:?} in {right:?}"),
+            }
         }
         assert!(rows >= 3, "{w}: the rows are drawn");
     };
     check(cx, 720.);
     check(cx, nova_kit::units::WINDOW_W);
+}
+
+/// Every row says which agent its Pilot runs on at every width and text size: at the narrowest window the agent's logo
+/// is drawn whole (12 wide) inside its row, apart from the access words; at the default width (the control) the name
+/// and the model are drawn whole beside it.
+#[gpui::test]
+fn every_row_shows_its_agent_whole_at_720_at_every_text_size(cx: &mut TestAppContext) {
+    use nova_kit::typeface::TextSize;
+    let api = boot(cx, "pilot-rows-logo");
+    for (n, p) in [("Ada", "full_autonomy"), ("Bo", "ask_first"), ("Cy", "read_only")] {
+        let id = api.pilot_create(&Draft { name: n.into(), agent: "claude".into(), ..Default::default() }).unwrap().id;
+        api.pilot_set(&id, &nova_data::serde_json::json!({ "permission": p })).unwrap();
+    }
+    cx.update(|cx| cx.global_mut::<Ui>().reload());
+    let slugs: Vec<String> = cx.update(|cx| cx.global::<Ui>().real.as_ref().unwrap().lists.details.iter().map(|d| d.id.clone()).collect());
+    let leak = |x: String| -> &'static str { Box::leak(x.into_boxed_str()) };
+    let open = |cx: &mut TestAppContext, w: f32| -> VisualTestContext {
+        let (_nova, vcx) = cx.add_window_view(|_, _| {
+            let mut n = Nova::new(Route::SettingsPage("pilots".into()), Chrome::Mac);
+            n.settings_sheet = true;
+            n
+        });
+        vcx.simulate_resize(gpui::size(gpui::px(w), gpui::px(nova_kit::units::WINDOW_H)));
+        for _ in 0..3 {
+            vcx.update(|w, cx| {
+                w.refresh();
+                w.draw(cx).clear(cx)
+            });
+            vcx.run_until_parked();
+        }
+        VisualTestContext::from_window(vcx.update(|w, _| w.window_handle()), cx)
+    };
+    for size in [TextSize::Small, TextSize::Default, TextSize::Large] {
+        cx.update(|cx| nova_kit::theme::set_text_size(size, cx));
+        let mut vcx = open(cx, 720.);
+        let mut rows = 0;
+        for s in &slugs {
+            let Some(row) = vcx.debug_bounds(leak(format!("pilot-{s}"))) else { continue };
+            rows += 1;
+            let logo = vcx.debug_bounds(leak(format!("pilot-{s}-logo"))).unwrap_or_else(|| panic!("{size:?}: {s}'s agent logo drawn"));
+            assert!((f32::from(logo.size.width) - 12.).abs() < 0.5, "{size:?}: {s}'s logo whole: {logo:?}");
+            assert!(logo.left() >= row.left() && logo.right() <= row.right(), "{size:?}: {s}'s logo inside its row: {logo:?} in {row:?}");
+            // A box that cuts what overflows it still reports what it holds at full size: the logo must sit inside the
+            // cell that holds it (the agent column, or the controls on the right), or it is cut away.
+            let within = |b: Option<gpui::Bounds<gpui::Pixels>>| b.is_some_and(|c| logo.left() >= c.left() - gpui::px(0.5) && logo.right() <= c.right() + gpui::px(0.5));
+            let cell = vcx.debug_bounds(leak(format!("pilot-{s}-col-0")));
+            let right = vcx.debug_bounds(leak(format!("pilot-{s}-right")));
+            assert!(within(cell) || within(right), "{size:?}: {s}'s logo shows whole in its cell: {logo:?}, column {cell:?}, controls {right:?}");
+            let title = vcx.debug_bounds(leak(format!("pilot-{s}-text"))).expect("the title");
+            assert!(logo.left() >= title.right(), "{size:?}: {s}'s logo clear of its name: {logo:?} after {title:?}");
+        }
+        assert!(rows >= 3, "{size:?}: the rows are drawn");
+    }
+    cx.update(|cx| nova_kit::theme::set_text_size(TextSize::Default, cx));
+    let mut vcx = open(cx, nova_kit::units::WINDOW_W);
+    let words = {
+        let ((), w) = nova_kit::typeface::words_in(|| vcx.update(|w, cx| { w.refresh(); w.draw(cx).clear(cx) }));
+        w.into_iter().map(|s| s.to_string()).collect::<Vec<_>>()
+    };
+    assert!(words.iter().filter(|w| *w == "Claude Code").count() >= 3, "control: the agent's name whole at the default width: {words:?}");
 }

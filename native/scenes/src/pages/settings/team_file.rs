@@ -43,7 +43,9 @@ pub const IMPORTED: &str = "Team imported";
 const SUGGESTED: &str = "Team.nova-team.json";
 
 /// Words from the file, set apart from the app's own.
-/// The quotes are the first pair whose closing mark the words do not hold, so the quote never seems to end early.
+/// The quotes are the first pair whose closing mark the words do not hold, so the quote never seems to end early. Words
+/// that hold all three closing marks (” ’ ») are set in « », and a » inside them then reads as an early close: the
+/// words are still whole, only the frame is ambiguous.
 pub fn quoted(words: &str) -> String {
     const PAIRS: [(char, char); 3] = [('\u{201c}', '\u{201d}'), ('\u{2018}', '\u{2019}'), ('\u{ab}', '\u{bb}')];
     let (open, close) = PAIRS.into_iter().find(|(_, c)| !words.contains(*c)).unwrap_or(PAIRS[2]);
@@ -120,12 +122,13 @@ pub fn asks(word: &str) -> String {
     super::real::ASKS.iter().find(|a| a.1 == word).map_or(word.to_string(), |a| a.0.to_string())
 }
 
-/// A tool list as the run will have it: no list is no limit; a list that is all `(no tool)` (an empty one among them)
-/// allows nothing, as the core reads it (`approval`'s setup tools).
+/// A tool list as the run will have it, as the core reads it: no list, or an empty one, is no limit
+/// (`ApprovalHub::set_run_setup_tools` ignores an empty list, and a stored one reads back as none); a list that names
+/// only `(no tool)` allows nothing.
 pub fn tool_list(tools: Option<&[String]>) -> String {
     use nova_data::sequence_core::approval::NO_TOOL;
     match tools {
-        None => NO_LIST.to_string(),
+        None | Some([]) => NO_LIST.to_string(),
         Some(l) if l.iter().all(|t| t == NO_TOOL) => NO_TOOLS.to_string(),
         Some(l) => l.iter().filter(|t| *t != NO_TOOL).cloned().collect::<Vec<_>>().join(", "),
     }
@@ -343,8 +346,11 @@ fn sheet(own: &std::rc::Rc<std::cell::RefCell<Sheet>>, cx: &mut App) -> Div {
     for n in plan.notes() {
         notes = notes.child(text(n, t.text2));
     }
+    // The left-out tool's Pilot by its name in the file: the line quotes only the file's words (the name it gets, Ana-2,
+    // is the app's, and its "“Ana” in the file" caption ties the two).
     for (who, what) in &plan.dropped {
-        notes = notes.child(text(left_out(who, what), t.text3));
+        let in_file = plan.pilots.iter().zip(&plan.file.pilots).find(|(p, _)| &p.name == who).map_or(who.as_str(), |(_, f)| f.name.as_str());
+        notes = notes.child(text(left_out(in_file, what), t.text3));
     }
     body = body.child(notes);
     for (i, (p, f)) in plan.pilots.iter().zip(&plan.file.pilots).enumerate() {
@@ -518,14 +524,14 @@ mod tests {
         });
     }
 
-    /// "No tools" exactly when the run will have none: the core allows nothing for a list that is all `(no tool)`, an
-    /// empty one among them; no list at all is no limit.
+    /// "No tools" exactly when the run will have none: the core allows nothing for a list that names only `(no tool)`;
+    /// no list, or an empty one, is no limit (the run's setup ignores an empty list).
     #[test]
     fn no_tools_exactly_when_the_run_has_none() {
         use nova_data::sequence_core::approval::NO_TOOL;
         let list = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(super::tool_list(None), super::NO_LIST);
-        assert_eq!(super::tool_list(Some(&[])), super::NO_TOOLS);
+        assert_eq!(super::tool_list(Some(&[])), super::NO_LIST, "an empty list is no limit");
         assert_eq!(super::tool_list(Some(&list(&[NO_TOOL]))), super::NO_TOOLS);
         assert_eq!(super::tool_list(Some(&list(&[NO_TOOL, NO_TOOL]))), super::NO_TOOLS);
         assert_eq!(super::tool_list(Some(&list(&["Read", NO_TOOL]))), "Read", "control: a tool it has is listed");
@@ -541,6 +547,8 @@ mod tests {
         assert_eq!(odd, "\u{2018}Al \u{201d}the Ace\u{201d}\u{2019}");
         let both = super::quoted("x\u{201d}y\u{2019}z");
         assert!(both.starts_with('\u{ab}') && both.ends_with('\u{bb}'), "{both}");
+        // All three closing marks in the words: « », the words whole (the frame is the one ambiguity left).
+        assert_eq!(super::quoted("a\u{201d}b\u{2019}c\u{bb}d"), "\u{ab}a\u{201d}b\u{2019}c\u{bb}d\u{bb}");
         assert!(super::left_out("Ana", "Read").starts_with(&super::quoted("Ana")), "the Pilot's name is the file's word too");
         assert!(super::renamed("Scout").starts_with(&super::quoted("Scout")));
         assert!(super::team_name("Studio").contains(&super::quoted("Studio")));
