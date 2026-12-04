@@ -1,7 +1,9 @@
-# web search out of credits: a search the month's free credits stopped says the one sentence with the day under its
-# step ("Firecrawl's free credits are used up until January 1."), and its one action, Web search settings, opens
-# Settings > Tools at the Web search row. At the narrowest window (720) the sentence stays whole and wraps. The fake Claude reports the call
-# failed with Nova's own answer for it (a TOOLFAIL line), as the CLI does when Nova's connector refused it.
+# web search out of credits, told by the agent alone: the fake Claude reports a Web search call failed with Nova's own
+# out-of-credits words (a TOOLFAIL line), but this computer never sent that call, so the step stays a plain failed step
+# with no "Web search settings" action. The mark stands only on a call Nova sent and wrote down (a `dispatch` record),
+# which needs the row's address pointed at a loopback fake that the app does not offer: that path is proved by
+# native/scenes/src/chat/web_search_step_tests.rs and crates/seq-shell/src/connectors_web_search_tests.rs.
+# At the narrowest window (720) the failed step's words stay readable.
 connect claude
 pilot Ada
 coding ada Release notes
@@ -13,26 +15,15 @@ type TOOLFAIL mcp__seqc_web_search__firecrawl_search {"query":"release notes"} F
 send
 wait 6000
 click work-row-1
-wait step-credits-open-tu_toolfail_1_0
-wait 500
+wait 1500
 shot 01-step-light
 theme dark
 wait 500
 shot 02-step-dark
 window 720 720
 wait 600
-shot 05-step-narrow-dark
+shot 03-step-narrow-dark
 theme light
 wait 500
-shot 06-step-narrow-light
-theme dark
-window 1404 864
-wait 600
-click step-credits-open-tu_toolfail_1_0
-wait connector-web-search
-wait 600
-shot 03-tools-dark
-theme light
-wait 500
-shot 04-tools-light
+shot 04-step-narrow-light
 quit

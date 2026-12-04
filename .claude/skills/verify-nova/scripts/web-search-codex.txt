@@ -1,7 +1,8 @@
-# web search on Codex: a Codex thread's Web search call that the month's free credits stopped says the one sentence
-# with the day under its step, as Claude's does; its one action, Web search settings, opens Settings > Tools. The fake
-# Codex reports the call failed with Nova's own answer for it (a TOOLFAIL line: `TOOLFAIL <server> <tool> <json>
-# <words>`, whose JSON takes no nested object). Settings > Chats' default is a Codex model, so New starts on Codex.
+# web search on Codex, told by the agent alone: the fake Codex reports a Web search call failed with Nova's own
+# out-of-credits words (a TOOLFAIL line: `TOOLFAIL <server> <tool> <json> <words>`, whose JSON takes no nested object),
+# but this computer never sent that call, so the step stays a plain failed step with no "Web search settings" action,
+# as on Claude (web-search-spent.txt says where the marked path is proved). Settings > Chats' default is a Codex model,
+# so New starts on Codex.
 connect codex
 wait 1500
 theme light
@@ -24,8 +25,7 @@ type TOOLFAIL seqc_web_search firecrawl_search {"query":"release notes"} Firecra
 send
 wait 6000
 click work-row-1
-wait step-credits-open-tf_0
-wait 500
+wait 1500
 shot 01-codex-step-light
 theme dark
 wait 500
@@ -36,10 +36,4 @@ shot 03-codex-step-narrow-dark
 theme light
 wait 500
 shot 04-codex-step-narrow-light
-window 1404 864
-wait 600
-click step-credits-open-tf_0
-wait connector-web-search
-wait 600
-shot 05-codex-tools-light
 quit
