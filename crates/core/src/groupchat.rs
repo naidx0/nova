@@ -1633,6 +1633,34 @@ pub fn settings_model_in(s: &Store, workspace: Option<&str>) -> Option<(String, 
     Some((d["provider"].as_str()?.to_string(), m))
 }
 
+/// The model a turn on `thread` runs when nothing passed one (an automation, PR watch, Leave, a resume): the thread's own
+/// pick for `agent` (a switched model, or "Agent default": `turn_clear_model` keeps the agent with no model), then
+/// Settings' default for it, then its first listed model, the order its label names. `None`: an agent the registry
+/// does not list.
+pub fn thread_default(s: &Store, thread: i64, agent: &str) -> Option<MemberModel> {
+    let picked = (s.turn_next_get(thread).ok()).filter(|n| n.agent.as_deref() == Some(agent));
+    let pinned = match picked {
+        Some(n) => match n.model {
+            Some(model) => Pinned::Model(MemberModel {
+                model,
+                effort: n.effort,
+            }),
+            None => Pinned::AgentDefault,
+        },
+        None => Pinned::None,
+    };
+    let ask = ModelAsk {
+        agent: Some(agent),
+        pinned,
+        pilot: None,
+        settings: settings_model(s, Some(thread)),
+        kept: None,
+        added: &[],
+        shown: true,
+    };
+    default_model(&ask, crate::providers::registry()).map(|(_, m)| m)
+}
+
 /// The prompt of one teammate's turn: who it is, who is in the chat, the conversation so far, and whose turn it is.
 pub fn turn_prompt(
     t: &Teammate,

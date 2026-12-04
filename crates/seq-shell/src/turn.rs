@@ -845,6 +845,19 @@ pub async fn start_turn_inner(
     } else {
         (model, effort)
     };
+    // A turn nobody passed a model to (an automation, PR watch, Leave, a resume) runs the thread's default-model order,
+    // the model its label names. A Pilot's has its own order, a side thread its lead's (above), a peer's its runner's.
+    let (model, effort) = match model {
+        None if mate.is_none() && !peer => {
+            let s = app.store.lock().map_err(|e| e.to_string())?;
+            let top = (s.thread(thread_id).ok().flatten()).is_some_and(|t| t.parent_id.is_none());
+            match top.then(|| sequence_core::groupchat::thread_default(&s, thread_id, &agent)) {
+                Some(Some(m)) => (Some(m.model), effort.or(m.effort)),
+                _ => (None, effort),
+            }
+        }
+        model => (model, effort),
+    };
     let mate = mate.map(|(t, _)| t);
     // #1042: a Pilot's run (DM, @-mention, aside, Home ticket, automation) at or over its spend limit starts nothing; the
     // thread says why and the caller gets the same line. A reply typed in a Pilot's side thread runs as that Pilot
