@@ -262,7 +262,11 @@
     "label": "Got design context in Figma",
     "target": "",
     "status": "running",
-    "id": "toolu_0055"
+    "id": "toolu_0055",
+    "tool": {
+      "server": "claude_ai_Figma",
+      "tool": "get_design_context"
+    }
   },
   {
     "type": "step",
@@ -271,7 +275,11 @@
     "target": "",
     "status": "done",
     "id": "toolu_0055",
-    "output_hash": "2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c49699a4f1df"
+    "output_hash": "2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c49699a4f1df",
+    "tool": {
+      "server": "claude_ai_Figma",
+      "tool": "get_design_context"
+    }
   },
   {
     "type": "step",

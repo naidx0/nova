@@ -43,6 +43,7 @@ fn the_next_turn_does_not_resend_edit_patches_as_history() {
                 duration_ms: None,
                 output: None,
                 output_bytes: None,
+                tool: None,
             },
         )
         .unwrap();

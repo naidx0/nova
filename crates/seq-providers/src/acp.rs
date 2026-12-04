@@ -654,6 +654,35 @@ fn tool_phrase(
     (sequence_core::StepKind::Tool, label, String::new())
 }
 
+/// The server and tool an ACP call names in `name` or its title: `mcp__<server>__<tool>` for any server, and
+/// `mcp_<server>_<tool>` or `<server>_<tool>` for one of `servers` (the longest that fits). None for any other title.
+fn call_tool(
+    servers: &[String],
+    title: &str,
+    name: Option<&str>,
+) -> Option<sequence_core::StepTool> {
+    let titled = title.strip_prefix("Run ").unwrap_or(title);
+    [name.unwrap_or_default(), titled]
+        .into_iter()
+        .find_map(|raw| {
+            sequence_core::StepTool::of_wire(raw).or_else(|| {
+                let raw = raw.strip_prefix("mcp_").unwrap_or(raw);
+                servers
+                    .iter()
+                    .filter_map(|s| {
+                        let tool = raw.strip_prefix(s.as_str())?.strip_prefix('_')?;
+                        (!tool.is_empty() && !tool.contains(char::is_whitespace)).then(|| {
+                            sequence_core::StepTool {
+                                server: s.clone(),
+                                tool: tool.into(),
+                            }
+                        })
+                    })
+                    .max_by_key(|t| t.server.len())
+            })
+        })
+}
+
 /// ACP updates to Sequence events, remembering each tool call so its later updates (which often carry no title or
 /// input) resolve the same row: the row is keyed by the tool call id.
 #[derive(Default)]
@@ -669,6 +698,10 @@ pub struct Mapper {
     commands: std::collections::HashSet<String>,
     /// The session's modes by id, with the name its answer listed them by.
     modes: HashMap<String, String>,
+    /// The MCP servers the session was given.
+    servers: Vec<String>,
+    /// The server and tool each call named ([`call_tool`]).
+    tools: HashMap<String, sequence_core::StepTool>,
 }
 
 /// One file a call changed, as its edit step says it.
@@ -705,6 +738,14 @@ impl FileEdit {
 }
 
 impl Mapper {
+    /// A mapper for a session given MCP servers `servers`: a call that names one says it went through it.
+    pub fn with_servers(servers: impl IntoIterator<Item = String>) -> Self {
+        Self {
+            servers: servers.into_iter().filter(|s| !s.is_empty()).collect(),
+            ..Self::default()
+        }
+    }
+
     /// The session's answer listed its modes: they name the later updates, and its current one is the first `mode`.
     pub fn start_mode(
         &mut self,
@@ -870,6 +911,9 @@ impl Mapper {
             SessionUpdate::ToolCall(t) => {
                 let id = t.tool_call_id.to_string();
                 let phrase = tool_phrase(&t.title, t.name.as_deref(), t.raw_input.as_ref());
+                if let Some(tool) = call_tool(&self.servers, &t.title, t.name.as_deref()) {
+                    self.tools.insert(id.clone(), tool);
+                }
                 self.titles.insert(
                     id.clone(),
                     if t.title.is_empty() {
@@ -888,6 +932,9 @@ impl Mapper {
                 let id = x.tool_call_id.to_string();
                 if let Some(title) = x.fields.title.as_deref().filter(|t| !t.trim().is_empty()) {
                     self.titles.insert(id.clone(), title.to_string());
+                    if let Some(tool) = call_tool(&self.servers, title, None) {
+                        self.tools.insert(id.clone(), tool);
+                    }
                 }
                 if let Some(raw) = x.fields.raw_input.as_ref() {
                     self.inputs.insert(id.clone(), raw.clone());
@@ -916,9 +963,13 @@ impl Mapper {
                         let mut ev =
                             tool_step(phrase.1, phrase.2, sequence_core::StepStatus::Running);
                         if let AgentEvent::Step {
-                            id: tid, kind: k, ..
+                            id: tid,
+                            kind: k,
+                            tool,
+                            ..
                         } = &mut ev
                         {
+                            *tool = self.tools.get(&id).cloned();
                             *tid = Some(id);
                             *k = phrase.0;
                         }
@@ -933,9 +984,13 @@ impl Mapper {
         };
         let mut ev = tool_step(phrase.1, phrase.2, status);
         if let AgentEvent::Step {
-            id: tid, kind: k, ..
+            id: tid,
+            kind: k,
+            tool,
+            ..
         } = &mut ev
         {
+            *tool = self.tools.get(&id).cloned();
             *tid = Some(id);
             *k = phrase.0;
         }
@@ -1156,6 +1211,7 @@ fn tool_step(label: String, target: String, status: sequence_core::StepStatus) -
         duration_ms: None,
         output: None,
         output_bytes: None,
+        tool: None,
     }
 }
 
@@ -1406,7 +1462,12 @@ impl AcpSession {
         let ptail = tail.clone();
         let counter = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let (ecounter, eanswers, eatx) = (counter.clone(), answers.clone(), tx.clone());
-        let mapper = Arc::new(Mutex::new(Mapper::default()));
+        let mapper = Arc::new(Mutex::new(Mapper::with_servers(
+            spec.mcp_servers
+                .iter()
+                .map(|m| m.name.clone())
+                .chain(["seq".to_string()]),
+        )));
         let permission_mapper = mapper.clone();
         let start_mapper = mapper.clone();
         let own = Mutex::new(OwnServers::new(
@@ -1916,6 +1977,54 @@ mod tests {
         t.name = name.map(String::from);
         t.raw_input = input;
         SessionUpdate::ToolCall(t)
+    }
+
+    /// An ACP call says which server and tool it went through when its name or title spells a server the session was
+    /// given (`mcp__s__t`, `mcp_s_t`, `s_t`), on its start and on a later update with only a status. A title that only
+    /// reads like the connector's, a tool of a server the session was not given, and a bare server name carry none.
+    #[test]
+    fn an_acp_call_carries_the_server_and_tool_it_names() {
+        let tool_of = |ev: Option<AgentEvent>| match ev {
+            Some(AgentEvent::Step { tool, .. }) => tool,
+            e => panic!("{e:?}"),
+        };
+        let want = |t: &str| {
+            Some(sequence_core::StepTool {
+                server: "seqc_web_search".into(),
+                tool: t.into(),
+            })
+        };
+        for (title, name, t) in [
+            (
+                "mcp__seqc_web_search__firecrawl_search",
+                None,
+                "firecrawl_search",
+            ),
+            (
+                "Run mcp_seqc_web_search_firecrawl_scrape",
+                Some("mcp_seqc_web_search_firecrawl_scrape"),
+                "firecrawl_scrape",
+            ),
+            ("seqc_web_search_firecrawl_parse", None, "firecrawl_parse"),
+        ] {
+            let mut m = Mapper::with_servers(["seqc_web_search".to_string()]);
+            assert_eq!(tool_of(m.map(&call(title, name, None))), want(t), "{title}");
+            let done = SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+                "t1",
+                ToolCallUpdateFields::new().status(ToolCallStatus::Completed),
+            ));
+            assert_eq!(tool_of(m.map(&done)), want(t), "{title}: its end");
+        }
+        for title in [
+            "Read the page",
+            "Searched the web for",
+            "firecrawl_search",
+            "seqc_web_search",
+            "mcp_seqc_other_firecrawl_search",
+        ] {
+            let mut m = Mapper::with_servers(["seqc_web_search".to_string()]);
+            assert_eq!(tool_of(m.map(&call(title, None, None))), None, "{title}");
+        }
     }
     fn step(ev: Option<AgentEvent>) -> (StepKind, String, String) {
         match ev {

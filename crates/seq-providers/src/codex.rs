@@ -523,6 +523,7 @@ fn failed_step(id: String, label: String, why: &str) -> AgentEvent {
         duration_ms: None,
         output: None,
         output_bytes: None,
+        tool: None,
     }
 }
 

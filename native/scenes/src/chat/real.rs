@@ -3301,7 +3301,7 @@ mod tests {
             (s.create_thread("Run", "claude", None).unwrap(), s.runlog_root().map(|r| r.to_path_buf()).expect("the store keeps run logs"))
         };
         assert_eq!(super::receipt_item(&api, t), None, "no log, no line");
-        let step = AgentEvent::Step { place: None, kind: StepKind::Tool, label: "Wrote".into(), target: "a.rs".into(), status: StepStatus::Running, id: None, detail: None, added: None, removed: None, patch: None, exit_code: None, output_hash: None, duration_ms: None, output: None, output_bytes: None };
+        let step = AgentEvent::Step { place: None, kind: StepKind::Tool, label: "Wrote".into(), target: "a.rs".into(), status: StepStatus::Running, id: None, detail: None, added: None, removed: None, patch: None, exit_code: None, output_hash: None, duration_ms: None, output: None, output_bytes: None, tool: None };
         RunLog::at(root).append(t, runlog::from_event("claude", &step).unwrap()).unwrap();
         assert_eq!(super::receipt_item(&api, t), Some(Item::Receipt("1 tool call; 1 file".into())));
     }

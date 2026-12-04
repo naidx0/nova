@@ -35,6 +35,7 @@ fn a_streamed_reply_reaches_the_next_prompt_as_its_text_not_as_event_json() {
             duration_ms: None,
             output: None,
             output_bytes: None,
+            tool: None,
         },
     )
     .unwrap();
