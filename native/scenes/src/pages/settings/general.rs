@@ -314,7 +314,9 @@ fn apply_checked(c: nova_data::seq_shell::update::Checked, cx: &mut App) {
     let ui = cx.global_mut::<super::state::Ui>();
     ui.update_releases = c.releases;
     ui.update_checked = Some(at);
-    ui.update_refusal = None;
+    if let Some((dir, _)) = ui.update_refusal.take() {
+        nova_data::seq_shell::update::refused::clear(&dir);
+    }
     if state == UpdateState::Refused {
         ui.update_back = None;
     }
@@ -389,11 +391,11 @@ pub fn at_launch(cx: &mut App) {
     .detach();
 }
 
-/// The update this start refused (`update::refused`): the card says it under its title until a check answers; drawn
-/// once, the next start says nothing.
+/// The update this start refused (`update::refused`): the card says it under its title, at every start, until a check
+/// answers ([`apply_checked`] clears the kept one).
 pub(crate) fn start_refusal(data_dir: &std::path::Path, cx: &mut App) {
     let Some(words) = nova_data::seq_shell::update::refused::kept(data_dir) else { return };
-    cx.global_mut::<super::state::Ui>().update_refusal = Some((Some(data_dir.to_path_buf()), words.into()));
+    cx.global_mut::<super::state::Ui>().update_refusal = Some((data_dir.to_path_buf(), words.into()));
 }
 
 /// The alert, once per version: "Nova 0.x.y is available", Update and Later.
@@ -537,9 +539,6 @@ pub fn updates_card(arg: &str, cx: &mut App) -> Div {
     // A start's refusal, whole on its own line under the title: never cut.
     if let Some(words) = start_refused {
         card = card.child(div().debug_selector(|| "update-start-refused".into()).w_full().min_w_0().px(u(nova_kit::units::sp_8)).pb(u(nova_kit::units::sp_6)).child(meta(words, cx).w_full().min_w_0().whitespace_normal()));
-        if let Some(dir) = cx.global_mut::<super::state::Ui>().update_refusal.as_mut().and_then(|(d, _)| d.take()) {
-            nova_data::seq_shell::update::refused::clear(&dir);
-        }
     }
     if let Some(n) = notes {
         let fold = Button::new("update-notes", ButtonKind::Text).label(if notes_open { "Hide notes" } else { "Notes" }).on_click(|_, w, cx| update(w, cx, |s| s.update_notes = !s.update_notes));

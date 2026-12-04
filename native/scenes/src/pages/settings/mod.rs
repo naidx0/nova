@@ -1643,31 +1643,43 @@ mod tests {
         assert!(vcx.update(|_, cx| nova_kit::overlays::layer(cx).read(cx).toast_texts()).is_empty(), "no alert");
     }
 
-    /// A start that refused a staged update says why on the Updates card's line, with Check now, the first time the card
-    /// is drawn; drawn once, the kept refusal is gone, so the next start says nothing. Control: with nothing kept, no line.
+    /// A start that refused a staged update says why under the Updates card's title, beside Check now, at every start
+    /// until it is no longer true. Drawing the card does not end it; a check that answers does, kept file and all, even
+    /// with the card never drawn. Control: nothing kept, nothing said.
     #[gpui::test]
-    fn a_start_that_refused_an_update_says_so_once(cx: &mut gpui::TestAppContext) {
+    fn a_start_that_refused_an_update_says_so_until_a_check_answers(cx: &mut gpui::TestAppContext) {
         use nova_data::seq_shell::update::{refused, Checked, BUSY};
         let dir = std::env::temp_dir().join(format!("start-refused-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        let start = |cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                state::ensure(cx);
+                cx.global_mut::<state::Ui>().update_refusal = None;
+                general::start_refusal(&dir, cx);
+            })
+        };
+        let shown = |cx: &mut gpui::TestAppContext| cx.update(|cx| state::ui(cx).update_refusal.clone().map(|(_, w)| w));
         cx.update(nova_kit::theme::init);
-        cx.update(|cx| {
-            state::ensure(cx);
-            general::start_refusal(&dir, cx);
-        });
+        start(cx);
         let mut vcx = drawn("general", cx);
         assert!(vcx.debug_bounds("update-start-refused").is_none(), "control: nothing kept, nothing said");
         refused::keep(&dir, BUSY);
-        cx.update(|cx| general::start_refusal(&dir, cx));
-        assert_eq!(refused::kept(&dir), Some(BUSY), "kept until the card draws it");
+        start(cx);
         let mut vcx = drawn("general", cx);
-        assert!(vcx.debug_bounds("update-start-refused").is_some(), "the sentence under the card's title");
-        assert_eq!(vcx.update(|_, cx| state::ui(cx).update_refusal.clone().map(|(_, w)| w)), Some(BUSY.into()), "these words");
-        assert!(vcx.debug_bounds("check-updates").is_some(), "and Check now");
-        assert_eq!(refused::kept(&dir), None, "seen once: the next start says nothing");
-        vcx.update(|_, cx| general::auto_checked(Checked::default(), cx));
-        assert_eq!(vcx.update(|_, cx| state::ui(cx).update_refusal.clone()), None, "a check that answers says what is true now");
+        assert!(vcx.debug_bounds("update-start-refused").is_some() && vcx.debug_bounds("check-updates").is_some(), "the sentence, and Check now");
+        assert_eq!(shown(cx), Some(BUSY.into()));
+        start(cx);
+        assert_eq!(shown(cx), Some(BUSY.into()), "drawn once, still true: the next start says it again");
+        cx.update(|cx| general::auto_checked(Checked::default(), cx));
+        assert_eq!(shown(cx), None, "a check that answers says what is true now");
+        start(cx);
+        assert_eq!(shown(cx), None, "and the next start says nothing");
+        refused::keep(&dir, BUSY);
+        start(cx);
+        cx.update(|cx| general::auto_checked(Checked::default(), cx));
+        start(cx);
+        assert_eq!(shown(cx), None, "a check that answered with the card never drawn ends it too");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -1,5 +1,6 @@
-//! The update a start refused, kept for Settings, General, Updates to say once. A start runs before any window, so the
-//! refusal waits in the data folder as one of Nova's own sentences; a later update that goes in clears it.
+//! The update a start refused, kept for Settings, General, Updates to say. A start runs before any window, so the
+//! refusal waits in the data folder as one of Nova's own sentences until it is no longer true: a check that answers or
+//! a later update that goes in clears it.
 
 use std::path::{Path, PathBuf};
 
@@ -43,16 +44,28 @@ fn note(data_dir: &Path, r: &Result<Applied, String>) {
     }
 }
 
-/// Keeps a start's refusal `error` as its sentence ([`words`]).
+/// Keeps a start's refusal `error` as its sentence ([`words`]), in a file of its own: whatever was at the path (a link
+/// too) is removed first, and the new file is created only where nothing is.
 pub fn keep(data_dir: &Path, error: &str) {
-    let _ = std::fs::write(file(data_dir), words(error));
+    use std::io::Write;
+    let f = file(data_dir);
+    let _ = std::fs::remove_file(&f);
+    let _ = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&f)
+        .and_then(|mut w| w.write_all(words(error).as_bytes()));
 }
 
 /// The refusal a start kept, as its sentence ([`words`] again, so nothing but Nova's own words is shown).
 pub fn kept(data_dir: &Path) -> Option<&'static str> {
     use std::io::Read;
+    let f = file(data_dir);
+    if !std::fs::symlink_metadata(&f).ok()?.is_file() {
+        return None;
+    }
     let mut text = String::new();
-    std::fs::File::open(file(data_dir))
+    std::fs::File::open(&f)
         .ok()?
         .take(MAX_READ)
         .read_to_string(&mut text)
@@ -60,7 +73,7 @@ pub fn kept(data_dir: &Path) -> Option<&'static str> {
     Some(words(&text))
 }
 
-/// The refusal was shown, or an update went in: nothing is kept.
+/// A check answered, or an update went in: the refusal is no longer true, and nothing is kept.
 pub fn clear(data_dir: &Path) {
     let _ = std::fs::remove_file(file(data_dir));
 }
@@ -141,10 +154,30 @@ mod tests {
             Err(LINKED.to_string()),
             "said again at the next start"
         );
+        let target = dir.path().join("target.txt");
+        std::fs::write(&target, UNVERIFIED).unwrap();
+        clear(&data);
+        std::os::unix::fs::symlink(&target, file(&data)).unwrap();
+        assert_eq!(
+            kept(&data),
+            None,
+            "a link at the kept file's path is not read"
+        );
+        keep(&data, BUSY);
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap(),
+            UNVERIFIED,
+            "nor written through"
+        );
+        assert_eq!(
+            kept(&data),
+            Some(BUSY),
+            "the link gave way to a file of its own"
+        );
         note(&data, &Ok(Applied::Nothing));
         assert_eq!(
             kept(&data),
-            Some(LINKED),
+            Some(BUSY),
             "a start with nothing to say leaves the kept one for Settings"
         );
         note(&data, &Ok(Applied::Replaced(exe.clone())));
