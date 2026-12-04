@@ -1643,6 +1643,31 @@ mod tests {
         assert!(vcx.update(|_, cx| nova_kit::overlays::layer(cx).read(cx).toast_texts()).is_empty(), "no alert");
     }
 
+    /// A start that refused a staged update says why on the Updates card's line, with Check now, the first time the card
+    /// is drawn; drawn once, the kept refusal is gone, so the next start says nothing. Control: with nothing kept, no line.
+    #[gpui::test]
+    fn a_start_that_refused_an_update_says_so_once(cx: &mut gpui::TestAppContext) {
+        use nova_data::seq_shell::update::{refused, BUSY};
+        let dir = std::env::temp_dir().join(format!("start-refused-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        cx.update(nova_kit::theme::init);
+        cx.update(|cx| {
+            state::ensure(cx);
+            general::start_refusal(&dir, cx);
+        });
+        let mut vcx = drawn("general", cx);
+        assert!(vcx.debug_bounds("update-line").is_none(), "control: nothing kept, no line");
+        refused::keep(&dir, BUSY);
+        cx.update(|cx| general::start_refusal(&dir, cx));
+        assert_eq!(refused::kept(&dir), Some(BUSY), "kept until the card draws it");
+        let mut vcx = drawn("general", cx);
+        assert!(vcx.debug_bounds("update-line").is_some() && vcx.debug_bounds("check-updates").is_some(), "the line, and Check now");
+        assert_eq!(vcx.update(|_, cx| state::ui(cx).update_line.clone()), Some(BUSY.into()));
+        assert_eq!(refused::kept(&dir), None, "seen once: the next start says nothing");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// T41, B19, 601: Theme is three skeleton preview cards, Text size a kit Segmented; Accent is a row of plain colour circles with no words, one per
     /// accent, and picking Dark stores dark.
     #[gpui::test]

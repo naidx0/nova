@@ -368,6 +368,7 @@ pub fn at_launch(cx: &mut App) {
     super::state::ensure(cx);
     let kept = crate::pages::foundations::settings::get(CHECKED_KEY).and_then(|s| s.parse::<i64>().ok());
     cx.global_mut::<super::state::Ui>().update_checked = kept;
+    start_refusal(&nova_data::seq_shell::live::data_dir(), cx);
     cx.spawn(async move |cx| {
         cx.background_executor().timer(up::STARTUP_DELAY).await;
         loop {
@@ -385,6 +386,14 @@ pub fn at_launch(cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// The update this start refused (`update::refused`), said on the card's line until the card has drawn it once.
+pub(crate) fn start_refusal(data_dir: &std::path::Path, cx: &mut App) {
+    let Some(words) = nova_data::seq_shell::update::refused::kept(data_dir) else { return };
+    let ui = cx.global_mut::<super::state::Ui>();
+    ui.update_line = Some(words.into());
+    ui.update_unseen = Some((data_dir.to_path_buf(), words.into()));
 }
 
 /// The alert, once per version: "Nova 0.x.y is available", Update and Later.
@@ -506,7 +515,7 @@ pub fn updates_card(arg: &str, cx: &mut App) -> Div {
     let checked = ui(cx).update_checked.or_else(|| (scene && sample(arg).is_some()).then(|| now_secs() - 5 * 60));
     let back = ui(cx).update_back.clone();
     let notes_open = ui(cx).update_notes;
-    let note_line = ui(cx).update_line.clone();
+    let note_line = ui(cx).update_line.clone().or_else(|| (scene && arg == "update-start-refused").then(|| nova_data::seq_shell::update::BUSY.into()));
     let title = version_title(state.as_ref());
     let refused = state == Some(UpdateState::Refused);
     let (sel, control, action): (&'static str, &'static str, gpui::AnyElement) = match state.clone() {
@@ -552,6 +561,10 @@ pub fn updates_card(arg: &str, cx: &mut App) -> Div {
         w.refresh();
     });
     card = card.child(line("update-auto", "Check automatically", div().debug_selector(|| "update-auto".into()).child(auto), note_line.is_none()).flush());
+    if let Some((dir, _)) = ui(cx).update_unseen.clone().filter(|(_, w)| note_line.as_ref() == Some(w)) {
+        nova_data::seq_shell::update::refused::clear(&dir);
+        cx.global_mut::<super::state::Ui>().update_unseen = None;
+    }
     if let Some(l) = note_line {
         card = card.child(div().debug_selector(|| "update-line".into()).px(u(16.)).py(u(12.)).child(meta(l, cx)));
     }

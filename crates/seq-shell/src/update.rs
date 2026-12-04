@@ -1441,6 +1441,8 @@ impl crate::Api {
     }
 }
 
+pub mod refused;
+
 #[cfg(test)]
 mod model;
 

@@ -253,9 +253,10 @@ fn main() {
             eprintln!("update: the previous app still holds the store");
         }
     }
-    // A staged update (Settings, General, Updates) goes in before anything else opens, then the new exe starts.
+    // A staged update (Settings, General, Updates) goes in before anything else opens, then the new exe starts. A
+    // refusal is kept for that card to say.
     if let (Some(paths), Ok(exe)) = (&paths, std::env::current_exe()) {
-        match nova_data::seq_shell::update::apply_pending(&paths.data, &exe, env!("CARGO_PKG_VERSION")) {
+        match nova_data::seq_shell::update::refused::apply_at_start(&paths.data, &exe, env!("CARGO_PKG_VERSION")) {
             Ok(nova_data::seq_shell::update::Applied::Replaced(new)) => {
                 let mut c = std::process::Command::new(new);
                 c.args(std::env::args_os().skip(1));
