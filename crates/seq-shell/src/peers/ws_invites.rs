@@ -733,7 +733,7 @@ impl Machine {
             self.sync_links();
             self.emit("peers://team", json!({ "team_id": tid }));
         }
-        if !self.teams.contains_key(&tid) && self.ws.leaving.iter().any(|t| *t == tid) {
+        if !self.teams.contains_key(&tid) && self.ws.leaving.contains(&tid) {
             self.ws.leaving.retain(|t| *t != tid);
             self.ws_changed();
         }
