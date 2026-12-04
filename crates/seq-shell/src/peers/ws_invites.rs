@@ -3,11 +3,17 @@
 //! [`TEAM_RESEND_MS`], until that friend's machine answers `seen`, which it sends only once the invite is stored there.
 //! A decline is sent the same way until the host's close comes back, and a withdrawal until the invitee's machine
 //! answers `closed`. An id closed here shows nothing if it comes again.
+//!
+//! A yes is two steps. The invitee's machine sends `accept` with its own signed enrollment and shows "joining"; the
+//! host checks it against its open invite, puts the invite and the enrollment into the workspace team's chain, and
+//! sends the chain. The invitee has joined only once that chain, with it inside, is here. A withdrawal that crosses
+//! the yes wins, and the invitee's machine is told.
 use super::machine::{Machine, R};
 use super::teams::TEAM_RESEND_MS;
 use seq_peer::id::{Identity, KeyId};
+use seq_peer::roster::invite_hash;
 use seq_peer::social::SocialFrame;
-use seq_peer::team::{Signed, TeamRole};
+use seq_peer::team::{Signed, TeamLog, TeamOp, TeamRole};
 use seq_peer::ws_invite::{
     is_workspace_team, new_invite_id, WsAnswer, WsAnswerKind, WsClosed, WsInvite, WsWhy,
     WS_INVITE_TTL_MS,
@@ -30,6 +36,7 @@ pub(crate) enum Sent {
     Withdrawing,
     Withdrawn,
     Expired,
+    Joined,
 }
 
 impl Sent {
@@ -55,6 +62,12 @@ pub(crate) struct In {
     /// The signed decline sent until the host's close comes; `None` while it waits for an answer.
     #[serde(default)]
     decline: Option<Signed>,
+    /// The signed yes sent until the host's chain with this machine in it, or its close, comes.
+    #[serde(default)]
+    accept: Option<Signed>,
+    /// The host withdrew it while this machine's yes was in flight: said, then it goes with its expiry.
+    #[serde(default)]
+    ended: Option<WsWhy>,
 }
 
 /// An id that shows nothing if it comes again, until the invite it named would have expired.
@@ -126,11 +139,13 @@ impl WsBook {
         if self.inc.len() >= MAX_RECEIVED {
             return false;
         }
-        let decline = None;
+        let (decline, accept, ended) = (None, None, None);
         self.inc.push(In {
             from,
             invite,
             decline,
+            accept,
+            ended,
         });
         true
     }
@@ -155,23 +170,65 @@ impl WsBook {
                 o.state = Sent::Declined;
                 o.close = Some(close(id, &a.id, WsWhy::Declined, now));
             }
-            (WsAnswerKind::Decline, Sent::Expired) if o.close.is_none() => {
+            (WsAnswerKind::Decline | WsAnswerKind::Accept, Sent::Expired) if o.close.is_none() => {
                 o.close = Some(close(id, &a.id, WsWhy::Expired, now));
             }
             (WsAnswerKind::Closed, Sent::Withdrawing) => o.state = Sent::Withdrawn,
             _ => {}
         }
-        let reply = (a.kind == WsAnswerKind::Decline).then(|| o.close.clone());
+        let answered = matches!(a.kind, WsAnswerKind::Decline | WsAnswerKind::Accept);
+        let reply = answered.then(|| o.close.clone());
         (before != o.state, reply.flatten())
     }
 
-    /// The invitee side: the host closed an invite, and its id stays closed here. True when a kept invite went.
+    /// The host side: the open invite `from`'s yes is for, with the enrollment it carries.
+    pub(crate) fn admit_for(&self, from: KeyId, a: &WsAnswer) -> Option<(WsInvite, Signed)> {
+        let o = self
+            .out
+            .iter()
+            .find(|o| o.invite.id == a.id && o.invite.to == from)?;
+        let enroll = a
+            .enroll
+            .clone()
+            .filter(|_| a.kind == WsAnswerKind::Accept)?;
+        o.state.open().then(|| (o.invite.clone(), enroll))
+    }
+
+    /// The invitee side: the teams this machine said yes to, and the host each chain is taken from.
+    pub(crate) fn joining(&self) -> Vec<(String, KeyId)> {
+        let yes = self.inc.iter().filter(|i| i.accept.is_some());
+        yes.map(|i| (i.invite.team.clone(), i.from)).collect()
+    }
+
+    pub(crate) fn mark_joined(&mut self, invite_id: &str) {
+        if let Some(o) = self.out.iter_mut().find(|o| o.invite.id == invite_id) {
+            o.state = Sent::Joined;
+        }
+    }
+
+    /// The invitee side: the yeses whose chain is here now, with this machine in it, are done. True if any was.
+    pub(crate) fn joined(&mut self, is_in: impl Fn(&str) -> bool) -> bool {
+        self.close_inc(|i| i.accept.is_some() && is_in(&i.invite.team))
+    }
+
+    /// The invitee side: the host closed an invite, and its id stays closed here. True when a kept invite changed.
     pub(crate) fn on_closed(&mut self, from: KeyId, c: &WsClosed, now: i64) -> bool {
-        if self.close_inc(|i| i.invite.id == c.id && i.from == from) {
+        let mine = |i: &In| i.invite.id == c.id && i.from == from;
+        let Some(i) = self.inc.iter_mut().find(|i| mine(i)) else {
+            self.close_id(&c.id, now.saturating_add(WS_INVITE_TTL_MS));
+            return false;
+        };
+        if i.ended.is_some() {
+            return false;
+        }
+        // A yes in flight is answered: this person is told it was withdrawn. An invite nobody answered just goes.
+        if i.accept.is_some() && c.why != WsWhy::Declined {
+            (i.accept, i.ended) = (None, Some(c.why));
+            let until = i.invite.expires_at;
+            self.close_id(&c.id, until);
             return true;
         }
-        self.close_id(&c.id, now.saturating_add(WS_INVITE_TTL_MS));
-        false
+        self.close_inc(mine)
     }
 
     /// Not friends any more: nothing is pending with them either way, and their invites stay closed here.
@@ -218,7 +275,7 @@ impl WsBook {
             v.push((o.invite.to, o.invite.id.clone(), frame));
         }
         for i in &self.inc {
-            if let Some(d) = &i.decline {
+            if let Some(d) = i.decline.as_ref().or(i.accept.as_ref()) {
                 let frame = SocialFrame::WsAnswer { answer: d.clone() };
                 v.push((i.from, i.invite.id.clone(), frame));
             }
@@ -243,6 +300,7 @@ fn answer(id: &Identity, invite: &str, kind: WsAnswerKind, now: i64) -> Signed {
         id: invite.into(),
         kind,
         at,
+        enroll: None,
     }
     .sign(id)
 }
@@ -259,6 +317,15 @@ impl Machine {
                 self.note_error(format!("{UNREAD}: {e}"));
             }
         }
+        for (team, host) in self.ws.joining() {
+            self.await_workspace(&team, host);
+        }
+    }
+
+    /// Take `team`'s chain from `host` once it comes, though this machine is not in the team yet.
+    fn await_workspace(&mut self, team: &str, host: KeyId) {
+        self.social.expect_team(team, host);
+        self.expected_teams.insert(team.into(), host);
     }
 
     fn save_ws(&mut self) -> R<()> {
@@ -277,9 +344,17 @@ impl Machine {
     }
 
     /// Share a workspace: a new workspace team with this machine as its owner and host.
+    /// Its members are machine keys, so each one's id in the team is its key.
     pub fn ws_share(&mut self, name: &str, now: i64) -> R<String> {
+        let consent = self.consent.clone().ok_or("consent_needed")?;
         let id = seq_peer::ws_invite::new_workspace_team_id()?;
-        self.team_create(&id, name, now)?;
+        let (me, my_name) = (self.key().to_hex(), self.me.name.clone());
+        let log = TeamLog::create(&self.id, &consent, &id, name, &me, &my_name, now);
+        let log = log.map_err(|e| format!("{e:?}"))?;
+        self.social.set_team(log.team());
+        self.teams.insert(id.clone(), log);
+        self.save_teams()?;
+        self.sync_links();
         Ok(id)
     }
 
@@ -365,6 +440,58 @@ impl Machine {
         Ok(true)
     }
 
+    /// Say yes to an invite this machine was sent: "joining" until the host's chain with this machine in it comes.
+    pub fn ws_join(&mut self, invite_id: &str, now: i64) -> R<bool> {
+        let consent = self.consent.clone().ok_or("consent_needed")?;
+        let (id, me, my_name) = (self.id.clone(), self.key().to_hex(), self.me.name.clone());
+        let i = self.ws.inc.iter_mut().find(|i| i.invite.id == invite_id);
+        let i = i.ok_or("no such invite")?;
+        if i.decline.is_some()
+            || i.accept.is_some()
+            || i.ended.is_some()
+            || i.invite.expires_at <= now
+        {
+            return Ok(false);
+        }
+        let (team, host) = (i.invite.team.clone(), i.from);
+        let enroll = TeamLog::enroll_request(&id, &consent, &team, &me, &my_name, invite_id, now);
+        let enroll = Some(enroll.map_err(|e| format!("{e:?}"))?);
+        let (kind, at) = (WsAnswerKind::Accept, now);
+        i.accept = Some(
+            WsAnswer {
+                id: invite_id.into(),
+                kind,
+                at,
+                enroll,
+            }
+            .sign(&id),
+        );
+        self.await_workspace(&team, host);
+        self.ws_changed();
+        self.sync_links();
+        self.ws_tick(now);
+        Ok(true)
+    }
+
+    /// The shared workspaces this machine is in, from their chains: which computer hosts each, and its people.
+    pub fn ws_workspaces(&self) -> Vec<Value> {
+        let me = self.key();
+        let ws = self
+            .teams
+            .values()
+            .map(|l| l.team())
+            .filter(|t| is_workspace_team(t));
+        ws.filter(|t| t.person_by_key(&me).is_some())
+            .map(|t| {
+                let host = t.owner().map(|o| o.key.to_hex());
+                let people: Vec<Value> = (t.people.iter())
+                    .map(|p| json!({ "key": p.key.to_hex(), "name": p.name, "role": p.role }))
+                    .collect();
+                json!({ "team": t.id, "name": t.name, "host": host, "people": people })
+            })
+            .collect()
+    }
+
     /// The invites, as each side sees them: the ones sent from here with their state, and the ones waiting for this
     /// person's answer. Names come from the friend record, never from a frame.
     pub fn ws_invites(&self, now: i64) -> Value {
@@ -379,6 +506,7 @@ impl Machine {
             Sent::Withdrawing => "withdrawing",
             Sent::Withdrawn => "withdrawn",
             Sent::Expired => "expired",
+            Sent::Joined => "joined",
         };
         let sent: Vec<Value> = self.ws.out.iter()
             .map(|o| {
@@ -394,9 +522,14 @@ impl Machine {
             .filter(|i| i.decline.is_none() && i.invite.expires_at > now)
             .filter_map(|x| {
                 let i = &x.invite;
+                let state = match (&x.ended, &x.accept) {
+                    (Some(_), _) => "withdrawn",
+                    (None, Some(_)) => "joining",
+                    (None, None) => "pending",
+                };
                 Some(
                     json!({ "id": i.id, "team": i.team, "name": i.name, "from": x.from.to_hex(),
-                    "friend": name(&x.from)?, "role": i.role, "expires_at": i.expires_at }),
+                    "friend": name(&x.from)?, "role": i.role, "state": state, "expires_at": i.expires_at }),
                 )
             })
             .collect();
@@ -420,6 +553,15 @@ impl Machine {
     pub(crate) fn on_ws_answer(&mut self, from: KeyId, a: WsAnswer, now: i64) {
         if self.ws.unread {
             return;
+        }
+        if let Some((invite, enroll)) = self.ws.admit_for(from, &a) {
+            match self.ws_admit(&invite, &enroll, now) {
+                Ok(()) => {
+                    self.ws.mark_joined(&invite.id);
+                    return self.ws_changed();
+                }
+                Err(e) => self.note_error(format!("a yes to a workspace invite: {e}")),
+            }
         }
         let id = self.id.clone();
         let (changed, reply) = self.ws.on_answer(&id, from, &a, now);
@@ -445,6 +587,32 @@ impl Machine {
         self.emit("peers://ws_invite", json!({}));
     }
 
+    /// The host side of a yes: this invite, then the invitee's own enrollment, into the chain together or not at all;
+    /// then the chain goes to everyone in it, the invitee too.
+    fn ws_admit(&mut self, invite: &WsInvite, enroll: &Signed, now: i64) -> R<()> {
+        let id = self.id.clone();
+        let mut log = self
+            .teams
+            .get(&invite.team)
+            .cloned()
+            .ok_or("no such workspace here")?;
+        let op = TeamOp::Invite {
+            code_hash: invite_hash(&invite.id),
+            expires_at: invite.expires_at,
+            role: invite.role,
+        };
+        let req = TeamLog::request(&id, &invite.team, op, now);
+        log.append(&id, &req, now).map_err(|e| format!("{e:?}"))?;
+        log.append(&id, enroll, now).map_err(|e| format!("{e:?}"))?;
+        self.social.set_team(log.team());
+        self.teams.insert(invite.team.clone(), log);
+        self.save_teams()?;
+        self.team_changed(&invite.team);
+        self.sync_links();
+        self.emit("peers://team", json!({ "team_id": invite.team }));
+        Ok(())
+    }
+
     /// Unfriended: no invite is pending with them either way.
     pub(crate) fn ws_forget(&mut self, key: &KeyId) {
         if self.ws.forget(key) {
@@ -455,7 +623,15 @@ impl Machine {
     /// Send what is owed to friends online: at once to a friend that just came online, else every
     /// [`TEAM_RESEND_MS`]. Nothing is sent, and nothing waits, for a friend that is offline.
     pub(crate) fn ws_tick(&mut self, now: i64) {
-        if self.ws.expire(now) {
+        let me = self.key();
+        let teams = &self.teams;
+        let is_in = |t: &str| {
+            teams
+                .get(t)
+                .is_some_and(|l| l.team().person_by_key(&me).is_some())
+        };
+        let joined = self.ws.joined(is_in);
+        if self.ws.expire(now) || joined {
             self.ws_changed();
         }
         let owed = self.ws.owed();
@@ -556,6 +732,7 @@ mod tests {
             id: ID.into(),
             kind,
             at: 20,
+            enroll: None,
         }
     }
 
@@ -636,5 +813,24 @@ mod tests {
             b.closed.is_empty(),
             "kept only while the invite could still be open"
         );
+    }
+
+    /// A yes counts only from the machine the invite was for, and only while the invite is open.
+    #[test]
+    fn a_yes_is_admitted_only_from_the_invited_machine_while_the_invite_is_open() {
+        let (ana, bo, cy) = (who(1), who(2), who(3));
+        let mut b = ana_invited_bo(&ana, &bo);
+        let yes = |by: &Identity| WsAnswer {
+            enroll: Some(TeamLog::request(by, "ws-x", TeamOp::Leave, 20)),
+            ..says(WsAnswerKind::Accept)
+        };
+        assert!(b.admit_for(cy.key(), &yes(&cy)).is_none(), "Cy");
+        assert!(
+            b.admit_for(bo.key(), &says(WsAnswerKind::Accept)).is_none(),
+            "a yes with no enrollment"
+        );
+        assert!(b.admit_for(bo.key(), &yes(&bo)).is_some(), "control: Bo");
+        b.out[0].state = Sent::Withdrawing;
+        assert!(b.admit_for(bo.key(), &yes(&bo)).is_none(), "withdrawn");
     }
 }

@@ -2821,3 +2821,84 @@ fn unfriending_clears_pending_workspace_invites_both_ways() {
         "Alex's computer drops its invite to Bo"
     );
 }
+
+fn ws_received_state(w: &mut World, pc: usize) -> String {
+    let got = ws_received(w, pc);
+    got.first()
+        .and_then(|r| r["state"].as_str())
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn ws_people(w: &mut World, pc: usize) -> Vec<String> {
+    let ws = w.pcs[pc].m().ws_workspaces();
+    let people = ws
+        .first()
+        .and_then(|t| t["people"].as_array().cloned())
+        .unwrap_or_default();
+    people
+        .iter()
+        .map(|p| p["key"].as_str().unwrap_or_default().to_string())
+        .collect()
+}
+
+/// Bo says yes: "joining" until Alex's computer's chain with Bo in it is on Bo's computer, never joined on the click;
+/// then both computers hold the same two people, and the workspace is on neither one's Team page.
+#[test]
+fn a_yes_is_joined_only_once_the_hosts_chain_with_the_invitee_in_it_comes_back() {
+    let root = Tmp::new("ws-join");
+    let mut w = friends(&root, &MemNetwork::new());
+    let (alex, bo) = (0, 1);
+    let team = shared_studio(&mut w);
+    let id = ws_invite_bo(&mut w, &team);
+    w.until("delivered", |w| ws_sent_state(w, alex) == "delivered");
+    let now = w.now;
+    assert!(w.pcs[bo].m().ws_join(&id, now).unwrap());
+    assert_eq!(ws_received_state(&mut w, bo), "joining");
+    assert!(
+        w.pcs[bo].m().ws_workspaces().is_empty(),
+        "not joined on the click"
+    );
+    w.until("Bo is in", |w| {
+        let joined = !w.pcs[bo].m().ws_workspaces().is_empty();
+        let joining = ws_received_state(w, bo) == "joining";
+        assert!(joined != joining, "joining until joined, never both");
+        joined
+    });
+    w.until("Alex sees it", |w| ws_sent_state(w, alex) == "joined");
+    let keys = [w.pcs[alex].key().to_hex(), w.pcs[bo].key().to_hex()];
+    assert_eq!(ws_people(&mut w, alex), keys);
+    assert_eq!(ws_people(&mut w, bo), keys, "the same people on both");
+    let host = w.pcs[bo].m().ws_workspaces()[0]["host"].clone();
+    assert_eq!(host, json!(keys[0]), "hosted by Alex's computer");
+    assert!(w.pcs[bo].m().team_view().is_none() && w.pcs[alex].m().team_view().is_none());
+}
+
+/// Alex withdraws while Bo's computer is off, and Bo says yes as it comes back, before it hears the withdrawal: the
+/// withdrawal wins, Bo's computer says so, and Bo is in no workspace on either computer.
+#[test]
+fn a_withdrawal_wins_over_a_yes_that_crosses_it() {
+    let root = Tmp::new("ws-race");
+    let net = MemNetwork::new();
+    let mut w = friends(&root, &net);
+    let (alex, bo) = (0, 1);
+    let team = shared_studio(&mut w);
+    let id = ws_invite_bo(&mut w, &team);
+    w.until("delivered", |w| ws_sent_state(w, alex) == "delivered");
+    w.pcs[bo].m = None;
+    let now = w.now;
+    assert!(w.pcs[alex].m().ws_withdraw(&id, now).unwrap());
+    w.run(20);
+    w.pcs[bo].open(&net, w.now);
+    let now = w.now;
+    assert!(w.pcs[bo].m().ws_join(&id, now).unwrap());
+    w.until("Bo's computer is told", |w| {
+        ws_received_state(w, bo) == "withdrawn"
+    });
+    w.until("withdrawn", |w| ws_sent_state(w, alex) == "withdrawn");
+    w.run(100);
+    let alex_key = w.pcs[alex].key().to_hex();
+    assert_eq!(ws_people(&mut w, alex), [alex_key], "Bo never enrolled");
+    assert!(w.pcs[bo].m().ws_workspaces().is_empty(), "never joined");
+    assert_eq!(ws_received_state(&mut w, bo), "withdrawn");
+}
