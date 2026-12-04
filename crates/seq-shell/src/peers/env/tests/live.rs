@@ -2044,6 +2044,19 @@ async fn a_watch_whose_ask_was_lost_waits_on_its_time_out_and_wakes_nothing() {
 /// push as the link came back was lost.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_computer_whose_network_starts_again_stops_the_watches_of_its_old_network() {
+    network_starts_again(false).await;
+}
+
+/// The same, with the studio too busy to read anything for longer than PROBE_MS after the link came back: the laptop
+/// hears nothing of the watches it asked, lets them go and asks again, and the studio, reading each ask with its stop,
+/// serves exactly the ones asked last. Control: the laptop asked again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_computer_whose_network_starts_again_and_asks_again_stops_the_watches_of_its_old_network()
+{
+    network_starts_again(true).await;
+}
+
+async fn network_starts_again(slow_studio: bool) {
     let net = MemNetwork::new();
     let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
     circle(&[&laptop, &studio]);
@@ -2064,51 +2077,75 @@ async fn a_computer_whose_network_starts_again_stops_the_watches_of_its_old_netw
     restart(&laptop);
     two_passes(&here).await;
     net.lose(studio.key, laptop.key, seq_peer::env::CHANNEL, 1);
+    let (locked, go) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
+    let busy = slow_studio.then(|| {
+        let peers = studio.peers.clone();
+        std::thread::spawn(move || {
+            (peers.with_quiet(|_| {
+                locked.0.send(()).unwrap();
+                go.1.recv().ok();
+                Ok(())
+            }))
+            .unwrap()
+        })
+    });
+    if busy.is_some() {
+        locked.1.recv().unwrap();
+        quiet(&there).await;
+    }
     assert!(net.mend(laptop.key, studio.key));
+    if let Some(busy) = busy {
+        let asked = || here.ledger.lock().unwrap().held.clone();
+        until("the laptop asks for new watches on the studio", || {
+            let a = asked();
+            a.len() == 2 && a.is_disjoint(&old)
+        })
+        .await;
+        let first = asked();
+        until_within(
+            "control: the laptop heard nothing of them and asked again",
+            Duration::from_millis(2 * PROBE_MS as u64),
+            || {
+                let a = asked();
+                a.len() == 2 && a.is_disjoint(&old) && a.is_disjoint(&first)
+            },
+        )
+        .await;
+        go.0.send(()).unwrap();
+        busy.join().unwrap();
+    }
     until(
-        "control: the studio's push as the link came back is lost",
+        "control: the studio's first frame as the link came back is lost",
         || net.losing(studio.key, laptop.key, seq_peer::env::CHANNEL) == 0,
     )
     .await;
-    until("the laptop holds new watches on the studio", || {
-        let l = here.ledger.lock().unwrap();
-        l.held.len() == 2 && l.held.is_disjoint(&old)
-    })
-    .await;
-    let new = here.ledger.lock().unwrap().held.clone();
-    let served_new = || {
-        let l = there.ledger.lock().unwrap();
-        new.iter()
-            .all(|(_, id)| l.served.contains(&(laptop.key, *id)))
-    };
-    let waited = tokio::time::timeout(WAIT, async {
-        while !served_new() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    });
-    if waited.await.is_err() {
-        // What each side saw, for a failure no run here has reproduced.
+    // The laptop asks again for a watch it heard nothing of PROBE_MS after the link came back, so what it holds is
+    // read again on every look, never kept from an earlier one.
+    let both = || {
         let (h, s) = (
             here.ledger.lock().unwrap().clone(),
             there.ledger.lock().unwrap().clone(),
         );
+        let served: BTreeSet<(KeyId, u64)> = (s.served.iter())
+            .filter(|(k, _)| *k == laptop.key)
+            .map(|(_, id)| (studio.key, *id))
+            .collect();
+        let settled = h.held.len() == 2 && h.held.is_disjoint(&old) && served == h.held;
+        (settled, h, s)
+    };
+    let waited = tokio::time::timeout(WAIT, async {
+        while !both().0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    if waited.await.is_err() {
+        let (_, h, s) = both();
         panic!(
-            "timed out: the studio serves the laptop's new watches {new:?}: it serves {:?}, the laptop holds {:?}; \
-             the studio's last passes {:?}; the laptop's {:?}",
+            "timed out: the studio serves exactly the laptop's new watches: it serves {:?}, the laptop holds {:?} \
+             (old {old:?}); the studio's last passes {:?}; the laptop's {:?}",
             s.served, h.held, s.passes, h.passes
         );
     }
-    two_passes(&here).await;
-    two_passes(&there).await;
-    let served: BTreeSet<u64> = (there.ledger.lock().unwrap().served.iter())
-        .filter(|(k, _)| *k == laptop.key)
-        .map(|(_, id)| *id)
-        .collect();
-    let held: BTreeSet<u64> = new.iter().map(|(_, id)| *id).collect();
-    assert_eq!(
-        served, held,
-        "the studio serves the laptop's new watches only"
-    );
 }
 
 /// The laptop's link to the studio drops (not cut: the next frame dials it again) and a window opens the studio's
