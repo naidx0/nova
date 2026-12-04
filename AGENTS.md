@@ -48,7 +48,7 @@ cargo nextest run --locked --manifest-path native/Cargo.toml --workspace  # ci: 
 cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings  # ci: native-clippy (Windows)
 python3 native/tools/bundle_macos_test.py                             # ci: macos
 cargo build --release -p sequence-daemon                              # target/release/seqd
-cargo run --manifest-path native/Cargo.toml -p sequence               # dev loop
+SEQUENCE_DEBUG_PROFILE="$(mktemp -d)" cargo run --manifest-path native/Cargo.toml -p sequence  # dev loop (a debug build opens only a throwaway profile)
 sequence --scene <id> --theme light|dark --shot <png>                 # render one screen (build with --features shot)
 ```
 

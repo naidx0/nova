@@ -124,8 +124,10 @@ every release flow (`release.yml`, `scripts/release-local.sh`, `scripts/release.
 also runs `node scripts/test-switch-check.mjs` on each binary before it packs it, and a script test finds every pack
 command and fails on one without the check before it. A
 debug binary a test build leaves behind (`native/target/debug/sequence` after `cargo nextest run`) has the switch on: run
-from there, it keeps its secrets in the throwaway store, not your keychain. Build it plainly
-(`cargo build -p sequence`) to run the app against your own keychain.
+from there, it keeps its secrets in the throwaway store, not your keychain. A debug build of the app opens only a
+throwaway profile: started without `SEQUENCE_DEBUG_PROFILE` set to a folder, it says so and exits before it opens a
+store or the keychain (`sequence --help` lists the flags and variables). A release build
+(`cargo build --release --manifest-path native/Cargo.toml -p sequence`) runs against your own profile and keychain.
 
 ## Commits and pull requests
 
