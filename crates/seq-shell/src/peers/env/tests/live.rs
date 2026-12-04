@@ -774,6 +774,69 @@ async fn quiet(env: &EnvHandle) {
     }
 }
 
+/// The soonest thing a pass left its channel waiting on, in ms from that pass (its ledger line: "<at>: feeds in 9950 ms,
+/// a probe in 300 ms"); a wait already due counts as 0. None when it waits on nothing.
+fn soonest(pass: &str) -> Option<u64> {
+    (pass.split(", "))
+        .filter_map(|w| {
+            w.rsplit_once(" in ")?
+                .1
+                .strip_suffix(" ms")?
+                .parse::<i64>()
+                .ok()
+        })
+        .map(|ms| ms.max(0) as u64)
+        .min()
+}
+
+/// Nothing sooner than this left waiting reads as settled: the shell's own reread every 10 s is the only wait then.
+const SETTLED_MS: u64 = 5_000;
+
+/// Waits until every channel in `envs` is settled by its own schedule: its last pass waits on nothing sooner than
+/// [`SETTLED_MS`] (no resend, probe, retry, look or time out due), and no pass ran while that was read. Not a stretch
+/// of silence: a wake scheduled past a silence would land in what the caller counts next.
+async fn settled(envs: &[&EnvHandle]) {
+    until("the channels settle", || {
+        envs.iter().all(|e| {
+            let p = e.passes.load(SeqCst);
+            let last = e.ledger.lock().unwrap().passes.back().cloned();
+            let calm = last.is_some_and(|l| soonest(&l).is_none_or(|ms| ms >= SETTLED_MS));
+            calm && e.passes.load(SeqCst) == p
+        })
+    })
+    .await;
+}
+
+/// The last passes of each channel and what each left it waiting on, for a failing count to say why it woke.
+fn ledgers(envs: &[(&str, &EnvHandle)]) -> String {
+    (envs.iter())
+        .map(|(name, e)| {
+            let passes = e.ledger.lock().unwrap().passes.clone();
+            format!("{name}'s last passes: {passes:?}")
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+#[test]
+fn soonest_reads_the_nearest_wait_of_a_pass() {
+    assert_eq!(
+        soonest("17: feeds in 9950 ms, a probe in 300 ms"),
+        Some(300)
+    );
+    assert_eq!(
+        soonest("17: feeds in 9950 ms, a held end in 9800 ms"),
+        Some(9800)
+    );
+    assert_eq!(
+        soonest("17: a time out in 40 ms, a look in 500 ms"),
+        Some(40)
+    );
+    assert_eq!(soonest("17: feeds in -3 ms"), Some(0), "a wait already due");
+    // Control: a pass that waits on nothing.
+    assert_eq!(soonest("17: "), None);
+}
+
 /// Twenty words of a turn, each sent once, `gap` ms apart (each its own event, not one batch of text); the turn's end
 /// is the caller's.
 async fn words(tx: &mpsc::Sender<AgentEvent>, gap: u64) {
@@ -890,7 +953,9 @@ async fn a_turn_streaming_here_reads_the_store_only_when_what_it_shows_may_move(
         lw.text(lc) == "w " && here.live_status(lc).as_deref() == Some("running")
     })
     .await;
-    quiet(&here).await;
+    // Counted from a settled schedule, not 100 ms of silence. A CI run read the store once here (twice seen, cause not
+    // found): the message prints both channels' last passes so the next one names it.
+    settled(&[&here, &there]).await;
 
     let (reads, items) = (here.reads.load(SeqCst), lw.of(lc).len());
     words(&tx, 60).await;
@@ -900,8 +965,10 @@ async fn a_turn_streaming_here_reads_the_store_only_when_what_it_shows_may_move(
     let (read, heard) = (here.reads.load(SeqCst) - reads, lw.of(lc).len() - items);
     assert!(heard >= 10, "control: the words came apart: {heard}");
     assert_eq!(
-        read, 0,
-        "the words and the passes read the store {read} times"
+        read,
+        0,
+        "the words and the passes read the store {read} times; {}",
+        ledgers(&[("laptop", &here), ("studio", &there)])
     );
     tx.send(end()).await.unwrap();
     drop(tx);
@@ -1987,13 +2054,16 @@ async fn a_runs_end_held_for_its_messages_waits_on_the_device_sync_and_wakes_not
         lw.text(lc) == "Done."
     })
     .await;
-    quiet(&there).await;
     two_passes(&here).await;
+    // Counted from a settled schedule, not 100 ms of silence. A CI run saw 2 passes here (cause not found): the
+    // message prints both channels' last passes so the next one names it.
+    settled(&[&here, &there]).await;
     let idle = passes_in_a_second(&here).await;
     assert!(!lw.ended(lc), "control: the end is held for its messages");
     assert!(
         idle <= 1,
-        "the laptop waits on the device sync: {idle} passes"
+        "the laptop waits on the device sync: {idle} passes; {}",
+        ledgers(&[("laptop", &here), ("studio", &there)])
     );
     sync(&studio, &laptop);
     until("control: the sync's rows tell the end", || lw.ended(lc)).await;
