@@ -188,10 +188,12 @@ fn on(w: &mut World, event: Event, b: Break) -> Vec<Effect> {
     effects
 }
 
-/// `check_all` removing the marker; `apply_with` dropping it.
+/// `unmark`: the marker goes, and the folder it names with it.
 fn withdraw(w: &mut World) {
+    if let Some((i, _)) = w.marked.take() {
+        (w.folders[i], w.owned[i]) = (None, false);
+    }
     w.marker = None;
-    w.marked = None;
 }
 
 /// `apply_with` as the starting build runs it, and sentences 1 to 3 on what it puts in place.
@@ -309,6 +311,9 @@ fn next(w: &World, e: &Ev, b: Break) -> Result<World, String> {
             }) = effects.first()
             {
                 if w.folders[i].is_some() {
+                    if w.marked.is_some_and(|(j, _)| j != i) {
+                        withdraw(&mut w);
+                    }
                     w.marker = Some(marker(version, key, f));
                     w.marked = Some((i, w.trusted.contains(&i)));
                     w.owned[i] = true;

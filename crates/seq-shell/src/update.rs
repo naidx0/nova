@@ -544,7 +544,7 @@ fn check_in(
 pub fn check_all(feed_url: &str, current: &str, data_dir: &Path) -> R<Checked> {
     let (c, effects) = check_in(feed_url, current, RELEASE_KEYS, FIRST_SIGNED)?;
     if effects.contains(&Effect::Withdraw) {
-        let _ = std::fs::remove_file(pending_file(data_dir));
+        unmark(data_dir);
     }
     Ok(c)
 }
@@ -768,6 +768,9 @@ pub const STAGED: &str = "nova-staged-verified-v1";
 /// `pending.txt`: [`STAGED`], the release's version, the listed key that verified it, the folder.
 fn mark_pending(data_dir: &Path, unpacked: &Path, version: &str, key: &str) -> R<PathBuf> {
     payload(unpacked).map_err(|_| MISSING.to_string())?;
+    if marked_folder(data_dir).as_deref().and_then(Path::parent) != unpacked.parent() {
+        unmark(data_dir);
+    }
     let f = pending_file(data_dir);
     std::fs::create_dir_all(updates_dir(data_dir)).map_err(crate::e)?;
     std::fs::write(&f, marker(version, key, unpacked)).map_err(crate::e)?;
@@ -776,6 +779,21 @@ fn mark_pending(data_dir: &Path, unpacked: &Path, version: &str, key: &str) -> R
 
 fn marker(version: &str, key: &str, folder: &Path) -> String {
     format!("{STAGED}\n{version}\n{key}\n{}\n", folder.display())
+}
+
+/// The folder the marker names.
+fn marked_folder(data_dir: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(pending_file(data_dir)).ok()?;
+    text.lines().nth(3).map(|l| PathBuf::from(l.trim()))
+}
+
+/// Removes the marker and the `<version>` folder of what it names, so nothing it staged outlives it.
+fn unmark(data_dir: &Path) {
+    let version_dir = marked_folder(data_dir).and_then(|p| Some(p.parent()?.to_path_buf()));
+    if let Some(v) = version_dir.filter(|v| v.parent() == Some(&updates_dir(data_dir))) {
+        let _ = std::fs::remove_dir_all(v);
+    }
+    let _ = std::fs::remove_file(pending_file(data_dir));
 }
 
 /// The folder a start puts in place from the marker's text: only what a verifying build staged, with a key in `keys`
@@ -899,13 +917,11 @@ fn apply_with(data_dir: &Path, exe: &Path, current: &str, keys: &[&str]) -> R<Ap
             remove_any(&old_of(&dir.join(exe_name("seqd"))));
         }
     }
-    let f = pending_file(data_dir);
-    let Ok(text) = std::fs::read_to_string(&f) else {
+    let Ok(text) = std::fs::read_to_string(pending_file(data_dir)) else {
         return Ok(Applied::Nothing);
     };
-    let found = accepted(&text, keys, current).and_then(|s| Some((payload(&s).ok()?, s)));
-    let Some((found, staged)) = found else {
-        let _ = std::fs::remove_file(&f);
+    let Some(found) = accepted(&text, keys, current).and_then(|s| payload(&s).ok()) else {
+        unmark(data_dir);
         return Ok(Applied::Nothing);
     };
     let pairs = match (found, bundle) {
@@ -923,18 +939,12 @@ fn apply_with(data_dir: &Path, exe: &Path, current: &str, keys: &[&str]) -> R<Ap
             })
             .collect(),
         _ => {
-            let _ = std::fs::remove_file(&f);
+            unmark(data_dir);
             return Err("The staged update does not fit this install; it was dropped.".into());
         }
     };
     swap(&pairs)?;
-    let _ = std::fs::remove_file(&f);
-    if let Some(version_dir) = staged
-        .parent()
-        .filter(|p| p.starts_with(updates_dir(data_dir)))
-    {
-        let _ = std::fs::remove_dir_all(version_dir);
-    }
+    unmark(data_dir);
     Ok(Applied::Replaced(exe.to_path_buf()))
 }
 
