@@ -868,12 +868,36 @@ impl Machine {
     }
 }
 
-/// The shared workspaces this machine joined ([`Machine::ws_workspaces`] it does not host) made local rows of the
-/// store, and the rows of ones it is no longer in dropped. Ones this machine shares are never touched.
-pub(crate) fn ws_reconcile(s: &Store, me: &KeyId, workspaces: &[Value]) -> R<()> {
-    let me = me.to_hex();
-    let joined: Vec<(&str, &str)> = (workspaces.iter())
-        .filter(|w| w["host"].as_str() != Some(me.as_str()))
+/// The shared workspaces this machine is in, read from the team chains it holds ([`Machine::ws_held`]): the only
+/// input the store's joined rows follow, so nothing else can hand it entries that drop a row.
+pub(super) struct WsHeld {
+    me: String,
+    rows: Vec<Value>,
+}
+
+impl Machine {
+    pub(super) fn ws_held(&self) -> WsHeld {
+        WsHeld {
+            me: self.key().to_hex(),
+            rows: self.ws_workspaces(),
+        }
+    }
+}
+
+impl WsHeld {
+    /// Make the store's joined rows follow these chains.
+    pub(super) fn reconcile(&self, s: &Store) -> R<()> {
+        ws_reconcile(s, self)
+    }
+}
+
+/// The shared workspaces this machine joined (the held ones it does not host) made local rows of the store, renamed
+/// when the host renames them, and the rows of ones it is no longer in dropped. Ones this machine shares are never
+/// touched.
+fn ws_reconcile(s: &Store, held: &WsHeld) -> R<()> {
+    let me = held.me.as_str();
+    let joined: Vec<(&str, &str)> = (held.rows.iter())
+        .filter(|w| w["host"].as_str() != Some(me))
         .filter_map(|w| Some((w["team"].as_str()?, w["name"].as_str()?)))
         .collect();
     for (team, name) in &joined {
@@ -1242,6 +1266,13 @@ mod tests {
         assert!(b.admit_for(bo.key(), &yes(&bo)).is_none(), "withdrawn");
     }
 
+    fn held<const N: usize>(me: &KeyId, rows: [Value; N]) -> WsHeld {
+        WsHeld {
+            me: me.to_hex(),
+            rows: rows.into(),
+        }
+    }
+
     /// The store follows the workspaces this machine joined: a row each, under its own id, dropped when it is out;
     /// a workspace this machine shares is never touched, and a second pass changes nothing.
     #[test]
@@ -1254,8 +1285,8 @@ mod tests {
         let theirs =
             json!({ "team": "ws-fedcba9876543210fedcba9876543210", "name": "Main", "host": ana });
         let mine = json!({ "team": "ws-cccccccccccccccccccccccccccccccc", "name": "Main", "host": me.to_hex() });
-        ws_reconcile(&s, &me, &[theirs.clone(), mine.clone()]).unwrap();
-        ws_reconcile(&s, &me, &[theirs, mine.clone()]).unwrap();
+        ws_reconcile(&s, &held(&me, [theirs.clone(), mine.clone()])).unwrap();
+        ws_reconcile(&s, &held(&me, [theirs, mine.clone()])).unwrap();
         let joined: Vec<_> = s
             .workspaces(None)
             .unwrap()
@@ -1264,7 +1295,20 @@ mod tests {
             .collect();
         assert_eq!(joined.len(), 1);
         assert_ne!(joined[0].id, main);
-        ws_reconcile(&s, &me, &[mine]).unwrap();
+        let renamed =
+            json!({ "team": "ws-fedcba9876543210fedcba9876543210", "name": "Design", "host": ana });
+        ws_reconcile(&s, &held(&me, [renamed, mine.clone()])).unwrap();
+        assert_eq!(
+            s.workspace(&joined[0].id).unwrap().map(|w| w.name),
+            Some("Design".into()),
+            "the host renamed it, so the joined row follows"
+        );
+        assert_eq!(
+            s.workspace(&main).unwrap().unwrap().name,
+            "Main",
+            "this person's own keeps its name"
+        );
+        ws_reconcile(&s, &held(&me, [mine])).unwrap();
         assert!(
             s.workspaces(None).unwrap().iter().all(|w| !w.joined),
             "out, so dropped"

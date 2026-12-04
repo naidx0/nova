@@ -253,9 +253,9 @@ pub fn spawn_pump(live: Arc<crate::live::Live>, peers: Peers) {
             }
             // A shared workspace's chain changed here: the store's joined workspaces follow.
             if events.iter().any(|(n, _)| n == "peers://team") {
-                if let Ok((me, ws)) = peers.with(|m| Ok((m.key(), m.ws_workspaces()))) {
+                if let Ok(held) = peers.with(|m| Ok(m.ws_held())) {
                     if let Ok(store) = live.store.lock() {
-                        let _ = super::ws_invites::ws_reconcile(&store, &me, &ws);
+                        let _ = held.reconcile(&store);
                     }
                 }
             }
