@@ -1017,6 +1017,7 @@ impl Builder {
         let said = self.said.take().filter(|_| said_before);
         let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
         let tool = (v["kind"] == "tool").then(|| nova_data::serde_json::from_value::<StepTool>(v["tool"].clone()).ok()).flatten();
+        // empty is the safe answer: a step no stored row names keeps the driver's own words (connector_step_tests, "Gone").
         let (label, target) = tool.as_ref().and_then(|t| self.connector_words(t, &s("target"))).unwrap_or_else(|| (s("label"), s("target")));
         let text = super::shots::step_words(&s("kind"), &label, &target);
         let meta = match (v.get("added").and_then(Value::as_u64), v.get("removed").and_then(Value::as_u64)) {
