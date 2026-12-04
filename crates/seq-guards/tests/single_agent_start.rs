@@ -669,7 +669,7 @@ const UNPINNED: &[(&str, &str, &str)] = &[
     // read is refused after the hold: Ask is the floor, below anything a workspace could set.
     ("crates/daemon/src/brief.rs", "run", "set_run_held"),
     // The app's hub, made once at boot with the person's saved mode: it belongs to no thread and seats no run. A run
-    // on it that no start seated is judged at that default.
+    // on it that no start seated is refused (`refuse_unseated`, `unrefused_hubs`), never judged at that mode.
     ("crates/seq-shell/src/node.rs", "boot", "ApprovalHub::new"),
     (
         "native/data/src/boot.rs",
