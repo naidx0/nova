@@ -783,6 +783,14 @@ fn entry_of(c: &Connector) -> Option<&'static Known> {
     CATALOG.iter().find(|k| k.id == entry)
 }
 
+/// The name a person knows connector `c` by: the name stored on its row, else its catalogue entry's. `None` for a row
+/// with neither.
+pub fn shown_name(c: &Connector) -> Option<&str> {
+    Some(c.name.trim())
+        .filter(|n| !n.is_empty())
+        .or_else(|| entry_of(c).map(|k| k.name))
+}
+
 /// The issuer connector `c`'s sign-in must name ([`Known::issuer`]), when its catalogue entry pins one.
 fn pinned_issuer(c: &Connector) -> Option<&'static str> {
     entry_of(c).map(|k| k.issuer).filter(|i| !i.is_empty())
@@ -2901,6 +2909,34 @@ mod catalog_tests {
             .into_iter()
             .find(|r| r.known.id == id)
             .unwrap()
+    }
+
+    /// A connector reads by the name stored on its row, a made-up one too; a row with no name reads by its catalogue
+    /// entry's, for every entry; a row with neither has none.
+    #[test]
+    fn a_connector_reads_by_its_rows_name_else_its_catalogue_entrys() {
+        let of = |name: &str, entry: Option<&str>| {
+            let mut c: Connector = serde_json::from_value(serde_json::json!({
+                "id": "c-1", "name": name, "server": "seqc_x", "kind": "stdio", "created_at": 0
+            }))
+            .unwrap();
+            if let Some(e) = entry {
+                c.extra.insert(CATALOG_FIELD.into(), e.into());
+            }
+            c
+        };
+        for k in CATALOG {
+            assert_eq!(shown_name(&of("", Some(k.id))), Some(k.name), "{}", k.id);
+            assert_eq!(shown_name(&of("  ", Some(k.id))), Some(k.name), "{}", k.id);
+            assert_eq!(
+                shown_name(&of("Studio Tracker", Some(k.id))),
+                Some("Studio Tracker"),
+                "{}",
+                k.id
+            );
+        }
+        assert_eq!(shown_name(&of("", None)), None);
+        assert_eq!(shown_name(&of("", Some("not-an-entry"))), None);
     }
 
     /// #568: a row the session's own server list reports reads Connected on `connected` and carries

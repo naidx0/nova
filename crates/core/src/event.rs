@@ -1328,6 +1328,35 @@ pub fn mcp_tool_label(server: &str, tool: &str) -> String {
     }
 }
 
+/// A call of a connector Nova gave the agent, by `name`, the connector's name as the person knows it: the tool's verb,
+/// the name, the rest of the tool's name, and "for" before what a search looked for ("Searched GitHub issues for" plus
+/// `target`). A tool whose name starts with no verb is "Used <tool> in <name>". `None` for the Web search row's tools,
+/// which keep their own words ([`crate::connectors::web_search_phrase`]).
+pub fn connector_call_phrase(
+    name: &str,
+    server: &str,
+    tool: &str,
+    target: &str,
+) -> Option<(String, String)> {
+    if crate::connectors::web_search_phrase(server, tool, &Value::Null).is_some() {
+        return None;
+    }
+    let words = name_words(tool);
+    let (verb, rest) = words.split_first()?;
+    let Some((_, past)) = MCP_VERBS.iter().find(|(w, _)| w == verb) else {
+        return Some((format!("Used {tool} in {name}"), target.into()));
+    };
+    let mut label = [*past, name]
+        .into_iter()
+        .chain(rest.iter().map(String::as_str))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if matches!(verb.as_str(), "search" | "find" | "query" | "lookup") && !target.is_empty() {
+        label.push_str(" for");
+    }
+    Some((label, target.into()))
+}
+
 /// The first line of a failed tool's output that says something, without Claude's `<tool_use_error>` wrapper and past
 /// a bare "Exit code 1" when a reason follows; "failed" when there is none. It is plain text ([`plain_text`]): the words
 /// come from a server or a command.

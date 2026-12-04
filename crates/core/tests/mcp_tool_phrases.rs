@@ -68,3 +68,67 @@ fn every_browser_tool_has_a_plain_phrase() {
         ("Typed on the page".into(), "maya@example.com".into())
     );
 }
+
+/// A connector Nova gave the agent reads by the name the person gave it, before what the call is about: "Searched GitHub
+/// issues for" plus what it looked for. A search with nothing to name has no dangling "for"; a tool whose name starts
+/// with no verb is "Used <tool> in <name>". The Web search row's own words win (none here).
+#[test]
+fn a_connector_call_reads_with_the_connectors_name() {
+    use sequence_core::event::connector_call_phrase;
+    let cases = [
+        (
+            "GitHub",
+            "search_issues",
+            "release",
+            "Searched GitHub issues for",
+            "release",
+        ),
+        ("GitHub", "search_issues", "", "Searched GitHub issues", ""),
+        (
+            "GitHub",
+            "search",
+            "release",
+            "Searched GitHub for",
+            "release",
+        ),
+        (
+            "GitHub",
+            "create_pull_request",
+            "Wave 4",
+            "Created GitHub pull request",
+            "Wave 4",
+        ),
+        ("GitHub", "whoami", "", "Used whoami in GitHub", ""),
+        // A made-up name: the words come from the name given, never from the server's wire name.
+        (
+            "Studio Tracker",
+            "list_issues",
+            "",
+            "Listed Studio Tracker issues",
+            "",
+        ),
+    ];
+    for (name, tool, target, label, shown) in cases {
+        let said = connector_call_phrase(name, "seqc_github", tool, target);
+        assert_eq!(
+            said.as_ref().map(|(l, t)| (l.as_str(), t.as_str())),
+            Some((label, shown)),
+            "{name} {tool}"
+        );
+    }
+    assert_eq!(
+        connector_call_phrase(
+            "Web search",
+            "seqc_web_search",
+            "firecrawl_search",
+            "release"
+        ),
+        None,
+        "the Web search row keeps \"Searched the web for\""
+    );
+    assert_eq!(
+        connector_call_phrase("Web search", "seqc_web_search", "map", "a").map(|p| p.0),
+        Some("Used map in Web search".into()),
+        "control: a tool off the Web search list reads by the row's name"
+    );
+}

@@ -17,6 +17,7 @@ use super::data::{
 use crate::real::{agent_mark, mark_of, status_of, thread_id};
 use nova_data::sequence_core::group::{ChatMember, MemberKind};
 use nova_data::sequence_core::groupchat::member_teammate;
+use nova_data::sequence_core::connectors::Connector;
 use nova_data::sequence_core::StepTool;
 use std::collections::{BTreeSet, HashMap};
 use nova_kit::theme::avatar;
@@ -655,6 +656,10 @@ pub struct Builder {
     pub marks: Option<Box<dyn Fn() -> Marks + Send>>,
     /// What [`Self::marks`] read: once a build, and again by a live build for a step it does not know yet.
     read_marks: Option<Marks>,
+    /// The stored connector rows, read only when a connector's step comes: its step reads by the row's name.
+    pub connectors: Option<Box<dyn Fn() -> Vec<Connector> + Send>>,
+    /// What [`Self::connectors`] read, once a build.
+    read_connectors: Option<Vec<Connector>>,
 }
 
 /// `(run, step id)` of each step the chat marks out of Web search's credits.
@@ -698,7 +703,7 @@ pub fn merge_tails(items: &mut Vec<Item>) -> bool {
 
 impl Builder {
     pub fn new(dm: bool, base: Mark) -> Self {
-        Self { dm, base, speaker: base, live: false, open_text: false, activity_at: None, joined: Vec::new(), names: Vec::new(), touched: None, echo: (String::new(), 0), react: Default::default(), said: None, turn: None, open_call: None, pending: None, thinks: false, edited: Vec::new(), marks: None, read_marks: None }
+        Self { dm, base, speaker: base, live: false, open_text: false, activity_at: None, joined: Vec::new(), names: Vec::new(), touched: None, echo: (String::new(), 0), react: Default::default(), said: None, turn: None, open_call: None, pending: None, thinks: false, edited: Vec::new(), marks: None, read_marks: None, connectors: None, read_connectors: None }
     }
 
     /// A builder for thread `id`: the names "@" can call, and the run log's credits marks ([`web_search_marks`]).
@@ -706,6 +711,8 @@ impl Builder {
         let mut b = Self::new(dm, base);
         b.names = mention_names(api);
         b.marks = Some(web_search_marks(api, id));
+        let store = api.ui_store();
+        b.connectors = Some(Box::new(move || store.lock().ok().and_then(|s| s.connectors().ok()).unwrap_or_default()));
         b
     }
 
@@ -734,6 +741,21 @@ impl Builder {
         let yes = known(&m, self.live, run);
         self.read_marks = Some(m);
         yes
+    }
+
+    /// A call of a connector Nova gave the agent in words with the name the person knows it by
+    /// (`connectors::shown_name`, `event::connector_call_phrase`). The rows are read on the first such step of a build;
+    /// a server no row runs keeps the driver's words.
+    fn connector_words(&mut self, tool: &StepTool, target: &str) -> Option<(String, String)> {
+        if !tool.server.starts_with(nova_data::sequence_core::connectors::SERVER_PREFIX) {
+            return None;
+        }
+        if self.read_connectors.is_none() {
+            self.read_connectors = Some(self.connectors.as_ref()?());
+        }
+        let row = self.read_connectors.as_ref()?.iter().find(|c| c.server == tool.server)?;
+        let name = nova_data::seq_shell::connectors::shown_name(row)?;
+        nova_data::sequence_core::event::connector_call_phrase(name, &tool.server, &tool.tool, target)
     }
 
     /// A work product (a doc, sheet, diagram, CSV or artifact) lands in the chat as a chip anyone can open, on the
@@ -994,7 +1016,9 @@ impl Builder {
         self.open_text = false;
         let said = self.said.take().filter(|_| said_before);
         let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
-        let text = super::shots::step_words(&s("kind"), &s("label"), &s("target"));
+        let tool = (v["kind"] == "tool").then(|| nova_data::serde_json::from_value::<StepTool>(v["tool"].clone()).ok()).flatten();
+        let (label, target) = tool.as_ref().and_then(|t| self.connector_words(t, &s("target"))).unwrap_or_else(|| (s("label"), s("target")));
+        let text = super::shots::step_words(&s("kind"), &label, &target);
         let meta = match (v.get("added").and_then(Value::as_u64), v.get("removed").and_then(Value::as_u64)) {
             (Some(a), Some(r)) if r > 0 => Some(format!("+{a} -{r}").into()),
             (Some(a), _) => Some(format!("+{a}").into()),
@@ -1019,7 +1043,6 @@ impl Builder {
         let mut step = Step { glyph: drawn, text: text.into(), meta, running, failed: s("status") == "failed", opens: None, call };
         // A search the month's free credits stopped: Nova's own answer (`connectors::limited`) is its result's first line.
         // Only a call of the Web search connector this computer sent stands behind one, never a step that says so.
-        let tool = (v["kind"] == "tool").then(|| nova_data::serde_json::from_value::<StepTool>(v["tool"].clone()).ok()).flatten();
         if let Some(said) = nova_data::sequence_core::connectors::credits_sentence(&s("detail")).filter(|_| step.failed) {
             if tool.is_some() && self.credits_marked(&id) {
                 step.call.get_or_insert_with(Default::default).out_of_credits = Some(said.to_string().into());
