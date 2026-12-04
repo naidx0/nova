@@ -660,6 +660,41 @@ mod tests {
             }
         }
 
+        /// A child (`inherit_run`) keeps both of its lead's workspace pins, the admins' policy (its connector list) and the
+        /// workspace's own access (its ask rule), so a delegate is never wider than its lead and needs no pin of its own.
+        /// Control: the child of a lead with no pins is held by neither.
+        #[tokio::test]
+        async fn a_child_keeps_both_of_its_leads_pins() {
+            let (hub, mut rx) = ApprovalHub::new(Mode::Skip);
+            let policy = WorkspacePolicy {
+                allowed_connectors: Some(vec!["c-notes".into()]),
+                ..Default::default()
+            };
+            let asks = WorkspaceAccess {
+                ask: vec!["delete".into()],
+                ..Default::default()
+            };
+            let mail = json!({ "connector": "c-mail" });
+            for (lead, pinned) in [("lead", true), ("free", false)] {
+                hub.set_run_mode(lead, Mode::Skip);
+                if pinned {
+                    hub.set_run_workspace_policy(lead, &policy);
+                    hub.set_run_workspace_access(lead, &asks);
+                }
+                let child = format!("{lead}-child");
+                hub.inherit_run(lead, &child);
+                let barred = hub
+                    .workspace_tool_denial(&child, crate::connectors::APPROVAL_TOOL, &mail)
+                    .is_some();
+                assert_eq!(barred, pinned, "{child}: the admins' policy");
+                assert_eq!(
+                    ran(&hub, &mut rx, &child).await,
+                    !pinned,
+                    "{child}: the workspace's access"
+                );
+            }
+        }
+
         /// A workspace on Auto runs as Auto, and so does what its run starts; another run keeps Full access.
         #[tokio::test]
         async fn a_workspace_on_auto_holds_its_run_and_the_runs_children() {
