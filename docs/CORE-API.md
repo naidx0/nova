@@ -3094,7 +3094,6 @@ threads stay on each computer.
 | `ws_withdraw` / `ws_decline` / `ws_join` | `invite` (id) | `bool`: false when it was answered already |
 | `ws_leave` | `workspace` (joined) | `bool`; the workspace stays, `leaving`, until the host's chain without this computer comes |
 | `ws_remove` | `workspace` (hosted), `member` (key hex) | the chain's changes |
-| `ws_people` | `workspace` | `{ team, name, host, people: [{ key, name, role }], leaving }` or `null` |
 
 Events: `peers://ws_invite` `{}` when either list changes; `peers://team` `{ team_id }` when a chain changes.
 
