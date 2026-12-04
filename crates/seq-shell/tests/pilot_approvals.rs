@@ -462,3 +462,64 @@ async fn an_agents_edit_and_delete_wait_for_the_person_through_a_real_turn() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A turn that holds its workspace's Ask rule starts Codex so that it asks, through the app's own launch (`run_agent`):
+/// on Full access in a folder of a workspace that asks before deleting, Codex starts on `untrusted`, not `never`, which
+/// would run every command unasked. Control: the same turn in a workspace with no rule starts it on `never`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_codex_turn_that_holds_an_ask_rule_starts_codex_so_that_it_asks() {
+    for (tag, settings, want) in [
+        ("rule", json!({ "rules": { "delete": "ask" } }), "untrusted"),
+        ("none", json!({}), "never"),
+    ] {
+        let dir = scratch(&format!("seq-ask-rule-{tag}"));
+        std::fs::create_dir_all(dir.join("home")).unwrap();
+        let capture = dir.join("codex-start.json");
+        let detected = vec![DetectedCli {
+            kind: "codex".into(),
+            name: "codex".into(),
+            path: fake(
+                &dir,
+                "fake-codex",
+                &[("FAKE_CODEX_START", capture.to_string_lossy().into_owned())],
+            ),
+        }];
+        let (_live, api, _asks) = boot(&dir, detected);
+        let project = canonical(&dir.join("project"));
+        {
+            let s = api.store.lock().unwrap();
+            let ws = s.create_workspace("Studio", "me").unwrap().id;
+            s.workspace_link(
+                &ws,
+                "me",
+                sequence_core::workspaces::LinkKind::Project,
+                project.to_str().unwrap(),
+            )
+            .unwrap();
+            s.app_settings_set(Some(&ws), &settings).unwrap();
+        }
+        let t = thread(&api, "codex", &project);
+        api.run_agent(
+            t,
+            "hello".into(),
+            "codex".into(),
+            Mode::Skip,
+            None,
+            None,
+            Some(project.to_string_lossy().into_owned()),
+            None,
+            None,
+            None,
+            quiet(),
+        )
+        .await
+        .unwrap();
+        wait_idle(&api, t).await;
+        let got: Value = serde_json::from_str(
+            &std::fs::read_to_string(&capture).expect("Codex's thread/start params were captured"),
+        )
+        .unwrap();
+        assert_eq!(got["approvalPolicy"], want, "{tag}: {got}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
