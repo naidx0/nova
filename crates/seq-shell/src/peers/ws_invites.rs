@@ -1,28 +1,41 @@
 //! Workspace invites on this machine ([`seq_peer::ws_invite`]): the ones this machine sent as a workspace's host and
 //! the ones it was sent, kept in the peer store. An invite is sent again, when its friend comes online and every
 //! [`TEAM_RESEND_MS`], until that friend's machine answers `seen`, which it sends only once the invite is stored there.
+//! A decline is sent the same way until the host's close comes back, and a withdrawal until the invitee's machine
+//! answers `closed`. An id closed here shows nothing if it comes again.
 use super::machine::{Machine, R};
 use super::teams::TEAM_RESEND_MS;
 use seq_peer::id::{Identity, KeyId};
 use seq_peer::social::SocialFrame;
 use seq_peer::team::{Signed, TeamRole};
 use seq_peer::ws_invite::{
-    is_workspace_team, new_invite_id, WsAnswer, WsAnswerKind, WsInvite, WS_INVITE_TTL_MS,
+    is_workspace_team, new_invite_id, WsAnswer, WsAnswerKind, WsClosed, WsInvite, WsWhy,
+    WS_INVITE_TTL_MS,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
-/// Most invites kept on each side.
+/// Most invites kept on each side, and most closed ids remembered.
 const MAX_SENT: usize = 256;
 const MAX_RECEIVED: usize = seq_peer::social::MAX_INVITATIONS;
+const MAX_CLOSED: usize = 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Sent {
     Sending,
     Delivered,
+    Declined,
+    Withdrawing,
+    Withdrawn,
     Expired,
+}
+
+impl Sent {
+    fn open(self) -> bool {
+        matches!(self, Sent::Sending | Sent::Delivered)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -30,79 +43,182 @@ pub(crate) struct Out {
     invite: WsInvite,
     signed: Signed,
     state: Sent,
+    /// The close this host owes for it, once declined, withdrawn or answered after it expired.
+    #[serde(default)]
+    close: Option<Signed>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct In {
     from: KeyId,
     invite: WsInvite,
+    /// The signed decline sent until the host's close comes; `None` while it waits for an answer.
+    #[serde(default)]
+    decline: Option<Signed>,
+}
+
+/// An id that shows nothing if it comes again, until the invite it named would have expired.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Closed {
+    id: String,
+    until: i64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct WsBook {
     out: Vec<Out>,
     inc: Vec<In>,
+    #[serde(default)]
+    closed: Vec<Closed>,
 }
 
 impl WsBook {
+    fn is_closed(&self, id: &str) -> bool {
+        self.closed.iter().any(|c| c.id == id)
+    }
+
+    fn close_id(&mut self, id: &str, until: i64) {
+        if self.is_closed(id) {
+            return;
+        }
+        if self.closed.len() >= MAX_CLOSED {
+            self.closed.remove(0);
+        }
+        let id = id.into();
+        self.closed.push(Closed { id, until });
+    }
+
+    fn close_inc(&mut self, gone: impl Fn(&In) -> bool) -> bool {
+        let (gone, kept): (Vec<In>, Vec<In>) =
+            std::mem::take(&mut self.inc).into_iter().partition(gone);
+        self.inc = kept;
+        for i in &gone {
+            self.close_id(&i.invite.id, i.invite.expires_at);
+        }
+        !gone.is_empty()
+    }
+
     /// The invitee side: a checked invite from a friend. True when it is kept here (new or again), so `seen` is owed.
     pub(crate) fn take_invite(&mut self, from: KeyId, invite: WsInvite) -> bool {
+        if self.is_closed(&invite.id) {
+            return false;
+        }
         if let Some(i) = self.inc.iter().find(|i| i.invite.id == invite.id) {
             return i.from == from;
         }
-        self.inc
-            .retain(|i| !(i.from == from && i.invite.team == invite.team));
+        self.close_inc(|i| i.from == from && i.invite.team == invite.team);
         if self.inc.len() >= MAX_RECEIVED {
             return false;
         }
-        self.inc.push(In { from, invite });
+        let decline = None;
+        self.inc.push(In {
+            from,
+            invite,
+            decline,
+        });
         true
     }
 
     /// The host side: `from`'s answer to one of this host's invites; an answer from any other machine changes
-    /// nothing. True when the state changed.
-    pub(crate) fn on_answer(&mut self, from: KeyId, a: &WsAnswer) -> bool {
+    /// nothing. Whether the state changed, and the close a decline is answered with: a withdrawal wins over it.
+    pub(crate) fn on_answer(
+        &mut self,
+        id: &Identity,
+        from: KeyId,
+        a: &WsAnswer,
+        now: i64,
+    ) -> (bool, Option<Signed>) {
         let mine = |o: &&mut Out| o.invite.id == a.id && o.invite.to == from;
-        match self.out.iter_mut().find(mine) {
-            Some(o) if a.kind == WsAnswerKind::Seen && o.state == Sent::Sending => {
-                o.state = Sent::Delivered;
-                true
+        let Some(o) = self.out.iter_mut().find(mine) else {
+            return (false, None);
+        };
+        let before = o.state;
+        match (a.kind, o.state) {
+            (WsAnswerKind::Seen, Sent::Sending) => o.state = Sent::Delivered,
+            (WsAnswerKind::Decline, s) if s.open() => {
+                o.state = Sent::Declined;
+                o.close = Some(close(id, &a.id, WsWhy::Declined, now));
             }
-            _ => false,
+            (WsAnswerKind::Decline, Sent::Expired) if o.close.is_none() => {
+                o.close = Some(close(id, &a.id, WsWhy::Expired, now));
+            }
+            (WsAnswerKind::Closed, Sent::Withdrawing) => o.state = Sent::Withdrawn,
+            _ => {}
         }
+        let reply = (a.kind == WsAnswerKind::Decline).then(|| o.close.clone());
+        (before != o.state, reply.flatten())
+    }
+
+    /// The invitee side: the host closed an invite, and its id stays closed here. True when a kept invite went.
+    pub(crate) fn on_closed(&mut self, from: KeyId, c: &WsClosed, now: i64) -> bool {
+        if self.close_inc(|i| i.invite.id == c.id && i.from == from) {
+            return true;
+        }
+        self.close_id(&c.id, now.saturating_add(WS_INVITE_TTL_MS));
+        false
+    }
+
+    /// Not friends any more: nothing is pending with them either way, and their invites stay closed here.
+    pub(crate) fn forget(&mut self, key: &KeyId) -> bool {
+        let n = self.out.len();
+        self.out.retain(|o| o.invite.to != *key);
+        self.close_inc(|i| i.from == *key) || n != self.out.len()
     }
 
     /// Lapsed invites end on each side by its own clock, with no frame. True when something changed.
     pub(crate) fn expire(&mut self, now: i64) -> bool {
         let mut changed = false;
         for o in &mut self.out {
-            if o.invite.expires_at <= now && o.state != Sent::Expired {
-                o.state = Sent::Expired;
+            let next = match o.state {
+                Sent::Withdrawing => Sent::Withdrawn,
+                s if s.open() => Sent::Expired,
+                s => s,
+            };
+            if o.invite.expires_at <= now && next != o.state {
+                o.state = next;
                 changed = true;
             }
         }
-        let n = (self.out.len(), self.inc.len());
+        let n = self.out.len();
         // A finished invite stays listed for a while, then goes.
         self.out
             .retain(|o| o.invite.expires_at.saturating_add(WS_INVITE_TTL_MS) > now);
-        self.inc.retain(|i| i.invite.expires_at > now);
-        changed || n != (self.out.len(), self.inc.len())
+        let gone = self.close_inc(|i| i.invite.expires_at <= now);
+        self.closed.retain(|c| c.until > now);
+        changed || gone || n != self.out.len()
     }
 
     /// What is owed to each friend until it is answered: (to, invite id, frame).
     pub(crate) fn owed(&self) -> Vec<(KeyId, String, SocialFrame)> {
-        let sending = self.out.iter().filter(|o| o.state == Sent::Sending);
-        sending
-            .map(|o| {
-                let invite = o.signed.clone();
-                (
-                    o.invite.to,
-                    o.invite.id.clone(),
-                    SocialFrame::WsInvite { invite },
-                )
-            })
-            .collect()
+        let mut v = vec![];
+        for o in &self.out {
+            let frame = match (o.state, &o.close) {
+                (Sent::Sending, _) => SocialFrame::WsInvite {
+                    invite: o.signed.clone(),
+                },
+                (Sent::Withdrawing, Some(c)) => SocialFrame::WsClosed { closed: c.clone() },
+                _ => continue,
+            };
+            v.push((o.invite.to, o.invite.id.clone(), frame));
+        }
+        for i in &self.inc {
+            if let Some(d) = &i.decline {
+                let frame = SocialFrame::WsAnswer { answer: d.clone() };
+                v.push((i.from, i.invite.id.clone(), frame));
+            }
+        }
+        v
     }
+}
+
+fn close(id: &Identity, invite: &str, why: WsWhy, now: i64) -> Signed {
+    let at = now;
+    WsClosed {
+        id: invite.into(),
+        why,
+        at,
+    }
+    .sign(id)
 }
 
 fn answer(id: &Identity, invite: &str, kind: WsAnswerKind, now: i64) -> Signed {
@@ -160,7 +276,7 @@ impl Machine {
         if team.person_by_key(&to).is_some() {
             return Err("already in the workspace".into());
         }
-        let open = |o: &&Out| o.state != Sent::Expired;
+        let open = |o: &&Out| o.state.open();
         if self.ws.out.iter().filter(open).count() >= MAX_SENT {
             return Err("too many open invites".into());
         }
@@ -178,16 +294,47 @@ impl Machine {
             expires_at: now + WS_INVITE_TTL_MS,
         };
         let (signed, id) = (invite.sign(&self.id), invite.id.clone());
-        let state = Sent::Sending;
+        let (state, close) = (Sent::Sending, None);
         self.ws.out.push(Out {
             invite,
             signed,
             state,
+            close,
         });
         self.save_ws()?;
         self.emit("peers://ws_invite", json!({}));
         self.ws_tick(now);
         Ok(json!({ "id": id }))
+    }
+
+    /// Take back an invite not yet answered: its friend's machine is told until it says it cleared it.
+    pub fn ws_withdraw(&mut self, invite_id: &str, now: i64) -> R<bool> {
+        let id = self.id.clone();
+        let o = self.ws.out.iter_mut().find(|o| o.invite.id == invite_id);
+        let o = o.ok_or("no such invite")?;
+        if !o.state.open() {
+            return Ok(false);
+        }
+        o.state = Sent::Withdrawing;
+        o.close = Some(close(&id, invite_id, WsWhy::Withdrawn, now));
+        self.ws_sent.remove(invite_id);
+        self.ws_changed();
+        self.ws_tick(now);
+        Ok(true)
+    }
+
+    /// Say no to an invite this machine was sent: it leaves the list at once, and the host is told until it answers.
+    pub fn ws_decline(&mut self, invite_id: &str, now: i64) -> R<bool> {
+        let id = self.id.clone();
+        let i = self.ws.inc.iter_mut().find(|i| i.invite.id == invite_id);
+        let i = i.ok_or("no such invite")?;
+        if i.decline.is_some() {
+            return Ok(false);
+        }
+        i.decline = Some(answer(&id, invite_id, WsAnswerKind::Decline, now));
+        self.ws_changed();
+        self.ws_tick(now);
+        Ok(true)
     }
 
     /// The invites, as each side sees them: the ones sent from here with their state, and the ones waiting for this
@@ -196,10 +343,13 @@ impl Machine {
         let friends = self.social.friends();
         let name = |k: &KeyId| friends.iter().find(|f| f.key == *k).map(|f| f.name.clone());
         let state = |o: &Out| match o.state {
-            _ if o.invite.expires_at <= now => "expired",
+            s if s.open() && o.invite.expires_at <= now => "expired",
             Sent::Sending if !self.social.is_online(&o.invite.to) => "waiting",
             Sent::Sending => "sending",
             Sent::Delivered => "delivered",
+            Sent::Declined => "declined",
+            Sent::Withdrawing => "withdrawing",
+            Sent::Withdrawn => "withdrawn",
             Sent::Expired => "expired",
         };
         let sent: Vec<Value> = self.ws.out.iter()
@@ -213,7 +363,7 @@ impl Machine {
             .ws
             .inc
             .iter()
-            .filter(|i| i.invite.expires_at > now)
+            .filter(|i| i.decline.is_none() && i.invite.expires_at > now)
             .filter_map(|x| {
                 let i = &x.invite;
                 Some(
@@ -239,8 +389,31 @@ impl Machine {
         self.emit("peers://ws_invite", json!({}));
     }
 
-    pub(crate) fn on_ws_answer(&mut self, from: KeyId, a: WsAnswer) {
-        if self.ws.on_answer(from, &a) {
+    pub(crate) fn on_ws_answer(&mut self, from: KeyId, a: WsAnswer, now: i64) {
+        let id = self.id.clone();
+        let (changed, reply) = self.ws.on_answer(&id, from, &a, now);
+        if changed {
+            self.ws_changed();
+        }
+        if let Some(closed) = reply {
+            let _ = self.social.ws_send(from, &SocialFrame::WsClosed { closed });
+        }
+    }
+
+    pub(crate) fn on_ws_closed(&mut self, from: KeyId, c: WsClosed, now: i64) {
+        self.ws.on_closed(from, &c, now);
+        // Stored before the answer, as an invite is.
+        if let Err(e) = self.save_ws() {
+            return self.note_error(e);
+        }
+        let answer = answer(&self.id, &c.id, WsAnswerKind::Closed, now);
+        let _ = self.social.ws_send(from, &SocialFrame::WsAnswer { answer });
+        self.emit("peers://ws_invite", json!({}));
+    }
+
+    /// Unfriended: no invite is pending with them either way.
+    pub(crate) fn ws_forget(&mut self, key: &KeyId) {
+        if self.ws.forget(key) {
             self.ws_changed();
         }
     }
@@ -304,29 +477,106 @@ mod tests {
         }
     }
 
-    /// A third friend who learned the invite's id cannot answer it.
-    #[test]
-    fn an_answer_from_any_machine_but_the_invited_one_changes_nothing() {
-        let (ana, bo, cy) = (who(1), who(2), who(3));
-        let (invite, state) = (invite(ID, &bo), Sent::Sending);
-        let signed = invite.sign(&ana);
+    /// Ana's book with one invite to Bo, sent and not yet answered.
+    fn ana_invited_bo(ana: &Identity, bo: &Identity) -> WsBook {
+        let (invite, state, close) = (invite(ID, bo), Sent::Sending, None);
+        let signed = invite.sign(ana);
         let out = vec![Out {
             invite,
             signed,
             state,
+            close,
         }];
-        let mut b = WsBook {
+        WsBook {
             out,
             ..WsBook::default()
-        };
-        let seen = WsAnswer {
+        }
+    }
+
+    fn says(kind: WsAnswerKind) -> WsAnswer {
+        WsAnswer {
             id: ID.into(),
-            kind: WsAnswerKind::Seen,
+            kind,
             at: 20,
-        };
-        assert!(!b.on_answer(cy.key(), &seen), "Cy");
+        }
+    }
+
+    /// A third friend who learned the invite's id cannot answer it: not "seen", not a decline.
+    #[test]
+    fn an_answer_from_any_machine_but_the_invited_one_changes_nothing() {
+        let (ana, bo, cy) = (who(1), who(2), who(3));
+        let mut b = ana_invited_bo(&ana, &bo);
+        for kind in [
+            WsAnswerKind::Seen,
+            WsAnswerKind::Decline,
+            WsAnswerKind::Closed,
+        ] {
+            assert_eq!(
+                b.on_answer(&ana, cy.key(), &says(kind), 20),
+                (false, None),
+                "{kind:?}"
+            );
+        }
         assert_eq!(b.out[0].state, Sent::Sending);
-        assert!(b.on_answer(bo.key(), &seen), "control: Bo");
+        let seen = b.on_answer(&ana, bo.key(), &says(WsAnswerKind::Seen), 20);
+        assert_eq!(seen, (true, None), "control: Bo");
         assert_eq!(b.out[0].state, Sent::Delivered);
+    }
+
+    /// A withdrawal wins: a decline that crosses it is answered with the withdrawal, which clears the invite there.
+    #[test]
+    fn a_decline_after_a_withdrawal_is_answered_with_the_withdrawal() {
+        let (ana, bo) = (who(1), who(2));
+        let mut b = ana_invited_bo(&ana, &bo);
+        b.out[0].state = Sent::Withdrawing;
+        b.out[0].close = Some(close(&ana, ID, WsWhy::Withdrawn, 15));
+        let (_, reply) = b.on_answer(&ana, bo.key(), &says(WsAnswerKind::Decline), 20);
+        let why = reply
+            .and_then(|r| WsClosed::open(&r, &ana.key()))
+            .map(|c| c.why);
+        assert_eq!(why, Some(WsWhy::Withdrawn));
+        assert_eq!(
+            b.out[0].state,
+            Sent::Withdrawing,
+            "owed until Bo's computer cleared it"
+        );
+    }
+
+    /// An invite id that was closed here (withdrawn, or its friend removed) shows nothing if it comes again, until it
+    /// would have expired; a new invite is taken.
+    #[test]
+    fn a_closed_invite_id_shows_nothing_when_it_comes_again() {
+        let (ana, bo) = (who(1), who(2));
+        let mut b = WsBook::default();
+        assert!(b.take_invite(ana.key(), invite(ID, &bo)));
+        assert!(
+            b.take_invite(ana.key(), invite(ID, &bo)),
+            "a resend is seen again"
+        );
+        let withdrawn = WsClosed {
+            id: ID.into(),
+            why: WsWhy::Withdrawn,
+            at: 30,
+        };
+        assert!(b.on_closed(ana.key(), &withdrawn, 30));
+        assert!(
+            !b.take_invite(ana.key(), invite(ID, &bo)),
+            "replayed after it was withdrawn"
+        );
+        let other = "11111111111111111111111111111111";
+        assert!(
+            b.take_invite(ana.key(), invite(other, &bo)),
+            "control: a new invite"
+        );
+        assert!(b.forget(&ana.key()));
+        assert!(
+            !b.take_invite(ana.key(), invite(other, &bo)),
+            "replayed after unfriending"
+        );
+        b.expire(10 + WS_INVITE_TTL_MS);
+        assert!(
+            b.closed.is_empty(),
+            "kept only while the invite could still be open"
+        );
     }
 }

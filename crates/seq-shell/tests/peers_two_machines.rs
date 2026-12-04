@@ -2701,3 +2701,81 @@ fn an_invite_to_a_friend_who_is_off_waits_through_a_restart_and_goes_when_they_a
     });
     assert_eq!(ws_received(&mut w, bo).len(), 1);
 }
+
+/// Bo declines: it leaves Bo's list at once, Alex sees "declined", and there is nothing left to withdraw.
+#[test]
+fn a_declined_workspace_invite_reaches_the_host_and_leaves_the_list() {
+    let root = Tmp::new("ws-decline");
+    let mut w = friends(&root, &MemNetwork::new());
+    let (alex, bo) = (0, 1);
+    let team = shared_studio(&mut w);
+    let id = ws_invite_bo(&mut w, &team);
+    w.until("delivered", |w| ws_sent_state(w, alex) == "delivered");
+    let now = w.now;
+    assert!(w.pcs[bo].m().ws_decline(&id, now).unwrap());
+    assert!(
+        ws_received(&mut w, bo).is_empty(),
+        "gone from Bo's list at once"
+    );
+    w.until("declined", |w| ws_sent_state(w, alex) == "declined");
+    let now = w.now;
+    assert!(!w.pcs[alex].m().ws_withdraw(&id, now).unwrap());
+}
+
+/// Alex withdraws while Bo's computer is off: it clears on Bo's computer when it is back, Alex's computer sees
+/// "withdrawn", and then sends no more.
+#[test]
+fn a_withdrawal_while_the_friend_is_off_clears_their_invite_when_they_are_back_and_then_stops() {
+    let root = Tmp::new("ws-withdraw");
+    let net = MemNetwork::new();
+    let mut w = friends(&root, &net);
+    let (alex, bo) = (0, 1);
+    let team = shared_studio(&mut w);
+    let id = ws_invite_bo(&mut w, &team);
+    w.until("delivered", |w| ws_sent_state(w, alex) == "delivered");
+    w.pcs[bo].m = None;
+    let now = w.now;
+    assert!(w.pcs[alex].m().ws_withdraw(&id, now).unwrap());
+    assert_eq!(ws_sent_state(&mut w, alex), "withdrawing");
+    w.run(20);
+    w.pcs[bo].open(&net, w.now);
+    assert_eq!(
+        ws_received(&mut w, bo).len(),
+        1,
+        "Bo's computer still has it until told"
+    );
+    w.until("withdrawn", |w| ws_sent_state(w, alex) == "withdrawn");
+    assert!(ws_received(&mut w, bo).is_empty());
+    let sent = w.pcs[alex].sent().matches("ws_closed").count();
+    w.now += 3 * RESEND_MS;
+    w.run(50);
+    assert_eq!(
+        w.pcs[alex].sent().matches("ws_closed").count(),
+        sent,
+        "answered, so not sent again"
+    );
+}
+
+/// Unfriending clears what was pending with that friend, both the invites sent to them and the ones from them.
+#[test]
+fn unfriending_clears_pending_workspace_invites_both_ways() {
+    let root = Tmp::new("ws-unfriend");
+    let mut w = friends(&root, &MemNetwork::new());
+    let (alex, bo) = (0, 1);
+    let team = shared_studio(&mut w);
+    ws_invite_bo(&mut w, &team);
+    w.until("delivered", |w| ws_sent_state(w, alex) == "delivered");
+    let (alex_key, bo_key) = (w.pcs[alex].key().to_hex(), w.pcs[bo].key().to_hex());
+    assert!(w.pcs[bo].m().remove_friend(&alex_key).unwrap());
+    assert!(
+        ws_received(&mut w, bo).is_empty(),
+        "Bo's computer drops Alex's invite"
+    );
+    assert!(w.pcs[alex].m().remove_friend(&bo_key).unwrap());
+    let now = w.now;
+    assert_eq!(
+        w.pcs[alex].m().ws_invites(now)["sent"],
+        json!([]),
+        "Alex's computer drops its invite to Bo"
+    );
+}
