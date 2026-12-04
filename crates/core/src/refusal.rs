@@ -53,6 +53,9 @@ refusal_kinds! {
     /// The harness did not accept the request: the run is unknown or closed, or its secret did not
     /// match.
     RelayNotAccepted,
+    /// The app's hub never seated the run ([`crate::approval::ApprovalHub::refuse_unseated`]): no start gave it a mode,
+    /// so nothing it asks runs.
+    Unseated,
     /// Refused for a cause the wire does not carry (a bare `Decision` from a harness or socket).
     Refused { what: String },
 }
@@ -151,6 +154,7 @@ impl Refusal {
             RefusalKind::ModeForbids => Refusal::ModeForbids(Forbidden::ReadOnlyPilot),
             RefusalKind::MissingSecret => Refusal::connector_secret("Gmail", "GMAIL_TOKEN"),
             RefusalKind::RelayNotAccepted => Refusal::RelayNotAccepted,
+            RefusalKind::Unseated => Refusal::Unseated,
             RefusalKind::Refused => Refusal::refused("Bash"),
         }
     }
@@ -195,6 +199,7 @@ impl Refusal {
                 short(connector, 48)
             ),
             Refusal::RelayNotAccepted => "The harness did not accept the request: the run is unknown or closed, or its secret did not match. Start the turn again from the app.".to_string(),
+            Refusal::Unseated => "Nova never started this run, so the call did not run. Start the turn again.".to_string(),
             Refusal::Refused { what } => format!(
                 "Sequence refused {}, so it did not run. Ask the person in the chat why, or carry on without it.",
                 short(what, 96)
