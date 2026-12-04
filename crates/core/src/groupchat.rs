@@ -4863,6 +4863,71 @@ Signup form shipped; copy review open."
         assert_eq!(level(None), rec);
     }
 
+    /// The model a turn nobody passed one to runs (an automation, PR watch, Leave, a resume): the thread's own pick for
+    /// the turn's agent, a switched model or "Agent default" (its first listed, never Settings'); then Settings' default
+    /// for that agent, the thread's workspace's before Main's; then its first listed. An agent the registry does not
+    /// list gets none.
+    #[test]
+    fn a_turn_nobody_passed_a_model_to_runs_the_threads_order() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("T", "claude", None).unwrap();
+        let ran = |agent: &str| thread_default(&s, t, agent).map(|m| m.model);
+        let first = crate::providers::registry()
+            .provider("claude")
+            .unwrap()
+            .models[0]
+            .id
+            .clone();
+        assert_eq!(
+            ran("claude"),
+            Some(first.clone()),
+            "nothing set: the first listed"
+        );
+        let set = |w: Option<&str>, p: &str, m: &str| {
+            let v = serde_json::json!({ "default_model": { "provider": p, "model": m } });
+            s.app_settings_set(w, &v).unwrap();
+        };
+        set(None, "codex", "gpt-6-sol");
+        assert_eq!(
+            ran("claude"),
+            Some(first.clone()),
+            "another agent's default"
+        );
+        set(None, "claude", "sonnet");
+        assert_eq!(
+            ran("claude").as_deref(),
+            Some("sonnet"),
+            "Settings' default"
+        );
+        let w = s.create_workspace("Studio", "me").unwrap().id;
+        s.set_thread_workspace(t, &w).unwrap();
+        set(Some(&w), "claude", "haiku");
+        assert_eq!(
+            ran("claude").as_deref(),
+            Some("haiku"),
+            "the workspace's own before Main's"
+        );
+        s.turn_switch_model(t, "codex", "gpt-6-luna", None).unwrap();
+        assert_eq!(
+            ran("claude").as_deref(),
+            Some("haiku"),
+            "a pick for another agent"
+        );
+        s.turn_switch_model(t, "claude", "opus", None).unwrap();
+        assert_eq!(
+            ran("claude").as_deref(),
+            Some("opus"),
+            "the thread's switched model"
+        );
+        s.turn_clear_model(t, "claude").unwrap();
+        assert_eq!(
+            ran("claude"),
+            Some(first),
+            "Agent default: the first listed, never Settings'"
+        );
+        assert_eq!(ran("fakepeer"), None, "an agent the registry does not list");
+    }
+
     /// Settings' default as a run reads it: a thread in a workspace that sets its own reads the workspace's, one in a
     /// workspace that sets none inherits Main's, and a thread in no workspace reads Main's. Settings keeps no level with
     /// it (only `provider` and `model` are taken), so its level is none and the model's recommended one runs.
