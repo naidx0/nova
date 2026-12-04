@@ -264,7 +264,7 @@ fn main() {
     let args = parse_args();
     // Before the crash handler, a store, a folder or the keychain is touched.
     let real = nova_data::wants_real(args.scene.is_some() || args.scenes.is_some() || args.shot.is_some());
-    if let Some(why) = debug_refusal(cfg!(debug_assertions), real, std::env::var_os("SEQUENCE_DEBUG_PROFILE").as_deref()) {
+    if let Some(why) = debug_refusal(cfg!(debug_assertions), real, std::env::var_os(seq_vault::DEBUG_PROFILE_VAR).as_deref()) {
         eprintln!("{why}");
         std::process::exit(2);
     }
@@ -934,18 +934,30 @@ mod tests {
         assert!(super::debug_refusal(false, true, None).is_none(), "a release build starts as before");
         assert!(super::debug_refusal(true, false, None).is_none(), "a scene or an empty run reads no profile");
         let why = super::debug_refusal(true, true, None).unwrap();
-        assert!(why.contains("SEQUENCE_DEBUG_PROFILE") && why.matches(". ").count() == 0, "one sentence: {why}");
+        // The variable the vault reads for its throwaway store is the one named: they cannot drift apart.
+        assert!(why.contains(seq_vault::DEBUG_PROFILE_VAR) && why.matches(". ").count() == 0, "one sentence: {why}");
+    }
+
+    /// The flags `parse_args` reads (every quoted word that starts with a dash, `-h` too) that `help` does not name as a
+    /// word of its own (`--help` is not `-h`).
+    fn missing_from_help<'a>(src: &'a str, help: &str) -> (Vec<&'a str>, Vec<&'a str>) {
+        let parse = &src[src.find("fn parse_args").unwrap()..src.find("fn version_line").unwrap()];
+        let flags: Vec<&str> = parse.split('"').filter(|w| w.starts_with('-') && !w.contains(' ')).collect();
+        let named: Vec<&str> = help.split(|c: char| c.is_whitespace() || c == ',').collect();
+        let missing = flags.iter().copied().filter(|f| !named.contains(f)).collect();
+        (flags, missing)
     }
 
     #[test]
     fn help_names_every_flag_parse_args_reads() {
         let src = include_str!("main.rs");
-        let parse = &src[src.find("fn parse_args").unwrap()..src.find("fn version_line").unwrap()];
-        let flags: Vec<&str> = parse.split('"').filter(|w| w.starts_with("--")).collect();
-        assert!(flags.len() >= 14, "control: the flags are read: {flags:?}");
-        for f in flags {
-            assert!(super::HELP.contains(f), "--help names {f}");
-        }
+        let (flags, missing) = missing_from_help(src, super::HELP);
+        assert!(flags.len() >= 15 && flags.contains(&"-h"), "control: the flags are read, one dash and two: {flags:?}");
+        assert!(missing.is_empty(), "--help leaves out {missing:?}");
+        // Control: a help that lost `-h` (and kept `--help`) is caught.
+        let planted = super::HELP.replacen("--help, -h", "--help", 1);
+        assert_ne!(planted, super::HELP, "the control plants into the real help");
+        assert_eq!(missing_from_help(src, &planted).1, vec!["-h"]);
     }
 
     use super::{isolate_render, ms_since_process_start, render_profile, start_route, version_line};
