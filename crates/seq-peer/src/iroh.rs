@@ -192,6 +192,10 @@ pub struct IrohOptions {
     /// iroh still protects the traffic; never set in the app.
     #[cfg(feature = "insecure-relay-tls")]
     pub relay_tls_skip_verify: bool,
+    /// The only relay roots trusted (DER), in place of the public ones: a debug run's relay on this machine
+    /// (`local-relay-ca`). Refused unless every relay is https on a loopback address.
+    #[cfg(feature = "local-relay-ca")]
+    pub relay_ca_der: Vec<Vec<u8>>,
     /// Handshakes one address may start in a minute, and all addresses together, on a direct path.
     pub handshakes_per_ip: u32,
     pub handshakes_total: u32,
@@ -215,6 +219,8 @@ impl Default for IrohOptions {
             relay_only: false,
             #[cfg(feature = "insecure-relay-tls")]
             relay_tls_skip_verify: false,
+            #[cfg(feature = "local-relay-ca")]
+            relay_ca_der: vec![],
             handshakes_per_ip: 20,
             handshakes_total: 240,
         }
@@ -716,6 +722,13 @@ impl IrohNode {
         gateway: Option<Box<dyn Gateway>>,
     ) -> Result<IrohNode, String> {
         opts.relays.mode()?;
+        #[cfg(feature = "local-relay-ca")]
+        if !opts.relay_ca_der.is_empty() && !only_loopback(&opts.relays) {
+            return Err(format!(
+                "a run's own relay root is trusted only when every relay is https on a loopback address ({})",
+                crate::local_relay_ca::MARKER
+            ));
+        }
         if opts.lan_discovery && !cfg!(feature = "iroh-mdns") {
             return Err("LAN discovery needs the iroh-mdns feature, which is not built in".into());
         }
@@ -1148,6 +1161,31 @@ mod no_verify {
     }
 }
 
+/// Every relay is https on a loopback address, given as an IP: a name could resolve anywhere.
+#[cfg(feature = "local-relay-ca")]
+fn only_loopback(relays: &Relays) -> bool {
+    let Relays::Custom(urls) = relays else {
+        return false;
+    };
+    let loopback = |u: &String| {
+        let host = u.parse::<RelayUrl>().ok().and_then(|r| {
+            let h = r.host_str()?.trim_start_matches('[').trim_end_matches(']');
+            h.parse::<std::net::IpAddr>().ok()
+        });
+        u.starts_with("https://") && host.is_some_and(|ip| ip.is_loopback())
+    };
+    !urls.is_empty() && urls.iter().all(loopback)
+}
+
+/// Only these roots, in place of the public ones: a hosted relay's certificate does not verify.
+#[cfg(feature = "local-relay-ca")]
+fn relay_roots(der: &[Vec<u8>]) -> ::iroh::tls::CaTlsConfig {
+    ::iroh::tls::CaTlsConfig::custom_roots(
+        der.iter()
+            .map(|d| rustls::pki_types::CertificateDer::from(d.clone())),
+    )
+}
+
 /// This computer's own DNS only. iroh would otherwise ask Cloudflare, Google and Quad9 when the system's resolver
 /// does not answer; that would tell them which relays this machine looks for.
 fn system_dns() -> ::iroh::dns::DnsResolver {
@@ -1208,6 +1246,10 @@ fn main_builder(
     if opts.relay_tls_skip_verify {
         b = b.ca_tls_config(no_verify::config());
     }
+    #[cfg(feature = "local-relay-ca")]
+    if !opts.relay_ca_der.is_empty() {
+        b = b.ca_tls_config(relay_roots(&opts.relay_ca_der));
+    }
     if opts.relay_only {
         b = b.clear_ip_transports();
     } else if let Some(a) = opts.bind {
@@ -1259,6 +1301,10 @@ async fn bind_rendezvous(
     #[cfg(feature = "insecure-relay-tls")]
     if opts.relay_tls_skip_verify {
         b = b.ca_tls_config(no_verify::config());
+    }
+    #[cfg(feature = "local-relay-ca")]
+    if !opts.relay_ca_der.is_empty() {
+        b = b.ca_tls_config(relay_roots(&opts.relay_ca_der));
     }
     if opts.relay_only {
         b = b.clear_ip_transports();

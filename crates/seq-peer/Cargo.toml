@@ -23,6 +23,10 @@ tls = ["ws", "dep:rustls", "dep:tokio-rustls", "dep:rustls-native-certs"]
 # Test builds only: lets `IrohOptions::relay_tls_skip_verify` accept a local dev relay's self-signed certificate.
 # Never enabled outside dev-dependencies (crates/seq-guards/tests/insecure_relay_tls.rs).
 insecure-relay-tls = []
+# Debug builds only: lets `IrohOptions::relay_ca_der` trust the one relay root a run gives, in place of the public roots
+# (a relay on this machine, for a real-app proof of two profiles linking). Never compiles without debug assertions
+# (src/local_relay_ca.rs).
+local-relay-ca = ["iroh"]
 # Direct connections between machines (iroh: QUIC with hole punching; a relay only to meet, or when hole punching
 # fails). TLS 1.3 with the ring provider, keyed to the machine key; no metrics, no address lookup unless asked for at
 # run time, and no iroh portmapper (UPnP): port mapping is our own NAT-PMP and PCP client, off unless the person turns
@@ -59,6 +63,16 @@ iroh = { version = "1.4.1", default-features = false, features = ["tls-ring", "u
 netwatch = { version = "0.19.3", optional = true }
 iroh-mdns-address-lookup = { version = "0.6.1", optional = true }
 
+[dev-dependencies]
+# examples/local_relay and tests/local_relay_ca.rs: a relay on 127.0.0.1 whose certificate a root made for the run
+# signed. Both already in the tree (iroh's test-utils, seq-relay's TLS tests).
+iroh-relay = { version = "1.4.1", default-features = false, features = ["server", "tls-ring"] }
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
+
 [[example]]
 name = "net_proof"
+required-features = ["iroh"]
+
+[[example]]
+name = "local_relay"
 required-features = ["iroh"]
