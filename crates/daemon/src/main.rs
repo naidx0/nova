@@ -257,8 +257,13 @@ async fn main() {
                 )
                 .unwrap();
             let run_id = sequence_core::runs::RunRegistry::default().run_id(th, &name);
-            hub.set_run_mode(&run_id, mode);
-            sequence_core::workspace_rules::pin_workspace(&hub, &store, th, &run_id);
+            // Each attempt is seated, pinned to its folder's workspace and limited before it starts: the runner lets go
+            // of the run's state when an attempt ends, so a retry would otherwise run on the bare mode.
+            let seat = || {
+                hub.set_run_mode(&run_id, mode);
+                sequence_core::workspace_rules::pin_workspace(&hub, &store, th, &run_id);
+                sequence_core::limits::apply_internet(&hub, &run_id, limits.internet);
+            };
             if let Some(why) = sequence_core::workspace_rules::agent_barred(&store, th, &name) {
                 let _ = store.set_status(th, "failed");
                 println!("{}", serde_json::json!({ "error": why }));
@@ -267,7 +272,6 @@ async fn main() {
             store
                 .add_run_message(&run_id, th, "user", "text", &rest[1..].join(" "))
                 .unwrap();
-            sequence_core::limits::apply_internet(&hub, &run_id, limits.internet);
             let mut spec = AgentSpec::new(program).with_approvals(hub.clone(), &run_id);
             spec.args = rest[1..].to_vec();
             spec.rpc_stdio = rpc;
@@ -288,6 +292,7 @@ async fn main() {
             });
             let d = day();
             for _ in 0..=limits.retries {
+                seat();
                 let mut h = AgentRun::spawn(&spec).expect("spawn agent");
                 let until = tokio::time::Instant::now()
                     + std::time::Duration::from_millis(limits.timeout_ms);

@@ -281,55 +281,159 @@ fn sandboxes_are_added_changed_and_removed_through_seqd_home() {
     let _ = std::fs::remove_dir_all(&data);
 }
 
+/// Folder `folder` linked to a new workspace "Studio" in the store under `data`, by the path a run there is known by: the
+/// store and the workspace's id.
+fn studio(data: &Path, folder: &Path) -> (sequence_core::Store, String) {
+    let s = sequence_core::Store::open(data.join("sequence.db")).unwrap();
+    let ws = s.create_workspace("Studio", "me").unwrap().id;
+    let at = std::fs::canonicalize(folder).unwrap();
+    let at = at.to_string_lossy();
+    let at = at.strip_prefix("\\\\?\\").unwrap_or(&at);
+    s.workspace_link(&ws, "me", sequence_core::workspaces::LinkKind::Project, at)
+        .unwrap();
+    (s, ws)
+}
+
+/// `seqd run --mode <mode> --rpc <fake agent> [args]` in `folder`, each question refused on stdin and each start of the
+/// agent counted in `launches`: whether it exited 0, and the JSON lines it printed.
+fn run_in(
+    data: &Path,
+    folder: &Path,
+    mode: &str,
+    args: &[&str],
+    launches: &Path,
+) -> (bool, Vec<Value>) {
+    use std::io::{BufRead, Write};
+    let mut c = Command::new(env!("CARGO_BIN_EXE_seqd"));
+    sequence_core::process::hide_console(&mut c);
+    let mut child = c
+        .args(["run", "--mode", mode, "--rpc"])
+        .arg(fake_agent())
+        .args(args)
+        .current_dir(folder)
+        .env("SEQUENCE_DATA", data)
+        .env("FAKE_AGENT_DELAY", "0")
+        .env("FAKE_LAUNCHES", launches)
+        .env_remove("SEQUENCE_DB")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut answer = child.stdin.take().unwrap();
+    let mut lines = vec![];
+    for line in std::io::BufReader::new(child.stdout.take().unwrap()).lines() {
+        let Ok(v) = serde_json::from_str::<Value>(&line.unwrap()) else {
+            continue;
+        };
+        if v["type"] == "approval" {
+            writeln!(answer, "{} deny", v["id"].as_str().unwrap()).unwrap();
+        }
+        lines.push(v);
+    }
+    drop(answer);
+    (child.wait().unwrap().success(), lines)
+}
+
+/// How many times the fake agent started, from its `FAKE_LAUNCHES` file.
+fn launches(file: &Path) -> usize {
+    std::fs::read_to_string(file).map_or(0, |s| s.lines().count())
+}
+
+/// The questions in `lines`, and the steps that ran `cmd`.
+fn asked_and_ran(lines: &[Value], cmd: &str) -> (usize, usize) {
+    let asked = lines.iter().filter(|v| v["type"] == "approval").count();
+    let ran = lines
+        .iter()
+        .filter(|v| v["type"] == "step" && v["target"] == cmd)
+        .count();
+    (asked, ran)
+}
+
 /// `seqd run` on Skip in a folder of a workspace on Ask runs on Ask: the agent's `cargo test` is asked on stdout and
 /// refused on stdin, so it does not run. Control: in a folder of no workspace it runs with no question. (With the default
 /// internet setting a run here is held at Auto already, so the workspace's narrower Ask is what shows.)
 #[test]
 fn seqd_run_in_a_workspace_on_ask_runs_on_ask_whatever_mode_it_was_started_in() {
-    use std::io::{BufRead, Write};
     for (tag, held) in [("run-ws-ask", true), ("run-ws-none", false)] {
         let data = tmpdir(tag);
         // Beside the data folder: a run in a folder that holds Nova's own data is refused.
         let folder = tmpdir(&format!("{tag}-project"));
         if held {
-            let s = sequence_core::Store::open(data.join("sequence.db")).unwrap();
-            let ws = s.create_workspace("Studio", "me").unwrap().id;
-            let at = std::fs::canonicalize(&folder).unwrap();
-            let at = at.to_string_lossy();
-            let at = at.strip_prefix("\\\\?\\").unwrap_or(&at);
-            s.workspace_link(&ws, "me", sequence_core::workspaces::LinkKind::Project, at)
-                .unwrap();
+            let (s, ws) = studio(&data, &folder);
             s.app_settings_set(Some(&ws), &json!({ "permission": "ask_first" }))
                 .unwrap();
         }
-        let mut c = Command::new(env!("CARGO_BIN_EXE_seqd"));
-        sequence_core::process::hide_console(&mut c);
-        let mut child = c
-            .args(["run", "--mode", "skip", "--rpc"])
-            .arg(fake_agent())
-            .args(["--approval", "stdio", "--ask", "cargo test"])
-            .current_dir(&folder)
-            .env("SEQUENCE_DATA", &data)
-            .env("FAKE_AGENT_DELAY", "0")
-            .env_remove("SEQUENCE_DB")
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut answer = child.stdin.take().unwrap();
-        let (mut asked, mut ran) = (false, false);
-        for line in std::io::BufReader::new(child.stdout.take().unwrap()).lines() {
-            let Ok(v) = serde_json::from_str::<Value>(&line.unwrap()) else {
-                continue;
-            };
-            if v["type"] == "approval" {
-                asked = true;
-                writeln!(answer, "{} deny", v["id"].as_str().unwrap()).unwrap();
-            }
-            ran |= v["type"] == "step" && v["target"] == "cargo test";
+        let args = ["--approval", "stdio", "--ask", "cargo test"];
+        let (_, lines) = run_in(&data, &folder, "skip", &args, &data.join("launches"));
+        let (asked, ran) = asked_and_ran(&lines, "cargo test");
+        assert_eq!((asked > 0, ran > 0), (held, !held), "{tag}");
+    }
+}
+
+/// Every attempt of `seqd run` is held as its first was: the runner lets go of a run's state when an attempt ends, and
+/// the retry is seated, pinned to its workspace and limited again. An agent whose first attempt fails after its
+/// question, in a folder of a workspace on Ask, is asked again on the retry. Control: in a folder of no workspace both
+/// attempts run the command unasked.
+#[test]
+fn seqd_run_holds_its_retry_as_it_held_its_first_attempt() {
+    for (tag, held) in [("retry-ws-ask", true), ("retry-ws-none", false)] {
+        let data = tmpdir(tag);
+        let folder = tmpdir(&format!("{tag}-project"));
+        if held {
+            let (s, ws) = studio(&data, &folder);
+            s.app_settings_set(Some(&ws), &json!({ "permission": "ask_first" }))
+                .unwrap();
         }
-        drop(answer);
-        child.wait().unwrap();
-        assert_eq!((asked, ran), (held, !held), "{tag}");
+        let once = data.join("once");
+        std::fs::create_dir_all(&once).unwrap();
+        let args = ["--approval", "stdio", "--ask", "cargo test", "--fail-once"];
+        let args = [&args[..], &[once.to_str().unwrap()]].concat();
+        let file = data.join("launches");
+        let (_, lines) = run_in(&data, &folder, "skip", &args, &file);
+        assert_eq!(
+            launches(&file),
+            2,
+            "{tag}: a failed attempt and its retry: {lines:?}"
+        );
+        let want = if held { (2, 0) } else { (0, 2) };
+        assert_eq!(
+            asked_and_ran(&lines, "cargo test"),
+            want,
+            "{tag}: {lines:?}"
+        );
+    }
+}
+
+/// `seqd run` of an agent its folder's workspace bars is refused before the agent starts: it is never launched, and the
+/// one line printed says why. Control: with the agent on the workspace's list it starts once.
+#[test]
+fn seqd_run_never_starts_an_agent_its_workspace_bars() {
+    let agent = Path::new(&fake_agent())
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    for (tag, listed) in [("run-barred", "claude"), ("run-listed", agent.as_str())] {
+        let data = tmpdir(tag);
+        let folder = tmpdir(&format!("{tag}-project"));
+        let (s, ws) = studio(&data, &folder);
+        let policy = sequence_core::workspace_policy::WorkspacePolicy {
+            allowed_agents: Some(vec![listed.into()]),
+            ..Default::default()
+        };
+        s.set_workspace_policy(&ws, "me", &policy).unwrap();
+        drop(s);
+        let file = data.join("launches");
+        let (ok, lines) = run_in(&data, &folder, "auto", &[], &file);
+        let barred = listed != agent;
+        assert_eq!(
+            (ok, launches(&file)),
+            (!barred, usize::from(!barred)),
+            "{tag}: {lines:?}"
+        );
+        if barred {
+            let why = sequence_core::refusal::Refusal::agent(&agent).message();
+            assert_eq!(lines, [json!({ "error": why })], "{tag}");
+        }
     }
 }
