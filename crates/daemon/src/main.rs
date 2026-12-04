@@ -290,9 +290,16 @@ async fn main() {
             for attempt in 0..=limits.retries {
                 if attempt > 0 {
                     // The runner let go of the run's state as the last attempt ended: the retry is seated, pinned to
-                    // its folder's workspace and limited again, as the first was.
+                    // its folder's workspace, checked against it and limited again, as the first was.
                     hub.set_run_mode(&run_id, mode);
                     sequence_core::workspace_rules::pin_workspace(&hub, &store, th, &run_id);
+                    if let Some(why) =
+                        sequence_core::workspace_rules::agent_barred(&store, th, &name)
+                    {
+                        let _ = store.set_status(th, "failed");
+                        println!("{}", serde_json::json!({ "error": why }));
+                        std::process::exit(1);
+                    }
                     sequence_core::limits::apply_internet(&hub, &run_id, limits.internet);
                 }
                 let mut h = AgentRun::spawn(&spec).expect("spawn agent");

@@ -294,20 +294,26 @@ fn studio(data: &Path, folder: &Path) -> (sequence_core::Store, String) {
     (s, ws)
 }
 
-/// `seqd run --mode <mode> --rpc <fake agent> [args]` in `folder`, each question refused on stdin and each start of the
-/// agent counted in `launches`: whether it exited 0, and the JSON lines it printed.
-fn run_in(
+/// A `seqd run` started by [`start_run`]: its process, and the thread that reads its lines and refuses each question.
+struct Running {
+    child: std::process::Child,
+    lines: std::thread::JoinHandle<Vec<Value>>,
+}
+
+/// Start `seqd run --mode <mode> --rpc <fake agent> [args]` in `folder` with `env` added, each start of the agent counted
+/// in `launches`; each question it prints is refused on stdin.
+fn start_run(
     data: &Path,
     folder: &Path,
     mode: &str,
     args: &[&str],
     launches: &Path,
-) -> (bool, Vec<Value>) {
+    env: &[(&str, &Path)],
+) -> Running {
     use std::io::{BufRead, Write};
     let mut c = Command::new(env!("CARGO_BIN_EXE_seqd"));
     sequence_core::process::hide_console(&mut c);
-    let mut child = c
-        .args(["run", "--mode", mode, "--rpc"])
+    c.args(["run", "--mode", mode, "--rpc"])
         .arg(fake_agent())
         .args(args)
         .current_dir(folder)
@@ -316,22 +322,66 @@ fn run_in(
         .env("FAKE_LAUNCHES", launches)
         .env_remove("SEQUENCE_DB")
         .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut answer = child.stdin.take().unwrap();
-    let mut lines = vec![];
-    for line in std::io::BufReader::new(child.stdout.take().unwrap()).lines() {
-        let Ok(v) = serde_json::from_str::<Value>(&line.unwrap()) else {
-            continue;
-        };
-        if v["type"] == "approval" {
-            writeln!(answer, "{} deny", v["id"].as_str().unwrap()).unwrap();
-        }
-        lines.push(v);
+        .stdout(std::process::Stdio::piped());
+    for (k, v) in env {
+        c.env(k, v);
     }
-    drop(answer);
-    (child.wait().unwrap().success(), lines)
+    let mut child = c.spawn().unwrap();
+    let (mut answer, out) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
+    let lines = std::thread::spawn(move || {
+        let mut lines = vec![];
+        for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+            let Ok(v) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            if v["type"] == "approval" {
+                let _ = writeln!(answer, "{} deny", v["id"].as_str().unwrap());
+            }
+            lines.push(v);
+        }
+        lines
+    });
+    Running { child, lines }
+}
+
+impl Running {
+    /// Wait for the run to end, at most 60 s (then it is stopped and the test fails): whether it exited 0, and the
+    /// JSON lines it printed.
+    fn finish(mut self) -> (bool, Vec<Value>) {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let status = loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                break status;
+            }
+            if std::time::Instant::now() > until {
+                let _ = self.child.kill();
+                let _ = self.child.wait();
+                panic!("seqd run was still running after 60 s");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        (status.success(), self.lines.join().unwrap())
+    }
+}
+
+/// [`start_run`] with no extra environment, to its end.
+fn run_in(
+    data: &Path,
+    folder: &Path,
+    mode: &str,
+    args: &[&str],
+    launches: &Path,
+) -> (bool, Vec<Value>) {
+    start_run(data, folder, mode, args, launches, &[]).finish()
+}
+
+/// Wait at most 60 s for `found` to hold.
+fn wait_for(what: &str, found: impl Fn() -> bool) {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !found() {
+        assert!(std::time::Instant::now() < until, "{what}: not after 60 s");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }
 
 /// How many times the fake agent started, from its `FAKE_LAUNCHES` file.
@@ -373,10 +423,15 @@ fn seqd_run_in_a_workspace_on_ask_runs_on_ask_whatever_mode_it_was_started_in() 
 /// Every attempt of `seqd run` is held as its first was: the runner lets go of a run's state when an attempt ends, and
 /// the retry is seated, pinned to its workspace and limited again. An agent whose first attempt fails after its
 /// question, in a folder of a workspace on Ask, is asked again on the retry. Control: in a folder of no workspace both
-/// attempts run the command unasked.
+/// attempts run the command unasked. The internet limit holds the retry too: the default setting holds a run at Auto,
+/// which asks before going online, so a `curl` in a folder of no workspace is asked on both attempts.
 #[test]
 fn seqd_run_holds_its_retry_as_it_held_its_first_attempt() {
-    for (tag, held) in [("retry-ws-ask", true), ("retry-ws-none", false)] {
+    for (tag, held, cmd) in [
+        ("retry-ws-ask", true, "cargo test"),
+        ("retry-ws-none", false, "cargo test"),
+        ("retry-online", false, "curl https://example.test"),
+    ] {
         let data = tmpdir(tag);
         let folder = tmpdir(&format!("{tag}-project"));
         if held {
@@ -386,7 +441,7 @@ fn seqd_run_holds_its_retry_as_it_held_its_first_attempt() {
         }
         let once = data.join("once");
         std::fs::create_dir_all(&once).unwrap();
-        let args = ["--approval", "stdio", "--ask", "cargo test", "--fail-once"];
+        let args = ["--approval", "stdio", "--ask", cmd, "--fail-once"];
         let args = [&args[..], &[once.to_str().unwrap()]].concat();
         let file = data.join("launches");
         let (_, lines) = run_in(&data, &folder, "skip", &args, &file);
@@ -395,12 +450,12 @@ fn seqd_run_holds_its_retry_as_it_held_its_first_attempt() {
             2,
             "{tag}: a failed attempt and its retry: {lines:?}"
         );
-        let want = if held { (2, 0) } else { (0, 2) };
-        assert_eq!(
-            asked_and_ran(&lines, "cargo test"),
-            want,
-            "{tag}: {lines:?}"
-        );
+        let want = if held || cmd != "cargo test" {
+            (2, 0)
+        } else {
+            (0, 2)
+        };
+        assert_eq!(asked_and_ran(&lines, cmd), want, "{tag}: {lines:?}");
     }
 }
 
@@ -434,6 +489,56 @@ fn seqd_run_never_starts_an_agent_its_workspace_bars() {
         if barred {
             let why = sequence_core::refusal::Refusal::agent(&agent).message();
             assert_eq!(lines, [json!({ "error": why })], "{tag}");
+        }
+    }
+}
+
+/// A retry is checked against its workspace again: a policy that bars the agent while its first attempt runs stops the
+/// retry with the policy's sentence, and the agent is not launched again. Control: with the policy unchanged the retry
+/// starts.
+#[test]
+fn seqd_run_checks_its_retry_against_its_workspace_again() {
+    let agent = Path::new(&fake_agent())
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    for (tag, bar) in [("retry-barred", true), ("retry-kept", false)] {
+        let data = tmpdir(tag);
+        let folder = tmpdir(&format!("{tag}-project"));
+        let (s, ws) = studio(&data, &folder);
+        let (once, hold) = (data.join("once"), data.join("hold"));
+        std::fs::create_dir_all(&once).unwrap();
+        std::fs::create_dir_all(&hold).unwrap();
+        let file = data.join("launches");
+        let args = ["--fail-once", once.to_str().unwrap()];
+        let run = start_run(
+            &data,
+            &folder,
+            "auto",
+            &args,
+            &file,
+            &[("FAKE_AGENT_HOLD", &hold)],
+        );
+        // The first attempt waits after its first line until `go`.
+        wait_for(tag, || std::fs::read_dir(&hold).unwrap().next().is_some());
+        if bar {
+            let claude_only = sequence_core::workspace_policy::WorkspacePolicy {
+                allowed_agents: Some(vec!["claude".into()]),
+                ..Default::default()
+            };
+            s.set_workspace_policy(&ws, "me", &claude_only).unwrap();
+        }
+        std::fs::write(hold.join("go"), "").unwrap();
+        let (ok, lines) = run.finish();
+        assert_eq!(
+            (ok, launches(&file)),
+            (!bar, if bar { 1 } else { 2 }),
+            "{tag}: {lines:?}"
+        );
+        if bar {
+            let why = sequence_core::refusal::Refusal::agent(&agent).message();
+            assert_eq!(lines.last(), Some(&json!({ "error": why })), "{tag}");
         }
     }
 }
