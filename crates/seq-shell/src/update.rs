@@ -989,32 +989,33 @@ fn beside(p: &Path, ext: &str) -> PathBuf {
     PathBuf::from(s)
 }
 
-/// Writes `text` to `f` whole: a new file beside it, then one rename.
+/// Writes `text` to `f` whole: a new file beside it, synced, then one rename, and the folder synced, so a power cut
+/// leaves the old text or the new.
 fn write_whole(f: &Path, text: &str) -> std::io::Result<()> {
     let tmp = beside(f, "new");
     let _ = std::fs::remove_file(&tmp);
     new_file(&tmp)
-        .and_then(|mut w| w.write_all(text.as_bytes()))
-        .and_then(|_| std::fs::rename(&tmp, f))
+        .and_then(|mut w| w.write_all(text.as_bytes()).and_then(|_| w.sync_all()))
+        .and_then(|_| std::fs::rename(&tmp, f))?;
+    #[cfg(unix)]
+    if let Some(dir) = f.parent() {
+        std::fs::File::open(dir)?.sync_all()?;
+    }
+    Ok(())
 }
 
-/// The inode of the app binary in `target` (a bundle or the binary itself), so a start can tell a bundle that was
-/// swapped from one that was not; 0 where there is none.
-fn identity(target: &Path) -> u64 {
-    let bin = if target.is_dir() {
-        target.join("Contents").join("MacOS").join("sequence")
-    } else {
-        target.to_path_buf()
-    };
+/// The inode of `target` itself (a folder keeps it through a rename and an exchange), so a start can tell a bundle
+/// that was swapped from one that was not, whatever is inside it. `None` where there is none to read.
+fn identity(target: &Path) -> Option<u64> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        std::fs::metadata(bin).map(|m| m.ino()).unwrap_or(0)
+        std::fs::symlink_metadata(target).ok().map(|m| m.ino())
     }
     #[cfg(not(unix))]
     {
-        let _ = bin;
-        0
+        let _ = target;
+        None
     }
 }
 
@@ -1073,8 +1074,14 @@ fn swap(pairs: &[(PathBuf, PathBuf)]) -> R<()> {
     let Some(first) = targets.first() else {
         return Ok(());
     };
+    // A bundle's journal names it; without that, no journal is written and the install stays as it was.
+    let swapped = identity(&beside(first, "new"));
+    if first.is_dir() && swapped.is_none() {
+        remove_any(&beside(first, "new"));
+        return Err("Could not put the update in place: the new app cannot be told apart.".into());
+    }
     swap_step();
-    let swapped = identity(&beside(first, "new")).to_string();
+    let swapped = swapped.map(|i| i.to_string()).unwrap_or_default();
     write_whole(&beside(first, "swap"), &swapped).map_err(put)?;
     commit(&targets)
 }
@@ -1090,40 +1097,32 @@ fn commit(targets: &[PathBuf]) -> R<()> {
     let Some(journal) = targets.first().map(|t| beside(t, "swap")) else {
         return Ok(());
     };
-    let swapped: u64 = std::fs::read_to_string(&journal)
+    // The new bundle's identity; `None` when the journal cannot be read.
+    let swapped: Option<u64> = std::fs::read_to_string(&journal)
         .ok()
-        .and_then(|t| t.trim().parse().ok())
-        .unwrap_or(0);
+        .and_then(|t| t.trim().parse().ok());
+    let put = |e: std::io::Error| format!("Could not put the update in place: {e}");
     for t in targets {
         let (next, old) = (beside(t, "new"), old_of(t));
         if !next.exists() {
             continue;
         }
-        let in_place = swapped != 0 && identity(t) == swapped;
-        let step = if in_place {
-            Ok(())
-        } else if t.is_dir() && exchanged(&next, t) {
-            Ok(())
-        } else {
+        // A bundle moves in only when `.new` is the one the journal names: after an exchange `.new` holds the old one,
+        // and a journal that cannot be read names none.
+        let stays = t.is_dir() && identity(&next) != swapped;
+        let done = stays || (t.is_dir() && exchanged(&next, t));
+        if !done {
             swap_step();
-            (if t.exists() && !old.exists() {
-                std::fs::rename(t, &old)
-            } else {
-                Ok(())
-            })
-            .and_then(|_| {
-                swap_step();
-                std::fs::rename(&next, t)
-            })
-        };
-        step.and_then(|_| {
-            if !next.exists() {
-                return Ok(());
+            if t.exists() && !old.exists() {
+                std::fs::rename(t, &old).map_err(put)?;
             }
             swap_step();
-            std::fs::rename(&next, &old)
-        })
-        .map_err(|e| format!("Could not put the update in place: {e}"))?;
+            std::fs::rename(&next, t).map_err(put)?;
+        }
+        if next.exists() {
+            swap_step();
+            std::fs::rename(&next, &old).map_err(put)?;
+        }
     }
     swap_step();
     let _ = std::fs::remove_file(&journal);
@@ -1834,7 +1833,11 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn a_bundle_swap_stopped_after_its_exchange_never_goes_back() {
-        for case in ["another binary name", "a journal that cannot be read"] {
+        for case in [
+            "another binary name",
+            "a journal that cannot be read",
+            "a journal naming another folder",
+        ] {
             let d = tmp(&format!("back-{}", case.len()));
             let _ = std::fs::remove_dir_all(&d);
             let bundle = |dir: &Path, tag: &str| {
@@ -1855,8 +1858,10 @@ mod tests {
                 Some("new"),
                 "{case}: stopped after the exchange"
             );
-            if case.contains("journal") {
-                put(&beside(&target, "swap"), "not an identity");
+            match case {
+                "a journal that cannot be read" => put(&beside(&target, "swap"), "not an identity"),
+                "a journal naming another folder" => put(&beside(&target, "swap"), "1"),
+                _ => {}
             }
             assert_eq!(commit(std::slice::from_ref(&target)), Ok(()), "{case}");
             assert_eq!(bin(&target).as_deref(), Some("new"), "{case}");
