@@ -428,10 +428,8 @@ impl Endpoint {
 
     /// When the oldest question or watch still waiting on its answer times out ([`TIMEOUT`]), if any is.
     pub fn next_expiry(&self) -> Option<Instant> {
-        let up = |k: &KeyId| !self.all_down && !self.down.contains(k);
-        let restops = (self.stopping.iter())
-            .filter(|((k, _), _)| up(k))
-            .map(|(_, (first, last))| (*last + RESTOP).min(*first + TIMEOUT));
+        let restops =
+            (self.stopping.values()).map(|(first, last)| (*last + RESTOP).min(*first + TIMEOUT));
         (self.pending.values().map(|p| p.at + TIMEOUT))
             .chain(restops)
             .min()
@@ -486,11 +484,13 @@ impl Endpoint {
                         LinkEvent::PeerDown(k) => {
                             self.heard.remove(k);
                             self.down.insert(*k);
+                            self.restop_later(Some(*k));
                             None
                         }
                         LinkEvent::Down => {
                             self.heard.clear();
                             self.all_down = true;
+                            self.restop_later(None);
                             None
                         }
                     };
@@ -673,14 +673,26 @@ impl Endpoint {
         self.expire(t, TIMEOUT);
     }
 
-    /// Send again each stop that went as its link came back and has no answer yet, while its link is up; one sent
-    /// [`TIMEOUT`] ago is given up (a computer that does not answer stops at all).
+    /// Stops with no answer yet whose link went down (`Some`), or every link did: each goes again when its link comes
+    /// back, so the time a stop is given up after counts only while its link is up.
+    fn restop_later(&mut self, k: Option<KeyId>) {
+        let down: Vec<(KeyId, u64)> = (self.stopping.keys())
+            .filter(|(host, _)| k.is_none_or(|k| k == *host))
+            .copied()
+            .collect();
+        for (host, id) in down {
+            self.stopping.remove(&(host, id));
+            self.stop_later(host, id);
+        }
+    }
+
+    /// Send again each stop that went as its link came back and has no answer yet; one sent [`TIMEOUT`] ago over a
+    /// link up all the while is given up (a computer that does not answer stops at all).
     fn restop(&mut self, t: &mut dyn Transport) {
         self.stopping
             .retain(|_, (first, _)| first.elapsed() < TIMEOUT);
-        let up = |k: &KeyId| !self.all_down && !self.down.contains(k);
         let due: Vec<(KeyId, u64)> = (self.stopping.iter())
-            .filter(|((k, _), (_, last))| up(k) && last.elapsed() >= RESTOP)
+            .filter(|(_, (_, last))| last.elapsed() >= RESTOP)
             .map(|(k, _)| *k)
             .collect();
         for (host, id) in due {
@@ -1443,6 +1455,55 @@ mod tests {
         c.pump(&mut ta, &none, &[kb]);
         assert!(c.stopping.is_empty(), "a stop no one answers is given up");
         assert_eq!(c.next_expiry(), None);
+    }
+
+    /// A stop lost as the link comes back whose link drops again: it waits for the link, however long that takes, with
+    /// nothing to wake for meanwhile, and goes when the link is back. A network that starts again carries it, and a
+    /// computer that leaves the circle gets it no more. Control: the stop was lost and the watch still served.
+    #[test]
+    fn a_stop_lost_as_the_link_comes_back_waits_for_the_link_when_it_drops_again() {
+        let hub = MemHub::new(64);
+        let (ka, kb) = (key(1), key(2));
+        let (mut ta, mut tb) = (hub.connect(ka), hub.connect(kb));
+        let (mut a, mut b, none) = (Endpoint::new(), Endpoint::new(), Echo::default());
+        let id = a.watch(&mut ta, kb, "thread_watch", json!({})).unwrap();
+        b.pump(&mut tb, &none, &[ka]);
+        b.start(&mut tb, ka, id, Ok(json!({}))).unwrap();
+        a.pump(&mut ta, &none, &[kb]);
+        assert_eq!(a.take(id), Some(Answer::Value(json!({}))));
+        hub.disconnect(kb);
+        let (mut a, mut ta) = (a.restarted(), hub.connect(ka));
+        a.pump(&mut ta, &none, &[kb]);
+        let mut tb = hub.connect(kb);
+        a.pump(&mut ta, &none, &[kb]);
+        while tb.try_recv().is_some() {}
+        b.pump(&mut tb, &none, &[ka]);
+        assert!(b.serves(ka, id), "control: served after its stop was lost");
+        assert!(
+            a.restarted().unsent.contains(&(kb, id)),
+            "a network that starts again carries the stop"
+        );
+
+        hub.disconnect(kb);
+        a.pump(&mut ta, &none, &[kb]);
+        assert_eq!(
+            a.next_expiry(),
+            None,
+            "nothing wakes while its link is down"
+        );
+        a.stopping.values_mut().for_each(|s| s.0 -= TIMEOUT);
+        let mut tb = hub.connect(kb);
+        a.pump(&mut ta, &none, &[kb]);
+        b.pump(&mut tb, &none, &[ka]);
+        assert!(!b.serves(ka, id), "back, the stop goes and gets there");
+
+        let mut c = Endpoint::new();
+        c.stopping
+            .insert((kb, 9), (Instant::now(), Instant::now() - RESTOP));
+        while tb.try_recv().is_some() {}
+        c.pump(&mut ta, &none, &[]);
+        assert!(c.stopping.is_empty(), "it left the circle: no more stop");
+        assert!(tb.try_recv().is_none(), "nothing went to it");
     }
 
     /// The computer watched starts its network again: each watch the old network served ends at its watcher, which may
