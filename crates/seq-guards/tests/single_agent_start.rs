@@ -116,15 +116,55 @@ fn blank(source: &str) -> String {
     out
 }
 
-/// `source`'s product code: blanked ([`blank`]), and without each item under `#[cfg(test)]` (a test module wherever it
-/// sits in the file, a test-only function, a `mod tests;`), up to its `;` or the brace that closes it.
+/// Whether the attribute `attr` (`#[cfg(...)]`, any spacing) compiles its item only in tests: `cfg(test)`, or an
+/// `all(...)` that has `test` among its own terms. `any(test, ..)` and `not(test)` are product code in some build, and so
+/// is an `all(..)` whose `test` sits inside one of them.
+fn test_only(attr: &str) -> bool {
+    let a: String = attr.chars().filter(|c| !c.is_whitespace()).collect();
+    let Some(inner) = a.strip_prefix("#[cfg(").and_then(|r| r.strip_suffix(")]")) else {
+        return false;
+    };
+    let mut depth = 0;
+    let top = |c: char| {
+        depth += match c {
+            '(' => 1,
+            ')' => -1,
+            _ => 0,
+        };
+        c == ',' && depth == 0
+    };
+    inner == "test"
+        || inner
+            .strip_prefix("all(")
+            .and_then(|r| r.strip_suffix(')'))
+            .is_some_and(|terms| terms.split(top).any(|t| t == "test"))
+}
+
+/// `source`'s product code: blanked ([`blank`]), and without each item under a test-only `#[cfg(..)]` ([`test_only`]: a
+/// test module wherever it sits in the file, a test-only function, a `mod tests;`), up to its `;` or the brace that
+/// closes it.
 fn product_code(source: &str) -> String {
-    const TEST: &str = "#[cfg(test)]";
     let code = blank(source);
     let (mut out, mut rest) = (String::new(), code.as_str());
-    while let Some(at) = rest.find(TEST) {
+    while let Some(at) = rest.find("#[cfg") {
+        let mut depth = 0;
+        let attr_end = rest[at + 1..]
+            .find(|ch| {
+                depth += match ch {
+                    '[' => 1,
+                    ']' => -1,
+                    _ => 0,
+                };
+                depth == 0
+            })
+            .map_or(rest.len(), |k| at + 1 + k + 1);
+        if !test_only(&rest[at..attr_end]) {
+            out.push_str(&rest[..attr_end]);
+            rest = &rest[attr_end..];
+            continue;
+        }
         out.push_str(&rest[..at]);
-        let item = &rest[at + TEST.len()..];
+        let item = &rest[attr_end..];
         let open = item.find(['{', ';']).unwrap_or(item.len());
         rest = if item[open..].starts_with('{') {
             let mut depth = 0;
@@ -559,10 +599,10 @@ const WS_PINS: &[&str] = &["set_run_workspace_policy(", "set_run_workspace_acces
 const WS_DOOR: (&str, &str) = ("crates/core/src/workspace_rules.rs", "pin_workspace");
 const WS_DOOR_CALL: &str = "pin_workspace(";
 
-/// Each product-code call of a [`WS_PINS`] setter outside [`WS_DOOR`], as `file:function:call`.
-fn pin_misses(file: &str, source: &str) -> Vec<String> {
-    let code = product_code(source);
-    let fns = function_bodies(&code);
+/// Each call of a [`WS_PINS`] setter outside [`WS_DOOR`] in `code` (a file's [`product_code`]), as
+/// `file:function:call`.
+fn pin_misses(file: &str, code: &str) -> Vec<String> {
+    let fns = function_bodies(code);
     let mut out = vec![];
     for call in WS_PINS {
         for (at, _) in code.match_indices(call) {
@@ -578,17 +618,64 @@ fn pin_misses(file: &str, source: &str) -> Vec<String> {
     out
 }
 
-/// What starts a run on the hub: a function that sets a run's mode.
-const RUN_START: &str = ".set_run_mode(";
-/// The functions that set a run's mode and pin no workspace, each with why the run is in no thread's workspace.
-/// Shrink only; a new run start calls `pin_workspace`.
+/// What gives a run a mode on the hub: each seat setter, called as a method or by its path, on any line layout.
+/// `set_run_ceiling` too: it lowers a seated run, and seats a run that has none at the person's default mode.
+const SEATS: &[&str] = &[
+    "set_run_mode",
+    "set_run_held_with_mode",
+    "set_run_held",
+    "set_run_peer",
+    "set_run_device",
+    "set_run_unattended",
+    "set_run_declining",
+    "set_run_ceiling",
+];
+/// The hub module's other functions that write a run's seat, each with why a call of one is no start. [`SEATS`] and this
+/// list are checked against the module's source (`the_scan_knows_every_seat_setter_the_hub_has`).
+const NOT_SEATS: &[(&str, &str)] = &[
+    (
+        "inherit_run",
+        "a child keeps its lead's mode and both of its pins (workspace_rules::tests::hub::a_pin_never_leaves_a_run_less_held_than_it_was)",
+    ),
+    (
+        "set_run_workspace_policy",
+        "it is half of the pin, called only by pin_workspace (pin_misses)",
+    ),
+];
+/// A new hub gives every run it has not seated its default mode.
+const NEW_HUB: &str = "ApprovalHub";
+/// The hub module, its file and its child modules: its setters call each other there, and none of that is a start.
+const HUB_FILE: &str = "crates/core/src/approval.rs";
+const HUB_DIR: &str = "crates/core/src/approval/";
+/// Each start that pins no workspace, as (file, function, call), with why the run is in no thread's workspace. A start
+/// here seats a run of its own, never one it is given: a function that does is a seat helper, and its callers are the
+/// starts ([`listed_helpers`]). Shrink only; a new start calls `pin_workspace` after it seats the run.
 const UNPINNED: &[(&str, &str, &str)] = &[
     // A sandbox's setup script, run from Settings for this computer: it belongs to no thread, so to no thread's
     // workspace; it is judged as the person's own call in their saved mode, in the sandbox's folder.
-    ("crates/seq-shell/src/home.rs", "sandbox_setup", "no thread"),
+    (
+        "crates/seq-shell/src/home.rs",
+        "sandbox_setup",
+        "set_run_mode",
+    ),
     // The Gmail import's probe of the mail connector, started from Settings: it belongs to no thread, and the grant
     // the person's yes gave holds it to the reads they agreed to.
-    ("crates/seq-shell/src/gmail_import.rs", "open", "no thread"),
+    (
+        "crates/seq-shell/src/gmail_import.rs",
+        "open",
+        "set_run_mode",
+    ),
+    // A brief's approver holds a run the hub has not met (a helper's) at Ask with nobody to answer, so every call but a
+    // read is refused after the hold: Ask is the floor, below anything a workspace could set.
+    ("crates/daemon/src/brief.rs", "run", "set_run_held"),
+    // The app's hub, made once at boot with the person's saved mode: it belongs to no thread and seats no run. A run
+    // on it that no start seated is judged at that default.
+    ("crates/seq-shell/src/node.rs", "boot", "ApprovalHub::new"),
+    (
+        "native/data/src/boot.rs",
+        "boot_with_seqd",
+        "ApprovalHub::new",
+    ),
 ];
 
 /// Test code by its file: a `tests/` folder, a `tests.rs` or a `*_tests.rs` (each reached through `#[cfg(test)] mod`).
@@ -596,23 +683,479 @@ fn test_file(rel: &str) -> bool {
     rel.contains("/tests/") || rel.ends_with("/tests.rs") || rel.ends_with("_tests.rs")
 }
 
-/// Each product function in `source` that sets a run's mode ([`RUN_START`]) and does not call `pin_workspace`, as
-/// `file:function`, leaving out [`UNPINNED`].
-fn unpinned_starts(file: &str, source: &str) -> Vec<String> {
-    let code = product_code(source);
+/// The hub module's source under `root`: its file and every file of its child modules, which reach the same state.
+fn hub_module(root: &Path) -> String {
+    let mut files = vec![root.join(HUB_FILE)];
+    rust_files(&root.join(HUB_DIR), &mut files);
+    files
+        .iter()
+        .map(|f| std::fs::read_to_string(f).unwrap())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The functions of `hub` (the hub module's source) that write a run's seat, derived: each that writes it through
+/// `put_policy` or by itself (`.policy = `), and each that calls one of those.
+fn seat_writers(hub: &str) -> Vec<String> {
+    let code = product_code(hub);
     let fns = function_bodies(&code);
-    let mut out: Vec<String> = vec![];
-    for (at, _) in code.match_indices(RUN_START) {
+    let body = |f: &FnBody| &code[f.start..f.end];
+    let mut writers: Vec<String> = vec![];
+    loop {
+        let found: Vec<String> = fns
+            .iter()
+            .filter(|f| f.name != "put_policy" && !writers.contains(&f.name))
+            .filter(|f| {
+                !named_calls(body(f), "put_policy").is_empty()
+                    || body(f).contains(".policy = ")
+                    || writers.iter().any(|s| !calls_at(body(f), s).is_empty())
+            })
+            .map(|f| f.name.clone())
+            .collect();
+        if found.is_empty() {
+            break;
+        }
+        writers.extend(found);
+    }
+    writers.sort();
+    writers.dedup();
+    writers
+}
+
+fn prev_char(code: &str, at: usize) -> Option<char> {
+    code[..at].chars().rev().find(|c| !c.is_whitespace())
+}
+
+fn next_char(code: &str, at: usize) -> Option<char> {
+    code[at..].chars().find(|c| !c.is_whitespace())
+}
+
+/// Where blanked `code` calls `name`: a method call or a path call, with any spacing; never its definition.
+fn calls_at(code: &str, name: &str) -> Vec<usize> {
+    code.match_indices(name)
+        .map(|(at, _)| at)
+        .filter(|&at| {
+            keyword_at(code, at, name)
+                && next_char(code, at + name.len()) == Some('(')
+                && matches!(prev_char(code, at), Some('.' | ':'))
+        })
+        .collect()
+}
+
+/// Where blanked `code` calls the function `name`, by its bare name, its path or as a method; never its definition.
+fn named_calls(code: &str, name: &str) -> Vec<usize> {
+    code.match_indices(name)
+        .map(|(at, _)| at)
+        .filter(|&at| {
+            keyword_at(code, at, name)
+                && next_char(code, at + name.len()) == Some('(')
+                && !code[..at].trim_end().ends_with("fn")
+        })
+        .collect()
+}
+
+/// Where blanked `code` makes a hub: `ApprovalHub::new(`, with any spacing.
+fn new_hubs_at(code: &str) -> Vec<usize> {
+    code.match_indices(NEW_HUB)
+        .map(|(at, _)| at)
+        .filter(|&at| {
+            let rest = code[at + NEW_HUB.len()..].trim_start();
+            keyword_at(code, at, NEW_HUB)
+                && rest.strip_prefix("::").is_some_and(|r| {
+                    let r = r.trim_start();
+                    keyword_at(r, 0, "new") && next_char(r, 3) == Some('(')
+                })
+        })
+        .collect()
+}
+
+/// The top-level pieces between the `(` at `open` of blanked `code` and its `)`, split at commas. `angles`: `<..>` are
+/// brackets too, as in a parameter list's types.
+fn pieces(code: &str, open: usize, angles: bool) -> Vec<&str> {
+    let b = code.as_bytes();
+    let (mut depth, mut start, mut out) = (0i32, open + 1, vec![]);
+    for k in open..b.len() {
+        match b[k] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b'<' if angles => depth += 1,
+            b'>' if angles && b[k - 1] != b'-' => depth -= 1,
+            b')' | b']' | b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    out.push(&code[start..k]);
+                    break;
+                }
+            }
+            b',' if depth == 1 => {
+                out.push(&code[start..k]);
+                start = k + 1;
+            }
+            _ => {}
+        }
+    }
+    out.retain(|p| !p.trim().is_empty());
+    out
+}
+
+/// The name an expression or a parameter starts with, past `&`, `*`, `mut` and a lifetime: `&mut run_id` is `run_id`.
+fn lead_name(s: &str) -> &str {
+    let mut s = s.trim_start();
+    loop {
+        if let Some(r) = s.strip_prefix(['&', '*']) {
+            s = r.trim_start();
+        } else if let Some(r) = s.strip_prefix('\'') {
+            s = r
+                .trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_')
+                .trim_start();
+        } else if keyword_at(s, 0, "mut") {
+            s = s[3..].trim_start();
+        } else {
+            break;
+        }
+    }
+    let end = s
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(s.len());
+    &s[..end]
+}
+
+/// The parameter names of function `f` of blanked `code`, `self` among them.
+fn params(code: &str, f: &FnBody) -> Vec<String> {
+    let head = &code[f.start..f.end];
+    let after = head.find(&f.name).map_or(0, |n| n + f.name.len());
+    let mut angle = 0i32;
+    let open = head[after..].char_indices().find_map(|(k, c)| {
+        match c {
+            '<' => angle += 1,
+            '>' => angle -= 1,
+            '(' if angle == 0 => return Some(Some(after + k)),
+            '{' | ';' => return Some(None),
+            _ => {}
+        }
+        None
+    });
+    let Some(Some(open)) = open else {
+        return vec![];
+    };
+    pieces(head, open, true)
+        .iter()
+        .map(|p| lead_name(p.split(':').next().unwrap_or_default()).to_string())
+        .collect()
+}
+
+/// A brace pair of blanked code, or a bare `match` arm; `own` when it is a scope of its own, run later or elsewhere: a
+/// closure's body or an async block.
+struct Block {
+    open: usize,
+    close: usize,
+    own: bool,
+}
+
+fn blocks(code: &str) -> Vec<Block> {
+    let (mut stack, mut out) = (vec![], vec![]);
+    for (i, ch) in code.char_indices() {
+        match ch {
+            '{' => stack.push(i),
+            '}' => {
+                if let Some(open) = stack.pop() {
+                    let before = code[..open].trim_end();
+                    let own = before.ends_with('|')
+                        || ["move", "async"].iter().any(|w| {
+                            before.ends_with(w) && keyword_at(before, before.len() - w.len(), w)
+                        });
+                    out.push(Block {
+                        open,
+                        close: i,
+                        own,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The bare arms of blanked `code`'s `match`es (`Pat => expr,`), each a branch from its `=>` to the `,` or brace that
+/// ends it; an arm in braces is a block already.
+fn arms(code: &str) -> Vec<Block> {
+    let b = code.as_bytes();
+    let mut out = vec![];
+    for (at, _) in code.match_indices("=>") {
+        let open = at + 2;
+        if next_char(code, open) == Some('{') {
+            continue;
+        }
+        let mut depth = 0i32;
+        let close = (open..b.len()).find(|&k| {
+            match b[k] {
+                b'(' | b'[' | b'{' => depth += 1,
+                b')' | b']' | b'}' if depth == 0 => return true,
+                b')' | b']' | b'}' => depth -= 1,
+                b',' if depth == 0 => return true,
+                _ => {}
+            }
+            false
+        });
+        out.push(Block {
+            open,
+            close: close.unwrap_or(b.len()),
+            own: false,
+        });
+    }
+    out
+}
+
+/// Whether block `b` of blanked `code` always runs where it stands: a plain statement block or a block expression (after
+/// `;`, `{`, `}` or `=`), not a branch, an arm, a loop body or a scope of its own.
+fn plain(code: &str, b: &Block) -> bool {
+    !b.own && matches!(prev_char(code, b.open), Some(';' | '{' | '}' | '='))
+}
+
+/// The innermost block around `at` that need not run when the code around it does (a branch, an arm, a loop body, a
+/// function body), skipping plain blocks ([`plain`]).
+fn branch_at<'a>(code: &str, blocks: &'a [Block], at: usize) -> Option<&'a Block> {
+    blocks
+        .iter()
+        .filter(|b| b.open < at && at < b.close && !plain(code, b))
+        .max_by_key(|b| b.open)
+}
+
+/// The closures of blanked `code` whose body is not a plain block, as spans from the head to the `,`, `;` or closing
+/// bracket that ends a bare body, or to the brace that closes a body after a return type (`|| -> T { .. }`). A head is a
+/// `|` where an expression starts, so `a || b` is none.
+fn bare_closures(code: &str) -> Vec<(usize, usize)> {
+    let b = code.as_bytes();
+    let mut out = vec![];
+    let mut i = 0;
+    while i < b.len() {
+        // Only at a `|`: trimming back from every byte would walk each blanked comment once per byte in it.
+        let head = b[i] == b'|' && {
+            let before = code[..i].trim_end();
+            before.ends_with(['(', ',', '=', '{', ';', '>'])
+                || before.ends_with("move") && keyword_at(before, before.len() - 4, "move")
+        };
+        if !head {
+            i += 1;
+            continue;
+        }
+        let Some(close) = (i + 1..b.len()).find(|&k| b[k] == b'|') else {
+            break;
+        };
+        let body = close + 1;
+        if code[body..].trim_start().starts_with("->") {
+            let open = code[body..].find('{').map_or(b.len(), |n| body + n);
+            let mut depth = 0i32;
+            let end = (open..b.len())
+                .find(|&k| {
+                    depth += match b[k] {
+                        b'{' => 1,
+                        b'}' => -1,
+                        _ => 0,
+                    };
+                    depth == 0
+                })
+                .map_or(b.len(), |k| k + 1);
+            out.push((i, end));
+        } else if next_char(code, body) != Some('{') {
+            let mut depth = 0i32;
+            let mut end = b.len();
+            for (k, &c) in b[body..].iter().enumerate() {
+                match c {
+                    b'(' | b'[' | b'{' => depth += 1,
+                    b')' | b']' | b'}' if depth == 0 => {
+                        end = body + k;
+                        break;
+                    }
+                    b')' | b']' | b'}' => depth -= 1,
+                    b',' | b';' if depth == 0 => {
+                        end = body + k;
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            out.push((i, end));
+        }
+        i = body;
+    }
+    out
+}
+
+/// The innermost scope of its own around `at` (a closure's body or an async block), else the function `f`.
+fn scope_at(blocks: &[Block], bare: &[(usize, usize)], f: &FnBody, at: usize) -> (usize, usize) {
+    let own = blocks
+        .iter()
+        .filter(|b| b.own)
+        .map(|b| (b.open, b.close))
+        .chain(bare.iter().copied());
+    own.filter(|&(s, e)| s < at && at < e && s >= f.start)
+        .max_by_key(|&(s, _)| s)
+        .unwrap_or((f.start, f.end))
+}
+
+/// A seat helper: a product function that seats a run it got as a parameter, with no pin after the seat. A call of it is
+/// the start, and its caller pins. `run` is the run's place among `params`.
+#[derive(Clone, Debug, PartialEq)]
+struct Helper {
+    file: String,
+    name: String,
+    params: Vec<String>,
+    run: usize,
+}
+
+/// Each call in blanked `code` that seats a run, as (where, the call, the run it seats): a seat setter (the run is its
+/// first argument, its second by path), a helper's call (the run at the helper's place, one less as a method) or a new
+/// hub (no run).
+fn seat_calls(code: &str, helpers: &[Helper]) -> Vec<(usize, String, Option<String>)> {
+    let run_arg = |at: usize, name: &str, place: usize| {
+        let open = at + name.len() + code[at + name.len()..].find('(')?;
+        pieces(code, open, false)
+            .get(place)
+            .map(|a| lead_name(a).to_string())
+    };
+    let mut out = vec![];
+    for s in SEATS {
+        for at in calls_at(code, s) {
+            let place = usize::from(prev_char(code, at) == Some(':'));
+            out.push((at, s.to_string(), run_arg(at, s, place)));
+        }
+    }
+    for h in helpers {
+        let method = h.params.first().is_some_and(|p| p == "self");
+        for at in named_calls(code, &h.name) {
+            let by_dot = method && prev_char(code, at) == Some('.');
+            out.push((
+                at,
+                h.name.clone(),
+                run_arg(at, &h.name, h.run - usize::from(by_dot)),
+            ));
+        }
+    }
+    let hubs = new_hubs_at(code).into_iter();
+    out.extend(hubs.map(|at| (at, "ApprovalHub::new".to_string(), None)));
+    out.sort();
+    out
+}
+
+/// What a seat comes to: a pin follows it, it is a helper's (the run it seats is the function's parameter at this place),
+/// or it is a start with no pin.
+#[derive(PartialEq)]
+enum Verdict {
+    Pinned,
+    Helper(usize),
+    Start,
+}
+
+/// Each seat in `code` (a file's [`product_code`]) as (its function, the function's parameters, the call, its
+/// [`Verdict`]). Pinned when a `pin_workspace` call follows it in the same scope and in no branch the seat is outside of
+/// (so every way past the seat reaches the pin; a plain block counts as no branch). A later seat of a run that scope
+/// already seated (or made a child of its lead, `inherit_run`) and then pinned is pinned too: `put_policy` and
+/// `set_run_ceiling` replace only the seat and keep both pins, so the limits a start puts on its run after the pin need
+/// no second one. A first seat with the pin before it is still a start.
+fn judge_seats(code: &str, helpers: &[Helper]) -> Vec<(String, Vec<String>, String, Verdict)> {
+    let fns = function_bodies(code);
+    let (mut blocks, bare) = (blocks(code), bare_closures(code));
+    blocks.extend(arms(code));
+    let pins = named_calls(code, "pin_workspace");
+    let seats = seat_calls(code, helpers);
+    let mut seated: Vec<(usize, Option<String>)> = seats
+        .iter()
+        .map(|(at, _, run)| (*at, run.clone()))
+        .collect();
+    for at in calls_at(code, "inherit_run") {
+        let open = at + code[at..].find('(').unwrap_or(0);
+        let child = pieces(code, open, false)
+            .get(1 + usize::from(prev_char(code, at) == Some(':')))
+            .map(|a| lead_name(a).to_string());
+        seated.push((at, child));
+    }
+    let mut out = vec![];
+    for (at, call, run) in seats {
         let Some(f) = function_at(&fns, at) else {
-            out.push(format!("{file}:"));
+            out.push((String::new(), vec![], call, Verdict::Start));
             continue;
         };
-        let body = &code[f.start..f.end];
+        let scope = scope_at(&blocks, &bare, f, at);
+        // Pin `q` is reached from `from` on every way on, in `from`'s scope.
+        let reaches = |from: usize, q: usize| {
+            let block = branch_at(code, &blocks, q);
+            from < q
+                && scope_at(&blocks, &bare, f, q) == scope_at(&blocks, &bare, f, from)
+                && block.is_none_or(|b| b.open < from && from < b.close)
+        };
+        let pinned = pins.iter().any(|&q| {
+            reaches(at, q)
+                || run.is_some()
+                    && q < at
+                    && scope_at(&blocks, &bare, f, q) == scope
+                    && branch_at(code, &blocks, q).is_none_or(|b| b.open < at && at < b.close)
+                    && seated.iter().any(|(s0, r0)| *r0 == run && reaches(*s0, q))
+        });
+        let params = params(code, f);
+        let place = run.and_then(|r| params.iter().position(|p| *p == r && r != "self"));
+        let verdict = match (pinned, place) {
+            (true, _) => Verdict::Pinned,
+            (false, Some(p)) => Verdict::Helper(p),
+            (false, None) => Verdict::Start,
+        };
+        out.push((f.name.clone(), params, call, verdict));
+    }
+    out
+}
+
+/// The seat helpers of `files` (each a path and its [`product_code`]), derived to a fixpoint: a function that seats a run
+/// it was given with no pin after, and each function whose call of a helper passes on a run it was given in turn.
+fn seat_helpers(files: &[(String, String)]) -> Vec<Helper> {
+    let mut helpers: Vec<Helper> = vec![];
+    loop {
+        let mut found = vec![];
+        for (file, code) in files {
+            for (name, params, _, verdict) in judge_seats(code, &helpers) {
+                let Verdict::Helper(run) = verdict else {
+                    continue;
+                };
+                let h = Helper {
+                    file: file.clone(),
+                    name,
+                    params,
+                    run,
+                };
+                if !helpers.contains(&h) && !found.contains(&h) {
+                    found.push(h);
+                }
+            }
+        }
+        if found.is_empty() {
+            return helpers;
+        }
+        helpers.extend(found);
+    }
+}
+
+/// The [`UNPINNED`] entries that are seat helpers: a listing there would excuse every caller.
+fn listed_helpers(helpers: &[Helper]) -> Vec<String> {
+    helpers
+        .iter()
+        .filter(|h| {
+            UNPINNED
+                .iter()
+                .any(|(f, n, _)| *f == h.file && *n == h.name)
+        })
+        .map(|h| format!("{}:{}", h.file, h.name))
+        .collect()
+}
+
+/// Each start in `code` (a file's [`product_code`]) that no pin follows ([`judge_seats`]), as `file:function:call` in
+/// source order, leaving out [`UNPINNED`].
+fn unpinned_starts(file: &str, code: &str, helpers: &[Helper]) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for (name, _, call, verdict) in judge_seats(code, helpers) {
         let known = UNPINNED
             .iter()
-            .any(|(uf, un, _)| *uf == file && *un == f.name);
-        let entry = format!("{file}:{}", f.name);
-        if !body.contains(WS_DOOR_CALL) && !known && !out.contains(&entry) {
+            .any(|(uf, un, uc)| *uf == file && *un == name && *uc == call);
+        let entry = format!("{file}:{name}:{call}");
+        if verdict == Verdict::Start && !known && !out.contains(&entry) {
             out.push(entry);
         }
     }
@@ -627,7 +1170,7 @@ fn a_run_start_pins_its_workspace_through_one_function() {
         rust_files(&entry.path().join("src"), &mut files);
     }
     rust_files(&root.join("native"), &mut files);
-    let (mut misses, mut callers, mut unpinned) = (vec![], vec![], vec![]);
+    let (mut misses, mut callers, mut product) = (vec![], vec![], vec![]);
     for f in &files {
         let rel = f
             .strip_prefix(&root)
@@ -635,11 +1178,9 @@ fn a_run_start_pins_its_workspace_through_one_function() {
             .to_string_lossy()
             .replace('\\', "/");
         let source = std::fs::read_to_string(f).unwrap();
-        misses.extend(pin_misses(&rel, &source));
-        if !test_file(&rel) {
-            unpinned.extend(unpinned_starts(&rel, &source));
-        }
+        // Blanked once: it is most of the scan's time.
         let code = product_code(&source);
+        misses.extend(pin_misses(&rel, &code));
         let fns = function_bodies(&code);
         for (at, _) in code.match_indices(WS_DOOR_CALL) {
             if !code[..at].ends_with("fn ") {
@@ -647,16 +1188,29 @@ fn a_run_start_pins_its_workspace_through_one_function() {
                 callers.push(format!("{rel}:{name}"));
             }
         }
+        if !test_file(&rel) && rel != HUB_FILE && !rel.starts_with(HUB_DIR) {
+            product.push((rel, code));
+        }
     }
     assert_eq!(
         misses,
         Vec::<String>::new(),
         "a run start pins a workspace's policy or access itself: call sequence_core::workspace_rules::pin_workspace"
     );
+    let helpers = seat_helpers(&product);
+    assert_eq!(
+        listed_helpers(&helpers),
+        Vec::<String>::new(),
+        "a listed start seats a run it is given: its callers are the starts, so it comes off UNPINNED"
+    );
+    let unpinned: Vec<String> = product
+        .iter()
+        .flat_map(|(rel, code)| unpinned_starts(rel, code, &helpers))
+        .collect();
     assert_eq!(
         unpinned,
         Vec::<String>::new(),
-        "a run start sets a mode and pins no workspace: call sequence_core::workspace_rules::pin_workspace after the mode"
+        "a run start seats a run and pins no workspace: call sequence_core::workspace_rules::pin_workspace after it, in the same scope"
     );
     // The scan reached every run start this lane wired (derived from the source, so a new start is counted too).
     for start in [
@@ -665,6 +1219,8 @@ fn a_run_start_pins_its_workspace_through_one_function() {
         "crates/seq-shell/src/live.rs:spawn_side_at",
         "crates/seq-shell/src/live.rs:fork_thread",
         "crates/seq-shell/src/live.rs:worktree_ship",
+        "crates/daemon/src/brief.rs:run",
+        "crates/daemon/src/main.rs:main",
     ] {
         assert!(
             callers.iter().any(|c| c == start),
@@ -689,53 +1245,322 @@ mod tests {
 }
 "#;
     assert_eq!(
-        pin_misses("crates/seq-shell/src/live.rs", planted),
+        pin_misses("crates/seq-shell/src/live.rs", &product_code(planted)),
         ["crates/seq-shell/src/live.rs:start:set_run_workspace_policy(".to_string()]
     );
     let door = "pub fn pin_workspace() {\n    hub.set_run_workspace_policy(r, p);\n    hub.set_run_workspace_access(r, a);\n}\n";
-    assert_eq!(pin_misses(WS_DOOR.0, door), Vec::<String>::new());
     assert_eq!(
-        pin_misses("crates/core/src/other.rs", door).len(),
+        pin_misses(WS_DOOR.0, &product_code(door)),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        pin_misses("crates/core/src/other.rs", &product_code(door)).len(),
         2,
         "the door's name in another file is no door"
     );
 }
 
-/// The planted control for run starts: a function that sets a mode and pins nothing is found, once; one that pins, one
-/// on [`UNPINNED`], a definition and a test module are not; and a test file is told apart from product code.
+/// The planted controls for run starts. Found, once each: a mode set and nothing pinned; the same call split over lines
+/// and called by its path; a held seat; a ceiling on a fresh run; a new hub; a mode set in a bare closure, a closure's
+/// block (`|r| {..}`, `move || {..}`), a closure with a return type, an `async {}` or an `async move {}` block, one `if`
+/// branch or one bare `match` arm, with the pin outside it; a pin before the mode; a limit on another run than the one
+/// pinned; a function under `cfg(any(test, ..))` or an `all(..)` whose `test` is inside an `any`. Not found: a pin after
+/// the mode, a pin after a `match` that seats the run in each arm, a pin in a plain block after the mode, a limit after
+/// the run's seat and pin, a limit after a child is made and pinned, a child made by `inherit_run`, a definition, a test
+/// module under `cfg(test)` or `cfg(all(test, ..))`, and a start on [`UNPINNED`] in its own file.
 #[test]
-fn the_start_scan_finds_a_planted_start_that_pins_nothing() {
+fn the_start_scan_finds_every_planted_way_to_seat_a_run_without_a_pin() {
     let planted = r#"
-fn bare_start() {
+fn bare() {
     hub.set_run_mode(&run, mode);
-    hub.set_run_mode(&other, mode);
 }
-fn pinned_start() {
+fn split() {
+    hub
+        .set_run_mode
+        (&run, mode);
+}
+fn by_path() {
+    ApprovalHub::set_run_mode(&hub, &run, mode);
+}
+fn held() {
+    hub.set_run_held_with_mode(&run, 1, mode);
+}
+fn ceiling_seat() {
+    hub.set_run_ceiling(&fresh, Mode::Auto);
+}
+fn new_hub() {
+    let (hub, _asks) = sequence_core::approval::ApprovalHub :: new(mode);
+}
+fn in_a_closure() {
+    let seat = |r: &str| hub.set_run_mode(r, mode);
+    pin_workspace(&hub, &s, tid, &run);
+    seat(&run);
+}
+fn in_a_block_closure() {
+    let seat = |r: &str| {
+        hub.set_run_mode(r, mode);
+    };
+    pin_workspace(&hub, &s, tid, &run);
+}
+fn in_a_thread() {
+    std::thread::spawn(move || {
+        hub.set_run_mode(&run, mode);
+    });
+    pin_workspace(&hub, &s, tid, &run);
+}
+fn in_a_typed_closure() {
+    std::thread::spawn(move || -> Result<(), E> {
+        hub.set_run_mode(&run, mode);
+        Ok(())
+    });
+    pin_workspace(&hub, &s, tid, &run);
+}
+fn in_an_async_block() {
+    let later = async {
+        hub.set_run_mode(&run, mode);
+    };
+    pin_workspace(&hub, &s, tid, &run);
+}
+fn in_a_task() {
+    tokio::spawn(async move {
+        hub.set_run_mode(&run, mode);
+    });
+    pin_workspace(&hub, &s, tid, &run);
+}
+fn in_one_branch() {
+    if fresh {
+        hub.set_run_mode(&run, mode);
+    } else {
+        pin_workspace(&hub, &s, tid, &run);
+    }
+}
+fn in_one_arm() {
+    match who {
+        Who::Own => hub.set_run_mode(&run, mode),
+        Who::Other => pin_workspace(&hub, &s, tid, &run),
+    }
+}
+fn pin_first() {
+    pin_workspace(&hub, &s, tid, &run);
+    hub.set_run_mode(&run, mode);
+}
+fn other_run() {
+    hub.set_run_mode(&run, mode);
+    pin_workspace(&hub, &s, tid, &run);
+    hub.set_run_ceiling(&fresh, Mode::Auto);
+}
+fn pinned() {
     hub.set_run_mode(&run, mode);
     sequence_core::workspace_rules::pin_workspace(&hub, &s, tid, &run);
+}
+fn each_arm() {
+    match judge {
+        Judge::Mode(m) => hub.set_run_mode(&run, m),
+        Judge::Held { ms, mode } => {
+            hub.set_run_held_with_mode(&run, ms, mode);
+        }
+    }
+    let store = live.store.lock().unwrap();
+    pin_workspace(&hub, &store, tid, &run);
+}
+fn locked() {
+    hub.set_run_mode(&run, mode);
+    {
+        let s = store.lock().unwrap();
+        pin_workspace(&hub, &s, tid, &run);
+    }
+}
+fn limited() {
+    hub.set_run_mode(&run, mode);
+    pin_workspace(&hub, &s, tid, &run);
+    hub.set_run_ceiling(&run, Mode::Auto);
+}
+fn child() {
+    hub.inherit_run(&lead, &run);
+    pin_workspace(&hub, &s, tid, &run);
+    hub.set_run_ceiling(&run, Mode::Ask);
 }
 pub fn set_run_mode(&self, run: &str, mode: Mode) {}
 fn sandbox_setup() {
     self.hub.set_run_mode(&run, mode);
 }
+#[cfg(any(test, feature = "demo"))]
+fn demo() {
+    hub.set_run_mode(&run, mode);
+}
+#[cfg(all(unix, any(feature = "x", test, target_os = "macos")))]
+fn nested_any() {
+    hub.set_run_mode(&run, mode);
+}
 #[cfg(test)]
 mod tests {
     fn t() { hub.set_run_mode("r", Mode::Skip); }
 }
+#[cfg(all(test, unix))]
+mod unix_tests {
+    fn t() { hub.set_run_mode("r", Mode::Skip); }
+}
 "#;
-    assert_eq!(
-        unpinned_starts("crates/seq-shell/src/home.rs", planted),
-        ["crates/seq-shell/src/home.rs:bare_start".to_string()]
-    );
-    assert_eq!(
-        unpinned_starts("crates/seq-shell/src/other.rs", planted),
-        [
-            "crates/seq-shell/src/other.rs:bare_start".to_string(),
-            "crates/seq-shell/src/other.rs:sandbox_setup".to_string()
-        ],
-        "a listed name in another file is not listed"
+    let home = "crates/seq-shell/src/home.rs";
+    let want: Vec<String> = [
+        "bare:set_run_mode",
+        "split:set_run_mode",
+        "by_path:set_run_mode",
+        "held:set_run_held_with_mode",
+        "ceiling_seat:set_run_ceiling",
+        "new_hub:ApprovalHub::new",
+        "in_a_closure:set_run_mode",
+        "in_a_block_closure:set_run_mode",
+        "in_a_thread:set_run_mode",
+        "in_a_typed_closure:set_run_mode",
+        "in_an_async_block:set_run_mode",
+        "in_a_task:set_run_mode",
+        "in_one_branch:set_run_mode",
+        "in_one_arm:set_run_mode",
+        "pin_first:set_run_mode",
+        "other_run:set_run_ceiling",
+        "demo:set_run_mode",
+        "nested_any:set_run_mode",
+    ]
+    .map(|s| format!("{home}:{s}"))
+    .to_vec();
+    assert_eq!(unpinned_starts(home, &product_code(planted), &[]), want);
+    let other = "crates/seq-shell/src/other.rs";
+    assert!(
+        unpinned_starts(other, &product_code(planted), &[])
+            .contains(&format!("{other}:sandbox_setup:set_run_mode")),
+        "a listed start in another file is not listed"
     );
     assert!(test_file("crates/seq-shell/src/live/tests/rev1259.rs"));
     assert!(test_file("crates/core/src/connectors_rev1259_tests.rs"));
     assert!(!test_file("crates/seq-shell/src/live.rs"));
+}
+
+/// Seat helpers are derived, to a fixpoint, never listed: a function that seats a run it was given (as a free function
+/// or a method) is a helper, and so is one that passes a run it was given on to a helper. Found, once each: a helper's
+/// call with a run of the caller's own, through one helper, through two and as a method, in another file than the
+/// helper's. Not found: a helper's own seat, and a helper's call after the run's seat and pin. A wrapper on
+/// [`UNPINNED`] is a helper all the same, so its caller is found and the listing is told apart ([`listed_helpers`]).
+#[test]
+fn the_scan_derives_every_seat_helper_and_finds_its_unpinned_callers() {
+    let limits = r#"
+pub fn apply_internet(hub: &ApprovalHub, run_id: &str, internet: Internet) {
+    match internet {
+        Internet::Approved => hub.set_run_ceiling(run_id, Mode::Auto),
+        Internet::None => hub.set_run_declining(run_id, Mode::Auto),
+    }
+}
+pub fn wrapped<'a>(hub: &ApprovalHub, mut run: &'a str) {
+    apply_internet(hub, run, Internet::None);
+}
+"#;
+    let caller = r#"
+fn by_helper() {
+    sequence_core::limits::apply_internet(&hub, &fresh, Internet::None);
+}
+fn by_wrapper() {
+    wrapped(&hub, &fresh);
+}
+fn wired() {
+    hub.set_run_mode(&run, mode);
+    pin_workspace(&hub, &s, tid, &run);
+    apply_internet(&hub, &run, Internet::None);
+}
+impl Live {
+    fn seat_me(&self, run: &str) {
+        self.hub.set_run_mode(run, mode);
+    }
+    fn by_method(&self) {
+        self.seat_me(&fresh);
+    }
+}
+fn by_listed() {
+    sandbox_setup(&hub, &fresh);
+}
+"#;
+    let home = r#"
+fn sandbox_setup(hub: &ApprovalHub, run: &str) {
+    hub.set_run_mode(run, mode);
+}
+"#;
+    let files: Vec<(String, String)> = [
+        ("crates/core/src/limits.rs", limits),
+        ("crates/seq-shell/src/live.rs", caller),
+        ("crates/seq-shell/src/home.rs", home),
+    ]
+    .map(|(f, s)| (f.to_string(), product_code(s)))
+    .to_vec();
+    let helpers = seat_helpers(&files);
+    let names: Vec<(&str, usize)> = helpers.iter().map(|h| (h.name.as_str(), h.run)).collect();
+    assert_eq!(
+        names,
+        [
+            ("apply_internet", 1),
+            ("seat_me", 1),
+            ("sandbox_setup", 1),
+            ("wrapped", 1)
+        ]
+    );
+    let found: Vec<String> = files
+        .iter()
+        .flat_map(|(f, c)| unpinned_starts(f, c, &helpers))
+        .collect();
+    let live = "crates/seq-shell/src/live.rs";
+    assert_eq!(
+        found,
+        [
+            "by_helper:apply_internet",
+            "by_wrapper:wrapped",
+            "by_method:seat_me",
+            "by_listed:sandbox_setup"
+        ]
+        .map(|s| format!("{live}:{s}"))
+    );
+    assert_eq!(
+        listed_helpers(&helpers),
+        ["crates/seq-shell/src/home.rs:sandbox_setup"],
+        "a listed start that seats a run it is given"
+    );
+}
+
+/// The seats the scan looks for are the hub module's own, derived from its source: every function of the module, its child
+/// modules too, that writes a run's seat (through `put_policy`, by itself, or by calling one that does) is on [`SEATS`]
+/// or on [`NOT_SEATS`] with why, so a new one fails here until the scan knows it. Planted control: a setter, a function
+/// that calls it, a direct writer and a reader are told apart, and a writer in a child module is read.
+#[test]
+fn the_scan_knows_every_seat_setter_the_hub_has() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut listed: Vec<String> = SEATS
+        .iter()
+        .copied()
+        .chain(NOT_SEATS.iter().map(|(n, _)| *n))
+        .map(String::from)
+        .collect();
+    listed.sort();
+    assert_eq!(
+        seat_writers(&hub_module(&root)),
+        listed,
+        "every writer of a seat is a seat or is named, with why"
+    );
+    let planted = "impl Hub {
+    fn put_policy(&self) { st.policy = Some(p); }
+    pub fn seat(&self, r: &str) { self.put_policy(r, |c| p); }
+    pub fn seat_again(&self, r: &str) { self.seat(r); }
+    pub fn lower(&self) { st.policy = Some(p); }
+    pub fn read(&self) -> Mode { self.mode() }
+}
+";
+    assert_eq!(seat_writers(planted), ["lower", "seat", "seat_again"]);
+    let tree = std::env::temp_dir().join(format!("seat-writers-{}", std::process::id()));
+    std::fs::create_dir_all(tree.join(HUB_DIR)).unwrap();
+    std::fs::write(tree.join(HUB_FILE), planted).unwrap();
+    let kid = "impl Hub {\n    pub fn kid_seat(&self, r: &str) { self.put_policy(r, |c| p); }\n}\n";
+    std::fs::write(tree.join(HUB_DIR).join("kid.rs"), kid).unwrap();
+    let module = hub_module(&tree);
+    std::fs::remove_dir_all(&tree).unwrap();
+    assert_eq!(
+        seat_writers(&module),
+        ["kid_seat", "lower", "seat", "seat_again"],
+        "a child module's writer"
+    );
 }
