@@ -1718,14 +1718,10 @@ mod tail_tests {
         std::fs::create_dir_all(real.join("repo/sub")).unwrap();
         std::os::unix::fs::symlink(&real, base.join("alias")).unwrap();
         let git = |args: &[&str]| {
-            assert!(Command::new("git")
-                .arg("-C")
-                .arg(real.join("repo"))
-                .args(args)
-                .output()
-                .unwrap()
-                .status
-                .success())
+            let mut c = Command::new("git");
+            hide_console(&mut c);
+            c.arg("-C").arg(real.join("repo")).args(args);
+            assert!(c.output().unwrap().status.success())
         };
         git(&["init", "-q"]);
         let repo = base.join("alias/repo");
