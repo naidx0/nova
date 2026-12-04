@@ -310,4 +310,151 @@ fn the_app_asks_another_of_your_computers_through_its_api() {
     );
 }
 
+/// A link that takes every frame and delivers none.
+struct Nowhere;
+
+impl Transport for Nowhere {
+    fn local(&self) -> KeyId {
+        KeyId([0; 32])
+    }
+    fn send(
+        &mut self,
+        _: &seq_peer::transport::Route,
+        _: Vec<u8>,
+    ) -> Result<(), seq_peer::transport::TransportError> {
+        Ok(())
+    }
+    fn try_recv(&mut self) -> Option<seq_peer::transport::Received> {
+        None
+    }
+    fn status(&self) -> seq_peer::transport::LinkStatus {
+        seq_peer::transport::LinkStatus::Online
+    }
+}
+
+fn a_store() -> (tempfile::TempDir, Mutex<Store>) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Mutex::new(Store::open(dir.path().join("sequence.db")).unwrap());
+    (dir, store)
+}
+
+fn shell_of(uid: &str, seq: u64) -> ShellItem {
+    ShellItem {
+        seq,
+        full: true,
+        threads: vec![sequence_core::envapi::ShellThread {
+            uid: uid.into(),
+            title: "Fix the form".into(),
+            status: "running".into(),
+            updated_at: 0,
+        }],
+        ..ShellItem::default()
+    }
+}
+
+/// An answer to a shell watch this computer cannot read keeps the view it had, which is not trusted, says so, and is
+/// let go and asked again; it is never an empty shell. Control: one it can read replaces the view and is trusted.
+#[test]
+fn a_shell_answer_this_computer_cannot_read_keeps_the_old_view_and_is_asked_again() {
+    let (_dir, store) = a_store();
+    let k = KeyId([9; 32]);
+    let mut view = Viewing::default();
+    let sh = view.shells.entry(k).or_default();
+    sh.view.accept(shell_of("old", 1));
+    sh.w.watch = Some(1);
+    let uids = |v: &Viewing| -> Vec<String> {
+        v.shells[&k].view.threads().map(|t| t.uid.clone()).collect()
+    };
+
+    let read = view_started(
+        &mut view,
+        &mut Endpoint::new(),
+        &mut Nowhere,
+        &store,
+        1,
+        Answer::Value(json!("?")),
+        5_000,
+    );
+    assert!(!read);
+    assert_eq!(uids(&view), ["old"], "the view it had stays");
+    let w = view.shells[&k].w;
+    assert!(!w.up && w.watch.is_none(), "not trusted, let go: {w:?}");
+    assert_eq!(w.retry(true), Some(20_000), "asked again");
+    assert_eq!(view.unreadable, 1, "said");
+
+    view.shells.get_mut(&k).unwrap().w.watch = Some(2);
+    let item = serde_json::to_value(shell_of("new", 1)).unwrap();
+    assert!(view_started(
+        &mut view,
+        &mut Endpoint::new(),
+        &mut Nowhere,
+        &store,
+        2,
+        Answer::Value(item),
+        25_000
+    ));
+    assert_eq!(uids(&view), ["new"], "control: read, it replaces the view");
+    assert!(view.shells[&k].w.up);
+    assert_eq!(view.unreadable, 1);
+}
+
+/// The page a thread's watch starts with names the messages a run's end waits for. One this computer cannot read, or
+/// one with more after it, does not name them all: a run's end then waits out HOLD_MS, even when the store has every
+/// message it named. Control: a whole page lets the end go as soon as the store has its messages.
+#[test]
+fn a_thread_page_unread_or_with_more_keeps_a_runs_end_till_hold_ms() {
+    let (_dir, store) = a_store();
+    let pages = [
+        (json!({ "messages": [], "more": false }), false, 0),
+        (json!({ "messages": [], "more": true }), true, 0),
+        (json!(17), true, 1),
+    ];
+    for (page, unsure, unreadable) in pages {
+        let mut view = Viewing::default();
+        let mut o = opened_for_test(5);
+        o.w.watch = Some(1);
+        view.threads.insert(5, o);
+        view_started(
+            &mut view,
+            &mut Endpoint::new(),
+            &mut Nowhere,
+            &store,
+            1,
+            Answer::Value(page.clone()),
+            0,
+        );
+        let o = &view.threads[&5];
+        assert_eq!((o.unsure, view.unreadable), (unsure, unreadable), "{page}");
+        let end = Held {
+            run: "r".into(),
+            events: vec![],
+            uids: BTreeSet::new(),
+            since: 0,
+        };
+        let s = store.lock().unwrap();
+        assert_eq!(
+            end.due(1, o.unsure, &s),
+            !unsure,
+            "{page}: told before HOLD_MS"
+        );
+        assert!(end.due(HOLD_MS, o.unsure, &s), "{page}: told at HOLD_MS");
+    }
+}
+
+fn opened_for_test(copy: i64) -> Opened {
+    Opened {
+        copy,
+        owner: KeyId([9; 32]),
+        uid: "u".into(),
+        after: None,
+        w: Watched::default(),
+        view: ThreadView::default(),
+        missing: BTreeSet::new(),
+        unsure: false,
+        held: vec![],
+        holds: BTreeSet::new(),
+        out: vec![],
+    }
+}
+
 mod live;

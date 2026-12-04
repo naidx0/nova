@@ -662,6 +662,50 @@ async fn a_turn_going_when_its_computer_restarts_ends_on_screen_here() {
     );
 }
 
+/// The studio discards its thread while it is open here: it ends its watch of it, and the laptop, told the thread is not
+/// there when it asks again, holds no watch on it and waits on no retry for it. Control: the studio served the laptop's
+/// watch of the thread before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_thread_discarded_on_its_computer_while_open_here_is_let_go_there_and_here() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let _live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let lc = copy_of(&laptop, &uid);
+    let _held = here.watch_thread(lc);
+    until(
+        "control: the studio serves the laptop's watch of its thread",
+        || there.watched.load(SeqCst) == 1,
+    )
+    .await;
+
+    studio.store.lock().unwrap().discard_thread(t).unwrap();
+    // The studio sees the thread gone when it next reads its shell.
+    let within = Duration::from_millis(2 * SHELL_EVERY_MS as u64) + WAIT;
+    until_within(
+        "the studio feeds its discarded thread no more",
+        within,
+        || there.watched.load(SeqCst) == 0,
+    )
+    .await;
+    until(
+        "the laptop holds only its watch of the studio's shell",
+        || here.ledger.lock().unwrap().held.len() == 1,
+    )
+    .await;
+    two_passes(&here).await;
+    let passes = here.ledger.lock().unwrap().passes.clone();
+    let last = passes.back().expect("a pass");
+    assert!(
+        !last.contains("a retry"),
+        "nothing waits to ask for the discarded thread again: {last}"
+    );
+}
+
 /// Waits for two whole passes of `env`'s channel after now, waking it: what was asked of it before has been done.
 async fn two_passes(env: &EnvHandle) {
     let p = env.passes.load(SeqCst);
