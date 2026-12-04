@@ -940,12 +940,12 @@ enum Mail {
     Wait,
 }
 
-/// Taken when its chat's session takes it; junk when its chat is here and does not; otherwise it waits for a chat
-/// not here yet.
-fn mail_for(takes: bool, have_chat: bool, _sender_may_drop: bool) -> Mail {
+/// Taken when its chat's session takes it; junk when its chat is here and does not, or its sender may no longer drop
+/// here (a removed computer's mail for the chat that went with it); otherwise it waits for a chat not here yet.
+fn mail_for(takes: bool, have_chat: bool, sender_may_drop: bool) -> Mail {
     if takes {
         Mail::Take
-    } else if have_chat {
+    } else if have_chat || !sender_may_drop {
         Mail::Junk
     } else {
         Mail::Wait
