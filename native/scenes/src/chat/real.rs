@@ -3145,22 +3145,24 @@ mod tests {
         assert!(cx.debug_bounds("composer-new-model-access").is_none(), "Plan: no icon in the box");
     }
 
-    /// With no pick kept, New starts on the lead Pilot's model and level (the first Pilot's, while its provider is added),
-    /// not on the provider's first model; a kept pick still comes first.
+    /// Contract change (the default-model order agreed Dec 3): with no pick kept and no Settings default, New starts on
+    /// the first added provider's first listed model, the one its box names, and no longer on some Pilot's model (which
+    /// a New thread never runs as). A kept pick still comes first. Was a_new_thread_with_no_pick_kept_starts_on_the_pilots_model.
     #[gpui::test]
-    fn a_new_thread_with_no_pick_kept_starts_on_the_pilots_model(cx: &mut gpui::TestAppContext) {
+    fn a_new_thread_with_no_pick_kept_starts_on_the_first_listed_model_not_a_pilots(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes("new-pilot-default"), cx));
         let api = cx.update(|cx| nova_data::api(cx).unwrap());
         new_on_claude_alone(&api);
         let (_, model, level) = second_model_and_level(&api);
         let draft = nova_data::sequence_core::teammates::Draft { name: "Lead".into(), agent: "claude".into(), model: Some(model.clone()), effort: Some(level.clone()), ..Default::default() };
         api.teammate_save(draft, None, None).expect("a Pilot");
-        assert_eq!(super::new_thread_model(&api), Some(("claude".to_string(), model.clone())), "the Pilot's model");
-        assert_eq!(super::new_thread_effort(&api, "claude", &model).as_deref(), Some(level.as_str()), "at the Pilot's level");
         let reg = nova_data::Api::list_models();
         let first = reg.provider("claude").unwrap().models.first().unwrap().id.clone();
-        super::keep_new_thread_model(&api, "claude", &first, None);
-        assert_eq!(super::new_thread_model(&api), Some(("claude".to_string(), first)), "a kept pick comes first");
+        assert_eq!(super::new_thread_model(&api), Some(("claude".to_string(), first.clone())), "the first listed, not the Pilot's");
+        assert_eq!(super::new_thread_effort(&api, "claude", &model), None, "nothing at the Pilot's level");
+        super::keep_new_thread_model(&api, "claude", &model, Some(&level));
+        assert_eq!(super::new_thread_model(&api), Some(("claude".to_string(), model.clone())), "a kept pick comes first");
+        assert_eq!(super::new_thread_effort(&api, "claude", &model).as_deref(), Some(level.as_str()), "at its kept level");
     }
 
     /// Text streams as smoothly as it can: a long live reply streams into rows of at most a paragraph past
