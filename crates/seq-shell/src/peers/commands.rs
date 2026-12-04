@@ -624,8 +624,43 @@ pub fn ask_device(
     ask_device_with(live, parent, t, prompt, mode, None)
 }
 
+/// What an ask to a linked computer sends: the turn's own pick when it names a model; else the default-model order on
+/// this computer, where the label is, so the computer that runs never picks its own: the Pilot's own, Settings' default
+/// for the provider (thread `parent`'s workspace, then Main), the provider's first listed model.
+pub(crate) fn device_pick(
+    s: &sequence_core::Store,
+    parent: i64,
+    t: &sequence_core::teammates::Teammate,
+    pick: Option<&crate::peers::devices::DevicePick>,
+) -> Option<crate::peers::devices::DevicePick> {
+    use sequence_core::groupchat::{default_model, settings_model, MemberModel, ModelAsk, Pinned};
+    if let Some(p) = pick.filter(|p| p.model.is_some()) {
+        return Some(p.clone());
+    }
+    let provider = pick.map_or(t.agent.as_str(), |p| p.provider.as_str());
+    let pilot = (t.model.clone().filter(|_| provider == t.agent)).map(|model| MemberModel {
+        model,
+        effort: t.effort.clone(),
+    });
+    let ask = ModelAsk {
+        agent: Some(provider),
+        pinned: Pinned::None,
+        pilot,
+        settings: settings_model(s, Some(parent)),
+        kept: None,
+        added: &[],
+        shown: true,
+    };
+    let (provider, m) = default_model(&ask, sequence_core::providers::registry())?;
+    Some(crate::peers::devices::DevicePick {
+        provider,
+        model: Some(m.model),
+        effort: m.effort,
+    })
+}
+
 /// [`ask_device`] with the agent, model and effort the person picked for the turn: that computer's agent for
-/// the picked provider runs it with that model, in that computer's own work folder.
+/// the picked provider runs it with that model, in that computer's own work folder ([`device_pick`]).
 pub fn ask_device_with(
     live: &Arc<crate::live::Live>,
     parent: i64,
@@ -664,6 +699,7 @@ pub fn ask_device_with(
         .and_then(|t| t.project);
     // Each thread here has its own thread there, in the folder it was started in there.
     let place = crate::peers::devices::device_place_of(&live.store.lock().unwrap(), parent, &d.key);
+    let pick = device_pick(&live.store.lock().unwrap(), parent, t, pick);
     let (tid, task) = live.open_remote(parent, t, prompt)?;
     let sent = peers.with(|m| {
         let sent = m.device_ask_placed(
@@ -673,7 +709,7 @@ pub fn ask_device_with(
             mode,
             Some((tid, task.clone())),
             project,
-            pick,
+            pick.as_ref(),
             place,
             now_ms(),
         )?;
@@ -1000,8 +1036,8 @@ fn mark_placed(store: &Mutex<sequence_core::Store>, thread: i64, placed: bool) -
 /// A peer prompt for this machine's agent: the app's own run path (`start_turn`) in the chat agent's thread here,
 /// with this person's settings for it; its events go back to the chat through the glue.
 fn start_run(live: &Arc<crate::live::Live>, peers: Peers, req: RunRequest) {
-    let router = sequence_core::router::load(&crate::agents::settings_path());
-    let plan = match super::runner::plan(&req, &router) {
+    let settings = sequence_core::groupchat::settings_model(&live.store.lock().unwrap(), None);
+    let plan = match super::runner::plan(&req, settings) {
         Ok(p) => p,
         Err(why) => {
             let _ = peers.with(|m| {
@@ -1011,6 +1047,20 @@ fn start_run(live: &Arc<crate::live::Live>, peers: Peers, req: RunRequest) {
             return;
         }
     };
+    // A model another of the person's computers sent runs as sent, or is refused in one sentence that names this
+    // computer; it is never swapped for another.
+    let here = peers.with_quiet(|m| {
+        Ok((m.device_of_chat(&req.chat_id) == Some(req.prompt.from_key)).then(|| m.device_name()))
+    });
+    if let (Ok(Some(here)), Some(model)) = (here, req.prompt.settings.model.as_deref()) {
+        if let Some(why) = super::runner::unlisted(&here, &plan.provider, model) {
+            let _ = peers.with(|m| {
+                m.fail_run(&req.chat_id, &req.run, &why, now_ms());
+                Ok(())
+            });
+            return;
+        }
+    }
     let live = live.clone();
     crate::rt::spawn(async move {
         let (chat, run, agent) = (

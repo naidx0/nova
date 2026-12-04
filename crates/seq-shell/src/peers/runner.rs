@@ -1,11 +1,11 @@
 //! How a peer prompt runs on this machine: the agent of the chat that was mentioned, in this machine's folder for
 //! the chat, with the settings of the person whose machine runs it, never the sender's. Mode,
-//! model and effort come from the chat's settings for that agent; a model left to the app is Auto's pick for the
-//! request (the person's own router table, `agent-settings.json`), limited to that agent. The usage is this
-//! machine's, so it bills this person's plan (`billing_owner`: compute never moves).
+//! model and effort come from the chat's settings for that agent; a model left to the app is this computer's Settings
+//! default for that agent, else the agent's own. The usage is this machine's, so it bills this person's plan
+//! (`billing_owner`: compute never moves).
 use super::machine::RunRequest;
 use sequence_core::approval::Mode;
-use sequence_core::router::AgentSettings;
+use sequence_core::groupchat::{default_model, MemberModel, ModelAsk, Pinned};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -25,8 +25,7 @@ pub struct RunPlan {
     pub teammate: Option<String>,
 }
 
-/// The words inside a peer frame (`<peer-message ...>` ... `</peer-message>`), for choosing a model; the agent still
-/// gets the whole frame.
+/// The words inside a peer frame (`<peer-message ...>` ... `</peer-message>`); the agent still gets the whole frame.
 pub fn inner_text(text: &str) -> &str {
     let Some(rest) = text.strip_prefix("<peer-message") else {
         return text;
@@ -41,8 +40,9 @@ pub fn inner_text(text: &str) -> &str {
     }
 }
 
-/// The run for a request, or why it cannot run here (fail closed: no folder, no agent).
-pub fn plan(req: &RunRequest, router: &AgentSettings) -> Result<RunPlan, String> {
+/// The run for a request, or why it cannot run here (fail closed: no folder, no agent). `settings`: this computer's
+/// Settings default model, for a run no one picked a model for.
+pub fn plan(req: &RunRequest, settings: Option<(String, MemberModel)>) -> Result<RunPlan, String> {
     let folder = req
         .project
         .clone()
@@ -54,10 +54,20 @@ pub fn plan(req: &RunRequest, router: &AgentSettings) -> Result<RunPlan, String>
     let s = &req.prompt.settings;
     let (model, effort) = match &s.model {
         Some(m) => (Some(m.clone()), s.effort.clone()),
+        // A Pilot's run takes the Pilot's own order when it starts (`teammates::direct_turn_in`).
+        None if req.pilot.is_some() => (None, s.effort.clone()),
         None => {
-            let route = router.decide(inner_text(&req.prompt.text), None, &[req.provider.as_str()]);
-            match route.filter(|r| r.provider == req.provider) {
-                Some(r) => (r.model, s.effort.clone().or(r.effort)),
+            let ask = ModelAsk {
+                agent: Some(&req.provider),
+                pinned: Pinned::None,
+                pilot: None,
+                settings,
+                kept: None,
+                added: &[],
+                shown: false,
+            };
+            match default_model(&ask, sequence_core::providers::registry()) {
+                Some((_, m)) => (Some(m.model), s.effort.clone().or(m.effort)),
                 None => (None, s.effort.clone()),
             }
         }
@@ -77,6 +87,15 @@ pub fn plan(req: &RunRequest, router: &AgentSettings) -> Result<RunPlan, String>
         billed_to: req.prompt.billed_to.clone(),
         teammate: req.pilot.clone(),
     })
+}
+
+/// Why a model another of the person's computers sent cannot run here (`here` names this computer): this computer
+/// runs no such provider, or its provider does not list the model. `None`: it runs as sent, never swapped.
+pub fn unlisted(here: &str, provider: &str, model: &str) -> Option<String> {
+    let Some(p) = sequence_core::providers::registry().provider(provider) else {
+        return Some(format!("{here} does not run {provider}."));
+    };
+    (p.model(model).is_none()).then(|| format!("{here}'s {} does not list {model}.", p.name))
 }
 
 #[cfg(test)]
