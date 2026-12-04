@@ -1560,7 +1560,9 @@ mod tests {
         assert_eq!(own.model.as_deref(), Some(claude.models[1].id.as_str()), "the Pilot's own model before the pick");
         dm.update(cx, |v, cx| v.pick_agent_default("Claude Code".into(), first.clone(), cx));
         let (_, run) = nova_data::seq_shell::teammates::direct_turn_in(&api.store.lock().unwrap(), &mate.id, Some(thread)).unwrap();
-        assert_eq!((run.model, run.args), (None, vec![]), "Agent default: no model argument");
+        // Agent default runs the agent's first listed model, named on the command line as the menu names it (the
+        // default-model order agreed Dec 3; it used to pass no model argument, so the CLI's own pick ran).
+        assert_eq!(run.model.as_deref(), Some(claude.models[0].id.as_str()), "Agent default: the agent's first listed");
     }
 
     /// 826: a search hit on a one-Pilot DM opens that DM (`Route::Dm`), never its thread as a channel, so nothing to add

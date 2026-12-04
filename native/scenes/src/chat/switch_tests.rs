@@ -299,8 +299,9 @@ fn changing_the_agent(cx: &mut TestAppContext, chat: bool) -> (gpui::Entity<Thre
     view.read_with(cx, |v, _| {
         let at = v.model.items.iter().position(|i| matches!(i, Item::Switch(_))).expect("the divider, drawn at the send");
         match &v.model.items[at] {
-            // The chat's Claude ran on Opus, its model by name; the older thread's on the agent's default, its agent by name.
-            Item::Switch(s) => assert_eq!((s.names(), handed(s).state), ((if chat { "Opus 5.5" } else { "Claude" }.into(), "GPT-6.1 Sol".into()), State::Pending)),
+            // Both ran on Opus and name it. The older thread had no pick: it now runs its agent's first listed model, the
+            // one its header already named, so the divider names that model and no longer just the agent.
+            Item::Switch(s) => assert_eq!((s.names(), handed(s).state), (("Opus 5.5".into(), "GPT-6.1 Sol".into()), State::Pending)),
             _ => unreachable!(),
         }
         assert!(matches!(&v.model.items[at + 1], Item::Message { who: data::Who::Person { .. }, .. }), "right before the message: {:?}", v.model.items);
