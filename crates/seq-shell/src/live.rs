@@ -7785,8 +7785,8 @@ impl Harness for AppHarness {
             let _ = live.store.lock().unwrap().set_status(thread_id, "running");
         }
         live.hub.inherit_run(&caller.run_id, &run_id);
-        // The lead's pins are from when its turn began: its workspace as it is now, and the thread's own (a delegate
-        // into another workspace's folder), hold this run too.
+        // The lead's pins are from when its turn began. Its workspace and the thread's own (a delegate into another
+        // workspace's folder), read now, hold this run too: a pin only narrows, so it runs no wider than either.
         {
             let store = live.store.lock().unwrap_or_else(|e| e.into_inner());
             sequence_core::workspace_rules::pin_workspace(&live.hub, &store, parent, &run_id);
