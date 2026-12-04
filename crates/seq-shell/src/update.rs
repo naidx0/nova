@@ -854,12 +854,7 @@ fn mark_pending(data_dir: &Path, unpacked: &Path, version: &str, key: &str) -> R
         .ok()
         .and_then(|t| staged_folder(data_dir, &t));
     // The new marker replaces the old one in one rename; only then does the old tree go.
-    let new = f.with_extension("txt.new");
-    let _ = std::fs::remove_file(&new);
-    new_file(&new)
-        .and_then(|mut w| w.write_all(marker(version, key, unpacked).as_bytes()))
-        .and_then(|_| std::fs::rename(&new, &f))
-        .map_err(crate::e)?;
+    write_whole(&f, &marker(version, key, unpacked)).map_err(crate::e)?;
     seam("mark");
     if let Some(old) = old.filter(|o| o != unpacked) {
         discard(&old);
@@ -986,7 +981,74 @@ fn swap_step() {
     tests::swap_step();
 }
 
-/// Puts each `(new, target)` in place, moving what was there to `<target>.old`; on a failure every step taken is undone.
+/// `<path>.<ext>`.
+fn beside(p: &Path, ext: &str) -> PathBuf {
+    let mut s = p.as_os_str().to_owned();
+    s.push(".");
+    s.push(ext);
+    PathBuf::from(s)
+}
+
+/// Writes `text` to `f` whole: a new file beside it, then one rename.
+fn write_whole(f: &Path, text: &str) -> std::io::Result<()> {
+    let tmp = beside(f, "new");
+    let _ = std::fs::remove_file(&tmp);
+    new_file(&tmp)
+        .and_then(|mut w| w.write_all(text.as_bytes()))
+        .and_then(|_| std::fs::rename(&tmp, f))
+}
+
+/// The inode of the app binary in `target` (a bundle or the binary itself), so a start can tell a bundle that was
+/// swapped from one that was not; 0 where there is none.
+fn identity(target: &Path) -> u64 {
+    let bin = if target.is_dir() {
+        target.join("Contents").join("MacOS").join("sequence")
+    } else {
+        target.to_path_buf()
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(bin).map(|m| m.ino()).unwrap_or(0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = bin;
+        0
+    }
+}
+
+/// Swaps two paths in one step: a Mac's `renamex_np` with `RENAME_SWAP` (one volume, APFS or HFS+).
+fn exchange(a: &Path, b: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    if tests::no_exchange() {
+        return Err(std::io::ErrorKind::Unsupported.into());
+    }
+    exchange_os(a, b)
+}
+
+#[cfg(target_os = "macos")]
+fn exchange_os(a: &Path, b: &Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let c =
+        |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(std::io::Error::other);
+    let (a, b) = (c(a)?, c(b)?);
+    // SAFETY: two NUL-terminated paths that outlive the call.
+    match unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP) } {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn exchange_os(_: &Path, _: &Path) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+/// Puts each `(new, target)` in place, what was there kept as `<target>.old`, in two phases. Prepare moves each new
+/// one beside its target as `<target>.new` (a copy across volumes happens here, never into the live target); a
+/// failure there removes them and leaves the install as it was. Then the journal `<first target>.swap` is written and
+/// [`commit`] runs: a start that finds the journal runs it again, so a stop at any step ends with the new install.
 fn swap(pairs: &[(PathBuf, PathBuf)]) -> R<()> {
     for (_, target) in pairs {
         if old_of(target).exists() {
@@ -996,33 +1058,75 @@ fn swap(pairs: &[(PathBuf, PathBuf)]) -> R<()> {
             ));
         }
     }
-    let mut done: Vec<&PathBuf> = Vec::new();
+    let put = |e: std::io::Error| format!("Could not put the update in place: {e}");
     for (new, target) in pairs {
-        let old = old_of(target);
-        let had = target.exists();
+        remove_any(&beside(target, "new"));
         swap_step();
-        let step = (if had {
-            std::fs::rename(target, &old)
-        } else {
-            Ok(())
-        })
-        .and_then(|_| {
-            swap_step();
-            move_path(new, target).inspect_err(|_| {
-                if had {
-                    let _ = std::fs::rename(&old, target);
-                }
-            })
-        });
-        if let Err(e) = step {
-            for t in done.into_iter().rev() {
-                remove_any(t);
-                let _ = std::fs::rename(old_of(t), t);
-            }
-            return Err(format!("Could not put the update in place: {e}"));
+        if let Err(e) = move_path(new, &beside(target, "new")) {
+            pairs
+                .iter()
+                .for_each(|(_, t)| remove_any(&beside(t, "new")));
+            return Err(put(e));
         }
-        done.push(target);
     }
+    let targets: Vec<PathBuf> = pairs.iter().map(|(_, t)| t.clone()).collect();
+    let Some(first) = targets.first() else {
+        return Ok(());
+    };
+    swap_step();
+    let swapped = identity(&beside(first, "new")).to_string();
+    write_whole(&beside(first, "swap"), &swapped).map_err(put)?;
+    commit(&targets)
+}
+
+fn exchanged(next: &Path, target: &Path) -> bool {
+    swap_step();
+    exchange(next, target).is_ok()
+}
+
+/// Puts each `<target>.new` in place of `target`, `target` moved to `<target>.old`, from wherever a stopped run left
+/// it, then removes the journal. A bundle goes in by [`exchange`]; where that cannot, and for files, by two renames.
+fn commit(targets: &[PathBuf]) -> R<()> {
+    let Some(journal) = targets.first().map(|t| beside(t, "swap")) else {
+        return Ok(());
+    };
+    let swapped: u64 = std::fs::read_to_string(&journal)
+        .ok()
+        .and_then(|t| t.trim().parse().ok())
+        .unwrap_or(0);
+    for t in targets {
+        let (next, old) = (beside(t, "new"), old_of(t));
+        if !next.exists() {
+            continue;
+        }
+        let in_place = swapped != 0 && identity(t) == swapped;
+        let step = if in_place {
+            Ok(())
+        } else if t.is_dir() && exchanged(&next, t) {
+            Ok(())
+        } else {
+            swap_step();
+            (if t.exists() && !old.exists() {
+                std::fs::rename(t, &old)
+            } else {
+                Ok(())
+            })
+            .and_then(|_| {
+                swap_step();
+                std::fs::rename(&next, t)
+            })
+        };
+        step.and_then(|_| {
+            if !next.exists() {
+                return Ok(());
+            }
+            swap_step();
+            std::fs::rename(&next, &old)
+        })
+        .map_err(|e| format!("Could not put the update in place: {e}"))?;
+    }
+    swap_step();
+    let _ = std::fs::remove_file(&journal);
     Ok(())
 }
 
@@ -1039,12 +1143,19 @@ pub fn apply_pending(data_dir: &Path, exe: &Path, current: &str) -> R<Applied> {
 fn apply_with(data_dir: &Path, exe: &Path, current: &str, keys: &[&str]) -> R<Applied> {
     let dir = exe.parent().unwrap_or(Path::new("."));
     let bundle = bundle_of(exe);
-    match &bundle {
-        Some(b) => remove_any(&old_of(b)),
-        None => {
-            remove_any(&old_of(exe));
-            remove_any(&old_of(&dir.join(exe_name("seqd"))));
-        }
+    let targets = match &bundle {
+        Some(b) => vec![b.clone()],
+        None => vec![exe.to_path_buf(), dir.join(exe_name("seqd"))],
+    };
+    // A swap a stop cut short goes on first; then the new app starts.
+    if beside(&targets[0], "swap").exists() {
+        commit(&targets)?;
+        let _ = unmark(data_dir);
+        return Ok(Applied::Replaced(exe.to_path_buf()));
+    }
+    for t in &targets {
+        remove_any(&old_of(t));
+        remove_any(&beside(t, "new"));
     }
     let Ok(text) = std::fs::read_to_string(pending_file(data_dir)) else {
         return Ok(Applied::Nothing);
@@ -1203,6 +1314,11 @@ mod tests {
         })
     }
     struct Stopped;
+    thread_local!(static NO_EXCHANGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    /// Whether [`exchange`] answers as a volume that cannot swap.
+    pub(super) fn no_exchange() -> bool {
+        NO_EXCHANGE.with(|n| n.get())
+    }
     /// `apply` with the process stopped at swap step `k`: `None` when it stopped there.
     fn apply_stopped_at(k: usize, data: &Path, exe: &Path) -> Option<R<Applied>> {
         STOP.with(|s| s.set(Some(k)));
@@ -1650,13 +1766,15 @@ mod tests {
     /// The process stopped before each step of the swap in turn, then started again: an app that starts, whole.
     #[test]
     fn a_swap_stopped_at_any_step_leaves_an_app_that_starts() {
-        let layouts: &[&str] = if cfg!(target_os = "macos") {
-            &["files", "bundle"]
+        // A bundle swaps in one step where the volume can, else by two renames, as files always do.
+        let cases: &[(&str, bool)] = if cfg!(target_os = "macos") {
+            &[("files", false), ("bundle", false), ("bundle", true)]
         } else {
-            &["files"]
+            &[("files", false)]
         };
-        for &layout in layouts {
-            let d = tmp(&format!("stop-{layout}"));
+        for &(layout, no_exchange) in cases {
+            NO_EXCHANGE.with(|n| n.set(no_exchange));
+            let d = tmp(&format!("stop-{layout}-{no_exchange}"));
             for k in 0.. {
                 let (data, exe, _) = staged_install(&d, layout);
                 let Some(_) = apply_stopped_at(k, &data, &exe).map(|a| a.unwrap()) else {
@@ -1664,7 +1782,10 @@ mod tests {
                     let _ = apply(&data, &exe);
                     let _ = apply(&data, &exe);
                     let now = installed(&exe);
-                    assert!(now.is_ok(), "{layout}, stopped at step {k}: {now:?}");
+                    assert!(
+                        now.is_ok(),
+                        "{layout} {no_exchange}, stopped at step {k}: {now:?}"
+                    );
                     continue;
                 };
                 assert_eq!(
@@ -1676,6 +1797,20 @@ mod tests {
                 break;
             }
         }
+        NO_EXCHANGE.with(|n| n.set(false));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_mac_exchanges_two_folders_in_one_step() {
+        let d = tmp("exchange");
+        let (a, b) = (d.join("a"), d.join("b"));
+        for (dir, name) in [(&a, "x"), (&b, "y")] {
+            std::fs::create_dir_all(dir).unwrap();
+            put(&dir.join(name), name);
+        }
+        exchange(&a, &b).unwrap();
+        assert!(a.join("y").exists() && b.join("x").exists());
     }
 
     #[test]
