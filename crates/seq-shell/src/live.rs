@@ -1763,6 +1763,11 @@ impl Live {
             let tid = s
                 .create_thread_as(&title, &agent, Some(parent), "chat", project.as_deref())
                 .map_err(|e| e.to_string())?;
+            // Its own folder's workspace bars it too: the thread just made for it goes again.
+            if let Some(why) = sequence_core::workspace_rules::agent_barred(&s, tid, &agent) {
+                let _ = s.discard_thread(tid);
+                return Err(why);
+            }
             let run_id = live.run_ids.run_id(tid, &agent);
             s.add_run_message(&run_id, tid, "user", "text", &prompt)
                 .map_err(|e| e.to_string())?;
@@ -1812,14 +1817,13 @@ impl Live {
                 }
             }
         }
-        // After the mode is set, so the ceilings bind under it whoever judged the run: the lead's workspace (its
-        // policy and its own access), then the folder's own, as a turn pins them.
-        sequence_core::workspace_rules::pin_workspace(
-            &live.hub,
-            &live.store.lock().unwrap_or_else(|e| e.into_inner()),
-            parent,
-            &run_id,
-        );
+        // After the mode is set, so the ceilings bind under it whoever judged the run: the lead's workspace and its own
+        // thread's (each's policy and own access; a delegate into another workspace's folder is held by both), then the
+        // folder's own, as a turn pins them.
+        let store = live.store.lock().unwrap_or_else(|e| e.into_inner());
+        sequence_core::workspace_rules::pin_workspace(&live.hub, &store, parent, &run_id);
+        sequence_core::workspace_rules::pin_workspace(&live.hub, &store, tid, &run_id);
+        drop(store);
         apply_project_policy(
             &live.hub,
             &live.store.lock().unwrap(),
@@ -23740,6 +23744,87 @@ for line in sys.stdin:
             .expect_err("Studio bars codex");
         assert!(no.contains("codex"), "{no}");
         assert_eq!(logs.spawns().len(), spawned, "no CLI was started");
+        live.close_sessions();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A delegate into another workspace's folder is held by both workspaces, its lead's and its own thread's, never by
+    /// less than either. With Main on Full access: a lead in no workspace that delegates into a folder of a workspace on
+    /// Auto with "Deleting: Ask" gets a child on Auto whose delete asks; a lead in that workspace delegating into a folder
+    /// of no workspace gets the same; and an agent the folder's workspace bars gets no thread. Control: a lead in no
+    /// workspace delegating into a folder of no workspace keeps Full access.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_delegate_into_another_workspaces_folder_is_held_by_both_workspaces() {
+        use sequence_core::workspace_policy::WorkspacePolicy;
+        use sequence_core::workspaces::LinkKind;
+        let dir = scratch("ws-both");
+        let [free, studio, barred] = ["free", "studio", "barred"].map(|f| {
+            let p = dir.join(f);
+            std::fs::create_dir_all(&p).unwrap();
+            p.to_string_lossy().into_owned()
+        });
+        let app = live_app(&dir, vec![("claude", fake_bin("fake-claude"))]);
+        let live = &app.live;
+        live.hub.set_mode(Mode::Skip);
+        let (free_lead, studio_lead) = {
+            let s = live.store.lock().unwrap();
+            let ws = s.create_workspace("Studio", "me").unwrap().id;
+            s.workspace_link(&ws, "me", LinkKind::Project, &studio)
+                .unwrap();
+            s.app_settings_set(
+                Some(&ws),
+                &json!({ "permission": "act_then_tell", "rules": { "delete": "ask" } }),
+            )
+            .unwrap();
+            let codex_only = s.create_workspace("Codex only", "me").unwrap().id;
+            s.workspace_link(&codex_only, "me", LinkKind::Project, &barred)
+                .unwrap();
+            let p = WorkspacePolicy {
+                allowed_agents: Some(vec!["codex".into()]),
+                ..Default::default()
+            };
+            s.set_workspace_policy(&codex_only, "me", &p).unwrap();
+            let lead = |name, folder: &str| {
+                s.create_thread_as(name, "claude", None, "chat", Some(folder))
+                    .unwrap()
+            };
+            (lead("free", &free), lead("studio", &studio))
+        };
+        let side = |parent: i64| SideSpawn {
+            parent,
+            agent: "claude".into(),
+            run: Default::default(),
+            prompt: "look".into(),
+            title: None,
+            depth: 1,
+            judge: Judge::Mode(Mode::Skip),
+            teammate: None,
+            capped: false,
+        };
+        for (lead, into, held) in [
+            (free_lead, &studio, true),
+            (studio_lead, &free, true),
+            (free_lead, &free, false),
+        ] {
+            let (tid, _) = live
+                .spawn_side_at(side(lead), false, Some(into.clone()))
+                .unwrap();
+            let run = live.child_runs.lock().unwrap().get(&tid).cloned().unwrap();
+            let want = if held { Mode::Auto } else { Mode::Skip };
+            assert_eq!(live.hub.run_mode(&run), want, "lead {lead} into {into}");
+            assert_eq!(
+                a_delete_asks(&live.hub, &run).await,
+                held,
+                "lead {lead} into {into}"
+            );
+        }
+        let made = || live.store.lock().unwrap().threads().unwrap().len();
+        let before = made();
+        let no = live
+            .spawn_side_at(side(free_lead), false, Some(barred.clone()))
+            .expect_err("the folder's workspace bars claude");
+        assert!(no.contains("claude"), "{no}");
+        assert_eq!(made(), before, "a barred agent gets no thread");
         live.close_sessions();
         let _ = std::fs::remove_dir_all(dir);
     }
