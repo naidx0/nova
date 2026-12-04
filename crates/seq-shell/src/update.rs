@@ -851,9 +851,9 @@ pub const STAGED: &str = "nova-staged-verified-v1";
 
 /// `pending.txt`: [`STAGED`], the release's version, the listed key that verified it, the folder.
 fn mark_pending(data_dir: &Path, unpacked: &Path, version: &str, key: &str) -> R<PathBuf> {
-    payload(unpacked).map_err(|_| MISSING.to_string())?;
     let _lock = update_lock(data_dir)?;
     seam("marking");
+    payload(unpacked).map_err(|_| MISSING.to_string())?;
     let f = pending_file(data_dir);
     let old = std::fs::read_to_string(&f)
         .ok()
@@ -929,19 +929,46 @@ fn real(p: &Path) -> R<()> {
     }
 }
 
+/// How long a stage, a withdrawal or a start waits for another copy of Nova to let go of the update.
+const LOCK_WAIT: Duration = Duration::from_secs(20);
+
 /// `updates/.lock`, held: a stage, a withdrawal and a start each run whole under it, in every process of the app.
+/// [`BUSY`] after [`LOCK_WAIT`]; [`LINKED`] when the folder or the lock file is a link.
 fn update_lock(data_dir: &Path) -> R<std::fs::File> {
     let up = updates_dir(data_dir);
     std::fs::create_dir_all(&up).map_err(crate::e)?;
     real(&up)?;
+    let at = up.join(".lock");
+    if std::fs::symlink_metadata(&at).is_ok_and(|m| !m.is_file()) {
+        return Err(LINKED.into());
+    }
     let f = std::fs::OpenOptions::new()
         .create(true)
         .write(true)
         .truncate(false)
-        .open(up.join(".lock"))
+        .open(&at)
         .map_err(crate::e)?;
-    f.lock().map_err(crate::e)?;
-    Ok(f)
+    #[cfg(test)]
+    let wait = tests::lock_wait().unwrap_or(LOCK_WAIT);
+    #[cfg(not(test))]
+    let wait = LOCK_WAIT;
+    let until = std::time::Instant::now() + wait;
+    loop {
+        match f.try_lock() {
+            Ok(()) => return Ok(f),
+            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(50))
+            }
+            Err(std::fs::TryLockError::WouldBlock) => return Err(BUSY.into()),
+            Err(std::fs::TryLockError::Error(e)) => return Err(crate::e(e)),
+        }
+    }
+}
+
+/// What tells one install of a target from another: a swap under a waiting start changes it.
+fn stamp(target: &Path) -> Option<(Option<u64>, u64, Option<std::time::SystemTime>)> {
+    let m = std::fs::symlink_metadata(target).ok()?;
+    Some((identity(target), m.len(), m.created().ok()))
 }
 
 /// The tree a withdrawal of the current marker would remove.
@@ -1090,7 +1117,8 @@ fn exchange_os(_: &Path, _: &Path) -> std::io::Result<()> {
 /// one beside its target as `<target>.new` (a copy across volumes happens here, never into the live target); a
 /// failure there removes them and leaves the install as it was. Then the journal `<first target>.swap` is written and
 /// [`commit`] runs: a start that finds the journal runs it again, so a stop at any step ends with the new install.
-fn swap(pairs: &[(PathBuf, PathBuf)]) -> R<()> {
+/// The journal holds the new bundle's identity, then `note`: the marker this swap belongs to.
+fn swap(pairs: &[(PathBuf, PathBuf)], note: &str) -> R<()> {
     for (_, target) in pairs {
         if old_of(target).exists() {
             return Err(format!(
@@ -1122,7 +1150,7 @@ fn swap(pairs: &[(PathBuf, PathBuf)]) -> R<()> {
     }
     swap_step();
     let swapped = swapped.map(|i| i.to_string()).unwrap_or_default();
-    write_whole(&beside(first, "swap"), &swapped).map_err(put)?;
+    write_whole(&beside(first, "swap"), &format!("{swapped}\n{note}")).map_err(put)?;
     commit(&targets)
 }
 
@@ -1140,7 +1168,7 @@ fn commit(targets: &[PathBuf]) -> R<()> {
     // The new bundle's identity; `None` when the journal cannot be read.
     let swapped: Option<u64> = std::fs::read_to_string(&journal)
         .ok()
-        .and_then(|t| t.trim().parse().ok());
+        .and_then(|t| t.lines().next()?.trim().parse().ok());
     let put = |e: std::io::Error| format!("Could not put the update in place: {e}");
     for t in targets {
         let (next, old) = (beside(t, "new"), old_of(t));
@@ -1186,12 +1214,23 @@ fn apply_with(data_dir: &Path, exe: &Path, current: &str, keys: &[&str]) -> R<Ap
         Some(b) => vec![b.clone()],
         None => vec![exe.to_path_buf(), dir.join(exe_name("seqd"))],
     };
-    // The whole start holds the lock; a swap a stop cut short goes on first, even when the lock cannot be had.
+    // The whole start holds the lock. Another start that swapped the install meanwhile hands over to the new app;
+    // a swap a stop cut short goes on first, even when the lock cannot be had for a reason other than another holder.
+    let began = stamp(&targets[0]);
     seam("locking");
     let lock = update_lock(data_dir);
-    if beside(&targets[0], "swap").exists() {
+    if lock.as_ref().is_err_and(|e| e == BUSY) {
+        return Err(BUSY.into());
+    }
+    if stamp(&targets[0]) != began {
+        return Ok(Applied::Replaced(exe.to_path_buf()));
+    }
+    let journal = beside(&targets[0], "swap");
+    if journal.exists() {
+        let swapped = std::fs::read_to_string(&journal).unwrap_or_default();
+        let note = swapped.split_once('\n').map(|(_, n)| n.to_string());
         commit(&targets)?;
-        if lock.is_ok() {
+        if lock.is_ok() && note == std::fs::read_to_string(pending_file(data_dir)).ok() {
             let _ = unmark_held(data_dir);
         }
         return Ok(Applied::Replaced(exe.to_path_buf()));
@@ -1205,9 +1244,23 @@ fn apply_with(data_dir: &Path, exe: &Path, current: &str, keys: &[&str]) -> R<Ap
         return Ok(Applied::Nothing);
     };
     seam("apply");
-    let Some(found) = accepted(&text, keys, current).and_then(|s| payload(&s).ok()) else {
+    let Some(named) = accepted(&text, keys, current) else {
         let _ = unmark_held(data_dir);
         return Ok(Applied::Nothing);
+    };
+    // Only `updates/<version>/<name>` as real folders: a tree behind a link is refused aloud.
+    let tree = staged_folder(data_dir, &text);
+    let linked = [Some(named.as_path()), named.parent()]
+        .into_iter()
+        .flatten()
+        .any(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink()));
+    let Some(found) = tree.and_then(|t| payload(&t).ok()) else {
+        let _ = unmark_held(data_dir);
+        return if linked {
+            Err(LINKED.into())
+        } else {
+            Ok(Applied::Nothing)
+        };
     };
     let pairs = match (found, bundle) {
         (Payload::Bundle(new), Some(b)) => vec![(new, b)],
@@ -1228,7 +1281,7 @@ fn apply_with(data_dir: &Path, exe: &Path, current: &str, keys: &[&str]) -> R<Ap
             return Err("The staged update does not fit this install; it was dropped.".into());
         }
     };
-    swap(&pairs)?;
+    swap(&pairs, &text)?;
     seam("applied");
     // Only the marker this start put in place.
     if std::fs::read_to_string(pending_file(data_dir)).is_ok_and(|now| now == text) {
@@ -1916,7 +1969,7 @@ mod tests {
             );
             let bin = |p: &Path| std::fs::read_to_string(p.join("Contents/MacOS/Nova")).ok();
             // Steps: prepare, journal, exchange; stopped before the old bundle goes to `.old`.
-            assert!(stopped(3, || swap(&[(new.clone(), target.clone())])).is_none());
+            assert!(stopped(3, || swap(&[(new.clone(), target.clone())], "")).is_none());
             assert_eq!(
                 bin(&target).as_deref(),
                 Some("new"),
@@ -2211,7 +2264,7 @@ mod tests {
         let na = d.join("na");
         std::fs::write(&na, "a new").unwrap();
         let missing = d.join("nb-missing");
-        assert!(swap(&[(na.clone(), a.clone()), (missing, b.clone())]).is_err());
+        assert!(swap(&[(na.clone(), a.clone()), (missing, b.clone())], "").is_err());
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "a old");
         assert_eq!(std::fs::read_to_string(&b).unwrap(), "b old");
         assert!(!old_of(&a).exists() && !old_of(&b).exists());
