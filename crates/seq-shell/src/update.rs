@@ -84,7 +84,7 @@ pub fn archive_name(platform: &str) -> String {
 }
 
 /// One Nova release, with this platform's download.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Release {
     pub version: String,
     #[serde(default)]
@@ -372,7 +372,7 @@ fn read_feed(feed_url: &str, platform: &str, keys: &[&str], first: &str) -> R<(V
 /// The staged update in this process, with no disk, network or lock: each feed's releases its last check verified,
 /// with their keys ([`download`] takes no other), and what [`download`] unpacked ([`stage`] takes only a folder whose
 /// release is still verified). `update/model.rs` walks it through every order of events.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 struct Core {
     verified: BTreeMap<String, Vec<Signed>>,
     unpacked: Vec<(Release, PathBuf)>,
@@ -502,6 +502,8 @@ fn check_in(
     first: &str,
 ) -> R<(Checked, Vec<Effect>)> {
     let (signed, refused) = read_feed(feed_url, platform(), keys, first)?;
+    #[cfg(test)]
+    tests::between();
     let signed = if refused { Vec::new() } else { signed };
     let releases: Vec<Release> = signed.iter().map(|(r, _)| r.clone()).collect();
     let effects = stepped(
@@ -652,6 +654,8 @@ fn fetch(release: &Release, data_dir: &Path, progress: &mut dyn FnMut(u64, u64))
     let app = dir.join("app");
     let _ = std::fs::remove_dir_all(&app);
     std::fs::create_dir_all(&app).map_err(crate::e)?;
+    #[cfg(test)]
+    tests::unpacking(&app);
     unpack(&dest, &app)?;
     payload(&app)?;
     progress(total, total);
@@ -983,6 +987,9 @@ impl crate::Api {
 }
 
 #[cfg(test)]
+mod model;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
@@ -1021,10 +1028,19 @@ mod tests {
         apply_with(data, exe, "0.2.0", &[&key_hex(&test_key())])
     }
     thread_local!(static BETWEEN: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) });
-    /// What a test runs inside [`stage`], between its check and its write.
+    /// What a test runs inside [`stage`] between its check and its write, or inside a check between its read and its
+    /// answer.
     pub(super) fn between() {
         if let Some(f) = BETWEEN.with(|b| b.borrow_mut().take()) {
             f()
+        }
+    }
+    type Unpacking = Option<Box<dyn FnOnce(&Path)>>;
+    thread_local!(static UNPACKING: std::cell::RefCell<Unpacking> = const { std::cell::RefCell::new(None) });
+    /// What a test runs as [`fetch`] begins to unpack into a folder.
+    pub(super) fn unpacking(into: &Path) {
+        if let Some(f) = UNPACKING.with(|u| u.borrow_mut().take()) {
+            f(into)
         }
     }
 
@@ -1867,6 +1883,124 @@ mod tests {
         // The refusal first: the stage after it is refused.
         assert_eq!(stage(&data, &p), Err(MISSING.into()));
         assert!(!pending_file(&data).exists());
+    }
+
+    /// update/model.rs: Begin(Two), Begin(Three), Answer(1), Answer(0), Download(1), Unpack, Downloaded, Later(1),
+    /// Restart.
+    #[test]
+    fn a_check_that_read_the_feed_first_never_brings_back_what_a_later_refusal_forgot() {
+        let (good, a, s) = signed_feed("stale", "9.0.0");
+        let d = good.parent().unwrap().to_path_buf();
+        let g = ("v9.0.0", vec![(MANIFEST, good.clone())]);
+        let (feed, data) = (list(&d, std::slice::from_ref(&g)), d.join("data"));
+        let r = newer(&feed, "0.2.0").unwrap().unwrap();
+        let f = feed.clone();
+        BETWEEN.with(|b| {
+            *b.borrow_mut() = Some(Box::new(move || {
+                list(
+                    &d,
+                    &[
+                        ("v9.1.0", vec![(MANIFEST, unsigned(&d, "9.1.0", &a, &s))]),
+                        g,
+                    ],
+                );
+                assert!(refused(&f), "a check that reads after it answers before it");
+            }))
+        });
+        let first = check(&feed, "0.2.0").unwrap();
+        assert_eq!(
+            (first.refused, first.newer),
+            (Some(REFUSED), None),
+            "it answers what the later read found"
+        );
+        assert_eq!(download(&r, &data, &mut |_, _| {}), Err(REFUSED.into()));
+    }
+
+    /// update/model.rs: Begin(Two), Answer(0), Download(0), Unpack, Downloaded, Download(0), Unpack, Later(0).
+    #[test]
+    fn the_staged_version_downloaded_again_is_never_put_in_place_half_unpacked() {
+        let (good, _, _) = signed_feed("again", "9.0.0");
+        let d = good.parent().unwrap();
+        let (data, root) = (d.join("data"), build(&d.join("install"), "old"));
+        let exe = if cfg!(target_os = "macos") {
+            root.join(APP_BUNDLE).join("Contents/MacOS/sequence")
+        } else {
+            root.join(exe_name("sequence"))
+        };
+        let r = newer(&url(&good), "0.2.0").unwrap().unwrap();
+        let p = download(&r, &data, &mut |_, _| {}).unwrap();
+        stage(&data, &p).unwrap();
+        let (dd, pp, ee) = (data.clone(), p.clone(), exe.clone());
+        // The second unpack is cut after the two binaries: Restart now on the first, or the app quits and starts.
+        UNPACKING.with(|u| {
+            *u.borrow_mut() = Some(Box::new(move |into: &Path| {
+                let bin = if cfg!(target_os = "macos") {
+                    into.join(APP_BUNDLE).join("Contents").join("MacOS")
+                } else {
+                    into.to_path_buf()
+                };
+                std::fs::create_dir_all(&bin).unwrap();
+                put(&bin.join(exe_name("sequence")), "app half");
+                put(&bin.join(exe_name("seqd")), "seqd half");
+                let _ = stage(&dd, &pp);
+                let _ = apply(&dd, &ee);
+            }))
+        });
+        let _ = download(&r, &data, &mut |_, _| {});
+        assert_eq!(
+            read(&exe),
+            b"app again".to_vec(),
+            "the whole staged app, never the half one"
+        );
+    }
+
+    /// update/model.rs: Begin(Two), Answer(0), Download(0), Unpack, Downloaded, Later(0), Restart.
+    #[test]
+    fn an_update_withdrawn_dropped_or_replaced_takes_its_folder_with_it() {
+        let (good, a, s) = signed_feed("unmark", "9.0.0");
+        let d = good.parent().unwrap();
+        let g = ("v9.0.0", vec![(MANIFEST, good.clone())]);
+        let h = ("v9.0.1", vec![(MANIFEST, manifest(d, "9.0.1", &a, &s))]);
+        let (feed, data) = (list(d, &[g.clone(), h.clone()]), d.join("data"));
+        let exe = d.join("install").join(exe_name("sequence"));
+        let staged = |version: &str| {
+            let c = check(&feed, "0.2.0").unwrap();
+            let r = c
+                .releases
+                .into_iter()
+                .find(|r| r.version == version)
+                .unwrap();
+            let p = download(&r, &data, &mut |_, _| {}).unwrap();
+            stage(&data, &p).unwrap();
+            p
+        };
+        let p = staged("9.0.0");
+        list(
+            d,
+            &[
+                ("v9.1.0", vec![(MANIFEST, unsigned(d, "9.1.0", &a, &s))]),
+                g.clone(),
+                h.clone(),
+            ],
+        );
+        assert_eq!(
+            check_all(&feed, "0.2.0", &data).map(|c| c.refused),
+            Ok(Some(REFUSED))
+        );
+        assert!(!p.exists(), "a refusal withdraws it");
+        list(d, &[g, h]);
+        let p = staged("9.0.0");
+        assert_eq!(
+            apply_with(&data, &exe, "9.0.0", &[&key_hex(&test_key())]),
+            Ok(Applied::Nothing)
+        );
+        assert!(!p.exists(), "a start that would not take it drops it");
+        let (p, q) = (staged("9.0.0"), staged("9.0.1"));
+        assert_eq!(
+            (p.exists(), q.exists()),
+            (false, true),
+            "another version staged in its place"
+        );
     }
 
     #[test]
