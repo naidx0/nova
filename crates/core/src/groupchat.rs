@@ -1535,45 +1535,6 @@ pub fn named_model(agent: &str, text: &str) -> Option<MemberModel> {
     })
 }
 
-/// The model a plain agent starts on when nothing picked one: Settings' default model when it is this agent's, else a
-/// cell the person set for this agent in the agent table. `None`: a card asks which model and effort.
-pub fn default_member_model(
-    app: &serde_json::Value,
-    agent_settings: &crate::router::AgentSettings,
-    agent: &str,
-) -> Option<MemberModel> {
-    let d = &app["default_model"];
-    if d["provider"].as_str() == Some(agent) {
-        if let Some(model) = d["model"].as_str() {
-            return Some(MemberModel {
-                model: model.into(),
-                effort: None,
-            });
-        }
-    }
-    agent_settings
-        .table
-        .values()
-        .flat_map(|row| row.values())
-        .find(|t| t.provider == agent)
-        .map(|t| MemberModel {
-            model: t.model.clone(),
-            effort: t.effort.clone(),
-        })
-}
-
-/// The model an agent starts on, the one function a room's member and a handed-off coding thread share: the model the
-/// caller named, else the person's default for that agent ([`default_member_model`]). `None`: a card asks which model
-/// and effort.
-pub fn pick_model(
-    named: Option<MemberModel>,
-    app: &serde_json::Value,
-    agent_settings: &crate::router::AgentSettings,
-    agent: &str,
-) -> Option<MemberModel> {
-    named.or_else(|| default_member_model(app, agent_settings, agent))
-}
-
 /// What a thread or a member pins: nothing, a model, or the person's "Agent default" (the agent's first listed model,
 /// which never falls through to a Pilot's or Settings' model).
 #[derive(Debug, Clone, PartialEq, Eq)]

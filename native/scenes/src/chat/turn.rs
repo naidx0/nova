@@ -10,7 +10,7 @@ use gpui::{App, Context, SharedString, Window};
 use nova_data::serde_json::{self, Value};
 use nova_data::sequence_core::approval::{Decision, Mode};
 use nova_data::sequence_core::group::{ChatMember, MemberKind};
-use nova_data::sequence_core::groupchat::{begin_chat_turn, callees, callees_in, has_mention, implicit_callees, member_teammate, message_author, named_model, pick_model, silent_call_line, thread_owner_teammate, MemberModel};
+use nova_data::sequence_core::groupchat::{begin_chat_turn, callees, callees_in, has_mention, implicit_callees, member_teammate, message_author, named_model, silent_call_line, thread_owner_teammate, MemberModel};
 use nova_data::sequence_core::AgentEvent;
 use nova_kit::icons::Mark;
 use nova_data::{async_channel, seq_shell, Api, AppEvent};
@@ -728,7 +728,7 @@ impl ThreadView {
     /// Runs the group turn, unless a plain agent it calls on has no model yet: one the message names ("use Opus 5.5
     /// medium") or Settings' default is kept for it; else a small card asks, and the turn waits for its Start.
     fn run_or_hold(&mut self, api: Arc<Api>, id: i64, g: GroupTurn, prompt: String, text: String, cx: &mut Context<Self>) {
-        let card = self.asks_model().then(|| missing_model(&api, &g, &text, &data_dir(cx))).flatten();
+        let card = self.asks_model().then(|| missing_model(&api, &g, &text)).flatten();
         self.hold_or_run(card, api, id, g, prompt, text, cx)
     }
 
@@ -802,10 +802,10 @@ impl ThreadView {
         self.list.splice(ix..ix + 1, 0);
         self.show_agent_model(&c.member, pick.label(&c.agent));
         cx.notify();
-        let (ask, data, store) = (self.asks_model(), data_dir(cx), api.clone());
+        let (ask, store) = (self.asks_model(), api.clone());
         let work = cx.background_executor().spawn(async move {
             let kept = store.store.lock().map_err(|e| e.to_string()).and_then(|s| s.set_member_model(&held.turn.chat, &c.member, &pick).map_err(|e| e.to_string()));
-            let next = if kept.is_ok() && ask { missing_model(&store, &held.turn, &held.text, &data) } else { None };
+            let next = if kept.is_ok() && ask { missing_model(&store, &held.turn, &held.text) } else { None };
             (kept, next, held, c)
         });
         cx.spawn(async move |this, cx| {
@@ -2112,42 +2112,41 @@ impl ThreadView {
     }
 }
 
-/// Where the app keeps its data (`agent-settings.json` is read from it).
-fn data_dir(cx: &App) -> std::path::PathBuf {
-    cx.try_global::<nova_data::Data>().map(|d| d.paths.data.clone()).unwrap_or_default()
-}
-
-/// The first plain agent `g` calls on that has no model in its chat, as the card asking one; on the way, an agent `text`
-/// names a model for, or one Settings has a default for, keeps that model in the store. It reads a file and takes the
-/// store, so Start runs it off the UI thread.
-fn missing_model(api: &Api, g: &GroupTurn, text: &str, data: &std::path::Path) -> Option<ModelPick> {
-    let settings = nova_data::sequence_core::router::load(&data.join("agent-settings.json"));
+/// The first plain agent `g` calls on that has no model in its chat, as the card asking one; on the way, every member it
+/// calls gets the model the default-model order picks (`default_model`) kept in the store: one `text` names, a Pilot's
+/// own, Settings' default for its agent. No label shows a room member's model before the send, so a plain agent with
+/// none of these gets the card; a Pilot starts on its agent's first model (it knows what it runs on). It takes the store,
+/// so Start runs it off the UI thread.
+fn missing_model(api: &Api, g: &GroupTurn, text: &str) -> Option<ModelPick> {
+    use nova_data::sequence_core::groupchat::{default_model, settings_model, ModelAsk, Pinned};
     let s = api.store.lock().ok()?;
-    let app = s.app_settings(None).map(|a| a.values).unwrap_or_default();
+    let reg = Api::list_models();
+    let settings = settings_model(&s, None);
+    let pick = |agent: &str, own: Option<MemberModel>| {
+        let pinned = named_model(agent, text).map_or(Pinned::None, Pinned::Model);
+        let ask = ModelAsk { agent: Some(agent), pinned, pilot: own, settings: settings.clone(), kept: None, added: &[], shown: false };
+        default_model(&ask, &reg).map(|(_, m)| m)
+    };
     for (member, name, agent) in g.plain.iter().filter(|(m, ..)| g.callees.contains(m)) {
         if s.member_model(&g.chat, member).is_some() {
             continue;
         }
-        // 363: a real provider called with no model gets the card (which model and
-        // effort, then Start) — never a silent default. A model the message names, or one Settings
-        // defaults, still applies without asking.
-        match pick_model(named_model(agent, text), &app, &settings, agent) {
+        // 363: a real provider called with no model gets the card (which model and effort, then Start), never a silent
+        // default; a cell of the router's table is not one either.
+        match pick(agent, None) {
             Some(m) => {
                 let _ = s.set_member_model(&g.chat, member, &m);
             }
             None => return Some(card(member, name, agent)),
         }
     }
-    // A Pilot starts on its profile's model, else its agent's default; the chat keeps it, so later calls start at once.
+    // A Pilot keeps what it starts on in the chat, so later calls start at once.
     for (member, name, agent, own, effort) in g.pilots.iter().filter(|(m, ..)| g.callees.contains(m)) {
         if s.member_model(&g.chat, member).is_some() {
             continue;
         }
-        if let Some(model) = own {
-            let _ = s.set_member_model(&g.chat, member, &MemberModel { model: model.clone(), effort: effort.clone() });
-            continue;
-        }
-        if let Some(m) = named_model(agent, text) {
+        let own = own.clone().map(|model| MemberModel { model, effort: effort.clone() });
+        if let Some(m) = pick(agent, own) {
             let _ = s.set_member_model(&g.chat, member, &m);
             continue;
         }
@@ -3557,13 +3556,13 @@ mod tests {
             GroupTurn { chat: chat.clone(), from: "me".into(), marks: vec![], callees, plain, pilots, note: None }
         };
         let codex = || vec![("codex".to_string(), "Codex".to_string(), "codex".to_string())];
-        assert!(missing_model(&api, &turn(codex(), vec![]), "hi", &data).is_some(), "a router cell is no default: the card asks");
+        assert!(missing_model(&api, &turn(codex(), vec![]), "hi").is_some(), "a router cell is no default: the card asks");
         let ada = vec![("ada".to_string(), "Ada".to_string(), "claude".to_string(), Some("haiku".to_string()), None)];
-        assert!(missing_model(&api, &turn(vec![], ada), "use Sonnet please", &data).is_none());
+        assert!(missing_model(&api, &turn(vec![], ada), "use Sonnet please").is_none());
         let kept = |m: &str| api.store.lock().unwrap().member_model(&chat, m).map(|m| m.model);
         assert_eq!(kept("ada").as_deref(), Some("sonnet"), "the model named before the Pilot's own");
         api.store.lock().unwrap().app_settings_set(None, &serde_json::json!({ "default_model": { "provider": "codex", "model": "gpt-6-luna" } })).unwrap();
-        assert!(missing_model(&api, &turn(codex(), vec![]), "hi", &data).is_none());
+        assert!(missing_model(&api, &turn(codex(), vec![]), "hi").is_none());
         assert_eq!(kept("codex").as_deref(), Some("gpt-6-luna"), "control: Settings' default for its agent");
     }
 

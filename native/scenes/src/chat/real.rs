@@ -2310,8 +2310,7 @@ pub fn group_for_thread(api: &Api, id: i64) -> Option<crate::real::Group> {
 }
 
 /// The sticky model a new thread starts on (after T3 Code's sticky composer model): the default set in Settings, else
-/// the one picked last, while a connected provider still lists it, else the lead Pilot's (the first Pilot whose provider is added), else the first
-/// connected provider's first model.
+/// the one picked last, while a connected provider still lists it, else the first connected provider's first model.
 pub const NEW_MODEL_KEY: &str = "new_thread.model";
 /// The level the kept pick was made at (a level id; empty for none): New starts its box and its picker on both.
 pub const NEW_EFFORT_KEY: &str = "new_thread.effort";
@@ -2320,37 +2319,26 @@ pub fn new_thread_model(api: &Api) -> Option<(String, String)> {
     new_thread_choice(api).map(|(a, m, _)| (a, m))
 }
 
-/// The agent, model and level a new thread starts on.
+/// The agent, model and level a new thread starts on, from the default-model order (`default_model`): the default set
+/// in Settings, then the pick kept in New, each while an added provider lists it, then the first added provider's first
+/// listed model. The kept pick's level goes with the model it was kept for; any other start has none (the box then runs
+/// the model's recommended one).
 fn new_thread_choice(api: &Api) -> Option<(String, String, Option<String>)> {
+    use nova_data::sequence_core::groupchat::{default_model, settings_model, MemberModel, ModelAsk, Pinned};
     let reg = Api::list_models();
     // Only a provider the person added, never one the registry happens to list first. With none
     // added there is no model to start on (`None`): the box says the way on and a send starts nothing.
     let added: Vec<String> = api.accounts_list().unwrap_or_default().into_iter().filter(|p| !p.accounts.is_empty()).map(|p| p.provider).collect();
-    let listed = |a: &str, m: &str| reg.provider(a).filter(|_| added.iter().any(|x| x == a)).and_then(|p| p.models.iter().find(|x| x.id == m));
-    // A level the model still offers, else none (the box then runs the model's recommended one).
-    let level = |a: &str, m: &str, e: Option<String>| e.filter(|e| listed(a, m).is_some_and(|x| x.efforts.contains(e)));
     let kept = ui_read(api, |s| s.kv(NEW_MODEL_KEY).ok().flatten());
-    let kept = kept.and_then(|v| v.split_once('/').map(|(a, m)| (a.to_string(), m.to_string())));
-    let kept_level = || ui_read(api, |s| s.kv(NEW_EFFORT_KEY).ok().flatten());
-    // The default the person set in Settings leads; the kept pick's level goes with it when it is the same model.
-    let set = ui_read(api, |s| s.app_settings(None).ok()).and_then(|a| {
-        let d = &a.values["default_model"];
-        Some((d["provider"].as_str()?.to_string(), d["model"].as_str()?.to_string()))
-    });
-    if let Some((a, m)) = set.filter(|(a, m)| listed(a, m).is_some()) {
-        let e = level(&a, &m, kept_level().filter(|_| kept.as_ref() == Some(&(a.clone(), m.clone()))));
-        return Some((a, m, e));
-    }
-    if let Some((a, m)) = kept.filter(|(a, m)| listed(a, m).is_some()) {
-        let e = level(&a, &m, kept_level());
-        return Some((a, m, e));
-    }
-    let pilot = api.teammates_list(None).unwrap_or_default().into_iter().find_map(|t| t.model.clone().filter(|m| listed(&t.agent, m).is_some()).map(|m| (t.agent.clone(), m, t.effort.clone())));
-    if let Some((a, m, e)) = pilot {
-        let e = level(&a, &m, e);
-        return Some((a, m, e));
-    }
-    added.iter().find_map(|a| reg.provider(a).and_then(|p| p.models.first()).map(|m| (a.clone(), m.id.clone(), None)))
+    let kept = kept.and_then(|v| v.split_once('/').map(|(a, m)| (a.to_string(), MemberModel { model: m.to_string(), effort: None })));
+    let settings = ui_read(api, |s| settings_model(s, None));
+    let ask = ModelAsk { agent: None, pinned: Pinned::None, pilot: None, settings, kept: kept.clone(), added: &added, shown: true };
+    let (a, m) = default_model(&ask, &reg)?;
+    let level = ui_read(api, |s| s.kv(NEW_EFFORT_KEY).ok().flatten());
+    let same = kept.is_some_and(|(ka, km)| ka == a && km.model == m.model);
+    let listed = reg.provider(&a).and_then(|p| p.model(&m.model));
+    let e = level.filter(|e| same && listed.is_some_and(|x| x.efforts.contains(e)));
+    Some((a, m.model, e))
 }
 
 /// A test's person has added a provider, so New has an agent to start on (a program that is only found on the
@@ -2361,7 +2349,7 @@ pub(crate) fn add_test_provider(cx: &gpui::App) {
     api.accounts_add("claude", "Work", nova_data::seq_shell::accounts::NewAccount::CliSignIn).expect("an added provider");
 }
 
-/// The level a new thread on `agent`'s `model` starts at: the kept pick's, or the lead Pilot's.
+/// The level a new thread on `agent`'s `model` starts at: the kept pick's, when that is the model.
 pub fn new_thread_effort(api: &Api, agent: &str, model: &str) -> Option<String> {
     new_thread_choice(api).filter(|(a, m, _)| a == agent && m == model).and_then(|(_, _, e)| e)
 }
