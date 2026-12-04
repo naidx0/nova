@@ -465,7 +465,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `scripts/setup-windows.ps1` | checks a Windows machine, installs what is missing, builds the sidecar and the app |
 | `scripts/sidecar-lib.mjs` | the cargo target directory logic shared by the sidecar script |
 | `scripts/stress-lib.mjs` | pure helpers of the stress harness: statistics, tables, long-chat generator, budgets |
-| `scripts/test-switch-check.mjs` | release only: fails when a packed binary carries seq-vault's test switch (its marker string, read from `crates/seq-vault/src/test_switch.rs`) |
+| `scripts/test-switch-check.mjs` | release only: fails when a packed binary carries a debug-only switch, seq-vault's test switch or seq-peer's `local-relay-ca` (each marker string read from its own source) |
 | `scripts/test-install-node.sh` | proves install-node.sh in Docker: builds the static seq-node, serves it as a release would, installs and runs it on Alpine, Debian, Ubuntu and Fedora, and checks each refusal (bad checksum, unknown CPU, no downloader, no terminal) |
 | `scripts/tool-usage.mjs` | which tools Pilots call, from the store and run logs, split into chat and coding threads; read-only |
 | `scripts/touched.mjs` | plans which checks a set of changed paths needs (the rules of verify touched) |
