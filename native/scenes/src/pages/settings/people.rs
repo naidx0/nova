@@ -161,6 +161,7 @@ fn ws_ask_el(i: usize, a: &WsAsk, cx: &App) -> AnyElement {
         _ => WS_SHARED_NOTICE.into(),
     };
     let ask = ws_sentence("pending", &a.friend, &a.workspace, &a.role);
+    let line_sel = format!("{sel}-line");
     let pill = |end: &str, text: &'static str, main: bool, yes: Option<bool>| {
         let (id, invite) = (format!("{sel}-{end}"), a.id.clone());
         let b = Button::decision(gpui::ElementId::Name(id.clone().into()), text, main).in_list().on_click(move |_, _, cx| ws_answer(&invite, yes, cx));
@@ -176,7 +177,7 @@ fn ws_ask_el(i: usize, a: &WsAsk, cx: &App) -> AnyElement {
         _ => Vec::new(),
     };
     let stacked = super::card_w(super::Sub::People) < STACK_BELOW;
-    let strip = div().flex().items_center().gap(u(sp_5)).flex_none().children(pills);
+    let strip = (!pills.is_empty()).then(|| div().flex().items_center().gap(u(sp_5)).flex_none().children(pills));
     let text = div()
         .flex_1()
         .min_w_0()
@@ -184,8 +185,8 @@ fn ws_ask_el(i: usize, a: &WsAsk, cx: &App) -> AnyElement {
         .flex_col()
         .gap(u(nova_kit::controls::card::DETAIL_GAP))
         .child(label(ask, Role::BODY, t.text1).whitespace_normal())
-        .child(label(line, super::ui::ROW_DETAIL, t.text2).whitespace_normal());
-    let (text, right) = if stacked { (text.child(div().pt(u(sp_4)).child(strip)), None) } else { (text, Some(strip)) };
+        .child(label(line, super::ui::ROW_DETAIL, t.text2).whitespace_normal().debug_selector(move || line_sel));
+    let (text, right) = if stacked { (text.children(strip.map(|p| div().pt(u(sp_4)).child(p))), None) } else { (text, strip) };
     div()
         .debug_selector(move || sel)
         .min_h(u(NEEDS_H))
@@ -1705,6 +1706,8 @@ mod tests {
         let yes = vcx.debug_bounds("ws-0-yes").expect("Accept drawn");
         assert!(row.right() <= needs.right() && yes.right() <= needs.right(), "{row:?} and {yes:?} inside {needs:?}");
         assert!(yes.top() > vcx.debug_bounds("ws-0-lead").unwrap().bottom(), "the pills sit under the words at 720 px");
+        let (joining, line) = (vcx.debug_bounds("ws-1").unwrap(), vcx.debug_bounds("ws-1-line").unwrap());
+        assert!(joining.bottom() - line.bottom() <= gpui::px(sp_6 + 1.), "nothing to press, so no empty strip under the words: {line:?} in {joining:?}");
 
         vcx.simulate_click(yes.center(), gpui::Modifiers::none());
         vcx.run_until_parked();
