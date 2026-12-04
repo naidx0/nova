@@ -27,26 +27,40 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { namesPerson } from "./pr-shape.mjs";
-import { pushRevs } from "./push-refs.mjs";
+import { pushPlan } from "./push-refs.mjs";
 
 // What seq-guards' no_person never reads, read from the guard: its own file (it plants names for its controls), its
 // baseline, its skipped folders (vendored code among them) and its binary extensions.
 const GUARD_SRC = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "crates", "seq-guards", "tests", "no_person.rs"), "utf8");
-const guardConst = (name) => new RegExp(`const ${name}: [^=]+= ([^;]+);`).exec(GUARD_SRC)[1];
-const guardStrings = (name) => [...guardConst(name).matchAll(/"([^"]+)"/g)].map((m) => m[1]);
-const [SELF, BASELINE] = ["SELF", "BASELINE"].map((c) => guardStrings(c)[0]);
-const SKIP_DIRS = guardStrings("SKIP_DIRS"), BINARY = guardStrings("BINARY");
-/** Whether no_person leaves `file` (repo-relative) unread. */
+/** A `const NAME: [&str; N] = [...]` (or `: &str = "..."`) of a Rust source, as its strings. Comments are dropped first,
+ *  and an array whose string count is not its declared length throws: a shape this does not expect is not guessed at. */
+export function guardStrings(src, name) {
+  const m = new RegExp(`const ${name}: (\\[&str; (\\d+)\\]|&str) = ([^;]+);`).exec(src);
+  if (!m) throw new Error(`no_person.rs has no const ${name} of the shape this reads`);
+  const strings = [...m[3].replace(/\/\/[^\n]*/g, "").matchAll(/"([^"\\]+)"/g)].map((x) => x[1]);
+  if (strings.length !== (m[2] ? Number(m[2]) : 1)) throw new Error(`no_person.rs's ${name} holds ${strings.length} strings, not ${m[2] ?? 1}`);
+  return strings;
+}
+const [SELF, BASELINE] = ["SELF", "BASELINE"].map((c) => guardStrings(GUARD_SRC, c)[0]);
+const SKIP_DIRS = guardStrings(GUARD_SRC, "SKIP_DIRS"), BINARY = guardStrings(GUARD_SRC, "BINARY");
+/** Whether no_person leaves `file` (repo-relative) unread. Only the name rules follow it: keys are read everywhere. */
 export const unread = (file) => file === SELF || file === BASELINE || file.split("/").slice(0, -1).some((d) => SKIP_DIRS.includes(d)) || BINARY.includes(path.extname(file).slice(1).toLowerCase());
 
 const SECRETS = [
   ["AWS access key", /\bAKIA[0-9A-Z]{16}\b/],
   ["Anthropic key", /\bsk-ant-[A-Za-z0-9_-]{20,}/],
   ["OpenAI-style key", /\bsk-(?:proj-)?[A-Za-z0-9]{32,}\b/],
+  ["OpenAI project or service key", /\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{40,}/],
+  ["OpenRouter key", /\bsk-or-v1-[0-9a-f]{64}\b/],
   ["GitHub token", /\bgh[pousr]_[A-Za-z0-9]{36,}\b/],
+  ["GitHub fine-grained token", /\bgithub_pat_[A-Za-z0-9_]{50,}/],
+  ["GitLab token", /\bglpat-[A-Za-z0-9_-]{20,}/],
+  ["Hugging Face token", /\bhf_[A-Za-z0-9]{34,}\b/],
+  ["npm token", /\bnpm_[A-Za-z0-9]{36}\b/],
+  ["Stripe live key", /\b(?:sk|rk)_live_[A-Za-z0-9]{24,}\b/],
   ["Slack token", /\bxox[abprs]-[A-Za-z0-9-]{10,}/],
   ["Google API key", /\bAIza[0-9A-Za-z_-]{35}\b/],
-  ["private key block", /-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY( BLOCK)?-----/],
+  ["private key block", /-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP |ENCRYPTED )?PRIVATE KEY( BLOCK)?-----/],
 ];
 // A home path starts a path (not `pages/home/mod.rs`), names an account (not `home/.local`) and is not a placeholder or a
 // test fixture's made-up account (devuser and pcuser are what scripts/public-tree.mjs writes for the owner's).
@@ -74,7 +88,9 @@ const FAKE_WORD = /abcdefgh|ABCDEFGH|FAKE|EXAMPLE|MARKER|TOKEN|0000|1234|xxxx|XX
 /** A key-shaped match is a fixture when it reads as made up: a known fake word, or few distinct characters. */
 const isFakeKey = (k) => FAKE_WORD.test(k) || new Set(k.slice(8)).size < 12;
 /** A PEM header is real only when a base64 body line of 40 or more characters follows it. */
-const isFakePem = (lines, i) => !/^[A-Za-z0-9+/=]{40,}$/.test((lines[i + 1] ?? "").trim());
+/** On the line itself, a body after an escaped newline (a key in a JSON string) is real too, and so is an encrypted
+ *  block's Proc-Type line. */
+const isFakePem = (lines, i) => !/PRIVATE KEY( BLOCK)?-----(?:\\r)?\\n[A-Za-z0-9+/=]{40,}/.test(lines[i]) && !/^([A-Za-z0-9+/=]{40,}|Proc-Type:.*)$/.test((lines[i + 1] ?? "").trim());
 
 /** Audits the files git tracks in `repo`; null when it is not a git repository. */
 export function audit(repo) {
@@ -112,35 +128,52 @@ return { files: files.length, ...found };
 const keysIn = (lines, i) => SECRETS.flatMap(([kind, re]) => [...lines[i].matchAll(new RegExp(re.source, "g"))]
   .filter((m) => !(kind === "private key block" ? isFakePem(lines, i) : isFakeKey(m[0]))).map((m) => ({ kind, key: m[0] })));
 
-/** What the commits `revs` names (rev-list arguments) would make public that must not be: one sentence per finding. */
-export function exposed(repo, revs) {
-  const git = (args) => {
-    const r = spawnSync("git", ["-C", repo, "-c", "core.quotePath=false", ...args], { encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true });
-    if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.trim()}`);
+/** What a push (`plan`, from scripts/push-refs.mjs) would make public that must not be: one sentence per finding. A
+ *  finding names the commit or tag, the file and the line, and never what the line holds. */
+export function exposed(repo, plan) {
+  const git = (args, input) => {
+    const r = spawnSync("git", ["-C", repo, "-c", "core.quotePath=false", ...args], { encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true, input });
+    if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${(r.stderr ?? "").trim()}`);
     return r.stdout;
   };
-  // A key a remote's main already holds (a test fixture the shapes take for real) is public already: not new.
-  const mains = git(["for-each-ref", "--format=%(objectname)", "refs/remotes/*/main"]).split("\n").filter(Boolean);
-  const known = (key) => mains.length > 0 && spawnSync("git", ["-C", repo, "grep", "-q", "-F", "-e", key, ...mains], { windowsHide: true }).status === 0;
+  // A key the pushed remote already holds (a test fixture the shapes take for real) is public already: not new. The key
+  // goes to git on stdin, never on a command line.
+  const known = (key) => plan.held.length > 0 && spawnSync("git", ["-C", repo, "grep", "-q", "-F", "-f", "-", ...plan.held], { input: `${key}\n`, windowsHide: true }).status === 0;
   const out = [];
-  for (const sha of git(["rev-list", ...revs]).split("\n").filter(Boolean)) {
-    const at = sha.slice(0, 8);
-    const check = (lines, where) => lines.forEach((l, i) => {
-      for (const { kind } of keysIn(lines, i).filter((k) => !known(k.key))) out.push(`${kind} in ${where}`);
-      // A line with any key shape in it is never printed.
-      if (namesPerson(l)) out.push(`a real name in ${where}${SECRETS.some(([, re]) => re.test(l)) ? "" : `: "${l.trim().slice(0, 80)}"`}`);
+  /** `lines` are [{ n, text }]; names are read unless the file is one no_person leaves unread. */
+  const check = (lines, where, names = true) => {
+    const texts = lines.map((l) => l.text);
+    lines.forEach(({ n, text }, i) => {
+      for (const { kind } of keysIn(texts, i).filter((k) => !known(k.key))) out.push(`${kind} in ${where}, line ${n}`);
+      if (names && namesPerson(text)) out.push(`a real name in ${where}, line ${n}`);
     });
-    check(git(["show", "-s", "--format=%B", sha]).split("\n"), `the message of commit ${at}`);
-    // One prefix whatever the user's diff settings; a merge shows what its resolution added.
-    const diff = git(["show", "--format=", "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--diff-merges=remerge", "--src-prefix=a/", "--dst-prefix=b/", sha]);
+  };
+  const numbered = (text) => text.split("\n").map((t, i) => ({ n: i + 1, text: t }));
+  for (const tag of plan.tags) check(numbered(git(["cat-file", "tag", tag]).split("\n\n").slice(1).join("\n\n")), `the message of tag ${tag.slice(0, 8)}`);
+  for (const line of git(["rev-list", "--parents", ...plan.revs]).split("\n").filter(Boolean)) {
+    const [sha, ...parents] = line.split(" ");
+    const at = sha.slice(0, 8);
+    // remerge shows a merge against two parents only: a merge of more is not read, so it is refused.
+    if (parents.length > 2) throw new Error(`commit ${at} merges ${parents.length} branches at once, which this does not read: merge them one at a time`);
+    check(numbered(git(["show", "-s", "--format=%B", sha])), `the message of commit ${at}`);
+    // One prefix whatever the user's diff settings; a binary file or attribute read as text; a merge shows what its
+    // resolution added.
+    const diff = git(["show", "--format=", "-p", "-U0", "--text", "--no-color", "--no-ext-diff", "--no-textconv", "--diff-merges=remerge", "--src-prefix=a/", "--dst-prefix=b/", sha]);
     for (const file of diff.split(/^diff --git /m).slice(1)) {
-      const [head, ...hunks] = file.split(/^@@.*$/m);
-      const added = hunks.join("\n").split("\n").filter((l) => l.startsWith("+")).map((l) => l.slice(1));
+      const [head] = file.split(/^@@/m);
+      const added = [];
+      let n = 0;
+      for (const l of file.slice(head.length).split("\n")) {
+        const h = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(l);
+        if (h) n = Number(h[1]);
+        else if (l.startsWith("+")) added.push({ n: n++, text: l.slice(1) });
+      }
       if (!added.length) continue;
-      const name = /^\+\+\+ b\/(.*)$/m.exec(head)?.[1];
+      // git ends a name holding a space with a tab on this line.
+      const name = /^\+\+\+ b\/(.*?)\t?$/m.exec(head)?.[1];
       // Fail closed: added lines whose file the diff does not name (a quoted name) are not passed unread.
       if (!name) throw new Error(`commit ${at}: added lines in a file the diff does not name`);
-      if (!unread(name)) check(added, `${name}, commit ${at}`);
+      check(added, `${name}, commit ${at}`, !unread(name));
     }
   }
   return out;
@@ -151,10 +184,12 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
   const repo = path.resolve(args.includes("--repo") ? args[args.indexOf("--repo") + 1] : process.cwd());
   const asJson = args.includes("--json");
   if (args.includes("--commits") || args.includes("--push")) {
-    const revs = args.includes("--push") ? pushRevs() : [`${args[args.indexOf("--commits") + 1]}..HEAD`];
-    if (!revs) { console.log("public: the push adds no commit"); process.exit(0); }
     let found;
-    try { found = exposed(repo, revs); } catch (e) { console.error(`public: could not read the pushed commits, so the push is refused: ${e.message}`); process.exit(1); }
+    try {
+      const plan = args.includes("--push") ? pushPlan({ cwd: repo }) : { revs: [`${args[args.indexOf("--commits") + 1]}..HEAD`], tags: [], held: [] };
+      if (!plan) { console.log("public: the push adds no commit"); process.exit(0); }
+      found = exposed(repo, plan);
+    } catch (e) { console.error(`public: could not read the pushed commits, so the push is refused: ${e.message}`); process.exit(1); }
     for (const f of found) console.error(`public: ${f}`);
     console.log(found.length ? "public: these would go public with the push; rewrite the commits before pushing" : "public: no key or real name in the pushed commits");
     process.exit(found.length ? 1 : 0);

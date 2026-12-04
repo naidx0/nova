@@ -1779,18 +1779,21 @@ test("pre-push runs only the authorship and public checks: nothing that compiles
   assert.notDeepEqual(prePushProblems(lint + pkl.replace(/(\["public"\] = )\w+/, "$1lint")), []);
   assert.notDeepEqual(prePushProblems(pkl.replace(/(\["pre-push"\] \{)/, '$1\n    steps { ["t"] { check = "cargo nextest run --workspace" } }')), []);
   assert.notDeepEqual(prePushProblems(pkl.replace('check = "node scripts/public-audit.mjs --push"', 'check = "echo ok"')), [], "the public step runs the scan");
-  // The hook setup-dev installs over hk's runs hk's steps straight away, after saving the pushed refs for them.
+  // The hook setup-dev installs over hk's runs hk's steps straight away, after saving the pushed refs and the remote's
+  // name for them. Its only early exit is HK=0's, which says so: an exit before hk is how the old copy let pushes through.
   const hookProblems = (text) => [
     ...(HEAVY.test(text) || /slot/.test(text) ? ["the hook builds, tests or queues"] : []),
-    ...(/\nNOVA_PUSH_REFS="[^\n]*"; export NOVA_PUSH_REFS\ncat > "\$NOVA_PUSH_REFS"\nexec hk run pre-push --from-hook "\$@" < "\$NOVA_PUSH_REFS"\n$/.test(text) ? [] : ["the hook does not end by saving the refs and running hk on them"]),
+    ...(/\nNOVA_PUSH_REMOTE="\$1"; export NOVA_PUSH_REMOTE\nNOVA_PUSH_REFS="\$\(mktemp [^\n]*\)"; export NOVA_PUSH_REFS\ncat > "\$NOVA_PUSH_REFS"\nhk run pre-push --from-hook "\$@" < "\$NOVA_PUSH_REFS"\nstatus=\$\?\nrm -f "\$NOVA_PUSH_REFS"\nexit \$status\n$/.test(text) ? [] : ["the hook does not end by saving the refs and running hk on them"]),
+    ...(text.match(/\bexit\b/g)?.length === 2 && /then echo "[^"]*neither the authorship nor the public check ran" >&2; exit 0; fi/.test(text) ? [] : ["the hook may exit before hk"]),
   ];
   const hookFile = fs.readFileSync(path.join(root, "scripts", "hooks", "pre-push"), "utf8");
   assert.deepEqual(hookProblems(hookFile), []);
-  for (const line of ["cargo clippy --workspace -- -D warnings", "cargo nextest run --workspace", 'node "$main/scripts/verify.mjs" slot -- true']) {
-    assert.notDeepEqual(hookProblems(hookFile.replace("exec hk run", `${line}\nexec hk run`)), [], `${line} in the hook turns it red`);
+  for (const line of ["cargo clippy --workspace -- -D warnings", "cargo nextest run --workspace", 'node "$main/scripts/verify.mjs" slot -- true', '[ "$(git rev-list --count origin/main..HEAD)" = 0 ] && exit 0']) {
+    assert.notDeepEqual(hookProblems(hookFile.replace("NOVA_PUSH_REMOTE=", `${line}\nNOVA_PUSH_REMOTE=`)), [], `${line} in the hook turns it red`);
   }
   // A hook installed before this one (a copy in .git/hooks) runs hk straight away only while the worktree's verify.mjs
-  // holds this word, and through the main checkout's gate queue otherwise: keep it until every clone has re-run setup.
+  // holds this word, and through the main checkout's gate queue otherwise. The steps refuse under such a copy (it gives
+  // them one ref) and name the reinstall, so the word only keeps that refusal quick.
   assert.match(fs.readFileSync(path.join(root, "scripts", "verify.mjs"), "utf8"), /takeGateSlot/);
 });
 

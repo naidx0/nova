@@ -20,7 +20,9 @@ sh scripts/setup-dev.sh        # macOS and Linux; Windows: scripts/setup-windows
 
 It makes a project-local Python venv for the script tests, builds `seqd` once and installs the git hooks (`hk.pkl`):
 before a commit, the staged Rust's format; before a push, about a second: the commits' authorship and no key or real
-name in them. The builds and tests run on GitHub (below), not in the hook.
+name in them, in every ref the push carries (it needs git 2.36 or newer, and refuses on an older one). The builds and
+tests run on GitHub (below), not in the hook. A clone set up before the push hook carried its refs must install it
+again: `sh scripts/setup-dev.sh`, or `cp scripts/hooks/pre-push "$(git rev-parse --git-common-dir)/hooks/pre-push"`.
 Build and run commands are in `README.md`. You need Rust through rustup (stable, 1.90 or newer), Node 20 or newer and
 Python 3.10 or newer. On Windows the setup script installs them; keep the checkout out of OneDrive, whose sync locks
 `target`.

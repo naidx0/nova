@@ -1,16 +1,35 @@
-// What a push makes public: the commits its refs add that no remote-tracking ref already holds. The pre-push steps
-// (hk.pkl: authorship, public) read it. scripts/hooks/pre-push saves the ref lines git hands the hook and names the file
-// in NOVA_PUSH_REFS; hk reserves the hook's stdin and passes on only the first ref (HK_TO_REF), which is what a hook
-// installed before that file existed gives. Run by hand: HEAD.
+// What a push makes public: the commits its refs add that the remote it goes to does not hold yet. The pre-push steps
+// (hk.pkl: authorship, public) read it. scripts/hooks/pre-push saves the ref lines git hands the hook in a file named by
+// NOVA_PUSH_REFS, and the remote's name (the hook's $1) in NOVA_PUSH_REMOTE: hk keeps the hook's stdin and passes on
+// only the first ref (HK_TO_REF). A step run from an older hook copy, which gives HK_TO_REF alone, refuses: it cannot
+// see every ref. Run by hand, outside a hook: HEAD, against origin.
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 
 const ZERO = /^0+$/;
+export const REINSTALL = 'cp scripts/hooks/pre-push "$(git rev-parse --git-common-dir)/hooks/pre-push"';
 
-/** The rev-list arguments for the commits a push adds, or null when it adds none (only deletes). */
-export function pushRevs(env = process.env, read = (f) => fs.readFileSync(f, "utf8")) {
-  // A ref line is "<local ref> <local sha> <remote ref> <remote sha>"; a delete has a local sha of zeros.
-  const tips = env.NOVA_PUSH_REFS ? read(env.NOVA_PUSH_REFS).split(/\r?\n/).filter(Boolean).map((l) => l.split(" ")[1] ?? l) : [env.HK_TO_REF || "HEAD"];
-  const adds = tips.filter((t) => !ZERO.test(t));
-  // `--not --remotes`: a commit any remote already holds is public already, so a later push never rescans it.
-  return adds.length ? [...adds, "--not", "--remotes"] : null;
+/** The push as { revs, tags, held }: rev-list arguments for the commits it adds, the tag objects it pushes, and the
+ *  commits the remote is known to hold (its default branch and each ref's old value), whose trees are already public.
+ *  null when it adds nothing (only deletes). Throws when the steps run from a hook that gives only the first ref. */
+export function pushPlan({ env = process.env, cwd = process.cwd(), read = (f) => fs.readFileSync(f, "utf8") } = {}) {
+  const git = (...args) => spawnSync("git", args, { cwd, encoding: "utf8", windowsHide: true });
+  const has = (sha) => git("cat-file", "-e", `${sha}^{commit}`).status === 0;
+  if (!env.NOVA_PUSH_REFS && env.HK_TO_REF) {
+    throw new Error(`this clone's pre-push hook is an older copy that hands the steps only the first pushed ref (and skips a push from a checkout with nothing beyond origin/main): install the current one, then push again: ${REINSTALL}`);
+  }
+  const lines = env.NOVA_PUSH_REFS
+    ? read(env.NOVA_PUSH_REFS).split(/\r?\n/).filter(Boolean).map((l) => l.split(" "))
+    : [["HEAD", git("rev-parse", "HEAD").stdout.trim(), "", ""]];
+  for (const l of lines) if (l.length !== 4 || !/^[0-9a-f]{40,64}$/.test(l[1]) || (l[3] && !/^[0-9a-f]{40,64}$/.test(l[3]))) throw new Error(`a pushed ref line git did not write: ${l.join(" ")}`);
+  const tips = lines.map((l) => l[1]).filter((s) => !ZERO.test(s));
+  if (!tips.length) return null;
+  // Only what the pushed remote holds is public: its tracking refs when it is a named remote (a push by URL has none),
+  // and each ref's old value on it. Another remote (a private mirror) proves nothing.
+  const remote = env.NOVA_PUSH_REMOTE ?? (env.NOVA_PUSH_REFS ? "" : "origin");
+  const named = remote !== "" && git("remote").stdout.split("\n").includes(remote);
+  const old = lines.map((l) => l[3]).filter((s) => s && !ZERO.test(s) && has(s));
+  const main = named ? ["HEAD", "main"].map((b) => git("rev-parse", "-q", "--verify", `refs/remotes/${remote}/${b}^{commit}`).stdout.trim()).find(Boolean) : "";
+  const tags = tips.filter((s) => git("cat-file", "-t", s).stdout.trim() === "tag");
+  return { revs: [...tips, "--not", ...(named ? [`--remotes=${remote}`] : []), ...old], tags, held: [...new Set([...(main ? [main] : []), ...old])] };
 }

@@ -2610,7 +2610,7 @@ async function trainMain(rest) {
       const p = spawnSync("git", ["push", "origin", b], { cwd: ROOT, stdio: "inherit", windowsHide: true });
       if (p.status !== 0) { console.log(`train: push of ${b} failed (exit ${p.status}); stopped`); return 1; }
     }
-  } else if (res.green.length) console.log(`train: covered; push each with \`git push origin <branch>\` (its hook reuses this train) or rerun with --push`);
+  } else if (res.green.length) console.log(`train: covered; push each with \`git push origin <branch>\` (its pre-push hook runs no tests) or rerun with --push`);
   const code = res.red.length || res.conflicts.length ? 1 : 0;
   console.log(`verify exit code: ${code} (${code ? "FAIL" : "PASS"})`);
   return code;

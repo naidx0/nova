@@ -12,7 +12,7 @@
 #   windows    the native app: build the app and the tests (Windows)
 #   secrets    the secret scan (gitleaks)
 # Nova ships on macOS and Windows; the Linux app is built and tested by hand (linux-app.yml), not on pull requests.
-# Only main saves a cache; a pull request restores main's. caches.yml keeps main to one target dir per family.
+# Only main saves a cache; a pull request restores main's. caches.yml keeps main to one entry per target dir or registry family.
 # Fake binaries only (tests/fixtures): no real CLI, account or network in tests. Actions are pinned to a commit.
 name: ci
 
