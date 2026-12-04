@@ -37,6 +37,30 @@ impl WorkspaceAccess {
             allow: vec![],
         }
     }
+
+    /// What a run held by both `self` and `other` is held to: the narrower mode, every kind either asks before, and an
+    /// Allow only for a kind neither holds back (each allows it, or leaves the mode as it is).
+    pub fn and(&self, other: &WorkspaceAccess) -> WorkspaceAccess {
+        let free = |a: &WorkspaceAccess, w: &String| {
+            a.allow.contains(w) || a.cap.is_none_or(|c| c == Mode::Skip)
+        };
+        let mut ask = self.ask.clone();
+        ask.extend(other.ask.iter().filter(|w| !self.ask.contains(w)).cloned());
+        let mut allow: Vec<String> = vec![];
+        for w in self.allow.iter().chain(&other.allow) {
+            if free(self, w) && free(other, w) && !ask.contains(w) && !allow.contains(w) {
+                allow.push(w.clone());
+            }
+        }
+        WorkspaceAccess {
+            cap: match (self.cap, other.cap) {
+                (Some(a), b) => Some(effective_mode(a, b)),
+                (None, b) => b,
+            },
+            ask,
+            allow,
+        }
+    }
 }
 
 /// The mode a run that starts in `mode` is judged in under `access`: never wider than either.
@@ -63,35 +87,57 @@ pub fn valid(v: &Value) -> bool {
     })
 }
 
+/// What a start says when a thread's workspace or its admins' policy cannot be read: nothing starts there.
+pub const UNREADABLE: &str = "This chat's workspace could not be read, so nothing started. Someone who manages the workspace can set its limits again in Settings, Workspaces.";
+
+/// Thread `thread_id`'s workspace and its admins' policy, the one read every run start makes: `Ok(None)` for a thread
+/// in no workspace, `Err` when either cannot be read.
+fn read(store: &Store, thread_id: i64) -> Result<Option<(String, Option<WorkspacePolicy>)>, ()> {
+    let Some(ws) = store.thread_workspace(thread_id).map_err(drop)? else {
+        return Ok(None);
+    };
+    let policy = store.workspace_policy(&ws).map_err(drop)?;
+    Ok(Some((ws, policy)))
+}
+
+/// The admins' policy over thread `thread_id`'s runs, `None` when it is in no workspace or they set none. A workspace or
+/// a policy that cannot be read is the narrowest policy ([`WorkspacePolicy::closed`]).
+pub fn thread_policy(store: &Store, thread_id: i64) -> Option<WorkspacePolicy> {
+    match read(store, thread_id) {
+        Ok(found) => found.and_then(|(_, p)| p),
+        Err(()) => Some(WorkspacePolicy::closed()),
+    }
+}
+
+/// Why `agent` may not start a run of thread `thread_id`, asked before anything is stored or spawned: the workspace's
+/// admins bar it ([`WorkspacePolicy::agent_denial`]), or the workspace or its policy cannot be read ([`UNREADABLE`]).
+pub fn agent_barred(store: &Store, thread_id: i64, agent: &str) -> Option<String> {
+    match read(store, thread_id) {
+        Ok(found) => found.and_then(|(_, p)| p)?.agent_denial(agent),
+        Err(()) => Some(UNREADABLE.into()),
+    }
+}
+
 /// Pin thread `thread_id`'s workspace to run `run_id`, after the run's mode is set: its admins' policy (the ceiling
 /// and the connector gates, [`ApprovalHub::set_run_workspace_policy`]) and its own access
 /// ([`ApprovalHub::set_run_workspace_access`]). The one place a run start does either (`seq-guards` checks), so no start
 /// keeps one and drops the other. Returns the policy. A thread in no workspace pins nothing; a workspace or a policy
-/// that cannot be read holds the run closed ([`WorkspaceAccess::closed`]).
+/// that cannot be read holds the run closed ([`WorkspacePolicy::closed`], [`WorkspaceAccess::closed`]).
 pub fn pin_workspace(
     hub: &ApprovalHub,
     store: &Store,
     thread_id: i64,
     run_id: &str,
 ) -> Option<WorkspacePolicy> {
-    let ws = match store.thread_workspace(thread_id) {
-        Ok(ws) => ws?,
-        Err(_) => {
-            hub.set_run_workspace_access(run_id, &WorkspaceAccess::closed());
-            return None;
-        }
-    };
-    let policy = match store.workspace_policy(&ws) {
-        Ok(p) => p,
-        Err(_) => {
-            hub.set_run_workspace_access(run_id, &WorkspaceAccess::closed());
-            return None;
-        }
+    let (policy, access) = match read(store, thread_id) {
+        Ok(None) => return None,
+        Ok(Some((ws, policy))) => (policy, store.workspace_access(&ws)),
+        Err(()) => (Some(WorkspacePolicy::closed()), WorkspaceAccess::closed()),
     };
     if let Some(p) = &policy {
         hub.set_run_workspace_policy(run_id, p);
     }
-    hub.set_run_workspace_access(run_id, &store.workspace_access(&ws));
+    hub.set_run_workspace_access(run_id, &access);
     policy
 }
 
@@ -250,6 +296,126 @@ mod tests {
             Mode::Skip,
             "control: a thread in no workspace"
         );
+    }
+
+    /// A start in a workspace whose policy cannot be read is refused for any agent, with one sentence that says who can
+    /// mend it: a row that does not parse and a mode word this build does not know alike. A row with a field this
+    /// build does not know keeps the rest: its listed agent starts and another is barred. Control: a thread in no
+    /// workspace starts any agent.
+    #[test]
+    fn a_start_is_refused_while_the_policy_cannot_be_read() {
+        let s = Store::memory_db().unwrap();
+        let ws = s.create_workspace("Studio", "me").unwrap().id;
+        let t = s.create_thread("Tidy up", "claude", None).unwrap();
+        s.set_thread_workspace(t, &ws).unwrap();
+        let home = s.create_thread("Home", "claude", None).unwrap();
+        let row = |policy: &str| {
+            s.conn
+                .execute(
+                    "INSERT OR REPLACE INTO workspace_policies(workspace, policy, updated_at) VALUES(?1, ?2, 0)",
+                    [&ws, policy],
+                )
+                .unwrap();
+        };
+        for bad in ["{not json", r#"{"highest_mode":"turbo"}"#] {
+            row(bad);
+            for agent in ["claude", "codex"] {
+                assert_eq!(
+                    agent_barred(&s, t, agent).as_deref(),
+                    Some(UNREADABLE),
+                    "{bad}"
+                );
+                assert_eq!(agent_barred(&s, home, agent), None, "control: {agent}");
+            }
+            assert_eq!(
+                thread_policy(&s, t),
+                Some(WorkspacePolicy::closed()),
+                "{bad}"
+            );
+        }
+        row(r#"{"highest_mode":"auto","allowed_agents":["claude"],"from_a_newer_build":1}"#);
+        assert_eq!(agent_barred(&s, t, "claude"), None, "the valid half stays");
+        assert!(agent_barred(&s, t, "codex").is_some_and(|w| w != UNREADABLE));
+        assert_eq!(
+            thread_policy(&s, t).map(|p| p.highest_mode),
+            Some(Mode::Auto)
+        );
+        assert_eq!(crate::refusal::check(UNREADABLE), Ok(()));
+    }
+
+    /// A thread whose workspace is NULL is in no workspace, not one that cannot be read: it starts any agent and pins
+    /// nothing. Control: a thread row that cannot be found reads the same.
+    #[test]
+    fn a_thread_with_no_workspace_is_in_none_not_unreadable() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("Tidy up", "claude", None).unwrap();
+        s.conn
+            .execute("UPDATE threads SET workspace=NULL WHERE id=?1", [t])
+            .unwrap();
+        for thread in [t, 9999] {
+            assert!(s.thread_workspace(thread).unwrap().is_none(), "{thread}");
+            assert_eq!(agent_barred(&s, thread, "claude"), None);
+            let (hub, _rx) = ApprovalHub::new(Mode::Skip);
+            hub.set_run_mode("r", Mode::Skip);
+            assert_eq!(pin_workspace(&hub, &s, thread, "r"), None);
+            assert_eq!(hub.run_mode("r"), Mode::Skip, "{thread}");
+        }
+    }
+
+    /// Two workspaces hold a run together: the narrower mode, every Ask of either, and an Allow only where neither holds
+    /// that kind back; their admins' lists keep only what both allow. Either order gives the same.
+    #[test]
+    fn two_workspaces_hold_a_run_by_the_narrower_of_each() {
+        let words = |w: &[&str]| w.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        let sorted = |mut a: WorkspaceAccess| {
+            a.ask.sort();
+            a.allow.sort();
+            a
+        };
+        let auto = |ask: &[&str], allow: &[&str]| WorkspaceAccess {
+            cap: Some(Mode::Auto),
+            ask: words(ask),
+            allow: words(allow),
+        };
+        let studio = auto(&["delete"], &["install", "publish"]);
+        let closed = WorkspaceAccess::closed();
+        for (a, b, want) in [
+            (&WorkspaceAccess::default(), &studio, studio.clone()),
+            (
+                &auto(&[], &["install"]),
+                &studio,
+                auto(&["delete"], &["install"]),
+            ),
+            (
+                &auto(&["install"], &[]),
+                &studio,
+                auto(&["delete", "install"], &[]),
+            ),
+            (&closed, &studio, closed.clone()),
+        ] {
+            assert_eq!(sorted(a.and(b)), sorted(want.clone()), "{a:?} and {b:?}");
+            assert_eq!(sorted(b.and(a)), sorted(want), "{b:?} and {a:?}");
+        }
+        let list = |n: &[&str]| Some(words(n));
+        let one = WorkspacePolicy {
+            allowed_agents: list(&["claude", "codex"]),
+            allowed_connectors: list(&["c-notes"]),
+            ..Default::default()
+        };
+        let two = WorkspacePolicy {
+            highest_mode: Mode::Auto,
+            allowed_agents: list(&["Codex"]),
+            ..Default::default()
+        };
+        let both = WorkspacePolicy {
+            highest_mode: Mode::Auto,
+            allowed_agents: list(&["codex"]),
+            allowed_connectors: list(&["c-notes"]),
+            allowed_plugins: None,
+        };
+        assert_eq!(one.and(&two), both);
+        assert_eq!(two.and(&one).highest_mode, Mode::Auto);
+        assert_eq!(two.and(&one).allowed_connectors, list(&["c-notes"]));
     }
 
     /// A known kind with an answer this build does not know (a newer build's word) asks: it never falls back to the mode.
@@ -458,6 +624,40 @@ mod tests {
                 ran(&hub, &mut rx, "home").await,
                 "control: a workspace with no rule runs it"
             );
+        }
+
+        /// A pin only narrows: a run that inherited a workspace on Auto with "Deletes: Ask" and a connector list stays
+        /// held so when a workspace with no mode, rules or policy is pinned over it (as a start pins its own thread's over
+        /// what it inherited). Control: a run with no pin before takes that workspace as it is.
+        #[tokio::test]
+        async fn a_pin_never_leaves_a_run_less_held_than_it_was() {
+            let (hub, mut rx) = ApprovalHub::new(Mode::Skip);
+            let studio = WorkspaceAccess {
+                cap: Some(Mode::Auto),
+                ask: vec!["delete".into()],
+                ..Default::default()
+            };
+            let policy = WorkspacePolicy {
+                allowed_connectors: Some(vec!["c-notes".into()]),
+                ..Default::default()
+            };
+            let mail = json!({ "connector": "c-mail" });
+            hub.set_run_mode("lead", Mode::Skip);
+            hub.set_run_workspace_policy("lead", &policy);
+            hub.set_run_workspace_access("lead", &studio);
+            hub.inherit_run("lead", "child");
+            hub.set_run_mode("fresh", Mode::Skip);
+            for (run, held) in [("child", true), ("fresh", false)] {
+                hub.set_run_workspace_policy(run, &WorkspacePolicy::default());
+                hub.set_run_workspace_access(run, &WorkspaceAccess::default());
+                let want = if held { Mode::Auto } else { Mode::Skip };
+                assert_eq!(hub.run_mode(run), want, "{run}");
+                let barred = hub
+                    .workspace_tool_denial(run, crate::connectors::APPROVAL_TOOL, &mail)
+                    .is_some();
+                assert_eq!(barred, held, "{run}: the connector list");
+                assert_eq!(ran(&hub, &mut rx, run).await, !held, "{run}: the delete");
+            }
         }
 
         /// A workspace on Auto runs as Auto, and so does what its run starts; another run keeps Full access.
@@ -758,6 +958,182 @@ mod tests {
                         }
                     }
                 }
+            }
+        }
+
+        /// A connector send: Auto and Ask ask before it, Full access runs it.
+        fn send() -> (&'static str, Value) {
+            (
+                crate::connectors::APPROVAL_TOOL,
+                json!({"connector": "c-mail", "name": "Mail", "tool": "send_email", "scope": "send"}),
+            )
+        }
+
+        /// A Pilot that approves on its own (Home's "Pilots decide", on in a new profile) in a workspace on Auto, or in
+        /// one that cannot be read, asks as that workspace's mode does: before going online, a delete of a folder or of
+        /// remote data, and a send. In a workspace with no mode of its own it asks none of them (control).
+        #[tokio::test]
+        async fn a_pilot_on_its_own_asks_as_its_workspaces_mode_does() {
+            let (hub, mut rx) = ApprovalHub::new(Mode::Skip);
+            let bash = |c: &str| ("Bash", json!({ "command": c }));
+            let calls = [
+                bash("git fetch"),
+                bash("rm -rf build"),
+                ("Bash", delete()),
+                send(),
+            ];
+            let auto = WorkspaceAccess {
+                cap: Some(Mode::Auto),
+                ..Default::default()
+            };
+            let mut n = 0;
+            for (access, asks) in [
+                (auto, true),
+                (WorkspaceAccess::closed(), true),
+                (WorkspaceAccess::default(), false),
+            ] {
+                for pilot in [false, true] {
+                    for (tool, input) in &calls {
+                        n += 1;
+                        let run = format!("p{n}");
+                        hub.set_run_mode(&run, Mode::Skip);
+                        if pilot {
+                            hub.set_run_pilot(&run, false, &[]);
+                        }
+                        hub.set_run_on_its_own(&run);
+                        hub.set_run_workspace_access(&run, &access);
+                        let ran = ran_call(&hub, &mut rx, &run, tool, input.clone()).await;
+                        assert_eq!(
+                            ran, !asks,
+                            "{:?} {input} with a Pilot entry {pilot}",
+                            access.cap
+                        );
+                    }
+                }
+            }
+        }
+
+        /// A saved "Always allow" answers nothing the workspace's own mode asks about: in a workspace on Auto, or one
+        /// that cannot be read, a command and a connector write that a rule answers elsewhere ask, and the card says its
+        /// yes covers that call only. Control: the same rules answer the same calls in a run on Auto in a workspace with
+        /// no mode of its own.
+        #[tokio::test]
+        async fn a_saved_always_allow_answers_nothing_the_workspaces_mode_asks() {
+            assert_eq!(
+                crate::approval::ONCE_CAPPED,
+                "This workspace never keeps a yes: a yes covers this call only."
+            );
+            let (hub, mut rx) = ApprovalHub::new(Mode::Skip);
+            let calls = [
+                ("Bash", json!({ "command": "git fetch" })),
+                (
+                    crate::connectors::APPROVAL_TOOL,
+                    json!({"connector": "c-notes", "name": "Notes", "tool": "create_page", "scope": "write"}),
+                ),
+            ];
+            for (tool, input) in &calls {
+                hub.add_always(crate::approval::rule_key(tool, input));
+            }
+            let auto = WorkspaceAccess {
+                cap: Some(Mode::Auto),
+                ..Default::default()
+            };
+            let mut n = 0;
+            for (main, access, asks) in [
+                (Mode::Auto, WorkspaceAccess::default(), false),
+                (Mode::Skip, auto, true),
+                (Mode::Skip, WorkspaceAccess::closed(), true),
+            ] {
+                for (tool, input) in &calls {
+                    n += 1;
+                    let run = format!("a{n}");
+                    hub.set_run_mode(&run, main);
+                    hub.set_run_workspace_access(&run, &access);
+                    let (h, r, t, i) = (hub.clone(), run.clone(), tool.to_string(), input.clone());
+                    let mut call = tokio::spawn(async move { h.request(&r, &t, i).await });
+                    let case = format!("{main:?} {:?} {input}", access.cap);
+                    let card = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                        tokio::select! {
+                            d = &mut call => Err(d.unwrap()),
+                            q = rx.recv() => Ok(q.unwrap()),
+                        }
+                    })
+                    .await
+                    .expect("the call ends or asks");
+                    match card {
+                        Ok(q) => {
+                            assert!(asks, "asked: {case}");
+                            assert_eq!(
+                                hub.always_terms(&q.id).and_then(|t| t.once),
+                                Some(crate::approval::ONCE_CAPPED),
+                                "{case}"
+                            );
+                            hub.respond(&q.id, Decision::Deny);
+                            assert!(!call.await.unwrap().allowed(), "{case}");
+                        }
+                        Err(d) => {
+                            assert!(!asks, "ran unasked: {case}");
+                            assert!(d.allowed(), "{case}");
+                        }
+                    }
+                }
+            }
+        }
+
+        /// A policy the admins set that cannot be read is the narrowest policy for every reader: a saved "Always
+        /// allow" for an edit in the run's folder answers nothing, a connector call is refused, and a Pilot on its own
+        /// approves nothing. Control: in a thread in no workspace the same rules answer the same calls.
+        #[tokio::test]
+        async fn a_policy_that_cannot_be_read_allows_nothing_an_admin_could_have_barred() {
+            let s = Store::memory_db().unwrap();
+            let ws = s.create_workspace("Studio", "me").unwrap().id;
+            let barred = s.create_thread("Tidy up", "claude", None).unwrap();
+            s.set_thread_workspace(barred, &ws).unwrap();
+            let free = s.create_thread("Home", "claude", None).unwrap();
+            s.conn
+                .execute(
+                    "INSERT INTO workspace_policies(workspace, policy, updated_at) VALUES(?1, '{not json', 0)",
+                    [&ws],
+                )
+                .unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("notes.md");
+            std::fs::write(&file, "draft\n").unwrap();
+            let edit = json!({ "file_path": file, "old_string": "draft", "new_string": "done" });
+            let notes = json!({"connector": "c-notes", "name": "Notes", "tool": "create_page", "scope": "write"});
+            let (hub, mut rx) = ApprovalHub::new(Mode::Ask);
+            hub.add_always(crate::approval::rule_key("Edit", &edit));
+            hub.add_always(crate::approval::rule_key(
+                crate::connectors::APPROVAL_TOOL,
+                &notes,
+            ));
+            for (thread, run, on_its_own, unreadable) in [
+                (free, "free", false, false),
+                (barred, "barred", false, true),
+                (barred, "pilot", true, true),
+            ] {
+                hub.set_run_mode(run, Mode::Ask);
+                hub.set_run_root(run, dir.path().to_path_buf());
+                if on_its_own {
+                    hub.set_run_on_its_own(run);
+                }
+                pin_workspace(&hub, &s, thread, run);
+                assert_eq!(
+                    ran_call(&hub, &mut rx, run, "Edit", edit.clone()).await,
+                    !unreadable,
+                    "{run}: the edit"
+                );
+                let tool = crate::connectors::APPROVAL_TOOL;
+                assert_eq!(
+                    ran_call(&hub, &mut rx, run, tool, notes.clone()).await,
+                    !unreadable,
+                    "{run}: the connector call"
+                );
+                assert_eq!(
+                    hub.workspace_tool_denial(run, tool, &notes).is_some(),
+                    unreadable,
+                    "{run}: the policy refuses it"
+                );
             }
         }
     }

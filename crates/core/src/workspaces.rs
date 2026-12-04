@@ -43,12 +43,75 @@ pub fn personal_id(circle: &str) -> String {
 /// The prefix of a Personal made before this computer is in a circle (local until re-keyed, `personal_local`).
 const LOCAL: &str = "personal-local-";
 
-/// The workspace a thread belongs to: the first that linked its project, else Personal.
-fn placed(project: &str) -> String {
+/// The workspace a thread belongs to: the first that linked its project; else, for a thread made under another (a side
+/// thread, a reply thread), its parent's, so it stays in the workspace its chat was made in; else Personal. A folder a
+/// workspace links wins over the parent's workspace.
+fn placed(project: &str, parent: &str) -> String {
     format!(
         "COALESCE((SELECT p.workspace FROM workspace_projects p WHERE p.project={project} AND IFNULL({project},'')<>''
-           ORDER BY p.linked_at, p.workspace LIMIT 1), (SELECT id FROM workspaces WHERE personal=1))"
+           ORDER BY p.linked_at, p.workspace LIMIT 1), (SELECT up.workspace FROM threads up WHERE up.id={parent}),
+           (SELECT id FROM workspaces WHERE personal=1))"
     )
+}
+
+/// The trigger that places a new thread as [`placed`] says.
+fn placing_trigger() -> String {
+    format!(
+        "CREATE TRIGGER IF NOT EXISTS threads_workspace AFTER INSERT ON threads WHEN NEW.workspace IS NULL
+         BEGIN UPDATE threads SET workspace={} WHERE id=NEW.id; END;",
+        placed("NEW.project", "NEW.parent_id")
+    )
+}
+
+/// Moves each thread made under another that sits in Personal, whose folder no workspace links, to its parent's
+/// workspace when that is another; a level per pass, so a reply under a side thread follows it.
+fn follow_parents(conn: &Connection) -> rusqlite::Result<()> {
+    const PARENT: &str = "(SELECT up.workspace FROM threads up WHERE up.id=threads.parent_id)";
+    for _ in 0..64 {
+        let moved = conn.execute(
+            &format!(
+                "UPDATE threads SET workspace={PARENT}
+                 WHERE parent_id IS NOT NULL AND workspace=(SELECT id FROM workspaces WHERE personal=1)
+                   AND NOT EXISTS(SELECT 1 FROM workspace_projects p
+                                  WHERE p.project=threads.project AND IFNULL(threads.project,'')<>'')
+                   AND {PARENT} IS NOT NULL AND {PARENT}<>threads.workspace"
+            ),
+            [],
+        )?;
+        if moved == 0 {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// On open, once: a store whose placing trigger predates a thread following its parent gets the new trigger, and the
+/// side and reply threads the old one put in Personal under a chat in another workspace move to that workspace
+/// ([`follow_parents`]). A store whose trigger reads the parent, or has none yet (the upgrade makes it), is left alone.
+pub(crate) fn place_under_parents(conn: &Connection) -> rusqlite::Result<()> {
+    let old = || -> rusqlite::Result<bool> {
+        let sql: Option<String> = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='threads_workspace'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(sql.is_some_and(|s| !s.contains("parent_id")))
+    };
+    if !old()? {
+        return Ok(());
+    }
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    // Another open of the same store may have done it while this one waited for the write lock.
+    if old()? {
+        tx.execute_batch(&format!(
+            "DROP TRIGGER IF EXISTS threads_workspace; {}",
+            placing_trigger()
+        ))?;
+        follow_parents(&tx)?;
+    }
+    tx.commit()
 }
 
 /// Schema 41: Personal and each thread placed; a new thread is placed as it is made. A store whose one workspace is
@@ -114,12 +177,11 @@ pub(crate) fn upgrade(conn: &Connection) -> rusqlite::Result<()> {
         }
     }
     conn.execute_batch(&format!(
-        "UPDATE threads SET workspace={} WHERE workspace IS NULL;
-         CREATE TRIGGER IF NOT EXISTS threads_workspace AFTER INSERT ON threads WHEN NEW.workspace IS NULL
-         BEGIN UPDATE threads SET workspace={} WHERE id=NEW.id; END;",
-        placed("threads.project"),
-        placed("NEW.project")
-    ))
+        "UPDATE threads SET workspace={} WHERE workspace IS NULL; {}",
+        placed("threads.project", "NULL"),
+        placing_trigger()
+    ))?;
+    follow_parents(conn)
 }
 
 /// What a link points at.
@@ -442,14 +504,16 @@ impl Store {
     }
 
     /// The workspace the thread lives in (`threads.workspace`; the insert trigger keeps it): the key the run path
-    /// reads its admin policy under.
+    /// reads its admin policy under. `None` for a thread in no workspace (NULL) and for no such thread; only a failed
+    /// read is an error.
     pub fn thread_workspace(&self, thread: i64) -> R<Option<String>> {
         Ok(self
             .conn
             .query_row("SELECT workspace FROM threads WHERE id=?1", [thread], |r| {
-                r.get(0)
+                r.get::<_, Option<String>>(0)
             })
-            .optional()?)
+            .optional()?
+            .flatten())
     }
 
     /// Every thread's workspace (`threads.workspace`), by thread id: the sidebar lists a thread with no project only in
@@ -677,5 +741,92 @@ mod tests {
             "unlinked lands on Personal"
         );
         assert!(s.thread_workspace(999).unwrap().is_none(), "no such thread");
+    }
+
+    /// A thread made under another (a side thread, a reply thread, and one under that) is in the workspace its chat was
+    /// made in, with no folder or with a folder no workspace links; a folder a workspace links wins. Control: under a chat
+    /// in Personal it is in Personal.
+    #[test]
+    fn a_thread_made_under_another_is_in_its_parents_workspace_unless_its_folder_is_linked() {
+        let s = Store::memory_db().unwrap();
+        let studio = s.create_workspace("Studio", "me").unwrap().id;
+        let team = s.create_workspace("Team", "me").unwrap().id;
+        s.workspace_link(&team, "me", LinkKind::Project, "/team")
+            .unwrap();
+        let chat = s.create_thread("planning", "claude", None).unwrap();
+        s.set_thread_workspace(chat, &studio).unwrap();
+        let home = s.create_thread("errands", "claude", None).unwrap();
+        let under = |parent, folder: Option<&str>| {
+            s.create_thread_as("side", "claude", Some(parent), "chat", folder)
+                .unwrap()
+        };
+        let ws = |t| s.thread_workspace(t).unwrap().unwrap();
+        let side = under(chat, None);
+        assert_eq!(ws(side), studio, "no folder");
+        assert_eq!(
+            ws(under(chat, Some("/elsewhere"))),
+            studio,
+            "a folder no workspace links"
+        );
+        assert_eq!(
+            ws(under(side, None)),
+            studio,
+            "a reply under the side thread"
+        );
+        assert_eq!(ws(under(chat, Some("/team"))), team, "a linked folder wins");
+        assert_eq!(
+            ws(under(home, None)),
+            s.personal_workspace().unwrap(),
+            "control: under a chat in Personal"
+        );
+    }
+
+    /// A store placed before a thread followed its parent: on open, once, the side and reply threads the old trigger put
+    /// in Personal under a chat in Studio move to Studio, and a new one is placed there. One whose folder Team links stays
+    /// in Team, and one under a chat in Personal stays. Opening again moves nothing: a thread put back by hand stays.
+    #[test]
+    fn an_older_stores_side_threads_move_to_their_chats_workspace_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("sequence.db");
+        let s = Store::open(&db).unwrap();
+        let studio = s.create_workspace("Studio", "me").unwrap().id;
+        let team = s.create_workspace("Team", "me").unwrap().id;
+        s.workspace_link(&team, "me", LinkKind::Project, "/team")
+            .unwrap();
+        let personal = s.personal_workspace().unwrap();
+        let chat = s.create_thread("planning", "claude", None).unwrap();
+        s.set_thread_workspace(chat, &studio).unwrap();
+        let home = s.create_thread("errands", "claude", None).unwrap();
+        // The trigger as it was: the folder's workspace, else Personal.
+        s.conn
+            .execute_batch(
+                "DROP TRIGGER threads_workspace;
+                 CREATE TRIGGER threads_workspace AFTER INSERT ON threads WHEN NEW.workspace IS NULL
+                 BEGIN UPDATE threads SET workspace=COALESCE((SELECT p.workspace FROM workspace_projects p
+                   WHERE p.project=NEW.project AND IFNULL(NEW.project,'')<>'' ORDER BY p.linked_at, p.workspace LIMIT 1),
+                   (SELECT id FROM workspaces WHERE personal=1)) WHERE id=NEW.id; END;",
+            )
+            .unwrap();
+        let under = |s: &Store, parent, folder: Option<&str>| {
+            s.create_thread_as("side", "claude", Some(parent), "chat", folder)
+                .unwrap()
+        };
+        let side = under(&s, chat, None);
+        let reply = under(&s, side, None);
+        let linked = under(&s, chat, Some("/team"));
+        let free = under(&s, home, None);
+        let ws = |s: &Store, t| s.thread_workspace(t).unwrap().unwrap();
+        assert_eq!(ws(&s, side), personal, "the old trigger's place");
+        drop(s);
+        let s = Store::open(&db).unwrap();
+        assert_eq!(ws(&s, side), studio);
+        assert_eq!(ws(&s, reply), studio, "a reply under the side thread");
+        assert_eq!(ws(&s, linked), team, "its linked folder");
+        assert_eq!(ws(&s, free), personal, "control: under a chat in Personal");
+        assert_eq!(ws(&s, under(&s, chat, None)), studio, "a new one");
+        s.set_thread_workspace(side, &personal).unwrap();
+        drop(s);
+        let s = Store::open(&db).unwrap();
+        assert_eq!(ws(&s, side), personal, "once");
     }
 }
