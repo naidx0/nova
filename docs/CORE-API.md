@@ -314,7 +314,9 @@ Decided at the send, never when the picker moves; there is no handoff button.
   checkpoint or turning resume off forgets every seat's.
 - Before the send: `Api::handoff_preview(thread, agent, model, effort)` says what the next chat turn of the thread on
   that pick would do, by the same rule, and writes and settles nothing: `same`, `model_change` with both sides, or
-  `handoff` with the sides it would name (the JSON below). The composer says a handoff quietly above the box while the
+  `handoff` with the sides it would name (the JSON below). A pick with no model names the model the turn would run:
+  the thread's default-model order (`groupchat::thread_default`), as `start_turn` resolves a turn nobody passed a model
+  to. The composer says a handoff quietly above the box while the
   picker points at it, and the thread draws its divider as the person sends; the stored rows then say how it went.
 - A handoff still pending when the next turn of its thread starts, and no turn of the thread is working, is settled
   failed ("The app closed before the thread reached Gemini CLI."): its text was never built, so nothing is sent twice;
