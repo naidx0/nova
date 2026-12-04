@@ -921,6 +921,9 @@ fn staged_folder(data_dir: &Path, text: &str) -> Option<PathBuf> {
     (lines.first() == Some(&STAGED) && named == tree && contained).then_some(tree)
 }
 
+/// What a start says when the staged update does not verify: it is dropped and the running version starts.
+pub const UNVERIFIED: &str = "The downloaded update did not verify, so it was not installed.";
+
 /// [`unmark`] could not withdraw the staged update.
 pub const UNWITHDRAWN: &str =
     "Nova could not withdraw the update it had staged. It may still go in at the next start.";
@@ -2275,6 +2278,75 @@ mod tests {
         let before = listing(&outside);
         assert!(download(&r, &data, &mut |_, _| {}).is_err());
         assert_eq!(listing(&outside), before, "a linked version folder");
+    }
+
+    /// What goes in is what the start unpacks from the archive it verified, never an app found in the tree.
+    #[test]
+    fn a_start_puts_in_place_only_what_its_verified_archive_unpacks_to() {
+        let d = tmp("planted");
+        let (data, exe, tree) = staged_install(&d, "files");
+        put(&tree.join(exe_name("sequence")), "app planted");
+        assert_eq!(apply(&data, &exe), Ok(Applied::Replaced(exe.clone())));
+        assert_eq!(installed(&exe), Ok("new"));
+    }
+
+    /// A stage that does not verify with the starting build's own keys is dropped, and the app starts as it is.
+    #[test]
+    fn a_start_that_cannot_verify_the_stage_drops_it_and_keeps_the_app() {
+        let flip = |p: &Path| {
+            let mut b = read(p);
+            let i = b.len() / 2;
+            b[i] ^= 1;
+            put(p, b)
+        };
+        let (k1, k2) = (key_hex(&test_key()), key_hex(&other_key()));
+        let resign =
+            |t: &Path, k: &SigningKey| put(&t.join(SIGNATURE), sign(k, &read(&t.join(MANIFEST))));
+        type Spoil<'a> = &'a dyn Fn(&Path, &Path, &Path);
+        let cases: [(&str, &[&str], Spoil); 6] = [
+            ("a flipped byte in the archive", &[&k1], &|_, _, t| {
+                flip(&t.join(ARCHIVE))
+            }),
+            ("a flipped byte in the manifest", &[&k1], &|_, _, t| {
+                flip(&t.join(MANIFEST))
+            }),
+            (
+                "signed by a key the build does not list",
+                &[&k1],
+                &|_, _, t| resign(t, &other_key()),
+            ),
+            (
+                "the marker naming another listed key",
+                &[&k1, &k2],
+                &|_, data, t| put(&pending_file(data), marker("9.0.0", &k2, t)),
+            ),
+            ("a manifest of another version", &[&k1], &|d, _, t| {
+                let m = unsigned(d, "9.0.1", &t.join(ARCHIVE), &sha(&read(&t.join(ARCHIVE))));
+                std::fs::copy(m, t.join(MANIFEST)).unwrap();
+                resign(t, &test_key());
+            }),
+            ("no proof, only an app", &[&k1], &|_, _, t| {
+                for f in [ARCHIVE, MANIFEST, SIGNATURE] {
+                    std::fs::remove_file(t.join(f)).unwrap();
+                }
+            }),
+        ];
+        for (i, (case, keys, spoil)) in cases.into_iter().enumerate() {
+            let d = tmp(&format!("unverified-{i}"));
+            let (data, exe, tree) = staged_install(&d, "files");
+            spoil(&d, &data, &tree);
+            let got = apply_with(&data, &exe, "0.2.0", keys);
+            assert_eq!(
+                (
+                    got,
+                    installed(&exe),
+                    pending_file(&data).exists(),
+                    tree.exists()
+                ),
+                (Err(UNVERIFIED.to_string()), Ok("old"), false, false),
+                "{case}"
+            );
+        }
     }
 
     #[test]
