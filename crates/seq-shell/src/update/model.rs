@@ -146,6 +146,8 @@ enum Break {
     AnyVersion,
     NoPayload,
     InPlace,
+    KeepFolder,
+    StaleAnswer,
 }
 
 fn events(w: &World) -> Vec<Ev> {
@@ -189,8 +191,8 @@ fn on(w: &mut World, event: Event, b: Break) -> Vec<Effect> {
 }
 
 /// `unmark`: the marker goes, and the folder it names with it.
-fn withdraw(w: &mut World) {
-    if let Some((i, _)) = w.marked.take() {
+fn withdraw(w: &mut World, b: Break) {
+    if let Some((i, _)) = w.marked.take().filter(|_| b != Break::KeepFolder) {
         (w.folders[i], w.owned[i]) = (None, false);
     }
     w.marker = None;
@@ -209,7 +211,7 @@ fn start(w: &mut World, b: Break) -> Result<(), String> {
     }
     let staged = accepted(&text, keys, version).and_then(|p| (0..3).find(|&i| folder(i) == p));
     let Some(i) = staged.filter(|&i| b == Break::NoPayload || w.folders[i].is_some()) else {
-        withdraw(w);
+        withdraw(w, b);
         return Ok(());
     };
     let (v, key) = RELEASES[i];
@@ -228,7 +230,7 @@ fn start(w: &mut World, b: Break) -> Result<(), String> {
     }
     (w.install, w.running) = (i + 2, i + 2);
     (w.folders[i], w.owned[i]) = (None, false);
-    withdraw(w);
+    withdraw(w, b);
     Ok(())
 }
 
@@ -259,6 +261,7 @@ fn next(w: &World, e: &Ev, b: Break) -> Result<World, String> {
         }
         Ev::Answer(i) => {
             let (r, build, n, stale) = w.checks.remove(i);
+            let n = if b == Break::StaleAnswer { u64::MAX } else { n };
             let (signed, refused) = read(r, BUILDS[build].1);
             let named = |(r, _): &Signed| RELEASES.iter().position(|(v, _)| *v == r.version);
             let trusted = if refused {
@@ -274,7 +277,7 @@ fn next(w: &World, e: &Ev, b: Break) -> Result<World, String> {
                 refused,
             };
             if on(&mut w, event, b).contains(&Effect::Withdraw) {
-                withdraw(&mut w);
+                withdraw(&mut w, b);
             }
             if !stale {
                 w.checks[..i].iter_mut().for_each(|c| c.3 = true);
@@ -312,7 +315,7 @@ fn next(w: &World, e: &Ev, b: Break) -> Result<World, String> {
             {
                 if w.folders[i].is_some() {
                     if w.marked.is_some_and(|(j, _)| j != i) {
-                        withdraw(&mut w);
+                        withdraw(&mut w, b);
                     }
                     w.marker = Some(marker(version, key, f));
                     w.marked = Some((i, w.trusted.contains(&i)));
@@ -333,16 +336,37 @@ fn next(w: &World, e: &Ev, b: Break) -> Result<World, String> {
     Ok(w)
 }
 
-const DEPTH: usize = 9;
+const DEPTH: usize = 13;
+const BREAKS: [(Break, &str); 7] = [
+    (Break::StaleAnswer, "sentence 1"),
+    (Break::StageUnverified, "sentence 1"),
+    (Break::AnyKey, "sentence 1"),
+    (Break::AnyVersion, "sentence 2"),
+    (Break::NoPayload, "sentence 3"),
+    (Break::InPlace, "sentence 4"),
+    (Break::KeepFolder, "sentence 4"),
+];
 
 fn walk(b: Break) -> Result<usize, String> {
     explore(World::default(), DEPTH, events, |w, e| next(w, e, b))
 }
 
 #[test]
-fn every_order_of_update_events_to_depth_9_keeps_the_four_sentences() {
+fn every_order_of_update_events_to_the_depth_keeps_the_four_sentences() {
     let t = std::time::Instant::now();
     let reached = walk(Break::Nothing);
-    eprintln!("depth {DEPTH}: {reached:?} in {:?}", t.elapsed());
+    eprintln!("depth {DEPTH}: {reached:?} states in {:?}", t.elapsed());
     assert!(reached.is_ok(), "{}", reached.unwrap_err());
+}
+
+#[test]
+fn each_sentence_breaks_in_the_walk_when_one_transition_does() {
+    for (b, sentence) in BREAKS {
+        let got = walk(b);
+        eprintln!("{b:?}: {got:?}");
+        assert!(
+            got.as_ref().is_err_and(|e| e.starts_with(sentence)),
+            "{b:?}: {got:?}"
+        );
+    }
 }

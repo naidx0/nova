@@ -1,0 +1,21 @@
+# Formal checks
+
+The TLA+ specs here (`Approvals`, `ProviderFallback`, `SlotLifecycle`) and the Lean proofs in `lean/` run nightly
+through `scripts/formal-check.mjs`. The machines below are checked another way: each has a pure core in its crate and
+an ordinary test that walks every sequence of its events up to a bound, breadth first, and prints the shortest
+sequence that breaks a sentence. Each sentence has a control: one transition broken on purpose, which the walk must
+catch. A change to the machine adds its event and its sentence to the walk first.
+
+## The staged update
+
+`crates/seq-shell/src/update.rs`: `Core` (what this run verified and unpacked) and `step(&Core, Event)`, and
+`accepted` (what a start takes from the marker). The walk is `update::model::every_order_of_update_events_to_the_depth_keeps_the_four_sentences`
+in `crates/seq-shell/src/update/model.rs`, to depth 13 (about 38,000 states, under a second); its controls are
+`each_sentence_breaks_in_the_walk_when_one_transition_does`. Events: a check begins (two at once, answering in either
+order), a check answers, a download is asked, unpacks and ends, Later on any folder, a restart, a hand install of a
+build that lists another key, the staged folder removed by hand. Sentences: (1) a start puts in place only what, when
+staged, the newest check to answer in that run verified, with a key the starting build lists, and no refusal answered
+since; (2) only a version above the starting build's; (3) only a whole unpacked app, else the install is unchanged;
+(4) the marker names a whole folder of its version, and a folder it stops naming goes with it. The disk is a model:
+each caller's effect on it is mirrored by hand, so a change to `fetch`, `stage`, `unmark` or `apply_with` changes the
+model in the same commit.

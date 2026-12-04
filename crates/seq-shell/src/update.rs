@@ -789,7 +789,7 @@ fn marked_folder(data_dir: &Path) -> Option<PathBuf> {
 
 /// Removes the marker and the `<version>` folder of what it names, so nothing it staged outlives it.
 fn unmark(data_dir: &Path) {
-    let version_dir = marked_folder(data_dir).and_then(|p| Some(p.parent()?.to_path_buf()));
+    let version_dir = marked_folder(data_dir).and_then(|p| p.parent().map(Path::to_path_buf));
     if let Some(v) = version_dir.filter(|v| v.parent() == Some(&updates_dir(data_dir))) {
         let _ = std::fs::remove_dir_all(v);
     }
