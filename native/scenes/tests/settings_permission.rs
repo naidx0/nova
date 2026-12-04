@@ -107,3 +107,23 @@ fn the_apps_hub_refuses_a_run_no_start_seated(cx: &mut TestAppContext) {
     api.hub.set_run_mode("seated", Mode::Skip);
     assert_eq!(block_on(api.hub.request("seated", "Bash", ls())), Decision::Allow);
 }
+
+/// A workspace's Rules card on the person's data: on Auto under Main's Full access, Allow is offered for the kinds with
+/// acts and not for sending email or spending, and the card says what Allow runs. Once its admins hold it below Full
+/// access, no row offers Allow and the card says why.
+#[gpui::test]
+fn a_workspaces_rules_offer_allow_only_where_it_runs(cx: &mut TestAppContext) {
+    use nova_data::sequence_core::workspace_policy::WorkspacePolicy;
+    use nova_scenes::pages::settings::workspace_rules::{rule_now, rules_say_now, ALLOW_WORD, ASK_WORD, LOCKED_BY_ADMINS, RULES_AUTO};
+    let (api, _) = boot_isolated(cx);
+    let ws = api.store.lock().unwrap().create_workspace("Studio", "me").unwrap().id;
+    assert_eq!(cx.update(|cx| state::save(MAIN, "permission", Val::Text("Full access".into()), cx)), None);
+    api.store.lock().unwrap().app_settings_set(Some(&ws), &serde_json::json!({ "permission": "act_then_tell" })).unwrap();
+    assert_eq!(cx.update(|cx| rule_now(&ws, "install", cx)), (ASK_WORD, vec![ASK_WORD, ALLOW_WORD]));
+    assert_eq!(cx.update(|cx| rule_now(&ws, "email", cx)), (ASK_WORD, vec![]), "an email Allow would run nothing");
+    assert_eq!(cx.update(|cx| rules_say_now(&ws, cx)), RULES_AUTO);
+    let ceiling = WorkspacePolicy { highest_mode: Mode::Auto, ..Default::default() };
+    api.store.lock().unwrap().set_workspace_policy(&ws, "me", &ceiling).unwrap();
+    assert_eq!(cx.update(|cx| rule_now(&ws, "install", cx)), (ASK_WORD, vec![]), "under the admins' ceiling");
+    assert_eq!(cx.update(|cx| rules_say_now(&ws, cx)), LOCKED_BY_ADMINS);
+}
