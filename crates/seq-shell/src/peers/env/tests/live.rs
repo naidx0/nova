@@ -390,8 +390,8 @@ async fn a_computer_removed_from_the_circle_mid_turn_gets_no_later_piece() {
     })
     .await;
 
-    // The studio removes the laptop (this wakes its channel), and makes a pass after.
-    let p = there.passes.load(SeqCst);
+    // The studio removes the laptop (this wakes its channel). A pass under way when the removal lands ends after it
+    // with the circle as it was: the watches are read from a pass begun after.
     studio
         .peers
         .with(|m| {
@@ -402,10 +402,7 @@ async fn a_computer_removed_from_the_circle_mid_turn_gets_no_later_piece() {
             Ok(())
         })
         .unwrap();
-    until("the studio's channel made a pass after the removal", || {
-        there.passes.load(SeqCst) > p
-    })
-    .await;
+    two_passes(&there).await;
     let served = there.watched.load(SeqCst);
     tx.send(text("after.")).await.unwrap();
     until(
@@ -418,12 +415,7 @@ async fn a_computer_removed_from_the_circle_mid_turn_gets_no_later_piece() {
     run.await.unwrap().unwrap();
     // Everything the studio sent the laptop before this answer has been read there once the laptop makes a pass after.
     let no = tokio::task::block_in_place(|| here.call(studio.key, "env_describe", json!({}), WAIT));
-    let p = here.passes.load(SeqCst);
-    laptop.peers.wake().notify();
-    until("the laptop's channel made a pass after that", || {
-        here.passes.load(SeqCst) > p
-    })
-    .await;
+    two_passes(&here).await;
     assert_eq!(
         lw.text(lc),
         "Before ",
@@ -487,7 +479,6 @@ async fn a_computer_removed_here_mid_turn_streams_nothing_more_to_this_window() 
         "control: the laptop watches the studio's shell and its thread"
     );
 
-    let p = here.passes.load(SeqCst);
     laptop
         .peers
         .with(|m| {
@@ -498,10 +489,7 @@ async fn a_computer_removed_here_mid_turn_streams_nothing_more_to_this_window() 
             Ok(())
         })
         .unwrap();
-    until("the laptop's channel made a pass after the removal", || {
-        here.passes.load(SeqCst) > p
-    })
-    .await;
+    two_passes(&here).await;
     let heard = lw.of(lc).len();
     let dropped = here.dropped.load(SeqCst);
     let after = || -> Vec<AgentEvent> {
