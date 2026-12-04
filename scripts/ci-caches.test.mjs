@@ -41,3 +41,16 @@ test("planted: a pull request's entries, rust-cache's registries and any other k
   const both = [...keep, c(10, `rust-Linux-98d7-1-1`, "2026-12-01T10:00:00Z"), c(11, `rust-Linux-98d7-2-1`, "2026-12-01T11:00:00Z")];
   assert.deepEqual(stale(both).map((x) => x.id), [10]);
 });
+
+// Nothing saves a Linux native target any more (the Linux app is built by hand, cold): main's entries of that family go,
+// the newest too. The root workspace's Linux target (`rust-Linux-`) still serves the root tests.
+test("main keeps no Linux native target: every entry of that family is stale, and only that family", () => {
+  const caches = [
+    c(1, `native-Linux-${LOCK}-47219700491-1`, "2026-12-03T22:52:59Z"),
+    c(2, `native-Linux-${LOCK}-47100000000-1`, "2026-12-03T10:00:00Z"),
+    c(3, `native-Windows-${LOCK}-47219700491-1`, "2026-12-03T22:59:42Z"),
+    c(4, `rust-Linux-98d7-47219700491-1`, "2026-12-03T22:50:00Z"),
+    c(5, `native-Linux-${LOCK}-47219700491-1`, "2026-12-03T22:52:59Z", "refs/pull/42/merge"),
+  ];
+  assert.deepEqual(stale(caches).map((x) => x.id).sort(), [1, 2]);
+});

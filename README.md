@@ -75,7 +75,8 @@ The full tour, with screenshots: [docs/USING.md](docs/USING.md).
 - **SQLite** for threads, notes and usage, on your machine.
 - **Your agents:** Claude Code, Codex and any [ACP](https://agentclientprotocol.com) agent (Gemini through
   Antigravity, Grok, Cursor's agent and more), each on its own CLI and your own plan.
-- Runs on **macOS** (Apple silicon) and **Windows** (x64).
+- Runs on **macOS** (Apple silicon) and **Windows** (x64). Linux comes later; until then its app build is not checked on
+  pull requests.
 
 ## Build from source
 
