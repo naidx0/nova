@@ -2110,6 +2110,9 @@ async fn a_watch_asked_as_its_link_comes_back_is_answered_and_kept() {
         .unwrap()
     });
     locked.1.recv().unwrap();
+    // A pass begun before the machine was taken (`two_passes` woke it) may still be ending: no pass begins now, so the
+    // channel goes quiet once that one has.
+    quiet(&there).await;
     let p = there.passes.load(SeqCst);
     let _held = here.watch_thread(lc);
     two_passes(&here).await;
