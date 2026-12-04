@@ -55,11 +55,12 @@ is (windows-tests aside), and each runs the command beside it:
 
 The native jobs are the long ones. A pull request that changes nothing the native app builds or reads skips them:
 that is the `native/` folder, the crates it links, the files its sources name (icons, fixtures, the brand book) and the
-workflows. macOS runners are the scarce ones, so the two macOS jobs run only for a change to macOS-only code: a source
-that names a macOS cfg (`target_os = "macos"`) or a module declared under one, a manifest, lock file, build script,
-workflow or vendored crate, or for `rust-macos` the modules its `MACOS_TESTS` filter runs. Windows builds and tests
-everything else. `scripts/ci-changes.mjs` derives these lists from the tree, and `checks` still has to be green. A
-push to `main` runs every job, macOS included, so main's run catches what only macOS can.
+workflows. One that reaches the app must pass all three: `macos` (the app and its tests built, every native test run,
+the bundle test), `windows` (the app and its tests built) and `native-clippy` (the lint, on the Windows code paths).
+`rust-macos` runs only for a change to macOS-only code, since macOS runners are the scarce ones: a source that names a
+macOS cfg (`target_os = "macos"`) or a module declared under one, a manifest, lock file, build script, workflow or
+vendored crate, or the modules its `MACOS_TESTS` filter runs. `scripts/ci-changes.mjs` derives these lists from the
+tree, and `checks` still has to be green. A push to `main` runs every job.
 
 Nova ships on macOS and Windows; Linux comes later. Until then the Linux build of the app is not checked on pull
 requests: `.github/workflows/linux-app.yml` builds it, runs its tests with no display and lints its Linux code paths,

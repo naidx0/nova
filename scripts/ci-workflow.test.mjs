@@ -119,7 +119,7 @@ test("the public repository's CI is one workflow, ci.yml, beside release.yml and
   assert.match(linRun, /cargo nextest run --locked --manifest-path native\/Cargo\.toml --workspace --no-fail-fast -E "not \(\$LINUX_SKIP\)"$/m);
   assert.match(linRun, /cargo clippy --locked --manifest-path native\/Cargo\.toml --workspace --all-targets -- -D warnings/);
   assert.match(linRun, /xdg-user-dirs-update\n\s*test -d "\$\(xdg-user-dir DOCUMENTS\)"/, "a Linux home has its Documents folder");
-  assert.ok(!JSON.stringify(lin).includes("actions/cache"), "no Linux native target cached");
+  assert.ok(!/actions\/cache|rust-cache/.test(JSON.stringify(lin)), "no Linux native target or registry cached");
   // Linux leaves out only tests named one by one, each with its reason beside it; nothing by pattern.
   const linText = fs.readFileSync(PUB.get("linux-app.yml"), "utf8");
   for (const term of String(Object.values(lin.jobs)[0].env.LINUX_SKIP).trim().split(/\s*\|\s*/)) {
@@ -221,8 +221,8 @@ test("shots: the workflow that runs a pull request's code only reads; the one jo
 });
 
 test("ci.yml: every pull request and push to main runs lint, scripts, the Rust tests, the app on Windows and macOS (when the change reaches it) and the secret scan; `checks` needs them all but the Windows tests, which cannot fail", () => {
-  // The product ships on macOS and Windows. A pull request's app is built and tested on Linux and Windows; macOS, whose
-  // runners are the scarce ones, takes main and the changes to macOS-only code.
+  // The product ships on macOS and Windows. A pull request that reaches the app builds it on both and runs its tests on
+  // macOS, the one platform where every native test passes today.
   const doc = loadPublic("ci.yml");
   assert.deepEqual(Object.keys(doc.on).sort(), ["pull_request", "push"]);
   assert.deepEqual(doc.on.push.branches, ["main"]);
@@ -297,7 +297,12 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   // every pull request and push. linux-app.yml builds and tests it by hand.
   // The jobs that only run on a Linux machine check code every platform uses: their names say what they check, not "Linux".
   for (const j of Object.keys(doc.jobs)) assert.doesNotMatch(String(job(j).name), /Linux/, `${j}: its name says what it checks`);
-  for (const j of Object.keys(doc.jobs)) assert.ok(!(/ubuntu/.test(runner(j)) && run(j).includes("--manifest-path native/Cargo.toml")), `${j}: no Linux build of the native app in ci.yml`);
+  const buildsNative = (j) => run(j).includes("--manifest-path native/Cargo.toml") || /(^|\s)cd native\b/m.test(run(j)) || job(j).steps.some((st) => /^native\b/.test(st["working-directory"] ?? "") && /\bcargo /.test(st.run ?? ""));
+  for (const j of Object.keys(doc.jobs)) assert.ok(!(/ubuntu/.test(runner(j)) && buildsNative(j)), `${j}: no Linux build of the native app in ci.yml`);
+  // Every pull request that reaches the native app runs its tests in a required job that can fail, on a platform Nova
+  // ships on: the macOS job, on the native answer. (The Windows tests join when their reds are fixed.)
+  const blockingTests = [doc.jobs.checks.needs].flat().filter((j) => !job(j)["continue-on-error"] && job(j).if === "needs.changes.outputs.native == 'true'" && job(j).steps.some((st) => !st["continue-on-error"] && /cargo nextest run --locked --manifest-path native\/Cargo\.toml --workspace/.test(st.run ?? "") && !/--no-run/.test(st.run)));
+  assert.ok(blockingTests.length > 0, "a required job runs the native tests on every pull request that reaches the app");
   // The native workspace's clippy blocks a pull request, on Windows, in a job of its own beside the build (the build sets
   // the wall time of a pull request that does not reach macOS-only code). It restores the windows job's target, which main's
   // windows job lints before it saves, and saves nothing.
@@ -368,25 +373,24 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.equal(sharedKey("windows"), undefined, "the windows job keeps the key it has");
   assert.equal(doc.jobs.checks.if, "always()", "a failed or skipped job turns it red, never skipped");
   // A pull request skips a long job when it reaches nothing that job builds or reads, and only these jobs: the ones that
-  // build the native workspace (answer `native`, or `macos` on a macOS runner: only macOS-only code) and the one that
+  // build the native workspace (answer `native`) and the one that
   // tests the desktop package on macOS (answer `desktop`).
   // The changes job decides (scripts/ci-changes.mjs, from the pull request's own diff), a push to main runs everything,
   // and `checks` takes a skip as a pass only on that job's word (scripts/ci-changes.test.mjs).
   const answer = Object.fromEntries(others.flatMap((j) => {
-    if (run(j).includes(`--manifest-path ${TARGETS.native.manifest}`)) return [[j, /macos/.test(runner(j)) ? "macos" : "native"]];
+    if (run(j).includes(`--manifest-path ${TARGETS.native.manifest}`)) return [[j, "native"]];
     if (TARGETS.desktop.packages.some((p) => run(j).includes(`-p ${p} `)) && /macos/.test(runner(j))) return [[j, "desktop"]];
     return [];
   }));
-  assert.deepEqual(answer, { "rust-macos": "desktop", "native-clippy": "native", macos: "macos", windows: "native", "windows-tests": "native" });
-  assert.equal(TARGETS.macos.manifest, TARGETS.native.manifest, "the macOS answer is about the same app");
-  assert.ok(TARGETS.macos.mac && TARGETS.desktop.mac && !TARGETS.native.mac, "the macOS runners take only macOS-only code");
+  assert.deepEqual(answer, { "rust-macos": "desktop", "native-clippy": "native", macos: "native", windows: "native", "windows-tests": "native" });
+  assert.ok(TARGETS.desktop.mac && !TARGETS.native.mac, "the desktop tests take only macOS-only code; the app takes all of it");
   assert.ok(String(doc.env.MACOS_TESTS).startsWith(`package(${TARGETS.desktop.packages[0]}) & `), "the desktop tests are that package's");
   for (const j of others) {
     assert.equal(job(j).if, answer[j] ? `needs.changes.outputs.${answer[j]} == 'true'` : undefined, `${j}: only these jobs may be skipped`);
     if (answer[j]) assert.deepEqual([job(j).needs].flat(), ["changes"], `${j} waits for the changes job`);
   }
   assert.match(runner("changes"), /ubuntu/);
-  assert.deepEqual(job("changes").outputs, { native: "${{ steps.reach.outputs.native }}", macos: "${{ steps.reach.outputs.macos }}", desktop: "${{ steps.reach.outputs.desktop }}" });
+  assert.deepEqual(job("changes").outputs, { native: "${{ steps.reach.outputs.native }}", desktop: "${{ steps.reach.outputs.desktop }}" });
   assert.deepEqual(Object.keys(job("changes").outputs).sort(), Object.keys(TARGETS).sort(), "an output per answer");
   const diff = job("changes").steps.find((s) => s.id === "reach");
   assert.match(diff.run, /"\$EVENT" = pull_request \]; then node scripts\/ci-changes\.mjs reach HEAD\^1 HEAD; else node scripts\/ci-changes\.mjs reach; fi/, "the merge commit against its first parent, main; any other event runs everything");

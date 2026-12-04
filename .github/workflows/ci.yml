@@ -1,7 +1,7 @@
 # CI: every pull request to main and every push to main. The `checks` job at the end is the one to require: it is green
 # only when every job above it is, windows-tests aside. CONTRIBUTING.md lists the local commands that run the same checks.
 #   changes    which of the long jobs the pull request reaches (scripts/ci-changes.mjs): the native jobs run only when
-#              it reaches what they build or read, and the two macOS jobs only when it reaches macOS-only code
+#              it reaches what they build or read, and rust-macos only when it reaches macOS-only code
 #   lint       fmt and clippy of the root workspace (on a Linux runner, as the next three)
 #   scripts    the script tests
 #   rust       the root workspace's tests, in three parts
@@ -50,17 +50,15 @@ env:
 
 jobs:
   # A pull request that touches nothing the native app builds or reads (docs, a script, a crate it never links) skips the
-  # native jobs: they are the long ones. macOS runners are the scarce ones (5 at once for the account), so the two macOS
-  # jobs run only for a change to macOS-only code: a source that names a macOS cfg or a module declared under one, the
-  # build's own files, or the modules the macOS tests run. Linux and Windows build and test the rest. A push to main
-  # runs everything, macOS included.
+  # native jobs: they are the long ones. One that reaches it builds it on macOS and Windows and runs its tests on macOS.
+  # The root desktop tests (rust-macos) run only for a change to macOS-only code: a source that names a macOS cfg or a
+  # module declared under one, the build's own files, or the modules those tests run. A push to main runs everything.
   changes:
     name: what the change reaches
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       native: ${{ steps.reach.outputs.native }}
-      macos: ${{ steps.reach.outputs.macos }}
       desktop: ${{ steps.reach.outputs.desktop }}
     steps:
       # A pull request is checked out as its merge with main: the first parent is main, so the diff is the change alone.
@@ -220,7 +218,7 @@ jobs:
   macos:
     name: native app (macOS)
     needs: changes
-    if: needs.changes.outputs.macos == 'true'
+    if: needs.changes.outputs.native == 'true'
     runs-on: macos-15
     timeout-minutes: 35
     steps:
@@ -499,5 +497,5 @@ jobs:
       - name: Every job passed
         env:
           NEEDS: ${{ toJSON(needs) }}
-          SKIPPABLE: macos:macos windows:native native-clippy:native rust-macos:desktop
+          SKIPPABLE: macos:native windows:native native-clippy:native rust-macos:desktop
         run: node scripts/ci-changes.mjs verdict
