@@ -7205,6 +7205,7 @@ mod tests {
             place: None,
             output: None,
             output_bytes: None,
+            tool: None,
         };
         let row = s
             .record_run_event_id("r", t, "claude", "d0", &step)
@@ -7249,6 +7250,7 @@ mod tests {
             place: None,
             output: None,
             output_bytes: None,
+            tool: None,
         };
         let prompt = s
             .add_run_message("run-1", t, "user", "text", "Keep the email")

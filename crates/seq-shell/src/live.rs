@@ -8908,6 +8908,7 @@ async fn audit_read(
             duration_ms: None,
             output: None,
             output_bytes: None,
+            tool: None,
         },
     )
     .await;
@@ -13283,6 +13284,7 @@ first ask"
             duration_ms: output.map(|_| 1200),
             output: output.map(String::from),
             output_bytes: None,
+            tool: None,
         };
         let (tx, rx) = mpsc::channel(8);
         tx.send(AgentEvent::Session {
@@ -13386,6 +13388,7 @@ first ask"
             duration_ms: Some(4),
             output: None,
             output_bytes: None,
+            tool: None,
         };
         let (tx, rx) = mpsc::channel(8);
         tx.send(read.clone()).await.unwrap();

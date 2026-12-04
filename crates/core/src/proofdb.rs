@@ -624,6 +624,7 @@ mod tests {
             duration_ms: out.map(|_| 900),
             output: out.map(String::from),
             output_bytes: None,
+            tool: None,
         }
     }
 
@@ -822,6 +823,7 @@ mod tests {
             duration_ms: None,
             output: None,
             output_bytes: None,
+            tool: None,
         }
     }
 

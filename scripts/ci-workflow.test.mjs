@@ -93,12 +93,12 @@ test("every workflow parses and uses only the keys of the workflow syntax", () =
   }
 });
 
-test("the public repository's CI is one workflow, ci.yml, beside windows-tests.yml, which never blocks, release.yml and linux-app.yml, which run by hand, caches.yml, which tidies main's caches, the two shots workflows and pr.yml", () => {
+test("the public repository's CI is one workflow, ci.yml, beside windows-tests.yml, which never blocks, release.yml and linux-app.yml, which run by hand, caches.yml, which tidies main's caches, deps.yml, which never blocks, the two shots workflows and pr.yml", () => {
   // One CI, on every pull request and every push to main. The nightly suite, the Linux gate and the bundle run stay private.
   // shots.yml and shots-publish.yml make a pull request's screenshots; neither is a required check. pr.yml checks a pull
   // request's title and sections (scripts/pr-shape.mjs) and runs again on an edit, which ci.yml must not (an edit would
   // cancel its run).
-  assert.deepEqual([...PUB.keys()].sort(), ["caches.yml", "ci.yml", "linux-app.yml", "pr.yml", "release.yml", "shots-publish.yml", "shots.yml", "windows-tests.yml"]);
+  assert.deepEqual([...PUB.keys()].sort(), ["caches.yml", "ci.yml", "deps.yml", "linux-app.yml", "pr.yml", "release.yml", "shots-publish.yml", "shots.yml", "windows-tests.yml"]);
   // caches.yml tidies main's caches after each CI run of main: the one job that may write, and only to the caches. It
   // runs from the default branch after the run, never on a pull request's code.
   const caches = loadPublic("caches.yml");
@@ -109,6 +109,15 @@ test("the public repository's CI is one workflow, ci.yml, beside windows-tests.y
   assert.deepEqual(caches.jobs.prune.steps.filter((s) => s.run).map((s) => s.run), ["node scripts/ci-caches.mjs prune"]);
   assert.deepEqual(caches.jobs.prune.steps.find((s) => s.uses).with, { "sparse-checkout": "scripts/ci-caches.mjs", "sparse-checkout-cone-mode": false, "persist-credentials": false });
   assert.deepEqual(Object.keys(loadPublic("release.yml").on), ["workflow_dispatch"], "a release is published by hand");
+  // deps.yml: the dependency check, never required. Advisories are news from outside the repository: they run every day
+  // on main, by hand, and on a pull request that changes what the check reads; a tool that did not run fails it.
+  const deps = loadPublic("deps.yml");
+  assert.deepEqual(Object.keys(deps.on).sort(), ["pull_request", "schedule", "workflow_dispatch"]);
+  assert.deepEqual(deps.on.pull_request.paths, ["**/Cargo.toml", "**/Cargo.lock", "**/deny.toml", "scripts/deps-check.mjs", "scripts/deps-baseline.txt"]);
+  assert.deepEqual(deps.permissions, { contents: "read" });
+  const depSteps = deps.jobs.deps.steps;
+  assert.match(depSteps.find((st) => /install-action@/.test(st.uses ?? "")).with.tool, /^cargo-machete@\d+\.\d+\.\d+,cargo-deny@\d+\.\d+\.\d+$/, "the tools are pinned");
+  assert.match(depSteps.map((st) => st.run ?? "").join("\n"), /node scripts\/deps-check\.mjs[\s\S]*grep -q '\^SKIP'[\s\S]*exit 1/);
   // The Linux app is not checked on pull requests while Nova ships on macOS and Windows: linux-app.yml builds and tests it,
   // and lints its Linux code paths, by hand. It builds cold: nothing saves or restores a Linux native target.
   const lin = loadPublic("linux-app.yml");
@@ -368,7 +377,7 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   // The one required job waits on every other job of this workflow, so the run ends when the required jobs end and a red one
   // can be re-run at once. The Windows tests cannot fail their job, so they run in windows-tests.yml.
   // Inside this workflow they held a red required job's re-run until they ended, since GitHub re-runs a job only once its run
-  // has ended. Their reds still show on the pull request, as that workflow's checks.
+  // has ended. Their checks still show on the pull request; a failing test shows in its step's log, the check stays green.
   const required = others;
   assert.deepEqual([doc.jobs.checks.needs].flat().sort(), required.sort(), "no job outside checks.needs sits in the checks' workflow");
   assert.ok(!job("windows-tests").steps.some((s) => /actions\/cache\/save@/.test(s.uses ?? "")), "windows-tests saves nothing: the required windows job saves the target");
@@ -379,16 +388,25 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.equal(sharedKey("windows"), undefined, "the windows job keeps the key it has");
   assert.equal(doc.jobs.checks.if, "always()", "a failed or skipped job turns it red, never skipped");
   // A pull request skips a long job when it reaches nothing that job builds or reads, and only these jobs: the ones that
-  // build the native workspace (answer `native`) and the one that
-  // tests the desktop package on macOS (answer `desktop`).
+  // build the native workspace (answer `native`), the one that tests the desktop package on macOS (answer `desktop`), and
+  // the jobs named after an answer that is a set of folders (site, fidelity, formal), each running what those folders hold.
   // The changes job decides (scripts/ci-changes.mjs, from the pull request's own diff), a push to main runs everything,
   // and `checks` takes a skip as a pass only on that job's word (scripts/ci-changes.test.mjs).
   const answer = Object.fromEntries(others.flatMap((j) => {
     if (run(j).includes(`--manifest-path ${TARGETS.native.manifest}`)) return [[j, "native"]];
     if (TARGETS.desktop.packages.some((p) => run(j).includes(`-p ${p} `)) && /macos/.test(runner(j))) return [[j, "desktop"]];
+    if (TARGETS[j]?.dirs) return [[j, j]];
     return [];
   }));
-  assert.deepEqual(answer, { "rust-macos": "desktop", "native-clippy": "native", macos: "native", windows: "native" });
+  assert.deepEqual(answer, { "rust-macos": "desktop", "native-clippy": "native", macos: "native", windows: "native", site: "site", fidelity: "fidelity", formal: "formal" });
+  for (const t of ["site", "fidelity", "formal"]) for (const d of TARGETS[t].dirs) assert.ok(run(t).includes(d), `the ${t} job runs what ${d} holds`);
+  // Each runs the command the local gate ran (verify.mjs), and every download is checked against its sha256 before use.
+  assert.match(run("site"), /npm ci --prefix site[\s\S]*npm run build --prefix site[\s\S]*files="\$\(ls site\/tests\/\*\.test\.mjs \| grep -v '\/browser\\\.test\\\.mjs\$'\)"[\s\S]*node --test --test-reporter=tap --test-skip-pattern='\^every colour in the source is one the book names\$' \$files site-nova\/tests\/\*\.test\.mjs/);
+  assert.match(run("fidelity"), /python -m pytest tools\/fidelity\/tests -q/);
+  assert.match(run("formal"), /TLA2TOOLS="\$RUNNER_TEMP\/tla2tools\.jar" node scripts\/formal-check\.mjs/);
+  const fetches = [...run("formal").matchAll(/^\s*fetch (\S+) (https:\S+) ([0-9a-f]{64})$/gm)];
+  assert.equal(fetches.length, 2, "the TLA+ jar and elan, each with its hash");
+  assert.match(run("formal"), /fetch\(\) \{ curl [^\n]*-o "\$t\/\$1" "\$2" [^\n]*; echo "\$3  \$t\/\$1" \| sha256sum -c -; \}/, "fetch checks the hash right after the download");
   assert.ok(TARGETS.desktop.mac && !TARGETS.native.mac, "the desktop tests take only macOS-only code; the app takes all of it");
   assert.ok(String(doc.env.MACOS_TESTS).startsWith(`package(${TARGETS.desktop.packages[0]}) & `), "the desktop tests are that package's");
   for (const j of others) {
@@ -396,7 +414,7 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
     if (answer[j]) assert.deepEqual([job(j).needs].flat(), ["changes"], `${j} waits for the changes job`);
   }
   assert.match(runner("changes"), /ubuntu/);
-  assert.deepEqual(job("changes").outputs, { native: "${{ steps.reach.outputs.native }}", desktop: "${{ steps.reach.outputs.desktop }}" });
+  assert.deepEqual(job("changes").outputs, Object.fromEntries(Object.keys(TARGETS).map((t) => [t, `\${{ steps.reach.outputs.${t} }}`])));
   assert.deepEqual(Object.keys(job("changes").outputs).sort(), Object.keys(TARGETS).sort(), "an output per answer");
   const diff = job("changes").steps.find((s) => s.id === "reach");
   assert.match(diff.run, /"\$EVENT" = pull_request \]; then node scripts\/ci-changes\.mjs reach HEAD\^1 HEAD; else node scripts\/ci-changes\.mjs reach; fi/, "the merge commit against its first parent, main; any other event runs everything");
@@ -515,4 +533,38 @@ test("the secret scan's allowlist names fixture files and fake values only, neve
   for (const b of toml.split(/^\[\[allowlists\]\]\s*$/m).slice(1).filter((b) => !/condition\s*=\s*"AND"/.test(b))) {
     for (const p of b.match(/^paths = \[(.*)\]$/m)?.[1].split(",") ?? []) assert.match(p, /tests|fixtures/, `a whole-file allow is a test or fixture: ${p}`);
   }
+});
+
+test("no workflow step loses an exit code through a pipe: a step that pipes runs under bash with pipefail", () => {
+  // A step with no shell runs as `bash -e {0}`, without pipefail: the pipe's status is its last command's, so a check
+  // piped into tee or grep passes when it fails. GitHub's `shell: bash` is `bash --noprofile --norc -eo pipefail {0}`.
+  const pipes = (run) => /(^|[^|])\|(?!\|)/.test(run.replace(/'[^'\n]*'|"(?:[^"\\\n]|\\.)*"/g, ""));
+  const losing = (doc) => Object.entries(doc.jobs ?? {}).flatMap(([j, job]) => (job.steps ?? [])
+    .filter((st) => st.run && pipes(st.run) && (st.shell ?? job.defaults?.run?.shell ?? doc.defaults?.run?.shell) !== "bash" && !/^\s*set -[a-z]*o pipefail/m.test(st.run))
+    .map((st) => `${j}: ${st.name ?? st.run.split("\n")[0]}`));
+  const all = [...PUB.keys()].flatMap((f) => losing(loadPublic(f)).map((x) => `${f} ${x}`));
+  assert.deepEqual(all, []);
+  const planted = { jobs: { j: { steps: [{ name: "planted", run: "node scripts/deps-check.mjs | tee out.log" }] } } };
+  assert.deepEqual(losing(planted), ["j: planted"], "control: a check piped into tee is caught");
+  assert.deepEqual(losing({ jobs: { j: { steps: [{ name: "or", run: "a || b" }] } } }), [], "`||` is not a pipe");
+  // The site's test step fails when it ran no test: run as GitHub runs it (bash, pipefail) in a planted folder, with a
+  // stand-in node that prints the TAP summary a run would.
+  const site = loadPublic("ci.yml").jobs.site.steps.find((st) => st.name === "tests");
+  assert.equal(site.shell, "bash");
+  const runSite = ({ files = ["a.test.mjs"], pass = 3, nova = true } = {}) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "site-step-"));
+    try {
+      for (const d of ["site/tests", "site-nova/tests", "bin", "tmp"]) fs.mkdirSync(path.join(dir, d), { recursive: true });
+      for (const f of files) fs.writeFileSync(path.join(dir, "site/tests", f), "");
+      if (nova) fs.writeFileSync(path.join(dir, "site-nova/tests/b.test.mjs"), "");
+      fs.writeFileSync(path.join(dir, "bin/node"), `#!/bin/sh\necho "# tests ${pass}"\necho "# pass ${pass}"\n`, { mode: 0o755 });
+      fs.writeFileSync(path.join(dir, "step.sh"), site.run);
+      return spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "step.sh"], { cwd: dir, encoding: "utf8", windowsHide: true, env: { ...process.env, PATH: `${path.join(dir, "bin")}${path.delimiter}${process.env.PATH}`, RUNNER_TEMP: path.join(dir, "tmp") } });
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  };
+  assert.equal(runSite().status, 0, "control: a run with passing tests passes");
+  assert.notEqual(runSite({ pass: 0 }).status, 0, "no test passed");
+  assert.notEqual(runSite({ files: [] }).status, 0, "no test file matched");
+  assert.notEqual(runSite({ files: ["browser.test.mjs"] }).status, 0, "only the file left out by name");
+  assert.notEqual(runSite({ nova: false }).status, 0, "site-nova's pattern matched nothing");
 });

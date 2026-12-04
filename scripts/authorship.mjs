@@ -4,6 +4,7 @@
 // (scripts/hooks/commit-msg) refuses one when it is written; the pre-push step (hk.pkl) still checks every new commit.
 //   node scripts/authorship.mjs msg <file>     exit 1 when the commit being made has a trailer or an agent author
 //   node scripts/authorship.mjs check <base>   exit 1 listing each bad commit in <base>..HEAD
+//   node scripts/authorship.mjs check --push   the same for the commits a push adds (scripts/push-refs.mjs pushPlan)
 //   node scripts/authorship.mjs fix <base>     rewrites the bad unpushed commits in place: same trees, same merges
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -28,10 +29,11 @@ export function problem({ author, message }) {
 
 const git = (args, opts = {}) => spawnSync("git", args, { encoding: "utf8", windowsHide: true, ...opts });
 
-/** The commits in base..HEAD as { sha, author, message }. */
+/** The commits in base..HEAD as { sha, author, message }; `base` may instead be rev-list arguments (an array). */
 export function commits(base, cwd = process.cwd()) {
-  const r = git(["log", "--format=%H%x1f%an <%ae>%x1f%B%x1e", `${base}..HEAD`], { cwd });
-  if (r.status !== 0) throw new Error(`git log ${base}..HEAD: ${r.stderr.trim()}`);
+  const revs = Array.isArray(base) ? base : [`${base}..HEAD`];
+  const r = git(["log", "--format=%H%x1f%an <%ae>%x1f%B%x1e", ...revs], { cwd });
+  if (r.status !== 0) throw new Error(`git log ${revs.join(" ")}: ${r.stderr.trim()}`);
   return r.stdout.split("\x1e").map((x) => x.replace(/^\n/, "")).filter(Boolean).map((x) => { const [sha, author, message] = x.split("\x1f"); return { sha, author, message }; });
 }
 
@@ -93,10 +95,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(path.re
   }
   if (!["check", "fix"].includes(cmd) || !base) { console.error("usage: node scripts/authorship.mjs msg <file> | check <base> | fix <base>"); process.exit(64); }
   if (cmd === "check") {
-    const bad = commits(base).map((c) => ({ ...c, why: problem(c) })).filter((c) => c.why);
+    // Imported here: the commit-msg hook runs this file alone, without its neighbours.
+    let revs = base;
+    if (base === "--push") {
+      try { revs = (await import("./push-refs.mjs")).pushPlan()?.revs; } catch (e) { console.error(`authorship: the push is refused: ${e.message}`); process.exit(1); }
+      if (!revs) { console.log("authorship: the push adds no commit"); process.exit(0); }
+    }
+    const bad = commits(revs).map((c) => ({ ...c, why: problem(c) })).filter((c) => c.why);
     if (!bad.length) { console.log("authorship: every new commit is the maintainer's"); process.exit(0); }
     for (const c of bad) console.error(`authorship: ${c.sha.slice(0, 9)} has ${c.why}`);
-    console.error(`Commits are authored by the maintainer with no co-author trailer. Fix the unpushed commits: node scripts/authorship.mjs fix ${base}`);
+    console.error(`Commits are authored by the maintainer with no co-author trailer. Fix the unpushed commits: node scripts/authorship.mjs fix ${base === "--push" ? "<base>" : base}`);
     process.exit(1);
   }
   try {

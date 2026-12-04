@@ -1,0 +1,39 @@
+# The dependency check (scripts/deps-check.mjs: unused crates by cargo-machete, advisories by cargo-deny) runs here, not
+# in ci.yml's required checks: a new advisory against a crate already locked, or the advisory database being down, is
+# news from outside the repository and must not turn an unrelated pull request red. It runs every day on main, by hand,
+# and on a pull request that changes what it reads (a manifest, a lock file, a deny.toml, the script or its baseline),
+# where it shows as a check that is not required.
+name: deps
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "**/Cargo.toml"
+      - "**/Cargo.lock"
+      - "**/deny.toml"
+      - scripts/deps-check.mjs
+      - scripts/deps-baseline.txt
+
+permissions:
+  contents: read
+
+jobs:
+  deps:
+    name: dependency check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
+        with:
+          tool: cargo-machete@0.9.2,cargo-deny@0.20.2
+      # deps-check prints SKIP and passes when a tool is missing or fails without findings: here that is a failure.
+      - name: deps-check
+        shell: bash
+        run: |
+          node scripts/deps-check.mjs | tee "$RUNNER_TEMP/deps.log"
+          if grep -q '^SKIP' "$RUNNER_TEMP/deps.log"; then echo "::error::a tool did not run: the check proved nothing"; exit 1; fi

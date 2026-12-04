@@ -237,14 +237,45 @@ fn working(api: &Api, thread: i64) -> bool {
 }
 
 /// `want` becomes true inside a generous bound (fake CLIs answer in ms; never a fixed sleep).
-async fn wait_for(what: &str, mut want: impl FnMut() -> bool) {
+async fn wait_for(what: &str, want: impl FnMut() -> bool) {
+    wait_for_saying(what, want, String::new).await
+}
+
+/// [`wait_for`], saying `seen()` when it times out.
+async fn wait_for_saying(
+    what: &str,
+    mut want: impl FnMut() -> bool,
+    seen: impl FnOnce() -> String,
+) {
     for _ in 0..600 {
         if want() {
             return;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    panic!("timed out waiting for {what}");
+    panic!("timed out waiting for {what}{}", seen());
+}
+
+/// Each thread's status and kind, and `thread`'s last messages: what a wake that never came left behind.
+fn seen_by(api: &Api, thread: i64) -> String {
+    let threads: Vec<String> = (api.store.lock().unwrap().threads().unwrap().iter())
+        .map(|t| format!("{} {} {}", t.id, t.status, t.title))
+        .collect();
+    let said = messages(api, thread);
+    let last: Vec<String> = (said.iter().rev().take(8).rev())
+        .map(|m| {
+            format!(
+                "{} {}: {}",
+                m.role,
+                m.kind,
+                m.body.chars().take(80).collect::<String>()
+            )
+        })
+        .collect();
+    format!(
+        "; threads {threads:?}; thread {thread}'s last messages {last:#?}; approvals pending {}",
+        api.approvals_pending().len()
+    )
 }
 
 async fn wait_idle(api: &Api, thread: i64) {
@@ -1558,16 +1589,20 @@ async fn a_full_access_leads_wake_turn_is_never_asked() {
         )
         .await
         .unwrap();
-        wait_for("the wake turn's tool, answered without asking", || {
-            assert!(
-                api.approvals_pending().is_empty(),
-                "thread {thread}: a Full access lead's wake turn asked: {:?}",
-                api.approvals_pending().first().map(|q| q.label())
-            );
-            messages(&api, thread)
-                .iter()
-                .any(|m| m.kind == "text" && m.body.contains(said))
-        })
+        wait_for_saying(
+            "the wake turn's tool, answered without asking",
+            || {
+                assert!(
+                    api.approvals_pending().is_empty(),
+                    "thread {thread}: a Full access lead's wake turn asked: {:?}",
+                    api.approvals_pending().first().map(|q| q.label())
+                );
+                messages(&api, thread)
+                    .iter()
+                    .any(|m| m.kind == "text" && m.body.contains(said))
+            },
+            || seen_by(&api, thread),
+        )
         .await;
     }
     let _ = std::fs::remove_dir_all(&dir);

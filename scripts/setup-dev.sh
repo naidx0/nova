@@ -45,8 +45,10 @@ command -v cargo >/dev/null 2>&1 || { echo "setup-dev: no cargo on PATH (install
 cargo build -p sequence-daemon
 echo "setup-dev: seqd built in ${CARGO_TARGET_DIR:-target}/debug (bench-agents finds it there; keep the same CARGO_TARGET_DIR when you run the tests)"
 
-# Git hooks (hk.pkl): pre-commit formats staged Rust, pre-push runs the lane gate. Once per clone; worktrees share them.
-# hk writes its pre-push hook; ours replaces it so every push waits its turn in the gate queue first (scripts/hooks/pre-push).
+# Git hooks (hk.pkl): pre-commit checks staged Rust's format; pre-push checks the pushed commits' authorship and that
+# they carry no key or real name, in about a second. Once per clone; worktrees share them. Ours replaces hk's pre-push
+# hook: it hands the steps every pushed ref (hk passes on only the first) and adds Homebrew to PATH (scripts/hooks/pre-push).
+# A clone set up before it must run this again (or copy the file in): the steps refuse a push under an older copy.
 if command -v hk >/dev/null 2>&1; then hk install && cp scripts/hooks/pre-push "$(git rev-parse --path-format=absolute --git-common-dir)/hooks/pre-push"; else echo "setup-dev: no hk on PATH (brew install hk): git hooks not installed" >&2; fi
 # commit-msg refuses an agent trailer or author when the commit is made (scripts/authorship.mjs msg); needs no hk.
 hooks="$(git rev-parse --path-format=absolute --git-common-dir)/hooks"; mkdir -p "$hooks" && cp scripts/hooks/commit-msg "$hooks/commit-msg" && chmod +x "$hooks/commit-msg"

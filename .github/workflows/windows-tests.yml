@@ -1,7 +1,8 @@
 # The native app's tests on Windows, on every pull request and push to main, in a run of their own. 23 of them are red on
 # the runner and being fixed, so their step has continue-on-error: a failing test shows in that step's log and as an
 # annotation, while the check ends green (a failed build or setup still turns it red). They sit outside ci.yml so its
-# run ends when its required jobs end: GitHub re-runs a failed job only once the whole run has ended. ci.yml's windows job builds the same tests (that build blocks) and saves the target this restores.
+# run ends when its required jobs end: GitHub re-runs a failed job only once the whole run has ended. ci.yml's windows
+# job builds the same tests (that build blocks) and saves the target this restores.
 name: windows tests
 
 on:
@@ -43,12 +44,15 @@ jobs:
     outputs:
       native: ${{ steps.reach.outputs.native }}
       desktop: ${{ steps.reach.outputs.desktop }}
+      site: ${{ steps.reach.outputs.site }}
+      fidelity: ${{ steps.reach.outputs.fidelity }}
+      formal: ${{ steps.reach.outputs.formal }}
     steps:
       # A pull request is checked out as its merge with main: the first parent is main, so the diff is the change alone.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 2
-      - name: does it reach the native app, its macOS-only code, and the desktop tests
+      - name: does it reach the native app, its macOS-only code, the desktop tests, the site, fidelity or the formal specs
         id: reach
         env:
           EVENT: ${{ github.event_name }}

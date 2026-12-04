@@ -38,6 +38,10 @@ sh scripts/setup-dev.sh                                               # once per
 cargo fmt --all -- --check                                            # ci: lint
 cargo clippy --workspace --all-targets --locked -- -D warnings        # ci: lint
 node --test 'scripts/*.test.mjs'                                      # ci: scripts (Python with pyyaml and pillow)
+npm ci --prefix site && npm run build --prefix site                   # ci: site, then node --test site/tests site-nova/tests
+python -m pytest tools/fidelity/tests -q                              # ci: fidelity
+TLA2TOOLS=<tla2tools.jar> node scripts/formal-check.mjs               # ci: formal
+node scripts/deps-check.mjs                                           # deps.yml (not required)
 cargo nextest run --workspace --locked                                # ci: rust (cargo test --workspace also works)
 cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run  # ci: macos, windows (the app and the tests)
 cargo nextest run --locked --manifest-path native/Cargo.toml --workspace  # ci: macos; and windows-tests.yml (not required)

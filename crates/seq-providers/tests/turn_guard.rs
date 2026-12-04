@@ -357,6 +357,7 @@ fn failed_step(
         duration_ms: Some(10),
         output: None,
         output_bytes: None,
+        tool: None,
     }
 }
 

@@ -2131,6 +2131,14 @@ History: the next turn's prompt carries text messages only (`Store::text_message
 - `exit_code?: number`: Claude `Bash` and `PowerShell` (an error result whose first line is `Exit code N`; 0 only for a foreground result that is no error, not interrupted and not reinterpreted by `returnCodeInterpretation`), Codex `commandExecution` (`exitCode` / `exit_code`; a non-zero exit is now `status: "failed"`).
 - `output_hash?: string`: SHA-256, lowercase hex, of the whole output the tool returned (Claude: every `tool_result`'s text; Codex: `aggregatedOutput`). Only a command's (`kind: term`) reaches the page, the message history and peers; any other step's hash (a file read's above all) stays in this machine's proof record (`proof::shared_step`), so nobody who sees the step can confirm a guess about what was read.
 - `duration_ms?: number`: Claude: the gap between the `timestamp` of the `tool_use` line and of its `tool_result` line (UTC `Z` stamps only); Codex: `durationMs`.
+- `tool?: {server, tool}`: the MCP server and tool the agent reported the call went through; when in doubt, none.
+  Claude: a `tool_use` named `mcp__<server>__<tool>` that splits one way (one `__`, no part starting or ending with
+  `_`). Codex: an `mcpToolCall`'s `server` and `tool` as they came. ACP: the call's programmatic `name` at its start
+  (never its title, never an update), on a server the session was given, as `mcp__<server>__<tool>`,
+  `mcp_<server>_<tool>` or `<server>_<tool>`, and none when two given servers could own the name; it lasts to the call's
+  end in its own session, and a diff's first edit row keeps it. Each part is non-empty, has no whitespace and is at
+  most 128 bytes, or there is none. Absent for the agent's own tools. A step stored or sent before the field, or one
+  whose `tool` this build cannot read, has none and is kept whole. It is what the stream said, not proof the call ran.
 
 The output itself never leaves the process: `Step.output` is `#[serde(skip)]`, so the page, peers and the message history never get it. The live pump keeps one `proof_steps` row per finished step (`thread_id`, `msg_id` of the message that finished it, `doc` = the file it wrote, `tool_id`, `agent`, `model` from the session, `exit_code`, `output_sha256`, `duration_ms`, `output_bytes`), and for a command a kept copy: this computer's folders hidden with the peers scrubber (`sanitize::Hide`: the project folder by name, the home folder as `~`), secrets and emails redacted (`proof::redact`, the rules of `pages.ts` `redact`), capped at 16 KiB with its `[N bytes cut]` line included (the first 4 KiB, then the end), with its own `stored_sha256`. `output_bytes` is the whole output's size as the agent's stream gave it, not the kept copy's, and N is the real cut.
 
@@ -2704,8 +2712,9 @@ the month turns, UTC; a rate limit never replaces credits that still hold); list
 and a change sends `connectors://changed` once the store has it. The store is the one place a limit is kept (app key
 `connectors.spent.<id>`: `credits <ms>` or `rate <ms>`, milliseconds since 1970, rounded up), from the app's start
 (`services::start`) whether or not anything read Tools, so it outlives a restart; each way it ends deletes it, and the
-start lets go of what the month ended. Out of credits, the Tools row offers Sign in and a key under Advanced, not Try
-again. A failed step that is a call of the Web search connector (`connectors::web_search_step`: its
+start lets go of what the month ended; a limit that lapses while the app runs is deleted at its lapse and sends
+`connectors://changed` then (after the computer slept, up to an hour late: the clock is read again at least
+hourly). Out of credits, the Tools row offers Sign in and a key under Advanced, not Try again. A failed step that is a call of the Web search connector (`connectors::web_search_step`: its
 kind and label, never its output) and whose first line starts with that sentence (`connectors::credits_sentence`) shows
 the sentence and opens Tools. A Codex MCP call that fails (its status, an `error`, or a result with `isError` true)
 takes that first line from `error.message`, `error` or the result's text (an empty one is no words). A failed step's

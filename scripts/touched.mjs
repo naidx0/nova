@@ -13,7 +13,7 @@
 //   agent-docs      .claude/**, .agents/** (the rest)          no checks
 //   docs            docs/**, *.md, TICKET.txt, design/**, shots/**
 //   gitignore       .gitignore                                 script tests (it names untracked files only)
-//   hooks           hk.pkl, .config/hk/**                      script tests (the hooks only call scripts/verify.mjs)
+//   hooks           hk.pkl, .config/hk/**                      script tests (the hooks only call scripts/*.mjs)
 //   ci              .github/**                                 script tests (scripts/ci-workflow.test.mjs walks .github)
 //   fixtures        tests/fixtures/**                          script tests and the guards
 //   shared inputs   Cargo.toml, Cargo.lock, toolchain files    the whole workspace
@@ -52,7 +52,8 @@ export const WIDE = [
 /** Every check `touched` can select, in report order. */
 export const CHECKS = ["fmt", "clippy", "dependency check", "guards", "script tests", "formal checks", "site tests", "tools tests", "fidelity tests", "rust tests", "native tests"];
 
-const FORMAL_PATHS = /^(docs\/formal\/|scripts\/formal-check\.mjs$|crates\/core\/src\/(approval|failover)\.rs$|crates\/seq-providers\/src\/failover\.rs$)/;
+// The formal checks' inputs and modelled state machines: one list, which ci.yml's formal job reaches by too.
+import { FORMAL_PATHS } from "./ci-changes.mjs";
 
 /** The contents of the string literals in a source text, one per entry. */
 export function literals(text) {
@@ -332,7 +333,7 @@ export function plan(changed, ctx) {
     else if (/^\.(claude|agents)\//.test(f)) rule = "agent-docs";
     else if (/^docs\//.test(f) || /\.md$/.test(f) || /^(design|shots)\//.test(f) || f === "TICKET.txt") rule = "docs";
     else if (f === ".gitignore") { rule = "gitignore"; run.scriptTests = true; add("script tests", `${f} (only untracked files: no build or test reads it)`); }
-    else if (/^(hk\.pkl|\.config\/hk\/)/.test(f)) { rule = "hooks"; run.scriptTests = true; add("script tests", `${f} (git hooks: they only run scripts/verify.mjs, whose tests cover it)`); }
+    else if (/^(hk\.pkl|\.config\/hk\/)/.test(f)) { rule = "hooks"; run.scriptTests = true; add("script tests", `${f} (git hooks: they only run scripts, whose tests cover them)`); }
     else if (/^\.github\//.test(f)) { rule = "ci"; run.scriptTests = true; add("script tests", `${f} (.github: the workflow tests walk it)`); }
     else if (/^tests\//.test(f)) { rule = "fixtures"; run.scriptTests = true; add("script tests", `${f} (fixtures)`); }
     else if (/^install\.(sh|ps1)$/.test(f)) rule = "installer";

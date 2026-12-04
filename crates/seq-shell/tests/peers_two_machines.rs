@@ -705,6 +705,7 @@ fn two_machines_friend_chat_prompt_stream_team_access_and_restart_with_no_intern
         duration_ms: None,
         output: None,
         output_bytes: None,
+        tool: None,
     };
     // The run also publishes a page: members get it as a file, as plain text (read, never run), with the folder it
     // names hidden like the stream's.

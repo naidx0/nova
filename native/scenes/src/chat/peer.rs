@@ -4231,7 +4231,7 @@ mod tests {
             let host_run = run.clone();
             let now = now_ms();
             rm.run_event("c2", &run, AgentEvent::Text { delta: "Checking the parser".into() }, now);
-            rm.run_event("c2", &run, AgentEvent::Step { kind: StepKind::Term, label: "Ran".into(), target: "cargo test".into(), status: StepStatus::Done, id: None, detail: None, added: None, removed: None, patch: None, exit_code: None, output_hash: None, duration_ms: None, place: None, output: None, output_bytes: None }, now);
+            rm.run_event("c2", &run, AgentEvent::Step { kind: StepKind::Term, label: "Ran".into(), target: "cargo test".into(), status: StepStatus::Done, id: None, detail: None, added: None, removed: None, patch: None, exit_code: None, output_hash: None, duration_ms: None, place: None, output: None, output_bytes: None, tool: None }, now);
             wait_wire(cx, &pa, &mut rm, &view, |v| {
                 v.runs.iter().any(|(r, s)| *r == host_run && !s.local && s.agent == "claude" && s.text == "Checking the parser" && s.steps == ["Ran cargo test"] && run_state(s) == "Working")
             });

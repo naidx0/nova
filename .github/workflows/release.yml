@@ -90,6 +90,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Build (Linux, static)
         if: runner.os == 'Linux'
+        shell: bash
         run: |
           docker run --rm -v "$PWD:/src" -w /src -e CARGO_TARGET_DIR=/src/target \
             -e CFLAGS_aarch64_unknown_linux_musl=-mno-outline-atomics "rust:${RUSTUP_TOOLCHAIN}-alpine" sh -euc '
