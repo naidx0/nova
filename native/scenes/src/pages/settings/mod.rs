@@ -1647,24 +1647,29 @@ mod tests {
     /// is drawn; drawn once, the kept refusal is gone, so the next start says nothing. Control: with nothing kept, no line.
     #[gpui::test]
     fn a_start_that_refused_an_update_says_so_once(cx: &mut gpui::TestAppContext) {
-        use nova_data::seq_shell::update::{refused, BUSY};
+        use nova_data::seq_shell::update::{refused, Checked, BUSY};
         let dir = std::env::temp_dir().join(format!("start-refused-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        let said = || ui::DRAWN_DETAILS.with(|d| d.borrow().iter().any(|(_, s, _)| s == BUSY));
         cx.update(nova_kit::theme::init);
         cx.update(|cx| {
             state::ensure(cx);
             general::start_refusal(&dir, cx);
         });
-        let mut vcx = drawn("general", cx);
-        assert!(vcx.debug_bounds("update-line").is_none(), "control: nothing kept, no line");
+        ui::DRAWN_DETAILS.with(|d| d.borrow_mut().clear());
+        let _ = drawn("general", cx);
+        assert!(!said(), "control: nothing kept, nothing said");
         refused::keep(&dir, BUSY);
         cx.update(|cx| general::start_refusal(&dir, cx));
         assert_eq!(refused::kept(&dir), Some(BUSY), "kept until the card draws it");
+        ui::DRAWN_DETAILS.with(|d| d.borrow_mut().clear());
         let mut vcx = drawn("general", cx);
-        assert!(vcx.debug_bounds("update-line").is_some() && vcx.debug_bounds("check-updates").is_some(), "the line, and Check now");
-        assert_eq!(vcx.update(|_, cx| state::ui(cx).update_line.clone()), Some(BUSY.into()));
+        assert!(said(), "the sentence under the card's title");
+        assert!(vcx.debug_bounds("check-updates").is_some(), "and Check now");
         assert_eq!(refused::kept(&dir), None, "seen once: the next start says nothing");
+        vcx.update(|_, cx| general::auto_checked(Checked::default(), cx));
+        assert_eq!(vcx.update(|_, cx| state::ui(cx).update_refusal.clone()), None, "a check that answers says what is true now");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

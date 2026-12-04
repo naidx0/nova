@@ -71,9 +71,9 @@ pub struct Ui {
     pub update_checked: Option<i64>,
     /// General > Updates: an older version picked, waiting for Go back.
     pub update_back: Option<nova_data::seq_shell::update::Release>,
-    /// General > Updates: a start's refusal not drawn yet, its data folder and its words: the kept one is cleared when
-    /// the card draws those words on its line.
-    pub update_unseen: Option<(std::path::PathBuf, SharedString)>,
+    /// General > Updates: the update this start refused, in words, and the data folder that keeps it until the card
+    /// has drawn them once (then `None`).
+    pub update_refusal: Option<(Option<std::path::PathBuf>, SharedString)>,
     /// The person's data (the running app); `None` in scenes and tests, which read the sample.
     pub real: Option<Real>,
     /// The person's notes as the Memory page last read them (`None`: read again on the next draw).
@@ -410,7 +410,7 @@ impl Ui {
             update_releases: Vec::new(),
             update_checked: None,
             update_back: None,
-            update_unseen: None,
+            update_refusal: None,
             real: None,
             memory: None,
             stored: None,
