@@ -9,6 +9,7 @@ run here) and any linked computer or server, and Add links another one by a pair
 - `dev-add` opens the Add a computer card from the header's Add.
 - `dev-folder` asks for this computer's work folder while it has none.
 - `dev-pair` links a second computer by its code (two machines).
+- `dev-account` links two computers signed in to one GitHub account, with no code.
 
 ## How to get to it (user POV)
 
@@ -32,12 +33,18 @@ Preconditions:
   `theme dark`, `wait 500`, `shot 06-add-device-dark`. The same sheet goes on: Link a computer or Link a server, a
   field for a code or a join link, Show my code instead, Connect and Cancel.
 - **Whole journey.** `run .claude/skills/verify-nova/scripts/computers.txt --run dev-1`: exit 0, six shots.
+- **Linked by account (two computers).** `pair .claude/skills/verify-nova/scripts/pair-1.txt
+  .claude/skills/verify-nova/scripts/pair-2.txt --run pair-1` (SKILL.md, Two computers on one machine): exit 0, four
+  shots per computer. In each window's Devices the other computer shows as connected and marked GitHub (shots 01 and 02).
+  The first starts a coding thread with a Pilot named Ada. The second shows that thread in its sidebar (shots 03 and
+  04 on the second).
 
 ## Gotchas
 
 - `add-device` is the Show my code instead button inside the sheet, so `wait add-device` marks the sheet's second
   step, not a separate screen.
-- `dev-pair` needs a second machine (or a second app on its own world and a peer network): one run cannot prove it.
-  Report it as not reachable in one run.
+- `dev-pair` (by code) needs two computers: one `run` cannot prove it, and no `pair` script redeems a code yet.
+- Linking by account polls a gist every 30 s, and both computers may create one at first, so give `wait 45000` before
+  waiting on `device-1-account`.
 - The work folder button opens the system's folder dialog, which the driver cannot answer; leave `dev-folder` at its
   ask.
