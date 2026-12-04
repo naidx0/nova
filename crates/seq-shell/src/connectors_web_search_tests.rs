@@ -1514,15 +1514,24 @@ async fn a_dispatch_the_log_refuses_is_told_on_the_run() {
     let thread = lock(&refuses)
         .create_thread("search", "claude", None)
         .unwrap();
-    assert!(keep_dispatch(&refuses, thread, &c, "firecrawl_search").is_err());
+    assert!(keep_dispatch(&refuses, thread, "r-1", &c, "firecrawl_search").is_err());
     let takes = Mutex::new(Store::memory_db().unwrap().with_runlog(dir.join("ok")));
     let thread = lock(&takes)
         .create_thread("search", "claude", None)
         .unwrap();
     assert_eq!(
-        keep_dispatch(&takes, thread, &c, "firecrawl_search"),
+        keep_dispatch(&takes, thread, "r-1", &c, "firecrawl_search"),
         Ok(()),
         "control"
+    );
+    let kept = sequence_core::runlog::RunLog::at(dir.join("ok"))
+        .read(thread, 1, None)
+        .unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(
+        kept[0].run.as_deref(),
+        Some("r-1"),
+        "the record names its run"
     );
 
     let (hub, _asks) =
@@ -1571,7 +1580,7 @@ fn a_kept_dispatch_is_what_the_runs_receipt_counts() {
         0,
         "control: none yet"
     );
-    keep_dispatch(&store, thread, &c, "firecrawl_search")
+    keep_dispatch(&store, thread, "r-1", &c, "firecrawl_search")
         .expect("a run-log folder that takes the write");
     assert_eq!(
         sequence_core::receipt::from_run(&records(), rows)

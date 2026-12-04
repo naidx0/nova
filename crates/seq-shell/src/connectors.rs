@@ -1883,6 +1883,7 @@ fn spent_why_at(limits: &Limits, id: &str, now: SystemTime) -> Option<String> {
 pub(crate) fn keep_dispatch(
     store: &Mutex<sequence_core::Store>,
     thread: i64,
+    run: &str,
     c: &Connector,
     tool: &str,
 ) -> Result<(), std::io::ErrorKind> {
@@ -1890,7 +1891,8 @@ pub(crate) fn keep_dispatch(
     let Some(root) = root else {
         return Ok(());
     };
-    let rec = sequence_core::runlog::dispatch_record(c, tool);
+    let mut rec = sequence_core::runlog::dispatch_record(c, tool);
+    rec.run = Some(run.to_string());
     match sequence_core::runlog::RunLog::at(root).append(thread, rec) {
         Ok(_) => Ok(()),
         Err(e) => {
