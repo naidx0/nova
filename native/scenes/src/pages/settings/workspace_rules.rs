@@ -128,6 +128,13 @@ fn read(ws: &str, cx: &mut App) -> (Mode, Mode, WorkspaceAccess) {
     }
 }
 
+/// Stages the sample's workspace `ws` at mode `cap` (the scenes); the person's data is never staged.
+pub fn stage(ws: &str, cap: Mode, cx: &mut App) {
+    if ui(cx).real.is_none() {
+        cx.default_global::<Sample>().0.entry(ws.to_string()).or_default().cap = Some(cap);
+    }
+}
+
 /// Writes `patch` into workspace `ws`'s own settings document.
 pub fn write(ws: &str, patch: Value, window: &mut Window, cx: &mut App) {
     match ui(cx).real.as_ref().map(|r| r.api.clone()) {
@@ -336,6 +343,24 @@ mod tests {
                     assert_eq!(locked, [LOCKED_BY_MAIN, LOCKED_BY_ADMINS, LOCKED_BY_ASK].contains(&said), "{main:?} {ceiling:?} {cap:?}");
                 }
             }
+        }
+    }
+
+    /// The scenes' stages put the sample's workspace on Auto (`:rules-auto`) or Ask first (`:rules-ask`), and its card
+    /// then says what core says there: Allow for the kinds with acts only, or every row locked with why.
+    #[gpui::test]
+    fn the_rules_stages_draw_the_card_on_auto_and_on_ask_first(cx: &mut TestAppContext) {
+        cx.update(nova_kit::theme::init);
+        for (stage, say, install) in [("rules-auto", RULES_AUTO, (ASK_WORD, vec![ASK_WORD, ALLOW_WORD])), ("rules-ask", LOCKED_BY_ASK, (ASK_WORD, vec![]))] {
+            let route = Route::SettingsPage(format!("workspaces/harbor:{stage}").into());
+            let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(route, Chrome::Mac));
+            let vcx: &mut VisualTestContext = vcx;
+            vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1500.)));
+            vcx.run_until_parked();
+            assert!(vcx.debug_bounds("ws-rules-say").is_some(), "{stage}");
+            assert_eq!(vcx.update(|_, cx| rules_say_now("harbor", cx)), say, "{stage}");
+            assert_eq!(vcx.update(|_, cx| rule_now("harbor", "email", cx)), (ASK_WORD, vec![]), "{stage}: email");
+            assert_eq!(vcx.update(|_, cx| rule_now("harbor", "install", cx)), install, "{stage}: install");
         }
     }
 

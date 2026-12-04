@@ -7,6 +7,7 @@ use gpui::{
     div, AnyElement, App, AppContext, Div, ElementId, Entity, Global, InteractiveElement, IntoElement, ParentElement, PathPromptOptions, SharedString,
     StatefulInteractiveElement, Styled, Window,
 };
+use nova_data::sequence_core::approval::Mode;
 use nova_kit::controls::{hover_mix, hover_state, mix, row_fade_listener, Button, ButtonKind, TextField};
 use nova_kit::overlays::menu::{Lead, MenuEntry, MenuItem};
 use nova_kit::icons::icon;
@@ -860,6 +861,10 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
     let asking = matches!(edit(cx), Edit::Deleting(ref i) | Edit::Refused(ref i, _) if i == &ws);
     if matches!(stage, "add" | "clone" | "create" | "menu") && !asking {
         stage_add(stage, &ws, window, cx);
+    }
+    // `<id>:rules-auto` and `<id>:rules-ask` put the sample's workspace on Auto or Ask first for its Rules card (604w, 604y).
+    if let Some(cap) = match stage { "rules-auto" => Some(Mode::Auto), "rules-ask" => Some(Mode::Ask), _ => None } {
+        super::workspace_rules::stage(&ws, cap, cx);
     }
     if stage == "look" && ui(cx).ws_look.is_none() {
         let first = projects(&ws, cx).into_iter().find(|p| !p.2).map(|p| p.0);
