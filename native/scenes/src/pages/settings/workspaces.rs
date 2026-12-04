@@ -7,6 +7,7 @@ use gpui::{
     div, AnyElement, App, AppContext, Div, ElementId, Entity, Global, InteractiveElement, IntoElement, ParentElement, PathPromptOptions, SharedString,
     StatefulInteractiveElement, Styled, Window,
 };
+use nova_data::sequence_core::approval::Mode;
 use nova_kit::controls::{hover_mix, hover_state, mix, row_fade_listener, Button, ButtonKind, TextField};
 use nova_kit::overlays::menu::{Lead, MenuEntry, MenuItem};
 use nova_kit::icons::icon;
@@ -147,7 +148,7 @@ pub fn save_rename(id: &str, cx: &mut App) -> Result<(), String> {
     api.workspaces_rename(id.to_string(), "me".into(), name).map(drop).map_err(|e| if e.contains("not_allowed") { format!("Only the people who manage {old} can rename it.") } else { nova_data::plain_error(&e).0 })
 }
 
-/// Deletes workspace `id` (its links and members go; its threads move to Personal). When it was the current
+/// Deletes workspace `id` (its links and members go; its threads move as [`delete_line`] says). When it was the current
 /// workspace, Personal becomes the current one.
 pub fn confirm_delete(id: &str, cx: &mut App) -> Result<(), String> {
     if let Some((why, _)) = why_kept(id, cx) {
@@ -221,6 +222,13 @@ fn rename_row(id: SharedString, field: Entity<TextField>, cx: &mut App) -> Div {
         .child(div().flex_none().debug_selector(|| "ws-rename-save".into()).child(save))
 }
 
+/// What the delete ask says goes and stays, for a workspace with `projects` linked projects: core places each thread
+/// again without it (`Store::delete_workspace`), in another workspace that links its folder or else in Personal.
+pub fn delete_line(projects: usize) -> String {
+    let projects = if projects == 1 { "1 project is unlinked".to_string() } else { format!("{projects} projects are unlinked") };
+    format!("Its settings and people go, {projects}, and its threads move to Personal or to another workspace that links their folder. The folders on disk stay.")
+}
+
 /// The page's own ask before a delete (604x): "Delete <name>?" and one quiet line saying what goes
 /// and what stays, beside Cancel and Delete; or the sentence that refuses it.
 fn delete_card(ws: &SharedString, name: &SharedString, window: &mut Window, cx: &mut App) -> Option<Div> {
@@ -228,8 +236,7 @@ fn delete_card(ws: &SharedString, name: &SharedString, window: &mut Window, cx: 
     let (title, line, refused) = match edit(cx) {
         Edit::Deleting(id) if id == *ws => {
             let n = projects(ws, cx).iter().filter(|p| !p.2).count();
-            let projects = if n == 1 { "1 project is unlinked".to_string() } else { format!("{n} projects are unlinked") };
-            (format!("Delete {name}?"), format!("Its settings and people go, {projects}, and its threads move to Personal. The folders on disk stay."), false)
+            (format!("Delete {name}?"), delete_line(n), false)
         }
         Edit::Refused(id, why) if id == *ws => (format!("{name} cannot be deleted"), why.to_string(), true),
         _ => return None,
@@ -855,6 +862,10 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
     if matches!(stage, "add" | "clone" | "create" | "menu") && !asking {
         stage_add(stage, &ws, window, cx);
     }
+    // `<id>:rules-auto` and `<id>:rules-ask` put the sample's workspace on Auto or Ask first for its Rules card (604w, 604y).
+    if let Some(cap) = match stage { "rules-auto" => Some(Mode::Auto), "rules-ask" => Some(Mode::Ask), _ => None } {
+        super::workspace_rules::stage(&ws, cap, cx);
+    }
     if stage == "look" && ui(cx).ws_look.is_none() {
         let first = projects(&ws, cx).into_iter().find(|p| !p.2).map(|p| p.0);
         cx.global_mut::<super::state::Ui>().ws_look = first;
@@ -1325,6 +1336,14 @@ mod tests {
         click(vcx, "ws-delete-yes");
         assert!(!names(vcx).contains(&"Beacon".to_string()), "deleted from the store: {:?}", names(vcx));
         assert!(vcx.debug_bounds("ws-delete-ask").is_none(), "the ask closes");
+    }
+
+    /// The delete ask says where the threads go, as core places them: Personal, or another workspace that links their
+    /// folder.
+    #[test]
+    fn the_delete_ask_says_where_its_threads_go() {
+        assert_eq!(delete_line(1), "Its settings and people go, 1 project is unlinked, and its threads move to Personal or to another workspace that links their folder. The folders on disk stay.");
+        assert_eq!(delete_line(0), "Its settings and people go, 0 projects are unlinked, and its threads move to Personal or to another workspace that links their folder. The folders on disk stay.");
     }
 
     #[gpui::test]
