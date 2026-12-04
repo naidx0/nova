@@ -2696,4 +2696,76 @@ mod tests {
             );
         });
     }
+
+    /// What an ask to a linked computer sends: the turn's own pick as it is; with no model in it, the default-model order
+    /// on this computer, where the label is: the Pilot's own, then Settings' default for its provider (the thread's
+    /// workspace, then Main), then its first listed model. Never none, so the computer that runs never picks its own.
+    #[test]
+    fn an_ask_to_a_linked_computer_sends_the_model_its_label_names() {
+        use crate::peers::devices::DevicePick;
+        let s = sequence_core::Store::memory_db().unwrap();
+        let thread = s.create_thread("work", "claude", None).unwrap();
+        let mate = |model: Option<&str>| -> sequence_core::teammates::Teammate {
+            let key = "ab".repeat(32);
+            serde_json::from_value(json!({ "id": "home", "name": "Home", "agent": "claude", "model": model, "device": { "key": key, "name": "Studio" } })).unwrap()
+        };
+        let sent = |t: &sequence_core::teammates::Teammate, pick: Option<&DevicePick>| {
+            device_pick(&s, thread, t, pick).map(|p| (p.provider, p.model))
+        };
+        let is = |p: &str, m: &str| Some((p.to_string(), Some(m.to_string())));
+        let first = sequence_core::providers::registry()
+            .provider("claude")
+            .unwrap()
+            .models[0]
+            .id
+            .clone();
+        assert_eq!(
+            sent(&mate(None), None),
+            is("claude", &first),
+            "nothing set: the first listed"
+        );
+        let set = json!({ "default_model": { "provider": "claude", "model": "sonnet" } });
+        s.app_settings_set(None, &set).unwrap();
+        assert_eq!(
+            sent(&mate(None), None),
+            is("claude", "sonnet"),
+            "Settings' default"
+        );
+        assert_eq!(
+            sent(&mate(Some("opus")), None),
+            is("claude", "opus"),
+            "the Pilot's own first"
+        );
+        let codex = DevicePick {
+            provider: "codex".into(),
+            model: None,
+            effort: None,
+        };
+        let codex_first = sequence_core::providers::registry()
+            .provider("codex")
+            .unwrap()
+            .models[0]
+            .id
+            .clone();
+        assert_eq!(
+            sent(&mate(None), Some(&codex)),
+            is("codex", &codex_first),
+            "a picked provider with no model: its first"
+        );
+        let picked = DevicePick {
+            provider: "codex".into(),
+            model: Some("gpt-6-sol".into()),
+            effort: Some("high".into()),
+        };
+        let kept = device_pick(&s, thread, &mate(Some("opus")), Some(&picked)).unwrap();
+        assert_eq!(
+            (
+                kept.provider.as_str(),
+                kept.model.as_deref(),
+                kept.effort.as_deref()
+            ),
+            ("codex", Some("gpt-6-sol"), Some("high")),
+            "the turn's own pick, as it is"
+        );
+    }
 }

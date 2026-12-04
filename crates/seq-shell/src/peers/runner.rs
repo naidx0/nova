@@ -191,4 +191,57 @@ mod tests {
         );
         assert_eq!(auto.model, None);
     }
+
+    /// A run no one picked a model for (an older computer's ask, a friend's prompt) runs this computer's Settings
+    /// default when its provider is this agent's, never the router's pick for the words. A Pilot's run takes the
+    /// Pilot's own order when it starts, so nothing is set for it here.
+    #[test]
+    fn a_run_with_no_model_takes_this_computers_settings_default() {
+        let dir = std::env::temp_dir();
+        let settings = |p: &str, m: &str| {
+            let m = sequence_core::groupchat::MemberModel {
+                model: m.into(),
+                effort: None,
+            };
+            Some((p.to_string(), m))
+        };
+        let req = request(Some(dir), seq_peer::RunSettings::default());
+        let ran = |req: &RunRequest, s| plan(req, s).unwrap().model;
+        assert_eq!(
+            ran(&req, settings("claude", "sonnet")).as_deref(),
+            Some("sonnet")
+        );
+        assert_eq!(
+            ran(&req, settings("codex", "gpt-6-sol")),
+            None,
+            "another provider's default"
+        );
+        assert_eq!(
+            ran(&req, settings("claude", "claude-not-listed-1")),
+            None,
+            "a model it does not list"
+        );
+        let mut pilot = req.clone();
+        pilot.pilot = Some("juniper".into());
+        assert_eq!(
+            ran(&pilot, settings("claude", "sonnet")),
+            None,
+            "a Pilot's own order"
+        );
+    }
+
+    /// A model another of the person's computers sent that this computer's provider does not list is refused in one
+    /// sentence naming this computer, the provider and the model; never swapped for another model.
+    #[test]
+    fn a_sent_model_the_provider_here_does_not_list_is_refused_naming_this_computer() {
+        assert_eq!(unlisted("Studio", "claude", "sonnet"), None);
+        assert_eq!(
+            unlisted("Studio", "claude", "gpt-6-sol").as_deref(),
+            Some("Studio's Claude Code does not list gpt-6-sol.")
+        );
+        assert_eq!(
+            unlisted("Studio", "gemini-x", "pro").as_deref(),
+            Some("Studio does not run gemini-x.")
+        );
+    }
 }
