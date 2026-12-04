@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isFakeKey } from "./public-audit.mjs";
 
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "public-audit.mjs");
 
@@ -189,7 +190,35 @@ function pushRepo() {
 const ZERO = "0".repeat(40);
 // Built at run time, so this file holds neither a key shape nor a name.
 const rand = (n) => randomBytes(n * 2).toString("base64").replace(/[^A-Za-z0-9]/g, "").slice(0, n);
-const plantKey = () => "sk-ant-" + "api03-" + randomBytes(30).toString("base64url");
+// A planted key must be read as real, or the push it is in passes: random characters sometimes hold a word the audit
+// calls made up (0000, 1234, xxxx) or too few distinct ones (an 18-character GitLab tail under 12 failed main). Drawn
+// again until the audit's own test calls it real.
+const real = (make) => () => {
+  for (let i = 0; i < 1000; i++) { const k = make(); if (!isFakeKey(k)) return k; }
+  throw new Error("no real key in 1000 draws");
+};
+const plantKey = real(() => "sk-ant-" + "api03-" + randomBytes(30).toString("base64url"));
+// The key shapes the CI scan knows, each made fresh per call. A private key block is judged by its body line instead.
+const SHAPES = Object.fromEntries(Object.entries({
+  "GitHub fine-grained token": () => "github_pat_" + rand(22) + "_" + rand(59),
+  "OpenAI project or service key": () => "sk-proj-" + rand(20) + "-" + rand(20) + "_" + rand(20),
+  "OpenRouter key": () => "sk-or-v1-" + randomBytes(32).toString("hex"),
+  "GitLab token": () => "glpat-" + rand(20),
+  "Hugging Face token": () => "hf_" + rand(34),
+  "npm token": () => "npm_" + rand(36),
+  "Stripe live key": () => "sk_live_" + rand(24),
+}).map(([kind, make]) => [kind, real(make)]));
+
+test("every planted key is real by construction: none of 2000 draws of each shape reads as made up", () => {
+  for (const [kind, make] of Object.entries({ ...SHAPES, "Anthropic key": plantKey })) {
+    for (let i = 0; i < 2000; i++) {
+      const k = make();
+      assert.ok(!isFakeKey(k), `${kind}: ${k.slice(0, 12)}... reads as made up`);
+    }
+  }
+  // Control: the made-up keys the tests plant are read as made up.
+  for (const k of ["sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE", "glpat-xxxxxxxxxxxxxxxxxxxx"]) assert.ok(isFakeKey(k), k);
+});
 const plantName = () => ["M", "ax"].join("") + " saw it";
 const newBranch = (sha) => [["refs/heads/main", sha, "refs/heads/main", ZERO]];
 
@@ -282,13 +311,7 @@ test("--push never prints any part of a line: a name beside a token of a shape i
 
 test("--push reads every key shape the CI scan knows, and passes the made-up ones", () => {
   const shapes = {
-    "GitHub fine-grained token": () => "github_pat_" + rand(22) + "_" + rand(59),
-    "OpenAI project or service key": () => "sk-proj-" + rand(20) + "-" + rand(20) + "_" + rand(20),
-    "OpenRouter key": () => "sk-or-v1-" + randomBytes(32).toString("hex"),
-    "GitLab token": () => "glpat-" + rand(20),
-    "Hugging Face token": () => "hf_" + rand(34),
-    "npm token": () => "npm_" + rand(36),
-    "Stripe live key": () => "sk_live_" + rand(24),
+    ...SHAPES,
     "private key block": () => `"private_key": "-----BEGIN ${"PRIVATE"} KEY-----\\n${randomBytes(48).toString("base64")}\\n"`,
   };
   const r = pushRepo();
