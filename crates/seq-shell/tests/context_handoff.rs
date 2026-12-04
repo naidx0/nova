@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 
 const KEY: &str = "sk-ant-api03-Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7";
 
-fn scratch(tag: &str) -> PathBuf {
+pub(crate) fn scratch(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     // Claude's home exists before its first run, as it does once the CLI is set up: a session's fingerprint names it.
@@ -67,7 +67,7 @@ fn clis(dir: &Path) -> Vec<DetectedCli> {
 }
 
 /// One app run on `dir`'s data folder; a second call after the first pair dropped is a restart.
-fn boot(dir: &Path) -> (Arc<Live>, Arc<seq_shell::Api>) {
+pub(crate) fn boot(dir: &Path) -> (Arc<Live>, Arc<seq_shell::Api>) {
     boot_without(dir, &[])
 }
 
@@ -108,14 +108,14 @@ fn boot_without(dir: &Path, missing: &[&str]) -> (Arc<Live>, Arc<seq_shell::Api>
     (live, api)
 }
 
-fn project(dir: &Path) -> String {
+pub(crate) fn project(dir: &Path) -> String {
     std::fs::canonicalize(dir.join("project"))
         .unwrap()
         .to_string_lossy()
         .into_owned()
 }
 
-fn thread(api: &seq_shell::Api, dir: &Path) -> i64 {
+pub(crate) fn thread(api: &seq_shell::Api, dir: &Path) -> i64 {
     api.store
         .lock()
         .unwrap()
@@ -123,7 +123,7 @@ fn thread(api: &seq_shell::Api, dir: &Path) -> i64 {
         .unwrap()
 }
 
-async fn wait_for(what: &str, mut want: impl FnMut() -> bool) {
+pub(crate) async fn wait_for(what: &str, mut want: impl FnMut() -> bool) {
     for _ in 0..600 {
         if want() {
             return;
@@ -134,7 +134,7 @@ async fn wait_for(what: &str, mut want: impl FnMut() -> bool) {
 }
 
 /// One send from the composer with `agent` and `model` picked, then its turn to the end.
-async fn send(
+pub(crate) async fn send(
     api: &seq_shell::Api,
     dir: &Path,
     t: i64,
@@ -178,7 +178,7 @@ fn prompts(dir: &Path, kind: &str) -> Vec<String> {
         .collect()
 }
 
-fn spawns(dir: &Path, kind: &str) -> Vec<Value> {
+pub(crate) fn spawns(dir: &Path, kind: &str) -> Vec<Value> {
     std::fs::read_to_string(dir.join(format!("{kind}-spawns.jsonl")))
         .unwrap_or_default()
         .lines()

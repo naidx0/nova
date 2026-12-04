@@ -12,6 +12,9 @@ mod conformance;
 #[path = "context_handoff.rs"]
 mod context_handoff;
 
+#[path = "default_model_runs.rs"]
+mod default_model_runs;
+
 #[path = "control_run_mate_session.rs"]
 mod control_run_mate_session;
 
