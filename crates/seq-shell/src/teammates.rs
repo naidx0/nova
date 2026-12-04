@@ -923,6 +923,48 @@ mod tests {
         );
     }
 
+    /// A Pilot's DM with nothing picked and no model of its own runs Settings' default model when it is the Pilot's
+    /// agent's: the model its label names, never the CLI's own pick. Settings' default on another agent leaves the
+    /// agent's first listed model. Control: the Pilot's own model wins over Settings'.
+    #[test]
+    fn a_pilot_with_no_model_runs_settings_default_for_its_agent() {
+        let s = Store::memory_db().unwrap();
+        let mut j = mate("Juniper", "Review", None);
+        j.agent = "claude".into();
+        s.put_teammate(&j).unwrap();
+        let chat = s.create_thread("Chat", "claude", None).unwrap();
+        let set = |p: &str, m: &str| {
+            s.app_settings_set(
+                None,
+                &serde_json::json!({ "default_model": { "provider": p, "model": m } }),
+            )
+            .unwrap();
+        };
+        set("claude", "sonnet");
+        let (_, run) = direct_turn_in(&s, "juniper", Some(chat)).unwrap();
+        assert_eq!(
+            run.model.as_deref(),
+            Some("sonnet"),
+            "Settings' default for its agent"
+        );
+        set("codex", "gpt-6-sol");
+        let (_, run) = direct_turn_in(&s, "juniper", Some(chat)).unwrap();
+        assert_eq!(
+            run.model.as_deref(),
+            Some("default"),
+            "another agent's: the agent's first listed"
+        );
+        set("claude", "sonnet");
+        j.model = Some("haiku".into());
+        s.put_teammate(&j).unwrap();
+        let (_, own) = direct_turn_in(&s, "juniper", Some(chat)).unwrap();
+        assert_eq!(
+            own.model.as_deref(),
+            Some("haiku"),
+            "control: the Pilot's own first"
+        );
+    }
+
     /// B10b: "Agent default" in a chat clears its pick; the direct turn then passes no model, even when the Pilot has
     /// one, and another chat keeps the Pilot's.
     #[test]
