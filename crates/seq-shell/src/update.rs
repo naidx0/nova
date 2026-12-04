@@ -643,8 +643,12 @@ pub fn download(
 }
 
 fn fetch(release: &Release, data_dir: &Path, progress: &mut dyn FnMut(u64, u64)) -> R<PathBuf> {
-    let dir = updates_dir(data_dir).join(safe_version(&release.version)?);
-    std::fs::create_dir_all(&dir).map_err(crate::e)?;
+    let up = updates_dir(data_dir);
+    std::fs::create_dir_all(&up).map_err(crate::e)?;
+    real(&up)?;
+    let dir = up.join(safe_version(&release.version)?);
+    let _ = std::fs::create_dir(&dir);
+    real(&dir)?;
     let into = claim(&dir)?;
     let part = into.with_extension("part");
     let got = fetch_into(release, &part, &into, progress);
@@ -848,8 +852,8 @@ pub const STAGED: &str = "nova-staged-verified-v1";
 /// `pending.txt`: [`STAGED`], the release's version, the listed key that verified it, the folder.
 fn mark_pending(data_dir: &Path, unpacked: &Path, version: &str, key: &str) -> R<PathBuf> {
     payload(unpacked).map_err(|_| MISSING.to_string())?;
+    let _lock = update_lock(data_dir)?;
     let f = pending_file(data_dir);
-    std::fs::create_dir_all(updates_dir(data_dir)).map_err(crate::e)?;
     let old = std::fs::read_to_string(&f)
         .ok()
         .and_then(|t| staged_folder(data_dir, &t));
@@ -890,6 +894,12 @@ pub const UNWITHDRAWN: &str =
 /// Withdraws what is staged: the marker first, so nothing ever names a half-removed tree, then the tree
 /// [`staged_folder`] allows. [`UNWITHDRAWN`] when the marker cannot be removed: its tree then stays whole.
 fn unmark(data_dir: &Path) -> R<()> {
+    let _lock = update_lock(data_dir)?;
+    unmark_held(data_dir)
+}
+
+/// [`unmark`] with [`update_lock`] already held.
+fn unmark_held(data_dir: &Path) -> R<()> {
     let f = pending_file(data_dir);
     let text = std::fs::read_to_string(&f).unwrap_or_default();
     match std::fs::remove_file(&f) {
@@ -902,6 +912,32 @@ fn unmark(data_dir: &Path) -> R<()> {
         discard(&t);
     }
     Ok(())
+}
+
+/// The sentence for an update folder a restore left as a link.
+pub const LINKED: &str = "The update folder is a link; Nova does not write through it.";
+
+/// `Ok` for a real folder; [`LINKED`] for a link, or anything else.
+fn real(p: &Path) -> R<()> {
+    match std::fs::symlink_metadata(p) {
+        Ok(m) if m.is_dir() => Ok(()),
+        _ => Err(LINKED.into()),
+    }
+}
+
+/// `updates/.lock`, held: a stage, a withdrawal and a start each run whole under it, in every process of the app.
+fn update_lock(data_dir: &Path) -> R<std::fs::File> {
+    let up = updates_dir(data_dir);
+    std::fs::create_dir_all(&up).map_err(crate::e)?;
+    real(&up)?;
+    let f = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(up.join(".lock"))
+        .map_err(crate::e)?;
+    f.lock().map_err(crate::e)?;
+    Ok(f)
 }
 
 /// The tree a withdrawal of the current marker would remove.
@@ -1146,12 +1182,16 @@ fn apply_with(data_dir: &Path, exe: &Path, current: &str, keys: &[&str]) -> R<Ap
         Some(b) => vec![b.clone()],
         None => vec![exe.to_path_buf(), dir.join(exe_name("seqd"))],
     };
-    // A swap a stop cut short goes on first; then the new app starts.
+    // The whole start holds the lock; a swap a stop cut short goes on first, even when the lock cannot be had.
+    let lock = update_lock(data_dir);
     if beside(&targets[0], "swap").exists() {
         commit(&targets)?;
-        let _ = unmark(data_dir);
+        if lock.is_ok() {
+            let _ = unmark_held(data_dir);
+        }
         return Ok(Applied::Replaced(exe.to_path_buf()));
     }
+    let _lock = lock?;
     for t in &targets {
         remove_any(&old_of(t));
         remove_any(&beside(t, "new"));
@@ -1161,7 +1201,7 @@ fn apply_with(data_dir: &Path, exe: &Path, current: &str, keys: &[&str]) -> R<Ap
     };
     seam("apply");
     let Some(found) = accepted(&text, keys, current).and_then(|s| payload(&s).ok()) else {
-        let _ = unmark(data_dir);
+        let _ = unmark_held(data_dir);
         return Ok(Applied::Nothing);
     };
     let pairs = match (found, bundle) {
@@ -1179,13 +1219,16 @@ fn apply_with(data_dir: &Path, exe: &Path, current: &str, keys: &[&str]) -> R<Ap
             })
             .collect(),
         _ => {
-            let _ = unmark(data_dir);
+            let _ = unmark_held(data_dir);
             return Err("The staged update does not fit this install; it was dropped.".into());
         }
     };
     swap(&pairs)?;
     seam("applied");
-    let _ = unmark(data_dir);
+    // Only the marker this start put in place.
+    if std::fs::read_to_string(pending_file(data_dir)).is_ok_and(|now| now == text) {
+        let _ = unmark_held(data_dir);
+    }
     Ok(Applied::Replaced(exe.to_path_buf()))
 }
 
