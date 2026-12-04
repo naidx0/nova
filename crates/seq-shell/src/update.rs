@@ -369,51 +369,166 @@ fn read_feed(feed_url: &str, platform: &str, keys: &[&str], first: &str) -> R<(V
     Ok((out, refused))
 }
 
-type Verified = BTreeMap<String, Vec<Signed>>;
-/// Each feed's releases its last check verified in this process, with their keys: [`download`] takes no other.
-static VERIFIED: Mutex<Verified> = Mutex::new(BTreeMap::new());
-/// What [`download`] unpacked in this process: [`stage`] takes only a folder whose release is still verified.
-static UNPACKED: Mutex<Vec<(Release, PathBuf)>> = Mutex::new(Vec::new());
+/// The staged update in this process, with no disk, network or lock: each feed's releases its last check verified,
+/// with their keys ([`download`] takes no other), and what [`download`] unpacked ([`stage`] takes only a folder whose
+/// release is still verified). `update/model.rs` walks it through every order of events.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Core {
+    verified: BTreeMap<String, Vec<Signed>>,
+    unpacked: Vec<(Release, PathBuf)>,
+}
+
+/// What happens to [`Core`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Event {
+    /// A check of this feed read these verified releases and whether any other release failed.
+    Checked {
+        feed: String,
+        signed: Vec<Signed>,
+        refused: bool,
+    },
+    /// A download of this release is asked, before a byte moves.
+    Download(Release),
+    /// Its bytes are in, checked and unpacked to this folder.
+    Downloaded(Release, PathBuf),
+    /// Later or Restart now on this folder.
+    Stage(PathBuf),
+}
+
+/// What the caller of [`step`] does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Effect {
+    /// Remove the marker: a refused check withdraws the staged update.
+    Withdraw,
+    /// Stop with this sentence.
+    Refuse(&'static str),
+    /// Write the marker: this folder, its version, the key that verified it.
+    Mark {
+        folder: PathBuf,
+        version: String,
+        key: String,
+    },
+}
+
+impl Core {
+    fn signed_by(&self, r: &Release) -> Option<String> {
+        self.verified
+            .values()
+            .flatten()
+            .find(|(v, _)| v == r)
+            .map(|(_, k)| k.clone())
+    }
+}
+
+/// [`Core`]'s one transition.
+fn step(core: &Core, event: Event) -> (Core, Vec<Effect>) {
+    let mut next = core.clone();
+    let effects = match event {
+        Event::Checked {
+            feed,
+            signed,
+            refused,
+        } => {
+            next.verified
+                .insert(feed, if refused { Vec::new() } else { signed });
+            if refused {
+                vec![Effect::Withdraw]
+            } else {
+                Vec::new()
+            }
+        }
+        Event::Download(r) | Event::Downloaded(r, _) if core.signed_by(&r).is_none() => {
+            vec![Effect::Refuse(REFUSED)]
+        }
+        Event::Download(_) => Vec::new(),
+        Event::Downloaded(r, folder) => {
+            next.unpacked.push((r, folder));
+            Vec::new()
+        }
+        Event::Stage(folder) => {
+            let found = core
+                .unpacked
+                .iter()
+                .filter(|(_, p)| *p == folder)
+                .find_map(|(r, _)| Some((r.version.clone(), core.signed_by(r)?)));
+            match found {
+                Some((version, key)) => vec![Effect::Mark {
+                    folder,
+                    version,
+                    key,
+                }],
+                None => vec![Effect::Refuse(MISSING)],
+            }
+        }
+    };
+    (next, effects)
+}
+
+static CORE: Mutex<Core> = Mutex::new(Core {
+    verified: BTreeMap::new(),
+    unpacked: Vec::new(),
+});
 
 fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn signed_by(verified: &Verified, r: &Release) -> Option<String> {
-    verified
-        .values()
-        .flatten()
-        .find(|(v, _)| v == r)
-        .map(|(_, k)| k.clone())
+/// Steps [`CORE`] and runs `then` on the effects while the lock is held.
+fn stepped<T>(event: Event, then: impl FnOnce(Vec<Effect>) -> T) -> T {
+    let mut core = held(&CORE);
+    let (next, effects) = step(&core, event);
+    *core = next;
+    then(effects)
 }
 
-fn is_verified(r: &Release) -> bool {
-    signed_by(&held(&VERIFIED), r).is_some()
+/// `Err` for a [`Effect::Refuse`] among `effects`.
+fn refusal(effects: &[Effect]) -> R<()> {
+    effects.iter().try_for_each(|e| match e {
+        Effect::Refuse(s) => Err(s.to_string()),
+        _ => Ok(()),
+    })
 }
 
 /// The feed's releases that `keys` verify and the newest above `current`; [`REFUSED`] alone when any other release
 /// failed, unless its tag is a version before `first`. What this check verified replaces what the feed's last one did.
 pub fn check_with(feed_url: &str, current: &str, keys: &[&str], first: &str) -> R<Checked> {
+    check_in(feed_url, current, keys, first).map(|(c, _)| c)
+}
+
+fn check_in(
+    feed_url: &str,
+    current: &str,
+    keys: &[&str],
+    first: &str,
+) -> R<(Checked, Vec<Effect>)> {
     let (signed, refused) = read_feed(feed_url, platform(), keys, first)?;
     let signed = if refused { Vec::new() } else { signed };
     let releases: Vec<Release> = signed.iter().map(|(r, _)| r.clone()).collect();
-    held(&VERIFIED).insert(feed_url.to_string(), signed);
+    let effects = stepped(
+        Event::Checked {
+            feed: feed_url.to_string(),
+            signed,
+            refused,
+        },
+        |e| e,
+    );
     let newer = releases
         .iter()
         .find(|r| cmp_versions(&r.version, current) == std::cmp::Ordering::Greater)
         .cloned();
-    Ok(Checked {
+    let checked = Checked {
         releases,
         newer,
         refused: refused.then_some(REFUSED),
-    })
+    };
+    Ok((checked, effects))
 }
 
 /// [`check_with`] Nova's [`RELEASE_KEYS`] and [`FIRST_SIGNED`]. A refusal also withdraws the update `data_dir` has
 /// staged, so the next start keeps the running version.
 pub fn check_all(feed_url: &str, current: &str, data_dir: &Path) -> R<Checked> {
-    let c = check_with(feed_url, current, RELEASE_KEYS, FIRST_SIGNED)?;
-    if c.refused.is_some() {
+    let (c, effects) = check_in(feed_url, current, RELEASE_KEYS, FIRST_SIGNED)?;
+    if effects.contains(&Effect::Withdraw) {
         let _ = std::fs::remove_file(pending_file(data_dir));
     }
     Ok(c)
@@ -473,14 +588,11 @@ pub fn download(
     data_dir: &Path,
     progress: &mut dyn FnMut(u64, u64),
 ) -> R<PathBuf> {
-    if !is_verified(release) {
-        return Err(REFUSED.into());
-    }
+    stepped(Event::Download(release.clone()), |e| refusal(&e))?;
     let app = fetch(release, data_dir, progress)?;
-    if !is_verified(release) {
-        return Err(REFUSED.into());
-    }
-    held(&UNPACKED).push((release.clone(), app.clone()));
+    stepped(Event::Downloaded(release.clone(), app.clone()), |e| {
+        refusal(&e)
+    })?;
     Ok(app)
 }
 
@@ -613,19 +725,21 @@ pub fn pending_file(data_dir: &Path) -> PathBuf {
 }
 
 /// Marks an unpacked release to replace the app on its next start: only a folder [`download`] returned whose release
-/// is still verified. The check and the write hold [`VERIFIED`], so a refusal comes wholly before or after them.
+/// is still verified. The check and the write hold [`CORE`], so a refusal comes wholly before or after them.
 pub fn stage(data_dir: &Path, unpacked: &Path) -> R<PathBuf> {
-    let verified = held(&VERIFIED);
-    let found = held(&UNPACKED)
-        .iter()
-        .filter(|(_, p)| p == unpacked)
-        .find_map(|(r, _)| Some((r.version.clone(), signed_by(&verified, r)?)));
-    let Some((version, key)) = found else {
-        return Err(MISSING.into());
-    };
-    #[cfg(test)]
-    tests::between();
-    mark_pending(data_dir, unpacked, &version, &key)
+    stepped(Event::Stage(unpacked.to_path_buf()), |effects| {
+        refusal(&effects)?;
+        #[cfg(test)]
+        tests::between();
+        match effects.into_iter().next() {
+            Some(Effect::Mark {
+                folder,
+                version,
+                key,
+            }) => mark_pending(data_dir, &folder, &version, &key),
+            _ => Err(MISSING.into()),
+        }
+    })
 }
 
 /// The first line of a pending file a verifying build wrote: [`apply_pending`] drops one without it.
@@ -636,9 +750,24 @@ fn mark_pending(data_dir: &Path, unpacked: &Path, version: &str, key: &str) -> R
     payload(unpacked).map_err(|_| MISSING.to_string())?;
     let f = pending_file(data_dir);
     std::fs::create_dir_all(updates_dir(data_dir)).map_err(crate::e)?;
-    let text = format!("{STAGED}\n{version}\n{key}\n{}\n", unpacked.display());
-    std::fs::write(&f, text).map_err(crate::e)?;
+    std::fs::write(&f, marker(version, key, unpacked)).map_err(crate::e)?;
     Ok(f)
+}
+
+fn marker(version: &str, key: &str, folder: &Path) -> String {
+    format!("{STAGED}\n{version}\n{key}\n{}\n", folder.display())
+}
+
+/// The folder a start puts in place from the marker's text: only what a verifying build staged, with a key in `keys`
+/// and a version above `current`.
+fn accepted(text: &str, keys: &[&str], current: &str) -> Option<PathBuf> {
+    let mut lines = text.lines();
+    let mut next = || lines.next().unwrap_or_default().trim();
+    let (marker, version, key, staged) = (next(), next(), next(), PathBuf::from(next()));
+    (marker == STAGED
+        && keys.contains(&key)
+        && cmp_versions(version, current) == std::cmp::Ordering::Greater)
+        .then_some(staged)
 }
 
 /// What `apply_pending` did.
@@ -754,13 +883,8 @@ fn apply_with(data_dir: &Path, exe: &Path, current: &str, keys: &[&str]) -> R<Ap
     let Ok(text) = std::fs::read_to_string(&f) else {
         return Ok(Applied::Nothing);
     };
-    let mut lines = text.lines();
-    let mut next = || lines.next().unwrap_or_default().trim();
-    let (marker, version, key, staged) = (next(), next(), next(), PathBuf::from(next()));
-    let accepted = marker == STAGED
-        && keys.contains(&key)
-        && cmp_versions(version, current) == std::cmp::Ordering::Greater;
-    let Some(found) = accepted.then(|| payload(&staged).ok()).flatten() else {
+    let found = accepted(&text, keys, current).and_then(|s| Some((payload(&s).ok()?, s)));
+    let Some((found, staged)) = found else {
         let _ = std::fs::remove_file(&f);
         return Ok(Applied::Nothing);
     };
