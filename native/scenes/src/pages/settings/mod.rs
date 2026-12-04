@@ -1643,6 +1643,43 @@ mod tests {
         assert!(vcx.update(|_, cx| nova_kit::overlays::layer(cx).read(cx).toast_texts()).is_empty(), "no alert");
     }
 
+    /// A start that refused a staged update says why under the Updates card's title, beside Check now, at every start
+    /// until what it says stops being true: a newly staged download (the card's Ready) ends it, kept file and all;
+    /// drawing the card and a check that answers do not. Control: nothing kept, nothing said.
+    #[gpui::test]
+    fn a_start_that_refused_an_update_says_so_until_a_new_download_is_staged(cx: &mut gpui::TestAppContext) {
+        use nova_data::seq_shell::update::{refused, Checked, Release, UpdateState, BUSY};
+        let dir = std::env::temp_dir().join(format!("start-refused-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let start = |cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                state::ensure(cx);
+                cx.global_mut::<state::Ui>().update_refusal = None;
+                general::start_refusal(&dir, cx);
+            })
+        };
+        let shown = |cx: &mut gpui::TestAppContext| cx.update(|cx| state::ui(cx).update_refusal.clone());
+        cx.update(nova_kit::theme::init);
+        start(cx);
+        let mut vcx = drawn("general", cx);
+        assert!(vcx.debug_bounds("update-start-refused").is_none(), "control: nothing kept, nothing said");
+        refused::keep(&dir, BUSY);
+        start(cx);
+        let mut vcx = drawn("general", cx);
+        assert!(vcx.debug_bounds("update-start-refused").is_some() && vcx.debug_bounds("check-updates").is_some(), "the sentence, and Check now");
+        start(cx);
+        assert_eq!(shown(cx), Some(BUSY.into()), "drawn once, still true: the next start says it again");
+        cx.update(|cx| general::auto_checked(Checked::default(), cx));
+        assert_eq!(shown(cx), Some(BUSY.into()), "a check that answers with nothing new: the update still did not go in");
+        start(cx);
+        assert_eq!(shown(cx), Some(BUSY.into()), "nor after a restart");
+        let release = Release { version: "9.1.0".into(), notes: String::new(), url: "file:///x".into(), sha256: "00".into(), size: 3 };
+        cx.update(|cx| general::set_update(Some(UpdateState::Ready { release, path: String::new() }), None, cx));
+        assert_eq!(shown(cx), None, "a new download staged: a fresh try supersedes it");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// T41, B19, 601: Theme is three skeleton preview cards, Text size a kit Segmented; Accent is a row of plain colour circles with no words, one per
     /// accent, and picking Dark stores dark.
     #[gpui::test]
