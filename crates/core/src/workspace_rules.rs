@@ -831,9 +831,10 @@ mod tests {
             std::fs::remove_dir_all(&folder).unwrap();
         }
 
-        /// An Allowed install never names a path in the run's folder: a word that is a folder or a file there, or whose
-        /// name before its version is, asks for every manager, whatever that manager would make of it. A named install in
-        /// a run whose folder is not known asks too. Control: in the same folder, a name nothing there has is covered.
+        /// An Allowed install never names a path in the run's folder: a word that is a folder, a file or a link whose
+        /// target is gone there, or whose name before its version is (each manager's separator), asks for every manager,
+        /// whatever that manager would make of it. A named install in a run whose folder is not known asks too. Control:
+        /// in the same folder, a name nothing there has is covered.
         #[tokio::test]
         async fn an_allowed_install_never_names_a_path_in_the_folder() {
             let (hub, mut rx) = ApprovalHub::new(Mode::Skip);
@@ -853,8 +854,8 @@ mod tests {
                 ("yarn add", " --ignore-scripts", &["bar", "foo@^1.0.0"]),
                 ("bun add", " --ignore-scripts", &["foo"]),
                 ("pip install", "", &["foo", "bar", "foo==1.0"]),
-                ("pip3 install", "", &["foo"]),
-                ("uv add", " --no-sync", &["foo", "bar"]),
+                ("pip3 install", "", &["foo", "foo==1.0"]),
+                ("uv add", " --no-sync", &["foo", "bar", "foo==1.0"]),
                 ("cargo add", "", &["foo", "foo@1.0.0"]),
             ];
             let mut n = 0;
@@ -889,6 +890,28 @@ mod tests {
                     ran_call(&hub, &mut rx, &r, "Bash", input).await,
                     "control: {install} left-pad{off}"
                 );
+            }
+            // A link whose target is gone names a path too: a check that follows links (`metadata`) would miss it.
+            #[cfg(unix)]
+            {
+                std::os::unix::fs::symlink(folder.join("gone"), folder.join("ghost")).unwrap();
+                for (k, cmd) in [
+                    "npm install ghost --ignore-scripts",
+                    "pip install ghost==1.0",
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let r = format!("path-ghost-{k}");
+                    hub.set_run_mode(&r, Mode::Skip);
+                    hub.set_run_root(&r, folder.clone());
+                    hub.set_run_workspace_access(&r, &allowing());
+                    let input = json!({ "command": cmd });
+                    assert!(
+                        !ran_call(&hub, &mut rx, &r, "Bash", input).await,
+                        "a dangling link: {cmd}"
+                    );
+                }
             }
         }
 
