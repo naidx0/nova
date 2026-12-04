@@ -3782,10 +3782,10 @@ fn allowed_act(tool: &str, input: &Value) -> Option<&'static str> {
     covered.then_some(*kind)
 }
 
-/// Whether a workspace's Allow rules (`allow`, guardrail words) cover this call: it is the act its kind names
-/// ([`allowed_act`]).
-fn allowed_by(allow: &[String], tool: &str, input: &Value) -> bool {
-    allowed_act(tool, input).is_some_and(|k| allow.iter().any(|a| a == k))
+/// Whether a workspace's Allow for guardrail word `kind` covers any act ([`ALLOW_ACTS`]): "email" and "spend" cover
+/// none, so an Allow for them never counts ([`crate::workspace_rules::allow_counts`]).
+pub fn allow_covers(kind: &str) -> bool {
+    ALLOW_ACTS.iter().any(|(k, ..)| *k == kind)
 }
 
 /// A package manager's short install verb, which says no "install": `npm i`, `npm ci`, `yarn add`, `pnpm add`,
@@ -4807,27 +4807,28 @@ impl ApprovalHub {
             None => access.clone(),
         });
     }
-    /// An Allow rule of the run's workspace names this call's act ([`allowed_act`]), the workspace's own mode is Auto
-    /// (where the Rules card offers Allow), the run has read nothing from outside (that content may have asked for it),
-    /// and the run without its workspace's mode would run it: the person's own attended run on Full access after every
-    /// ceiling. A friend's, a guest's, another computer's or an unattended run keeps every pin. It answers only the
-    /// question Auto asks about that act ([`ApprovalHub::judge`]), after every other hold.
+    /// An Allow rule of the run's workspace names this call's act ([`allowed_act`]), the run has read nothing from
+    /// outside (that content may have asked for it), it is the person's own attended run, and the Allow counts there
+    /// ([`crate::workspace_rules::allow_counts`], what the Rules card offers by): on Full access after every ceiling, in a
+    /// workspace on Auto. A friend's, a guest's, another computer's or an unattended run keeps every pin. It answers only
+    /// the question Auto asks about that act ([`ApprovalHub::judge`]), after every other hold.
     fn rule_allows(&self, run_id: &str, tool: &str, input: &Value) -> bool {
-        let Some(allow) = self
+        let Some(access) = self
             .states
             .lock()
             .unwrap()
             .get(run_id)
             .filter(|st| st.read_outside.is_empty())
-            .and_then(|st| st.ws_access.as_ref())
-            .filter(|a| a.cap == Some(Mode::Auto))
-            .map(|a| a.allow.clone())
-            .filter(|a| !a.is_empty())
+            .and_then(|st| st.ws_access.clone())
         else {
             return false;
         };
         let bare = self.bare_policy(run_id);
-        bare.seat == Seat::Attended && bare.mode == Mode::Skip && allowed_by(&allow, tool, input)
+        bare.seat == Seat::Attended
+            && allowed_act(tool, input).is_some_and(|k| {
+                access.allow.iter().any(|a| a == k)
+                    && crate::workspace_rules::allow_counts(bare.mode, &access, k)
+            })
     }
     /// The run's pinned workspace policy, if one was set.
     fn ws_policy(&self, run_id: &str) -> Option<WorkspacePolicy> {

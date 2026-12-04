@@ -68,6 +68,14 @@ pub fn applies(mode: Mode, access: &WorkspaceAccess) -> Mode {
     effective_mode(mode, access.cap)
 }
 
+/// Whether an Allow for `word` lets anything run that would ask: runs here start on Full access (`start`, Main's mode
+/// under the admins' ceiling), the workspace's own mode is Auto, and `word` names acts of its own
+/// ([`crate::approval::allow_covers`]). The hub answers an Allow only where this holds, and the Rules card offers one
+/// only there.
+pub fn allow_counts(start: Mode, access: &WorkspaceAccess, word: &str) -> bool {
+    start == Mode::Skip && access.cap == Some(Mode::Auto) && crate::approval::allow_covers(word)
+}
+
 /// A stored `permission` word as a mode; a word this build does not know is no override.
 pub fn mode_of(word: &str) -> Option<Mode> {
     match word {
@@ -774,6 +782,87 @@ mod tests {
                 );
             }
             std::fs::remove_dir_all(&folder).unwrap();
+        }
+
+        /// Only the kinds with an act of their own can be allowed: installing, publishing and deleting. Sending email and
+        /// spending cover none, and no word outside the guardrails covers anything.
+        #[test]
+        fn only_installing_publishing_and_deleting_have_acts_an_allow_covers() {
+            use crate::approval::allow_covers;
+            let covered: Vec<_> = crate::pilots::GUARDRAIL_WORDS
+                .into_iter()
+                .filter(|w| allow_covers(w))
+                .collect();
+            assert_eq!(covered, ["delete", "publish", "install"]);
+            assert!(!allow_covers("email") && !allow_covers("spend"));
+            assert!(
+                !allow_covers("push") && !allow_covers(""),
+                "control: no other word"
+            );
+        }
+
+        /// The hub answers an Allow exactly where [`allow_counts`] says, which is only the person's run on Full access
+        /// under no admins' ceiling, in a workspace on Auto, for a kind with acts: over every Main, ceiling and workspace
+        /// mode, each covered act runs unasked where Full access applies or the Allow counts, and asks everywhere else.
+        /// Control: with no Allow, the three acts that ran only by it ask.
+        #[tokio::test]
+        async fn the_hub_answers_an_allow_exactly_where_it_counts() {
+            let (hub, mut rx) = ApprovalHub::new(Mode::Skip);
+            let acts = [
+                ("delete", "gh issue delete 7 --yes"),
+                ("publish", "npm publish"),
+                // With this project's scripts off, as a JS install must be to be covered at all.
+                ("install", "npm install left-pad --ignore-scripts"),
+            ];
+            let mut by_allow = vec![];
+            for main in [Mode::Skip, Mode::Auto, Mode::Ask] {
+                for ceiling in [None, Some(Mode::Auto)] {
+                    for cap in [None, Some(Mode::Auto), Some(Mode::Ask)] {
+                        for (word, command) in acts {
+                            let run = format!("{main:?}-{ceiling:?}-{cap:?}-{word}");
+                            let access = WorkspaceAccess {
+                                cap,
+                                allow: vec![word.into()],
+                                ..Default::default()
+                            };
+                            hub.set_run_mode(&run, main);
+                            if let Some(m) = ceiling {
+                                let p = WorkspacePolicy {
+                                    highest_mode: m,
+                                    ..Default::default()
+                                };
+                                hub.set_run_workspace_policy(&run, &p);
+                            }
+                            hub.set_run_workspace_access(&run, &access);
+                            let start = effective_mode(main, ceiling);
+                            let counts = allow_counts(start, &access, word);
+                            let want = applies(start, &access) == Mode::Skip || counts;
+                            let input = json!({ "command": command });
+                            let ran = ran_call(&hub, &mut rx, &run, "Bash", input).await;
+                            assert_eq!(ran, want, "{run}");
+                            if counts {
+                                by_allow.push((main, ceiling, cap, word));
+                            }
+                        }
+                    }
+                }
+            }
+            let only = acts.map(|(w, _)| (Mode::Skip, None, Some(Mode::Auto), w));
+            assert_eq!(by_allow, only, "Main on Full access, no ceiling, Auto");
+            for (word, command) in acts {
+                let run = format!("no-allow-{word}");
+                hub.set_run_mode(&run, Mode::Skip);
+                let access = WorkspaceAccess {
+                    cap: Some(Mode::Auto),
+                    ..Default::default()
+                };
+                hub.set_run_workspace_access(&run, &access);
+                let input = json!({ "command": command });
+                assert!(
+                    !ran_call(&hub, &mut rx, &run, "Bash", input).await,
+                    "control: {word} asks with no Allow"
+                );
+            }
         }
 
         /// An Allow covers only the act it names: one plain command of its kind as the shell runs it, with the shell
