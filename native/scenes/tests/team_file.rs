@@ -501,7 +501,7 @@ fn one_file_dialog_and_one_sheet_at_a_time(cx: &mut TestAppContext) {
 /// wraps inside the sheet at the narrowest window.
 #[gpui::test]
 fn the_sheet_names_what_differs_and_sets_the_files_words_apart(cx: &mut TestAppContext) {
-    let api = boot(cx, "team-words");
+    let _api = boot(cx, "team-words");
     let dir = Folder::new("words");
     let channel = "Where the northern survey team posts every finding it makes this week and the".to_string();
     assert!(channel.chars().count() <= 80);
