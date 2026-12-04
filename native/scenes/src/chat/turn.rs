@@ -662,8 +662,7 @@ impl ThreadView {
         // The files are inline in the text already (their chips); the paths ride in the prompt for the agent.
         let shown = text;
         let (dm, base) = (self.model.kind.direct(), self.base_mark());
-        let mut b = Builder::new(dm, base);
-        b.names = super::real::mention_names(&api);
+        let mut b = Builder::of_thread(&api, id, dm, base);
         let before = self.model.items.len();
         // A model answers: a send that calls nobody (a line to a person) runs no agent, so it hands nothing over.
         let calls = here && group.as_ref().is_none_or(|g| !g.callees.is_empty());
@@ -1598,8 +1597,7 @@ impl ThreadView {
     /// person's message.
     pub(crate) fn auto_continue(&mut self, n: u32, cx: &mut Context<Self>) {
         let (Some(api), Some(id)) = (Self::api(cx), self.real_thread()) else { return };
-        let mut b = Builder::new(self.model.kind.direct(), self.base_mark());
-        b.names = super::real::mention_names(&api);
+        let mut b = Builder::of_thread(&api, id, self.model.kind.direct(), self.base_mark());
         b.continuing(&mut self.model.items, n);
         b.live = true;
         self.live = Some(b);

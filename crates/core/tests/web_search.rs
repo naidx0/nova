@@ -278,37 +278,109 @@ fn out_of_credits_and_rate_limits_read_as_our_words_with_the_rows_id() {
     }
 }
 
-/// A step is a Web search call by its kind and label in each driver's words, for every tool on the allow list; a
-/// command, another connector's call or a plain tool name is not.
+/// The chat's credits marks come from the run log alone: in each run, one failed out-of-credits step per call this
+/// computer sent to the Web search row in that run, through the same server and tool, in the log's order, for every
+/// tool on the allow list. A second step claiming one call, a step of another run (printed or synced) while a call of
+/// some other run is free, a step with no run or no id, other words, and a call to a custom row that took the server
+/// name or to a row no longer stored are never marked. Control: the free call's own run's step is.
 #[test]
-fn a_web_search_step_is_known_by_its_kind_and_label() {
-    use sequence_core::event::{mcp_call_phrase, mcp_tool_label};
-    use sequence_core::StepKind;
-    let server = "seqc_web_search";
-    for (tool, _) in cx::allowlist_at(WEB_SEARCH_KEY_URL).unwrap() {
-        for label in [
-            mcp_tool_label(server, tool),
-            mcp_call_phrase(server, tool, &json!({})).0,
-        ] {
-            assert!(
-                cx::web_search_step(StepKind::Tool, &label),
-                "{tool}: {label}"
-            );
-            assert!(
-                !cx::web_search_step(StepKind::Term, &label),
-                "{tool} as another kind: {label}"
-            );
+fn a_credits_mark_is_one_sent_call_of_the_steps_own_run() {
+    use sequence_core::event::AgentEvent;
+    use sequence_core::runlog::{dispatch_record, from_event, Record};
+    let row = |id: &str, server: &str, url: &str, web: bool| -> cx::Connector {
+        let mut v = json!({"id": id, "name": "Web search", "server": server, "kind": "http", "url": url,
+            "created_at": 0});
+        if web {
+            v["catalog"] = WEB_SEARCH.into();
         }
-    }
-    let github = mcp_tool_label("seqc_github", "search_issues");
-    assert!(
-        !cx::web_search_step(StepKind::Tool, &github),
-        "another connector: {github}"
+        serde_json::from_value(v).unwrap()
+    };
+    let web = row(
+        "c-web_search-2",
+        "seqc_web_search_2",
+        WEB_SEARCH_KEY_URL,
+        true,
     );
-    assert!(!cx::web_search_step(StepKind::Term, "Ran"), "a command");
-    assert!(
-        !cx::web_search_step(StepKind::Tool, "Used firecrawl_map in seqc_web_search"),
-        "a tool off the allow list"
+    let custom = row(
+        "c-web_search",
+        "seqc_web_search",
+        "https://custom.example/mcp",
+        false,
+    );
+    let gone = row("c-gone", "seqc_web_search_3", WEB_SEARCH_KEY_URL, true);
+    let sent = |c: &cx::Connector, tool: &str, run: &str| -> Record {
+        let mut r = dispatch_record(c, tool);
+        r.run = Some(run.into());
+        r
+    };
+    let spent = "Firecrawl's free credits are used up until January 1. So this search did not run.";
+    let step = |run: Option<&str>, id: &str, server: &str, tool: &str, words: &str| -> Record {
+        let line = json!({"type": "step", "kind": "tool", "label": "Searched the web for", "target": "q",
+            "status": "failed", "id": id, "detail": words, "tool": {"server": server, "tool": tool}});
+        let mut r = from_event("claude", &AgentEvent::parse_line(&line.to_string())).unwrap();
+        r.run = run.map(str::to_string);
+        r
+    };
+    let tools: Vec<&str> = cx::allowlist_at(WEB_SEARCH_KEY_URL)
+        .unwrap()
+        .iter()
+        .map(|(t, _)| *t)
+        .collect();
+    let mut records = vec![];
+    for t in &tools {
+        records.push(sent(&web, t, "r1"));
+        records.push(step(
+            Some("r1"),
+            &format!("s-{t}"),
+            "seqc_web_search_2",
+            t,
+            spent,
+        ));
+    }
+    let search = "firecrawl_search";
+    records.push(step(
+        Some("r1"),
+        "again",
+        "seqc_web_search_2",
+        search,
+        spent,
+    ));
+    records.push(sent(&web, search, "r3"));
+    records.push(step(
+        Some("r2"),
+        "printed",
+        "seqc_web_search_2",
+        search,
+        spent,
+    ));
+    records.push(step(None, "synced", "seqc_web_search_2", search, spent));
+    records.push(step(Some("r3"), "", "seqc_web_search_2", search, spent));
+    records.push(sent(&web, tools[1], "r1"));
+    records.push(step(
+        Some("r1"),
+        "other",
+        "seqc_web_search_2",
+        tools[1],
+        "Exit code 1",
+    ));
+    records.push(sent(&custom, search, "r1"));
+    records.push(step(Some("r1"), "custom", "seqc_web_search", search, spent));
+    records.push(sent(&gone, search, "r1"));
+    records.push(step(Some("r1"), "gone", "seqc_web_search_3", search, spent));
+    let mut want: std::collections::HashSet<(String, String)> = tools
+        .iter()
+        .map(|t| ("r1".to_string(), format!("s-{t}")))
+        .collect();
+    assert_eq!(
+        cx::web_search_marks(&records, &[web.clone(), custom.clone()]),
+        want
+    );
+    records.push(step(Some("r3"), "own", "seqc_web_search_2", search, spent));
+    want.insert(("r3".into(), "own".into()));
+    assert_eq!(
+        cx::web_search_marks(&records, &[web, custom]),
+        want,
+        "control: its own run's step"
     );
 }
 

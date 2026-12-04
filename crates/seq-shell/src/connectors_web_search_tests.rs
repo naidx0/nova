@@ -1499,6 +1499,64 @@ async fn a_dispatch_is_written_when_the_call_goes_out() {
     assert!(text(&call.await.unwrap().unwrap()[0]).contains("a page"));
 }
 
+/// A run log that refuses the write (its folder is a file) keeps no record of a sent call: `keep_dispatch` says so, and
+/// the run's chat gets one failed step saying the receipt leaves the call out. Control: a log that takes it says nothing.
+#[tokio::test]
+async fn a_dispatch_the_log_refuses_is_told_on_the_run() {
+    let _one = ONE.lock().await;
+    let dir = std::env::temp_dir().join(format!("nova-web-search-refused-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let blocked = dir.join("runlogs");
+    std::fs::write(&blocked, "not a folder").unwrap();
+    let c = row_at(cx::WEB_SEARCH_KEY_URL);
+    let refuses = Mutex::new(Store::memory_db().unwrap().with_runlog(&blocked));
+    let thread = lock(&refuses)
+        .create_thread("search", "claude", None)
+        .unwrap();
+    assert!(keep_dispatch(&refuses, thread, "r-1", &c, "firecrawl_search").is_err());
+    let takes = Mutex::new(Store::memory_db().unwrap().with_runlog(dir.join("ok")));
+    let thread = lock(&takes)
+        .create_thread("search", "claude", None)
+        .unwrap();
+    assert_eq!(
+        keep_dispatch(&takes, thread, "r-1", &c, "firecrawl_search"),
+        Ok(()),
+        "control"
+    );
+    let kept = sequence_core::runlog::RunLog::at(dir.join("ok"))
+        .read(thread, 1, None)
+        .unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(
+        kept[0].run.as_deref(),
+        Some("r-1"),
+        "the record names its run"
+    );
+
+    let (hub, _asks) =
+        sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Ask);
+    let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+    hub.attach("r-refused", tx);
+    assert!(post_not_kept(&hub, "r-refused", &c, "firecrawl_search").await);
+    match rx.try_recv().unwrap() {
+        sequence_core::AgentEvent::Step {
+            status,
+            detail,
+            target,
+            tool,
+            ..
+        } => {
+            assert_eq!(status, sequence_core::StepStatus::Failed);
+            assert_eq!(detail.as_deref(), Some(cx::DISPATCH_NOT_KEPT));
+            assert_eq!(target, "Web search firecrawl_search");
+            assert_eq!(tool, None, "the notice is no call of its own");
+        }
+        e => panic!("{e:?}"),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// What `keep_dispatch` writes is what the run's receipt counts, scoped by the row it went to.
 #[test]
 fn a_kept_dispatch_is_what_the_runs_receipt_counts() {
@@ -1522,7 +1580,8 @@ fn a_kept_dispatch_is_what_the_runs_receipt_counts() {
         0,
         "control: none yet"
     );
-    keep_dispatch(&store, thread, &c, "firecrawl_search");
+    keep_dispatch(&store, thread, "r-1", &c, "firecrawl_search")
+        .expect("a run-log folder that takes the write");
     assert_eq!(
         sequence_core::receipt::from_run(&records(), rows)
             .scopes

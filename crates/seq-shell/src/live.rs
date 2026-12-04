@@ -7159,15 +7159,25 @@ impl Harness for AppHarness {
             }
         };
         // This computer's record of the call, written as it is sent: what the run's receipt counts.
+        let lost = std::sync::Mutex::new(None::<String>);
         let sent = |tool: &str| {
             if let Ok(thread) = mapped_run_thread(&self.0.runs, &caller.run_id) {
-                crate::connectors::keep_dispatch(&self.0.store, thread, &c, tool);
+                if crate::connectors::keep_dispatch(&self.0.store, thread, &caller.run_id, &c, tool)
+                    .is_err()
+                {
+                    *lost.lock().expect("only this call holds it") = Some(tool.to_string());
+                }
             }
         };
         let call = crate::connectors::http_call_sent(
             &c, session, message, approve, deny, headers, renew, sent,
         );
-        match call.await.inspect(stored) {
+        let got = call.await.inspect(stored);
+        let not_kept = lost.lock().expect("only this call holds it").take();
+        if let (true, Some(tool)) = (known, not_kept) {
+            crate::connectors::post_not_kept(&self.0.hub, &caller.run_id, &c, &tool).await;
+        }
+        match got {
             Err(_) if known && crate::connectors::kept_401(&c).is_some() => {
                 // The server wants a sign-in: one Connect card on the run, and the call gets a refusal the agent can
                 // answer ("try again once it is connected") instead of an exception that ends its turn.
@@ -10301,6 +10311,95 @@ mod tests {
         assert!(turn("c3", chat, deploy(), Decision::Allow).await.is_some());
         assert_eq!(turn("c4", chat, deploy(), Decision::Deny).await, None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A connector call this computer sent whose record the run log refused (its folder is a file) is told on its run,
+    /// once, after the call answers; the call still answers. Control: with a log that takes it, the run is told
+    /// nothing and the record names the run.
+    #[tokio::test]
+    async fn a_sent_call_the_run_log_refused_is_told_on_its_run() {
+        let dir = scratch("dispatch-refused");
+        std::env::set_var(seq_vault::DEBUG_PROFILE_VAR, dir.join("profile"));
+        let app = live_app(&dir, vec![]);
+        let blocked = dir.join("runlogs-file");
+        std::fs::write(&blocked, "not a folder").unwrap();
+        let swap = |root: &std::path::Path| {
+            let mut s = app.live.store.lock().unwrap();
+            let old = std::mem::replace(&mut *s, Store::memory_db().unwrap());
+            *s = old.with_runlog(root);
+        };
+        swap(&blocked);
+        let (url, _calls) = counting_mcp().await;
+        let c: sequence_core::connectors::Connector = serde_json::from_value(json!({
+            "id":"linear","name":"Linear","server":"seqc_linear","kind":"http","url":url,"created_at":0,
+            "grants":["read","draft","write","send"]
+        }))
+        .unwrap();
+        app.live.store.lock().unwrap().put_connector(&c).unwrap();
+        app.live.hub.add_always("connector:linear:write".into());
+        let h = AppHarness(app.live.clone());
+        let thread = app
+            .live
+            .store
+            .lock()
+            .unwrap()
+            .create_thread("t", "claude", None)
+            .unwrap();
+        // Each run asks for its own issue: the same one again would be answered from the first run's stored result.
+        let call = |title: &str| json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_issue","arguments":{"title":title}}});
+        let told = |rx: &mut tokio::sync::mpsc::Receiver<sequence_core::AgentEvent>| {
+            let mut n = 0;
+            while let Ok(ev) = rx.try_recv() {
+                if let sequence_core::AgentEvent::Step { detail, .. } = ev {
+                    n += usize::from(
+                        detail.as_deref() == Some(sequence_core::connectors::DISPATCH_NOT_KEPT),
+                    );
+                }
+            }
+            n
+        };
+        for (run, root) in [("n-1", None), ("n-2", Some(dir.join("runlogs")))] {
+            if let Some(root) = &root {
+                swap(root);
+            }
+            app.live.runs.lock().unwrap().insert(run.into(), thread);
+            app.live.hub.set_run_mode(run, Mode::Auto);
+            let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+            app.live.hub.attach(run, tx);
+            let caller = Caller {
+                run_id: run.into(),
+                depth: 0,
+            };
+            let asked = h.connector_http(&caller, "linear", "s", call(run));
+            let got = tokio::time::timeout(std::time::Duration::from_secs(10), asked)
+                .await
+                .expect("answered")
+                .unwrap();
+            assert!(
+                got[0]["result"]["content"][0]["text"].as_str().is_some(),
+                "{got:?}"
+            );
+            match &root {
+                None => assert_eq!(
+                    told(&mut rx),
+                    1,
+                    "the refused record is told once on its run"
+                ),
+                Some(root) => {
+                    assert_eq!(told(&mut rx), 0, "control: a kept record tells nothing");
+                    let kept = sequence_core::runlog::RunLog::at(root)
+                        .read(thread, 1, None)
+                        .unwrap();
+                    let runs: Vec<_> = kept
+                        .iter()
+                        .filter(|r| r.kind == sequence_core::runlog::Kind::Dispatch)
+                        .map(|r| r.run.as_deref())
+                        .collect();
+                    assert_eq!(runs, [Some("n-2")], "the record names its run");
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// System design slice 7. A turn made an issue and was cut before it ended: the next turn's same call gets the

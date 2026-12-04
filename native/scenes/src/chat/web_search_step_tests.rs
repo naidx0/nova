@@ -5,10 +5,11 @@
 use gpui::{Modifiers, TestAppContext};
 use nova_data::serde_json::{json, Value};
 use nova_data::sequence_core::connectors::{limit_words, Limit};
+use nova_data::sequence_core::StepTool;
 use nova_kit::icons::Mark;
 
 use super::data::{Item, Step};
-use super::real::Builder;
+use super::real::{Builder, Marks};
 
 /// A Web search call's step event as the agent's driver sends it, failed with `detail` (its result's first line).
 fn search_step(id: &str, status: &str, detail: Option<&str>) -> Value {
@@ -18,11 +19,31 @@ fn search_step(id: &str, status: &str, detail: Option<&str>) -> Value {
 fn search_for(id: &str, status: &str, detail: Option<&str>, query: &str) -> Value {
     let args = json!({"query": query});
     let (label, target) = nova_data::sequence_core::event::mcp_call_phrase("seqc_web_search", "firecrawl_search", &args);
-    let mut v = json!({"type": "step", "kind": "tool", "label": label, "target": target, "status": status, "id": id});
+    let mut v = json!({"type": "step", "kind": "tool", "label": label, "target": target, "status": status, "id": id,
+        "tool": {"server": SERVER, "tool": "firecrawl_search"}});
     if let Some(d) = detail {
         v["detail"] = json!(d);
     }
     v
+}
+
+/// The server the Web search row runs as in these tests.
+const SERVER: &str = "seqc_web_search";
+
+fn via(tool: &str) -> StepTool {
+    StepTool { server: SERVER.into(), tool: tool.into() }
+}
+
+/// The run these tests' stored rows belong to.
+const RUN: &str = "r1";
+
+/// A builder over stored rows of run [`RUN`] whose run log marks steps `ids` of that run ([`Marks`]).
+fn builder(ids: &[&str]) -> Builder {
+    let marks: Marks = ids.iter().map(|i| (RUN.to_string(), i.to_string())).collect();
+    let mut b = Builder::new(true, Mark::Lead);
+    b.marks = Some(Box::new(move || marks.clone()));
+    b.row(Some(RUN));
+    b
 }
 
 /// The one sentence out of credits reads, on December 15 (UTC).
@@ -50,7 +71,7 @@ fn spent(s: &Step) -> Option<String> {
 
 #[test]
 fn a_search_stopped_by_the_credits_is_marked_and_another_failure_is_not() {
-    let mut b = Builder::new(true, Mark::Lead);
+    let mut b = builder(&["s1", "s2", "s3"]);
     let mut items = vec![];
     let words = spent_words();
     let events = [
@@ -71,41 +92,137 @@ fn a_search_stopped_by_the_credits_is_marked_and_another_failure_is_not() {
     assert_eq!(spent(&steps[2]), None, "a call that went through is not out of credits: {:?}", steps[2]);
 }
 
-/// A failed step event of `kind` and `label`, its first line the out-of-credits answer.
-fn failed(id: &str, kind: &str, label: &str) -> Value {
-    json!({"type": "step", "kind": kind, "label": label, "target": "release notes", "status": "failed", "id": id, "detail": spent_words()})
+/// A failed step event of `kind` and `label`, its first line the out-of-credits answer, saying it went through `tool`.
+fn failed(id: &str, kind: &str, label: &str, tool: Option<StepTool>) -> Value {
+    let mut v = json!({"type": "step", "kind": kind, "label": label, "target": "release notes", "status": "failed", "id": id, "detail": spent_words()});
+    if let Some(t) = tool {
+        v["tool"] = json!({"server": t.server, "tool": t.tool});
+    }
+    v
 }
 
-/// Only a call of the Web search connector is marked, by the step's own kind and label in each driver's words (Claude
-/// Code's, and Codex and ACP's), for every tool on its allow list. A command that printed the same sentence, or another
-/// connector's call that did, stays a plain failed step.
+/// A step is marked only when the run log marks it for the run its row belongs to, for every tool on the allow list,
+/// and only a connector's failed step: the same id with no identity (the connector's words alone) or as a command
+/// stays plain, and so does a step the log does not mark (a second claim on one call) or the same id in another run.
 #[test]
-fn only_a_web_search_call_is_marked_whatever_printed_the_sentence() {
+fn a_step_is_marked_only_when_the_run_log_marks_it_for_its_own_run() {
     use nova_data::sequence_core::connectors::{allowlist_at, WEB_SEARCH_KEY_URL};
     use nova_data::sequence_core::event::{mcp_call_phrase, mcp_tool_label};
-    let server = "seqc_web_search";
-    let mut b = Builder::new(true, Mark::Lead);
+    let tools: Vec<&str> = allowlist_at(WEB_SEARCH_KEY_URL).expect("the Web search allow list").iter().map(|(t, _)| *t).collect();
+    let ids: Vec<String> = tools.iter().map(|t| format!("s-{t}")).collect();
+    let mut marked: Vec<&str> = ids.iter().map(String::as_str).collect();
+    marked.extend(["words", "bash"]);
+    let mut b = builder(&marked);
     let mut items = vec![];
-    let mut events = vec![];
-    for (tool, _) in allowlist_at(WEB_SEARCH_KEY_URL).expect("the Web search allow list") {
-        events.push(failed(&format!("claude-{tool}"), "tool", &mcp_tool_label(server, tool)));
-        events.push(failed(&format!("codex-{tool}"), "tool", &mcp_call_phrase(server, tool, &json!({})).0));
-    }
+    let mut events: Vec<Value> = tools.iter().map(|t| failed(&format!("s-{t}"), "tool", &mcp_tool_label(SERVER, t), Some(via(t)))).collect();
     let searches = events.len();
-    events.push(failed("bash", "term", "Ran"));
-    events.push(failed("github", "tool", &mcp_tool_label("seqc_github", "search_issues")));
-    events.push(failed("github-codex", "tool", &mcp_call_phrase("seqc_github", "search_issues", &json!({})).0));
+    events.push(failed("again", "tool", &mcp_tool_label(SERVER, tools[0]), Some(via(tools[0]))));
+    events.push(failed("words", "tool", &mcp_call_phrase(SERVER, "firecrawl_search", &json!({})).0, None));
+    events.push(failed("bash", "term", "Ran", None));
     for (i, v) in events.iter().enumerate() {
         b.event(&mut items, v, 10_000 + i as i64 * 500);
     }
+    b.row(Some("r2"));
+    events.push(failed(&ids[0], "tool", &mcp_tool_label(SERVER, tools[0]), Some(via(tools[0]))));
+    b.event(&mut items, events.last().unwrap(), 20_000);
     let steps = steps_of(&items);
     assert_eq!(steps.len(), events.len(), "{items:?}");
     for s in &steps[..searches] {
-        assert_eq!(spent(s), Some(sentence()), "a Web search call: {s:?}");
+        assert_eq!(spent(s), Some(sentence()), "a Web search call sent: {s:?}");
     }
     for s in &steps[searches..] {
-        assert!(s.failed && spent(s).is_none(), "not a Web search call, so a plain failed step: {s:?}");
+        assert!(s.failed && spent(s).is_none(), "the log does not mark it for its run, so a plain failed step: {s:?}");
     }
+}
+
+/// With no mark in the thread's run log, the connector's own step with its identity is a plain failed step.
+#[test]
+fn a_step_no_sent_call_stands_behind_is_not_marked() {
+    let mut b = builder(&[]);
+    let mut items = vec![];
+    b.event(&mut items, &failed("s1", "tool", "Searched the web for", Some(via("firecrawl_search"))), 10_000);
+    let steps = steps_of(&items);
+    assert!(steps[0].failed && spent(&steps[0]).is_none(), "{:?}", steps[0]);
+}
+
+/// A build reads the run log once however many failed steps it draws; a live build, which knows its steps by id,
+/// reads it again only for a step it does not know yet.
+#[test]
+fn a_build_reads_the_run_log_once() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    use std::sync::Arc;
+    for live in [false, true] {
+        let reads = Arc::new(AtomicUsize::new(0));
+        let n = reads.clone();
+        let mut b = Builder::new(true, Mark::Lead);
+        b.marks = Some(Box::new(move || {
+            n.fetch_add(1, SeqCst);
+            (0..12).map(|i| (RUN.to_string(), format!("s{i}"))).collect()
+        }));
+        b.row(Some(RUN));
+        b.live = live;
+        let mut items = vec![];
+        for i in 0..12 {
+            b.event(&mut items, &failed(&format!("s{i}"), "tool", "Searched the web for", Some(via("firecrawl_search"))), 10_000 + i * 500);
+        }
+        assert_eq!(reads.load(SeqCst), 1, "live {live}: twelve marked steps, one read");
+        b.event(&mut items, &failed("s99", "tool", "Searched the web for", Some(via("firecrawl_search"))), 20_000);
+        assert_eq!(reads.load(SeqCst), 1 + usize::from(live), "live {live}: a step not known yet");
+        let steps = steps_of(&items);
+        assert_eq!(spent(&steps[0]), Some(sentence()), "live {live}: {:?}", steps[0]);
+        assert!(spent(steps.last().unwrap()).is_none(), "live {live}");
+    }
+}
+
+/// Every build of a real thread marks the same steps, decided from its run log and the steps' own ids: the whole thread,
+/// its rows after a turn (`items_drawn` after a drawn read), the rows from a given one on (`items_range`, as "load
+/// earlier" reads) and the newest page. Runs r1 and r3 sent a call to the Web search row; r2's step says the same with no call
+/// of its own run behind it and stays plain, while r3's call is still free when r2's step is drawn.
+#[gpui::test]
+fn every_build_of_a_thread_marks_the_same_steps(cx: &mut TestAppContext) {
+    use nova_data::sequence_core::connectors::{Connector, WEB_SEARCH, WEB_SEARCH_KEY_URL};
+    use nova_data::sequence_core::runlog::{dispatch_record, RunLog};
+    use nova_data::sequence_core::AgentEvent;
+    cx.update(|cx| nova_data::install(nova_data::testing::boot_temp("credits-marks"), cx));
+    let api = cx.update(|cx| nova_data::api(cx).unwrap());
+    let row: Connector = nova_data::serde_json::from_value(json!({"id": "c-web_search", "name": "Web search", "server": SERVER,
+        "kind": "http", "url": WEB_SEARCH_KEY_URL, "catalog": WEB_SEARCH, "created_at": 0})).unwrap();
+    let (t, root) = {
+        let s = api.store.lock().unwrap();
+        s.put_connector(&row).unwrap();
+        (s.create_thread("Search", "claude", None).unwrap(), s.runlog_root().expect("a run log").to_path_buf())
+    };
+    let turn = |run: &str, step: &str, sent: bool| {
+        let s = api.store.lock().unwrap();
+        s.add_message(t, "user", "text", "search the release notes").unwrap();
+        if sent {
+            let mut d = dispatch_record(&row, "firecrawl_search");
+            d.run = Some(run.into());
+            RunLog::at(&root).append(t, d).unwrap();
+        }
+        let ev = AgentEvent::parse_line(&failed(step, "tool", "Searched the web for", Some(via("firecrawl_search"))).to_string());
+        s.record_run_event_id(run, t, "claude", "d1", &ev).unwrap();
+    };
+    let marked = |items: &[Item]| -> Vec<String> {
+        steps_of(items).iter().filter(|s| spent(s).is_some()).filter_map(|s| s.call.as_ref().map(|c| c.id.to_string())).collect()
+    };
+    let base = Mark::Shipper;
+    turn("r1", "s1", true);
+    let (mut items, d) = super::real::items_drawn(&api, t, false, base, None).unwrap();
+    assert_eq!(marked(&items), ["s1"], "after the first turn");
+    let after = d.last_id;
+    RunLog::at(&root).append(t, { let mut d = dispatch_record(&row, "firecrawl_search"); d.run = Some("r3".into()); d }).unwrap();
+    turn("r2", "s2", false);
+    turn("r3", "s3", false);
+    let full = super::real::items_drawn(&api, t, false, base, None).unwrap().0;
+    assert_eq!(marked(&full), ["s1", "s3"], "the whole thread");
+    let more = super::real::items_drawn(&api, t, false, base, Some(d)).expect("the rows after the turn");
+    super::real::append_drawn(&mut items, d, more);
+    assert_eq!(marked(&items), ["s1", "s3"], "the rows after a turn, drawn onto the first read");
+    let from = super::real::items_range(&api, t, false, base, None, Some(after + 1), super::real::PAGE).unwrap().0;
+    assert_eq!(marked(&from), ["s3"], "the rows from a later one on (load earlier's range)");
+    let newest = super::real::items_range(&api, t, false, base, None, None, 2).unwrap().0;
+    assert_eq!(marked(&newest), ["s3"], "the newest page");
 }
 
 #[gpui::test]
@@ -118,7 +235,7 @@ fn the_step_says_the_sentence_and_its_one_action_opens_tools_at_web_search(cx: &
     // The narrowest window the app opens at: the sentence and its action stay whole and inside the window.
     let narrow = nova_kit::units::WINDOW_MIN_W;
     cx.simulate_resize(gpui::size(gpui::px(narrow), gpui::px(720.)));
-    let mut b = Builder::new(true, Mark::Lead);
+    let mut b = builder(&["s1"]);
     let mut items = vec![];
     let words = spent_words();
     let query = "release notes for every version shipped this year and the year before, with dates";

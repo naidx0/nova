@@ -709,16 +709,45 @@ pub fn credits_used_up(words: &str) -> bool {
     credits_sentence(words).is_some()
 }
 
-/// Whether a step, by its kind and label, is a call of the Web search connector: the words each driver gives one of
-/// its allow-listed tools on its server, Claude Code's ([`crate::event::mcp_tool_label`]) or Codex and ACP's
-/// ([`crate::event::mcp_call_phrase`]). A step's title changes with those functions, and this answer with it.
-pub fn web_search_step(kind: crate::StepKind, label: &str) -> bool {
-    let server = format!("{SERVER_PREFIX}{}", WEB_SEARCH.replace('-', "_"));
-    kind == crate::StepKind::Tool
-        && WEB_SEARCH_TOOLS.iter().any(|(tool, _)| {
-            label == crate::event::mcp_tool_label(&server, tool)
-                || label == crate::event::mcp_call_phrase(&server, tool, &serde_json::Value::Null).0
-        })
+/// The steps the chat marks out of Web search's credits, as `(run, step id)`, from a thread's run log `records` alone,
+/// so every build of the thread marks the same ones whatever part of it it draws. In each run, the calls this computer
+/// sent to a stored Web search row (`dispatch` records with that run, to a row of `rows` with the Web search list,
+/// [`allowlist`]) stand behind that run's failed steps that went through the same server and tool and whose first line
+/// is the out-of-credits sentence ([`credits_sentence`]), one step per call, in the log's order. A step of another run,
+/// one with no id or no run, and one a custom row that took the connector's server name made are never marked.
+pub fn web_search_marks(
+    records: &[crate::runlog::Record],
+    rows: &[Connector],
+) -> HashSet<(String, String)> {
+    use crate::runlog::Kind;
+    let web = |id: &str| rows.iter().any(|c| c.id == id && allowlist(c).is_some());
+    let mut free: std::collections::HashMap<(&str, &crate::StepTool), usize> = Default::default();
+    for r in records
+        .iter()
+        .filter(|r| r.kind == Kind::Dispatch && web(&r.id))
+    {
+        if let (Some(run), Some(tool)) = (r.run.as_deref(), r.tool.as_ref()) {
+            *free.entry((run, tool)).or_default() += 1;
+        }
+    }
+    let mut marks = HashSet::new();
+    for r in records
+        .iter()
+        .filter(|r| r.kind == Kind::ToolResult && !r.id.is_empty())
+    {
+        let (Some(run), Some(tool)) = (r.run.as_deref(), r.tool.as_ref()) else {
+            continue;
+        };
+        if credits_sentence(&r.text).is_none() {
+            continue;
+        }
+        if let Some(left) = free.get_mut(&(run, tool)).filter(|n| **n > 0) {
+            if marks.insert((run.to_string(), r.id.clone())) {
+                *left -= 1;
+            }
+        }
+    }
+    marks
 }
 
 /// The out-of-credits sentence that `words` start with, through its full stop and nothing after it.
@@ -904,6 +933,33 @@ pub fn refusal(c: &Connector, id: &Value, tool: &str) -> Option<String> {
 /// row's own sign-in; the card's `data` names only the registry row's fields and never carries a link, which a forged
 /// widget could point anywhere (1140).
 pub const CONNECT_KIND: &str = "connect";
+
+/// What a run's chat says under a connector call this computer sent but could not write down: its receipt leaves it out.
+pub const DISPATCH_NOT_KEPT: &str =
+    "The run's receipt leaves this call out: Nova could not write it down.";
+
+/// The failed step a run's chat shows when the record of a call of `tool` sent to row `c` could not be written
+/// ([`DISPATCH_NOT_KEPT`]): beside the call's own step, so the person knows its count is missing.
+pub fn dispatch_not_kept(c: &Connector, tool: &str) -> crate::event::AgentEvent {
+    crate::event::AgentEvent::Step {
+        place: None,
+        kind: crate::StepKind::Tool,
+        label: "Could not record a call to".into(),
+        target: format!("{} {tool}", c.name),
+        status: crate::StepStatus::Failed,
+        id: None,
+        detail: Some(DISPATCH_NOT_KEPT.into()),
+        added: None,
+        removed: None,
+        patch: None,
+        exit_code: None,
+        output_hash: None,
+        duration_ms: None,
+        output: None,
+        output_bytes: None,
+        tool: None,
+    }
+}
 
 /// The Connect card a run sees when connector `c`'s call needs a sign-in the app does not have yet.
 pub fn connect_event(c: &Connector) -> crate::event::AgentEvent {

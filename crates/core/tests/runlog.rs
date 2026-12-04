@@ -344,6 +344,34 @@ fn search_and_read_cover_scope_kinds_and_an_infix_fallback() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A step a run stored says which run it belongs to in the run log; one stored with no run (synced, imported) says none.
+#[test]
+fn a_runs_step_line_names_its_run() {
+    let root = tmp("step-run");
+    let s = sequence_core::Store::memory_db()
+        .unwrap()
+        .with_runlog(&root);
+    let t = s.create_thread("t", "claude", None).unwrap();
+    s.record_run_event_id(
+        "r-1",
+        t,
+        "claude",
+        "d1",
+        &step(StepStatus::Failed, "a", None),
+    )
+    .unwrap();
+    s.record_event(t, "claude", "d1", &step(StepStatus::Failed, "b", None))
+        .unwrap();
+    let recs = RunLog::at(&root).read(t, 1, None).unwrap();
+    let runs: Vec<_> = recs
+        .iter()
+        .filter(|r| r.kind == Kind::ToolResult)
+        .map(|r| (r.id.as_str(), r.run.as_deref()))
+        .collect();
+    assert_eq!(runs, [("a", Some("r-1")), ("b", None)]);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn a_context_full_error_writes_a_switch_and_the_next_prompt_retrieves() {
     let root = tmp("context-full");
