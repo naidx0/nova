@@ -92,8 +92,8 @@ fn the_release_app_leaves_the_scene_catalog_out() {
 }
 
 /// The `testing` features (seq-shell's test helpers, seq-vault's throwaway store) are for tests only: neither the
-/// release app nor `seq-node` (built from seq-shell with `peers` and `static-node`, .github/workflows/release.yml)
-/// turns one on, so code behind `cfg(any(test, feature = "testing"))` never ships and the unwrap ratchet
+/// release app, `seqd` (sequence-daemon, packed beside it) nor `seq-node` (built from seq-shell with `peers` and
+/// `static-node`, .github/workflows/release.yml) turns one on, so code behind `cfg(any(test, feature = "testing"))` never ships and the unwrap ratchet
 /// (`guards.rs`) leaves it out. With dev-dependencies followed the same scan finds one, so it can fail.
 #[test]
 fn the_release_app_turns_no_testing_feature_on() {
@@ -105,8 +105,9 @@ fn the_release_app_turns_no_testing_feature_on() {
             .collect::<Vec<_>>()
     };
     let root = native().join("..");
-    let shipped: [(&Path, &[&str]); 2] = [
+    let shipped: [(&Path, &[&str]); 3] = [
         (&native(), &["--target", "all", "-p", "sequence"]),
+        (&root, &["--target", "all", "-p", "sequence-daemon"]),
         (
             &root,
             &[
