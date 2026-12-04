@@ -2372,6 +2372,9 @@ mod tests {
                     Some(into),
                     "no marker names a half tree"
                 );
+                // Back to the empty folder the unpack expects: unzip (Linux) will not overwrite a file and fails.
+                std::fs::remove_dir_all(into).unwrap();
+                std::fs::create_dir(into).unwrap();
             }))
         });
         let third = download(&r, &data, &mut |_, _| {}).unwrap();
