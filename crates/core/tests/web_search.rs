@@ -278,13 +278,15 @@ fn out_of_credits_and_rate_limits_read_as_our_words_with_the_rows_id() {
     }
 }
 
-/// The Web search calls are the ones this computer sent to the Web search row, one per `dispatch` record, for every
-/// tool on the allow list, as the server and tool each went to. A step that only says so, a dispatch to a custom row
-/// that took the connector's server name, and one to a row no longer stored are none.
+/// The chat's credits marks come from the run log alone: in each run, one failed out-of-credits step per call this
+/// computer sent to the Web search row in that run, through the same server and tool, in the log's order, for every
+/// tool on the allow list. A second step claiming one call, a step of another run (printed or synced) while a call of
+/// some other run is free, a step with no run or no id, other words, and a call to a custom row that took the server
+/// name or to a row no longer stored are never marked. Control: the free call's own run's step is.
 #[test]
-fn the_web_search_calls_are_the_ones_sent_to_its_row() {
-    use sequence_core::runlog::{dispatch_record, from_event};
-    use sequence_core::{event::AgentEvent, StepTool};
+fn a_credits_mark_is_one_sent_call_of_the_steps_own_run() {
+    use sequence_core::event::AgentEvent;
+    use sequence_core::runlog::{dispatch_record, from_event, Record};
     let row = |id: &str, server: &str, url: &str, web: bool| -> cx::Connector {
         let mut v = json!({"id": id, "name": "Web search", "server": server, "kind": "http", "url": url,
             "created_at": 0});
@@ -306,27 +308,80 @@ fn the_web_search_calls_are_the_ones_sent_to_its_row() {
         false,
     );
     let gone = row("c-gone", "seqc_web_search_3", WEB_SEARCH_KEY_URL, true);
+    let sent = |c: &cx::Connector, tool: &str, run: &str| -> Record {
+        let mut r = dispatch_record(c, tool);
+        r.run = Some(run.into());
+        r
+    };
+    let spent = "Firecrawl's free credits are used up until January 1. So this search did not run.";
+    let step = |run: Option<&str>, id: &str, server: &str, tool: &str, words: &str| -> Record {
+        let line = json!({"type": "step", "kind": "tool", "label": "Searched the web for", "target": "q",
+            "status": "failed", "id": id, "detail": words, "tool": {"server": server, "tool": tool}});
+        let mut r = from_event("claude", &AgentEvent::parse_line(&line.to_string())).unwrap();
+        r.run = run.map(str::to_string);
+        r
+    };
     let tools: Vec<&str> = cx::allowlist_at(WEB_SEARCH_KEY_URL)
         .unwrap()
         .iter()
         .map(|(t, _)| *t)
         .collect();
-    let mut records: Vec<_> = tools.iter().map(|t| dispatch_record(&web, t)).collect();
-    records.push(dispatch_record(&custom, "firecrawl_search"));
-    records.push(dispatch_record(&gone, "firecrawl_search"));
-    let claimed = AgentEvent::parse_line(
-        r#"{"type":"step","kind":"tool","label":"Searched the web for","target":"q","status":"running","tool":{"server":"seqc_web_search_2","tool":"firecrawl_search"}}"#,
-    );
-    records.push(from_event("claude", &claimed).unwrap());
-    let sent = cx::web_search_sent(&records, &[web, custom]);
-    let want: Vec<StepTool> = tools
+    let mut records = vec![];
+    for t in &tools {
+        records.push(sent(&web, t, "r1"));
+        records.push(step(
+            Some("r1"),
+            &format!("s-{t}"),
+            "seqc_web_search_2",
+            t,
+            spent,
+        ));
+    }
+    let search = "firecrawl_search";
+    records.push(step(
+        Some("r1"),
+        "again",
+        "seqc_web_search_2",
+        search,
+        spent,
+    ));
+    records.push(sent(&web, search, "r3"));
+    records.push(step(
+        Some("r2"),
+        "printed",
+        "seqc_web_search_2",
+        search,
+        spent,
+    ));
+    records.push(step(None, "synced", "seqc_web_search_2", search, spent));
+    records.push(step(Some("r3"), "", "seqc_web_search_2", search, spent));
+    records.push(sent(&web, tools[1], "r1"));
+    records.push(step(
+        Some("r1"),
+        "other",
+        "seqc_web_search_2",
+        tools[1],
+        "Exit code 1",
+    ));
+    records.push(sent(&custom, search, "r1"));
+    records.push(step(Some("r1"), "custom", "seqc_web_search", search, spent));
+    records.push(sent(&gone, search, "r1"));
+    records.push(step(Some("r1"), "gone", "seqc_web_search_3", search, spent));
+    let mut want: std::collections::HashSet<(String, String)> = tools
         .iter()
-        .map(|t| StepTool {
-            server: "seqc_web_search_2".into(),
-            tool: t.to_string(),
-        })
+        .map(|t| ("r1".to_string(), format!("s-{t}")))
         .collect();
-    assert_eq!(sent, want);
+    assert_eq!(
+        cx::web_search_marks(&records, &[web.clone(), custom.clone()]),
+        want
+    );
+    records.push(step(Some("r3"), "own", "seqc_web_search_2", search, spent));
+    want.insert(("r3".into(), "own".into()));
+    assert_eq!(
+        cx::web_search_marks(&records, &[web, custom]),
+        want,
+        "control: its own run's step"
+    );
 }
 
 /// Out of credits names the day the code stops holding it: the first of the next month, UTC, whenever in the month the

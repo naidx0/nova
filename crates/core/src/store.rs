@@ -2414,14 +2414,17 @@ impl Store {
     /// schema step and no migration, and any write through it fails.
     pub fn open_read_only(path: impl AsRef<Path>) -> Result<Self> {
         use rusqlite::OpenFlags;
+        let path = path.as_ref();
         let conn = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        // The writer's run log, for reading: nothing through this connection writes it ([`Store::runlog_to_write`]).
+        let runlog = path.parent().map(|d| d.join("runlogs"));
         Ok(Self {
             conn,
-            runlog: None,
+            runlog,
             hook: None,
             steps_here: false,
             workers: Default::default(),
@@ -2458,6 +2461,12 @@ impl Store {
     /// The run-log directory this store writes, when it has one.
     pub fn runlog_root(&self) -> Option<&std::path::Path> {
         self.runlog.as_deref()
+    }
+
+    /// The run log this store writes: none through a read-only connection ([`Store::open_read_only`]), which only reads it.
+    fn runlog_to_write(&self) -> Option<&std::path::Path> {
+        let read_only = self.conn.is_readonly(rusqlite::MAIN_DB).unwrap_or(true);
+        self.runlog.as_deref().filter(|_| !read_only)
     }
 
     pub fn run_verdicts(&self, id: i64) -> std::result::Result<serde_json::Value, String> {
@@ -2527,7 +2536,7 @@ impl Store {
         agent: &str,
         model: &str,
     ) -> Option<(String, crate::runlog::ContinueWhy)> {
-        let root = self.runlog.as_ref()?;
+        let root = self.runlog_to_write()?;
         if let Some((prev_agent, prev_model)) = self.last_turn_identity(thread_id) {
             if prev_agent != agent || prev_model != model {
                 let _ = crate::runlog::RunLog::at(root).append(
@@ -2544,14 +2553,20 @@ impl Store {
         crate::runlog::last_continue(root, thread_id)
     }
 
-    fn runlog_sink_event(&self, thread_id: i64, provider: &str, ev: &AgentEvent) {
-        if let Some(root) = &self.runlog {
-            crate::runlog::sink_event(root, thread_id, provider, ev);
+    fn runlog_sink_event(
+        &self,
+        thread_id: i64,
+        provider: &str,
+        run: Option<&str>,
+        ev: &AgentEvent,
+    ) {
+        if let Some(root) = self.runlog_to_write() {
+            crate::runlog::sink_run_event(root, thread_id, provider, run, ev);
         }
     }
 
     fn runlog_sink_user(&self, thread_id: i64, text: &str, by: Option<&str>) {
-        let Some(root) = &self.runlog else {
+        let Some(root) = self.runlog_to_write() else {
             return;
         };
         let provider = self.runlog_provider(thread_id);
@@ -2579,6 +2594,7 @@ impl Store {
         self.runlog_sink_event(
             thread_id,
             &provider,
+            None,
             &AgentEvent::Text {
                 delta: text.to_string(),
             },
@@ -4784,7 +4800,7 @@ impl Store {
         day: &str,
         ev: &AgentEvent,
     ) -> Result<Option<i64>> {
-        self.runlog_sink_event(thread_id, agent, ev);
+        self.runlog_sink_event(thread_id, agent, Some(run_id), ev);
         self.note_place(thread_id, Some(run_id), ev);
         if ends_reply(ev) {
             self.fold_reply(thread_id);
@@ -5628,7 +5644,7 @@ impl Store {
         day: &str,
         ev: &AgentEvent,
     ) -> Result<Option<i64>> {
-        self.runlog_sink_event(thread_id, agent, ev);
+        self.runlog_sink_event(thread_id, agent, None, ev);
         self.note_place(thread_id, None, ev);
         if ends_reply(ev) {
             self.fold_reply(thread_id);
@@ -5920,6 +5936,32 @@ mod tests {
         w.conn.execute_batch("COMMIT").unwrap();
         assert_eq!(r.threads().unwrap().len(), 2);
         assert!(r.create_thread("c", "claude", None).is_err());
+    }
+
+    /// The read-only connection reads the writer's run log and never writes it: an event or a turn's switch sent
+    /// through it leaves the log as it is. Control: the writer's same event is written.
+    #[test]
+    fn a_read_only_connection_reads_the_run_log_and_never_writes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("sequence.db");
+        let w = Store::open(&db).unwrap();
+        let t = w.create_thread("a", "claude", None).unwrap();
+        let r = Store::open_read_only(&db).unwrap();
+        assert_eq!(r.runlog_root(), w.runlog_root());
+        let said = AgentEvent::Text { delta: "hi".into() };
+        let _ = r.record_event(t, "claude", "d0", &said);
+        let _ = r.prepare_continue(t, "codex", "other");
+        let log = crate::runlog::RunLog::at(w.runlog_root().unwrap());
+        assert!(
+            log.read(t, 1, None).unwrap().is_empty(),
+            "the reader wrote the log"
+        );
+        w.record_event(t, "claude", "d0", &said).unwrap();
+        assert_eq!(
+            log.read(t, 1, None).unwrap().len(),
+            1,
+            "control: the writer's line"
+        );
     }
 
     /// 1113: an ending event whose thread has fewer than two trailing streamed rows has nothing to fold, so it takes no

@@ -68,7 +68,7 @@ pub enum StepArea {
 }
 
 /// The MCP server and tool a step's call went through: `{"server":"seqc_web_search","tool":"firecrawl_search"}`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct StepTool {
     pub server: String,
     pub tool: String,

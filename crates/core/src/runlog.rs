@@ -87,6 +87,10 @@ pub struct Record {
         deserialize_with = "crate::event::StepTool::read"
     )]
     pub tool: Option<crate::event::StepTool>,
+    /// The run the line belongs to: a `dispatch`'s run, and a step's when the store wrote it for a run
+    /// ([`sink_run_event`]); `None` otherwise and on a line written before the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
 }
 
 /// One search hit.
@@ -126,6 +130,7 @@ impl Record {
             from: None,
             to: None,
             tool: None,
+            run: None,
         }
     }
 
@@ -842,7 +847,19 @@ pub fn from_event(provider: &str, ev: &AgentEvent) -> Option<Record> {
 /// because the log could not be written. A context-window error also writes a `provider_switch`
 /// so the next fresh session continues by retrieval.
 pub fn sink_event(root: &Path, thread_id: i64, provider: &str, ev: &AgentEvent) {
-    if let Some(rec) = from_event(provider, ev) {
+    sink_run_event(root, thread_id, provider, None, ev);
+}
+
+/// [`sink_event`] for run `run`: the line it writes says which run it belongs to ([`Record::run`]).
+pub fn sink_run_event(
+    root: &Path,
+    thread_id: i64,
+    provider: &str,
+    run: Option<&str>,
+    ev: &AgentEvent,
+) {
+    if let Some(mut rec) = from_event(provider, ev) {
+        rec.run = run.map(str::to_string);
         let _ = RunLog::at(root).append(thread_id, rec);
     }
     if let AgentEvent::Error { message } = ev {

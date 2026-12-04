@@ -789,9 +789,10 @@ hash. A provider_switch made by failover carries the error that ended the turn i
 stays the page's history. `RunLog::search(query, thread?, kinds, limit)` ranks with FTS5 and falls back to a linear
 scan when the index is missing or broken; search does not rebuild it. `RunLog::rebuild_index()` explicitly replaces the derived index from all thread logs and blob bodies, returning errors without replacing the old index if rebuilding fails. `RunLog::read(thread, from, to)` returns the inclusive seq range. `RunLog::read_recent(thread)` returns the last 20 raw records in sequence order, or fewer when fewer exist; it propagates read errors and does not hydrate blobs. A full context window (`is_context_full_message`,
 not a plan limit) writes `provider_switch` with name `context`; a model or agent change writes one with name `model`.
-A tool_call or tool_result line keeps its step's `tool` (`{server, tool}`, absent before the field). A `dispatch` line
-is this computer sending a connector's call (`id` the stored row, `name` and `tool.tool` the tool, `tool.server` the
-row's server), written by `connector_http` as the call goes out (after its grant and approval, before the send) and by
+A tool_call or tool_result line keeps its step's `tool` (`{server, tool}`, absent before the field), and `run`, the run
+that stored the step (absent for a step stored with no run, a synced or imported one, and before the field). A
+`dispatch` line is this computer sending a connector's call (`id` the stored row, `name` and `tool.tool` the tool,
+`tool.server` the row's server, `run` the run that made the call), written by `connector_http` as the call goes out (after its grant and approval, before the send) and by
 nothing else: `runlog::from_event` never makes one, so no streamed, synced or printed event is one. A build that does
 not know a kind skips its line.
 The next fresh vendor session then packs a continue header plus the last turns (`pack_continue_at`) instead of the
@@ -2719,9 +2720,10 @@ and a change sends `connectors://changed` once the store has it. The store is th
 (`services::start`) whether or not anything read Tools, so it outlives a restart; each way it ends deletes it, and the
 start lets go of what the month ended; a limit that lapses while the app runs is deleted at its lapse and sends
 `connectors://changed` then (after the computer slept, up to an hour late: the clock is read again at least
-hourly). Out of credits, the Tools row offers Sign in and a key under Advanced, not Try again. A failed step that is a call this computer sent to the Web search connector (its `tool`
-matches a `dispatch` record of a Web search row, `connectors::web_search_sent`, one step per record; never its kind,
-label or output) and whose first line starts with that sentence (`connectors::credits_sentence`) shows
+hourly). Out of credits, the Tools row offers Sign in and a key under Advanced, not Try again. A failed step that is a call this computer sent to the Web search connector
+(`connectors::web_search_marks`, from the thread's run log alone: in each run, one step per `dispatch` of that run to a
+Web search row, among that run's failed steps with the same `tool` and the sentence, in the log's order; never its
+kind, label or output, and never a step of another run, with no run or with no id) and whose first line starts with that sentence (`connectors::credits_sentence`) shows
 the sentence and opens Tools. A Codex MCP call that fails (its status, an `error`, or a result with `isError` true)
 takes that first line from `error.message`, `error` or the result's text (an empty one is no words). A failed step's
 first line is plain text: escape sequences, bidirectional controls and other control characters are dropped. A receipt

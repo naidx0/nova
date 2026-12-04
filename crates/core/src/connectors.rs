@@ -709,20 +709,45 @@ pub fn credits_used_up(words: &str) -> bool {
     credits_sentence(words).is_some()
 }
 
-/// The Web search calls this computer sent, one per `dispatch` record in `records` (a thread's run log) that went to a
-/// stored row of `rows` with the Web search list ([`allowlist`]), each as the server and tool it went to. A step is the
-/// connector's call only when one of these stands behind it; a custom row that took the connector's server name has no
-/// list, so none of its calls is one.
-pub fn web_search_sent(
+/// The steps the chat marks out of Web search's credits, as `(run, step id)`, from a thread's run log `records` alone,
+/// so every build of the thread marks the same ones whatever part of it it draws. In each run, the calls this computer
+/// sent to a stored Web search row (`dispatch` records with that run, to a row of `rows` with the Web search list,
+/// [`allowlist`]) stand behind that run's failed steps that went through the same server and tool and whose first line
+/// is the out-of-credits sentence ([`credits_sentence`]), one step per call, in the log's order. A step of another run,
+/// one with no id or no run, and one a custom row that took the connector's server name made are never marked.
+pub fn web_search_marks(
     records: &[crate::runlog::Record],
     rows: &[Connector],
-) -> Vec<crate::StepTool> {
+) -> HashSet<(String, String)> {
+    use crate::runlog::Kind;
     let web = |id: &str| rows.iter().any(|c| c.id == id && allowlist(c).is_some());
-    records
+    let mut free: std::collections::HashMap<(&str, &crate::StepTool), usize> = Default::default();
+    for r in records
         .iter()
-        .filter(|r| r.kind == crate::runlog::Kind::Dispatch && web(&r.id))
-        .filter_map(|r| r.tool.clone())
-        .collect()
+        .filter(|r| r.kind == Kind::Dispatch && web(&r.id))
+    {
+        if let (Some(run), Some(tool)) = (r.run.as_deref(), r.tool.as_ref()) {
+            *free.entry((run, tool)).or_default() += 1;
+        }
+    }
+    let mut marks = HashSet::new();
+    for r in records
+        .iter()
+        .filter(|r| r.kind == Kind::ToolResult && !r.id.is_empty())
+    {
+        let (Some(run), Some(tool)) = (r.run.as_deref(), r.tool.as_ref()) else {
+            continue;
+        };
+        if credits_sentence(&r.text).is_none() {
+            continue;
+        }
+        if let Some(left) = free.get_mut(&(run, tool)).filter(|n| **n > 0) {
+            if marks.insert((run.to_string(), r.id.clone())) {
+                *left -= 1;
+            }
+        }
+    }
+    marks
 }
 
 /// The out-of-credits sentence that `words` start with, through its full stop and nothing after it.
@@ -909,7 +934,6 @@ pub fn refusal(c: &Connector, id: &Value, tool: &str) -> Option<String> {
 /// widget could point anywhere (1140).
 pub const CONNECT_KIND: &str = "connect";
 
-/// The Connect card a run sees when connector `c`'s call needs a sign-in the app does not have yet.
 /// What a run's chat says under a connector call this computer sent but could not write down: its receipt leaves it out.
 pub const DISPATCH_NOT_KEPT: &str =
     "The run's receipt leaves this call out: Nova could not write it down.";
@@ -937,6 +961,7 @@ pub fn dispatch_not_kept(c: &Connector, tool: &str) -> crate::event::AgentEvent 
     }
 }
 
+/// The Connect card a run sees when connector `c`'s call needs a sign-in the app does not have yet.
 pub fn connect_event(c: &Connector) -> crate::event::AgentEvent {
     crate::event::AgentEvent::Widget {
         kind: CONNECT_KIND.into(),

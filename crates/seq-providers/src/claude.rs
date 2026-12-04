@@ -2837,7 +2837,7 @@ mod tests {
     }
 
     /// The chat marks a step out of Web search's credits when a call sent to the row stands behind it
-    /// (`connectors::web_search_sent`): the identity this driver gives each allow-listed tool on the row's server is
+    /// (`connectors::web_search_marks`): the identity this driver gives each allow-listed tool on the row's server is
     /// the server and tool such a call records, and another connector's and a command's are not.
     #[test]
     fn a_web_search_call_reads_as_the_chat_knows_it() {
