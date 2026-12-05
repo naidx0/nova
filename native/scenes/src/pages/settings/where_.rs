@@ -12,12 +12,12 @@ use std::sync::Arc;
 
 use gpui::{div, prelude::FluentBuilder, AnyElement, App, AppContext, Div, ElementId, Entity, Focusable, Global, InteractiveElement, IntoElement, ParentElement, PathPromptOptions, SharedString, StatefulInteractiveElement, Styled, Window};
 use nova_data::seq_shell::peers::devices::{device_pilot, DeviceEnded, DeviceJoin, DeviceList, DeviceRow, HeldReadRow, PairCode, Rejoin, SOME_COMPUTER};
-use nova_data::seq_shell::peers::{RELAY_WAIT, RISK_NOTICE};
+use nova_data::seq_shell::peers::RELAY_WAIT;
 use nova_data::sequence_core::approval::Mode;
 use nova_data::sequence_core::sandboxes::{Sandbox as Place, SandboxKind};
 use nova_data::serde_json::{json, Value};
 use nova_data::{Api, AppEvent};
-use nova_kit::units::{sp_3, sp_4, sp_5, sp_6, sp_7};
+use nova_kit::units::{sp_3, sp_4, sp_5, sp_6};
 use nova_kit::controls::card as kcard;
 use nova_kit::controls::dialog;
 use nova_kit::controls::{signal_dot, Button, ButtonKind, Segmented, TextField, Toggle};
@@ -909,14 +909,6 @@ pub(super) fn sel(id: String, e: impl IntoElement) -> Div {
     div().debug_selector(move || id).child(e)
 }
 
-/// The peer-chats notice, word for word, until the first press that links accepts it ([`accept_first`]): pairing runs
-/// on peer chats.
-fn notice(cx: &App) -> Div {
-    let t = cx.theme();
-    let text = styled(Role::SECONDARY, t.text2).whitespace_normal().line_height(u(18.)).child(RISK_NOTICE);
-    sel("pair-notice".into(), div().px(u(sp_7)).py(u(sp_6)).border_b(u(1.)).border_color(t.hairline).child(text))
-}
-
 /// The memory sync with a computer of the circle, after its presence (MEMORY-SYNC S7).
 fn memory_line(d: &DeviceRow, now: i64) -> Option<String> {
     match (d.memory.as_deref(), d.synced_at) {
@@ -1488,13 +1480,13 @@ fn devices_for(arg: &str, window: &mut Window, cx: &mut App) -> Div {
         (None, _) => vec![Some(now - 120_000)],
         (Some(_), _) => waiting.iter().map(|w| w.at).collect(),
     };
-    let (code, for_server, consent) = match &api {
+    let (code, for_server) = match &api {
         Some(_) => {
             let p = pairing(cx);
             p.code = p.code.take().filter(|c| c.expires_at > now);
-            (p.code.clone(), p.server, p.consent)
+            (p.code.clone(), p.server)
         }
-        None => (None, false, false),
+        None => (None, false),
     };
     // As T3 Code puts it all together: one Add in the header, as T3
     // Code's linked environments have one. It opens the Add sheet with its two ways to link.
@@ -1516,10 +1508,6 @@ fn devices_for(arg: &str, window: &mut Window, cx: &mut App) -> Div {
     let right = div().flex().items_center().gap(u(sp_4)).when(roomy, |d| d.child(sel("devices-view".into(), view))).child(sel(ADD.into(), add)).into_any_element();
     let mut card = open_section(LIST_HEAD, Some(right), cx);
     card = card.child(where_map::measure());
-    // Pairing runs on peer chats: their notice, word for word, until the first press that links accepts it.
-    if let (false, Some(_)) = (consent, &api) {
-        card = card.child(notice(cx));
-    }
     // The scenes' open pairing row (`devices/pairing`): a fixed code, nothing is paired.
     match (&code, &api) {
         (Some(c), Some(api)) => card = card.child(pairing_row(Some(api), &c.code, for_server, cx)),
@@ -1963,10 +1951,6 @@ mod devices_tests {
         cx.run_until_parked();
     }
 
-    /// The header's Add, then one way in its sheet: `add-device` is Show my code instead (the sheet closes on it),
-    /// `add-server` is Link a server, whose line the sheet shows; the sheet is then put away so the page's pairing row
-    /// takes the pointer.
-    /// Contract change (617 Map and Add sheet): Add opened a menu of three; it opens one sheet with two ways to link.
     /// The notice's yes as a first press that links gives it (`accept_first`), for a test about what comes after.
     fn accept_notice(cx: &mut VisualTestContext) {
         cx.update(|_, cx| accept_first(&nova_data::api(cx).expect("the person's data"), cx)).expect("peer chats start");
@@ -1974,6 +1958,10 @@ mod devices_tests {
         cx.run_until_parked();
     }
 
+    /// The header's Add, then one way in its sheet: `add-device` is Show my code instead (the sheet closes on it),
+    /// `add-server` is Link a server, whose line the sheet shows; the sheet is then put away so the page's pairing row
+    /// takes the pointer.
+    /// Contract change (617 Map and Add sheet): Add opened a menu of three; it opens one sheet with two ways to link.
     fn add(cx: &mut VisualTestContext, what: &'static str) {
         // A closing sheet's ghost takes the pointer while it fades (80 ms), and the pairing row's Cancel is drawn under
         // it: the layer at rest leaves no ghost, as a person's next click finds it.
@@ -2009,14 +1997,13 @@ mod devices_tests {
         cx.update(|_, cx| pairing(cx).list.clone().map(|l| l.devices).unwrap_or_default())
     }
 
-    /// Without the peer-chats notice accepted, opening Devices starts nothing and the page asks for it in one line;
-    /// Accept starts this computer's node (on the in-memory network), and then Connect, a waiting computer's Allow and
-    /// the circle with presence and path work as on a node that started with the app.
-    /// The notice over the list is a one-time thing and fine where it is; "No other
-    /// computers yet" was too much writing: the notice stays where it was, and alone the list is
-    /// this computer's row.
+    /// Without the peer-chats notice accepted, opening Devices starts nothing and the page says nothing about it: the
+    /// Add sheet says the notice before every press that links, and the first such press starts this computer's node
+    /// (on the in-memory network). Then Connect, a waiting computer's Allow and the circle with presence and path work
+    /// as on a node that started with the app. "No other computers yet" was too much writing: alone, the list is this
+    /// computer's row.
     #[gpui::test]
-    fn the_page_says_the_notice_and_the_first_press_that_links_accepts_it(cx: &mut TestAppContext) {
+    fn the_page_leaves_the_notice_to_add_and_the_first_press_that_links_accepts_it(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         let (net, starts) = (MemNetwork::new(), Arc::new(AtomicUsize::new(0)));
         let booted = nova_data::testing::boot_temp_with("settings-devices-notice", nova_data::testing::mem_peers(&net, Arc::default(), starts.clone()));
@@ -2028,9 +2015,9 @@ mod devices_tests {
         let live = cx.update(|cx| nova_data::api(cx).unwrap()).live.get().unwrap().clone();
         let (_view, cx) = cx.add_window_view(|_, _| Layered);
         cx.run_until_parked();
-        // Contract change (the first press accepts, as People's Add friend does): the notice is said, with no Accept
-        // of its own.
-        assert!(cx.debug_bounds("pair-notice").is_some() && cx.debug_bounds("pair-accept").is_none(), "the notice, no Accept");
+        // Contract change (the first press accepts, as People's Add friend does): the page had the notice and its own
+        // Accept; the notice is said only in the Add sheet, over the presses that link.
+        assert!(cx.debug_bounds("pair-notice").is_none() && cx.debug_bounds("pair-accept").is_none(), "no notice row, no Accept");
         assert_eq!(starts.load(Ordering::SeqCst), 0, "opening Devices starts nothing");
         assert!(live.peers.get().is_none() && !peer_dir.exists(), "no node, no peer store");
         assert_eq!(rows(cx).len(), 1, "this computer");
@@ -2051,7 +2038,6 @@ mod devices_tests {
         let mut laptop = machine(&net, "Laptop", clock);
         add(cx, "add-device");
         assert_eq!(starts.load(Ordering::SeqCst), 1, "the first press starts the node");
-        assert!(cx.debug_bounds("pair-notice").is_none(), "accepted: the notice is gone");
         let home = live.peers.get().unwrap().clone();
         home.with(|m| m.choose_device_folder(std::env::temp_dir(), nova_data::now_ms())).unwrap();
         assert!(home.with(|m| Ok(m.consented() && m.is_online())).unwrap());
@@ -2115,10 +2101,10 @@ mod devices_tests {
     }
 
     /// Consistency: Choose folder and the Add pills looked alike, and a one-time click
-    /// ate a lot of screen space: Choose folder and the notice's Accept are
+    /// ate a lot of screen space: Choose folder is
     /// the header's Add pill (its height, an outline, no ink fill), and this computer's row is a standard two-line row
     /// with its name and line in the middle of it.
-    /// Contract change: Choose folder was the row's ink primary and Accept the notice's filled decision button.
+    /// Contract change: Choose folder was the row's ink primary (and the notice's Accept, since gone, a filled button).
     #[gpui::test]
     fn choose_folder_is_the_add_pill_on_a_standard_row(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
@@ -2141,6 +2127,29 @@ mod devices_tests {
         assert!((f32::from(row.size.height) - f32::from(nova_kit::u(super::super::ui::GROUP_TWO_LINE_H))).abs() < 0.5, "a standard two-line row: {row:?}");
         let (above, below) = (f32::from(title.top() - row.top()), f32::from(row.bottom() - lead.bottom()));
         assert!((above - below).abs() <= 1.0, "its name and line sit in the middle of it: {above} over, {below} under");
+    }
+
+    /// At the smallest window "Needs a work folder" is drawn whole: it wraps inside the row's text column, never cut
+    /// to "Needs a work folde", and the row grows to hold it. At the default window it is one line in a standard row
+    /// (`choose_folder_is_the_add_pill_on_a_standard_row`).
+    #[gpui::test]
+    fn needs_a_work_folder_wraps_at_the_smallest_window(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (net, starts) = (MemNetwork::new(), Arc::new(AtomicUsize::new(0)));
+        let booted = nova_data::testing::boot_temp_with("settings-devices-folder-wrap", nova_data::testing::mem_peers(&net, Arc::default(), starts));
+        cx.update(|cx| {
+            nova_kit::theme::init(cx);
+            nova_data::install(booted, cx);
+        });
+        let (_view, cx) = cx.add_window_view(|_, _| Layered);
+        // The page in the smallest window's Settings sheet is about 360 wide (beside the sheet's nav); this harness
+        // draws the page alone, so its window is that wide.
+        cx.simulate_resize(gpui::size(px(360.), px(900.)));
+        cx.run_until_parked();
+        let (row, text) = (cx.debug_bounds("device-0").expect("this computer's row"), cx.debug_bounds("device-0-text").expect("its text column"));
+        let lead = cx.debug_bounds("device-0-detail-lead:Needs a work folder").expect("its line");
+        assert!(lead.right() <= text.right() + px(0.5), "the line ends inside its column, not cut by it: {lead:?} in {text:?}");
+        assert!(lead.bottom() <= row.bottom() && lead.top() >= row.top(), "and inside its row: {lead:?} in {row:?}");
     }
 
     /// The folder onboarding chose is this computer's work folder (Devices said "Needs a work folder" right
@@ -3308,7 +3317,6 @@ mod devices_tests {
         assert_eq!(starts.load(Ordering::SeqCst), 1, "the first press starts linking");
         assert!(cx.update(|_, cx| pairing(cx).code.is_some()), "and shows this computer's code");
         assert!(toasts(cx).is_empty(), "no error on the way: {:?}", toasts(cx));
-        assert!(cx.debug_bounds("pair-notice").is_none(), "the page's notice is answered too");
     }
 
     /// Connect and Link a server before the notice: each first press accepts it and goes on, never "accept first".
@@ -3332,8 +3340,10 @@ mod devices_tests {
         assert!(toasts(cx).iter().all(|t| !t.contains("notice")), "{:?}", toasts(cx));
     }
 
+    /// Link a server before the notice: the tile only shows the server pane and starts nothing; its Copy line is the
+    /// yes, makes the server's code and copies its line.
     #[gpui::test]
-    fn link_a_server_before_the_notice_accepts_it_and_makes_its_code(cx: &mut TestAppContext) {
+    fn link_a_server_before_the_notice_waits_for_copy_line_to_accept_it(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         let (net, starts) = (MemNetwork::new(), Arc::new(AtomicUsize::new(0)));
         let booted = nova_data::testing::boot_temp_with("settings-devices-server-notice", nova_data::testing::mem_peers(&net, Arc::default(), starts.clone()));
@@ -3347,8 +3357,14 @@ mod devices_tests {
         click(cx, ADD);
         placed(cx);
         click(cx, "add-server");
-        assert_eq!(starts.load(Ordering::SeqCst), 1, "Link a server's press starts peer chats");
-        assert!(cx.update(|_, cx| pairing(cx).code.is_some() && pairing(cx).server), "and makes the server's code");
+        assert!(cx.debug_bounds("devices-ssh-host-field").is_some(), "the tile shows the server pane");
+        assert_eq!(starts.load(Ordering::SeqCst), 0, "and starts nothing: it is not a press that links");
+        assert!(cx.update(|_, cx| pairing(cx).code.is_none()), "no code yet");
+        click(cx, "devices-add-copy");
+        assert_eq!(starts.load(Ordering::SeqCst), 1, "Copy line's press starts peer chats");
+        let code = cx.update(|_, cx| pairing(cx).code.clone().filter(|_| pairing(cx).server)).expect("the server's code").code;
+        let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text())).unwrap_or_default();
+        assert_eq!(copied, server_line(&node_base(), &code), "and copies its line");
         assert!(toasts(cx).iter().all(|t| !t.contains("notice")), "{:?}", toasts(cx));
     }
 

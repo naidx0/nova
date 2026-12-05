@@ -1,15 +1,12 @@
 # A real-app script for a pull request's `shots` block: Settings > Devices > Add in a fresh profile, which has not
-# accepted the peer-chats notice yet, then the sheet after Accept. CI runs it once per theme and sets the theme itself.
+# accepted the peer-chats notice yet: the sheet says it in one line over its two ways. CI runs it once per theme and
+# sets the theme itself.
 wait 2500
 open settings:devices
 wait devices-add
 wait 300
 click devices-add
-wait devices-add-card
-wait 500
-shot devices-add-notice
-click devices-add-accept
 wait add-device
 wait 500
-shot devices-add-code
+shot devices-add-notice
 quit

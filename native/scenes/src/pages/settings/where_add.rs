@@ -87,10 +87,12 @@ pub(super) fn open(server: bool, window: &mut Window, cx: &mut App) {
     }
 }
 
-/// A tile's press: the server tile makes a device code for the line unless one is shown already.
+/// A tile's press: the server tile makes a device code for the line unless one is shown already. The tile only
+/// switches what the sheet shows, so before the peer-chats notice is accepted it makes nothing: the yes is the server
+/// pane's own press (Link over SSH or Copy line).
 fn pick(server: bool, cx: &mut App) {
     SERVER.with(|s| s.set(server));
-    if let (true, Some(api)) = (server, nova_data::api(cx)) {
+    if let (true, Some(api)) = (server, nova_data::api(cx).filter(|api| consent(api, cx))) {
         let shown = pairing(cx).code.as_ref().is_some_and(|c| c.expires_at > nova_data::now_ms()) && pairing(cx).server;
         if !shown {
             act(&api, Action::AddServer, cx);
@@ -219,14 +221,29 @@ fn ssh_status(window: &mut Window, cx: &mut App) -> Option<Div> {
     }
 }
 
+fn copy_line(line: &str, window: &mut Window, cx: &mut App) {
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(line.to_string()));
+    overlays::toast(Toast::done("Line copied".to_string()), cx);
+    overlays::close(window, cx);
+}
+
+/// Copy line before the peer-chats notice is accepted: no code exists yet, so the press is the yes, makes the
+/// server's code and copies its line. A code that waits on the relay draws the line when it comes, to copy then.
+fn copy_first(api: Arc<nova_data::Api>) -> Div {
+    let copy = Button::setting("devices-add-copy-go", "Copy line", ButtonKind::Secondary).on_click(move |_, w, cx| {
+        act(&api, Action::AddServer, cx);
+        if let Some(c) = pairing(cx).code.clone().filter(|_| pairing(cx).server) {
+            copy_line(&server_line(&node_base(), &c.code), w, cx);
+        }
+        w.refresh();
+    });
+    div().debug_selector(|| "devices-add-manual".into()).flex().justify_end().child(sel("devices-add-copy".into(), copy))
+}
+
 /// The manual install fallback immediately under the SSH decision: the whole line, then its Copy button.
 fn manual_fallback(line: String, cx: &mut App) -> Div {
-    let copy_line = line.clone();
-    let copy = Button::setting("devices-add-copy-go", "Copy line", ButtonKind::Secondary).on_click(move |_, w, cx| {
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_line.clone()));
-        overlays::toast(Toast::done("Line copied".to_string()), cx);
-        overlays::close(w, cx);
-    });
+    let copied = line.clone();
+    let copy = Button::setting("devices-add-copy-go", "Copy line", ButtonKind::Secondary).on_click(move |_, w, cx| copy_line(&copied, w, cx));
     div()
         .debug_selector(|| "devices-add-manual".into())
         .flex()
@@ -315,7 +332,12 @@ fn card(window: &mut Window, cx: &mut App) -> Div {
             } else {
                 kcard::decision_row_named("devices-add-foot", [("devices-ssh-link".to_string(), go), ("devices-add-cancel".to_string(), cancel)])
             };
-            div().flex().flex_col().gap(u(dialog::ROW_GAP)).child(row).children(line.map(|l| manual_fallback(l, cx)))
+            let fallback = match (line, &api) {
+                (Some(l), _) => Some(manual_fallback(l, cx)),
+                (None, Some(api)) if !consent(api, cx) => Some(copy_first(api.clone())),
+                _ => None,
+            };
+            div().flex().flex_col().gap(u(dialog::ROW_GAP)).child(row).children(fallback)
         }
     };
     // The one pop-up shell: its title, the x, the body and the decision row at its inset.
