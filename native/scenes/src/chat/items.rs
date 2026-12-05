@@ -7664,11 +7664,8 @@ fn approval_pills(
         .text_ellipsis();
     // An agent's browser ask carries a way into the browser's settings (the approval card when an agent first uses
     // it).
-    // What its "Always allow" may keep (docs/CORE-API.md, Always allow scopes): a card whose yes covers that call only
-    // says so and offers none; one that may keep a rule for its Pilot alone offers that or every Pilot.
-    let terms = nova_data::api(cx).and_then(|api| api.approval_terms(&q.other));
-    let once = terms.as_ref().and_then(|t| t.once);
-    let scope = terms.as_ref().and_then(|t| t.pilot.clone().map(|(_, name)| (name, t.pilot_only)));
+    // Every yes covers that call only (full auto keeps no rule): the card says why when the hub gave a reason.
+    let once = nova_data::api(cx).and_then(|api| api.approval_terms(&q.other)).and_then(|t| t.once);
     let settings = browser_ask(&q.other, cx).then(|| {
         div().flex_none().debug_selector(move || format!("q-settings-{ix}")).child(
             Button::quiet_text(gpui::ElementId::Name(format!("q-settings-btn-{ix}").into()), "Browser settings").on_click(|_, w, cx| {
@@ -7731,34 +7728,10 @@ fn approval_pills(
     };
     let last = q.options.len().saturating_sub(1);
     let main = suggested(q).filter(|i| *i != last).unwrap_or(0);
-    // The decision row's buttons stretch to fill it, 32 high. The rule: Approve
-    // (ink) 60 parts, then Always allow where the ask has it, then Decline last, 40 each. An ask with no rule to keep
-    // (a Pilot's own card) is Approve and Decline alone.
+    // The decision row's buttons stretch to fill it, 32 high: Approve (ink) 60 parts, then Decline, 40. No card offers
+    // "Always allow": full auto keeps no rule.
     let id = |i: usize| gpui::ElementId::Name(format!("q-pill-btn-{ix}-{i}").into());
     let mut cells = vec![(format!("q-pill-{ix}-{main}"), Button::decision(id(main), "Approve", true).on_click(pick(main)))];
-    if let Some(i) = (0..last).find(|i| *i != main).filter(|_| once.is_none()) {
-        cells.push((format!("q-third-{ix}"), Button::decision(gpui::ElementId::Name(format!("q-third-btn-{ix}").into()), q.options[i].0.clone(), false).on_shelf().on_click(pick(i))));
-    }
-    // Whom an "Always allow" covers, picked before it is pressed: this Pilot (the default) or every Pilot and agent.
-    let scope = scope.filter(|_| once.is_none() && last >= 2).map(|(name, pilot_only)| {
-        let (id, v) = (q.other.to_string(), view.clone());
-        div()
-            .debug_selector(move || format!("q-scope-{ix}"))
-            .mt(u(sp_4))
-            .flex()
-            .items_center()
-            .gap(u(sp_4))
-            .child(label(ALWAYS_FOR, Role::META, t.text2))
-            .child(
-                nova_kit::controls::segmented::Segmented::view(gpui::ElementId::Name(format!("q-scope-pick-{ix}").into()), [format!("Only {name}"), EVERY_PILOT.to_string()], if pilot_only { 0 } else { 1 })
-                    .on_change(move |i, _, cx| {
-                        if let Some(api) = nova_data::api(cx) {
-                            api.approval_scope(&id, i == 0);
-                        }
-                        v.update(cx, |_, cx| cx.notify());
-                    }),
-            )
-    });
     // On the card's grey the quiet answers are the white hairline pill (the grey pill vanished there and
     // Decline read as a bare word).
     cells.push((format!("q-pill-{ix}-{last}"), Button::decision(id(last), "Decline", false).on_shelf().on_click(pick(last))));
@@ -7776,15 +7749,12 @@ fn approval_pills(
                 .mt(u(sp_8))
                 .mb(u(sp_8))
                 .px(u(sp_9))
-                .child(nova_kit::controls::card::decision_row_named(&format!("q-row-{ix}"), cells))
-                .children(scope),
+                .child(nova_kit::controls::card::decision_row_named(&format!("q-row-{ix}"), cells)),
         )
         .into_any_element()
 }
 
 /// The approval card's scope line: what an "Always allow" covers, and the choice for every Pilot and agent.
-pub const ALWAYS_FOR: &str = "Always allow for";
-pub const EVERY_PILOT: &str = "Every Pilot";
 
 /// A card whose choices are things to do now (a walk-away run's plan and result, `chat::leave`): the approval's quiet
 /// card, its title, what it reports in plain lines, then one pill per choice in its own words. The first is the

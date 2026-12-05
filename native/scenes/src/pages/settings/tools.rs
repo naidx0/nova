@@ -1335,7 +1335,6 @@ type OnDisconnect = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
 /// already gone (fail closed). True once it removed the row.
 fn disconnect(api: &nova_data::Api, id: &str) -> Result<bool, String> {
     let gone = api.connector_remove(id.to_string())?;
-    api.remove_rule(format!("connector:{id}"))?;
     Ok(gone)
 }
 

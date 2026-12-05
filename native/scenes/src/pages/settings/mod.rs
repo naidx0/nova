@@ -802,7 +802,7 @@ fn content(sub: Sub, arg: &str, window: &mut Window, cx: &mut App) -> Div {
         Sub::Usage => system::usage(window, cx),
         Sub::Routines => routines::page(window, cx),
         Sub::Checks => checks::page(arg, window, cx),
-        Sub::Privacy => system::privacy(arg, window, cx),
+        Sub::Privacy => system::privacy(cx),
         // The System group folded into General: Advanced's cards are General's now.
         Sub::Advanced => general::page("", window, cx),
     }

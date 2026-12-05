@@ -2097,7 +2097,7 @@ mod turn_tests {
 #[cfg(test)]
 mod peer_run_tests {
     use super::{start_turn, Api, Turn};
-    use sequence_core::approval::{rule_key, ApprovalHub, Decision, Mode};
+    use sequence_core::approval::{ApprovalHub, Decision, Mode};
     use sequence_core::{AgentEvent, Store};
     use serde_json::{json, Value};
     use std::sync::{Arc, Mutex};
@@ -2563,17 +2563,16 @@ mod peer_run_tests {
     /// A peer prompt in Ask mode (the fake agent asks to run `git fetch`, the app's run path with its approvals hub):
     /// the question is stored on the agent's member thread here and reaches this machine's page as the same
     /// `thread://event` approval a side thread's run sends, which the chat renders as its approval card. Nothing
-    /// answers it but this person: not the chat's mode switch, not the "Always allow" rule they made in their own chat
-    /// for that very command (control: their own run would be allowed by it at once). Their answer resolves it.
+    /// answers it but this person: not the chat's mode switch (control: their own run is allowed at once). Their answer
+    /// resolves it.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_peer_runs_tool_call_waits_on_the_member_thread_for_this_persons_answer() {
         let (hub, mut asks) = ApprovalHub::new(Mode::Auto);
         let fetch = json!({ "command": "git fetch" });
-        hub.add_always(rule_key("Bash", &fetch));
         assert_eq!(
             hub.request("own-run", "Bash", fetch.clone()).await,
             Decision::Allow,
-            "control: the rule answers this person's own run"
+            "control: this person's own run runs it"
         );
         let dir = std::env::temp_dir().join(format!("seq-w16-peer-run-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

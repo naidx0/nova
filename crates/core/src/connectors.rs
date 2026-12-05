@@ -1074,15 +1074,9 @@ impl Store {
         Ok(())
     }
 
-    /// Delete a connector row and every "Always allow" saved for its id first ([`crate::approval::is_connector_rule`]),
-    /// so a connector added again under the id asks again. The app drops the hub's copies beside it
+    /// Delete a connector row. The app answers no to any question about its calls still open beside it
     /// ([`crate::approval::ApprovalHub::forget_connector`]).
     pub fn delete_connector(&self, id: &str) -> rusqlite::Result<bool> {
-        for r in self.rules()? {
-            if crate::approval::is_connector_rule(&r, id) {
-                self.remove_rule(&r)?;
-            }
-        }
         Ok(self
             .conn
             .execute("DELETE FROM connectors WHERE id=?1", [id])?

@@ -1020,8 +1020,7 @@ pub fn answer(live: &Arc<Live>, id: i64, allow: bool) -> Result<String, String> 
             }
             // The replacement run is owed from the moment the Allow is saved: a stop before it starts is replayed at startup.
             if allow {
-                let grant = sequence_core::approval::rule_key(&h.tool, &h.input);
-                tm::record_resume_intent(tx, h, Some(&grant))?;
+                tm::record_resume_intent(tx, h)?;
             }
             Ok(())
         }).map_err(|error| error.to_string())?;
@@ -1039,7 +1038,6 @@ pub fn answer(live: &Arc<Live>, id: i64, allow: bool) -> Result<String, String> 
             live,
             &t,
             "resume",
-            Some(sequence_core::approval::rule_key(&h.tool, &h.input)),
             Some(&format!("{}{:020}", tm::RESUME_INTENT_PREFIX, h.id)),
         )
         .map_err(|error| {
@@ -1070,7 +1068,7 @@ fn resume_approved(live: &Arc<Live>) {
             .filter(|t| t.routine.is_some() && t.device.is_none());
         match mate {
             Some(t) => {
-                if let Err(error) = run_with(live, &t, "resume", intent.grant, Some(&intent.key)) {
+                if let Err(error) = run_with(live, &t, "resume", Some(&intent.key)) {
                     eprintln!("[routines] approved relaunch of {} failed: {error}", t.id);
                 }
             }
@@ -1286,19 +1284,12 @@ fn home(live: &Live, t: &Teammate, project: Option<&str>) -> Result<i64, String>
 }
 
 fn run(live: &Arc<Live>, t: &Teammate, why: &str) {
-    let _ = run_with(live, t, why, None, None);
+    let _ = run_with(live, t, why, None);
 }
 
-/// One routine run. `grant` is a call the owner already allowed for it (a re-run after a restart, [`answer`]).
 /// Start `t`'s routine. With `intent` (an approved relaunch), the run record and the consumption of the relaunch are one
 /// write, so one approval starts at most one run; an intent already consumed starts nothing.
-fn run_with(
-    live: &Arc<Live>,
-    t: &Teammate,
-    why: &str,
-    grant: Option<String>,
-    intent: Option<&str>,
-) -> Result<(), String> {
+fn run_with(live: &Arc<Live>, t: &Teammate, why: &str, intent: Option<&str>) -> Result<(), String> {
     let Some(r) = t.routine.clone() else {
         return Err("Teammate routine is missing.".into());
     };
@@ -1341,7 +1332,6 @@ fn run_with(
             depth: 1,
             judge: Judge::Held {
                 hold_ms,
-                grant,
                 mode: crate::pilot_run_mode(t),
             },
             teammate: Some(t.clone()),

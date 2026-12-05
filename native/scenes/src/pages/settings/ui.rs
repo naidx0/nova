@@ -380,8 +380,6 @@ pub(crate) fn wash(tinted: bool, grouped: bool, h: f32, t: &nova_kit::Theme) -> 
 pub const TABLE_TITLE_X: f32 = 16.0 + nova_kit::units::sp_5;
 /// A table's add row: as tall as a one-line row.
 pub const ADD_ROW_H: f32 = ONE_LINE_H;
-/// The hairline that opens a table, under its title.
-pub const TABLE_RULE_H: f32 = 1.0;
 
 /// The add at the foot of a [`table`]: a plus and its words in the second ink, lifting to the first under the pointer.
 /// No pill, no fill; it lines up with the rows' leads and titles.

@@ -3682,28 +3682,6 @@ pub const SCENES: &[Scene] = &[
     },
     // autonomy-2: a denial card's "Allow in Settings" opens Privacy with the entry's row highlighted.
     Scene {
-        id: "623a",
-        name: "settings-privacy-allow",
-        route: || Route::SettingsPage("privacy/allow:Write(src/**)".into()),
-        width: WINDOW_W,
-        height: 1604.0,
-        flags: SceneFlags { link_card: false },
-        variants: MAC_LIGHT_DARK,
-    },
-    // The Always allowed list: every rule an approval's "Always allow" saved, with its Remove.
-    Scene {
-        id: "623b",
-        name: "settings-privacy-always",
-        route: || {
-            crate::pages::settings::system::stage_rules(&["Bash:git fetch", "Bash:cargo test -p core", "Write", "Write:/elsewhere/notes.md"]);
-            Route::SettingsPage("privacy".into())
-        },
-        width: WINDOW_W,
-        height: 1604.0,
-        flags: SceneFlags { link_card: false },
-        variants: MAC_LIGHT_DARK,
-    },
-    Scene {
         id: "624",
         name: "settings-advanced",
         route: || Route::SettingsPage("advanced".into()),

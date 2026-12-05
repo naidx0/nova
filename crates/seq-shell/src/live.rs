@@ -1795,15 +1795,8 @@ impl Live {
             Judge::Mode(m) => live.hub.set_run_mode(&run_id, m),
             // A routine: nobody is there now, so it is judged unattended in its pilot's mode, and what that
             // mode still asks waits for the owner.
-            Judge::Held {
-                hold_ms,
-                grant,
-                mode,
-            } => {
+            Judge::Held { hold_ms, mode } => {
                 live.hub.set_run_held_with_mode(&run_id, hold_ms, mode);
-                if let Some(k) = grant {
-                    live.hub.grant_once(&run_id, k);
-                }
             }
         }
         // After the mode is set, so the ceilings bind under it whoever judged the run: the lead's workspace and its own
@@ -5382,11 +5375,7 @@ pub enum Judge {
     /// A routine (wave 35): unattended in `mode` (the pilot's own; ticket 311), but a question that mode still
     /// raises waits up to `hold_ms` for the owner ("Waiting on you") instead of failing the run, then is denied.
     /// `grant` is the one call the owner already allowed (a re-run after a restart).
-    Held {
-        hold_ms: u64,
-        grant: Option<String>,
-        mode: Mode,
-    },
+    Held { hold_ms: u64, mode: Mode },
 }
 
 /// How much of a worktree's patch the `worktree` tool's diff returns to a lead.
@@ -10275,7 +10264,6 @@ mod tests {
         }))
         .unwrap();
         app.live.store.lock().unwrap().put_connector(&c).unwrap();
-        app.live.hub.add_always("connector:linear:write".into());
         let h = AppHarness(app.live.clone());
         let thread = app
             .live
@@ -14971,7 +14959,6 @@ first ask"
             !seq_mcp::ToolSwitches::load(&data.join(seq_mcp::TOOL_SWITCHES_FILE)).computer,
             "computer use is never remembered"
         );
-        assert!(hub.always_rules().is_empty(), "{:?}", hub.always_rules());
         for (run, tool) in [("r2", "browser"), ("c2", "computer")] {
             assert!(
                 !hub.run_tool_on(run, tool),
@@ -20001,7 +19988,6 @@ for line in sys.stdin:
                 "a routine held in Skip",
                 Judge::Held {
                     hold_ms: 1000,
-                    grant: None,
                     mode: Mode::Skip,
                 },
             ),

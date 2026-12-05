@@ -81,7 +81,6 @@ pub mod receipt;
 pub mod refusal;
 pub mod resume;
 pub mod router;
-pub mod rulescope;
 pub mod runfolder;
 pub mod runlog;
 pub mod runner;

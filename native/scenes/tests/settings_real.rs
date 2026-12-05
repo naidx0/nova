@@ -1002,8 +1002,7 @@ fn tools_never_says_no_tools_under_the_connector_list(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("tools-empty").is_none(), "and no \"No tools yet\" follows them");
 }
 
-/// #1051 H2: Disconnect on 614b removes the connector by its own id, drops its Always allow (saved and in the hub),
-/// opens the catalogue entry's revoke page only once it is gone, and goes back to Tools. A hand-added server named
+/// #1051 H2: Disconnect on 614b removes the connector by its own id, opens the catalogue entry's revoke page only once it is gone, and goes back to Tools. A hand-added server named
 /// like a catalogue brand opens nothing (LOW 7: the brand is `extra["catalog"]`, never the name's first word).
 #[gpui::test]
 fn disconnect_removes_the_connector_and_opens_its_catalogue_revoke_page(cx: &mut TestAppContext) {
@@ -1022,9 +1021,6 @@ fn disconnect_removes_the_connector_and_opens_its_catalogue_revoke_page(cx: &mut
     };
     let drive = add("Google Drive", Some("drive"));
     let mine = add("GitHub Enterprise", None);
-    let rule = format!("connector:{drive}");
-    api.store.lock().unwrap().add_rule(&rule).unwrap();
-    api.hub.add_always(rule.clone());
     cx.update(|cx| {
         state::ensure(cx);
         cx.global_mut::<Ui>().reload()
@@ -1034,8 +1030,6 @@ fn disconnect_removes_the_connector_and_opens_its_catalogue_revoke_page(cx: &mut
     vcx.run_until_parked();
     click(vcx, "grant-disconnect");
     assert!(api.store.lock().unwrap().connector(&drive).unwrap().is_none(), "Disconnect removed nothing");
-    assert!(!api.store.lock().unwrap().rules().unwrap().contains(&rule), "its saved Always allow outlived it");
-    assert_eq!(api.hub.forget_connector(&drive), 0, "the hub still held its Always allow");
     assert_eq!(vcx.opened_url().as_deref(), Some("https://myaccount.google.com/connections"), "Google's revoke page");
     assert!(vcx.debug_bounds("grant-card").is_none(), "back on Tools");
     // A hand-added server: removed, and no provider page.
