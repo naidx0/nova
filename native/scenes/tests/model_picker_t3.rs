@@ -2,17 +2,15 @@
 //! groups the matches by provider; the list holds only providers Settings has switched on (`providers.off`); the keys
 //! pick; "Manage providers" opens Settings > Providers. Scene data; points the UI settings at a test folder.
 //!
-//! The layered picker (as in T3 Code: provider, favourites, models and reasoning levels, with the permission access
-//! modes at the bottom): a rail
-//! of the Favourites star and the agents, the chosen agent's current models, the highlighted model's reasoning levels,
-//! and a bar with the access button under them.
+//! The layered picker (as in T3 Code: provider, favourites, models and reasoning levels): a rail
+//! of the Favourites star and the agents, the chosen agent's current models and the highlighted model's reasoning
+//! levels.
 
 use std::rc::Rc;
 use std::sync::Mutex;
 use std::time::Duration;
 
 use gpui::{px, size, Entity, Modifiers, TestAppContext, VisualTestContext};
-use nova_data::seq_shell::agents::AUTO;
 use nova_data::testing::TestDir;
 use nova_kit::overlays::{self, Align, Placement, Rect, Side};
 use nova_scenes::pages::foundations::composer::{levels_of, shared_picker, OnPick, SELECTOR_ID};
@@ -83,19 +81,12 @@ fn open<'a>(off: &str, cx: &'a mut TestAppContext) -> (Entity<Nova>, &'a mut Vis
     (nova, cx, heard)
 }
 
-type Set = std::rc::Rc<std::cell::RefCell<Vec<(String, &'static str)>>>;
-
 /// Opens the picker over `anchor` (from the layer's size) on `side`, as the composer does: the real registry with every
-/// agent offered, the thread on Opus 5.5, and the box's access, Claude Code's runs at Auto now; every level an agent
-/// takes is heard in `set`, every pick in `heard`.
-fn menu_at(cx: &mut VisualTestContext, anchor: impl Fn(f32, f32) -> Rect, side: Side, heard: &Heard, set: &Set) {
-    let (sink, said) = (heard.clone(), set.clone());
+/// agent offered and the thread on Opus 5.5; every pick is heard in `heard`.
+fn menu_at(cx: &mut VisualTestContext, anchor: impl Fn(f32, f32) -> Rect, side: Side, heard: &Heard) {
+    let sink = heard.clone();
     let on_pick: OnPick = std::rc::Rc::new(move |name, _, effort, _, _, _| sink.borrow_mut().push((name.to_string(), effort)));
-    let access = model_menu::Access {
-        now: std::rc::Rc::new(|_, _| Some(&AUTO)),
-        set: std::rc::Rc::new(move |kind, level, _, _| said.borrow_mut().push((kind.to_string(), level.id))),
-    };
-    let hooks = model_menu::Hooks { access: Some(access), ids: Some(("claude".into(), "claude-opus-5-5".into())), ..Default::default() };
+    let hooks = model_menu::Hooks { ids: Some(("claude".into(), "claude-opus-5-5".into())), ..Default::default() };
     cx.update(|w, cx| {
         overlays::close_all(w, cx);
         let (lw, lh) = overlays::layer_size(cx);
@@ -105,8 +96,8 @@ fn menu_at(cx: &mut VisualTestContext, anchor: impl Fn(f32, f32) -> Rect, side: 
     frames(cx);
 }
 
-/// [`open`] on the real registry with every agent offered, and the box's access ([`menu_at`] over a thread's box).
-fn open_with_access<'a>(tag: &str, cx: &'a mut TestAppContext) -> (Entity<Nova>, &'a mut VisualTestContext, Heard, Set) {
+/// [`open`] on the real registry with every agent offered ([`menu_at`] over a thread's box).
+fn open_on_registry<'a>(tag: &str, cx: &'a mut TestAppContext) -> (Entity<Nova>, &'a mut VisualTestContext, Heard) {
     data_dir();
     settings::set(OFF_KEY, "");
     settings::set(STARRED_KEY, "");
@@ -116,9 +107,9 @@ fn open_with_access<'a>(tag: &str, cx: &'a mut TestAppContext) -> (Entity<Nova>,
     let (nova, cx) = cx.add_window_view(|_, _| Nova::new(Route::NewThread, Chrome::Mac));
     cx.simulate_resize(size(px(nova_kit::units::WINDOW_W), px(nova_kit::units::WINDOW_H)));
     frames(cx);
-    let (heard, set): (Heard, Set) = Default::default();
-    menu_at(cx, |lw, lh| Rect::new(lw - 300.0, lh - 60.0, 120.0, 28.0), Side::Top, &heard, &set);
-    (nova, cx, heard, set)
+    let heard: Heard = Default::default();
+    menu_at(cx, |lw, lh| Rect::new(lw - 300.0, lh - 60.0, 120.0, 28.0), Side::Top, &heard);
+    (nova, cx, heard)
 }
 
 /// Scrolls the list, as a wheel does, until the row `s` is whole inside it.
@@ -148,153 +139,61 @@ fn names_of(cx: &mut VisualTestContext, agent: &str) -> Vec<String> {
     listed.iter().filter(|p| p.agent.as_ref() == agent).flat_map(|p| p.models.iter().map(|m| m.0.to_string())).collect()
 }
 
-/// Access, as in T3 Code, is chosen at the model picker and routes to that agent's own permission system. Contract
-/// change (the permission access modes sit at the bottom; the pills under the list were cut off by the
-/// window): the bar under the picker holds one access button named for the level the chosen model's agent runs at, and
-/// its popover holds that agent's own levels. Claude Code's three and its Plan; Codex's own three, Read only and no
-/// Accept edits; Pi runs every call unasked, so Full access alone, lit as its nearest to Auto, and a pick of its model
-/// carries that to it. Escape closes the popover before the picker.
+/// Full auto: each agent runs on its own permissions, so the picker holds no access level. It picks models and their
+/// reasoning levels and nothing else: no access button, no access popover, and the keys never walk onto a bar that
+/// has nothing in it.
+// Contract change (full auto 2e): replaces the access tests (the levels behind the bar's access button, their rows,
+// their size at large text, and a pick carrying a pressed level), which exercised the removed access choice.
 #[gpui::test]
-fn the_picker_lists_only_the_chosen_models_agents_access(cx: &mut TestAppContext) {
+fn the_picker_offers_no_access_level(cx: &mut TestAppContext) {
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-    let (_nova, cx, heard, set) = open_with_access("picker-t3-access-lists", cx);
-    assert!(drawn(cx, "model-menu-access:Auto"), "the bar names the level Claude Code's runs take");
-    assert!(!drawn(cx, "model-menu-access-pop") && !drawn(cx, "model-menu-access-Auto"), "the levels wait behind the button");
-    click(cx, "model-menu-access");
-    assert!(drawn(cx, "model-menu-access-pop"), "a press opens the popover");
-    for (word, lit) in [("Full access", "off"), ("Auto", "on"), ("Accept edits", "off"), ("Plan", "off")] {
-        assert!(drawn(cx, &format!("model-menu-access-{word}:{lit}")), "Claude Code: {word} {lit}");
-    }
-    assert!(!drawn(cx, "model-menu-access-Read only"), "Read only is Codex's");
-    cx.simulate_keystrokes("escape");
-    frames(cx);
-    assert!(!drawn(cx, "model-menu-access-pop") && drawn(cx, "model-menu"), "Escape closes the popover, the picker stays");
-    click(cx, "model-menu-tab-Codex");
-    click(cx, "model-menu-access");
-    for (word, lit) in [("Full access", "off"), ("Auto", "on"), ("Read only", "off")] {
-        assert!(drawn(cx, &format!("model-menu-access-{word}:{lit}")), "Codex: {word} {lit}");
-    }
-    assert!(!drawn(cx, "model-menu-access-Accept edits") && !drawn(cx, "model-menu-access-Plan"), "Codex lacks them");
-    click(cx, "model-menu-access-Read only");
-    assert_eq!(set.borrow().last().cloned(), Some(("codex".to_string(), "read-only")), "Codex takes its Read only");
-    assert!(drawn(cx, "model-menu-access-pop") && drawn(cx, "model-menu-access:Read only"), "the popover stays, the button says it");
-    cx.simulate_input("pi default");
-    frames(cx);
-    assert!(drawn(cx, "model-menu-row-Pi default"), "control: the search lands on Pi's model");
-    assert!(drawn(cx, "model-menu-access-Full access:on"), "Pi: Full access, lit");
-    assert!(!drawn(cx, "model-menu-access-Auto") && !drawn(cx, "model-menu-access-Read only"), "Pi lacks the others");
-    cx.simulate_keystrokes("enter");
-    frames(cx);
-    assert_eq!(heard.borrow().last().map(|h| h.0.clone()).as_deref(), Some("Pi default"), "control: Pi's model is picked");
-    assert_eq!(set.borrow().last().cloned(), Some(("pi".to_string(), "skip")), "Pi takes Full access");
-}
-
-/// The access popover is a short labelled list, as T3 Code's access choice and our Reasoning column (coordinator,
-/// Nov 30: "Four unlabeled icons make you hover to learn what each means"): one row a level, top to bottom, each its
-/// icon and word with its one line under the word; a check on the level the agent runs at; "Default" on the level
-/// its runs take with nothing picked (the box's mode on that agent).
-#[gpui::test]
-fn the_access_popover_lists_each_level_with_its_line_its_default_and_a_check(cx: &mut TestAppContext) {
-    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-    let (_nova, cx, _, _) = open_with_access("picker-t3-access-rows", cx);
-    click(cx, "model-menu-access");
-    let levels = seq_providers::access_levels("claude");
-    assert!(levels.len() >= 3, "control: Claude Code has levels to list");
-    let default = cx.update(|_, cx| nova_data::seq_shell::agents::run_access("claude", nova_scenes::chat::turn::box_mode(cx), None)).expect("a default level");
-    let rows: Vec<_> = levels.iter().map(|l| at(cx, &format!("model-menu-access-{}", l.word)).unwrap_or_else(|| panic!("{} has its row", l.word))).collect();
-    for (pair, l) in rows.windows(2).zip(levels.iter().skip(1)) {
-        assert!(pair[1].top() >= pair[0].bottom() - px(0.5) && (pair[1].left() - pair[0].left()).abs() < px(0.5), "{} under the one before, a list: {:?} {:?}", l.word, pair[0], pair[1]);
-    }
-    for (l, row) in levels.iter().zip(&rows) {
-        let word = at(cx, &format!("model-menu-access-word-{}", l.word)).unwrap_or_else(|| panic!("{}'s word", l.word));
-        let note = at(cx, &format!("model-menu-access-note-{}", l.word)).unwrap_or_else(|| panic!("{}'s line", l.word));
-        assert!(note.top() >= word.bottom() - px(0.5) && note.bottom() <= row.bottom() + px(0.5), "{}: its line under its word, in its row: {word:?} {note:?} {row:?}", l.word);
-        assert!(at(cx, &format!("model-menu-access-icon-{}", l.word)).is_some_and(|i| i.right() <= word.left()), "{}: its icon before its word", l.word);
-        let lit = l.id == AUTO.id;
-        assert_eq!(drawn(cx, &format!("model-menu-access-check-{}", l.word)), lit, "{}: a check only on the level the agent runs at", l.word);
-        assert_eq!(drawn(cx, &format!("model-menu-access-default-{}", l.word)), l.id == default.id, "{}: Default only on {}", l.word, default.word);
-    }
-}
-
-/// The access popover keeps its words inside its edge at every text size and at the smallest window (720 x 480): it
-/// stands inside the window, and at Large every named element in it ends
-/// inside its list, the list stands inside the popover's padding, and a level's line wider than its room wraps (it is
-/// two lines tall or more), never runs on past the edge (coordinator, Nov 30: "Runs commands and edits without asking."
-/// ran past the right border).
-#[gpui::test]
-fn the_access_popover_keeps_its_words_inside_at_large_text(cx: &mut TestAppContext) {
-    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-    let (_nova, cx, _, _) = open_with_access("picker-t3-access-large", cx);
-    let mut bad = Vec::new();
-    // At the full window and the smallest one (720 x 480), each at Default and Large text.
-    for (wide, high, size) in [(nova_kit::units::WINDOW_W, nova_kit::units::WINDOW_H), (720., 480.)].into_iter().flat_map(|(w, h)| [nova_kit::typeface::TextSize::Default, nova_kit::typeface::TextSize::Large].map(|s| (w, h, s))) {
-        cx.simulate_resize(gpui::size(px(wide), px(high)));
-        cx.update(|_, cx| nova_kit::theme::set_text_size(size, cx));
-        let (heard, set): (Heard, Set) = Default::default();
-        menu_at(cx, |lw, lh| Rect::new(lw - 300.0, lh - 60.0, 120.0, 28.0), Side::Top, &heard, &set);
-        click(cx, "model-menu-access");
-        let (pop, list) = (at(cx, "model-menu-access-pop").expect("the popover"), at(cx, "model-menu-access-list").expect("its list"));
-        if pop.left() < px(0.) || pop.top() < px(0.) || pop.right() > px(wide) || pop.bottom() > px(high) {
-            bad.push(format!("{wide}x{high} {size:?}: the popover {pop:?} runs out of the window"));
-        }
-        // Changed contract: a level's line that wraps can make the levels taller than the room over the menu's bar, and
-        // then they scroll under a fade. What shows is the scroll box: it stands inside the padding, and the list runs
-        // on under it only with the fade saying more is there.
-        let shown = at(cx, "model-menu-access-scroll").expect("the levels' scroll box");
-        if !(shown.left() > pop.left() && shown.right() < pop.right() && shown.top() > pop.top() && shown.bottom() < pop.bottom()) {
-            bad.push(format!("{wide}x{high} {size:?}: the levels {shown:?} are not inside the popover's padding {pop:?}"));
-        }
-        if list.bottom() > shown.bottom() + px(0.5) && !drawn(cx, "model-menu-more-fade:access") {
-            bad.push(format!("{wide}x{high} {size:?}: the levels {list:?} run on under {shown:?} with no fade"));
-        }
-        let mut notes = 0;
-        for (name, b) in cx.debug_selectors() {
-            // The popover's own elements (what is painted under it is the menu's).
-            let own = name.starts_with("model-menu-access-") && pop.contains(&b.origin);
-            if !own || name == "model-menu-access-pop" || name == "model-menu-access-list" {
-                continue;
-            }
-            if let Some(word) = name.strip_prefix("model-menu-access-note-") {
-                notes += 1;
-                let level = seq_providers::access_levels("claude").iter().find(|l| l.word == word).expect("a Claude Code level");
-                let z = nova_kit::units::zoom();
-                let words = cx.update(|w, _| nova_kit::typeface::text_width(model_menu::access_note(level), nova_kit::controls::menu::HINT, w));
-                let (room, tall) = (f32::from(b.size.width) / z, f32::from(b.size.height) / z);
-                if words > room + 0.5 && tall < 2. * nova_kit::typeface::line_px(nova_kit::controls::menu::HINT) - 0.5 {
-                    bad.push(format!("{wide}x{high} {size:?}: {word}'s line is {words} wide in {room} and one line tall: it runs past the edge"));
-                }
-            }
-            if b.right() > list.right() + px(0.5) || b.bottom() > list.bottom() + px(0.5) {
-                bad.push(format!("{wide}x{high} {size:?}: {name} {b:?} runs past the list {list:?}"));
-            }
-        }
-        if notes == 0 {
-            bad.push(format!("{wide}x{high} {size:?}: control: no level's line was measured"));
-        }
-        cx.simulate_keystrokes("escape");
+    let (_nova, cx, _) = open_on_registry("picker-t3-no-access", cx);
+    assert!(drawn(cx, "model-menu") && drawn(cx, "model-menu-row-Opus 5.5") && drawn(cx, "model-menu-reasoning"), "control: the picker is open on its models and levels");
+    let access: Vec<String> = cx.debug_selectors().into_iter().map(|(name, _)| name).filter(|n| n.starts_with("model-menu-access")).collect();
+    assert!(access.is_empty(), "no access in the picker: {access:?}");
+    assert!(!drawn(cx, "model-menu-bar"), "nothing to put in the bar, so no bar");
+    let mut zones = Vec::new();
+    for _ in 0..4 {
+        cx.simulate_keystrokes("tab");
         frames(cx);
+        zones.extend(["rail", "list", "reasoning", "bar"].into_iter().filter(|z| drawn(cx, &format!("model-menu-zone:{z}"))));
     }
-    cx.update(|_, cx| nova_kit::theme::set_text_size(nova_kit::typeface::TextSize::Default, cx));
-    assert!(bad.is_empty(), "{bad:#?}");
+    assert!(zones.contains(&"reasoning") && zones.contains(&"rail"), "control: Tab walks the zones: {zones:?}");
+    assert!(!zones.contains(&"bar"), "Tab never lands on an empty bar: {zones:?}");
 }
 
-/// A provider's CLI runs headless, bound to its own permissions: a press is the chosen
-/// model's agent's at once and keeps the menu open; a pick then carries it, or the picked agent's nearest where its CLI
-/// lacks it: Claude Code's Plan is Codex's Read only (both ask). Contract change: the levels are in the bar's popover.
+/// Shift+Tab in the chat box changes no mode: no access cycle, no mode chip. The box's mode, the one chosen for every
+/// chat, the agent's own kept level and the box's agent mode are what they were.
 #[gpui::test]
-fn a_pick_carries_the_pressed_access_to_the_agents_nearest(cx: &mut TestAppContext) {
+fn shift_tab_in_the_chat_box_changes_no_mode(cx: &mut TestAppContext) {
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-    let (_nova, cx, heard, set) = open_with_access("picker-t3-access-carries", cx);
-    click(cx, "model-menu-access");
-    click(cx, "model-menu-access-Plan");
-    assert_eq!(set.borrow().last().cloned(), Some(("claude".to_string(), "plan")), "Claude Code takes it");
-    assert!(drawn(cx, "model-menu") && drawn(cx, "model-menu-access-Plan:on"), "the menu stays open, the press lit");
-    click(cx, "model-menu-tab-Codex");
-    assert!(drawn(cx, "model-menu-access:Read only"), "Codex's nearest, named on the button before the pick");
-    click(cx, "model-menu-row-GPT-6.1 Sol");
-    let picked = heard.borrow().last().map(|h| h.0.clone()).unwrap_or_default();
-    assert_eq!(picked, "GPT-6.1 Sol", "control: the pressed Codex model is picked");
-    assert_eq!(set.borrow().last().cloned(), Some(("codex".to_string(), "read-only")), "Codex lacks Plan: Read only");
+    data_dir();
+    cx.update(nova_kit::init);
+    cx.executor().allow_parking();
+    cx.update(|cx| nova_data::install(nova_data::testing::boot_temp("picker-t3-shift-tab"), cx));
+    let api = cx.update(|cx| nova_data::api(cx).unwrap());
+    let (_nova, cx) = cx.add_window_view(|_, _| Nova::new(Route::NewThread, Chrome::Mac));
+    cx.simulate_resize(size(px(nova_kit::units::WINDOW_W), px(nova_kit::units::WINDOW_H)));
+    frames(cx);
+    let composer = cx.update(|_, cx| nova_scenes::chat::thread("new", cx).read(cx).composer.clone());
+    cx.simulate_input("hi");
+    frames(cx);
+    assert_eq!(composer.read_with(cx, |c, cx| c.text(cx)), "hi", "control: the keys reach the box");
+    let modes = |cx: &mut VisualTestContext| {
+        let store = api.store.lock().unwrap();
+        let kept: Vec<_> = ["claude", "codex", "pi", "gemini"].iter().map(|k| nova_data::seq_shell::agents::saved_mode(&store, k)).collect();
+        let explicit = store.app_settings_explicit_permission();
+        drop(store);
+        let shown = composer.read_with(cx, |c, _| c.agent_mode().map(|m| m.to_string()));
+        (cx.update(|_, cx| nova_scenes::chat::turn::box_mode(cx)), explicit, kept, shown)
+    };
+    let before = modes(cx);
+    for _ in 0..4 {
+        cx.simulate_keystrokes("shift-tab");
+        frames(cx);
+        assert_eq!(modes(cx), before, "Shift+Tab changes no mode");
+    }
+    assert!(!drawn(cx, "model-menu"), "nor opens the picker");
 }
 
 /// A Favourites star stands next to the agents, a bit
@@ -305,7 +204,7 @@ fn a_pick_carries_the_pressed_access_to_the_agents_nearest(cx: &mut TestAppConte
 #[gpui::test]
 fn a_starred_model_lists_under_the_favourites_star(cx: &mut TestAppContext) {
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-    let (_nova, cx, heard, _) = open_with_access("picker-t3-favourites", cx);
+    let (_nova, cx, heard) = open_on_registry("picker-t3-favourites", cx);
     let (star, claude) = (at(cx, "model-menu-tab-Favourites").expect("the star"), at(cx, "model-menu-tab-Claude Code").expect("Claude Code"));
     assert!(star.bottom() <= claude.top(), "the star is first in the rail: {star:?} over {claude:?}");
     click(cx, "model-menu-tab-Favourites");
@@ -393,7 +292,7 @@ fn the_rows_and_levels_are_big_enough_to_click(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_menu_holds_its_size_while_the_highlight_walks(cx: &mut TestAppContext) {
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-    let (_nova, cx, _, _) = open_with_access("picker-t3-holds-size", cx);
+    let (_nova, cx, _) = open_on_registry("picker-t3-holds-size", cx);
     click(cx, "model-menu-older");
     let size = at(cx, "model-menu").expect("the menu").size;
     let (mut bare, mut with) = (0, 0);
@@ -590,7 +489,7 @@ fn the_picker_is_rail_then_list_then_reasoning(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_rail_holds_every_connected_agent_within_the_menu(cx: &mut TestAppContext) {
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-    let (_nova, cx, heard, _) = open_with_access("picker-t3-rail", cx);
+    let (_nova, cx, heard) = open_on_registry("picker-t3-rail", cx);
     let listed = cx.update(|_, cx| nova_scenes::pages::foundations::data::model_providers(cx.global::<nova_kit::Theme>().text1));
     let agents: Vec<String> = listed.iter().skip(1).map(|p| model_menu::agent_label(&p.name)).filter(|a| drawn(cx, &format!("model-menu-tab-{a}"))).collect();
     assert!(agents.len() >= 5, "control: five or more agents offered: {agents:?}");
@@ -619,12 +518,14 @@ fn the_rail_holds_every_connected_agent_within_the_menu(cx: &mut TestAppContext)
 
 /// The access row under the list was cut off by the window. The
 /// picker sizes itself to the room the window gives it: at the smallest window (720 by 480) and the default one, over a
-/// thread's box at the foot and over New's box in the middle, the menu is whole in the window, its bar under the list
-/// and whole, its list scrolling inside, and the open access popover in the window too.
+/// thread's box at the foot and over New's box in the middle, the menu is whole in the window, its list inside it and
+/// scrolling inside.
+// Contract change (full auto 2e): the picker has no access button, so nothing fills the bar and no popover opens; the
+// list now runs to the menu's foot (was: the bar under the list, and the access popover in the window too).
 #[gpui::test]
-fn the_picker_and_its_access_popover_stay_inside_the_window(cx: &mut TestAppContext) {
+fn the_picker_stays_inside_the_window(cx: &mut TestAppContext) {
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-    let (_nova, cx, heard, set) = open_with_access("picker-t3-fits", cx);
+    let (_nova, cx, heard) = open_on_registry("picker-t3-fits", cx);
     let inside = |b: gpui::Bounds<gpui::Pixels>, win: gpui::Size<gpui::Pixels>| b.left() >= px(0.) && b.top() >= px(0.) && b.right() <= win.width && b.bottom() <= win.height;
     for (w, h) in [(nova_kit::units::WINDOW_MIN_W, 480.), (nova_kit::units::WINDOW_W, nova_kit::units::WINDOW_H)] {
         cx.simulate_resize(size(px(w), px(h)));
@@ -632,22 +533,17 @@ fn the_picker_and_its_access_popover_stay_inside_the_window(cx: &mut TestAppCont
         let thread = |lw: f32, lh: f32| Rect::new(lw - 300.0, lh - 60.0, 120.0, 28.0);
         let new = |lw: f32, lh: f32| Rect::new(lw / 2.0, lh / 2.0 - 40.0, 120.0, 28.0);
         for (case, anchor, side) in [("thread", &thread as &dyn Fn(f32, f32) -> Rect, Side::Top), ("new", &new, Side::Bottom)] {
-            menu_at(cx, anchor, side, &heard, &set);
+            menu_at(cx, anchor, side, &heard);
             let win = cx.update(|w, _| w.viewport_size());
-            let (menu, list, bar) = (at(cx, "model-menu").expect("the menu"), at(cx, "model-menu-list").expect("the list"), at(cx, "model-menu-bar").expect("the bar"));
+            let (menu, list) = (at(cx, "model-menu").expect("the menu"), at(cx, "model-menu-list").expect("the list"));
             assert!(inside(menu, win), "{w}x{h} {case}: the menu is in the window: {menu:?} {win:?}");
-            assert!(bar.top() >= list.bottom() - px(0.5) && bar.bottom() <= menu.bottom() + px(0.5) && bar.size.height >= px(40.), "{w}x{h} {case}: the bar is under the list and whole: {bar:?} {list:?} {menu:?}");
+            assert!(list.top() >= menu.top() - px(0.5) && list.bottom() <= menu.bottom() + px(0.5), "{w}x{h} {case}: the list is inside the menu: {list:?} {menu:?}");
             assert!(!drawn(cx, "overlay-more-fade"), "{w}x{h} {case}: the surface is not cut");
-            click(cx, "model-menu-access");
-            let pop = at(cx, "model-menu-access-pop").expect("the popover");
-            assert!(inside(pop, win), "{w}x{h} {case}: the popover is in the window: {pop:?} {win:?}");
-            cx.simulate_keystrokes("escape");
-            frames(cx);
         }
     }
     cx.simulate_resize(size(px(nova_kit::units::WINDOW_MIN_W), px(480.)));
     frames(cx);
-    menu_at(cx, |lw, lh| Rect::new(lw - 300.0, lh - 60.0, 120.0, 28.0), Side::Top, &heard, &set);
+    menu_at(cx, |lw, lh| Rect::new(lw - 300.0, lh - 60.0, 120.0, 28.0), Side::Top, &heard);
     click(cx, "model-menu-older");
     let (list, last) = (at(cx, "model-menu-list").expect("the list"), names_of(cx, "claude").last().cloned().expect("a Claude model"));
     let far = at(cx, &format!("model-menu-row-{last}"));
@@ -658,7 +554,8 @@ fn the_picker_and_its_access_popover_stay_inside_the_window(cx: &mut TestAppCont
     }
     let far = at(cx, &format!("model-menu-row-{last}")).expect("the last model");
     assert!(far.bottom() <= list.bottom() + px(0.5) && far.top() >= list.top() - px(0.5), "the list scrolls inside to its last row: {far:?} {list:?}");
-    assert!(at(cx, "model-menu-bar").is_some_and(|b| b.top() >= list.bottom() - px(0.5)), "the bar stays put under it");
+    let menu = at(cx, "model-menu").expect("the menu");
+    assert!(list.bottom() <= menu.bottom() + px(0.5), "the list stays inside the menu: {list:?} {menu:?}");
 }
 
 /// Older models hide behind something, so the list shows the new ones. An
@@ -668,7 +565,7 @@ fn the_picker_and_its_access_popover_stay_inside_the_window(cx: &mut TestAppCont
 #[gpui::test]
 fn older_models_sit_behind_one_row_that_expands_in_place(cx: &mut TestAppContext) {
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-    let (_nova, cx, heard, _) = open_with_access("picker-t3-older", cx);
+    let (_nova, cx, heard) = open_on_registry("picker-t3-older", cx);
     let names = names_of(cx, "claude");
     let older = nova_scenes::pages::foundations::data::older_flags(&names);
     let (old, new): (Vec<_>, Vec<_>) = names.iter().cloned().zip(older).partition(|(_, o)| *o);
@@ -763,7 +660,7 @@ fn a_clis_own_line_drops_the_name_and_reads_its_dots_as_commas() {
 #[gpui::test]
 fn a_description_is_the_models_own_or_nothing(cx: &mut TestAppContext) {
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-    let (_nova, cx, _, _) = open_with_access("picker-t3-desc", cx);
+    let (_nova, cx, _) = open_on_registry("picker-t3-desc", cx);
     let reg = nova_data::sequence_core::providers::registry();
     let desc = |id: &str| reg.provider("claude").and_then(|p| p.models.iter().find(|m| m.id == id)).map(|m| m.desc.clone()).expect("a registry row");
     assert!(desc("opus").starts_with("Opus 5.5"), "control: Opus's line restates its name");
@@ -771,8 +668,9 @@ fn a_description_is_the_models_own_or_nothing(cx: &mut TestAppContext) {
     let want = nova_scenes::pages::foundations::data::note_text(&desc("opus"), "Opus 5.5");
     assert!(!want.is_empty() && !want.starts_with("Opus 5.5"), "control: the name is dropped: {want}");
     let line = at(cx, &format!("model-menu-desc:{want}")).expect("Opus's own line");
-    let (list, bar) = (at(cx, "model-menu-list").expect("the list"), at(cx, "model-menu-bar").expect("the bar"));
-    assert!(line.top() >= list.bottom() - px(0.5) && line.bottom() <= bar.top() + px(0.5), "under the list, over the bar: {line:?}");
+    // Contract change (full auto 2e): no access button, so no bar under the line; it ends inside the menu.
+    let (list, menu) = (at(cx, "model-menu-list").expect("the list"), at(cx, "model-menu").expect("the menu"));
+    assert!(line.top() >= list.bottom() - px(0.5) && line.bottom() <= menu.bottom() + px(0.5), "under the list, inside the menu: {line:?}");
     click(cx, "model-menu-older");
     scroll_to(cx, "model-menu-row-Haiku 4.5");
     point(cx, "model-menu-row-Haiku 4.5");
@@ -802,11 +700,11 @@ fn a_description_is_the_models_own_or_nothing(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_narrow_window_folds_reasoning_into_a_slider(cx: &mut TestAppContext) {
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-    let (_nova, cx, heard, set) = open_with_access("picker-t3-narrow", cx);
+    let (_nova, cx, heard) = open_on_registry("picker-t3-narrow", cx);
     assert!(drawn(cx, "model-menu-reasoning") && !drawn(cx, "model-menu-reasoning-slider"), "control: a wide window has the column");
     cx.simulate_resize(size(px(460.), px(640.)));
     frames(cx);
-    menu_at(cx, |lw, lh| Rect::new(lw - 160.0, lh - 60.0, 120.0, 28.0), Side::Top, &heard, &set);
+    menu_at(cx, |lw, lh| Rect::new(lw - 160.0, lh - 60.0, 120.0, 28.0), Side::Top, &heard);
     let win = cx.update(|w, _| w.viewport_size());
     let (menu, slider, list) = (at(cx, "model-menu").expect("the menu"), at(cx, "model-menu-reasoning-slider").expect("the slider"), at(cx, "model-menu-list").expect("the list"));
     assert!(!drawn(cx, "model-menu-reasoning"), "no column");

@@ -122,30 +122,13 @@ fn home_shows_the_store_and_its_actions_act_on_it(cx: &mut TestAppContext) {
     );
 }
 
-/// Home's Autonomy switch writes the one store it reads: off is pilot_defaults "ask_first", on is "full_autonomy".
-/// Changed contract (full autonomy never asks): it used to save the spend and install guardrails too; the guardrails
-/// are the person's own list and the switch leaves them empty.
-#[gpui::test]
-fn the_autonomy_switch_writes_pilot_defaults_and_leaves_the_guardrails(cx: &mut TestAppContext) {
-    let (api, b) = boot("home-autonomy", cx);
-    for on in [false, true] {
-        let mut s = cx.update(state);
-        s.set_autonomy(on);
-        real::save(&b, &s, Setting::Guardrails).unwrap();
-        real::save(&b, &s, Setting::Pick("permissions")).unwrap();
-        let p = serde_json::to_value(api.pilot_defaults_get().unwrap().permission).unwrap();
-        assert_eq!(p, json!(if on { "full_autonomy" } else { "ask_first" }), "on = {on}");
-        assert_eq!(b.call("guardrails_get", json!({})).unwrap()["ask_before"], json!([]), "on = {on}");
-        cx.update(real::reload);
-        assert_eq!(cx.update(state).autonomy(), on, "it reads back");
-    }
-}
-
 /// Replaces `pilots_decide_answers_a_pilots_own_approvals_installs_included`, where Home's "Pilots decide" switch decided
 /// whether an Ask first Pilot's step waited in Needs you. In full auto a Pilot's own run, on the fake CLI, asks nobody
-/// with the switch on or off: its step and an install run, and Needs you stays empty.
+/// whatever every Pilot's default permission is: its step and an install run, and Needs you stays empty.
+// Contract change (full auto 2e): Home's switch is gone and its Permissions select offers only Full access and Read
+// only, so the default is stored directly: Full access, then an old profile's Ask first.
 #[gpui::test]
-fn a_pilots_own_step_runs_with_nobody_asked_whatever_pilots_decide_says(cx: &mut TestAppContext) {
+fn a_pilots_own_step_runs_with_nobody_asked_whatever_the_default_permission(cx: &mut TestAppContext) {
     use nova_data::sequence_core::approval::{Decision, Mode};
     use std::sync::Mutex;
     cx.executor().allow_parking();
@@ -164,11 +147,10 @@ fn a_pilots_own_step_runs_with_nobody_asked_whatever_pilots_decide_says(cx: &mut
     )
     .unwrap();
     api.store.lock().unwrap().put_teammate(&ada).unwrap();
-    let switch = |on: bool, cx: &mut TestAppContext| {
-        let mut s = cx.update(state);
-        s.set_autonomy(on);
-        real::save(&b, &s, Setting::Guardrails).unwrap();
-        real::save(&b, &s, Setting::Pick("permissions")).unwrap();
+    let switch = |on: bool, _cx: &mut TestAppContext| {
+        let mut d = b.api.pilot_defaults_get().unwrap();
+        d.permission = serde_json::from_value(json!(if on { "full_autonomy" } else { "ask_first" })).ok();
+        b.api.pilot_defaults_set(&d).unwrap();
     };
     // Needs you's row for thread `tid`: its open approval, or the chat waiting on the person.
     let mine = |id: &str, tid: i64| id.starts_with(&format!("approval:{tid}:")) || id == format!("chat:{tid}");
@@ -218,7 +200,7 @@ fn a_pilots_own_step_runs_with_nobody_asked_whatever_pilots_decide_says(cx: &mut
     };
     let ran = |rows: &[String]| rows.iter().any(|r| r.contains("ask 0 Bash: allow"));
 
-    assert!(cx.update(state).autonomy(), "a fresh profile's switch is on");
+    assert_eq!(cx.update(state).value("permissions"), crate::pages::settings::data::FULL_ACCESS_WORD, "a fresh profile starts on Full access");
     for on in [true, false] {
         switch(on, cx);
         for cmd in ["touch notes.md", "npm install left-pad"] {
@@ -229,33 +211,19 @@ fn a_pilots_own_step_runs_with_nobody_asked_whatever_pilots_decide_says(cx: &mut
     }
 }
 
+// Contract change (full auto 2e): Home no longer reads or writes the "Ask before" guardrails (the person's own runs
+// never ask); the store keeps them, untouched by Home, so an old profile still reads.
 #[gpui::test]
 fn control_settings_write_to_the_store(cx: &mut TestAppContext) {
     let (_api, b) = boot("home-control", cx);
     let mut s = cx.update(state);
-    assert_eq!(
-        s.guardrails, [false; 5],
-        "the store's default asks before none (B15)"
-    );
     assert_eq!(
         s.value("permissions"),
         "Full access",
         "a fresh store starts with Full access (B15)"
     );
     assert_eq!(s.cap, super::Cap::Off);
-    s.guardrails[1] = true;
-    s.guardrails[3] = true;
-    real::save(&b, &s, Setting::Guardrails).unwrap();
-    assert_eq!(
-        b.call("guardrails_get", json!({})).unwrap()["ask_before"],
-        json!(["spend", "publish"])
-    );
-    cx.update(real::reload);
-    assert_eq!(
-        cx.update(state).guardrails,
-        [false, true, false, true, false],
-        "turned on, they read back"
-    );
+    b.call("guardrails_set", json!({ "ask_before": ["spend", "publish"] })).unwrap();
     s.cap = super::Cap::Custom;
     s.custom_cap = 150.0;
     real::save(&b, &s, Setting::Cap).unwrap();
@@ -272,17 +240,20 @@ fn control_settings_write_to_the_store(cx: &mut TestAppContext) {
         b.call("runtime_settings_get", json!({})).unwrap()["run_timeout_min"],
         120
     );
-    s.picks[0] = crate::pages::settings::data::PILOT_PERMISSION_NAMES.iter().position(|n| *n == crate::pages::settings::data::ASK_FIRST_WORD).unwrap();
+    // Contract change (full auto 2e): the Permissions select offers Full access and Read only; Ask first is gone.
+    s.picks[0] = crate::pages::settings::data::PILOT_ACCESS_NAMES.iter().position(|n| *n == crate::pages::settings::data::READ_ONLY_WORD).unwrap();
     real::save(&b, &s, Setting::Pick("permissions")).unwrap();
     cx.update(real::reload);
     let s = cx.update(state);
+    assert_eq!((s.cap, s.custom_cap), (super::Cap::Custom, 150.0));
     assert_eq!(
-        (s.guardrails, s.cap, s.custom_cap),
-        ([false, true, false, true, false], super::Cap::Custom, 150.0)
+        b.call("guardrails_get", json!({})).unwrap()["ask_before"],
+        json!(["spend", "publish"]),
+        "Home's saves leave a stored set as it was"
     );
     assert_eq!(s.cap_text(), "Limit $150 a month");
     assert_eq!(s.value("timeout"), "2 hours");
-    assert_eq!(s.value("permissions"), "Ask first");
+    assert_eq!(s.value("permissions"), "Read only");
 }
 
 #[gpui::test]

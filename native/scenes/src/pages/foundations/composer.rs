@@ -360,15 +360,6 @@ pub fn access_icon(mode: nova_data::sequence_core::approval::Mode) -> &'static s
     }
 }
 
-/// An access level's icon: its mode's, Claude Code's Plan a notepad and Codex's Read only the eye a read only Pilot has.
-pub fn level_icon(level: &nova_data::seq_shell::agents::AccessLevel) -> &'static str {
-    match level.id {
-        "plan" => "notepad",
-        "read-only" => "eye",
-        _ => access_icon(level.mode),
-    }
-}
-
 /// Opens the "+" menu above the composer's "+" button `plus` (002: 9.5 right of the button's left
 /// edge, 5.5 above its top, overlapping the pill's edge).
 pub fn open_add_menu(variant: Variant, plus: Rect, mac: bool, window: &mut Window, cx: &mut App) {

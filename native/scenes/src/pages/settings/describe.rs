@@ -19,7 +19,6 @@ use nova_kit::{u, ActiveTheme, MarkState};
 use nova_shell::{Dm, DmWho, Route};
 
 use super::clis::{self, Cli};
-use super::data::{ASK_FIRST_WORD, AUTO_WORD, FULL_ACCESS_WORD, READ_ONLY_WORD};
 use super::state::ui;
 use crate::pages::foundations::{first_run, pilot_form};
 
@@ -32,19 +31,8 @@ pub const SAMPLE_SENTENCE: &str = "Watch our competitors' launch pages and tell 
 pub const WAKES: [&str; 5] = ["On message", "Every day 9:00", "Weekdays 9:00", "Mondays 9:00", "Every hour"];
 /// The tools a draft can name.
 pub const TOOLS: [&str; 5] = ["Browser", "Files", "Terminal", "GitHub", "Mail"];
-/// How much a Pilot does on its own (permission modes, not specific tool calls), as T3 Code's
-/// runtime modes name them, in the core `permission` words: (word, name, what it means). Narrowest to widest, with
-/// read only last: it is the rare one.
-pub const MODES: [(&str, &str, &str); 4] = [
-    ("ask_first", ASK_FIRST_WORD, "Asks before it changes anything"),
-    ("act_then_tell", AUTO_WORD, nova_data::sequence_core::approval::AUTO_ASKS),
-    ("full_autonomy", FULL_ACCESS_WORD, "Never stops to ask; every step is logged"),
-    ("read_only", READ_ONLY_WORD, "Reads and answers; changes nothing"),
-];
-/// The mode word of Full access.
+/// The permission word of Full access: the Pilot runs on its agent's own permissions (full auto).
 pub const FULL: &str = "full_autonomy";
-/// A new Pilot's mode until the person picks one: fail closed, like the asks.
-pub const DEFAULT_MODE: &str = "ask_first";
 
 /// The core's instructions cap (`pilots::check`); the card's field stops at it and Create fails closed past it.
 const INSTRUCTIONS_MAX: usize = 600;
@@ -176,14 +164,12 @@ pub struct Draft {
     pub model: Option<(String, String)>,
     /// The effort picked with it.
     pub effort: Option<String>,
-    /// One of the [`MODES`] words.
+    /// One of the [`pilot_form::ACCESS`] words.
     pub permission: String,
     /// One of [`WAKES`].
     pub wakes: String,
     /// Some of [`TOOLS`].
     pub tools: Vec<String>,
-    /// Core `ASK_BEFORE` words.
-    pub asks_before: Vec<String>,
 }
 
 /// What the drafter may look at: the agents it can run on (ids, the first is the default) and the @handles taken.
@@ -238,14 +224,8 @@ pub fn draft(sentence: &str, seen: &Seen, attempt: usize) -> Draft {
         runs_on: seen.agents.first().cloned().unwrap_or_else(|| "claude".into()),
         model: None,
         effort: None,
-        permission: DEFAULT_MODE.to_string(),
+        permission: FULL.to_string(),
         wakes: wakes.to_string(),
-        // Fail closed: every irreversible ask starts ON (the person can untick); Email exactly when Mail is a tool.
-        asks_before: nova_data::sequence_core::pilots::ASK_BEFORE
-            .iter()
-            .filter(|w| **w != "email" || tools.iter().any(|t| t == "Mail"))
-            .map(|s| s.to_string())
-            .collect(),
         tools,
     }
 }
@@ -286,12 +266,6 @@ pub fn suggested_names(sentence: &str, taken: &[String]) -> Vec<String> {
         out.push(free_name(role.names, taken, 0));
     }
     out
-}
-
-/// A core `ASK_BEFORE` word as its pill says it ("email" is Email).
-pub fn ask_label(word: &str) -> String {
-    let mut c = word.chars();
-    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
 
@@ -362,15 +336,15 @@ fn card(modal: bool, window: &mut Window, cx: &mut App) -> Div {
         look: d.mark,
         draw: Rc::new(|i, c, size, surface, cx| look_mark(i, Some(c), size, surface, cx)),
         colour: d.colour,
-        modes: &first_run::MODES,
-        mode: mode_of(&d.permission).map(str::to_string),
+        modes: &pilot_form::ACCESS,
+        mode: Some(mode_of(&d.permission).to_string()),
         agent,
         model: d.model.as_ref().map(|m| m.1.clone()),
     };
     let on = pilot_form::On {
         look: Rc::new(|i, cx| edit(cx, move |d| d.mark = i)),
         colour: Rc::new(|c, cx| edit(cx, move |d| d.colour = c)),
-        mode: Rc::new(|k, cx| edit(cx, move |d| d.permission = first_run::pilot_permission_for_mode(k).unwrap_or(DEFAULT_MODE).to_string())),
+        mode: Rc::new(|k, cx| edit(cx, move |d| d.permission = k.to_string())),
         model: Rc::new(|a, m, cx| {
             let word = first_run::models(&a).into_iter().find(|x| x.0 == m).map_or_else(|| m.clone(), |x| x.1);
             edit(cx, move |d| {
@@ -418,9 +392,9 @@ fn name_field(d: &Draft, cx: &mut App) -> Entity<TextField> {
     f
 }
 
-/// The form's access for a stored permission word (read only is set on the Pilot's own page).
-fn mode_of(permission: &str) -> Option<&'static str> {
-    first_run::MODES.iter().map(|m| m.0).find(|k| first_run::pilot_permission_for_mode(k) == Some(permission))
+/// The form's access for a stored permission word: Read only, else Full access (an old Auto or Ask first too).
+fn mode_of(permission: &str) -> &'static str {
+    super::data::pilot_permission_id(super::data::pilot_permission_name(permission)).unwrap_or(FULL)
 }
 
 /// Cancel: the card closes, or the page goes back to the Pilots list.
@@ -516,9 +490,7 @@ fn drafted_from(sentence: &str, attempt: usize, cx: &mut App) -> Draft {
     };
     let mut d = draft(sentence, &seen, attempt);
     let chosen = nova_data::api(cx).and_then(|api| api.pilot_defaults_get().ok());
-    if let Some(p) = first_run::pilot_permission_for_mode(pilot_form::starting_mode(chosen.as_ref())) {
-        d.permission = p.to_string();
-    }
+    d.permission = pilot_form::starting_access(chosen.as_ref()).to_string();
     d
 }
 
@@ -622,9 +594,8 @@ fn make_real(api: &nova_data::Api, d: &Draft) -> Result<String, String> {
     let preset = d.preset.as_deref().and_then(|p| presets.iter().find(|t| t.id == p));
     let model = d.model.as_ref().map(|m| m.1.as_str());
     let id = super::real::hire_as(api, preset, &created_spec(d), &d.name, Some(&d.runs_on), model, d.effort.as_deref())?;
-    // Full access never stops to ask (Full access means no asks): it keeps no ask-before words.
-    let asks: &[String] = if d.permission == FULL { &[] } else { &d.asks_before };
-    let profile = serde_json::json!({ "instructions": saved_instructions(d), "ask_before": asks, "permission": d.permission });
+    // No ask-before words (full auto): nothing of the person's own run asks, so a preset's are not kept.
+    let profile = serde_json::json!({ "instructions": saved_instructions(d), "ask_before": [], "permission": d.permission });
     api.pilot_set(&id, &profile).map_err(|e| undo(api, &id, e.message))?;
     api.teammate_routine_set(id.clone(), routine_of(d)).map_err(|e| undo(api, &id, e))?;
     // Full access is every plugin too, not only the tools: each installed connector is switched on for it.
@@ -791,55 +762,36 @@ mod tests {
         }
         let d = drafted_now(&mut vcx).expect("a draft");
         assert!(!d.name.is_empty(), "a free name arrives filled: {d:?}");
-        let mode = mode_of(&d.permission).expect("the access arrives on one of the three");
-        assert!(vcx.debug_bounds(Box::leak(format!("describe-mode-{mode}:on").into_boxed_str())).is_some(), "and shows it");
+        let mode = mode_of(&d.permission);
+        assert!(vcx.debug_bounds(Box::leak(format!("describe-mode-{mode}:on").into_boxed_str())).is_some(), "the access arrives picked: {mode}");
         let face = crate::pages::foundations::pilot_form::per_row(looks().len());
         assert!(face >= 1, "control: the looks fall in rows");
     }
 
-    /// A new Pilot starts on the autonomy already chosen for Pilots, and the form shows it picked.
+    /// A new Pilot starts on the access already chosen for Pilots, and the form shows it picked. Contract change (full
+    /// auto 2e): the form offers Full access and Read only alone, so an old Auto chosen for new Pilots starts on Full
+    /// access; was new_pilot_starts_on_the_autonomy_already_chosen, and the_first_run_and_new_pilot_start_on_one_access
+    /// went with the first run's access step.
     #[gpui::test]
-    fn new_pilot_starts_on_the_autonomy_already_chosen(cx: &mut TestAppContext) {
+    fn new_pilot_starts_on_the_access_already_chosen(cx: &mut TestAppContext) {
         cx.update(|cx| nova_data::install(nova_data::testing::boot_temp("describe-full-kept"), cx));
         let api = cx.update(|cx| nova_data::api(cx).unwrap());
         let mut defaults = api.pilot_defaults_get().unwrap();
-        defaults.permission = serde_json::from_value(serde_json::json!("act_then_tell")).ok();
-        api.pilot_defaults_set(&defaults).unwrap();
-        let mut vcx = open(Some(true), "pilots/new", cx);
-        assert_eq!(vcx.update(|_, cx| ensure(cx).permission), "act_then_tell", "control: Auto chosen, a new Pilot starts on Auto");
-        assert!(vcx.debug_bounds("describe-mode-auto:on").is_some(), "the form shows Auto");
-        defaults.permission = serde_json::from_value(serde_json::json!(FULL)).ok();
-        api.pilot_defaults_set(&defaults).unwrap();
-        let mut vcx = open(Some(true), "pilots/new", cx);
-        assert_eq!(vcx.update(|_, cx| ensure(cx).permission), FULL, "Full access, chosen once, is where a new Pilot starts");
-        assert!(vcx.debug_bounds("describe-mode-skip:on").is_some(), "the form shows it picked");
-    }
-
-    /// One default for both forms (coordinator, Nov 29: "Use one default for both, set in one place, and add a test"):
-    /// the first run and New Pilot, on the same workspace, start on the same access, for a workspace that never chose
-    /// (the core's Full access) and once Auto is chosen for new Pilots.
-    #[gpui::test]
-    fn the_first_run_and_new_pilot_start_on_one_access(cx: &mut TestAppContext) {
-        cx.update(|cx| nova_data::install(nova_data::testing::boot_temp("describe-one-access"), cx));
-        let api = cx.update(|cx| nova_data::api(cx).unwrap());
-        let first = |api: &nova_data::Api| first_run::load(&api.store.lock().unwrap(), Vec::new()).mode.unwrap();
-        let on = |vcx: &mut VisualTestContext, mode: &str| vcx.debug_bounds(Box::leak(format!("describe-mode-{mode}:on").into_boxed_str())).is_some();
-        let fresh = first(&api);
-        assert_eq!(fresh, "skip", "control: a workspace that never chose starts on Full access");
-        let mut vcx = open(Some(true), "pilots/new", cx);
-        assert!(on(&mut vcx, &fresh), "New Pilot starts where the first run does: {fresh}");
-        let mut defaults = api.pilot_defaults_get().unwrap();
-        defaults.permission = serde_json::from_value(serde_json::json!("act_then_tell")).ok();
-        api.pilot_defaults_set(&defaults).unwrap();
-        let chosen = first(&api);
-        assert_eq!(chosen, "auto", "Auto chosen for new Pilots is where the first run starts");
-        let mut vcx = open(Some(true), "pilots/new", cx);
-        assert!(on(&mut vcx, &chosen), "and where New Pilot starts");
+        for (chosen, starts) in [("act_then_tell", FULL), ("ask_first", FULL), ("read_only", "read_only"), (FULL, FULL)] {
+            defaults.permission = serde_json::from_value(serde_json::json!(chosen)).ok();
+            api.pilot_defaults_set(&defaults).unwrap();
+            let mut vcx = open(Some(true), "pilots/new", cx);
+            assert_eq!(vcx.update(|_, cx| ensure(cx).permission), starts, "{chosen} chosen for new Pilots");
+            assert!(vcx.debug_bounds(Box::leak(format!("describe-mode-{starts}:on").into_boxed_str())).is_some(), "{chosen}: the form shows {starts}");
+            for gone in ["skip", "auto", "edits", "act_then_tell", "ask_first"] {
+                assert!(vcx.debug_bounds(Box::leak(format!("describe-mode-{gone}:off").into_boxed_str())).is_none(), "{chosen}: no {gone} pill");
+            }
+        }
     }
 
     /// New Pilot's line under the access pills is whole: at the full and the smallest window, at Default and Large
-    /// text, each mode's line wraps inside the card (Auto's ran past the card's right edge, cut). Control: Auto's line is
-    /// wider than the card, so it is two lines or more.
+    /// text, each access's line stands inside the card, never cut. Contract change (full auto 2e): Auto's line, the one
+    /// long enough to wrap, went with Auto, so the control that it wraps went too.
     #[gpui::test]
     fn new_pilots_access_line_is_whole_inside_the_card(cx: &mut TestAppContext) {
         use nova_kit::typeface::TextSize;
@@ -858,16 +810,13 @@ mod tests {
                 vcx.simulate_event(gpui::ScrollEvent { position: card, delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-900.))), ..Default::default() });
                 vcx.update(|w, cx| w.draw(cx).clear(cx));
                 vcx.run_until_parked();
-                for (key, _, _, line) in first_run::MODES {
+                for (key, _, _, line) in pilot_form::ACCESS {
                     let off: &'static str = Box::leak(format!("describe-mode-{key}:off").into_boxed_str());
                     if vcx.debug_bounds(off).is_some() {
                         click(&mut vcx, off);
                     }
                     let at = format!("{w}x{h} {size:?} {key}");
                     bad.extend(pilot_form::line_faults(&mut vcx, "describe", "describe-page-card", line, &at));
-                    if key == "auto" {
-                        bad.extend(pilot_form::wraps(&mut vcx, "describe", &at));
-                    }
                 }
             }
         }
@@ -891,12 +840,13 @@ mod tests {
         vcx.update(|_, cx| edit(cx, |d| d.colour = held));
         vcx.update(|w, cx| w.draw(cx).clear(cx));
         click(&mut vcx, Box::leak(format!("describe-colour-{c}:off").into_boxed_str()));
-        click(&mut vcx, "describe-mode-auto:off");
+        click(&mut vcx, "describe-mode-read_only:off");
         click(&mut vcx, "describe-pilot-name");
         vcx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" });
         vcx.simulate_input("Marlow");
         let d = drafted_now(&mut vcx).unwrap();
-        assert_eq!((d.mark, d.colour, d.permission.as_str()), (2, c, "act_then_tell"), "the picks are the draft's");
+        // Contract change (full auto 2e): Read only is the one other access to pick (was Auto).
+        assert_eq!((d.mark, d.colour, d.permission.as_str()), (2, c, "read_only"), "the picks are the draft's");
         assert!(!rows(&mut vcx).contains(&"Marlow".to_string()), "nothing is made before Create");
         click(&mut vcx, "describe-create:on");
         let rows = rows(&mut vcx);
@@ -947,29 +897,6 @@ mod tests {
         assert_eq!(created_spec(&d).colour, Some(d.colour), "Create hands the colour on");
     }
 
-    /// Every draft fails closed: the four irreversible asks start ON, Email too exactly when the Mail tool is.
-    #[gpui::test]
-    fn every_preset_draft_asks_before_delete_publish_spend_and_merge(_cx: &mut TestAppContext) {
-        let seen = Seen {
-            agents: vec!["claude".into()],
-            taken: vec![],
-        };
-        for (chip, s) in ROLES.iter().map(|r| (r.chip, r.example)).chain([("Pilot", "Help me plan the offsite")]) {
-            for attempt in [0, 1, 2] {
-                let d = draft(s, &seen, attempt);
-                for ask in ["delete", "publish", "spend", "merge"] {
-                    assert!(d.asks_before.iter().any(|a| a == ask), "{chip} (try {attempt}): {ask} starts ON: {:?}", d.asks_before);
-                }
-                assert_eq!(
-                    d.asks_before.iter().any(|a| a == "email"),
-                    d.tools.iter().any(|t| t == "Mail"),
-                    "{chip} (try {attempt}): Email is ON exactly when Mail is: {:?}",
-                    d.asks_before
-                );
-            }
-        }
-    }
-
     /// The drafter on its own: every role's sentence and one no keyword picks, all fields filled.
     #[gpui::test]
     fn the_drafter_fills_every_field(_cx: &mut TestAppContext) {
@@ -983,7 +910,8 @@ mod tests {
                 !d.name.is_empty() && d.name != "Finch" && !d.instructions.is_empty() && d.runs_on == "codex" && WAKES.contains(&d.wakes.as_str()),
                 "{s}: {d:?}"
             );
-            assert!(!d.tools.is_empty() && !d.asks_before.is_empty(), "{s}: {d:?}");
+            // Contract change (full auto 2e): a draft keeps no ask-before words; it starts on Full access.
+            assert!(!d.tools.is_empty() && d.permission == FULL, "{s}: {d:?}");
         }
     }
 

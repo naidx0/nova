@@ -2,8 +2,8 @@
 //! it runs, and the run's newest steps. The card lives on the overlay layer (Escape closes it, focus returns, a route
 //! change closes it) and hangs from the Pilot's live face on the working line. Its settings live in Details.
 //!
-//! On the person's store every choice is the pilot's: the model goes to its profile (`teammate_save`); autonomy, ask
-//! before, sandbox and spend limit to its pilot fields (`pilot_set`); memory to the DM's chat (`memory_temporary`:
+//! On the person's store every choice is the pilot's: the model goes to its profile (`teammate_save`); autonomy,
+//! sandbox and spend limit to its pilot fields (`pilot_set`); memory to the DM's chat (`memory_temporary`:
 //! off means the chat neither reads nor writes notes).
 
 use std::rc::Rc;
@@ -11,11 +11,10 @@ use std::rc::Rc;
 use gpui::prelude::FluentBuilder;
 use gpui::{div, AnyElement, App, AppContext, Entity, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window};
 use nova_data::serde_json::{json, Value};
-use nova_data::sequence_core::approval::Mode;
 use nova_data::sequence_core::pilots::Permission;
 use nova_data::sequence_core::teammates::{Draft, Teammate};
 use nova_data::Api;
-use crate::pages::settings::data::{ASK_FIRST_WORD, AUTO_WORD, FULL_ACCESS_WORD, READ_ONLY_WORD};
+use crate::pages::settings::data::{FULL_ACCESS_WORD, READ_ONLY_WORD};
 use nova_kit::controls::{fade_listener, hover_mix, hover_state, mix, Button, PillSize};
 use nova_kit::controls::focus::KeyRing;
 use nova_kit::overlays::{self, Align, Lead, MenuEntry, MenuItem, Overlay, Placement, Rect, Side};
@@ -29,37 +28,32 @@ use crate::pages::foundations::composer::OnPick;
 pub const ID: &str = "dm-status";
 /// Wide enough that the Pilot's current work reads in full.
 const WIDTH: f32 = 400.0;
-/// Autonomy by permission index (ask first, act then tell, read only, full autonomy); the menu offers all but read only.
-/// One vocabulary with creation and Settings (`settings::data::PILOT_PERMISSIONS`; DECISIONS "Approvals"): Auto is
-/// act_then_tell and Full access is full_autonomy.
-pub const AUTONOMY: [&str; 4] = [ASK_FIRST_WORD, AUTO_WORD, READ_ONLY_WORD, FULL_ACCESS_WORD];
-/// Auto wears the shield the first run gives it: a check of its own read as the menu's tick.
-const AUTONOMY_MENU: [(usize, &str); 3] = [(0, "eye"), (1, "shield-check"), (3, "spark")];
-/// The Always-ask-before chips: the stored word and its label.
-pub const ASK_CHIPS: [(&str, &str); 3] = [("email", "Sending email"), ("merge", "Merging"), ("spend", "Spending")];
+/// Autonomy by index (full auto): Full access runs on its agent's own permissions, Read only changes nothing. One
+/// vocabulary with creation and Settings (`settings::data::PILOT_ACCESS`).
+pub const AUTONOMY: [&str; 2] = [FULL_ACCESS_WORD, READ_ONLY_WORD];
+/// The menu's rows: each choice and its glyph.
+const AUTONOMY_MENU: [(usize, &str); 2] = [(0, "spark"), (1, "eye")];
 
 /// A DM's Pilot: its autonomy (an index in [`AUTONOMY`]), where its work runs, the monthly spend limit (`None`: off),
-/// whether the chat uses memory, what it always asks before, how many notes its memory holds and its tools.
+/// whether the chat uses memory, how many notes its memory holds and its tools.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
     pub permission: usize,
     pub sandbox: SharedString,
     pub spend: Option<f64>,
     pub memory: bool,
-    pub ask_before: Vec<String>,
     pub notes: usize,
     pub tools: Vec<String>,
 }
 
 impl Default for Prefs {
-    /// The 107 sample: Auto, this computer, no limit, memory on, asking before all three.
+    /// The 107 sample: Full access, this computer, no limit, memory on.
     fn default() -> Self {
         Prefs {
-            permission: 1,
+            permission: 0,
             sandbox: sandboxes()[0].into(),
             spend: None,
             memory: true,
-            ask_before: ASK_CHIPS.iter().map(|(w, _)| w.to_string()).collect(),
             notes: 1284,
             tools: vec!["gmail".into(), "notion".into(), "x".into()],
         }
@@ -123,27 +117,18 @@ pub fn spend_label(v: Option<f64>) -> String {
     }
 }
 
-const STORED_PERMISSIONS: [&str; 4] = ["ask_first", "act_then_tell", "read_only", "full_autonomy"];
+const STORED_PERMISSIONS: [&str; 2] = ["full_autonomy", "read_only"];
 
 /// A pilot's saved settings, and its DM chat's memory switch.
 pub fn load_prefs(api: &Api, pilot: &Teammate, thread: Option<i64>) -> Prefs {
     let c = &pilot.pilot;
-    let permission = match c.permission {
-        Some(Permission::AskFirst) => 0,
-        Some(Permission::ActThenTell) => 1,
-        Some(Permission::ReadOnly) => 2,
-        Some(Permission::FullAutonomy) => 3,
-        // No pilot permission: the profile's approval, else the chat's mode (Auto by default).
-        None => match pilot.approval {
-            Some(Mode::Ask) => 0,
-            _ => 1,
-        },
-    };
+    // Read only, else Full access: an old Auto or Ask first, or none, asks nothing now (full auto).
+    let permission = usize::from(c.permission == Some(Permission::ReadOnly));
     let sandbox = c.sandbox.clone().unwrap_or_else(|| sandboxes()[0].to_string()).into();
     let memory = thread.is_none_or(|id| !temporary(api, id, None));
     let notes = api.teammate_memory_list(pilot.id.clone()).map(|m| m.len()).unwrap_or(0);
     let tools = pilot.tools.clone().unwrap_or_default();
-    Prefs { permission, sandbox, spend: c.spend_cap_month_usd, memory, ask_before: c.ask_before.clone(), notes, tools }
+    Prefs { permission, sandbox, spend: c.spend_cap_month_usd, memory, notes, tools }
 }
 
 /// The DM chat's temporary switch (memapi `memory_temporary`): sets it when `on` is given, and returns it.
@@ -168,8 +153,6 @@ pub enum Change {
     Model(SharedString, Option<String>),
     /// [`Change::Model`] for a picked row: its agent and model id travel with it, so its name is never looked up (1102).
     ModelIds(SharedString, (String, String), Option<String>),
-    /// What it always asks before (`email`, `merge`, `spend`).
-    AskBefore(Vec<String>),
     /// No model of its own: the agent's applies (CM2, "Agent default").
     AgentDefault,
 }
@@ -177,8 +160,7 @@ pub enum Change {
 /// Saves one DM setting for `pilot` (the DM's thread for memory). An error is one short line.
 pub fn save(api: &Api, pilot: &str, thread: Option<i64>, change: &Change) -> Result<(), String> {
     let patch = match change {
-        Change::Permission(i) => json!({ "permission": STORED_PERMISSIONS[(*i).min(3)] }),
-        Change::AskBefore(words) => json!({ "ask_before": words }),
+        Change::Permission(i) => json!({ "permission": STORED_PERMISSIONS[(*i).min(1)] }),
         // This computer is the default: stored as no sandbox, so it reads as "This PC" or "This Mac" wherever it opens.
         Change::Sandbox(s) if s.as_ref() == sandboxes()[0] => json!({ "sandbox": null }),
         Change::Sandbox(s) => json!({ "sandbox": s.as_ref() }),
@@ -322,7 +304,6 @@ pub fn model_picker(view: &Entity<ThreadView>, cx: &App) -> (SharedString, crate
         at_default: ro.default,
         ids: thread_ids(&view.read(cx).model),
         level: thread_level(view.read(cx), cx).map(|l| l.id),
-        access: None,
         offer: None,
     };
     (if ro.default { SharedString::default() } else { ro.model }, on_pick, hooks)
@@ -332,7 +313,7 @@ pub fn model_picker(view: &Entity<ThreadView>, cx: &App) -> (SharedString, crate
 pub const MORE_SETTINGS: &str = "More settings";
 
 /// The Details Autonomy row's menu (no second panel repeating Model and Autonomy over
-/// Details): the three choices, a pick saved at once, then "More settings" for the rest.
+/// Details): Full access and Read only, a pick saved at once, then "More settings" for the rest.
 pub fn autonomy_entries(view: &Entity<ThreadView>, cx: &mut App) -> Vec<MenuEntry> {
     let now = view.read(cx).prefs.permission;
     let mut out: Vec<MenuEntry> = AUTONOMY_MENU
@@ -958,6 +939,7 @@ fn panel(view: &Entity<ThreadView>, window: &mut Window, cx: &mut App) -> AnyEle
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nova_data::sequence_core::approval::Mode;
 
     /// Audit chats-r3 #1 (shot 720/102-dark): at a 720 window the channel's member faces drew over its pill and cut
     /// "# site-launch" to "site-lau". Every room whose top bar carries controls at its right (a channel, a group
@@ -1001,21 +983,21 @@ mod tests {
         }
     }
 
-    /// The Pilot's settings (the picked references, Grok Bot's DM): Full access and the Always-ask-before words land on the Pilot
-    /// and read back; its tools and notes count read as "Gmail, Notion, X" and "1,284".
+    /// The Pilot's settings (the picked references, Grok Bot's DM): Full access lands on the Pilot and reads back; its
+    /// tools and notes count read as "Gmail, Notion, X" and "1,284". Contract change (full auto 2e): the menu offers
+    /// Full access and Read only alone, and there are no Always-ask-before words; was
+    /// the_pilot_panel_saves_autonomy_and_ask_before.
     #[test]
-    fn the_pilot_panel_saves_autonomy_and_ask_before() {
+    fn the_pilot_panel_saves_autonomy() {
         let api = nova_data::testing::boot_temp("dm-autonomy").api;
         let mate = api.teammate_save(Draft { name: "Scout".into(), agent: "claude".into(), ..Draft::default() }, None, None).expect("a pilot");
         let dm = api.teammate_dm(mate.id.clone(), None).unwrap()["thread_id"].as_i64().expect("its DM thread");
-        save(&api, &mate.id, Some(dm), &Change::Permission(3)).unwrap();
-        save(&api, &mate.id, Some(dm), &Change::AskBefore(vec!["email".into(), "spend".into()])).unwrap();
+        save(&api, &mate.id, Some(dm), &Change::Permission(0)).unwrap();
         let again = api.teammates_list(None).unwrap().into_iter().find(|t| t.id == mate.id).unwrap();
         assert_eq!((again.pilot.permission, again.approval), (Some(Permission::FullAutonomy), Some(Mode::Skip)));
         let p = load_prefs(&api, &again, Some(dm));
-        assert_eq!((p.permission, AUTONOMY[p.permission]), (3, "Full access"));
-        assert_eq!(p.ask_before, ["email", "spend"]);
-        assert_eq!(AUTONOMY_MENU.map(|(i, _)| AUTONOMY[i]), ["Ask first", "Auto", "Full access"]);
+        assert_eq!((p.permission, AUTONOMY[p.permission]), (0, "Full access"));
+        assert_eq!(AUTONOMY_MENU.map(|(i, _)| AUTONOMY[i]), ["Full access", "Read only"]);
         assert_eq!(tools_label(&["gmail".into(), "notion".into(), "x".into(), "slack".into()]), "Gmail, Notion, X, 1 more");
         assert_eq!(tools_label(&[]), "None");
         assert_eq!([count_label(12), count_label(1284), count_label(1234567)], ["12", "1,284", "1,234,567"]);
@@ -1287,8 +1269,9 @@ mod tests {
             vcx.update(|w, cx| w.draw(cx).clear(cx));
         };
         let mut seen = Vec::new();
-        // The person chose Auto, then never chose; the Pilot never chose, is on Ask first, or on Full access.
-        for (chosen, name, permission) in [(Some("auto"), "Scout", None), (Some("auto"), "Bo", Some(0)), (None, "Wren", None), (Some("auto"), "Shipper", Some(3))] {
+        // The person chose Auto, then never chose; the Pilot never chose, is Read only, or on Full access. Contract change
+        // (full auto 2e): Read only stands in for Ask first, the one other access left.
+        for (chosen, name, permission) in [(Some("auto"), "Scout", None), (Some("auto"), "Bo", Some(1)), (None, "Wren", None), (Some("auto"), "Shipper", Some(0))] {
             match chosen {
                 Some(m) => std::fs::write(&settings, format!(r#"{{"permission":"{m}"}}"#)).unwrap(),
                 None => drop(std::fs::remove_file(&settings)),
@@ -1368,17 +1351,18 @@ mod tests {
         });
         let api = cx.update(|cx| nova_data::api(cx).unwrap());
         let mate = api.teammate_save(Draft { name: "Scout".into(), agent: "claude".into(), ..Draft::default() }, None, None).expect("a pilot");
-        save(&api, &mate.id, None, &Change::Permission(3)).unwrap();
+        save(&api, &mate.id, None, &Change::Permission(0)).unwrap();
         let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&format!("dm:{}", mate.id)), cx));
         let now = view.read_with(cx, |v, _| v.prefs.permission);
         assert_eq!(AUTONOMY[now], FULL_ACCESS_WORD, "the chat opens on the Pilot's Full access");
+        // Contract change (full auto 2e): the menu is Full access then Read only (was Ask first, Auto, Full access).
         let ticked = cx.update(|_, cx| autonomy_entries(&view, cx)).into_iter().position(|e| matches!(&e, MenuEntry::Item(i) if i.lead == Lead::Icon("check")));
-        assert_eq!(ticked, Some(2), "the menu checks Full access, its third row");
-        // Control: a Pilot left on Ask first opens on Ask first, not on Full access.
+        assert_eq!(ticked, Some(0), "the menu checks Full access, its first row");
+        // Control: a Read only Pilot opens on Read only, not on Full access.
         let other = api.teammate_save(Draft { name: "Quill".into(), agent: "claude".into(), ..Draft::default() }, None, None).expect("a pilot");
-        save(&api, &other.id, None, &Change::Permission(0)).unwrap();
+        save(&api, &other.id, None, &Change::Permission(1)).unwrap();
         let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&format!("dm:{}", other.id)), cx));
-        assert_eq!(view.read_with(cx, |v, _| v.prefs.permission), 0);
+        assert_eq!(view.read_with(cx, |v, _| v.prefs.permission), 1);
     }
 
     /// The agent's model and effort are not changed in the chat box when the Pilot already has them set up by
@@ -1470,14 +1454,14 @@ mod tests {
         let dm = api.teammate_dm(mate.id.clone(), None).unwrap()["thread_id"].as_i64().expect("its DM thread");
         let fresh = load_prefs(&api, &mate, Some(dm));
         assert!(fresh.memory && fresh.spend.is_none() && fresh.sandbox.as_ref() == sandboxes()[0]);
-        for c in [Change::Permission(2), Change::Sandbox("Cloud".into()), Change::Spend(Some(150.0)), Change::Memory(false)] {
+        for c in [Change::Permission(1), Change::Sandbox("Cloud".into()), Change::Spend(Some(150.0)), Change::Memory(false)] {
             save(&api, &mate.id, Some(dm), &c).unwrap_or_else(|e| panic!("{c:?}: {e}"));
         }
         let again = api.teammates_list(None).unwrap().into_iter().find(|t| t.id == mate.id).unwrap();
         assert_eq!(again.pilot.permission, Some(Permission::ReadOnly));
         assert_eq!(again.approval, Some(Mode::Ask), "read only is enforced as Ask");
         let p = load_prefs(&api, &again, Some(dm));
-        assert_eq!(p, Prefs { permission: 2, sandbox: "Cloud".into(), spend: Some(150.0), memory: false, ask_before: vec![], notes: 0, tools: vec![] });
+        assert_eq!(p, Prefs { permission: 1, sandbox: "Cloud".into(), spend: Some(150.0), memory: false, notes: 0, tools: vec![] });
         // Back to this computer and no limit: the fields clear.
         save(&api, &mate.id, Some(dm), &Change::Sandbox(sandboxes()[0].into())).unwrap();
         save(&api, &mate.id, Some(dm), &Change::Spend(None)).unwrap();

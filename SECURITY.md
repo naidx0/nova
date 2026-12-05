@@ -16,8 +16,9 @@ Only the latest release gets fixes. Nova updates itself, so keep **Check automat
 
 - Your secrets stay in your OS credential store, never in a file.
 - Nova never reads an agent CLI's credential files or tokens; each CLI signs in with its own login.
-- New Pilots start at full autonomy (Full access) and act without asking. A Pilot on Ask first asks before anything
-  but a read, a team workspace's admin policy caps every Pilot in it, and when Nova can't ask you, the answer is no.
+- New Pilots start at full autonomy (Full access) and act without asking: each agent runs on its own permissions, and
+  Nova offers no mode to pick. A Read only Pilot only reads, every step of a friend's run asks you first, and when Nova
+  can't ask you, the answer is no.
 - An update installs only when Nova's release key signed its manifest and the archive matches the SHA-256 in it. The
   installers check a SHA-256 published beside the archive ([docs/SIGNING.md](docs/SIGNING.md)).
 
