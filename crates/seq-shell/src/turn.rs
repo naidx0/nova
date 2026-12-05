@@ -2570,6 +2570,7 @@ mod peer_run_tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_peer_runs_tool_call_waits_on_the_member_thread_for_this_persons_answer() {
         let (hub, mut asks) = ApprovalHub::new(Mode::Auto);
+        hub.set_run_mode("own-run", Mode::Auto);
         let fetch = json!({ "command": "git fetch" });
         assert_eq!(
             hub.request("own-run", "Bash", fetch.clone()).await,

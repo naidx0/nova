@@ -1921,6 +1921,7 @@ mod tests {
                 let input = bash(&format!("echo {name}"));
                 for harness in [false, true] {
                     let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
+                    hub.set_run_mode("s", Mode::Skip);
                     let decision = tokio::time::timeout(std::time::Duration::from_secs(1), async {
                         if harness {
                             hub.harness_request("s", "Bash", input.clone()).await
@@ -1941,6 +1942,7 @@ mod tests {
                 let input = bash(&format!("rm {name}"));
                 for harness in [false, true] {
                     let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
+                    hub.set_run_mode("s", Mode::Skip);
                     let decision = if harness {
                         hub.harness_request("s", "Bash", input.clone()).await
                     } else {
@@ -1985,6 +1987,7 @@ mod tests {
     #[tokio::test]
     async fn request_tools_honours_the_setup_list() {
         let (hub, _rx) = ApprovalHub::new(Mode::Skip);
+        hub.set_run_mode("r", Mode::Skip);
         assert_eq!(hub.run_setup_tools("r"), None);
         hub.set_run_setup_tools("r", "Reviewer", Some(vec!["Read".into(), "browser".into()]));
         assert_eq!(
@@ -2780,6 +2783,7 @@ mod tests {
             (Mode::Skip, Decision::Deny),
         ] {
             let (hub, mut asks) = ApprovalHub::new(mode);
+            hub.set_run_mode("r", mode);
             let h = hub.clone();
             let p = plan.clone();
             let call = tokio::spawn(async move { h.request("r", "ExitPlanMode", p).await });
@@ -2802,6 +2806,7 @@ mod tests {
             json!({"questions": [{"question": "Which folder?", "options": [{"label": "src"}]}]});
         for mode in [Mode::Auto, Mode::Skip] {
             let (hub, mut asks) = ApprovalHub::new(mode);
+            hub.set_run_mode("r", mode);
             let h = hub.clone();
             let a = ask.clone();
             let call = tokio::spawn(async move { h.request("r", "AskUserQuestion", a).await });
@@ -2828,6 +2833,7 @@ mod tests {
             ),
         ] {
             let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
+            hub.set_run_mode("r", Mode::Skip);
             set(&hub);
             assert_eq!(
                 hub.request_why("r", "AskUserQuestion", ask.clone()).await,
@@ -2837,6 +2843,7 @@ mod tests {
             assert!(asks.try_recv().is_err(), "{seat}: nobody was asked");
         }
         let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
+        hub.set_run_mode("r", Mode::Skip);
         assert_eq!(
             hub.request("r", "Bash", bash("npm install")).await,
             Decision::Allow
@@ -2853,6 +2860,7 @@ mod tests {
             json!({"questions": [{"question": "Which folder?", "options": [{"label": "src"}]}]});
         for tool in crate::asks::VENDOR_ASK_TOOLS {
             let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
+            hub.set_run_mode("r", Mode::Skip);
             let h = hub.clone();
             let a = ask.clone();
             let call = tokio::spawn(async move { h.request("r", tool, a).await });
@@ -2874,6 +2882,7 @@ mod tests {
     #[tokio::test]
     async fn ask_person_waits_on_the_person_even_in_skip() {
         let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
+        hub.set_run_mode("r", Mode::Skip);
         let input = json!({"action": "sign_in", "host": "mail.test"});
         assert_eq!(
             hub.request("r", "browser", input.clone()).await,
