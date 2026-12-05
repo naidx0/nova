@@ -10990,7 +10990,7 @@ mod tests {
     /// Whether `tool` with `input` in run `r` ran without a card; a card is answered no.
     async fn ran_unasked(
         hub: &std::sync::Arc<ApprovalHub>,
-        asks: &mut tokio::sync::mpsc::UnboundedReceiver<sequence_core::approval::ApprovalRequest>,
+        asks: &mut tokio::sync::mpsc::UnboundedReceiver<sequence_core::asks::ApprovalRequest>,
         tool: &'static str,
         input: Value,
     ) -> bool {
@@ -14347,7 +14347,7 @@ first ask"
     struct TestApp {
         live: Arc<Live>,
         heard: Arc<Heard>,
-        _asks: mpsc::UnboundedReceiver<sequence_core::approval::ApprovalRequest>,
+        _asks: mpsc::UnboundedReceiver<sequence_core::asks::ApprovalRequest>,
     }
 
     type Listener = Box<dyn Fn(Value) + Send>;
@@ -15421,10 +15421,8 @@ with your Edit or Write tools, run tests with the project's own test command, an
             })
         };
         async fn card(
-            asks: &mut tokio::sync::mpsc::UnboundedReceiver<
-                sequence_core::approval::ApprovalRequest,
-            >,
-        ) -> sequence_core::approval::ApprovalRequest {
+            asks: &mut tokio::sync::mpsc::UnboundedReceiver<sequence_core::asks::ApprovalRequest>,
+        ) -> sequence_core::asks::ApprovalRequest {
             tokio::time::timeout(std::time::Duration::from_secs(5), asks.recv())
                 .await
                 .expect("a card")
@@ -19527,7 +19525,7 @@ for line in sys.stdin:
         }
 
         /// The Ship question once it is asked; panics when nothing asked within 5 s (a rule or the mode answered it).
-        async fn ship_question(live: &Live, tid: i64) -> sequence_core::approval::ApprovalRequest {
+        async fn ship_question(live: &Live, tid: i64) -> sequence_core::asks::ApprovalRequest {
             for _ in 0..500 {
                 if let Some(q) = live
                     .hub
@@ -21309,7 +21307,7 @@ for line in sys.stdin:
         live: Arc<Live>,
         api: Arc<crate::Api>,
         thread: i64,
-        questions: mpsc::UnboundedReceiver<sequence_core::approval::ApprovalRequest>,
+        questions: mpsc::UnboundedReceiver<sequence_core::asks::ApprovalRequest>,
         account_home: PathBuf,
     }
 
@@ -23628,7 +23626,7 @@ for line in sys.stdin:
         live: &Live,
         run: &str,
         secs: u64,
-    ) -> Option<sequence_core::approval::ApprovalRequest> {
+    ) -> Option<sequence_core::asks::ApprovalRequest> {
         for _ in 0..(secs * 100).max(1) {
             let card = live
                 .hub

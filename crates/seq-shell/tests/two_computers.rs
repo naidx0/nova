@@ -10,6 +10,7 @@ use seq_peer::codes::RedeemReply;
 use seq_peer::id::KeyId;
 use seq_peer::iroh::{IrohOptions, Relays};
 use seq_peer::stream::{PeerOutcome, PeerOutcomeKind};
+use seq_peer::team::TeamRole;
 use seq_shell::peers::commands::{now_ms, Peers, PeersApp};
 use seq_shell::peers::devices::device_chat_id;
 use seq_shell::peers::iroh_net::IrohNet;
@@ -252,6 +253,44 @@ fn handle_cmd(
                     .ok_or("no invitation waits here")?;
                 m.accept_invite(&chat, true, None, now)?;
                 Ok(json!({ "chat": chat }))
+            }),
+        ),
+        // A workspace shared with the one friend (`Api::ws_share`, `ws_invite`), and that friend's yes (`ws_join`).
+        "ws_share" => reply(
+            id,
+            peers.with(|m| {
+                let name = v["name"].as_str().unwrap_or("Studio");
+                Ok(json!({ "team": m.ws_share(name, now)? }))
+            }),
+        ),
+        "ws_invite" => reply(
+            id,
+            peers.with(|m| {
+                let friends = m.list_friends();
+                let key = friends["friends"][0]["key"].as_str().ok_or("no friend here yet")?;
+                let team = v["team"].as_str().unwrap_or_default();
+                m.ws_invite(team, key, TeamRole::Member, now)
+            }),
+        ),
+        "ws_invites" => reply(id, peers.with(|m| Ok(m.ws_invites(now)))),
+        "ws_join" => reply(
+            id,
+            peers.with(|m| {
+                let got = m.ws_invites(now);
+                let pending = (got["received"].as_array())
+                    .and_then(|r| r.iter().find(|i| i["state"] == "pending").cloned())
+                    .ok_or("no workspace invite waits here")?;
+                m.ws_join(pending["id"].as_str().unwrap_or_default(), now)?;
+                Ok(json!({ "team": pending["team"] }))
+            }),
+        ),
+        "ws_people" => reply(
+            id,
+            peers.with(|m| {
+                let ws = m.ws_workspaces();
+                let w = ws.iter().find(|w| w["team"] == v["team"]);
+                let n = w.and_then(|w| w["people"].as_array().map(Vec::len));
+                Ok(json!({ "people": n.unwrap_or(0) }))
             }),
         ),
         "people_in" => reply(
@@ -1287,6 +1326,30 @@ fn two_people_add_each_other_by_friend_code_and_chat() {
             "{}: never heard {text:?}:\n{}",
             to.name,
             to.tail()
+        );
+    }
+    // A workspace shared with the friend: Rae's computer hosts it, Sam's says yes, and both list the same two people.
+    let team = a.json(json!({ "cmd": "ws_share", "name": "Studio" }))["team"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    a.json(json!({ "cmd": "ws_invite", "team": team }));
+    assert!(
+        wait(60, || b.cmd(json!({ "cmd": "ws_invites" }))["received"]
+            .as_array()
+            .is_some_and(|r| r.iter().any(|i| i["state"] == "pending"))),
+        "the workspace invite never arrived:\n{}",
+        b.tail()
+    );
+    assert_eq!(b.json(json!({ "cmd": "ws_join" }))["team"], team.as_str());
+    for p in [&a, &b] {
+        assert!(
+            wait(60, || p.cmd(json!({ "cmd": "ws_people", "team": team }))
+                ["people"]
+                == 2),
+            "{}: both people are not in the workspace:\n{}",
+            p.name,
+            p.tail()
         );
     }
     only_relay(&a);

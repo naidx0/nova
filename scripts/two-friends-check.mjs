@@ -1,6 +1,7 @@
 // Two friends check: run on each of two machines, this proves two separate people (two profiles, each its own key
-// and name) add each other with a friend code and a chat between them carries a message both ways, with no direct
-// path at all (the node binds no direct transport).
+// and name) add each other with a friend code, a chat between them carries a message both ways, and a workspace one
+// shares with the other ends with the same two people in it on both, with no direct path at all (the node binds no
+// direct transport).
 //
 //   maker:   node scripts/two-friends-check.mjs maker --node <two_computers test binary>
 //   joiner:  node scripts/two-friends-check.mjs joiner --node <two_computers test binary>
@@ -14,7 +15,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { question, stamp, startNode, until } from "./two-computers-check.mjs";
 
-export const STEPS = ["friend", "approve", "chat out", "chat back", "relay-only"];
+export const STEPS = ["friend", "approve", "chat out", "chat back", "workspace", "relay-only"];
 
 const STEP_MS = 150_000;
 
@@ -63,6 +64,21 @@ async function openChat(role, node, wait) {
   return both ? chat : null;
 }
 
+/** A workspace the maker shares with the friend: the friend's yes, then both list the same two people in it. */
+async function shareWorkspace(role, node, wait) {
+  let team;
+  if (role === "maker") {
+    team = (await node.must({ cmd: "ws_share", name: "Two friends check" })).team;
+    await node.must({ cmd: "ws_invite", team });
+  } else {
+    const pending = async () => ((await node.ask({ cmd: "ws_invites" })).received ?? []).some((i) => i.state === "pending");
+    if (!(await wait(pending))) return "the workspace invite never arrived";
+    team = (await node.must({ cmd: "ws_join" })).team;
+  }
+  const both = async () => (await node.ask({ cmd: "ws_people", team })).people === 2;
+  return (await wait(both)) || "both people are not in the shared workspace";
+}
+
 /** The whole check against one already-started node: each step name ends true or carries why it failed. */
 export async function check(role, node, { stepMs = STEP_MS, code } = {}) {
   const wait = (done) => until(stepMs, done);
@@ -84,6 +100,7 @@ export async function check(role, node, { stepMs = STEP_MS, code } = {}) {
   await node.must({ cmd: "say", chat, text: `saw from the ${mine}` });
   out["chat out"] = (await heard(`saw from the ${theirs}`))
     || "the other person's acknowledgement never arrived, so my line may not have reached them";
+  out.workspace = await shareWorkspace(role, node, wait);
   out["relay-only"] = (await wait(async () => {
     const peers = (await node.ask({ cmd: "status" })).status?.peers ?? [];
     return peers.length > 0 && peers.every((p) => p.direct === false);

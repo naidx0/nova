@@ -7,7 +7,7 @@
 //!
 //! Browsing is bounded: a listing gives at most [`DIR_MAX`] entries and a read at most [`READ_PAGE`] bytes. A path is
 //! answered only under the computer's [`Roots`] (its home folder and its project folders), never inside a folder
-//! Sequence keeps its own data in, and never a place people keep secrets (`approval::secret_path`), after links are
+//! Sequence keeps its own data in, and never a place people keep secrets (`secret_paths::secret_path`), after links are
 //! followed.
 use crate::chatapi::ApiError;
 use crate::store::Store;
@@ -139,7 +139,7 @@ impl Roots {
         if !self.list().iter().any(|r| real.starts_with(r)) {
             return Err(ApiError::refused(OUTSIDE));
         }
-        if self.own.iter().any(|o| real.starts_with(o)) || crate::approval::secret_path(real) {
+        if self.own.iter().any(|o| real.starts_with(o)) || crate::secret_paths::secret_path(real) {
             return Err(ApiError::refused(SECRET));
         }
         Ok(())
@@ -453,7 +453,7 @@ pub fn dir_list(roots: &Roots, path: Option<&str>) -> Result<EnvDir, ApiError> {
         let p = e.path();
         // A link is shown as what it leads to, and only when that may be shown too.
         let Some(r) = real(&p) else { continue };
-        if roots.shows(&r).is_err() || crate::approval::secret_path(&p) {
+        if roots.shows(&r).is_err() || crate::secret_paths::secret_path(&p) {
             continue;
         }
         entries.push(EnvEntry {

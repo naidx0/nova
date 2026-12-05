@@ -6,7 +6,8 @@
 //! through `connectors::stamp_scope(input, row)` with the row the store holds for `input.connector`, then to the hub.
 //! (A call out of the row's grant is refused at the door before the hub: seq-shell's
 //! `a_send_after_send_was_turned_off_mid_run_never_runs_unasked`.)
-use sequence_core::approval::{label_for, rule_key, ApprovalHub, ApprovalRequest, Decision, Mode};
+use sequence_core::approval::{rule_key, ApprovalHub, Decision, Mode};
+use sequence_core::asks::{label_for, ApprovalRequest};
 use sequence_core::connectors::{approval_input, stamp_scope, Connector, APPROVAL_TOOL};
 use serde_json::{json, Value};
 use std::sync::Arc;

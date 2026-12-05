@@ -683,7 +683,7 @@ impl Host for BriefHost {
         tool: &str,
         input: serde_json::Value,
     ) -> (Decision, Option<String>) {
-        let label = sequence_core::approval::label_for(tool, &input);
+        let label = sequence_core::asks::label_for(tool, &input);
         let (d, why) = self.hub.request_why_text(&self.run_id, tool, input).await;
         if d == Decision::Deny {
             self.denied.lock().unwrap().push(label);

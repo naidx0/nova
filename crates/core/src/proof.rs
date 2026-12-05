@@ -454,7 +454,7 @@ fn redact_emails(text: &str) -> String {
 // ---------------------------------------------------------------- the completion gate (AGENT-SYSTEM 3.4)
 
 /// Whether a run's last change was checked: the record a Pilot run ends with. A check is a command that runs the
-/// project's own test or build runner ([`crate::approval::is_project_check`]), passed or failed; an edit is a finished
+/// project's own test or build runner ([`is_project_check`]), passed or failed; an edit is a finished
 /// Edit step. A run that changed nothing is verified.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Completion {
@@ -493,9 +493,7 @@ impl Completion {
         };
         match (kind, status) {
             (StepKind::Edit, StepStatus::Done) => self.edits_after_check += 1,
-            (StepKind::Term, StepStatus::Done | StepStatus::Failed)
-                if crate::approval::is_project_check(target) =>
-            {
+            (StepKind::Term, StepStatus::Done | StepStatus::Failed) if is_project_check(target) => {
                 self.last_check = Some(target.clone());
                 self.edits_after_check = 0;
             }
@@ -2168,6 +2166,106 @@ fn doc_proof(t: &ThreadFacts, steps: &[Step], d: &Acc) -> DocProof {
         steps: trace,
         evidence,
         claims: judged,
+    }
+}
+
+/// The project's own test or build runner (`cargo test`, `npm test`, `pnpm build`, `pytest`, `python -m unittest`,
+/// `node --test`, `go vet`): the index of its first argument that must stay in the run's folder. The completion gate
+/// counts it as a check ([`is_project_check`]).
+pub(crate) fn test_or_build(name: &str, a: &[&str]) -> Option<usize> {
+    match (name, a.first().copied(), a.get(1).copied()) {
+        ("cargo", Some("test" | "check" | "build" | "clippy"), _) => Some(1),
+        ("go", Some("test" | "build" | "vet"), _) => Some(1),
+        ("npm" | "pnpm" | "yarn", Some("test"), _) => Some(1),
+        ("pnpm" | "yarn", Some("build"), _) => Some(1),
+        ("npm" | "pnpm" | "yarn", Some("run"), Some("test" | "build")) => Some(2),
+        ("pytest", ..) => Some(0),
+        ("python" | "python3" | "py", Some("-m"), Some("pytest" | "unittest")) => Some(2),
+        ("node", Some("--test"), _) => Some(1),
+        _ => None,
+    }
+}
+
+/// Whether a command the agent ran is a check of its change: some part of it is the project's own test or build runner
+/// ([`test_or_build`]), read as a POSIX shell or PowerShell reads it, with every argument known, none naming a program for
+/// it to run ([`runner_runs_a_program`]) and every argument from the runner's on a relative path that never climbs.
+/// `cd app && npm test | tail -5` is one; `echo npm test`, `npm test --prefix ../other` and `cargo test --config x` are not.
+pub fn is_project_check(command: &str) -> bool {
+    use crate::lex::{command_name, shell_parts, Shell};
+    [Shell::Posix, Shell::PowerShell].into_iter().any(|shell| {
+        shell_parts(command, shell).is_some_and(|parts| {
+            parts.iter().any(|p| {
+                p.words.split_first().is_some_and(|(name, args)| {
+                    let a: Vec<&str> = args.iter().map(|w| w.text.as_str()).collect();
+                    let name_text = command_name(name, shell);
+                    !name.dynamic
+                        && !args.iter().any(|w| w.dynamic)
+                        && !runner_runs_a_program(&name_text, &a)
+                        && test_or_build(&name_text, &a).is_some_and(|from| {
+                            a.get(from..)
+                                .unwrap_or_default()
+                                .iter()
+                                .all(|x| stays_here(option_value(x)))
+                        })
+                })
+            })
+        })
+    })
+}
+
+/// The value of `--option=value`, or the word itself.
+fn option_value(x: &str) -> &str {
+    match x.split_once('=') {
+        Some((k, v)) if k.starts_with('-') => v,
+        _ => x,
+    }
+}
+
+/// Whether a path a check names stays where the check runs: a relative path that never climbs (`..`). A home path (`~`),
+/// a drive (`C:x`, `C:\x`) and a rooted path never do.
+fn stays_here(p: &str) -> bool {
+    let b = p.as_bytes();
+    let drive = b.len() >= 2 && b[1] == b':' && b[0].is_ascii_alphabetic();
+    !p.starts_with('~')
+        && !drive
+        && !p.starts_with(['/', '\\'])
+        && !p.split(['/', '\\']).any(|part| part == "..")
+}
+
+/// Whether a project runner ([`test_or_build`]) is given an option that names a program for it to
+/// run, with no file of the agent's needed (ticket 39, N3). Documented options only:
+/// * cargo: `--config`, whether inline (`build.rustc-wrapper`, `build.rustc`, `target.<triple>.linker` or `.runner`,
+///   `host.linker`) or a file, which can set any of those; so every `--config` asks.
+/// * go: `-exec` (`go test`, `go run`), `-toolexec` (every build command), `-vettool` (`go vet`), and the linker's
+///   `-extld` and `-extar` passed through `-ldflags`.
+/// * npm, pnpm, yarn: `--script-shell` (the program a script runs in) and `--node-options` (Node's options for the
+///   script, so `--require` or `--import` of a `data:` URL), with `_` for `-` and npm's abbreviations (`--script-sh`).
+///
+/// An environment variable before the runner (`RUSTC_WRAPPER=curl cargo build`, `GOFLAGS=-toolexec=..`,
+/// `npm_config_script_shell=..`) asks already: the command's name is then the assignment.
+pub(crate) fn runner_runs_a_program(name: &str, a: &[&str]) -> bool {
+    // An option's name without its dashes or value: cargo's `--config=x` is `config`, go's `-exec` and `--exec` `exec`.
+    let opts = || {
+        a.iter().filter_map(|x| {
+            let x = x.strip_prefix('-')?;
+            let x = x.strip_prefix('-').unwrap_or(x);
+            Some(x.split('=').next().unwrap_or_default().to_ascii_lowercase())
+        })
+    };
+    match name {
+        "cargo" => opts().any(|o| o == "config"),
+        "go" => {
+            opts().any(|o| matches!(o.as_str(), "exec" | "toolexec" | "vettool"))
+                || a.iter()
+                    .any(|x| x.contains("-extld") || x.contains("-extar"))
+        }
+        "npm" | "pnpm" | "yarn" => opts().any(|o| {
+            let o = o.replace('_', "-");
+            ["script-shell", "node-options"]
+                .iter()
+                .any(|n| o.contains(n) || (o.len() >= 3 && n.starts_with(&o)))
+        }),
+        _ => false,
     }
 }
 

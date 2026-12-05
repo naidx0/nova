@@ -467,12 +467,18 @@ impl Machine {
     }
 
     /// Say no to an invite this machine was sent: it leaves the list at once, and the host is told until it answers.
+    /// One the host already withdrew is only dismissed here: the host is owed nothing.
     pub fn ws_decline(&mut self, invite_id: &str, now: i64) -> R<bool> {
         let id = self.id.clone();
         let i = self.ws.inc.iter_mut().find(|i| i.invite.id == invite_id);
         let i = i.ok_or("no such invite")?;
         if i.decline.is_some() {
             return Ok(false);
+        }
+        if i.ended.is_some() {
+            self.ws.close_inc(|i| i.invite.id == invite_id);
+            self.ws_changed();
+            return Ok(true);
         }
         i.decline = Some(answer(&id, invite_id, WsAnswerKind::Decline, now));
         self.ws_changed();

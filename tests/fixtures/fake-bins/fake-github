@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Fake GitHub API on this machine, for a real-app run that links computers by account (verify-nova's `pair`).
+
+Speaks the calls Nova makes through `SEQUENCE_GITHUB_API` (crates/seq-shell/src/peers/github_link.rs): GET /user,
+GET /gists, GET /gists/<id>, POST /gists, PATCH /gists/<id>, DELETE /gists/<id>, GET /users/<login>/gists. Gists live
+in memory, as the in-memory FakeGitHub of the Rust tests keeps them. Listens on 127.0.0.1 only.
+
+It is also the run's proxy (HTTPS_PROXY and HTTP_PROXY pointed at it, with this machine in NO_PROXY): a request for
+any host off this machine arrives here instead, as a CONNECT or an absolute URL, and is logged as `OUTSIDE` and
+refused, so a run can fail on it.
+
+    fake-github --user fake_ana=ana:"Ana Ruiz" [--user ...] [--port N] [--port-file F] [--log F]
+
+--user maps a token to a login (and the name GET /user gives). --port 0 (the default) takes a free port; the address is
+printed as `listening http://127.0.0.1:<port>` and written to --port-file. --log appends one line a call (method, path,
+login, status) and, after each write, the account's gists to <log>.gists.json. Every token is made up: a real one is
+never asked for and never sent anywhere.
+"""
+import argparse
+import json
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+class World:
+    def __init__(self, users, log):
+        self.tokens = {t: login for t, (login, _) in users.items()}
+        self.names = {login: name for login, name in users.values()}
+        self.gists = []
+        self.next_id = 1
+        self.log = log
+        self.lock = threading.Lock()
+
+    @staticmethod
+    def view(g, content):
+        files = {n: ({"filename": n, "content": c} if content else {"filename": n}) for n, c in g["files"].items()}
+        return {"id": g["id"], "public": g["public"], "files": files, "description": g["description"]}
+
+    def answer(self, method, path, token, body):
+        login = self.tokens.get(token)
+        if login is None and not (token == "" and method == "GET"):
+            return 401, {"message": "Bad credentials"}, None
+        if path.startswith("/users/"):
+            who = path[len("/users/"):].split("/")[0]
+            known = who in self.tokens.values() or any(g["owner"] == who for g in self.gists)
+            if method != "GET" or not known:
+                return 404, {"message": "Not Found"}, login
+            return 200, [self.view(g, False) for g in self.gists if g["owner"] == who and g["public"]], login
+        if login is None:
+            if path.startswith("/gists/"):
+                g = next((g for g in self.gists if g["id"] == path[len("/gists/"):] and g["public"]), None)
+                return (200, self.view(g, True), None) if g else (404, {"message": "Not Found"}, None)
+            return 404, {"message": "Not Found"}, None
+        if method == "GET" and path == "/user":
+            return 200, {"login": login, "id": 7, "name": self.names.get(login)}, login
+        if method == "GET" and (path == "/gists" or path.startswith("/gists?")):
+            return 200, [self.view(g, False) for g in self.gists if g["owner"] == login], login
+        if method == "POST" and path == "/gists":
+            files = {n: (f or {}).get("content") or "" for n, f in (body.get("files") or {}).items()}
+            g = {"id": f"g{self.next_id}", "owner": login, "public": body.get("public", True),
+                 "description": body.get("description", ""), "files": files}
+            self.next_id += 1
+            self.gists.append(g)
+            return 201, self.view(g, True), login
+        if path.startswith("/gists/"):
+            gid = path[len("/gists/"):]
+            g = next((g for g in self.gists if g["id"] == gid and (g["owner"] == login or (method == "GET" and g["public"]))), None)
+            if g is None:
+                return 404, {"message": "Not Found"}, login
+            if method == "DELETE" and g["owner"] == login:
+                self.gists.remove(g)
+                return 204, None, login
+            if method == "PATCH" and g["owner"] == login:
+                for n, f in (body.get("files") or {}).items():
+                    if f is None or f.get("content") is None:
+                        g["files"].pop(n, None)
+                    else:
+                        g["files"][n] = f["content"]
+            return 200, self.view(g, True), login
+        return 404, {"message": "Not Found"}, login
+
+    def note(self, method, path, login, status, wrote):
+        if not self.log:
+            return
+        with open(self.log, "a", encoding="utf-8") as f:
+            f.write(f"{method} {path} {login or '-'} {status}\n")
+        if wrote:
+            with open(self.log + ".gists.json", "w", encoding="utf-8") as f:
+                json.dump(self.gists, f, indent=2)
+
+
+def handler(world):
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def go(self):
+            if not self.path.startswith("/"):
+                with world.lock:
+                    world.note("OUTSIDE " + self.command, self.path, None, 403, False)
+                self.send_response(403)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            auth = self.headers.get("Authorization", "")
+            token = auth[len("Bearer "):] if auth.startswith("Bearer ") else ""
+            size = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(size) if size else b""
+            try:
+                body = json.loads(raw) if raw else {}
+            except ValueError:
+                body = {}
+            with world.lock:
+                status, out, login = world.answer(self.command, self.path, token, body if isinstance(body, dict) else {})
+                world.note(self.command, self.path, login, status, self.command != "GET" and status < 300)
+            data = b"" if out is None else json.dumps(out).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        do_GET = do_POST = do_PATCH = do_DELETE = do_PUT = do_HEAD = do_CONNECT = go
+
+    return H
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--user", action="append", default=[], help="token=login[:Name]")
+    p.add_argument("--port", type=int, default=0)
+    p.add_argument("--port-file")
+    p.add_argument("--log")
+    a = p.parse_args()
+    users = {}
+    for u in a.user:
+        token, _, who = u.partition("=")
+        login, _, name = who.partition(":")
+        if not token or not login or not all(c.isalnum() or c == "_" for c in token):
+            sys.exit(f"--user wants token=login[:Name] with a token of letters, digits and _: {u}")
+        users[token] = (login, name or None)
+    server = ThreadingHTTPServer(("127.0.0.1", a.port), handler(World(users, a.log)))
+    port = server.server_address[1]
+    if a.port_file:
+        with open(a.port_file, "w", encoding="utf-8") as f:
+            f.write(str(port))
+    print(f"listening http://127.0.0.1:{port}", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

@@ -10,7 +10,8 @@
 use seq_mcp::HarnessServer;
 use seq_shell::live::{AppHarness, Live};
 use seq_shell::{Api, Emit};
-use sequence_core::approval::{ApprovalHub, ApprovalRequest, Decision, Mode};
+use sequence_core::approval::{ApprovalHub, Decision, Mode};
+use sequence_core::asks::ApprovalRequest;
 use sequence_core::detect::DetectedCli;
 use sequence_core::threadstatus::ThreadStatus;
 use sequence_core::Store;

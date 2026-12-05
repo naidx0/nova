@@ -43,6 +43,12 @@ pub fn overlay_fit(body: impl Fn(&mut Window, &mut App) -> AnyElement + 'static)
     overlay_with(None, false, true, body)
 }
 
+/// [`overlay_plain`] whose card takes its body's own width (a body that sizes itself from the window as it draws), on
+/// the usual scrim: a card narrower than the window.
+pub fn overlay_sized(body: impl Fn(&mut Window, &mut App) -> AnyElement + 'static) -> Overlay {
+    overlay_with(None, false, false, body)
+}
+
 fn overlay_with(width: Option<f32>, scroll: bool, deep: bool, body: impl Fn(&mut Window, &mut App) -> AnyElement + 'static) -> Overlay {
     let content = Rc::new(move |window: &mut Window, cx: &mut App| {
         let t = cx.theme().clone();

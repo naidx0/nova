@@ -6,7 +6,8 @@
 //! or a search that reaches one, a link in the folder that points into one. Reads in the run's folder stay free, files
 //! named like secrets included; so do reads of other folders that name no secret. Skip is unchanged, and
 //! no "Always allow" rule answers such a read.
-use sequence_core::approval::{ApprovalHub, ApprovalRequest, Decision, Mode};
+use sequence_core::approval::{ApprovalHub, Decision, Mode};
+use sequence_core::asks::ApprovalRequest;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

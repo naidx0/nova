@@ -562,7 +562,8 @@ mod tests {
 
     mod hub {
         use super::*;
-        use crate::approval::{ApprovalRequest, Decision};
+        use crate::approval::Decision;
+        use crate::asks::ApprovalRequest;
         use std::sync::Arc;
         use tokio::sync::mpsc::UnboundedReceiver;
 

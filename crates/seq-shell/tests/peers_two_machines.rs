@@ -2904,6 +2904,18 @@ fn a_withdrawal_wins_over_a_yes_that_crosses_it() {
     assert_eq!(ws_people(&mut w, alex), [alex_key], "Bo never enrolled");
     assert!(w.pcs[bo].m().ws_workspaces().is_empty(), "never joined");
     assert_eq!(ws_received_state(&mut w, bo), "withdrawn");
+    // Bo dismisses it: gone from Bo's list at once, and nothing more goes to Alex's computer for it.
+    let sent = w.pcs[bo].sent().matches("ws_answer").count();
+    let now = w.now;
+    assert!(w.pcs[bo].m().ws_decline(&id, now).unwrap());
+    assert!(ws_received(&mut w, bo).is_empty(), "dismissed");
+    w.now += 3 * RESEND_MS;
+    w.run(50);
+    assert_eq!(
+        w.pcs[bo].sent().matches("ws_answer").count(),
+        sent,
+        "a dismissed withdrawal owes nothing"
+    );
 }
 
 /// `pc`'s disk refuses every write of its team chains, as a full disk would; the app is not told how. Dropping the

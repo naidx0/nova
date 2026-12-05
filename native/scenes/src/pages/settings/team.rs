@@ -355,6 +355,31 @@ thread_local! {
 /// The picker's width: a friend's name and its face.
 const PICKER_W: f32 = 260.;
 
+/// Team's route arg that opens it with its Invite's picker (the switcher's Invite people).
+pub const INVITE_ARG: &str = "invite";
+
+thread_local! {
+    /// The frames Team still tries to open its Invite's picker in, once its Invite has drawn.
+    static PICK_TRIES: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+/// The next drawing of Team opens its Invite's picker.
+pub fn invite_next() {
+    PICK_TRIES.with(|p| p.set(10));
+}
+
+/// Opens the picker once Team's Invite has drawn (its anchor is a drawn frame's): not drawn yet, the next frame tries.
+fn pick_after_draw(ws: SharedString, friends: Vec<Friend>, window: &mut Window, cx: &mut App) {
+    window.defer(cx, move |w, cx| {
+        if INVITE_SLOT.with(|s| s.rect(cx)).is_none() {
+            PICK_TRIES.with(|p| p.set(p.get().saturating_sub(1)));
+            return w.refresh();
+        }
+        PICK_TRIES.with(|p| p.set(0));
+        picker(&ws, &friends, w, cx);
+    });
+}
+
 /// A friend the picker offers: no open invite to this workspace (a declined or expired one is offered again).
 fn offered(f: &Friend) -> bool {
     f.invite.as_ref().is_none_or(|(_, s)| !open(s) && s != "withdrawing")
@@ -464,7 +489,7 @@ pub(super) fn workspace_id(arg: &str, cx: &mut App) -> Option<String> {
     crate::pages::foundations::workspace::current(cx).map(|s| s.to_string()).or_else(|| ui(cx).workspaces().first().map(|w| w.id.to_string()))
 }
 
-pub fn page(arg: &str, _window: &mut Window, cx: &mut App) -> Div {
+pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
     let view = match nova_data::api(cx) {
         None => {
             if let Some(staged) = SHARING.with(|s| s.borrow_mut().take()) {
@@ -509,6 +534,12 @@ pub fn page(arg: &str, _window: &mut Window, cx: &mut App) -> Div {
         _ => &[],
     };
     let header = (v.can_admin && !joined && !v.personal).then(|| invite_el(&ws, friends).into_any_element());
+    match header.is_some() {
+        true if PICK_TRIES.with(|p| p.get()) > 0 => pick_after_draw(ws.clone(), friends.to_vec(), window, cx),
+        // No Invite here (Personal, a joined workspace, a member): nothing to open.
+        false => PICK_TRIES.with(|p| p.set(0)),
+        true => {}
+    }
     let page = column("Team", header, cx);
 
     if v.personal {

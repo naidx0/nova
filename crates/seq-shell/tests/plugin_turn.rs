@@ -10,7 +10,8 @@
 use seq_providers::failover::Outcome;
 use seq_shell::live::{AppHarness, Live};
 use seq_shell::{Api, Emit, NoEvents, Turn};
-use sequence_core::approval::{ApprovalHub, ApprovalRequest, Decision, Mode};
+use sequence_core::approval::{ApprovalHub, Decision, Mode};
+use sequence_core::asks::ApprovalRequest;
 use sequence_core::detect::DetectedCli;
 use sequence_core::runs::RunRegistry;
 use sequence_core::Store;

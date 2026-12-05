@@ -1,6 +1,7 @@
 //! A form: several questions asked one at a time on one card (docs/genui-plan.md, slice 4). A field is one pick, several
 //! picks, a short text or a toggle. There is no secret field: a token never passes through a card.
 
+use serde::Serialize;
 use serde_json::{json, Map, Value};
 
 pub const FIELD_TYPES: [&str; 4] = ["pick", "picks", "text", "toggle"];
@@ -305,6 +306,202 @@ pub fn check_answers(fields: &Value, answers: &Value) -> Result<Value, String> {
         );
     }
     Ok(Value::Object(out))
+}
+
+/// A question for the human.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ApprovalRequest {
+    pub id: String,
+    pub run_id: String,
+    pub tool: String,
+    pub input: Value,
+    pub label: String,
+}
+
+/// An ACP tool kind (`ToolKind`, lowercased) as words: the verb before a target and the label with none.
+fn acp_kind(tool: &str) -> Option<(&'static str, &'static str)> {
+    Some(match tool {
+        "read" => ("Read", "Read a file"),
+        "edit" => ("Edit", "Edit a file"),
+        "delete" => ("Delete", "Delete a file"),
+        "move" => ("Move", "Move a file"),
+        "search" => ("Search", "Search the files"),
+        "execute" => ("Run", "Run a command"),
+        "think" => ("Think", "Think it through"),
+        "fetch" => ("Fetch", "Fetch a page"),
+        "switchmode" => ("Switch to", "Switch mode"),
+        _ => return None,
+    })
+}
+
+/// The card's one line for a call: what it does and on what.
+pub fn label_for(tool: &str, input: &Value) -> String {
+    if let Some(seq) = tool
+        .strip_prefix("mcp__seq__")
+        .or_else(|| tool.strip_prefix("mcp_seq_"))
+    {
+        let (label, target) = crate::event::mcp_call_phrase("seq", seq, input);
+        return if target.is_empty() {
+            label
+        } else {
+            format!("{label}: {target}")
+        };
+    }
+    if matches!(tool, "" | "other") {
+        let title = input
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|t| !t.is_empty());
+        return title
+            .map(str::to_string)
+            .unwrap_or_else(|| "Allow this action?".into());
+    }
+    if let Some((verb, alone)) = acp_kind(tool) {
+        let field = |k: &str| {
+            input
+                .get(k)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+        };
+        return match ["command", "file_path", "url", "path", "pattern"]
+            .into_iter()
+            .find_map(field)
+        {
+            Some(t) => format!("{verb} {t}"),
+            None => field("title").unwrap_or(alone).to_string(),
+        };
+    }
+    if tool == crate::connectors::APPROVAL_TOOL {
+        let s = |k: &str| {
+            input
+                .get(k)
+                .and_then(Value::as_str)
+                .unwrap_or("?")
+                .to_string()
+        };
+        let scope = connector_scope(input).as_str();
+        let again = match cut_before(input) {
+            true => ": begun before the last turn was cut, it may already have happened",
+            false => "",
+        };
+        return format!("{} in {} ({scope}){again}", s("tool"), s("name"));
+    }
+    if tool == crate::approval::REQUEST_TOOLS {
+        let wants = input.get("tool").and_then(Value::as_str).unwrap_or("?");
+        return format!("Allow {wants} for this run");
+    }
+    if tool == crate::approval::THREAD_TOOL {
+        let g = |k: &str| input.get(k).and_then(Value::as_str).map_or("", str::trim);
+        let verb = match (g("action"), input.get("archived")) {
+            ("message", _) => "Message thread",
+            ("stop", _) => "Stop thread",
+            ("archive", Some(Value::Bool(false))) => "Restore thread",
+            ("archive", _) => "Archive thread",
+            ("handoff", _) => "Hand off to thread",
+            ("delegate", _) => "Start thread",
+            ("commit", _) => "Commit thread",
+            ("merge", _) => "Merge thread",
+            ("discard", _) => "Discard thread",
+            _ => "Change thread",
+        };
+        let said: String = g("prompt").chars().take(80).collect();
+        let thread = format!("{verb} \"{}\"", g("title"));
+        return match said.is_empty() {
+            true => thread,
+            false => format!("{thread}: {said}"),
+        };
+    }
+    let t = ["command", "file_path", "url", "path", "pattern"]
+        .iter()
+        .find_map(|k| input.get(*k).and_then(Value::as_str));
+    match t {
+        Some(t) => format!("{tool}: {t}"),
+        None => tool.to_string(),
+    }
+}
+
+/// The scope a connector call needs, as the app stamped it from the stored row ([`crate::connectors::stamp_scope`]).
+/// Missing or unknown is a send, never a read (#1051).
+pub(crate) fn connector_scope(input: &Value) -> crate::connectors::Scope {
+    input
+        .get("scope")
+        .and_then(|s| serde_json::from_value(s.clone()).ok())
+        // empty is the safe answer: a missing or unknown scope is the widest, a send (a_connector_calls_missing_or_unknown_scope_is_a_send)
+        .unwrap_or(crate::connectors::Scope::Send)
+}
+
+/// The app's stamp on a call that a turn cut in the middle had begun (`crate::steps`): nobody knows whether it went
+/// through, so it holds like a send, under every rule, in every mode but full autonomy.
+pub(crate) fn cut_before(input: &Value) -> bool {
+    input.get("repeat") == Some(&Value::Bool(true))
+}
+
+/// Every path an edit call writes, as it names them: `file_path`, `path`, `notebook_path`, `paths`, and Codex's
+/// `changes` (a patch's items) or `fileChanges` (a map keyed by path), with the `move_path` a rename writes to. `None`
+/// when a path field is not what it should be, or the call names no path: where it writes is not known.
+pub fn edit_paths(input: &Value) -> Option<Vec<String>> {
+    fn moves(v: &Value, out: &mut Vec<String>) -> Option<()> {
+        match v {
+            Value::Object(m) => {
+                for (k, v) in m {
+                    match (k.as_str(), v) {
+                        ("move_path" | "movePath", Value::Null) => {}
+                        ("move_path" | "movePath", Value::String(p)) => out.push(p.clone()),
+                        ("move_path" | "movePath", _) => return None,
+                        _ => moves(v, out)?,
+                    }
+                }
+            }
+            Value::Array(a) => {
+                for v in a {
+                    moves(v, out)?;
+                }
+            }
+            _ => {}
+        }
+        Some(())
+    }
+    let mut out = vec![];
+    for k in ["file_path", "path", "notebook_path"] {
+        match input.get(k) {
+            None | Some(Value::Null) => {}
+            Some(Value::String(p)) => out.push(p.clone()),
+            Some(_) => return None,
+        }
+    }
+    match input.get("paths") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(a)) => {
+            for p in a {
+                out.push(p.as_str()?.to_string());
+            }
+        }
+        Some(_) => return None,
+    }
+    for k in ["changes", "fileChanges"] {
+        match input.get(k) {
+            None | Some(Value::Null) => {}
+            Some(Value::Object(m)) => {
+                for (p, change) in m {
+                    out.push(p.clone());
+                    moves(change, &mut out)?;
+                }
+            }
+            Some(Value::Array(a)) => {
+                for change in a {
+                    let p = ["path", "file", "filename"]
+                        .iter()
+                        .find_map(|f| change.get(*f).and_then(Value::as_str))?;
+                    out.push(p.to_string());
+                    moves(change, &mut out)?;
+                }
+            }
+            Some(_) => return None,
+        }
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 #[cfg(test)]
@@ -630,6 +827,22 @@ mod tests {
                 .map(|k| may_answer(who, k))
                 .collect();
             assert_eq!(got, kinds, "{who:?}");
+        }
+    }
+
+    /// #1051: a connector call's scope reads as the app stamped it; one that is missing or not one of ours is a send,
+    /// never a read.
+    #[test]
+    fn a_connector_calls_missing_or_unknown_scope_is_a_send() {
+        use crate::connectors::Scope;
+        assert_eq!(connector_scope(&json!({ "scope": "read" })), Scope::Read);
+        assert_eq!(connector_scope(&json!({ "scope": "draft" })), Scope::Draft);
+        for odd in [
+            json!({}),
+            json!({ "scope": "everything" }),
+            json!({ "scope": 1 }),
+        ] {
+            assert_eq!(connector_scope(&odd), Scope::Send, "{odd}");
         }
     }
 }
