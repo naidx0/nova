@@ -83,14 +83,14 @@ fn costs(what: &str, view: &Entity<ThreadView>, cx: &mut VisualTestContext) {
 }
 
 #[gpui::test]
-#[ignore = "timing harness, prints only: cargo nextest run --manifest-path native/Cargo.toml -p nova-scenes --run-ignored only -E 'test(render_cost)' --no-capture"]
+#[ignore = "timing harness, prints only: run this package with --run-ignored only -E 'test(render_cost)' --no-capture"]
 fn render_cost_thread(cx: &mut TestAppContext) {
     let (view, vcx) = thread("render-cost-thread", 300, false, cx);
     costs("thread", &view, vcx);
 }
 
 #[gpui::test]
-#[ignore = "timing harness, prints only: cargo nextest run --manifest-path native/Cargo.toml -p nova-scenes --run-ignored only -E 'test(render_cost)' --no-capture"]
+#[ignore = "timing harness, prints only: run this package with --run-ignored only -E 'test(render_cost)' --no-capture"]
 fn render_cost_room(cx: &mut TestAppContext) {
     let (view, vcx) = thread("render-cost-room", 300, true, cx);
     costs("room", &view, vcx);
@@ -159,7 +159,7 @@ fn contended(what: &str, view: &Entity<ThreadView>, busy: bool, cx: &mut VisualT
 }
 
 #[gpui::test]
-#[ignore = "timing harness, prints only: cargo nextest run --manifest-path native/Cargo.toml -p nova-scenes --run-ignored only -E 'test(render_cost)' --no-capture"]
+#[ignore = "timing harness, prints only: run this package with --run-ignored only -E 'test(render_cost)' --no-capture"]
 fn render_cost_under_a_live_runs_writer(cx: &mut TestAppContext) {
     let (view, vcx) = thread("render-cost-contend", 300, false, cx);
     contended("thread", &view, false, vcx);
