@@ -4320,7 +4320,7 @@ impl fo::Host for LiveHost {
             }
             let text = sequence_core::runs::continuation(&done);
             if !text.is_empty() {
-                live.send_turn_as(lead, text, LEAD_WAKE_WHO, Some(mode));
+                live.send_turn_as(lead, text, LEAD_WAKE_WHO.into(), Some(mode));
             }
         });
         None

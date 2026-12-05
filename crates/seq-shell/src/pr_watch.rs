@@ -147,7 +147,7 @@ impl Live {
     /// Send a fix turn from `who` (the PR watch, or the team checks of `check_fix`): behind a working thread it waits
     /// on the thread's queue; on an idle one it is the next turn. `queued` or `started`.
     pub(crate) fn send_fix_turn(&self, tid: i64, text: String, who: &'static str) -> &'static str {
-        self.send_turn_as(tid, text, who, None)
+        self.send_turn_as(tid, text, who.into(), None)
     }
 
     /// [`Self::send_fix_turn`] in `mode`, started or queued: a lead's wake turn runs in the mode its own turn ran in,
@@ -158,7 +158,7 @@ impl Live {
         &self,
         tid: i64,
         text: String,
-        who: &'static str,
+        who: String,
         mode: Option<sequence_core::approval::Mode>,
     ) -> &'static str {
         let (busy, agent, project) = {
@@ -179,7 +179,7 @@ impl Live {
                 .store
                 .lock()
                 .unwrap()
-                .queue_add_in(tid, &text, Some(who), mode);
+                .queue_add_in(tid, &text, Some(&who), mode);
             return "queued";
         };
         if let Some(m) = mode {
@@ -209,7 +209,7 @@ impl Live {
             class: seq_usage::RunClass::ChatTurn,
         };
         crate::rt::spawn(async move {
-            if let Err(e) = crate::turn::start_turn_by(&api, turn, who, emit, None).await {
+            if let Err(e) = crate::turn::start_turn_by(&api, turn, &who, emit, None).await {
                 eprintln!("{who} could not start the fix turn: {e}");
             }
         });

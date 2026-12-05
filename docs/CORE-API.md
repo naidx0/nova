@@ -3577,7 +3577,8 @@ sees one queue. It keeps the rule of the window's own queue (`app/ui/src/turnque
 current UI): nothing is taken while the thread runs. A paused goal holds it too.
 
 ```jsonc
-// QueueItem: { id, thread_id, text, order }   // order 1 is the next to send; text is trimmed, 1 to 20000 characters
+// QueueItem: { id, thread_id, text, order, who }   // order 1 is the next to send; text is trimmed, 1 to 20000 characters
+// who: null for the person's own message; who queued it otherwise ("PR watch", a lead's wake, a session prompt): its turn is sent held, so its calls run and computer use is refused
 ```
 
 | Command | args | returns |

@@ -363,7 +363,8 @@ mod tests {
         .unwrap();
         assert_eq!(
             a,
-            json!({ "id": a["id"], "thread_id": t, "text": "Ask Jordan for final copy", "order": 1 })
+            // `who` is null for the person's own message (CORE-API QueueItem); one the app queued names its sender.
+            json!({ "id": a["id"], "thread_id": t, "text": "Ask Jordan for final copy", "order": 1, "who": null })
         );
         let q = call(
             &s,
