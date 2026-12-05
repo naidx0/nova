@@ -51,6 +51,8 @@ pub enum Sharing {
 #[derive(Clone, Debug, PartialEq)]
 pub struct View {
     pub id: String,
+    /// The workspace's name, as the ask before Remove or Leave says it.
+    pub name: String,
     pub my_role: String,
     pub can_admin: bool,
     pub members: Vec<Member>,
@@ -61,19 +63,26 @@ pub struct View {
     pub sharing: Option<Sharing>,
 }
 
-fn capital(s: &str) -> String {
-    let mut c = s.chars();
-    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+/// A role as Team says it: Owner, Admin, or Member for every other (a viewer and technical staff included), so the
+/// page names three roles and no more.
+fn role_word(raw: &str) -> String {
+    match raw {
+        "owner" => "Owner",
+        "admin" => "Admin",
+        _ => "Member",
+    }
+    .into()
 }
 
-/// The sample: Ana owns it, the person is an admin, Cy is a viewer.
+/// The sample: Ana owns it, the person is an admin, Cy is a member.
 pub fn sample() -> View {
     let m = |id: &str, name: &str, role: &str, agents| Member { id: id.into(), name: name.into(), role: role.into(), agents, key: None };
     View {
         id: "sample".into(),
+        name: "Harbor".into(),
         my_role: "Admin".into(),
         can_admin: true,
-        members: vec![m("ana", "Ana Ruiz", "Owner", 2), m(ME, "You", "Admin", 1), m("cy", "Cy Okafor", "Viewer", 0)],
+        members: vec![m("ana", "Ana Ruiz", "Owner", 2), m(ME, "You", "Admin", 1), m("cy", "Cy Okafor", "Member", 0)],
         personal: false,
         relay: false,
         sharing: None,
@@ -86,9 +95,10 @@ pub fn read(store: &nova_data::sequence_core::Store, ws: &str, person: &str) -> 
     let personal = store.workspace(ws).ok().flatten().is_some_and(|w| w.personal);
     Ok(View {
         id: ws.to_string(),
-        my_role: capital(o.my_role.as_str()),
+        name: o.workspace.name.clone(),
+        my_role: role_word(o.my_role.as_str()),
         can_admin: o.can_admin,
-        members: o.members.iter().map(|m| Member { id: m.member_id.clone(), name: m.name.clone(), role: capital(m.role.as_str()), agents: m.agents.len(), key: None }).collect(),
+        members: o.members.iter().map(|m| Member { id: m.member_id.clone(), name: m.name.clone(), role: role_word(m.role.as_str()), agents: m.agents.len(), key: None }).collect(),
         personal,
         relay: false,
         sharing: None,
@@ -173,9 +183,9 @@ fn shared(api: &nova_data::Api, ws: &str, v: &mut View, cx: &mut App) -> Option<
     if w.joined {
         // Here the chain says what this person is, not the local row this computer made when it joined.
         let mine = people.iter().find(|q| q["key"] == me.as_str()).and_then(|q| q["role"].as_str()).unwrap_or("member");
-        v.my_role = capital(mine);
+        v.my_role = role_word(mine);
         v.can_admin = false;
-        v.members.iter_mut().filter(|m| m.id == ME).for_each(|m| m.role = capital(mine));
+        v.members.iter_mut().filter(|m| m.id == ME).for_each(|m| m.role = role_word(mine));
         let host = chain["host"].as_str().unwrap_or_default();
         let raw = people.iter().find(|q| q["key"] == host).and_then(|q| q["name"].as_str()).unwrap_or_default();
         return Some(Sharing::Joined { host: name_of(host, raw), leaving: chain["leaving"] == true });
@@ -198,7 +208,7 @@ fn add_chain_people(members: &mut Vec<Member>, people: &[nova_data::serde_json::
         if !invitable(members, key) {
             continue;
         }
-        let role = capital(q["role"].as_str().unwrap_or("member"));
+        let role = role_word(q["role"].as_str().unwrap_or("member"));
         members.push(Member { id: key.into(), name: name_of(key, q["name"].as_str().unwrap_or_default()), role, agents: 0, key: Some(key.into()) });
     }
 }
@@ -250,7 +260,7 @@ pub fn shared_words(n: usize) -> Option<String> {
 /// Remove is offered for anyone but the person and an owner (the core refuses those too).
 pub fn can_remove(v: &View, m: &Member) -> bool {
     let hosted = matches!(v.sharing, Some(Sharing::Here { .. }));
-    v.can_admin && m.id != ME && m.role != capital(Role::Owner.as_str()) && (m.key.is_none() || hosted)
+    v.can_admin && m.id != ME && m.role != role_word(Role::Owner.as_str()) && (m.key.is_none() || hosted)
 }
 
 /// An invite this computer can still take back.
@@ -435,8 +445,23 @@ fn do_withdraw(id: &str, cx: &mut App) {
     cx.refresh_windows();
 }
 
+thread_local! {
+    /// Tests: what the sample was asked to do, in order.
+    #[cfg(test)]
+    static SAMPLE_DID: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The sample (no data) changes nothing and says so; a test reads what it was asked to do.
+fn sample_act(what: String, cx: &mut App) {
+    #[cfg(test)]
+    SAMPLE_DID.with(|d| d.borrow_mut().push(what));
+    #[cfg(not(test))]
+    let _ = what;
+    overlays::toast(Toast::done("Sample team"), cx)
+}
+
 fn do_leave(ws: &str, cx: &mut App) {
-    let Some(api) = nova_data::api(cx) else { return overlays::toast(Toast::done("Sample team"), cx) };
+    let Some(api) = nova_data::api(cx) else { return sample_act(format!("leave {ws}"), cx) };
     if let Err(e) = api.ws_leave(ws.into()) {
         bad("Could not leave", plain(&e), cx);
     }
@@ -556,8 +581,11 @@ fn entry(sel: String, title: Option<String>, line: String, right: Option<Div>, c
 }
 
 /// A workspace another computer hosts: where, and Leave (or that leaving waits for that computer), which asks once.
-fn joined_el(ws: &SharedString, host: &str, leaving: bool, asking: bool, cx: &App) -> Div {
-    let line = ws_sentence(if leaving { "leaving" } else { "hosted" }, host, "", "");
+fn joined_el(ws: &SharedString, name: &str, host: &str, leaving: bool, asking: bool, cx: &App) -> Div {
+    let line = match asking && !leaving {
+        true => leave_words(name, host),
+        false => ws_sentence(if leaving { "leaving" } else { "hosted" }, host, "", ""),
+    };
     let ws = ws.clone();
     let leave = (!leaving).then(|| match asking {
         true => asked("team-leave", "Leave", move |cx| do_leave(&ws, cx)),
@@ -567,6 +595,16 @@ fn joined_el(ws: &SharedString, host: &str, leaving: bool, asking: bool, cx: &Ap
         })),
     });
     open_section("Shared", None, cx).debug_selector(|| "team-shared".into()).child(entry("team-hosted".into(), None, line, leave, cx))
+}
+
+/// What Remove does, said while it asks.
+pub fn remove_words(who: &str, workspace: &str) -> String {
+    format!("{who} loses access to {workspace}.")
+}
+
+/// What Leave does, said while it asks: the workspace goes from this computer and stays on the host's.
+pub fn leave_words(workspace: &str, host: &str) -> String {
+    format!("{workspace} leaves this computer. It stays on {host}'s computer.")
 }
 
 /// The one ask, in place of what was pressed: Cancel, then the act in its own colour. Neither presses the row under it.
@@ -579,8 +617,10 @@ fn asked(sel: &str, act: &'static str, on_yes: impl Fn(&mut App) + 'static) -> D
     });
     let act = Button::setting(gpui::ElementId::Name(format!("{yes}-btn").into()), act, ButtonKind::Destructive).on_click(move |_, _, cx| {
         cx.stop_propagation();
-        state(cx).ask = None;
-        on_yes(cx);
+        // Acts only while it is still asked: a second click in the same frame finds it answered.
+        if state(cx).ask.take().is_some() {
+            on_yes(cx);
+        }
     });
     div()
         .flex_none()
@@ -597,8 +637,7 @@ const ROLES: [(&str, &str); 2] = [("Admin", "admin"), ("Member", "member")];
 /// The role menu's width: its longest word and a check.
 const ROLE_MENU_W: f32 = 180.;
 
-/// Member `m`'s role menu: Admin and Member for a friend in the shared chain (this store's own roster has no role
-/// change), then Remove, which asks on their row.
+/// Member `m`'s role menu, for a friend in the shared chain: Admin and Member, then Remove, which asks on their row.
 fn role_menu(ws: &SharedString, m: &Member, anchor: overlays::Rect, window: &mut Window, cx: &mut App) {
     let mut entries: Vec<MenuEntry> = vec![];
     if let Some(key) = &m.key {
@@ -616,6 +655,19 @@ fn role_menu(ws: &SharedString, m: &Member, anchor: overlays::Rect, window: &mut
         w.refresh();
     })));
     overlays::open_menu("team-role-menu", anchor, overlays::Placement::MENU, ROLE_MENU_W, entries, None, None, window, cx);
+}
+
+/// Remove for a member of this store's own roster: it asks on their row, as the role menu's Remove does.
+fn remove_el(ws: &SharedString, m: &Member) -> Div {
+    let (ask, id) = (Ask::Remove(ws.to_string(), m.id.clone()), m.id.clone());
+    div().debug_selector(move || format!("team-remove-{id}")).flex_none().child(
+        Button::setting(gpui::ElementId::Name(format!("team-remove-btn-{}", m.id).into()), "Remove", ButtonKind::Secondary).on_click(move |_, w, cx| {
+            // Remove is its own act, not a press of the row under it.
+            cx.stop_propagation();
+            state(cx).ask = Some(ask.clone());
+            w.refresh();
+        }),
+    )
 }
 
 /// Member `m`'s role as a select that opens their role menu; a press is not one of the row under it.
@@ -654,7 +706,7 @@ fn menu_after_draw(ws: SharedString, m: Member, slot: overlays::AnchorSlot, wind
 
 /// Make `key` (a friend in the shared chain) an admin or a member: the computer that hosts it signs the change.
 fn do_set_role(ws: &str, key: &str, role: &str, cx: &mut App) {
-    let Some(api) = nova_data::api(cx) else { return overlays::toast(Toast::done("Sample team"), cx) };
+    let Some(api) = nova_data::api(cx) else { return sample_act(format!("set_role {ws} {key} {role}"), cx) };
     if let Err(e) = api.ws_set_role(ws.into(), key.into(), role.into()) {
         bad("Could not change the role", plain(&e), cx);
     }
@@ -663,7 +715,7 @@ fn do_set_role(ws: &str, key: &str, role: &str, cx: &mut App) {
 
 /// Remove a member: one in the shared chain by its key, through the computer that hosts it; else from this store.
 fn do_remove(ws: &str, id: &str, key: Option<&str>, cx: &mut App) {
-    let Some(api) = nova_data::api(cx) else { return overlays::toast(Toast::done("Sample team"), cx) };
+    let Some(api) = nova_data::api(cx) else { return sample_act(format!("remove {ws} {}", key.unwrap_or(id)), cx) };
     let removed = match key {
         Some(k) => api.ws_remove(ws.into(), k.into()).map(|_| ()),
         None => api.members_remove(member_key(ws), ME.into(), id.into()).map(|_| ()),
@@ -743,7 +795,12 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
     if let Some(ask) = ASK.with(|a| a.borrow_mut().take()) {
         state(cx).ask = Some(ask);
     }
-    let ask = state(cx).ask.clone();
+    let mut ask = state(cx).ask.clone();
+    if let Some(Ask::Remove(on, id)) = &ask {
+        if *on == v.id && !v.members.iter().any(|m| m.id == *id && can_remove(&v, m)) {
+            (state(cx).ask, ask) = (None, None);
+        }
+    }
     // Each member's runs and tokens over Usage's window; a person from the shared chain has no row here.
     let stats = super::metrics::load_for(&v.id, cx).map(|(m, _)| m.members).unwrap_or_default();
     let row_of = |id: &str| stats.iter().find(|r| r.id == id);
@@ -782,7 +839,11 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
         if m.id == ME {
             r = r.after(meta("You", cx));
         }
-        let line: Vec<String> = [row_of(&m.id).map(super::metrics::runs_tokens_words), shared_words(m.agents)].into_iter().flatten().collect();
+        let asking = can_remove(&v, m) && ask == Some(Ask::Remove(v.id.clone(), m.id.clone()));
+        let line: Vec<String> = match asking {
+            true => vec![remove_words(&shown_name(m), &v.name)],
+            false => [row_of(&m.id).map(super::metrics::runs_tokens_words), shared_words(m.agents)].into_iter().flatten().collect(),
+        };
         if !line.is_empty() {
             r = r.sub(line.join(", "));
         }
@@ -794,14 +855,16 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
                 w.refresh();
             });
         }
-        let asking = ask == Some(Ask::Remove(v.id.clone(), m.id.clone()));
-        r = match can_remove(&v, m) {
-            true if asking => {
+        r = match (can_remove(&v, m), &m.key) {
+            _ if asking => {
                 let (ws, id, key) = (ws.clone(), m.id.clone(), m.key.clone());
                 r.right(asked(&format!("team-remove-{}", m.id), "Remove", move |cx| do_remove(&ws, &id, key.as_deref(), cx)))
             }
-            true => r.right(role_el(&ws, m, window, cx)),
-            false => r.right(pill_tag(m.role.clone(), None, cx)),
+            // A friend in the shared chain: the role is a menu, Remove in it.
+            (true, Some(_)) => r.right(role_el(&ws, m, window, cx)),
+            // This store's own roster has no role change: the role in words, and Remove beside it.
+            (true, None) => r.right(pill_tag(m.role.clone(), None, cx)).right(remove_el(&ws, m)),
+            (false, _) => r.right(pill_tag(m.role.clone(), None, cx)),
         };
         members = members.child(r);
     }
@@ -820,7 +883,7 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
 
     if let Some(Sharing::Joined { host, leaving }) = &v.sharing {
         let asking = ask == Some(Ask::Leave(v.id.clone()));
-        page = page.child(super::ui::gap(super::ui::SECTION_GAP, joined_el(&ws, host, *leaving, asking, cx)));
+        page = page.child(super::ui::gap(super::ui::SECTION_GAP, joined_el(&ws, &v.name, host, *leaving, asking, cx)));
     }
 
     // By name or email: only through a relay, so only while one is set (People, Show advanced).
@@ -885,15 +948,13 @@ mod tests {
         assert!(vcx.debug_bounds("team-members").is_some(), "the roster draws");
         assert!(vcx.debug_bounds("team-member-ana").is_some(), "Ana is listed");
         assert!(vcx.debug_bounds("team-invite").is_none(), "a member has no Invite");
-        // Contract change: Remove is in the role menu, which a member does not get.
-        assert!(vcx.debug_bounds("team-role-ana").is_none() && vcx.debug_bounds("team-role-me").is_none(), "a member has no role menu");
+        assert!(vcx.debug_bounds("team-remove-ana").is_none() && vcx.debug_bounds("team-remove-me").is_none(), "a member has no Remove");
 
         let vcx = open(format!("team/{mine}"), cx);
         // Contract change: Team's one Invite is its title row's (the name field shows only with a relay set).
         assert!(vcx.debug_bounds("team-invite").is_some(), "an owner has Invite");
-        // Contract change: Remove is in the role menu on Cy's row.
-        assert!(vcx.debug_bounds("team-role-cy").is_some(), "an owner can remove Cy");
-        assert!(vcx.debug_bounds("team-role-me").is_none(), "never offered on oneself");
+        assert!(vcx.debug_bounds("team-remove-cy").is_some(), "an owner can remove Cy");
+        assert!(vcx.debug_bounds("team-remove-me").is_none(), "never offered on oneself");
     }
 
     /// Types `who` into Invite and presses it on the admin's workspace; the page after it.
@@ -1274,8 +1335,7 @@ mod tests {
         assert!(drawn(vcx).join(" ").contains(&ws_sentence("hosted", "Ana Ruiz", "", "")));
         assert!(vcx.debug_bounds("team-leave").is_some(), "Leave");
         assert!(vcx.debug_bounds("team-invite").is_none() && vcx.debug_bounds("team-invite-go").is_none(), "no Invite");
-        // Contract change: Remove is in the role menu, which a computer that joined does not get.
-        assert!(vcx.debug_bounds("team-role-cy").is_none(), "nothing to manage on a computer that joined");
+        assert!(vcx.debug_bounds("team-remove-cy").is_none(), "nothing to manage on a computer that joined");
     }
 
     /// Settings, Members left for Team (team screens teardown, slice 3b). Its old route, from a link kept from before,
@@ -1306,8 +1366,7 @@ mod tests {
         vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(900.)));
         vcx.run_until_parked();
         assert!(vcx.debug_bounds("team-invite").is_some(), "Team opens, with its Invite");
-        // Contract change: Cy's row offers the role menu, which holds Remove.
-        assert!(vcx.debug_bounds("team-role-cy").is_some(), "it is Work's Team: Cy is listed");
+        assert!(vcx.debug_bounds("team-remove-cy").is_some(), "it is Work's Team: Cy is listed");
         assert!(vcx.debug_bounds("settings-nav").is_none(), "Team, not a Settings page");
     }
 
@@ -1407,11 +1466,9 @@ mod tests {
         }
         click(vcx, "team-person-back");
         assert!(vcx.debug_bounds("team-members").is_some() && vcx.debug_bounds("team-person").is_none(), "back to the list");
-        // The role menu on a row is its own act: Cy stays in the list, not shown on their own. Control: Cy's row opens
-        // Cy. Contract change: the menu holds Remove.
-        click(vcx, "team-role-cy");
-        assert!(vcx.debug_bounds("team-person").is_none(), "the role menu opens no one");
-        vcx.update(overlays::close_all);
+        // Remove on a row is its own act: Cy stays in the list, not shown on their own. Control: Cy's row opens Cy.
+        click(vcx, "team-remove-cy");
+        assert!(vcx.debug_bounds("team-person").is_none(), "Remove opens no one");
         click(vcx, "team-member-cy");
         assert!(vcx.debug_bounds("team-person").is_some() && drawn(vcx).iter().any(|w| w == "No runs"), "control: Cy, with no runs");
         click(vcx, "team-person-back");
@@ -1458,15 +1515,24 @@ mod tests {
         }
     }
 
+    /// On the person's data a member gets no menu. This store's own roster has no role change: Cy's role is words, the
+    /// viewer the store calls Cy drawn as Member (Team names three roles), with Remove beside it.
     #[gpui::test]
-    fn on_the_persons_data_a_member_gets_no_menu_and_the_roster_only_remove(cx: &mut TestAppContext) {
+    fn on_the_persons_data_the_roster_says_its_role_and_offers_remove_beside_it(cx: &mut TestAppContext) {
         let (mine, theirs) = two(cx);
         let vcx = open(format!("team/{theirs}"), cx);
         assert!(!drawn_sel(vcx, "team-role-ana") && !drawn_sel(vcx, "team-role-cy"), "a member gets no menu");
         let vcx = open(format!("team/{mine}"), cx);
-        click(vcx, "team-role-cy");
-        assert!(drawn_sel(vcx, "team-role-menu-remove"), "Cy, of this store's roster, can be removed");
-        assert!(!drawn_sel(vcx, "team-role-menu-admin") && !drawn_sel(vcx, "team-role-menu-member"), "and has no role to pick");
+        assert!(!drawn_sel(vcx, "team-role-cy") && drawn_sel(vcx, "team-remove-cy"), "words and Remove, no menu");
+        let words = drawn(vcx);
+        assert!(words.iter().any(|w| w == "Member") && !words.iter().any(|w| w == "Viewer"), "{words:?}");
+    }
+
+    #[test]
+    fn team_names_three_roles() {
+        for (raw, word) in [("owner", "Owner"), ("admin", "Admin"), ("member", "Member"), ("viewer", "Member"), ("technical_staff", "Member"), ("", "Member")] {
+            assert_eq!(role_word(raw), word, "{raw:?}");
+        }
     }
 
     #[gpui::test]
@@ -1486,7 +1552,16 @@ mod tests {
         assert!(toasts(vcx).is_empty(), "Cy is a member already: {:?}", toasts(vcx));
         click(vcx, "team-role-cy");
         click(vcx, "team-role-menu-admin");
-        assert_eq!(toasts(vcx), ["Sample team"]);
+        assert_eq!(did(), ["set_role sample cy admin"], "Admin, for Cy's key, and nothing else");
+        click(vcx, "team-role-cy");
+        click(vcx, "team-role-menu-remove");
+        click(vcx, "team-remove-cy-yes");
+        assert_eq!(did(), ["remove sample cy"], "Remove removes, and sets no role");
+    }
+
+    /// What the sample was asked to do since the last call.
+    fn did() -> Vec<String> {
+        SAMPLE_DID.with(|d| std::mem::take(&mut *d.borrow_mut()))
     }
 
     #[gpui::test]
@@ -1507,6 +1582,8 @@ mod tests {
         click(vcx, "team-role-cy");
         click(vcx, "team-role-menu-remove");
         assert!(drawn_sel(vcx, "team-remove-cy-yes") && drawn_sel(vcx, "team-remove-cy-cancel"), "the row asks");
+        let line = remove_words("Cy Okafor", "Harbor");
+        assert!(drawn(vcx).contains(&line), "and says what Remove does: {line:?}");
         assert!(!drawn_sel(vcx, "team-role-cy") && drawn_sel(vcx, "team-member-cy"), "Cy is still listed, asked about");
         assert!(toasts(vcx).is_empty(), "nothing done on the menu's press");
         click(vcx, "team-remove-cy-cancel");
@@ -1522,7 +1599,7 @@ mod tests {
         click(vcx, "team-role-cy");
         click(vcx, "team-role-menu-remove");
         click(vcx, "team-remove-cy-yes");
-        assert_eq!(toasts(vcx), ["Sample team"]);
+        assert_eq!(did(), ["remove sample cy"], "removed");
         assert!(!drawn_sel(vcx, "team-person"), "the yes opens no one");
     }
 
@@ -1531,8 +1608,7 @@ mod tests {
         let (mine, _) = two(cx);
         let api = cx.update(|cx| nova_data::api(cx).unwrap());
         let vcx = open(format!("team/{mine}"), cx);
-        click(vcx, "team-role-cy");
-        click(vcx, "team-role-menu-remove");
+        click(vcx, "team-remove-cy");
         let cy_in = || api.store.lock().unwrap().workspace_members(&mine).unwrap().iter().any(|m| m.member_id == "cy");
         assert!(cy_in(), "asked, not removed");
         click(vcx, "team-remove-cy-yes");
@@ -1546,10 +1622,12 @@ mod tests {
         click(vcx, "team-leave");
         assert!(toasts(vcx).is_empty(), "nothing done on the first press");
         assert!(drawn_sel(vcx, "team-leave-yes") && drawn_sel(vcx, "team-leave-cancel"), "it asks");
+        let line = leave_words("Harbor", "Ana Ruiz");
+        assert!(drawn(vcx).contains(&line), "and says what Leave does: {line:?}");
         click(vcx, "team-leave-cancel");
         assert!(drawn_sel(vcx, "team-leave") && !drawn_sel(vcx, "team-leave-yes"), "Cancel goes back");
         click(vcx, "team-leave");
         click(vcx, "team-leave-yes");
-        assert_eq!(toasts(vcx), ["Sample team"]);
+        assert_eq!(did(), ["leave sample"]);
     }
 }
