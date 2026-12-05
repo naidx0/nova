@@ -14,7 +14,7 @@ use nova_kit::typeface::{label, mono, styled, Role};
 use nova_kit::units::{sp_2, sp_5, sp_6};
 use nova_kit::{u, ActiveTheme};
 
-use super::where_::{act, consent, link_over_ssh, node_base, pairing, sel, server_line, Action, SshLink, SAMPLE_CODE};
+use super::where_::{accept_first, act, consent, link_over_ssh, node_base, pairing, sel, server_line, Action, SshLink, SAMPLE_CODE};
 
 pub(super) const SHEET: &str = "devices-add-sheet";
 pub const TITLE: &str = "Add a computer";
@@ -22,8 +22,6 @@ pub const TITLE: &str = "Add a computer";
 pub const ADDS: [(&str, &str, &str); 2] = [("devices-add-computer", "link", "Link a computer"), ("add-server", "server", "Link a server")];
 pub const JOIN_HINT: &str = "Code or sequence://join link";
 pub const SHOW_MINE: &str = "Show my code instead";
-/// What linking a computer means, in the sheet that asks for the yes.
-pub const LINK_MEANS: &str = "Linked computers can run Pilots on each other, on your plan.";
 pub const HOST_HINT: &str = "Host or alias";
 pub const LINK_SSH: &str = "Link over SSH";
 const SAMPLE_SSH_HOSTS: [&str; 2] = ["build-box", "studio"];
@@ -104,13 +102,17 @@ fn pick(server: bool, cx: &mut App) {
 /// Connect: the typed code or link previews that computer (`people::join`, 805); the sheet gives way to the preview.
 fn connect(window: &mut Window, cx: &mut App) {
     let code = field(cx).read(cx).text().trim().to_string();
-    match (code.is_empty(), nova_data::peers(cx)) {
-        (true, _) => overlays::toast(Toast::error("Type the code they sent you."), cx),
-        (_, Some(p)) => {
+    if code.is_empty() {
+        return overlays::toast(Toast::error("Type the code they sent you."), cx);
+    }
+    // The first press that links is the notice's yes ([`accept_first`]).
+    let node = nova_data::api(cx).ok_or_else(|| "Sequence is not open on your data.".to_string()).and_then(|api| accept_first(&api, cx)).and_then(|()| nova_data::peers(cx).ok_or_else(|| "Peer chats did not start.".to_string()));
+    match node {
+        Ok(p) => {
             overlays::close(window, cx);
             super::people::join(p, code, true, window, cx);
         }
-        _ => overlays::toast(Toast::error("Accept the peer chats notice first"), cx),
+        Err(e) => overlays::toast(Toast::error(e), cx),
     }
 }
 
@@ -234,39 +236,21 @@ fn manual_fallback(line: String, cx: &mut App) -> Div {
         .child(div().flex().justify_end().child(sel("devices-add-copy".into(), copy)))
 }
 
-/// Before the peer-chats notice is accepted on this computer the sheet asks for that yes and nothing else: what
-/// linking a computer means, then the notice itself, word for word (the yes is recorded against those words and turns
-/// peer chats on for the person's chats too). Accept starts linking and the sheet goes on to its two ways, with no
-/// trip back to the page.
-fn notice_card(api: Arc<nova_data::Api>, cx: &mut App) -> Div {
-    let t = cx.theme();
-    let means = label(LINK_MEANS, Role::BODY, t.text1).whitespace_normal().debug_selector(|| format!("devices-add-means:{LINK_MEANS}"));
-    let words = label(format!("Linking turns on peer chats. {}", nova_data::seq_shell::peers::RISK_NOTICE), Role::SECONDARY, t.text2).whitespace_normal();
-    let accept = Button::decision("devices-add-accept-go", "Accept", true).on_click(move |_, w, cx| {
-        act(&api, Action::Accept, cx);
-        let f = field(cx);
-        w.focus(&f.focus_handle(cx), cx);
-        w.refresh();
-    });
-    let cancel = Button::decision("devices-add-cancel", "Cancel", false).on_click(|_, w, cx| overlays::close(w, cx));
-    let foot = kcard::decision_row_named("devices-add-foot", [("devices-add-accept".to_string(), accept), ("devices-add-cancel".to_string(), cancel)]);
-    let body = dialog::body().child(means).child(sel("devices-add-notice".into(), words));
-    dialog::shell("devices-add", TITLE, None, body, div().flex_none().p(u(dialog::PAD)).child(foot), cx).debug_selector(|| "devices-add-card".into())
-}
-
 fn card(window: &mut Window, cx: &mut App) -> Div {
     let server = SERVER.with(|s| s.get());
     let api = nova_data::api(cx);
-    if let Some(api) = api.clone().filter(|api| !consent(api, cx)) {
-        return notice_card(api, cx);
-    }
+    // Until the first press that links accepts it, the peer-chats notice is one line over the two ways.
+    let notice = api.clone().filter(|api| !consent(api, cx)).map(|_| {
+        let words = label(format!("Linking turns on peer chats. {}", nova_data::seq_shell::peers::RISK_NOTICE), Role::SECONDARY, cx.theme().text2).whitespace_normal();
+        sel("devices-add-notice".into(), words)
+    });
     let tiles = ADDS.iter().enumerate().map(|(i, &(id, glyph, name))| {
         let on = server == (i == 1);
         let lead = nova_kit::icons::icon(glyph, 16., cx.theme().text1).into_any_element();
         sel(id.to_string(), choice_pill(id, Some(lead), name, on, move |_, cx| pick(i == 1, cx), window, cx)).into_any_element()
     });
     let tiles: Vec<_> = tiles.collect();
-    let mut body = dialog::body().child(div().flex().flex_wrap().gap(u(CHOICE_GAP)).children(tiles));
+    let mut body = dialog::body().children(notice).child(div().flex().flex_wrap().gap(u(CHOICE_GAP)).children(tiles));
     let cancel = Button::decision("devices-add-cancel", "Cancel", false);
     let foot = match server {
         false => {
