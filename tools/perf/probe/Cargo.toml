@@ -57,7 +57,7 @@ opt-level = 3
 lto = "fat"
 codegen-units = 1
 strip = true
-panic = "unwind"
+panic = "abort"
 
 [profile.release.package."*"]
 opt-level = "z"
