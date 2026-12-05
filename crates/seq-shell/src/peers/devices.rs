@@ -12069,6 +12069,8 @@ mod tests {
     /// the fake claude proves it), and its row says "this computer".
     #[test]
     fn no_target_means_this_computer() {
+        // Two sentences: the side thread is titled from the first alone, so the line shows which it was read from.
+        const TASK: &str = "fix the flake. Then run the tests again.";
         let dir = tempfile::tempdir().unwrap();
         let claude = sequence_core::detect::DetectedCli {
             kind: "claude".into(),
@@ -12115,7 +12117,7 @@ mod tests {
             .create_thread("Lead", "claude", None)
             .unwrap();
         let v = api
-            .session_start(lead, "claude", "fix the flake", None, Mode::Auto)
+            .session_start(lead, "claude", TASK, None, Mode::Auto)
             .expect("the session starts here");
         assert_eq!(v["runs_on"], json!("this computer"));
         let tid = v["thread_id"].as_i64().unwrap();
@@ -12144,10 +12146,12 @@ mod tests {
             .unwrap();
         assert_eq!(row.runs_on, "this computer");
         // A session the person starts has its line in the thread, as one a Pilot starts does (`note_spawned`):
-        // without it nothing in the lead says the session exists.
+        // without it nothing in the lead says the session exists. Contract change: the line carries the person's
+        // words, as a Pilot's carries its task, not the side thread's title. Read from the title, it said the
+        // first sentence or the name the thread got once made, whichever was stored first (red on a busy runner).
         assert_eq!(
             session_lines(&api, lead),
-            [(tid, "fix the flake".to_string(), "claude".to_string())]
+            [(tid, TASK.to_string(), "claude".to_string())]
         );
     }
 
