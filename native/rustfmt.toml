@@ -1,0 +1,2 @@
+# native/ is formatted by hand, and tests read its exact source: rustfmt leaves every file as it is.
+disable_all_formatting = true

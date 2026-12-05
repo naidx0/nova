@@ -36,3 +36,17 @@ fn agents_md_is_small_and_its_file_references_exist() {
         }
     }
 }
+
+/// `native/` is formatted by hand and source-reading tests read its exact text, so a `cargo fmt` there must be a no-op
+/// rather than a rule an agent has to remember.
+#[test]
+fn cargo_fmt_never_formats_native() {
+    let config = root().join("native/rustfmt.toml");
+    let text = std::fs::read_to_string(&config).unwrap_or_default();
+    assert!(
+        text.lines()
+            .any(|l| l.replace(' ', "") == "disable_all_formatting=true"),
+        "RULE native-hand-formatted: {} must say `disable_all_formatting = true`",
+        config.display()
+    );
+}
