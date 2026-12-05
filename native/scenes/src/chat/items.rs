@@ -5146,7 +5146,9 @@ fn shown_action(ix: usize, data: &nova_data::serde_json::Value, view: &gpui::Wea
     Some(nova_kit::controls::card::decision_row_named(&format!("shown-action-row-{ix}"), std::iter::once((id, button))))
 }
 
-/// Human label, Settings page slug, and page name for a setting key referenced by a `setting` Gen-UI card.
+/// Human label, Settings page slug, and page name for a setting key referenced by a `setting` Gen-UI card. The page is
+/// the one that draws the setting: a new chat's permission on Chats, the runtime limits in General's Runtime card,
+/// Internet in Security's sandbox permissions, the monthly cap per workspace, the daily one beside Usage.
 pub(crate) fn setting_meta(key: &str) -> (String, &'static str, &'static str) {
     if let Some(tool) = key.strip_prefix("tool.") {
         return (format!("Tool: {tool}"), "tools", "Tools");
@@ -5161,10 +5163,10 @@ pub(crate) fn setting_meta(key: &str) -> (String, &'static str, &'static str) {
         "language" => ("Language", "general", "General"),
         "default_pilot" => ("Default Pilot", "pilots", "Pilots"),
         "default_model" => ("Default model", "agents/models", "Providers"),
-        "sandbox" => ("Sandbox", "sandboxes", "Sandboxes"),
-        "permission" => ("Permission", "access", "Limits"),
-        "daily_spend_limit" => ("Daily spend limit", "access", "Limits"),
-        "spend_limit" => ("Monthly spend cap", "access", "Limits"),
+        "sandbox" => ("Sandbox", "sandboxes", "Devices"),
+        "permission" => ("Permission", "threads", "Chats"),
+        "daily_spend_limit" => ("Daily spend limit", "usage", "Usage"),
+        "spend_limit" => ("Monthly spend cap", "workspaces", "Workspaces"),
         "browser" => ("Browser tool", "tools", "Tools"),
         "computer" => ("Computer use", "tools", "Tools"),
         "notify_waiting" => ("Waiting notifications", "notifications", "Notifications"),
@@ -5178,9 +5180,9 @@ pub(crate) fn setting_meta(key: &str) -> (String, &'static str, &'static str) {
         "touch_id" => ("Require Touch ID", "privacy", "Privacy"),
         "crash_reports" => ("Crash reports", "privacy", "Privacy"),
         "usage_stats" => ("Usage stats", "privacy", "Privacy"),
-        "parallel_runs" => ("Parallel runs", "access", "Limits"),
-        "run_timeout" => ("Run timeout", "access", "Limits"),
-        "internet" => ("Internet access", "access", "Limits"),
+        "parallel_runs" => ("Parallel runs", "general", "General"),
+        "run_timeout" => ("Run timeout", "general", "General"),
+        "internet" => ("Internet access", "privacy", "Security"),
         "start_at_login" => ("Start at login", "general", "General"),
         "keep_awake" => ("Keep awake", "general", "General"),
         other => (other, "general", "Settings"),

@@ -329,13 +329,15 @@ impl Route {
     }
 
     /// Where an old route to a page that left Settings opens now: `SettingsPage("people…" | "team…" | "skills…")` is
-    /// that [`Route::Page`], sub-path kept. Metrics (it was unclear what it meant and how to reach
-    /// it) is part of the workspace's Usage now, so its old routes open Settings, Usage. Memory is a view of Home now,
-    /// so Settings, Memory and the old page's sub-paths open it ([`memory`]). `None` keeps the route.
+    /// that [`Route::Page`], sub-path kept, and Settings, Members (`access`) is Team. Metrics (it was unclear what it
+    /// meant and how to reach it) is part of the workspace's Usage now, so its old routes open Settings, Usage. Memory
+    /// is a view of Home now, so Settings, Memory and the old page's sub-paths open it ([`memory`]). `None` keeps the
+    /// route.
     pub fn moved(&self) -> Option<Route> {
         match self {
             Route::Page(slug) | Route::SettingsPage(slug) if slug.split('/').next() == Some(METRICS_MOVED) => Some(Route::SettingsPage("usage".into())),
             Route::SettingsPage(slug) if is_page(slug) => Some(Route::Page(slug.clone())),
+            Route::SettingsPage(slug) if slug.split('/').next() == Some(MEMBERS_MOVED) => Some(Route::Page("team".into())),
             Route::SettingsPage(slug) if slug.split('/').next() == Some(MEMORY) => Some(Route::Page(MEMORY.into())),
             Route::Page(slug) if slug.split('/').next() == Some(MEMORY) && slug.as_ref() != MEMORY => Some(Route::Page(MEMORY.into())),
             // docs/sidebar-clean-plan.md slice 4: Activity's page is gone (a mention lights its own chat; Needs you is
@@ -365,6 +367,10 @@ pub fn under_home(route: &Route) -> bool {
 
 /// The old Metrics page's slug: its routes open Settings, Usage ([`Route::moved`]).
 pub const METRICS_MOVED: &str = "metrics";
+
+/// The old Settings, Members page's slug: Team holds a workspace's people now, so its routes open Team
+/// ([`Route::moved`]).
+pub const MEMBERS_MOVED: &str = "access";
 
 /// Whether `slug` (a Settings slug or sub-path) names one of [`PAGES`].
 pub fn is_page(slug: &str) -> bool {

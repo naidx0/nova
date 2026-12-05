@@ -2228,7 +2228,7 @@ mod tests {
         let (rail0, pane0) = tops(cx);
         cx.update(|_, cx| {
             nova.update(cx, |v, cx| {
-                v.route = Route::SettingsPage("access".into());
+                v.route = Route::SettingsPage("privacy".into());
                 cx.notify();
             })
         });
@@ -2280,7 +2280,7 @@ mod tests {
             cx.run_until_parked();
         };
         go(cx, Route::SettingsPage("account".into()));
-        go(cx, Route::SettingsPage("access".into()));
+        go(cx, Route::SettingsPage("privacy".into()));
         let x = cx.debug_bounds("settings-close").expect("the X in the header");
         cx.simulate_click(x.center(), gpui::Modifiers::none());
         cx.run_until_parked();

@@ -481,12 +481,18 @@ fn do_remove(ws: &str, id: &str, key: Option<&str>, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// The workspace to show: the slug's, else the current one, else the first the person has.
+/// The workspace to show: the slug's, else the one the sidebar shows (`current_id`: the kept one, else the first that
+/// is not Personal), else the first the person has. Taking the first of the list showed Personal's Team beside a team
+/// workspace's sidebar when the pick was kept only in the store.
 pub(super) fn workspace_id(arg: &str, cx: &mut App) -> Option<String> {
+    use crate::pages::foundations::workspace;
     if !arg.is_empty() {
         return Some(arg.to_string());
     }
-    crate::pages::foundations::workspace::current(cx).map(|s| s.to_string()).or_else(|| ui(cx).workspaces().first().map(|w| w.id.to_string()))
+    nova_data::api(cx)
+        .and_then(|api| workspace::current_id(&api))
+        .or_else(|| workspace::current(cx).map(|s| s.to_string()))
+        .or_else(|| ui(cx).workspaces().first().map(|w| w.id.to_string()))
 }
 
 pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
@@ -1042,5 +1048,37 @@ mod tests {
         assert!(vcx.debug_bounds("team-leave").is_some(), "Leave");
         assert!(vcx.debug_bounds("team-invite").is_none() && vcx.debug_bounds("team-invite-go").is_none(), "no Invite");
         assert!(vcx.debug_bounds("team-remove-cy").is_none(), "nothing to manage on a computer that joined");
+    }
+
+    /// Settings, Members left for Team (team screens teardown, slice 3b). Its old route, from a link kept from before,
+    /// opens Team of the workspace the window is in, not the first by name: with Personal, Alpha and Work, and Work
+    /// current, it is Work's (its member Cy is listed), as Team, not a Settings page.
+    #[gpui::test]
+    fn the_old_members_route_opens_the_current_workspaces_team(cx: &mut TestAppContext) {
+        use nova_data::sequence_core::members::{Loopback, Role};
+        cx.executor().allow_parking();
+        let booted = nova_data::testing::boot_temp("team-old-members-route");
+        let api = booted.api.clone();
+        let work = {
+            let s = api.store.lock().unwrap();
+            s.create_workspace("Alpha", "me").unwrap();
+            let work = s.create_workspace("Work", "me").unwrap().id;
+            let inv = s.workspace_invite(&Loopback::default(), &work, "me", "cy", Role::Member).unwrap();
+            s.accept_invite(&Loopback::default(), &inv.code, "cy", "Cy", &[]).unwrap();
+            work
+        };
+        crate::pages::foundations::workspace::keep_current(&api, &work).unwrap();
+        let names: Vec<_> = api.workspaces_list(None).unwrap().into_iter().map(|w| (w.name, w.personal)).collect();
+        assert!(names.len() == 3 && names[0].0 != "Work", "the specimen lists Work after another: {names:?}");
+        cx.update(|cx| {
+            nova_kit::theme::init(cx);
+            nova_data::install(booted, cx);
+        });
+        let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::SettingsPage("access".into()), nova_shell::Chrome::Mac));
+        vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(900.)));
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("team-invite").is_some(), "Team opens, with its Invite");
+        assert!(vcx.debug_bounds("team-remove-cy").is_some(), "it is Work's Team: Cy is listed");
+        assert!(vcx.debug_bounds("settings-nav").is_none(), "Team, not a Settings page");
     }
 }

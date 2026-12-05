@@ -1,7 +1,8 @@
 //! Every search field in the app is a field a person types in, and its words narrow the list under it. Seven of them
 //! were a drawn box that took no keys (the kit's `text_input`): Docs, Shortcuts, Tools, Memory, Members, Skills, and
 //! "Add a model" under Agents, Models. The Docs and Skills fields are driven beside their own pages' tests; the rest
-//! are driven here, on the sample data, through the window.
+//! are driven here, on the sample data, through the window. Members' field left with its page (Team lists a
+//! workspace's few people with no search).
 
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use nova_scenes::Nova;
@@ -47,17 +48,6 @@ fn the_shortcuts_search_finds_a_whole_group_by_its_name(cx: &mut TestAppContext)
     // General 0 to 3, Navigation 4 to 7.
     assert!(drawn(&mut vcx, "shortcut-4") && drawn(&mut vcx, "shortcut-7"), "the Navigation group's rows");
     assert!(!drawn(&mut vcx, "shortcut-3"), "and no other group's");
-}
-
-#[gpui::test]
-fn the_members_search_narrows_the_list(cx: &mut TestAppContext) {
-    let (_nova, mut vcx) = open(cx, "access");
-    assert!(drawn(&mut vcx, "member-role-0"), "the members before a word is typed");
-    type_in(&mut vcx, "search-members", "owner");
-    assert!(drawn(&mut vcx, "member-role-0"), "the owner answers to their role");
-    assert!(!drawn(&mut vcx, "member-role-1"), "and only the owner");
-    type_in(&mut vcx, "search-members", " zzz");
-    assert!(!drawn(&mut vcx, "member-role-0") && drawn(&mut vcx, "members-none"), "no match, and the list says so");
 }
 
 #[gpui::test]

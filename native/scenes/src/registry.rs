@@ -2386,15 +2386,6 @@ pub const SCENES: &[Scene] = &[
         variants: ALL_FOUR,
     },
     Scene {
-        id: "603",
-        name: "settings-access",
-        route: || Route::SettingsPage("access".into()),
-        width: WINDOW_W,
-        height: 1064.0,
-        flags: SceneFlags { link_card: false },
-        variants: MAC_LIGHT_DARK,
-    },
-    Scene {
         id: "604",
         name: "settings-workspaces",
         route: || Route::SettingsPage("workspaces".into()),

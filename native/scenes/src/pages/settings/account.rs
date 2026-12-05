@@ -1,9 +1,9 @@
-//! 602 Profile (your name and avatar), 603 Access (members, devices, pairing)
-//! and 626 Import (history and a file drop).
+//! 602 Profile (your name and avatar) and 626 Import (history and a file drop). Members (603) left Settings for
+//! Team.
 
 use gpui::prelude::FluentBuilder;
 use gpui::{div, AnyElement, App, AppContext, Div, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window};
-use nova_kit::controls::{avatar, search_input, search_matches, search_query, Button, Segmented, StatusMark};
+use nova_kit::controls::{avatar, Button};
 use nova_kit::icons::icon;
 use nova_kit::typeface::{label, Role};
 use nova_kit::{u, ActiveTheme};
@@ -1130,116 +1130,6 @@ fn import_drop(cx: &mut App) -> Div {
     )
 }
 
-/// The workspace's members: the sample's, or the person and the people in their first workspace.
-pub(super) fn members(cx: &mut App) -> Vec<data::Member> {
-    let Some(r) = ui(cx).real.as_ref() else { return data::members() };
-    let others = r.lists.members.clone();
-    let mut out: Vec<data::Member> = data::members().into_iter().take(1).collect();
-    for (name, role) in others {
-        let initials: String = name.split_whitespace().filter_map(|p| p.chars().next()).take(2).collect::<String>().to_uppercase();
-        let role = if role.as_ref() == "Admin" { "Admin" } else { "Member" };
-        let fill = nova_kit::marks::palette::swatch((nova_kit::marks::palette::hash(&name) % 10) as usize).fill;
-        out.push(data::Member { email: "".into(), initials: initials.into(), fill, name, role });
-    }
-    out
-}
-
-
-/// The devices card on Access (603): the icon centres on Members' 24 avatar column (14..38) and the
-/// name starts at its 48, so the two cards read as one list; every presence dot names its state.
-pub fn devices_rows(card: Div, cx: &mut App) -> Div {
-    let list = ui(cx).devices();
-    let n = list.len();
-    let mut card = card;
-    for (i, d) in list.into_iter().enumerate() {
-        let status = if d.online { StatusMark::ok(format!("device-{i}-status"), "Online") } else { StatusMark::neutral(format!("device-{i}-status"), "Offline") };
-        card = card.child(
-            row(ElementId::Name(format!("device-{i}").into()), d.name).flush()
-                .lead(brand(d.kind, 16., cx), 18., 48.)
-                .role(Role::BODY)
-                .detail_at(super::ui::DETAIL_X, d.line)
-                .right(status)
-                // A device is managed on Settings > Devices: the row goes there (no menu of its own here).
-                .on_click(go("devices"))
-                .last(i + 1 == n),
-        );
-    }
-    card
-}
-
-/// Invite opens the Team page of the workspace the window is in (the sidebar's), whose Invite is the one there is: it says
-/// whether the invite was sent. A join link made here is known to no other computer, so Members makes none.
-fn invite(_: &gpui::ClickEvent, w: &mut Window, cx: &mut App) {
-    let Some(r) = ui(cx).real.as_ref() else { return super::navigate(nova_shell::Route::Page("team".into()), w, cx) };
-    let api = r.api.clone();
-    let ws = crate::pages::foundations::workspace::current_id(&api);
-    let Some(ws) = ws else { return nova_kit::overlays::toast(nova_kit::overlays::Toast::error("Make a workspace first".to_string()), cx) };
-    // Personal is never shared (the core refuses it): say so, and offer what brings a person in, Add friend.
-    if api.store.lock().ok().and_then(|s| s.workspace(&ws).ok().flatten()).is_some_and(|w| w.personal) {
-        let toast = nova_kit::overlays::Toast::info(PERSONAL_INVITE).action(super::people::ADD_FRIEND, Some("plus"), super::people::add_friend);
-        return nova_kit::overlays::toast(toast, cx);
-    }
-    super::navigate(nova_shell::Route::Page(format!("team/{ws}").into()), w, cx);
-}
-
-/// Invite on Personal: why nobody joins it, and what to do instead (its toast's action is Add friend).
-pub const PERSONAL_INVITE: &str = "Personal is only yours, so add a friend to message them or bring them into a chat.";
-
-/// The Members search field's key.
-pub const MEMBER_SEARCH: &str = "members";
-
-pub fn access(window: &mut Window, cx: &mut App) -> Div {
-    let t = cx.theme().clone();
-    let filter = ui(cx).members;
-    let invite = div().debug_selector(|| "invite".into()).child(Button::setting("invite", "Invite", nova_kit::controls::ButtonKind::Secondary).icon("plus").on_click(invite));
-    let all = members(cx);
-    let count = all.len();
-    let filters = Segmented::filter("members-filter", ["All", "Admins"], filter)
-        .on_change(|i, w, cx| update(w, cx, |s| s.members = i));
-    // The page's title says Members and carries Invite (603). The people are the
-    // same group card as Devices under it, and its first line says the count once, where the faces start.
-    let mut members = open_section("People", None, cx)
-        .child(
-            row("members-summary", if count == 1 { "Just you".to_string() } else { format!("{count} members") }).flush()
-                .title_color(t.text2)
-                .right(filters),
-        )
-        .child(div().px(u(super::ui::ROW_PAD)).pb(u(8.)).child(search_input(MEMBER_SEARCH, "Search members", cx).h(u(33.))));
-    // The search words narrow the list by a member's name, email or role.
-    let q = search_query(MEMBER_SEARCH, cx);
-    let shown: Vec<data::Member> = all
-        .into_iter()
-        .filter(|m| filter != 1 || m.role == "Owner" || m.role == "Admin")
-        .filter(|m| search_matches(&q, &[m.name.as_ref(), m.email.as_ref(), m.role]))
-        .collect();
-    let n = shown.len();
-    // One role column, as wide as its longest word.
-    let role_w = super::ui::text_w("Member", Role::SECONDARY, window) + 34.0;
-    for (i, m) in shown.into_iter().enumerate() {
-        // A role is words, not a select: the core has no call that changes one (a person is removed and invited again
-        // with the other role), and a select that writes nothing would say otherwise.
-        let right: AnyElement = div().debug_selector(move || format!("member-role-{i}")).w(u(role_w)).pl(u(10.)).flex().items_center().child(meta(m.role, cx)).into_any_element();
-        members = members.child(
-            row(ElementId::Name(format!("member-{i}").into()), m.name).flush()
-                .lead(avatar(m.initials, 24., m.fill), 0., 34.)
-                .role(Role::BODY)
-                .col(super::ui::DETAIL_X, meta(m.email, cx))
-                .right(right)
-                .height(40.)
-                .last(i + 1 == n),
-        );
-    }
-    // An empty filter is empty; only a search that found nobody says so (minimal friction).
-    if n == 0 && !q.is_empty() {
-        members = members.child(div().debug_selector(|| "members-none".into()).child(row("members-none", "No members match").flush().title_color(t.text3).last(true)));
-    }
-    let add_device = div()
-        .debug_selector(|| "add-device".into())
-        .child(Button::setting("add-device", "Add a device", nova_kit::controls::ButtonKind::Secondary).icon("plus").on_click(go("devices")));
-    let devices = devices_rows(open_section("Devices", Some(add_device.into_any_element()), cx), cx);
-    column("Members", Some(invite.into_any_element()), cx).child(super::ui::lead(members)).child(gap(super::ui::CARD_GAP, devices))
-}
-
 /// The signed-out row's second line: what signing in adds, with no hedge in front (orchestrator, Nov 23: cut "Optional.").
 pub const SIGN_IN_NOTE: &str = "Sign in to add your other computers without pairing codes";
 /// The server step's line: what the server is and what signing in to it does, so the person
@@ -1255,76 +1145,6 @@ mod tests {
     fn the_sign_in_line_is_what_it_adds() {
         assert!(!SIGN_IN_NOTE.starts_with("Optional"), "{SIGN_IN_NOTE}");
         assert!(SIGN_IN_NOTE.starts_with("Sign in to"), "{SIGN_IN_NOTE}");
-    }
-
-    /// Invite on Personal says in one sentence why and what works instead; nothing has invite links any more, so it
-    /// names none.
-    #[test]
-    fn the_personal_invite_line_is_one_sentence_with_no_link() {
-        assert!(!PERSONAL_INVITE.to_lowercase().contains("link"), "{PERSONAL_INVITE}");
-        assert!(PERSONAL_INVITE.ends_with('.') && !PERSONAL_INVITE.trim_end_matches('.').contains(". "), "one sentence: {PERSONAL_INVITE}");
-    }
-
-    /// Members > Invite on a person's data with Personal alone toasted the core's refusal as
-    /// JSON (`{"code":"not_allowed","detail":"Personal cannot be shared"}`): Invite took the first workspace, which is
-    /// Personal, and Personal is never shared. Now Invite says why in a sentence and offers the way that works, Add
-    /// friend; the core is not asked, so no link is made.
-    #[gpui::test]
-    fn invite_on_personal_says_why_and_offers_add_friend(cx: &mut gpui::TestAppContext) {
-        cx.executor().allow_parking();
-        let booted = nova_data::testing::boot_temp("access-invite-personal");
-        let api = booted.api.clone();
-        cx.update(|cx| {
-            nova_kit::theme::init(cx);
-            nova_data::install(booted, cx);
-        });
-        let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::SettingsPage("access".into()), nova_shell::Chrome::Mac));
-        vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(900.)));
-        vcx.run_until_parked();
-        let ws = api.workspaces_list(None).unwrap();
-        assert!(ws.len() == 1 && ws[0].personal, "the specimen is Personal alone: {:?}", ws.iter().map(|w| &w.name).collect::<Vec<_>>());
-        let at = vcx.debug_bounds("invite").expect("Members carries Invite");
-        vcx.simulate_click(at.center(), gpui::Modifiers::none());
-        vcx.run_until_parked();
-        let toasts = vcx.update(|_, cx| nova_kit::overlays::layer(cx).read(cx).toast_texts());
-        assert_eq!(toasts.iter().map(|t| t.to_string()).collect::<Vec<_>>(), [PERSONAL_INVITE.to_string()]);
-        assert!(vcx.debug_bounds("toast-1-action").is_some(), "the toast offers Add friend");
-    }
-
-    /// Invite opens the Team page of the workspace the window is in, not the first by name: with Personal, Alpha and
-    /// Work, and Work current, it is Work's (its member Cy is listed), and Personal's toast does not show.
-    #[gpui::test]
-    fn invite_opens_the_current_workspaces_team(cx: &mut gpui::TestAppContext) {
-        use nova_data::sequence_core::members::{Loopback, Role};
-        cx.executor().allow_parking();
-        let booted = nova_data::testing::boot_temp("access-invite-current");
-        let api = booted.api.clone();
-        let work = {
-            let s = api.store.lock().unwrap();
-            s.create_workspace("Alpha", "me").unwrap();
-            let work = s.create_workspace("Work", "me").unwrap().id;
-            let inv = s.workspace_invite(&Loopback::default(), &work, "me", "cy", Role::Member).unwrap();
-            s.accept_invite(&Loopback::default(), &inv.code, "cy", "Cy", &[]).unwrap();
-            work
-        };
-        crate::pages::foundations::workspace::keep_current(&api, &work).unwrap();
-        let names: Vec<_> = api.workspaces_list(None).unwrap().into_iter().map(|w| (w.name, w.personal)).collect();
-        assert!(names.len() == 3 && names[0].0 != "Work", "the specimen lists Work after another: {names:?}");
-        cx.update(|cx| {
-            nova_kit::theme::init(cx);
-            nova_data::install(booted, cx);
-        });
-        let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::SettingsPage("access".into()), nova_shell::Chrome::Mac));
-        vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(900.)));
-        vcx.run_until_parked();
-        let at = vcx.debug_bounds("invite").expect("Members carries Invite");
-        vcx.simulate_click(at.center(), gpui::Modifiers::none());
-        vcx.run_until_parked();
-        let toasts = vcx.update(|_, cx| nova_kit::overlays::layer(cx).read(cx).toast_texts());
-        assert!(toasts.is_empty(), "{toasts:?}");
-        // Contract change: Team's one Invite is its title row's (the name field shows only with a relay set).
-        assert!(vcx.debug_bounds("team-invite").is_some(), "Team's Invite opens");
-        assert!(vcx.debug_bounds("team-remove-cy").is_some(), "it is Work's Team: Cy is listed");
     }
 
     fn open(cx: &mut gpui::TestAppContext) -> &mut gpui::VisualTestContext {
