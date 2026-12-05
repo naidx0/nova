@@ -428,13 +428,18 @@ pub(super) fn gist_id_ok(id: &str) -> bool {
 /// holds (a removal among it).
 pub const UNREADABLE: &str = "GitHub handed back a device list Nova could not read.";
 
-/// Reads the account's list: its secret gist holding [`GIST_FILE`], or an empty list when there is none yet; one that
-/// is there but does not read is [`UNREADABLE`].
-pub fn fetch(api: &dyn GhApi, token: &str) -> Result<Remote, String> {
+/// The account's lists, its secret gists holding [`GIST_FILE`], as GitHub lists them (the newest first): the first is
+/// the one every computer reads, as every version of the app has.
+fn lists(api: &dyn GhApi, token: &str) -> Result<Vec<Gist>, String> {
     let gists: Vec<Gist> = ok_json(api.call("GET", "/gists?per_page=100", token, None))?;
-    let Some(found) =
-        (gists.iter()).find(|g| !g.public && gist_id_ok(&g.id) && g.files.contains_key(GIST_FILE))
-    else {
+    let list = |g: &Gist| !g.public && gist_id_ok(&g.id) && g.files.contains_key(GIST_FILE);
+    Ok(gists.into_iter().filter(list).collect())
+}
+
+/// Reads the account's list: its secret gist holding [`GIST_FILE`] ([`lists`]), or an empty list when there is none
+/// yet; one that is there but does not read is [`UNREADABLE`].
+pub fn fetch(api: &dyn GhApi, token: &str) -> Result<Remote, String> {
+    let Some(found) = lists(api, token)?.into_iter().next() else {
         return Ok(Remote::default());
     };
     let path = format!("/gists/{}", found.id);
@@ -445,13 +450,14 @@ pub fn fetch(api: &dyn GhApi, token: &str) -> Result<Remote, String> {
         .ok_or(UNREADABLE)?
         .clean();
     Ok(Remote {
-        gist: Some(found.id.clone()),
+        gist: Some(found.id),
         board,
     })
 }
 
-/// Writes the list back: into its gist, or a new secret gist the first time.
-pub fn store(api: &dyn GhApi, token: &str, remote: &mut Remote) -> Result<(), String> {
+/// Writes the list back: into its gist, or a new secret gist the first time. `false` when another computer made a list
+/// at the same time and its list is the one read: the gist made here is taken back, and `remote` names that list.
+pub fn store(api: &dyn GhApi, token: &str, remote: &mut Remote) -> Result<bool, String> {
     let content = serde_json::to_string_pretty(&remote.board).map_err(|e| e.to_string())?;
     let files = json!({ GIST_FILE: { "content": content } });
     match &remote.gist {
@@ -465,10 +471,19 @@ pub fn store(api: &dyn GhApi, token: &str, remote: &mut Remote) -> Result<(), St
             if !gist_id_ok(&made.id) {
                 return Err("GitHub answered something Nova could not read.".into());
             }
+            // Two computers that found no list each made one. Only one that sees its own listed after another's takes
+            // its own back, so of two that see both, one keeps its list; one that sees neither keeps it until the next
+            // read finds the first.
+            let ids: Vec<String> = lists(api, token)?.into_iter().map(|g| g.id).collect();
+            if ids.iter().skip(1).any(|id| *id == made.id) {
+                let _ = api.call("DELETE", &format!("/gists/{}", made.id), token, None);
+                remote.gist = ids.into_iter().next();
+                return Ok(false);
+            }
             remote.gist = Some(made.id);
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 /// The person removed `key` (here, or on another of their computers: the circle carries the removal to every member and
@@ -1328,7 +1343,8 @@ impl Looper {
         // lacks what another computer wrote since (a removal). A change on it waits for a read, next pass.
         self.linker.reread |= changed && !fresh;
         if let Some(token) = token.as_ref().filter(|_| changed) {
-            store(gh, token, &mut remote).ok()?;
+            // Another computer's list is the one read: this round's lines are not on it, so read it at once.
+            self.linker.reread |= !store(gh, token, &mut remote).ok()?;
         }
         self.busy = self.linker.redeem.is_some()
             || self.linker.reread
