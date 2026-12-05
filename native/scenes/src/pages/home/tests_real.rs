@@ -3591,6 +3591,7 @@ fn a_workspace_invite_answered_on_home_reaches_the_core(cx: &mut TestAppContext)
     assert_eq!(other, "This app cannot do maybe yet.");
     assert!(cx.update(|cx| real::perform(&b, "ws:w1", "decline", cx)).is_err(), "no such invite here");
     assert_eq!(starts.load(Ordering::SeqCst), 0, "Decline starts nothing");
-    assert!(cx.update(|cx| real::perform(&b, "ws:w1", "join", cx)).is_err(), "no such invite here");
+    let join = cx.update(|cx| real::perform(&b, "ws:w1", "join", cx)).err();
+    assert_eq!(join.as_deref(), Some(crate::pages::settings::people::WS_GONE), "no such invite here, said plainly");
     assert_eq!(starts.load(Ordering::SeqCst), 1, "Join is the yes to peer chats, so they start");
 }
