@@ -57,7 +57,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/applink.rs` | in-app addresses a generated card may point at (`sequence://settings/<page>`, `sequence://setting/<key>`): parsed and checked, opened only when the person presses one |
 | `crates/core/src/approval.rs` | permission modes (Ask, Auto, Skip), the approval hub and the shell reader that judges commands; its folder `approval/` holds the parts split out of it |
 | `crates/core/src/artifacts.rs` | artifacts agents produce (file writes, HTML): versions per key and line diffs |
-| `crates/core/src/asks.rs` | a form card: its fields (pick, picks, text, toggle; no secret field) and the person's answers, checked before either is stored |
+| `crates/core/src/asks.rs` | a form card: its fields (pick, picks, text, toggle; no secret field) and the person's answers, checked before either is stored; the approval question a card shows (`ApprovalRequest`, `label_for`) and the paths an edit names |
 | `crates/core/src/brain/` | the personal brain: Claude Code transcripts and memory files imported into brain.db with author tags and redaction, and the rule-based `query_user_brain` answer |
 | `crates/core/src/brand.rs` | the product name in one place, with a test that every copy of it agrees |
 | `crates/core/src/canvas.rs` | the Canvas: one surface per project holding notes, files, images, apps and artifacts in the person's order |
@@ -99,6 +99,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/inbox.rs` | durable inbox for handoffs between the agents of one chat |
 | `crates/core/src/ipc.rs` | local IPC between seqd mcp and the process that owns the harness (Unix socket, or TCP plus token on Windows) |
 | `crates/core/src/legacy.rs` | the pre-rename names accepted for one grace release: old command names, JSON keys and scope prefixes mapped to their pilot forms |
+| `crates/core/src/lex.rs` | the shell reader: splits a command line into words and pipeline parts (POSIX and PowerShell) and names the program each part runs |
 | `crates/core/src/library.rs` | a Pilot's Library: the docs it wrote and the links it shared, newest first, a link to a listed doc once |
 | `crates/core/src/limits.rs` | what a run may do and when it may start: the spend cap, guardrails, runtime settings and the one check at every run start |
 | `crates/core/src/location.rs` | where a session runs: local, or cloud (planned, refused with coming_soon) |
@@ -125,7 +126,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/project_look.rs` | a project's look: a glyph or two letters on a colour, picked or derived from the name |
 | `crates/core/src/project_policy.rs` | a folder's own run policy: the highest-mode ceiling every run in the folder keeps to and the calls it always asks before, under the workspace's admin policy |
 | `crates/core/src/projectfiles.rs` | the project's AGENTS.md and CLAUDE.md files for the Rules page; fixed names only |
-| `crates/core/src/proof.rs` | proof records for the Trace page: claims, verdicts, redaction |
+| `crates/core/src/proof.rs` | proof records for the Trace page: claims, verdicts, redaction; whether a command is the project's own test or build (`is_project_check`) |
 | `crates/core/src/proofdb.rs` | the proof store: one row per finished tool step with the output's SHA-256 and a scrubbed, capped copy |
 | `crates/core/src/providers.rs` | provider registry: PATH names, ACP and sign-in argv, models, effort levels and flags per agent CLI, read from providers.json |
 | `crates/core/src/recall.rs` | what a turn is told from memory: pinned, ranked and recent notes within a 4 KB budget |
@@ -141,6 +142,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/sandboxes.rs` | where work runs: this computer, linked devices, sandboxes the person added and those a pilot names; add, set, remove and setup |
 | `crates/core/src/scheduler.rs` | durable scheduling policy for unattended runs (trigger shapes, latest occurrence) |
 | `crates/core/src/search.rs` | one FTS5 search over messages (joined as a person reads them), docs, files, tickets and memory notes, exact for errors, paths and numbers |
+| `crates/core/src/secret_paths.rs` | the secret locations (`SECRETS`: keys, CLI sign-ins, account homes) and `secret_path`, which says whether a path is one |
 | `crates/core/src/sessions.rs` | a thread's coding sessions as rows and a prompt to one by id (J1): the side threads' status words (the last turn's exit decides done/failed/stopped), worktree diffstat, PR, latest line, where they run; a working session's prompt queues with who asked, an idle one's is its next turn |
 | `crates/core/src/settings.rs` | app settings with Main inheritance: one JSON document per workspace, Main holding the global defaults |
 | `crates/core/src/settingsapi.rs` | the settings, search and notifications back ends as JSON commands (`seqd settings`) |
