@@ -11478,6 +11478,83 @@ mod tests {
         );
     }
 
+    /// The side thread of a run on a linked computer names the model this computer sent (Settings' "sonnet"), the
+    /// model its header shows, and once the run reports another model (a computer that ran its own), that one. Control:
+    /// a report of the sent model by its full id keeps the sent one.
+    #[test]
+    fn a_linked_runs_side_thread_names_the_model_sent_then_the_one_it_reports() {
+        let net = MemNetwork::new();
+        let Pair {
+            mut home,
+            laptop,
+            mut now,
+            dir,
+            ..
+        } = paired_on_the_real_clock(&net, Some(Mode::Ask));
+        let hk = home.key().to_hex();
+        let (api, _heard) = session_app(laptop, dir.path(), vec![]);
+        let lead = session_lead(&api, &hk, "Home PC");
+        let set = json!({ "default_model": { "provider": "claude", "model": "sonnet" } });
+        api.store
+            .lock()
+            .unwrap()
+            .app_settings_set(None, &set)
+            .unwrap();
+        let v = api
+            .session_start(lead, "claude", "check the release", Some(&hk), Mode::Auto)
+            .unwrap();
+        let tid = v["thread_id"].as_i64().unwrap();
+        let mut reached = None;
+        for _ in 0..500 {
+            if let Some(r) = pump_pair(&api, &mut home, &mut now).into_iter().next() {
+                reached = Some(r);
+                break;
+            }
+        }
+        let r = reached.expect("the session's turn never reached the linked computer");
+        assert_eq!(r.prompt.settings.model.as_deref(), Some("sonnet"));
+        let shown = || {
+            let s = api.store.lock().unwrap();
+            (
+                sequence_core::team::asked_of(&s, tid).0,
+                sequence_core::team::model_of(&s, tid),
+            )
+        };
+        let claude = sequence_core::providers::registry()
+            .provider("claude")
+            .unwrap();
+        let sent = (
+            Some("sonnet".to_string()),
+            Some(claude.model_label("sonnet")),
+        );
+        assert_eq!(
+            shown(),
+            sent,
+            "the model sent, before the run says anything"
+        );
+        let mut report = |model: &str, now: &mut i64| {
+            let session = AgentEvent::Session {
+                session_id: "s1".into(),
+                model: model.into(),
+            };
+            home.run_event(&r.chat_id, &r.run, session, *now);
+            for _ in 0..20 {
+                pump_pair(&api, &mut home, now);
+            }
+        };
+        report("claude-sonnet-5-5", &mut now);
+        assert_eq!(shown(), sent, "the sent model by its full id");
+        report("claude-opus-5-5", &mut now);
+        assert_eq!(
+            shown(),
+            (
+                Some("claude-opus-5-5".to_string()),
+                Some(claude.model_label("claude-opus-5-5"))
+            ),
+            "the model the run reports"
+        );
+    }
+
     /// J7: a target that is not one of the person's linked devices is refused in two parts — the live
     /// link check and the computer's own Pilot row — and makes no thread here: an unknown key, a
     /// teammate's computer (its device row is here, its link is not) and a linked computer whose Pilot
