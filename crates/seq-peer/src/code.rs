@@ -332,6 +332,21 @@ pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
 mod tests {
     use super::*;
 
+    /// O reads back as 0 (I and L as 1), so only U is outside the alphabet; the refusal says so.
+    #[test]
+    fn only_u_is_refused_and_the_refusal_says_so() {
+        let real = Code::parse("8000-EJRE-TAB5-M708").unwrap();
+        assert_eq!(Code::parse("8OOO-EJRE-TAB5-M7O8"), Ok(real));
+        assert_eq!(
+            Code::parse("U000-EJRE-TAB5-M708"),
+            Err(CodeError::Character)
+        );
+        assert_eq!(
+            CodeError::Character.to_string(),
+            "a code has only letters and digits, and no U"
+        );
+    }
+
     fn sample() -> Code {
         Code::from_parts(CodeKind::Invitation, 3, 0x1_2345_6789_abcd_ef01)
     }
