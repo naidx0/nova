@@ -110,3 +110,39 @@ test("every script beside the skill and every pull request shot script waits bef
   const bad = files.flatMap((f) => vn.unsettledShots(fs.readFileSync(path.join(root, f), "utf8"), f).map((b) => b.why));
   assert.deepEqual(bad, []);
 });
+
+test("a paired run's second computer has its own made-up name", () => {
+  assert.notEqual(vn.SECOND_NAME, vn.DEVICE_NAME);
+  assert.ok(!vn.realNames().includes(vn.SECOND_NAME));
+});
+
+test("a paired run counts only loopback as this machine", () => {
+  for (const here of ["127.0.0.1:443", "127.8.9.10", "[::1]:52011", "::1", "localhost:80"]) assert.ok(vn.loopback(here), here);
+  for (const far of ["10.0.0.5:443", "192.168.1.20:53", "[2001:db8::1]:443", "relay.example.com:443", "127.0.0.1.example.com:443", "*:7842"]) {
+    assert.ok(!vn.loopback(far), far);
+  }
+});
+
+test("a paired run's helper that listened keeps running past its start timeout", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vn-helper-"));
+  const up = "console.log('listening http://127.0.0.1:9'); setInterval(() => {}, 1000)";
+  const { child, url } = await vn.helper(process.execPath, ["-e", up], path.join(dir, "h.log"), false, 200);
+  try {
+    assert.equal(url, "http://127.0.0.1:9");
+    await new Promise((r) => setTimeout(r, 600));
+    assert.equal(child.exitCode, null, "the fake GitHub and the relay must outlive their start timeout");
+    assert.equal(child.signalCode, null, "nothing stopped it");
+  } finally {
+    child.kill();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("control: a paired run's helper that never listens is stopped at its timeout", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vn-helper-"));
+  try {
+    await assert.rejects(vn.helper(process.execPath, ["-e", "setInterval(() => {}, 1000)"], path.join(dir, "h.log"), false, 200), /did not listen in 0.2 s/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

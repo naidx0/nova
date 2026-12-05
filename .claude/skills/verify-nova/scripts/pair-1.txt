@@ -1,0 +1,26 @@
+# A paired run's first computer (`verify-nova.mjs pair pair-1.txt pair-2.txt`, features/computers.md): both computers
+# sign in to one fake GitHub account and link through the run's relay on this machine; this one then starts a thread
+# that the second one shows. The account's first round is 30 s after the sign-in, so the waits are long.
+theme light
+relays $RELAY
+github fake_ana
+wait 5000
+folder Studio
+open settings:devices
+wait 45000
+wait device-1-account
+wait 1000
+shot 01-linked-light
+theme dark
+wait 500
+shot 02-linked-dark
+theme light
+pilot Ada
+coding ada Fix the header on small screens
+wait 1000
+shot 03-thread-light
+theme dark
+wait 500
+shot 04-thread-dark
+wait 60000
+quit

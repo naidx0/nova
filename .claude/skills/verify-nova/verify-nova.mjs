@@ -10,6 +10,8 @@
 //   node .claude/skills/verify-nova/verify-nova.mjs cleanup <run>         stops what the run started, removes its world, keeps evidence
 //   node .claude/skills/verify-nova/verify-nova.mjs run <script.txt> [launch options] [--timeout <s>]   all of the above in order
 //   node .claude/skills/verify-nova/verify-nova.mjs list                  this checkout's runs and their state
+//   node .claude/skills/verify-nova/verify-nova.mjs pair <a.txt> <b.txt> [launch options] [--timeout <s>]
+//                                                         two computers linked by one fake GitHub account, offline
 //
 // Every run lives in <root>/<run>/: world/ (profile, data, home, fake CLIs; removed by cleanup) and evidence/ (kept).
 // <root> is $VERIFY_NOVA_ROOT, else target/verify-nova in this checkout. Exit 0 ok, 1 a check or step failed,
@@ -27,6 +29,8 @@ const REPO = path.resolve(HERE, "..", "..", "..");
 const ROOT = path.resolve(process.env.VERIFY_NOVA_ROOT || path.join(REPO, "target", "verify-nova"));
 const APP = path.join(REPO, "native", "target", "debug", `sequence${EXE}`);
 const SEQD = path.join(REPO, "native", "target", "debug", `seqd${EXE}`);
+// A paired run's relay on this machine, with a root made for the run (crates/seq-peer/examples/local_relay).
+const RELAY = path.join(REPO, "target", "debug", "examples", `local_relay${EXE}`);
 const FAKES = path.join(REPO, "tests", "fixtures", "fake-bins");
 // [command, server file]: on the run's PATH, so Add MCP server can name them (fake-gmail-mcp: a made-up mailbox).
 const FAKE_SERVERS = [["fake-gmail-mcp", "gmail.mjs"]];
@@ -40,6 +44,8 @@ const READY = /first_frame_ms_since_process_start=/;
 // The name the app gives this computer in a run (Devices, Profile's Computers, the peer notices). Shots go to a public
 // branch, so the real one never shows: the app reads COMPUTERNAME before the system's own name.
 export const DEVICE_NAME = WIN ? "Desk PC" : process.platform === "darwin" ? "Studio Mac" : "Build Box";
+// A paired run's second computer: another made-up name, so each window's Devices tells the two apart.
+export const SECOND_NAME = WIN ? "Studio PC" : process.platform === "darwin" ? "Desk Mac" : "Spare Box";
 
 const sh = (cmd, args, opts = {}) => spawnSync(cmd, args, { encoding: "utf8", windowsHide: true, maxBuffer: 1 << 26, ...opts });
 const say = (s) => console.log(s);
@@ -351,7 +357,8 @@ function doctor(name) {
     const inside = (p) => !!p && path.resolve(p).toLowerCase().startsWith(path.resolve(run.world).toLowerCase());
     check(["SEQUENCE_DEBUG_PROFILE", "SEQUENCE_DATA", "HOME", "USERPROFILE"].every((k) => inside(run.env[k])), "profile, data and home are the run's own", run.world);
     check(run.env.PATH.split(path.delimiter)[0] === path.join(run.world, "bin"), "the fake CLIs come first on PATH");
-    check(run.env.COMPUTERNAME === DEVICE_NAME, `the app names this computer ${DEVICE_NAME}`, run.env.COMPUTERNAME ?? "unset");
+    const device = run.device ?? DEVICE_NAME;
+    check(run.env.COMPUTERNAME === device, `the app names this computer ${device}`, run.env.COMPUTERNAME ?? "unset");
     if (alive) rows.push(`info listening ports owned by the app: ${listening(run.pid) || "none"}`);
     const n = (log.match(/^script \d+: /gm) ?? []).length;
     rows.push(`info script steps run so far: ${n}`);
@@ -472,7 +479,9 @@ function build() {
     const env = { ...process.env };
     const steps = [
       ["cargo", ["build", "--locked", "-p", "sequence-daemon"]],
-      ["cargo", ["build", "--locked", "--manifest-path", "native/Cargo.toml", "-p", "sequence", "--features", "shot"]],
+      ["cargo", ["build", "--locked", "-p", "seq-peer", "--features", "iroh", "--example", "local_relay"]],
+      // local-relay-ca: a debug build may trust a paired run's own relay root (never a release one).
+      ["cargo", ["build", "--locked", "--manifest-path", "native/Cargo.toml", "-p", "sequence", "--features", "shot,local-relay-ca"]],
     ];
     for (const [cmd, args] of steps) {
       say(`> ${cmd} ${args.join(" ")}`);
@@ -484,6 +493,103 @@ function build() {
   } finally {
     if (lock) fs.rmdirSync(lock);
   }
+}
+
+// ---------------------------------------------------------------- pair
+
+/** Whether a host, or host:port as lsof and a proxy print it, is this machine (a listening `*` is not a host). */
+export function loopback(addr) {
+  const host = (/^\[([^\]]+)\](?::\d+)?$/.exec(addr) ?? /^([^:]+)(?::\d+)?$/.exec(addr) ?? [, addr])[1];
+  return host === "::1" || host === "localhost" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
+}
+
+/** The far ends of the connected sockets `pids` hold now, as lsof prints them (`1.2.3.4:443`). */
+export function remotes(pids) {
+  if (pids.length === 0) return [];
+  if (WIN) {
+    const r = sh("powershell", ["-NoProfile", "-Command", `Get-NetTCPConnection -OwningProcess ${pids.join(",")} -ErrorAction SilentlyContinue | Where-Object { $_.State -ne 'Listen' } | ForEach-Object { if ($_.RemoteAddress -match ':') { "[$($_.RemoteAddress)]:$($_.RemotePort)" } else { "$($_.RemoteAddress):$($_.RemotePort)" } }`]);
+    return r.stdout.split(/\r?\n/).filter(Boolean);
+  }
+  const r = sh("lsof", ["-nP", "-a", "-p", pids.join(","), "-i"]);
+  return r.stdout.split("\n").flatMap((l) => { const m = /\s\S+->(\S+)/.exec(l); return m ? [m[1]] : []; });
+}
+
+/** A helper process that prints `listening <url>` once it is up (within `ms`, else it is stopped): it and that url. */
+export async function helper(cmd, args, log, input, ms = 30000) {
+  const out = fs.openSync(log, "a");
+  const child = spawn(cmd, args, { detached: !WIN, windowsHide: true, stdio: [input ? "pipe" : "ignore", "pipe", out] });
+  let timer;
+  const url = await new Promise((ok, no) => {
+    let got = "";
+    child.stdout.on("data", (d) => { got += d; const m = /listening (\S+)/.exec(got); if (m) ok(m[1]); });
+    child.once("exit", (c) => no(new Error(`${path.basename(cmd)} exited ${c} before it listened: see ${log}`)));
+    timer = setTimeout(() => { killTree(child.pid); no(new Error(`${path.basename(cmd)} did not listen in ${ms / 1000} s: see ${log}`)); }, ms);
+  }).finally(() => clearTimeout(timer));
+  return { child, url };
+}
+
+/** Two computers on one machine, offline: a fake GitHub (also the proxy that catches any request off this machine)
+ *  and a relay on loopback with its own root, two throwaway worlds with their own names signed in to one fake
+ *  account, each running its script (`$RELAY` in it is the relay's address). Fails on any request for a host that is
+ *  not this machine, from either world. Every process it started is stopped in the end. */
+async function pair(scripts, o) {
+  if (scripts.length !== 2) die("pair needs two scripts: the first computer's and the second's", 2);
+  for (const s of scripts) settledOrDie(s);
+  if (!doctor()) die("doctor failed: fix the build (`build`) before driving it");
+  if (!exists(RELAY)) die(`no local relay at ${RELAY}: run \`build\``);
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..*/, "").replace("T", "-");
+  const name = o.run || `pair-${stamp}-${process.pid}`;
+  const ev = dirs(name).evidence;
+  if (exists(dirs(name).base)) die(`run ${name} already exists under ${ROOT}`, 2);
+  fs.mkdirSync(ev, { recursive: true });
+  const calls = path.join(ev, "github-calls.log"), ca = path.join(ev, "relay-ca.der"), seen = new Set();
+  const helpers = [], runs = [];
+  let ok = false, sampling = true;
+  try {
+    const gh = await helper(python(), [path.join(FAKES, "fake-github"), "--user", "fake_ana=ana:Ana Ruiz", "--log", calls], path.join(ev, "helpers.log"));
+    helpers.push(gh.child);
+    const relay = await helper(RELAY, ["--ca-out", ca, "--url-file", path.join(ev, "relay.url")], path.join(ev, "helpers.log"), true);
+    helpers.push(relay.child);
+    say(`fake GitHub ${gh.url}, relay ${relay.url}`);
+    const cage = ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"].flatMap((k) => [`${k}=${gh.url}`, `${k.toLowerCase()}=${gh.url}`]);
+    for (const [i, device] of [DEVICE_NAME, SECOND_NAME].entries()) {
+      const script = path.join(ev, `script-${i + 1}.txt`);
+      fs.writeFileSync(script, fs.readFileSync(scripts[i], "utf8").replaceAll("$RELAY", relay.url));
+      // The update check reads its feed from the fake GitHub too, so it stays on this machine.
+      const env = [...o.env, `COMPUTERNAME=${device}`, `SEQUENCE_GITHUB_API=${gh.url}`, `SEQUENCE_UPDATE_FEED=${gh.url}/repos/example/app/releases`, `SEQUENCE_TEST_RELAY_CA=${ca}`, ...cage, "NO_PROXY=127.0.0.1,localhost,::1", "no_proxy=127.0.0.1,localhost,::1"];
+      const { run, ok: up } = await launch(script, { ...o, run: `${name}-${i + 1}`, env });
+      run.device = device;
+      writeRun(run);
+      runs.push(run);
+      if (!up || !doctor(run.run)) throw new Error(`${run.run} did not start: see ${run.evidence}`);
+    }
+    const sample = (async () => {
+      while (sampling) {
+        for (const r of runs) for (const a of remotes([r.pid, ...startedUnder(r.world).map((p) => p.pid)])) seen.add(`${r.run} ${a}`);
+        await sleep(1000);
+      }
+    })();
+    const done = await Promise.all(runs.map((r) => wait(r.run, o)));
+    sampling = false;
+    await sample;
+    fs.writeFileSync(path.join(ev, "sockets.log"), [...seen].sort().join("\n") + "\n");
+    const outside = [
+      ...(exists(calls) ? fs.readFileSync(calls, "utf8").split("\n").filter((l) => l.startsWith("OUTSIDE")) : []),
+      ...[...seen].filter((s) => !loopback(s.split(" ")[1])),
+    ];
+    for (const l of outside) say(`a request off this machine: ${l}`);
+    const named = leaks(ev);
+    if (named.length) say(`the pair's evidence names this computer: ${named.join(", ")}`);
+    ok = done.every(Boolean) && outside.length === 0 && named.length === 0;
+  } catch (e) {
+    say(e.message);
+  } finally {
+    sampling = false;
+    for (const r of runs) ok = cleanup(r.run) && ok;
+    for (const h of helpers) { h.stdin?.end(); if (h.exitCode === null) killTree(h.pid); }
+  }
+  say(`${name}: ${ok ? "both computers ran their scripts, nothing left this machine" : "FAILED"}; evidence in ${ev} and ${runs.map((r) => r.evidence).join(", ")}`);
+  return ok;
 }
 
 function list() {
@@ -510,6 +616,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
   else if (cmd === "wait") process.exit((await wait(o._[0], o)) ? 0 : 1);
   else if (cmd === "cleanup") process.exit(cleanup(o._[0]) ? 0 : 1);
   else if (cmd === "list") list();
+  else if (cmd === "pair") process.exit((await pair(o._, o)) ? 0 : 1);
   else if (cmd === "run") {
     settledOrDie(o._[0]);
     // A build doctor rejects (stale, no shot feature) is never driven: its shots would prove another app.
@@ -540,5 +647,5 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
       ok = cleanup(run.run) && ok;
     }
     process.exit(ok ? 0 : 1);
-  } else die("usage: verify-nova.mjs build | doctor [run] | launch <script> [opts] | wait <run> | cleanup <run> | run <script> [opts] | list", 2);
+  } else die("usage: verify-nova.mjs build | doctor [run] | launch <script> [opts] | wait <run> | cleanup <run> | run <script> [opts] | pair <a> <b> [opts] | list", 2);
 }
