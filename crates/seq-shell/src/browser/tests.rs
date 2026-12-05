@@ -68,6 +68,10 @@ async fn site() -> u16 {
                         ),
                     ),
                     "/second" => (200, String::new(), page("Second", "<p>Second page text</p>")),
+                    "/slow" => {
+                        tokio::time::sleep(Duration::from_millis(1500)).await;
+                        (200, String::new(), page("Slow", "<p>Slow page text</p>"))
+                    }
                     "/login" => (200, "Set-Cookie: who=signed-in; Max-Age=3600\r\n".to_string(), page("Login", "<p>Signed in</p>")),
                     "/me" => {
                         let cookie = req.lines().find_map(|l| l.strip_prefix("Cookie: ")).unwrap_or("none").to_string();
@@ -601,6 +605,51 @@ async fn stop_ends_the_runs_page_for_good_and_an_idle_browser_closes_itself() {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     assert!(!driver.running().await, "an idle browser closes");
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+/// A page slower to load than the idle time: the call loading it keeps the browser open (the browser closed under the
+/// call on a busy runner, where starting it and loading a page took longer than a test's short idle time). Idle counts
+/// from the end of the last call, so the browser still closes once nothing uses it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_still_loading_keeps_the_browser_open_past_the_idle_time() {
+    let Some(exe) = exe() else { return };
+    let (port, data) = (site().await, scratch("busy"));
+    let idle = Duration::from_millis(400);
+    let driver = ChromeDriver::with(data.clone(), exe, idle);
+    let (t, _) = tool(driver.clone(), &[]);
+    let c = caller("run-busy");
+    t.call(
+        &c,
+        &args("open", json!({"url": format!("http://127.0.0.1:{port}/")})),
+    )
+    .await
+    .unwrap();
+    let s = std::time::Instant::now();
+    let out = t
+        .call(
+            &c,
+            &args(
+                "open",
+                json!({"url": format!("http://127.0.0.1:{port}/slow")}),
+            ),
+        )
+        .await
+        .expect("a page loading past the idle time still opens");
+    assert!(
+        s.elapsed() > idle * 2,
+        "control: the load outlasted the idle time"
+    );
+    assert_eq!(out.title, "Slow");
+    assert!(
+        driver.running().await,
+        "the browser was open when its call ended"
+    );
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    while driver.running().await && std::time::Instant::now() < end {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(!driver.running().await, "idle after the call, it closes");
     let _ = std::fs::remove_dir_all(&data);
 }
 
