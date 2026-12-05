@@ -716,7 +716,7 @@ pub fn ask_device_with(
         let s = live.store.lock().map_err(|e| e.to_string())?;
         device_pick(&s, parent, t, pick)
     };
-    let (tid, task) = live.open_remote(parent, t, prompt)?;
+    let (tid, task) = live.open_remote(parent, t, prompt, pick.as_ref())?;
     let sent = peers.with(|m| {
         let sent = m.device_ask_placed(
             &d.key,
