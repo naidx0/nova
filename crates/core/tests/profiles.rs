@@ -171,6 +171,31 @@ fn the_built_ins_are_exactly_the_files_in_the_agents_folder_and_round_trip_byte_
     }
 }
 
+/// Every file a built-in profile sends its agent to read (`seq-reads`, and a `docs/` or `.claude/skills/` file its body names)
+/// is in this repo: a profile pointing at a file that is gone sends the agent hunting for it.
+#[test]
+fn every_file_a_built_in_profile_reads_exists() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut missing = vec![];
+    for p in profiles::builtin().profiles {
+        let named = p
+            .body()
+            .split(|c: char| c.is_whitespace() || "`(),".contains(c))
+            .map(|w| w.trim_end_matches(['.', ':', ';']))
+            .filter(|w| w.starts_with(".claude/skills/") || w.starts_with("docs/"))
+            // A path with a placeholder is one the agent writes, not one it reads.
+            .filter(|w| !w.contains('<'))
+            .map(str::to_string)
+            .collect::<Vec<_>>();
+        for f in p.reads.iter().chain(&named) {
+            if !repo.join(f).is_file() {
+                missing.push(format!("{}: {f}", p.name));
+            }
+        }
+    }
+    assert_eq!(missing, Vec::<String>::new());
+}
+
 #[test]
 fn unknown_keys_comments_blank_lines_and_crlf_round_trip_byte_equal() {
     let odd = "---\nname: odd\n# a comment\ndescription:   spaced   value\ntools: Read\nmodel: haiku\n\nseq-future: 3\nx-other: \"q\"\n---\n\nBody with {single} braces\n\n\n";

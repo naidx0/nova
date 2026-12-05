@@ -1,4 +1,4 @@
-//! AGENTS.md rule 6: no U+00B7 anywhere in code, docs or UI copy. The shell source is scanned here too (native/);
+//! No U+00B7 anywhere in code, docs or UI copy. The shell source is scanned here too (native/);
 //! this one covers the rest of the tree: crates, tests (the fake binaries included), docs, scripts, the Tauri shell
 //! and the native app (it shipped two before the scan reached it: the gate's F1, Nov 7 2026).
 //! A fixture that needs the character writes it as an escape (`\u00b7` in the Python fakes), never as the character.

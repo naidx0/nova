@@ -1,4 +1,4 @@
-//! AGENTS.md rule 7: `core` and every `seq-*` crate stay free of Tauri, so a second shell (GPUI) can call them. Every
+//! `core` and every `seq-*` crate stay free of Tauri, so a second shell (GPUI) can call them. Every
 //! crate under crates/ is read: no manifest names a `tauri` package and no source line outside a comment uses a Tauri
 //! path (`tauri::`, `tauri_plugin_...`).
 use std::path::{Path, PathBuf};
@@ -112,4 +112,54 @@ fn the_scan_finds_planted_tauri() {
     )
     .is_empty());
     assert!(tauri_lines("let c = repo(\"app/src-tauri/tauri.conf.json\");").is_empty());
+}
+
+/// Lines of a manifest that depend on the app shell: a GPUI package or a crate under native/.
+fn shell_deps(manifest: &str) -> Vec<String> {
+    manifest
+        .lines()
+        .map(str::trim)
+        .filter(|l| {
+            let key = l
+                .split('=')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .trim_start_matches('[');
+            let name = key
+                .rsplit("dependencies.")
+                .next()
+                .unwrap_or("")
+                .trim_end_matches(']');
+            name.starts_with("gpui") || l.replace(' ', "").contains("path=\"../../native")
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// No crate under crates/ depends on the app shell: the core and seq-* crates are what the shell calls, never the other
+/// way round. Control: a planted manifest of each shape is caught.
+#[test]
+fn no_crate_depends_on_the_app_shell() {
+    let planted = "[dependencies]
+gpui = { git = \"x\" }
+kit = { path = \"../../native/kit\" }
+[dev-dependencies.gpui_component]
+version = \"1\"
+serde = \"1\"
+";
+    assert_eq!(shell_deps(planted).len(), 3, "{:?}", shell_deps(planted));
+    let mut bad = vec![];
+    for e in std::fs::read_dir(root().join("crates")).unwrap().flatten() {
+        let Ok(manifest) = std::fs::read_to_string(e.path().join("Cargo.toml")) else {
+            continue;
+        };
+        for l in shell_deps(&manifest) {
+            bad.push(format!("{}: {l}", e.path().display()));
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "RULE layers: crates/ never depends on the app shell: {bad:?}"
+    );
 }

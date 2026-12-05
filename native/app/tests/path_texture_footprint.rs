@@ -1,4 +1,4 @@
-//! Memory at rest (docs/footprint.md, 70 MB): GPUI rasterized paths into a texture the size of the whole window,
+//! Memory at rest (AGENTS.md "Budgets", 70 MB): GPUI rasterized paths into a texture the size of the whole window,
 //! 2808 x 1728 BGRA at 2x (19.4 MB), held from the first frame for the life of the window. It now covers only the
 //! paths' area (vendor/gpui-pre-apple metal_renderer.rs `ensure_path_textures`). Measured Nov 24 2026, onboarded,
 //! release: physical footprint 83.4 to 63.8 MB, "Owned physical footprint (unmapped) (graphics)" 22 MB to 2.2 MB.

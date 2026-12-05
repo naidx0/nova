@@ -840,7 +840,7 @@ fn the_default_folder_has_a_neutral_name() {
 
 /// A debug profile (a verify run, a lane's capture) keeps a chat's default folder in the home its environment names,
 /// as the run's world sets it: on Windows Documents is a known folder that no HOME or USERPROFILE moves, so a Pilot's
-/// DM would otherwise work in the person's real Documents (AGENTS.md rule 12).
+/// DM would otherwise work in the person's real Documents (a debug build opens only a throwaway profile).
 #[test]
 fn a_debug_profile_keeps_the_default_folder_inside_it() {
     let _g = crate::testing::EnvGuard::new(&["SEQUENCE_DEBUG_PROFILE", "HOME", "USERPROFILE"]);

@@ -99,7 +99,7 @@ export function problems(units, text) {
 
 const HEADER = `# Codemap
 
-One line per crate, module and script: what it owns, so a reader can find where a thing lives without opening the tree. The list of what exists is generated from the tree and checked by \`scripts/codemap.test.mjs\`; the purposes are written by hand. For the shape and the rules behind it, read \`docs/ARCHITECTURE.md\`; for the contract between the layers, \`docs/CORE-API.md\`. For what is inside the files — defs and imports per file, most-imported first — \`.sequence/map.md\` is the generated symbol map; \`node scripts/repomap.mjs\` refreshes it.
+One line per crate, module and script: what it owns, so a reader can find where a thing lives without opening the tree. The list of what exists is generated from the tree and checked by \`scripts/codemap.test.mjs\`; the purposes are written by hand. For the rules, read \`AGENTS.md\`; for the contract between the layers, \`docs/CORE-API.md\`. For what is inside the files — defs and imports per file, most-imported first — \`.sequence/map.md\` is the generated symbol map; \`node scripts/repomap.mjs\` refreshes it.
 
 Keeping it true: \`node scripts/codemap.mjs\` reports what is missing or stale, \`node scripts/codemap.mjs --update\` adds new rows with the purpose "TODO" and drops rows for things that are gone (written purposes are kept), then replace each TODO with a line. A test fails while a crate, module or script is missing here, a row names nothing, or a purpose is still TODO. A file named \`x.test.mjs\` tests \`x.mjs\` and has no row of its own; a Rust file \`x.rs\` beside a folder \`x/\` is one module.
 `;

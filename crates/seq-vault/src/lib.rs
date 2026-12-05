@@ -13,7 +13,7 @@
 //! [`connector_load`], [`connector_store`] and [`connector_delete`]. The app's database keeps only the key names.
 //!
 //! Only items under those names are ever read or written; nothing else in a store is listed, searched or opened
-//! (AGENTS.md rule 4: no vendor's credential is touched). A label is one short plain word, so no name built from it can
+//! (AGENTS.md "Vendor terms": no vendor's credential is touched). A label is one short plain word, so no name built from it can
 //! reach another program's item. [`Store`] puts the label rules, the name and the key length above each system's store,
 //! so they are tested everywhere with [`MemStore`], and the mapping of each system's errors is plain functions
 //! ([`map`]) tested everywhere too.

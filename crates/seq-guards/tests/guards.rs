@@ -1,7 +1,7 @@
 //! Two standing rules, checked on the real tree:
 //! 1. seqd stays under its size budget because no network crate reaches it: walk every manifest seqd's build
 //!    reads (path dependencies from crates/daemon) and find none of the peer or network crates.
-//! 2. This crate never opens files, spawns processes, or touches accounts or credentials (AGENTS.md rule 4):
+//! 2. This crate never opens files, spawns processes, or touches accounts or credentials (AGENTS.md "Vendor terms"):
 //!    machine keys go through `KeyVault` (the OS credential store), never a file.
 use std::path::{Path, PathBuf};
 

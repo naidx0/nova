@@ -1,7 +1,7 @@
 # Test fixtures
 
 `fake-bins/` holds the fake agent CLIs every test and capture uses in place of a real `claude`, `codex` or account
-(AGENTS.md, hard rule 5). Each fake's first lines say what it speaks and which words or variables change what it does.
+(AGENTS.md "Fail closed"). Each fake's first lines say what it speaks and which words or variables change what it does.
 
 ## Shooting the app so it reads like real use
 

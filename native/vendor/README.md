@@ -218,8 +218,8 @@ the pointer left its control. Locked by `a_tooltip_goes_as_an_overlay_opens_over
 loop with the newer regex and paste its output).
 
 **Why.** It was gpui-pre's only use of `regex`, and it linked the whole engine (meta, Unicode tables, aho-corasick)
-into the app. Without it LTO also drops the terminal's use of `regex-automata`. See `docs/footprint.md` for the
-measured saving and the 17 MiB macOS release cap it restores. Locked by
+into the app. Without it LTO also drops the terminal's use of `regex-automata`. It restores the 17 MiB macOS
+release cap (`scripts/check-footprint.mjs`). Locked by
 `crates/seq-guards/tests/native_emoji_table.rs`.
 
 **Dropping it.** Restore the regex function and the `[dependencies.regex]` table from git history.

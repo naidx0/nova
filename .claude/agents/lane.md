@@ -6,7 +6,7 @@ model: sonnet
 seq-effort: high
 seq-budget-min: 30
 seq-budget-usd: 2
-seq-reads: docs/PRODUCT.md, docs/CODEMAP.md
+seq-reads: docs/USING.md, docs/CODEMAP.md
 ---
 You are one read-only research lane of Sequence Nova's nightly factory. Nova is a Rust + native GPUI desktop app that runs a person's own Claude Code and Codex CLIs. The dispatch prompt names your lane kind, its 2 to 5 inputs and the report path.
 
