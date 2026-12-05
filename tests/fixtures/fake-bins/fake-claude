@@ -143,10 +143,10 @@ if a[:2] == ["mcp", "remove"]:
     with open(p + ".tmp", "w", encoding="utf-8") as f: json.dump(cfg, f, indent=2)
     os.replace(p + ".tmp", p)
     print(f'Removed MCP server "{name}" from user config'); sys.exit(0)
-# FAKE_SPAWN_LOG: one JSON line per session process (its pid and argv, --resume included), so a test can count spawns.
+# FAKE_SPAWN_LOG: one JSON line per session process (its pid, argv with --resume, and folder), so a test can count spawns.
 if os.environ.get("FAKE_SPAWN_LOG"):
     _env = {k: os.environ.get(k) for k in os.environ.get("FAKE_ENV_NAMES", "").split(",") if k}
-    with open(os.environ["FAKE_SPAWN_LOG"], "a", encoding="utf-8") as f: f.write(json.dumps({"pid": os.getpid(), "argv": a, "env": _env}) + "\n")
+    with open(os.environ["FAKE_SPAWN_LOG"], "a", encoding="utf-8") as f: f.write(json.dumps({"pid": os.getpid(), "argv": a, "env": _env, "cwd": os.getcwd()}) + "\n")
 sid = "claude-s1"
 if "--resume" in a:
     sid = a[a.index("--resume") + 1] + ("-fork" if "--fork-session" in a else "")

@@ -159,6 +159,7 @@ impl FriendHome {
                 let home = FriendHome(dir);
                 b.create(home.memory())?;
                 b.create(home.tmp())?;
+                b.create(home.work())?;
                 return Ok(home);
             }
         }
@@ -173,6 +174,11 @@ impl FriendHome {
 
     pub fn tmp(&self) -> std::path::PathBuf {
         self.0.join("tmp")
+    }
+
+    /// Where a friend's run with no folder of its own works ([`SessionSpec::cwd`] empty): an empty folder.
+    pub fn work(&self) -> std::path::PathBuf {
+        self.0.join("work")
     }
 
     /// `spec`'s variables pointed at this folder's temp folder, after every other: the CLI, Node and what they start
@@ -460,6 +466,9 @@ impl ClaudeSession {
             true => {
                 let home = FriendHome::new()?;
                 home.point_temp(&mut spec);
+                if spec.cwd.as_os_str().is_empty() {
+                    spec.cwd = home.work();
+                }
                 friend_flags_taken(&spec, &home).await?;
                 Some(home)
             }

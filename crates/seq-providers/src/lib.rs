@@ -290,6 +290,8 @@ pub struct SessionSpec {
     /// every other argument on each spawn of a session, except a friend's run's ([`SessionSpec::asks`]). Checked by
     /// [`launch_args`] when saved.
     pub launch_args: Vec<String>,
+    /// The folder the agent works in. Empty only for a friend's run ([`Self::asks`]) with no folder of its own, which
+    /// then works in an empty one of its own ([`claude::FriendHome::work`]).
     pub cwd: PathBuf,
     pub account: AccountEnv,
     /// Resume this provider session instead of starting a new one.
@@ -770,7 +772,10 @@ not start on it. Pick Claude for this chat.",
 pub async fn open(spec: SessionSpec) -> Result<Box<dyn Session>> {
     use sequence_core::agent_slots::{global, Slot};
     // Issue 1169: no agent of any provider starts in a folder that holds Sequence's own settings.
-    sequence_core::runfolder::check(&spec.cwd).map_err(Error::Refused)?;
+    // A friend's run with no folder (an empty `cwd`) gets an empty one of its own when its Claude session starts.
+    if !(spec.asks && spec.cwd.as_os_str().is_empty()) {
+        sequence_core::runfolder::check(&spec.cwd).map_err(Error::Refused)?;
+    }
     if let Some(why) = refusal_for(&spec) {
         return Err(Error::Refused(why.into()));
     }

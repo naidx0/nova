@@ -2929,6 +2929,9 @@ impl Live {
                     dir.display()
                 ));
             }
+        } else if self.hub.is_friend(run_id) {
+            // A friend's run with no folder works in an empty one of its own, never in the app's own folder.
+            spec.cwd = PathBuf::new();
         } else if let Ok(cwd) = std::env::current_dir() {
             spec.cwd = cwd;
         }
@@ -17722,6 +17725,26 @@ for line in sys.stdin:
         );
         assert_eq!(logs.spawns().len(), 2);
         assert_eq!(policy(), "default");
+        // With no project folder, the person's run works in the app's folder and the friend's in an empty one of its
+        // own, never the app's.
+        let cwd = |i: usize| {
+            let at = logs.spawns()[i]["cwd"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            std::fs::canonicalize(&at).unwrap_or_else(|_| PathBuf::from(at))
+        };
+        let app_cwd = std::fs::canonicalize(std::env::current_dir().unwrap()).unwrap();
+        assert_eq!(cwd(0), app_cwd, "control: the person's run");
+        assert_ne!(cwd(1), app_cwd, "a friend's run worked in the app's folder");
+        assert!(
+            cwd(1)
+                .parent()
+                .and_then(|p| p.parent())
+                .is_some_and(|p| p.ends_with("nova-friend")),
+            "{}",
+            cwd(1).display()
+        );
         let fourth = turn(true, "ask 4").await;
         assert!(
             fourth.warm,

@@ -125,6 +125,32 @@ async fn a_friends_run_keeps_its_temp_and_memory_files_in_a_folder_of_its_own() 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A friend's run with no folder of its own (an empty `cwd`) worked in the app's own folder. It now works in an empty
+/// folder of its own, inside the run's own folder.
+#[tokio::test]
+async fn a_friends_run_with_no_folder_works_in_an_empty_one_of_its_own() {
+    let dir = scratch("no-folder");
+    let mut friend = spec(&dir, "friend", true, None);
+    friend.cwd = PathBuf::new();
+    let mut session = ClaudeSession::start(friend).await.unwrap();
+    let got = spawned(&dir, "friend").await;
+    let cwd = std::fs::canonicalize(got["cwd"].as_str().unwrap_or_default()).unwrap();
+    let temp = std::fs::canonicalize(got["env"]["CLAUDE_CODE_TMPDIR"].as_str().unwrap()).unwrap();
+    assert_eq!(cwd.parent(), temp.parent(), "{got}");
+    assert_ne!(
+        Some(cwd.as_path()),
+        std::env::current_dir().ok().as_deref(),
+        "{got}"
+    );
+    assert_eq!(
+        std::fs::read_dir(&cwd).map(|d| d.count()).ok(),
+        Some(0),
+        "{got}"
+    );
+    session.close().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test]
 async fn a_claude_that_refuses_a_friends_flags_never_starts_a_friends_run() {
     let dir = scratch("refused");

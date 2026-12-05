@@ -1088,7 +1088,8 @@ in.
 **A friend's run keeps to its own folders.** Each friend's session gets a folder of its own (`claude::FriendHome`,
 `<temp>/nova-friend/<pid>-<random>`, owner-only), made when the session starts and removed when it ends, with its memory
 folder and its temp folder in it: the CLI keeps its scratch files, tasks and teams under its temp folder, and the person's
-own sessions keep theirs in the app's. Before its first run on a CLI, Nova starts that CLI with the friend's flags and
+own sessions keep theirs in the app's. A friend's run with no folder (an empty `SessionSpec.cwd`) works in an empty
+`work/` folder there, never in the app's own folder. Before its first run on a CLI, Nova starts that CLI with the friend's flags and
 `--version` last (the CLI checks each option's value before it prints its version, and no option after it); a CLI that
 refuses them is not started, with `claude::FRIEND_FLAGS_REFUSED`. A program that took them is not asked again until it
 changes.
@@ -1103,6 +1104,11 @@ A friend's run reaches nothing it would run on as the person's own:
   chat's folder or a folder inside it."
 - A side thread a friend's run started is named from its task's first words only: the namer runs on the person's own
   agent in full auto, so a friend's words never reach it.
+- A one-shot text task (`naming::ask_raw`: a title, a chat's rolling summary, facts, a dream, a split into tickets,
+  ship text) starts Claude with no tool and no MCP server (`SessionSpec.text_only`: `--tools=`, `--strict-mcp-config`).
+  Another agent cannot promise that, so a thread that holds someone else's words (`Store::has_others_words`: a line or
+  prompt whose author is neither the person nor one of its chat's agents) reaches no other agent (`naming::may_read`):
+  its summary and facts are not made there, and a split into tickets is refused with `naming::OTHERS_WORDS_REFUSED`.
 
 **Project folder.** `run_agent` runs a turn in the folder the chat names (`project`), else the folder its thread was created
 in (`threads.project`). An attended turn with neither is refused before anything is stored or started, with "This chat has no
