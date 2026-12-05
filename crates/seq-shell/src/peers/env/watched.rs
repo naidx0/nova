@@ -2,7 +2,7 @@
 //! pushed to, ended, its link down and back, let go for want of a sign of life. One pure step ([`step`]), no clock,
 //! network or lock; [`super::Viewing`] calls it for each shell and thread and does the effects.
 
-use super::{PROBE_MS, RETRY_MS};
+use super::{on_tick, KEEP_MS, PROBE_MS, RETRY_MS};
 
 /// The longest a watch refused again and again waits before it is asked again.
 pub(super) const RETRY_MAX_MS: i64 = 120_000;
@@ -22,6 +22,11 @@ pub(super) struct Watched {
     pub tries: u8,
     /// What it watched is gone there (a thread discarded): it is never asked again.
     pub gone: bool,
+    /// Held, answered and heard from: when it asks whether it is still served if nothing of it is heard by then
+    /// ([`KEEP_MS`]).
+    pub keep: Option<i64>,
+    /// It asked whether it is still served: when it is let go if nothing of it was heard.
+    pub ping: Option<i64>,
 }
 
 impl Watched {
@@ -31,6 +36,11 @@ impl Watched {
         let wanted = !self.gone && (open || self.tries == 0);
         (self.watch.is_none() && wanted).then_some(self.retry_at)
     }
+}
+
+/// When a watch heard from at `at` asks whether it is still served: [`KEEP_MS`] after, on a tick ([`on_tick`]).
+fn keep_at(at: i64) -> i64 {
+    on_tick(at + KEEP_MS)
 }
 
 /// How long a watch refused `tries` times in a row waits: [`RETRY_MS`], twice as long each time, to [`RETRY_MAX_MS`].
@@ -45,14 +55,14 @@ pub(super) enum Event {
     Tick { at: i64, open: bool },
     /// The ask went out under this id.
     Asked { id: u64 },
-    /// Its answer came: a value (the caller reads it).
-    Answered,
+    /// Its answer came at `at`: a value (the caller reads it).
+    Answered { at: i64 },
     /// Its answer came at `at`: refused or timed out; `gone` when what it watched is not there any more.
     Refused { at: i64, gone: bool },
-    /// Something came on it, read or not: a sign of life (a thread's push, before it is read).
-    Heard,
-    /// An item came on it and was read: what its view says holds now (a shell's push).
-    Read,
+    /// Something came on it at `at`, read or not: a sign of life (a thread's push, before it is read).
+    Heard { at: i64 },
+    /// An item came on it at `at` and was read: what its view says holds now (a shell's push).
+    Read { at: i64 },
     /// The computer watched ended it (restarted, or let it go): its view holds no more, and it is asked again at once.
     Ended { at: i64 },
     /// Its link dropped.
@@ -77,6 +87,8 @@ pub(super) enum Effect {
     Unwatch(u64),
     /// Say again where this watch is (its view's cursors, sent again).
     Resend(u64),
+    /// Ask whether this watch is still served (a cursor of no run: answered with an empty item, or its end).
+    Ping(u64),
     /// What it showed live ends on screen; the threads' status is read again.
     Lost,
 }
@@ -85,6 +97,18 @@ pub(super) enum Effect {
 pub(super) fn step(w: &Watched, event: Event) -> (Watched, Vec<Effect>) {
     let mut n = *w;
     let mut fx = Vec::new();
+    // Only a sign of life, its answer or the ask's own pass keep a watch's keepalive: anything else of it starts over.
+    if !matches!(
+        event,
+        Event::Tick { .. }
+            | Event::Answered { .. }
+            | Event::Heard { .. }
+            | Event::Read { .. }
+            | Event::Probe { .. }
+    ) {
+        n.keep = None;
+        n.ping = None;
+    }
     match event {
         Event::Tick { at, open } => match n.retry(open) {
             Some(due) if at >= due => {
@@ -96,10 +120,11 @@ pub(super) fn step(w: &Watched, event: Event) -> (Watched, Vec<Effect>) {
             _ => {}
         },
         Event::Asked { id } => n.watch = Some(id),
-        Event::Answered => {
+        Event::Answered { at } => {
             n.probe = None;
             n.up = true;
             n.tries = 0;
+            n.keep = Some(keep_at(at));
         }
         Event::Refused { at, gone } => {
             n.probe = None;
@@ -109,10 +134,16 @@ pub(super) fn step(w: &Watched, event: Event) -> (Watched, Vec<Effect>) {
             n.retry_at = at + backoff(n.tries);
             n.gone |= gone;
         }
-        Event::Heard => n.probe = None,
-        Event::Read => {
+        Event::Heard { at } => {
+            n.probe = None;
+            n.ping = None;
+            n.keep = n.watch.map(|_| keep_at(at));
+        }
+        Event::Read { at } => {
             n.up = true;
             n.probe = None;
+            n.ping = None;
+            n.keep = n.watch.map(|_| keep_at(at));
         }
         Event::Ended { at } => {
             n.watch = None;
@@ -134,12 +165,19 @@ pub(super) fn step(w: &Watched, event: Event) -> (Watched, Vec<Effect>) {
             }
         }
         Event::Probe { at } => {
-            if n.probe.is_some_and(|p| at >= p) {
+            if n.probe.is_some_and(|p| at >= p) || n.ping.is_some_and(|p| at >= p) {
                 n.probe = None;
+                n.ping = None;
+                n.keep = None;
+                n.up = false;
                 if let Some(id) = n.watch.take() {
                     n.retry_at = at;
                     fx.extend([Effect::Unwatch(id), Effect::Lost]);
                 }
+            } else if let Some(id) = n.watch.filter(|_| n.keep.is_some_and(|k| at >= k)) {
+                n.keep = None;
+                n.ping = Some(at + PROBE_MS);
+                fx.push(Effect::Ping(id));
             }
         }
         Event::Close => {
@@ -200,7 +238,7 @@ mod tests {
             assert_eq!(fx, [Effect::Ask], "asked again {wait} ms after the refusal");
             w = step(&n, Event::Asked { id: 8 }).0;
         }
-        w = step(&w, Event::Answered).0;
+        w = step(&w, Event::Answered { at }).0;
         w = step(&w, Event::Ended { at }).0;
         let (w, _) = step(&w, Event::Tick { at, open: true });
         let w = step(&w, Event::Asked { id: 9 }).0;
@@ -272,7 +310,7 @@ mod tests {
     /// not once it ended or was refused, nor from the link coming back till it is heard from again.
     #[test]
     fn an_end_a_refusal_or_a_link_back_stops_trusting_the_view_till_it_is_heard_from() {
-        let live = step(&asked(0), Event::Answered).0;
+        let live = step(&asked(0), Event::Answered { at: 0 }).0;
         assert!(live.up);
         assert!(!step(&live, Event::Ended { at: 5 }).0.up, "an end");
         assert!(
@@ -296,11 +334,11 @@ mod tests {
         )
         .0;
         assert!(
-            step(&back, Event::Read).0.up,
+            step(&back, Event::Read { at: 5 }).0.up,
             "read again after the link came back"
         );
         assert!(
-            !step(&back, Event::Heard).0.up,
+            !step(&back, Event::Heard { at: 5 }).0.up,
             "a thread's push, not read, says nothing of the view"
         );
         let refused = step(&asked(0), Event::Refused { at: 0, gone: false }).0;

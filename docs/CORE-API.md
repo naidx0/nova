@@ -4566,7 +4566,11 @@ its `unwatch`. Back, each watch held sends its cursor (a thread's also a cursor 
 answers with an empty item `{}`); a watch still asked sends nothing (the computer watched could read the cursor before
 it has started the watch, and end it). Each watch held or asked then must show a sign of life within `PROBE_MS` (3 s:
 an item, its answer, or its `end`), else it is let go and started again, as the first frames on a link that comes back
-may be lost; the shell's statuses count as what that computer says only once its watch is heard from. A shell watch
+may be lost; the shell's statuses count as what that computer says only once its watch is heard from. A watch held
+that hears nothing from its computer in `KEEP_MS` (15 s, then the next 5 s tick of the clock, as a watched shell's
+reread waits for one) sends a cursor of no run, which the computer watched answers
+with `{}` (a shell watch's too) or, serving it no more, with its `end`; with no answer in `PROBE_MS` it is let go and
+started again (a computer that restarted can come back on a new connection with no link event here). A shell watch
 that starts again replaces what the one before held.
 
 ## Sequence account (`seq-idd` + `crates/seq-shell/src/account.rs`)
