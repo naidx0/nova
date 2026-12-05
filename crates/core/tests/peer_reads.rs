@@ -25,6 +25,7 @@ async fn a_peer_run_with_no_folder_asks_for_every_read() {
 #[tokio::test]
 async fn your_own_runs_still_read_freely() {
     let (hub, mut asks) = ApprovalHub::new(Mode::Ask);
+    hub.set_run_mode("p1", Mode::Ask);
     assert_eq!(
         decided(&hub, "Read", json!({"file_path": "/home/me/anything"})).await,
         Some(Decision::Allow)

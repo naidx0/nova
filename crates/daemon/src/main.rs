@@ -201,7 +201,8 @@ async fn main() {
         }
         Some("run") if args.len() > 1 => {
             // seqd run [--mode ask|auto|skip] [--rpc] <program> [args...]
-            // Approvals arrive as {"type":"approval"} lines; answer on stdin with `<id> allow|always|deny`.
+            // The person's own run is full auto in every mode: only the agent's own questions arrive, as
+            // {"type":"approval"} lines; answer on stdin with `<id> allow|deny`.
             let mut rest = &args[1..];
             let mut mode = Mode::Auto;
             let mut rpc = false;
@@ -233,14 +234,6 @@ async fn main() {
                 .unwrap_or("agent")
                 .to_string();
             let (hub, mut asks) = ApprovalHub::new(mode);
-            hub.refuse_unseated();
-            // Always-allow rules are shared with the app through the same database.
-            let rule_db = db.clone();
-            hub.load_rules(store.rules().unwrap_or_default(), move |r| {
-                if let Ok(s) = Store::open(&rule_db) {
-                    let _ = s.add_rule(r);
-                }
-            });
             tokio::spawn(async move { while asks.recv().await.is_some() {} });
             // The run is known by the folder it runs in, so that folder's workspace (its mode, rules and admins' policy)
             // holds it.
@@ -280,7 +273,6 @@ async fn main() {
                     if let (Some(id), Some(d)) = (it.next(), it.next()) {
                         let d = match d {
                             "allow" => Decision::Allow,
-                            "always" => Decision::AllowAlways,
                             _ => Decision::Deny,
                         };
                         hub2.respond(id, d);

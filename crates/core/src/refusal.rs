@@ -53,7 +53,7 @@ refusal_kinds! {
     /// The harness did not accept the request: the run is unknown or closed, or its secret did not
     /// match.
     RelayNotAccepted,
-    /// The app's hub never seated the run ([`crate::approval::ApprovalHub::refuse_unseated`]): no start gave it a mode,
+    /// The app's hub never seated the run ([`crate::approval::ApprovalHub::request_why`]): no start gave it a mode,
     /// so nothing it asks runs.
     Unseated,
     /// Refused for a cause the wire does not carry (a bare `Decision` from a harness or socket).

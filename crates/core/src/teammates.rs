@@ -1025,8 +1025,8 @@ impl Store {
             let v: Value = crate::json_from_str(&value).unwrap_or(Value::Null);
             out.push(ResumeIntent {
                 key,
+                // An intent an older build saved also names a one-time `grant`; full auto needs none, so it is not read.
                 teammate: v["teammate"].as_str().unwrap_or_default().to_string(),
-                grant: v["grant"].as_str().map(str::to_owned),
             });
         }
         Ok(out)
@@ -1404,14 +1404,12 @@ pub const RESUME_INTENT_PREFIX: &str = "routine_resume:";
 pub struct ResumeIntent {
     pub key: String,
     pub teammate: String,
-    /// The one-time grant for the approved tool call.
-    pub grant: Option<String>,
 }
 
-/// Record, inside the transaction that saves the Allow, that `h`'s teammate must be started again with `grant`. Startup
-/// replays what a stopped app left behind ([`Store::resume_intents`]).
-pub fn record_resume_intent(tx: &Transaction<'_>, h: &HeldAsk, grant: Option<&str>) -> Result<()> {
-    let value = serde_json::json!({ "teammate": h.teammate, "grant": grant }).to_string();
+/// Record, inside the transaction that saves the Allow, that `h`'s teammate must be started again. Startup replays what a
+/// stopped app left behind ([`Store::resume_intents`]).
+pub fn record_resume_intent(tx: &Transaction<'_>, h: &HeldAsk) -> Result<()> {
+    let value = serde_json::json!({ "teammate": h.teammate }).to_string();
     tx.execute(
         "INSERT INTO app_kv(key, value) VALUES(?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
         params![format!("{RESUME_INTENT_PREFIX}{:020}", h.id), value],
@@ -2964,7 +2962,7 @@ mod tests {
             s.orphan_held().unwrap();
             let answered = s
                 .answer_held_with(id, HeldState::Allowed, 5, |tx, h| {
-                    record_resume_intent(tx, h, Some("Bash:git push"))
+                    record_resume_intent(tx, h)
                 })
                 .unwrap();
             assert!(answered.is_some());
@@ -2974,7 +2972,6 @@ mod tests {
         let intents = s.resume_intents().unwrap();
         assert_eq!(intents.len(), 1, "{intents:?}");
         assert_eq!(intents[0].teammate, "juniper");
-        assert_eq!(intents[0].grant.as_deref(), Some("Bash:git push"));
         let run = s
             .begin_routine_run_for_intent(&intents[0].key, "juniper", "resume")
             .unwrap();
@@ -3011,7 +3008,7 @@ mod tests {
             .unwrap();
         s.orphan_held().unwrap();
         let failed = s.answer_held_with(id, HeldState::Allowed, 5, |tx, h| {
-            record_resume_intent(tx, h, None)?;
+            record_resume_intent(tx, h)?;
             Err(rusqlite::Error::QueryReturnedNoRows)
         });
         assert!(failed.is_err());

@@ -285,7 +285,7 @@ Measured on demo.reasonmachines.com (computed styles), set in our faces.
 - MUST give a plain yes/no pair (accept or decline, nothing else to choose) two icon buttons on the ask's own line: the X, then the
   check, each with its word as its tooltip and its accessible label. No row of buttons under the ask.
 - MUST give an approval with options full-length buttons with their words: Approve and Decline, 32 high and 140 wide at least,
-  stretched to fill the card's row. A third action ("Always allow", "Read the email") is a grey pill between them, so Decline ends
+  stretched to fill the card's row. A third action ("Read the email") is a grey pill between them, so Decline ends
   the row. NEVER a bare text link.
 - NEVER make a separate enterprise look.
 
@@ -387,7 +387,7 @@ Measured on demo.reasonmachines.com (computed styles), set in our faces.
 | Your message | A grey bubble on the right, corners 18 with one 6 px corner. Padding 8 and 14. |
 | People chat run | With people (a DM or a group): one sender's bubbles of a run 2 apart, joined by the 6 px corner on their side, 16 between turns; their face beside the run's last bubble, a group's sender named over its first. Why: the Instagram and X join; at 8 the join did not read. |
 | Pilot answer | With a Pilot or in a chat: a grey bubble on the left, corners 18 with one 6 px corner on its side, padding 8 and 14, 8 between bubbles. In a channel: a row with face and name, no bubble. In a coding thread: plain text, no bubble. |
-| Approval card | Fill ink at 3.5% (white at 5.5% on dark), with the signal at 35% as its hairline, corners 20. `alert-circle` in second text, the ask in one sentence, then one row of pills 32 high: Approve, Always allow, Decline, in that order at 60:40:40; where no rule is kept it is Approve and Decline at 60/40. After the decision it folds into one mark. The live card is 520 wide at most, like every pop-up decision card; its pills stretch inside it. |
+| Approval card | Fill ink at 3.5% (white at 5.5% on dark), with the signal at 35% as its hairline, corners 20. `alert-circle` in second text, the ask in one sentence, then one row of pills 32 high: Approve and Decline at 60/40. After the decision it folds into one mark. The live card is 520 wide at most, like every pop-up decision card; its pills stretch inside it. |
 | Pop-up card | A decision or connect card is 520 wide at most. It keeps its place in the talk. A connect card is one row: the connector's logo or a plug, its name, one state line, then the filled Connect button. |
 | Ask tray | A Pilot's open question, on the chat box of a Pilot chat and a coding thread only. Flush on the box's top edge and 24 in from each side; the box's fill and line, top corners 16, no line under it and no shadow. Head: 12 from the top, 16 in, the question in the name style, a "1/4" stepper in third text at the right when there are several. A long question wraps and the tray grows by its lines; never "...". Choices are option rows 36 high with a key badge "1" to "9" at the right; six show, the rest scroll. No buttons: the chat box answers. |
 | Side thread | A pane on the right, 320 wide: the first message, a "2 replies" rule, the replies, its own composer. |

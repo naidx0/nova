@@ -19,11 +19,9 @@ The app `run_agent` channel emits approval events as `{ "type": "approval", "id"
 
 **Full auto.** Nova adds no permission layer of its own to the person's runs (`ApprovalHub::request_why`): every call of the person's own run, and of their own paired computer's, is allowed at once in every mode, and each agent runs on its own permissions (Claude `--permission-mode bypassPermissions`, Codex `approvalPolicy: never` with `danger-full-access`). A run that only reads (outside a coding thread, a read only Pilot's, a Leave this plan turn's and its children's) is held by its provider: Claude without its shell and edit tools, Codex in its `read-only` sandbox; an agent with no such setting (an ACP agent) asks, and the hub refuses its write asks (`approval::WRITE_ASKS`) with no card. Computer use runs only in a run the person is at or their own paired computer's; a turn the app starts by itself (a PR watch's or the team checks' fix turn, a lead's wake) is held, so its calls run and computer use is refused. What still reaches the person on an approval card: an agent's own question (`approval::VENDOR_ASKS`) and its leaving plan mode, in every run, though a run nobody is at (unattended or declining) is told to go on without an answer; a step only the person can take (`ApprovalHub::ask_person`); and every call of a friend's run (a peer's prompt on the person's agent), which runs only on Claude, in its default mode with none of the person's settings files, hooks, memory, connectors or environment (and so none of their deny rules either). Each of those cards covers that call only (`approval::ONCE_*`): no card offers "Always allow". The spend cap, the run-folder check and the secrets guard (`secret_paths`) stand apart from the hub and are unchanged.
 
-`rule_scope { rule? , tool?, input? }` (app command, ticket 49) returns `{ "rule": string, "any_args": bool }`: for a call (`tool`, `input`) the rule an "Always allow" would save (`approval::rule_key`), or for a saved `rule` (as `list_rules` returns it) that rule; `any_args` is true when the rule answers the same command with any further arguments (the two-word prefix of a plain command, `Bash:git fetch`) and false for an exact rule, a one-word rule and a rule with no command. It only reads the rule key (`sequence_core::rulescope`); matching is unchanged. The approval card says "Always allow git fetch with any arguments" or "Always allow this exact command", and the Control plane's Always allowed list says "with any arguments" or "this exact command only".
+**No Always allow.** Full auto keeps no rule: no card offers "Always allow", and an `allow_always` answer is a yes for that call only. The `approval_rules` table an older build filled is left as it is and never read.
 
-**Always allow scopes.** A saved rule (`approval_rules.rule`, one string, as `list_rules` returns it and `remove_rule` takes it) has one of two scopes. A bare key (`Bash:npm run deploy`, `connector:c-gmail:send`) is for every Pilot and agent, existing and new; every rule saved before scopes is one. `@<pilot id>/<key>` (`@ada/Bash:rm -rf build`, `approval::pilot_rule`) is for that Pilot's runs alone, never another Pilot's nor a new one (`approval::rule_parts` reads both). No migration: the column is unchanged. In full auto no saved rule answers a call and no card keeps a new one: the rules stay listed and removable. Before full auto, a rule was kept for every class a run of the person's own asks about, held across restarts: a destructive command, an edit outside the run's folder or into `.git` and a path on another machine keep the exact call, naming everything its check read (`approval::exact_rule`): the command whole; an edit's tool, every file it names (one per line, a relative path joined to the run's folder) and its `grantRoot` (`Write:/repo/a.rs\ngrantRoot /tmp`); a file tool's paths, a Glob's pattern included; a browser step's host and action (`browser:example.com submit`). An exact call with no such rule (a path it cannot read, a relative path in a run with no folder, any other tool) is answered by no rule and its card covers that call only. A connector send keeps `connector:<id>:send`. An "Always allow" the hub keeps reaches the agent as a plain allow, never the CLI's own grant for the session (Codex `acceptForSession`, ACP `AllowAlways`): the hub is the only keeper, so `remove_rule` takes it back. Removing a Pilot (`teammate_remove`) removes its `@<id>/` rules. No rule answers, and an "Always allow" keeps none, for: a run asked for from another computer (a peer's or a paired computer's), a held or unattended run, a read of a credential location (AGENTS.md rule 6: Nova keeps no standing yes to read a sign-in or key), a call in a workspace that holds the run below Skip (its admins' policy or its own `permission`), a call held by a Pilot's own "Always ask before" word, a call a cut turn had begun, a call after content from outside (a connector send included), computer use and `request_tools`.
-
-`approval_terms { approvalId }` returns `{ once: string or null, pilot: [id, name] or null, pilot_only: bool }` or `null` when no such card waits (`ApprovalHub::always_terms`): `once` is the line the card shows instead of "Always allow" when a yes covers that call only (`approval::ONCE_*`); `pilot` is the asking run's Pilot when the rule may be kept for it alone; `pilot_only` is the scope picked so far (true, the default, keeps it for that Pilot; false for every Pilot; a run with no Pilot keeps it for every Pilot). `approval_scope { approvalId, pilotOnly }` picks it before the card is answered and returns `false` when no such card waits; `respond_approval` with `allow_always` then keeps the rule in that scope.
+`approval_terms { approvalId }` returns `{ once: string or null }` or `null` when no such card waits (`ApprovalHub::always_terms`): `once` is the line the card shows under its question, why a yes covers that call only (`approval::ONCE_*`); `null` for a card asked with no reason given. The card offers Approve and Decline only, in a peer chat too.
 
 Status: the accounts, usage and CLI sections below are the v3 contract for the UI (v1 plus the additions marked **v2** and **v3**, closing the gaps in sequence-next-flows `docs/GAPS.md`); every later section carries its own version or wave (up to v13) and names its crate. New fields and enum values are additive: older readers keep working if they tolerate unknown enum values. The Rust crates `seq-accounts`, `seq-usage` and `seq-clis` serialize exactly these shapes (serde, `snake_case`, enums as lowercase strings). `seqd accounts|usage|clis ...` prints the same JSON, so the UI can be built against `seqd` output before the app commands land. Fields marked `?` may be `null`. Timestamps are Unix milliseconds (UTC) unless named `*_day` (local `YYYY-MM-DD`).
 
@@ -184,11 +182,7 @@ Rules: a thread is pinned to one account at creation. Switching is manual only (
 | `approvals_pending` | | `{ id: string, run_id: string, thread_id: number or null, tool: string, label: string, input: JSON }[]` |
 | `stop_agent` | `{ threadId: number, runId?: string }` | `null` |
 | `browser_status` | | `{ available: bool, choice: string, yours: { name: string, listening: bool } or null, attached: bool, note: string or null, running: bool }` or command error; choice is `yours` or `nova`; `yours` is the person's own browser found here (`listening`: its remote debugging is on); `note` is the one line saying why a run fell back to Nova's browser |
-| `list_rules` | | `string[]`; each a bare key (every Pilot) or `@<pilot id>/<key>` (that Pilot) |
-| `approval_terms` | `{ approvalId: string }` | `{ once: string or null, pilot: [string, string] or null, pilot_only: bool }` or `null` |
-| `approval_scope` | `{ approvalId: string, pilotOnly: bool }` | `bool` |
-| `remove_rule` | `{ rule: string }` | `bool` or command error |
-| `rule_scope` | `{ rule?: string, tool?: string, input?: JSON }` | `{ rule: string, any_args: bool }` |
+| `approval_terms` | `{ approvalId: string }` | `{ once: string or null }` or `null` |
 
 | App command | args | returns |
 |---|---|---|
@@ -1602,7 +1596,7 @@ and role at the top of its prompt.
 | `routines_set_hold` | `{ hours }` | the `routines_state` (now with `hold_hours`): how long a routine's question waits for the person, 1 to 168 (default 4) |
 | `routine_approvals` | `{}` | `HeldAsk[]`, oldest first: `{ id, ask_id, run_id, thread_id, teammate, tool, label, input, asked_at, deadline, live, state }` |
 | `routine_approval_page` | `{ after_id?, limit? }` | `{ items, total, next_after_id }`; oldest-first keyset page, limit clamped to 1..50; item `{ id, thread_id, teammate, tool, label, asked_at, deadline, live, can_allow, allow_unavailable_reason }`. Contains no tool arguments or internal run identifiers. `can_allow` is true for live questions and prior-session rows whose current routine is local and available. Pass `next_after_id` as `after_id` for the next page. |
-| `routine_approval_answer` | `{ id, allow }` | `"allowed"` or `"denied"` when the decision and any local launch start succeed. A `live` one goes to the hub (`respond_approval` with its `ask_id` does the same); one an earlier run of the app asked ends its run on a no, and on a yes re-runs the teammate's current local routine with that one call allowed (`ApprovalHub::grant_once`, never computer use). Expired approvals and approvals during startup recovery are refused. A launch error can follow a committed `allowed` decision; its message states whether a thread may already be running, so inspect the approval and thread status before trying again. |
+| `routine_approval_answer` | `{ id, allow }` | `"allowed"` or `"denied"` when the decision and any local launch start succeed. A `live` one goes to the hub (`respond_approval` with its `ask_id` does the same); one an earlier run of the app asked ends its run on a no, and on a yes re-runs the teammate's current local routine, whose calls run as any of the person's own runs do. Expired approvals and approvals during startup recovery are refused. A launch error can follow a committed `allowed` decision; its message states whether a thread may already be running, so inspect the approval and thread status before trying again. |
 
 - **A routine's question waits for the person**. A routine run is *held* (`ApprovalHub::set_run_held_with_mode`):
   its calls run as any of the person's own runs do (full auto; a delegated child inherits the seat), but a question it asks waits up to `hold_hours` for the person instead of failing the run,
@@ -1875,7 +1869,7 @@ A host run uses `create_thread` and the regular direct `run_agent` turn path (`u
 object, validated by the UI) and falls back to a local rule based parser in the same structure; either way the user confirms before anything is stored.
 
 **Per-run approval mode.** `run_agent` takes an optional `unattended: bool` and never changes a mode shared with other runs. The approval hub keeps a
-mode per run id: `run_agent` registers `mode` for an attended run and "Ask, ignore always-allow rules" for an unattended one (an automation or a swarm lead;
+mode per run id: `run_agent` registers `mode` for an attended run and Ask for an unattended one (an automation or a swarm lead;
 the side threads it starts with `delegate` inherit that). The chat's `set_mode` command sets the default for runs without a mode of their own and the mode of
 attended runs in flight; it never loosens an unattended run, so an automation cannot flip the user's Ask chat to auto-allow and a chat in Auto cannot let an
 automation edit files. The hub forgets a run's mode when the run ends.
@@ -2223,9 +2217,8 @@ answer, in the agent's member thread here: every event of the run reaches the pa
 event: AgentEvent }`, the same event a side thread's run sends), so a call that waits in Ask mode is the chat's usual
 approval card (`approval { id, label, tool, input }`, then `approval_resolved`), stored on the member thread like any
 run's, and answered with `respond_approval`. The hub judges a peer run by the mode this person set for that chat's agent
-only (`ApprovalHub::set_run_peer`): the chat's mode switch never changes it, an "Always allow" rule from this person's
-own chats never answers it, and "Always allow" on it is a yes for that one call (no rule is saved and the CLI is not told
-"for the session"). Nothing else answers it: no timeout allows, and a peer's approval record is only shown
+only (`ApprovalHub::set_run_peer`): the chat's mode switch never changes it, and "Always allow" on it is a yes for that
+one call (the CLI is not told "for the session"). Nothing else answers it: no timeout allows, and a peer's approval record is only shown
 (`RemoteApprovalIgnored`). Members see that the run waits (`approval` with its input left out), never the buttons.
 `peer://run` (`{ chat_id, run, agent, thread_id, state: "started" }`) says which member thread a peer run uses.
 
@@ -2796,7 +2789,7 @@ it; seqd loads the header values only to scrub replies. The row's count uses `se
 
 **Approval class** (`approval::Class::Connector`): judged like network or terminal (Ask and Auto ask, Skip runs it), except
 that the first call of each connector in a run asks in Ask and Auto (Skip allows it at once, also through the harness `approve` tool).
-"Always allow" is a rule per connector, `connector:<id>`; a peer or unattended run's "Always allow" is a yes for that call only.
+"Always allow" is a yes for that call only.
 The CLI's own check of a connector tool (Claude `mcp__seqc_*`) passes: the wrapper asks with the call in hand.
 
 Tool search (system design slice 9; `sequence_core::toolsearch`). Every tool's card costs the model tokens in every
@@ -4003,10 +3996,9 @@ is `needs_setup` (this computer too); Set up passing makes it `ready`. Every wri
 Two more need the shell's run engine, so they are `seq_shell::Api` methods, not `seqd home` commands:
 `sandbox_restart(id)` closes this computer's warm agent sessions so the next run starts its agent fresh (a sandbox that is
 not `restartable` is `conflict`), and `sandbox_setup(id, allow)` runs the setup script of a local sandbox in its folder
-(`sandboxes::run_setup`: a gate's command path, 30 minutes at most) after the approval rules agree: a `Bash` call judged
-as a run of the person's own in their saved permission mode, with the folder as its root, so their "Always allow" rules
-and the mode's policy answer it. A call they would be asked about returns `ask` with the question, and the shell asks the
-person; `allow: true` is their yes for that one command. A denied call is `denied`; a sandbox with no script, no folder,
+(`sandboxes::run_setup`: a gate's command path, 30 minutes at most) : a `Bash` call judged as a run of the person's own in their
+saved permission mode, with the folder as its root, which full auto allows at once (`allow` is still read, and changes
+nothing). A denied call is `denied`; a sandbox with no script, no folder,
 or not local is `invalid`. A pass marks it set up (`ready`); the result is `SetupRun { ok, exit_code, output, duration_ms }`
 (the output's tail, secrets and email addresses hidden).
 
