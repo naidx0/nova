@@ -352,6 +352,30 @@ impl Drop for AskCleanup<'_> {
 pub const NOBODY_TO_ASK: &str = "Nobody can approve this now, so it did not run. Make file changes inside the \
 project with your Edit or Write tools, run tests with the project's own test command, and carry on with the task.";
 
+/// What a run outside a coding thread is told when its agent asks to change files or run a command ([`WRITE_ASKS`]).
+pub const ONLY_READS: &str =
+    "This chat only reads, so it did not run: hand the change to a coding thread with the \
+delegate tool.";
+
+/// What a Leave this plan turn is told when its agent asks to change files or run a command ([`WRITE_ASKS`]).
+pub const PLAN_ONLY_READS: &str =
+    "This is the plan, which only reads, so it did not run: the build starts once the \
+person says yes. Write the plan.";
+
+/// The asks that change files or run a command, case aside: an ACP agent's permission kinds and Claude's tool names. A
+/// run that only reads is refused them by the hub ([`ApprovalHub::request_why`]). Claude and Codex never send them under
+/// their own read-only settings; an ACP agent has no such setting and asks.
+pub const WRITE_ASKS: &[&str] = &[
+    "edit",
+    "delete",
+    "move",
+    "execute",
+    "write",
+    "multiedit",
+    "notebookedit",
+    "bash",
+];
+
 /// What a read only Pilot's run is told when a call that changes files is refused, in every mode.
 pub const READ_ONLY_PILOT: &str =
     "This Pilot is read only, so it did not run: it may read, search and run the \
@@ -982,6 +1006,9 @@ struct RunState {
     /// It is not a coding thread: its provider runs it without writes (`set_run_codes_elsewhere`). Never inherited:
     /// the coding thread it hands work to keeps every tool.
     codes_elsewhere: bool,
+    /// It is a Leave this plan turn (`set_run_plan`): it only reads until the person's yes, and so does every child it
+    /// delegates to (inherited).
+    plan: bool,
     /// Its Pilot has full autonomy (`set_run_on_its_own`): a question is answered Allow on its own
     /// and logged in the run's chat as one quiet row.
     on_its_own: bool,
@@ -1313,7 +1340,7 @@ impl ApprovalHub {
         let mut p = self.bare_policy(from);
         p.mode = effective_mode(p.mode, p.ceiling);
         let mut states = self.states.lock().unwrap();
-        let (root, scratch, pilot, setup, ws, on_its_own, pilot_id) = states
+        let (root, scratch, pilot, setup, ws, on_its_own, pilot_id, plan) = states
             .get(from)
             .map(|src| {
                 (
@@ -1324,6 +1351,7 @@ impl ApprovalHub {
                     src.ws_policy.clone(),
                     src.on_its_own,
                     src.pilot_id.clone(),
+                    src.plan,
                 )
             })
             .unwrap_or_default();
@@ -1337,6 +1365,8 @@ impl ApprovalHub {
         st.parent = Some(from.into());
         // A Full access lead's sub-thread is Full access too: it never asks what its lead would not.
         st.on_its_own |= on_its_own;
+        // A plan turn's child reads too: the plan cannot build by delegating.
+        st.plan |= plan;
         // The workspace's lists bind what its lead starts: the ceiling came with the policy above,
         // the connector, plugin and computer-use rules come with this.
         if ws.is_some() {
@@ -1661,13 +1691,38 @@ impl ApprovalHub {
             || (!self.policy_of(run_id).seat.remote() && self.run_on_its_own(run_id));
         rules || (words && !full)
     }
-    /// Whether the run is a read only Pilot's ([`set_run_pilot`](Self::set_run_pilot)), for the provider spawn.
+    /// The run is a Leave this plan turn: it reads until the person's yes, and so do its children. Its provider starts
+    /// it without writes ([`run_read_only`](Self::run_read_only) at spawn), and the hub refuses an agent's ask to write.
+    pub fn set_run_plan(&self, run_id: &str) {
+        self.states
+            .lock()
+            .unwrap()
+            .entry(run_id.into())
+            .or_default()
+            .plan = true;
+    }
+    /// Whether the run is a read only Pilot's ([`set_run_pilot`](Self::set_run_pilot)) or a plan turn's
+    /// ([`set_run_plan`](Self::set_run_plan)), its children included, for the provider spawn.
     pub fn run_read_only(&self, run_id: &str) -> bool {
         self.states
             .lock()
             .unwrap()
             .get(run_id)
-            .is_some_and(|st| st.pilot.as_ref().is_some_and(|e| e.0))
+            .is_some_and(|st| st.plan || st.pilot.as_ref().is_some_and(|e| e.0))
+    }
+    /// What a run that only reads is told when its agent asks to write ([`WRITE_ASKS`]); `None` for a run that writes.
+    fn only_reads(&self, run_id: &str) -> Option<&'static str> {
+        let states = self.states.lock().unwrap();
+        let st = states.get(run_id)?;
+        if st.pilot.as_ref().is_some_and(|e| e.0) {
+            Some(READ_ONLY_PILOT)
+        } else if st.plan {
+            Some(PLAN_ONLY_READS)
+        } else if st.codes_elsewhere {
+            Some(ONLY_READS)
+        } else {
+            None
+        }
     }
     /// The run runs as setup `setup` (a profile or teammate), whose `tools` are the only ones it may call. `None` or an
     /// empty list: no limit of its own, and an inherited list stays. A list over an inherited one keeps only the tools in
@@ -1797,11 +1852,8 @@ impl ApprovalHub {
         if tool == "computer" && !matches!(run.seat, Seat::Attended | Seat::Device(_)) {
             return Decision::Deny;
         }
-        let d = if tool == "computer" && matches!(run.seat, Seat::Device(_)) {
-            self.request(run_id, REQUEST_TOOLS, json!({ "tool": tool }))
-                .await
         // Full autonomy (autonomy-2): a yes without a card, logged like the main path's.
-        } else if !run.seat.remote() && self.run_on_its_own(run_id) {
+        let d = if !run.seat.remote() && self.run_on_its_own(run_id) {
             self.post(
                 run_id,
                 on_its_own_row(&format!("Allow {tool} for this run")),
@@ -1911,6 +1963,16 @@ impl ApprovalHub {
             );
         }
         let question = VENDOR_ASKS.contains(&tool) || tool == PLAN_EXIT;
+        // A run that only reads stays read only on an agent its provider cannot start so (an ACP agent asks instead).
+        if !question
+            && WRITE_ASKS
+                .iter()
+                .any(|w| w.eq_ignore_ascii_case(tool.trim()))
+        {
+            if let Some(why) = self.only_reads(run_id) {
+                return (Decision::Deny, Some(why.into()));
+            }
+        }
         if question && matches!(seat, Seat::Unattended | Seat::Declining) {
             return (Decision::Deny, Some(NOBODY_TO_ANSWER.into()));
         }
@@ -2356,6 +2418,31 @@ mod tests {
         );
     }
 
+    /// The person's own paired computer is the person (full auto), so its run gets computer use on this computer with no
+    /// card: the tool switched on, and each call allowed. Control: a friend's run is refused both, never asked.
+    #[tokio::test]
+    async fn a_paired_computers_run_gets_computer_use_with_no_card() {
+        let (hub, mut asks) = ApprovalHub::new(Mode::Ask);
+        let click = || json!({ "action": "click", "x": 1, "y": 1 });
+        hub.set_run_device("dev", Mode::Ask, 60_000, Some("Studio"));
+        assert_eq!(hub.request_tools("dev", "computer").await, Decision::Allow);
+        assert!(hub.run_tool_on("dev", "computer"));
+        assert_eq!(
+            hub.request("dev", "computer", click()).await,
+            Decision::Allow
+        );
+        hub.set_run_peer("friend", Mode::Ask);
+        assert_eq!(
+            hub.request_tools("friend", "computer").await,
+            Decision::Deny
+        );
+        assert_eq!(
+            hub.request("friend", "computer", click()).await,
+            Decision::Deny
+        );
+        assert!(asks.try_recv().is_err(), "nobody was asked");
+    }
+
     /// Full auto still keeps computer use (Nova's own tool, which no provider permission covers) to a run the person is
     /// at: their own run is allowed it, and an unattended, held, declining or friend's run is refused it with one
     /// sentence, never asked.
@@ -2662,6 +2749,56 @@ mod tests {
             assert_eq!(hub.run_mode(run), Mode::Ask, "{run}");
         }
     }
+    /// A run that only reads stays read only where its agent asks to write (an ACP agent has no read-only switch): a
+    /// read only Pilot, a Leave this plan turn and a run outside a coding thread are refused each write ask, case aside,
+    /// with no question, and still read. A plan turn's child is refused too, so the plan cannot build by delegating; a
+    /// run outside a coding thread hands its change to a coding thread, whose child keeps every tool.
+    #[tokio::test]
+    async fn a_run_that_only_reads_is_refused_every_write_ask_and_a_plan_turns_child_too() {
+        let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
+        for run in ["pilot", "plan", "chat", "own"] {
+            hub.set_run_mode(run, Mode::Skip);
+        }
+        hub.set_run_pilot("pilot", true, &[]);
+        hub.set_run_plan("plan");
+        hub.set_run_codes_elsewhere("chat");
+        hub.inherit_run("plan", "plan-child");
+        hub.inherit_run("chat", "chat-child");
+        for (run, why) in [
+            ("pilot", Some(READ_ONLY_PILOT)),
+            ("plan", Some(PLAN_ONLY_READS)),
+            ("plan-child", Some(PLAN_ONLY_READS)),
+            ("chat", Some(ONLY_READS)),
+            ("chat-child", None),
+            ("own", None),
+        ] {
+            for tool in ["edit", "delete", "move", "execute", "Edit", "Bash"] {
+                let want = match why {
+                    Some(w) => (Decision::Deny, Some(w.to_string())),
+                    None => (Decision::Allow, None),
+                };
+                assert_eq!(
+                    hub.request_why(run, tool, json!({"file_path": "a.rs"}))
+                        .await,
+                    want,
+                    "{run} {tool}"
+                );
+            }
+            assert_eq!(
+                hub.request_why(run, "read", json!({"file_path": "a.rs"}))
+                    .await,
+                (Decision::Allow, None),
+                "{run} still reads"
+            );
+            assert_eq!(
+                hub.run_read_only(run),
+                matches!(run, "pilot" | "plan" | "plan-child"),
+                "{run}"
+            );
+        }
+        assert!(asks.try_recv().is_err(), "nobody was asked");
+    }
+
     /// Full auto (Dec 4): every call of the person's own runs runs at once, whatever the mode, the seat (attended, a
     /// routine, a bot, their own paired computer) or what the call does; only computer use stays with a run the person
     /// is at (`computer_use_is_only_for_a_run_the_person_is_at`). A friend's run asks the person for each call,

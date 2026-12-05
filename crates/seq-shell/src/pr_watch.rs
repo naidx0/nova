@@ -145,14 +145,15 @@ impl Live {
     }
 
     /// Send a fix turn from `who` (the PR watch, or the team checks of `check_fix`): behind a working thread it waits
-    /// on the thread's queue; on an idle one it is the next turn (Ask, so every edit and push still asks as a typed
-    /// turn's would). `queued` or `started`.
+    /// on the thread's queue; on an idle one it is the next turn. `queued` or `started`.
     pub(crate) fn send_fix_turn(&self, tid: i64, text: String, who: &'static str) -> &'static str {
         self.send_turn_as(tid, text, who, None)
     }
 
     /// [`Self::send_fix_turn`] in `mode`, started or queued: a lead's wake turn runs in the mode its own turn ran in,
-    /// whoever sends it. `None` is the fix turns' Ask, and a queued one the sender's mode.
+    /// whoever sends it. `None` is the fix turns' Ask, and a queued one the sender's mode. A started turn is the app's,
+    /// and nobody may be at the computer: it is seated held, so its calls run (full auto), its questions wait for the
+    /// person up to the hold and computer use is refused.
     pub(crate) fn send_turn_as(
         &self,
         tid: i64,
@@ -200,7 +201,7 @@ impl Live {
             model: None,
             effort: None,
             project,
-            unattended: false,
+            unattended: true,
             role: None,
             peer: false,
             device: false,

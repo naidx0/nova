@@ -2911,15 +2911,18 @@ impl Live {
                 spec.codes_elsewhere = true;
             }
         }
-        // A read only Pilot, and a Leave this plan turn, read as a run outside a coding thread does: its CLI refuses its
-        // writes itself.
-        if self.hub.run_read_only(run_id)
-            || self
-                .plan_turns
-                .lock()
-                .expect("plan_turns: nothing panics while holding it")
-                .contains(&thread_id)
+        // A Leave this plan turn reads until the person's yes, and so do the children it delegates to.
+        if self
+            .plan_turns
+            .lock()
+            .expect("plan_turns: nothing panics while holding it")
+            .contains(&thread_id)
         {
+            self.hub.set_run_plan(run_id);
+        }
+        // A read only Pilot, and a plan turn, read as a run outside a coding thread does: its CLI refuses its writes
+        // itself, and the hub refuses an ACP agent's ask to write.
+        if self.hub.run_read_only(run_id) {
             spec.codes_elsewhere = true;
         }
         let shaped = self.session_identity(thread_id, agent, &account_id, &spec, &launches, strict);
@@ -18337,6 +18340,80 @@ for line in sys.stdin:
         }
         assert_eq!(heard.lock().unwrap().len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An app-started turn (the PR watch's or the team checks' fix turn, a lead's wake) runs when nobody may be at the
+    /// computer, so it is seated held: its every call runs (full auto) and computer use is refused, never run on a screen
+    /// nobody watches.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_pr_watch_fix_turn_is_refused_computer_use_and_runs_everything_else() {
+        let dir = scratch("fix-turn-held");
+        let project = dir.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let asks = dir.join("asks.json");
+        let calls = json!([
+            ["mcp__seq__computer", { "action": "click", "target": { "exe": "notepad.exe" } }],
+            ["Bash", { "command": "cargo test" }],
+        ]);
+        std::fs::write(&asks, calls.to_string()).unwrap();
+        let claude = fake_with_env(
+            &dir,
+            "fake-claude",
+            &[("FAKE_ASKS_FILE", asks.to_string_lossy().into_owned())],
+        );
+        let TestApp {
+            live,
+            _asks: mut questions,
+            ..
+        } = live_app(&dir, vec![("claude", claude)]);
+        let api = Arc::new(crate::Api {
+            store: live.store.clone(),
+            trace_db_path: None,
+            hub: live.hub.clone(),
+            socket: dir.join("approvals.sock"),
+            runs: live.run_ids.clone(),
+            events: Arc::new(crate::NoEvents),
+            live: std::sync::OnceLock::new(),
+        });
+        api.live.set(live.clone()).ok();
+        live.api.set(Arc::downgrade(&api)).ok();
+        let tid = live
+            .store
+            .lock()
+            .unwrap()
+            .create_thread_as(
+                "Ship me",
+                "claude",
+                None,
+                "chat",
+                Some(&project.to_string_lossy()),
+            )
+            .unwrap();
+        assert_eq!(
+            live.send_fix_turn(tid, "fix the checks".into(), crate::pr_watch::WHO),
+            "started"
+        );
+        let said = || -> String {
+            let s = live.store.lock().unwrap();
+            s.messages(tid, 0, 200)
+                .unwrap()
+                .into_iter()
+                .map(|m| m.body)
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        for _ in 0..1200 {
+            if said().contains("call 1 Bash") {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let said = said();
+        assert!(said.contains("call 0 mcp__seq__computer: deny"), "{said}");
+        assert!(said.contains("call 1 Bash: allow"), "{said}");
+        assert!(questions.try_recv().is_err(), "nobody was asked");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A watched request is told in its chat once per verdict: a failed check sends a fix turn (queued behind a working

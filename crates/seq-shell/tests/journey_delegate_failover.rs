@@ -1478,12 +1478,12 @@ async fn a_full_access_leads_wake_turn_is_never_asked() {
         .unwrap();
     let chat = lead(&api, &project);
     // The Pilot's DM is asked in the chat's Ask (full autonomy makes it Skip); the chat runs in Full access (Skip).
-    // Changed contract (Dec 4, full auto): the hub refuses nothing, so the fake's shell call in the DM is allowed too. A
-    // non-coding run still gets no shell or file-writing tool: its agent CLI refuses them itself (Claude's
-    // `--disallowedTools`, Codex's read-only sandbox: claude::tests::a_run_outside_a_coding_thread_lists_no_shell_or_edit_tool,
-    // codex::tests::a_run_that_only_reads_runs_codex_in_its_read_only_sandbox), which the fake does not model.
+    // Changed contract (Dec 4, full auto): neither is asked. The DM is not a coding thread, so it only reads: its agent
+    // CLI starts without its shell (claude::tests::a_run_outside_a_coding_thread_lists_no_shell_or_edit_tool), and the
+    // hub refuses the shell ask this fake sends anyway, with no question
+    // (approval::tests::a_run_that_only_reads_is_refused_every_write_ask_and_a_plan_turns_child_too).
     for (thread, mode, said) in [
-        (dm, Mode::Ask, "wake tool allow"),
+        (dm, Mode::Ask, "wake tool deny"),
         (chat, Mode::Skip, "wake tool allow"),
     ] {
         api.run_agent(

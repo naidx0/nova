@@ -322,3 +322,78 @@ async fn a_codex_turn_starts_full_auto_and_a_friends_turn_starts_it_asking() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// A run that only reads stays read only on an agent Nova cannot start read only: an ACP agent (Gemini, OpenCode, Grok)
+/// has no read-only switch of its own, so the hub refuses its edit and delete asks for a read only Pilot, with no
+/// question, and the file system stays as it was. Control: a plain Pilot's same asks run at once (full auto).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_read_only_pilot_on_an_acp_agent_is_refused_its_edit_and_delete_with_no_question() {
+    let dir = scratch("seq-acp-read-only-pilot");
+    std::fs::create_dir_all(dir.join("home")).unwrap();
+    let detected = vec![DetectedCli {
+        kind: "gemini".into(),
+        name: "gemini".into(),
+        path: fake(&dir, "fake-acp", &[]),
+    }];
+    let (_live, api, mut asks) = boot(&dir, detected);
+    {
+        let s = api.store.lock().unwrap();
+        for id in ["scout", "ada"] {
+            let t: sequence_core::teammates::Teammate =
+                serde_json::from_value(json!({ "id": id, "name": id, "agent": "gemini" })).unwrap();
+            s.put_teammate(&t).unwrap();
+        }
+        s.pilot_set("scout", &json!({ "permission": "read_only" }))
+            .unwrap();
+    }
+    for (id, wrote) in [("scout", false), ("ada", true)] {
+        let project = canonical(&dir.join(format!("{id}-project")));
+        std::fs::write(project.join("stale.txt"), "old\n").unwrap();
+        let t = api
+            .store
+            .lock()
+            .unwrap()
+            .create_thread_as(id, "gemini", None, "chat", Some(&project.to_string_lossy()))
+            .unwrap();
+        seq_shell::start_turn(
+            &api,
+            seq_shell::Turn {
+                thread_id: t,
+                prompt: "perm-edit perm-delete".into(),
+                agent: "gemini".into(),
+                mode: Mode::Skip,
+                model: None,
+                effort: None,
+                project: Some(project.to_string_lossy().into_owned()),
+                unattended: false,
+                role: None,
+                peer: false,
+                device: false,
+                teammate: Some(id.into()),
+                class: seq_usage::RunClass::ChatTurn,
+            },
+            quiet(),
+            None,
+        )
+        .await
+        .unwrap();
+        wait_idle(&api, t).await;
+        let said: String = api
+            .store
+            .lock()
+            .unwrap()
+            .messages(t, 0, 200)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.body)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(project.join("made.txt").exists(), wrote, "{id}: {said}");
+        assert_eq!(!project.join("stale.txt").exists(), wrote, "{id}: {said}");
+        let answer = if wrote { "allow" } else { "reject" };
+        assert!(said.contains(&format!(" edit={answer}")), "{id}: {said}");
+        assert!(said.contains(&format!(" delete={answer}")), "{id}: {said}");
+        assert!(asks.try_recv().is_err(), "{id}: nobody was asked");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
