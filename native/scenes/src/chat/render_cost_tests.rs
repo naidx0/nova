@@ -28,7 +28,7 @@ fn thread<'a>(tag: &str, rows: usize, room: bool, cx: &'a mut TestAppContext) ->
         let s = api.store.lock().unwrap();
         let t = if room { s.create_thread_as("Launch", "claude", None, "project", None).unwrap() } else { s.create_thread("Launch", "claude", None).unwrap() };
         for m in 0..rows {
-            let text = format!("Message {m}: a line with `code`, **bold** and a link to https://example.com/{m}.");
+            let text = format!("Message {m}: a line with `code`, **bold** and a link to https://example.test/{m}.");
             s.add_message(t, if m % 2 == 0 { "user" } else { "agent" }, "text", &text).unwrap();
         }
         t
