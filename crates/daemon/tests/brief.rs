@@ -539,6 +539,48 @@ fn a_brief_with_no_model_starts_on_settings_default() {
     assert_eq!(model.map(String::as_str), Some("sonnet"), "{argv:?} {json}");
 }
 
+/// `seqd brief --effort` with no `--model` on a Settings default that does not list that effort starts on the model's
+/// recommended effort; the effort was dropped and the CLI picked its own.
+#[test]
+fn a_brief_effort_the_default_model_does_not_list_runs_its_recommended() {
+    let d = Dir::new("brief-default-effort");
+    let v = serde_json::json!({ "default_model": { "provider": "claude", "model": "claude-sonnet-4-6[1m]" } });
+    Store::open(d.0.join("seq.db"))
+        .unwrap()
+        .app_settings_set(None, &v)
+        .unwrap();
+    let file = d.0.join("argv");
+    let json = brief_json_in(
+        &d,
+        "claude",
+        "fake-claude",
+        "# Goal\nSay hello.\n",
+        &["--effort", "xhigh"],
+        &[("FAKE_ARG_CAPTURE", file.to_str().unwrap())],
+    );
+    let argv: Vec<String> = std::fs::read_to_string(&file)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    let after = |flag: &str| {
+        argv.iter()
+            .position(|a| a == flag)
+            .and_then(|i| argv.get(i + 1))
+            .cloned()
+    };
+    assert_eq!(
+        after("--model").as_deref(),
+        Some("claude-sonnet-4-6[1m]"),
+        "{argv:?} {json}"
+    );
+    assert_eq!(
+        after("--effort").as_deref(),
+        Some("high"),
+        "{argv:?} {json}"
+    );
+}
+
 /// Nov 20: a brief started ACP agents without their ACP switch, so a real `devin` opened its terminal UI on a pipe,
 /// asked "Trust <folder>?" and closed before `initialize`. The lead starts with its own switch from `providers.json`,
 /// the one the app uses, read per agent (two agents, two switches).

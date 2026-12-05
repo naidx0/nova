@@ -1722,10 +1722,24 @@ pub fn delegate_default(
     if named.is_some() || readonly {
         return asked;
     }
-    match spawn_model(s, lead, agent, None) {
-        Some(m) => (Some(m.model), asked.1.or(m.effort)),
-        None => asked,
-    }
+    let Some(m) = spawn_model(s, lead, agent, None) else {
+        return asked;
+    };
+    // The model is defaulted, not asked: an asked effort it does not list gives way to its recommended one.
+    let listed = crate::providers::registry()
+        .provider(agent)
+        .and_then(|p| p.model(&m.model))
+        .map(|x| (x.efforts.clone(), x.recommended.clone()));
+    // A level as the lead wrote it (" High "); a word that is no level at all stays, for `delegate_args` to refuse.
+    let level = asked.1.as_deref().map(|e| e.trim().to_lowercase());
+    let level = level.filter(|e| crate::providers::registry().effort_labels.contains_key(e));
+    let effort = match (level, asked.1, listed) {
+        (Some(e), _, Some((efforts, recommended))) if !efforts.contains(&e) => recommended,
+        (Some(e), ..) => Some(e),
+        (None, Some(asked), _) => Some(asked),
+        (None, None, _) => m.effort,
+    };
+    (Some(m.model), effort)
 }
 
 /// The prompt of one teammate's turn: who it is, who is in the chat, the conversation so far, and whose turn it is.
@@ -5007,6 +5021,58 @@ Signup form shipped; copy review open."
             (None, None),
             "an unlisted agent"
         );
+    }
+
+    /// A delegation that names no model but an effort the defaulted model does not list runs that model's recommended
+    /// effort (a defaulted model is not the lead's ask, so its effort must fit it), and no effort for a model that lists
+    /// none. A named model keeps the effort as asked, for `delegate_args` to judge.
+    #[test]
+    fn a_defaulted_model_runs_its_recommended_effort_when_the_asked_one_is_not_its() {
+        let s = Store::memory_db().unwrap();
+        let lead = s.create_thread("T", "claude", None).unwrap();
+        let set = |model: &str| {
+            let v =
+                serde_json::json!({ "default_model": { "provider": "claude", "model": model } });
+            s.app_settings_set(None, &v).unwrap();
+        };
+        let got = |model: Option<&str>, effort: Option<&str>| {
+            delegate_default(&s, Some(lead), "claude", model, effort, false)
+        };
+        let pair = |m: &str, e: Option<&str>| (Some(m.to_string()), e.map(str::to_string));
+        set("claude-sonnet-4-6[1m]");
+        assert_eq!(
+            got(None, Some("xhigh")),
+            pair("claude-sonnet-4-6[1m]", Some("high")),
+            "its recommended"
+        );
+        assert_eq!(
+            got(None, Some("low")),
+            pair("claude-sonnet-4-6[1m]", Some("low")),
+            "control: an effort it lists stays"
+        );
+        assert_eq!(
+            got(Some("claude-sonnet-4-6[1m]"), Some("xhigh")),
+            pair("claude-sonnet-4-6[1m]", Some("xhigh")),
+            "a named model keeps the ask"
+        );
+        set("claude-haiku-4-5");
+        assert_eq!(
+            got(None, Some("high")),
+            pair("claude-haiku-4-5", None),
+            "a model with no efforts"
+        );
+        set("sonnet");
+        assert_eq!(
+            got(None, Some(" High ")),
+            pair("sonnet", Some("high")),
+            "a level as the lead wrote it"
+        );
+        assert_eq!(
+            got(None, Some("turbo")),
+            pair("sonnet", Some("turbo")),
+            "not a level at all: kept, for delegate_args to refuse with the list"
+        );
+        assert!(crate::providers::delegate_args("claude", Some("sonnet"), Some("turbo")).is_err());
     }
 
     /// A session spawned off a lead with no model of its own (one the person starts, a Pilot's ask, a routine, a member

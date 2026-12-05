@@ -11350,6 +11350,166 @@ mod tests {
         );
     }
 
+    /// The side thread of a run on a linked computer names the model this computer sent (Settings' "sonnet"), the
+    /// model its header shows, and once the run reports another model (a computer that ran its own), that one. Control:
+    /// a report of the sent model by its full id keeps the sent one.
+    #[test]
+    fn a_linked_runs_side_thread_names_the_model_sent_then_the_one_it_reports() {
+        let net = MemNetwork::new();
+        let Pair {
+            mut home,
+            laptop,
+            mut now,
+            dir,
+            ..
+        } = paired_on_the_real_clock(&net, Some(Mode::Ask));
+        let hk = home.key().to_hex();
+        let (api, _heard) = session_app(laptop, dir.path(), vec![]);
+        let lead = session_lead(&api, &hk, "Home PC");
+        let set = json!({ "default_model": { "provider": "claude", "model": "sonnet" } });
+        api.store
+            .lock()
+            .unwrap()
+            .app_settings_set(None, &set)
+            .unwrap();
+        let v = api
+            .session_start(lead, "claude", "check the release", Some(&hk), Mode::Auto)
+            .unwrap();
+        let tid = v["thread_id"].as_i64().unwrap();
+        let mut reached = None;
+        for _ in 0..500 {
+            if let Some(r) = pump_pair(&api, &mut home, &mut now).into_iter().next() {
+                reached = Some(r);
+                break;
+            }
+        }
+        let r = reached.expect("the session's turn never reached the linked computer");
+        assert_eq!(r.prompt.settings.model.as_deref(), Some("sonnet"));
+        let shown = || {
+            let s = api.store.lock().unwrap();
+            (
+                sequence_core::team::asked_of(&s, tid).0,
+                sequence_core::team::model_of(&s, tid),
+            )
+        };
+        let claude = sequence_core::providers::registry()
+            .provider("claude")
+            .unwrap();
+        let sent = (
+            Some("sonnet".to_string()),
+            Some(claude.model_label("sonnet")),
+        );
+        assert_eq!(
+            shown(),
+            sent,
+            "the model sent, before the run says anything"
+        );
+        let mut report = |model: &str, now: &mut i64| {
+            let session = AgentEvent::Session {
+                session_id: "s1".into(),
+                model: model.into(),
+            };
+            home.run_event(&r.chat_id, &r.run, session, *now);
+            for _ in 0..20 {
+                pump_pair(&api, &mut home, now);
+            }
+        };
+        report("claude-sonnet-5-5", &mut now);
+        assert_eq!(shown(), sent, "the sent model by its full id");
+        report("claude-opus-5-5", &mut now);
+        assert_eq!(
+            shown(),
+            (
+                Some("claude-opus-5-5".to_string()),
+                Some(claude.model_label("claude-opus-5-5"))
+            ),
+            "the model the run reports"
+        );
+    }
+
+    /// What a linked run reports never leaves its side thread unable to run again. A display name the provider's list
+    /// does not resolve changes only the label, never the id a follow-up runs with; a report keeps the effort sent; and a
+    /// pick of another provider than the thread's agent writes no marker, which names no provider (a follow-up runs the
+    /// thread's agent with the marker's model).
+    #[test]
+    fn a_linked_runs_report_keeps_a_model_its_side_thread_can_run_again() {
+        let net = MemNetwork::new();
+        let Pair { laptop, dir, .. } = paired_on_the_real_clock(&net, Some(Mode::Ask));
+        let (api, _heard) = session_app(laptop, dir.path(), vec![]);
+        let live = api.live.get().unwrap().clone();
+        let lead = api
+            .store
+            .lock()
+            .unwrap()
+            .create_thread("Lead", "claude", None)
+            .unwrap();
+        let mate = |agent: &str| -> sequence_core::teammates::Teammate {
+            serde_json::from_value(json!({ "id": agent, "name": "Home", "agent": agent, "device": { "key": "ab".repeat(32), "name": "Home PC" } })).unwrap()
+        };
+        let pick = |provider: &str, model: &str, effort: Option<&str>| DevicePick {
+            provider: provider.into(),
+            model: Some(model.into()),
+            effort: effort.map(String::from),
+        };
+        let report = |tid: i64, model: &str| {
+            live.remote_event(
+                tid,
+                &json!({ "type": "session", "session_id": "s1", "model": model }),
+            );
+        };
+        let marked = |tid: i64| {
+            let s = api.store.lock().unwrap();
+            (
+                sequence_core::team::asked_of(&s, tid),
+                sequence_core::team::model_of(&s, tid),
+            )
+        };
+        let gemini = pick("gemini", "gemini-3-pro", None);
+        let (tid, _) = live
+            .open_remote(lead, &mate("gemini"), "check the release", Some(&gemini))
+            .unwrap();
+        report(tid, "Gemini 3 Pro Preview");
+        let ((model, effort), label) = marked(tid);
+        assert_eq!(model.as_deref(), Some("gemini-3-pro"), "the id sent stays");
+        assert_eq!(
+            label.as_deref(),
+            Some("Gemini 3 Pro Preview"),
+            "the label it reported"
+        );
+        assert!(
+            sequence_core::providers::delegate_args("gemini", model.as_deref(), effort.as_deref())
+                .is_ok(),
+            "a follow-up still runs"
+        );
+        let long = "x".repeat(500);
+        report(tid, &long);
+        let label = marked(tid).1.unwrap_or_default();
+        assert!(label.chars().count() <= 80, "{}", label.len());
+        let sonnet = pick("claude", "sonnet", Some("high"));
+        let (tid, _) = live
+            .open_remote(lead, &mate("claude"), "check the release", Some(&sonnet))
+            .unwrap();
+        report(tid, "claude-opus-5-5");
+        assert_eq!(
+            marked(tid).0,
+            (
+                Some("claude-opus-5-5".to_string()),
+                Some("high".to_string())
+            ),
+            "the effort sent stays"
+        );
+        let codex = pick("codex", "gpt-6-sol", None);
+        let (tid, _) = live
+            .open_remote(lead, &mate("claude"), "check the release", Some(&codex))
+            .unwrap();
+        report(tid, "gpt-6-sol");
+        assert_eq!(
+            marked(tid),
+            ((None, None), None),
+            "another provider: no marker"
+        );
+    }
+
     /// J7: a target that is not one of the person's linked devices is refused in two parts — the live
     /// link check and the computer's own Pilot row — and makes no thread here: an unknown key, a
     /// teammate's computer (its device row is here, its link is not) and a linked computer whose Pilot
