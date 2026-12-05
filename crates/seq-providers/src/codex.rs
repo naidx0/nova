@@ -131,8 +131,8 @@ mod wire {
 
 /// A run's Codex `(approvalPolicy, sandbox)`. Full auto: `never` with no sandbox, so Codex asks about nothing and runs
 /// on its own settings (its exec-policy rules still hold); Nova adds no permission layer of its own. A friend's run
-/// ([`SessionSpec::asks`]) takes Codex's own asking preset, `on-request` in `workspace-write`, and each ask reaches the
-/// person. A run that only reads (not a coding thread, a read only Pilot, a title, a setup list with no tool that writes)
+/// ([`SessionSpec::asks`]) asks on `on-request`, and each ask reaches the person; its thread takes no sandbox mode but
+/// the [`FRIEND_PROFILE`] permissions, which keep its reads and writes inside the workspace ([`thread_start_params`]). A run that only reads (not a coding thread, a read only Pilot, a title, a setup list with no tool that writes)
 /// keeps its policy in the read-only sandbox, where Codex itself refuses a write.
 pub fn policy_for(spec: &SessionSpec) -> (&'static str, &'static str) {
     let policy = if spec.asks { "on-request" } else { "never" };
@@ -145,6 +145,24 @@ pub fn policy_for(spec: &SessionSpec) -> (&'static str, &'static str) {
         "danger-full-access"
     };
     (policy, sandbox)
+}
+
+/// The permissions profile a friend's run takes ([`SessionSpec::asks`], [`friend_permissions`]), selected for its thread
+/// through `config` (`default_permissions`), never written to the person's config file.
+pub const FRIEND_PROFILE: &str = "nova-friend";
+
+/// What a friend's run may touch: the workspace (read and write; read only for a run that only reads), the platform's
+/// minimal paths (read) and, when it writes, the temp folder. Nothing else is readable (no `:root`), so a read of `~/.ssh`
+/// is refused by Codex's own sandbox (seatbelt on macOS, bubblewrap on Linux) and an escalation asks the person under
+/// `on-request`. It replaces the sandbox mode, which Codex will not combine with a profile.
+pub fn friend_permissions(spec: &SessionSpec) -> Value {
+    let reads_only =
+        spec.codes_elsewhere || spec.setup_tools.as_deref().is_some_and(read_only_list);
+    let mut fs = json!({ ":minimal": "read", ":workspace_roots": { ".": if reads_only { "read" } else { "write" } } });
+    if !reads_only {
+        fs[":tmpdir"] = json!("write");
+    }
+    json!({ "filesystem": fs })
 }
 
 /// Tool names that write, in the setup lists' Claude spelling and Codex's own: the shell (a command can write anywhere)
@@ -182,7 +200,17 @@ pub fn thread_start_params(spec: &SessionSpec) -> Value {
     let mut p = wire::thread_start(&cwd.to_string_lossy());
     let (policy, sandbox) = policy_for(spec);
     p["approvalPolicy"] = json!(policy);
-    p["sandbox"] = json!(sandbox);
+    let mut config = serde_json::Map::new();
+    // A friend's run reads and writes only in its workspace: a permissions profile, not a sandbox mode.
+    if spec.asks {
+        config.insert("default_permissions".into(), json!(FRIEND_PROFILE));
+        config.insert(
+            format!("permissions.{FRIEND_PROFILE}"),
+            friend_permissions(spec),
+        );
+    } else {
+        p["sandbox"] = json!(sandbox);
+    }
     // Codex reads no MCP server instructions: the environment notice goes in its own developer message.
     if let Some(i) = spec
         .instructions
@@ -192,7 +220,6 @@ pub fn thread_start_params(spec: &SessionSpec) -> Value {
         p["developerInstructions"] = json!(i);
     }
     if !spec.mcp_servers.is_empty() {
-        let mut config = serde_json::Map::new();
         let mut table = serde_json::Map::new();
         for m in &spec.mcp_servers {
             let mut server = json!({ "command": m.command.to_string_lossy(), "args": m.args });
@@ -220,6 +247,8 @@ pub fn thread_start_params(spec: &SessionSpec) -> Value {
         for key in NATIVE_SUBAGENT_FEATURES {
             config.insert(format!("features.{key}"), json!(false));
         }
+    }
+    if !config.is_empty() {
         p["config"] = config.into();
     }
     p
@@ -1348,8 +1377,10 @@ mod tests {
 
     /// Changed contract (Dec 4, full auto). A run that only reads (not a coding thread, a read only Pilot, a title) runs
     /// Codex in its read-only sandbox, where Codex itself refuses a write: `never` for the person's own run, so nothing is
-    /// asked, and `on-request` for a friend's. Was a_run_outside_a_coding_thread_runs_codex_read_only_in_every_mode,
-    /// where every write escalated to the hub, which refused it.
+    /// asked. A friend's asks on `on-request`, and its permissions profile reads the workspace alone and writes nowhere
+    /// (before, the read-only sandbox, which read anywhere). Was
+    /// a_run_outside_a_coding_thread_runs_codex_read_only_in_every_mode, where every write escalated to the hub, which
+    /// refused it.
     #[test]
     fn a_run_that_only_reads_runs_codex_in_its_read_only_sandbox() {
         let mut spec = crate::SessionSpec::new("codex", crate::AccountEnv::default());
@@ -1357,11 +1388,17 @@ mod tests {
         for (asks, policy) in [(false, "never"), (true, "on-request")] {
             spec.asks = asks;
             let p = super::thread_start_params(&spec);
-            assert_eq!(
-                (&p["approvalPolicy"], &p["sandbox"]),
-                (&policy.into(), &"read-only".into()),
-                "asks {asks}"
-            );
+            assert_eq!(p["approvalPolicy"], policy, "asks {asks}");
+            if asks {
+                assert!(p.get("sandbox").is_none(), "{p}");
+                assert_eq!(
+                    p["config"]["permissions.nova-friend"]["filesystem"][":workspace_roots"]["."],
+                    "read",
+                    "{p}"
+                );
+            } else {
+                assert_eq!(p["sandbox"], "read-only", "{p}");
+            }
         }
     }
 
@@ -1381,30 +1418,52 @@ mod tests {
 
     /// Changed contract (Dec 4, full auto: each agent runs on its own permissions and Nova adds none of its own). A run of
     /// the person's own starts Codex on `never` with no sandbox, on start and on resume alike, and the network is the
-    /// person's own Codex config's: nothing is asked. A friend's run (`asks`) takes Codex's own asking preset,
-    /// `on-request` in `workspace-write`, and each ask reaches the person. Was
-    /// a_run_with_an_ask_rule_on_full_access_starts_codex_on_untrusted (#210: `untrusted`, the network pinned off).
+    /// person's own Codex config's: nothing is asked. A friend's run (`asks`) asks on Codex's `on-request`, and reads and
+    /// writes only inside the workspace: no sandbox mode, but the `nova-friend` permissions profile selected for the thread
+    /// through `config` (the workspace roots, the platform's minimal paths, the temp folder), so a read of `~/.ssh` is
+    /// refused by Codex's own sandbox and an escalation asks the person. Was
+    /// a_run_with_an_ask_rule_on_full_access_starts_codex_on_untrusted (#210: `untrusted`, the network pinned off), and
+    /// before this the friend's `workspace-write`, which read anywhere.
     #[test]
-    fn a_codex_run_is_full_auto_and_a_friends_run_asks() {
+    fn a_codex_run_is_full_auto_and_a_friends_run_asks_and_reads_only_its_workspace() {
         let mut spec = crate::SessionSpec::new("codex", crate::AccountEnv::default());
         assert!(!spec.asks, "full auto in a fresh spec");
-        for (asks, policy, sandbox) in [
-            (false, "never", "danger-full-access"),
-            (true, "on-request", "workspace-write"),
+        for p in [
+            super::thread_start_params(&spec),
+            super::thread_resume_params(&spec, "t1"),
         ] {
-            spec.asks = asks;
-            for p in [
-                super::thread_start_params(&spec),
-                super::thread_resume_params(&spec, "t1"),
-            ] {
-                assert_eq!(
-                    (&p["approvalPolicy"], &p["sandbox"]),
-                    (&policy.into(), &sandbox.into()),
-                    "asks {asks}"
-                );
-                assert!(p.get("config").is_none(), "asks {asks}: {p}");
-            }
+            assert_eq!(
+                (&p["approvalPolicy"], &p["sandbox"]),
+                (&"never".into(), &"danger-full-access".into())
+            );
+            assert!(p.get("config").is_none(), "{p}");
         }
+        spec.asks = true;
+        for p in [
+            super::thread_start_params(&spec),
+            super::thread_resume_params(&spec, "t1"),
+        ] {
+            assert_eq!(p["approvalPolicy"], "on-request", "{p}");
+            assert!(
+                p.get("sandbox").is_none(),
+                "a sandbox mode would win over the profile: {p}"
+            );
+            assert_eq!(p["config"]["default_permissions"], "nova-friend", "{p}");
+            assert_eq!(
+                p["config"]["permissions.nova-friend"],
+                serde_json::json!({ "filesystem": { ":minimal": "read", ":workspace_roots": { ".": "write" }, ":tmpdir": "write" } }),
+                "{p}"
+            );
+        }
+        // A friend's run that only reads reads its workspace alone, and writes nowhere.
+        spec.codes_elsewhere = true;
+        let p = super::thread_start_params(&spec);
+        assert!(p.get("sandbox").is_none(), "{p}");
+        assert_eq!(
+            p["config"]["permissions.nova-friend"],
+            serde_json::json!({ "filesystem": { ":minimal": "read", ":workspace_roots": { ".": "read" } } }),
+            "{p}"
+        );
     }
 
     /// Changed contract (Dec 4, full auto). A setup list that names no tool that writes (a shell, Write, Edit,
@@ -1429,19 +1488,28 @@ mod tests {
             (vec![], false),
         ] {
             spec.setup_tools = Some(tools.iter().map(|t| t.to_string()).collect());
-            for (asks, policy, sandbox) in [
-                (false, "never", "danger-full-access"),
-                (true, "on-request", "workspace-write"),
-            ] {
-                spec.asks = asks;
-                let p = super::thread_start_params(&spec);
-                let sandbox = if readonly { "read-only" } else { sandbox };
-                assert_eq!(
-                    (&p["approvalPolicy"], &p["sandbox"]),
-                    (&policy.into(), &sandbox.into()),
-                    "{tools:?} asks {asks}"
-                );
-            }
+            spec.asks = false;
+            let p = super::thread_start_params(&spec);
+            let sandbox = if readonly {
+                "read-only"
+            } else {
+                "danger-full-access"
+            };
+            assert_eq!(
+                (&p["approvalPolicy"], &p["sandbox"]),
+                (&"never".into(), &sandbox.into()),
+                "{tools:?}"
+            );
+            // A friend's run: no sandbox mode; its profile reads the workspace, and writes it unless the list only reads.
+            spec.asks = true;
+            let p = super::thread_start_params(&spec);
+            assert_eq!(p["approvalPolicy"], "on-request", "{tools:?}");
+            assert!(p.get("sandbox").is_none(), "{tools:?}: {p}");
+            assert_eq!(
+                p["config"]["permissions.nova-friend"]["filesystem"][":workspace_roots"]["."],
+                if readonly { "read" } else { "write" },
+                "{tools:?}: {p}"
+            );
         }
         spec.asks = false;
         spec.setup_tools = None;

@@ -42,9 +42,12 @@ const TAIL_WAIT: Duration = Duration::from_millis(500);
 
 /// Transport flags, the run's permission mode and its `--settings <json>` (statusline wiring). A run of the person's own
 /// is full auto: `--permission-mode bypassPermissions`, so the CLI asks about nothing on its own settings (its deny rules,
-/// hooks and the tools denied below still hold). A friend's run ([`SessionSpec::asks`]) keeps the CLI's default mode,
-/// which asks through the prompt tool. The prompt tool stays in both: the agent's questions (AskUserQuestion asks under
-/// bypass too) reach the person through it.
+/// hooks and the tools denied below still hold). A friend's run ([`SessionSpec::asks`]) takes the CLI's default mode,
+/// named here so the person's own `permissions.defaultMode` (the run uses their config home) never switches its asks
+/// off; it asks through the prompt tool. It loads none of the person's settings files (`--setting-sources ""`: their
+/// allow rules and default mode are theirs) and runs no hook of theirs (`disableAllHooks` in its `--settings`), so no
+/// rule or hook of the person's answers a friend's call; managed policy still applies. The prompt tool stays in both:
+/// the agent's questions (AskUserQuestion asks under bypass too) reach the person through it.
 pub fn transport_args_for(spec: &SessionSpec, resume: Option<&str>, fork: bool) -> Vec<String> {
     let mut a = transport_args(
         resume,
@@ -53,13 +56,32 @@ pub fn transport_args_for(spec: &SessionSpec, resume: Option<&str>, fork: bool) 
         spec.setup_tools.as_deref(),
         spec.codes_elsewhere,
     );
-    if !spec.asks {
-        a.push("--permission-mode".into());
-        a.push("bypassPermissions".into());
-    }
-    if let Some(s) = &spec.settings {
+    a.push("--permission-mode".into());
+    a.push(
+        if spec.asks {
+            "default"
+        } else {
+            "bypassPermissions"
+        }
+        .into(),
+    );
+    let settings = if spec.asks {
+        a.push("--setting-sources".into());
+        a.push(String::new());
+        let mut v = spec
+            .settings
+            .as_deref()
+            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            .filter(Value::is_object)
+            .unwrap_or_else(|| serde_json::json!({}));
+        v["disableAllHooks"] = Value::Bool(true);
+        Some(v.to_string())
+    } else {
+        spec.settings.clone()
+    };
+    if let Some(s) = settings {
         a.push("--settings".into());
-        a.push(s.clone());
+        a.push(s);
     }
     a
 }
@@ -3456,7 +3478,9 @@ more"})
     /// person's own settings decide, hooks and deny rules included. The prompt tool stays: AskUserQuestion asks under
     /// bypass too (the CLI's check returns its ask before the bypass allow), so the agent's questions still reach the
     /// person. A run that only reads keeps its denied tools under bypass. A friend's run (`asks`) starts in the CLI's
-    /// default mode, which asks through the prompt tool. Was a_claude_run_carries_no_plan_mode_by_default and
+    /// default mode, named on the command line so the person's own `permissions.defaultMode` (it runs in their config
+    /// home) never switches its asks off; each call asks through the prompt tool. Was
+    /// a_claude_run_carries_no_plan_mode_by_default and
     /// every_mode_but_skip_asks_before_a_change_whatever_the_persons_settings_allow.
     #[test]
     fn a_claude_run_is_full_auto_and_a_friends_run_asks() {
@@ -3497,11 +3521,28 @@ more"})
         );
         spec.codes_elsewhere = false;
         // A friend's run: the CLI's own default mode, asking through the prompt tool, with no rules of Nova's.
+        let sources = |a: &[String]| {
+            a.windows(2)
+                .find(|w| w[0] == "--setting-sources")
+                .map(|w| w[1].clone())
+        };
+        assert_eq!(
+            sources(&a),
+            None,
+            "the person's own run loads their settings: {a:?}"
+        );
+        assert!(settings(&a).get("disableAllHooks").is_none(), "{a:?}");
         spec.asks = true;
         let a = transport_args_for(&spec, None, false);
-        assert_eq!(mode(&a), None, "{a:?}");
+        assert_eq!(mode(&a).as_deref(), Some("default"), "{a:?}");
         assert!(prompt_tool(&a), "{a:?}");
-        assert!(settings(&a).get("permissions").is_none(), "{a:?}");
+        // None of the person's settings files load (their allow rules and default mode stay theirs), and no hook of
+        // theirs answers for the friend; Nova's own --settings (the statusline) still applies.
+        assert_eq!(sources(&a).as_deref(), Some(""), "{a:?}");
+        let v = settings(&a);
+        assert_eq!(v["disableAllHooks"], true, "{v}");
+        assert_eq!(v["statusLine"]["command"], "seqd statusline", "{v}");
+        assert!(v.get("permissions").is_none(), "{v}");
     }
 
     fn errors(evs: &[AgentEvent]) -> Vec<String> {

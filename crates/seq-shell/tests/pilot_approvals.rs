@@ -202,8 +202,9 @@ async fn wait_idle(api: &Api, thread: i64) {
 
 /// Changed contract (Dec 4, full auto: each agent runs on its own permissions and Nova adds none of its own), through the
 /// app's own launch: a turn of the person's own starts Codex on `never` with no sandbox, on Auto in a workspace that asks
-/// before deleting as on Full access with no rule. A friend's turn (a peer's prompt) starts it on Codex's own asking
-/// preset, `on-request` in `workspace-write`, so each ask reaches the person; a turn from the person's own paired computer
+/// before deleting as on Full access with no rule. A friend's turn (a peer's prompt) starts it on `on-request` with the
+/// `nova-friend` permissions profile in place of a sandbox mode, so each ask reaches the person and it reads and writes
+/// only in the workspace (before: `workspace-write`, which read anywhere); a turn from the person's own paired computer
 /// is theirs, full auto. The person's saved launch arguments (Settings, Providers) are their own agent's: a friend's turn
 /// starts without them, so a saved approval flag never switches a friend's asks off. Was
 /// a_codex_turn_that_holds_an_ask_rule_starts_codex_so_that_it_asks (#210: `untrusted`).
@@ -226,7 +227,7 @@ async fn a_codex_turn_starts_full_auto_and_a_friends_turn_starts_it_asking() {
             json!({}),
             true,
             false,
-            ("on-request", "workspace-write"),
+            ("on-request", ""),
         ),
         ("device", Mode::Auto, json!({}), true, true, full),
     ] {
@@ -290,11 +291,16 @@ async fn a_codex_turn_starts_full_auto_and_a_friends_turn_starts_it_asking() {
             &std::fs::read_to_string(&capture).expect("Codex's thread/start params were captured"),
         )
         .unwrap();
-        assert_eq!(
-            (got["approvalPolicy"].as_str(), got["sandbox"].as_str()),
-            (Some(want.0), Some(want.1)),
-            "{tag}: {got}"
-        );
+        assert_eq!(got["approvalPolicy"].as_str(), Some(want.0), "{tag}: {got}");
+        if want.1.is_empty() {
+            assert!(got.get("sandbox").is_none(), "{tag}: {got}");
+            assert_eq!(
+                got["config"]["default_permissions"], "nova-friend",
+                "{tag}: {got}"
+            );
+        } else {
+            assert_eq!(got["sandbox"].as_str(), Some(want.1), "{tag}: {got}");
+        }
         let spawned: Value = serde_json::from_str(
             std::fs::read_to_string(&spawns)
                 .expect("Codex's argv was logged")
