@@ -1,8 +1,4 @@
-//! What one chat frame spends outside layout and paint: each read `render` makes before it draws, timed alone on a real
-//! store's thread of a few hundred rows, beside the whole frame, and again while a live run's writer holds the store.
-//! `cargo nextest run --manifest-path native/Cargo.toml -p nova-scenes -E 'test(render_cost)' --no-capture` prints one
-//! `COST` line per read and one `CONTEND` line per pass.
-#![cfg(test)]
+//! A chat frame must not wait on a live run's writes: what `render` reads each frame, timed alone and under a writer.
 use std::time::Instant;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
@@ -87,12 +83,14 @@ fn costs(what: &str, view: &Entity<ThreadView>, cx: &mut VisualTestContext) {
 }
 
 #[gpui::test]
+#[ignore = "timing harness, prints only: cargo nextest run --manifest-path native/Cargo.toml -p nova-scenes --run-ignored only -E 'test(render_cost)' --no-capture"]
 fn render_cost_thread(cx: &mut TestAppContext) {
     let (view, vcx) = thread("render-cost-thread", 300, false, cx);
     costs("thread", &view, vcx);
 }
 
 #[gpui::test]
+#[ignore = "timing harness, prints only: cargo nextest run --manifest-path native/Cargo.toml -p nova-scenes --run-ignored only -E 'test(render_cost)' --no-capture"]
 fn render_cost_room(cx: &mut TestAppContext) {
     let (view, vcx) = thread("render-cost-room", 300, true, cx);
     costs("room", &view, vcx);
@@ -161,56 +159,83 @@ fn contended(what: &str, view: &Entity<ThreadView>, busy: bool, cx: &mut VisualT
 }
 
 #[gpui::test]
+#[ignore = "timing harness, prints only: cargo nextest run --manifest-path native/Cargo.toml -p nova-scenes --run-ignored only -E 'test(render_cost)' --no-capture"]
 fn render_cost_under_a_live_runs_writer(cx: &mut TestAppContext) {
     let (view, vcx) = thread("render-cost-contend", 300, false, cx);
     contended("thread", &view, false, vcx);
     contended("thread", &view, true, vcx);
 }
 
-fn state_reads() -> usize {
-    crate::pages::foundations::first_run::STATE_READS.with(|r| r.get())
+/// How long `f` takes while another thread holds the writer store, as a long write does: for at most `HELD` ms, let go
+/// as soon as `f` is done.
+fn while_held(api: &nova_data::Api, f: impl FnOnce()) -> u128 {
+    let store = api.store.clone();
+    let (held, rx) = std::sync::mpsc::channel();
+    let (done, wait) = std::sync::mpsc::channel::<()>();
+    let h = std::thread::spawn(move || {
+        let _s = store.lock().unwrap();
+        held.send(()).unwrap();
+        let _ = wait.recv_timeout(std::time::Duration::from_millis(HELD));
+    });
+    rx.recv().unwrap();
+    let s = Instant::now();
+    f();
+    let took = s.elapsed().as_millis();
+    let _ = done.send(());
+    h.join().unwrap();
+    took
 }
 
-/// A frame waited on a live run's writer: every chat frame read the first run's state from the writer store (a held
-/// write is a millisecond or more, up to several). It is read once, and again only after `save`, `again` or `open`
-/// changed it.
+const HELD: u64 = 300;
+
+fn frame_while_held(api: &nova_data::Api, cx: &mut VisualTestContext) -> u128 {
+    while_held(api, || draw(cx))
+}
+
+/// A frame waited on a live run's writer: every chat frame read the first run's state from the writer store, which a
+/// run holds for a millisecond or more per event. A frame now draws while the store is held; a write of the run's keys
+/// (`save`, `again`, `open`) is read once, by the next frame.
 #[gpui::test]
-fn render_reads_the_first_runs_state_only_when_it_changed(cx: &mut TestAppContext) {
+fn a_chat_frame_does_not_wait_on_the_writer_store(cx: &mut TestAppContext) {
     use crate::pages::foundations::first_run;
-    let (view, vcx) = thread("render-first-run-reads", 20, false, cx);
+    let (view, vcx) = thread("render-held-store", 20, false, cx);
     let api = vcx.update(|_, cx| nova_data::api(cx).unwrap());
     api.accounts_use_default("codex", "Codex", first_run::DEFAULT_MODEL).unwrap();
-    let (_, guide) = first_run::open(&api, Vec::new()).unwrap();
+    let (mate, guide) = first_run::open(&api, Vec::new()).unwrap();
     draw(vcx);
-    let quiet = |vcx: &mut VisualTestContext| {
-        let before = state_reads();
-        for _ in 0..10 {
-            draw(vcx);
-        }
-        state_reads() - before
-    };
-    assert_eq!(quiet(vcx), 0, "ten frames with nothing changed read the store's first run state");
+    let quiet = frame_while_held(&api, vcx);
+    assert!(quiet < (HELD / 2) as u128, "a frame with nothing changed waited {quiet} ms on the held writer store");
+
     let live = |vcx: &mut VisualTestContext| vcx.update(|_, cx| first_run::active_on_thread(Some(guide), cx));
+    let routed = |vcx: &mut VisualTestContext| vcx.update(|_, cx| first_run::active_for_route(&nova_shell::Route::Dm(mate.clone().into()), cx));
     assert!(live(vcx), "control: the guide's thread is live");
+    assert_eq!(routed(vcx), Some(guide), "control: the guide's route is the run");
+    // The root asks the route every frame too (`foundations::bare`).
+    let asked = while_held(&api, || assert_eq!(routed(vcx), Some(guide)));
+    assert!(asked < (HELD / 2) as u128, "the route's ask waited {asked} ms on the held writer store");
     let other = view.read_with(vcx, |v, _| v.real_thread());
     assert!(!vcx.update(|_, cx| first_run::active_on_thread(other, cx)), "control: another thread is not");
 
-    // `save`: the run is over, at once.
+    // Each write is read by the next frame, which waits on the held store once (the positive control), then not again.
     let mut run = first_run::Run::new(Vec::new());
     run.skip_setup();
-    first_run::save(&api.store.lock().unwrap(), &run).unwrap();
-    assert!(!live(vcx), "a save is read on the next ask");
-    assert_eq!(quiet(vcx), 0, "and then not again");
-    // `again`: the run is due again.
-    first_run::again(&api).unwrap();
-    assert!(live(vcx), "Run setup again is read on the next ask");
-    assert_eq!(quiet(vcx), 0, "and then not again");
-    // `open`: the run's thread moves to the guide it opens.
-    first_run::save(&api.store.lock().unwrap(), &run).unwrap();
-    assert!(!live(vcx));
-    api.store.lock().unwrap().delete_kv("first_run.run").unwrap();
-    let (_, guide2) = first_run::open(&api, Vec::new()).unwrap();
-    assert_eq!(guide2, guide, "the same guide");
-    assert!(live(vcx), "an open is read on the next ask");
-    assert_eq!(quiet(vcx), 0, "and then not again");
+    let writes: [(&str, Box<dyn Fn() + '_>, bool); 4] = [
+        ("save", Box::new(|| first_run::save(&api.store.lock().unwrap(), &run).unwrap()), false),
+        ("again", Box::new(|| first_run::again(&api).unwrap()), true),
+        ("save", Box::new(|| first_run::save(&api.store.lock().unwrap(), &run).unwrap()), false),
+        // `again` clears the saved run, so `open` saves a fresh one: live from its first step.
+        ("again then open", Box::new(|| {
+            first_run::again(&api).unwrap();
+            first_run::open(&api, Vec::new()).unwrap();
+        }), true),
+    ];
+    for (what, write, now_live) in writes {
+        write();
+        let read = frame_while_held(&api, vcx);
+        assert!(read >= (HELD / 2) as u128, "after {what} the next frame reads the store: it waited only {read} ms");
+        let quiet = frame_while_held(&api, vcx);
+        assert!(quiet < (HELD / 2) as u128, "after {what} a second frame waited {quiet} ms");
+        assert_eq!(live(vcx), now_live, "after {what} the thread is live: {now_live}");
+        assert_eq!(routed(vcx), now_live.then_some(guide), "after {what} the route is the run: {now_live}");
+    }
 }
