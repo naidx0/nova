@@ -3863,6 +3863,7 @@ mod tests {
         std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path))).unwrap()
     }
 
+    #[cfg(unix)]
     fn release_at(url: &str, size: u64) -> Release {
         Release {
             version: "9.0.0".into(),
