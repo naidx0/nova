@@ -203,9 +203,15 @@ fn file_path(url: &str) -> Option<PathBuf> {
     Some(PathBuf::from(rest))
 }
 
-fn curl(args: &[&str]) -> R<std::process::Child> {
+/// Said when a debug profile would ask another machine (`seq_clis::remote_refused`): curl is never started for it.
+const OFF_MACHINE: &str = "A test profile asks no other machine.";
+
+fn curl(args: &[&str], url: &str) -> R<std::process::Child> {
+    if seq_clis::remote_refused(url) {
+        return Err(OFF_MACHINE.into());
+    }
     let mut c = std::process::Command::new("curl");
-    c.args(["-fsSL", "--max-time", "600"]).args(args);
+    c.args(["-fsSL", "--max-time", "600"]).args(args).arg(url);
     c.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
@@ -217,7 +223,7 @@ fn get_bytes(url: &str) -> R<Vec<u8>> {
     if let Some(p) = file_path(url) {
         return std::fs::read(&p).map_err(|e| format!("Could not read the update feed: {e}"));
     }
-    let out = curl(&["-H", "Accept: application/vnd.github+json", url])?
+    let out = curl(&["-H", "Accept: application/vnd.github+json"], url)?
         .wait_with_output()
         .map_err(crate::e)?;
     if !out.status.success() {
@@ -742,20 +748,22 @@ fn fetch_into(
             progress(done.min(total), total);
         }
     } else {
-        new_file(part).map_err(crate::e)?;
-        let part_s = part.to_string_lossy().into_owned();
-        let mut child = curl(&["-o", &part_s, &release.url])?;
-        loop {
-            if let Some(st) = child.try_wait().map_err(crate::e)? {
-                if !st.success() {
-                    return Err("The download did not finish. Try again.".into());
-                }
-                break;
-            }
-            let done = std::fs::metadata(part).map(|m| m.len()).unwrap_or(0);
-            progress(done.min(total), total);
-            std::thread::sleep(Duration::from_millis(250));
+        if seq_clis::remote_refused(&release.url) {
+            return Err(OFF_MACHINE.into());
         }
+        // seq-clis' download reads curl's output through a pipe, so curl ends when this process does.
+        use seq_clis::BinaryHttp;
+        let never = std::sync::atomic::AtomicBool::new(false);
+        seq_clis::CurlHttp
+            .download(
+                &release.url,
+                part,
+                total,
+                Duration::from_secs(600),
+                &never,
+                &mut |done| progress(done.min(total), total),
+            )
+            .map_err(|_| "The download did not finish. Try again.".to_string())?;
     }
     let (len, sum) = sha256_file(part)?;
     if len != release.size {
@@ -3830,5 +3838,139 @@ mod tests {
             "the refusal ignored: a failing feed that is not refused must be seen"
         );
         assert!(kept_offer > 0, "an offer kept while refused must be seen");
+    }
+
+    /// A stand-in `curl` first on PATH: each start is noted in `<dir>/started` and its pid in `<dir>/pid`. It exits at
+    /// once, or with `FAKE_CURL_FOREVER` writes a byte every 100 ms where real curl would (the `-o` file, else stdout)
+    /// until a write fails.
+    #[cfg(unix)]
+    fn fake_curl(dir: &Path) -> std::ffi::OsString {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let curl = bin.join("curl");
+        put(
+            &curl,
+            format!(
+                "#!/bin/sh\necho \"$*\" >> '{d}/started'\necho $$ > '{d}/pid'\n[ -n \"$FAKE_CURL_FOREVER\" ] || exit 22\n\
+                 out=\nwhile [ $# -gt 0 ]; do [ \"$1\" = -o ] && out=$2; shift; done\n\
+                 while :; do\n  if [ -n \"$out\" ]; then printf x >> \"$out\" || exit 1; else printf x || exit 1; fi\n  sleep 0.1\ndone\n",
+                d = dir.display()
+            ),
+        );
+        std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path))).unwrap()
+    }
+
+    fn release_at(url: &str, size: u64) -> Release {
+        Release {
+            version: "9.0.0".into(),
+            notes: String::new(),
+            url: url.into(),
+            sha256: String::new(),
+            size,
+        }
+    }
+
+    /// A walk on fakes (a debug profile) never reaches the update feed or a download on another machine: curl is not
+    /// started for either. Control: a feed on this machine does start it.
+    #[cfg(unix)]
+    #[test]
+    fn a_test_profile_never_starts_curl_for_another_machine() {
+        let d = tmp("offline");
+        std::env::set_var("PATH", fake_curl(&d));
+        std::env::set_var(seq_vault::DEBUG_PROFILE_VAR, d.join("profile"));
+        let keys = [key_hex(&test_key())];
+        let keys = [keys[0].as_str()];
+        let _ = check_with(
+            "https://api.example.com/repos/x/y/releases",
+            "0.2.0",
+            &keys,
+            FIRST_SIGNED,
+        );
+        let far = release_at("https://downloads.example.com/nova.zip", 1);
+        let e = fetch_into(
+            &far,
+            &Proof::default(),
+            &d.join("a.part"),
+            &d.join("a"),
+            &mut |_, _| {},
+        )
+        .unwrap_err();
+        assert_eq!(e, OFF_MACHINE);
+        assert!(
+            !d.join("started").exists(),
+            "curl started for another machine"
+        );
+        let _ = check_with("https://127.0.0.1:9/releases", "0.2.0", &keys, FIRST_SIGNED);
+        assert!(
+            d.join("started").exists(),
+            "control: a feed on this machine is asked"
+        );
+    }
+
+    /// When the app ends mid-download (quit, crash, killed), the curl it started stops too, instead of downloading on
+    /// for up to ten minutes with nobody to use the file.
+    #[cfg(unix)]
+    #[test]
+    fn a_download_stops_when_the_app_does() {
+        const NAME: &str = "update::tests::a_download_stops_when_the_app_does";
+        if let Some(d) = std::env::var_os("NOVA_TEST_DOWNLOADER") {
+            let d = PathBuf::from(d);
+            let r = release_at("https://127.0.0.1:9/nova.zip", 1 << 30);
+            let _ = fetch_into(
+                &r,
+                &Proof::default(),
+                &d.join("a.part"),
+                &d.join("a"),
+                &mut |_, _| {},
+            );
+            return;
+        }
+        let d = tmp("orphan");
+        let mut app = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([NAME, "--exact", "--nocapture"])
+            .env("NOVA_TEST_DOWNLOADER", &d)
+            .env("FAKE_CURL_FOREVER", "1")
+            .env("PATH", fake_curl(&d))
+            .env_remove(seq_vault::DEBUG_PROFILE_VAR)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = || {
+            std::fs::read_to_string(d.join("pid"))
+                .unwrap_or_default()
+                .trim()
+                .to_string()
+        };
+        let until = std::time::Instant::now() + Duration::from_secs(30);
+        while pid().is_empty() && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let pid = pid();
+        assert!(!pid.is_empty(), "the download started curl");
+        std::thread::sleep(Duration::from_millis(300));
+        app.kill().unwrap();
+        app.wait().unwrap();
+        let alive = || {
+            std::process::Command::new("kill")
+                .args(["-0", &pid])
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        };
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while alive() && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let orphan = alive();
+        if orphan {
+            let _ = std::process::Command::new("kill")
+                .args(["-9", &pid])
+                .status();
+        }
+        assert!(!orphan, "curl outlived the app that started it");
     }
 }
