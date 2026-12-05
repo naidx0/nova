@@ -5200,10 +5200,6 @@ fn setting_value_words(key: &str, v: &nova_data::serde_json::Value) -> String {
         Value::Number(n) if matches!(key, "daily_spend_limit" | "spend_limit") => format!("${n}"),
         Value::Number(n) => n.to_string(),
         Value::String(s) => match (key, s.as_str()) {
-            ("permission", "full_autonomy") => "Full access".into(),
-            ("permission", "act_then_tell") => "Auto".into(),
-            ("permission", "ask_first") => "Ask first".into(),
-            ("permission", "read_only") => "Read only".into(),
             ("text_size", "default") => "Default".into(),
             ("internet", "approved") => "Approved sites only".into(),
             ("internet", "all") => "Any site".into(),
@@ -5378,10 +5374,12 @@ fn setting_card(
         .filter(|s| !s.is_empty())
         .unwrap_or(sdata::MAIN)
         .to_string();
+    // Full auto: a `permission` row draws nothing (no access level to pick), whatever the agent proposed.
     let items = data["items"].as_array().cloned().unwrap_or_default();
     let first_slug: SharedString = items
-        .first()
-        .and_then(|it| it["key"].as_str())
+        .iter()
+        .filter_map(|it| it["key"].as_str())
+        .find(|k| *k != "permission")
         .map(|k| setting_meta(k).1)
         .unwrap_or("general")
         .into();
@@ -5432,7 +5430,7 @@ fn setting_card(
         .child(header);
 
     for (row_i, item) in items.iter().enumerate() {
-        let Some(key) = item["key"].as_str() else {
+        let Some(key) = item["key"].as_str().filter(|k| *k != "permission") else {
             continue;
         };
         let (default_label, slug, page_name) = setting_meta(key);
@@ -5502,23 +5500,6 @@ fn setting_card(
                                 cx,
                             );
                             state::set_app("text_size", sdata::Val::Text(v.into()), w, cx);
-                        }),
-                )
-                .into_any_element()
-        } else if key == "permission" {
-            let cur = state::ui(cx).store.get(&ws, "permission").text();
-            let at = sdata::PERMISSIONS
-                .iter()
-                .position(|p| *p == cur.as_ref())
-                .unwrap_or(0);
-            let ws_c = ws.clone();
-            div()
-                .debug_selector(move || format!("setting-seg-{ix}-{row_i}"))
-                .child(
-                    Segmented::view(ctl_id("perm"), sdata::PERMISSIONS, at)
-                        .on_change(move |i, w, cx| {
-                            let pick = sdata::PERMISSIONS[i.min(sdata::PERMISSIONS.len() - 1)];
-                            state::set_value(&ws_c, "permission", sdata::Val::Text(pick.into()), w, cx);
                         }),
                 )
                 .into_any_element()

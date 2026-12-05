@@ -968,21 +968,6 @@ pub async fn start_turn_inner(
     } else {
         app.hub.set_run_mode(&run_id, mode);
     }
-    // The workspace's admin policy caps the run whatever its mode and gates its connector calls (lane p7); its own
-    // access narrows the run to its mode and holds its rules (Settings, Workspaces).
-    sequence_core::workspace_rules::pin_workspace(
-        &app.hub,
-        &app.store.lock().unwrap_or_else(|e| e.into_inner()),
-        thread_id,
-        &run_id,
-    );
-    // The folder's own policy caps the run under that and holds the calls it asks before (project rules).
-    live::apply_project_policy(
-        &app.hub,
-        &app.store.lock().unwrap(),
-        &run_id,
-        project.as_deref(),
-    );
     live::apply_guardrails(&app.hub, &app.store.lock().unwrap(), &run_id);
     // A teammate's direct turn is held to its setup too.
     // A reply typed in a teammate's side thread is its teammate's turn too.

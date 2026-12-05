@@ -14,7 +14,6 @@ use crate::event::AgentEvent;
 use crate::profiles::effective_mode;
 use crate::refusal::{Forbidden, Refusal};
 use crate::sync::Mutex;
-use crate::workspace_policy::WorkspacePolicy;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -239,46 +238,6 @@ pub const READ_ONLY_PILOT: &str =
     "This Pilot is read only, so it did not run: it may read, search and run the \
 project's checks, never change files. Say what should change instead.";
 
-/// The acts a workspace's Allow kind covers: a shell command is one only when it is the command named here, as the
-/// shell would run it ([`allowed_act`]). Each is narrower than its kind's [`ASK_BEFORE_CALLS`] row, which asks wherever
-/// its word appears: an Ask may catch too much, an Allow must name the act. "email" and "spend" cover none: a send holds
-/// whatever a rule says ([`send_asks`]), and so does a payment, a connector's send.
-/// * install: a registry package added to this project, or this project's own packages: `npm install|i|add|ci`,
-///   `pnpm install|i|add`, `yarn install|add`, `bun install|i|add` (each with no package, or registry names),
-///   `pip install`, `pip3 install`, `uv add`, `cargo add` (with registry names). Not a local path, a git or other URL,
-///   a global install (`-g`, `cargo install`, `brew`) or any option beyond saving it as a dev or exact dependency.
-/// * publish: this project's package as it is: `npm|pnpm|yarn|bun|cargo publish`, alone or with `--dry-run`.
-/// * delete: one GitHub item of this repository by its plain name or number: `gh issue|release|label|run|cache|gist|
-///   variable delete <item>`, with `--yes`. Not a repository, a secret or a key.
-const ALLOW_ACTS: &[(&str, &str, &[&str])] = &[
-    ("install", "npm", &["install", "i", "add", "ci"]),
-    ("install", "pnpm", &["install", "i", "add"]),
-    ("install", "yarn", &["install", "add"]),
-    ("install", "bun", &["install", "i", "add"]),
-    ("install", "pip", &["install"]),
-    ("install", "pip3", &["install"]),
-    ("install", "uv", &["add"]),
-    ("install", "cargo", &["add"]),
-    ("publish", "npm", &["publish"]),
-    ("publish", "pnpm", &["publish"]),
-    ("publish", "yarn", &["publish"]),
-    ("publish", "bun", &["publish"]),
-    ("publish", "cargo", &["publish"]),
-    (
-        "delete",
-        "gh",
-        &[
-            "issue", "release", "label", "run", "cache", "gist", "variable",
-        ],
-    ),
-];
-
-/// Whether a workspace's Allow for guardrail word `kind` covers any act ([`ALLOW_ACTS`]): "email" and "spend" cover
-/// none, so an Allow for them never counts ([`crate::workspace_rules::allow_counts`]).
-pub(crate) fn allow_covers(kind: &str) -> bool {
-    ALLOW_ACTS.iter().any(|(k, ..)| *k == kind)
-}
-
 /// The tools an agent CLI asks the person a question with (`asks::VENDOR_ASK_TOOLS`): only the person answers them.
 pub const VENDOR_ASKS: &[&str] = &crate::asks::VENDOR_ASK_TOOLS;
 /// Claude Code's tool for leaving its plan mode: the plan's go-ahead, which the person gives in every mode.
@@ -290,10 +249,7 @@ pub const NOBODY_TO_ANSWER: &str = "Nobody is here to answer; go on with your be
 pub const ONCE_REMOTE: &str = "Asked for from another computer: a yes covers this call only.";
 pub const ONCE_SECRET: &str =
     "Nova never keeps a yes to read a sign-in or key: a yes covers this read only.";
-pub const ONCE_CAPPED: &str = "This workspace never keeps a yes: a yes covers this call only.";
 pub const ONCE_WORD: &str = "This Pilot asks before this every time: a yes covers this call only.";
-pub const ONCE_RULE: &str =
-    "This workspace asks before this every time: a yes covers this call only.";
 pub const ONCE_REPEAT: &str = "This call may already have run: a yes covers this call only.";
 pub const ONCE_OUTSIDE: &str = "It came after content from outside: a yes covers this call only.";
 pub const ONCE_ASK: &str = "A yes covers this call only.";
@@ -452,21 +408,8 @@ struct RunState {
     on_its_own: bool,
     /// A device run's name for this computer, as the asking computer's cards show it (`set_run_device`).
     device_host: Option<String>,
-    /// The workspace policy pinned to it (`set_run_workspace_policy`).
-    ws_policy: Option<WorkspacePolicy>,
-    /// What its workspace adds (`set_run_workspace_access`).
-    ws_access: Option<crate::workspace_rules::WorkspaceAccess>,
     /// Its event stream; asks and answers are mirrored into the run's chat.
     sink: Option<mpsc::Sender<AgentEvent>>,
-}
-
-impl RunState {
-    /// Its workspace's own mode holds it below Skip: it never approves on its own.
-    fn held_by_workspace(&self) -> bool {
-        self.ws_access
-            .as_ref()
-            .is_some_and(|a| a.cap.is_some_and(|c| c != Mode::Skip))
-    }
 }
 
 impl ApprovalHub {
@@ -528,32 +471,6 @@ impl ApprovalHub {
         p.ceiling = Some(effective_mode(ceiling, p.ceiling));
         p.mode = effective_mode(p.mode, p.ceiling);
         st.policy = Some(p);
-    }
-    /// Pin the workspace's admin `policy` to `run_id` ([`crate::workspace_policy`]), kept for its receipt and handed to
-    /// its children. A second policy narrows the first ([`WorkspacePolicy::and`]): a run is held by every workspace
-    /// pinned to it.
-    pub fn set_run_workspace_policy(&self, run_id: &str, policy: &WorkspacePolicy) {
-        let mut states = self.states.lock().unwrap();
-        let st = states.entry(run_id.into()).or_default();
-        st.ws_policy = Some(match &st.ws_policy {
-            Some(held) => held.and(policy),
-            None => policy.clone(),
-        });
-    }
-    /// Pin what the run's workspace adds ([`crate::workspace_rules`]): its mode caps the run and every later switch and
-    /// child, its Ask rules hold in every mode, and its Allow rules answer only as the run would without that cap. A
-    /// second access narrows the first ([`crate::workspace_rules::WorkspaceAccess::and`]).
-    pub fn set_run_workspace_access(
-        &self,
-        run_id: &str,
-        access: &crate::workspace_rules::WorkspaceAccess,
-    ) {
-        let mut states = self.states.lock().unwrap();
-        let st = states.entry(run_id.into()).or_default();
-        st.ws_access = Some(match &st.ws_access {
-            Some(held) => held.and(access),
-            None => access.clone(),
-        });
     }
     /// Mark `run_id` unattended: Ask semantics, "Always allow" rules ignored (fail closed, nobody can answer).
     pub fn set_run_unattended(&self, run_id: &str) {
@@ -715,10 +632,10 @@ impl ApprovalHub {
         if !self.has_policy(from) {
             return;
         }
-        let mut p = self.bare_policy(from);
+        let mut p = self.policy_of(from);
         p.mode = effective_mode(p.mode, p.ceiling);
         let mut states = self.states.lock().unwrap();
-        let (root, scratch, pilot, setup, ws, on_its_own, pilot_id, plan) = states
+        let (root, scratch, pilot, setup, on_its_own, pilot_id, plan) = states
             .get(from)
             .map(|src| {
                 (
@@ -726,14 +643,12 @@ impl ApprovalHub {
                     src.scratch.clone(),
                     src.pilot.clone(),
                     src.setup_tools.clone(),
-                    src.ws_policy.clone(),
                     src.on_its_own,
                     src.pilot_id.clone(),
                     src.plan,
                 )
             })
             .unwrap_or_default();
-        let access = states.get(from).and_then(|src| src.ws_access.clone());
         let st = states.entry(to.into()).or_default();
         // A sub-agent works for its lead's Pilot until it is set up as a Pilot of its own.
         if st.pilot_id.is_none() {
@@ -745,14 +660,6 @@ impl ApprovalHub {
         st.on_its_own |= on_its_own;
         // A plan turn's child reads too: the plan cannot build by delegating.
         st.plan |= plan;
-        // The workspace's policy binds what its lead starts: a child keeps the record.
-        if ws.is_some() {
-            st.ws_policy = ws;
-        }
-        // So do its workspace's mode and rules.
-        if access.is_some() {
-            st.ws_access = access;
-        }
         // It works in its parent's folder, so it is judged in that folder too.
         if root.is_some() {
             st.root = root;
@@ -809,20 +716,8 @@ impl ApprovalHub {
             Seat::Unattended | Seat::Held(_) | Seat::Declining
         )
     }
-    /// The run's policy, held to its workspace's mode.
+    /// The run's policy: its own, else the default.
     fn policy_of(&self, run_id: &str) -> RunPolicy {
-        let p = self.bare_policy(run_id);
-        let states = self.states.lock().unwrap();
-        match states.get(run_id).and_then(|st| st.ws_access.as_ref()) {
-            Some(a) => RunPolicy {
-                mode: crate::workspace_rules::applies(p.mode, a),
-                ..p
-            },
-            None => p,
-        }
-    }
-    /// The run's policy before its workspace's mode: what an Allow rule answers by.
-    fn bare_policy(&self, run_id: &str) -> RunPolicy {
         if let Some(p) = self
             .states
             .lock()
@@ -902,8 +797,7 @@ impl ApprovalHub {
     }
     /// The run's Pilot has full autonomy (T55): what would ask the person is approved on its own and logged as one
     /// quiet activity row ([`ON_ITS_OWN`]), a connector send and its first call included. Its Pilot's ask-before words
-    /// and the person's guardrails do not apply. A peer's run, a workspace that holds the run below Skip
-    /// ([`run_on_its_own`](Self::run_on_its_own)) and a credential read in a chat that asks still ask.
+    /// and the person's guardrails do not apply. A peer's run and a credential read in a chat that asks still ask.
     pub fn set_run_on_its_own(&self, run_id: &str) {
         self.states
             .lock()
@@ -919,15 +813,13 @@ impl ApprovalHub {
             st.on_its_own = false;
         }
     }
-    /// Whether the run approves on its own ([`set_run_on_its_own`](Self::set_run_on_its_own)). Never while its workspace
-    /// holds it below Skip ([`RunState::held_by_workspace`]): the workspace's mode wins over a Pilot's full autonomy,
-    /// for every class.
+    /// Whether the run approves on its own ([`set_run_on_its_own`](Self::set_run_on_its_own)).
     pub fn run_on_its_own(&self, run_id: &str) -> bool {
         self.states
             .lock()
             .unwrap()
             .get(run_id)
-            .is_some_and(|st| st.on_its_own && !st.held_by_workspace())
+            .is_some_and(|st| st.on_its_own)
     }
     /// The run runs as a Pilot: `read_only` refuses every call that changes files in every mode, Skip included
     /// ([`READ_ONLY_PILOT`]), and each `ask_before` word asks before its calls outside full autonomy
@@ -967,24 +859,6 @@ impl ApprovalHub {
             .is_some_and(|st| st.codes_elsewhere)
     }
 
-    /// Whether the run holds an Ask rule, for the provider spawn: its workspace's Ask rules, which hold in every mode
-    /// ([`rule_hold`](Self::rule_hold)), or `ask_before` words outside full autonomy ([`pilot_hold`](Self::pilot_hold)).
-    /// A provider that would run a rule's act unasked is then started so that it asks (`SessionSpec::ask_rules`).
-    pub fn run_holds_ask_rules(&self, run_id: &str) -> bool {
-        let (rules, words) = {
-            let states = self.states.lock().unwrap();
-            let st = states.get(run_id);
-            (
-                st.and_then(|s| s.ws_access.as_ref())
-                    .is_some_and(|a| !a.ask.is_empty()),
-                st.and_then(|s| s.pilot.as_ref())
-                    .is_some_and(|(_, w)| !w.is_empty()),
-            )
-        };
-        let full = self.skips_asking(run_id)
-            || (!self.policy_of(run_id).seat.remote() && self.run_on_its_own(run_id));
-        rules || (words && !full)
-    }
     /// The run is a Leave this plan turn: it reads until the person's yes, and so do its children. Its provider starts
     /// it without writes ([`run_read_only`](Self::run_read_only) at spawn), and the hub refuses an agent's ask to write.
     pub fn set_run_plan(&self, run_id: &str) {
@@ -1187,11 +1061,6 @@ impl ApprovalHub {
         input: Value,
     ) -> (Decision, Option<String>) {
         self.request_why(run_id, tool, input).await
-    }
-
-    fn skips_asking(&self, run_id: &str) -> bool {
-        let run = self.policy_of(run_id);
-        run.mode == Mode::Skip && !run.seat.remote()
     }
 
     /// A step only the person can take (signing in to a site in the window an agent opened): asked in every mode, Skip

@@ -1037,8 +1037,8 @@ const HISTORY_COLS: &str =
 /// 47: `threads.pr_state`, the pull request's last read state ('open', 'draft', 'merged', 'closed'), so a PR icon in
 ///    the session row and the PR pane draw before `gh pr view` answers.
 /// 48: `projects.icon` and `projects.color`, the look a person picks for a project (plan section 14, P1).
-/// `project_policies` (a folder's own run policy: ceiling and ask-before words) is a new table made on open,
-/// so it has no version of its own.
+/// `project_policies` (a folder's own run policy: ceiling and ask-before words) is a table made on open, so it has no
+/// version of its own. Full auto: nothing reads or writes it now; a row an older build stored is left as it is.
 /// 50: `threads.settled_at` and `threads.color` (still-open S1, T3 Code's settled threads): when the person settled a
 ///    thread (a message from them unsettles it, by trigger) and the colour it wears (a `project_look` colour name).
 /// 51: a stored Lead profile with the demo preset job is rewritten to the generic Lead job.

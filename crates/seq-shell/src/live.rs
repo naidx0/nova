@@ -537,36 +537,14 @@ pub fn apply_guardrails(hub: &ApprovalHub, store: &sequence_core::store::Store, 
     hub.set_run_pilot(run_id, false, &words);
 }
 
-/// The workspace admin policy a run of `thread_id` is capped by (lane p7): the stored record of the thread's
+/// The workspace admin policy a run of `thread_id` keeps to (lane p7): the stored record of the thread's
 /// workspace (`threads.workspace`), `None` when its admins set none, the narrowest policy when it cannot be read
-/// ([`sequence_core::workspace_rules::thread_policy`]). A start asks `workspace_rules::agent_barred` first and pins
-/// with `workspace_rules::pin_workspace`.
+/// ([`sequence_core::workspace_rules::thread_policy`]). A start asks `workspace_rules::agent_barred` first.
 pub fn workspace_policy_of(
     store: &sequence_core::store::Store,
     thread_id: i64,
 ) -> Option<sequence_core::workspace_policy::WorkspacePolicy> {
     sequence_core::workspace_rules::thread_policy(store, thread_id)
-}
-
-/// Pin the folder's own policy to `run_id` ([`sequence_core::project_policy`]): its `highest_mode`
-/// caps the run under whatever mode it was set to like a setup's ceiling, and each `ask_before`
-/// word holds its calls outside full autonomy, added to the person's guardrails and the Pilot's own. A run
-/// with no folder, or a folder with no record, keeps nothing of it; the workspace's admin policy
-/// still caps above it.
-pub fn apply_project_policy(
-    hub: &ApprovalHub,
-    store: &sequence_core::store::Store,
-    run_id: &str,
-    folder: Option<&str>,
-) {
-    let Some(f) = folder.filter(|f| !f.is_empty()) else {
-        return;
-    };
-    let Ok(Some(p)) = store.project_policy(f) else {
-        return;
-    };
-    hub.set_run_ceiling(run_id, p.highest_mode);
-    hub.set_run_pilot(run_id, false, &p.ask_before);
 }
 
 /// [`apply_setup`] for the teammate whose side thread `thread_id` is, if any.
@@ -1726,7 +1704,7 @@ impl Live {
         // when a slot frees. Ten threads asked for are ten threads on screen.
         let permit = live.slots.try_acquire(parent);
         // The side thread works in its lead's project folder (it ran in the app's own folder before).
-        let (tid, folder, roster, run_id, project) = {
+        let (tid, folder, roster, run_id) = {
             let s = live.store.lock().unwrap();
             // The lead's workspace limits bind what is started beside it: a session, a teammate's ask, a routine and
             // a delegate alike (rules map, Nov 20 2026). An agent its admins bar never gets a thread.
@@ -1783,10 +1761,9 @@ impl Live {
                 .flatten()
                 .map(|(dir, _)| PathBuf::from(dir))
                 .filter(|dir| dir.is_dir() && !named);
-            // The project is kept beside the working folder: a lead's worktree stands in for the folder, and the
-            // folder's own policy is keyed by the project.
-            let folder = lead_dir.or(project.clone().map(PathBuf::from));
-            (tid, folder, roster, run_id, project)
+            // A lead's worktree stands in for the project folder.
+            let folder = lead_dir.or(project.map(PathBuf::from));
+            (tid, folder, roster, run_id)
         };
         live.child_runs.lock().unwrap().insert(tid, run_id.clone());
         match judge {
@@ -1800,19 +1777,6 @@ impl Live {
                 live.hub.set_run_held_with_mode(&run_id, hold_ms, mode);
             }
         }
-        // After the mode is set, so the ceilings bind under it whoever judged the run: the lead's workspace and its own
-        // thread's (each's policy and own access; a delegate into another workspace's folder is held by both), then the
-        // folder's own, as a turn pins them.
-        let store = live.store.lock().unwrap_or_else(|e| e.into_inner());
-        sequence_core::workspace_rules::pin_workspace(&live.hub, &store, parent, &run_id);
-        sequence_core::workspace_rules::pin_workspace(&live.hub, &store, tid, &run_id);
-        drop(store);
-        apply_project_policy(
-            &live.hub,
-            &live.store.lock().unwrap(),
-            &run_id,
-            project.as_deref(),
-        );
         apply_guardrails(&live.hub, &live.store.lock().unwrap(), &run_id);
         if let Some(t) = &teammate {
             apply_setup(&live.hub, &live.store.lock().unwrap(), &run_id, t);
@@ -3435,7 +3399,7 @@ impl Live {
                     .unwrap_or_else(|| format!("{agent} is not connected"))
             })?;
         let run_id = self.run_ids.run_id(thread_id, &agent);
-        // A fork is a run of the same thread: the workspace policy bars its agent and caps it like a turn's (lane p7).
+        // A fork is a run of the same thread: the workspace policy bars its agent like a turn's (lane p7).
         let barred = sequence_core::workspace_rules::agent_barred(
             &self.store.lock().unwrap(),
             thread_id,
@@ -3445,19 +3409,6 @@ impl Live {
             return Err(why);
         }
         self.hub.set_run_mode(&run_id, self.hub.mode());
-        sequence_core::workspace_rules::pin_workspace(
-            &self.hub,
-            &self.store.lock().unwrap_or_else(|e| e.into_inner()),
-            thread_id,
-            &run_id,
-        );
-        // A fork is a run of the same thread: the folder's own policy caps and holds it like a turn's.
-        apply_project_policy(
-            &self.hub,
-            &self.store.lock().unwrap(),
-            &run_id,
-            thread.project.as_deref(),
-        );
         let folder = thread
             .project
             .as_deref()
@@ -5761,7 +5712,7 @@ impl Live {
         message: Option<String>,
         path: std::ffi::OsString,
     ) -> Result<Value, String> {
-        let (title, project) = {
+        let title = {
             let s = self.store.lock().unwrap();
             let t = s
                 .thread(tid)
@@ -5775,7 +5726,7 @@ impl Live {
                     "thread {tid} is still working. await it, then ship its worktree."
                 ));
             }
-            (t.title, t.project)
+            t.title
         };
         let wt = self.worktree_of(tid)?;
         let run = Self::ship_run_id(tid);
@@ -5795,13 +5746,7 @@ impl Live {
                 sequence_core::router::load(&self.data.join("agent-settings.json")).permission
             });
         self.hub.set_run_mode(&run, mode);
-        {
-            let s = self.store.lock().unwrap();
-            // The thread's workspace narrows Main's mode, wherever that came from, and holds its rules.
-            sequence_core::workspace_rules::pin_workspace(&self.hub, &s, tid, &run);
-            apply_project_policy(&self.hub, &s, &run, project.as_deref());
-            apply_guardrails(&self.hub, &s, &run);
-        }
+        apply_guardrails(&self.hub, &self.store.lock().unwrap(), &run);
         // The card's text is the command: what runs, then what Ship does in words.
         let b = &wt.branch;
         let input = json!({ "command": format!(
@@ -7878,13 +7823,6 @@ impl Harness for AppHarness {
             let _ = live.store.lock().unwrap().set_status(thread_id, "running");
         }
         live.hub.inherit_run(&caller.run_id, &run_id);
-        // The lead's pins are from when its turn began. Its workspace and the thread's own (a delegate into another
-        // workspace's folder), read now, hold this run too: a pin only narrows, so it runs no wider than either.
-        {
-            let store = live.store.lock().unwrap_or_else(|e| e.into_inner());
-            sequence_core::workspace_rules::pin_workspace(&live.hub, &store, parent, &run_id);
-            sequence_core::workspace_rules::pin_workspace(&live.hub, &store, thread_id, &run_id);
-        }
         // `inherit_run` copied the lead's limits over the thread's own; its teammate's setup holds again.
         apply_thread_setup(&live.hub, &live.store.lock().unwrap(), &run_id, thread_id);
         let task_id = sequence_core::team::task_id(thread_id);
@@ -20006,8 +19944,8 @@ for line in sys.stdin:
     }
 
     /// Lane p7 at the seams the run path calls: `workspace_policy_of` reads the policy of the thread's own workspace
-    /// (the trigger's placement), and it names the agent it bars. A thread whose workspace has no policy pins and bars
-    /// nothing. Contract change (full auto 2e): the policy has no mode cap, so pinning it leaves a Skip run at Skip.
+    /// (the trigger's placement), and it names the agent it bars. A thread whose workspace has no policy bars nothing.
+    /// Contract change (full auto): the policy is no longer pinned to the run, since nothing on the hub reads it.
     #[test]
     fn workspace_policy_of_reads_the_threads_workspace() {
         use sequence_core::workspace_policy::WorkspacePolicy;
@@ -20032,14 +19970,9 @@ for line in sys.stdin:
             workspace_policy_of(&s, bare).is_none(),
             "Personal's admins set none"
         );
-        let (hub, _asks) = ApprovalHub::new(Mode::Auto);
-        hub.set_run_mode("r", Mode::Skip);
-        if let Some(p) = workspace_policy_of(&s, t) {
-            assert!(p.agent_denial("claude").is_some(), "not in the list");
-            assert!(p.agent_denial("codex").is_none(), "in the list");
-            hub.set_run_workspace_policy("r", &p);
-        }
-        assert_eq!(hub.run_mode("r"), Mode::Skip, "the pin caps nothing");
+        let p = workspace_policy_of(&s, t).unwrap();
+        assert!(p.agent_denial("claude").is_some(), "not in the list");
+        assert!(p.agent_denial("codex").is_none(), "in the list");
     }
 
     /// A workspace's agent list binds every run started beside a chat, whoever started it (rules map,
@@ -20169,72 +20102,6 @@ for line in sys.stdin:
         assert_eq!(names(free), ["gemini"], "signed in, so it is offered");
         assert!(names(limited).is_empty(), "the workspace lists Claude only");
         let _ = std::fs::remove_dir_all(dir);
-    }
-
-    /// A folder's own policy binds its runs through `apply_project_policy` (project rules): an Ask
-    /// ceiling caps a Skip run under it, and a folder with no record — or no folder at all — pins nothing.
-    /// Changed contract (full autonomy never asks): an `ask_before` word used to hold its call in a run
-    /// left at Skip; that run now runs it.
-    #[tokio::test]
-    async fn a_folders_own_policy_caps_and_holds_its_runs() {
-        use sequence_core::project_policy::ProjectPolicy;
-        let s = Store::memory_db().unwrap();
-        s.set_project_policy(
-            "C:/capped",
-            &ProjectPolicy {
-                highest_mode: Mode::Ask,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        s.set_project_policy(
-            "C:/publish",
-            &ProjectPolicy {
-                highest_mode: Mode::Skip,
-                ask_before: vec!["publish".into()],
-            },
-        )
-        .unwrap();
-        let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
-        // The ceiling: a Skip run of the capped folder asks like an Ask run, under any folder spelling.
-        hub.set_run_mode("cap", Mode::Skip);
-        apply_project_policy(&hub, &s, "cap", Some(r"C:\capped\"));
-        assert_eq!(
-            hub.run_mode("cap"),
-            Mode::Ask,
-            "the folder's ceiling caps Skip"
-        );
-        // The word: a run left at Skip is on full autonomy and runs the word's call and another command.
-        hub.set_run_mode("word", Mode::Skip);
-        apply_project_policy(&hub, &s, "word", Some("C:/publish"));
-        assert_eq!(
-            hub.run_mode("word"),
-            Mode::Skip,
-            "a Skip ceiling caps nothing"
-        );
-        assert_eq!(
-            hub.request("word", "Bash", json!({ "command": "npm publish" }))
-                .await,
-            Decision::Allow,
-            "full autonomy runs the folder's publish word"
-        );
-        assert!(asks.try_recv().is_err(), "no card");
-        assert_eq!(
-            hub.request("word", "Bash", json!({ "command": "ls" }))
-                .await,
-            Decision::Allow
-        );
-        // No record and no folder pin nothing: each run stays at Skip and runs the same call.
-        for (run, folder) in [("none", Some("C:/other")), ("nofolder", None)] {
-            hub.set_run_mode(run, Mode::Skip);
-            apply_project_policy(&hub, &s, run, folder);
-            assert_eq!(
-                hub.request(run, "Bash", json!({ "command": "npm publish" }))
-                    .await,
-                Decision::Allow,
-                "{folder:?}"
-            );
-        }
     }
 
     /// Lane p7 wired to `start_turn`: a policy that bars the turn's agent refuses the turn before a session starts, naming

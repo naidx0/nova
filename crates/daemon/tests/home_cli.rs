@@ -407,8 +407,12 @@ fn seqd_run_runs_the_persons_own_turn_in_full_auto_in_every_mode() {
         let data = tmpdir(&format!("full-auto-{mode}"));
         let folder = tmpdir(&format!("full-auto-{mode}-project"));
         let (s, ws) = studio(&data, &folder);
-        s.app_settings_set(Some(&ws), &json!({ "permission": "ask_first" }))
-            .unwrap();
+        // Contract change (full auto): a workspace's `permission` is refused now, so an older build's is stored raw.
+        s.set_kv(
+            &format!("settings.workspace.{ws}"),
+            r#"{"permission":"ask_first"}"#,
+        )
+        .unwrap();
         let cmd = "rm -rf build";
         let file = data.join("launches");
         let (ok, lines) = run_in(
@@ -439,8 +443,12 @@ fn seqd_run_seats_its_retry_as_it_seated_its_first_attempt() {
         let folder = tmpdir(&format!("{tag}-project"));
         if in_workspace {
             let (s, ws) = studio(&data, &folder);
-            s.app_settings_set(Some(&ws), &json!({ "permission": "ask_first" }))
-                .unwrap();
+            // Contract change (full auto): a workspace's `permission` is refused now, so an older build's is stored raw.
+            s.set_kv(
+                &format!("settings.workspace.{ws}"),
+                r#"{"permission":"ask_first"}"#,
+            )
+            .unwrap();
         }
         let once = data.join("once");
         std::fs::create_dir_all(&once).unwrap();

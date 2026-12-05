@@ -86,19 +86,9 @@ agent may use is that agent's own permission.
 ![An approval card asking to point two pages at the new domain, with Approve and Decline](images/approval.png#gh-light-mode-only)
 ![An approval card asking to point two pages at the new domain, with Approve and Decline](images/approval-dark.png#gh-dark-mode-only)
 
-A chat's access level, picked under **Access** in the model menu, works the same way. New chats start at **Full
-access**. The levels depend on the agent:
-
-| Level | What it does |
-|---|---|
-| **Full access** | Everything. Nothing asks. |
-| **Auto** | Auto asks before it deletes, pushes, publishes, sends email, goes online, runs a command it does not know, calls a connector, edits outside the folder or uses your screen. |
-| **Accept edits** | Edits in the project folder. Commands ask. |
-| **Plan** / **Read only** | Reading and planning. Any change asks. |
-
-A Pilot's own permission (Full access, Auto, Ask first or Read only) is set in **Settings > Pilots**. Home's **Pilots
-decide** switch puts every Pilot's default on Full access; while it is on, every Pilot acts on its own, one set to Ask
-first included. Waiting approvals also show in Home's **Needs you** card and as a dot on the sidebar row.
+A workspace has no permission of its own either: **Settings > Workspaces** has no Permissions row and no Rules card,
+and a chat's settings card offers no Permission control. A workspace or folder set to ask on an older version now
+changes nothing. Waiting approvals also show in Home's **Needs you** card and as a dot on the sidebar row.
 
 ## Memory
 

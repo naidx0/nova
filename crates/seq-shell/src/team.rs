@@ -344,7 +344,7 @@ impl gc::MemberRunner for SessionRunner<'_> {
             || self.api.runs.run_id(self.thread, agent),
             |o| o.own.run.clone(),
         );
-        // The chat's workspace policy bars this agent or caps the run (lane p7); a barred teammate, and every one while
+        // The chat's workspace policy bars this agent (lane p7); a barred teammate, and every one while
         // the policy cannot be read, refuses before its session starts.
         let barred = sequence_core::workspace_rules::agent_barred(
             &self.api.store.lock().unwrap(),
@@ -356,20 +356,6 @@ impl gc::MemberRunner for SessionRunner<'_> {
             return Err(gc::TurnError::Spawn(why));
         }
         hub.set_run_mode(&run_id, member_mode(hub, t));
-        // The chat's workspace: its policy's ceiling and its own access (mode and rules), as a turn pins them.
-        sequence_core::workspace_rules::pin_workspace(
-            hub,
-            &self.api.store.lock().unwrap_or_else(|e| e.into_inner()),
-            self.thread,
-            &run_id,
-        );
-        // The chat folder's own policy caps the run under that and holds the calls it asks before.
-        crate::live::apply_project_policy(
-            hub,
-            &self.api.store.lock().unwrap(),
-            &run_id,
-            self.folder.as_deref(),
-        );
         crate::live::apply_guardrails(hub, &self.api.store.lock().unwrap(), &run_id);
         crate::live::apply_setup(hub, &self.api.store.lock().unwrap(), &run_id, t);
         if let Some(dir) = &self.folder {

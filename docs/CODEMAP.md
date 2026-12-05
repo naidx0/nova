@@ -124,7 +124,6 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/process.rs` | process configuration shared by crates that launch helper commands (no console windows) |
 | `crates/core/src/profiles.rs` | factory agent profiles: the nine built-in .claude/agents files and a repo's overrides by name, read with a flat front-matter parser |
 | `crates/core/src/project_look.rs` | a project's look: a glyph or two letters on a colour, picked or derived from the name |
-| `crates/core/src/project_policy.rs` | a folder's own run policy: the highest-mode ceiling every run in the folder keeps to and the calls it always asks before, under the workspace's admin policy |
 | `crates/core/src/projectfiles.rs` | the project's AGENTS.md and CLAUDE.md files for the Rules page; fixed names only |
 | `crates/core/src/proof.rs` | proof records for the Trace page: claims, verdicts, redaction; whether a command is the project's own test or build (`is_project_check`) |
 | `crates/core/src/proofdb.rs` | the proof store: one row per finished tool step with the output's SHA-256 and a scrubbed, capped copy |
@@ -172,7 +171,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/workspace_md.rs` | the `.sequence/WORKSPACE.md` every session worktree carries: the where-you-are card, the checkout's repo commands and the map pointer, plus the marked AGENTS.md section pointing at it; kept out of git status |
 | `crates/core/src/workspace_metrics.rs` | the workspace Metrics read: spend, runs and their outcomes, held approvals and refusals per member and per Pilot over a window |
 | `crates/core/src/workspace_policy.rs` | a workspace's admin policy: the agents allowed (no mode cap, no tool lists; a record with the old `highest_mode` and plugin and connector lists still reads) |
-| `crates/core/src/workspace_rules.rs` | a workspace's own access: a mode that only narrows its runs and the Rules card's Ask or Allow per kind of act, read once per turn |
+| `crates/core/src/workspace_rules.rs` | a thread's workspace at a run start: the admins' agent list (`agent_barred`), read once per turn; no mode or rules of its own (full auto) |
 | `crates/core/src/workspaces.rs` | workspaces linking many projects and repos, many-to-many |
 | `crates/core/src/worktree.rs` | git worktrees for writing side threads, outside the repository |
 | `crates/core/src/writing.rs` | the prompt and answer cleaning for a model-written commit message and pull request (Settings, Source control) |

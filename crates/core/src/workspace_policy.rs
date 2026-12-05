@@ -4,10 +4,9 @@
 //! a record stored with the old `highest_mode` cap or the old `allowed_plugins` or
 //! `allowed_connectors` lists still reads, and they are dropped.
 //!
-//! The approval hub pins the record to the run ([`crate::approval::ApprovalHub::set_run_workspace_policy`]),
-//! and a child run keeps it. An agent outside `allowed_agents` is refused before a turn starts by the
-//! run path's check ([`WorkspacePolicy::agent_denial`]), and a viewer never starts a run
-//! ([`crate::members::Role::may_run`]).
+//! An agent outside `allowed_agents` is refused before a turn starts by the run path's check
+//! ([`crate::workspace_rules::agent_barred`]), and a viewer never starts a run ([`crate::members::Role::may_run`]).
+//! Nothing pins the record to the run: the approval hub reads none of it.
 use crate::members::{MemberError, Role};
 use crate::store::{now, Store};
 use crate::workspaces::member_key;
@@ -36,18 +35,6 @@ impl WorkspacePolicy {
     pub fn closed() -> Self {
         WorkspacePolicy {
             allowed_agents: Some(vec![]),
-        }
-    }
-
-    /// What a run held by both `self` and `other` is held to: only the agents both allow (no list on one side: the
-    /// other's).
-    pub fn and(&self, other: &WorkspacePolicy) -> WorkspacePolicy {
-        let both = |a: &Option<Vec<String>>, b: &Option<Vec<String>>| match (a, b) {
-            (Some(a), Some(b)) => Some(a.iter().filter(|n| listed(b, n)).cloned().collect()),
-            (a, b) => a.clone().or_else(|| b.clone()),
-        };
-        WorkspacePolicy {
-            allowed_agents: both(&self.allowed_agents, &other.allowed_agents),
         }
     }
 

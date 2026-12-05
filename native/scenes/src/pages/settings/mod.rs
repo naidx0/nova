@@ -62,7 +62,6 @@ mod where_add;
 mod where_mailbox;
 mod where_map;
 pub(crate) mod workspaces;
-pub mod workspace_rules;
 mod you;
 
 use gpui::{div, prelude::FluentBuilder, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window};

@@ -252,7 +252,6 @@ async fn main() {
                 .unwrap();
             let run_id = sequence_core::runs::RunRegistry::default().run_id(th, &name);
             hub.set_run_mode(&run_id, mode);
-            sequence_core::workspace_rules::pin_workspace(&hub, &store, th, &run_id);
             if let Some(why) = sequence_core::workspace_rules::agent_barred(&store, th, &name) {
                 let _ = store.set_status(th, "failed");
                 println!("{}", serde_json::json!({ "error": why }));
@@ -282,10 +281,9 @@ async fn main() {
             let d = day();
             for attempt in 0..=limits.retries {
                 if attempt > 0 {
-                    // The runner let go of the run's state as the last attempt ended: the retry is seated, pinned to
-                    // its folder's workspace, checked against it and limited again, as the first was.
+                    // The runner let go of the run's state as the last attempt ended: the retry is seated, checked
+                    // against its folder's workspace and limited again, as the first was.
                     hub.set_run_mode(&run_id, mode);
-                    sequence_core::workspace_rules::pin_workspace(&hub, &store, th, &run_id);
                     if let Some(why) =
                         sequence_core::workspace_rules::agent_barred(&store, th, &name)
                     {

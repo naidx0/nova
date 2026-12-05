@@ -1128,6 +1128,7 @@ fn bot_settings_apply_live_and_setting_card_toggles_in_chat(cx: &mut TestAppCont
                     "items": [
                         { "key": "compact_sidebar", "note": "Keep sidebar rows tight" },
                         { "key": "theme", "quote": true },
+                        { "key": "daily_spend_limit", "proposed": 20 },
                         { "key": "permission", "proposed": "read_only" }
                     ]
                 })),
@@ -1142,6 +1143,10 @@ fn bot_settings_apply_live_and_setting_card_toggles_in_chat(cx: &mut TestAppCont
     // (docs/genui-plan.md slice 2, orchestrator review of 109d); a row from another page (Limits) still names it.
     assert!(vcx.debug_bounds("setting-quote-0-1").is_none(), "a row on the header's page restates no link");
     assert!(vcx.debug_bounds("setting-quote-0-2").is_some(), "a row from another page links to it");
+    // Contract change (full auto): the card has no Permission control, so a proposed `permission` draws no row (its
+    // Chats link would show beside the Usage one); was a Permission row with its Segmented pick.
+    assert!(vcx.debug_bounds("setting-quote-0-3").is_none(), "no Permission row");
+    assert!(vcx.debug_bounds("setting-seg-0-3").is_none(), "no Permission control");
 
     // Clicking the inline toggle flips `compact_sidebar` to true and saves to core immediately.
     click(vcx, "setting-toggle-0-0");

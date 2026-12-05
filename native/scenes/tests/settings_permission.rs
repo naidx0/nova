@@ -1,6 +1,6 @@
 //! The `permission` setting on the person's data: the one source is `agent-settings.json` (what the approval hub seeds
 //! from at boot, what new chats and the "+" menu read through `turn::mode`), never the app-settings table it used to
-//! write. Settings draws no row for it now (full auto); a chat's settings card still saves it. Its own test binary:
+//! write. Settings draws no row for it now and a chat's settings card no control (full auto). Its own test binary:
 //! `SEQUENCE_DATA` is process-wide.
 
 use gpui::TestAppContext;
@@ -74,27 +74,6 @@ fn a_broken_settings_file_boots_on_ask_never_full_access(cx: &mut TestAppContext
     assert_eq!(shown, "Ask first", "Main's row says what runs use");
 }
 
-/// A workspace's Permissions row on the person's data: with Main on Ask it offers nothing and a wider mode written by
-/// hand into the workspace's settings reads as Main's; with Main on Full access it offers Auto, and Auto stored there
-/// leaves Main's mode as it was.
-#[gpui::test]
-fn a_workspaces_row_never_widens_main_and_auto_there_leaves_main_alone(cx: &mut TestAppContext) {
-    use nova_scenes::pages::settings::workspace_rules::{permission_now, SAME_AS_MAIN};
-    let (api, _) = boot_isolated(cx);
-    let ws = api.store.lock().unwrap().create_workspace("Studio", "me").unwrap().id;
-    let set = |patch: serde_json::Value| api.store.lock().unwrap().app_settings_set(Some(&ws), &patch).unwrap();
-    assert_eq!(cx.update(|cx| state::save(MAIN, "permission", Val::Text("Ask first".into()), cx)), None);
-    set(serde_json::json!({ "permission": "full_autonomy" }));
-    assert_eq!(cx.update(|cx| permission_now(&ws, cx)), ("Ask first", vec![]), "Main on Ask: nothing wider");
-    assert_eq!(cx.update(|cx| state::save(MAIN, "permission", Val::Text("Full access".into()), cx)), None);
-    set(serde_json::json!({ "permission": null }));
-    assert_eq!(cx.update(|cx| permission_now(&ws, cx)), (SAME_AS_MAIN, vec![SAME_AS_MAIN, "Auto"]));
-    set(serde_json::json!({ "permission": "act_then_tell" }));
-    assert_eq!(cx.update(|cx| permission_now(&ws, cx)).0, "Auto");
-    assert_eq!(cx.update(|cx| turn::mode(cx)), Mode::Skip, "Main keeps Full access");
-    assert_eq!(api.hub.mode(), Mode::Skip);
-}
-
 /// The app's hub refuses a question from a run no start seated: Nova never judges it at the saved mode (Full access when
 /// nothing is saved). Control: the same run seated is judged as before.
 #[gpui::test]
@@ -109,23 +88,6 @@ fn the_apps_hub_refuses_a_run_no_start_seated(cx: &mut TestAppContext) {
     assert_eq!(block_on(api.hub.request("seated", "Bash", ls())), Decision::Allow);
 }
 
-/// A workspace's Rules card on the person's data: on Auto under Main's Full access, Allow is offered for the kinds with
-/// acts and not for sending email or spending, and the card says what Allow runs. Contract change (full auto 2e): an
-/// admins' policy caps no permission now, so a policy on the workspace (an agent list) leaves the card as it was; was
-/// "once its admins hold it below Full access, no row offers Allow".
-#[gpui::test]
-fn a_workspaces_rules_offer_allow_only_where_it_runs(cx: &mut TestAppContext) {
-    use nova_data::sequence_core::workspace_policy::WorkspacePolicy;
-    use nova_scenes::pages::settings::workspace_rules::{rule_now, rules_say_now, ALLOW_WORD, ASK_WORD, RULES_AUTO};
-    let (api, _) = boot_isolated(cx);
-    let ws = api.store.lock().unwrap().create_workspace("Studio", "me").unwrap().id;
-    assert_eq!(cx.update(|cx| state::save(MAIN, "permission", Val::Text("Full access".into()), cx)), None);
-    api.store.lock().unwrap().app_settings_set(Some(&ws), &serde_json::json!({ "permission": "act_then_tell" })).unwrap();
-    assert_eq!(cx.update(|cx| rule_now(&ws, "install", cx)), (ASK_WORD, vec![ASK_WORD, ALLOW_WORD]));
-    assert_eq!(cx.update(|cx| rule_now(&ws, "email", cx)), (ASK_WORD, vec![]), "an email Allow would run nothing");
-    assert_eq!(cx.update(|cx| rules_say_now(&ws, cx)), RULES_AUTO);
-    let policy = WorkspacePolicy { allowed_agents: Some(vec!["claude".into()]) };
-    api.store.lock().unwrap().set_workspace_policy(&ws, "me", &policy).unwrap();
-    assert_eq!(cx.update(|cx| rule_now(&ws, "install", cx)), (ASK_WORD, vec![ASK_WORD, ALLOW_WORD]), "an admins' policy caps nothing");
-    assert_eq!(cx.update(|cx| rules_say_now(&ws, cx)), RULES_AUTO);
-}
+// Contract change (full auto): a workspace has no Permissions row or Rules card now, so their two tests here are gone;
+// `workspaces::tests::a_workspace_has_no_permissions_row_and_no_rules_card` and core's
+// `workspace_rules::tests::a_workspaces_old_permission_and_rules_still_read_and_change_nothing` replace them.

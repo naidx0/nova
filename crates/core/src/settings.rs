@@ -8,7 +8,7 @@ use serde::Serialize;
 use serde_json::{json, Map, Value};
 
 /// Every key with what it takes; a value outside it is refused (fail closed) and nothing is written.
-pub const KEYS: [(&str, &str); 25] = [
+pub const KEYS: [(&str, &str); 24] = [
     ("theme", "light, dark or system"),
     ("accent", "blue, green, purple, orange or black"),
     ("text_size", "small, default or large"),
@@ -32,10 +32,6 @@ pub const KEYS: [(&str, &str); 25] = [
         "a positive number of dollars, or null for none",
     ),
     ("tools_enabled", "an object of tool id to true or false"),
-    (
-        "rules",
-        "an object of email, spend, delete, publish or install to ask or allow",
-    ),
     (
         "source_control_hosts",
         "an object of host to true or false, such as { \"github.com\": false }",
@@ -78,22 +74,22 @@ pub const KEYS: [(&str, &str); 25] = [
     ),
 ];
 /// Keys whose value is an object merged entry by entry (a patch entry of `null` removes that entry).
-const MAPS: [&str; 5] = [
+const MAPS: [&str; 4] = [
     "shortcuts",
     "tools_enabled",
-    "rules",
     "source_control_hosts",
     "devices_enabled",
 ];
 const MAIN: &str = "settings.main";
 
-/// Why Main refuses `rules`: the Rules card is a workspace's own.
-pub const MAIN_HAS_NO_RULES: &str = "Rules are set per workspace: Main has none.";
+/// Why a workspace refuses `permission`: full auto, each agent runs on its own permissions, so a workspace sets none.
+pub const WORKSPACE_HAS_NO_PERMISSION: &str =
+    "Permissions are each agent's own: a workspace sets none.";
 
 fn defaults() -> Value {
     json!({ "theme": "system", "accent": "blue", "text_size": "default", "compact_sidebar": false, "show_marks": true,
         "restore_last": true, "language": "en", "shortcuts": {}, "default_pilot": null, "default_model": null,
-        "sandbox": "local", "permission": "full_autonomy", "daily_spend_limit": null, "tools_enabled": {}, "rules": {},
+        "sandbox": "local", "permission": "full_autonomy", "daily_spend_limit": null, "tools_enabled": {},
         "source_control_hosts": {}, "commit_writing": "off", "writing_instructions": null,
         "source_control_extra_hosts": [], "local_runs": true, "devices_enabled": {},
         "confirm_thread_delete": true, "confirm_thread_archive": false,
@@ -163,7 +159,6 @@ fn valid(key: &str, v: &Value) -> bool {
             _ => false,
         },
         "permission" => one_of(&crate::pilots::PERMISSIONS),
-        "rules" => crate::workspace_rules::valid(v),
         "daily_spend_limit" => v.as_f64().is_some_and(|n| n > 0.0 && n <= 1_000_000.0),
         "devices_enabled" => v.as_object().is_some_and(|m| {
             m.iter().all(|(k, on)| {
@@ -361,11 +356,22 @@ fn overlay(
     }
 }
 
-/// Main takes no `rules`: nothing reads them there ([`MAIN_HAS_NO_RULES`]).
-fn main_has_no_rules(workspace: Option<&str>, patch: &Value) -> Result<(), ApiError> {
-    match workspace.is_none() && patch.get("rules").is_some() {
-        true => Err(ApiError::invalid(MAIN_HAS_NO_RULES)),
+/// A workspace takes no `permission` ([`WORKSPACE_HAS_NO_PERMISSION`]); clearing one an older build stored is taken.
+fn workspace_has_no_permission(workspace: Option<&str>, patch: &Value) -> Result<(), ApiError> {
+    match workspace.is_some() && patch.get("permission").is_some_and(|v| !v.is_null()) {
+        true => Err(ApiError::invalid(WORKSPACE_HAS_NO_PERMISSION)),
         false => Ok(()),
+    }
+}
+
+/// A stored `permission` word as a mode; a word this build does not know is none.
+fn mode_of(word: &str) -> Option<crate::approval::Mode> {
+    use crate::approval::Mode;
+    match word {
+        "full_autonomy" => Some(Mode::Skip),
+        "act_then_tell" => Some(Mode::Auto),
+        "ask_first" | "read_only" => Some(Mode::Ask),
+        _ => None,
     }
 }
 
@@ -414,12 +420,10 @@ impl Store {
             .collect();
         overlay(&mut values, &mut source, &self.settings_doc(MAIN)?, "main");
         if let Some(w) = workspace {
-            overlay(
-                &mut values,
-                &mut source,
-                &self.settings_doc(&doc_key(Some(w)))?,
-                "workspace",
-            );
+            // A workspace's `permission` (an older build's) reads as Main's: it changes nothing.
+            let mut doc = self.settings_doc(&doc_key(Some(w)))?;
+            doc.remove("permission");
+            overlay(&mut values, &mut source, &doc, "workspace");
         }
         Ok(AppSettings {
             workspace: workspace.map(String::from),
@@ -435,7 +439,7 @@ impl Store {
         patch: &Value,
     ) -> Result<AppSettings, ApiError> {
         self.known_workspace(workspace)?;
-        main_has_no_rules(workspace, patch)?;
+        workspace_has_no_permission(workspace, patch)?;
         let key = doc_key(workspace);
         let mut doc = self.settings_doc(&key)?;
         apply(&mut doc, patch)?;
@@ -455,7 +459,7 @@ impl Store {
         patch: &Value,
     ) -> Result<(), ApiError> {
         self.known_workspace(workspace)?;
-        main_has_no_rules(workspace, patch)?;
+        workspace_has_no_permission(workspace, patch)?;
         apply(&mut self.settings_doc(&doc_key(workspace))?, patch)
     }
 
@@ -473,13 +477,12 @@ impl Store {
     }
 
     /// The permission mode stored explicitly in `app_settings` for Main, or `None` when the person has never saved one
-    /// (so callers fall back to `agent-settings.json`). A workspace narrows a run's mode where the run starts, through
-    /// [`crate::workspace_rules::pin_workspace`], never here.
+    /// (so callers fall back to `agent-settings.json`). A workspace has no mode of its own.
     pub fn app_settings_explicit_permission(&self) -> Option<crate::approval::Mode> {
         self.settings_doc(MAIN).ok().and_then(|doc| {
             doc.get("permission")
                 .and_then(Value::as_str)
-                .and_then(crate::workspace_rules::mode_of)
+                .and_then(mode_of)
         })
     }
 
@@ -729,7 +732,7 @@ mod tests {
         let a = s
             .app_settings_set(
                 Some(&naid),
-                &json!({ "sandbox": "mac-mini-2", "permission": "ask_first", "tools_enabled": { "gmail": false } }),
+                &json!({ "sandbox": "mac-mini-2", "tools_enabled": { "gmail": false } }),
             )
             .unwrap();
         assert_eq!(a.workspace.as_deref(), Some(naid.as_str()));
@@ -741,7 +744,8 @@ mod tests {
             (&a.values["sandbox"], &a.source["sandbox"]),
             (&json!("mac-mini-2"), &json!("workspace"))
         );
-        assert_eq!(a.source["permission"], "workspace");
+        // Contract change (full auto): a workspace sets no permission, so Main's is in force there.
+        assert_eq!(a.source["permission"], "main");
         assert_eq!(a.values["daily_spend_limit"], 40);
         assert_eq!(
             a.values["tools_enabled"],

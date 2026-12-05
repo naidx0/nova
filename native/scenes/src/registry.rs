@@ -2441,35 +2441,6 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
-    // A workspace on Auto: its Rules card offers Allow only for the kinds with acts and says what Allow runs; on Ask
-    // first every rule asks and the card says why.
-    Scene {
-        id: "604w",
-        name: "settings-workspaces-rules-auto",
-        route: || Route::SettingsPage("workspaces/harbor:rules-auto".into()),
-        width: WINDOW_W,
-        height: 1500.0,
-        flags: SceneFlags { link_card: false },
-        variants: MAC_LIGHT_DARK,
-    },
-    Scene {
-        id: "604z",
-        name: "settings-workspaces-rules-auto-720",
-        route: || Route::SettingsPage("workspaces/harbor:rules-auto".into()),
-        width: 720.0,
-        height: 1500.0,
-        flags: SceneFlags { link_card: false },
-        variants: MAC_LIGHT_DARK,
-    },
-    Scene {
-        id: "604y",
-        name: "settings-workspaces-rules-locked",
-        route: || Route::SettingsPage("workspaces/harbor:rules-ask".into()),
-        width: WINDOW_W,
-        height: 1500.0,
-        flags: SceneFlags { link_card: false },
-        variants: MAC_LIGHT_DARK,
-    },
     // 1050: Delete asks in the page, naming the workspace and what goes.
     Scene {
         id: "604x",

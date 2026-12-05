@@ -233,7 +233,6 @@ impl Store {
             s.main.insert(k.to_string(), t(v));
         }
         s.set(CURRENT, "sandbox", t("Mac mini"));
-        s.set(CURRENT, "permission", t("Ask first"));
         s.set(CURRENT, "tool.gmail", Val::On(false));
         s
     }
@@ -320,7 +319,6 @@ pub const WORKSPACE_KEYS: &[(&str, &str, Option<&str>)] = &[
     ("default_pilot", "Default Pilot", Some("mark:researcher")),
     ("default_model", "Default model", Some("xai")),
     ("sandbox", "Computer", None),
-    ("permission", "Permissions", None),
     ("theme", "Theme", None),
     ("spend_limit", "Spend limit", None),
 ];
@@ -801,23 +799,24 @@ mod tests {
         let saved = |k: &str| match k {
             "settings.text_size" => Some("Large".to_string()),
             "settings.compact_sidebar" => Some("true".to_string()),
-            "settings.harbor.permission" => Some("Read only".to_string()),
+            "settings.harbor.theme" => Some("Dark".to_string()),
             "settings.personal.sandbox" => Some(this_device().to_string()),
             _ => None,
         };
         s.restore(saved);
         assert_eq!(s.app("text_size"), t("Large"));
         assert!(s.app("compact_sidebar").on());
-        assert_eq!(s.get(CURRENT, "permission"), t("Read only"));
+        assert_eq!(s.get(CURRENT, "theme"), t("Dark"));
         assert_eq!(s.source("personal", "sandbox"), Source::Main, "a saved value equal to Main is not an override");
     }
 
     #[test]
     fn choosing_mains_value_drops_the_override_and_reset_clears_it() {
         let mut s = Store::fixture();
-        s.set(CURRENT, "permission", t("Full access"));
-        assert_eq!(s.source(CURRENT, "permission"), Source::Main, "same as Main is not an override");
-        assert_eq!(s.override_count(CURRENT), 2);
+        // Contract change (full auto): the sample workspace overrides no permission, so Main's sandbox stands in.
+        s.set(CURRENT, "sandbox", t(this_device()));
+        assert_eq!(s.source(CURRENT, "sandbox"), Source::Main, "same as Main is not an override");
+        assert_eq!(s.override_count(CURRENT), 1);
         let g = s.generation;
         s.reset(CURRENT, "tool.gmail");
         assert!(s.get(CURRENT, "tool.gmail").on());

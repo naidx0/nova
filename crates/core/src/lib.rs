@@ -71,7 +71,6 @@ pub mod privacy;
 pub mod process;
 pub mod profiles;
 pub mod project_look;
-pub mod project_policy;
 pub mod projectfiles;
 pub mod proof;
 pub mod proofdb;

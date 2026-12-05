@@ -7,7 +7,6 @@ use gpui::{
     div, AnyElement, App, AppContext, Div, ElementId, Entity, Global, InteractiveElement, IntoElement, ParentElement, PathPromptOptions, SharedString,
     StatefulInteractiveElement, Styled, Window,
 };
-use nova_data::sequence_core::approval::Mode;
 use nova_kit::controls::{hover_mix, hover_state, mix, row_fade_listener, Button, ButtonKind, TextField};
 use nova_kit::overlays::menu::{Lead, MenuEntry, MenuItem};
 use nova_kit::icons::icon;
@@ -864,10 +863,6 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
     if matches!(stage, "add" | "clone" | "create" | "menu") && !asking {
         stage_add(stage, &ws, window, cx);
     }
-    // `<id>:rules-auto` and `<id>:rules-ask` put the sample's workspace on Auto or Ask first for its Rules card (604w, 604y).
-    if let Some(cap) = match stage { "rules-auto" => Some(Mode::Auto), "rules-ask" => Some(Mode::Ask), _ => None } {
-        super::workspace_rules::stage(&ws, cap, cx);
-    }
     if stage == "look" && ui(cx).ws_look.is_none() {
         let first = projects(&ws, cx).into_iter().find(|p| !p.2).map(|p| p.0);
         cx.global_mut::<super::state::Ui>().ws_look = first;
@@ -904,15 +899,9 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
         });
 
     let mut settings = open_section(if is_main { "Defaults" } else { "Settings" }, None, cx);
-    // Main has no Permissions row (full auto): every chat runs on its agent's own permissions.
-    let keys: Vec<_> = data::WORKSPACE_KEYS.iter().filter(|k| !(is_main && k.0 == "permission")).collect();
-    let n = keys.len();
-    for (i, (key, text, _)) in keys.into_iter().enumerate() {
-        // A workspace's own Permissions only narrow Main's (`workspace_rules`).
-        if !is_main && *key == "permission" {
-            settings = settings.child(super::workspace_rules::permission_row(&ws, text, i + 1 == n, cx));
-            continue;
-        }
+    // No Permissions row and no Rules card (full auto): every chat runs on its agent's own permissions.
+    let n = data::WORKSPACE_KEYS.len();
+    for (i, (key, text, _)) in data::WORKSPACE_KEYS.iter().enumerate() {
         let value = ui(cx).store.get(&ws, key).text();
         let mut c = setting(ws.clone(), *key, cx);
         if let Some(l) = lead_for(key, &value, cx) {
@@ -952,7 +941,6 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
         .children(delete_card(&ws, &name_shown, window, cx))
         .when(!is_main, |d| d.child(div().mt(u(14.)).child(projects_card(&ws, window, cx))))
         .child(div().mt(u(if is_main { 12. } else { 16. })).child(settings))
-        .when(!is_main, |d| d.child(div().mt(u(16.)).child(super::workspace_rules::card(&ws, cx))))
         .child(div().mt(u(16.)).child(tools_card))
         .when(!is_main, |d| d.child(div().mt(u(16.)).child(super::limits::limits_section(&ws, &name_shown, window, cx))));
     let wide = super::column_w() >= LIST_STACKS;
@@ -1239,16 +1227,13 @@ mod tests {
 
     /// 604: a setting the workspace actually overrides says so, quietly, with its Reset; a row on
     /// Main's value says nothing at all. The sample's Harbor overrides sandbox and tool.gmail and inherits the
-    /// rest. Changed contract (a workspace can try Auto): a workspace draws its own Permissions row, which only narrows
-    /// Main and so carries no override tag of the generic rows (`workspace_rules`).
+    /// rest.
     #[gpui::test]
     fn only_overridden_rows_say_so(cx: &mut TestAppContext) {
         cx.update(nova_kit::theme::init);
         let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage("workspaces".into()), Chrome::Mac));
         vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(864.)));
         vcx.run_until_parked();
-        assert!(vcx.debug_bounds("ws-permission-pick").is_some(), "a workspace has its own Permissions row");
-        assert!(vcx.debug_bounds("ws-tag-permission").is_none(), "and no override tag");
         for key in ["sandbox", "tool.gmail"] {
             let sel = leak(format!("ws-tag-{key}"));
             assert!(vcx.debug_bounds(sel).is_some(), "{key}: the override says so");
@@ -1258,6 +1243,26 @@ mod tests {
         for key in ["default_pilot", "default_model", "theme", "spend_limit", "tool.github", "tool.notion", "tool.linear"] {
             let sel = leak(format!("ws-tag-{key}"));
             assert!(vcx.debug_bounds(sel).is_none(), "{key}: an inherited row shows no tag");
+        }
+    }
+
+    /// Contract change (full auto): a workspace has no Permissions row and no Rules card, on Main or on one of its own,
+    /// beside the list or stacked; was `a_workspace_page_draws_the_row_the_card_and_autos_sentence_once_auto_applies`.
+    /// Control: the Settings card and its other rows still draw.
+    #[gpui::test]
+    fn a_workspace_has_no_permissions_row_and_no_rules_card(cx: &mut TestAppContext) {
+        cx.update(nova_kit::theme::init);
+        for page in ["workspaces", "workspaces/harbor", "workspaces/main"] {
+            let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage(page.into()), Chrome::Mac));
+            for w in [720., 1404.] {
+                vcx.simulate_resize(gpui::size(gpui::px(w), gpui::px(1500.)));
+                vcx.run_until_parked();
+                assert!(vcx.debug_bounds("ws-detail").is_some(), "{page} {w}: the detail pane");
+                assert!(vcx.debug_bounds("ws-sandbox").is_some(), "{page} {w}: control, the Computer row");
+                for gone in ["ws-permission", "ws-permission-pick", "ws-permission-auto", "ws-tag-permission", "ws-rules", "ws-rules-say", "ws-rule-email-pick", "ws-rule-install-pick"] {
+                    assert!(vcx.debug_bounds(gone).is_none(), "{page} {w}: {gone}");
+                }
+            }
         }
     }
 
