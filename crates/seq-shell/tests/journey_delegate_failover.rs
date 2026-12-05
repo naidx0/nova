@@ -1473,7 +1473,11 @@ async fn a_lead_whose_reply_ends_waits_idle_and_its_threads_result_comes_back_as
             quiet(),
         )
     };
-    run("LEAVE STREAM 120 100").await.unwrap();
+    // The thread streams until the test is done with it running (60 s at most).
+    let release = dir.join("release");
+    run(&format!("LEAVE STREAM 120 500 UNTIL {}", release.display()))
+        .await
+        .unwrap();
     let mut child = None;
     wait_for("the thread the lead started", || {
         child = api
@@ -1499,6 +1503,7 @@ async fn a_lead_whose_reply_ends_waits_idle_and_its_threads_result_comes_back_as
     })
     .await;
     assert!(working(&api, child), "it ran while the thread still worked");
+    std::fs::write(&release, "").unwrap();
 
     // The thread settles: its result is the lead's next turn.
     wait_idle(&api, child).await;
@@ -1550,9 +1555,18 @@ async fn a_full_access_leads_wake_turn_is_never_asked() {
         (dm, Mode::Ask, "wake tool deny"),
         (chat, Mode::Skip, "wake tool allow"),
     ] {
+        let release = dir.join(format!("release-{thread}"));
+        let never_asked = || {
+            assert!(
+                api.approvals_pending().is_empty(),
+                "thread {thread}: a Full access lead's wake turn asked: {:?}",
+                api.approvals_pending().first().map(|q| q.label())
+            )
+        };
+        // The thread streams until the lead's reply has ended (60 s at most), so its result wakes the lead.
         api.run_agent(
             thread,
-            "LEAVE STREAM 40 100".into(),
+            format!("LEAVE STREAM 40 1500 UNTIL {}", release.display()),
             "claude".into(),
             mode,
             None,
@@ -1566,13 +1580,19 @@ async fn a_full_access_leads_wake_turn_is_never_asked() {
         .await
         .unwrap();
         wait_for_saying(
+            "the lead's reply to end while its thread runs",
+            || {
+                never_asked();
+                !working(&api, thread)
+            },
+            || seen_by(&api, thread),
+        )
+        .await;
+        std::fs::write(&release, "").unwrap();
+        wait_for_saying(
             "the wake turn's tool, answered without asking",
             || {
-                assert!(
-                    api.approvals_pending().is_empty(),
-                    "thread {thread}: a Full access lead's wake turn asked: {:?}",
-                    api.approvals_pending().first().map(|q| q.label())
-                );
+                never_asked();
                 turn_said(&messages(&api, thread), said)
             },
             || seen_by(&api, thread),
@@ -1611,9 +1631,15 @@ async fn a_queued_wake_turn_keeps_the_leads_mode() {
         )
     };
     // Full access delegates; the person's next turn, sent in Ask, is still running when the thread settles.
-    run("LEAVE STREAM 40 100", Mode::Skip).await.unwrap();
+    // Each stream runs until the test releases it (60 s at most): the thread once the person's turn runs, that turn
+    // once the wake is queued behind it and its sender stands.
+    let (thread_done, turn_done) = (dir.join("release-thread"), dir.join("release-turn"));
+    let leave = format!("LEAVE STREAM 120 500 UNTIL {}", thread_done.display());
+    run(&leave, Mode::Skip).await.unwrap();
     wait_idle(&api, chat).await;
-    run("STREAM 160 50", Mode::Ask).await.unwrap();
+    let turn = format!("STREAM 160 375 UNTIL {}", turn_done.display());
+    run(&turn, Mode::Ask).await.unwrap();
+    std::fs::write(&thread_done, "").unwrap();
     wait_for("the wake queued behind the person's turn", || {
         api.queue_list(chat).is_ok_and(|q| q.len() == 1)
     })
@@ -1634,6 +1660,7 @@ async fn a_queued_wake_turn_keeps_the_leads_mode() {
             )
             .await;
     });
+    std::fs::write(&turn_done, "").unwrap();
     wait_for(
         "the queued wake turn's tool, answered without asking",
         || {
