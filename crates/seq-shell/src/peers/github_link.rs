@@ -162,6 +162,34 @@ impl Board {
         self
     }
 
+    /// Takes in the lines of another of the account's lists: each computer's newest line, every code, every removal (a
+    /// yes on either copy answers it) and the newer "Friends can find me" choice.
+    fn merge(&mut self, other: Board) {
+        for e in other.devices {
+            match self.devices.iter_mut().find(|d| d.key == e.key) {
+                Some(d) if d.at < e.at => *d = e,
+                Some(_) => {}
+                None => self.devices.push(e),
+            }
+        }
+        for i in other.invites {
+            if !self.invites.contains(&i) {
+                self.invites.push(i);
+            }
+        }
+        for r in other.removed {
+            match self.removed.iter_mut().find(|x| stamp(x) == stamp(&r)) {
+                Some(x) => x.yes |= r.yes,
+                None => self.removed.push(r),
+            }
+        }
+        if let Some(f) = other.findable {
+            if (self.findable).is_none_or(|h| (f.at, !f.on) > (h.at, !h.on)) {
+                self.findable = Some(f);
+            }
+        }
+    }
+
     fn listed(&self, me: &KeyId) -> Vec<KeyId> {
         (self.devices.iter())
             .filter_map(|e| KeyId::from_hex(&e.key))
@@ -403,6 +431,9 @@ pub fn whoami(api: &dyn GhApi, token: &str) -> Result<GhUser, String> {
 pub struct Remote {
     pub gist: Option<String>,
     pub board: Board,
+    /// The account's other lists (made at once by two computers), whose lines `board` holds too: the next write takes
+    /// the file off them, so their lines are taken in once.
+    pub others: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -451,31 +482,41 @@ fn gists(api: &dyn GhApi, token: &str) -> Result<Vec<Gist>, String> {
     Ok(all)
 }
 
-/// The account's list among its gists: the oldest secret one holding [`GIST_FILE`], a tie going to the lowest id. Two
-/// computers that each found none and made one both come down to the same one.
-fn the_list(gists: &[Gist]) -> Option<&Gist> {
-    (gists.iter())
+/// The account's lists among its gists, the secret ones holding [`GIST_FILE`]: the oldest first, a tie going to the
+/// lowest id. Two computers that each found none and made one both come down to the same first one.
+fn lists(gists: &[Gist]) -> Vec<&Gist> {
+    let mut lists: Vec<&Gist> = (gists.iter())
         .filter(|g| !g.public && gist_id_ok(&g.id) && g.files.contains_key(GIST_FILE))
-        .min_by(|a, b| (&a.created_at, &a.id).cmp(&(&b.created_at, &b.id)))
+        .collect();
+    lists.sort_by(|a, b| (&a.created_at, &a.id).cmp(&(&b.created_at, &b.id)));
+    lists
 }
 
-/// Reads the account's list: its secret gist holding [`GIST_FILE`], or an empty list when there is none yet; one that
-/// is there but does not read is [`UNREADABLE`].
-pub fn fetch(api: &dyn GhApi, token: &str) -> Result<Remote, String> {
-    let gists = gists(api, token)?;
-    let Some(found) = the_list(&gists) else {
-        return Ok(Remote::default());
-    };
-    let path = format!("/gists/{}", found.id);
-    let full: Gist = ok_json(api.call("GET", &path, token, None))?;
+/// The list in the gist `id`.
+fn read_list(api: &dyn GhApi, token: &str, id: &str) -> Result<Board, String> {
+    let full: Gist = ok_json(api.call("GET", &format!("/gists/{id}"), token, None))?;
     let board = (full.files.get(GIST_FILE))
         .and_then(|f| f.content.as_deref())
         .and_then(|c| serde_json::from_str::<Board>(c).ok())
-        .ok_or(UNREADABLE)?
-        .clean();
+        .ok_or(UNREADABLE)?;
+    Ok(board.clean())
+}
+
+/// Reads the account's list: its first secret gist holding [`GIST_FILE`] ([`lists`]) with the lines of any other, or
+/// an empty list when there is none yet; one that is there but does not read is [`UNREADABLE`].
+pub fn fetch(api: &dyn GhApi, token: &str) -> Result<Remote, String> {
+    let gists = gists(api, token)?;
+    let Some((first, rest)) = lists(&gists).split_first().map(|(f, r)| (*f, r.to_vec())) else {
+        return Ok(Remote::default());
+    };
+    let mut board = read_list(api, token, &first.id)?;
+    for g in &rest {
+        board.merge(read_list(api, token, &g.id)?);
+    }
     Ok(Remote {
-        gist: Some(found.id.clone()),
-        board,
+        gist: Some(first.id.clone()),
+        board: board.clean(),
+        others: rest.iter().map(|g| g.id.clone()).collect(),
     })
 }
 
@@ -488,6 +529,10 @@ pub fn store(api: &dyn GhApi, token: &str, remote: &mut Remote) -> Result<bool, 
         Some(id) => {
             let body = json!({ "files": files });
             let _: Value = ok_json(api.call("PATCH", &format!("/gists/{id}"), token, Some(&body)))?;
+            let off = json!({ "files": { GIST_FILE: Value::Null } });
+            for other in remote.others.drain(..) {
+                let _ = api.call("PATCH", &format!("/gists/{other}"), token, Some(&off));
+            }
         }
         None => {
             let body = json!({ "description": GIST_DESCRIPTION, "public": false, "files": files });
@@ -500,7 +545,7 @@ pub fn store(api: &dyn GhApi, token: &str, remote: &mut Remote) -> Result<bool, 
             if !all.iter().any(|g| g.id == id) {
                 all.push(made);
             }
-            let first = the_list(&all).map_or(id.clone(), |g| g.id.clone());
+            let first = lists(&all).first().map_or(id.clone(), |g| g.id.clone());
             if first != id {
                 let _ = api.call("DELETE", &format!("/gists/{id}"), token, None);
                 remote.gist = Some(first);
@@ -1361,7 +1406,8 @@ impl Looper {
         // Only a list read in this pass is written: a write replaces the whole list, and one kept from an earlier read
         // lacks what another computer wrote since (a removal). A change on it waits for a read, next pass.
         self.linker.reread |= changed && !fresh;
-        if let Some(token) = token.as_ref().filter(|_| changed) {
+        // A list read with another's lines is written so they are on it before the other is set aside.
+        if let Some(token) = (token.as_ref()).filter(|_| changed || !remote.others.is_empty()) {
             // Another computer made the account's list first: this round's lines are on neither, so read it at once.
             self.linker.reread |= !store(gh, token, &mut remote).ok()?;
         }
