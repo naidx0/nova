@@ -22,6 +22,10 @@
 //!   folder <name>       this computer's work folder: a folder of that name inside the debug profile, as the folder
 //!                       dialog's pick sets it
 //!   type <text>         the text, key by key, into what has focus
+//!   note <prefix> <file>   once an element whose handle is `<prefix>:<value>` is drawn (at most 60 s), the value
+//!                       written to that file (a paired run's `$SHARE`: a pairing code the other computer types)
+//!   typefile <file>     once that file has text (at most 120 s), the text, key by key, into what has focus
+//!   waitfile <file>     until that file has text (at most 120 s): another run's note that it is done
 //!   key <keystroke>     one keystroke, as GPUI writes it: enter, escape, cmd-k
 //!   send                key enter
 //!   click <selector>    a click at the centre of the element drawn with that `debug_selector`
@@ -71,6 +75,12 @@ pub enum Step {
     GitHub(String),
     Folder(String),
     Type(String),
+    /// The value after `<prefix>:` in a drawn handle, written to the file.
+    Note(String, String),
+    /// The file's text, typed once it has some.
+    TypeFile(String),
+    /// Until the file has text.
+    WaitFile(String),
     Key(String),
     Click(String),
     RightClick(String),
@@ -147,6 +157,13 @@ pub fn parse(text: &str) -> Result<Vec<Step>, String> {
                 _ => return Err(format!("line {}: folder takes one folder name, made inside the debug profile", n + 1)),
             }),
             "type" => Step::Type(need("text")?),
+            "note" => {
+                let r = need("a prefix and a file")?;
+                let (prefix, file) = r.split_once(' ').ok_or_else(|| format!("line {}: note <prefix> <file>", n + 1))?;
+                Step::Note(prefix.into(), file.trim().into())
+            }
+            "typefile" => Step::TypeFile(need("a file")?),
+            "waitfile" => Step::WaitFile(need("a file")?),
             "key" => Step::Key(need("a keystroke")?),
             "send" => Step::Key("enter".into()),
             "click" => Step::Click(need("a selector")?),
@@ -214,6 +231,16 @@ fn on_this_machine(url: &str) -> bool {
     port.is_some_and(|p| p.strip_suffix('/').unwrap_or(p).parse::<u16>().is_ok())
 }
 
+/// The value a drawn handle carries after `<prefix>:`, if any is drawn with one.
+fn noted<'a>(mut names: impl Iterator<Item = &'a str>, prefix: &str) -> Option<String> {
+    names.find_map(|n| n.strip_prefix(prefix)?.strip_prefix(':').filter(|v| !v.is_empty()).map(str::to_string))
+}
+
+/// A file's text once it has some, trimmed.
+fn kept(file: &Path) -> Option<String> {
+    std::fs::read_to_string(file).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
+}
+
 /// Where a step runs: the runner itself (a wait, a shot, quit), the window alone (input, the clock, theme, size), or
 /// the root view's update (the app's data and routes). Every step has one, so a new step cannot go nowhere.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -225,7 +252,7 @@ enum Route {
 
 fn route(step: &Step) -> Route {
     match step {
-        Step::WaitMs(_) | Step::WaitFor(_) | Step::Shot(_) | Step::Quit => Route::Runner,
+        Step::WaitMs(_) | Step::WaitFor(_) | Step::Note(..) | Step::TypeFile(_) | Step::WaitFile(_) | Step::Shot(_) | Step::Quit => Route::Runner,
         Step::Type(_) | Step::Key(_) | Step::Click(_) | Step::RightClick(_) | Step::Hover(_) | Step::Press(_) | Step::Release(_) | Step::Clock(_) | Step::Theme(_) | Step::Chrome(_) | Step::Size(_) | Step::Window(..) | Step::Scroll(..) | Step::Pick(..) => Route::Window,
         Step::Connect(_) | Step::Pilot(_) | Step::PilotAs(..) | Step::Work(..) | Step::Channel(..) | Step::Coding(..) | Step::Open(_) | Step::Relays(_) | Step::GitHub(_) | Step::Folder(_) => Route::Root,
     }
@@ -235,8 +262,8 @@ fn route(step: &Step) -> Route {
 /// first frame drawn after the change that began it.
 fn draws_first(step: &Step) -> bool {
     match step {
-        Step::WaitFor(_) | Step::WaitMs(_) => true,
-        Step::Connect(_) | Step::Pilot(_) | Step::PilotAs(..) | Step::Work(..) | Step::Channel(..) | Step::Coding(..) | Step::Open(_) | Step::Relays(_) | Step::GitHub(_) | Step::Folder(_) | Step::Type(_) | Step::Key(_) | Step::Click(_) | Step::RightClick(_) | Step::Hover(_) | Step::Press(_) | Step::Release(_) | Step::Clock(_) | Step::Theme(_) | Step::Chrome(_) | Step::Size(_) | Step::Window(..) | Step::Scroll(..) | Step::Pick(..) | Step::Shot(_) | Step::Quit => false,
+        Step::WaitFor(_) | Step::WaitMs(_) | Step::Note(..) => true,
+        Step::TypeFile(_) | Step::WaitFile(_) | Step::Connect(_) | Step::Pilot(_) | Step::PilotAs(..) | Step::Work(..) | Step::Channel(..) | Step::Coding(..) | Step::Open(_) | Step::Relays(_) | Step::GitHub(_) | Step::Folder(_) | Step::Type(_) | Step::Key(_) | Step::Click(_) | Step::RightClick(_) | Step::Hover(_) | Step::Press(_) | Step::Release(_) | Step::Clock(_) | Step::Theme(_) | Step::Chrome(_) | Step::Size(_) | Step::Window(..) | Step::Scroll(..) | Step::Pick(..) | Step::Shot(_) | Step::Quit => false,
     }
 }
 
@@ -266,6 +293,34 @@ pub fn run(handle: gpui::WindowHandle<nova_scenes::Nova>, steps: Vec<Step>, out:
                         }
                         if Instant::now() > until {
                             break Err(format!("{sel} was not drawn in 60 s"));
+                        }
+                        pause(200).await;
+                    }
+                }
+                Step::Note(prefix, file) => {
+                    let until = Instant::now() + Duration::from_secs(60);
+                    loop {
+                        if let Some(v) = cx.update(|cx| drawn_value(handle, prefix, cx)) {
+                            break std::fs::write(file, v).map_err(|e| format!("{file}: {e}"));
+                        }
+                        if Instant::now() > until {
+                            break Err(format!("no {prefix}:<value> was drawn in 60 s"));
+                        }
+                        pause(200).await;
+                    }
+                }
+                Step::TypeFile(file) | Step::WaitFile(file) => {
+                    // The other run notes it once its window shows it, which may be a while after this run starts.
+                    let until = Instant::now() + Duration::from_secs(120);
+                    loop {
+                        if let Some(text) = kept(Path::new(file)) {
+                            break match step {
+                                Step::TypeFile(_) => cx.update(|cx| act(handle, &Step::Type(text), &out, cx)),
+                                _ => Ok(()),
+                            };
+                        }
+                        if Instant::now() > until {
+                            break Err(format!("{file} had no text in 120 s"));
                         }
                         pause(200).await;
                     }
@@ -303,6 +358,17 @@ fn fresh_bounds(window: &mut gpui::Window, sel: &str, cx: &mut gpui::App) -> Opt
 fn drawn(handle: gpui::WindowHandle<nova_scenes::Nova>, sel: &str, cx: &mut gpui::App) -> Option<gpui::Bounds<gpui::Pixels>> {
     use gpui::AppContext as _;
     cx.update_window(handle.into(), |_, window, cx| fresh_bounds(window, sel, cx)).ok().flatten()
+}
+
+#[cfg(feature = "shot")]
+fn drawn_value(handle: gpui::WindowHandle<nova_scenes::Nova>, prefix: &str, cx: &mut gpui::App) -> Option<String> {
+    use gpui::AppContext as _;
+    cx.update_window(handle.into(), |_, window, cx| {
+        fresh_bounds(window, "", cx);
+        noted(window.debug_selector_names(), prefix)
+    })
+    .ok()
+    .flatten()
 }
 
 #[cfg(feature = "shot")]
@@ -621,6 +687,38 @@ mod tests {
             assert!(parse(out).unwrap_err().contains("one folder name"), "{out}");
         }
         assert_eq!(parse("folder Desk 2").unwrap(), [Step::Folder("Desk 2".into())], "control: a plain name");
+    }
+
+    /// Linking by code across two runs: one window notes the code its handle carries, the other types it from that
+    /// file. Only a handle with the prefix and a value counts; a file not written yet, or empty, is not ready.
+    #[test]
+    fn a_code_shown_on_one_run_is_typed_on_another() {
+        assert_eq!(
+            parse("note pairing-code /tmp/p/share/code\ntypefile /tmp/p/share/code").unwrap(),
+            [Step::Note("pairing-code".into(), "/tmp/p/share/code".into()), Step::TypeFile("/tmp/p/share/code".into())]
+        );
+        assert!(parse("note pairing-code").unwrap_err().contains("note <prefix> <file>"));
+        assert!(parse("typefile").unwrap_err().contains("typefile needs a file"));
+        assert_eq!(route(&Step::Note("a".into(), "f".into())), Route::Runner, "it waits for the handle, as wait does");
+        assert_eq!(route(&Step::TypeFile("f".into())), Route::Runner, "it waits for the file");
+        // The other run's done file: the first computer stays up until the second has linked, with no fixed pause.
+        assert_eq!(parse("waitfile /tmp/p/share/linked").unwrap(), [Step::WaitFile("/tmp/p/share/linked".into())]);
+        assert!(parse("waitfile").unwrap_err().contains("waitfile needs a file"));
+        assert_eq!(route(&Step::WaitFile("f".into())), Route::Runner, "it waits for the file");
+        assert!(!draws_first(&Step::WaitFile("f".into())), "it changes nothing drawn");
+        let names = ["pairing", "pairing-code", "pairing-copy", "pairing-code:K7M2QX"];
+        assert_eq!(noted(names.iter().copied(), "pairing-code"), Some("K7M2QX".into()));
+        assert_eq!(noted(["pairing-code", "pairing-code:"].into_iter(), "pairing-code"), None, "control: no value, nothing noted");
+        assert_eq!(noted(["pairing-codex:1"].into_iter(), "pairing-code"), None, "control: another handle");
+        let dir = std::env::temp_dir().join(format!("script-note-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("code");
+        assert_eq!(kept(&file), None, "not written yet");
+        std::fs::write(&file, "").unwrap();
+        assert_eq!(kept(&file), None, "empty");
+        std::fs::write(&file, "K7M2QX\n").unwrap();
+        assert_eq!(kept(&file), Some("K7M2QX".into()));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

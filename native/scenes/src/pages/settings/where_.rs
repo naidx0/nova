@@ -1282,7 +1282,11 @@ fn pairing_row(api: Option<&Arc<Api>>, code: &str, server: bool, cx: &mut App) -
             let drawn = text.clone();
             div().w_full().min_w_0().flex().flex_col().child(part(format!("{get} |"))).child(part(run.to_string())).debug_selector(move || format!("pairing-line:{drawn}"))
         }
-        false => sel("pairing-code".into(), styled(Role { mono: true, ..Role::BODY }, t.text1).child(text.clone())),
+        false => {
+            // The handle carries the code too, so a scripted run can read it (`note`).
+            let drawn = text.clone();
+            sel("pairing-code".into(), styled(Role { mono: true, ..Role::BODY }, t.text1).child(text.clone()).debug_selector(move || format!("pairing-code:{drawn}")))
+        }
     };
     let input_bg = t.fill;
     let said = if server { "Line copied" } else { "Code copied" };
@@ -2219,6 +2223,10 @@ mod devices_tests {
         assert!(cx.debug_bounds("pairing").is_none(), "Cancel folds the row");
         add(cx, "add-device");
         assert!(cx.debug_bounds("pairing-code").is_some(), "Add device shows the code to type");
+        // A paired verify-nova run reads the code another computer types from this handle (script.rs `note`).
+        let code = cx.update(|_, cx| pairing(cx).code.clone()).expect("a code").code;
+        let shown = format!("pairing-code:{code}");
+        assert!(cx.debug_selectors().iter().any(|(s, _)| *s == shown), "the code's handle carries the code: {shown}");
         assert!(!cx.debug_selectors().iter().any(|(s, _)| s.starts_with("pairing-line")), "and no server line");
     }
 

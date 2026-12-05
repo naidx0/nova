@@ -1,0 +1,37 @@
+# A paired run's second computer, linked by code: it types the code the first computer shows, previews it, presses
+# Link, then Link again once the first one let it in (its next retry, at most 30 s on), shows the first computer as
+# linked and notes that in the shared folder so the first can quit.
+theme light
+relays $RELAY
+open settings:devices
+wait devices-add
+click devices-add
+wait pair-code-field
+click pair-code-field
+typefile $SHARE/code
+wait 1000
+shot 01-typed-light
+click pair-code-connect
+wait devices-preview-ok
+wait 1000
+shot 02-preview-light
+theme dark
+wait 500
+shot 03-preview-dark
+theme light
+click devices-preview-ok
+wait device-joining
+wait 1000
+shot 04-joining-light
+wait device-link-0
+wait 1000
+shot 05-held-light
+click device-link-0
+wait device-1-dot:green
+note device-1-dot $SHARE/linked
+wait 1000
+shot 06-linked-light
+theme dark
+wait 500
+shot 07-linked-dark
+quit

@@ -160,6 +160,14 @@ their selector in the real window, never with the OS pointer. Shipped builds hav
 
 **Dropping it.** When upstream exposes the rendered frame's debug bounds on `Window`.
 
+`Window::debug_selector_names()`, behind `test-support` too, names every selector the last frame recorded.
+
+**Why.** A paired verify-nova run links two apps by code: the script's `note` step reads the value a handle carries
+after its prefix (the pairing code, `pairing-code:<code>`) so the second run can type it, and a lookup by exact name
+cannot find a handle whose value is not known yet. Guarded by `native/app/src/script.rs`'s
+`a_code_shown_on_one_run_is_typed_on_another` (what `note` reads) and `native/scenes/src/pages/settings/where_.rs`'s
+`link_a_server_shows_the_line_to_paste_with_a_fresh_code` (the handle the code draws).
+
 ### Where each picture painted
 
 **What changes.** `src/window.rs`: `Window::painted_images()`, behind `test-support`, the bounds and corner radii of
