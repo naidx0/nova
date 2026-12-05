@@ -2038,9 +2038,9 @@ mod devices_tests {
         let mut laptop = machine(&net, "Laptop", clock);
         add(cx, "add-device");
         assert_eq!(starts.load(Ordering::SeqCst), 1, "the first press starts the node");
-        let home = live.peers.get().unwrap().clone();
-        home.with(|m| m.choose_device_folder(std::env::temp_dir(), nova_data::now_ms())).unwrap();
-        assert!(home.with(|m| Ok(m.consented() && m.is_online())).unwrap());
+        let home = live.peers.get().expect("the node the press started").clone();
+        home.with(|m| m.choose_device_folder(std::env::temp_dir(), nova_data::now_ms())).expect("a work folder");
+        assert!(home.with(|m| Ok(m.consented() && m.is_online())).expect("its state"));
         let link = cx.update(|_, cx| pairing(cx).code.clone()).expect("the same press shows a code").link;
         assert!(cx.debug_bounds("pairing").is_some(), "the code the other computer types");
         for gone in ["pair-qr", "pair-phone"] {
