@@ -107,9 +107,14 @@ fn friend_memory_dir() -> std::path::PathBuf {
     use std::hash::{BuildHasher, Hasher};
     let parent = std::env::temp_dir().join("nova-friend-memory");
     let _ = std::fs::create_dir_all(&parent);
-    let mut b = std::fs::DirBuilder::new();
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    let b = {
+        let mut b = std::fs::DirBuilder::new();
+        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+        b
+    };
+    #[cfg(not(unix))]
+    let b = std::fs::DirBuilder::new();
     let mut dir = parent.clone();
     // A folder already there is never taken as the run's; past a few tries (an unwritable temp folder) the CLI gets a
     // random name that does not exist, and writes nothing it could not create.
