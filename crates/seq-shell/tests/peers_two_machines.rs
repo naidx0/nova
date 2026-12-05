@@ -598,8 +598,14 @@ fn two_machines_friend_chat_prompt_stream_team_access_and_restart_with_no_intern
         args.windows(2).any(|p| p == ["--effort", "high"]),
         "{args:?}"
     );
-    // A friend's run starts Claude Code in its own asking mode, not full auto.
-    assert!(!args.contains(&"--permission-mode"), "{args:?}");
+    // A friend's run starts Claude Code in its own asking mode, named so the host's own `permissions.defaultMode` never
+    // switches it off; never full auto.
+    assert!(
+        args.windows(2)
+            .any(|p| p == ["--permission-mode", "default"]),
+        "{args:?}"
+    );
+    assert!(!args.contains(&"bypassPermissions"), "{args:?}");
     assert!(evs.iter().any(|e| matches!(e, AgentEvent::Text { delta } if delta.contains("please check the zebra parser"))));
     // The run streams to Bo (batched and sealed), then its answer lands in the chat.
     w.until("the stream and the answer reach Bo", |w| {

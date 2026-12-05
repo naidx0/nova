@@ -126,6 +126,63 @@ pub(crate) fn plain_path(p: &std::path::Path) -> std::path::PathBuf {
     }
 }
 
+/// A friend's run inherits only what a process needs to start and find its home ([`FRIEND_ENV`]), never the person's
+/// tokens, proxies or the agent's own switches from the app's environment; the account's sign-in variables are added
+/// after. Auto-memory is off whatever the app was started with (its folder is the run's own anyway). `FAKE_*` are the
+/// repo's fake agents' knobs (tests/fixtures/fake-bins), which no real CLI reads.
+fn keep_friend_env(cmd: &mut tokio::process::Command) {
+    cmd.env_clear();
+    for (k, v) in std::env::vars_os() {
+        if k.to_str().is_some_and(|k| {
+            k.starts_with("FAKE_") || FRIEND_ENV.iter().any(|f| f.eq_ignore_ascii_case(k))
+        }) {
+            cmd.env(k, v);
+        }
+    }
+    cmd.env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1");
+}
+
+/// The app's environment a friend's run keeps: what a process, a Windows `.cmd` launcher and a shell need to start, and
+/// nothing that names a person's token, proxy or agent switch.
+const FRIEND_ENV: &[&str] = &[
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    "LANG",
+    "LANGUAGE",
+    "LC_ALL",
+    "LC_CTYPE",
+    "LC_MESSAGES",
+    "TERM",
+    "TZ",
+    "XDG_RUNTIME_DIR",
+    "__CF_USER_TEXT_ENCODING",
+    "USERNAME",
+    "USERPROFILE",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "SYSTEMROOT",
+    "SYSTEMDRIVE",
+    "WINDIR",
+    "COMSPEC",
+    "PATHEXT",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "PROGRAMDATA",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "PROGRAMW6432",
+    "COMMONPROGRAMFILES",
+    "NUMBER_OF_PROCESSORS",
+    "PROCESSOR_ARCHITECTURE",
+    "OS",
+];
+
 fn spawn_with(
     spec: &SessionSpec,
     transport_args: &[String],
@@ -145,6 +202,9 @@ fn spawn_with(
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(stderr);
+            if spec.asks {
+                keep_friend_env(cmd);
+            }
             for v in HOME_VARS {
                 cmd.env_remove(v);
             }

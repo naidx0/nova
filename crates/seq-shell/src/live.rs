@@ -2930,13 +2930,6 @@ impl Live {
         );
         // The person's own launch arguments for this provider (Settings, Providers), after every one of Sequence's.
         spec.launch_args = crate::commands::launch_args_of(&self.store.lock().unwrap(), agent);
-        let vault = self.provider_vault.lock().unwrap().clone();
-        provider_env_into(
-            &mut spec,
-            &self.store.lock().unwrap(),
-            vault.as_ref(),
-            agent,
-        );
         // A project folder that is gone is an error: the agent must never start in the app's own folder instead.
         if let Some(dir) = project {
             spec.cwd = std::fs::canonicalize(&dir).map_err(|error| {
@@ -2959,6 +2952,13 @@ impl Live {
         // from the person's own paired computer is theirs. Codex stores these settings on the provider thread, so the
         // session key carries them (`resume_config_id`).
         spec.asks = self.hub.is_peer(run_id) && !self.hub.is_device(run_id);
+        let vault = self.provider_vault.lock().unwrap().clone();
+        provider_env_into(
+            &mut spec,
+            &self.store.lock().unwrap(),
+            vault.as_ref(),
+            agent,
+        );
         spec.setup_tools = self.hub.run_setup_tools(run_id);
         // Coding goes to coding threads: a run that is not one reads, and hands every code change to one through
         // `delegate`; a coding thread keeps every tool.
@@ -4199,13 +4199,17 @@ impl Drop for Unclaimed<'_> {
 }
 
 /// Provider `agent`'s environment variables (Settings, Providers) into `spec`, after the account's own, which they
-/// never replace. Values ride the environment only; `EnvVars` prints names alone.
+/// never replace. Values ride the environment only; `EnvVars` prints names alone. A friend's run gets none: it is on the
+/// account's sign-in only.
 fn provider_env_into(
     spec: &mut SessionSpec,
     store: &Store,
     vault: &dyn sequence_core::connectors::Secrets,
     agent: &str,
 ) {
+    if spec.asks {
+        return;
+    }
     for (name, value) in crate::provider_env::env_for(store, vault, agent) {
         if !spec.account.env.has(&name) {
             spec.account.env.push((name, value));
@@ -4730,13 +4734,19 @@ fn scope_connector_launches(
 
 /// The person's connectors next to `seq`, by each agent's own mechanism: Claude's `--mcp-config` JSON gains them (and
 /// `--strict-mcp-config` with only Nova's list); Codex and ACP agents get them in `mcp_servers` (Codex then replaces its
-/// whole table; ACP agents have no switch, so their own servers still load).
+/// whole table; ACP agents have no switch, so their own servers still load). A friend's run gets Nova's harness only,
+/// strict: none of the person's connectors or own servers.
 fn configure_connectors(
     spec: &mut SessionSpec,
     agent: &str,
     launches: &[sequence_core::connectors::Launch],
     strict: bool,
 ) {
+    let (launches, strict) = if spec.asks {
+        (&[][..], true)
+    } else {
+        (launches, strict)
+    };
     if seq_providers::transport_for(agent) == seq_providers::Transport::ClaudeStreamJson {
         if let Some(i) = spec.args.iter().position(|a| a == "--mcp-config") {
             if let Some(cfg) = spec.args.get_mut(i + 1) {
@@ -10965,6 +10975,48 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// A friend's run is on the account's sign-in only: the person's provider variables (tokens, proxies, switches) never
+    /// reach it, and the account's own home stays.
+    #[test]
+    fn a_friends_run_gets_none_of_the_persons_provider_variables() {
+        let store = Store::memory_db().unwrap();
+        let vault = sequence_core::connectors::MemSecrets::default();
+        crate::provider_env::set(
+            &store,
+            &vault,
+            "claude",
+            "HTTPS_PROXY",
+            Some("http://p"),
+            false,
+        )
+        .unwrap();
+        crate::provider_env::set(
+            &store,
+            &vault,
+            "claude",
+            "ANTHROPIC_API_KEY",
+            Some("planted"),
+            true,
+        )
+        .unwrap();
+        let mut own = SessionSpec::new(PathBuf::new(), AccountEnv::default());
+        own.account
+            .env
+            .push(("CLAUDE_CONFIG_DIR".into(), "/h".into()));
+        let mut friend = own.clone();
+        friend.asks = true;
+        provider_env_into(&mut own, &store, &vault, "claude");
+        provider_env_into(&mut friend, &store, &vault, "claude");
+        assert!(
+            own.account.env.has("HTTPS_PROXY"),
+            "control: the person's own run gets them"
+        );
+        assert!(own.account.env.has("ANTHROPIC_API_KEY"));
+        assert!(!friend.account.env.has("HTTPS_PROXY"));
+        assert!(!friend.account.env.has("ANTHROPIC_API_KEY"));
+        assert!(friend.account.env.has("CLAUDE_CONFIG_DIR"));
+    }
+
     /// Settings, Providers, "Environment variables" on the ACP path: a plain and a secret variable reach the agent's
     /// environment, an account's own variable of the same name is never replaced, and the spec's debug text never
     /// holds the secret.
@@ -12364,6 +12416,18 @@ first ask"
         configure_connectors(&mut claude, "claude", &[], true);
         assert!(claude.args.contains(&"--strict-mcp-config".to_string()));
         assert!(claude.mcp_servers.is_empty());
+        // A friend's run: only Nova's harness, strict, whatever the person's switch says.
+        let mut friend = SessionSpec::new(PathBuf::new(), AccountEnv::default());
+        friend.asks = true;
+        friend.args = vec![
+            "--mcp-config".into(),
+            seq_mcp::claude_mcp_config("seqd", "k", "r", 0),
+        ];
+        configure_connectors(&mut friend, "claude", &l, false);
+        let cfg: Value = crate::json_from_str(&friend.args[1]).unwrap();
+        assert_eq!(cfg["mcpServers"]["seq"]["command"], "seqd");
+        assert!(cfg["mcpServers"].get("seqc_github").is_none(), "{cfg}");
+        assert!(friend.args.contains(&"--strict-mcp-config".to_string()));
         // Codex and an ACP agent: next to seq in mcp_servers.
         for agent in ["codex", "gemini"] {
             let mut spec = SessionSpec::new(PathBuf::new(), AccountEnv::default());
@@ -17482,26 +17546,23 @@ for line in sys.stdin:
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// Changed contract (Dec 4, full auto: a friend's run is the one run whose agent asks). A Codex session keeps the
-    /// policy it started with, so the session key carries it: a friend's turn does not take the person's warm session
-    /// (it starts Codex anew on `on-request`), the friend's next turn takes that one, and the person's next turn never
-    /// takes the friend's. Control: two of the person's turns share one process on `never`. Was
-    /// a_turn_that_holds_an_ask_rule_does_not_take_a_session_started_without_one (#210's network pin).
+    /// Changed contract (Dec 4, full auto: a friend's run is the one run whose agent asks). A session keeps the mode it
+    /// started with, so the session key carries it: a friend's turn does not take the person's warm session (it starts
+    /// Claude anew in `default`), the friend's next turn takes that one, and the person's next turn never takes the
+    /// friend's. Control: two of the person's turns share one process on `bypassPermissions`. Ran on Codex until a
+    /// friend's Codex run was refused (Dec 5); was a_turn_that_holds_an_ask_rule_does_not_take_a_session_started_without_one
+    /// (#210's network pin).
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_friends_turn_does_not_take_the_persons_warm_session() {
-        let dir = scratch("warm-codex-friend");
-        // Each new process starts its Codex thread (no native resume), so each start's policy is captured.
+        let dir = scratch("warm-claude-friend");
         native_resume(&dir, Some(false));
         let logs = FakeLogs::new(&dir);
-        let start = dir.join("codex-start.json");
-        let mut env = logs.env();
-        env.push(("FAKE_CODEX_START", start.to_string_lossy().into_owned()));
-        let codex = fake_with_env(&dir, "fake-codex", &env);
-        let app = live_app(&dir, vec![("codex", codex.clone())]);
+        let claude = fake_with_env(&dir, "fake-claude", &logs.env());
+        let app = live_app(&dir, vec![("claude", claude.clone())]);
         let live = &app.live;
-        let thread = thread_of(live, "codex");
+        let thread = thread_of(live, "claude");
         let seat = |friend: bool| {
-            let run = live.run_ids.run_id(thread, "codex");
+            let run = live.run_ids.run_id(thread, "claude");
             if friend {
                 live.hub.set_run_peer(&run, Mode::Auto);
             } else {
@@ -17509,24 +17570,40 @@ for line in sys.stdin:
             }
             run
         };
+        // The newest process's `--permission-mode`.
         let policy = || {
-            let started: Value =
-                crate::json_from_str(&std::fs::read_to_string(&start).unwrap()).unwrap();
-            started["approvalPolicy"]
-                .as_str()
+            let spawns = logs.spawns();
+            let argv: Vec<String> = spawns.last().unwrap()["argv"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|a| a.as_str().map(str::to_string))
+                .collect();
+            argv.iter()
+                .position(|a| a == "--permission-mode")
+                .and_then(|i| argv.get(i + 1).cloned())
                 .unwrap_or_default()
-                .to_string()
         };
         let turn = |friend: bool, ask: &'static str| {
             let run = seat(friend);
-            chat_turn_as(live, run, thread, "codex", &codex, ask, vec![], false, None)
+            chat_turn_as(
+                live,
+                run,
+                thread,
+                "claude",
+                &claude,
+                ask,
+                vec![],
+                false,
+                None,
+            )
         };
         let first = turn(false, "ask 1").await;
         assert_eq!(first.outcome, fo::Outcome::Finished, "{}", first.text);
         let second = turn(false, "ask 2").await;
         assert!(second.warm, "control: the person's turns share one process");
         assert_eq!(logs.spawns().len(), 1);
-        assert_eq!(policy(), "never");
+        assert_eq!(policy(), "bypassPermissions");
         let third = turn(true, "ask 3").await;
         assert_eq!(third.outcome, fo::Outcome::Finished, "{}", third.text);
         assert!(
@@ -17534,7 +17611,7 @@ for line in sys.stdin:
             "a friend's turn does not take the person's session"
         );
         assert_eq!(logs.spawns().len(), 2);
-        assert_eq!(policy(), "on-request");
+        assert_eq!(policy(), "default");
         let fourth = turn(true, "ask 4").await;
         assert!(
             fourth.warm,
@@ -17548,7 +17625,7 @@ for line in sys.stdin:
             "the person's turn does not take the friend's session"
         );
         assert_eq!(logs.spawns().len(), 3);
-        assert_eq!(policy(), "never");
+        assert_eq!(policy(), "bypassPermissions");
         live.close_sessions();
         let _ = std::fs::remove_dir_all(dir);
     }
