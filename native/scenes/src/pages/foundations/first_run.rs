@@ -41,7 +41,7 @@ impl Step {
             Step::SignIn => &["providers"],
             Step::You => &["account"],
             Step::Pilot | Step::Look => &["pilots"],
-            Step::Model => &["threads", "access"],
+            Step::Model => &["threads"],
             Step::Folder => &["workspaces"],
             Step::Computer => &["tools"],
             Step::Ready => &[RUN_AGAIN],

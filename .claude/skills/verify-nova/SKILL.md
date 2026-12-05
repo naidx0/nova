@@ -36,9 +36,11 @@ feature's recipe before saying verified.
 node .claude/skills/verify-nova/verify-nova.mjs build
 ```
 
-It runs `cargo build --locked -p sequence-daemon` and
-`cargo build --locked --manifest-path native/Cargo.toml -p sequence --features shot`, then copies `seqd` next to
-`native/target/debug/sequence` (Pilots' tools look for it there). A machine that allows one native build at a time sets
+It runs `cargo build --locked -p sequence-daemon`, `cargo build --locked -p seq-peer --features iroh --example
+local_relay` (the paired run's relay) and
+`cargo build --locked --manifest-path native/Cargo.toml -p sequence --features shot,local-relay-ca`, then copies `seqd`
+next to `native/target/debug/sequence` (Pilots' tools look for it there). `local-relay-ca` lets a debug build trust a
+paired run's own relay root; a release build with it does not compile, and the release checks refuse it. A machine that allows one native build at a time sets
 `NOVA_BUILD_LOCK=<a folder path>`: the helper makes that folder for the build, removes it after, and exits 9 without
 building when it already exists. A cold build takes tens of minutes; later ones rebuild only what changed. The shipped
 release has no `shot` feature, so it can never run a script.
@@ -187,6 +189,39 @@ refuses to launch a build doctor rejects (a stale binary would prove another app
 node .claude/skills/verify-nova/verify-nova.mjs run .claude/skills/verify-nova/scripts/coding-thread.txt --run ct-1
 node .claude/skills/verify-nova/verify-nova.mjs list     # every run in this checkout: running, quit or cleaned
 ```
+
+## Two computers on one machine
+
+`pair` proves what needs two computers (linking, a thread on one showing on the other) with two apps on this machine
+and no outside network:
+
+```sh
+VERIFY_NOVA_ROOT=/private/tmp/pair node .claude/skills/verify-nova/verify-nova.mjs pair \
+  .claude/skills/verify-nova/scripts/pair-1.txt .claude/skills/verify-nova/scripts/pair-2.txt --run pair-1
+```
+
+It starts a fake GitHub with one made-up account and the relay from `build` on 127.0.0.1, with a root made for the
+run, then two worlds: the first named as in Isolation, the second "Desk Mac" on a Mac, "Studio PC" on Windows. Each
+gets the root (`SEQUENCE_TEST_RELAY_CA`, read only with a debug profile) and runs its own script, where `$RELAY` is the
+relay's address. `relays $RELAY` sets that relay, `github fake_ana` signs in to the fake account, `folder <name>` gives
+a work folder. Exit 0 means both scripts reached `quit` and nothing left the machine:
+
+- every proxy variable points at the fake GitHub, which logs any request for another host as `OUTSIDE` in
+  `evidence/github-calls.log` and refuses it;
+- every second it lists the far end of each connected socket the two apps and their children hold
+  (`evidence/sockets.log`); anything but loopback fails the run. A connection shorter than a second can slip between
+  samples, and an unconnected UDP socket has no far end; given the root, the app binds its peer socket to 127.0.0.1,
+  so its UDP cannot leave the machine either.
+
+Evidence is in `<root>/<run>/evidence` (the relay's address and root, both logs) and in `<run>-1` and `<run>-2`, one
+per computer, each with its own shots. Every process the run started stops at the end, failed runs too.
+
+- On macOS give a short real root: the app's socket path has a length limit, and `/tmp` is a symlink that the blob
+  store refuses.
+- Linking by account goes through a gist the two apps poll every 30 s, so the scripts wait for it (`wait 45000`, then
+  a handle), never a shorter round.
+- Keep `connect claude` out of a paired script: in a debug profile it reached three outside hosts (a planted control:
+  the run failed on them).
 
 ## Isolation
 

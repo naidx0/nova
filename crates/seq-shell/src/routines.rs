@@ -1328,11 +1328,10 @@ fn run_with(
     // Read before the spawn, which takes the store itself.
     let hold_ms = u64::from(live.store.lock().unwrap().hold_hours()) * 3_600_000;
     let started = home(live, t, r.project.as_deref()).and_then(|parent| {
-        let run = sequence_core::providers::delegate_args(
-            &t.agent,
-            t.model.as_deref(),
-            t.effort.as_deref(),
-        )?;
+        let run = {
+            let s = live.store.lock().map_err(|e| e.to_string())?;
+            sequence_core::groupchat::spawn_run(&s, parent, &t.agent, Some(t))?
+        };
         let (tid, _) = live.spawn_side(SideSpawn {
             parent,
             agent: t.agent.clone(),

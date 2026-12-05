@@ -2386,15 +2386,6 @@ pub const SCENES: &[Scene] = &[
         variants: ALL_FOUR,
     },
     Scene {
-        id: "603",
-        name: "settings-access",
-        route: || Route::SettingsPage("access".into()),
-        width: WINDOW_W,
-        height: 1064.0,
-        flags: SceneFlags { link_card: false },
-        variants: MAC_LIGHT_DARK,
-    },
-    Scene {
         id: "604",
         name: "settings-workspaces",
         route: || Route::SettingsPage("workspaces".into()),
@@ -3095,6 +3086,19 @@ pub const SCENES: &[Scene] = &[
         name: "settings-team-joined",
         route: || {
             crate::pages::settings::team::stage_sharing(crate::pages::settings::team::Sharing::Joined { host: "Ana Ruiz".into(), leaving: false });
+            Route::Page("team".into())
+        },
+        width: WINDOW_W,
+        height: WINDOW_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
+    // One member on their own: their runs, tokens and what waits for approval, under "Team" (a press of their row).
+    Scene {
+        id: "612p",
+        name: "settings-team-member",
+        route: || {
+            crate::pages::settings::team::stage_person("ana");
             Route::Page("team".into())
         },
         width: WINDOW_W,

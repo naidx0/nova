@@ -435,13 +435,12 @@ fn every_models_tab_page_lights_its_own_tab(cx: &mut gpui::TestAppContext) {
 }
 
 /// One choice, one look: a control that narrows a list is the kit's filter, a row of chips; one that
-/// switches a view is the track. Tools' filter, Members' filter and Skills' categories narrow their lists. Control: on
+/// switches a view is the track. Tools' filter and Skills' categories narrow their lists. Control: on
 /// the Tools page its own tabs, a view switch, draw the track's sliding pill.
 #[gpui::test]
 fn the_list_filters_are_chips(cx: &mut gpui::TestAppContext) {
     cx.update(nova_kit::theme::init);
-    // Members has two (All, Admins): an Invited chip went with the join links nobody could use.
-    for (scene, id, chips) in [("614", "tool-filter", 3), ("603", "members-filter", 2), ("612", "skill-filter", 3)] {
+    for (scene, id, chips) in [("614", "tool-filter", 3), ("612", "skill-filter", 3)] {
         let route = (crate::find(scene).unwrap_or_else(|| panic!("scene {scene}")).route)();
         let (_v, vcx) = cx.add_window_view(move |_, _| crate::Nova::new(route, nova_shell::Chrome::Mac));
         vcx.run_until_parked();

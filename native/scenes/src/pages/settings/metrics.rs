@@ -18,6 +18,8 @@ use super::ui::{row, open_section, DETAIL_X, ROW_PAD};
 
 /// The window the page reads.
 pub const WINDOW_DAYS: i64 = 30;
+/// [`WINDOW_DAYS`] as a section says it (one member on Team).
+pub const WINDOW_WORDS: &str = "Last 30 days";
 
 /// Each number's name on the page, by its id: plain words, no jargon ("Approvals held" read as a back-end term).
 pub const STAT_NAMES: [(&str, &str); 4] = [("runs", "Runs"), ("done", "Finished"), ("held", "Waiting for approval"), ("first", "First reply")];
@@ -50,6 +52,20 @@ pub fn runs_words(r: &MetricsRow) -> String {
     out.join(", ")
 }
 
+/// A member's runs and tokens on Team: "18 runs, 1.8M tokens", "1 run", "No runs". Tokens in Usage's words, and only
+/// when there are some.
+pub fn runs_tokens_words(r: &MetricsRow) -> String {
+    let runs = match r.runs {
+        0 => "No runs".to_string(),
+        1 => "1 run".to_string(),
+        n => format!("{n} runs"),
+    };
+    match r.tokens {
+        n if n > 0 => format!("{runs}, {} tokens", super::real::tokens_word(n as u64)),
+        _ => runs,
+    }
+}
+
 /// Runs that finished done, as a share of all runs: "86%", or "–" with none.
 pub fn completion(r: &MetricsRow) -> String {
     match r.runs {
@@ -65,7 +81,11 @@ fn line(id: &str, label: &str, spend_usd: f64, runs: i64, completed: i64, failed
 
 /// The sample: Ana runs most, Cy has none yet; Shipper and Scout ran for them.
 pub fn sample() -> WorkspaceMetrics {
-    let members = vec![line("ana", "Ana Ruiz", 41.20, 18, 15, 2, 1, 0), line(ME, "You", 12.40, 9, 8, 0, 1, 1), line("cy", "Cy Okafor", 0.0, 0, 0, 0, 0, 0)];
+    let tokens = |mut r: MetricsRow, n: i64| {
+        r.tokens = n;
+        r
+    };
+    let members = vec![tokens(line("ana", "Ana Ruiz", 41.20, 18, 15, 2, 1, 0), 1_840_000), tokens(line(ME, "You", 12.40, 9, 8, 0, 1, 1), 620_000), line("cy", "Cy Okafor", 0.0, 0, 0, 0, 0, 0)];
     let pilots = vec![line("atlas", "Shipper", 38.60, 16, 14, 1, 2, 1), line("scout", "Scout", 9.80, 6, 5, 1, 0, 0)];
     let sum = |f: fn(&MetricsRow) -> i64| members.iter().map(f).sum::<i64>();
     let totals = MetricsRow {
@@ -154,10 +174,21 @@ pub fn parts(m: &WorkspaceMetrics, per_run: Option<&ContractMetrics>, cx: &App) 
     out
 }
 
-/// The workspace's metrics over the last [`WINDOW_DAYS`], with the per-run medians when the read gives them: the
-/// sample without a back end; `None` with no workspace yet or one the person is not in. Cached briefly per `(api, ws)`
-/// so hovering or gliding inside Settings > Usage does not re-run SQLite percentile aggregations every frame.
+/// The current workspace's metrics over the last [`WINDOW_DAYS`] ([`load_for`]).
 pub fn load(cx: &mut App) -> Option<(WorkspaceMetrics, Option<ContractMetrics>)> {
+    match nova_data::api(cx) {
+        None => load_for("", cx),
+        Some(_) => {
+            let ws = super::team::workspace_id("", cx)?;
+            load_for(&ws, cx)
+        }
+    }
+}
+
+/// Workspace `ws`'s metrics over the last [`WINDOW_DAYS`], with the per-run medians when the read gives them: the
+/// sample without a back end; `None` for one the person is not in. Cached briefly per `(api, ws)` so hovering or
+/// gliding inside Settings > Usage or Team does not re-run SQLite percentile aggregations every frame.
+pub fn load_for(ws: &str, cx: &mut App) -> Option<(WorkspaceMetrics, Option<ContractMetrics>)> {
     match nova_data::api(cx) {
         None => Some((sample(), Some(sample_contract()))),
         Some(api) => {
@@ -166,7 +197,7 @@ pub fn load(cx: &mut App) -> Option<(WorkspaceMetrics, Option<ContractMetrics>)>
             thread_local! {
                 static CACHE: std::cell::RefCell<Option<Cached>> = const { std::cell::RefCell::new(None) };
             }
-            let ws = super::team::workspace_id("", cx)?;
+            let ws = ws.to_string();
             let ptr = std::sync::Arc::as_ptr(&api) as usize;
             if let Some(hit) = CACHE.with(|c| {
                 c.borrow()
@@ -190,6 +221,22 @@ mod tests {
     use super::*;
     use gpui::TestAppContext;
     use nova_shell::{Chrome, Route};
+
+    /// The window's words name the window the reads use.
+    #[test]
+    fn the_window_words_name_the_window() {
+        assert_eq!(WINDOW_WORDS, format!("Last {WINDOW_DAYS} days"));
+    }
+
+    /// Team's line for a member: their runs, then their tokens in Usage's words when there are any.
+    #[test]
+    fn team_words_say_runs_and_tokens() {
+        let mut r = line("a", "A", 0.0, 18, 15, 2, 1, 0);
+        r.tokens = 1_840_000;
+        assert_eq!(runs_tokens_words(&r), "18 runs, 1.8M tokens");
+        assert_eq!(runs_tokens_words(&line("b", "B", 0.0, 1, 1, 0, 0, 0)), "1 run", "no tokens, no tokens word");
+        assert_eq!(runs_tokens_words(&line("c", "C", 0.0, 0, 0, 0, 0, 0)), "No runs");
+    }
 
     #[test]
     fn words_read_the_row() {

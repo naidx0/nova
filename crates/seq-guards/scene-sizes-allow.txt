@@ -7,7 +7,7 @@ chat/search.rs 20
 chat/tray.rs 6
 chat/view.rs 7
 pages/chat.rs 4
-pages/settings/account.rs 5
+pages/settings/account.rs 2
 pages/settings/agent_page.rs 7
 pages/settings/pilots.rs 15
 pages/settings/developer.rs 6

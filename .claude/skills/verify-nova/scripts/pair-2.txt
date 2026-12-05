@@ -1,0 +1,25 @@
+# A paired run's second computer (`verify-nova.mjs pair pair-1.txt pair-2.txt`): linked by the same fake account, it
+# shows the first computer on Devices, then the thread the first one started.
+theme light
+relays $RELAY
+github fake_ana
+wait 5000
+folder Desk
+open settings:devices
+wait 45000
+wait device-1-account
+wait 1000
+shot 01-linked-light
+theme dark
+wait 500
+shot 02-linked-dark
+theme light
+open home
+wait 20000
+wait sb-row-t2
+wait 1000
+shot 03-thread-light
+theme dark
+wait 500
+shot 04-thread-dark
+quit
