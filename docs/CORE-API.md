@@ -4083,6 +4083,7 @@ skipped (the one beneath stands); a value sent is checked and a bad one refuses 
 | source_control_extra_hosts | a list of GitHub hosts added in Settings, Source control (lowercase host, optional `:port`); this computer only | `[]` |
 | local_runs | `true` or `false`: whether agents run on this computer (Main only, never synced). `false` refuses every turn that would start here with `settings::LOCAL_RUNS_OFF`; a chat pinned to a linked computer still runs there | `true` |
 | devices_enabled | `{ key: true or false }`, a linked computer's 64-hex machine key (Main only, never synced; a computer with no entry is on). `false` refuses every ask to that computer with `settings::device_off_line` before anything is made or sent; the link, the circle and memory sync stay | `{}` |
+| device_host | a computer's 64-hex machine key, or `null`: the one computer new links and shares are made on (Settings, Devices, a computer's "Host for new links and shares"; an agent's change asks first). It travels with the device sync, so every computer reads the same one; choosing another moves it. A host that is not one of this person's computers (removed, never linked, or a remote) counts as none. On any other computer a device code, an SSH link, a friend code and a new workspace share are refused with `peers::devices::host_line` naming the host; what is shared already (a guest link into a chat, an invite into a workspace) stays where it is. The host keeps itself awake while needed (Keep awake's rule, on without the switch), and linking by the person's GitHub account joins a computer new to the circle on the host | `null` |
 | worktrees_from_origin | true or false: a new worktree's branch starts from `origin`'s copy of its base, fetched first (offline: the local base); this computer only | `false` |
 | worktree_branch_prefix | what a new worktree's branch starts with: 1 to 40 letters, digits, `-`, `_`, `.`, `/`, starting with a letter or digit, no `//`, `..` or `/.` (a missing trailing `/` is added). A worktree keeps the branch it was made on, and `seq/` ones made before stay listed; this computer only | `"seq/"` |
 
@@ -4372,6 +4373,10 @@ The same chain carries the person's other state, each kind folded by its own rul
   copy's change relays the owner as it came, and an op from any other computer leaves the owner and its key as they
   were; a thread this computer owns stays its own). The owner is folded apart from the newest-wins state above, so a
   newer op that names none (a change on a copy that only guesses, an older build's) never hides an older one that does.
+  A copy whose owner's key is not a member of the circle as this computer holds it leaves the thread list
+  (`Store::drop_thread_owners`, each sync pass; `sync_thread_owner.dropped`): removing a computer takes its threads off
+  the others, and the removed computer, with no circle, lists none of theirs. The rows stay, so linking it again lists
+  them at once; `threads://synced` says the list moved.
   A computer names itself owner only of a thread made on it: one first seen here in another computer's op (a `msg` op
   or a `thread` op), or taken before thread state travelled, guesses that op's writer (`guess`) until an op names an
   owner, and a guess never goes into an op: such a copy logs its changes with no `origin`. A store from before the

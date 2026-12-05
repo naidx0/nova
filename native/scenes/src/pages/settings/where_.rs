@@ -645,6 +645,7 @@ pub(super) fn act(api: &Arc<Api>, what: Action, cx: &mut App) {
         Action::ReadOnce(req) => api.remote_read_once(req),
         Action::ReadAccess(key, scope, allow) => api.remote_access_set(key, scope, allow),
         Action::LinkAgain => api.devices_link_again().map(|_| ()),
+        Action::Host(key) => api.devices_set_host(key),
     };
     pairing(cx).list = None;
     if let Err(e) = done {
@@ -894,6 +895,8 @@ pub(super) enum Action {
     ReadAccess(String, &'static str, bool),
     /// Another computer removed this one: the person here asks to link again by the GitHub account.
     LinkAgain,
+    /// Make this computer (its key) the host for new links and shares, or no computer (`None`).
+    Host(Option<String>),
 }
 
 fn on(api: &Arc<Api>, what: impl Fn() -> Action + 'static) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
@@ -976,6 +979,9 @@ struct Dev {
     /// What it told this computer it is, for Auto.
     form: Option<&'static str>,
 }
+
+/// The host switch's title in a computer's detail.
+pub(super) const HOST_TITLE: &str = "Host for new links and shares";
 
 /// The one word on a computer the person's GitHub account linked.
 pub(super) const ACCOUNT_WORD: &str = "GitHub";
@@ -1764,14 +1770,17 @@ fn devices_for(arg: &str, window: &mut Window, cx: &mut App) -> Div {
 }
 
 /// The Map (`where_map`) with the chosen computer's detail under it, in the same section: its link, what it offers and
-/// may read, its sandboxes and what to do with it. The scenes' `devices/map_chosen` opens the second computer and
-/// `devices/map_search` has "stu" typed.
+/// may read, its sandboxes and what to do with it. The scenes' `devices/map_chosen` opens the second computer,
+/// `devices/map_here` this one, and `devices/map_search` has "stu" typed.
 #[allow(clippy::too_many_arguments)]
 fn map_view(arg: &str, devs: &[Dev], own: &[Option<usize>], owners: &[usize], all: &[data::Sandbox], places: &[Place], now: i64, api: Option<&Arc<Api>>, window: &mut Window, cx: &mut App) -> Div {
     use where_map::Line;
     let id_of = |d: &Dev| if d.key.is_empty() { d.name.to_string() } else { d.key.clone() };
     if api.is_none() && arg == "map_chosen" && where_map::state(cx).chosen.is_none() {
         where_map::state(cx).chosen = devs.get(1).map(id_of);
+    }
+    if api.is_none() && arg == "map_here" && where_map::state(cx).chosen.is_none() {
+        where_map::state(cx).chosen = devs.first().map(id_of);
     }
     if api.is_none() && arg == "map_search" && nova_kit::controls::search_query(where_map::SEARCH, cx).is_empty() {
         nova_kit::controls::search_stage(where_map::SEARCH, "stu");
@@ -1825,6 +1834,19 @@ fn device_detail(d: &Dev, n: &where_map::Node, nested: Vec<AnyElement>, api: Opt
     let sub = if d.this { d.line.clone() } else { n.sub.clone() };
     block = block.child(if sub.is_empty() { head } else { head.sub(sub) });
     let own = |id: &'static str, title: &'static str, control: AnyElement| line(id, title, control, false).flush().lead(div(), 15., OWN_X);
+    // One of the person's computers is the host: new links and shares are made there, and choosing another moves it.
+    if !d.remote {
+        let on = api.and_then(|a| a.devices_host()).is_some_and(|h| h == d.key);
+        let mut switch = Toggle::new("dev-detail-host-switch", on);
+        if let Some(api) = api {
+            let (api, key) = (api.clone(), d.key.clone());
+            switch = switch.on_change(move |on, w, cx| {
+                act(&api, Action::Host(on.then(|| key.clone())), cx);
+                w.refresh();
+            });
+        }
+        block = block.child(own("dev-detail-host", HOST_TITLE, sel("dev-detail-host".into(), switch).into_any_element()));
+    }
     let foot = match d.this {
         true => {
             let folder = d.folder.clone().map_or_else(|| label("None", Role::SECONDARY, t.text2).into_any_element(), |f| mono(f, 13., t.text2).into_any_element());
@@ -4364,6 +4386,34 @@ mod tests {
         let (this, other) = (cx.debug_bounds("map-node-0").unwrap(), cx.debug_bounds("map-node-1").unwrap());
         let (left, right) = (f32::from(this.left() - region.left()), f32::from(region.right() - other.right()));
         assert!((left - right).abs() < 2., "centred in the drawn region: {left} left, {right} right");
+    }
+
+    /// Every computer's detail but a remote's has the host switch; the title says what the host is for. Control: none
+    /// before a computer is pressed, and none on a remote.
+    #[gpui::test]
+    fn a_computer_s_detail_offers_to_make_it_the_host(cx: &mut TestAppContext) {
+        cx.update(nova_kit::theme::init);
+        let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage("devices/map".into()), Chrome::Mac));
+        placed(cx);
+        assert!(!drawn(cx, "dev-detail-host"), "control");
+        // The host scene opens this computer's detail with the switch.
+        let (_here, here) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage("devices/map_here".into()), Chrome::Mac));
+        placed(here);
+        assert!(drawn(here, "dev-detail-host"), "617mh shows no host switch");
+        // The sample's second computer is drawn as a remote client: no switch.
+        click(cx, "map-node-1");
+        assert!(drawn(cx, "dev-detail") && !drawn(cx, "dev-detail-host"), "a remote can be the host");
+        click(cx, "map-node-1");
+        for node in ["map-node-0", "map-node-2"] {
+            click(cx, node);
+            assert!(drawn(cx, "dev-detail-host"), "{node} has no host switch");
+            let ((), words) = nova_kit::typeface::words_in(|| {
+                cx.update(|w, _| w.refresh());
+                cx.run_until_parked();
+            });
+            assert!(words.iter().any(|w| w.as_ref() == super::HOST_TITLE), "{node}: the title is not drawn");
+            click(cx, node);
+        }
     }
 
     /// 617mc: a pressed computer opens its detail under the map, whose decision row splits 60:40:40 (Run here, Describe

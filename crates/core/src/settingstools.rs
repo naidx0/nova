@@ -11,7 +11,7 @@ use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Map, Value};
 
 /// The keys an agent changes only with the person's yes on a card, whatever its own permission.
-pub const ASK_FIRST: [&str; 10] = [
+pub const ASK_FIRST: [&str; 11] = [
     "permission",
     "sandbox",
     "daily_spend_limit",
@@ -22,6 +22,7 @@ pub const ASK_FIRST: [&str; 10] = [
     "source_control_extra_hosts",
     "local_runs",
     "devices_enabled",
+    "device_host",
 ];
 /// Who the person on this computer answers a card as (the chat view's pick); an answer by anyone else does not approve.
 pub const PERSON_ANSWER: &str = "me";
@@ -43,6 +44,7 @@ fn key_name(key: &str) -> String {
         "source_control_extra_hosts" => "GitHub hosts".into(),
         "local_runs" => "Agents on this computer".into(),
         "devices_enabled" => "Linked computers".into(),
+        "device_host" => "Host computer".into(),
         "worktrees_from_origin" => "New worktrees start from origin".into(),
         "worktree_branch_prefix" => "Branch prefix".into(),
         "show_marks" => "Show marks".into(),
@@ -543,7 +545,9 @@ mod tests {
                 "writing_instructions",
                 "source_control_extra_hosts",
                 "local_runs",
-                "devices_enabled"
+                "devices_enabled",
+                // Contract change (the host): where new links and shares are made, on every computer of the person. where new links and shares are made on every computer of the person.
+                "device_host",
             ]
         );
         assert!(s

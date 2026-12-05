@@ -200,6 +200,18 @@ pub fn spawn_pump(live: Arc<crate::live::Live>, peers: Peers) {
             Ok(())
         });
     }
+    // A link made before both sides got a Pilot (the side that said yes had none) gets its Pilot now, and the
+    // machine takes the host the settings name.
+    if let Ok(links) = peers.with_quiet(|m| Ok(m.social.devices().to_vec())) {
+        let host = live.store.lock().ok().and_then(|s| {
+            device_pilots(&s, &links);
+            sequence_core::settings::device_host(&s).and_then(|k| KeyId::from_hex(&k))
+        });
+        let _ = peers.with_quiet(|m| {
+            m.set_device_host(host);
+            Ok(())
+        });
+    }
     if let Ok(Some(network_wake)) = peers.with_quiet(|m| Ok(m.transport_wake())) {
         let app_wake = peers.wake.clone();
         if let Err(error) = std::thread::Builder::new()
@@ -566,7 +578,8 @@ pub(crate) fn on_device_event(
             }
             return None;
         }
-        "peers://device" if v["linked"] == true && v["host"] == false => {
+        // Both sides of a computer link get a Pilot for the other; a remote (a phone, a server's client) gets none.
+        "peers://device" if v["linked"] == true && v["remote"] != true => {
             let (Some(key), Some(dname)) = (v["key"].as_str(), v["name"].as_str()) else {
                 return Some(v.clone());
             };
@@ -587,7 +600,27 @@ fn remote_event_is_nonterminal(event: &Value) -> bool {
     !matches!(event["type"].as_str(), Some("done" | "exit"))
 }
 
-/// The laptop's teammate for a linked computer: made once per link, its runs go to that computer.
+/// The mark that [`device_pilots`] ran on this store.
+const PILOTS_BOTH_WAYS: &str = "devices.pilots_both_ways";
+
+/// Once per store: a Pilot for each computer this one said yes to (its link's `host`), which before Pilots worked both
+/// ways got none ([`device_teammate`]); a remote gets none. Once, so a Pilot the person removes stays removed.
+pub(crate) fn device_pilots(
+    s: &sequence_core::store::Store,
+    links: &[seq_peer::social::DeviceLink],
+) {
+    if s.kv(PILOTS_BOTH_WAYS).ok().flatten().is_some() {
+        return;
+    }
+    let said_yes =
+        (links.iter()).filter(|d| d.host && d.kind == seq_peer::social::DeviceKind::Computer);
+    for d in said_yes {
+        let _ = device_teammate(s, &d.key.to_hex(), &d.name);
+    }
+    let _ = s.set_kv(PILOTS_BOTH_WAYS, "1");
+}
+
+/// A computer's teammate for a linked computer, on both sides of the link: made once per link, its runs go there.
 pub fn device_teammate(s: &sequence_core::store::Store, key: &str, name: &str) -> R<()> {
     use sequence_core::teammates as tm;
     let all = s.teammates().map_err(|e| e.to_string())?;
@@ -1434,12 +1467,14 @@ pub fn create_invite(
     uses: Option<u8>,
 ) -> R<Value> {
     p.with(|m| {
-        if let Some(chat) = into
+        // A friend or device code is a new link, made on the host; a guest link into a chat here is that chat's.
+        match into
             .as_ref()
             .filter(|v| v["into"] == "chat")
             .and_then(|v| v["chat_id"].as_str())
         {
-            host_if_needed(app, m, chat)?;
+            Some(chat) => host_if_needed(app, m, chat)?,
+            None => m.host_refusal()?,
         }
         m.create_invite_for(
             &kind,
@@ -1801,6 +1836,7 @@ pub fn peer_devices(p: P<'_>) -> R<Value> {
 /// A device code on this (always-on) computer: 10 minutes, always waits for this person's yes.
 pub fn peer_device_code(p: P<'_>, name: Option<String>) -> R<Value> {
     p.with(|m| {
+        m.host_refusal()?;
         m.create_invite(
             "invitation",
             Some(json!({ "into": "device", "name": name })),

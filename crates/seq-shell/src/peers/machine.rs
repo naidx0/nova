@@ -396,6 +396,8 @@ pub struct Machine {
     queued_dirty: bool,
     active: HashMap<(String, String), Active>,
     runner: bool,
+    /// The computer new links and shares are made on (Main's `device_host`, which the device sync carries).
+    pub(crate) host: Option<KeyId>,
     tap: Option<Tap>,
     addr: Option<PeerAddr>,
     status_sent: Option<Value>,
@@ -688,6 +690,7 @@ impl Machine {
             queued_dirty: false,
             active: HashMap::new(),
             runner: false,
+            host: None,
             tap: None,
             addr: None,
             status_sent: None,

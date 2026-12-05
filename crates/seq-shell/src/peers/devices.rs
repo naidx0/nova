@@ -810,7 +810,38 @@ impl Api {
 
     /// 617 Add device: a code on this computer that lives 10 minutes and always waits for this person's yes.
     pub fn devices_pair(&self) -> R<PairCode> {
-        self.peers()?.with(|m| m.device_code(now_ms()))
+        self.peers()?.with(|m| {
+            m.host_refusal()?;
+            m.device_code(now_ms())
+        })
+    }
+
+    /// The computer new links and shares are made on, by its key in hex: one of this person's computers, or none.
+    pub fn devices_host(&self) -> Option<String> {
+        let p = self.peers().ok()?;
+        p.with_quiet(|m| Ok(m.device_host()))
+            .ok()
+            .flatten()
+            .map(|k| k.to_hex())
+    }
+
+    /// Make computer `key` the host (this one or a linked computer; `None`: no host). Every computer of the person
+    /// takes it with the device sync, so choosing another moves the host.
+    pub fn devices_set_host(&self, key: Option<String>) -> R<()> {
+        let k = key.as_deref().map(key_of).transpose()?;
+        let p = self.peers()?;
+        if !p.with(|m| Ok(k.is_none_or(|k| m.may_host(&k))))? {
+            return Err("That is not one of your computers.".into());
+        }
+        let value = k.map(|k| k.to_hex());
+        (self.store.lock().map_err(|e| e.to_string())?)
+            .app_settings_set(None, &json!({ "device_host": value }))
+            .map_err(|e| e.message)?;
+        p.with(|m| {
+            m.set_device_host(k);
+            m.emit("devices://changed", json!({}));
+            Ok(())
+        })
     }
 
     /// Host aliases from this computer's own `~/.ssh/config`, for the Add sheet's quick picks. This is a local file
@@ -836,7 +867,10 @@ impl Api {
     ) -> R<()> {
         validate_ssh_host(&host)?;
         let peers = self.peers()?;
-        let (book_id, pair) = peers.with(|m| m.device_code_with_id(now_ms()))?;
+        let (book_id, pair) = peers.with(|m| {
+            m.host_refusal()?;
+            m.device_code_with_id(now_ms())
+        })?;
         let command = ssh_server_line(&node_base(), &pair.code);
         crate::rt::spawn_blocking(move || {
             let mut held = None;
@@ -1395,12 +1429,32 @@ pub(crate) fn shown(name: &str) -> String {
     views::clean_name(name, "Unnamed", 32)
 }
 
+/// What a computer that is not the host says when asked for a new link or share: the host's name, where it is made.
+pub fn host_line(host: &str) -> String {
+    format!("New links and shares are made on {host}, your host computer. To make them here, make this computer the host in Settings, Devices.")
+}
+
+macro_rules! remove_ssh_says {
+    () => {
+        "SSH links are left alone: a server it linked over SSH stays linked to it, removing a server ends only its link here, and your SSH keys and hosts never change."
+    };
+}
+
 /// What removing a linked computer does, as the person reads it before Remove: its link's chat ends and what it held
-/// here goes (`end_link`), its read and corpus grants end, the only thing still sent to it is its unlink (word that it
-/// was removed), and a server it links to stays linked. Each part has its test: `a_removed_computer_leaves_nothing_of_its_links_chat_held_here`,
-/// `a_removed_computer_loses_its_corpus_grant_and_is_not_let_in`, `a_removed_computer_is_sent_only_word_that_it_was_removed`,
-/// `a_removed_computer_stays_out_when_it_links_a_server`.
-pub const REMOVE_SAYS: &str = "Its chat with this computer ends and it can no longer read anything here; it is told it was removed and sent nothing else, while a server it links to stays linked.";
+/// here goes (`end_link`), its read and corpus grants end, its threads leave the person's other computers and theirs
+/// leave it until it links again (the sync's `drop_thread_owners`), the only thing still sent to it is its unlink (word
+/// that it was removed), and SSH links stay as they are ([`REMOVE_SSH_SAYS`]). Each part has its test:
+/// `a_removed_computer_leaves_nothing_of_its_links_chat_held_here`, `a_removed_computer_loses_its_corpus_grant_and_is_not_let_in`,
+/// `a_removed_computer_s_threads_leave_and_come_back_when_it_links_again`, `a_removed_computer_is_sent_only_word_that_it_was_removed`,
+/// `removing_leaves_ssh_links_as_they_are`.
+pub const REMOVE_SAYS: &str = concat!(
+    "Its chat with this computer ends, it can no longer read anything here, and its threads leave your other computers and theirs leave it until you link it again; it is told it was removed and sent nothing else. ",
+    remove_ssh_says!()
+);
+
+/// What Remove does to SSH links, in one sentence: removal runs no `ssh` and changes no other link, so a server the
+/// removed computer linked over SSH stays its own and removing a server ends only its link here.
+pub const REMOVE_SSH_SAYS: &str = remove_ssh_says!();
 
 impl Machine {
     pub(crate) fn device_name(&self) -> String {
@@ -1448,6 +1502,40 @@ impl Machine {
     }
 
     /// The agents a link's chat offers here (the app sets them from the CLIs it finds).
+    /// The computer new links and shares are made on, as Main's `device_host` names it (`None`: no host).
+    pub fn set_device_host(&mut self, key: Option<KeyId>) {
+        self.host = key;
+    }
+
+    /// The host, when it is one of this person's computers (this one, or one of the circle that is no remote); a
+    /// host removed or never linked counts as none.
+    pub fn device_host(&self) -> Option<KeyId> {
+        self.host.filter(|k| self.may_host(k))
+    }
+
+    fn may_host(&self, k: &KeyId) -> bool {
+        let remote =
+            (self.social.devices().iter()).any(|d| d.key == *k && d.kind == DeviceKind::Remote);
+        *k == self.key() || (self.social.device_keys().contains(k) && !remote)
+    }
+
+    /// Whether this computer is the host.
+    pub fn is_host(&self) -> bool {
+        self.device_host() == Some(self.key())
+    }
+
+    /// New links and shares are made on the host: on any other computer, while there is one, a device code, an SSH
+    /// link, a friend code and a new workspace share are refused with [`host_line`] naming it. What is shared already
+    /// (a guest link into a chat here, an invite into a workspace here) stays where it is.
+    pub(crate) fn host_refusal(&self) -> R<()> {
+        match self.device_host().filter(|k| *k != self.key()) {
+            Some(k) => Err(host_line(
+                &self.device_shown_name(&k).unwrap_or_else(|| k.short()),
+            )),
+            None => Ok(()),
+        }
+    }
+
     pub fn set_device_agents(&mut self, agents: Vec<(String, String, String)>) {
         self.dev.agents = agents
             .into_iter()
@@ -1497,10 +1585,10 @@ impl Machine {
         self.social
             .set_work_folder(Some(folder.display().to_string()));
         self.save_devices()?;
+        // Every link's chat here takes it, the ones it joined too: the other computer's asks run here as well.
         let chats: Vec<String> = (self.social.devices().iter())
-            .filter(|d| d.host)
             .map(|d| self.device_chat(&d.key))
-            .filter(|c| self.hosted(c).is_some())
+            .filter(|c| self.chat_meta(c).is_some())
             .collect();
         for chat in chats {
             self.set_folder(&chat, folder.clone(), now)?;
@@ -2440,7 +2528,7 @@ impl Machine {
         self.persist()?;
         self.emit(
             "peers://device",
-            json!({ "key": a.key, "name": a.name.trim(), "linked": true, "host": true, "chat_id": chat }),
+            json!({ "key": a.key, "name": a.name.trim(), "linked": true, "host": true, "remote": kind == DeviceKind::Remote, "chat_id": chat }),
         );
         self.emit("devices://changed", json!({}));
         Ok(())
@@ -2553,6 +2641,10 @@ impl Machine {
         self.save_devices()?;
         let chat = self.device_chat(&key);
         self.join_chat(&chat, name, key, None)?;
+        // Its asks to this computer's agents run in this computer's work folder, as the host's do there.
+        if let Some(folder) = self.work_folder() {
+            let _ = self.set_folder(&chat, folder, now);
+        }
         self.sync_links();
         self.emit(
             "peers://device",
@@ -2580,7 +2672,7 @@ impl Machine {
                 json!({ "key": d.key, "name": d.name, "since": d.since, "host": d.host,
                     "online": online.contains(&d.key), "chat_id": chat,
                     "pair_number": self.pair_number_with(&d.key),
-                    "needs_folder": d.host && self.needs_folder(&chat),
+                    "needs_folder": self.needs_folder(&chat),
                     "member_id": member.as_ref().map(|m| m.0.clone()),
                     "mode": member.map(|m| m.1) })
             })
@@ -2977,12 +3069,20 @@ impl Machine {
                 link.name
             ));
         }
-        let agent = match pick.filter(|p| !p.provider.is_empty()) {
+        // A bare agent id names the host's own: right when the other computer hosts the link's chat, but in a chat
+        // hosted here it would run here, so this side names the agent that computer offers for that provider.
+        let offered = self.offered_agents(&k);
+        let bare = link.host && !offered.iter().any(|a| a.id == agent);
+        let provider = (pick
+            .filter(|p| !p.provider.is_empty())
+            .map(|p| p.provider.as_str()))
+        .or(bare.then_some(agent));
+        let agent = match provider {
             None => agent.to_string(),
-            Some(p) => (self.offered_agents(&k).into_iter())
-                .find(|a| a.provider == p.provider)
+            Some(provider) => (offered.into_iter())
+                .find(|a| a.provider == provider)
                 .map(|a| a.id)
-                .ok_or_else(|| format!("{} does not run {}.", link.name, p.provider))?,
+                .ok_or_else(|| format!("{} does not run {provider}.", link.name))?,
         };
         let agent = agent.as_str();
         if self.dev.runs.len() >= MAX_RUNS {
@@ -4809,6 +4909,232 @@ mod tests {
         );
     }
 
+    /// Pilots work both ways: the computer that showed the code and said yes gets a Pilot for the computer that joined,
+    /// as the joiner gets one for it, and a thread it starts on that computer runs there, on the joiner's own agent,
+    /// never in the chat it hosts on itself. Control: the joiner's side was always so.
+    #[test]
+    fn the_computer_that_said_yes_gets_a_pilot_for_the_one_that_joined_and_runs_there() {
+        let net = MemNetwork::new();
+        let Pair {
+            home,
+            mut laptop,
+            mut now,
+            dir,
+            eh,
+            el,
+        } = paired_on_the_real_clock(&net, Some(Mode::Ask));
+        let lk = laptop.key().to_hex();
+        let said = |ev: &[(String, Value)]| {
+            ev.iter()
+                .rev()
+                .find(|(n, v)| n == "peers://device" && v["linked"] == true)
+                .map(|(_, v)| v.clone())
+                .expect("a linked event")
+        };
+        let (host_said, joiner_said) = (said(&eh), said(&el));
+        assert_eq!(
+            (&host_said["host"], &joiner_said["host"]),
+            (&json!(true), &json!(false))
+        );
+        let api = std::sync::Arc::new(api_with_peers(home, &dir));
+        let live = api.live.get().unwrap().clone();
+        live.api.set(std::sync::Arc::downgrade(&api)).ok();
+        let peers = live.peers.get().unwrap().clone();
+        let pilot = |api: &Api| {
+            let s = api.store.lock().unwrap();
+            super::super::devices::device_pilot(&s, &lk)
+        };
+        assert!(pilot(&api).is_none(), "control: none before the event");
+        super::super::commands::on_device_event(&live, &peers, "peers://device", &host_said);
+        assert!(
+            pilot(&api).is_some(),
+            "the computer that said yes has no Pilot for the laptop"
+        );
+        // The laptop offers its own claude in the link's chat and has its work folder, as a set-up app does.
+        let work = tempfile::tempdir().unwrap();
+        laptop.set_runner(true);
+        laptop
+            .choose_device_folder(work.path().to_path_buf(), now)
+            .unwrap();
+        laptop.set_device_agents(vec![(
+            "claude".into(),
+            "Claude Code".into(),
+            "claude".into(),
+        )]);
+        let k = laptop.key();
+        for _ in 0..500 {
+            now += 20;
+            laptop.pump(now).unwrap();
+            peers.with(|m| m.pump(now)).unwrap();
+            if peers
+                .with(|m| Ok(!m.offered_agents(&k).is_empty()))
+                .unwrap()
+            {
+                break;
+            }
+        }
+        let t = (api.create_thread_on(
+            "On the laptop".into(),
+            "claude".into(),
+            Some("chat".into()),
+            None,
+            None,
+            Some(lk.clone()),
+        ))
+        .unwrap();
+        crate::rt::block_on(api.run_agent(
+            t,
+            "build it".into(),
+            "claude".into(),
+            Mode::Auto,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            std::sync::Arc::new(|_| true),
+        ))
+        .unwrap();
+        for _ in 0..500 {
+            now += 20;
+            peers.with(|m| m.pump(now)).unwrap();
+            laptop.pump(now).unwrap();
+            if let Some(r) = laptop.take_runs().pop() {
+                assert!(r.prompt.text.contains("build it"), "{}", r.prompt.text);
+                assert!(
+                    peers.with(|m| Ok(m.take_runs())).unwrap().is_empty(),
+                    "it ran on itself too"
+                );
+                // An ask with no model picked names the agent bare; from this side it is still the laptop's.
+                let sent = peers.with(|m| {
+                    m.device_ask_placed(
+                        &lk,
+                        "claude",
+                        "and test it",
+                        Mode::Ask,
+                        None,
+                        None,
+                        None,
+                        DevicePlace::default(),
+                        now,
+                    )
+                });
+                assert!(sent.is_ok(), "{sent:?}");
+                for _ in 0..500 {
+                    now += 20;
+                    peers.with(|m| m.pump(now)).unwrap();
+                    laptop.pump(now).unwrap();
+                    if laptop
+                        .take_runs()
+                        .iter()
+                        .any(|r| r.prompt.text.contains("and test it"))
+                    {
+                        return;
+                    }
+                    assert!(
+                        peers.with(|m| Ok(m.take_runs())).unwrap().is_empty(),
+                        "a bare agent ran on the host"
+                    );
+                }
+                panic!("the bare ask never reached the laptop");
+            }
+            assert!(
+                peers.with(|m| Ok(m.take_runs())).unwrap().is_empty(),
+                "the ask ran on the computer that hosts the chat"
+            );
+        }
+        let offered = peers.with(|m| Ok(m.offered_agents(&k))).unwrap();
+        let evs: Vec<String> = laptop
+            .take_events()
+            .into_iter()
+            .map(|(n, v)| format!("{n} {v}"))
+            .collect();
+        panic!("the ask never reached the laptop: offered {offered:?} laptop events {evs:#?}");
+    }
+
+    /// The host is chosen here and kept in Main's settings (which the device sync carries); while another computer is
+    /// the host this one makes no device code, SSH link or friend code, each refused in the line naming it, and with
+    /// no host again it makes them. A key that is none of the person's computers is refused. Control: before.
+    #[test]
+    fn the_host_is_chosen_here_and_codes_are_made_only_there() {
+        let net = MemNetwork::new();
+        let Pair {
+            home, laptop, dir, ..
+        } = paired_on_the_real_clock(&net, Some(Mode::Ask));
+        let (hk, name) = (home.key().to_hex(), home.device_name());
+        let api = api_with_peers(laptop, &dir);
+        let peers = api.peers().unwrap();
+        assert!(api.devices_pair().is_ok(), "control: a code with no host");
+        assert_eq!(api.devices_host(), None);
+        assert_eq!(
+            api.devices_set_host(Some(machine(&net, "Stranger").key().to_hex()))
+                .unwrap_err(),
+            "That is not one of your computers."
+        );
+        api.devices_set_host(Some(hk.clone())).unwrap();
+        assert_eq!(api.devices_host(), Some(hk.clone()));
+        let kept = sequence_core::settings::device_host(&api.store.lock().unwrap());
+        assert_eq!(kept, Some(hk), "kept where the device sync carries it");
+        let line = host_line(&name);
+        assert_eq!(api.devices_pair().unwrap_err(), line);
+        assert_eq!(
+            super::super::commands::peer_device_code(&peers, None).unwrap_err(),
+            line
+        );
+        let friend = super::super::commands::create_invite(
+            &api,
+            &peers,
+            "friend".into(),
+            None,
+            None,
+            None,
+            None,
+        );
+        assert_eq!(friend.unwrap_err(), line);
+        let ssh = crate::rt::block_on(api.devices_link_over_ssh_in(
+            "build-box".into(),
+            "no-ssh-here".into(),
+            vec![],
+        ));
+        assert_eq!(ssh.unwrap_err(), line, "an SSH link");
+        api.devices_set_host(None).unwrap();
+        assert!(api.devices_pair().is_ok(), "no host: here again");
+    }
+
+    /// A link made before both sides got a Pilot gets one when the app starts ([`device_pilots`]): for a computer this
+    /// one said yes to, never for a remote, and only the first start, so a Pilot the person removes stays removed.
+    /// Control: none before.
+    ///
+    /// [`device_pilots`]: super::super::commands::device_pilots
+    #[test]
+    fn a_link_from_before_gets_its_pilot_at_start() {
+        let s = sequence_core::Store::memory_db().unwrap();
+        let link = |byte: u8, kind| DeviceLink {
+            key: KeyId([byte; 32]),
+            name: "Desk PC".into(),
+            since: T0,
+            host: true,
+            kind,
+            expires_at: None,
+        };
+        let links = [link(1, DeviceKind::Computer), link(2, DeviceKind::Remote)];
+        let count = |s: &sequence_core::Store| {
+            s.teammates()
+                .unwrap()
+                .iter()
+                .filter(|t| t.device.is_some())
+                .count()
+        };
+        assert_eq!(count(&s), 0, "control");
+        super::super::commands::device_pilots(&s, &links);
+        assert_eq!(count(&s), 1, "one Pilot, for the computer only");
+        let pilot = device_pilot(&s, &KeyId([1; 32]).to_hex()).unwrap();
+        assert!(s.remove_teammate(&pilot.id).unwrap());
+        super::super::commands::device_pilots(&s, &links);
+        assert_eq!(count(&s), 0, "a removed Pilot came back at the next start");
+    }
+
     /// Two threads started on the same linked computer shared one thread and one session there: the runner kept one
     /// thread per link and agent, in the link's one work folder, so the second thread's turn ran inside the first one's
     /// conversation and folder. Each asking thread now has a thread of its own there, named as it is here, in the
@@ -5908,6 +6234,110 @@ mod tests {
             vec![],
             "the forgotten row came back after a restart"
         );
+    }
+
+    /// [`REMOVE_SSH_SAYS`] holds on both sides of a removal: removing a server linked over SSH ends only its link
+    /// here (the laptop keeps its own link to it, and Home PC keeps the laptop), and removing a computer leaves the
+    /// server it linked over SSH linked to it. Nothing goes over SSH: removal never runs `ssh`.
+    #[test]
+    fn removing_leaves_ssh_links_as_they_are() {
+        let net = MemNetwork::new();
+        let mut t = Trio::new(&net);
+        t.pair(0, 1);
+        let (laptop, server) = (t.m[1].key(), t.m[2].key());
+        let over_ssh = |now| DeviceLink {
+            key: server,
+            name: "Build Box".into(),
+            since: now,
+            host: false,
+            kind: DeviceKind::Remote,
+            expires_at: None,
+        };
+        for i in [0, 1] {
+            assert!(t.m[i].social.link_device(over_ssh(t.now)));
+            t.m[i].save_devices().unwrap();
+        }
+        let now = t.now;
+        assert!(
+            t.m[0].unlink(&server.to_hex(), now).unwrap(),
+            "Remove on the server row did nothing"
+        );
+        t.run(20);
+        assert!(!linked(&t.m[0], &server), "the server is still linked here");
+        assert!(linked(&t.m[1], &server), "the laptop lost its own SSH link");
+        assert!(
+            linked(&t.m[0], &laptop),
+            "removing the server removed the laptop"
+        );
+        let now = t.now;
+        assert!(t.m[0].unlink(&laptop.to_hex(), now).unwrap());
+        t.until("the laptop hears it was removed", |t| {
+            !linked(&t.m[1], &t.m[0].key())
+        });
+        t.run(20);
+        assert!(
+            linked(&t.m[1], &server),
+            "the removed laptop lost the server it linked over SSH"
+        );
+        assert!(
+            REMOVE_SAYS.contains(REMOVE_SSH_SAYS),
+            "the confirm leaves the SSH sentence out"
+        );
+        assert_eq!(REMOVE_SSH_SAYS.matches(". ").count(), 0, "one sentence");
+    }
+
+    /// One host for new links and shares: with Home PC the host, the laptop refuses a workspace share in one line
+    /// naming Home PC (the Api's codes: `the_host_is_chosen_here_and_codes_are_made_only_there`), and Home PC makes them; moved to the laptop, the two swap; a host
+    /// that is removed, or a remote, counts as none. Control: with no host both make them.
+    #[test]
+    fn new_links_and_shares_are_made_on_the_host_and_the_host_moves() {
+        let net = MemNetwork::new();
+        let mut t = Trio::new(&net);
+        t.pair(0, 1);
+        let (home, laptop, server) = (t.m[0].key(), t.m[1].key(), t.m[2].key());
+        let refused = |m: &Machine| m.host_refusal().err();
+        assert_eq!(
+            (refused(&t.m[0]), refused(&t.m[1])),
+            (None, None),
+            "control: no host"
+        );
+        for m in &mut t.m[..2] {
+            m.set_device_host(Some(home));
+        }
+        let line = host_line("Home PC");
+        assert_eq!(refused(&t.m[1]), Some(line.clone()));
+        let now = t.now;
+        assert_eq!(
+            t.m[1].ws_share("Docs", now).err(),
+            Some(line.clone()),
+            "a share on the laptop"
+        );
+        assert_eq!(refused(&t.m[0]), None, "the host makes them");
+        assert!(t.m[0].is_host() && !t.m[1].is_host());
+        for m in &mut t.m[..2] {
+            m.set_device_host(Some(laptop));
+        }
+        assert_eq!(
+            refused(&t.m[0]),
+            Some(host_line("Laptop")),
+            "moved: Home PC refuses"
+        );
+        assert_eq!(refused(&t.m[1]), None, "and the laptop makes them");
+        let now = t.now;
+        assert!(t.m[0].unlink(&laptop.to_hex(), now).unwrap());
+        assert_eq!(refused(&t.m[0]), None, "a removed host is none");
+        assert_eq!(t.m[0].device_host(), None);
+        let since = t.now;
+        assert!(t.m[0].social.link_device(DeviceLink {
+            key: server,
+            name: "Build Box".into(),
+            since,
+            host: false,
+            kind: DeviceKind::Remote,
+            expires_at: None,
+        }));
+        t.m[0].set_device_host(Some(server));
+        assert_eq!(t.m[0].device_host(), None, "a remote is never the host");
     }
 
     /// A removed computer stays out when it links a server over SSH: only a link with another of the person's computers,

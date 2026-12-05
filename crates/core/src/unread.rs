@@ -178,15 +178,16 @@ impl Store {
             return ids.iter().map(|&id| self.unread_of(id)).collect();
         }
         // One pass over top-level threads: seen threads with no newer text row skip `count_unread`.
-        let mut st = self.conn.prepare_cached(
+        let mut st = self.conn.prepare_cached(&format!(
             "SELECT t.id, COALESCE(s.last_seen_id, 0),
                     EXISTS(SELECT 1 FROM messages m
                            WHERE m.thread_id=t.id AND m.id>COALESCE(s.last_seen_id, 0) AND m.kind='text')
              FROM threads t
              LEFT JOIN thread_seen s ON s.thread_id=t.id
-             WHERE t.parent_id IS NULL
+             WHERE t.parent_id IS NULL AND {}
              ORDER BY t.id",
-        )?;
+            crate::memlayers::oplog::not_dropped("t.id")
+        ))?;
         let rows: Vec<(i64, i64, bool)> = st
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? != 0)))?
             .collect::<rusqlite::Result<_>>()?;
