@@ -46,7 +46,7 @@ scenes/src/pages/tokens.rs 6
 scenes/src/chat/items.rs 14
 scenes/src/pages/settings/people.rs 1
 scenes/src/pages/settings/tools.rs 1
-scenes/src/pages/settings/where_.rs 8
+scenes/src/pages/settings/where_.rs 7
 scenes/src/pages/settings/where_add.rs 3
 
 # Owed. A screen that sets a size and a line from a role's own numbers (`.text_size(u(Role::MESSAGE.size))`), changes
