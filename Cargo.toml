@@ -46,6 +46,12 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.poly1305]
 opt-level = 3
+# Our own code where its tests compute: the circle searches refold thousands of rounds in seq-peer (five tests, 10 to 37 s
+# each on macOS CI), and the guards scan the whole tree several times (three tests, 10 to 15 s). Same tests and rounds.
+[profile.dev.package.seq-peer]
+opt-level = 1
+[profile.dev.package.seq-guards]
+opt-level = 1
 
 # seqd's size budget is 6 MiB (scripts/check-footprint.mjs). The whole release profile builds at "z" (ticket 255,
 # Nov 8): everything the daemon runs is per-message glue - sqlite, tokio and the approval engine are not in a

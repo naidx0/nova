@@ -344,3 +344,27 @@ fn the_kit_builds_its_tests_optimised() {
         "the check reads the kit's own table"
     );
 }
+
+/// Gate speed (Dec 5 2026): seq-peer's circle searches and seq-guards' tree scans are our own code doing the work of
+/// their tests; at level 0 five circle tests took 10 to 37 s each and three guards 10 to 15 s on macOS CI. A planted
+/// control: a crate's table gone reads level 0.
+#[test]
+fn the_computing_root_crates_build_their_tests_optimised() {
+    let root = read("Cargo.toml");
+    for package in ["seq-peer", "seq-guards"] {
+        assert_ne!(
+            dev_opt_level(&root, package),
+            "0",
+            "RULE root-dev-opt: Cargo.toml keeps [profile.dev.package.{package}] opt-level = 1 (gate speed)"
+        );
+        let planted = root.replace(
+            &format!("[profile.dev.package.{package}]"),
+            &format!("[profile.dev.package.{package}-gone]"),
+        );
+        assert_eq!(
+            dev_opt_level(&planted, package),
+            "0",
+            "the check reads {package}'s own table"
+        );
+    }
+}
