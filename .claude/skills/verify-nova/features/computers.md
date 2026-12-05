@@ -25,14 +25,11 @@ Preconditions:
 - **List.** `open settings:devices`, `wait devices-add`, `wait 500`, `shot 01-devices-light`, `theme dark`, `wait 500`,
   `shot 02-devices-dark`. Settings opens as a sheet on Devices: where Pilots run, the Available list with this
   computer, named "Desk PC" on Windows and "Studio Mac" on a Mac ("Needs a work folder", Choose folder), Map and List, Add, and Mailbox.
-- **Add, first time.** `theme light`, `click devices-add`, `wait devices-add-card`, `wait 500`,
-  `shot 03-add-notice-light`, `theme dark`, `wait 500`, `shot 04-add-notice-dark`. A fresh world has not accepted the
-  peer-chats notice, so the Add a computer sheet asks for that first: "Linked computers can run Pilots on each other,
-  on your plan.", the notice word for word, Accept and Cancel.
-- **Add.** `theme light`, `click devices-add-accept`, `wait add-device`, `wait 500`, `shot 05-add-device-light`,
-  `theme dark`, `wait 500`, `shot 06-add-device-dark`. The same sheet goes on: Link a computer or Link a server, a
-  field for a code or a join link, Show my code instead, Connect and Cancel.
-- **Whole journey.** `run .claude/skills/verify-nova/scripts/computers.txt --run dev-1`: exit 0, six shots.
+- **Add, first time.** `theme light`, `click devices-add`, `wait add-device`, `wait 500`, `shot 03-add-light`,
+  `theme dark`, `wait 500`, `shot 04-add-dark`. A fresh world has not accepted the peer-chats notice, so the Add a
+  computer sheet says it in one line over its two ways: Link a computer or Link a server, a field for a code or a join
+  link, Show my code instead, Connect and Cancel. There is no Accept: the first press that links is the yes.
+- **Whole journey.** `run .claude/skills/verify-nova/scripts/computers.txt --run dev-1`: exit 0, four shots.
 - **Linked by account (two computers).** `pair .claude/skills/verify-nova/scripts/pair-1.txt
   .claude/skills/verify-nova/scripts/pair-2.txt --run pair-1` (SKILL.md, Two computers on one machine): exit 0, four
   shots per computer. In each window's Devices the other computer shows as connected and marked GitHub (shots 01 and 02).

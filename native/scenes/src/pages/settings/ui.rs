@@ -705,9 +705,12 @@ impl RenderOnce for Row {
             };
             div().ml(u(12.)).flex_1().min_w_0().flex().items_center().child(fit(d).debug_selector(move || clip))
         });
+        // A caution lead alone on its line ("Needs a work folder") wraps in a narrow card, and the row grows to hold it.
+        let lone = self.sub.is_none() && self.sub_lead.is_some();
         let lead = self.sub_lead.map(|(s, c)| {
             let said = format!("{sel}-detail-lead:{s}");
-            label(s, self.sub_role, c).flex_shrink_0().debug_selector(move || said)
+            let l = label(s, self.sub_role, c).debug_selector(move || said);
+            if lone { l.flex_shrink(1.).min_w_0().whitespace_normal() } else { l.flex_shrink_0() }
         });
         let lines = card::title_detail(
             div()
@@ -777,7 +780,8 @@ impl RenderOnce for Row {
             .debug_selector(move || row_sel)
             .relative()
             .w_full()
-            .h(u(height))
+            .when(!lone, |d| d.h(u(height)))
+            .when(lone, |d| d.min_h(u(height)).py(u(nova_kit::units::sp_2)))
             .flex()
             .items_center()
             // The wash rounds the corners the row shares with its section card.
