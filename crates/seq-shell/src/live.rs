@@ -6635,7 +6635,7 @@ impl AppHarness {
             .get()
             .filter(|_| self.0.hub.is_peer(&caller.run_id))
             .ok_or_else(no)?;
-        let known = peers.with_quiet(|m| Ok(m.chat_agent_of(thread).is_some()));
+        let known = peers.with_quiet(|m| Ok(m.chat_agent_of(thread)?.is_some()));
         known
             .is_ok_and(|k| k)
             .then_some((peers, thread))

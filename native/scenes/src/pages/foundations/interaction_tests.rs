@@ -342,7 +342,8 @@ fn invite_on_members_opens_team_and_makes_no_link(cx: &mut TestAppContext) {
     assert!(cx.read_from_clipboard().is_none(), "no link is copied");
     let toasts = cx.update(|_, cx| overlays::layer(cx).read(cx).toast_texts());
     assert!(toasts.iter().all(|t| !t.contains("copied")), "{toasts:?}");
-    assert!(cx.debug_bounds("team-invite-go").is_some(), "Team's Invite is the one there is");
+    // Contract change: Team's one Invite is its title row's (the name field shows only with a relay set).
+    assert!(cx.debug_bounds("team-invite").is_some(), "Team's Invite is the one there is");
 }
 
 /// T42 (creating one looks clean and feels like a macOS product): New workspace is one
