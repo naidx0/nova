@@ -2,7 +2,7 @@
 //! pushed to, ended, its link down and back, let go for want of a sign of life. One pure step ([`step`]), no clock,
 //! network or lock; [`super::Viewing`] calls it for each shell and thread and does the effects.
 
-use super::{on_tick, KEEP_MS, PROBE_MS, RETRY_MS};
+use super::{on_tick, KEEP_MS, PING_MS, PROBE_MS, RETRY_MS};
 
 /// The longest a watch refused again and again waits before it is asked again.
 pub(super) const RETRY_MAX_MS: i64 = 120_000;
@@ -176,7 +176,7 @@ pub(super) fn step(w: &Watched, event: Event) -> (Watched, Vec<Effect>) {
                 }
             } else if let Some(id) = n.watch.filter(|_| n.keep.is_some_and(|k| at >= k)) {
                 n.keep = None;
-                n.ping = Some(at + PROBE_MS);
+                n.ping = Some(at + PING_MS);
                 fx.push(Effect::Ping(id));
             }
         }
@@ -307,7 +307,7 @@ mod tests {
     }
 
     /// A watch that asked whether it is still served, and was answered before, is let go only when its answer is as late
-    /// as a question's time out ([`super::PING_MS`]), not after a link-back probe's few seconds.
+    /// as a question's time out ([`PING_MS`]), not after a link-back probe's few seconds.
     #[test]
     fn an_unanswered_ping_is_let_go_only_after_a_questions_time_out() {
         let w = step(&asked(0), Event::Answered { at: 0 }).0;
@@ -321,12 +321,7 @@ mod tests {
         let (still, fx) = step(&w, Event::Probe { at: k + PROBE_MS });
         assert!(fx.is_empty(), "let go {PROBE_MS} ms after it asked: {fx:?}");
         assert_eq!(still.watch, Some(7));
-        let (_, fx) = step(
-            &w,
-            Event::Probe {
-                at: k + super::super::PING_MS,
-            },
-        );
+        let (_, fx) = step(&w, Event::Probe { at: k + PING_MS });
         assert_eq!(fx, [Effect::Unwatch(7), Effect::Lost]);
     }
 

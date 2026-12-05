@@ -51,7 +51,7 @@ const SHELL_EVERY_MS: i64 = 10_000;
 /// the cursor it sent may be lost (one sent on a session the other computer no longer has is).
 const PROBE_MS: i64 = 3_000;
 /// A watch held that heard nothing from its computer in this long asks whether it is still served, and must show a sign
-/// of life in [`PROBE_MS`]: that computer may have restarted with no link event here, and serve it no more.
+/// of life in [`PING_MS`]: that computer may have restarted with no link event here, and serve it no more.
 const KEEP_MS: i64 = 15_000;
 /// A watch that asked waits this long for its answer before it is let go: as long as a question does
 /// ([`seq_peer::env::TIMEOUT`]), so a computer stalled a few seconds, or an answer queued behind a large item on a relayed

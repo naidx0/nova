@@ -1756,7 +1756,7 @@ async fn idle_watches_stay(old: bool) {
     );
 
     let end =
-        Instant::now() + Duration::from_millis((KEEP_MS + TICK_MS + PROBE_MS) as u64) + WAIT / 5;
+        Instant::now() + Duration::from_millis((KEEP_MS + TICK_MS + PING_MS) as u64) + WAIT / 5;
     while Instant::now() < end {
         assert_eq!(here.ledger.lock().unwrap().held, held, "a watch was let go");
         assert_eq!(
