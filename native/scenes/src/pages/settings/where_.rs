@@ -3334,10 +3334,62 @@ mod devices_tests {
         let toasts = |cx: &mut VisualTestContext| cx.update(|_, cx| overlays::layer(cx).read(cx).toast_texts());
         click(cx, ADD);
         placed(cx);
-        cx.update(|_, cx| pairing(cx).field.clone().expect("the code field").update(cx, |f, cx| f.set_text("not-a-code".to_string(), cx)));
+        // A well-formed invitation code nobody made: only its preview, which needs the node, can tell it is not real.
+        cx.update(|_, cx| pairing(cx).field.clone().expect("the code field").update(cx, |f, cx| f.set_text("8000-EJRE-TAB5-M708".to_string(), cx)));
         click(cx, "pair-code-connect");
         assert_eq!(starts.load(Ordering::SeqCst), 1, "Connect's press starts peer chats");
         assert!(toasts(cx).iter().all(|t| !t.contains("notice")), "{:?}", toasts(cx));
+    }
+
+    /// Types `code` in the Add sheet before the notice and sends it with Connect, or with the field's Enter: what
+    /// started (the node's starts), whether the notice's yes was recorded, and the toasts.
+    fn connect_before_the_notice(cx: &mut TestAppContext, tag: &str, code: &str, enter: bool) -> (usize, bool, Vec<String>) {
+        cx.executor().allow_parking();
+        let (net, starts) = (MemNetwork::new(), Arc::new(AtomicUsize::new(0)));
+        let booted = nova_data::testing::boot_temp_with(tag, nova_data::testing::mem_peers(&net, Arc::default(), starts.clone()));
+        cx.update(|cx| {
+            nova_kit::theme::init(cx);
+            nova_data::install(booted, cx);
+        });
+        let (_view, cx) = cx.add_window_view(|_, _| Layered);
+        cx.run_until_parked();
+        click(cx, ADD);
+        placed(cx);
+        if enter {
+            cx.simulate_input(code);
+            cx.simulate_keystrokes("enter");
+            cx.run_until_parked();
+        } else {
+            cx.update(|_, cx| pairing(cx).field.clone().expect("the code field").update(cx, |f, cx| f.set_text(code.to_string(), cx)));
+            click(cx, "pair-code-connect");
+        }
+        assert!(cx.debug_bounds("pair-code-field").is_some(), "the sheet stays open to fix the code");
+        let toasts = cx.update(|_, cx| overlays::layer(cx).read(cx).toast_texts()).iter().map(|t| t.to_string()).collect();
+        (starts.load(Ordering::SeqCst), cx.update(|_, cx| pairing(cx).consent), toasts)
+    }
+
+    /// A typo at Connect is refused in a plain sentence before anything is accepted: the notice stays unanswered and
+    /// peer chats do not start.
+    #[gpui::test]
+    fn connect_with_a_malformed_code_accepts_nothing(cx: &mut TestAppContext) {
+        let got = connect_before_the_notice(cx, "settings-devices-connect-typo", "not-a-code", false);
+        assert_eq!(got, (0, false, vec!["A code has 16 characters.".to_string()]), "(starts, consent, toasts)");
+    }
+
+    /// One wrong character in a real code (8000-EJRE-TAB5-M708), sent with the field's Enter: the checksum refuses it
+    /// before anything is accepted.
+    #[gpui::test]
+    fn enter_with_a_checksum_typo_accepts_nothing(cx: &mut TestAppContext) {
+        let got = connect_before_the_notice(cx, "settings-devices-enter-typo", "8000-EJRE-TAB5-M709", true);
+        assert_eq!(got, (0, false, vec!["This code has a typo. Check it with the person who sent it.".to_string()]), "(starts, consent, toasts)");
+    }
+
+    /// A People friend code can never link a computer (a device code is always an invitation), so it is refused
+    /// offline with People's pointer, before the notice's yes.
+    #[gpui::test]
+    fn connect_with_a_friend_code_accepts_nothing(cx: &mut TestAppContext) {
+        let got = connect_before_the_notice(cx, "settings-devices-connect-friend", "0000-EJRE-TAB5-M7FN", false);
+        assert_eq!(got, (0, false, vec![nova_data::peers::NOT_A_DEVICE_CODE.to_string()]), "(starts, consent, toasts)");
     }
 
     /// Link a server before the notice: the tile only shows the server pane and starts nothing; its Copy line is the
