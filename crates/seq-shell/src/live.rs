@@ -20026,7 +20026,6 @@ for line in sys.stdin:
         let p = WorkspacePolicy {
             highest_mode: Mode::Ask,
             allowed_agents: Some(vec!["codex".into()]),
-            ..Default::default()
         };
         s.set_workspace_policy(&ws, "ana", &p).unwrap();
         assert_eq!(workspace_policy_of(&s, t).unwrap().highest_mode, Mode::Ask);
@@ -20073,7 +20072,6 @@ for line in sys.stdin:
             let p = WorkspacePolicy {
                 highest_mode: Mode::Ask,
                 allowed_agents: Some(vec!["claude".into()]),
-                ..Default::default()
             };
             s.set_workspace_policy(&ws, "ana", &p).unwrap();
             (
@@ -20325,7 +20323,6 @@ for line in sys.stdin:
         let policy = |mode: Mode, agents: &[&str]| WorkspacePolicy {
             highest_mode: mode,
             allowed_agents: Some(agents.iter().map(|a| a.to_string()).collect()),
-            ..Default::default()
         };
         let turn = |thread: i64, folder: &str| {
             let (api, folder) = (api.clone(), folder.to_string());

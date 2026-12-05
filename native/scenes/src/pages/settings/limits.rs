@@ -359,7 +359,7 @@ mod tests {
             let net = nova_data::sequence_core::members::Loopback::default();
             let inv = s.workspace_invite(&net, &ws, "ana", ME, MemberRole::Member).unwrap();
             s.accept_invite(&net, &inv.code, ME, "Me", &[]).unwrap();
-            s.set_workspace_policy(&ws, "ana", &WorkspacePolicy { highest_mode: Mode::Edits, allowed_agents: Some(vec!["claude".into()]), ..Default::default() }).unwrap();
+            s.set_workspace_policy(&ws, "ana", &WorkspacePolicy { highest_mode: Mode::Edits, allowed_agents: Some(vec!["claude".into()]) }).unwrap();
             ws
         };
         let vcx = open(cx, &ws);

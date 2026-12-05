@@ -412,7 +412,6 @@ mod tests {
         let two = WorkspacePolicy {
             highest_mode: Mode::Auto,
             allowed_agents: list(&["Codex"]),
-            ..Default::default()
         };
         let both = WorkspacePolicy {
             highest_mode: Mode::Auto,
