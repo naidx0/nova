@@ -145,20 +145,26 @@ fn ws_answer(id: &str, yes: Option<bool>, cx: &mut App) {
         Some(yes) => ws_reply(&api, id, yes, cx),
         None => api.ws_decline(id.into()).map(drop),
     };
-    match done {
-        Err(e) => fail(e, cx),
-        Ok(_) => forget(cx),
+    // A refused answer rereads too, so the row of an invite the core no longer holds goes.
+    if let Err(e) = done {
+        fail(e, cx);
     }
+    forget(cx);
     publish_requests(cx);
 }
+
+/// What a Join or Decline says when the core no longer holds that invite open: it lapsed, was answered, or was taken
+/// back.
+pub const WS_GONE: &str = "That invite is no longer open.";
 
 /// Join or decline workspace invite `id`, wherever it is answered (People, the inbox, Home). The friend's own yes is
 /// the whole answer: on a computer that has not accepted the peer-chats notice, it accepts it too, and nothing more is
 /// asked.
 pub fn ws_reply(api: &nova_data::Api, id: &str, yes: bool, cx: &mut App) -> Result<(), String> {
+    let gone = |e: String| if e == "no such invite" { WS_GONE.to_string() } else { e };
     match yes {
-        true => accept_first(cx).and_then(|()| api.ws_join(id.into()).map(drop)),
-        false => api.ws_decline(id.into()).map(drop),
+        true => accept_first(cx).and_then(|()| api.ws_join(id.into()).map_err(gone)?.then_some(()).ok_or_else(|| WS_GONE.to_string())),
+        false => api.ws_decline(id.into()).map(drop).map_err(gone),
     }
 }
 
@@ -1699,6 +1705,43 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         panic!("Bo's message never drew");
+    }
+
+    /// A Join the core cannot take (the invite was answered already, or lapsed while its row was on screen, which
+    /// fires nothing) says so in one sentence, never passes as joined, and the stale row goes.
+    #[gpui::test]
+    fn a_join_on_a_lapsed_workspace_invite_says_so_and_the_row_goes(cx: &mut TestAppContext) {
+        let net = MemNetwork::new();
+        boot(cx, "ws-lapsed", &net);
+        let p = cx.update(|cx| nova_data::accept_peers(cx).unwrap());
+        let root = nova_data::testing::TestDir::new(format!("nova-people-ws-lapsed-{}", std::process::id()));
+        let mut bo = other(&net, root.path(), "Bo");
+        befriend(&p, &mut bo, cx);
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let ours: String = p.with(|m| Ok(m.key().to_hex())).unwrap();
+        let team = bo.m.ws_share("Studio", now_ms()).expect("Bo shares a workspace");
+        let role = nova_data::serde_json::from_value(nova_data::serde_json::json!("member")).unwrap();
+        bo.m.ws_invite(&team, &ours, role, now_ms()).expect("Bo invites us");
+        let received = || api.ws_invites().ok().and_then(|v| v["received"].as_array().cloned()).unwrap_or_default();
+        until(&mut bo.m, "the invite reaches us", |_| !received().is_empty());
+        let (id, until_ms) = (received()[0]["id"].as_str().unwrap().to_string(), received()[0]["expires_at"].as_i64().unwrap());
+
+        assert_eq!(cx.update(|cx| ws_reply(&api, &id, true, cx)), Ok(()), "the first Join is taken");
+        assert_eq!(cx.update(|cx| ws_reply(&api, &id, true, cx)), Err(WS_GONE.to_string()), "a Join the core refuses is never a quiet Ok");
+
+        // The invite lapses on our clock; the row the page last read is still there to press.
+        cx.update(|cx| {
+            state(cx).read = false;
+            read(cx);
+        });
+        assert_eq!(cx.update(|cx| state(cx).ws.len()), 1, "control: the row is on the page");
+        pump_ours(&p, until_ms + 1);
+        cx.update(|cx| state(cx).read = true);
+        cx.update(|cx| ws_answer(&id, Some(true), cx));
+        let said = cx.update(|cx| nova_kit::overlays::layer(cx).read(cx).toast_texts());
+        assert!(said.iter().any(|t| t.as_ref() == WS_GONE), "one plain sentence says why: {said:?}");
+        cx.update(read);
+        assert!(cx.update(|cx| state(cx).ws.is_empty()), "the stale row goes");
     }
 
     /// Workspace invites a friend sent wait in Needs you. One for an answer says the whole ask with the
