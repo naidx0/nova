@@ -201,6 +201,11 @@ fn the_sheet_fits_the_smallest_window(cx: &mut TestAppContext) {
         go(vcx, Route::Page(page.into()));
         let sheet = vcx.debug_bounds("customize-sheet").expect("the sheet");
         assert!(sheet.left() >= gpui::px(0.) && sheet.right() <= gpui::px(720.), "{page}: {sheet:?}");
+        if page == "team" {
+            // Its title row's Invite stands clear of the sheet's x (it ran under it).
+            let (x, invite) = (vcx.debug_bounds("customize-close").expect("the x"), vcx.debug_bounds("team-invite").expect("Invite"));
+            assert!(!x.intersects(&invite), "{x:?} over {invite:?}");
+        }
         escape(vcx);
     }
 }

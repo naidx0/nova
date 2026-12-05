@@ -22,6 +22,8 @@ pub const TITLE: &str = "Customise";
 const W: f32 = 800.;
 /// The sheet's least inset from the window's sides.
 const SIDE: f32 = nova_kit::units::sp_8;
+/// A page alone starts below the sheet's x.
+const ALONE_TOP: f32 = dialog::CLOSE_INSET + dialog::CLOSE + nova_kit::units::sp_4;
 /// The sheet's inset from the window's top and bottom edges (Reason's sheet floats, not edge to edge).
 const EDGE: f32 = 60.;
 
@@ -97,7 +99,8 @@ fn sheet(window: &mut Window, cx: &mut App) -> Div {
     let card = dialog::surface(cx).debug_selector(|| "customize-sheet".into()).w(u(W.min(ww - SIDE * 2.))).h(u((wh - EDGE * 2.).max(360.)));
     let tab = match shown {
         Shown::Tab(i) => i,
-        Shown::Alone(slug) => return card.child(body(page(slug, &arg, window, cx).pt(u(dialog::PAD)))).child(dialog::close("customize-close")),
+        // A page alone has no head: its own title row starts under the sheet's x, so the row's action stands clear of it.
+        Shown::Alone(slug) => return card.child(body(page(slug, &arg, window, cx).pt(u(ALONE_TOP)))).child(dialog::close("customize-close")),
     };
     card.child(dialog::head("customize", TITLE, Some("Plugins and skills for every session in this workspace".into()), cx))
         .child(
