@@ -1722,10 +1722,20 @@ pub fn delegate_default(
     if named.is_some() || readonly {
         return asked;
     }
-    match spawn_model(s, lead, agent, None) {
-        Some(m) => (Some(m.model), asked.1.or(m.effort)),
-        None => asked,
-    }
+    let Some(m) = spawn_model(s, lead, agent, None) else {
+        return asked;
+    };
+    // The model is defaulted, not asked: an asked effort it does not list gives way to its recommended one.
+    let listed = crate::providers::registry()
+        .provider(agent)
+        .and_then(|p| p.model(&m.model))
+        .map(|x| (x.efforts.clone(), x.recommended.clone()));
+    let effort = match (asked.1, listed) {
+        (Some(e), Some((efforts, recommended))) if !efforts.contains(&e) => recommended,
+        (Some(e), _) => Some(e),
+        (None, _) => m.effort,
+    };
+    (Some(m.model), effort)
 }
 
 /// The prompt of one teammate's turn: who it is, who is in the chat, the conversation so far, and whose turn it is.
