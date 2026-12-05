@@ -6,6 +6,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::{div, AnyElement, App, AppContext, Div, Entity, Focusable, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window};
 use nova_data::peers::{self, Chat, Code, Invitation, Join, Leads, Person, Preview};
 use nova_data::seq_shell::peers::devices::DeviceJoin;
+use nova_data::seq_shell::peers::ws_invites::{ws_sentence, WS_SHARED_NOTICE};
 use nova_data::{AppEvent, Peers};
 use nova_kit::controls::{dialog, Button, ButtonKind, PillSize, TextField, Toggle};
 use nova_kit::overlays::{self, Toast};
@@ -25,6 +26,7 @@ pub struct State {
     people: nova_data::peers::People,
     joins: Vec<Join>,
     invitations: Vec<Invitation>,
+    ws: Vec<WsAsk>,
     chats: Vec<Chat>,
     code: Option<Code>,
     auto_accept: bool,
@@ -89,13 +91,115 @@ fn read(cx: &mut App) {
         None => Default::default(),
     };
     let joins = settle_known(node(cx).as_ref(), joins, &people.friends);
+    let ws = if node(cx).is_some() { ws_asks(cx) } else { Vec::new() };
     let s = state(cx);
     s.read = true;
     s.consent = consent;
     s.people = people;
     s.joins = joins;
     s.invitations = invitations;
+    s.ws = ws;
     s.chats = chats;
+}
+
+/// A workspace a friend invited this computer to, as `ws_invites` lists it: `state` is "pending" (waiting for an
+/// answer), "joining" (said yes, the host's computer has not confirmed) or "withdrawn" (the host took it back).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WsAsk {
+    pub id: String,
+    pub from: String,
+    pub friend: String,
+    pub workspace: String,
+    pub role: String,
+    pub state: String,
+}
+
+fn ws_asks(cx: &mut App) -> Vec<WsAsk> {
+    let v = nova_data::api(cx).and_then(|a| a.ws_invites().ok()).unwrap_or_default();
+    let rows = v["received"].as_array().into_iter().flatten();
+    rows.map(|i| {
+        let s = |k: &str| i[k].as_str().unwrap_or_default().to_string();
+        WsAsk { id: s("id"), from: s("from"), friend: s("friend"), workspace: s("name"), role: s("role"), state: s("state") }
+    })
+    .collect()
+}
+
+/// Answer a workspace invite: `Some(true)` joins, `Some(false)` declines; `None` dismisses one already withdrawn. The
+/// scenes' sample (no node) takes the answer on the row.
+fn ws_answer(id: &str, yes: Option<bool>, cx: &mut App) {
+    let Some(api) = nova_data::api(cx).filter(|_| node(cx).is_some()) else {
+        let s = state(cx);
+        match yes {
+            Some(true) => s.ws.iter_mut().filter(|a| a.id == id).for_each(|a| a.state = "joining".into()),
+            _ => s.ws.retain(|a| a.id != id),
+        }
+        cx.refresh_windows();
+        return publish_requests(cx);
+    };
+    // The friend's own yes is the whole answer: on a computer that has not accepted the peer-chats notice, it accepts
+    // it too, and nothing more is asked.
+    let done = match yes {
+        Some(true) => node(cx).filter(|p| !peers::consented(p)).map_or(Ok(()), |_| nova_data::accept_peers(cx).map(drop)).and_then(|_| api.ws_join(id.into())),
+        _ => api.ws_decline(id.into()),
+    };
+    match done {
+        Err(e) => fail(e, cx),
+        Ok(_) => forget(cx),
+    }
+    publish_requests(cx);
+}
+
+/// One workspace invite in Needs you: the ask and its line wrap (never cut), the friend's disc before them. Waiting
+/// for an answer, the line is the shared-workspace notice, said before the yes, and Decline and Accept follow; joining
+/// says it waits for the host's computer, with nothing to press; withdrawn says so, with Dismiss.
+fn ws_ask_el(i: usize, a: &WsAsk, cx: &App) -> AnyElement {
+    let t = cx.theme();
+    let sel = format!("ws-{i}");
+    let disc = nova_kit::marks::person_disc(crate::chat::add::initials(&a.friend), crate::people::fill(&a.from), AVATAR, SharedString::from(format!("{sel}-lead")));
+    let line = match a.state.as_str() {
+        "joining" => ws_sentence("joining", &a.friend, "", ""),
+        "withdrawn" => ws_sentence("withdrawn_here", &a.friend, "", ""),
+        _ => WS_SHARED_NOTICE.into(),
+    };
+    let ask = ws_sentence("pending", &a.friend, &a.workspace, &a.role);
+    let line_sel = format!("{sel}-line");
+    let pill = |end: &str, text: &'static str, main: bool, yes: Option<bool>| {
+        let (id, invite) = (format!("{sel}-{end}"), a.id.clone());
+        let b = Button::decision(gpui::ElementId::Name(id.clone().into()), text, main).in_list().on_click(move |_, _, cx| ws_answer(&invite, yes, cx));
+        div().debug_selector(move || id.clone()).child(b).into_any_element()
+    };
+    let pills: Vec<AnyElement> = match a.state.as_str() {
+        "pending" => vec![pill("no", "Decline", false, Some(false)), pill("yes", "Accept", true, Some(true))],
+        "withdrawn" => {
+            let (id, invite) = (format!("{sel}-dismiss"), a.id.clone());
+            let b = Button::quiet_text(gpui::ElementId::Name(id.clone().into()), "Dismiss").on_click(move |_, _, cx| ws_answer(&invite, None, cx));
+            vec![div().debug_selector(move || id.clone()).child(b).into_any_element()]
+        }
+        _ => Vec::new(),
+    };
+    let stacked = super::card_w(super::Sub::People) < STACK_BELOW;
+    let strip = (!pills.is_empty()).then(|| div().flex().items_center().gap(u(sp_5)).flex_none().children(pills));
+    let text = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(u(nova_kit::controls::card::DETAIL_GAP))
+        .child(label(ask, Role::BODY, t.text1).whitespace_normal())
+        .child(label(line, super::ui::ROW_DETAIL, t.text2).whitespace_normal().debug_selector(move || line_sel));
+    let (text, right) = if stacked { (text.children(strip.map(|p| div().pt(u(sp_4)).child(p))), None) } else { (text, strip) };
+    div()
+        .debug_selector(move || sel)
+        .min_h(u(NEEDS_H))
+        .px(u(super::ui::ROW_PAD))
+        .py(u(sp_6))
+        .flex()
+        .items_center()
+        .gap(u(sp_6))
+        .child(disc)
+        .child(text)
+        .children(right)
+        .into_any_element()
 }
 
 fn forget(cx: &mut App) {
@@ -515,18 +619,11 @@ fn message_button(sel: String, f: &Person) -> Div {
     }))
 }
 
-/// The peer-chats notice until the person accepts it (the same words Devices shows).
+/// The peer-chats notice, one line under Add friend until its first press accepts it (the same words Devices shows).
 fn notice(cx: &App) -> Div {
     let t = cx.theme();
-    let text = label(nova_data::seq_shell::peers::RISK_NOTICE, Role::SECONDARY, t.text2).whitespace_normal().flex_shrink(1.).debug_selector(|| "people-notice-text".into());
-    let accept = Button::decision("people-accept", "Accept", true).on_click(|_, w, cx| {
-        match nova_data::accept_peers(cx) {
-            Ok(_) => forget(cx),
-            Err(e) => fail(e, cx),
-        }
-        w.refresh();
-    });
-    div().px(u(sp_7)).py(u(sp_6)).flex().items_center().gap(u(sp_6)).child(div().flex_1().min_w_0().child(text)).child(div().flex_none().debug_selector(|| "people-accept".into()).child(accept))
+    let text = label(nova_data::seq_shell::peers::RISK_NOTICE, Role::SECONDARY, t.text2).whitespace_normal().debug_selector(|| "people-notice-text".into());
+    div().px(u(sp_7)).py(u(sp_6)).child(text)
 }
 
 /// A chat row: its title, host link state, chevron into the thread.
@@ -711,7 +808,7 @@ fn join_sheet(p: Option<Peers>, window: &mut Window, cx: &mut App) {
                     sample_github(&code, w, cx);
                     Ok(())
                 },
-                None => Err("Accept the peer chats notice first.".into()),
+                None => Err("Peer chats did not start.".into()),
             };
             match done {
                 // The preview's own sheet takes the place of this one.
@@ -767,7 +864,7 @@ fn share(cx: &mut App) -> Div {
                 }
                 Err(e) => fail(e, cx),
             },
-            _ => fail("Accept the peer chats notice first.", cx),
+            _ => fail("Peer chats did not start.", cx),
         }
         w.refresh();
     });
@@ -824,6 +921,15 @@ pub fn requests_of(joins: &[Join], invitations: &[Invitation], friends: &[Person
     joins.chain(invitations).collect()
 }
 
+/// The workspace invites waiting for an answer, as the inbox lists them ("ws:<invite>"), in their Needs you row's
+/// words.
+pub fn ws_requests(asks: &[WsAsk]) -> Vec<nova_shell::sidebar::Request> {
+    let pending = asks.iter().filter(|a| a.state == "pending");
+    pending
+        .map(|a| nova_shell::sidebar::Request { id: format!("ws:{}", a.id).into(), initials: crate::chat::add::initials(&a.friend).into(), fill: crate::people::fill(&a.from), text: ws_sentence("pending", &a.friend, &a.workspace, &a.role).into(), line: WS_SHARED_NOTICE.into(), room: false, glyph: None })
+        .collect()
+}
+
 /// What a computer's ask says over its pairing number in the inbox; the number has the next line to itself.
 pub(super) const CHECK_NUMBER: &str = "Check that the other screen shows";
 
@@ -849,11 +955,14 @@ pub fn publish_requests(cx: &mut App) {
             // Computers first: a device code lasts minutes, a friend's ask a day.
             let mut list = nova_data::api(cx).and_then(|api| api.devices_list().ok()).map(|l| device_requests(&l.waiting, &l.confirm)).unwrap_or_default();
             list.extend(requests_of(&joins, &peers::invitations(&p), &people.friends, &people.teammates));
+            list.extend(ws_requests(&ws_asks(cx)));
             list
         }
         None => {
             let s = state(cx);
-            requests_of(&s.joins, &s.invitations, &s.people.friends, &s.people.teammates)
+            let mut list = requests_of(&s.joins, &s.invitations, &s.people.friends, &s.people.teammates);
+            list.extend(ws_requests(&s.ws));
+            list
         }
     };
     nova_shell::sidebar::set_requests(list, cx);
@@ -866,6 +975,9 @@ pub fn answer_request(id: &str, yes: bool, window: &mut Window, cx: &mut App) {
         let s = state(cx);
         s.joins.retain(|j| format!("join:{}", j.request) != id);
         s.invitations.retain(|i| format!("inv:{}", i.chat_id) != id);
+        if let Some(("ws", invite)) = id.split_once(':') {
+            return ws_answer(invite, Some(yes), cx);
+        }
         return publish_requests(cx);
     };
     let done = match id.split_once(':') {
@@ -878,6 +990,7 @@ pub fn answer_request(id: &str, yes: bool, window: &mut Window, cx: &mut App) {
             Ok(())
         }
         Some(("join", r)) => peers::answer_join(&p, r, yes),
+        Some(("ws", invite)) => return ws_answer(invite, Some(yes), cx),
         Some(("inv", chat)) => peers::answer_invitation(&p, chat, yes).map(|_| {
             if yes {
                 navigate(Route::Channel(crate::chat::peer::key_of(chat).into()), window, cx);
@@ -893,8 +1006,23 @@ pub fn answer_request(id: &str, yes: bool, window: &mut Window, cx: &mut App) {
 }
 
 /// Add friend from anywhere (the sidebar's People, a Personal invite): its sheet over the page that is open.
+/// Its first press on a computer that has not accepted the peer-chats notice accepts it, and nothing more is asked. The
+/// scenes' sample (no data) only marks it accepted.
 pub fn add_friend(window: &mut Window, cx: &mut App) {
-    let p = node(cx);
+    let p = match node(cx) {
+        Some(p) if peers::consented(&p) => Some(p),
+        _ if nova_data::api(cx).is_none() => {
+            state(cx).consent = true;
+            None
+        }
+        _ => match nova_data::accept_peers(cx) {
+            Ok(p) => {
+                forget(cx);
+                Some(p)
+            }
+            Err(e) => return fail(e, cx),
+        },
+    };
     join_sheet(p, window, cx);
 }
 
@@ -957,10 +1085,24 @@ fn stage_asks(cx: &mut App) {
     s.invitations = vec![Invitation { chat_id: "c1".into(), title: "focus room".into(), by_name: "Jordan Lee".into(), by_key: format!("58{}", "66".repeat(31)), expires_at: 0, at: Some(now - 5 * 60_000) }];
 }
 
+/// The scenes' People with workspace invites waiting (`people/ws`, no node): one for an answer with a long name, one
+/// joining and one withdrawn.
+fn stage_ws(cx: &mut App) {
+    let s = state(cx);
+    (s.read, s.consent) = (true, true);
+    let ask = |id: &str, friend: &str, workspace: &str, role: &str, state: &str| WsAsk { id: id.into(), from: friend.into(), friend: friend.into(), workspace: workspace.into(), role: role.into(), state: state.into() };
+    s.people.friends = vec![Person { key: "Ana Ruiz".into(), name: "Ana Ruiz".into(), online: true, status: String::new(), fingerprint: String::new() }];
+    (s.joins, s.invitations) = (Vec::new(), Vec::new());
+    s.ws = vec![ask("w1", LONG_NAME, "Studio launch plans for the spring catalogue", "admin", "pending"), ask("w2", "Ana Ruiz", "Garden", "member", "joining"), ask("w3", "Bo Chen", "Night shift", "member", "withdrawn")];
+}
+
 /// People: invite by code, join by code, what waits for you, friends, teammates and the chats themselves.
 pub fn page(arg: &str, _window: &mut Window, cx: &mut App) -> Div {
     if arg == "asks" && node(cx).is_none() {
         stage_asks(cx);
+    }
+    if arg == "ws" && node(cx).is_none() {
+        stage_ws(cx);
     }
     read(cx);
     let (consent, joins, invitations, friends, mates, chats) = {
@@ -977,7 +1119,8 @@ pub fn page(arg: &str, _window: &mut Window, cx: &mut App) -> Div {
 
     // What waits for a yes leads the page, and only while something waits (grok-ref section 5).
     let joins = settle_known(None, joins, &friends);
-    let n = joins.len() + invitations.len();
+    let ws = state(cx).ws.clone();
+    let n = joins.len() + invitations.len() + ws.len();
     if n > 0 {
         let now = nova_data::now_ms();
         let age = |at: Option<i64>| at.map(|at| peers::age(at, now));
@@ -1017,6 +1160,9 @@ pub fn page(arg: &str, _window: &mut Window, cx: &mut App) -> Div {
             let lead = Lead::Room(known(&inv.by_key, &friends, &mates));
             waiting = waiting.child(ask_row(format!("inv-{i}"), lead, ask, detail, (inv.by_key.clone(), peers::fingerprint(&inv.by_key)), age(inv.at), [no, yes], k == n, cx));
         }
+        for (i, a) in ws.iter().enumerate() {
+            waiting = waiting.child(ws_ask_el(i, a, cx));
+        }
         page = page.child(waiting);
     }
 
@@ -1026,7 +1172,7 @@ pub fn page(arg: &str, _window: &mut Window, cx: &mut App) -> Div {
         .flex()
         .items_center()
         .gap(u(sp_4))
-        .child(div().debug_selector(|| "people-join".into()).child(Button::setting("people-join", ADD_FRIEND, nova_kit::controls::ButtonKind::Secondary).on_click(move |_, w, cx| join_sheet(p.clone(), w, cx))));
+        .child(div().debug_selector(|| "people-join".into()).child(Button::setting("people-join", ADD_FRIEND, nova_kit::controls::ButtonKind::Secondary).on_click(|_, w, cx| add_friend(w, cx))));
     let mut friends_sec = open_section("Friends", Some(codes.into_any_element()), cx).debug_selector(|| "people-friends".into());
     if !consent {
         friends_sec = friends_sec.child(notice(cx));
@@ -1533,6 +1679,54 @@ mod tests {
         panic!("Bo's message never drew");
     }
 
+    /// Workspace invites a friend sent wait in Needs you. One for an answer says the whole ask with the
+    /// shared-workspace notice under it, before the yes, then Decline and Accept; joining waits for the host's computer
+    /// with nothing to press; withdrawn says so with Dismiss. The inbox lists only the one for an answer. At 720 px the
+    /// long ask wraps inside the card with its pills under it; Accept turns it to joining and Dismiss takes the
+    /// withdrawn one away.
+    #[gpui::test]
+    fn a_friends_workspace_invites_wait_in_needs_you_each_in_its_sentence(cx: &mut TestAppContext) {
+        cx.update(nova_kit::theme::init);
+        cx.update(stage_ws);
+        let (_nova, vcx) = cx.add_window_view(|_, _| Nova::new(Route::SettingsPage("people".into()), Chrome::Mac));
+        vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1400.)));
+        vcx.run_until_parked();
+        let words = vcx.update(|w, cx| {
+            w.refresh();
+            let ((), words) = nova_kit::typeface::words_in(|| w.draw(cx).clear(cx));
+            words.into_iter().map(|s| s.to_string()).collect::<Vec<_>>()
+        });
+        let ask = ws_sentence("pending", LONG_NAME, "Studio launch plans for the spring catalogue", "admin");
+        for line in [ask, WS_SHARED_NOTICE.into(), ws_sentence("joining", "Ana Ruiz", "", ""), ws_sentence("withdrawn_here", "Bo Chen", "", "")] {
+            assert!(words.contains(&line), "{line:?} in {words:?}");
+        }
+        assert!(vcx.debug_bounds("ws-0-no").is_some() && vcx.debug_bounds("ws-0-yes").is_some(), "Decline and Accept");
+        assert!(vcx.debug_bounds("ws-1-yes").is_none() && vcx.debug_bounds("ws-1-no").is_none(), "nothing to press while joining");
+        assert!(vcx.debug_bounds("ws-2-dismiss").is_some() && vcx.debug_bounds("ws-2-yes").is_none(), "a withdrawn one is dismissed");
+        vcx.update(|_, cx| publish_requests(cx));
+        let inbox = vcx.update(|_, cx| cx.try_global::<nova_shell::sidebar::Requests>().map(|r| r.0.iter().map(|q| q.id.to_string()).collect::<Vec<_>>()));
+        assert_eq!(inbox, Some(vec!["ws:w1".to_string()]));
+
+        vcx.simulate_resize(gpui::size(gpui::px(nova_kit::units::WINDOW_MIN_W), gpui::px(1400.)));
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        let needs = vcx.debug_bounds("people-needs").expect("Needs you drawn");
+        let row = vcx.debug_bounds("ws-0").expect("the ask drawn");
+        let yes = vcx.debug_bounds("ws-0-yes").expect("Accept drawn");
+        assert!(row.right() <= needs.right() && yes.right() <= needs.right(), "{row:?} and {yes:?} inside {needs:?}");
+        assert!(yes.top() > vcx.debug_bounds("ws-0-lead").unwrap().bottom(), "the pills sit under the words at 720 px");
+        let (joining, line) = (vcx.debug_bounds("ws-1").unwrap(), vcx.debug_bounds("ws-1-line").unwrap());
+        assert!(joining.bottom() - line.bottom() <= gpui::px(sp_6 + 1.), "nothing to press, so no empty strip under the words: {line:?} in {joining:?}");
+
+        vcx.simulate_click(yes.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        let dismiss = vcx.debug_bounds("ws-2-dismiss").expect("Dismiss drawn");
+        vcx.simulate_click(dismiss.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        let states = vcx.update(|_, cx| state(cx).ws.iter().map(|a| a.state.clone()).collect::<Vec<_>>());
+        assert_eq!(states, ["joining", "joining"], "Accept joins, Dismiss takes the withdrawn one away");
+    }
+
     /// Stage what waits (no node) and draw Settings > People at a desktop width.
     fn people_with<'a>(cx: &'a mut TestAppContext, joins: &[&str], invite: bool) -> &'a mut gpui::VisualTestContext {
         cx.update(nova_kit::theme::init);
@@ -1601,8 +1795,9 @@ mod tests {
         assert!(requests_of(&[again], &[], std::slice::from_ref(&friend), &[]).is_empty(), "a friend asking again waits nowhere");
     }
 
-    /// 1047: with the peer-chats notice up, at 720 px and at full width, Accept and the two code pills stay inside the
-    /// Friends card (the notice's words wrap instead of pushing Accept past the edge).
+    /// 1047: with the peer-chats notice up, at 720 px and at full width, the notice and Add friend stay inside the
+    /// Friends card and the notice's words wrap. Contract change (full auto, Dec 4): the notice is one line under Add
+    /// friend with no Accept of its own; the first Add friend press accepts it.
     #[gpui::test]
     fn the_notice_and_the_code_pills_stay_inside_the_card(cx: &mut TestAppContext) {
         cx.update(nova_kit::theme::init);
@@ -1616,18 +1811,39 @@ mod tests {
             vcx.run_until_parked();
             // Contract change (open rows, Nov 22): Friends is an open section; its controls stay inside it.
             let card = vcx.debug_bounds("people-friends").expect("the Friends section");
-            for el in ["people-accept", "people-join"] {
+            for el in ["people-notice-text", "people-join"] {
                 let b = vcx.debug_bounds(el).unwrap_or_else(|| panic!("{el} drawn at {w}"));
                 assert!(b.right() <= card.right() && b.left() >= card.left(), "{el} at {w} px: {b:?} outside the card {card:?}");
             }
-            let (text, accept) = (vcx.debug_bounds("people-notice-text").expect("the notice"), vcx.debug_bounds("people-accept").unwrap());
-            assert!(text.right() <= accept.left(), "at {w} px the notice ends before Accept: {text:?} vs {accept:?}");
+            assert!(vcx.debug_bounds("people-accept").is_none(), "no Accept of its own at {w} px");
+            let (text, add) = (vcx.debug_bounds("people-notice-text").unwrap(), vcx.debug_bounds("people-join").unwrap());
+            assert!(text.top() >= add.bottom(), "at {w} px the notice is under Add friend: {text:?} vs {add:?}");
             if w < 1000. {
-                assert!(f32::from(text.size.height) > 24., "at {w} px the notice wraps onto more lines (nowrap paints past Accept): {text:?}");
+                assert!(f32::from(text.size.height) > 24., "at {w} px the notice wraps onto more lines: {text:?}");
             }
             let win = vcx.update(|window, _| window.viewport_size().width);
             assert!(card.right() <= win, "the card fits the {w} px window");
         }
+    }
+
+    /// S7: on a computer that has not accepted the peer-chats notice, the first Add friend press accepts it and opens
+    /// the sheet; nothing else is asked. The control: before the press nothing runs.
+    #[gpui::test]
+    fn the_first_add_friend_press_accepts_the_notice_and_opens_the_sheet(cx: &mut TestAppContext) {
+        let net = MemNetwork::new();
+        boot(cx, "first-add", &net);
+        cx.update(|cx| assert!(nova_data::peers(cx).is_none(), "nothing runs before the press"));
+        let (_nova, vcx) = cx.add_window_view(|_, _| Nova::new(Route::SettingsPage("people".into()), Chrome::Mac));
+        vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1064.)));
+        vcx.run_until_parked();
+        let add = vcx.debug_bounds("people-join").expect("Add friend drawn");
+        vcx.simulate_click(add.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            assert!(nova_data::peers(cx).is_some_and(|p| peers::consented(&p)), "the press accepted the notice");
+            assert!(overlays::is_open("people-join-sheet", cx), "and opened Add friend");
+        });
+        assert!(vcx.debug_bounds("people-notice-text").is_none(), "the notice line is gone once accepted");
     }
 
     fn sel(s: String) -> &'static str {

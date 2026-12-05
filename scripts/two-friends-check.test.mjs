@@ -16,8 +16,8 @@ const quiet = async (f) => {
 };
 
 /** Two people's machines wired together in memory: a friend request, a yes, a chat invite, lines both ways. */
-function fakePair({ direct = false, deliver = true, approveLands = true, slow } = {}) {
-  const s = { asked: false, friends: false, invited: false, accepted: false };
+function fakePair({ direct = false, deliver = true, approveLands = true, wsLands = true, slow } = {}) {
+  const s = { asked: false, friends: false, invited: false, accepted: false, wsInvited: false, wsJoined: false };
   const lines = { maker: [], joiner: [] };
   const closed = { maker: false, joiner: false };
   // `slow` ({ from, prefix, ms }) holds one sender's matching lines in flight; a node killed meanwhile loses them.
@@ -60,6 +60,18 @@ function fakePair({ direct = false, deliver = true, approveLands = true, slow } 
           return ok({});
         case "heard":
           return ok({ heard: lines[me].some((t) => t.includes(v.text)) });
+        case "ws_share":
+          return ok({ team: "ws-1" });
+        case "ws_invite":
+          s.wsInvited = wsLands;
+          return ok({ id: "i1" });
+        case "ws_invites":
+          return ok({ sent: [], received: me === "joiner" && s.wsInvited && !s.wsJoined ? [{ id: "i1", team: "ws-1", state: "pending" }] : [] });
+        case "ws_join":
+          s.wsJoined = true;
+          return ok({ team: "ws-1" });
+        case "ws_people":
+          return ok({ people: s.wsJoined && v.team === "ws-1" ? 2 : 1 });
         default:
           return { ok: false, error: `not a command: ${v.cmd}` };
       }
@@ -84,8 +96,8 @@ const run = (nodes, opts = {}) =>
     check("joiner", nodes.joiner, { ...opts, code: "FRIEND-CODE" }).then(end(nodes.joiner)),
   ]);
 
-test("the step list is the five the run reports, in order", () => {
-  assert.deepEqual(STEPS, ["friend", "approve", "chat out", "chat back", "relay-only"]);
+test("the step list is the six the run reports, in order", () => {
+  assert.deepEqual(STEPS, ["friend", "approve", "chat out", "chat back", "workspace", "relay-only"]);
 });
 
 test("the two ends are two people with two names", () => {
@@ -119,6 +131,13 @@ test("negative control: a yes that never lands fails approve on both ends", asyn
   const [m, j] = await run(fakePair({ approveLands: false }), { stepMs: 300 });
   assert.equal(m.approve, "Sam is not a friend after the yes");
   assert.equal(j.approve, "Ana's yes never arrived");
+  for (const r of [m, j]) assert.equal(await quiet(() => report(r)), 1);
+});
+
+test("negative control: a workspace invite that never lands fails workspace on both ends", async () => {
+  const [m, j] = await run(fakePair({ wsLands: false }), { stepMs: 1500 });
+  assert.equal(m.workspace, "both people are not in the shared workspace");
+  assert.equal(j.workspace, "the workspace invite never arrived");
   for (const r of [m, j]) assert.equal(await quiet(() => report(r)), 1);
 });
 

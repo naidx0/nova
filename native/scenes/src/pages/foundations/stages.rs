@@ -178,6 +178,9 @@ pub const STAGES: &[Scene] = &[
     // ui-w20: the sidebar's bottom-left pages menu open (People, Team, Memory, Skills, a hairline, Settings).
     // ui-w20: People as a page of its own, off that menu, with no Settings rail.
     Scene { id: "i-people-page", name: "page-people", route: || Route::Page("people".into()), width: WINDOW_W, height: WINDOW_H, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
+    // The same before the peer-chats notice is accepted, in the 720 px minimum window: the notice is a line under Add
+    // friend, whose first press accepts it.
+    Scene { id: "i-people-page-720", name: "page-people-720", route: || Route::Page("people".into()), width: nova_kit::units::WINDOW_MIN_W, height: WINDOW_H, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     // The first run as steps on the sky, on the back end's data (SEQUENCE_SHOT_FAKES) with a computer staged: one
     // scene per step.
     stage!("i-first-run", "first-run"),
@@ -211,6 +214,10 @@ pub const STAGES: &[Scene] = &[
     Scene { id: "i-people-asks", name: "settings-people-asks", route: || Route::Page("people/asks".into()), width: WINDOW_W, height: 1064.0, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     // 839: the same page in the 720 px minimum window: the asks' age and pills stack under their two lines.
     Scene { id: "i-people-asks-720", name: "settings-people-asks-720", route: || Route::Page("people/asks".into()), width: nova_kit::units::WINDOW_MIN_W, height: 1064.0, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
+    // Workspace invites a friend sent: one waiting for an answer (the notice said before the yes), one joining, one
+    // withdrawn; then the same in the 720 px minimum window, the pills under the words.
+    Scene { id: "i-people-ws", name: "settings-people-ws", route: || Route::Page("people/ws".into()), width: WINDOW_W, height: WINDOW_H, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
+    Scene { id: "i-people-ws-720", name: "settings-people-ws-720", route: || Route::Page("people/ws".into()), width: nova_kit::units::WINDOW_MIN_W, height: WINDOW_H, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     // 839: the invitation's sheet from a stranger, open over that page: the caution, the key, the quiet Accept.
     Scene { id: "i-people-add", name: "settings-people-add-friend", route: || Route::Foundation("i-people-add"), width: WINDOW_W, height: WINDOW_H, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     Scene { id: "i-people-inbox", name: "sidebar-people-inbox", route: || Route::Foundation("i-people-inbox"), width: WINDOW_W, height: WINDOW_H, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },

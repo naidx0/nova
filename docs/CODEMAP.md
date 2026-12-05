@@ -471,7 +471,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `scripts/touched.mjs` | plans which checks a set of changed paths needs (the rules of verify touched) |
 | `scripts/train.mjs` | local merge train: merges ready branches in one persistent warm worktree, gates together, bisects reds, lands via PR |
 | `scripts/two-computers-check.mjs` | the two-machines device-link check: drives one node on each computer through link, approve, sync out, sync back and relay-only, and prints PASS or the failing step |
-| `scripts/two-friends-check.mjs` | the two-people friend check: two people on two computers add each other by friend code and chat both ways relay-only (friend, approve, chat out, chat back, relay-only), and prints PASS or the failing step |
+| `scripts/two-friends-check.mjs` | the two-people friend check: two people on two computers add each other by friend code, chat both ways and share a workspace relay-only (friend, approve, chat out, chat back, workspace, relay-only), and prints PASS or the failing step |
 | `scripts/sccache-rustc.sh` | rustc wrapper for sccache: hides target-local cargo variables so cold target dirs share compile cache keys |
 | `scripts/verify-cache.mjs` | result cache for verify touched: skips a check whose inputs are unchanged since a green run |
 | `scripts/verify.mjs` | the one runner for the verification layers: fast, ui, rust, real, touched, batch, all |
