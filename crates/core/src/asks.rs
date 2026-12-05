@@ -425,6 +425,8 @@ pub fn label_for(tool: &str, input: &Value) -> String {
 /// The scope a connector call needs, as the app stamped it from the stored row ([`crate::connectors::stamp_scope`]).
 /// Missing or unknown is a send, never a read (#1051).
 pub(crate) fn connector_scope(input: &Value) -> crate::connectors::Scope {
+    // empty is the safe answer: a scope that is missing or does not read is the widest, a send
+    // (a_connector_calls_missing_or_unknown_scope_is_a_send).
     input
         .get("scope")
         .and_then(|s| serde_json::from_value(s.clone()).ok())
@@ -826,6 +828,22 @@ mod tests {
                 .map(|k| may_answer(who, k))
                 .collect();
             assert_eq!(got, kinds, "{who:?}");
+        }
+    }
+
+    /// #1051: a connector call's scope reads as the app stamped it; one that is missing or not one of ours is a send,
+    /// never a read.
+    #[test]
+    fn a_connector_calls_missing_or_unknown_scope_is_a_send() {
+        use crate::connectors::Scope;
+        assert_eq!(connector_scope(&json!({ "scope": "read" })), Scope::Read);
+        assert_eq!(connector_scope(&json!({ "scope": "draft" })), Scope::Draft);
+        for odd in [
+            json!({}),
+            json!({ "scope": "everything" }),
+            json!({ "scope": 1 }),
+        ] {
+            assert_eq!(connector_scope(&odd), Scope::Send, "{odd}");
         }
     }
 }
