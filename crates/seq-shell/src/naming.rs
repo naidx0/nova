@@ -66,8 +66,9 @@ pub async fn ask_raw(
     Some(text).filter(|t| !t.trim().is_empty())
 }
 
-/// The session a title is asked in: the cheap model's flags, an empty folder, and Sequence's strictest mode (security
-/// review of ux-w17, M3), so Codex runs on Sequence's approval policy and sandbox, never the person's own config.
+/// The session a title is asked in: the cheap model's flags, an empty folder, and only reading (security review of
+/// ux-w17, M3): Codex runs in its read-only sandbox and Claude without its shell and edit tools, never on the person's
+/// own config.
 pub fn title_spec(
     program: PathBuf,
     account: AccountEnv,
@@ -77,7 +78,8 @@ pub fn title_spec(
     let mut spec = SessionSpec::new(program, account);
     spec.args = args;
     spec.cwd = dir;
-    spec.permission = Some(sequence_core::approval::Mode::Ask);
+    // A title only reads: its CLI refuses writes itself.
+    spec.codes_elsewhere = true;
     spec
 }
 
@@ -307,22 +309,23 @@ mod tests {
         );
     }
 
-    /// Security review of ux-w17, M3: the title session runs under Sequence's strictest policy (Codex maps it onto
-    /// its own approval policy and sandbox instead of the person's config), and every approval it asks for is denied
-    /// at once: naming a chat never runs a tool, and never stalls to the timeout waiting for an answer.
+    /// Security review of ux-w17, M3: the title session only reads, and every approval it asks for is denied at once:
+    /// naming a chat never runs a tool, and never stalls to the timeout waiting for an answer. Changed contract (Dec 4,
+    /// full auto): it reads only by its CLI's own read-only setting (Codex's read-only sandbox, Claude without its shell
+    /// and edit tools); was the_title_session_runs_at_ask_and_every_approval_is_denied, with Sequence's Ask mode.
     #[tokio::test]
-    async fn the_title_session_runs_at_ask_and_every_approval_is_denied() {
+    async fn the_title_session_only_reads_and_every_approval_is_denied() {
         let spec = title_spec(
             fake_claude(),
             AccountEnv::default(),
             vec![],
             std::env::temp_dir(),
         );
-        assert_eq!(
-            spec.permission,
-            Some(sequence_core::approval::Mode::Ask),
-            "no permission policy: Codex would use the person's own config"
+        assert!(
+            spec.codes_elsewhere && !spec.asks,
+            "a title reads only, by its CLI's own setting"
         );
+        assert_eq!(seq_providers::codex::policy_for(&spec).1, "read-only");
         // The fake Claude asks to run `git fetch` when the request says "approve", then reports what it was told.
         let account = AccountEnv {
             provider: "claude".into(),

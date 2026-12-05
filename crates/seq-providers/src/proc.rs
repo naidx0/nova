@@ -131,12 +131,15 @@ fn spawn_with(
     stderr: Stdio,
 ) -> std::io::Result<Box<dyn ChildWrapper>> {
     let cwd = plain_path(&spec.cwd);
+    // The person's launch arguments are their own agent's: a friend's run starts without them, so a saved approval
+    // flag never switches its asks off.
+    let launch_args: &[String] = if spec.asks { &[] } else { &spec.launch_args };
     let mut c = CommandWrap::with_new(
         sequence_core::detect::resolve_program(&spec.program, &spec.account.env),
         |cmd| {
             cmd.args(transport_args)
                 .args(&spec.args)
-                .args(&spec.launch_args)
+                .args(launch_args)
                 .current_dir(&cwd)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())

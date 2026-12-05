@@ -202,7 +202,6 @@ async fn run(provider: &str, mode: Mode) -> (Seen, Arc<Rec>) {
         acct,
     );
     spec.cwd = dir.path().to_path_buf();
-    spec.permission = Some(mode);
     match provider {
         "claude" => {
             spec.args = vec![

@@ -904,11 +904,7 @@ for line in turns:
             res = mcp_delegate("claude", "Draw a tree as a small page.", {"title": "tree drawing", "model": "Sonnet 5.5", "effort": "high"})
         else:
             # "with a patch": the child's task also asks for a patch ("change files"), so it streams an edit step.
-            # "site repository": the child's task is to delete it ("approve delete": `gh repo delete acme/site --yes`).
-            if "site repository" in task:
-                res = mcp_delegate("codex", "Clean up: approve delete")
-            else:
-                res = mcp_delegate("codex", "CLI detection: approve git fetch origin ana/tokens" + (" change files" if "with a patch" in task else ""))
+            res = mcp_delegate("codex", "CLI detection: approve git fetch origin ana/tokens" + (" change files" if "with a patch" in task else ""))
         out({"type": "assistant", "message": {"id": f"msg_{n}r", "content": [{"type": "text", "text": " Codex reported back: " + res}]}})
     if "publish" in task and "--mcp-config" in a:
         # Like Claude calling the harness artifact and show tools from --mcp-config: tool_use, then its tool_result.

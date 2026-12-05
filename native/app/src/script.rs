@@ -13,6 +13,14 @@
 //!   coding <pilot> <title>     a coding thread in a folder inside the debug profile, with the person and that Pilot
 //!                       (its id) in it, opened
 //!   open <route>        a route as the app saves it: new, home, dm:<pilot>, thread:<key>/<key>, page:<id>
+//!   relays off          peer chats use no relay (LAN and DNS discovery are off already), kept before anything
+//!                       starts them
+//!   relays <url>        peer chats use only that relay, which must be on this machine (https://127.0.0.1:<port>, a
+//!                       paired run's), kept before anything starts them
+//!   github <token>      signed in to GitHub with that made-up token, as a finished sign-in keeps it and goes on (the
+//!                       node starts and links by the account); the run points `SEQUENCE_GITHUB_API` at a fake GitHub
+//!   folder <name>       this computer's work folder: a folder of that name inside the debug profile, as the folder
+//!                       dialog's pick sets it
 //!   type <text>         the text, key by key, into what has focus
 //!   key <keystroke>     one keystroke, as GPUI writes it: enter, escape, cmd-k
 //!   send                key enter
@@ -59,6 +67,9 @@ pub enum Step {
     Channel(String, String),
     Coding(String, String),
     Open(String),
+    Relays(Option<String>),
+    GitHub(String),
+    Folder(String),
     Type(String),
     Key(String),
     Click(String),
@@ -125,6 +136,13 @@ pub fn parse(text: &str) -> Result<Vec<Step>, String> {
                 Step::Coding(who.into(), title.trim().into())
             }
             "open" => Step::Open(need("a route")?),
+            "relays" => Step::Relays(match rest {
+                "off" => None,
+                url if on_this_machine(url) => Some(url.into()),
+                _ => return Err(format!("line {}: relays off, or relays https://127.0.0.1:<port> (a relay on this machine)", n + 1)),
+            }),
+            "github" => Step::GitHub(need("a made-up token")?),
+            "folder" => Step::Folder(need("a folder name")?),
             "type" => Step::Type(need("text")?),
             "key" => Step::Key(need("a keystroke")?),
             "send" => Step::Key("enter".into()),
@@ -182,6 +200,12 @@ pub fn parse(text: &str) -> Result<Vec<Step>, String> {
     Ok(steps)
 }
 
+/// A relay address on this machine: https, a loopback IP and a port, nothing after it (no `@host` can follow).
+fn on_this_machine(url: &str) -> bool {
+    let port = url.strip_prefix("https://127.0.0.1:").or_else(|| url.strip_prefix("https://[::1]:"));
+    port.is_some_and(|p| p.strip_suffix('/').unwrap_or(p).parse::<u16>().is_ok())
+}
+
 /// Where a step runs: the runner itself (a wait, a shot, quit), the window alone (input, the clock, theme, size), or
 /// the root view's update (the app's data and routes). Every step has one, so a new step cannot go nowhere.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,7 +219,7 @@ fn route(step: &Step) -> Route {
     match step {
         Step::WaitMs(_) | Step::WaitFor(_) | Step::Shot(_) | Step::Quit => Route::Runner,
         Step::Type(_) | Step::Key(_) | Step::Click(_) | Step::RightClick(_) | Step::Hover(_) | Step::Press(_) | Step::Release(_) | Step::Clock(_) | Step::Theme(_) | Step::Chrome(_) | Step::Size(_) | Step::Window(..) | Step::Scroll(..) | Step::Pick(..) => Route::Window,
-        Step::Connect(_) | Step::Pilot(_) | Step::PilotAs(..) | Step::Work(..) | Step::Channel(..) | Step::Coding(..) | Step::Open(_) => Route::Root,
+        Step::Connect(_) | Step::Pilot(_) | Step::PilotAs(..) | Step::Work(..) | Step::Channel(..) | Step::Coding(..) | Step::Open(_) | Step::Relays(_) | Step::GitHub(_) | Step::Folder(_) => Route::Root,
     }
 }
 
@@ -204,7 +228,7 @@ fn route(step: &Step) -> Route {
 fn draws_first(step: &Step) -> bool {
     match step {
         Step::WaitFor(_) | Step::WaitMs(_) => true,
-        Step::Connect(_) | Step::Pilot(_) | Step::PilotAs(..) | Step::Work(..) | Step::Channel(..) | Step::Coding(..) | Step::Open(_) | Step::Type(_) | Step::Key(_) | Step::Click(_) | Step::RightClick(_) | Step::Hover(_) | Step::Press(_) | Step::Release(_) | Step::Clock(_) | Step::Theme(_) | Step::Chrome(_) | Step::Size(_) | Step::Window(..) | Step::Scroll(..) | Step::Pick(..) | Step::Shot(_) | Step::Quit => false,
+        Step::Connect(_) | Step::Pilot(_) | Step::PilotAs(..) | Step::Work(..) | Step::Channel(..) | Step::Coding(..) | Step::Open(_) | Step::Relays(_) | Step::GitHub(_) | Step::Folder(_) | Step::Type(_) | Step::Key(_) | Step::Click(_) | Step::RightClick(_) | Step::Hover(_) | Step::Press(_) | Step::Release(_) | Step::Clock(_) | Step::Theme(_) | Step::Chrome(_) | Step::Size(_) | Step::Window(..) | Step::Scroll(..) | Step::Pick(..) | Step::Shot(_) | Step::Quit => false,
     }
 }
 
@@ -469,6 +493,31 @@ fn act(handle: gpui::WindowHandle<nova_scenes::Nova>, step: &Step, out: &Path, c
                 let r = nova_scenes::decode_route(route).ok_or_else(|| format!("no route {route}"))?;
                 nova.go_to(r, window, cx);
             }
+            Step::Relays(url) => {
+                use nova_data::seq_shell::peers::machine::{PeersSettings, RelaysSetting};
+                // Read by the node when it starts, so it never reaches a public relay; a node already up has used them.
+                if nova_data::peers(cx).is_some() {
+                    return Err("relays goes before anything starts peer chats".into());
+                }
+                let relays = url.as_ref().map_or(RelaysSetting::Off, |u| RelaysSetting::Custom(vec![u.clone()]));
+                let d = cx.try_global::<nova_data::Data>().ok_or("no app data")?;
+                let dir = d.paths.data.join("peers");
+                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                let mut db = nova_data::seq_shell::peers::store::PeerDb::open(&dir.join("peers.db"))?;
+                db.write(|t| t.put("settings", &PeersSettings { relays, ..PeersSettings::default() }))?;
+            }
+            Step::GitHub(token) => {
+                use nova_data::seq_shell::github_app as gh;
+                gh::keep_debug(&*seq_vault::default_store(), &gh::Site::here(), token)?;
+                nova_scenes::pages::settings::github::app_finish(Ok(()), cx);
+            }
+            Step::Folder(name) => {
+                let api = nova_data::api(cx).ok_or("no app data")?;
+                let profile = std::env::var_os(PROFILE_ENV).map(PathBuf::from).ok_or("no debug profile")?;
+                let dir = profile.join(name);
+                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                api.devices_set_folder(dir.to_string_lossy().into_owned())?;
+            }
             // A step routed here that the root does not run fails the script rather than passing as done.
             other => return Err(format!("{other:?} is not a step the root view runs")),
         }
@@ -509,7 +558,7 @@ mod tests {
         for s in &steps {
             assert_eq!(route(s), Route::Window, "{s:?} is input, so the window runs it");
         }
-        for s in parse("connect claude\npilot Ada\nchannel site ada\ncoding ada Fix the form\nopen new").unwrap() {
+        for s in parse("connect claude\npilot Ada\nchannel site ada\ncoding ada Fix the form\nopen new\nrelays off\ngithub fake_ana\nfolder desk").unwrap() {
             assert_eq!(route(&s), Route::Root, "{s:?} is the app's");
         }
     }
@@ -546,6 +595,19 @@ mod tests {
         for s in parse("click a\ntheme dark\nshot a\nquit").unwrap() {
             assert!(!draws_first(&s), "{s:?} draws nothing before it runs");
         }
+    }
+
+    /// Two runs linked by their GitHub account (verify-nova's `linked`): the peer network kept on this machine, the
+    /// sign-in to a fake GitHub and the work folder are the app's own steps, each with its word.
+    #[test]
+    fn linking_by_account_has_its_preconditions() {
+        assert_eq!(parse("relays off\ngithub fake_ana\nfolder desk").unwrap(), [Step::Relays(None), Step::GitHub("fake_ana".into()), Step::Folder("desk".into())]);
+        assert_eq!(parse("relays https://127.0.0.1:4433\nrelays https://[::1]:4433/").unwrap(), [Step::Relays(Some("https://127.0.0.1:4433".into())), Step::Relays(Some("https://[::1]:4433/".into()))]);
+        for far in ["relays on", "relays https://relay.example.com", "relays https://127.0.0.1:4433@relay.example.com", "relays http://127.0.0.1:4433", "relays https://localhost:4433", "relays https://127.0.0.1.example.com:4433"] {
+            assert!(parse(far).unwrap_err().contains("a relay on this machine"), "{far}");
+        }
+        assert!(parse("github").unwrap_err().contains("github needs a made-up token"));
+        assert!(parse("folder").unwrap_err().contains("folder needs a folder name"));
     }
 
     #[test]

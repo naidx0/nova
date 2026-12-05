@@ -297,47 +297,6 @@ fn a_pick_carries_the_pressed_access_to_the_agents_nearest(cx: &mut TestAppConte
     assert_eq!(set.borrow().last().cloned(), Some(("codex".to_string(), "read-only")), "Codex lacks Plan: Read only");
 }
 
-/// Every level the popover offers reaches its CLI's own setting: Claude Code's as `--permission-mode` (Accept edits
-/// `acceptEdits`, Plan `plan`; Full access and Auto none, the hub answers each call), Codex's as its approval policy and
-/// sandbox. The subjects are the segments the popover draws, not a list of our own.
-#[gpui::test]
-fn each_offered_access_level_reaches_its_clis_own_setting(cx: &mut TestAppContext) {
-    use seq_providers::{access_levels, claude, codex, AccountEnv, SessionSpec};
-    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-    let (_nova, cx, _, _) = open_with_access("picker-t3-access-cli", cx);
-    let offered = |cx: &mut VisualTestContext, kind: &str| -> Vec<&'static seq_providers::AccessLevel> {
-        click(cx, "model-menu-access");
-        let on: Vec<_> = access_levels(kind).iter().filter(|l| drawn(cx, &format!("model-menu-access-{}", l.word))).collect();
-        cx.simulate_keystrokes("escape");
-        frames(cx);
-        on
-    };
-    let spec = |kind: &str, l: &seq_providers::AccessLevel| {
-        let mut s = SessionSpec::new(kind, AccountEnv::default());
-        s.permission = Some(l.mode);
-        s.access = Some(l.id);
-        s
-    };
-    let claude_levels = offered(cx, "claude");
-    let modes: Vec<_> = claude_levels.iter().map(|l| (l.word, claude::permission_mode(&spec("claude", l)))).collect();
-    assert_eq!(modes, [("Full access", None), ("Auto", None), ("Accept edits", Some("acceptEdits")), ("Plan", Some("plan"))], "Claude Code");
-    click(cx, "model-menu-tab-Codex");
-    let codex_levels = offered(cx, "codex");
-    let policies: Vec<_> = codex_levels
-        .iter()
-        .map(|l| {
-            let p = codex::thread_start_params(&spec("codex", l));
-            (l.word, p["approvalPolicy"].as_str().map(str::to_string), p["sandbox"].as_str().map(str::to_string))
-        })
-        .collect();
-    let s = |v: &str| Some(v.to_string());
-    assert_eq!(
-        policies,
-        [("Full access", s("never"), s("danger-full-access")), ("Auto", s("on-request"), s("workspace-write")), ("Read only", s("on-request"), s("read-only"))],
-        "Codex"
-    );
-}
-
 /// A Favourites star stands next to the agents, a bit
 /// more layered. Contract change (was the favourites over the agents in the one list, leaving their agent's): the
 /// rail's first item is the Favourites star, quiet while nothing is starred (a press then changes nothing). A star on

@@ -29,6 +29,8 @@ pub mod ws_invites;
 
 #[cfg(feature = "peers")]
 pub mod iroh_net;
+#[cfg(any(test, all(debug_assertions, feature = "local-relay-ca")))]
+pub mod relay_root;
 
 pub use machine::{Machine, PeersSettings, RedeemTicket, Redeemed, RelaysSetting, RunRequest};
 pub use ops::{NOT_CONNECTED, RELAY_WAIT};

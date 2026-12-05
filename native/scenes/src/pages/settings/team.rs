@@ -15,7 +15,7 @@ use nova_data::seq_shell::peers::ws_invites::{ws_sentence, WS_SHARED_NOTICE};
 
 use super::real::ME;
 use super::state::ui;
-use super::ui::{column, line, meta, row, open_section};
+use super::ui::{column, meta, row, open_section};
 
 /// One member as the page draws them.
 #[derive(Clone, Debug, PartialEq)]
@@ -52,8 +52,8 @@ pub struct View {
     pub my_role: String,
     pub can_admin: bool,
     pub members: Vec<Member>,
-    pub projects: usize,
-    pub repos: usize,
+    /// Personal: only the person's, never shared.
+    pub personal: bool,
     pub sharing: Option<Sharing>,
 }
 
@@ -70,8 +70,7 @@ pub fn sample() -> View {
         my_role: "Admin".into(),
         can_admin: true,
         members: vec![m("ana", "Ana Ruiz", "Owner", 2), m(ME, "You", "Admin", 1), m("cy", "Cy Okafor", "Viewer", 0)],
-        projects: 3,
-        repos: 5,
+        personal: false,
         sharing: None,
     }
 }
@@ -79,13 +78,13 @@ pub fn sample() -> View {
 /// The roster of workspace `ws` as `person` sees it; the store's reason when they are not in it.
 pub fn read(store: &nova_data::sequence_core::Store, ws: &str, person: &str) -> Result<View, String> {
     let o = store.workspace_overview(ws, person).map_err(|e| e.to_string())?;
+    let personal = store.workspace(ws).ok().flatten().is_some_and(|w| w.personal);
     Ok(View {
         id: ws.to_string(),
         my_role: capital(o.my_role.as_str()),
         can_admin: o.can_admin,
         members: o.members.iter().map(|m| Member { id: m.member_id.clone(), name: m.name.clone(), role: capital(m.role.as_str()), agents: m.agents.len(), key: None }).collect(),
-        projects: o.project_count,
-        repos: o.repo_count,
+        personal,
         sharing: None,
     })
 }
@@ -174,6 +173,18 @@ fn plain(e: &str) -> String {
         e => return nova_data::plain_error(e).0,
     };
     said.into()
+}
+
+/// Team on Personal: why nobody is invited to it, and what to do instead (its button is New workspace).
+pub const PERSONAL: &str = "Personal is only yours. To work with others, make a workspace.";
+
+/// A member's line for the agents they share in the workspace.
+pub fn shared_words(n: usize) -> Option<String> {
+    match n {
+        0 => None,
+        1 => Some("1 Pilot shared".to_string()),
+        k => Some(format!("{k} Pilots shared")),
+    }
 }
 
 /// Remove is offered for anyone but the person and an owner (the core refuses those too).
@@ -447,16 +458,25 @@ pub fn page(arg: &str, _window: &mut Window, cx: &mut App) -> Div {
     };
     let ws: SharedString = v.id.clone().into();
 
+    if v.personal {
+        let new = div().debug_selector(|| "team-new-workspace".into()).flex_none().child(
+            Button::setting("team-new-workspace-btn", "New workspace", ButtonKind::Secondary).on_click(|_, w, cx| crate::pages::foundations::workspace::open_here(w, cx)),
+        );
+        let personal = open_section("Personal", None, cx).debug_selector(|| "team-personal".into()).child(entry("team-personal-line".into(), None, PERSONAL.into(), Some(new), cx));
+        return page.child(super::ui::lead(personal));
+    }
+
     let mut members = open_section("Members", None, cx).debug_selector(|| "team-members".into());
     let n = v.members.len();
     for (i, m) in v.members.iter().enumerate() {
-        let sub = match m.agents {
-            0 => None,
-            1 => Some("1 teammate shared".to_string()),
-            k => Some(format!("{k} teammates shared")),
-        };
-        let mut r = row(gpui::ElementId::Name(format!("team-member-{}", m.id).into()), m.name.clone()).flush().right(pill_tag(m.role.clone(), None, cx)).last(i + 1 == n);
-        if let Some(s) = sub {
+        let you = m.id == ME;
+        // The person is their own name (the store keeps them as "me"), with You beside it.
+        let name = if you { crate::pages::home::platform::me().0.to_string() } else { m.name.clone() };
+        let mut r = row(gpui::ElementId::Name(format!("team-member-{}", m.id).into()), name).flush().right(pill_tag(m.role.clone(), None, cx)).last(i + 1 == n);
+        if you {
+            r = r.after(meta("You", cx));
+        }
+        if let Some(s) = shared_words(m.agents) {
             r = r.sub(s);
         }
         if can_remove(&v, m) {
@@ -499,12 +519,7 @@ pub fn page(arg: &str, _window: &mut Window, cx: &mut App) -> Div {
         };
         page = page.child(super::ui::gap(super::ui::SECTION_GAP, invite));
     }
-
-    let about = open_section("Workspace", None, cx)
-        .child(line("team-role", "Your role", meta(v.my_role.clone(), cx), false).flush())
-        .child(line("team-projects", "Projects", meta(v.projects.to_string(), cx), false).flush())
-        .child(line("team-repos", "Repos", meta(v.repos.to_string(), cx), true).flush());
-    page.child(super::ui::gap(super::ui::SECTION_GAP, about))
+    page
 }
 
 #[cfg(test)]
@@ -844,6 +859,48 @@ mod tests {
         }
         assert!(seen.len() >= 10, "not one catch-all: {seen:?}");
         assert_eq!(plain("database disk image is malformed"), nova_data::PLAIN_ERROR, "control: the rest as the app says it");
+    }
+
+    /// The person reads as their own name with You beside it, never the store's id ("me", what a fresh profile showed),
+    /// and no Workspace card draws: the role is on their own row, and its project and repo counts were numbers nobody
+    /// asked for.
+    #[gpui::test]
+    fn the_person_reads_as_their_name_and_no_workspace_card_draws(cx: &mut TestAppContext) {
+        nova_kit::platform::set_me(Some("Jordan Lee"));
+        let (mine, _) = two(cx);
+        let vcx = open(format!("team/{mine}"), cx);
+        let w = words(vcx);
+        assert!(vcx.debug_bounds("team-member-cy").is_some(), "control: the roster draws");
+        // The sidebar's footer draws the name once (before, it was the only one); the person's row is the second.
+        assert_eq!(w.iter().filter(|x| *x == "Jordan Lee").count(), 2, "{w:?}");
+        assert!(w.iter().any(|x| x == "You"), "{w:?}");
+        assert!(w.iter().all(|x| x != ME), "the store's id is no name: {w:?}");
+        for gone in ["team-role", "team-projects", "team-repos"] {
+            assert!(vcx.debug_bounds(gone).is_none(), "{gone} is gone");
+        }
+    }
+
+    /// Personal is never shared: one sentence and New workspace, with no Invite of any kind and no roster to manage.
+    #[gpui::test]
+    fn personal_says_it_is_only_yours_and_offers_a_new_workspace(cx: &mut TestAppContext) {
+        let (mine, _) = two(cx);
+        let personal = cx.update(|cx| nova_data::api(cx).unwrap()).store.lock().unwrap().personal_workspace().unwrap();
+        let vcx = open(format!("team/{personal}"), cx);
+        assert!(words(vcx).iter().any(|x| x == PERSONAL), "the sentence draws");
+        assert!(vcx.debug_bounds("team-new-workspace").is_some(), "New workspace");
+        assert!(vcx.debug_bounds("team-invite-field").is_none() && vcx.debug_bounds("team-invite-go").is_none(), "no Invite on Personal");
+        assert!(vcx.debug_bounds("team-members").is_none(), "nobody to manage");
+        let vcx = open(format!("team/{mine}"), cx);
+        assert!(vcx.debug_bounds("team-invite-field").is_some(), "control: a workspace of one's own has Invite");
+        assert!(vcx.debug_bounds("team-new-workspace").is_none());
+    }
+
+    /// The agents a member shares are Pilots, the app's word for them: "teammates" read as more people.
+    #[test]
+    fn shared_agents_are_counted_as_pilots() {
+        assert_eq!(shared_words(0), None);
+        assert_eq!(shared_words(1).as_deref(), Some("1 Pilot shared"));
+        assert_eq!(shared_words(2).as_deref(), Some("2 Pilots shared"));
     }
 
     /// On a computer that joined: where it is hosted and Leave, and no Invite of any kind.

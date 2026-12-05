@@ -752,12 +752,11 @@ fn a_short_store_path_keeps_its_socket_in_the_store() {
 }
 
 /// 1162: the short socket is never where an agent sandbox can write. The writable roots come from the sandboxes the
-/// code runs Codex in, for every approval mode: workspace-write grants the run's folder plus `$TMPDIR` and `/tmp`
-/// (Codex's defaults; Sequence sets no extra `writable_roots`), read-only grants nothing. Skip turns the sandbox off,
-/// which the person chose, so nothing there holds the socket or anything else.
+/// code runs Codex in, for every kind of run: workspace-write (a friend's) grants the run's folder plus `$TMPDIR` and
+/// `/tmp` (Codex's defaults; Sequence sets no extra `writable_roots`), read-only grants nothing. Full auto turns the
+/// sandbox off, so nothing there holds the socket or anything else.
 #[test]
 fn the_short_approvals_socket_is_never_where_an_agent_sandbox_writes() {
-    use sequence_core::approval::Mode;
     let home = std::path::PathBuf::from(format!("/Users/{}", "a-long-user-name-".repeat(3)));
     let paths = super::Paths { store: home.join("Library/Application Support/app.sequence.next"), data: home.join(".sequence"), home: home.clone(), tauri_id: None };
     assert!(paths.store.join("approvals.sock").as_os_str().len() >= 104, "the store path is long enough to matter");
@@ -765,19 +764,19 @@ fn the_short_approvals_socket_is_never_where_an_agent_sandbox_writes() {
     assert!(sock.as_os_str().len() < 104, "{} fits sun_path", sock.display());
     let project = home.join("code/project");
     let tmp = |p: &str| std::fs::canonicalize(p).unwrap_or_else(|_| p.into());
-    let modes = [Mode::Ask, Mode::Edits, Mode::Auto, Mode::Skip].map(|m| match m {
-        Mode::Ask | Mode::Edits | Mode::Auto | Mode::Skip => m, // a new mode fails to compile here until it is judged
-    });
     let mut checked = 0;
-    for (mode, ro) in modes.iter().flat_map(|m| [(*m, false), (*m, true)]) {
-        let roots: Vec<std::path::PathBuf> = match seq_providers::codex::policy_for_with(mode, ro).1 {
+    // Every kind of run: the person's own (full auto), a friend's (`asks`), and each of them only reading.
+    for (asks, ro) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut spec = seq_providers::SessionSpec::new("codex", seq_providers::AccountEnv::default());
+        (spec.asks, spec.codes_elsewhere) = (asks, ro);
+        let roots: Vec<std::path::PathBuf> = match seq_providers::codex::policy_for(&spec).1 {
             "workspace-write" => vec![project.clone(), std::env::temp_dir(), tmp(&std::env::temp_dir().to_string_lossy()), "/tmp".into(), tmp("/tmp")],
             "read-only" => vec![],
             "danger-full-access" => continue,
-            other => panic!("{mode:?}: sandbox {other} has no known writable roots"),
+            other => panic!("asks {asks}: sandbox {other} has no known writable roots"),
         };
         for r in &roots {
-            assert!(!sock.starts_with(r) && !tmp(&sock.to_string_lossy()).starts_with(r), "{mode:?}/{ro}: {} is under writable {}", sock.display(), r.display());
+            assert!(!sock.starts_with(r) && !tmp(&sock.to_string_lossy()).starts_with(r), "asks {asks}/{ro}: {} is under writable {}", sock.display(), r.display());
             checked += 1;
         }
     }

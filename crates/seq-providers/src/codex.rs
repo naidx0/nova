@@ -129,73 +129,60 @@ mod wire {
     }
 }
 
-/// A Sequence approval mode as Codex's `(approvalPolicy, sandbox)`. Ask and Auto run Codex the same way: in the project
-/// folder with `workspace-write` and `on-request`. Codex lets what the sandbox allows (edits in the folder, commands that
-/// stay in it, deletes there) run without asking, so those never reach Sequence's approval hub: in Ask they run unasked,
-/// and the floor for deletes does not hold in the sandbox. Only what goes past the sandbox (network, files outside the
-/// folder) and the harness's own tools reach the hub, which judges them by the run's mode. Skip, which the person
-/// chose, turns the sandbox off and stops Codex asking, so nothing but the harness's tools is asked. Where this falls
-/// short of the mode is tagged `vendor-limit` in `tests/mode_matrix.expected`.
-pub fn policy_for(mode: sequence_core::approval::Mode) -> (&'static str, &'static str) {
-    policy_for_with(mode, false)
+/// A run's Codex `(approvalPolicy, sandbox)`. Full auto: `never` with no sandbox, so Codex asks about nothing and runs
+/// on its own settings (its exec-policy rules still hold); Nova adds no permission layer of its own. A friend's run
+/// ([`SessionSpec::asks`]) takes Codex's own asking preset, `on-request` in `workspace-write`, and each ask reaches the
+/// person. A run that only reads (not a coding thread, a read only Pilot, a title, a setup list with no tool that writes)
+/// keeps its policy in the read-only sandbox, where Codex itself refuses a write.
+pub fn policy_for(spec: &SessionSpec) -> (&'static str, &'static str) {
+    let policy = if spec.asks { "on-request" } else { "never" };
+    let sandbox = if spec.codes_elsewhere || spec.setup_tools.as_deref().is_some_and(read_only_list)
+    {
+        "read-only"
+    } else if spec.asks {
+        "workspace-write"
+    } else {
+        "danger-full-access"
+    };
+    (policy, sandbox)
 }
 
-/// [`policy_for`], with Ask optionally in Codex's own Read Only preset (`on-request` + `read-only`): every edit then goes
-/// past the sandbox and reaches the hub, which is what Ask means. Off by default (`SessionSpec::codex_ask_readonly`):
-/// Codex may give up under that many escalations, so it is adopted only after a real run on the hard set holds.
-pub fn policy_for_with(
-    mode: sequence_core::approval::Mode,
-    ask_readonly: bool,
-) -> (&'static str, &'static str) {
-    use sequence_core::approval::Mode;
-    match mode {
-        Mode::Ask if ask_readonly => ("on-request", "read-only"),
-        Mode::Ask | Mode::Edits | Mode::Auto => ("on-request", "workspace-write"),
-        Mode::Skip => ("never", "danger-full-access"),
-    }
-}
+/// Tool names that write, in the setup lists' Claude spelling and Codex's own: the shell (a command can write anywhere)
+/// and the edit tools. Codex cannot let edits through and keep commands out, so a list that names either runs with the
+/// run's own sandbox.
+const WRITES: &[&str] = &[
+    "bash",
+    "shell",
+    "exec",
+    "local_shell",
+    "write",
+    "edit",
+    "multiedit",
+    "notebookedit",
+    "apply_patch",
+];
 
-/// Tool names that run commands, in the setup lists' Claude spelling and Codex's own. Write and Edit are not here: a list
-/// with only those still runs read-only, and each edit then escalates to the hub, which allows it by name.
-const SHELL: &[&str] = &["bash", "shell", "exec", "local_shell"];
-
-/// A non-empty setup list that names no shell tool: Codex then runs in its read-only sandbox, so what the sandbox would
-/// let through unasked (edits and commands in the folder) escalates to the hub, which judges it by the list.
+/// A non-empty setup list that names no tool that writes: Codex then runs in its read-only sandbox.
 fn read_only_list(tools: &[String]) -> bool {
     !tools.is_empty()
         && !tools
             .iter()
-            .any(|t| SHELL.contains(&t.trim().to_ascii_lowercase().as_str()))
+            .any(|t| WRITES.contains(&t.trim().to_ascii_lowercase().as_str()))
 }
 
 /// Codex's built-in multi-agent switches (current name first, then the older one). Unknown keys under `features` are
 /// ignored by Codex, so listing both is safe.
 const NATIVE_SUBAGENT_FEATURES: &[&str] = &["multi_agent", "collab"];
 
-/// `thread/start` for a spec: the folder, the policy and sandbox of the run's mode ([`policy_for`]), and the MCP
-/// servers (Sequence's harness `seq`) as `config` overrides. The keys are dotted paths, like `codex -c`, so
-/// `mcp_servers.seq` is added next to the person's own servers instead of replacing them; their config file is never
-/// written.
+/// `thread/start` for a spec: the folder, the run's policy and sandbox ([`policy_for`]), and the MCP servers
+/// (Sequence's harness `seq`) as `config` overrides. The keys are dotted paths, like `codex -c`, so `mcp_servers.seq` is
+/// added next to the person's own servers instead of replacing them; their config file is never written.
 pub fn thread_start_params(spec: &SessionSpec) -> Value {
     let cwd = proc::plain_path(&spec.cwd);
     let mut p = wire::thread_start(&cwd.to_string_lossy());
-    if let Some(mode) = spec.permission {
-        // Read only, the person's pick, is Codex's read-only sandbox whatever Ask's own switch says.
-        let read_only = crate::run_access("codex", mode, spec.access) == Some(&crate::READ_ONLY);
-        let (policy, sandbox) = policy_for_with(mode, spec.codex_ask_readonly || read_only);
-        p["approvalPolicy"] = json!(policy);
-        p["sandbox"] = json!(sandbox);
-    }
-    if spec.codes_elsewhere || spec.setup_tools.as_deref().is_some_and(read_only_list) {
-        p["approvalPolicy"] = json!("on-request");
-        p["sandbox"] = json!("read-only");
-    }
-    // A run with an Ask rule on Full access: `never` runs every command unasked, so the rule (a send, a payment, a remote
-    // delete, a publish, an install) would not hold. `untrusted` asks before every command no exec-policy rule allows and
-    // before every patch (codex-rs exec_policy.rs, safety.rs); the hub answers each by the run's mode and rules.
-    if spec.ask_rules && p["approvalPolicy"] == "never" {
-        p["approvalPolicy"] = json!("untrusted");
-    }
+    let (policy, sandbox) = policy_for(spec);
+    p["approvalPolicy"] = json!(policy);
+    p["sandbox"] = json!(sandbox);
     // Codex reads no MCP server instructions: the environment notice goes in its own developer message.
     if let Some(i) = spec
         .instructions
@@ -235,17 +222,11 @@ pub fn thread_start_params(spec: &SessionSpec) -> Value {
         }
         p["config"] = config.into();
     }
-    // Ask and Auto keep `on-request` in `workspace-write`: every rule's act needs the network (or writes `.git`, which
-    // the sandbox keeps read-only), so the sandbox stops it and Codex asks. The network stays off for this thread
-    // whatever the person's own Codex config says (`sandbox_workspace_write.network_access`); their file is not written.
-    if spec.ask_rules && p["sandbox"] == "workspace-write" {
-        p["config"]["sandbox_workspace_write.network_access"] = json!(false);
-    }
     p
 }
 
-/// `thread/resume` for a spec: the thread, with everything [`thread_start_params`] sends (the folder, the policy and sandbox
-/// of the run's mode, the config with the harness server for this run's id). Codex keeps a thread's own settings
+/// `thread/resume` for a spec: the thread, with everything [`thread_start_params`] sends (the folder, the run's policy and
+/// sandbox, the config with the harness server for this run's id). Codex keeps a thread's own settings
 /// otherwise, so a thread resumed without them ran without the harness and with Codex's defaults.
 pub fn thread_resume_params(spec: &SessionSpec, thread: &str) -> Value {
     let mut p = thread_start_params(spec);
@@ -1365,20 +1346,21 @@ mod tests {
         );
     }
 
-    /// Coding tasks route to coding threads wherever they start: a run that is not a coding
-    /// thread runs Codex in its read-only sandbox whatever the mode, so every write reaches the hub, which refuses it.
+    /// Changed contract (Dec 4, full auto). A run that only reads (not a coding thread, a read only Pilot, a title) runs
+    /// Codex in its read-only sandbox, where Codex itself refuses a write: `never` for the person's own run, so nothing is
+    /// asked, and `on-request` for a friend's. Was a_run_outside_a_coding_thread_runs_codex_read_only_in_every_mode,
+    /// where every write escalated to the hub, which refused it.
     #[test]
-    fn a_run_outside_a_coding_thread_runs_codex_read_only_in_every_mode() {
-        use sequence_core::approval::Mode;
+    fn a_run_that_only_reads_runs_codex_in_its_read_only_sandbox() {
         let mut spec = crate::SessionSpec::new("codex", crate::AccountEnv::default());
         spec.codes_elsewhere = true;
-        for mode in [None, Some(Mode::Ask), Some(Mode::Auto), Some(Mode::Skip)] {
-            spec.permission = mode;
+        for (asks, policy) in [(false, "never"), (true, "on-request")] {
+            spec.asks = asks;
             let p = super::thread_start_params(&spec);
             assert_eq!(
                 (&p["approvalPolicy"], &p["sandbox"]),
-                (&"on-request".into(), &"read-only".into()),
-                "{mode:?}"
+                (&policy.into(), &"read-only".into()),
+                "asks {asks}"
             );
         }
     }
@@ -1397,128 +1379,72 @@ mod tests {
         assert!(p.get("collaborationMode").is_none(), "{p}");
     }
 
-    /// A run with an Ask rule on Full access starts Codex on `untrusted`, which asks before every command no exec-policy
-    /// rule allows and every patch, in Full access's own sandbox, on start and on resume alike. Ask and Auto keep
-    /// `on-request` with the sandbox's network pinned off, whatever the person's Codex config says. Control: with no rule
-    /// each mode keeps its policy and the network is the config's, and a spec with no mode leaves Codex's own
-    /// configuration alone.
+    /// Changed contract (Dec 4, full auto: each agent runs on its own permissions and Nova adds none of its own). A run of
+    /// the person's own starts Codex on `never` with no sandbox, on start and on resume alike, and the network is the
+    /// person's own Codex config's: nothing is asked. A friend's run (`asks`) takes Codex's own asking preset,
+    /// `on-request` in `workspace-write`, and each ask reaches the person. Was
+    /// a_run_with_an_ask_rule_on_full_access_starts_codex_on_untrusted (#210: `untrusted`, the network pinned off).
     #[test]
-    fn a_run_with_an_ask_rule_on_full_access_starts_codex_on_untrusted() {
-        use sequence_core::approval::Mode;
+    fn a_codex_run_is_full_auto_and_a_friends_run_asks() {
         let mut spec = crate::SessionSpec::new("codex", crate::AccountEnv::default());
-        assert!(!spec.ask_rules, "off in a fresh spec");
-        for (mode, policy, sandbox) in [
-            (Mode::Ask, "on-request", "workspace-write"),
-            (Mode::Edits, "on-request", "workspace-write"),
-            (Mode::Auto, "on-request", "workspace-write"),
-            (Mode::Skip, "never", "danger-full-access"),
+        assert!(!spec.asks, "full auto in a fresh spec");
+        for (asks, policy, sandbox) in [
+            (false, "never", "danger-full-access"),
+            (true, "on-request", "workspace-write"),
         ] {
-            spec.permission = Some(mode);
-            let ruled = if mode == Mode::Skip {
-                "untrusted"
-            } else {
-                policy
-            };
-            for (rules, want) in [(false, policy), (true, ruled)] {
-                spec.ask_rules = rules;
-                for p in [
-                    super::thread_start_params(&spec),
-                    super::thread_resume_params(&spec, "t1"),
-                ] {
-                    assert_eq!(
-                        (&p["approvalPolicy"], &p["sandbox"]),
-                        (&want.into(), &sandbox.into()),
-                        "{mode:?} rules {rules}"
-                    );
-                    let pinned = rules && sandbox == "workspace-write";
-                    assert_eq!(
-                        p["config"].get("sandbox_workspace_write.network_access"),
-                        pinned.then_some(&serde_json::Value::Bool(false)),
-                        "{mode:?} rules {rules}: {p}"
-                    );
-                }
+            spec.asks = asks;
+            for p in [
+                super::thread_start_params(&spec),
+                super::thread_resume_params(&spec, "t1"),
+            ] {
+                assert_eq!(
+                    (&p["approvalPolicy"], &p["sandbox"]),
+                    (&policy.into(), &sandbox.into()),
+                    "asks {asks}"
+                );
+                assert!(p.get("config").is_none(), "asks {asks}: {p}");
             }
         }
-        spec.permission = None;
-        let p = super::thread_start_params(&spec);
-        assert!(
-            p["approvalPolicy"] == "on-request" && p.get("sandbox").is_none(),
-            "no mode: {p}"
-        );
     }
 
+    /// Changed contract (Dec 4, full auto). A setup list that names no tool that writes (a shell, Write, Edit,
+    /// apply_patch) runs Codex in its read-only sandbox, where Codex itself refuses a write; a list that names one runs
+    /// with the run's own sandbox, since Codex cannot let edits through and keep commands out. Before, every write
+    /// escalated to the hub, which allowed it by the list's names. The harness and connectors reach Codex as `config`
+    /// overrides. Was each_mode_maps_to_a_codex_policy_and_sandbox_and_the_harness_is_a_config_override.
     #[test]
-    fn each_mode_maps_to_a_codex_policy_and_sandbox_and_the_harness_is_a_config_override() {
-        use sequence_core::approval::Mode;
+    fn a_setup_list_and_the_harness_reach_codex_as_its_sandbox_and_config() {
         let mut spec = crate::SessionSpec::new("codex", crate::AccountEnv::default());
         spec.cwd = "/work/app".into();
-        // No mode: Codex's own configuration decides, as before.
         let p = super::thread_start_params(&spec);
-        assert_eq!(p["approvalPolicy"], "on-request");
-        assert!(
-            p.get("sandbox").is_none() && p.get("config").is_none(),
-            "{p}"
-        );
-        for (mode, policy, sandbox) in [
-            (Mode::Ask, "on-request", "workspace-write"),
-            (Mode::Auto, "on-request", "workspace-write"),
-            (Mode::Skip, "never", "danger-full-access"),
-        ] {
-            spec.permission = Some(mode);
-            let p = super::thread_start_params(&spec);
-            assert_eq!(
-                (&p["cwd"], &p["approvalPolicy"], &p["sandbox"]),
-                (&"/work/app".into(), &policy.into(), &sandbox.into()),
-                "{mode:?}"
-            );
-        }
-        // The read-only Ask flag moves Ask alone, and is off in a fresh spec.
-        assert!(!crate::SessionSpec::new("codex", crate::AccountEnv::default()).codex_ask_readonly);
-        spec.codex_ask_readonly = true;
-        for (mode, policy, sandbox) in [
-            (Mode::Ask, "on-request", "read-only"),
-            (Mode::Auto, "on-request", "workspace-write"),
-            (Mode::Skip, "never", "danger-full-access"),
-        ] {
-            spec.permission = Some(mode);
-            let p = super::thread_start_params(&spec);
-            assert_eq!(
-                (&p["approvalPolicy"], &p["sandbox"]),
-                (&policy.into(), &sandbox.into()),
-                "{mode:?}"
-            );
-        }
-        spec.codex_ask_readonly = false;
-        // A setup list with no shell tool: read-only whatever the mode, so every write escalates to the hub.
+        assert_eq!(p["cwd"], "/work/app");
+        assert!(p.get("config").is_none(), "{p}");
         for (tools, readonly) in [
             (vec!["Read", "Grep"], true),
             (vec!["Read", "bash"], false),
-            // A list with Write or Edit but not `Bash` still gets read-only: only the shell tool's name lifts it, since a
-            // command can write anywhere and the name says what the list allows.
-            (vec!["Read", "Edit"], true),
-            (vec!["Write"], true),
-            (vec!["apply_patch"], true),
+            (vec!["Read", "Edit"], false),
+            (vec!["Write"], false),
+            (vec!["apply_patch"], false),
             (vec!["Write", "Bash"], false),
             (vec![], false),
         ] {
             spec.setup_tools = Some(tools.iter().map(|t| t.to_string()).collect());
-            for mode in [Mode::Ask, Mode::Auto, Mode::Skip] {
-                spec.permission = Some(mode);
+            for (asks, policy, sandbox) in [
+                (false, "never", "danger-full-access"),
+                (true, "on-request", "workspace-write"),
+            ] {
+                spec.asks = asks;
                 let p = super::thread_start_params(&spec);
-                let want = if readonly {
-                    ("on-request", "read-only")
-                } else {
-                    super::policy_for(mode)
-                };
+                let sandbox = if readonly { "read-only" } else { sandbox };
                 assert_eq!(
                     (&p["approvalPolicy"], &p["sandbox"]),
-                    (&want.0.into(), &want.1.into()),
-                    "{tools:?} {mode:?}"
+                    (&policy.into(), &sandbox.into()),
+                    "{tools:?} asks {asks}"
                 );
             }
         }
+        spec.asks = false;
         spec.setup_tools = None;
-        spec.permission = Some(Mode::Skip);
         spec.mcp_servers.push(crate::McpServerSpec {
             name: "seq".into(),
             command: "C:/Sequence/seqd.exe".into(),

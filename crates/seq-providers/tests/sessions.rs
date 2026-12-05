@@ -2087,7 +2087,6 @@ async fn canonicalized_cwd_resumes_claude_after_restart_and_keeps_working_dir_fo
     ));
     let mut cspec = SessionSpec::new(bin("fake-codex"), cacct);
     cspec.cwd = ccanon;
-    cspec.permission = Some(sequence_core::approval::Mode::Auto);
     let mut cs = codex::CodexSession::start(cspec).await.unwrap();
     cs.prompt("save notes").await.unwrap();
     until(&mut cs, is_done).await;

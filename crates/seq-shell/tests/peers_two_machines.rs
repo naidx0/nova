@@ -207,7 +207,8 @@ fn run_on_fake_claude(
         spec.args = p.args(m, plan.effort.as_deref());
     }
     spec.cwd = plan.folder.clone();
-    spec.permission = Some(plan.mode);
+    // A peer's prompt is a friend's run: its agent keeps its own asking mode, and each ask waits for this machine's person.
+    spec.asks = true;
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -595,6 +596,8 @@ fn two_machines_friend_chat_prompt_stream_team_access_and_restart_with_no_intern
         args.windows(2).any(|p| p == ["--effort", "high"]),
         "{args:?}"
     );
+    // A friend's run starts Claude Code in its own asking mode, not full auto.
+    assert!(!args.contains(&"--permission-mode"), "{args:?}");
     assert!(evs.iter().any(|e| matches!(e, AgentEvent::Text { delta } if delta.contains("please check the zebra parser"))));
     // The run streams to Bo (batched and sealed), then its answer lands in the chat.
     w.until("the stream and the answer reach Bo", |w| {

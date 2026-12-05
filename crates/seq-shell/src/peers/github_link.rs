@@ -468,16 +468,48 @@ fn direct(m: &Machine, key: &str) -> bool {
 /// from and what that took out ([`RemovalLine::adds`]).
 const REMOVALS: &str = "account_removals";
 
+/// What this computer keeps under `key`, empty while nothing is. One that does not read (a newer version's, or damaged)
+/// is set aside under `<key>.unread`, kept and never deleted, the store's error says so once, and the step goes on from
+/// empty. An error only when even that fails (one is set aside there already): the caller then writes nothing.
+pub(crate) fn kept<T: serde::de::DeserializeOwned + Default>(m: &mut Machine, key: &str) -> R<T> {
+    let why = match m.db.get(key) {
+        Ok(v) => return Ok(v.unwrap_or_default()),
+        Err(why) => why,
+    };
+    match m.db.write(|t| t.set_aside(key)) {
+        Ok(()) => {
+            m.note_error(format!("{why}; it is kept as {key}.unread"));
+            Ok(T::default())
+        }
+        Err(_) => {
+            m.note_error(why.clone());
+            Err(why)
+        }
+    }
+}
+
+/// The removals this computer keeps. One list that does not read stops every step that weighs removals: reading it as
+/// empty would forget a removed computer.
+fn removals(m: &mut Machine) -> R<Vec<Written>> {
+    let got = m.db.get(REMOVALS);
+    if let Err(why) = &got {
+        m.note_error(why.clone());
+    }
+    Ok(got?.unwrap_or_default())
+}
+
 /// The person linked these keys (hex) here again: the removals of them this computer kept are over, so one made again,
 /// even before the next read of the list, is a new line whatever the clock or the circle says.
 pub(crate) fn forget_removals(m: &mut Machine, keys: &[KeyId]) {
-    let was: Vec<Written> = m.db.get(REMOVALS).ok().flatten().unwrap_or_default();
-    let kept: Vec<Written> = (was.iter())
+    let Ok(was) = removals(m) else {
+        return;
+    };
+    let left: Vec<Written> = (was.iter())
         .filter(|w| !keys.iter().any(|k| k.to_hex() == w.0))
         .cloned()
         .collect();
-    if kept != was {
-        let _ = m.save(REMOVALS, &kept);
+    if left != was {
+        let _ = m.save(REMOVALS, &left);
     }
 }
 
@@ -493,7 +525,9 @@ pub(crate) fn note_heard(m: &mut Machine, by: KeyId, took: Vec<String>) {
     if took.is_empty() || took.len() > MAX_ADDS {
         return;
     }
-    let mut heard: Vec<(String, Vec<String>)> = m.db.get(HEARD).ok().flatten().unwrap_or_default();
+    let Ok(mut heard) = kept::<Vec<(String, Vec<String>)>>(m, HEARD) else {
+        return;
+    };
     let it = (by.to_hex(), took);
     if !heard.contains(&it) {
         heard.push(it);
@@ -536,7 +570,7 @@ pub(crate) fn end_ask(m: &mut Machine, newer: impl Fn(&str, &str) -> bool, now: 
     if m.rejoin() != Some(Rejoin::Asked) {
         return Ok(());
     }
-    let ask: Option<(String, String, i64)> = m.db.get(ASKED).ok().flatten();
+    let ask: Option<(String, String, i64)> = kept(m, ASKED)?;
     let yes = m.device_list().confirm;
     let over = ask.is_none_or(|(from, code, at)| {
         let life = now - at >= seq_peer::codes::DEVICE_TTL_MS;
@@ -568,12 +602,16 @@ fn refused_here(m: &Machine, code: &str) -> bool {
 /// anything, which ends that state): a removed computer's yes answers nothing, then or once it is back in.
 pub(crate) fn note_yes(m: &mut Machine, key: KeyId) {
     let adds = (m.social.circle()).map_or(vec![], |c| c.adds_of(&key));
-    let listed: Vec<Stamp> = m.db.get(LISTED).ok().flatten().unwrap_or_default();
+    let Ok(listed) = kept::<Vec<Stamp>>(m, LISTED) else {
+        return;
+    };
     let read: Vec<Stamp> = listed.into_iter().filter(|s| s.0 == key.to_hex()).collect();
     if adds.is_empty() && read.is_empty() {
         return;
     }
-    let mut keys: Vec<Yes> = m.db.get(YES).ok().flatten().unwrap_or_default();
+    let Ok(mut keys) = kept::<Vec<Yes>>(m, YES) else {
+        return;
+    };
     keys.retain(|(x, ..)| *x != key.to_hex());
     keys.push((key.to_hex(), adds, read));
     let over = keys.len().saturating_sub(MAX_REMOVALS);
@@ -613,12 +651,13 @@ type Written = (String, i64, Option<String>, Vec<String>);
 fn keep_removals(m: &mut Machine, board: &mut Board, now: i64) -> R<bool> {
     let mut changed = false;
     let me = m.key().to_hex();
-    let circle = m.social.circle();
     // Out, it answers nothing and writes no removal: its own word counts again once a yes lets it back in.
     if m.rejoin().is_some() || (board.removed.iter()).any(|r| r.key == me && !r.yes) {
         return Ok(false);
     }
-    let yes: Vec<Yes> = m.db.get(YES).ok().flatten().unwrap_or_default();
+    let yes: Vec<Yes> = kept(m, YES)?;
+    let was = removals(m)?;
+    let circle = m.social.circle();
     for r in board.removed.iter_mut().filter(|r| !r.yes) {
         if answers(circle, &yes, r) {
             r.yes = true;
@@ -626,7 +665,6 @@ fn keep_removals(m: &mut Machine, board: &mut Board, now: i64) -> R<bool> {
         }
     }
     let held: Vec<String> = m.removed_keys().iter().map(|k| k.to_hex()).collect();
-    let was: Vec<Written> = m.db.get(REMOVALS).ok().flatten().unwrap_or_default();
     let id = circle.map(|c| c.id().to_string());
     let taken = |k: &str| {
         let adds =
@@ -695,12 +733,13 @@ const JOINED: &str = "account_joined";
 /// read the notice that says so ([`Machine::acknowledge_by_account`]).
 pub(crate) const ACCOUNT_START: &str = "account_start";
 
-/// Whether this computer's launch started it linking by the account and the person has not read that notice yet.
-pub fn account_start_unread(m: &Machine) -> bool {
-    m.db.get::<bool>(ACCOUNT_START)
-        .ok()
-        .flatten()
-        .unwrap_or(false)
+/// Whether this computer's launch started it linking by the account and the person has not read that notice yet. One
+/// kept that does not read is set aside and the notice is said once more, until the person reads it.
+pub fn account_start_unread(m: &mut Machine) -> bool {
+    if m.db.get::<bool>(ACCOUNT_START).is_err() && kept::<bool>(m, ACCOUNT_START).is_ok() {
+        let _ = m.save(ACCOUNT_START, &true);
+    }
+    (m.db.get::<bool>(ACCOUNT_START)).map_or(true, |v| v.unwrap_or(false))
 }
 
 /// A computer that joined the person's devices, not yet told: the app says so once, with Remove.
@@ -713,25 +752,28 @@ pub struct Joined {
     pub account: bool,
 }
 
-fn untold(m: &Machine) -> Vec<KeyId> {
-    m.db.get(JOINED).ok().flatten().unwrap_or_default()
+fn untold(m: &mut Machine) -> R<Vec<KeyId>> {
+    kept(m, JOINED)
 }
 
 /// A computer removed before its person was told is not kept: it may link again later by a typed code.
-fn prune_joined(m: &mut Machine) {
-    let keys = untold(m);
+fn prune_joined(m: &mut Machine) -> R<()> {
+    let keys = untold(m)?;
     let kept: Vec<KeyId> = (keys.iter().copied())
         .filter(|k| m.is_linked(&k.to_hex()))
         .collect();
     if kept.len() != keys.len() {
         let _ = m.save(JOINED, &kept);
     }
+    Ok(())
 }
 
 /// `key` joined: the account linked it here, or another computer added it to the circle. Kept until the person is
 /// told.
 pub(crate) fn note_joined(m: &mut Machine, key: KeyId) {
-    let mut keys = untold(m);
+    let Ok(mut keys) = untold(m) else {
+        return;
+    };
     if !keys.contains(&key) {
         keys.push(key);
         let _ = m.save(JOINED, &keys);
@@ -752,7 +794,9 @@ pub fn joined_words(name: &str, account: bool) -> String {
 /// The computers that joined that the person has not been told of, while they stay linked.
 pub fn joined(m: &Machine) -> Vec<Joined> {
     let rows = m.device_list().devices;
-    (untold(m).iter())
+    // Read only to tell the person: the linker's next step sets aside one that does not read.
+    let keys: R<Option<Vec<KeyId>>> = m.db.get(JOINED);
+    (keys.unwrap_or_default().unwrap_or_default().iter())
         .filter_map(|k| rows.iter().find(|d| !d.this && d.key == k.to_hex()))
         .map(|d| Joined {
             key: d.key.clone(),
@@ -764,7 +808,7 @@ pub fn joined(m: &Machine) -> Vec<Joined> {
 
 /// The person was told that `key` joined: it is not said again.
 pub fn joined_seen(m: &mut Machine, key: &str) -> R<()> {
-    let mut keys = untold(m);
+    let mut keys = untold(m)?;
     keys.retain(|k| k.to_hex() != key);
     m.save(JOINED, &keys)
 }
@@ -829,10 +873,10 @@ impl Linker {
     /// takes none and leaves no code, and [`Looper::pass`] does not write it: another computer's line, or a removal, may
     /// have changed since it was read.
     fn step_read(&mut self, m: &mut Machine, board: &mut Board, fresh: bool, now: i64) -> R<bool> {
-        prune_joined(m);
+        prune_joined(m)?;
         if fresh {
             let listed: Vec<Stamp> = board.removed.iter().map(stamp).collect();
-            if m.db.get::<Vec<Stamp>>(LISTED).ok().flatten() != Some(listed.clone()) {
+            if kept::<Option<Vec<Stamp>>>(m, LISTED)? != Some(listed.clone()) {
                 m.save(LISTED, &listed)?;
             }
         }
@@ -845,7 +889,7 @@ impl Linker {
         // took out the entries that make it a member, or it is behind them: a yes added it again since. No clock is
         // weighed: the times are two computers'.
         type Seen = (String, i64, Vec<String>);
-        let mut seen: Vec<Seen> = m.db.get(SEEN_OUT).ok().flatten().unwrap_or_default();
+        let mut seen: Vec<Seen> = kept(m, SEEN_OUT)?;
         let saw = |r: &RemovalLine| (r.by.clone(), r.at, r.adds.clone());
         let own: Vec<RemovalLine> = (board.removed.iter())
             .filter(|r| r.key == me_hex)
@@ -858,10 +902,9 @@ impl Linker {
             let new = own.iter().map(saw).filter(|x| out && !seen.contains(x));
             (new.collect(), None)
         } else {
+            let heard: Vec<(String, Vec<String>)> = kept(m, HEARD)?;
             let circle = m.social.circle();
             let counts = circle.map_or(vec![], |c| c.adds_of(&me));
-            let heard: Vec<(String, Vec<String>)> =
-                m.db.get(HEARD).ok().flatten().unwrap_or_default();
             let behind = |r: &RemovalLine| {
                 let ours = circle.is_some_and(|c| r.adds.iter().any(|h| c.holds(h)));
                 let since = !counts.is_empty() && !r.adds.iter().any(|h| counts.contains(h));
@@ -911,7 +954,7 @@ impl Linker {
         let out = |m: &Machine, k: &KeyId| removed(m, k) || listed_out.contains(&k.to_hex());
         // "Friends can find me by my GitHub name" is the person's: the newer choice wins on every computer (a tie
         // goes to off).
-        let here = m.github_findable();
+        let here = m.github_findable()?;
         match board.findable {
             Some(f) if f == here => {}
             Some(f) if (f.at, !f.on) > (here.at, !here.on) => m.set_github_findable(f)?,
@@ -1487,6 +1530,120 @@ mod tests {
         let program = std::path::Path::new(c.get_program());
         assert!(program.is_absolute(), "{program:?}");
         assert_eq!(program, system);
+    }
+
+    /// Account state saved by a version this one cannot read, one key at a time. A list is set aside under
+    /// `<key>.unread` (the planted bytes kept), the status says so, and linking goes on from empty. The removal list is
+    /// the exception: the step that weighs removals stops and nothing is written over it. The control: the same calls on
+    /// a computer whose state reads write and set nothing aside.
+    #[test]
+    fn account_state_that_does_not_read_is_set_aside_and_linking_goes_on_but_removals_stop() {
+        let net = MemNetwork::new();
+        let k = seq_peer::id::Identity::from_seed(&[7; 32]).key();
+        let newer = json!({ "from": "a newer version" });
+        let calls = |m: &mut Machine| {
+            forget_removals(m, &[k]);
+            note_heard(m, k, vec!["e1".into()]);
+            note_yes(m, k);
+            note_joined(m, k);
+            let seen = joined_seen(m, &k.to_hex());
+            let step = Linker::default().step(m, &mut Board::default(), T0);
+            (seen.is_ok(), step.is_ok())
+        };
+        let planted = |keys: &[&str]| {
+            let mut m = machine(&net, "Home");
+            for key in keys {
+                m.db.write(|t| t.put(key, &newer)).unwrap();
+            }
+            m
+        };
+        let aside = |m: &Machine, key: &str| m.db.get::<Value>(&format!("{key}.unread")).unwrap();
+        let said = |m: &Machine, key: &str| {
+            let error = m.peers_status()["last_error"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            error.contains(&format!("{key}.unread"))
+        };
+        for key in [HEARD, YES, LISTED, JOINED, SEEN_OUT] {
+            let mut m = planted(&[key]);
+            assert_eq!(calls(&mut m), (true, true), "{key}: linking goes on");
+            assert_eq!(aside(&m, key), Some(newer.clone()), "{key} kept aside");
+            assert!(m.db.get::<Value>(key).is_ok(), "{key} reads from then on");
+            assert!(said(&m, key), "{key}: the status says so");
+        }
+
+        let mut m = planted(&[ASKED]);
+        m.set_rejoin(Rejoin::Asked).unwrap();
+        end_ask(&mut m, |_, _| false, T0).unwrap();
+        assert_eq!(aside(&m, ASKED), Some(newer.clone()), "an ask kept aside");
+        assert_eq!(
+            m.rejoin(),
+            Some(Rejoin::Out),
+            "out again, where its person can ask again"
+        );
+
+        let mut m = planted(&[ACCOUNT_START]);
+        assert!(account_start_unread(&mut m), "the notice is said");
+        assert_eq!(aside(&m, ACCOUNT_START), Some(newer.clone()));
+        assert!(account_start_unread(&mut m), "until the person reads it");
+        m.save(ACCOUNT_START, &false).unwrap();
+        assert!(!account_start_unread(&mut m), "then not again");
+
+        let mut m = planted(&["github_findable"]);
+        assert_eq!(
+            m.github_findable(),
+            Ok(Findable { on: false, at: 0 }),
+            "never on unread"
+        );
+        assert_eq!(aside(&m, "github_findable"), Some(newer.clone()));
+
+        let mut m = planted(&[REMOVALS]);
+        assert_eq!(
+            calls(&mut m),
+            (true, false),
+            "the step that weighs removals stops"
+        );
+        assert_eq!(
+            m.db.get::<Value>(REMOVALS).unwrap(),
+            Some(newer.clone()),
+            "nothing written over it"
+        );
+        assert_eq!(aside(&m, REMOVALS), None, "nor set aside");
+
+        let mut m = planted(&[HEARD, &format!("{HEARD}.unread")]);
+        assert_eq!(
+            calls(&mut m),
+            (true, false),
+            "one is set aside there already: it stops"
+        );
+        assert_eq!(
+            m.db.get::<Value>(HEARD).unwrap(),
+            Some(newer.clone()),
+            "nothing written over it"
+        );
+
+        let mut good = machine(&net, "Desk");
+        assert_eq!(calls(&mut good), (true, true));
+        for key in [
+            HEARD,
+            YES,
+            LISTED,
+            JOINED,
+            SEEN_OUT,
+            ASKED,
+            ACCOUNT_START,
+            REMOVALS,
+            "github_findable",
+        ] {
+            assert_eq!(aside(&good, key), None, "{key}: nothing set aside");
+        }
+        assert!(
+            good.db.get::<Value>(HEARD).unwrap().is_some(),
+            "what it heard is kept"
+        );
+        assert!(!account_start_unread(&mut good));
+        assert!(good.github_findable().unwrap().on, "on by default");
     }
 
     /// Computers, each with its linker and the token it signed in with (`None`: not signed in), pumped together.
@@ -2067,7 +2224,7 @@ mod tests {
         );
         w.round(&gh, &[]);
         assert!(
-            untold(&w.m[1]).is_empty(),
+            untold(&mut w.m[1]).unwrap().is_empty(),
             "nor kept, should it link again by a typed code"
         );
     }
@@ -4155,7 +4312,7 @@ mod tests {
         );
         w.round(&gh, &[]);
         assert!(
-            w.m[0].github_findable().on && w.m[1].github_findable().on,
+            w.m[0].github_findable().unwrap().on && w.m[1].github_findable().unwrap().on,
             "on by default"
         );
         w.m[0]
@@ -4167,7 +4324,7 @@ mod tests {
         w.round(&gh, &[]);
         w.round(&gh, &[]);
         assert!(
-            !w.m[1].github_findable().on,
+            !w.m[1].github_findable().unwrap().on,
             "off on the other computer too"
         );
         assert_eq!(gh.board_of("octo").findable.map(|f| f.on), Some(false));
@@ -4179,7 +4336,7 @@ mod tests {
             .unwrap();
         w.round(&gh, &[]);
         w.round(&gh, &[]);
-        assert!(w.m[0].github_findable().on, "on again everywhere");
+        assert!(w.m[0].github_findable().unwrap().on, "on again everywhere");
     }
 
     /// A PC and a Mac linked by one account never connected again: the link was made before linked computers

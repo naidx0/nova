@@ -38,7 +38,25 @@ pub fn options(key: &KeyId, s: &PeersSettings) -> IrohOptions {
 impl IrohNet {
     pub fn start(id: &Identity, s: &PeersSettings) -> R<IrohNet> {
         s.check()?;
-        IrohNet::with_options(id, options(&id.key(), s))
+        let o = options(&id.key(), s);
+        // A debug run's relay on this machine: only its root is trusted (seq-peer refuses it for any relay that is not
+        // on loopback), and the endpoint binds loopback alone.
+        #[cfg(all(debug_assertions, feature = "local-relay-ca"))]
+        let o = match super::relay_root::read(
+            std::env::var_os(super::relay_root::VAR).as_deref(),
+            std::env::var_os(seq_vault::DEBUG_PROFILE_VAR).as_deref(),
+        )? {
+            Some(root) => IrohOptions {
+                relay_ca_der: vec![root],
+                bind: Some(std::net::SocketAddr::from((
+                    std::net::Ipv4Addr::LOCALHOST,
+                    0,
+                ))),
+                ..o
+            },
+            None => o,
+        };
+        IrohNet::with_options(id, o)
     }
 
     /// An endpoint with these options (tests: bound to 127.0.0.1, relays off).
