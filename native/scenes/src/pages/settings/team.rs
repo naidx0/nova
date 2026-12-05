@@ -307,6 +307,14 @@ thread_local! {
     static STAGE: std::cell::RefCell<Option<Said>> = const { std::cell::RefCell::new(None) };
     /// Scenes: how the sample workspace is shared.
     static SHARING: std::cell::RefCell<Option<Sharing>> = const { std::cell::RefCell::new(None) };
+    /// Scenes: the member the page shows on their own.
+    static PERSON: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Scenes: the page shows member `id` on their own, as a press of their row leaves it.
+#[cfg(any(test, feature = "catalog"))]
+pub fn stage_person(id: &str) {
+    PERSON.with(|p| *p.borrow_mut() = Some(id.to_string()));
 }
 
 /// Scenes: the sample workspace is shared as `sharing` says.
@@ -598,6 +606,9 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
         Some(Sharing::Here { friends, .. }) => friends,
         _ => &[],
     };
+    if let Some(id) = PERSON.with(|p| p.borrow_mut().take()) {
+        state(cx).person = Some((v.id.clone(), id));
+    }
     // Each member's runs and tokens over Usage's window; a person from the shared chain has no row here.
     let stats = super::metrics::load_for(&v.id, cx).map(|(m, _)| m.members).unwrap_or_default();
     let row_of = |id: &str| stats.iter().find(|r| r.id == id);
