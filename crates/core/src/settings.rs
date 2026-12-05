@@ -571,6 +571,10 @@ mod tests {
                 .unwrap();
         };
         assert_eq!(device_host(&mac), None, "control");
+        assert!(
+            crate::settingstools::ASK_FIRST.contains(&"device_host"),
+            "an agent moves it only with a yes"
+        );
         let (a, b) = ("AB".repeat(32), "cd".repeat(32));
         pc.app_settings_set(None, &json!({ "device_host": a }))
             .unwrap();

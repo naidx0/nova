@@ -117,8 +117,8 @@ Pilot for the other, whichever one showed the code.
 **Remove** on a computer ends its link. Its threads leave your other computers, and theirs leave it, until you link it
 again. SSH links are left alone.
 
-**Host for new links and shares**, in a computer's detail, makes it your host: new links, friend codes, guest links and
-workspace shares are made there, and your other computers say so. Pick one that stays on: the host keeps itself awake
+**Host for new links and shares**, in a computer's detail, makes it your host: new links, friend codes and new workspace
+shares are made there, and your other computers say so. Pick one that stays on: the host keeps itself awake
 while it is needed. Turn the switch on for another computer to move the host.
 
 Signing in to the same GitHub account (**Settings > Profile > GitHub**) links your computers too, with nothing to type.

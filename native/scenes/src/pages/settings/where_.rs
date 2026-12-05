@@ -4325,15 +4325,19 @@ mod tests {
         assert!((left - right).abs() < 2., "centred in the drawn region: {left} left, {right} right");
     }
 
-    /// Every computer's detail but a remote's has the host switch, off with no host; the title says what the host is
-    /// for. Control: none before a computer is pressed.
+    /// Every computer's detail but a remote's has the host switch; the title says what the host is for. Control: none
+    /// before a computer is pressed, and none on a remote.
     #[gpui::test]
     fn a_computer_s_detail_offers_to_make_it_the_host(cx: &mut TestAppContext) {
         cx.update(nova_kit::theme::init);
         let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage("devices/map".into()), Chrome::Mac));
         placed(cx);
         assert!(!drawn(cx, "dev-detail-host"), "control");
-        for node in ["map-node-0", "map-node-1"] {
+        // The sample's second computer is drawn as a remote client: no switch.
+        click(cx, "map-node-1");
+        assert!(drawn(cx, "dev-detail") && !drawn(cx, "dev-detail-host"), "a remote can be the host");
+        click(cx, "map-node-1");
+        for node in ["map-node-0", "map-node-2"] {
             click(cx, node);
             assert!(drawn(cx, "dev-detail-host"), "{node} has no host switch");
             let ((), words) = nova_kit::typeface::words_in(|| {

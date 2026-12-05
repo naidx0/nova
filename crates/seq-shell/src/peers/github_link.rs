@@ -1089,13 +1089,13 @@ impl Linker {
             if asking {
                 continue;
             }
-            // With a host, a computer new to the circle links on the host: the host leaves it the code and no other
-            // computer does. Two that are in the circle already link by the rule.
+            // With a host, a computer new to the circle joins on the host: the host leaves it the code and no other
+            // computer does. Two that are in the circle already link by the rule, the host too.
+            let new = !m.social.device_keys().contains(&key);
             let hosts = asks_again
-                || match m.device_host() {
-                    Some(h) if h == me => true,
-                    Some(h) if h == key || !m.social.device_keys().contains(&key) => false,
-                    _ => (mine.linked, &e.key) > (e.linked, &mine.key),
+                || match m.device_host().filter(|_| new) {
+                    Some(h) => h == me,
+                    None => (mine.linked, &e.key) > (e.linked, &mine.key),
                 };
             let left = (board.invites.iter()).any(|i| {
                 i.from == me_hex

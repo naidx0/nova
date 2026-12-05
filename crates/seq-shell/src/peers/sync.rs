@@ -61,6 +61,8 @@ pub struct Syncer {
     heads_old: bool,
     /// The sync with each computer as the machine was last told it.
     status: Vec<PeerSync>,
+    /// The circle's members as the last pass that dropped or brought back copies read them.
+    circle: Option<Vec<KeyId>>,
 }
 
 impl Syncer {
@@ -96,6 +98,7 @@ impl Syncer {
             device,
             heads_old: true,
             status: vec![],
+            circle: None,
         }
     }
 
@@ -112,7 +115,7 @@ impl Syncer {
         let have = self.chan.as_ref().map(|c| c.0);
         let start = self.eng.is_none();
         let device = self.device.clone();
-        let (fresh, members, first, named) = self.peers.with_quiet(|m| {
+        let (fresh, members, first, named, circle) = self.peers.with_quiet(|m| {
             let fresh = match Some(m.net_gen()) == have {
                 true => None,
                 false => Some(m.sync_channel()?),
@@ -122,7 +125,11 @@ impl Syncer {
                 false => None,
             };
             let named = device.as_deref().is_some_and(|d| m.sync_bind(d));
-            Ok((fresh, m.sync_members(), first, named))
+            let mut circle: Vec<KeyId> = (m.social.circle().into_iter())
+                .flat_map(|c| c.members().map(|x| x.key))
+                .collect();
+            circle.sort();
+            Ok((fresh, m.sync_members(), first, named, circle))
         })?;
         if named {
             // The pump shares the circle with this computer's device id in it.
@@ -147,7 +154,8 @@ impl Syncer {
         let Some((_, t)) = self.chan.as_mut() else {
             return Ok(false);
         };
-        if self.grown.swap(false, SeqCst) {
+        let grew = self.grown.swap(false, SeqCst);
+        if grew {
             eng.nudge();
             self.heads_old = true;
             snapshot_memory(&self.store, id);
@@ -158,11 +166,18 @@ impl Syncer {
             // A copy of another computer's thread keeps that computer's key as the circle names its device.
             s.key_thread_owners(|d| members.device_key(d).map(|k| k.to_hex()))?;
             // A computer out of the circle takes its threads off this one's list, and a computer that left it (no
-            // circle here) shows none of the others'; linking again brings them back.
-            s.drop_thread_owners(|k| KeyId::from_hex(k).is_some_and(|k| members.is_member(&k)))?;
+            // circle here) shows none of the others'; linking again brings them back. Looked at when the circle
+            // moved or copies came, not on every pass.
+            if pumped.applied > 0 || self.circle.as_ref() != Some(&circle) {
+                s.drop_thread_owners(|k| {
+                    KeyId::from_hex(k).is_some_and(|k| members.is_member(&k))
+                })?;
+                self.circle = Some(circle);
+            }
             let old = std::mem::take(&mut self.heads_old) || pumped.applied > 0;
-            // The host is a setting the sync carries: one chosen or moved on another computer counts here at once.
-            let host = (pumped.applied > 0).then(|| {
+            // The host is a setting the sync carries: chosen here (the log grew) or on another computer (ops came),
+            // it counts at once.
+            let host = (grew || pumped.applied > 0).then(|| {
                 sequence_core::settings::device_host(&s).and_then(|k| KeyId::from_hex(&k))
             });
             (pumped, old.then(|| s.mem_heads()).transpose()?, host)

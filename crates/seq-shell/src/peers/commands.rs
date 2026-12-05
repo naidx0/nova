@@ -600,17 +600,24 @@ fn remote_event_is_nonterminal(event: &Value) -> bool {
     !matches!(event["type"].as_str(), Some("done" | "exit"))
 }
 
-/// A Pilot for each linked computer that has none ([`device_teammate`]); a remote link gets none.
+/// The mark that [`device_pilots`] ran on this store.
+const PILOTS_BOTH_WAYS: &str = "devices.pilots_both_ways";
+
+/// Once per store: a Pilot for each computer this one said yes to (its link's `host`), which before Pilots worked both
+/// ways got none ([`device_teammate`]); a remote gets none. Once, so a Pilot the person removes stays removed.
 pub(crate) fn device_pilots(
     s: &sequence_core::store::Store,
     links: &[seq_peer::social::DeviceLink],
 ) {
-    for d in links
-        .iter()
-        .filter(|d| d.kind == seq_peer::social::DeviceKind::Computer)
-    {
+    if s.kv(PILOTS_BOTH_WAYS).ok().flatten().is_some() {
+        return;
+    }
+    let said_yes =
+        (links.iter()).filter(|d| d.host && d.kind == seq_peer::social::DeviceKind::Computer);
+    for d in said_yes {
         let _ = device_teammate(s, &d.key.to_hex(), &d.name);
     }
+    let _ = s.set_kv(PILOTS_BOTH_WAYS, "1");
 }
 
 /// A computer's teammate for a linked computer, on both sides of the link: made once per link, its runs go there.
@@ -1460,13 +1467,14 @@ pub fn create_invite(
     uses: Option<u8>,
 ) -> R<Value> {
     p.with(|m| {
-        m.host_refusal()?;
-        if let Some(chat) = into
+        // A friend or device code is a new link, made on the host; a guest link into a chat here is that chat's.
+        match into
             .as_ref()
             .filter(|v| v["into"] == "chat")
             .and_then(|v| v["chat_id"].as_str())
         {
-            host_if_needed(app, m, chat)?;
+            Some(chat) => host_if_needed(app, m, chat)?,
+            None => m.host_refusal()?,
         }
         m.create_invite_for(
             &kind,

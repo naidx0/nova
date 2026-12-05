@@ -3497,7 +3497,9 @@ impl Store {
     }
     pub fn threads(&self) -> Result<Vec<Thread>> {
         let mut s = self.conn.prepare_cached(&format!(
-            "SELECT {THREAD_COLS} FROM threads WHERE NOT EXISTS(SELECT 1 FROM sync_thread_owner o WHERE o.id=threads.id AND o.dropped IS NOT NULL) ORDER BY updated_at DESC, id DESC"
+            "SELECT {THREAD_COLS} FROM threads WHERE {} AND {} ORDER BY updated_at DESC, id DESC",
+            crate::memlayers::oplog::not_dropped("threads.id"),
+            crate::memlayers::oplog::not_dropped("threads.parent_id"),
         ))?;
         let r = s.query_map([], thread_row)?;
         r.collect()

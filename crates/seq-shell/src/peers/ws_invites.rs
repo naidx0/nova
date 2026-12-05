@@ -402,7 +402,6 @@ impl Machine {
     /// Invite a friend's machine into a workspace team this machine hosts. Stored before it is sent; "delivered" only
     /// once that machine says it stored it.
     pub fn ws_invite(&mut self, team_id: &str, friend: &str, role: TeamRole, now: i64) -> R<Value> {
-        self.host_refusal()?;
         let to = KeyId::from_hex(friend).ok_or("not a machine key")?;
         if self.ws.unread {
             return Err(UNREAD.into());

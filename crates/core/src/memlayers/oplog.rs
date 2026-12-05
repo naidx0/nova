@@ -918,6 +918,14 @@ fn fold_owner(c: &rusqlite::Connection, uid: &str, id: i64, dm: bool) -> rusqlit
     Ok(())
 }
 
+/// SQL that holds when thread `col` is not a dropped copy (a copy whose computer left the circle,
+/// [`Store::drop_thread_owners`]); the lists, counts and search a person reads leave dropped copies out with it.
+pub(crate) fn not_dropped(col: &str) -> String {
+    format!(
+        "NOT EXISTS(SELECT 1 FROM sync_thread_owner o WHERE o.id={col} AND o.dropped IS NOT NULL)"
+    )
+}
+
 /// The mark that an older store's owners were read off its log ([`owners_on_open`]).
 const OWNERS_READ: &str = "sync.owners";
 

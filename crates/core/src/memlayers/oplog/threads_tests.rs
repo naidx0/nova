@@ -1262,7 +1262,28 @@ fn a_copy_leaves_the_list_with_its_computer_and_comes_back_with_it() {
         "control: a member's copy stays"
     );
     assert!(listed(&mac).contains(&copy) && listed(&mac).contains(&own));
+    let side = mac
+        .create_thread("Side of the copy", "claude", Some(copy))
+        .unwrap();
+    let found = |s: &Store| {
+        let q = crate::search::Query {
+            query: "fix".into(),
+            ..Default::default()
+        };
+        (s.search(&q).unwrap().items.iter()).any(|h| h.thread_id == Some(copy))
+    };
+    let unread = |s: &Store| (s.thread_unread(None).unwrap().iter()).any(|u| u.thread_id == copy);
+    assert!(found(&mac) && unread(&mac), "control: searched and counted");
     assert_eq!(mac.drop_thread_owners(|k| k != "ab12").unwrap(), 1);
+    assert!(
+        !found(&mac),
+        "search still finds the removed computer's thread"
+    );
+    assert!(!unread(&mac), "its unread still counts");
+    assert!(
+        !listed(&mac).contains(&side),
+        "a side thread of it is still listed"
+    );
     assert!(
         !listed(&mac).contains(&copy),
         "the removed computer's thread is still listed"

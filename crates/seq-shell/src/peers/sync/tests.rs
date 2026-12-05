@@ -319,7 +319,8 @@ fn a_removed_computer_s_threads_leave_and_come_back_when_it_links_again() {
     );
 }
 
-/// A host chosen on one computer is the host on the other as soon as the sync brings the setting, and so is a move.
+/// A host chosen in the settings of one computer is the host there and on the other as soon as the sync brings the
+/// setting, and so is a move.
 /// Control: none before.
 #[test]
 fn a_host_chosen_on_one_computer_is_the_host_on_the_other() {
@@ -341,6 +342,11 @@ fn a_host_chosen_on_one_computer_is_the_host_on_the_other() {
             wait(10, || host_on(other) == Some(to)),
             "{:?}",
             host_on(other)
+        );
+        assert!(
+            wait(10, || host_on(on) == Some(to)),
+            "a change here: {:?}",
+            host_on(on)
         );
     }
 }

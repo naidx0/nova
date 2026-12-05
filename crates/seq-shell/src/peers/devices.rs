@@ -1431,7 +1431,7 @@ pub(crate) fn shown(name: &str) -> String {
 
 /// What a computer that is not the host says when asked for a new link or share: the host's name, where it is made.
 pub fn host_line(host: &str) -> String {
-    format!("New links and shares are made on {host}, your host computer.")
+    format!("New links and shares are made on {host}, your host computer. To make them here, make this computer the host in Settings, Devices.")
 }
 
 macro_rules! remove_ssh_says {
@@ -1524,8 +1524,9 @@ impl Machine {
         self.device_host() == Some(self.key())
     }
 
-    /// New links and shares are made on the host: on any other computer, while there is one, a code, an SSH link, a
-    /// friend or guest code and a workspace share or invite are refused with [`host_line`] naming it.
+    /// New links and shares are made on the host: on any other computer, while there is one, a device code, an SSH
+    /// link, a friend code and a new workspace share are refused with [`host_line`] naming it. What is shared already
+    /// (a guest link into a chat here, an invite into a workspace here) stays where it is.
     pub(crate) fn host_refusal(&self) -> R<()> {
         match self.device_host().filter(|k| *k != self.key()) {
             Some(k) => Err(host_line(
@@ -5101,8 +5102,9 @@ mod tests {
         assert!(api.devices_pair().is_ok(), "no host: here again");
     }
 
-    /// A link made before both sides got a Pilot gets one when the app starts ([`device_pilots`]): once, for a
-    /// computer, never for a remote. Control: none before.
+    /// A link made before both sides got a Pilot gets one when the app starts ([`device_pilots`]): for a computer this
+    /// one said yes to, never for a remote, and only the first start, so a Pilot the person removes stays removed.
+    /// Control: none before.
     ///
     /// [`device_pilots`]: super::super::commands::device_pilots
     #[test]
@@ -5126,9 +5128,11 @@ mod tests {
         };
         assert_eq!(count(&s), 0, "control");
         super::super::commands::device_pilots(&s, &links);
-        super::super::commands::device_pilots(&s, &links);
         assert_eq!(count(&s), 1, "one Pilot, for the computer only");
-        assert!(device_pilot(&s, &KeyId([1; 32]).to_hex()).is_some());
+        let pilot = device_pilot(&s, &KeyId([1; 32]).to_hex()).unwrap();
+        assert!(s.remove_teammate(&pilot.id).unwrap());
+        super::super::commands::device_pilots(&s, &links);
+        assert_eq!(count(&s), 0, "a removed Pilot came back at the next start");
     }
 
     /// Two threads started on the same linked computer shared one thread and one session there: the runner kept one

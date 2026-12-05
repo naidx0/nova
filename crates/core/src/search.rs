@@ -616,7 +616,18 @@ impl Store {
             }
             root = Some(id);
         }
-        let mut filter = String::new();
+        // A copy whose computer left the circle is out of the list, so out of search too (only looked for while there
+        // is one, so the index still counts on its own).
+        let dropped = (self.conn)
+            .prepare_cached("SELECT 1 FROM sync_thread_owner WHERE dropped IS NOT NULL LIMIT 1")?
+            .exists([])?;
+        let mut filter = match dropped {
+            true => format!(
+                " AND {}",
+                crate::memlayers::oplog::not_dropped("d.thread_id")
+            ),
+            false => String::new(),
+        };
         let mut p: Vec<rusqlite::types::Value> = expr.iter().map(|e| e.clone().into()).collect();
         if !kinds.is_empty() {
             filter += &format!(" AND d.kind IN ({})", vec!["?"; kinds.len()].join(","));
