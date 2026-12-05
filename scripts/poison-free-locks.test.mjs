@@ -39,6 +39,10 @@ test("a group gives up its locks to a use line of their own, keeping its indent 
     "use std::sync::{atomic::{AtomicBool, Ordering}, Arc};\nuse sequence_core::sync::Mutex;\nfn x() {}\n",
   );
   assert.equal(rewrite("use std::sync::{Arc, MutexGuard};\n", SHELL), "use std::sync::{Arc, MutexGuard};\n");
+  assert.equal(
+    rewrite("type Shared = (std::sync::Mutex<u8>, std::sync::Condvar);\nuse std::sync::{Arc, Condvar};\n", SHELL),
+    "type Shared = (sequence_core::sync::Mutex<u8>, sequence_core::sync::Condvar);\nuse std::sync::Arc;\nuse sequence_core::sync::Condvar;\n",
+  );
 });
 
 test("core's own src names crate::sync; its tests and every other crate name sequence_core::sync", () => {

@@ -1,11 +1,12 @@
 //! Locks a panic cannot poison. A panic in one run is to end that run only, so a lock it held must not make every later
-//! run, or the window, panic when it takes that lock. Locks in core, seq-shell, seq-providers, seq-mcp and seq-usage are
-//! these (crates/seq-guards/tests/poison_free_locks.rs).
+//! run, or the window, panic when it takes that lock. Every crate whose product code depends on core uses these, and
+//! this `Condvar` with them (crates/seq-guards/tests/poison_free_locks.rs).
 use std::fmt;
 use std::sync::{
     LockResult, MutexGuard, PoisonError, RwLockReadGuard, RwLockWriteGuard, TryLockError,
-    TryLockResult,
+    TryLockResult, WaitTimeoutResult,
 };
+use std::time::Duration;
 
 /// `std::sync::Mutex` without poisoning: `lock`, `try_lock` and `into_inner` keep std's result types, so callers read
 /// the same, but never return the poisoned case. What a panicking holder left half-written is visible to the next
@@ -101,6 +102,63 @@ impl<T: ?Sized + fmt::Debug> fmt::Debug for RwLock<T> {
     }
 }
 
+/// `std::sync::Condvar` for [`Mutex`]'s guards, without poisoning. std's `wait` re-locks the mutex itself and returns
+/// the poisoned case when a holder panicked while the waiter slept; these hand the waiter the lock instead.
+#[derive(Debug, Default)]
+pub struct Condvar(std::sync::Condvar);
+
+impl Condvar {
+    pub const fn new() -> Self {
+        Self(std::sync::Condvar::new())
+    }
+
+    pub fn wait<'a, T>(&self, guard: MutexGuard<'a, T>) -> LockResult<MutexGuard<'a, T>> {
+        Ok(self.0.wait(guard).unwrap_or_else(PoisonError::into_inner))
+    }
+
+    pub fn wait_while<'a, T, F: FnMut(&mut T) -> bool>(
+        &self,
+        guard: MutexGuard<'a, T>,
+        condition: F,
+    ) -> LockResult<MutexGuard<'a, T>> {
+        Ok(self
+            .0
+            .wait_while(guard, condition)
+            .unwrap_or_else(PoisonError::into_inner))
+    }
+
+    pub fn wait_timeout<'a, T>(
+        &self,
+        guard: MutexGuard<'a, T>,
+        dur: Duration,
+    ) -> LockResult<(MutexGuard<'a, T>, WaitTimeoutResult)> {
+        Ok(self
+            .0
+            .wait_timeout(guard, dur)
+            .unwrap_or_else(PoisonError::into_inner))
+    }
+
+    pub fn wait_timeout_while<'a, T, F: FnMut(&mut T) -> bool>(
+        &self,
+        guard: MutexGuard<'a, T>,
+        dur: Duration,
+        condition: F,
+    ) -> LockResult<(MutexGuard<'a, T>, WaitTimeoutResult)> {
+        Ok(self
+            .0
+            .wait_timeout_while(guard, dur, condition)
+            .unwrap_or_else(PoisonError::into_inner))
+    }
+
+    pub fn notify_one(&self) {
+        self.0.notify_one()
+    }
+
+    pub fn notify_all(&self) {
+        self.0.notify_all()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,6 +213,38 @@ mod tests {
         assert_eq!(*lock.read().unwrap(), 2);
         *lock.write().unwrap() = 3;
         assert_eq!(*lock.read().unwrap(), 3);
+    }
+
+    /// A waiter parked on a condvar wakes after the notifier panicked holding the lock: it gets the lock back. std's
+    /// `Condvar::wait` re-locks the poisoned std mutex itself and hands the waiter a poisoned error instead.
+    #[test]
+    fn a_condvar_waiter_wakes_with_the_lock_a_panicking_notifier_left() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let pair = Arc::new((Mutex::new(false), Condvar::new(), AtomicBool::new(false)));
+        let p = pair.clone();
+        let waiter = std::thread::spawn(move || {
+            let (lock, cv, parked) = &*p;
+            let mut ready = lock.lock().unwrap();
+            parked.store(true, Ordering::SeqCst);
+            while !*ready {
+                ready = cv.wait(ready).unwrap();
+            }
+        });
+        let p = pair.clone();
+        let notifier = std::thread::spawn(move || {
+            let (lock, cv, parked) = &*p;
+            while !parked.load(Ordering::SeqCst) {
+                std::thread::yield_now();
+            }
+            // The waiter holds the lock until `wait` parks it, so this lock is taken only once it waits.
+            let mut ready = lock.lock().unwrap();
+            *ready = true;
+            cv.notify_all();
+            panic!("planted: the notifier panics holding the lock");
+        });
+        assert!(notifier.join().is_err());
+        waiter.join().expect("the waiter woke with the lock");
+        assert!(*pair.0.lock().unwrap());
     }
 
     #[test]

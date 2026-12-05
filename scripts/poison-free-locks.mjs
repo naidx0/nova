@@ -1,5 +1,5 @@
-// Locks a panic cannot poison: every crate under crates/ or native/ that depends on sequence-core takes `Mutex` and
-// `RwLock` from `sequence_core::sync` (`crate::sync` inside core's own src) instead of `std::sync`. This rewrites the
+// Locks a panic cannot poison: every crate under crates/ or native/ that depends on sequence-core takes `Mutex`,
+// `RwLock` and `Condvar` from `sequence_core::sync` (`crate::sync` inside core's own src) instead of `std::sync`. This rewrites the
 // imports and paths in place; crates/seq-guards/tests/poison_free_locks.rs then holds the tree to it. The API is std's,
 // so no call changes.
 //
@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const EXEMPT = new Set(["crates/core/src/sync.rs"]);
-const LOCK = /^(Mutex|RwLock)(\s+as\s+\w+)?$/;
+const LOCK = /^(Mutex|RwLock|Condvar)(\s+as\s+\w+)?$/;
 
 /** Crates under crates/ and native/ (repo-relative) whose Cargo.toml names sequence-core as its own package or under
  * a `dependencies` table (`[dependencies]`, `[target.'..'.dependencies]`), not `[dev-dependencies]`: only those can
@@ -110,7 +110,7 @@ export function rewrite(text, rel) {
     .split("\n")
     .map((line) => {
       const [code, comment] = split(line);
-      return code.replace(/(?<![\w:])(?:::)?std::sync::(Mutex|RwLock)(?!\w)/g, `${to}::$1`) + comment;
+      return code.replace(/(?<![\w:])(?:::)?std::sync::(Mutex|RwLock|Condvar)(?!\w)/g, `${to}::$1`) + comment;
     })
     .join("\n");
 }

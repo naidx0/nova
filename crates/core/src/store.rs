@@ -1725,15 +1725,19 @@ impl<'a> Savepoint<'a> {
         })
     }
 
+    /// Closed only once the SQL succeeds: a failed outermost `RELEASE` (the commit) leaves the savepoint to `Drop`,
+    /// which rolls it back.
     pub(crate) fn release(mut self) -> Result<()> {
+        self.conn.execute_batch(&format!("RELEASE {}", self.name))?;
         self.open = false;
-        self.conn.execute_batch(&format!("RELEASE {}", self.name))
+        Ok(())
     }
 
     pub(crate) fn rollback(mut self) -> Result<()> {
-        self.open = false;
         self.conn
-            .execute_batch(&format!("ROLLBACK TO {0}; RELEASE {0}", self.name))
+            .execute_batch(&format!("ROLLBACK TO {0}; RELEASE {0}", self.name))?;
+        self.open = false;
+        Ok(())
     }
 }
 
@@ -8839,6 +8843,48 @@ mod tests {
             .collect::<rusqlite::Result<_>>()
             .unwrap();
         assert_eq!(rows, [2]);
+        drop(again);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// The outermost `RELEASE` is the commit, and it can fail (here a deferred foreign key; in the field a full disk).
+    /// The savepoint then rolls back rather than stay open, so the next write on the connection still commits.
+    #[test]
+    fn a_savepoint_whose_release_fails_rolls_back_and_closes() {
+        let path = temp_db("savepoint-release");
+        let s = Store::open(&path).unwrap();
+        s.conn
+            .execute_batch(
+                "PRAGMA foreign_keys=ON;
+                 CREATE TABLE sp_parent(id INTEGER PRIMARY KEY);
+                 CREATE TABLE sp_child(
+                     parent INTEGER REFERENCES sp_parent(id) DEFERRABLE INITIALLY DEFERRED
+                 );",
+            )
+            .unwrap();
+        let orphan = Savepoint::new(&s.conn, "orphan").unwrap();
+        s.conn
+            .execute("INSERT INTO sp_child VALUES (99)", [])
+            .unwrap();
+        assert!(
+            orphan.release().is_err(),
+            "the deferred key fails the release"
+        );
+        assert!(s.conn.is_autocommit(), "the savepoint is still open");
+        s.conn
+            .execute("INSERT INTO sp_parent VALUES (1)", [])
+            .unwrap();
+        drop(s);
+        let again = Store::open(&path).unwrap();
+        let kept: (i64, i64) = again
+            .conn
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM sp_parent), (SELECT COUNT(*) FROM sp_child)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(kept, (1, 0));
         drop(again);
         let _ = std::fs::remove_file(&path);
     }

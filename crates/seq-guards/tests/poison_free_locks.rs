@@ -1,10 +1,10 @@
 //! A panic in one run is to end that run only, so nothing it held may break the runs after it.
 //!
-//! Locks: every crate under `crates/` or `native/` whose product code depends on sequence-core takes `Mutex` and
-//! `RwLock` from `sequence_core::sync` (crates/core/src/sync.rs), never from `std::sync`. std's locks poison: a panic
-//! while one is held makes every later `.lock().unwrap()` on it panic too, in every run, until the app restarts. The
-//! crate set comes from each Cargo.toml: core itself, and each crate that names it under `[dependencies]` (a
-//! dev-dependency does not count).
+//! Locks: every crate under `crates/` or `native/` whose product code depends on sequence-core takes `Mutex`, `RwLock`
+//! and `Condvar` from `sequence_core::sync` (crates/core/src/sync.rs), never from `std::sync`. std's locks poison: a
+//! panic while one is held makes every later `.lock().unwrap()` (or `Condvar::wait`) on it panic too, in every run,
+//! until the app restarts. The crate set comes from each Cargo.toml: core itself, and each crate that names it under
+//! `[dependencies]` (a dev-dependency does not count).
 //!
 //! Transactions: product code in the same crates opens no SQLite transaction or savepoint with raw SQL. A raw `BEGIN`
 //! that a panic unwinds through stays open, and every later write on that connection is never committed. Use
@@ -108,7 +108,7 @@ fn path_item(s: &str, at: usize) -> &str {
 
 fn names_a_lock(item: &str) -> bool {
     item.split(|c: char| !is_ident(c))
-        .any(|w| w == "Mutex" || w == "RwLock")
+        .any(|w| w == "Mutex" || w == "RwLock" || w == "Condvar")
 }
 
 /// Lines (1-based) that name std's `Mutex` or `RwLock`: as a path (`std::sync::Mutex<..>`), or in a `use std::` tree
@@ -137,9 +137,33 @@ fn std_locks(s: &str) -> Vec<usize> {
     out
 }
 
-/// The file with its test code blanked, line for line: all of a file under `tests/` or named `tests.rs`, and each item
-/// under `#[cfg(test)]` in any other file. An item ends on its first line when that line ends with `;`, otherwise at the
-/// first line at the attribute's indent that opens with a closing bracket (the tree is rustfmt-formatted).
+/// Whether a line opens an item (`mod`, `fn`, `impl`, `use`, a macro and the rest, after any `pub` or qualifier), as
+/// opposed to a struct field, a literal's field or a statement.
+fn heads_item(line: &str) -> bool {
+    let mut l = line.trim_start();
+    if let Some(rest) = l.strip_prefix("pub") {
+        l = match rest.strip_prefix('(') {
+            Some(scoped) => scoped.split_once(')').map_or(rest, |(_, r)| r),
+            None => rest,
+        }
+        .trim_start();
+    }
+    for qualifier in ["async ", "unsafe ", "extern \"C\" "] {
+        l = l.strip_prefix(qualifier).unwrap_or(l);
+    }
+    let keyword = [
+        "mod ", "fn ", "impl ", "impl<", "use ", "struct ", "enum ", "trait ", "type ", "static ",
+        "const ", "union ", "extern ",
+    ];
+    keyword.iter().any(|k| l.starts_with(k))
+        || l.split_once('!')
+            .is_some_and(|(name, _)| !name.is_empty() && name.chars().all(is_ident))
+}
+
+/// The file with its test code blanked, line for line: all of a file under `tests/` or named `tests.rs`, and what
+/// `#[cfg(test)]` gates in any other file. A gated item ends on its first line when that line ends with `;`, otherwise
+/// at the first line at the attribute's indent that opens with a closing bracket (the tree is rustfmt-formatted). A
+/// gated field or statement is the one line after the attribute.
 fn product_part(rel: &str, s: &str) -> String {
     if rel.split('/').any(|p| p == "tests") || rel.ends_with("/tests.rs") {
         return String::new();
@@ -157,7 +181,7 @@ fn product_part(rel: &str, s: &str) -> String {
         while end < lines.len() && lines[end].trim_start().starts_with("#[") {
             end += 1;
         }
-        if end < lines.len() && !lines[end].trim_end().ends_with(';') {
+        if end < lines.len() && heads_item(lines[end]) && !lines[end].trim_end().ends_with(';') {
             end += 1;
             while end < lines.len()
                 && !(lines[end].starts_with(indent)
@@ -238,8 +262,8 @@ fn crates_on_core_take_their_locks_from_sequence_core_sync() {
     }
     assert!(
         found.is_empty(),
-        "std's Mutex or RwLock in a crate on sequence-core: a panic while it is held breaks every later run that takes \
-         it. Use sequence_core::sync::{{Mutex, RwLock}} (crates/core/src/sync.rs), same API:\n{}",
+        "std's Mutex, RwLock or Condvar in a crate on sequence-core: a panic while it is held breaks every later run \
+         that takes it. Use sequence_core::sync::{{Mutex, RwLock, Condvar}} (crates/core/src/sync.rs), same API:\n{}",
         found.join("\n")
     );
 }
@@ -307,8 +331,10 @@ fn the_lock_scan_finds_each_planted_form_and_passes_the_clean_ones() {
                    use std::{collections::HashMap, sync::{Arc, Mutex}};\n\
                    static A: std::sync::Mutex<u8> = std::sync::Mutex::new(0);\n\
                    fn f(_: &std::sync::RwLock<u8>) {}\n\
-                   use std::sync::Mutex as StdMutex;\n";
-    assert_eq!(std_locks(planted), [1, 2, 3, 8, 9, 10, 11]);
+                   use std::sync::Mutex as StdMutex;\n\
+                   type Shared = (std::sync::Mutex<u8>, std::sync::Condvar);\n\
+                   use std::sync::{Arc, Condvar};\n";
+    assert_eq!(std_locks(planted), [1, 2, 3, 8, 9, 10, 11, 12, 13]);
     let clean = "use sequence_core::sync::{Mutex, RwLock};\n\
                  use std::sync::{Arc, MutexGuard, OnceLock};\n\
                  use std::sync::RwLockReadGuard;\n\
@@ -351,6 +377,23 @@ fn the_transaction_scan_finds_raw_statements_and_skips_triggers_keys_and_tests()
     assert_eq!(
         raw_transactions(&product_part("crates/x/src/a.rs", mixed)),
         [4, 14]
+    );
+    // A gated struct field or statement is one line of test code, not an item: what follows it is still product code.
+    let fields = "fn make(c: &Connection) -> X {\n\
+                  \x20   #[cfg(test)]\n\
+                  \x20   count(c);\n\
+                  \x20   X {\n\
+                  \x20       #[cfg(test)]\n\
+                  \x20       ledger: Arc::default(),\n\
+                  \x20       conn: c.execute_batch(\"BEGIN\"),\n\
+                  \x20   }\n\
+                  }\n\
+                  fn later(c: &Connection) {\n\
+                  \x20   c.execute_batch(\"COMMIT\").unwrap();\n\
+                  }\n";
+    assert_eq!(
+        raw_transactions(&product_part("crates/x/src/a.rs", fields)),
+        [7, 11]
     );
     assert_eq!(product_part("crates/x/tests/a.rs", "\"BEGIN\""), "");
 }

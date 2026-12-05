@@ -708,7 +708,8 @@ mod tests {
 
     /// The store's lock and its transaction together: a thread panics inside a write transaction while it holds the
     /// store, with a second writer already waiting on the lock. The second gets the store and commits; the panicked
-    /// write is gone. With std's lock the second panics on the poisoned lock; with a raw `BEGIN` its write fails.
+    /// write is gone. With std's lock the second panics on the poisoned lock; with a raw `BEGIN` its write joins the
+    /// transaction left open and is never committed.
     #[test]
     fn a_writer_waiting_on_the_store_gets_it_after_a_panic_and_commits() {
         use std::sync::{Arc, Barrier};

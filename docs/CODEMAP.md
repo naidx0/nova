@@ -156,7 +156,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/sort.rs` | one stable sort per element type: by / by_key take the comparator behind &dyn, so each call site does not copy the whole sort into the app |
 | `crates/core/src/steps.rs` | two-phase steps: an outside action is written down before and after it runs, so a cut turn never repeats it unasked |
 | `crates/core/src/store.rs` | SQLite store (WAL): threads, messages, notes, usage, approval rules and the migrations (schema 28) |
-| `crates/core/src/sync.rs` | `Mutex` and `RwLock` a panic cannot poison, std's API; every crate on core uses them (seq-guards `poison_free_locks`) |
+| `crates/core/src/sync.rs` | `Mutex`, `RwLock` and `Condvar` a panic cannot poison, std's API; every crate on core uses them (seq-guards `poison_free_locks`) |
 | `crates/core/src/team.rs` | a lead's team: the side threads it started with delegate, listed, read and messaged |
 | `crates/core/src/teamfile.rs` | a team in one file: export Pilots, their channels and paused routines, read a stranger's file, import it in one transaction |
 | `crates/core/src/teamfile_tests.rs` | team file tests: every field placed, every text field scanned, a stop halfway leaves nothing, the round trip is byte for byte |
@@ -450,7 +450,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `scripts/measure-footprint.ps1` | measures the Windows release: binary sizes and idle and in-chat working sets |
 | `scripts/measure-relay.ps1` | measures seq-relay memory: idle, two clients, after forwarding frames |
 | `scripts/net-proof.sh` | proves the peer loop between two IP networks over iroh with relays off (Linux, root) |
-| `scripts/poison-free-locks.mjs` | moves every crate on core from std's `Mutex` and `RwLock` to `sequence_core::sync` (imports and paths only) |
+| `scripts/poison-free-locks.mjs` | moves every crate on core from std's `Mutex`, `RwLock` and `Condvar` to `sequence_core::sync` (imports and paths only) |
 | `scripts/pr-shape.mjs` | CI only (pr.yml): a pull request's title is `type(scope): what changes` and its body has the template's sections in order, filled in, with no attribution footer |
 | `scripts/pr-shots.mjs` | CI only: a pull request's screenshots. Reads the `shots` block of its body, renders each scene and real-app script at the base and the head, light and dark, and (from the workflow that never runs the pull request's code) stores the PNGs at refs/shots/pr-<n> and keeps the one comment; checks that a scene's tiles agree (`seam`) |
 | `scripts/precheck.mjs` | checks new units have documented purposes before commit |
