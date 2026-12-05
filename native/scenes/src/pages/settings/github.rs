@@ -273,7 +273,7 @@ pub(crate) fn sampled(cx: &App) -> bool {
 
 /// GitHub answered the code: signed in, with peer chats on so the account links this computer to the person's others
 /// wherever the sign-in started (Profile or the first run), or why not. A cancel says nothing.
-pub(crate) fn app_finish(done: Result<(), String>, cx: &mut App) {
+pub fn app_finish(done: Result<(), String>, cx: &mut App) {
     let sample = sampled(cx);
     {
         let g = &mut cx.default_global::<ScGlobal>().0;
