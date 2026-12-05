@@ -275,12 +275,12 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.match(run("rust-macos"), /cargo nextest run --workspace --locked --no-run/, "the whole root workspace is built");
   // Contract change: a pull request runs the root tests its macOS-only changes reach (ci-changes.mjs osTests); Linux ran
   // the whole suite, and a push to main, with no filter, runs every one.
-  assert.match(run("rust-macos"), /cargo nextest run --workspace --locked --no-fail-fast -E "\(\$TESTS\) & not \(\$MACOS_TESTS\)"/, "every other root test the change reaches runs on macOS too");
+  assert.match(run("rust-macos"), /cargo nextest run --workspace --locked --profile ci --no-fail-fast -E "\(\$TESTS\) & not \(\$MACOS_TESTS\)"/, "every other root test the change reaches runs on macOS too");
   const macTest = job("rust-macos").steps.find((st) => /\$TESTS/.test(st.run ?? ""));
   assert.equal(macTest.env.TESTS, "${{ needs.changes.outputs.desktop-tests || 'all()' }}", "the filter comes from the changes job, every test without one");
   assert.equal(job("changes").outputs["desktop-tests"], "${{ steps.reach.outputs.desktop-tests }}", "the changes job passes it on");
   // And the native tests on macOS: a change all in native/ runs the local selection's tests (ci-changes.mjs nativeTests).
-  const nativeTest = job("macos").steps.find((st) => /native\/Cargo\.toml --workspace --no-fail-fast/.test(st.run ?? ""));
+  const nativeTest = job("macos").steps.find((st) => /native\/Cargo\.toml --workspace --profile ci --no-fail-fast/.test(st.run ?? ""));
   assert.match(nativeTest.run, /-E "\$TESTS"/, "the native test step takes the filter");
   assert.equal(nativeTest.env?.TESTS, "${{ needs.changes.outputs.native-tests || 'all()' }}", "from the changes job, every test without one");
   assert.ok(run("rust-macos").includes(run("lint").match(/cargo clippy [^\n]*/)[0]), "the lint job's clippy, on macOS");
@@ -407,7 +407,16 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   const [maj, min] = String(scan.env?.GITLEAKS_VERSION ?? "").split(".").map(Number);
   assert.ok(maj > 8 || (maj === 8 && min >= 26), `GITLEAKS_VERSION 8.26 or later: ${scan.env?.GITLEAKS_VERSION}`);
   for (const j of ["lint", "rust", "macos", "windows", "windows-tests", "native-clippy"]) assert.ok(job(j).steps.some((s) => /Swatinem\/rust-cache@/.test(s.uses ?? "")), `${j} caches with rust-cache`);
-  const others = Object.keys(doc.jobs).filter((j) => j !== "checks");
+  // The fast gate is the first answer: the same verdict over every job that runs on Linux, so it ends minutes before the
+  // macOS and Windows jobs do. It is not one of the jobs `checks` waits on; it is a verdict over some of them.
+  const fast = doc.jobs["fast-gate"];
+  const linux = Object.keys(doc.jobs).filter((j) => !["checks", "fast-gate"].includes(j) && /ubuntu/.test(runner(j)));
+  assert.ok(linux.includes("rust") && linux.includes("lint"), "control: the Linux jobs are read from the workflow");
+  assert.deepEqual([fast.needs].flat().sort(), linux.sort(), "the fast gate waits on every Linux job and nothing else");
+  assert.equal(fast.if, "always()");
+  const fastVerdict = fast.steps.find((s) => s.run);
+  assert.equal(fastVerdict.run.trim(), "node scripts/ci-changes.mjs verdict");
+  const others = Object.keys(doc.jobs).filter((j) => j !== "checks" && j !== "fast-gate");
   // The one required job waits on every other job of this workflow, so the run ends when the required jobs end and a red one
   // can be re-run at once. The Windows tests cannot fail their job, so they run in windows-tests.yml.
   // Inside this workflow they held a red required job's re-run until they ended, since GitHub re-runs a job only once its run
@@ -468,8 +477,10 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   // fails the import and turns `checks` red on every pull request.
   const imports = [...fs.readFileSync(path.join(ROOT, "scripts/ci-changes.mjs"), "utf8").matchAll(/^import .* from "\.\/([\w.-]+)";$/gm)].map((m) => `scripts/${m[1]}`);
   assert.ok(imports.length > 0, "control: ci-changes.mjs's own imports are read");
-  const sparse = String(job("checks").steps.find((s) => /actions\/checkout@/.test(s.uses ?? "")).with["sparse-checkout"]).split(/\s+/).filter(Boolean);
-  for (const f of ["scripts/ci-changes.mjs", ...imports]) assert.ok(sparse.includes(f), `the checks job checks out ${f}`);
+  for (const j of ["checks", "fast-gate"]) {
+    const sparse = String(job(j).steps.find((s) => /actions\/checkout@/.test(s.uses ?? "")).with["sparse-checkout"]).split(/\s+/).filter(Boolean);
+    for (const f of ["scripts/ci-changes.mjs", ...imports]) assert.ok(sparse.includes(f), `the ${j} job checks out ${f}`);
+  }
   assert.equal(verdict.env.NEEDS, "${{ toJSON(needs) }}");
   const requiredAnswer = Object.fromEntries(Object.entries(answer).filter(([j]) => required.includes(j)));
   assert.deepEqual(Object.fromEntries(verdict.env.SKIPPABLE.split(" ").map((s) => s.split(":"))), requiredAnswer, "the verdict may take a skip for exactly these jobs, each on its own answer");
