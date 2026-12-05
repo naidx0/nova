@@ -1766,14 +1766,17 @@ fn devices_for(arg: &str, window: &mut Window, cx: &mut App) -> Div {
 }
 
 /// The Map (`where_map`) with the chosen computer's detail under it, in the same section: its link, what it offers and
-/// may read, its sandboxes and what to do with it. The scenes' `devices/map_chosen` opens the second computer and
-/// `devices/map_search` has "stu" typed.
+/// may read, its sandboxes and what to do with it. The scenes' `devices/map_chosen` opens the second computer,
+/// `devices/map_here` this one, and `devices/map_search` has "stu" typed.
 #[allow(clippy::too_many_arguments)]
 fn map_view(arg: &str, devs: &[Dev], own: &[Option<usize>], owners: &[usize], all: &[data::Sandbox], places: &[Place], now: i64, api: Option<&Arc<Api>>, window: &mut Window, cx: &mut App) -> Div {
     use where_map::Line;
     let id_of = |d: &Dev| if d.key.is_empty() { d.name.to_string() } else { d.key.clone() };
     if api.is_none() && arg == "map_chosen" && where_map::state(cx).chosen.is_none() {
         where_map::state(cx).chosen = devs.get(1).map(id_of);
+    }
+    if api.is_none() && arg == "map_here" && where_map::state(cx).chosen.is_none() {
+        where_map::state(cx).chosen = devs.first().map(id_of);
     }
     if api.is_none() && arg == "map_search" && nova_kit::controls::search_query(where_map::SEARCH, cx).is_empty() {
         nova_kit::controls::search_stage(where_map::SEARCH, "stu");
@@ -4333,6 +4336,10 @@ mod tests {
         let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage("devices/map".into()), Chrome::Mac));
         placed(cx);
         assert!(!drawn(cx, "dev-detail-host"), "control");
+        // The host scene opens this computer's detail with the switch.
+        let (_here, here) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage("devices/map_here".into()), Chrome::Mac));
+        placed(here);
+        assert!(drawn(here, "dev-detail-host"), "617mh shows no host switch");
         // The sample's second computer is drawn as a remote client: no switch.
         click(cx, "map-node-1");
         assert!(drawn(cx, "dev-detail") && !drawn(cx, "dev-detail-host"), "a remote can be the host");
