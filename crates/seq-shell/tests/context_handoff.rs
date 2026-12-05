@@ -1333,9 +1333,10 @@ async fn a_command_turn_hands_nothing_and_the_next_message_carries_the_handoff()
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Only the person's own message in a one-agent thread goes bare. Controls: a command the agent did not report and the
-/// same command in a room (a role brief) are wrapped as any message is; `//review` is not `/review`. Changed contract
-/// (Dec 5, #256): a peer's command was wrapped; an ACP agent now refuses a friend's run, so it never reaches the agent.
+/// Only the person's own message in a one-agent thread goes bare. Controls: a command the agent did not report, the same
+/// command in a room (a role brief) and from a peer are wrapped as any message is; `//review` is not `/review`. Changed
+/// contract (Dec 5, #256): an ACP agent refuses a friend's run, so the peer's command never reaches Gemini; on Claude,
+/// which runs a friend's run, the peer's command is wrapped where the person's own goes bare.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn only_the_persons_own_command_goes_bare() {
     let dir = scratch("seq-command-who");
@@ -1415,6 +1416,67 @@ async fn only_the_persons_own_command_goes_bare() {
             .iter()
             .any(|p| p.contains("/review the peer")),
         "a peer's command never reaches the agent"
+    );
+
+    // Claude runs a friend's run: the same reported command, the same kind of thread, only the sender differs.
+    let review = sequence_core::AgentCommand {
+        name: "review".into(),
+        description: "Review the branch".into(),
+        hint: None,
+    };
+    api.store
+        .lock()
+        .unwrap()
+        .agent_commands_note(None, "claude", Some(&project(&dir)), &[review])
+        .unwrap();
+    let claude = |api: &seq_shell::Api| {
+        api.store
+            .lock()
+            .unwrap()
+            .create_thread_as("c", "claude", None, "chat", Some(&project(&dir)))
+            .unwrap()
+    };
+    let last_claude = |dir: &Path| prompts(dir, "claude").last().cloned().unwrap_or_default();
+    let own = claude(&api);
+    send(&api, &dir, own, "claude", None, "/review mine")
+        .await
+        .unwrap();
+    assert_eq!(
+        last_claude(&dir),
+        "/review mine",
+        "control: the person's own, bare on Claude"
+    );
+    let friend = claude(&api);
+    seq_shell::start_turn(
+        &api,
+        seq_shell::Turn {
+            thread_id: friend,
+            prompt: "/review the peer".into(),
+            agent: "claude".into(),
+            mode: Mode::Ask,
+            model: None,
+            effort: None,
+            project: Some(project(&dir)),
+            unattended: false,
+            role: None,
+            peer: true,
+            device: false,
+            teammate: None,
+            class: seq_usage::RunClass::ChatTurn,
+        },
+        Arc::new(|_| false),
+        None,
+    )
+    .await
+    .unwrap();
+    wait_for("the peer turn", || {
+        last_claude(&dir).contains("/review the peer")
+    })
+    .await;
+    assert!(
+        !last_claude(&dir).starts_with('/'),
+        "a peer: wrapped: {}",
+        last_claude(&dir)
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
