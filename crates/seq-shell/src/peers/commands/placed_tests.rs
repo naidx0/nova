@@ -199,7 +199,7 @@ impl Host {
         let mut t = None;
         until("the run has its thread", || {
             t = (self.peers)
-                .with_quiet(|m| Ok(m.thread_asked(chat, "claude", Some("u1"))))
+                .with_quiet(|m| m.thread_asked(chat, "claude", Some("u1")))
                 .unwrap();
             t.is_some()
         });

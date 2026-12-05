@@ -4926,7 +4926,10 @@ mod tests {
                 .is_err(),
             "nothing is kept past it"
         );
-        assert_eq!(m.thread_asked("dev-a", "claude", Some("one-more")), None);
+        assert_eq!(
+            m.thread_asked("dev-a", "claude", Some("one-more")).unwrap(),
+            None
+        );
         assert!(m
             .set_thread_asked("dev-a", "claude", Some("u3"), 4, &none)
             .is_ok());
@@ -4947,12 +4950,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            m.thread_asked("dev-a", "claude", Some("u0")),
+            m.thread_asked("dev-a", "claude", Some("u0")).unwrap(),
             None,
             "forgotten"
         );
         assert!(m.asked_thread_room("dev-a", &none).is_ok(), "one forgotten");
-        assert_eq!(m.thread_asked("dev-a", "claude", None), Some(1000));
+        assert_eq!(m.thread_asked("dev-a", "claude", None).unwrap(), Some(1000));
     }
 
     /// A link's kept threads are never lost to two asks at once. One is forgotten by its key and id together: a thread
@@ -4966,13 +4969,16 @@ mod tests {
         let none = BTreeSet::new();
         m.set_thread_asked("dev-a", "claude", Some("u-old"), 5, &none)
             .unwrap();
-        let gone: BTreeSet<(String, i64)> = m.asked_threads("dev-a").into_iter().collect();
+        let gone: BTreeSet<(String, i64)> = m.asked_threads("dev-a").unwrap().into_iter().collect();
         m.set_thread_asked("dev-a", "claude", Some("u-new"), 5, &none)
             .unwrap();
         m.forget_asked_threads("dev-a", &gone).unwrap();
-        assert_eq!(m.thread_asked("dev-a", "claude", Some("u-old")), None);
         assert_eq!(
-            m.thread_asked("dev-a", "claude", Some("u-new")),
+            m.thread_asked("dev-a", "claude", Some("u-old")).unwrap(),
+            None
+        );
+        assert_eq!(
+            m.thread_asked("dev-a", "claude", Some("u-new")).unwrap(),
             Some(5),
             "the thread made meanwhile stays"
         );
@@ -4981,7 +4987,10 @@ mod tests {
             Ok(5),
             "the kept thread wins"
         );
-        assert_eq!(m.thread_asked("dev-a", "claude", Some("u-new")), Some(5));
+        assert_eq!(
+            m.thread_asked("dev-a", "claude", Some("u-new")).unwrap(),
+            Some(5)
+        );
     }
 
     /// A placed ask queued on Home when Home quits runs where it was asked once Home starts again: its own thread and

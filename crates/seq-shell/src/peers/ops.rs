@@ -1301,7 +1301,7 @@ impl Machine {
         now: i64,
     ) -> R<(Value, Option<tokio::sync::oneshot::Receiver<R<()>>>)> {
         use seq_peer::board::BoardOp;
-        let (chat, agent) = self.chat_agent_of(thread).ok_or(seq_mcp::TEAM_REFUSED)?;
+        let (chat, agent) = self.chat_agent_of(thread)?.ok_or(seq_mcp::TEAM_REFUSED)?;
         let id = || {
             a.id.clone()
                 .filter(|i| !i.is_empty())
