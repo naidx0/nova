@@ -69,6 +69,7 @@ async fn site() -> u16 {
                     ),
                     "/second" => (200, String::new(), page("Second", "<p>Second page text</p>")),
                     "/slow" => {
+                        // wait: a real browser must see a server slower than the driver's idle time.
                         tokio::time::sleep(Duration::from_millis(1500)).await;
                         (200, String::new(), page("Slow", "<p>Slow page text</p>"))
                     }
