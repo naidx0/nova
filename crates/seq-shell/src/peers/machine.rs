@@ -1397,9 +1397,11 @@ impl Machine {
         self.hosted.contains_key(chat) || self.joined.contains_key(chat)
     }
 
+    /// The chat's name as this computer shows it: a link chat's is the other computer's Devices name
+    /// ([`Machine::link_chat_title`]), any other the stored title.
     pub fn chat_meta_title(&self, chat: &str) -> String {
-        self.chat_meta(chat)
-            .map(|m| m.title.clone())
+        self.link_chat_title(chat)
+            .or_else(|| self.chat_meta(chat).map(|m| m.title.clone()))
             .unwrap_or_default()
     }
 
