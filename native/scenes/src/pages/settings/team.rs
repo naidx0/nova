@@ -1652,8 +1652,8 @@ mod tests {
             nova_kit::theme::init(cx);
             nova_data::install(booted, cx);
         });
-        let api = cx.update(|cx| nova_data::api(cx).unwrap());
-        let ws = api.workspaces_create("Studio".into(), ME.into()).unwrap().id;
+        let api = cx.update(|cx| nova_data::api(cx).expect("the person's data"));
+        let ws = api.workspaces_create("Studio".into(), ME.into()).expect("a workspace").id;
         let vcx = open(format!("team/{ws}"), cx);
         assert_eq!(starts.load(Ordering::SeqCst), 0, "nothing started before the press");
         vcx.update(|_, cx| do_invite_friend(&ws, &"ab".repeat(32), cx));
