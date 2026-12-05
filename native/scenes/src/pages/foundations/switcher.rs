@@ -29,6 +29,8 @@ const SWITCHER_DIVIDER_H: f32 = 1.;
 const SWITCHER_LABEL_H: f32 = 33.;
 const SWITCHER_LABEL_PAD_T: f32 = 14.;
 const SWITCHER_LIST_PAD_X: f32 = 6.;
+/// The head's room on the right for Settings, which the Team press stops short of.
+const SWITCHER_SETTINGS_ROOM: f32 = 124.;
 
 pub const ID: &str = "workspaces";
 /// The Customise sheet's first tab, which the menu's Customise row opens.
@@ -60,9 +62,9 @@ impl Switcher {
         let n = self.list.len();
         match i {
             i if i < n => Some(Act::Switch(i)),
-            // New workspace makes one; Invite people goes where the workspace's people are.
+            // New workspace makes one; Invite people opens the workspace's Team with its Invite's picker.
             i if i == n => Some(Act::NewWorkspace),
-            i if i == n + 1 => Some(Act::Go(Route::SettingsPage("access".into()))),
+            i if i == n + 1 => Some(Act::Go(Route::Page(format!("team/{}", crate::pages::settings::team::INVITE_ARG).into()))),
             // Customise was hard to reach from its hidden section links; it opens from the workspace's menu.
             i if i == n + 2 => Some(Act::Go(Route::Page(CUSTOMISE.into()))),
             _ => None,
@@ -135,9 +137,28 @@ impl Render for Panel {
         let fallback = Workspace { id: "".into(), name: "Sequence".into(), initial: "S".into(), fill: 0x141416, role: "".into() };
         let me = list.get(current).unwrap_or(&fallback);
         let settings_act = self.actions.clone();
+        let team_act = self.actions.clone();
         let top = div()
             .relative()
             .h(u(SWITCHER_HEAD_H))
+            // The workspace's head opens its Team: who is in it, and Invite.
+            .child(
+                div()
+                    .id("ws-team")
+                    .debug_selector(|| "ws-team".into())
+                    .absolute()
+                    .left(u(SWITCHER_LIST_PAD_X))
+                    .top(u(SWITCHER_LIST_PAD_X))
+                    .bottom(u(SWITCHER_LIST_PAD_X))
+                    .right(u(SWITCHER_SETTINGS_ROOM))
+                    .rounded(u(nova_kit::controls::menu::ROW_RADIUS))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(hover_fill(&t)))
+                    .on_click(move |_, window, cx| {
+                        overlays::close(window, cx);
+                        (team_act.run)(Act::Go(Route::Page("team".into())), window, cx);
+                    }),
+            )
             .child(div().absolute().left(u(16.)).top(u(18.5)).child(avatar(me.initial.clone(), 32., me.fill)))
             .child(div().absolute().left(u(58.)).top_0().h_full().flex().items_center().child(card::title_detail(label(me.name.clone(), Role::NAME, t.text1), Some(label(account_line(), Role::META, t.text3)))))
             .child(
@@ -247,7 +268,9 @@ mod tests {
             assert_eq!(s.highlighted, Some(5), "wraps onto Customise");
             assert_eq!(s.key(&key("enter"), cx), Some(Ok(Act::Go(Route::Page("plugins".into())))), "Customise opens its sheet");
             s.key(&key("up"), cx);
-            assert_eq!(s.key(&key("enter"), cx), Some(Ok(Act::Go(Route::SettingsPage("access".into())))), "Invite people opens Access");
+            // Contract change (team screens teardown): Invite people opens Team with its Invite's picker, not Settings,
+            // Members, which only sent the person on to Team.
+            assert_eq!(s.key(&key("enter"), cx), Some(Ok(Act::Go(Route::Page("team/invite".into())))), "Invite people opens Team's Invite");
             s.key(&key("up"), cx);
             assert_eq!(s.key(&key("enter"), cx), Some(Ok(Act::NewWorkspace)), "New workspace makes one, never Settings > General");
             // The command key of the host: Cmd on macOS, Ctrl on Windows.
