@@ -3341,6 +3341,30 @@ mod devices_tests {
         assert!(toasts(cx).iter().all(|t| !t.contains("notice")), "{:?}", toasts(cx));
     }
 
+    /// A typo at Connect is refused in a plain sentence before anything is accepted: the notice stays unanswered and
+    /// peer chats do not start.
+    #[gpui::test]
+    fn connect_with_a_malformed_code_accepts_nothing(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (net, starts) = (MemNetwork::new(), Arc::new(AtomicUsize::new(0)));
+        let booted = nova_data::testing::boot_temp_with("settings-devices-connect-typo", nova_data::testing::mem_peers(&net, Arc::default(), starts.clone()));
+        cx.update(|cx| {
+            nova_kit::theme::init(cx);
+            nova_data::install(booted, cx);
+        });
+        let (_view, cx) = cx.add_window_view(|_, _| Layered);
+        cx.run_until_parked();
+        let toasts = |cx: &mut VisualTestContext| cx.update(|_, cx| overlays::layer(cx).read(cx).toast_texts());
+        click(cx, ADD);
+        placed(cx);
+        cx.update(|_, cx| pairing(cx).field.clone().expect("the code field").update(cx, |f, cx| f.set_text("not-a-code".to_string(), cx)));
+        click(cx, "pair-code-connect");
+        assert_eq!(starts.load(Ordering::SeqCst), 0, "a typo starts no peer chats");
+        assert!(!cx.update(|_, cx| pairing(cx).consent), "and records no yes to the notice");
+        assert!(cx.debug_bounds("pair-code-field").is_some(), "the sheet stays open to fix the code");
+        assert_eq!(toasts(cx).iter().map(|t| t.to_string()).collect::<Vec<_>>(), ["A code has 16 characters."], "the refusal is one plain sentence");
+    }
+
     /// Link a server before the notice: the tile only shows the server pane and starts nothing; its Copy line is the
     /// yes, makes the server's code and copies its line.
     #[gpui::test]

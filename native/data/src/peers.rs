@@ -218,6 +218,16 @@ pub struct Preview {
 pub const A_DEVICE_CODE: &str = "This code is for Settings > Devices";
 pub const NOT_A_DEVICE_CODE: &str = "This code is for Settings > People";
 
+/// A typed code or `sequence://join/` link read here, with no network: a typo is refused in one plain sentence before
+/// anything starts or is sent.
+pub fn well_formed(code: &str) -> R<()> {
+    // CodeError's words are ASCII and never empty.
+    seq_peer::code::Code::parse(code).map(drop).map_err(|e| {
+        let e = e.to_string();
+        format!("{}{}.", e[..1].to_uppercase(), &e[1..])
+    })
+}
+
 /// Look at a code before joining: async, each step travels to the maker's machine (up to 30 s). A refusal (a typo, a
 /// used or expired code) is the error.
 pub async fn preview(p: Peers, code: String) -> R<Preview> {

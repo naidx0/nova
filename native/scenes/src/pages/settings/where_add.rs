@@ -107,7 +107,11 @@ fn connect(window: &mut Window, cx: &mut App) {
     if code.is_empty() {
         return overlays::toast(Toast::error("Type the code they sent you."), cx);
     }
-    // The first press that links is the notice's yes ([`accept_first`]).
+    // A typo never turns peer chats on: the code is read first. A well-formed one needs the node for its preview, so
+    // Connect, not the preview's Link, is the notice's yes ([`accept_first`]).
+    if let Err(e) = nova_data::peers::well_formed(&code) {
+        return overlays::toast(Toast::error(e), cx);
+    }
     let node = nova_data::api(cx).ok_or_else(|| "Sequence is not open on your data.".to_string()).and_then(|api| accept_first(&api, cx)).and_then(|()| nova_data::peers(cx).ok_or_else(|| "Peer chats did not start.".to_string()));
     match node {
         Ok(p) => {
