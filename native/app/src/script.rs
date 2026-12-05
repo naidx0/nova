@@ -142,7 +142,10 @@ pub fn parse(text: &str) -> Result<Vec<Step>, String> {
                 _ => return Err(format!("line {}: relays off, or relays https://127.0.0.1:<port> (a relay on this machine)", n + 1)),
             }),
             "github" => Step::GitHub(need("a made-up token")?),
-            "folder" => Step::Folder(need("a folder name")?),
+            "folder" => Step::Folder(match need("a folder name")? {
+                name if one_folder(&name) => name,
+                _ => return Err(format!("line {}: folder takes one folder name, made inside the debug profile", n + 1)),
+            }),
             "type" => Step::Type(need("text")?),
             "key" => Step::Key(need("a keystroke")?),
             "send" => Step::Key("enter".into()),
@@ -198,6 +201,11 @@ pub fn parse(text: &str) -> Result<Vec<Step>, String> {
         });
     }
     Ok(steps)
+}
+
+/// A name for one folder: no separator, drive or `.`/`..`, so the folder stays inside the debug profile.
+fn one_folder(name: &str) -> bool {
+    !name.contains(['/', '\\', ':']) && name != "." && name != ".."
 }
 
 /// A relay address on this machine: https, a loopback IP and a port, nothing after it (no `@host` can follow).
@@ -608,6 +616,11 @@ mod tests {
         }
         assert!(parse("github").unwrap_err().contains("github needs a made-up token"));
         assert!(parse("folder").unwrap_err().contains("folder needs a folder name"));
+        // The folder stays inside the debug profile: a name that climbs out or names another place is refused.
+        for out in ["folder ../..", "folder ..", "folder .", "folder a/b", "folder a\\b", "folder /tmp", "folder C:x"] {
+            assert!(parse(out).unwrap_err().contains("one folder name"), "{out}");
+        }
+        assert_eq!(parse("folder Desk 2").unwrap(), [Step::Folder("Desk 2".into())], "control: a plain name");
     }
 
     #[test]
