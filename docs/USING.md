@@ -61,12 +61,9 @@ New Pilots start at full autonomy (**Full access**). How much a Pilot asks you c
 - **Full access** never asks, whatever the step: pushing, deleting files or remote data, sending, publishing, paying,
   installing, signing in or entering a secret on the person's behalf. It works like Claude Code's bypass permissions.
   Every step it takes on its own is logged in the chat.
-- **Ask first** asks before it acts. A card waits in the conversation with **Allow**, **Always allow** and **Deny**.
-- **Always allow** on a card means that call is never asked again, after a restart too, for the Pilot that asked or,
-  if you pick **Every Pilot** on the card, for every Pilot and agent, new ones included. You can see and remove what
-  you allowed in **Settings > Security** under **Always allowed**; a card that says a yes covers that call only (a
-  request from another computer, a read of a key or saved login, a workspace whose mode or limits are below Full
-  access) offers no Always allow.
+- **Ask first** asks before it acts. A card waits in the conversation with **Approve** and **Decline**.
+- A yes on a card covers that one call only. Nova keeps no "always allow" rules, so nothing you approved once runs
+  later without you.
 
 A Pilot on Full access has no guardrails: the words under **Always ask before** on a Pilot and the actions under **Ask
 before** do not apply to it and are not shown for it, and what you saved there applies again once it leaves Full
@@ -93,8 +90,7 @@ access**. The levels depend on the agent:
 
 A Pilot's own permission (Full access, Auto, Ask first or Read only) is set in **Settings > Pilots**. Home's **Pilots
 decide** switch puts every Pilot's default on Full access; while it is on, every Pilot acts on its own, one set to Ask
-first included. Waiting approvals also show in Home's **Needs you** card and as a dot on the sidebar row. Your saved
-rules are listed in **Settings > Security** under **Always allowed**, where you can remove any of them.
+first included. Waiting approvals also show in Home's **Needs you** card and as a dot on the sidebar row.
 
 ## Memory
 
@@ -184,7 +180,7 @@ Open Settings from the gear at the bottom of the sidebar.
 | **Providers** | Accounts, the model menu and coding apps |
 | **Tools** | MCP tools and plugins |
 | **Routines** | Work that runs on a schedule |
-| **Security** | Data, keys, sandbox permissions and your Always allowed rules |
+| **Security** | Data, keys and sandbox permissions |
 | **Usage** | Tokens and spend over time |
 | **Workspaces** | Settings per workspace |
 | **Devices** | Your linked computers and sandboxes |

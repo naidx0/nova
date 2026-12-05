@@ -3781,8 +3781,8 @@ impl Live {
         (launches, strict)
     }
 
-    /// One turn: prompt, forward events to `out`, route approvals through the hub (mode and
-    /// always-allow rules apply; the UI answers with `respond_approval`). With `failover`, an agent
+    /// One turn: prompt, forward events to `out`, route approvals through the hub (the UI
+    /// answers with `respond_approval`). With `failover`, an agent
     /// that runs out of usage hands the turn to another one (`AgentEvent::Failover`). Returns the
     /// reply text.
     #[allow(clippy::too_many_arguments)]

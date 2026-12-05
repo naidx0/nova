@@ -1842,11 +1842,10 @@ impl ThreadView {
         if q.other.is_empty() || q.other.starts_with(crate::pages::settings::setup::TAG) || q.other.as_ref() == crate::pages::settings::setup::RETRY {
             return false;
         }
-        // By the pill's word, never its place: a card of two choices has no Always allow, and a word the hub does not
-        // know is a Deny.
+        // By the pill's word, never its place: a word the hub does not know is a Deny (full auto keeps no rule, so no
+        // card offers Always allow).
         let decision = match q.options.get(option).map(|o| o.0.as_ref()) {
             Some("Allow" | "Approve") => Decision::Allow,
-            Some("Always allow") => Decision::AllowAlways,
             _ => Decision::Deny,
         };
         if !api.respond_approval(q.other.to_string(), decision) {

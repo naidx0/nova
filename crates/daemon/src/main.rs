@@ -272,7 +272,6 @@ async fn main() {
                     if let (Some(id), Some(d)) = (it.next(), it.next()) {
                         let d = match d {
                             "allow" => Decision::Allow,
-                            "always" => Decision::AllowAlways,
                             _ => Decision::Deny,
                         };
                         hub2.respond(id, d);

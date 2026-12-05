@@ -7628,8 +7628,8 @@ pub(crate) fn suggested(q: &Question) -> Option<usize> {
 
 /// Good Company BRAND.md 12 and 16 (Nov 19 2026; was the amber "Needs your OK" eyebrow, shield
 /// tile and "..." menu): an approval is a quiet card, ink at 3.5% (white at 5.5% on dark) inside a hairline at corners
-/// 20; the needs-you glyph, then the ask in one sentence, what will run in its code well, then Approve (filled ink), Always allow
-/// where the ask can keep a rule, and Decline last, on the kit's decision row, 32 high and filling it. One
+/// 20; the needs-you glyph, then the ask in one sentence, what will run in its code well, then Approve (filled ink) and Decline,
+/// on the kit's decision row, 32 high and filling it. One
 /// click answers.
 pub const APPROVAL_R: f32 = 20.0;
 pub const APPROVAL_ICON: f32 = 16.0;

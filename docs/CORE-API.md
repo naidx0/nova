@@ -21,7 +21,7 @@ The app `run_agent` channel emits approval events as `{ "type": "approval", "id"
 
 **No Always allow.** Full auto keeps no rule: no card offers "Always allow", and an `allow_always` answer is a yes for that call only. The `approval_rules` table an older build filled is left as it is and never read.
 
-`approval_terms { approvalId }` returns `{ once: string or null }` or `null` when no such card waits (`ApprovalHub::always_terms`): `once` is the line the card shows under its question, why a yes covers that call only (`approval::ONCE_*`); `null` for a card asked with no reason given. The card offers Approve and Decline only.
+`approval_terms { approvalId }` returns `{ once: string or null }` or `null` when no such card waits (`ApprovalHub::always_terms`): `once` is the line the card shows under its question, why a yes covers that call only (`approval::ONCE_*`); `null` for a card asked with no reason given. The card offers Approve and Decline only, in a peer chat too.
 
 Status: the accounts, usage and CLI sections below are the v3 contract for the UI (v1 plus the additions marked **v2** and **v3**, closing the gaps in sequence-next-flows `docs/GAPS.md`); every later section carries its own version or wave (up to v13) and names its crate. New fields and enum values are additive: older readers keep working if they tolerate unknown enum values. The Rust crates `seq-accounts`, `seq-usage` and `seq-clis` serialize exactly these shapes (serde, `snake_case`, enums as lowercase strings). `seqd accounts|usage|clis ...` prints the same JSON, so the UI can be built against `seqd` output before the app commands land. Fields marked `?` may be `null`. Timestamps are Unix milliseconds (UTC) unless named `*_day` (local `YYYY-MM-DD`).
 
@@ -1869,7 +1869,7 @@ A host run uses `create_thread` and the regular direct `run_agent` turn path (`u
 object, validated by the UI) and falls back to a local rule based parser in the same structure; either way the user confirms before anything is stored.
 
 **Per-run approval mode.** `run_agent` takes an optional `unattended: bool` and never changes a mode shared with other runs. The approval hub keeps a
-mode per run id: `run_agent` registers `mode` for an attended run and "Ask, ignore always-allow rules" for an unattended one (an automation or a swarm lead;
+mode per run id: `run_agent` registers `mode` for an attended run and Ask for an unattended one (an automation or a swarm lead;
 the side threads it starts with `delegate` inherit that). The chat's `set_mode` command sets the default for runs without a mode of their own and the mode of
 attended runs in flight; it never loosens an unattended run, so an automation cannot flip the user's Ask chat to auto-allow and a chat in Auto cannot let an
 automation edit files. The hub forgets a run's mode when the run ends.

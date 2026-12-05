@@ -332,8 +332,6 @@ pub fn on_its_own_row(label: &str) -> AgentEvent {
     .expect("a step event")
 }
 
-/// Called with each new always-allow rule so it can be saved.
-
 /// The refusals kept for result cards at most.
 const DECLINED_KEPT: usize = 200;
 
