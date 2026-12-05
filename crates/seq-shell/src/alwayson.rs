@@ -18,6 +18,9 @@ use crate::{e, Api, R};
 
 /// The app_kv key the Keep awake choice keeps.
 const KEEP_AWAKE: &str = "alwayson.keep_awake";
+/// The app_kv key that says who owns Start at login while this computer is the host: `nova` turned it on, so leaving
+/// host turns it off; `person` had it on or switched it, so it stays as they set it. No key: not the host.
+const HOST_LOGIN: &str = "alwayson.host_login";
 /// How often the need is re-read; the OS call runs only on a change.
 const TICK: Duration = Duration::from_secs(5);
 const ID: &str = "app.sequence.next";
@@ -137,43 +140,84 @@ mod win {
     }
 }
 
-/// This computer's hooks: the real calls on Windows; elsewhere a login entry file and a holder process.
-pub fn system() -> &'static dyn Os {
-    struct Platform;
-    impl Os for Platform {
-        #[cfg(windows)]
-        fn at_login(&self) -> R<Option<String>> {
-            win::at_login()
-        }
-        #[cfg(not(windows))]
-        fn at_login(&self) -> R<Option<String>> {
-            login_entry().and_then(|(entry, dir)| entry.read(&dir))
-        }
-        #[cfg(windows)]
-        fn set_at_login(&self, exe: Option<&Path>) -> R<()> {
-            win::set_at_login(exe.map(run_value).as_deref())
-        }
-        #[cfg(not(windows))]
-        fn set_at_login(&self, exe: Option<&Path>) -> R<()> {
-            login_entry().and_then(|(entry, dir)| entry.write(&dir, exe))
-        }
-        #[cfg(windows)]
-        fn stay_awake(&self, on: bool) -> R<()> {
-            win::stay_awake(on)
-        }
-        #[cfg(not(windows))]
-        fn stay_awake(&self, on: bool) -> R<()> {
-            const REFUSED_WITHIN: Duration = Duration::from_millis(200);
-            let bin = |name: &str| system_bin(&[Path::new("/usr/bin"), Path::new("/bin")], name);
-            let (program, args) = if cfg!(target_os = "macos") {
-                (bin("caffeinate"), caffeinate(std::process::id()))
-            } else {
-                (bin("systemd-inhibit"), inhibit(&bin("cat")))
-            };
-            awake(&HOLDER, on, &program, &args, REFUSED_WITHIN)
+/// This computer's hooks: the real calls on Windows; elsewhere a login entry file and a holder process. A test or a
+/// debug profile (`SEQUENCE_DEBUG_PROFILE`) gets [`Throwaway`]: no such run writes this computer's login.
+pub fn system() -> Box<dyn Os> {
+    let profile = std::env::var_os("SEQUENCE_DEBUG_PROFILE").filter(|v| !v.is_empty());
+    match profile {
+        Some(p) => Box::new(Throwaway(Some(PathBuf::from(p).join(LOGIN_FILE)))),
+        None if cfg!(test) => Box::new(Throwaway(None)),
+        None => Box::new(Platform),
+    }
+}
+
+/// The file a debug profile keeps its Start at login entry in.
+const LOGIN_FILE: &str = "start-at-login";
+
+/// A test's or a debug profile's login: the entry is a file in the profile (`None`: a test without one, which has
+/// nowhere to keep it). Keep awake is the platform's.
+pub struct Throwaway(Option<PathBuf>);
+
+impl Os for Throwaway {
+    fn at_login(&self) -> R<Option<String>> {
+        match self.0.as_deref().map(std::fs::read_to_string) {
+            None => Ok(None),
+            Some(Err(err)) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Some(read) => read.map(Some).map_err(e),
         }
     }
-    &Platform
+    fn set_at_login(&self, exe: Option<&Path>) -> R<()> {
+        let file = self
+            .0
+            .as_deref()
+            .ok_or("A test never writes this computer's login.")?;
+        match exe {
+            Some(exe) => std::fs::write(file, run_value(exe)).map_err(e),
+            None => match std::fs::remove_file(file) {
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                r => r.map_err(e),
+            },
+        }
+    }
+    fn stay_awake(&self, on: bool) -> R<()> {
+        Platform.stay_awake(on)
+    }
+}
+
+struct Platform;
+
+impl Os for Platform {
+    #[cfg(windows)]
+    fn at_login(&self) -> R<Option<String>> {
+        win::at_login()
+    }
+    #[cfg(not(windows))]
+    fn at_login(&self) -> R<Option<String>> {
+        login_entry().and_then(|(entry, dir)| entry.read(&dir))
+    }
+    #[cfg(windows)]
+    fn set_at_login(&self, exe: Option<&Path>) -> R<()> {
+        win::set_at_login(exe.map(run_value).as_deref())
+    }
+    #[cfg(not(windows))]
+    fn set_at_login(&self, exe: Option<&Path>) -> R<()> {
+        login_entry().and_then(|(entry, dir)| entry.write(&dir, exe))
+    }
+    #[cfg(windows)]
+    fn stay_awake(&self, on: bool) -> R<()> {
+        win::stay_awake(on)
+    }
+    #[cfg(not(windows))]
+    fn stay_awake(&self, on: bool) -> R<()> {
+        const REFUSED_WITHIN: Duration = Duration::from_millis(200);
+        let bin = |name: &str| system_bin(&[Path::new("/usr/bin"), Path::new("/bin")], name);
+        let (program, args) = if cfg!(target_os = "macos") {
+            (bin("caffeinate"), caffeinate(std::process::id()))
+        } else {
+            (bin("systemd-inhibit"), inhibit(&bin("cat")))
+        };
+        awake(&HOLDER, on, &program, &args, REFUSED_WITHIN)
+    }
 }
 
 pub fn login_entry() -> R<(Entry, PathBuf)> {
@@ -420,6 +464,36 @@ pub fn set_login(os: &dyn Os, exe: &Path, on: bool) -> R<()> {
     os.set_at_login(on.then_some(exe))
 }
 
+/// Start at login follows this computer being the host (always on): becoming the host turns it on, unless it already
+/// was, and leaving host turns off only an entry the host made that still names `exe`. The mark in `store` keeps a
+/// restart from counting as a change; a refusal leaves no mark, so the next change tries again.
+pub fn follow_host(os: &dyn Os, store: &Store, exe: &Path, host: bool) -> R<()> {
+    let mark = store.kv(HOST_LOGIN).map_err(e)?;
+    let ours = || R::Ok(os.at_login()?.is_some_and(|found| names(&found, exe)));
+    match (host, mark.as_deref()) {
+        (true, None) if ours()? => store.set_kv(HOST_LOGIN, "person").map_err(e),
+        (true, None) => {
+            set_login(os, exe, true)?;
+            store.set_kv(HOST_LOGIN, "nova").map_err(e)
+        }
+        (false, Some(mark)) => {
+            if mark == "nova" && ours()? {
+                set_login(os, exe, false)?;
+            }
+            store.delete_kv(HOST_LOGIN).map_err(e)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The person switched Start at login: while this computer is the host, the switch is theirs from now on.
+pub fn chose(store: &Store) -> R<()> {
+    match store.kv(HOST_LOGIN).map_err(e)? {
+        Some(_) => store.set_kv(HOST_LOGIN, "person").map_err(e),
+        None => Ok(()),
+    }
+}
+
 /// The hold rule: Keep awake is on or this computer is the host (always on without the switch), and a linked computer
 /// is connected or a run is active.
 pub fn needed(on: bool, host: bool, link: bool, run: bool) -> bool {
@@ -436,17 +510,21 @@ pub fn hold(os: &dyn Os, held: &mut bool, want: bool) -> R<()> {
 }
 
 /// What the watcher holds for: the Keep awake choice, or this computer being the host (always on without the switch),
-/// with a linked computer connected or a run active.
-fn want(live: &Live) -> bool {
-    let (link, host) = live.peers.get().map_or((false, false), |p| {
+/// with a linked computer connected or a run active. Also whether this computer is the host (`None`: peers not up).
+fn want(live: &Live) -> (bool, Option<bool>) {
+    let peers = live.peers.get().and_then(|p| {
         p.with_quiet(|m| {
             let link = m.device_list().devices.iter().any(|d| !d.this && d.online);
             Ok((link, m.is_host()))
         })
-        .unwrap_or((false, false))
+        .ok()
     });
+    let (link, host) = peers.unwrap_or((false, false));
     let run = !live.runs.lock().unwrap().is_empty();
-    needed(pref(&live.store), host, link, run)
+    (
+        needed(pref(&live.store), host, link, run),
+        peers.map(|(_, host)| host),
+    )
 }
 
 /// The Keep awake choice (`Api::keep_awake` reads the same store the same way).
@@ -462,16 +540,26 @@ fn pref(store: &Mutex<Store>) -> bool {
 }
 
 /// The services' watcher: every [`TICK`] the power request is held exactly while needed; a refusal is one
-/// line once, not a stream.
+/// line once, not a stream. When this computer becomes or stops being the host, Start at login follows it.
 pub fn start(live: Arc<Live>) {
     crate::rt::spawn(async move {
         let os = system();
-        let (mut held, mut warned) = (false, false);
+        let (mut held, mut warned, mut was_host) = (false, false, None);
         let mut every = tokio::time::interval(TICK);
         loop {
             every.tick().await;
+            let (want, host) = want(&live);
+            if let Some(now) = host.filter(|_| host != was_host) {
+                was_host = host;
+                let exe = std::env::current_exe().map_err(e);
+                let followed =
+                    exe.and_then(|exe| follow_host(&*os, &live.store.lock().unwrap(), &exe, now));
+                if let Err(e) = followed {
+                    eprintln!("start at login: {e}");
+                }
+            }
             let before = held;
-            match tick(os, &HOLDER, &mut held, want(&live)) {
+            match tick(&*os, &HOLDER, &mut held, want) {
                 Ok(()) => warned &= held != before,
                 Err(e) => {
                     if !warned {
@@ -493,9 +581,11 @@ impl Api {
             .is_some_and(|(found, exe)| names(&found, &exe))
     }
 
-    /// On registers this exe with `--background` for the current user's login; off removes the entry.
+    /// On registers this exe with `--background` for the current user's login; off removes the entry. Either way the
+    /// person's choice wins over the host's.
     pub fn start_at_login_set(&self, on: bool) -> R<()> {
-        set_login(system(), &std::env::current_exe().map_err(e)?, on)
+        set_login(&*system(), &std::env::current_exe().map_err(e)?, on)?;
+        chose(&self.store.lock().unwrap())
     }
 
     /// Settings, Keep awake: the person's choice (the request itself is held only while the computer is needed).

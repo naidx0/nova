@@ -119,7 +119,8 @@ again. SSH links are left alone.
 
 **Host for new links and shares**, in a computer's detail, makes it your host: new links, friend codes and new workspace
 shares are made there, and your other computers say so. Pick one that stays on: the host keeps itself awake
-while it is needed. Turn the switch on for another computer to move the host.
+while it is needed and turns on **Start at login**, which goes off again when it stops being the host unless you set
+it yourself. Turn the switch on for another computer to move the host.
 
 Signing in to the same GitHub account (**Settings > Profile > GitHub**) links your computers too, with nothing to type.
 Each of your other computers then says once that the new one joined, with **Remove**. A computer you removed does not
