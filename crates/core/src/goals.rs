@@ -385,8 +385,9 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sync::Mutex;
     use serde_json::json;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     fn plan(s: &Store, t: i64, items: serde_json::Value) {
         let ev: AgentEvent =

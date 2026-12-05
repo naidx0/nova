@@ -128,9 +128,10 @@ fn r6_a_slot_passed_in_keepalive_is_found_so_open_takes_no_second_one() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn r7_a_waiting_turn_closes_an_idle_cli_to_free_its_slot() {
     let s = AgentSlots::new(MIN_CAP);
-    let idle: Arc<std::sync::Mutex<Vec<Slot>>> = Arc::new(std::sync::Mutex::new(
-        (0..MIN_CAP).map(|_| s.try_acquire(LEAF).unwrap()).collect(),
-    ));
+    let idle: Arc<sequence_core::sync::Mutex<Vec<Slot>>> =
+        Arc::new(sequence_core::sync::Mutex::new(
+            (0..MIN_CAP).map(|_| s.try_acquire(LEAF).unwrap()).collect(),
+        ));
     let pool = Arc::downgrade(&idle);
     s.on_wait(Box::new(move || {
         let pool = pool.upgrade()?;

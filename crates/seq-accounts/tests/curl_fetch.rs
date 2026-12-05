@@ -7,10 +7,11 @@ use seq_accounts::oauth::{
     curl_in, curl_program, mcp, mcp::Failed, mcp::Fetch, CurlExchange, CURL_DIRS, DEBUG_CURL,
 };
 use seq_vault::MemStore;
+use sequence_core::sync::Mutex;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::MutexGuard;
 use std::time::Duration;
 
 const TOKEN: &str = "tok-MARKER-718-z4";

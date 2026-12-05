@@ -617,7 +617,7 @@ fn is_link(p: &Path) -> bool {
 /// Run one command for another of the person's computers. The store is locked only for what it holds: a folder is
 /// listed and a file read with it free.
 pub fn call(
-    store: &std::sync::Mutex<Store>,
+    store: &crate::sync::Mutex<Store>,
     here: &Here,
     cmd: &str,
     args: &Value,

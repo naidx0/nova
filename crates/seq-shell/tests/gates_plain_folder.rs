@@ -4,8 +4,9 @@
 //! Fixtures only: an in-memory store and a throwaway folder.
 use seq_shell::Api;
 use sequence_core::approval::{ApprovalHub, Mode};
+use sequence_core::sync::Mutex;
 use serde_json::json;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 fn api() -> Api {
     let (hub, _asks) = ApprovalHub::new(Mode::Ask);

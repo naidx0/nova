@@ -459,7 +459,8 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Arc, Mutex};
+    use crate::sync::Mutex;
+    use std::sync::Arc;
 
     fn texts(q: &[QueueItem]) -> Vec<(&str, i64)> {
         q.iter().map(|x| (x.text.as_str(), x.order)).collect()

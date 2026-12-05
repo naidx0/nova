@@ -78,7 +78,7 @@ pub fn read_status(git: &dyn Git, dir: &Path) -> Result<(GitState, String), Stri
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
+    use sequence_core::sync::Mutex;
 
     /// A git that never answers is stopped at the timeout and read as an error, not waited for.
     #[cfg(unix)]

@@ -1,7 +1,8 @@
 //! D5: the bridge against a local mock MCP server (plain HTTP on 127.0.0.1, no real network).
 use seq_http_bridge::{list_tools, parse_challenge, url_allowed, Bridge, SseParser};
+use sequence_core::sync::Mutex;
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;

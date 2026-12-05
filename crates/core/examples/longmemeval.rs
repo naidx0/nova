@@ -15,11 +15,12 @@
 //! `cargo run --release -p sequence-core --example longmemeval -- <json> [--limit N] [--out file.json] [--embed cache]`
 use sequence_core::memlayers::{Layer, MemOpts, Place, Who};
 use sequence_core::store::Store;
+use sequence_core::sync::Mutex;
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Instant;
 
 /// The app's Ollama embedder (`seq-providers` embed_ollama.rs: model, floor, one POST to `/api/embed`), with a cache

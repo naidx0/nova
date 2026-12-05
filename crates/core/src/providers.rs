@@ -1,11 +1,11 @@
 //! Provider registry: which models each agent CLI offers, their effort levels (real level
 //! names, at most five) and how to pass them on the command line. One JSON file feeds both
 //! the core and the UI, so the picker can never offer a level the CLI does not take.
+use crate::sync::RwLock;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
 
 pub const REGISTRY_JSON: &str = include_str!("providers.json");
 

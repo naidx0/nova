@@ -13,9 +13,10 @@ use seq_peer::id::KeyId;
 use seq_peer::transport::{Received, Route, Transport, TransportError};
 use sequence_core::corpus::{CorpusStore, DocFull, Found, Hit, Reader};
 use sequence_core::memembed::Embedder;
+use sequence_core::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// The channel the engine runs on (members only on the node: `IrohNode::restrict`).

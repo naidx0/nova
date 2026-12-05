@@ -15,7 +15,7 @@ fn png(n: usize) -> Vec<u8> {
 /// What the app keeps between runs: metas and whole files on disk, chunks framed again on the way out.
 type Kept = (blob::BlobMeta, Vec<u8>, Vec<blob::BlobChunk>);
 #[derive(Default)]
-struct Keep(std::sync::Mutex<std::collections::HashMap<String, Kept>>);
+struct Keep(sequence_core::sync::Mutex<std::collections::HashMap<String, Kept>>);
 impl blob::BlobPersistence for Keep {
     fn contains(&self, hash: &str) -> Result<bool, String> {
         Ok(self.0.lock().unwrap().contains_key(hash))

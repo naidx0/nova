@@ -7,8 +7,8 @@
 #[path = "login_pty_windows.rs"]
 mod windows;
 
+use sequence_core::sync::Mutex;
 use std::collections::HashMap;
-use std::sync::Mutex;
 use std::time::Duration;
 
 /// What the sign-in reports while it runs.

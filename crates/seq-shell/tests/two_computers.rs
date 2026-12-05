@@ -21,6 +21,7 @@ use seq_shell::Events;
 use sequence_core::approval::Mode;
 use sequence_core::memlayers::{Layer, MemOpts, NoteFilter, Place, Who};
 use sequence_core::store::Store;
+use sequence_core::sync::Mutex;
 use sequence_core::AgentEvent;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -29,7 +30,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 fn wait(secs: u64, mut done: impl FnMut() -> bool) -> bool {

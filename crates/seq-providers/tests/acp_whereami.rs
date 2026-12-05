@@ -3,9 +3,10 @@
 //! and a new session gets the whole block again. The fake ACP agent echoes every prompt back ("got:
 //! <text>"), so the sent text is what the chat shows. No real CLI, account or network.
 use seq_providers::{acp, AccountEnv, AgentEvent, Session, SessionSpec, WhereBlock};
+use sequence_core::sync::Mutex;
 use sequence_core::whereami::RULES;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 fn bin(name: &str) -> PathBuf {

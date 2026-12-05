@@ -7,10 +7,11 @@
 #![cfg(unix)]
 use sequence_core::approval::{ApprovalHub, Mode};
 use sequence_core::detect::DetectedCli;
+use sequence_core::sync::Mutex;
 use sequence_core::teammates::Teammate;
 use sequence_core::{AgentEvent, Store};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 fn fake_claude(dir: &Path) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;

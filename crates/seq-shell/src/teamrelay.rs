@@ -248,9 +248,9 @@ mod tests {
     use crate::{Api, NoEvents};
     use sequence_core::approval::ApprovalHub;
     use sequence_core::members::Role;
+    use sequence_core::sync::Mutex;
     use std::collections::HashMap;
     use std::path::PathBuf;
-    use std::sync::Mutex;
 
     /// The hosted relay in memory, keyed by box: `POST /box/<b>` queues the body under `<b>`,
     /// `GET /box/<b>` drains it as a JSON array. Every body it ever held stays readable for the test.

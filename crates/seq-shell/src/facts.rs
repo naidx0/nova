@@ -4,8 +4,8 @@
 //! is asked and the lines are read with a later turn's.
 use crate::dream::Cheap;
 use sequence_core::memfacts::Learned;
+use sequence_core::sync::Mutex;
 use sequence_core::Store;
-use std::sync::Mutex;
 use std::time::Duration;
 
 /// How long the model may read the exchange before it is left for the next turn.

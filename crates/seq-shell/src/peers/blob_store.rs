@@ -17,11 +17,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Application-owned adapter: the protocol crate sees only `seq_peer::blob::BlobPersistence`, never filesystem APIs.
-pub struct AppBlobStore(std::sync::Mutex<BlobDiskStore>);
+pub struct AppBlobStore(sequence_core::sync::Mutex<BlobDiskStore>);
 
 impl AppBlobStore {
     pub fn open(root: impl AsRef<Path>, cap: u64) -> Result<Self, DiskBlobError> {
-        Ok(Self(std::sync::Mutex::new(BlobDiskStore::open(root, cap)?)))
+        Ok(Self(sequence_core::sync::Mutex::new(BlobDiskStore::open(
+            root, cap,
+        )?)))
     }
 }
 
@@ -1100,7 +1102,7 @@ mod tests {
         let mut store = BlobDiskStore::open(&root, 1024).unwrap();
         store.put(meta.clone(), bytes).unwrap();
         store.poisoned = true;
-        let adapter = AppBlobStore(std::sync::Mutex::new(store));
+        let adapter = AppBlobStore(sequence_core::sync::Mutex::new(store));
 
         assert!(blob::BlobPersistence::contains(&adapter, &meta.hash).is_err());
         assert!(blob::BlobPersistence::metadata(&adapter, &meta.hash).is_err());

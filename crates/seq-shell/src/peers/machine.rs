@@ -4213,7 +4213,7 @@ mod notice_sender_tests {
     use super::*;
     use crate::peers::net::MemNetwork;
     use crate::peers::testing::MemVault;
-    use std::sync::Mutex;
+    use sequence_core::sync::Mutex;
 
     /// 932: a hostile sender name (`x` U+202E `gnp.exe` shows as `xexe.png`) reaches the notification center cleaned,
     /// through the store's real title. The roster refuses that name, so the raw path left is a sender the roster does

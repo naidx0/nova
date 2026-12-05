@@ -463,8 +463,9 @@ impl Api {
 mod agent_page_tests {
     use super::*;
     use sequence_core::approval::ApprovalHub;
+    use sequence_core::sync::Mutex;
     use sequence_core::Store;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     fn api() -> Api {
         Api {

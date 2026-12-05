@@ -5,9 +5,10 @@ use seq_peer::blob::{self, BlobChunk, BlobMeta, BlobPersistence};
 use seq_peer::id::{Identity, KeyId};
 use seq_peer::social::{DeviceKind, DeviceLink, Friend, Profile, Social, SocialEvent, SocialFrame};
 use seq_peer::transport::{LinkStatus, MemHub, Received, Route, Transport, TransportError};
+use sequence_core::sync::Mutex;
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 const T0: i64 = 1_792_600_000_000;
 

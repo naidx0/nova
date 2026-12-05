@@ -47,9 +47,10 @@ impl Api {
 mod tests {
     use super::*;
     use sequence_core::approval::{ApprovalHub, Mode};
+    use sequence_core::sync::Mutex;
     use sequence_core::Store;
     use std::path::PathBuf;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     #[derive(Default)]
     struct Heard(Mutex<Vec<String>>);

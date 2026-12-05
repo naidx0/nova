@@ -2,7 +2,8 @@
 //! an empty warm pool as "owner gone", so the first wait that finds the pool empty removes the hook for good. A later
 //! waiter then never closes an idle warm CLI. Own limiter, never the global one.
 use sequence_core::agent_slots::{AgentSlots, Slot};
-use std::sync::{Arc, Mutex};
+use sequence_core::sync::Mutex;
+use std::sync::Arc;
 use std::time::Duration;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

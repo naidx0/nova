@@ -6,8 +6,9 @@ use seq_providers::test_support::isolated;
 use seq_providers::{AccountEnv, AgentEvent, Decision, Session, SessionSpec};
 use sequence_core::context::pack_handoff;
 use sequence_core::failover::{agent_label, Candidate};
+use sequence_core::sync::Mutex;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{broadcast, mpsc, oneshot};
 

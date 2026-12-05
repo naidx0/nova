@@ -19,10 +19,11 @@ use sequence_core::approval::{ApprovalHub, Mode};
 use sequence_core::control::{MAX_SETTLE_CHECKS, MAX_SETTLE_TIMEOUT_SECS};
 use sequence_core::failover::Candidate;
 use sequence_core::settle::{CheckEvidence, CheckStatus, RunStatus, SettleSummary};
+use sequence_core::sync::Mutex;
 use sequence_core::{AgentEvent, Store};
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::{mpsc, oneshot};
 

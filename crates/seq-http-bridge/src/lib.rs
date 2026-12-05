@@ -14,8 +14,9 @@ pub mod relay;
 
 use futures_util::StreamExt;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, ACCEPT, CONTENT_TYPE};
+use sequence_core::sync::Mutex;
 use serde_json::{json, Value};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::MutexGuard;
 use std::time::Duration;
 
 /// A lock a panic while it was held does not poison: a bridge and the bridges stay usable.

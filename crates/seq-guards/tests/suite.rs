@@ -54,6 +54,8 @@ mod outbound_hosts;
 mod perf_probe_drift;
 #[path = "pinned_actions.rs"]
 mod pinned_actions;
+#[path = "poison_free_locks.rs"]
+mod poison_free_locks;
 #[path = "raw_colours.rs"]
 mod raw_colours;
 #[path = "raw_corners.rs"]

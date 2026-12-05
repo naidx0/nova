@@ -39,12 +39,12 @@ use crate::wire::{
     MAX_TEXT_BYTES, MAX_THREAD_PEOPLE, TEAM_TEXT_MAX, TEAM_TOPIC_MAX, TEAM_UID_MAX,
 };
 use sequence_core::group::{billing_owner, Envelope, EnvelopeBody};
+#[cfg(test)]
+use sequence_core::sync::Mutex;
 use sequence_core::AgentEvent;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
-#[cfg(test)]
-use std::sync::Mutex;
 
 /// Log entries kept for members that reconnect.
 pub const LOG_KEEP: usize = 4096;

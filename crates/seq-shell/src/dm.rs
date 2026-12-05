@@ -7,11 +7,11 @@
 use crate::{Api, R};
 use seq_mcp::WorkspaceArgs;
 use sequence_core::store::Thread;
+use sequence_core::sync::Mutex;
 use sequence_core::teammates::Teammate;
 use sequence_core::Store;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 fn e<E: std::fmt::Display>(x: E) -> String {
     x.to_string()

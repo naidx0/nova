@@ -1,8 +1,9 @@
 use sequence_core::memberrelay::{EnvelopeSeal, RelayHttp, RelayTransport};
 use sequence_core::members::{Invite, MemberTransport, NotSent, Role};
 use sequence_core::people::Envelope;
+use sequence_core::sync::Mutex;
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// A relay in memory: every call is recorded, POST bodies are kept for the test to read, and GET
 /// answers come from `replies` (empty box when nothing is queued).

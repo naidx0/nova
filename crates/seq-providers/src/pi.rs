@@ -4,10 +4,11 @@
 use crate::{proc, AgentEvent, Decision, Error, Result, Session, SessionSpec};
 use async_trait::async_trait;
 use process_wrap::tokio::ChildWrapper;
+use sequence_core::sync::Mutex;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::ChildStdin;
 use tokio::sync::{mpsc, oneshot, Mutex as AMutex};

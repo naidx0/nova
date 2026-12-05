@@ -8,12 +8,13 @@ use crate::{mcp_import, Api, R};
 use sequence_core::connectors::{self as cx, Connector, Draft, Kind};
 use sequence_core::corpus::{self, CorpusStore, Document};
 use sequence_core::process::run_bounded;
+use sequence_core::sync::Mutex;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 /// `claude mcp list` gets this long to answer, the import call this long to pull its rows.

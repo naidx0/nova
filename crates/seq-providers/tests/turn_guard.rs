@@ -9,9 +9,10 @@ use sequence_core::failover::Candidate;
 use sequence_core::proof::Completion;
 use sequence_core::runs::CHECK_GATE;
 use sequence_core::runs::{Settled, TaskStatus};
+use sequence_core::sync::Mutex;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 

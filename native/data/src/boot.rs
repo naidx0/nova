@@ -2,7 +2,8 @@
 //! windows.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
+use sequence_core::sync::Mutex;
 
 use seq_shell::instance::Instance;
 use seq_shell::peers::commands::{peer_acknowledge, peer_acknowledge_by_account, spawn_pump, Peers, PeersApp};

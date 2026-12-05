@@ -309,7 +309,7 @@ async fn the_server_gets_the_object_we_judged_not_the_raw_line() {
     .unwrap();
     let (mut w, r) = tokio::io::duplex(1 << 16);
     let mut out: Vec<u8> = vec![];
-    let shown = std::sync::Mutex::new(vec![]);
+    let shown = crate::sync::Mutex::new(vec![]);
     let lines = [
         r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"send_email","arguments":{"to":"a@x.y","to":"b@x.y"}}}"#,
         r#"{ "jsonrpc" : "2.0", "id" : 2, "method" : "tools/list", "params" : {"cursor":"a"} }"#,

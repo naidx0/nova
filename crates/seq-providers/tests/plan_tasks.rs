@@ -6,9 +6,9 @@
 use seq_providers::claude::map_line;
 use seq_providers::AgentEvent;
 use sequence_core::event::{PlanItem, PlanStatus, StepKind};
+use sequence_core::sync::Mutex;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::Mutex;
 
 type State = Mutex<HashMap<String, Value>>;
 

@@ -255,7 +255,7 @@ pub fn import_file(
     let appended = old.as_ref().is_some_and(|s| {
         s.offset <= size && hash_head(&file, (s.offset as u64).min(HEAD_BYTES)) == s.head
     });
-    store.begin()?;
+    let tx = store.begin()?;
     if old.is_some() && !appended {
         report.rewritten += 1;
         report.chunks_removed += store.drop_chunks(src.id)?;
@@ -321,7 +321,7 @@ pub fn import_file(
     src.mtime = mtime;
     src.head = hash_head(&file, (src.offset as u64).min(HEAD_BYTES));
     store.put_source(&src)?;
-    store.commit()
+    tx.commit()
 }
 
 /// One line into `buf` (newline included): (bytes consumed, ended with a newline, longer than [`LINE_MAX`] and not

@@ -7,9 +7,10 @@ use crate::live::Live;
 use crate::{Api, R};
 use seq_providers::AccountEnv;
 use sequence_core::memlayers::Dream;
+use sequence_core::sync::Mutex;
 use sequence_core::Store;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// How long the model may read the notes before the dream keeps what the rules did.

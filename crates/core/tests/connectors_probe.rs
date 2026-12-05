@@ -120,7 +120,8 @@ async fn a_silent_server_times_out_and_is_killed() {
 #[tokio::test]
 async fn the_relay_asks_before_each_call_fences_results_and_scrubs_the_secret() {
     use sequence_core::connectors::{relay, spawn_server};
-    use std::sync::{Arc, Mutex};
+    use sequence_core::sync::Mutex;
+    use std::sync::Arc;
     const TOKEN: &str = "sek_PLANTED_9f3b2c";
     let child = spawn_server(
         &node(),
@@ -248,9 +249,10 @@ async fn a_cmd_shim_on_the_path_starts_by_its_bare_name() {
 #[tokio::test]
 async fn a_stdio_servers_long_list_is_searched_here_and_called_by_name_as_the_real_call() {
     use sequence_core::connectors::{relay_renewing, spawn_server, Ask, Renew};
+    use sequence_core::sync::Mutex;
     use sequence_core::toolsearch::{FIND, USE};
     use serde_json::{json, Value};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
     let call = |id: u32, name: &str, arguments: Value| json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": name, "arguments": arguments}});
     let input: Vec<String> = [
         json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),

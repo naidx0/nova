@@ -6,10 +6,11 @@
 //! A parent's CLI keeps its slot while it waits for its children, so a turn at depth `d` takes a slot only when
 //! `MAX_DEPTH - d` stay free after it: the deepest level (which waits on nobody) can always get the last one, and every
 //! tree finishes. That is why the cap is never below [`MIN_CAP`].
+use crate::sync::Mutex;
 use crate::threadtools::MAX_DEPTH;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, Weak};
+use std::sync::{Arc, LazyLock, Weak};
 use std::time::Duration;
 use tokio::sync::Notify;
 

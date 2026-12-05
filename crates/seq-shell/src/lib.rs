@@ -4,9 +4,10 @@
 // their fixtures are unused.
 #![cfg_attr(all(test, target_os = "macos"), allow(dead_code))]
 use sequence_core::approval::ApprovalHub;
+use sequence_core::sync::Mutex;
 use sequence_core::Store;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 pub mod account;
 pub mod accounts;

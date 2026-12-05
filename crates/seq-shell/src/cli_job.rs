@@ -3,7 +3,8 @@ use seq_clis::{
     CliEvent, CliInstall, Clis, CurlHttp, RegistryGate, RunRegistry, Sources, UpdateOptions, TOOLS,
 };
 use sequence_core::store::ThreadStatus;
-use std::sync::{Arc, Mutex};
+use sequence_core::sync::Mutex;
+use std::sync::Arc;
 use std::time::Duration;
 
 struct StoreRuns(Arc<Mutex<sequence_core::Store>>);

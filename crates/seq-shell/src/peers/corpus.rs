@@ -21,11 +21,12 @@ use sequence_core::corpus::{
     CorpusStore, Reader,
 };
 use sequence_core::memembed::Embedder;
+use sequence_core::sync::Mutex;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// How often the registered sources are pulled.

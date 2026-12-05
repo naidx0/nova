@@ -3,9 +3,10 @@
 //! holds the power request while a linked computer is connected or a run is active and lets it go otherwise.
 //! The registry and the power call sit behind [`Os`]; tests drive a fake.
 
+use sequence_core::sync::Mutex;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use sequence_core::brand::PRODUCT;

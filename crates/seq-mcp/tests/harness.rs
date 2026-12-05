@@ -4,9 +4,10 @@ use rmcp::{ClientHandler, ServiceExt};
 use seq_mcp::*;
 use seq_providers::test_support::open_isolated;
 use seq_providers::{AccountEnv, SessionSpec};
+use sequence_core::sync::Mutex;
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 fn bins() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/fake-bins")

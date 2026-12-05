@@ -3285,7 +3285,7 @@ fn vec_count(s: &Store) -> i64 {
 
 /// An embedder that records each call's batch size, so the backfill's batching is visible.
 #[derive(Default)]
-struct CountEmbedder(std::sync::Mutex<Vec<usize>>);
+struct CountEmbedder(crate::sync::Mutex<Vec<usize>>);
 
 impl crate::memembed::Embedder for CountEmbedder {
     fn model(&self) -> &str {
@@ -4161,7 +4161,7 @@ fn pilots_made_on_one_computer_show_on_the_other_and_edits_flow_back() {
     let a = Store::memory_db().unwrap();
     let mut b = Store::memory_db().unwrap();
     let (dev_a, dev_b) = (a.mem_device().unwrap(), b.mem_device().unwrap());
-    let seen = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+    let seen = std::sync::Arc::new(crate::sync::Mutex::new(vec![]));
     let saw = seen.clone();
     b.set_change_hook(move |c| saw.lock().unwrap().push(c.clone()));
     let key = "ab".repeat(32);

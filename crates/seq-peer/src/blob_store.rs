@@ -1,8 +1,8 @@
 //! In-memory mock for session contract tests. Production persistence lives in the application layer.
 use crate::blob::{self, BlobChunk, BlobMeta, BlobPersistence, CHUNK};
+use sequence_core::sync::Mutex;
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::sync::Mutex;
 
 #[derive(Default)]
 pub struct MockBlobStore {

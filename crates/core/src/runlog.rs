@@ -6,12 +6,13 @@
 //! is dropped on the next open.
 use crate::event::{AgentEvent, StepStatus};
 use crate::proof::{redact, sha256_hex};
+use crate::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// Tool results at least this long are stored as a blob, not inline.
 pub const BLOB_MIN: usize = 8 * 1024;

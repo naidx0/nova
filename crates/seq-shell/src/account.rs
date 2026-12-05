@@ -680,8 +680,9 @@ mod tests {
     use super::*;
     use crate::NoEvents;
     use seq_id::Mailer;
+    use sequence_core::sync::Mutex;
     use std::net::TcpStream;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     #[derive(Clone, Default)]
     struct SentMail(Arc<Mutex<Vec<(String, String)>>>);

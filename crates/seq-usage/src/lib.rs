@@ -1070,9 +1070,10 @@ pub fn statusline_settings(seqd: &Path, account_id: &str, data: Option<&Path>) -
 }
 
 /// A callback for seq-providers' `LimitSink`: stores each Claude `rate_limit_event` line and each
-/// Codex `{"rateLimits": ...}` payload (app-server read or update) for `account_id`.
+/// Codex `{"rateLimits": ...}` payload (app-server read or update) for `account_id`. `with_usage` lends the store to
+/// the callback under the caller's own lock, so the lock type stays the caller's.
 pub fn live_sink(
-    usage: std::sync::Arc<std::sync::Mutex<Usage>>,
+    with_usage: impl Fn(&mut dyn FnMut(&Usage)) + Send + Sync + 'static,
     account_id: &str,
 ) -> std::sync::Arc<dyn Fn(&str) + Send + Sync> {
     let account = account_id.to_string();
@@ -1081,10 +1082,10 @@ pub fn live_sink(
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as i64)
             .unwrap_or(0);
-        if let Ok(u) = usage.lock() {
+        with_usage(&mut |u| {
             let _ = u.ingest_claude_live(line, &account, now);
             let _ = u.ingest_codex_live(line, &account, now);
-        }
+        });
     })
 }
 

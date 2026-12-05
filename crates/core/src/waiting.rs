@@ -1029,7 +1029,7 @@ mod tests {
     fn waiting_act_runs_the_stores_own_steps_and_routes_the_rest() {
         let mut s = Store::memory_db().unwrap();
         let (th, _) = full_with_asks(&s);
-        let seen = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+        let seen = std::sync::Arc::new(crate::sync::Mutex::new(vec![]));
         let to = seen.clone();
         s.set_change_hook(move |c| to.lock().unwrap().push(c.clone()));
         let ask = format!("approval:{th}:ask-1");

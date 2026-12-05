@@ -6,9 +6,10 @@ use sequence_core::connectors::{
     Connector, Limit, Probe, Scope, TOOL_WARN, WEB_SEARCH, WEB_SEARCH_KEY_URL, WEB_SEARCH_URL,
 };
 use sequence_core::store::Store;
+use sequence_core::sync::Mutex;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
 const LISTED: [&str; 3] = ["firecrawl_search", "firecrawl_scrape", "firecrawl_parse"];

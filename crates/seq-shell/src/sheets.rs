@@ -418,7 +418,9 @@ mod tests {
         let (hub, _asks) =
             sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Auto);
         let api = crate::Api {
-            store: std::sync::Arc::new(std::sync::Mutex::new(Store::memory_db().unwrap())),
+            store: std::sync::Arc::new(sequence_core::sync::Mutex::new(
+                Store::memory_db().unwrap(),
+            )),
             trace_db_path: None,
             hub,
             socket: std::path::PathBuf::new(),

@@ -14,11 +14,12 @@ use sequence_core::event::{
     edit_patch, first_error_line, name_words, plan_items, PlanItem, PlanStatus,
 };
 use sequence_core::failover::is_limit_message;
+use sequence_core::sync::Mutex;
 use sequence_core::{StepKind, StepStatus};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::ChildStdin;
