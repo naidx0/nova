@@ -23,3 +23,8 @@ threads-required = "num-cpus"
 [[profile.default.overrides]]
 filter = 'test(recall_at_500_notes_holds_its_budget_and_its_time) | test(search_answers_in_under_50_ms_over_50k_messages) | test(a_token_line_is_checked_within_a_time_and_a_size)'
 threads-required = "num-cpus"
+
+# CI runs this profile: the default one (filter, overrides) and a JUnit report, target/nextest/ci/junit.xml, that
+# scripts/ci-test-report.mjs turns into annotations naming each failed test and CI keeps as an artifact.
+[profile.ci.junit]
+path = "junit.xml"
