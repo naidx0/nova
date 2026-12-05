@@ -40,20 +40,11 @@ pub struct ClaudeSession {
 /// How long a dead CLI's stderr may take to close before its tail is read anyway: a process it started may hold it open.
 const TAIL_WAIT: Duration = Duration::from_millis(500);
 
-/// The built-in tools that change things. In every mode but Skip the run's `--settings` name them as `ask` rules: an
-/// `ask` rule beats any `allow`, so the person's own `~/.claude/settings.json` (`Bash(rm:*)`) cannot run one past the
-/// hub, while their hooks and other settings still load.
-const ASK_TOOLS: &[&str] = &[
-    "Bash",
-    "Edit",
-    "MultiEdit",
-    "Write",
-    "NotebookEdit",
-    "PowerShell",
-];
-
-/// Transport flags, plus one `--settings <json>`: the spec's own (statusline wiring) with, in every mode but Skip,
-/// [`ASK_TOOLS`] as `permissions.ask`.
+/// Transport flags, the run's permission mode and its `--settings <json>` (statusline wiring). A run of the person's own
+/// is full auto: `--permission-mode bypassPermissions`, so the CLI asks about nothing on its own settings (its deny rules,
+/// hooks and the tools denied below still hold). A friend's run ([`SessionSpec::asks`]) keeps the CLI's default mode,
+/// which asks through the prompt tool. The prompt tool stays in both: the agent's questions (AskUserQuestion asks under
+/// bypass too) reach the person through it.
 pub fn transport_args_for(spec: &SessionSpec, resume: Option<&str>, fork: bool) -> Vec<String> {
     let mut a = transport_args(
         resume,
@@ -62,44 +53,15 @@ pub fn transport_args_for(spec: &SessionSpec, resume: Option<&str>, fork: bool) 
         spec.setup_tools.as_deref(),
         spec.codes_elsewhere,
     );
-    if let Some(mode) = permission_mode(spec) {
+    if !spec.asks {
         a.push("--permission-mode".into());
-        a.push(mode.into());
+        a.push("bypassPermissions".into());
     }
-    let gated = spec
-        .permission
-        .is_some_and(|m| m != sequence_core::approval::Mode::Skip);
-    let settings = match (&spec.settings, gated) {
-        (s, false) => s.clone(),
-        (s, true) => {
-            let mut v = s
-                .as_deref()
-                .and_then(|s| crate::json_from_str::<Value>(s).ok())
-                .filter(Value::is_object)
-                .unwrap_or_else(|| json!({}));
-            v["permissions"]["ask"] = json!(ASK_TOOLS);
-            Some(v.to_string())
-        }
-    };
-    if let Some(s) = settings {
+    if let Some(s) = &spec.settings {
         a.push("--settings".into());
-        a.push(s);
+        a.push(s.clone());
     }
     a
-}
-
-/// Claude Code's own permission mode for the run's access level ([`crate::run_access`]): Accept edits is `acceptEdits`,
-/// Plan is `plan`. Full access and Auto pass none: in its default mode the CLI asks before each call through the
-/// permission prompt tool and the hub answers by the run's mode, so a Pilot's holds and a connector send still ask
-/// (slice 8; `auto` would let Claude Code's classifier allow a connector call unasked). The ask rules
-/// ([`ASK_TOOLS`]) resolve before any mode, so an edit still reaches the hub under `acceptEdits`.
-pub fn permission_mode(spec: &SessionSpec) -> Option<&'static str> {
-    let level = crate::run_access("claude", spec.permission?, spec.access)?;
-    match *level {
-        crate::ACCEPT_EDITS => Some("acceptEdits"),
-        crate::PLAN => Some("plan"),
-        _ => None,
-    }
 }
 
 /// The built-in tools that run commands or change files: denied at the CLI to a run that is not a coding thread
@@ -133,9 +95,9 @@ fn harness_attached(args: &[String]) -> bool {
         })
 }
 
-/// Claude Code's built-in tools. `--allowedTools` would only make a tool skip the CLI's prompt (and the hub with it), so a
-/// setup's list is applied the other way: every built-in tool it does not name is disallowed. MCP tools are not listed;
-/// they all reach the hub through the permission prompt tool.
+/// Claude Code's built-in tools. `--allowedTools` would only make a tool skip the CLI's prompt, so a setup's list is
+/// applied the other way: every built-in tool it does not name is disallowed, which holds under bypass too. MCP tools
+/// are not listed: a setup's list does not hold them.
 const BUILTIN_TOOLS: &[&str] = &[
     "Bash",
     "BashOutput",
@@ -3489,94 +3451,57 @@ more"})
         );
     }
 
-    /// Rewritten (the app has no plan mode switch): a run's
-    /// arguments carry no plan mode by default, in every mode. Was the_plan_switch_runs_claude_code_in_its_plan_mode.
-    /// Control: Accept edits still passes its own mode.
+    /// Changed contract (Dec 4, full auto: each agent runs on its own permissions and Nova adds none of its own). A run of
+    /// the person's own starts Claude Code in `bypassPermissions`, and no run carries `permissions.ask` rules: the
+    /// person's own settings decide, hooks and deny rules included. The prompt tool stays: AskUserQuestion asks under
+    /// bypass too (the CLI's check returns its ask before the bypass allow), so the agent's questions still reach the
+    /// person. A run that only reads keeps its denied tools under bypass. A friend's run (`asks`) starts in the CLI's
+    /// default mode, which asks through the prompt tool. Was a_claude_run_carries_no_plan_mode_by_default and
+    /// every_mode_but_skip_asks_before_a_change_whatever_the_persons_settings_allow.
     #[test]
-    fn a_claude_run_carries_no_plan_mode_by_default() {
-        use sequence_core::approval::Mode;
-        let mut spec = SessionSpec::new("claude", crate::AccountEnv::default());
-        for mode in [
-            None,
-            Some(Mode::Ask),
-            Some(Mode::Auto),
-            Some(Mode::Skip),
-            Some(Mode::Edits),
-        ] {
-            spec.permission = mode;
-            assert_ne!(permission_mode(&spec), Some("plan"), "{mode:?}");
-            let a = transport_args_for(&spec, None, false);
-            assert!(
-                !a.windows(2)
-                    .any(|w| w[0] == "--permission-mode" && w[1] == "plan"),
-                "{mode:?}: {a:?}"
-            );
-        }
-        spec.permission = Some(Mode::Edits);
-        assert_eq!(permission_mode(&spec), Some("acceptEdits"), "control");
-    }
-
-    /// The person's own Claude settings may allow a tool outright (`Bash(rm:*)` in `~/.claude/settings.json`), and an
-    /// allowed call never reaches the hub, so a delete ran in Ask with no card (real CLI, Nov 22 2026). In every mode
-    /// but Skip the run's `--settings` carry `ask` rules for the tools that change things; an `ask` rule beats any
-    /// `allow` (real claude: the same `rm` then waits). The statusline wiring stays in the same JSON, and the
-    /// person's hooks and other settings still load. Skip leaves the person's rules alone.
-    #[test]
-    fn every_mode_but_skip_asks_before_a_change_whatever_the_persons_settings_allow() {
-        use sequence_core::approval::Mode;
-        let settings = |a: &[String]| -> Option<Value> {
-            let i = a.iter().position(|x| x == "--settings")?;
+    fn a_claude_run_is_full_auto_and_a_friends_run_asks() {
+        let settings = |a: &[String]| -> Value {
+            let i = a.iter().position(|x| x == "--settings").unwrap();
             assert_eq!(a.iter().filter(|x| *x == "--settings").count(), 1, "{a:?}");
-            Some(serde_json::from_str(&a[i + 1]).unwrap())
+            serde_json::from_str(&a[i + 1]).unwrap()
+        };
+        let mode = |a: &[String]| {
+            a.windows(2)
+                .find(|w| w[0] == "--permission-mode")
+                .map(|w| w[1].clone())
+        };
+        let prompt_tool = |a: &[String]| {
+            a.windows(2)
+                .any(|w| w[0] == "--permission-prompt-tool" && w[1] == "stdio")
         };
         let mut spec = SessionSpec::new("claude", crate::AccountEnv::default());
         spec.settings = Some(
             json!({"statusLine": {"type": "command", "command": "seqd statusline"}}).to_string(),
         );
-        for mode in [Mode::Ask, Mode::Edits, Mode::Auto] {
-            spec.permission = Some(mode);
-            let v = settings(&transport_args_for(&spec, None, false)).unwrap();
-            let ask: Vec<&str> = v["permissions"]["ask"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|x| x.as_str().unwrap())
-                .collect();
-            for t in [
-                "Bash",
-                "Edit",
-                "MultiEdit",
-                "Write",
-                "NotebookEdit",
-                "PowerShell",
-            ] {
-                assert!(ask.contains(&t), "{mode:?}: {t} in {ask:?}");
-            }
-            assert!(!ask.contains(&"Read"), "reads are not changes: {ask:?}");
-            assert_eq!(
-                v["statusLine"]["command"], "seqd statusline",
-                "{mode:?} keeps the statusline"
-            );
-        }
-        // Without a statusline the rules still go, on their own.
-        spec.settings = None;
-        spec.permission = Some(Mode::Ask);
+        let a = transport_args_for(&spec, None, false);
+        assert_eq!(mode(&a).as_deref(), Some("bypassPermissions"), "{a:?}");
+        assert!(prompt_tool(&a), "{a:?}");
+        let v = settings(&a);
+        assert!(v.get("permissions").is_none(), "{v}");
+        assert_eq!(v["statusLine"]["command"], "seqd statusline");
+        // Only reading: its shell and edit tools stay denied at the CLI, which bypass does not lift.
+        spec.codes_elsewhere = true;
+        let a = transport_args_for(&spec, None, false);
+        assert_eq!(mode(&a).as_deref(), Some("bypassPermissions"), "{a:?}");
+        let i = a.iter().position(|x| x == "--disallowedTools").unwrap();
         assert!(
-            settings(&transport_args_for(&spec, None, false)).unwrap()["permissions"]["ask"]
-                .is_array()
+            ["Bash", "Write", "Edit"]
+                .iter()
+                .all(|t| a[i + 1].split(',').any(|d| d == *t)),
+            "{a:?}"
         );
-        // Skip, and a spec with no mode (a probe), add no rules.
-        spec.permission = Some(Mode::Skip);
-        assert_eq!(settings(&transport_args_for(&spec, None, false)), None);
-        spec.permission = None;
-        assert_eq!(settings(&transport_args_for(&spec, None, false)), None);
-        spec.settings =
-            Some(json!({"statusLine": {"type": "command", "command": "s"}}).to_string());
-        spec.permission = Some(Mode::Skip);
-        assert!(settings(&transport_args_for(&spec, None, false))
-            .unwrap()
-            .get("permissions")
-            .is_none());
+        spec.codes_elsewhere = false;
+        // A friend's run: the CLI's own default mode, asking through the prompt tool, with no rules of Nova's.
+        spec.asks = true;
+        let a = transport_args_for(&spec, None, false);
+        assert_eq!(mode(&a), None, "{a:?}");
+        assert!(prompt_tool(&a), "{a:?}");
+        assert!(settings(&a).get("permissions").is_none(), "{a:?}");
     }
 
     fn errors(evs: &[AgentEvent]) -> Vec<String> {

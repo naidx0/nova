@@ -1045,8 +1045,7 @@ fn provider_lead(p: &ModelProvider, size: f32, t: &nova_kit::Theme) -> gpui::Any
     }
 }
 
-/// An access level's one line in the popover: what the agent's CLI does at it ([`seq_providers::claude::permission_mode`],
-/// [`seq_providers::codex::thread_start_params`]; the hub judges each call by the level's mode).
+/// An access level's one line in the popover (the hub judges each call by the level's mode).
 pub fn access_note(level: &AccessLevel) -> &'static str {
     match level.id {
         "skip" => "Runs commands and edits without asking.",

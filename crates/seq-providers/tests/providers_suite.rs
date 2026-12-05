@@ -33,9 +33,6 @@ mod limits_probe;
 #[path = "local_agent.rs"]
 mod local_agent;
 
-#[path = "mode_matrix.rs"]
-mod mode_matrix;
-
 #[path = "models.rs"]
 mod models;
 
