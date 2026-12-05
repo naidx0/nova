@@ -165,8 +165,9 @@ impl Board {
         self
     }
 
-    /// Takes in the lines of another of the account's lists: each computer's newest line, every code, every removal (a
-    /// yes on either copy answers it) and the newer "Friends can find me" choice.
+    /// Takes in the lines of another of the account's lists: each computer's newest line, every code but one for a pair
+    /// that has one here (an older one would look newer to [`end_ask`]), every removal (a yes on either copy answers
+    /// it) and the newer "Friends can find me" choice.
     fn merge(&mut self, other: Board) {
         for e in other.devices {
             match self.devices.iter_mut().find(|d| d.key == e.key) {
@@ -176,7 +177,7 @@ impl Board {
             }
         }
         for i in other.invites {
-            if !self.invites.contains(&i) {
+            if !(self.invites.iter()).any(|x| (&x.from, &x.to) == (&i.from, &i.to)) {
                 self.invites.push(i);
             }
         }
@@ -519,6 +520,10 @@ pub fn fetch(api: &dyn GhApi, token: &str) -> Result<Remote, String> {
     let mut board = read_list(api, token, &first.id)?;
     for g in &rest {
         board.merge(read_list(api, token, &g.id)?);
+    }
+    if !rest.is_empty() {
+        // Over the cap, the oldest written go, from whichever list.
+        board.removed.sort_by_key(|r| r.at);
     }
     Ok(Remote {
         gist: Some(first.id.clone()),
