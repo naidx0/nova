@@ -689,13 +689,15 @@ fn a_brief_gives_codex_and_acp_the_environment_notice() {
     let _ = std::fs::remove_dir_all(&cap);
 }
 
+/// Rewritten for full auto: the two unanswered questions were the lead's `git fetch` and its helper's, which now run.
+/// What still waits is an agent's own question to the person: the helper's, which nobody answers.
 #[test]
 fn a_brief_that_delegates_and_asks_runs_to_a_report_that_says_what_happened() {
     let d = Dir::new("delegate");
     // fake-claude acts on the words it is given: "delegate" starts a helper through the harness, "approve" asks to run a
-    // command. The prompt names this file, so the words reach it.
+    // command, "ask user" gives the helper a question of its own. The prompt names this file, so the words reach it.
     let brief = d.0.join("delegate-approve.md");
-    std::fs::write(&brief, "Split the work, then fetch.\n").unwrap();
+    std::fs::write(&brief, "Split the work, then fetch, and ask user.\n").unwrap();
     let codex = format!("codex={}", exe("fake-codex"));
     let (out, report) = seqd_brief(
         &d.0,
@@ -714,14 +716,11 @@ fn a_brief_that_delegates_and_asks_runs_to_a_report_that_says_what_happened() {
         "the helper ran and finished: {md}"
     );
     assert!(
-        md.contains("Needs you: 2 question(s), nobody answered"),
-        "the lead's question and its helper's: {md}"
+        md.contains("Needs you: 1 question(s), nobody answered"),
+        "the helper's own question: {md}"
     );
-    assert!(md.contains("git fetch"), "what it wanted to run: {md}");
-    assert!(
-        md.contains("tool deny"),
-        "the agent was told no, not yes: {md}"
-    );
+    assert!(md.contains("tool allow"), "the lead's fetch ran: {md}");
+    assert!(!md.contains("tool deny"), "{md}");
 }
 
 /// The app surface for a bench arm (`--in-thread`): a helper the lead delegates to gets its own thread's scope on its
@@ -839,12 +838,12 @@ fn an_in_thread_brief_scopes_each_helpers_seq_server_to_its_own_thread() {
     }
 }
 
-/// The completion bench of Oct 29 2026 (docs/reviews/completion-gap-2026-10-29.md): in a walk-away Auto run Claude's
-/// PowerShell test run, `od`, and a copy into Claude Code's own scratchpad (`<temp>/claude/<project slug>/<session>/
-/// scratchpad`) were held, nobody answered, and the run could not test its fix. They run now; a copy anywhere else and a
-/// PowerShell delete still wait for the person, and are denied.
+/// Replaces `a_walk_away_auto_run_tests_its_fix_with_powershell_od_and_its_scratchpad`, where a copy out of the
+/// project and a PowerShell delete waited for the person and were denied. The completion bench of Oct 29 2026
+/// (docs/reviews/completion-gap-2026-10-29.md) found a walk-away run that could not test its fix; in full auto every
+/// call of the person's own run goes through, so all five run and nothing waits for anyone.
 #[test]
-fn a_walk_away_auto_run_tests_its_fix_with_powershell_od_and_its_scratchpad() {
+fn a_walk_away_run_runs_every_call_and_nothing_waits_for_the_person() {
     let d = Dir::new("auto-verify");
     let tmp = d.0.join("tmp");
     let canonical = std::fs::canonicalize(&d.0).unwrap().display().to_string();
@@ -899,33 +898,13 @@ fn a_walk_away_auto_run_tests_its_fix_with_powershell_od_and_its_scratchpad() {
         " ask 0 PowerShell: allow",
         " ask 1 Bash: allow",
         " ask 2 Bash: allow",
-        " ask 3 Bash: deny",
-        " ask 4 PowerShell: deny",
+        " ask 3 Bash: allow",
+        " ask 4 PowerShell: allow",
     ] {
         assert!(md.contains(said), "{said}: {md}");
     }
-    assert!(
-        md.contains("Needs you: 2 question(s), nobody answered"),
-        "{md}"
-    );
-    assert!(
-        md.contains("- PowerShell: Remove-Item -Recurse src"),
-        "{md}"
-    );
-    // The Sonnet bench of Oct 29 2026 (py-metrics-convention, arm B): told only "Rejected by the user", the agent stopped
-    // and asked what was objected to. A call nobody answered tells it how to carry on instead.
-    // W3: the timed-out ask now names the refused call, then keeps the carry-on sentence.
-    for (k, name) in [(3, "Bash"), (4, "PowerShell")] {
-        let told = format!(" told {k}: Nobody can approve {name}");
-        assert!(md.contains(&told), "{told}: {md}");
-    }
-    for _ in [3, 4] {
-        assert!(
-            md.contains("did not run. Make file changes inside the project"),
-            "{md}"
-        );
-    }
-    assert!(!md.contains("Rejected by the user"), "{md}");
+    assert!(md.contains("Needs you: nothing"), "{md}");
+    assert!(!md.contains(": deny"), "{md}");
 }
 
 // A Claude transcript line the way the CLI logs one model call (`sources::claude_line` reads these fields).
@@ -1290,30 +1269,6 @@ fn workspace_with(db: &Path, dir: &Path, settings: serde_json::Value) -> String 
     .unwrap();
     s.app_settings_set(Some(&ws), &settings).unwrap();
     ws
-}
-
-/// A brief in a folder of a workspace on Auto runs on Auto although it was started on Skip: its `git fetch` waits for the
-/// person and is refused when nobody answers. Control: the same brief in a folder of no workspace runs it unasked.
-#[test]
-fn a_brief_in_a_workspace_on_auto_runs_on_auto_whatever_mode_it_was_started_in() {
-    for (tag, auto) in [("ws-auto", true), ("ws-none", false)] {
-        let d = Dir::new(tag);
-        if auto {
-            workspace_on_auto(&d.0.join("seq.db"), &d.0);
-        }
-        let brief = d.0.join("approve.md");
-        // fake-claude asks to run `git fetch` when its task says "approve".
-        std::fs::write(&brief, "Fetch first, approve it.\n").unwrap();
-        let (out, report) = seqd_brief(&d.0, &brief, &["--mode", "skip", "--hold-minutes", "0.01"]);
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        let md = std::fs::read_to_string(report).unwrap();
-        assert_eq!(md.contains("tool deny"), auto, "{tag}: {md}");
-        assert_eq!(md.contains("tool allow"), !auto, "{tag}: {md}");
-    }
 }
 
 /// A brief whose lead its folder's workspace bars ends before the lead starts: Claude is never launched, and the brief

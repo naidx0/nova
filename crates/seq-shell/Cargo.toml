@@ -40,10 +40,6 @@ name = "rev1174_group_folder"
 path = "tests/rev1174_group_folder.rs"
 
 [[test]]
-name = "rev1263_forget"
-path = "tests/rev1263_forget.rs"
-
-[[test]]
 name = "review_w5"
 path = "tests/review_w5.rs"
 

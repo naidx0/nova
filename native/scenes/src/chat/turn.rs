@@ -1564,6 +1564,11 @@ impl ThreadView {
                 // taken here would have nowhere to go.
                 let Ok(reply) = this.update(cx, |v, _| last_reply(&v.model.items)) else { continue };
                 if let Ok(Some(next)) = api.queue_after_turn(id, &reply) {
+                    // A message the app queued (a fix turn, a lead's wake) is sent held, never as the person's.
+                    if let (false, Some(who)) = (next.auto, next.who.clone()) {
+                        let _ = api.send_held(id, next.text, who);
+                        return;
+                    }
                     this.update(cx, |v, cx| if next.auto { v.auto_continue(next.turn, cx) } else { v.real_send(next.text, vec![], cx) }).ok();
                     return;
                 }

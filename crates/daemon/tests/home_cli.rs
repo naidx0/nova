@@ -399,42 +399,21 @@ fn asked_and_ran(lines: &[Value], cmd: &str) -> (usize, usize) {
     (asked, ran)
 }
 
-/// `seqd run` on Skip in a folder of a workspace on Ask runs on Ask: the agent's `cargo test` is asked on stdout and
-/// refused on stdin, so it does not run. Control: in a folder of no workspace it runs with no question. (With the default
-/// internet setting a run here is held at Auto already, so the workspace's narrower Ask is what shows.)
+/// Replaces `seqd_run_holds_its_retry_as_it_held_its_first_attempt`, whose retry was asked again in a workspace on Ask:
+/// nothing in the person's own run asks now. Every attempt of `seqd run` is still seated as its first was: the runner
+/// lets go of a run's state when an attempt ends, and `seqd run`'s hub refuses a run no start seated, so an unseated
+/// retry would be refused. Both attempts run the command unasked, in a folder of a workspace on Ask, in one of no
+/// workspace, and for a command that goes online.
 #[test]
-fn seqd_run_in_a_workspace_on_ask_runs_on_ask_whatever_mode_it_was_started_in() {
-    for (tag, held) in [("run-ws-ask", true), ("run-ws-none", false)] {
-        let data = tmpdir(tag);
-        // Beside the data folder: a run in a folder that holds Nova's own data is refused.
-        let folder = tmpdir(&format!("{tag}-project"));
-        if held {
-            let (s, ws) = studio(&data, &folder);
-            s.app_settings_set(Some(&ws), &json!({ "permission": "ask_first" }))
-                .unwrap();
-        }
-        let args = ["--approval", "stdio", "--ask", "cargo test"];
-        let (_, lines) = run_in(&data, &folder, "skip", &args, &data.join("launches"));
-        let (asked, ran) = asked_and_ran(&lines, "cargo test");
-        assert_eq!((asked > 0, ran > 0), (held, !held), "{tag}");
-    }
-}
-
-/// Every attempt of `seqd run` is held as its first was: the runner lets go of a run's state when an attempt ends, and
-/// the retry is seated, pinned to its workspace and limited again. An agent whose first attempt fails after its
-/// question, in a folder of a workspace on Ask, is asked again on the retry. Control: in a folder of no workspace both
-/// attempts run the command unasked. The internet limit holds the retry too: the default setting holds a run at Auto,
-/// which asks before going online, so a `curl` in a folder of no workspace is asked on both attempts.
-#[test]
-fn seqd_run_holds_its_retry_as_it_held_its_first_attempt() {
-    for (tag, held, cmd) in [
+fn seqd_run_seats_its_retry_as_it_seated_its_first_attempt() {
+    for (tag, in_workspace, cmd) in [
         ("retry-ws-ask", true, "cargo test"),
         ("retry-ws-none", false, "cargo test"),
         ("retry-online", false, "curl https://example.test"),
     ] {
         let data = tmpdir(tag);
         let folder = tmpdir(&format!("{tag}-project"));
-        if held {
+        if in_workspace {
             let (s, ws) = studio(&data, &folder);
             s.app_settings_set(Some(&ws), &json!({ "permission": "ask_first" }))
                 .unwrap();
@@ -450,12 +429,7 @@ fn seqd_run_holds_its_retry_as_it_held_its_first_attempt() {
             2,
             "{tag}: a failed attempt and its retry: {lines:?}"
         );
-        let want = if held || cmd != "cargo test" {
-            (2, 0)
-        } else {
-            (0, 2)
-        };
-        assert_eq!(asked_and_ran(&lines, cmd), want, "{tag}: {lines:?}");
+        assert_eq!(asked_and_ran(&lines, cmd), (0, 2), "{tag}: {lines:?}");
     }
 }
 

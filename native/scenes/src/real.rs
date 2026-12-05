@@ -1677,7 +1677,7 @@ mod tests {
         let run = format!("t{grandchild}-claude-1");
         api.hub.set_run_mode(&run, Mode::Ask);
         let hub = api.hub.clone();
-        let _asked = nova_data::seq_shell::rt::spawn(async move { hub.request(&run, "Bash", nova_data::serde_json::json!({ "command": "rm -rf build" })).await });
+        let _asked = nova_data::seq_shell::rt::spawn(async move { hub.ask_person(&run, "Bash", nova_data::serde_json::json!({ "command": "rm -rf build" })).await });
         for _ in 0..200 {
             if api.approvals_pending().iter().any(|q| q.thread_id() == Some(grandchild)) {
                 break;
@@ -1750,7 +1750,7 @@ mod tests {
         api.hub.set_run_mode(&run, Mode::Ask);
         let hub = api.hub.clone();
         let r = run.clone();
-        let asked = nova_data::seq_shell::rt::spawn(async move { hub.request(&r, "Bash", nova_data::serde_json::json!({ "command": "rm -rf build" })).await });
+        let asked = nova_data::seq_shell::rt::spawn(async move { hub.ask_person(&r, "Bash", nova_data::serde_json::json!({ "command": "rm -rf build" })).await });
         let mut pending = None;
         for _ in 0..200 {
             pending = api.approvals_pending().into_iter().find(|q| q.thread_id() == Some(asks)).map(|q| q.id().to_string());

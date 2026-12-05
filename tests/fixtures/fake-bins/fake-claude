@@ -618,6 +618,14 @@ for line in turns:
     if os.environ.get("FAKE_LIMIT"):
         out({"type": "result", "subtype": "success", "is_error": True, "session_id": sid,
              "result": f"Claude AI usage limit reached|{RESET_5H}"})
+    # FAKE_LIMIT_ONCE (a path): the first turn ends on the plan's usage limit, as FAKE_LIMIT does, and leaves the file;
+    # every later turn (a resume) runs on. The namer's cheap call never counts as the first.
+    _once = os.environ.get("FAKE_LIMIT_ONCE")
+    if _once and not os.path.exists(_once) and "Name this chat in 2 to 6 words" not in text:
+        open(_once, "w").close()
+        out({"type": "result", "subtype": "success", "is_error": True, "session_id": sid,
+             "result": f"Claude AI usage limit reached|{RESET_5H}"})
+        continue
     # FAKE_RATE_LIMIT: the CLI gives up on a rate limit (a 429 that outlived its retries), not a used-up plan.
     if os.environ.get("FAKE_RATE_LIMIT"):
         out({"type": "result", "subtype": "success", "is_error": True, "session_id": sid,
@@ -662,7 +670,13 @@ for line in turns:
     if os.environ.get("FAKE_ASKS_FILE"):
         # "{ROOT}" in a call's input is the folder the agent was started in (a worktree's path is only known to the run).
         asks = json.loads(open(os.environ["FAKE_ASKS_FILE"], encoding="utf-8").read().replace("{ROOT}", json.dumps(root)[1:-1]))
+        # A tool in --disallowedTools is not this run's: the CLI refuses its call itself, with no permission prompt.
+        _off = set(a[a.index("--disallowedTools") + 1].split(",")) if "--disallowedTools" in a[:-1] else set()
         for k, (tool, inp) in enumerate(asks):
+            if tool in _off:
+                out({"type": "assistant", "message": {"id": f"msg_{n}c{k}", "content": [{"type": "text", "text": f" call {k} {tool}: deny"}]}})
+                out({"type": "assistant", "message": {"id": f"msg_{n}t{k}", "content": [{"type": "text", "text": f" told {k}: {tool} is not available"}]}})
+                continue
             out({"type": "control_request", "request_id": f"perm-call-{n}-{k}", "request": {"subtype": "can_use_tool", "tool_name": tool, "input": inp}})
             r = json.loads(sys.stdin.readline())
             beh = r["response"]["response"]["behavior"]
@@ -904,7 +918,8 @@ for line in turns:
             res = mcp_delegate("claude", "Draw a tree as a small page.", {"title": "tree drawing", "model": "Sonnet 5.5", "effort": "high"})
         else:
             # "with a patch": the child's task also asks for a patch ("change files"), so it streams an edit step.
-            res = mcp_delegate("codex", "CLI detection: approve git fetch origin ana/tokens" + (" change files" if "with a patch" in task else ""))
+            # "and ask user": the child also asks the person its own question (Codex's request_user_input), which waits.
+            res = mcp_delegate("codex", "CLI detection: approve git fetch origin ana/tokens" + (" change files" if "with a patch" in task else "") + (" ask user" if "ask user" in task else ""))
         out({"type": "assistant", "message": {"id": f"msg_{n}r", "content": [{"type": "text", "text": " Codex reported back: " + res}]}})
     if "publish" in task and "--mcp-config" in a:
         # Like Claude calling the harness artifact and show tools from --mcp-config: tool_use, then its tool_result.

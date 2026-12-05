@@ -867,12 +867,14 @@ impl crate::Events for Heard {
     }
 }
 
-/// The top bar's Take over: the waiting computer-use question is answered no, the call ends with "the person took
-/// over", the new state goes out as `computer://state`, and Hand back lets the agent go on. Without computer use the
-/// state says so and there is nothing to take over.
+/// The top bar's Take over: while the person has the screen, a call of their own run stops before the screen with
+/// "the person took over", each switch goes out as `computer://state`, and Hand back lets the agent go on. A friend's
+/// run is refused computer use with no question. Without computer use the state says so and there is nothing to take
+/// over. Full auto (Dec 4): no computer-use question waits any more, so Take over denies none; this test used to pause
+/// on a friend's waiting question and see it answered no.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_app_takes_the_screen_over_and_hands_it_back() {
-    use sequence_core::approval::{ApprovalHub, Decision, Mode};
+    use sequence_core::approval::{ApprovalHub, Mode};
     let dir = dir("take-over");
     let heard = Arc::new(Heard(Mutex::default()));
     let (hub, mut asks) = ApprovalHub::new(Mode::Auto);
@@ -910,21 +912,37 @@ async fn the_app_takes_the_screen_over_and_hands_it_back() {
         api.computer_state(),
         json!({"available": true, "paused": false, "active": null})
     );
+    let args = json!({"action": "screenshot", "target": {"window_id": 7}});
+    // A friend's run: refused with no question.
     let (tx, _chat) = tokio::sync::mpsc::channel(16);
-    hub.attach("r1", tx);
-    let (c2, hub2) = (c.clone(), hub.clone());
-    let call = tokio::spawn(async move {
-        let args = json!({"action": "screenshot", "target": {"window_id": 7}});
-        crate::live::run_computer(&c2, &hub2, "r1", &args, |_| {}).await
-    });
-    let q = asks.recv().await.unwrap();
+    hub.attach("friend", tx);
+    hub.set_run_peer("friend", Mode::Ask);
+    let refused = crate::live::run_computer(&c, &hub, "friend", &args, |_| {})
+        .await
+        .unwrap_err()
+        .to_string();
+    assert_ne!(refused, TAKEN_OVER);
+    assert!(asks.try_recv().is_err(), "nobody was asked");
+    // The person's own run, while they have the screen: the call stops before the screen.
+    let (tx, _chat2) = tokio::sync::mpsc::channel(16);
+    hub.attach("own", tx);
+    hub.set_run_mode("own", Mode::Ask);
     let v = api.computer_pause(true).unwrap();
-    assert_eq!((&v["paused"], &v["denied"]), (&json!(true), &json!(1)));
-    assert_eq!(call.await.unwrap().unwrap_err().to_string(), TAKEN_OVER);
-    assert!(!hub.respond(&q.id, Decision::Allow), "the question is gone");
+    assert_eq!((&v["paused"], &v["denied"]), (&json!(true), &json!(0)));
+    let held = crate::live::run_computer(&c, &hub, "own", &args, |_| {}).await;
+    assert_eq!(held.unwrap_err().to_string(), TAKEN_OVER);
     assert_eq!(api.computer_state()["paused"], true);
+    assert!(screen.sent().is_empty(), "nothing reached the screen");
+    // Hand back: the same call goes on, with nobody asked.
     let v = api.computer_pause(false).unwrap();
     assert_eq!((&v["paused"], &v["denied"]), (&json!(false), &json!(0)));
+    assert!(crate::live::run_computer(&c, &hub, "own", &args, |_| {})
+        .await
+        .is_ok());
+    assert!(
+        asks.try_recv().is_err(),
+        "the person's own run asks nothing"
+    );
     let said: Vec<bool> = heard
         .0
         .lock()
@@ -934,7 +952,6 @@ async fn the_app_takes_the_screen_over_and_hands_it_back() {
         .map(|(_, p)| p["paused"] == true)
         .collect();
     assert_eq!(said, [true, false], "each switch is told to the app");
-    assert!(screen.sent().is_empty(), "nothing reached the screen");
     let _ = std::fs::remove_dir_all(dir);
 }
 

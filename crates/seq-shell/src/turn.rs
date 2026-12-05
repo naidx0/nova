@@ -2256,7 +2256,14 @@ mod peer_run_tests {
     /// framed prompt the agent reads is not stored beside it. Control: a peer with no kept line stores its prompt.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_guests_prompt_in_a_shared_thread_is_their_kept_line() {
-        let (hub, _asks) = ApprovalHub::new(Mode::Skip);
+        let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
+        // A guest's run asks the owner for each call (full auto, Dec 4): the owner allows them all.
+        let owner = hub.clone();
+        tokio::spawn(async move {
+            while let Some(q) = asks.recv().await {
+                owner.respond(&q.id, sequence_core::approval::Decision::Allow);
+            }
+        });
         let dir = std::env::temp_dir().join(format!("seq-guest-line-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let folder = dir.to_string_lossy().into_owned();
@@ -2355,185 +2362,6 @@ mod peer_run_tests {
             None,
             "a thread the store does not know"
         );
-    }
-
-    /// A workspace set to Auto holds a turn there to Auto while Main is on Full access, and a turn in another workspace
-    /// still runs on Full access: the fake asks for `git fetch`, which Auto asks before and Full access runs.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_workspace_on_auto_runs_its_turns_as_auto_and_another_workspaces_on_mains_mode() {
-        let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
-        let dir = std::env::temp_dir().join(format!("seq-ws-auto-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let folder = dir.to_string_lossy().into_owned();
-        let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
-        let (studio, home) = {
-            let s = store.lock().unwrap();
-            let mut threads = vec![];
-            for (name, auto) in [("Studio", true), ("Home", false)] {
-                let ws = s.create_workspace(name, "me").unwrap().id;
-                if auto {
-                    s.app_settings_set(Some(&ws), &json!({ "permission": "act_then_tell" }))
-                        .unwrap();
-                }
-                let t = s
-                    .create_thread_as(name, "fakepeer", None, "chat", Some(&folder))
-                    .unwrap();
-                s.set_thread_workspace(t, &ws).unwrap();
-                threads.push(t);
-            }
-            (threads[0], threads[1])
-        };
-        let app = Api {
-            store: store.clone(),
-            trace_db_path: None,
-            hub: hub.clone(),
-            socket: dir.join("approvals.sock"),
-            runs: Arc::default(),
-            events: Arc::new(crate::NoEvents),
-            live: std::sync::OnceLock::new(),
-        };
-        let turn = |thread_id| Turn {
-            thread_id,
-            prompt: "check the remote".into(),
-            agent: "fakepeer".into(),
-            mode: Mode::Skip,
-            model: None,
-            effort: None,
-            project: Some(folder.clone()),
-            unattended: false,
-            role: None,
-            peer: false,
-            device: false,
-            teammate: None,
-            class: seq_usage::RunClass::ChatTurn,
-        };
-        start_turn(&app, turn(studio), Arc::new(|_| true), None)
-            .await
-            .unwrap();
-        let q = tokio::time::timeout(Duration::from_secs(30), asks.recv())
-            .await
-            .expect("Auto asks before going online")
-            .unwrap();
-        assert_eq!(hub.run_mode(&q.run_id), Mode::Auto);
-        hub.respond(&q.id, Decision::Deny);
-        let (done, ended) = tokio::sync::oneshot::channel();
-        start_turn(
-            &app,
-            turn(home),
-            Arc::new(|_| true),
-            Some(Box::new(move |_| {
-                let _ = done.send(());
-            })),
-        )
-        .await
-        .unwrap();
-        tokio::time::timeout(Duration::from_secs(30), ended)
-            .await
-            .expect("the turn ends")
-            .unwrap();
-        assert!(
-            asks.try_recv().is_err(),
-            "control: another workspace's turn runs on Main's Full access"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A reply typed into a side thread runs under the workspace its chat was made in. A chat made in Studio (on Auto) has
-    /// a side thread in a folder no workspace links, made as a delegate or a reply makes one, and the product places it in
-    /// Studio: a reply there runs on Auto, so `git fetch` asks, while Main is on Full access; once Studio's admins list
-    /// only Claude, the reply is refused. Control: a side thread of a chat in Personal runs on Full access and ends.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_reply_typed_into_a_side_thread_runs_under_its_chats_workspace() {
-        let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
-        let dir = std::env::temp_dir().join(format!("seq-ws-side-reply-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let folder = dir.to_string_lossy().into_owned();
-        let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
-        let (studio, side, free) = {
-            let s = store.lock().unwrap();
-            let studio = s.create_workspace("Studio", "me").unwrap().id;
-            s.app_settings_set(Some(&studio), &json!({ "permission": "act_then_tell" }))
-                .unwrap();
-            let chat = |name| {
-                s.create_thread_as(name, "fakepeer", None, "chat", Some(&folder))
-                    .unwrap()
-            };
-            let (made, home) = (chat("Studio"), chat("Home"));
-            // A new chat made in Studio, as the composer places one; "Home" is placed by its folder: Personal.
-            s.set_thread_workspace(made, &studio).unwrap();
-            let side = |parent| {
-                s.create_thread_as("side", "fakepeer", Some(parent), "chat", Some(&folder))
-                    .unwrap()
-            };
-            (studio, side(made), side(home))
-        };
-        let app = Api {
-            store: store.clone(),
-            trace_db_path: None,
-            hub: hub.clone(),
-            socket: dir.join("approvals.sock"),
-            runs: Arc::default(),
-            events: Arc::new(crate::NoEvents),
-            live: std::sync::OnceLock::new(),
-        };
-        let turn = |thread_id| Turn {
-            thread_id,
-            prompt: "check the remote".into(),
-            agent: "fakepeer".into(),
-            mode: Mode::Skip,
-            model: None,
-            effort: None,
-            project: Some(folder.clone()),
-            unattended: false,
-            role: None,
-            peer: false,
-            device: false,
-            teammate: None,
-            class: seq_usage::RunClass::ChatTurn,
-        };
-        start_turn(&app, turn(side), Arc::new(|_| true), None)
-            .await
-            .unwrap();
-        let q = tokio::time::timeout(Duration::from_secs(30), asks.recv())
-            .await
-            .expect("Studio's Auto asks before going online")
-            .unwrap();
-        assert_eq!(hub.run_mode(&q.run_id), Mode::Auto);
-        hub.respond(&q.id, Decision::Deny);
-        let claude_only = sequence_core::workspace_policy::WorkspacePolicy {
-            allowed_agents: Some(vec!["claude".into()]),
-            ..Default::default()
-        };
-        store
-            .lock()
-            .unwrap()
-            .set_workspace_policy(&studio, "me", &claude_only)
-            .unwrap();
-        let no = start_turn(&app, turn(side), Arc::new(|_| true), None)
-            .await
-            .expect_err("Studio bars the agent");
-        assert!(no.contains("fakepeer"), "{no}");
-        let (done, ended) = tokio::sync::oneshot::channel();
-        start_turn(
-            &app,
-            turn(free),
-            Arc::new(|_| true),
-            Some(Box::new(move |_| {
-                let _ = done.send(());
-            })),
-        )
-        .await
-        .unwrap();
-        tokio::time::timeout(Duration::from_secs(30), ended)
-            .await
-            .expect("the turn ends")
-            .unwrap();
-        assert!(
-            asks.try_recv().is_err(),
-            "control: a side thread of a chat in Personal runs on Full access"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A turn in a workspace whose admins' policy cannot be read does not start: the thread says why and who can mend
@@ -2851,86 +2679,6 @@ mod peer_run_tests {
         until("the run ends", || page_event(&page, "done").is_some()).await;
         let _ = std::fs::remove_dir_all(&dir);
     }
-
-    /// Every project run is judged in its folder (docs/POLISH-PLAN.md 0.5): Auto lets an edit run without a question only
-    /// inside it. The person's own run, an unattended one and a peer's prompt each get the canonical project folder, even
-    /// when the chat names it another way. (Before, only a peer run had one, so every other run's edits ran anywhere.)
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn every_project_run_is_judged_in_its_canonical_folder() {
-        let (hub, mut asks) = ApprovalHub::new(Mode::Auto);
-        let dir = std::env::temp_dir().join(format!("seq-w0-run-root-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("project")).unwrap();
-        let canonical = std::fs::canonicalize(dir.join("project")).unwrap();
-        let given = dir
-            .join("project")
-            .join("..")
-            .join("project")
-            .to_string_lossy()
-            .into_owned();
-        let log = sequence_core::runlog::RunLog::open(dir.join("log")).unwrap();
-        let store = Store::memory_db().unwrap().with_runlog(dir.join("log"));
-        let store = Arc::new(Mutex::new(store));
-        let app = Api {
-            store: store.clone(),
-            trace_db_path: None,
-            hub: hub.clone(),
-            socket: dir.join("approvals.sock"),
-            runs: Arc::default(),
-            events: Arc::new(crate::NoEvents),
-            live: std::sync::OnceLock::new(),
-        };
-        let mut policies = std::collections::BTreeSet::new();
-        for (unattended, peer) in [(false, false), (true, false), (false, true)] {
-            let kind = if peer { "member" } else { "chat" };
-            let thread = store
-                .lock()
-                .unwrap()
-                .create_thread_as("Root", "fakeroot", None, kind, Some(&given))
-                .unwrap();
-            let turn = Turn {
-                thread_id: thread,
-                prompt: "check the remote".into(),
-                agent: "fakeroot".into(),
-                mode: Mode::Auto,
-                model: None,
-                effort: None,
-                project: Some(given.clone()),
-                unattended,
-                role: None,
-                peer,
-                device: false,
-                teammate: None,
-                class: seq_usage::RunClass::ChatTurn,
-            };
-            start_turn(&app, turn, Arc::new(|_| true), None)
-                .await
-                .unwrap();
-            let q = tokio::time::timeout(Duration::from_secs(30), asks.recv())
-                .await
-                .expect("the run asks")
-                .unwrap();
-            assert_eq!(
-                hub.run_root(&q.run_id),
-                Some(canonical.clone()),
-                "unattended {unattended}, peer {peer}"
-            );
-            // Slice 8: what governs the turn is in its log after its prompt, and its receipt carries the hash.
-            use sequence_core::runlog::Kind;
-            let records = log.read(thread, 1, None).unwrap();
-            let kinds = records.iter().map(|r| r.kind);
-            let kinds: Vec<Kind> = kinds
-                .filter(|k| matches!(k, Kind::User | Kind::Policy))
-                .collect();
-            assert_eq!(kinds, [Kind::User, Kind::Policy]);
-            let hash = hub.effective_policy(&q.run_id).unwrap().hash();
-            let receipt = sequence_core::receipt::from_records(&records);
-            assert_eq!(receipt.policies, vec![hash.clone()]);
-            policies.insert(hash);
-            assert!(hub.respond(&q.id, Decision::Deny));
-        }
-        assert_eq!(policies.len(), 3, "each seat is governed by another policy");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }
 
 #[cfg(test)]
@@ -2995,7 +2743,7 @@ mod automation_run_tests {
     #[test]
     fn a_full_autonomy_pilots_direct_turn_runs_in_skip_with_no_prompt() {
         use super::direct_turn_mode;
-        use sequence_core::approval::{policy, Class, Mode, Policy};
+        use sequence_core::approval::Mode;
         let mate = |profile: serde_json::Value| {
             serde_json::from_value::<sequence_core::teammates::Teammate>(profile).unwrap()
         };
@@ -3012,15 +2760,6 @@ mod automation_run_tests {
             Mode::Auto,
             "the profile's Auto mode is the DM's mode"
         );
-        for class in [
-            Class::Read,
-            Class::Edit,
-            Class::SafeTerm,
-            Class::Term,
-            Class::Web,
-        ] {
-            assert_eq!(policy(mode, class), Policy::Allow, "{class:?} asked");
-        }
         let asks = mate(
             serde_json::json!({"id":"a","name":"A","agent":"claude","permission":"ask_first"}),
         );

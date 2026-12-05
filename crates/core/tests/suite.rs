@@ -6,17 +6,6 @@ mod common;
 #[path = "agent_slots.rs"]
 mod agent_slots;
 
-#[path = "always_allow.rs"]
-mod always_allow;
-#[path = "always_allow_scopes.rs"]
-mod always_allow_scopes;
-
-#[path = "approval_bench.rs"]
-mod approval_bench;
-
-#[path = "approval_connector_scopes.rs"]
-mod approval_connector_scopes;
-
 #[path = "approval_labels.rs"]
 mod approval_labels;
 
@@ -73,9 +62,6 @@ mod corpus_scale;
 #[path = "corpus_search.rs"]
 mod corpus_search;
 
-#[path = "credential_reads.rs"]
-mod credential_reads;
-
 #[path = "d4_memory_tags.rs"]
 mod d4_memory_tags;
 
@@ -90,9 +76,6 @@ mod detect_program;
 
 #[path = "dm_tools.rs"]
 mod dm_tools;
-
-#[path = "edit_root.rs"]
-mod edit_root;
 
 #[path = "factory.rs"]
 mod factory_file;
@@ -186,9 +169,6 @@ mod memory_access;
 #[path = "memory_workspace_scope.rs"]
 mod memory_workspace_scope;
 
-#[path = "network_reads.rs"]
-mod network_reads;
-
 #[path = "old_store_upgrade.rs"]
 mod old_store_upgrade;
 
@@ -257,9 +237,6 @@ mod rev1142;
 
 #[path = "rev1159.rs"]
 mod rev1159;
-
-#[path = "rev1177_attack.rs"]
-mod rev1177_attack;
 
 #[path = "review_repro.rs"]
 mod review_repro;

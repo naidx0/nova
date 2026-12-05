@@ -1,9 +1,10 @@
 //! The MCP matrix: a connector of each kind (a command on this computer, a server by URL), added the way the add sheet
 //! adds it, against each agent's own way of getting servers: Claude Code (`--mcp-config`), Codex (`thread/start`
 //! config) and an ACP agent (`session/new`). In every cell the agent's run must (a) be configured with the connector's
-//! server by name, (b) start it, (c) list its tools and (d) call one: the person is asked once, by the connector's own
-//! gate, and the answer comes back into the turn. A denied call never reaches the server. The last test is the Tools
-//! page's probe (f): Test counts a live server's tools and says a dead one failed.
+//! server by name, (b) start it, (c) list its tools and (d) call one: in full auto the person's own run asks nobody, the
+//! call reaches the server once and the answer comes back into the turn. (This replaces the matrix whose cells asked the
+//! person once, by the connector's own gate, and checked a denied call never reached the server.) The last test is the
+//! Tools page's probe (f): Test counts a live server's tools and says a dead one failed.
 //!
 //! Everything is real but the agents and the servers: the app's `Live`, the `seqd connector-run` wrapper, the approval
 //! hub and the HTTP bridge, with the fake CLIs (`tests/fixtures/fake-bins`, their `MCPX` verb) and the fake MCP server
@@ -14,7 +15,7 @@
 use seq_providers::failover::Outcome;
 use seq_shell::live::{AppHarness, Live};
 use seq_shell::{Api, Emit, NoEvents, Turn};
-use sequence_core::approval::{ApprovalHub, Decision, Mode};
+use sequence_core::approval::{ApprovalHub, Mode};
 use sequence_core::asks::ApprovalRequest;
 use sequence_core::connectors::{Connector, Draft, Kind, Scope};
 use sequence_core::detect::DetectedCli;
@@ -321,34 +322,6 @@ async fn turn(
     rx
 }
 
-/// The connector gate's question about the call in flight. A turn that ends first never asked: the panic carries what
-/// the agent said, which names the step that failed.
-async fn gate_ask(
-    asks: &mut UnboundedReceiver<ApprovalRequest>,
-    ended: &mut oneshot::Receiver<Option<Outcome>>,
-    emitted: &Mutex<Vec<Value>>,
-    cell: &str,
-) -> ApprovalRequest {
-    let first = tokio::time::timeout(WAIT, async {
-        tokio::select! {
-            q = asks.recv() => Ok(q.expect("the asks stream is open")),
-            o = ended => Err(o),
-        }
-    })
-    .await;
-    match first {
-        Ok(Ok(q)) => q,
-        Ok(Err(o)) => panic!(
-            "{cell}: the turn ended ({o:?}) before the connector asked about the call. The agent said: {}",
-            said(emitted)
-        ),
-        Err(_) => panic!(
-            "{cell}: neither a question nor the turn's end within {WAIT:?}. The agent said: {}",
-            said(emitted)
-        ),
-    }
-}
-
 async fn finished(ended: oneshot::Receiver<Option<Outcome>>, cell: &str) {
     let outcome = tokio::time::timeout(WAIT, ended)
         .await
@@ -361,7 +334,7 @@ async fn finished(ended: oneshot::Receiver<Option<Outcome>>, cell: &str) {
 }
 
 /// One cell: `agent` against connector `c`, whose fake server records to `record` and answers a call with text that
-/// holds `answer`. Two turns, each in a chat of its own: the person says no, then yes.
+/// holds `answer`. One turn in a chat of its own, which asks nobody.
 async fn cell(
     rig: &mut Rig,
     project: &Path,
@@ -372,25 +345,10 @@ async fn cell(
 ) {
     let at = format!("{agent} and {}", c.name);
     let (seen, called) = (recorded(record).len(), calls(record).len());
-
-    // The person says no.
     let emitted = Arc::new(Mutex::new(Vec::new()));
-    let mut ended = turn(&rig.api, agent, &c.server, project, emitted.clone()).await;
-    let ask = gate_ask(&mut rig.asks, &mut ended, &emitted, &at).await;
-    assert_eq!(
-        ask.tool, "connector",
-        "{at}: the one question is the connector gate's"
-    );
-    assert_eq!(ask.input["connector"], c.id.as_str(), "{at}");
-    assert_eq!(ask.input["tool"], "tool_0", "{at}");
-    assert_eq!(ask.input["arguments"]["from"], agent, "{at}");
-    assert_eq!(
-        calls(record).len(),
-        called,
-        "{at}: the call must wait for the person"
-    );
-    assert!(rig.api.hub.respond(&ask.id, Decision::Deny));
+    let ended = turn(&rig.api, agent, &c.server, project, emitted.clone()).await;
     finished(ended, &at).await;
+    assert!(rig.asks.try_recv().is_err(), "{at}: nobody is asked");
     let text = said(&emitted);
     // (a) The run's own config names the connector's server.
     let servers = text
@@ -413,36 +371,16 @@ async fn cell(
         text.contains(&format!(" tools {}=[\"tool_0\", \"tool_1\"]", c.server)),
         "{at}: (c) the agent did not list the server's tools: {text}"
     );
-    // (d), denied: the agent's own check let the call through, the person said no, and the server never got it.
+    // (d) The agent's own check let the call through, it reached the server once, and its answer came back.
     assert!(
         text.contains(&format!(" call {}.tool_0: allow", c.server)),
         "{at}: (d) the agent's own check of the call: {text}"
     );
-    assert_eq!(
-        calls(record).len(),
-        called,
-        "{at}: (d) a denied call must never reach the server"
-    );
-    assert!(
-        !text.contains(answer),
-        "{at}: (d) a denied call has no answer: {text}"
-    );
-    assert!(rig.asks.try_recv().is_err(), "{at}: one question per call");
-
-    // The person says yes: the call reaches the server once and its answer comes back into the turn.
-    let emitted = Arc::new(Mutex::new(Vec::new()));
-    let mut ended = turn(&rig.api, agent, &c.server, project, emitted.clone()).await;
-    let ask = gate_ask(&mut rig.asks, &mut ended, &emitted, &at).await;
-    assert_eq!(ask.tool, "connector", "{at}");
-    assert_eq!(ask.input["tool"], "tool_0", "{at}");
-    assert!(rig.api.hub.respond(&ask.id, Decision::Allow));
-    finished(ended, &at).await;
-    let text = said(&emitted);
     let got = calls(record);
     assert_eq!(
         got.len(),
         called + 1,
-        "{at}: (d) the allowed call reached the server once: {text}"
+        "{at}: (d) the call reached the server once: {text}"
     );
     let call = &got[called];
     assert_eq!(
@@ -456,7 +394,6 @@ async fn cell(
         result.contains(answer),
         "{at}: (d) the tool's answer did not come back into the turn: {text}"
     );
-    assert!(rig.asks.try_recv().is_err(), "{at}: one question per call");
 }
 
 /// One agent's row of the matrix: a command on this computer, then a server by URL.

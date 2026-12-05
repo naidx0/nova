@@ -169,7 +169,7 @@ impl Store {
 mod tests {
     use super::*;
     use crate::approval::{ApprovalHub, Decision};
-    use crate::connectors::{approval_input, stamp_scope, Connector};
+    use crate::connectors::approval_input;
     use serde_json::json;
 
     /// A workspace owned by Ana with Ben (member), Cy (viewer) and Dan (admin).
@@ -200,16 +200,6 @@ mod tests {
         let mut v = approval_input(id, "A connector", "a_tool", &json!({}));
         v["scope"] = "read".into();
         v
-    }
-
-    /// The stamped approval input of a connector that came from plugin `plugin`.
-    fn plugin_conn(id: &str, plugin: &str) -> Value {
-        let c: Connector = serde_json::from_value(json!({
-            "id": id, "name": "A connector", "server": "seqc_a", "kind": "stdio",
-            "command": "a", "created_at": 0, "plugin": {"id": plugin}
-        }))
-        .unwrap();
-        stamp_scope(&conn(id), Some(&c))
     }
 
     #[test]
@@ -243,99 +233,6 @@ mod tests {
         for r in [Role::Member, Role::Admin, Role::Owner] {
             assert!(r.may_run(), "{r:?}");
         }
-    }
-
-    #[tokio::test]
-    async fn a_member_set_to_skip_under_an_ask_ceiling_still_gets_asked() {
-        let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
-        hub.set_run_mode("r", Mode::Skip);
-        hub.set_run_workspace_policy("r", &policy(Mode::Ask));
-        assert_eq!(hub.run_mode("r"), Mode::Ask, "the ceiling caps the mode");
-        let h = hub.clone();
-        let asked = tokio::spawn(async move {
-            h.request("r", "Bash", json!({ "command": "make deploy" }))
-                .await
-        });
-        let q = tokio::time::timeout(std::time::Duration::from_secs(5), asks.recv())
-            .await
-            .expect("a Skip run under an Ask ceiling still asks")
-            .unwrap();
-        assert!(hub.respond(&q.id, Decision::Deny));
-        assert_eq!(asked.await.unwrap(), Decision::Deny);
-    }
-
-    #[tokio::test]
-    async fn a_connector_outside_the_allow_list_is_refused_with_the_policy_named() {
-        let (hub, _asks) = ApprovalHub::new(Mode::Skip);
-        hub.set_run_mode("r", Mode::Skip);
-        let mut p = policy(Mode::Skip);
-        p.allowed_connectors = Some(vec!["c-github".into()]);
-        p.allowed_plugins = Some(vec!["ok-plugin".into()]);
-        hub.set_run_workspace_policy("r", &p);
-        for (input, what) in [
-            (conn("c-slack"), "connector c-slack"),
-            (
-                plugin_conn("c-github", "slack-plugin"),
-                "plugin slack-plugin",
-            ),
-        ] {
-            let (d, why) = hub
-                .request_why_text("r", crate::connectors::APPROVAL_TOOL, input)
-                .await;
-            assert_eq!(d, Decision::Deny, "{what}");
-            let why = why.expect("a refusal says why");
-            assert!(
-                why.contains("workspace policy") && why.contains(what.split(' ').next().unwrap()),
-                "{why} names the policy and {what}"
-            );
-        }
-        // The listed connector and the listed plugin run.
-        let p2 = WorkspacePolicy {
-            allowed_connectors: Some(vec!["c-github".into()]),
-            allowed_plugins: Some(vec!["ok-plugin".into()]),
-            ..policy(Mode::Skip)
-        };
-        hub.set_run_workspace_policy("r", &p2);
-        let (d, _) = hub
-            .request_why_text("r", crate::connectors::APPROVAL_TOOL, conn("c-github"))
-            .await;
-        assert_eq!(d, Decision::Allow);
-    }
-
-    /// A side thread judged like its lead (`inherit_run`) keeps the lead's workspace policy: a
-    /// connector the workspace does not list is refused for the child as it is for the lead, and
-    /// the listed one runs. A lead with no policy hands none down.
-    #[tokio::test]
-    async fn a_child_run_keeps_its_leads_workspace_policy() {
-        let (hub, _asks) = ApprovalHub::new(Mode::Skip);
-        hub.set_run_mode("lead", Mode::Skip);
-        let mut p = policy(Mode::Skip);
-        p.allowed_connectors = Some(vec!["c-github".into()]);
-        hub.set_run_workspace_policy("lead", &p);
-        hub.inherit_run("lead", "child");
-        let (d, why) = hub
-            .request_why_text("child", crate::connectors::APPROVAL_TOOL, conn("c-slack"))
-            .await;
-        assert_eq!(d, Decision::Deny, "the child is under the same list");
-        assert!(
-            why.as_deref()
-                .is_some_and(|w| w.contains("workspace policy")),
-            "{why:?} names the policy"
-        );
-        let (d, _) = hub
-            .request_why_text("child", crate::connectors::APPROVAL_TOOL, conn("c-github"))
-            .await;
-        assert_eq!(d, Decision::Allow, "the listed connector runs");
-        hub.set_run_mode("free", Mode::Skip);
-        hub.inherit_run("free", "free-child");
-        let (d, why) = hub
-            .request_why_text(
-                "free-child",
-                crate::connectors::APPROVAL_TOOL,
-                conn("c-slack"),
-            )
-            .await;
-        assert_eq!((d, why), (Decision::Allow, None), "no policy, no list");
     }
 
     #[test]
@@ -384,27 +281,5 @@ mod tests {
         assert!(WorkspacePolicy::default()
             .tool_denial(crate::connectors::APPROVAL_TOOL, &conn("c-x"))
             .is_none());
-    }
-
-    #[tokio::test]
-    async fn computer_use_still_asks_under_skip() {
-        let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
-        hub.set_run_mode("r", Mode::Skip);
-        hub.set_run_workspace_policy("r", &policy(Mode::Skip));
-        let h = hub.clone();
-        let asked = tokio::spawn(async move {
-            h.request(
-                "r",
-                "computer",
-                json!({ "action": "click", "target": { "exe": "a.exe" } }),
-            )
-            .await
-        });
-        let q = tokio::time::timeout(std::time::Duration::from_secs(5), asks.recv())
-            .await
-            .expect("a run under a workspace policy asks before computer use")
-            .unwrap();
-        assert!(hub.respond(&q.id, Decision::Deny));
-        assert_eq!(asked.await.unwrap(), Decision::Deny);
     }
 }

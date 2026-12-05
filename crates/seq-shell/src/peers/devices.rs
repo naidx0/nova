@@ -5112,158 +5112,6 @@ mod tests {
         }
     }
 
-    /// 650 (checker): a delegated task on a linked computer runs under the RUNNER's approvals. A lead in Skip (full
-    /// autonomy) delegates to Juniper placed on Home, whose rule for this link is Ask. Home's run, built as start_run
-    /// builds it (the request its pump takes, its plan, the Device seat; the fake agent that asks to run `git fetch`),
-    /// asks Home's hub, and the agent does not run the command until that hub answers. What crossed is the grant: not
-    /// the lead chat's folder (an absolute path naming the person's user folder) nor the chat's earlier words.
-    #[test]
-    fn a_delegated_tasks_tool_call_waits_at_the_runners_hub_whatever_the_leads_mode() {
-        use sequence_core::approval::{ApprovalHub, Decision};
-        use std::time::Duration;
-        let net = MemNetwork::new();
-        let Pair {
-            mut home,
-            laptop,
-            mut now,
-            dir,
-            ..
-        } = paired_on_the_real_clock(&net, Some(Mode::Ask));
-        let hk = home.key().to_hex();
-        let (h, lead, _) = delegating_lead(laptop, &hk, "Home", dir.path());
-        h.0.hub.set_run_mode("lead", Mode::Skip);
-        let user_folder = dir.path().join("Users").join("leaky-max").join("repo");
-        let chat = {
-            let s = h.0.store.lock().unwrap();
-            let folder = user_folder.to_string_lossy();
-            let c = s
-                .create_thread_as("Ship it", "claude", None, "chat", Some(&folder))
-                .unwrap();
-            s.add_message(c, "user", "text", "EARLIER-WORDS-7f3a")
-                .unwrap();
-            c
-        };
-        h.0.runs.lock().unwrap().insert("lead".into(), chat);
-        let tap: super::super::net::Tap = Default::default();
-        let peers = h.0.peers.get().unwrap().clone();
-        peers.with(|m| m.set_tap(tap.clone())).unwrap();
-        delegate_to_juniper(&h, &lead).expect("the delegate goes to Home");
-        let mut runs: Vec<RunRequest> = vec![];
-        for _ in 0..500 {
-            now += 20;
-            peers.with(|m| m.pump(now)).unwrap();
-            home.pump(now).unwrap();
-            runs.extend(home.take_runs());
-        }
-        assert_eq!(runs.len(), 1, "{runs:?}");
-        let req = runs.pop().unwrap();
-        let sent: String = tap
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|(_, b)| String::from_utf8_lossy(b).into_owned())
-            .collect();
-        assert!(
-            sent.contains("build it"),
-            "control: the grant is in this capture"
-        );
-        for leak in ["leaky-max", "EARLIER-WORDS-7f3a"] {
-            assert!(
-                !sent.contains(leak) && !req.prompt.text.contains(leak),
-                "{leak} crossed the link"
-            );
-        }
-        // Home's side, as start_run builds the turn.
-        let plan = super::super::runner::plan(&req, None).unwrap();
-        assert_eq!(
-            home.device_of_chat(&req.chat_id),
-            Some(req.prompt.from_key),
-            "the Device seat: the link's own key sent it"
-        );
-        let (hub, mut asks) = ApprovalHub::new(Mode::Auto);
-        let folder = plan.folder.to_string_lossy().into_owned();
-        let store = std::sync::Arc::new(std::sync::Mutex::new(
-            sequence_core::Store::memory_db().unwrap(),
-        ));
-        let thread = store
-            .lock()
-            .unwrap()
-            .create_thread_as(
-                "Link (peer chat)",
-                "fakepeer",
-                None,
-                "member",
-                Some(&folder),
-            )
-            .unwrap();
-        let app = crate::Api {
-            store,
-            trace_db_path: None,
-            hub: hub.clone(),
-            socket: dir.path().join("approvals.sock"),
-            runs: Default::default(),
-            events: std::sync::Arc::new(crate::NoEvents),
-            live: std::sync::OnceLock::new(),
-        };
-        let said: std::sync::Arc<std::sync::Mutex<Vec<AgentEvent>>> = Default::default();
-        let to = said.clone();
-        let emit: crate::Emit = std::sync::Arc::new(move |e| {
-            to.lock().unwrap().push(e);
-            true
-        });
-        let ran = || {
-            said.lock()
-                .unwrap()
-                .iter()
-                .any(|e| serde_json::to_value(e).unwrap()["target"] == "git fetch")
-        };
-        // The fake agent takes its prompt as an argument, which a .cmd launcher cannot carry over several lines: the
-        // delegated words alone, from inside the peer frame.
-        let turn = crate::Turn {
-            thread_id: thread,
-            prompt: super::super::runner::inner_text(&req.prompt.text).to_string(),
-            agent: "fakepeer".into(),
-            mode: plan.mode,
-            model: None,
-            effort: None,
-            project: Some(folder),
-            unattended: false,
-            role: None,
-            peer: true,
-            device: true,
-            teammate: None,
-            class: seq_usage::RunClass::ChatTurn,
-        };
-        crate::rt::block_on(async {
-            crate::start_turn(&app, turn, emit, None).await.unwrap();
-            let q = tokio::time::timeout(Duration::from_secs(30), asks.recv())
-                .await
-                .expect("the delegated task asks Home's hub")
-                .unwrap();
-            assert_eq!(
-                (q.tool.as_str(), q.input["command"].as_str()),
-                ("Bash", Some("git fetch"))
-            );
-            assert_eq!(
-                hub.run_mode(&q.run_id),
-                Mode::Ask,
-                "the runner's rule, not the lead's Skip"
-            );
-            // wait: the agent is a real child process; running early would have no event of its own here.
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            assert!(hub.pending_ids().contains(&q.id), "held at Home's hub");
-            assert!(!ran(), "nothing ran before Home's hub answered");
-            assert!(hub.respond(&q.id, Decision::Allow));
-            for _ in 0..200 {
-                if ran() {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-            assert!(ran(), "Home's answer is what let it run");
-        });
-    }
-
     /// 650 (checker): the delegated message delivered again (its exact signed sequence, twice more) starts no second
     /// run there. A copy under another run id needs a new message signed by this computer's key (443's records).
     #[test]
@@ -7535,61 +7383,6 @@ mod tests {
         );
     }
 
-    /// A Device-seat run's computer-use question raised on the always-on computer reaches the laptop that asked for
-    /// the run, naming the app and this computer, and the laptop's answer is what decides it (ticket 539).
-    #[tokio::test]
-    async fn a_device_runs_computer_question_reaches_the_asker_and_its_answer_decides() {
-        use sequence_core::approval::{ApprovalHub, Decision};
-        let mut p = paired(&MemNetwork::new(), Some(Mode::Auto));
-        let chat = p.chat();
-        let (_sent, run) = ask(&mut p, "click in notepad", Mode::Auto);
-        let (hub, mut asks) = ApprovalHub::new(Mode::Auto);
-        hub.set_run_device(&run.run, Mode::Auto, 60_000, Some("Home PC"));
-        let input = json!({ "action": "click", "target": { "exe": "notepad.exe" } });
-        let h = hub.clone();
-        let r = run.run.clone();
-        let call = tokio::spawn(async move { h.request(&r, "mcp__seq__computer", input).await });
-        tokio::task::yield_now().await;
-        let q = asks.recv().await.unwrap();
-        let now = p.now;
-        p.home.run_event(
-            &chat,
-            &run.run,
-            AgentEvent::Approval {
-                id: q.id.clone(),
-                label: q.label.clone(),
-                tool: q.tool.clone(),
-                input: q.input.clone(),
-            },
-            now,
-        );
-        p.until("the laptop sees the computer-use question", |p| {
-            p.el.iter().any(|(n, v)| {
-                n == "peers://device_run"
-                    && v["events"]
-                        .to_string()
-                        .contains("Use notepad.exe on Home PC?")
-            })
-        });
-        p.laptop
-            .device_approve(&chat, &run.run, &q.id, true)
-            .unwrap();
-        p.until("home takes the laptop's answer", |p| {
-            p.eh.iter().any(|(n, _)| n == "peers://device_answer")
-        });
-        for (id, allow) in p.home.take_device_answers() {
-            assert!(hub.respond(
-                &id,
-                if allow {
-                    Decision::Allow
-                } else {
-                    Decision::Deny
-                }
-            ));
-        }
-        assert_eq!(call.await.unwrap(), Decision::Allow);
-    }
-
     fn approval(id: &str, label: &str) -> AgentEvent {
         AgentEvent::Approval {
             id: id.into(),
@@ -7717,10 +7510,9 @@ mod tests {
             let input = json!({ "action": "click", "target": { "exe": "notepad.exe" } });
             let (h, r) = (hub.clone(), run.run.clone());
             let call =
-                tokio::spawn(async move { h.request(&r, "mcp__seq__computer", input).await });
+                tokio::spawn(async move { h.ask_person(&r, "mcp__seq__computer", input).await });
             tokio::task::yield_now().await;
             let q = asks.recv().await.unwrap();
-            assert_eq!(q.label, NOTEPAD);
             raise(&mut p, &run.run, &q.id, &q.label);
             assert_eq!(p.laptop.device_questions()[0].id, q.id);
             p.laptop

@@ -772,7 +772,7 @@ mod tests {
         let h = hub.clone();
         let run = format!("t{t}-claude-1");
         let call = tokio::spawn(async move {
-            h.request(&run, "Bash", json!({"command": "rm -rf build"}))
+            h.ask_person(&run, "Bash", json!({"command": "rm -rf build"}))
                 .await
         });
         let ap = asks.recv().await.unwrap().id;

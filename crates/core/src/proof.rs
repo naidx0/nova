@@ -2172,7 +2172,7 @@ fn doc_proof(t: &ThreadFacts, steps: &[Step], d: &Acc) -> DocProof {
 /// The project's own test or build runner (`cargo test`, `npm test`, `pnpm build`, `pytest`, `python -m unittest`,
 /// `node --test`, `go vet`): the index of its first argument that must stay in the run's folder. The completion gate
 /// counts it as a check ([`is_project_check`]).
-pub(crate) fn test_or_build(name: &str, a: &[&str]) -> Option<usize> {
+fn test_or_build(name: &str, a: &[&str]) -> Option<usize> {
     match (name, a.first().copied(), a.get(1).copied()) {
         ("cargo", Some("test" | "check" | "build" | "clippy"), _) => Some(1),
         ("go", Some("test" | "build" | "vet"), _) => Some(1),
@@ -2243,7 +2243,7 @@ fn stays_here(p: &str) -> bool {
 ///
 /// An environment variable before the runner (`RUSTC_WRAPPER=curl cargo build`, `GOFLAGS=-toolexec=..`,
 /// `npm_config_script_shell=..`) asks already: the command's name is then the assignment.
-pub(crate) fn runner_runs_a_program(name: &str, a: &[&str]) -> bool {
+fn runner_runs_a_program(name: &str, a: &[&str]) -> bool {
     // An option's name without its dashes or value: cargo's `--config=x` is `config`, go's `-exec` and `--exec` `exec`.
     let opts = || {
         a.iter().filter_map(|x| {

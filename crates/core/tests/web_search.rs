@@ -1,11 +1,9 @@
 //! The Web search row (Firecrawl): its allowlist on every path a tool list or a call passes (what the agent is shown,
 //! a call, the count), its vetting by exact address, its plain words when credits or the rate run out, and that its
 //! results mark the run as having read outside content, as any connector read does.
-use sequence_core::approval::{ApprovalHub, Mode};
 use sequence_core::connectors::{
-    self as cx, allowlist, approval_input, off_scope, record_tools, refusal, relay_http, scope_of,
-    server_line_in, stamp_scope, Connector, Limit, Probe, Scope, APPROVAL_TOOL, TOOL_WARN,
-    WEB_SEARCH, WEB_SEARCH_KEY_URL, WEB_SEARCH_URL,
+    self as cx, allowlist, off_scope, record_tools, refusal, relay_http, scope_of, server_line_in,
+    Connector, Limit, Probe, Scope, TOOL_WARN, WEB_SEARCH, WEB_SEARCH_KEY_URL, WEB_SEARCH_URL,
 };
 use sequence_core::store::Store;
 use serde_json::{json, Value};
@@ -646,32 +644,4 @@ fn a_row_stored_with_34_tools_counts_three_in_the_totals() {
         cx::as_listed(&linear),
         std::borrow::Cow::Borrowed(_)
     ));
-}
-
-#[tokio::test]
-async fn a_search_marks_the_run_as_having_read_outside_content() {
-    let c = row(WEB_SEARCH_URL);
-    let (hub, mut asks) = ApprovalHub::new(Mode::Auto);
-    hub.set_run_mode("r", Mode::Auto);
-    hub.set_run_root("r", "/repo".into());
-    let input = stamp_scope(
-        &approval_input(&c.id, &c.name, "firecrawl_search", &json!({"query": "q"})),
-        Some(&c),
-    );
-    assert_eq!(input["scope"], "read");
-    assert_eq!(
-        hub.read_outside("r").unwrap_or_default(),
-        Vec::<String>::new(),
-        "nothing read before"
-    );
-    let h = hub.clone();
-    let call = tokio::spawn(async move { h.request("r", APPROVAL_TOOL, input).await });
-    // The first call of a connector in a run asks, as for any connector; the person says yes.
-    let q = tokio::time::timeout(std::time::Duration::from_secs(10), asks.recv())
-        .await
-        .expect("a card")
-        .expect("a card");
-    assert!(hub.respond(&q.id, sequence_core::approval::Decision::Allow));
-    assert!(call.await.unwrap().allowed());
-    assert_eq!(hub.read_outside("r"), Some(vec!["web-search".to_string()]));
 }
