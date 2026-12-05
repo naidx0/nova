@@ -26,7 +26,7 @@
 14 crates/seq-shell/src/home.rs
 11 crates/seq-shell/src/leave.rs
 3 crates/seq-shell/src/lib.rs
-239 crates/seq-shell/src/live.rs
+237 crates/seq-shell/src/live.rs
 4 crates/seq-shell/src/login_pty.rs
 4 crates/seq-shell/src/memsources.rs
 4 crates/seq-shell/src/naming.rs
@@ -47,13 +47,13 @@
 3 crates/seq-shell/src/sidebar.rs
 3 crates/seq-shell/src/slides.rs
 5 crates/seq-shell/src/subscription.rs
-27 crates/seq-shell/src/team.rs
+26 crates/seq-shell/src/team.rs
 20 crates/seq-shell/src/teammates.rs
 8 crates/seq-shell/src/teamrelay.rs
 6 crates/seq-shell/src/thread_sessions.rs
 2 crates/seq-shell/src/through_agents.rs
 3 crates/seq-shell/src/trace.rs
-42 crates/seq-shell/src/turn.rs
+41 crates/seq-shell/src/turn.rs
 2 crates/seq-shell/src/usage_people.rs
 3 crates/seq-shell/src/workspaces.rs
 4 native/app/build.rs
