@@ -10424,9 +10424,14 @@ name: old
                 assert_eq!(agents.len(), 3, "{tag}: control: three agents offered: {agents:?}");
                 assert!(on_rail == 3 && !rail_more, "{tag}: every agent is on the rail, no fold: {on_rail} of {agents:?} in {rail:?}");
             }
-            if kinds.is_none() || (key == "new" && w < 1000.) {
+            if kinds.is_none() {
                 // The overflow: more agents than slots, the last on the rail whole (above), the fade on.
                 assert!(on_rail < agents.len() && rail_more, "{tag}: control: the rail overflows here: {on_rail} of {}", agents.len());
+            }
+            if key == "new" && w < 1000. && kinds.is_some() {
+                // Contract change (full auto 2e): the menu has no access bar, so New at the smallest window holds all
+                // three agents on the rail; the overflow is the every-agent case above.
+                assert!(on_rail == agents.len() && !rail_more, "{tag}: every agent is on the rail: {on_rail} of {}", agents.len());
             }
             // New's row under the picker fades out while it stands over it, and only then.
             if key == "new" {
