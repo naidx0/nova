@@ -330,7 +330,7 @@ pub fn sources(all: &[Connector]) -> Vec<Source> {
 }
 
 /// The runs an import opened, while they are open.
-static RUNS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+static RUNS: std::sync::LazyLock<sequence_core::sync::Mutex<std::collections::HashSet<String>>> =
     std::sync::LazyLock::new(Default::default);
 
 /// `c` as the app judges a call in `run`: in an import's own run its grant is [`CALLS`], read only, and nothing else

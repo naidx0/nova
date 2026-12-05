@@ -11,10 +11,11 @@ use seq_providers::{
 };
 use sequence_core::approval::{ApprovalHub, Mode};
 use sequence_core::asks::ApprovalRequest;
+use sequence_core::sync::Mutex;
 use sequence_core::StepStatus;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 

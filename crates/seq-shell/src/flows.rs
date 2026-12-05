@@ -398,7 +398,7 @@ pub fn invalidated_by(event: &str) -> &'static [&'static str] {
 }
 
 type Shared = std::sync::Arc<(
-    std::sync::Mutex<Option<Result<Value, String>>>,
+    sequence_core::sync::Mutex<Option<Result<Value, String>>>,
     std::sync::Condvar,
 )>;
 enum Slot {
@@ -410,7 +410,7 @@ enum Slot {
 /// Fresh reads by key (the command and its argv), and the reads being made right now.
 #[derive(Default)]
 pub struct ReadCache {
-    slots: std::sync::Mutex<std::collections::HashMap<String, Slot>>,
+    slots: sequence_core::sync::Mutex<std::collections::HashMap<String, Slot>>,
     /// Each read in flight gets the next generation; a write that drops its key also detaches it, so a read started
     /// before the write is answered to the callers that were waiting for it but never stored after the write.
     generation: std::sync::atomic::AtomicU64,
@@ -545,7 +545,7 @@ pub static READS: std::sync::LazyLock<ReadCache> = std::sync::LazyLock::new(Read
 
 /// Unit tests that use [`READS`] take this, one at a time (here and in the app crate): a write drops every `clis_` and
 /// `accounts_` key.
-pub static READS_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub static READS_SERIAL: sequence_core::sync::Mutex<()> = sequence_core::sync::Mutex::new(());
 
 /// `seqd <args>` for a flows command, through [`READS`].
 pub fn cached_json(seqd: &str, cmd: &str, args: &[String], fresh: bool) -> Result<Value, String> {
@@ -856,7 +856,7 @@ mod tests {
         use std::sync::atomic::Ordering;
         let c = ReadCache::default();
         let args = seqd_args("clis_scan", &json!({})).unwrap();
-        let pids = std::sync::Mutex::new(vec![]);
+        let pids = sequence_core::sync::Mutex::new(vec![]);
         // A warm cache, so the fresh reads have an old answer to bypass (and one process already counted).
         c.read_json(FAKE, "clis_scan", &args, false).unwrap();
         std::thread::scope(|sc| {

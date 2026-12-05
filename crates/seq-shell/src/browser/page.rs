@@ -4,9 +4,9 @@
 //! ref names a DOM node by its `backendNodeId`, answering only while it is in the last snapshot.
 use super::cdp::{wait_event, Cdp};
 use seq_mcp::browser::{Element, ElementKind, Page, Step, Target, STALE_REF};
+use sequence_core::sync::Mutex;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
 use std::time::Duration;
 
 /// The viewport every page is given, so a screenshot is the same size each time.
@@ -1026,7 +1026,7 @@ mod tests {
     /// step makes answer one node at (100, 50) and a frame element at (10, 300).
     async fn page(
         answers: Vec<(&'static str, Value)>,
-    ) -> (Arc<Cdp>, Arc<std::sync::Mutex<Vec<String>>>) {
+    ) -> (Arc<Cdp>, Arc<sequence_core::sync::Mutex<Vec<String>>>) {
         let (port, seen) = fake_browser(Box::new(move |_s, m, p| match m {
             "Runtime.evaluate" => {
                 let js = p["expression"].as_str().unwrap_or_default();

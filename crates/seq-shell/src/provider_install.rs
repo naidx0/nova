@@ -3,11 +3,12 @@
 use crate::{e, Api, R};
 pub use seq_clis::managed::InstallPhase;
 use seq_clis::managed::InstallProgress;
+use sequence_core::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 pub const INSTALL_PROGRESS_TOPIC: &str = "clis://install_progress";
 

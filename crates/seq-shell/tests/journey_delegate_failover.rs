@@ -14,11 +14,12 @@ use seq_shell::{Api, Emit};
 use sequence_core::approval::{ApprovalHub, Mode};
 use sequence_core::detect::DetectedCli;
 use sequence_core::store::Message;
+use sequence_core::sync::Mutex;
 use sequence_core::threadstatus::ThreadStatus;
 use sequence_core::Store;
 use serde_json::json;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 fn bin(name: &str) -> PathBuf {

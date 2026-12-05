@@ -11,9 +11,10 @@ use seq_peer::transport::{
     LinkEvent, LinkStatus, PeerAddr, Received, RelayHealth, Route, Rung, Transport, TransportError,
     Wake,
 };
+use sequence_core::sync::Mutex;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc};
 
 /// The redeem steps and replies the glue accepts, like the iroh transport's cap.
 pub const MAX_REDEEM_FRAME: usize = 64 * 1024;

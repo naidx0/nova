@@ -6,9 +6,10 @@ use seq_shell::Api;
 use sequence_core::approval::{ApprovalHub, Decision, Mode};
 use sequence_core::asks::ApprovalRequest;
 use sequence_core::connectors::{approval_input, stamp_scope, Connector, APPROVAL_TOOL};
+use sequence_core::sync::Mutex;
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
 

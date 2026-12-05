@@ -193,7 +193,7 @@ mod tests {
     #[test]
     fn pin_and_unpin_keep_the_rest_and_a_write_reports_the_change() {
         let mut s = Store::memory_db().unwrap();
-        let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let heard = std::sync::Arc::new(crate::sync::Mutex::new(Vec::new()));
         let h = heard.clone();
         s.set_change_hook(move |c| h.lock().unwrap().push(c.event()));
         let l = s.sidebar_pin(None, "me", "channel:t4", true).unwrap();

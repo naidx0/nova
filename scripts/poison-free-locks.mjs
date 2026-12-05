@@ -1,4 +1,4 @@
-// Locks a panic cannot poison: every crate under crates/ that depends on sequence-core takes `Mutex` and `RwLock` from
+// Locks a panic cannot poison: every crate under crates/ or native/ that depends on sequence-core takes `Mutex` and `RwLock` from
 // `sequence_core::sync` (`crate::sync` inside core's own src) instead of `std::sync`. This rewrites the imports and paths
 // in place; crates/seq-guards/tests/poison_free_locks.rs then holds the tree to it. The API is std's, so no call changes.
 //
@@ -6,6 +6,7 @@
 //   node scripts/poison-free-locks.mjs --check   print the files it would change, exit 1 if there are any
 //
 // A tree already rewritten is left as it is. `//` comments are not touched. The crate set is read from each Cargo.toml.
+// The same rule as the guard: core, and each crate that names it under `[dependencies]`.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,19 +15,25 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 const EXEMPT = new Set(["crates/core/src/sync.rs"]);
 const LOCK = /^(Mutex|RwLock)(\s+as\s+\w+)?$/;
 
-/** Crates under crates/ whose Cargo.toml names sequence-core, as a dependency or as its own package name. */
+/** Crates under crates/ and native/ (repo-relative) whose Cargo.toml names sequence-core as its own package or under a
+ * `dependencies` table (`[dependencies]`, `[target.'..'.dependencies]`), not `[dev-dependencies]`: only those can
+ * name it in src. */
 export function subjectCrates(root = ROOT) {
-  const dir = path.join(root, "crates");
-  return fs
-    .readdirSync(dir)
+  return ["crates", "native"]
+    .flatMap((d) => (fs.existsSync(path.join(root, d)) ? fs.readdirSync(path.join(root, d)).map((c) => `${d}/${c}`) : []))
     .filter((c) => {
-      const toml = path.join(dir, c, "Cargo.toml");
+      const toml = path.join(root, c, "Cargo.toml");
       if (!fs.existsSync(toml)) return false;
+      let table = "";
       return fs
         .readFileSync(toml, "utf8")
         .split("\n")
         .map((l) => l.trim())
-        .some((l) => l === 'name = "sequence-core"' || /^sequence-core[ =.]/.test(l));
+        .some((l) => {
+          if (l.startsWith("[")) table = l;
+          const product = table === "[dependencies]" || (table.startsWith("[target.") && table.endsWith(".dependencies]"));
+          return l === 'name = "sequence-core"' || (product && /^sequence-core[ =.]/.test(l));
+        });
     })
     .sort();
 }
@@ -111,7 +118,7 @@ export function rewrite(text, rel) {
 export function plan(root = ROOT) {
   const out = [];
   for (const c of subjectCrates(root)) {
-    for (const f of rustFiles(path.join(root, "crates", c))) {
+    for (const f of rustFiles(path.join(root, c))) {
       const rel = path.relative(root, f).replaceAll("\\", "/");
       if (EXEMPT.has(rel)) continue;
       const text = fs.readFileSync(f, "utf8");

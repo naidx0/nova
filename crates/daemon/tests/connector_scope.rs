@@ -1,10 +1,11 @@
 //! #1051 slice 2: `seqd connector-run` refuses a call out of the connector's grant before the approval hub is asked
 //! (the fake hub records every request), while a call inside the grant goes on to the hub and then the server.
+use sequence_core::sync::Mutex;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
 const GMAIL: &str = "@gongrzhe/server-gmail-autoauth-mcp";

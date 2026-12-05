@@ -24,10 +24,11 @@ use seq_shell::peers::testing::MemVault;
 use seq_shell::peers::{runner, PeersSettings, RelaysSetting, RunRequest};
 use sequence_core::approval::Mode;
 use sequence_core::group::{AgentOrigin, ChatMember, Envelope, EnvelopeBody};
+use sequence_core::sync::Mutex;
 use sequence_core::AgentEvent;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 const T0: i64 = 1_792_600_000_000;
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nALEX-AVATAR";

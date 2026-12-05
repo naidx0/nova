@@ -14,12 +14,12 @@
 //! invitations of docs/PEER-CHATS-PLAN.md 0b) or `seq-relay`, behind [`MemberTransport`]; keep the shared profiles in
 //! sync when their owner edits one; carry the member's identity (their peer key) instead of a free-form id.
 use crate::store::{now, Store};
+use crate::sync::Mutex;
 use crate::teammates::Teammate;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::sync::Mutex;
 
 /// What a member may do in a project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

@@ -8,7 +8,7 @@
 //! machine ([`cap`]: sized from RAM, within the agent cap), the least recently used going first. After that the next turn resumes natively, and packed history is the
 //! last resort. This module only decides: every session it hands back is the caller's to close.
 use seq_providers::{AgentEvent, Session};
-use std::sync::Mutex;
+use sequence_core::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// How long a warm session may sit unused before its process is closed.

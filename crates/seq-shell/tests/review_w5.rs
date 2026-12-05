@@ -1,7 +1,8 @@
 //! Review wave 5 (Rust): failing tests that lock findings in the flows read cache (304d221..ux-w4).
 use seq_shell::flows::{resolve, update, ReadCache, READS};
+use sequence_core::sync::Mutex;
 use serde_json::json;
-use std::sync::{mpsc, Mutex};
+use std::sync::mpsc;
 
 /// The tests below share the app's one cache (`READS`) and a write drops every `clis_` key: one at a time.
 static SERIAL: Mutex<()> = Mutex::new(());

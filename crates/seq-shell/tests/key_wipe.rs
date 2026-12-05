@@ -10,7 +10,7 @@ const KEY: &str = "sk-test-FAKE-948-not-a-real-key";
 static ARMED: AtomicBool = AtomicBool::new(false);
 static FREED_WITH_KEY: AtomicUsize = AtomicUsize::new(0);
 /// One test at a time: the count is the whole process's.
-static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static ONE: sequence_core::sync::Mutex<()> = sequence_core::sync::Mutex::new(());
 
 /// The system allocator, counting the blocks freed with [`KEY`] still in them while armed.
 struct Watch;

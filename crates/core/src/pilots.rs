@@ -976,9 +976,10 @@ mod tests {
         assert_eq!(m.colour, Some(14));
     }
     use super::*;
+    use crate::sync::Mutex;
     use crate::teammates::marker;
     use serde_json::json;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     pub(crate) fn mate(s: &Store, id: &str, name: &str) -> Teammate {
         let t: Teammate =

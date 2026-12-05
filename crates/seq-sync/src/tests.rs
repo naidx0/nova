@@ -1,8 +1,9 @@
 use super::*;
 use seq_peer::transport::LinkStatus;
 use sequence_core::memlayers::{Layer, MemOpts, Place, Who};
+use sequence_core::sync::Mutex;
 use sequence_core::Store;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// Machines joined by links a test makes and cuts; every frame sent is recorded (plaintext: these tests do not seal).
 #[derive(Default)]

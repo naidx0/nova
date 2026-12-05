@@ -2382,8 +2382,9 @@ mod devices_tests {
         spawn_pump(live.clone(), home.clone());
         let synced_home = nova_data::seq_shell::peers::sync::spawn(live.store.clone(), live.events.clone(), home.clone()).unwrap();
         let laptop: Peers = Arc::new(PeersApp::on(machine(&net, "Laptop", clock)));
-        let notes = Arc::new(std::sync::Mutex::new(Store::memory_db().unwrap()));
-        let synced_laptop = nova_data::seq_shell::peers::sync::spawn(notes.clone(), Arc::new(nova_data::seq_shell::NoEvents), laptop.clone()).unwrap();
+        // The lock type is the one `sync::spawn` takes (seq-shell's store lock).
+        let notes = Arc::new(Store::memory_db().unwrap().into());
+        let synced_laptop = nova_data::seq_shell::peers::sync::spawn(Arc::clone(&notes), Arc::new(nova_data::seq_shell::NoEvents), laptop.clone()).unwrap();
         let (_view, cx) = cx.add_window_view(|_, _| Layered);
         cx.run_until_parked();
         // The laptop on its own clock here, a step past the redeem retry each round (this computer runs on its pump

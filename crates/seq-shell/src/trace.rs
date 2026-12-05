@@ -8,7 +8,7 @@ use sequence_core::proof::DocProof;
 use sequence_core::proof::ThreadFacts;
 use sequence_core::proofdb::{ProofReader, StepOutput, ThreadProof, ThreadSnapshot};
 #[cfg(test)]
-use std::sync::Mutex;
+use sequence_core::sync::Mutex;
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> R<T> + Send + 'static) -> R<T> {
     crate::rt::spawn_blocking(f).await.map_err(e)?

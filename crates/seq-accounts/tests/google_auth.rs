@@ -7,10 +7,11 @@ use seq_accounts::oauth::mcp::{Failed, Fetch};
 use seq_vault::MemStore;
 use sequence_core::accounts::GOOGLE_TOKEN_VAR;
 use sequence_core::connectors::OAUTH_REFRESH_KEY;
+use sequence_core::sync::Mutex;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const ACCESS: &str = "ya29-MARKER-1051-access";

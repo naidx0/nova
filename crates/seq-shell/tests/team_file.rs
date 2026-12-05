@@ -4,11 +4,12 @@
 
 use seq_shell::Api;
 use sequence_core::approval::{ApprovalHub, Mode};
+use sequence_core::sync::Mutex;
 use sequence_core::teamfile::{self, say};
 use sequence_core::teammates::Draft;
 use serde_json::json;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 const FAKE_KEY: &str = "sk-test-0000000000000000";
 

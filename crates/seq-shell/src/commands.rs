@@ -8,8 +8,9 @@ use crate::{
 use seq_clis::detect;
 use sequence_core::approval::{Decision, Mode};
 use sequence_core::detect::DetectedCli;
+use sequence_core::sync::Mutex;
 use sequence_core::Store;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// The Git repositories a git automation can watch: the work tree each project sits in (its top level), then every
 /// repository a workspace links that is a folder on this computer; once each, in that order.
@@ -39,7 +40,8 @@ pub fn automation_repos_for_store(store: &Store) -> R<Vec<String>> {
 
 impl Api {
     pub fn detect_agents() -> Vec<DetectedCli> {
-        use std::sync::{Mutex, OnceLock};
+        use sequence_core::sync::Mutex;
+        use std::sync::OnceLock;
         use std::time::{Duration, Instant};
         type Cache = Option<(Option<std::ffi::OsString>, Instant, Vec<DetectedCli>)>;
         static DETECT_CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
@@ -598,8 +600,9 @@ fn below_minimum_step_within(
     timeout: std::time::Duration,
     retry_failed: std::time::Duration,
 ) -> Option<sequence_core::AgentEvent> {
+    use sequence_core::sync::Mutex;
     use std::collections::HashMap;
-    use std::sync::{Arc, Mutex, OnceLock};
+    use std::sync::{Arc, OnceLock};
     use std::time::Instant;
     // An agent with no minimum has no row to give: its CLI is never asked.
     seq_clis::min_version(agent)?;
@@ -651,7 +654,8 @@ impl Api {
     /// The registry as the picker shows it right now: the static list, with each provider's models
     /// replaced by what its CLI last reported (cache only, nothing is spawned).
     pub fn list_models() -> sequence_core::providers::Registry {
-        use std::sync::{Mutex, OnceLock};
+        use sequence_core::sync::Mutex;
+        use std::sync::OnceLock;
         type Stamp = Option<(std::time::SystemTime, u64)>;
         type Entry = Option<(
             std::path::PathBuf,

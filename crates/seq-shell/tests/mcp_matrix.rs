@@ -19,12 +19,13 @@ use sequence_core::asks::ApprovalRequest;
 use sequence_core::connectors::{Connector, Draft, Kind, Scope};
 use sequence_core::detect::DetectedCli;
 use sequence_core::runs::RunRegistry;
+use sequence_core::sync::Mutex;
 use sequence_core::Store;
 use serde_json::Value;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc::UnboundedReceiver, oneshot};
 

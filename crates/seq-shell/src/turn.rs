@@ -10,9 +10,10 @@ use seq_clis::detect;
 use sequence_core::approval::Mode;
 use sequence_core::context_handoff as handoff;
 use sequence_core::failover::agent_label;
+use sequence_core::sync::Mutex;
 use sequence_core::{AgentEvent, AgentRun, AgentSpec, Store};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tokio::sync::oneshot;
 
 /// Whether Sequence can run this agent in a chat: the predicate the refusal below enforces, shared
@@ -2098,9 +2099,10 @@ mod turn_tests {
 mod peer_run_tests {
     use super::{start_turn, Api, Turn};
     use sequence_core::approval::{rule_key, ApprovalHub, Decision, Mode};
+    use sequence_core::sync::Mutex;
     use sequence_core::{AgentEvent, Store};
     use serde_json::{json, Value};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     type Page = Arc<Mutex<Vec<(String, Value)>>>;
@@ -3166,7 +3168,7 @@ mod automation_run_tests {
     #[test]
     fn an_automation_mate_is_the_named_teammate_or_none() {
         use super::automation_mate;
-        let store = std::sync::Mutex::new(sequence_core::Store::memory_db().unwrap());
+        let store = sequence_core::sync::Mutex::new(sequence_core::Store::memory_db().unwrap());
         store
             .lock()
             .unwrap()

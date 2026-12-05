@@ -1299,8 +1299,10 @@ mod tests {
         assert!(told(&api), "Studio told this computer its work folder: {:?}", api.devices_list().map(|l| l.devices));
         // Studio answers its person's other computers about its folders: its home and its project there.
         let studio = std::sync::Arc::new(nova_data::seq_shell::peers::commands::PeersApp::on(studio));
-        let studio_store = std::sync::Arc::new(std::sync::Mutex::new(nova_data::sequence_core::Store::memory_db().unwrap()));
-        assert!(studio_store.lock().unwrap().add_project("app", "app", &theirs_app.to_string_lossy()).unwrap());
+        let studio_db = nova_data::sequence_core::Store::memory_db().unwrap();
+        assert!(studio_db.add_project("app", "app", &theirs_app.to_string_lossy()).unwrap());
+        // The lock type is the one `env::spawn` takes (seq-shell's store lock).
+        let studio_store = std::sync::Arc::new(studio_db.into());
         let home = studio_home.clone();
         let roots: nova_data::seq_shell::peers::env::RootsOf = Box::new(move |s: &nova_data::sequence_core::Store| {
             let projects: Vec<std::path::PathBuf> = s.projects().unwrap_or_default().into_iter().map(|p| p.path.into()).collect();

@@ -56,6 +56,11 @@ test("a second run changes nothing", () => {
 
 test("the crate set is read from the Cargo files", () => {
   const crates = subjectCrates();
-  for (const c of ["core", "seq-mcp", "seq-providers", "seq-shell"]) assert.ok(crates.includes(c), `${c} in ${crates}`);
-  for (const c of ["seq-guards", "seq-usage"]) assert.ok(!crates.includes(c), `${c} not in ${crates}`);
+  for (const c of ["crates/core", "crates/seq-mcp", "crates/seq-providers", "crates/seq-shell", "native/data"]) {
+    assert.ok(crates.includes(c), `${c} in ${crates}`);
+  }
+  // seq-relay and the native scenes name core's crates only under [dev-dependencies], so their src cannot use them.
+  for (const c of ["crates/seq-guards", "crates/seq-relay", "crates/seq-usage", "native/scenes"]) {
+    assert.ok(!crates.includes(c), `${c} not in ${crates}`);
+  }
 });

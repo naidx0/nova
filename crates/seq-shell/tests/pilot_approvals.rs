@@ -13,11 +13,12 @@ use seq_shell::{Api, Emit};
 use sequence_core::approval::{ApprovalHub, Decision, Mode};
 use sequence_core::asks::ApprovalRequest;
 use sequence_core::detect::DetectedCli;
+use sequence_core::sync::Mutex;
 use sequence_core::threadstatus::ThreadStatus;
 use sequence_core::Store;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
 

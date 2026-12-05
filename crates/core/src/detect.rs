@@ -91,8 +91,8 @@ pub fn detect_in(reg: &Registry, path_var: &str) -> Vec<DetectedCli> {
 
 /// The program the person pointed each provider at (still-open S6, T3 Code's per-provider "Binary path"), by provider
 /// id. Set by the shell from the store at boot and on every save; [`detect_on`] tries it before PATH.
-static PROGRAMS: std::sync::RwLock<std::collections::BTreeMap<String, PathBuf>> =
-    std::sync::RwLock::new(std::collections::BTreeMap::new());
+static PROGRAMS: crate::sync::RwLock<std::collections::BTreeMap<String, PathBuf>> =
+    crate::sync::RwLock::new(std::collections::BTreeMap::new());
 
 /// Points provider `kind` at `program`, or back at PATH (`None`).
 pub fn set_program(kind: &str, program: Option<PathBuf>) {

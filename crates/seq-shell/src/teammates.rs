@@ -6,11 +6,12 @@ use crate::{Api, R};
 use seq_mcp::TeammateMemoryArgs;
 use sequence_core::approval::Mode;
 use sequence_core::matememory::{self as mm, MateMemory};
+use sequence_core::sync::Mutex;
 use sequence_core::teammates::{self as tm, Draft, Routine, RoutineRun, Teammate};
 use sequence_core::Store;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 
 pub use tm::marker;
 
@@ -1175,9 +1176,10 @@ mod tests {
 mod turn_tests {
     use crate::{start_turn, Api, Turn};
     use sequence_core::approval::{ApprovalHub, Mode};
+    use sequence_core::sync::Mutex;
     use sequence_core::teammates::Teammate;
     use sequence_core::{AgentEvent, Store};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     /// Wave 43, end to end through the app's turn path (the development agent stands in for the CLI): a turn sent with

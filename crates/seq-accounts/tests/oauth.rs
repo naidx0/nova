@@ -2,9 +2,9 @@
 //! state, exchanges the code through a fake and keeps the key in an in-memory store. No real host, no real browser.
 use seq_accounts::oauth::{self, Support, TokenExchange};
 use seq_accounts::*;
+use sequence_core::sync::Mutex;
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::sync::Mutex;
 use std::time::Duration;
 
 fn open(tag: &str) -> Accounts {

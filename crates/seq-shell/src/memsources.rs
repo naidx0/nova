@@ -7,9 +7,10 @@
 use sequence_core::connectors::{Connector, Kind, Place, Secrets};
 use sequence_core::memsource::{self, Source};
 use sequence_core::recall::RemoteHit;
+use sequence_core::sync::Mutex;
 use sequence_core::Store;
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// The longest a turn waits for a source: a slow one never holds a turn up for long.

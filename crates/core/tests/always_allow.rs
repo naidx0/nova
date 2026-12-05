@@ -450,7 +450,7 @@ async fn an_always_allow_answer_saves_the_whole_command_the_card_showed() {
 #[tokio::test]
 async fn an_always_allow_answer_is_never_asked_again_across_restarts() {
     use sequence_core::store::Store;
-    use std::sync::Mutex;
+    use sequence_core::sync::Mutex;
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("nova.db");
     let card = "npm run deploy";

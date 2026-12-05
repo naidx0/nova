@@ -6,11 +6,12 @@ use sequence_core::approval::{ApprovalHub, Decision, Mode};
 use sequence_core::control::ControlItem;
 use sequence_core::detect::DetectedCli;
 use sequence_core::members::{Loopback, Role};
+use sequence_core::sync::Mutex;
 use sequence_core::teammates::Teammate;
 use sequence_core::Store;
 use serde_json::json;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tokio::sync::mpsc;
 
 fn scratch(tag: &str) -> PathBuf {

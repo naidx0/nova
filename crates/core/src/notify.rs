@@ -523,9 +523,10 @@ impl Store {
 mod tests {
     use super::*;
     use crate::group::ChatMember;
+    use crate::sync::Mutex;
     use crate::teammates::{marker, Teammate};
     use serde_json::json;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     fn pilot_thread(s: &Store) -> i64 {
         let t: Teammate =

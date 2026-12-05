@@ -11,12 +11,13 @@ use sequence_core::pilot_morning::Morning;
 use sequence_core::pilots::{Paused, PilotDefaults, PilotState, PilotStatus, PilotsWatch};
 use sequence_core::slash::{self, Aside, Slash, SlashCommand};
 use sequence_core::store::ThreadStatus;
+use sequence_core::sync::Mutex;
 use sequence_core::teamfile::{self, Imported, Plan};
 use sequence_core::teammates::{Draft, Teammate};
 use sequence_core::turnqueue::{QueueItem, Retry, TurnNext};
 use sequence_core::unread::{Replies, Unread};
 use serde_json::Value;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 
 type C<T> = Result<T, ApiError>;
 

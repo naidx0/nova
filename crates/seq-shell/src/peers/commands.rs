@@ -15,9 +15,10 @@ use seq_peer::stream::{PeerOutcome, PeerOutcomeKind};
 use seq_peer::transport::Wake;
 use seq_peer::workspace::FetchConfig;
 use sequence_core::approval::Mode;
+use sequence_core::sync::Mutex;
 use serde_json::{json, Value};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// The machine's peer state, or why there is none.

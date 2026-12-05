@@ -4,8 +4,8 @@ use async_trait::async_trait;
 use seq_providers::failover::{drive, drive_keep, drive_outcome, Failover, Host, Outcome};
 use seq_providers::{AgentEvent, Decision, Error, ExitTermination, Session};
 use sequence_core::failover::Candidate;
+use sequence_core::sync::Mutex;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::time::Duration;
 use tokio::sync::{broadcast, mpsc, oneshot};
 

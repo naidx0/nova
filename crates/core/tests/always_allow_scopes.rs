@@ -10,10 +10,11 @@ use sequence_core::approval::{
 use sequence_core::asks::ApprovalRequest;
 use sequence_core::connectors::{approval_input, Connector, APPROVAL_TOOL};
 use sequence_core::store::Store;
+use sequence_core::sync::Mutex;
 use sequence_core::workspace_policy::WorkspacePolicy;
 use serde_json::{json, Value};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 const GMAIL: &str = "c-gmail";

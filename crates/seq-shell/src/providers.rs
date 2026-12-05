@@ -3,9 +3,9 @@
 //! `install_url` is the row's link for a provider whose CLI is not on this computer; `Api::local_models` is Settings >
 //! Developer's list. The CLI keeps its own sign-in: nothing here reads, copies or forwards a token (AGENTS.md rule 4).
 use crate::{e, Api, R};
+use sequence_core::sync::Mutex;
 use serde::Serialize;
 use std::path::PathBuf;
-use std::sync::Mutex;
 
 /// Where to get a provider's CLI when it is not installed (the row says "No CLI installed" and links here).
 pub fn install_url(provider: &str) -> Option<&'static str> {

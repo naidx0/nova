@@ -25,7 +25,8 @@ fn tmp(tag: &str) -> PathBuf {
     p
 }
 
-static TMP_DIRS: std::sync::Mutex<Vec<tempfile::TempDir>> = std::sync::Mutex::new(Vec::new());
+static TMP_DIRS: sequence_core::sync::Mutex<Vec<tempfile::TempDir>> =
+    sequence_core::sync::Mutex::new(Vec::new());
 
 fn store(tag: &str) -> Store {
     Store::open(tmp(tag).join("sequence.db")).unwrap()
@@ -217,7 +218,7 @@ async fn a_group_the_app_made_runs_its_pilots_in_turn_and_streams_each_reply() {
     s.add_chat_member("g1", &ChatMember::agent("tm:bo", "Bo", "tm:bo", by()))
         .unwrap();
     assert!(s.set_chat_role("g1", "tm:bo", Some("review")).unwrap());
-    let heard = std::sync::Mutex::new(Vec::<(String, String)>::new());
+    let heard = sequence_core::sync::Mutex::new(Vec::<(String, String)>::new());
     let spec = |_: &Teammate, p: &str| {
         AgentSpec::new(fake())
             .arg("-p")

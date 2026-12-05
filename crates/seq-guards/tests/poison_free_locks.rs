@@ -1,8 +1,9 @@
 //! A panic in one run is to end that run only, so nothing it held may break the runs after it.
 //!
-//! Locks: every crate under `crates/` that depends on sequence-core takes `Mutex` and `RwLock` from `sequence_core::sync`
-//! (crates/core/src/sync.rs), never from `std::sync`. std's locks poison: a panic while one is held makes every later
-//! `.lock().unwrap()` on it panic too, in every run, until the app restarts. The crate set comes from each Cargo.toml.
+//! Locks: every crate under `crates/` or `native/` whose product code depends on sequence-core takes `Mutex` and `RwLock` from
+//! `sequence_core::sync` (crates/core/src/sync.rs), never from `std::sync`. std's locks poison: a panic while one is held
+//! makes every later `.lock().unwrap()` on it panic too, in every run, until the app restarts. The crate set comes from
+//! each Cargo.toml: core itself, and each crate that names it under `[dependencies]` (a dev-dependency does not count).
 //!
 //! Transactions: product code in the same crates opens no SQLite transaction or savepoint with raw SQL. A raw `BEGIN`
 //! that a panic unwinds through stays open, and every later write on that connection is never committed. Use
@@ -19,24 +20,33 @@ fn is_ident(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-/// Crates under `crates/` whose Cargo.toml names sequence-core: as a dependency, or as its own package name.
+/// Crates under `crates/` and `native/` (repo-relative) whose Cargo.toml names sequence-core as its own package or under
+/// a `dependencies` table (`[dependencies]`, `[target.'..'.dependencies]`), not `[dev-dependencies]` or
+/// `[build-dependencies]`: only those can name it in their src.
 fn subject_crates(root: &Path) -> Vec<String> {
     let mut out = vec![];
-    let Ok(rd) = std::fs::read_dir(root.join("crates")) else {
-        return out;
-    };
-    for e in rd.flatten() {
+    let dirs = ["crates", "native"]
+        .iter()
+        .filter_map(|d| std::fs::read_dir(root.join(d)).ok().map(|rd| (d, rd)));
+    for (d, e) in dirs.flat_map(|(d, rd)| rd.flatten().map(move |e| (d, e))) {
         let Ok(toml) = std::fs::read_to_string(e.path().join("Cargo.toml")) else {
             continue;
         };
+        let mut table = "";
         let names_core = toml.lines().any(|l| {
             let l = l.trim();
+            if l.starts_with('[') {
+                table = l;
+            }
+            let product = table == "[dependencies]"
+                || (table.starts_with("[target.") && table.ends_with(".dependencies]"));
             l == "name = \"sequence-core\""
-                || l.strip_prefix("sequence-core")
-                    .is_some_and(|r| r.starts_with([' ', '=', '.']))
+                || (product
+                    && l.strip_prefix("sequence-core")
+                        .is_some_and(|r| r.starts_with([' ', '=', '.'])))
         });
         if names_core {
-            out.push(e.file_name().to_string_lossy().into_owned());
+            out.push(format!("{d}/{}", e.file_name().to_string_lossy()));
         }
     }
     out.sort();
@@ -197,7 +207,7 @@ fn rel(root: &Path, f: &Path) -> String {
 fn subject_files(root: &Path) -> Vec<PathBuf> {
     let mut files = vec![];
     for c in subject_crates(root) {
-        rust_files(&root.join("crates").join(c), &mut files);
+        rust_files(&root.join(c), &mut files);
     }
     files.sort();
     files
@@ -264,14 +274,26 @@ fn product_code_opens_no_raw_transaction() {
 #[test]
 fn the_crate_set_is_read_from_the_cargo_files() {
     let crates = subject_crates(&seq_guards::repo_root());
-    for c in ["core", "seq-mcp", "seq-providers", "seq-shell"] {
+    for c in [
+        "crates/core",
+        "crates/seq-mcp",
+        "crates/seq-providers",
+        "crates/seq-shell",
+        "native/data",
+    ] {
         assert!(
             crates.contains(&c.to_string()),
             "{c} missing from {crates:?}"
         );
     }
-    // seq-guards has no dependencies, and seq-usage does not depend on core.
-    for c in ["seq-guards", "seq-usage"] {
+    // seq-guards has no dependencies and seq-usage does not depend on core; seq-relay and the native scenes reach it only
+    // in their tests.
+    for c in [
+        "crates/seq-guards",
+        "crates/seq-relay",
+        "crates/seq-usage",
+        "native/scenes",
+    ] {
         assert!(!crates.contains(&c.to_string()), "{c} in {crates:?}");
     }
 }

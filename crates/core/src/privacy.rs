@@ -96,8 +96,8 @@ impl Store {
     /// The log line for a stored document that does not parse: the error's kind and the field it names (a key, never
     /// a value; `from_value` has no position) or, for broken JSON, where. `None` once this store has said it (1137).
     fn unreadable_note(&self, e: &serde_json::Error) -> Option<String> {
-        static SAID: std::sync::Mutex<std::collections::BTreeSet<String>> =
-            std::sync::Mutex::new(std::collections::BTreeSet::new());
+        static SAID: crate::sync::Mutex<std::collections::BTreeSet<String>> =
+            crate::sync::Mutex::new(std::collections::BTreeSet::new());
         // Keyed by path for once-per-store, but the path (home folder, user name) never reaches the line (1155).
         let path = self.conn.path().unwrap_or_default().to_string();
         if !SAID.lock().ok()?.insert(path) {

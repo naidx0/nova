@@ -305,9 +305,9 @@ mod tests {
     use sequence_core::approval::{ApprovalHub, Mode};
     use sequence_core::control::ControlItem;
     use sequence_core::detect::DetectedCli;
+    use sequence_core::sync::Mutex;
     use sequence_core::Store;
     use serde_json::json;
-    use std::sync::Mutex;
 
     fn git(dir: &Path, args: &[&str]) {
         let mut c = std::process::Command::new("git");

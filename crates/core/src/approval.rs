@@ -13,13 +13,14 @@
 use crate::event::AgentEvent;
 use crate::profiles::effective_mode;
 use crate::refusal::{Forbidden, Refusal};
+use crate::sync::Mutex;
 use crate::workspace_policy::WorkspacePolicy;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot};
 

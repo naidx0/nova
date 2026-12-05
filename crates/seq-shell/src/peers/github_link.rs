@@ -1340,8 +1340,8 @@ pub mod fake {
     use super::super::store::PeerDb;
     use super::super::testing::MemVault;
     use super::*;
+    use sequence_core::sync::Mutex;
     use std::collections::{BTreeMap, HashMap};
-    use std::sync::Mutex;
 
     pub const T0: i64 = 1_792_600_000_000;
 

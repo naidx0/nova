@@ -253,7 +253,8 @@ fn the_same_content_again_is_the_newest_version_not_a_new_one() {
 #[test]
 fn approval_rules_persist_across_hubs() {
     use sequence_core::approval::{ApprovalHub, Mode};
-    use std::sync::{Arc, Mutex};
+    use sequence_core::sync::Mutex;
+    use std::sync::Arc;
     let dir = std::env::temp_dir().join(format!("seqrules{}.db", std::process::id()));
     let _ = std::fs::remove_file(&dir);
     {

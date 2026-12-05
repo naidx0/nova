@@ -21,12 +21,13 @@
 //! in our binary).
 use crate::R;
 use ed25519_dalek::{Signature, VerifyingKey};
+use sequence_core::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{MutexGuard, PoisonError};
 use std::time::Duration;
 
 /// The Nova releases list: public, read without a token.

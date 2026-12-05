@@ -11,11 +11,12 @@
 //! behind TLS (docs/TEAMMATES_SERVER.md). `seqd member-relay --listen <addr>` runs it.
 use crate::members::{Invite, Member, MemberTransport, NotSent};
 use crate::people::Envelope;
+use crate::sync::Mutex;
 use crate::teammates::Teammate;
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub const MAX_BODY: usize = 256 * 1024;

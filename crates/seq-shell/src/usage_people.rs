@@ -4,8 +4,9 @@
 
 use crate::Api;
 use sequence_core::store::Store;
+use sequence_core::sync::Mutex;
 use serde::Serialize;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// One row of "who ran what on whose plan": the person who asked (`None`: you, the device's owner), the account the
 /// runs went on (its label too: the plan they count against), and what they used.
