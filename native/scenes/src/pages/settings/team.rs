@@ -94,6 +94,24 @@ pub fn read(store: &nova_data::sequence_core::Store, ws: &str, person: &str) -> 
     })
 }
 
+/// How many people Team lists for workspace `ws`: its members and the shared chain's. The switcher's head says it;
+/// `None` off the person's data or when the workspace cannot be read.
+pub fn members_now(ws: &str, cx: &mut App) -> Option<usize> {
+    let api = nova_data::api(cx)?;
+    let mut v = read(&*api.store.lock().ok()?, ws, ME).ok()?;
+    shared(&api, ws, &mut v, cx);
+    Some(v.members.len())
+}
+
+/// Who is in a workspace of `n` people, in a word: "Just you" (as its row in the switcher says Personal), else
+/// "3 members".
+pub fn members_words(n: usize) -> String {
+    match n {
+        0 | 1 => "Just you".to_string(),
+        n => format!("{n} members"),
+    }
+}
+
 /// A name another computer wrote (the shared chain's), as the page shows it.
 fn clean(raw: &str, key: &str) -> String {
     let short: String = key.chars().take(8).collect();
@@ -1080,5 +1098,68 @@ mod tests {
         assert!(vcx.debug_bounds("team-invite").is_some(), "Team opens, with its Invite");
         assert!(vcx.debug_bounds("team-remove-cy").is_some(), "it is Work's Team: Cy is listed");
         assert!(vcx.debug_bounds("settings-nav").is_none(), "Team, not a Settings page");
+    }
+
+    /// The switcher's head counts the people Team lists for the workspace it is on: Work, with Cy, is "2 members".
+    #[gpui::test]
+    fn the_switchers_head_counts_the_people_team_lists(cx: &mut TestAppContext) {
+        use nova_data::sequence_core::members::{Loopback, Role};
+        cx.executor().allow_parking();
+        let booted = nova_data::testing::boot_temp("team-switcher-count");
+        let api = booted.api.clone();
+        let work = {
+            let s = api.store.lock().unwrap();
+            let work = s.create_workspace("Work", "me").unwrap().id;
+            let inv = s.workspace_invite(&Loopback::default(), &work, "me", "cy", Role::Member).unwrap();
+            s.accept_invite(&Loopback::default(), &inv.code, "cy", "Cy", &[]).unwrap();
+            work
+        };
+        crate::pages::foundations::workspace::keep_current(&api, &work).unwrap();
+        cx.update(|cx| {
+            nova_kit::theme::init(cx);
+            nova_data::install(booted, cx);
+        });
+        let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::Home, nova_shell::Chrome::Mac));
+        vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(900.)));
+        vcx.run_until_parked();
+        click(vcx, "sb-workspace");
+        let words = vcx.update(|w, cx| nova_kit::typeface::words_in(|| w.draw(cx).clear(cx)).1);
+        assert!(words.iter().any(|w| w == "Work"), "control: the switcher is open on Work: {words:?}");
+        assert!(words.iter().any(|w| w == "2 members"), "{words:?}");
+    }
+
+    /// Invite people's ask for the picker lets go where Team has no Invite: asked on Personal, it opens nothing there
+    /// and nothing later on another workspace's Team. Control: asked on Work, the picker opens.
+    #[gpui::test]
+    fn the_ask_for_the_picker_ends_where_team_has_no_invite(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let booted = nova_data::testing::boot_temp("team-pick-lets-go");
+        let api = booted.api.clone();
+        let personal = api.workspaces_list(None).unwrap().into_iter().find(|w| w.personal).expect("the specimen has Personal").id;
+        let work = api.store.lock().unwrap().create_workspace("Work", "me").unwrap().id;
+        crate::pages::foundations::workspace::keep_current(&api, &personal).unwrap();
+        cx.update(|cx| {
+            nova_kit::theme::init(cx);
+            nova_data::install(booted, cx);
+        });
+        let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::Home, nova_shell::Chrome::Mac));
+        vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(900.)));
+        vcx.run_until_parked();
+        let go = |vcx: &mut gpui::VisualTestContext, slug: String| {
+            vcx.update(|w, cx| crate::pages::settings::navigate(nova_shell::Route::Page(slug.into()), w, cx));
+            for _ in 0..4 {
+                vcx.run_until_parked();
+                vcx.update(|w, cx| w.draw(cx).clear(cx));
+            }
+        };
+        go(vcx, format!("team/{INVITE_ARG}"));
+        assert!(vcx.debug_bounds("team-personal").is_some(), "Personal's Team");
+        assert!(vcx.debug_bounds("team-invite-menu-add").is_none(), "no Invite there, so no picker");
+        go(vcx, format!("team/{work}"));
+        assert!(vcx.debug_bounds("team-invite").is_some(), "Work's Team, with its Invite");
+        assert!(vcx.debug_bounds("team-invite-menu-add").is_none(), "the ask made on Personal opens nothing here");
+        crate::pages::foundations::workspace::keep_current(&api, &work).unwrap();
+        go(vcx, format!("team/{INVITE_ARG}"));
+        assert!(vcx.debug_bounds("team-invite-menu-add").is_some(), "control: asked on Work, the picker opens");
     }
 }
