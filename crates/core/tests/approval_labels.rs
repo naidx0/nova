@@ -1,4 +1,5 @@
-use sequence_core::approval::{label_for, ApprovalHub, Decision, Mode};
+use sequence_core::approval::{ApprovalHub, Decision, Mode};
+use sequence_core::asks::label_for;
 use serde_json::json;
 
 #[test]

@@ -3,7 +3,8 @@
 // the owner's yes on an approval card. The owner's own run is not asked. Included as a child of `mod tests` in
 // crates/seq-shell/src/live.rs. Temp dirs and an in-memory store only.
 use super::*;
-use sequence_core::approval::{ApprovalRequest, Decision};
+use sequence_core::approval::Decision;
+use sequence_core::asks::ApprovalRequest;
 use tokio::sync::oneshot;
 
 const WAIT: std::time::Duration = std::time::Duration::from_secs(10);

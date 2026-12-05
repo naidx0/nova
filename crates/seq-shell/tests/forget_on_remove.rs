@@ -9,7 +9,8 @@
 //! The tool both tests connect is Linear. They used Gmail and Drive until Connect stopped installing a server for a
 //! service that comes through the person's agent; what they check, the rule forgotten on remove, is the same.
 use seq_shell::Api;
-use sequence_core::approval::{ApprovalHub, ApprovalRequest, Decision, Mode};
+use sequence_core::approval::{ApprovalHub, Decision, Mode};
+use sequence_core::asks::ApprovalRequest;
 use sequence_core::connectors::{approval_input, stamp_scope, APPROVAL_TOOL};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

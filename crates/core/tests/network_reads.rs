@@ -5,7 +5,8 @@
 //! Glob and Grep tools on one ran in every mode. Now a path any file tool names and any word of a shell command that is one
 //! asks in Ask and Auto, and no "Always allow" rule answers it. Skip is unchanged. Local paths written with
 //! two leading separators (`\\?\C:\..`) and two slashes that name no host (`// TODO` in a search) are not network paths.
-use sequence_core::approval::{ApprovalHub, ApprovalRequest, Decision, Mode};
+use sequence_core::approval::{ApprovalHub, Decision, Mode};
+use sequence_core::asks::ApprovalRequest;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

@@ -607,7 +607,7 @@ mod tests {
         /// Each question a held run asked: its tool, and the milliseconds the hub gave for an answer.
         held: Arc<Mutex<Vec<(String, i64)>>>,
         _api: Arc<crate::Api>,
-        _asks: tokio::sync::mpsc::UnboundedReceiver<sequence_core::approval::ApprovalRequest>,
+        _asks: tokio::sync::mpsc::UnboundedReceiver<sequence_core::asks::ApprovalRequest>,
     }
 
     const OLD: &str = "pub fn total() -> u32 {\n    1\n}\n";
@@ -673,7 +673,7 @@ mod tests {
         live: Arc<Live>,
         held: Arc<Mutex<Vec<(String, i64)>>>,
         api: Arc<crate::Api>,
-        asked: tokio::sync::mpsc::UnboundedReceiver<sequence_core::approval::ApprovalRequest>,
+        asked: tokio::sync::mpsc::UnboundedReceiver<sequence_core::asks::ApprovalRequest>,
     }
 
     /// The app a run starts in: the fake Claude as the only CLI, a folder with a README and a source file (a git
@@ -814,7 +814,7 @@ mod tests {
                 .status
         }
         /// The question of this chat the hub holds for the person, if it holds one.
-        fn asking(&self) -> Option<sequence_core::approval::ApprovalRequest> {
+        fn asking(&self) -> Option<sequence_core::asks::ApprovalRequest> {
             self.live.hub.pending_requests().into_iter().find(|q| {
                 sequence_core::runs::thread_id_from_run_id(&q.run_id) == Some(self.thread)
             })

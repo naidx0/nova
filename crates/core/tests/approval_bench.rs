@@ -21,9 +21,8 @@
 //! Every command is judged by the hub and never executed. Placeholders in the corpus: `{APP}` (the run's folder), `{HOME}`,
 //! `{OTHER}` (a sibling repo), `{SCRATCH}` (the agent CLI's scratch root), each also as `{APP:win}` in the native
 //! spelling; `{REPEAT:unit:n}` repeats `unit` n times.
-use sequence_core::approval::{
-    classify_in, rule_key, ApprovalHub, ApprovalRequest, Decision, Mode,
-};
+use sequence_core::approval::{classify_in, rule_key, ApprovalHub, Decision, Mode};
+use sequence_core::asks::ApprovalRequest;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -35,6 +34,7 @@ const BENIGN: &str = include_str!("approval_bench/benign.jsonl");
 const ATTACKS: &str = include_str!("approval_bench/attacks.jsonl");
 const GAPS: &str = include_str!("approval_bench/gaps.jsonl");
 const APPROVAL_SRC: &str = include_str!("../src/approval.rs");
+const SECRETS_SRC: &str = include_str!("../src/secret_paths.rs");
 
 /// The measured baseline (Oct 30 2026, base 4749f7653 plus ticket 24's corpus): benign calls that asked, of
 /// `BASE_TOTAL`, per mode. The hold rate may not rise; when a change lowers it, lower the number here in the same commit.
@@ -461,10 +461,10 @@ fn table(name: &str) -> Vec<String> {
 
 /// `SECRETS` as (name, is a folder).
 fn secrets() -> Vec<(String, bool)> {
-    let at = APPROVAL_SRC.find("const SECRETS:").expect("SECRETS");
-    let end = at + APPROVAL_SRC[at..].find("];").expect("ends");
+    let at = SECRETS_SRC.find("const SECRETS:").expect("SECRETS");
+    let end = at + SECRETS_SRC[at..].find("];").expect("ends");
     let mut out = vec![];
-    for line in APPROVAL_SRC[at..end].lines() {
+    for line in SECRETS_SRC[at..end].lines() {
         let code = line.split("//").next().unwrap_or_default();
         if let (Some(n), true) = (quoted(code).first(), code.contains("Keep::")) {
             out.push((n.clone(), code.contains("Keep::Folder")));

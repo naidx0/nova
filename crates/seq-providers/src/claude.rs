@@ -641,7 +641,7 @@ fn map_event(
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let input = v.pointer("/request/input").cloned().unwrap_or(Value::Null);
-            let label = sequence_core::approval::label_for(tool, &input);
+            let label = sequence_core::asks::label_for(tool, &input);
             pending.lock().unwrap().insert(id.clone(), input.clone());
             vec![AgentEvent::Approval {
                 id,

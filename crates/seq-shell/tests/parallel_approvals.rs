@@ -9,7 +9,8 @@ use seq_mcp::{Caller, Harness, HarnessError, HarnessServer, InboxView, MemoryEnt
 use seq_providers::{
     acp, claude, codex, AccountEnv, AgentEvent, Decision, McpServerSpec, Session, SessionSpec,
 };
-use sequence_core::approval::{ApprovalHub, ApprovalRequest, Mode};
+use sequence_core::approval::{ApprovalHub, Mode};
+use sequence_core::asks::ApprovalRequest;
 use sequence_core::StepStatus;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};

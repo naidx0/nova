@@ -309,7 +309,7 @@ impl LocalHarness {
     pub fn use_browser(&self, driver: Arc<dyn BrowserDriver>) {
         let approver = self.approver.clone();
         let ask: BrowserAsk = Arc::new(move |run_id, input| {
-            let label = sequence_core::approval::label_for("browser", &input);
+            let label = sequence_core::asks::label_for("browser", &input);
             approver(ApprovalAsk {
                 run_id,
                 tool: "browser".into(),
@@ -1028,7 +1028,7 @@ impl Harness for Arc<LocalHarness> {
             true => sequence_core::connectors::stamp_scope(input, None),
             false => input.clone(),
         };
-        let label = sequence_core::approval::label_for(tool, &input);
+        let label = sequence_core::asks::label_for(tool, &input);
         self.ask(ApprovalAsk {
             run_id: caller.run_id.clone(),
             tool: tool.into(),

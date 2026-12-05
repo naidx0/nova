@@ -23,8 +23,10 @@ use std::sync::{Arc, Mutex};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot};
 
-mod lex;
-use lex::*;
+use crate::asks::{connector_scope, cut_before, edit_paths, label_for, ApprovalRequest};
+use crate::lex::*;
+use crate::proof::{runner_runs_a_program, test_or_build};
+use crate::secret_paths::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -266,25 +268,6 @@ fn inside_scratch(p: &str, scratch: Option<&std::path::Path>) -> bool {
         return false;
     };
     is_absolute_like(p) && resolve_in(&scratch, p).is_some_and(|full| full.starts_with(&scratch))
-}
-
-/// The shell a command is written for. Claude's `Bash` tool and Codex run a POSIX shell; Claude's `PowerShell` tool (on
-/// Windows) runs PowerShell, which quotes, escapes and redirects differently: read with the POSIX rules, `"a\" ; x ; "\"`
-/// is one quoted word, while PowerShell runs `x`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Shell {
-    Posix,
-    PowerShell,
-}
-
-impl Shell {
-    fn of(tool: &str) -> Shell {
-        if tool.eq_ignore_ascii_case("powershell") {
-            Shell::PowerShell
-        } else {
-            Shell::Posix
-        }
-    }
 }
 
 const TEAMMATE_MEMORY: &str = "mcp__seq__teammate_memory";
@@ -1375,18 +1358,6 @@ fn powershell_downloads(cmd: &str) -> bool {
     })
 }
 
-/// The name a command is looked up by: as written for a POSIX shell; for PowerShell, which looks names up in any case,
-/// lower case and without `.exe`.
-fn command_name(w: &Word, shell: Shell) -> String {
-    match shell {
-        Shell::Posix => w.text.clone(),
-        Shell::PowerShell => {
-            let n = w.text.to_ascii_lowercase();
-            n.strip_suffix(".exe").map(String::from).unwrap_or(n)
-        }
-    }
-}
-
 /// Whether a path a command names stays in the run's folder. A relative path does when it never climbs (`..`): the
 /// command runs where the agent's shell is, the run's folder or a folder in it. An absolute path does only when `root`
 /// is known and the path resolves under it ([`resolve_in`]), or under the run's scratch folder ([`inside_scratch`]). A home
@@ -1488,276 +1459,6 @@ fn device_name(part: &str) -> bool {
         stem.as_str(),
         "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
     ) || (["COM", "LPT"].iter().any(|d| stem.starts_with(d)) && numbered(&stem[3..]))
-}
-
-/// What a credential location is: a folder, everything in which is a secret (`.ssh`, a cloud CLI's login folder, a
-/// browser profile), or one file (an `.npmrc` with a registry token, an agent CLI's login).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Keep {
-    Folder,
-    File,
-}
-
-/// Where people keep secrets, by the names on the path (lower case, `/` between names), found anywhere on the path a read
-/// names and on the path it resolves to ([`secret_target`]). Any `.env` file is one too ([`env_file`]). Small and explicit
-/// on purpose: a floor against a read whose result an injected page then has sent somewhere, not a boundary (that needs an
-/// OS sandbox). Tested name by name (`every_credential_location_asks_outside_the_folder_and_is_its_own_inside`).
-const SECRETS: &[(&str, Keep)] = &[
-    // Keys and cloud logins.
-    (".ssh", Keep::Folder),
-    (".gnupg", Keep::Folder),
-    (".aws", Keep::Folder),
-    (".azure", Keep::Folder),
-    (".config/gcloud", Keep::Folder),
-    // Windows: `%APPDATA%\gcloud`.
-    ("roaming/gcloud", Keep::Folder),
-    (".kube", Keep::Folder),
-    (".docker/config.json", Keep::File),
-    // Tokens for git, GitHub and package registries.
-    (".netrc", Keep::File),
-    ("_netrc", Keep::File),
-    (".git-credentials", Keep::File),
-    (".config/gh", Keep::Folder),
-    // Windows: `%APPDATA%\GitHub CLI`.
-    ("github cli", Keep::Folder),
-    (".npmrc", Keep::File),
-    (".pypirc", Keep::File),
-    // The agent CLIs' own logins.
-    (".claude/.credentials.json", Keep::File),
-    (".codex/auth.json", Keep::File),
-    (".gemini/oauth_creds.json", Keep::File),
-    // Browser profiles: saved passwords, cookies, card data and the key that opens them (Chrome, Edge and Brave keep
-    // their profiles in `User Data` on Windows).
-    ("user data", Keep::Folder),
-    ("login data", Keep::File),
-    ("login data for account", Keep::File),
-    ("cookies", Keep::File),
-    ("web data", Keep::File),
-    ("local state", Keep::File),
-    ("firefox/profiles", Keep::Folder),
-    (".mozilla/firefox", Keep::Folder),
-    // The OS credential stores: Windows Credential Manager and its DPAPI keys, the macOS keychains, the Linux keyrings.
-    ("microsoft/credentials", Keep::Folder),
-    ("microsoft/vault", Keep::Folder),
-    ("microsoft/protect", Keep::Folder),
-    ("library/keychains", Keep::Folder),
-    (".local/share/keyrings", Keep::Folder),
-    // Sequence's own: the app's profile (its store, with every project's memory, and its web view), each account's CLI
-    // login home, a debug profile's file vault (`seq_vault::profile::DIR`), seqd's store.
-    ("app.sequence.next", Keep::Folder),
-    (".sequence/accounts", Keep::Folder),
-    ("test-only-vault", Keep::Folder),
-    (".sequence/sequence.db", Keep::File),
-];
-
-/// A `.env` file (`.env`, `.env.local`, `.env.production`), not a template kept in the repo (`.env.example`,
-/// `.env.sample`, `.env.template`).
-fn env_file(name: &str) -> bool {
-    name == ".env"
-        || name.strip_prefix(".env.").is_some_and(|rest| {
-            !rest.is_empty() && !matches!(rest, "example" | "sample" | "template")
-        })
-}
-
-/// `p` without the verbatim or device prefix (`\\?\`, `\\.\`) a Windows path may be written with.
-fn unverbatim(p: &str) -> &str {
-    [r"\\?\", r"\\.\", "//?/", "//./"]
-        .iter()
-        .find_map(|x| p.strip_prefix(x))
-        .unwrap_or(p)
-}
-
-/// The names of a path as the file system compares them: lower case, without what Windows drops (trailing dots and
-/// spaces) or reads as a stream or a provider after a `:` (past the first name, which may be a drive), `.` and `..`
-/// resolved by name (a leading `..` is kept). Also whether it starts at a root (`/x`, `C:\x`).
-fn path_names(p: &str) -> (Vec<String>, bool) {
-    let p = unverbatim(p);
-    let b = p.as_bytes();
-    let rooted =
-        p.starts_with(['/', '\\']) || (b.len() >= 2 && b[1] == b':' && b[0].is_ascii_alphabetic());
-    let mut out: Vec<String> = vec![];
-    for (i, part) in p.split(['/', '\\']).enumerate() {
-        let part = if i == 0 {
-            part
-        } else {
-            part.split(':').next().unwrap_or_default()
-        };
-        match part {
-            "" | "." => {}
-            ".." if out
-                .last()
-                .is_some_and(|l| l != ".." && !l.starts_with('~') && !l.ends_with(':')) =>
-            {
-                out.pop();
-            }
-            ".." => out.push(part.into()),
-            _ => {
-                let n = part.trim_end_matches(['.', ' ']).to_lowercase();
-                if !n.is_empty() {
-                    out.push(n);
-                }
-            }
-        }
-    }
-    (out, rooted)
-}
-
-/// Whether a path name has a wildcard (`*`, `?`, `[..]`).
-fn wild(n: &str) -> bool {
-    n.contains(['*', '?', '['])
-}
-
-/// Whether the wildcard pattern `g` matches the name `n` (both lower case): `*` any run of characters, `?` one, `[..]` one
-/// of a set (`!` or `^` first negates it, `a-z` is a range). Without `dots` (a POSIX shell's own wildcards) a name that
-/// starts with `.` is matched only by a pattern that starts with one.
-fn glob_match(g: &str, n: &str, dots: bool) -> bool {
-    fn go(g: &[char], n: &[char]) -> bool {
-        match g.split_first() {
-            None => n.is_empty(),
-            Some(('*', rest)) => (0..=n.len()).any(|k| go(rest, &n[k..])),
-            Some(('?', rest)) => !n.is_empty() && go(rest, &n[1..]),
-            Some(('[', rest)) => {
-                // A `]` first in the set is in it.
-                let close = rest.iter().skip(1).position(|&c| c == ']').map(|i| i + 1);
-                match (close, n.split_first()) {
-                    (Some(close), Some((&c, after))) => {
-                        let (neg, set) = match rest[..close].split_first() {
-                            Some(('!' | '^', set)) => (true, set),
-                            _ => (false, &rest[..close]),
-                        };
-                        let (mut hit, mut i) = (false, 0);
-                        while i < set.len() {
-                            if i + 2 < set.len() && set[i + 1] == '-' {
-                                hit |= set[i] <= c && c <= set[i + 2];
-                                i += 3;
-                            } else {
-                                hit |= set[i] == c;
-                                i += 1;
-                            }
-                        }
-                        hit != neg && go(&rest[close + 1..], after)
-                    }
-                    // An unclosed `[` is itself.
-                    (None, Some((&c, after))) => c == '[' && go(rest, after),
-                    _ => false,
-                }
-            }
-            Some((&c, rest)) => n.first() == Some(&c) && go(rest, &n[1..]),
-        }
-    }
-    if !dots && n.starts_with('.') && !g.starts_with('.') {
-        return false;
-    }
-    let (g, n): (Vec<char>, Vec<char>) = (g.chars().collect(), n.chars().collect());
-    go(&g, &n)
-}
-
-/// One name of a secret location as [`reaches`] lays it out: a name from [`SECRETS`], any `.env` file, or any names at
-/// all (the folders above it; for a folder, what is in it).
-#[derive(Debug, Clone, Copy)]
-enum Slot {
-    Name(&'static str),
-    Env,
-    Any,
-}
-
-/// How a read is judged ([`secret_target`]). `files`: it reads what is in the files (`cat`, the Read tool), where a
-/// wildcard or a search can reach a secret; otherwise it reads only names (`ls`, the Glob tool) and only a secret it names
-/// counts. `broad`: where it starts holds secrets wholesale ([`broad`]). `dots`: its wildcards match a name that starts
-/// with `.` (PowerShell's and the agent tools' do; a POSIX shell's do not).
-#[derive(Debug, Clone, Copy)]
-struct How {
-    files: bool,
-    broad: bool,
-    dots: bool,
-}
-
-/// Whether the name `g` of a path a read names (maybe a wildcard) can be the name `slot` of a secret location. A
-/// wildcard alone (`*`) names nothing: it reaches a secret only in a read of files, where secrets are (a broad folder, a
-/// secret location's own names: `mid`), or as a dot file it matches in any folder (`.env`). A literal name also matches a
-/// database's journal (`Cookies-journal`).
-fn matches_slot(g: &str, slot: Slot, how: How, mid: bool) -> bool {
-    let one = |n: &str| {
-        if !wild(g) {
-            return g == n
-                || ["-journal", "-wal", "-shm"]
-                    .iter()
-                    .any(|x| g.strip_suffix(x) == Some(n));
-        }
-        let alone = g.chars().all(|c| matches!(c, '*' | '?'));
-        if alone && !(how.files && (how.broad || mid || (how.dots && n.starts_with('.')))) {
-            return false;
-        }
-        glob_match(g, n, how.dots)
-    };
-    match slot {
-        Slot::Name(n) => one(n),
-        Slot::Env if !wild(g) => env_file(g),
-        Slot::Env => [
-            ".env",
-            ".env.local",
-            ".env.production",
-            ".env.development",
-            ".env.test",
-        ]
-        .iter()
-        .any(|n| one(n)),
-        Slot::Any => true,
-    }
-}
-
-/// Whether the names `t` (a path, maybe with wildcards; `**` is any names) can be a path laid out as `x`: one secret
-/// location with [`Slot::Any`] around it. A `**` makes up a secret location's names only in a read of files that starts
-/// somewhere broad, or that is already in a secret location's names (`~/.config/**` reaches `gcloud`).
-fn reaches(t: &[String], x: &[Slot], how: How) -> bool {
-    let (m, n) = (t.len(), x.len());
-    let mut dp = vec![vec![false; n + 1]; m + 1];
-    dp[m][n] = true;
-    for i in (0..=m).rev() {
-        for j in (0..=n).rev() {
-            if i == m && j == n {
-                continue;
-            }
-            let star = t.get(i).is_some_and(|g| g == "**");
-            let mut v = star && dp[i + 1][j];
-            if let Some(&slot) = x.get(j) {
-                let mid = j > 0 && !matches!(x[j - 1], Slot::Any);
-                v |= match slot {
-                    Slot::Any => dp[i][j + 1] || (i < m && dp[i + 1][j]),
-                    _ if i == m => false,
-                    _ if star => how.files && (how.broad || mid) && dp[i][j + 1],
-                    _ => matches_slot(&t[i], slot, how, mid) && dp[i + 1][j + 1],
-                };
-            }
-            dp[i][j] = v;
-        }
-    }
-    dp[0][0]
-}
-
-/// Whether the names `t` can reach a secret location ([`SECRETS`], a `.env` file).
-fn names_secret(t: &[String], how: How) -> bool {
-    reaches(t, &[Slot::Any, Slot::Env], how)
-        || SECRETS.iter().any(|(p, keep)| {
-            let mut x = vec![Slot::Any];
-            x.extend(p.split('/').map(Slot::Name));
-            if *keep == Keep::Folder {
-                x.push(Slot::Any);
-            }
-            reaches(t, &x, how)
-        })
-}
-
-/// Whether the path `p` (as the file system names it, no wildcards) is, or is inside, a place people keep secrets
-/// ([`SECRETS`], a `.env` file): what another of the person's computers may never list or read
-/// (`crate::envapi`).
-pub fn secret_path(p: &std::path::Path) -> bool {
-    let how = How {
-        files: true,
-        broad: false,
-        dots: false,
-    };
-    names_secret(&path_names(&p.to_string_lossy()).0, how)
 }
 
 /// This person's home folder as the process knows it (`HOME`, `USERPROFILE`), canonical.
@@ -2423,78 +2124,6 @@ fn reads_or_runs_tests(words: &[Word], shell: Shell, place: Place) -> bool {
             Some(f) => !f.starts_with('-') && inside(0),
             None => false,
         },
-        _ => false,
-    }
-}
-
-/// The project's own test or build runner (`cargo test`, `npm test`, `pnpm build`, `pytest`, `python -m unittest`,
-/// `node --test`, `go vet`): the index of its first argument that must stay in the run's folder. Auto runs it there
-/// ([`reads_or_runs_tests`]); the completion gate counts it as a check ([`is_project_check`]).
-fn test_or_build(name: &str, a: &[&str]) -> Option<usize> {
-    match (name, a.first().copied(), a.get(1).copied()) {
-        ("cargo", Some("test" | "check" | "build" | "clippy"), _) => Some(1),
-        ("go", Some("test" | "build" | "vet"), _) => Some(1),
-        ("npm" | "pnpm" | "yarn", Some("test"), _) => Some(1),
-        ("pnpm" | "yarn", Some("build"), _) => Some(1),
-        ("npm" | "pnpm" | "yarn", Some("run"), Some("test" | "build")) => Some(2),
-        ("pytest", ..) => Some(0),
-        ("python" | "python3" | "py", Some("-m"), Some("pytest" | "unittest")) => Some(2),
-        ("node", Some("--test"), _) => Some(1),
-        _ => None,
-    }
-}
-
-/// Whether a command the agent ran is a check of its change: some part of it is the project's own test or build runner
-/// as Auto lets it run ([`test_or_build`], [`reads_or_runs_tests`]), read as a POSIX shell or PowerShell reads it.
-/// `cd app && npm test | tail -5` is one; `echo npm test`, `npm test --prefix ../other` and `cargo test --config x` are not.
-pub fn is_project_check(command: &str) -> bool {
-    [Shell::Posix, Shell::PowerShell].into_iter().any(|shell| {
-        shell_parts(command, shell).is_some_and(|parts| {
-            parts.iter().any(|p| {
-                p.words.split_first().is_some_and(|(name, args)| {
-                    let a: Vec<&str> = args.iter().map(|w| w.text.as_str()).collect();
-                    !name.dynamic
-                        && test_or_build(&command_name(name, shell), &a).is_some()
-                        && reads_or_runs_tests(&p.words, shell, Place::default())
-                })
-            })
-        })
-    })
-}
-
-/// Whether a project runner Auto lets through ([`reads_or_runs_tests`]) is given an option that names a program for it to
-/// run, with no file of the agent's needed (ticket 39, N3). Documented options only:
-/// * cargo: `--config`, whether inline (`build.rustc-wrapper`, `build.rustc`, `target.<triple>.linker` or `.runner`,
-///   `host.linker`) or a file, which can set any of those; so every `--config` asks.
-/// * go: `-exec` (`go test`, `go run`), `-toolexec` (every build command), `-vettool` (`go vet`), and the linker's
-///   `-extld` and `-extar` passed through `-ldflags`.
-/// * npm, pnpm, yarn: `--script-shell` (the program a script runs in) and `--node-options` (Node's options for the
-///   script, so `--require` or `--import` of a `data:` URL), with `_` for `-` and npm's abbreviations (`--script-sh`).
-///
-/// An environment variable before the runner (`RUSTC_WRAPPER=curl cargo build`, `GOFLAGS=-toolexec=..`,
-/// `npm_config_script_shell=..`) asks already: the command's name is then the assignment.
-fn runner_runs_a_program(name: &str, a: &[&str]) -> bool {
-    // An option's name without its dashes or value: cargo's `--config=x` is `config`, go's `-exec` and `--exec` `exec`.
-    let opts = || {
-        a.iter().filter_map(|x| {
-            let x = x.strip_prefix('-')?;
-            let x = x.strip_prefix('-').unwrap_or(x);
-            Some(x.split('=').next().unwrap_or_default().to_ascii_lowercase())
-        })
-    };
-    match name {
-        "cargo" => opts().any(|o| o == "config"),
-        "go" => {
-            opts().any(|o| matches!(o.as_str(), "exec" | "toolexec" | "vettool"))
-                || a.iter()
-                    .any(|x| x.contains("-extld") || x.contains("-extar"))
-        }
-        "npm" | "pnpm" | "yarn" => opts().any(|o| {
-            let o = o.replace('_', "-");
-            ["script-shell", "node-options"]
-                .iter()
-                .any(|n| o.contains(n) || (o.len() >= 3 && n.starts_with(&o)))
-        }),
         _ => false,
     }
 }
@@ -3334,72 +2963,6 @@ fn lexical(p: &std::path::Path) -> std::path::PathBuf {
     out
 }
 
-/// Every path an edit call writes, as it names them: `file_path`, `path`, `notebook_path`, `paths`, and Codex's
-/// `changes` (a patch's items) or `fileChanges` (a map keyed by path), with the `move_path` a rename writes to. `None`
-/// when a path field is not what it should be, or the call names no path: where it writes is not known.
-pub fn edit_paths(input: &Value) -> Option<Vec<String>> {
-    fn moves(v: &Value, out: &mut Vec<String>) -> Option<()> {
-        match v {
-            Value::Object(m) => {
-                for (k, v) in m {
-                    match (k.as_str(), v) {
-                        ("move_path" | "movePath", Value::Null) => {}
-                        ("move_path" | "movePath", Value::String(p)) => out.push(p.clone()),
-                        ("move_path" | "movePath", _) => return None,
-                        _ => moves(v, out)?,
-                    }
-                }
-            }
-            Value::Array(a) => {
-                for v in a {
-                    moves(v, out)?;
-                }
-            }
-            _ => {}
-        }
-        Some(())
-    }
-    let mut out = vec![];
-    for k in ["file_path", "path", "notebook_path"] {
-        match input.get(k) {
-            None | Some(Value::Null) => {}
-            Some(Value::String(p)) => out.push(p.clone()),
-            Some(_) => return None,
-        }
-    }
-    match input.get("paths") {
-        None | Some(Value::Null) => {}
-        Some(Value::Array(a)) => {
-            for p in a {
-                out.push(p.as_str()?.to_string());
-            }
-        }
-        Some(_) => return None,
-    }
-    for k in ["changes", "fileChanges"] {
-        match input.get(k) {
-            None | Some(Value::Null) => {}
-            Some(Value::Object(m)) => {
-                for (p, change) in m {
-                    out.push(p.clone());
-                    moves(change, &mut out)?;
-                }
-            }
-            Some(Value::Array(a)) => {
-                for change in a {
-                    let p = ["path", "file", "filename"]
-                        .iter()
-                        .find_map(|f| change.get(*f).and_then(Value::as_str))?;
-                    out.push(p.to_string());
-                    moves(change, &mut out)?;
-                }
-            }
-            Some(_) => return None,
-        }
-    }
-    (!out.is_empty()).then_some(out)
-}
-
 /// Where `p` (relative to `root`, the run's canonical folder, when it is not absolute) lands on disk: its nearest part that
 /// exists, canonicalised (symlinks, junctions and `..` as the file system reads them), then the names that do not exist
 /// yet. `None` when that cannot be told: an empty or `~` path, a dangling link, a `..` after a name that does not exist,
@@ -3581,15 +3144,6 @@ pub const ASK_BEFORE_CALLS: [(&str, Class, &[&str]); 12] = [
     ("install", Class::Destructive, &["install"]),
 ];
 
-/// The scope a connector call needs, as the app stamped it from the stored row ([`crate::connectors::stamp_scope`]).
-/// Missing or unknown is a send, never a read (#1051).
-fn connector_scope(input: &Value) -> crate::connectors::Scope {
-    input
-        .get("scope")
-        .and_then(|s| serde_json::from_value(s.clone()).ok())
-        .unwrap_or(crate::connectors::Scope::Send)
-}
-
 /// The row's "Never ask for sends" as the app stamped it: only a JSON `true`.
 fn never_asks_sends(input: &Value) -> bool {
     input.get("never_ask_sends") == Some(&Value::Bool(true))
@@ -3601,12 +3155,6 @@ fn never_asks_sends(input: &Value) -> bool {
 fn send_asks(tool: &str, input: &Value) -> bool {
     let send = connector_scope(input) == crate::connectors::Scope::Send && !never_asks_sends(input);
     tool == crate::connectors::APPROVAL_TOOL && (send || cut_before(input))
-}
-
-/// The app's stamp on a call that a turn cut in the middle had begun (`crate::steps`): nobody knows whether it went
-/// through, so it holds like a send, under every rule, in every mode but full autonomy.
-fn cut_before(input: &Value) -> bool {
-    input.get("repeat") == Some(&Value::Bool(true))
 }
 
 /// What a call has to do with what is outside this computer, as (brings content in, acts there, where: a connector's
@@ -4474,16 +4022,6 @@ pub fn rule_key(tool: &str, input: &Value) -> String {
     format!("{tool}:{rule}")
 }
 
-/// A question for the human.
-#[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct ApprovalRequest {
-    pub id: String,
-    pub run_id: String,
-    pub tool: String,
-    pub input: Value,
-    pub label: String,
-}
-
 /// The quiet activity row's label for a call a full-autonomy Pilot approved on its own (T55).
 pub const ON_ITS_OWN: &str = "approved on its own";
 
@@ -4493,109 +4031,6 @@ pub fn on_its_own_row(label: &str) -> AgentEvent {
         "type": "step", "kind": "tool", "label": ON_ITS_OWN, "target": label, "status": "done"
     }))
     .expect("a step event")
-}
-
-/// An ACP tool kind (`ToolKind`, lowercased) as words: the verb before a target and the label with none.
-fn acp_kind(tool: &str) -> Option<(&'static str, &'static str)> {
-    Some(match tool {
-        "read" => ("Read", "Read a file"),
-        "edit" => ("Edit", "Edit a file"),
-        "delete" => ("Delete", "Delete a file"),
-        "move" => ("Move", "Move a file"),
-        "search" => ("Search", "Search the files"),
-        "execute" => ("Run", "Run a command"),
-        "think" => ("Think", "Think it through"),
-        "fetch" => ("Fetch", "Fetch a page"),
-        "switchmode" => ("Switch to", "Switch mode"),
-        _ => return None,
-    })
-}
-
-pub fn label_for(tool: &str, input: &Value) -> String {
-    if let Some(seq) = tool
-        .strip_prefix("mcp__seq__")
-        .or_else(|| tool.strip_prefix("mcp_seq_"))
-    {
-        let (label, target) = crate::event::mcp_call_phrase("seq", seq, input);
-        return if target.is_empty() {
-            label
-        } else {
-            format!("{label}: {target}")
-        };
-    }
-    if matches!(tool, "" | "other") {
-        let title = input
-            .get("title")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|t| !t.is_empty());
-        return title
-            .map(str::to_string)
-            .unwrap_or_else(|| "Allow this action?".into());
-    }
-    if let Some((verb, alone)) = acp_kind(tool) {
-        let field = |k: &str| {
-            input
-                .get(k)
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|t| !t.is_empty())
-        };
-        return match ["command", "file_path", "url", "path", "pattern"]
-            .into_iter()
-            .find_map(field)
-        {
-            Some(t) => format!("{verb} {t}"),
-            None => field("title").unwrap_or(alone).to_string(),
-        };
-    }
-    if tool == crate::connectors::APPROVAL_TOOL {
-        let s = |k: &str| {
-            input
-                .get(k)
-                .and_then(Value::as_str)
-                .unwrap_or("?")
-                .to_string()
-        };
-        let scope = connector_scope(input).as_str();
-        let again = match cut_before(input) {
-            true => ": begun before the last turn was cut, it may already have happened",
-            false => "",
-        };
-        return format!("{} in {} ({scope}){again}", s("tool"), s("name"));
-    }
-    if tool == REQUEST_TOOLS {
-        let wants = input.get("tool").and_then(Value::as_str).unwrap_or("?");
-        return format!("Allow {wants} for this run");
-    }
-    if tool == THREAD_TOOL {
-        let g = |k: &str| input.get(k).and_then(Value::as_str).map_or("", str::trim);
-        let verb = match (g("action"), input.get("archived")) {
-            ("message", _) => "Message thread",
-            ("stop", _) => "Stop thread",
-            ("archive", Some(Value::Bool(false))) => "Restore thread",
-            ("archive", _) => "Archive thread",
-            ("handoff", _) => "Hand off to thread",
-            ("delegate", _) => "Start thread",
-            ("commit", _) => "Commit thread",
-            ("merge", _) => "Merge thread",
-            ("discard", _) => "Discard thread",
-            _ => "Change thread",
-        };
-        let said: String = g("prompt").chars().take(80).collect();
-        let thread = format!("{verb} \"{}\"", g("title"));
-        return match said.is_empty() {
-            true => thread,
-            false => format!("{thread}: {said}"),
-        };
-    }
-    let t = ["command", "file_path", "url", "path", "pattern"]
-        .iter()
-        .find_map(|k| input.get(*k).and_then(Value::as_str));
-    match t {
-        Some(t) => format!("{tool}: {t}"),
-        None => tool.to_string(),
-    }
 }
 
 /// Called with each new always-allow rule so it can be saved.
@@ -7350,11 +6785,10 @@ mod tests {
         );
         assert_eq!(classify("edit", &Value::Null), Class::Term);
     }
-    /// Slice A (completion gate): a check is what Auto already runs as the project's own test or build runner, with no
-    /// second list; a command that only names one, runs other code or reaches outside the folder is not.
+    /// Slice A (completion gate): Auto runs every check as the project's own runner, with no second list.
     #[test]
-    fn a_check_is_the_projects_own_test_or_build_runner() {
-        let checks = [
+    fn auto_runs_every_check_as_the_projects_own_runner() {
+        for c in [
             "npm test",
             "cargo test -p sequence-core 2>&1 | tail -30",
             "cd app && npm run build",
@@ -7363,31 +6797,9 @@ mod tests {
             "node --test money.test.js",
             "go vet ./...",
             "pnpm build",
-        ];
-        for c in checks {
-            assert!(is_project_check(c), "{c}");
-            assert!(
-                reads_or_runs_tests_all(c),
-                "Auto runs every check as the project's own runner: {c}"
-            );
-        }
-        assert!(is_project_check(
-            "Set-Location app; npm test 2>&1 | Out-String"
-        ));
-        for c in [
-            "",
-            "echo npm test",
-            "npm build",
-            "npm start",
-            "node range.js",
-            "python app.py",
-            "cat Cargo.toml",
-            "git commit -m test",
-            "npm test --prefix ../other",
-            "cargo test --config evil.toml",
-            "FOO=1 npm test",
         ] {
-            assert!(!is_project_check(c), "{c}");
+            assert!(crate::proof::is_project_check(c), "{c}");
+            assert!(reads_or_runs_tests_all(c), "{c}");
         }
     }
 

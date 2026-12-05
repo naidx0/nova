@@ -1,24 +1,42 @@
 //! Reading a shell command into words and parts: quotes, expansions, here-documents, redirections and the nesting a
 //! script can hide commands in.
-use super::*;
+
+/// The shell a command is written for. Claude's `Bash` tool and Codex run a POSIX shell; Claude's `PowerShell` tool (on
+/// Windows) runs PowerShell, which quotes, escapes and redirects differently: read with the POSIX rules, `"a\" ; x ; "\"`
+/// is one quoted word, while PowerShell runs `x`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Shell {
+    Posix,
+    PowerShell,
+}
+
+impl Shell {
+    pub(crate) fn of(tool: &str) -> Shell {
+        if tool.eq_ignore_ascii_case("powershell") {
+            Shell::PowerShell
+        } else {
+            Shell::Posix
+        }
+    }
+}
 
 /// One shell word as the shell would pass it: quotes removed, and whether a `$` expansion makes its value unknown here.
 #[derive(Debug, Default)]
-pub(super) struct Word {
-    pub(super) text: String,
-    pub(super) quoted: bool,
-    pub(super) dynamic: bool,
+pub(crate) struct Word {
+    pub(crate) text: String,
+    pub(crate) quoted: bool,
+    pub(crate) dynamic: bool,
     /// How much of `text` was read before its last expansion: what follows is known (the delete check takes a command's
     /// name from it when a folder separator follows, as in `$HOME/bin/rm`, [`run_name`]).
-    pub(super) dyn_at: usize,
+    pub(crate) dyn_at: usize,
     /// A PowerShell escape (`` `x ``) went into it: the surface text is a different script than the one read, so
     /// [`script_class`] keeps it asking, as [`shell_parts`] did.
-    pub(super) escaped: bool,
+    pub(crate) escaped: bool,
 }
 
 impl Word {
     /// An expansion (a parameter, a substitution) at this point of the word: its value is not known here.
-    pub(super) fn expands(&mut self) {
+    pub(crate) fn expands(&mut self) {
         self.dynamic = true;
         self.dyn_at = self.text.len();
     }
@@ -27,7 +45,7 @@ impl Word {
 /// What the word after a redirection operator is: a file read from, a file written to, or a descriptor copied; and, read
 /// for the delete check only ([`commands`]), a here-string (`<<< text`), the command's input.
 #[derive(Debug, Clone, Copy)]
-pub(super) enum Target {
+pub(crate) enum Target {
     In,
     Out,
     Dup,
@@ -40,47 +58,47 @@ pub(super) enum Target {
 /// what it reads on its input when that is written in the script (a here-document's lines, a here-string), and whether
 /// its input is the output of the command before it (`a | b`).
 #[derive(Debug, Default)]
-pub(super) struct Part {
-    pub(super) words: Vec<Word>,
-    pub(super) writes: Vec<Word>,
-    pub(super) reads: Vec<Word>,
-    pub(super) input: Option<String>,
+pub(crate) struct Part {
+    pub(crate) words: Vec<Word>,
+    pub(crate) writes: Vec<Word>,
+    pub(crate) reads: Vec<Word>,
+    pub(crate) input: Option<String>,
     /// `input` is a here-string (`<<< text`), not a here-document's lines: what the command runs on it is not read
     /// here the way a quoted document's is, so [`script_class`] keeps it asking.
-    pub(super) here_string: bool,
+    pub(crate) here_string: bool,
     /// `input` is a here-string with an expansion in it: its text is not what the command reads.
-    pub(super) input_unknown: bool,
-    pub(super) piped: bool,
+    pub(crate) input_unknown: bool,
+    pub(crate) piped: bool,
     /// A `&` ended it, so the command runs outside the run's watch: [`script_class`] keeps it asking, as [`shell_parts`]
     /// did.
-    pub(super) background: bool,
+    pub(crate) background: bool,
 }
 
 /// A here-document opened on the line being read ([`here_doc`]): the line that ends it, whether leading tabs are stripped
 /// from its lines (`<<-`), whether its delimiter was quoted (its lines are then taken as written, not expanded), and the
 /// command it feeds (its index in [`Lex::parts`]).
 #[derive(Debug)]
-pub(super) struct HereDoc {
-    pub(super) delim: String,
-    pub(super) strip: bool,
-    pub(super) quoted: bool,
-    pub(super) part: usize,
+pub(crate) struct HereDoc {
+    pub(crate) delim: String,
+    pub(crate) strip: bool,
+    pub(crate) quoted: bool,
+    pub(crate) part: usize,
 }
 
 /// A script as [`commands`] reads it: its commands, and the scripts inside them (command and process substitutions,
 /// subshells, groups, script blocks, an unquoted here-document's substitutions), read the same way.
 #[derive(Debug, Default)]
-pub(super) struct Script {
-    pub(super) parts: Vec<Part>,
-    pub(super) inner: Vec<Script>,
+pub(crate) struct Script {
+    pub(crate) parts: Vec<Part>,
+    pub(crate) inner: Vec<Script>,
     /// How a script inside another was opened: a bare `(` whose commands just run where they are read (a subshell),
     /// which [`script_class`] judges in place; anything else stands for a value or a side channel it keeps asking about.
-    pub(super) nest: Nest,
+    pub(crate) nest: Nest,
 }
 
 /// What a [`Script::inner`] script is inside the one that holds it.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Nest {
+pub(crate) enum Nest {
     /// The script [`commands`] was given.
     #[default]
     Top,
@@ -94,13 +112,13 @@ pub(super) enum Nest {
 /// How [`commands`] reads a script inside the one it was given: how deep in scripts inside scripts it is, and where it
 /// notes that one went deeper than [`MAX_DEPTH`], so the caller can tell that cause apart ([`Unread`]).
 #[derive(Clone, Copy)]
-pub(super) struct Follow<'a> {
-    pub(super) depth: usize,
-    pub(super) too_deep: &'a std::cell::Cell<bool>,
+pub(crate) struct Follow<'a> {
+    pub(crate) depth: usize,
+    pub(crate) too_deep: &'a std::cell::Cell<bool>,
 }
 
 impl Follow<'_> {
-    pub(super) fn deeper(self) -> Self {
+    pub(crate) fn deeper(self) -> Self {
         Follow {
             depth: self.depth + 1,
             ..self
@@ -109,26 +127,26 @@ impl Follow<'_> {
 }
 
 /// The words of a script's commands as [`shell_parts`] reads them.
-pub(super) struct Lex<'a> {
-    pub(super) parts: Vec<Part>,
-    pub(super) word: Option<Word>,
-    pub(super) target: Option<Target>,
-    pub(super) shell: Shell,
+pub(crate) struct Lex<'a> {
+    pub(crate) parts: Vec<Part>,
+    pub(crate) word: Option<Word>,
+    pub(crate) target: Option<Target>,
+    pub(crate) shell: Shell,
     /// Here-documents opened on the line being read: their lines follow it ([`here_bodies`]).
-    pub(super) docs: Vec<HereDoc>,
+    pub(crate) docs: Vec<HereDoc>,
     /// Read for the delete check ([`commands`]), at this depth of nesting: what [`shell_parts`] stops at is followed.
-    pub(super) follow: Option<Follow<'a>>,
+    pub(crate) follow: Option<Follow<'a>>,
     /// The scripts inside this one's commands (follow mode).
-    pub(super) inner: Vec<Script>,
+    pub(crate) inner: Vec<Script>,
 }
 
 impl Lex<'_> {
-    pub(super) fn word(&mut self) -> &mut Word {
+    pub(crate) fn word(&mut self) -> &mut Word {
         self.word.get_or_insert_with(Word::default)
     }
     /// Follow mode: read `c`, a script inside this one taken out of its text (a backquoted command, a `${..}`), into
     /// `inner`.
-    pub(super) fn follow_into(&mut self, c: &[char]) -> Option<()> {
+    pub(crate) fn follow_into(&mut self, c: &[char]) -> Option<()> {
         let deeper = self.follow?.deeper();
         let mut s = read_script(c, self.shell, Some(deeper))?;
         s.nest = Nest::Other;
@@ -137,7 +155,7 @@ impl Lex<'_> {
     }
     /// Follow mode: the group opened just before `c[i]` (a subshell's `(`, `$(`, `<(`, PowerShell's `{`, `@(`), read as
     /// a script of its own up to the `close` that ends it, into `inner`. Returns the index of that `close`.
-    pub(super) fn follow_group(
+    pub(crate) fn follow_group(
         &mut self,
         c: &[char],
         i: usize,
@@ -154,7 +172,7 @@ impl Lex<'_> {
     /// one, are followed and leave the word's value unknown; `$".."`, and `$'..'` where it is no ANSI-C quoting (inside
     /// double quotes, in PowerShell; [`ansi_c`] reads it everywhere else), are read as their quotes; anything else is
     /// [`dollar`]'s (`null` as there). Returns where reading goes on.
-    pub(super) fn follow_dollar(&mut self, c: &[char], i: usize, null: bool) -> Option<usize> {
+    pub(crate) fn follow_dollar(&mut self, c: &[char], i: usize, null: bool) -> Option<usize> {
         let close = match c.get(i) {
             Some('(') => self.follow_group(c, i + 1, ')', Nest::Other)?,
             Some('{') if self.shell == Shell::Posix => {
@@ -170,7 +188,7 @@ impl Lex<'_> {
     }
     /// Follow mode: the substitutions in text the shell expands but does not split into commands (an unquoted
     /// here-document's lines, PowerShell's `@" "@`): each `$(..)`, backquoted command and (POSIX) `${..}` is followed.
-    pub(super) fn follow_expansions(&mut self, c: &[char]) -> Option<()> {
+    pub(crate) fn follow_expansions(&mut self, c: &[char]) -> Option<()> {
         let ps = self.shell == Shell::PowerShell;
         let mut i = 0;
         while let Some(&x) = c.get(i) {
@@ -199,7 +217,7 @@ impl Lex<'_> {
     /// Skip the here-documents opened on the line that ended just before `c[i]` ([`here_bodies`]; PowerShell has none).
     /// In follow mode each one's lines become the input of the command that opened it, and an unquoted one's
     /// substitutions are followed.
-    pub(super) fn here_bodies(&mut self, c: &[char], i: usize) -> Option<usize> {
+    pub(crate) fn here_bodies(&mut self, c: &[char], i: usize) -> Option<usize> {
         let docs = std::mem::take(&mut self.docs);
         let (next, bodies) = here_bodies(c, i, docs, self.follow.is_some())?;
         for (d, body) in bodies {
@@ -213,7 +231,7 @@ impl Lex<'_> {
     }
     /// End the word being read: a redirection's target is checked (the terminal and a file read are dropped, a file
     /// written joins the command's writes), any other word joins the current command. `None`: a target not known here.
-    pub(super) fn end_word(&mut self) -> Option<()> {
+    pub(crate) fn end_word(&mut self) -> Option<()> {
         let Some(w) = self.word.take() else {
             return Some(());
         };
@@ -264,7 +282,7 @@ impl Lex<'_> {
             }
         }
     }
-    pub(super) fn end_part(&mut self) -> Option<()> {
+    pub(crate) fn end_part(&mut self) -> Option<()> {
         self.end_word()?;
         if self.target.is_some() {
             return None;
@@ -282,14 +300,14 @@ impl Lex<'_> {
 /// an unclosed quote or here-document. PowerShell is read by its own rules ([`Shell`]): `''` and `""` are quotes inside
 /// quotes, `\` escapes nothing, and a script block, splat, here-string, array, call operator, escape, typographic quote or
 /// dash, `<` and `--%` are not followed.
-pub(super) fn shell_parts(cmd: &str, shell: Shell) -> Option<Vec<Part>> {
+pub(crate) fn shell_parts(cmd: &str, shell: Shell) -> Option<Vec<Part>> {
     let c: Vec<char> = cmd.chars().collect();
     read_script(&c, shell, None).map(|s| s.parts)
 }
 
 /// Deepest nesting the delete check reads (a substitution in a substitution, `sh -c` in `sh -c`); a script nested
 /// deeper stops in every mode ([`destroys`]).
-pub(super) const MAX_DEPTH: usize = 16;
+pub(crate) const MAX_DEPTH: usize = 16;
 
 /// Every command the shell would run for `cmd`, for the delete check ([`destroys`]): [`shell_parts`]'s reading, but what
 /// that stops at is followed. A command or process substitution, a subshell, a group, a PowerShell script block or
@@ -300,13 +318,13 @@ pub(super) const MAX_DEPTH: usize = 16;
 /// not checked. `None` only when the script cannot be read: an unclosed quote, group or here-document, a `)` that closes
 /// nothing (a `case` pattern), nesting deeper than [`MAX_DEPTH`], a typographic quote in PowerShell ([`read_commands`]
 /// says which).
-pub(super) fn commands(cmd: &str, shell: Shell, depth: usize) -> Option<Script> {
+pub(crate) fn commands(cmd: &str, shell: Shell, depth: usize) -> Option<Script> {
     read_commands(cmd, shell, depth).ok()
 }
 
 /// Why [`commands`] could not read a script.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Unread {
+pub(crate) enum Unread {
     /// Nesting deeper than [`MAX_DEPTH`]: what runs down there is not known at all ([`Judge::script`] stops).
     TooDeep,
     /// Anything else (an unclosed quote, a `case` pattern's `)`): judged by its words ([`unread_destroys`]).
@@ -314,7 +332,7 @@ pub(super) enum Unread {
 }
 
 /// [`commands`], and when it cannot read the script, why.
-pub(super) fn read_commands(cmd: &str, shell: Shell, depth: usize) -> Result<Script, Unread> {
+pub(crate) fn read_commands(cmd: &str, shell: Shell, depth: usize) -> Result<Script, Unread> {
     let c: Vec<char> = cmd.chars().collect();
     let too_deep = std::cell::Cell::new(false);
     let follow = Follow {
@@ -332,13 +350,13 @@ pub(super) fn read_commands(cmd: &str, shell: Shell, depth: usize) -> Result<Scr
 }
 
 /// The lexer behind [`shell_parts`] (`follow` is `None`) and [`commands`] (`follow` is the depth of nesting).
-pub(super) fn read_script(c: &[char], shell: Shell, follow: Option<Follow<'_>>) -> Option<Script> {
+pub(crate) fn read_script(c: &[char], shell: Shell, follow: Option<Follow<'_>>) -> Option<Script> {
     read_from(c, 0, shell, follow, None).map(|(s, _)| s)
 }
 
 /// [`read_script`] from `c[start]` to the end, or (follow mode, [`Lex::follow_group`]) to the `close` that ends the group
 /// being read: the script, and the index where it ended (that `close`).
-pub(super) fn read_from(
+pub(crate) fn read_from(
     c: &[char],
     start: usize,
     shell: Shell,
@@ -685,7 +703,7 @@ pub(super) fn read_from(
 /// strips leading tabs from its lines; any quoting in the delimiter (`'EOF'`, `"EOF"`, `\EOF`) keeps its lines as written.
 /// `part` is the command it feeds. `None` for a here-string (`<<<`), an empty delimiter, or one with `$` or a backquote in
 /// it.
-pub(super) fn here_doc(
+pub(crate) fn here_doc(
     c: &[char],
     mut i: usize,
     docs: &mut Vec<HereDoc>,
@@ -736,14 +754,14 @@ pub(super) fn here_doc(
 }
 
 /// Here-documents with their lines, as written ([`here_bodies`] with `follow`).
-pub(super) type Bodies = Vec<(HereDoc, Vec<char>)>;
+pub(crate) type Bodies = Vec<(HereDoc, Vec<char>)>;
 
 /// Skip the lines of the here-documents `docs`, opened on the line that ended just before `c[i]`, in order, returning where
 /// the next command starts. Each ends at a line equal to its delimiter (after leading tabs, for `<<-`), as the shell ends
 /// it. The shell expands the lines of one whose delimiter was not quoted, so one with a command substitution (`$(`, a
 /// backquote) or a `${` expansion in them is not followed; nor is one the input ends inside. With `follow` (the delete
 /// check, [`Lex::here_bodies`]) each one's lines are returned with it, and substitutions in them are left to the caller.
-pub(super) fn here_bodies(
+pub(crate) fn here_bodies(
     c: &[char],
     mut i: usize,
     docs: Vec<HereDoc>,
@@ -785,7 +803,7 @@ pub(super) fn here_bodies(
 /// `${X}`, `$?`) makes the word's value unknown; a lone `$` is itself. `None` for a command substitution or arithmetic
 /// (`$(`), and for `$'...'` and `$"..."` quoting. With `null` (PowerShell, outside quotes), `$null` also keeps its text, so
 /// a redirection to it is known as the sink ([`Lex::end_word`]); as an argument it stays unknown.
-pub(super) fn dollar(c: &[char], i: usize, w: &mut Word, null: bool) -> Option<usize> {
+pub(crate) fn dollar(c: &[char], i: usize, w: &mut Word, null: bool) -> Option<usize> {
     match c.get(i).copied() {
         Some('(' | '\'' | '"') => None,
         Some('{') => {
@@ -827,14 +845,14 @@ pub(super) fn dollar(c: &[char], i: usize, w: &mut Word, null: bool) -> Option<u
 /// surely what the shell makes of it, and the index after the closing quote; `None` when the string never closes. Not
 /// sure: a NUL (bash ends the string there and other shells do not; the text stops there), bytes that are not UTF-8 and a
 /// code point that is no character (each replaced by U+FFFD).
-pub(super) fn ansi_c(c: &[char], i: usize) -> Option<(String, bool, usize)> {
+pub(crate) fn ansi_c(c: &[char], i: usize) -> Option<(String, bool, usize)> {
     escape_run(c, i, Some('\''), false)
 }
 
 /// [`ansi_c`]'s decoding of `c[i..]` up to `end` (`None`: the end of `c`, where a lone `\` stays), the way `printf` and
 /// `echo -e` decode what they print; with `zero`, an octal escape is `\0` and up to three digits (`echo -e` and `printf
 /// %b`), not three digits from the first.
-pub(super) fn escape_run(
+pub(crate) fn escape_run(
     c: &[char],
     mut i: usize,
     end: Option<char>,
@@ -938,14 +956,14 @@ pub(super) fn escape_run(
 }
 
 /// `text` as `printf` and `echo -e` decode it ([`escape_run`]), and whether that is surely what they print.
-pub(super) fn decode_escapes(text: &str, zero: bool) -> (String, bool) {
+pub(crate) fn decode_escapes(text: &str, zero: bool) -> (String, bool) {
     let c: Vec<char> = text.chars().collect();
     escape_run(&c, 0, None, zero).map_or((text.to_string(), false), |(t, sure, _)| (t, sure))
 }
 
 /// `cmd` with each ANSI-C quoted string in it (`$'..'`) replaced by its text ([`ansi_c`]), for a script judged by its
 /// words ([`unread_destroys`]).
-pub(super) fn decode_ansi_c(cmd: &str) -> String {
+pub(crate) fn decode_ansi_c(cmd: &str) -> String {
     let c: Vec<char> = cmd.chars().collect();
     let mut out = String::with_capacity(cmd.len());
     let mut i = 0;
@@ -964,7 +982,7 @@ pub(super) fn decode_ansi_c(cmd: &str) -> String {
 }
 
 /// The index of the backquote that closes the backquoted command opened at `c[open]` (POSIX), past `\` escapes.
-pub(super) fn backquote_end(c: &[char], open: usize) -> Option<usize> {
+pub(crate) fn backquote_end(c: &[char], open: usize) -> Option<usize> {
     let mut i = open + 1;
     loop {
         match c.get(i)? {
@@ -976,7 +994,7 @@ pub(super) fn backquote_end(c: &[char], open: usize) -> Option<usize> {
 }
 
 /// A backquoted command's text as the shell runs it: `\\`, `` \` `` and `\$` stand for the character after them.
-pub(super) fn unbackquote(c: &[char]) -> Vec<char> {
+pub(crate) fn unbackquote(c: &[char]) -> Vec<char> {
     let mut out = Vec::with_capacity(c.len());
     let mut i = 0;
     while let Some(&x) = c.get(i) {
@@ -996,7 +1014,7 @@ pub(super) fn unbackquote(c: &[char]) -> Vec<char> {
 
 /// PowerShell's escape character at `c[i - 1]`: the character after it is taken as written into `w` (a new line after it
 /// continues the line). Returns where reading goes on.
-pub(super) fn ps_escape(c: &[char], i: usize, w: &mut Word) -> Option<usize> {
+pub(crate) fn ps_escape(c: &[char], i: usize, w: &mut Word) -> Option<usize> {
     match c.get(i)? {
         '\n' => Some(i + 1),
         '\r' if c.get(i + 1) == Some(&'\n') => Some(i + 2),
@@ -1005,6 +1023,18 @@ pub(super) fn ps_escape(c: &[char], i: usize, w: &mut Word) -> Option<usize> {
             w.escaped = true;
             w.text.push(x);
             Some(i + 1)
+        }
+    }
+}
+
+/// The name a command is looked up by: as written for a POSIX shell; for PowerShell, which looks names up in any case,
+/// lower case and without `.exe`.
+pub(crate) fn command_name(w: &Word, shell: Shell) -> String {
+    match shell {
+        Shell::Posix => w.text.clone(),
+        Shell::PowerShell => {
+            let n = w.text.to_ascii_lowercase();
+            n.strip_suffix(".exe").map(String::from).unwrap_or(n)
         }
     }
 }
