@@ -819,7 +819,7 @@ mod lifecycle_tests {
     /// Every field the agent sends arrives whole.
     #[tokio::test]
     async fn a_delegate_through_the_socket_arrives_with_every_field_it_was_sent() {
-        struct Keep(std::sync::Mutex<Option<DelegateArgs>>);
+        struct Keep(sequence_core::sync::Mutex<Option<DelegateArgs>>);
         #[async_trait]
         impl Harness for Keep {
             async fn approve(&self, _: &Caller, _: &str, _: &Value) -> Decision {
@@ -856,7 +856,7 @@ mod lifecycle_tests {
         let dir = std::env::temp_dir().join(format!("seq-mcp-deleg-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("h.sock");
-        let keep = Arc::new(Keep(std::sync::Mutex::new(None)));
+        let keep = Arc::new(Keep(sequence_core::sync::Mutex::new(None)));
         let server = {
             let (path, keep) = (path.clone(), keep.clone());
             tokio::spawn(async move { serve_socket(&path, keep).await })

@@ -738,7 +738,7 @@ mod tests {
     #[test]
     fn the_person_adds_changes_and_removes_sandboxes_and_set_up_makes_one_ready() {
         let mut s = Store::memory_db().unwrap();
-        let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let heard = std::sync::Arc::new(crate::sync::Mutex::new(Vec::new()));
         let h = heard.clone();
         s.set_change_hook(move |c| h.lock().unwrap().push(c.event()));
         let dir = folder("add");

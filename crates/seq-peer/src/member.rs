@@ -28,12 +28,12 @@ use crate::wire::{
 };
 use crate::workspace::WorkspaceStatus;
 use sequence_core::group::{Envelope, EnvelopeBody};
+#[cfg(test)]
+use sequence_core::sync::Mutex;
 use sequence_core::AgentEvent;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
-#[cfg(test)]
-use std::sync::Mutex;
 
 /// Sequenced frames in flight to the host before new ones wait (backpressure on the sender).
 pub const OUTBOX_WINDOW: usize = 32;

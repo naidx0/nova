@@ -16,8 +16,9 @@
 //! The mapping makes the endpoint reachable by anyone on the internet while it lasts; every connection still proves
 //! its machine key in the QUIC handshake and a machine not on the allow list is closed right after it (see
 //! `iroh.rs`, which also validates new addresses with a QUIC Retry and limits handshakes per address).
+use sequence_core::sync::Mutex;
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 /// The lifetime asked of the router, in seconds.

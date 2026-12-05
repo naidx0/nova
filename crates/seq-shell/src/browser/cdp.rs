@@ -2,11 +2,12 @@
 //! subscribed. Calls on a page carry the `sessionId` of the attached target (flat sessions), so one connection to the
 //! browser serves every tab.
 use super::ws::{self, Msg, WsWriter};
+use sequence_core::sync::Mutex;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{broadcast, oneshot};
 

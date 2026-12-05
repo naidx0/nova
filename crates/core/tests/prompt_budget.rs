@@ -11,11 +11,12 @@ use seq_mcp::{
 };
 use sequence_core::context::{brief_in, preamble_with, Setting};
 use sequence_core::matememory as mm;
+use sequence_core::sync::Mutex;
 use sequence_core::teammates::Teammate;
 use sequence_core::threadtools::Scope;
 use sequence_core::Store;
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// The request every fixture packs (recall ranking is deterministic for a fixed prompt and store).
 const REQUEST: &str = "ship the pricing page update";

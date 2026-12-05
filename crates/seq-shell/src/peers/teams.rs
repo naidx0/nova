@@ -562,7 +562,7 @@ mod tests {
         let (hub, _asks) =
             sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Auto);
         let api = crate::Api {
-            store: std::sync::Arc::new(std::sync::Mutex::new(
+            store: std::sync::Arc::new(sequence_core::sync::Mutex::new(
                 sequence_core::store::Store::memory_db().unwrap(),
             )),
             trace_db_path: None,

@@ -55,7 +55,8 @@ struct Refreshed {
     expires_at: i64,
 }
 
-static REFRESHED: std::sync::Mutex<Option<Refreshed>> = std::sync::Mutex::new(None);
+static REFRESHED: sequence_core::sync::Mutex<Option<Refreshed>> =
+    sequence_core::sync::Mutex::new(None);
 
 /// Where the CLI keeps what the probe reads: `~/.gemini` (its `settings.json` names the sign-in method) and the
 /// CLI's profile folders that may hold `antigravity-acp/acp_token.json` or `antigravity-oauth-token`.
@@ -464,7 +465,7 @@ impl AgyNet for HttpNet {
 #[cfg(test)]
 pub(crate) struct StubNet {
     answers: Vec<(&'static str, Value)>,
-    seen: std::sync::Mutex<Vec<Option<String>>>,
+    seen: sequence_core::sync::Mutex<Vec<Option<String>>>,
 }
 
 #[cfg(test)]

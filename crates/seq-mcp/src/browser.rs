@@ -17,10 +17,11 @@ use crate::{Caller, Decision, HarnessError};
 use async_trait::async_trait;
 use futures::future::BoxFuture;
 use rmcp::schemars;
+use sequence_core::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct OpenArgs {

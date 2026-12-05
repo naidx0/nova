@@ -8,9 +8,10 @@ use seq_id::{
 use seq_idd::claims::{GoogleClaims, Keys};
 use seq_idd::{serve, App};
 use seq_peer::id::Identity;
+use sequence_core::sync::Mutex;
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 #[derive(Clone, Default)]
 struct SentMail(Arc<Mutex<Vec<(String, String)>>>);

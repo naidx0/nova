@@ -5,10 +5,11 @@
 #![cfg(unix)]
 use sequence_core::approval::{ApprovalHub, Mode};
 use sequence_core::detect::DetectedCli;
+use sequence_core::sync::Mutex;
 use sequence_core::teammates::Teammate;
 use sequence_core::Store;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// A launcher for the fake Claude with `env` exported.
 fn fake_with_env(dir: &Path, env: &[(&str, String)]) -> PathBuf {

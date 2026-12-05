@@ -935,7 +935,8 @@ fn test_profile_path() -> Option<String> {
 /// Code reads it at launch: the pages ask for it on every frame, and a [`refresh_path_from_login_shell`] that edited
 /// the env recomputes it, so a CLI the first scan missed is found on a re-detect.
 pub fn app_path() -> String {
-    static PATH: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
+    static PATH: sequence_core::sync::Mutex<Option<(String, String)>> =
+        sequence_core::sync::Mutex::new(None);
     if let Some(given) = test_profile_path() {
         return given;
     }

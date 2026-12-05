@@ -102,7 +102,7 @@ type Stops = (mpsc::Sender<()>, mpsc::Sender<()>);
 /// Starts [`run`] on its own thread for the app's data folder; usage lands with `usage://ingested` on `events`.
 /// Kept for the life of the process: the stop senders live in a static, so the threads end with the app.
 pub fn start(data: PathBuf, home: PathBuf, events: std::sync::Arc<dyn seq_shell::Events>) {
-    static STOP: std::sync::OnceLock<std::sync::Mutex<Option<Stops>>> = std::sync::OnceLock::new();
+    static STOP: std::sync::OnceLock<sequence_core::sync::Mutex<Option<Stops>>> = std::sync::OnceLock::new();
     let (tx, rx) = mpsc::channel();
     let (ag_tx, ag_rx) = mpsc::channel();
     let slot = STOP.get_or_init(Default::default);
@@ -284,7 +284,7 @@ mod tests {
         std::fs::write(project.join("s1.jsonl"), format!("{}\n", claude_line("m1", "2026-11-20T10:00:00Z"))).unwrap();
         let (stop_tx, stop_rx) = mpsc::channel();
         let (got_tx, got_rx) = mpsc::channel::<usize>();
-        let got_tx = std::sync::Mutex::new(got_tx);
+        let got_tx = sequence_core::sync::Mutex::new(got_tx);
         let (db, d2, h2) = (data.join("usage.db"), data.clone(), home.clone());
         let t = std::thread::spawn(move || {
             let heard = move |n: usize| got_tx.lock().unwrap().send(n).unwrap();

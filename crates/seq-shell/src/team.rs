@@ -10,10 +10,11 @@ use sequence_core::groupchat::{self as gc, Reply};
 use sequence_core::members::{
     Invite, Loopback, Member, MemberError, MemberTransport, NotSent, Role, SharedAgent,
 };
+use sequence_core::sync::Mutex;
 use sequence_core::teammates::Teammate;
 use sequence_core::{AgentSpec, Store};
 use serde_json::{json, Value};
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 
 /// Accepts with no relay set are delivered on this machine (TODO(D2-net) in `sequence_core::members`). An invite never
 /// takes it: one that stays here reaches nobody (`Api::members_invite`).
@@ -830,7 +831,7 @@ pub const SUMMARY_WAIT: std::time::Duration = std::time::Duration::from_secs(60)
 /// stored. False when nothing was due or the model gave nothing (the next turn tries again). `force` (/compact) rolls
 /// whatever is not covered yet, now ([`Store::summary_due_with`]).
 pub async fn roll_summary(
-    store: &std::sync::Mutex<Store>,
+    store: &sequence_core::sync::Mutex<Store>,
     thread_id: i64,
     program: std::path::PathBuf,
     account: seq_providers::AccountEnv,

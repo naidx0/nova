@@ -186,7 +186,7 @@ fn fake_cli_posts_reads_and_opens_sub_threads_through_seqd_mcp() {
 /// sub-thread's answer.
 struct App {
     db: std::path::PathBuf,
-    told: std::sync::Mutex<Vec<(i64, i64, i64)>>,
+    told: sequence_core::sync::Mutex<Vec<(i64, i64, i64)>>,
 }
 
 const ANSWER: &str = "The pricing page is right.\n- https://example.com/pricing";

@@ -5,9 +5,10 @@ use sequence_core::control::Gate;
 use sequence_core::settle::{
     CheckEvidence, CheckStatus, ClaimEvidence, DocumentEvidence, RunStatus, SettleSummary,
 };
+use sequence_core::sync::Mutex;
 use sequence_core::Store;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// Each finished run's completion record (the turn guard's `Host::completed`), until its settle summary takes it.
 static COMPLETED: std::sync::LazyLock<

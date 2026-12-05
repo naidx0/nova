@@ -844,12 +844,12 @@ const GATE_INGEST_BATCH_MAX: usize = 100;
 const GATE_INGEST_SCAN_MAX: usize = 4096;
 const GATE_INGEST_CURSOR_MAX: usize = 16;
 struct IngestCursor {
-    entries: std::sync::Mutex<Option<std::fs::ReadDir>>,
-    ingest: std::sync::Mutex<()>,
-    pending_claim: std::sync::Mutex<Option<std::ffi::OsString>>,
+    entries: crate::sync::Mutex<Option<std::fs::ReadDir>>,
+    ingest: crate::sync::Mutex<()>,
+    pending_claim: crate::sync::Mutex<Option<std::ffi::OsString>>,
 }
 type GateIngestCursorMap = std::collections::HashMap<PathBuf, (std::sync::Arc<IngestCursor>, u64)>;
-type GateIngestCursorStore = std::sync::Mutex<GateIngestCursorMap>;
+type GateIngestCursorStore = crate::sync::Mutex<GateIngestCursorMap>;
 static GATE_INGEST_CURSORS: std::sync::OnceLock<GateIngestCursorStore> = std::sync::OnceLock::new();
 static GATE_INGEST_CURSOR_TICK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -1416,7 +1416,7 @@ pub(crate) fn gate_branch_matches(pattern: &str, branch: &str) -> Result<bool, S
 }
 
 fn get_ingest_cursor(dir: &Path) -> Result<std::sync::Arc<IngestCursor>, String> {
-    let cursors = GATE_INGEST_CURSORS.get_or_init(|| std::sync::Mutex::new(Default::default()));
+    let cursors = GATE_INGEST_CURSORS.get_or_init(|| crate::sync::Mutex::new(Default::default()));
     let key = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
     let tick = GATE_INGEST_CURSOR_TICK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     {
@@ -1429,9 +1429,9 @@ fn get_ingest_cursor(dir: &Path) -> Result<std::sync::Arc<IngestCursor>, String>
     let entries =
         std::fs::read_dir(dir).map_err(|e| format!("Could not list gate results: {e}"))?;
     let new_cursor = std::sync::Arc::new(IngestCursor {
-        entries: std::sync::Mutex::new(Some(entries)),
-        ingest: std::sync::Mutex::new(()),
-        pending_claim: std::sync::Mutex::new(None),
+        entries: crate::sync::Mutex::new(Some(entries)),
+        ingest: crate::sync::Mutex::new(()),
+        pending_claim: crate::sync::Mutex::new(None),
     });
     let mut map = cursors.lock().unwrap_or_else(|e| e.into_inner());
     let cursor = map

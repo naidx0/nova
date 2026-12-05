@@ -1384,7 +1384,7 @@ fn an_npm_token_is_redacted_from_its_real_length() {
 fn the_store_is_free_while_each_session_is_read() {
     use std::sync::mpsc::channel;
     let (_home, claude, _codex, s) = imported_home("import-unlocked");
-    let store = &std::sync::Mutex::new(s);
+    let store = &sequence_core::sync::Mutex::new(s);
     let (asked, on_asked) = channel::<bool>();
     let (answered, on_answered) = channel::<()>();
     let mut held_reads = 0;

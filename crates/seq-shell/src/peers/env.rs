@@ -26,12 +26,13 @@ use seq_peer::stream::{is_boundary, StreamCursor};
 use seq_peer::transport::{LinkEvent, Transport, Wake};
 use sequence_core::envapi::{self, EnvShell, Here, Roots, ShellApproval};
 use sequence_core::store::ThreadStatus;
+use sequence_core::sync::Mutex;
 use sequence_core::{AgentEvent, Store};
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Sender};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use watched::{go, Effect as WatchEffect, Event as WatchEvent, Watched};
 

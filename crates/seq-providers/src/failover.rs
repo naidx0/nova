@@ -1511,8 +1511,9 @@ mod continuation_stop_tests {
 #[cfg(test)]
 mod keep_tests {
     use super::*;
+    use sequence_core::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
     use tokio::sync::Notify;
 
     /// Each prompt plays the next scripted turn into the event queue. Records its prompts and whether it was closed.
@@ -1884,9 +1885,9 @@ mod keep_tests {
 #[cfg(test)]
 mod pause_tests {
     use super::*;
+    use sequence_core::sync::Mutex;
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::Mutex;
 
     /// The host's clock: epoch second 1000. The limits below reset at 4600 (an hour later) and 5200.
     const NOW: i64 = 1000;

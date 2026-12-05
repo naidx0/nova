@@ -4,8 +4,9 @@
 //! Automations. The seeded row is written to the `bots` table directly, the way the old engine
 //! stored it.
 use sequence_core::approval::{ApprovalHub, Mode};
+use sequence_core::sync::Mutex;
 use sequence_core::Store;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 fn count(db: &std::path::Path, q: &str) -> i64 {
     rusqlite::Connection::open(db)

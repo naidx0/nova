@@ -3,9 +3,9 @@ use seq_providers::claude::map_line;
 use seq_providers::models::claude_context;
 use seq_providers::AgentEvent;
 use sequence_core::event::PlanStatus;
+use sequence_core::sync::Mutex;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::sync::Mutex;
 
 /// models.rs claude_context(): the minor version is "the next dash part", so a dated id without a minor
 /// (`claude-opus-4-20250514`, Opus 4) reads as Opus 4.20250514 >= 4.7 and gets a 1M window. Opus 4 has 200k:

@@ -11,13 +11,14 @@ use futures::future::BoxFuture;
 use seq_providers::{AgentEvent, Session};
 use sequence_core::inbox;
 use sequence_core::store::ThreadStatus;
+use sequence_core::sync::Mutex;
 use sequence_core::team::{self, TeamSlots};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tokio::sync::Notify;
 
 struct LocalRunFence {

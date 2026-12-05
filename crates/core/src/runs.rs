@@ -2,9 +2,10 @@
 //! two agents running on one stored thread (a group chat) each need their own: a shared id would let
 //! the second `attach` replace the first's approval sink, the first `detach` remove the second's,
 //! and one stop handle overwrite the other.
+use crate::sync::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 use tokio::sync::oneshot;
 
 static PROCESS_NONCE: OnceLock<u128> = OnceLock::new();

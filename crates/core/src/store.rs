@@ -677,7 +677,7 @@ pub struct Store {
     pub(crate) hook: Option<crate::changes::ChangeHook>,
     /// Automation run ids this process's workers own in this store; shared so a worker token can
     /// release its run without the store lock.
-    pub(crate) workers: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<i64>>>,
+    pub(crate) workers: std::sync::Arc<crate::sync::Mutex<std::collections::HashSet<i64>>>,
     /// The run this store serves shows its own steps in the thread its tools act in ([`threadtools::ENV_STEPS_HERE`]).
     ///
     /// [`threadtools::ENV_STEPS_HERE`]: crate::threadtools::ENV_STEPS_HERE
@@ -2480,7 +2480,7 @@ impl Store {
     /// so separate stores never share run-id space.
     pub fn automation_worker_fence(
         &self,
-    ) -> std::sync::Arc<std::sync::Mutex<std::collections::HashSet<i64>>> {
+    ) -> std::sync::Arc<crate::sync::Mutex<std::collections::HashSet<i64>>> {
         self.workers.clone()
     }
 

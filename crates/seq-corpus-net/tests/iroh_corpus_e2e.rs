@@ -7,7 +7,7 @@ use seq_peer::iroh::{IrohNode, IrohOptions, Relays};
 use seq_peer::transport::{LinkStatus, Transport};
 use seq_peer::Sealed;
 use sequence_core::corpus::{Adapter, CorpusStore, Document, Pull};
-use std::sync::Mutex;
+use sequence_core::sync::Mutex;
 use std::time::{Duration, Instant};
 
 fn opts() -> IrohOptions {

@@ -11,7 +11,8 @@
 use seq_shell::Api;
 use sequence_core::approval::{ApprovalHub, Mode};
 use sequence_core::asks::ApprovalRequest;
-use std::sync::{Arc, Mutex};
+use sequence_core::sync::Mutex;
+use std::sync::Arc;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 fn api() -> (Api, UnboundedReceiver<ApprovalRequest>) {

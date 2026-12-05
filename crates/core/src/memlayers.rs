@@ -468,7 +468,7 @@ impl Sight {
 /// A query's vector on its way ([`Store::embed_early`]), with the embedder and vector cache it is for.
 struct EarlyQuery {
     x: std::sync::Arc<dyn crate::memembed::Embedder>,
-    cache: std::sync::Arc<std::sync::Mutex<crate::memembed::Vectors>>,
+    cache: std::sync::Arc<crate::sync::Mutex<crate::memembed::Vectors>>,
     vec: std::thread::JoinHandle<Option<Vec<f32>>>,
 }
 

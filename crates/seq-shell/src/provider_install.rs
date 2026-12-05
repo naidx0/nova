@@ -3,11 +3,12 @@
 use crate::{e, Api, R};
 pub use seq_clis::managed::InstallPhase;
 use seq_clis::managed::InstallProgress;
+use sequence_core::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 pub const INSTALL_PROGRESS_TOPIC: &str = "clis://install_progress";
 
@@ -201,8 +202,8 @@ enum TestInstallBehavior {
 static TEST_INSTALL_BEHAVIOR: std::sync::LazyLock<Mutex<Option<TestInstallBehavior>>> =
     std::sync::LazyLock::new(Mutex::default);
 #[cfg(test)]
-static TEST_INSTALL_WAKE: std::sync::LazyLock<(Mutex<()>, std::sync::Condvar)> =
-    std::sync::LazyLock::new(|| (Mutex::new(()), std::sync::Condvar::new()));
+static TEST_INSTALL_WAKE: std::sync::LazyLock<(Mutex<()>, sequence_core::sync::Condvar)> =
+    std::sync::LazyLock::new(|| (Mutex::new(()), sequence_core::sync::Condvar::new()));
 
 #[cfg(test)]
 fn test_behavior() -> Option<TestInstallBehavior> {
@@ -211,8 +212,8 @@ fn test_behavior() -> Option<TestInstallBehavior> {
 
 /// While set, an install's worker stops once it has published its last state, so a test acts in that window.
 #[cfg(test)]
-static TEST_HOLD_FINISHED: std::sync::LazyLock<(Mutex<bool>, std::sync::Condvar)> =
-    std::sync::LazyLock::new(|| (Mutex::new(false), std::sync::Condvar::new()));
+static TEST_HOLD_FINISHED: std::sync::LazyLock<(Mutex<bool>, sequence_core::sync::Condvar)> =
+    std::sync::LazyLock::new(|| (Mutex::new(false), sequence_core::sync::Condvar::new()));
 
 #[cfg(test)]
 fn test_hold_finished() {

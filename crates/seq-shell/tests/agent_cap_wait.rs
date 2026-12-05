@@ -6,11 +6,12 @@ use seq_shell::live::Live;
 use sequence_core::agent_slots::global;
 use sequence_core::approval::{ApprovalHub, Mode};
 use sequence_core::detect::DetectedCli;
+use sequence_core::sync::Mutex;
 use sequence_core::threadtools::MAX_DEPTH;
 use sequence_core::Store;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Default)]

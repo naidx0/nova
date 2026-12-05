@@ -307,7 +307,7 @@ pub async fn preview_github(p: Peers, typed: String) -> R<Preview> {
 }
 
 type SharedGh = std::sync::Arc<dyn seq_shell::peers::github_link::GhApi + Send + Sync>;
-static GITHUB: std::sync::Mutex<Option<(SharedGh, String)>> = std::sync::Mutex::new(None);
+static GITHUB: sequence_core::sync::Mutex<Option<(SharedGh, String)>> = sequence_core::sync::Mutex::new(None);
 
 /// Tests: the GitHub that Add friend and Profile ask, and the sign-in's token there (a fake GitHub; the app's is
 /// GitHub through curl with the credential store's token).

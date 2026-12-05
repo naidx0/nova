@@ -14,9 +14,10 @@ use crate::{Events, R};
 use seq_peer::id::Identity;
 use seq_peer::transport::{Transport, Wake};
 use seq_sync::{own_trust, Config, Engine, PeerSync, SyncStats};
+use sequence_core::sync::Mutex;
 use sequence_core::Store;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// While something is in flight, the sync looks again after this long (a sealed handshake's retry), twice as long

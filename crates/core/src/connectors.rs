@@ -194,7 +194,7 @@ pub trait Secrets {
 
 /// A secret store in memory, for tests.
 #[derive(Default)]
-pub struct MemSecrets(pub std::sync::Mutex<BTreeMap<String, String>>);
+pub struct MemSecrets(pub crate::sync::Mutex<BTreeMap<String, String>>);
 
 impl Secrets for MemSecrets {
     fn put(&self, id: &str, key: &str, value: &str) -> Result<(), String> {

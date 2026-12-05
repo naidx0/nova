@@ -1268,7 +1268,8 @@ mod tests {
 
     #[test]
     fn ten_thousand_step_reader_keeps_writer_mutex_wait_under_five_ms() {
-        use std::sync::{mpsc, Arc, Mutex};
+        use crate::sync::Mutex;
+        use std::sync::{mpsc, Arc};
         use std::time::{Duration, Instant};
 
         let dir =

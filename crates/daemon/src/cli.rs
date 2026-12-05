@@ -993,7 +993,7 @@ pub async fn mcp(args: &[String]) {
             Ok(mut store) => {
                 store.set_steps_shown_here(steps_here());
                 let thread = seq_mcp::thread::ThreadServer::new(
-                    Arc::new(std::sync::Mutex::new(store)),
+                    Arc::new(sequence_core::sync::Mutex::new(store)),
                     scope,
                 )
                 .with_app(h, caller);
@@ -1029,7 +1029,7 @@ async fn mcp_thread(args: &[String]) {
         .unwrap_or_else(|e| stop(format!("cannot open the store at {db}: {e}")));
     store.set_steps_shown_here(steps_here());
     let mut server =
-        seq_mcp::thread::ThreadServer::new(Arc::new(std::sync::Mutex::new(store)), scope);
+        seq_mcp::thread::ThreadServer::new(Arc::new(sequence_core::sync::Mutex::new(store)), scope);
     // Started by the app: its harness socket hears each write and starts the agents `agent_spawn` asks for.
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
     if let Some(socket) = env(seq_mcp::thread::ENV_SOCKET) {
@@ -1070,7 +1070,8 @@ async fn mcp_http(args: &[String]) {
         l.local_addr().map(|a| a.to_string()).unwrap_or(port)
     );
     if let Err(e) =
-        seq_mcp::thread::serve_thread_http(l, Arc::new(std::sync::Mutex::new(store))).await
+        seq_mcp::thread::serve_thread_http(l, Arc::new(sequence_core::sync::Mutex::new(store)))
+            .await
     {
         eprintln!("seqd mcp http: {e}");
         std::process::exit(1);

@@ -10,12 +10,13 @@
 //! types on a screen the tests did not make.
 #![cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 use seq_mcp::ComputerOut;
+use sequence_core::sync::Mutex;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 #[cfg(target_os = "macos")]
 pub mod mac;

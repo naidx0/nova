@@ -1,8 +1,8 @@
 //! Writing a run's events to the store without losing them silently. When the store cannot write (disk full, a locked
 //! file), the run keeps going and its events are held, the chat is told once, and the held events are written as soon
 //! as the store takes a write again.
+use sequence_core::sync::Mutex;
 use sequence_core::{AgentEvent, Store};
-use std::sync::Mutex;
 
 /// Most events held while the store is unwritable; past it the oldest are dropped (the chat was already told).
 const SPOOL_MAX: usize = 2_000;

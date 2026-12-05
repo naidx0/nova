@@ -12,10 +12,11 @@ use crate::peers::machine::Machine;
 use crate::{Api, R};
 use sequence_core::approval::ApprovalHub;
 use sequence_core::store::Store;
+use sequence_core::sync::Mutex;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 /// What the node has shown and asked so far.
 #[derive(Default)]

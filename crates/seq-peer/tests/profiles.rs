@@ -8,7 +8,8 @@ use seq_peer::social::{
 use seq_peer::team::{TeamLog, TeamOp};
 use seq_peer::transport::{LinkStatus, MemHub, Received, Route, Transport, TransportError};
 use seq_peer::{Consent, KeyId, Sealed};
-use std::sync::{Arc, Mutex};
+use sequence_core::sync::Mutex;
+use std::sync::Arc;
 
 const T0: i64 = 1_792_600_000_000;
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nAVATAR-PIXELS-OF-ALEX";

@@ -642,7 +642,7 @@ fn last_line(stdout: &[u8], stderr: &[u8]) -> Option<String> {
 
 fn pipe_reader(
     mut pipe: impl std::io::Read + Send + 'static,
-    sink: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    sink: std::sync::Arc<sequence_core::sync::Mutex<Vec<u8>>>,
     over: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
@@ -675,10 +675,11 @@ fn run_ssh_link(
     timeout: std::time::Duration,
     envs: &[(String, String)],
 ) -> R<()> {
+    use sequence_core::sync::Mutex;
     use std::io::Write;
     use std::process::Stdio;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     let mut c = std::process::Command::new(program);
     sequence_core::process::hide_console(&mut c);
@@ -4370,7 +4371,7 @@ mod tests {
     }
 
     fn api_with_peers(m: Machine, dir: &tempfile::TempDir) -> Api {
-        let store = std::sync::Arc::new(std::sync::Mutex::new(
+        let store = std::sync::Arc::new(sequence_core::sync::Mutex::new(
             sequence_core::Store::memory_db().unwrap(),
         ));
         let hub = sequence_core::approval::ApprovalHub::new(Mode::Auto).0;
@@ -4436,7 +4437,7 @@ mod tests {
     #[test]
     fn run_here_routes_the_threads_next_turn_to_the_device() {
         let api = Api {
-            store: std::sync::Arc::new(std::sync::Mutex::new(
+            store: std::sync::Arc::new(sequence_core::sync::Mutex::new(
                 sequence_core::Store::memory_db().unwrap(),
             )),
             trace_db_path: None,
@@ -4512,7 +4513,7 @@ mod tests {
         let chat = home.device_chat(&lk);
         // The laptop's store: the pilot pairing made for Home (as `device_teammate` writes it), Juniper whose
         // sandbox is Home, and Miso placed here.
-        let store = std::sync::Arc::new(std::sync::Mutex::new(
+        let store = std::sync::Arc::new(sequence_core::sync::Mutex::new(
             sequence_core::Store::memory_db().unwrap(),
         ));
         let (thread, local_thread) = {
@@ -4728,7 +4729,7 @@ mod tests {
         // and show there, so a refusal is the code's own and not a missing CLI's.
         let cli = laptop_claude(dir);
         let live = crate::live::Live::new_in(
-            std::sync::Arc::new(std::sync::Mutex::new(store)),
+            std::sync::Arc::new(sequence_core::sync::Mutex::new(store)),
             hub,
             Default::default(),
             PathBuf::new(),
@@ -4856,7 +4857,8 @@ mod tests {
         .unwrap();
         api.device_run_turn(hk.clone(), pinned).unwrap();
         let home = std::sync::Arc::new(super::super::commands::PeersApp::on(home));
-        let home_store = std::sync::Mutex::new(sequence_core::Store::memory_db().unwrap());
+        let home_store =
+            sequence_core::sync::Mutex::new(sequence_core::Store::memory_db().unwrap());
         let laptop = api.live.get().unwrap().peers.get().unwrap().clone();
         let mut ran = |thread: i64, text: &str| -> RunRequest {
             crate::rt::block_on(api.run_agent(
@@ -5151,7 +5153,7 @@ mod tests {
         // Deleted while still linked. No peer chats run in this fixture: a turn that slipped through to a
         // local run would end in the not-connected refusal, so this error proves the pin refused first.
         let api = Api {
-            store: std::sync::Arc::new(std::sync::Mutex::new(
+            store: std::sync::Arc::new(sequence_core::sync::Mutex::new(
                 sequence_core::Store::memory_db().unwrap(),
             )),
             trace_db_path: None,
@@ -5233,7 +5235,7 @@ mod tests {
             home, laptop, dir, ..
         } = paired(&net, None);
         let hk = home.key().to_hex();
-        let store = std::sync::Arc::new(std::sync::Mutex::new(
+        let store = std::sync::Arc::new(sequence_core::sync::Mutex::new(
             sequence_core::Store::memory_db().unwrap(),
         ));
         let thread = {
@@ -9157,7 +9159,8 @@ mod tests {
     #[test]
     fn a_renamed_computer_renames_its_link_chat_everywhere() {
         use crate::peers::machine::PeerNotice;
-        use std::sync::{Arc, Mutex};
+        use sequence_core::sync::Mutex;
+        use std::sync::Arc;
         let net = MemNetwork::new();
         let mut p = paired(&net, None);
         let chat = p.chat();
@@ -10682,7 +10685,8 @@ mod tests {
     /// in plain words, nothing started. Control: a thread made here runs here.
     #[test]
     fn a_thread_from_the_other_computer_names_it_and_is_never_run_here() {
-        use std::sync::{Arc, Mutex};
+        use sequence_core::sync::Mutex;
+        use std::sync::Arc;
         let Pair {
             mut home,
             laptop,
@@ -10973,7 +10977,7 @@ mod tests {
     }
 
     /// The topics and payloads a session test's event sink heard.
-    type SessionEvents = std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>;
+    type SessionEvents = std::sync::Arc<sequence_core::sync::Mutex<Vec<(String, Value)>>>;
 
     /// J7: the laptop's shell for a session — an Api whose Live runs the laptop's machine, its peer
     /// events drained the app's way (`pump_pair`). `clis` are the agent CLIs the laptop may start (the
@@ -10992,7 +10996,7 @@ mod tests {
             }
         }
         let events: std::sync::Arc<dyn crate::Events> = std::sync::Arc::new(Sink(heard.clone()));
-        let store = std::sync::Arc::new(std::sync::Mutex::new(
+        let store = std::sync::Arc::new(sequence_core::sync::Mutex::new(
             sequence_core::Store::memory_db().unwrap(),
         ));
         let hub = sequence_core::approval::ApprovalHub::new(Mode::Auto).0;
@@ -11584,7 +11588,7 @@ mod tests {
             }
         }
         let events: std::sync::Arc<dyn crate::Events> = std::sync::Arc::new(Sink(heard.clone()));
-        let store = std::sync::Arc::new(std::sync::Mutex::new(
+        let store = std::sync::Arc::new(sequence_core::sync::Mutex::new(
             sequence_core::Store::memory_db().unwrap(),
         ));
         let hub = sequence_core::approval::ApprovalHub::new(Mode::Auto).0;

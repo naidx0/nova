@@ -68,8 +68,8 @@ impl RoutineApprovalStatusState {
     }
 }
 
-static ROUTINE_APPROVAL_STATUS: std::sync::Mutex<RoutineApprovalStatusState> =
-    std::sync::Mutex::new(RoutineApprovalStatusState {
+static ROUTINE_APPROVAL_STATUS: sequence_core::sync::Mutex<RoutineApprovalStatusState> =
+    sequence_core::sync::Mutex::new(RoutineApprovalStatusState {
         waiting: 0,
         startup_recovery_pending: true,
         startup_error: None,
@@ -111,8 +111,8 @@ impl SchedulerStatus {
     }
 }
 
-static AUTOMATION_STATUS: std::sync::Mutex<SchedulerStatus> =
-    std::sync::Mutex::new(SchedulerStatus {
+static AUTOMATION_STATUS: sequence_core::sync::Mutex<SchedulerStatus> =
+    sequence_core::sync::Mutex::new(SchedulerStatus {
         error: None,
         revision: 0,
         sticky: false,
@@ -120,8 +120,8 @@ static AUTOMATION_STATUS: std::sync::Mutex<SchedulerStatus> =
 static AUTOMATION_OWNER_LOCK: FileLockCell<File> = FileLockCell::new();
 
 fn worker_fence(
-    store: &std::sync::Mutex<sequence_core::Store>,
-) -> std::sync::Arc<std::sync::Mutex<std::collections::HashSet<i64>>> {
+    store: &sequence_core::sync::Mutex<sequence_core::Store>,
+) -> std::sync::Arc<sequence_core::sync::Mutex<std::collections::HashSet<i64>>> {
     store.lock().unwrap().automation_worker_fence()
 }
 
@@ -131,7 +131,7 @@ fn worker_fence(
 /// panicked task fails closed until the store drops and startup recovery runs.
 pub struct ActiveAutomationWorker {
     run: i64,
-    fence: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<i64>>>,
+    fence: std::sync::Arc<sequence_core::sync::Mutex<std::collections::HashSet<i64>>>,
 }
 
 impl ActiveAutomationWorker {
@@ -145,7 +145,7 @@ impl ActiveAutomationWorker {
 /// Claim a due occurrence and publish its process-local ownership under the same mutex used by lease
 /// recovery. This closes the interval where a newly claimed run could be recovered before dispatch.
 pub fn claim_automation_with_worker(
-    store: &std::sync::Mutex<sequence_core::Store>,
+    store: &sequence_core::sync::Mutex<sequence_core::Store>,
     project: &str,
     item: &sequence_core::control::ControlItem,
     occurrence: &sequence_core::scheduler::Occurrence,
@@ -187,7 +187,7 @@ pub fn claim_automation_with_worker(
 }
 
 fn promote_queued_with_worker(
-    store: &std::sync::Mutex<sequence_core::Store>,
+    store: &sequence_core::sync::Mutex<sequence_core::Store>,
     run_id: i64,
     now_ms: i64,
 ) -> Result<(bool, Option<ActiveAutomationWorker>), String> {
@@ -219,7 +219,7 @@ fn promote_queued_with_worker(
 }
 
 fn recover_idle_automation_runs(
-    store: &std::sync::Mutex<sequence_core::Store>,
+    store: &sequence_core::sync::Mutex<sequence_core::Store>,
     now_ms: i64,
 ) -> Result<usize, String> {
     // Keep the mutex through the database operation. A new worker cannot become locally owned between
@@ -233,7 +233,7 @@ fn recover_idle_automation_runs(
 }
 
 fn recover_owned_automation_runs(
-    store: &std::sync::Mutex<sequence_core::Store>,
+    store: &sequence_core::sync::Mutex<sequence_core::Store>,
     now_ms: i64,
 ) -> Result<usize, String> {
     let fence = worker_fence(store);
@@ -672,7 +672,7 @@ pub(crate) fn emit_routine_approval_list_changed(live: &Live) {
 }
 
 fn retry_startup_orphaning_with(
-    state: &std::sync::Mutex<RoutineApprovalStatusState>,
+    state: &sequence_core::sync::Mutex<RoutineApprovalStatusState>,
     orphan: impl FnOnce() -> Result<usize, String>,
 ) -> Result<bool, String> {
     let mut state = state.lock().unwrap();
@@ -723,7 +723,7 @@ fn publish_routine_approval_error(live: &Live) {
 }
 
 fn update_waiting_with(
-    state: &std::sync::Mutex<RoutineApprovalStatusState>,
+    state: &sequence_core::sync::Mutex<RoutineApprovalStatusState>,
     read: impl FnOnce() -> Result<usize, String>,
 ) -> Result<usize, String> {
     let mut state = state.lock().unwrap();
@@ -742,7 +742,7 @@ fn update_waiting_with(
 }
 
 fn record_held_write(
-    state: &std::sync::Mutex<RoutineApprovalStatusState>,
+    state: &sequence_core::sync::Mutex<RoutineApprovalStatusState>,
     result: Result<(), String>,
 ) -> Result<(), String> {
     let mut state = state.lock().unwrap();
@@ -758,7 +758,7 @@ fn record_held_write(
 }
 
 fn persist_live_question_with<T>(
-    state: &std::sync::Mutex<RoutineApprovalStatusState>,
+    state: &sequence_core::sync::Mutex<RoutineApprovalStatusState>,
     persist: impl FnOnce() -> Result<T, String>,
 ) -> Result<Option<T>, String> {
     if !state.lock().unwrap().accepts_new_questions() {
@@ -893,7 +893,7 @@ fn hold_questions(live: &Arc<Live>) {
 
 /// Questions an earlier run of the app asked whose hold ran out: declined, and their routine run ends failed.
 fn expire_questions_with(
-    state: &std::sync::Mutex<RoutineApprovalStatusState>,
+    state: &sequence_core::sync::Mutex<RoutineApprovalStatusState>,
     expire: impl FnOnce() -> Result<usize, String>,
 ) -> Result<bool, String> {
     let mut state = state.lock().unwrap();
@@ -1129,7 +1129,7 @@ pub fn start_idle_archive(live: Arc<Live>) {
 
 /// One idle-archive pass: the threads it archived. Off (`minutes == 0`) never takes the store lock, so the minute
 /// ticker costs nothing for a person who turned it off (audit 2026-11-18 item 4).
-fn idle_sweep(store: &std::sync::Mutex<sequence_core::Store>, minutes: u32) -> Vec<i64> {
+fn idle_sweep(store: &sequence_core::sync::Mutex<sequence_core::Store>, minutes: u32) -> Vec<i64> {
     if minutes == 0 {
         return vec![];
     }
@@ -1380,7 +1380,8 @@ mod tests {
     /// thread holds; on, it waits for it (the control: the lock is really taken).
     #[test]
     fn an_idle_sweep_that_is_off_never_takes_the_store_lock() {
-        use std::sync::{mpsc, Arc, Mutex};
+        use sequence_core::sync::Mutex;
+        use std::sync::{mpsc, Arc};
         use std::time::Duration;
         let store = Arc::new(Mutex::new(sequence_core::Store::memory_db().unwrap()));
         let held = store.lock().unwrap();
@@ -1531,8 +1532,8 @@ mod tests {
     #[test]
     fn routine_startup_recovery_failure_denies_new_questions_then_retries_without_reorphaning_them()
     {
+        use sequence_core::sync::Mutex;
         use sequence_core::Store;
-        use std::sync::Mutex;
 
         let status = Mutex::new(RoutineApprovalStatusState::default());
         let failed = retry_startup_orphaning_with(&status, || Err("database busy".into()));
@@ -1604,7 +1605,7 @@ mod tests {
     #[test]
     fn routine_status_keeps_last_waiting_count_on_read_or_expiry_errors_and_clears_each_error_on_recovery(
     ) {
-        use std::sync::Mutex;
+        use sequence_core::sync::Mutex;
 
         let status = Mutex::new(RoutineApprovalStatusState::default());
         update_waiting_with(&status, || Ok(3)).unwrap();
@@ -1664,9 +1665,9 @@ mod tests {
     #[test]
     fn research_queue_scan_does_not_starve_other_automations() {
         use sequence_core::scheduler::{ClaimOutcome, Occurrence};
+        use sequence_core::sync::Mutex;
         use sequence_core::{control::ControlItem, Store};
         use serde_json::json;
-        use std::sync::Mutex;
 
         let (hub, _asks) =
             sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Auto);
@@ -1819,9 +1820,9 @@ mod tests {
     #[test]
     fn a_missed_automation_is_claimed_late_once_when_the_machine_wakes() {
         use sequence_core::scheduler::latest_occurrence;
+        use sequence_core::sync::Mutex;
         use sequence_core::{control::ControlItem, Store};
         use serde_json::json;
-        use std::sync::Mutex;
 
         let (hub, _asks) =
             sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Auto);
@@ -1913,9 +1914,9 @@ mod tests {
     #[test]
     fn an_expired_claim_stays_owned_while_its_local_worker_is_alive() {
         use sequence_core::scheduler::{ClaimOutcome, Occurrence, RUN_LEASE_MS};
+        use sequence_core::sync::Mutex;
         use sequence_core::{control::ControlItem, Store};
         use serde_json::json;
-        use std::sync::Mutex;
 
         let store = Mutex::new(Store::memory_db().unwrap());
         let item = store
@@ -2033,9 +2034,9 @@ mod tests {
     #[test]
     fn the_worker_fence_is_scoped_to_its_store_not_the_process() {
         use sequence_core::scheduler::{ClaimOutcome, Occurrence};
+        use sequence_core::sync::Mutex;
         use sequence_core::{control::ControlItem, Store};
         use serde_json::json;
-        use std::sync::Mutex;
 
         // Two stores each number automation runs from 1; a live worker in one must not fence the other.
         let item = |store: &Mutex<Store>| {

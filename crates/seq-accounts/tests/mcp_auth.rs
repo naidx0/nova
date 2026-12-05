@@ -3,10 +3,10 @@
 //! fake `Fetch` (no real host); the browser is one real GET on the loopback port.
 use seq_accounts::oauth::{self, mcp, mcp::Failed};
 use seq_vault::MemStore;
+use sequence_core::sync::Mutex;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::sync::Mutex;
 use std::time::Duration;
 
 /// A token value that must turn up in the credential store and nowhere else.

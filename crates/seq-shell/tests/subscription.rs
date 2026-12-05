@@ -10,11 +10,12 @@ use seq_shell::{Api, NoEvents};
 use sequence_core::approval::{ApprovalHub, Mode};
 use sequence_core::corpus::{CorpusStore, Reader};
 use sequence_core::detect::DetectedCli;
+use sequence_core::sync::Mutex;
 use sequence_core::Store;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 fn dir(tag: &str) -> PathBuf {

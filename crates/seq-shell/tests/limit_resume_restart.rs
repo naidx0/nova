@@ -7,11 +7,12 @@
 use seq_shell::live::Live;
 use sequence_core::approval::{ApprovalHub, Mode};
 use sequence_core::detect::DetectedCli;
+use sequence_core::sync::Mutex;
 use sequence_core::threadstatus::ThreadStatus;
 use sequence_core::Store;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// The reset `fake-claude` reports with `FAKE_LIMIT` (epoch seconds), in the epoch ms `turn_next` keeps.
 const RESET_MS: i64 = 1_893_456_000_000;

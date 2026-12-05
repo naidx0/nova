@@ -256,7 +256,7 @@ pub fn usage_stamp(data: &std::path::Path) -> Stamp {
 /// A slow read (a page's view of `usage.db`) kept by its source and the version it was read at, so a page that opens
 /// again on the same version reads nothing, and [`Kept::warm`] can read it ahead in the background.
 pub struct Kept<V, T> {
-    slot: std::sync::Mutex<Option<(std::path::PathBuf, V, T, std::time::Instant)>>,
+    slot: sequence_core::sync::Mutex<Option<(std::path::PathBuf, V, T, std::time::Instant)>>,
     busy: std::sync::atomic::AtomicBool,
 }
 
@@ -268,7 +268,7 @@ impl<V: PartialEq + Send + 'static, T: Clone + Send + 'static> Default for Kept<
 
 impl<V: PartialEq + Send + 'static, T: Clone + Send + 'static> Kept<V, T> {
     pub const fn new() -> Self {
-        Self { slot: std::sync::Mutex::new(None), busy: std::sync::atomic::AtomicBool::new(false) }
+        Self { slot: sequence_core::sync::Mutex::new(None), busy: std::sync::atomic::AtomicBool::new(false) }
     }
 
     /// The value kept for `src`, whether it was read at `ver` (else at an older version), and how long ago its read began.
@@ -365,7 +365,7 @@ pub mod testing {
 
     /// Every temp dir this process's tests own, so the exit sweep can remove what a guard could not
     /// (a file still open on Windows, a Booted leaked past its test).
-    static LIVE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+    static LIVE: sequence_core::sync::Mutex<Vec<PathBuf>> = sequence_core::sync::Mutex::new(Vec::new());
 
     extern "C" fn sweep() {
         for d in LIVE.lock().unwrap().drain(..) {

@@ -89,7 +89,7 @@ struct Lane {
     lines: mpsc::Receiver<Value>,
     /// Lines read while waiting for another id, kept for their own wait (builder: answers come in any order).
     early: std::cell::RefCell<Vec<Value>>,
-    err: std::sync::Arc<std::sync::Mutex<String>>,
+    err: std::sync::Arc<sequence_core::sync::Mutex<String>>,
 }
 
 impl Lane {
@@ -294,7 +294,7 @@ fn start_with(name: &str, expires_at: u64, curl: &str, o: Opts) -> Lane {
             }
         }
     });
-    let err = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let err = std::sync::Arc::new(sequence_core::sync::Mutex::new(String::new()));
     let (e2, mut se) = (err.clone(), child.stderr.take().unwrap());
     std::thread::spawn(move || {
         let mut b = [0u8; 4096];

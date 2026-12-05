@@ -4,8 +4,9 @@ use seq_providers::{
     claude::ClaudeSession, AccountEnv, AgentEvent, LimitSink, Session, SessionSpec,
 };
 use seq_usage::{LimitVia, Source, Usage, WindowKind};
+use sequence_core::sync::Mutex;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")

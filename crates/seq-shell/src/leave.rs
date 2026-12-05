@@ -614,8 +614,8 @@ mod tests {
 
     use sequence_core::approval::{ApprovalHub, HeldEvent};
     use sequence_core::detect::DetectedCli;
+    use sequence_core::sync::Mutex;
     use std::path::PathBuf;
-    use std::sync::Mutex;
 
     /// A running app with the fake Claude as the only CLI, and the walk-away run Leave this started in the folder.
     struct Run {

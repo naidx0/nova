@@ -469,7 +469,7 @@ mod tests {
     #[test]
     fn a_plain_setting_changes_at_once_and_the_settings_pages_hear_it() {
         let mut s = Store::memory_db().unwrap();
-        let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let heard = std::sync::Arc::new(crate::sync::Mutex::new(Vec::new()));
         let h = heard.clone();
         s.set_change_hook(move |c| h.lock().unwrap().push(c.event()));
         let t = s.create_thread("Tidy up", "claude", None).unwrap();

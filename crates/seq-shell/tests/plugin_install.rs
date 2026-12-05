@@ -3,11 +3,12 @@
 use seq_shell::Api;
 use sequence_core::approval::{ApprovalHub, Mode};
 use sequence_core::connectors::{Place, SecretValue};
+use sequence_core::sync::Mutex;
 use serde_json::json;
 #[cfg(unix)]
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 static ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
