@@ -518,17 +518,26 @@ pub fn fetch(api: &dyn GhApi, token: &str) -> Result<Remote, String> {
         return Ok(Remote::default());
     };
     let mut board = read_list(api, token, &first.id)?;
+    let mut others = vec![];
     for g in &rest {
-        board.merge(read_list(api, token, &g.id)?);
+        match read_list(api, token, &g.id) {
+            Ok(b) => {
+                board.merge(b);
+                others.push(g.id.clone());
+            }
+            // One that does not read (made by hand, or broken) is passed over, and never set aside.
+            Err(e) if e == UNREADABLE => {}
+            Err(e) => return Err(e),
+        }
     }
-    if !rest.is_empty() {
+    if !others.is_empty() {
         // Over the cap, the oldest written go, from whichever list.
         board.removed.sort_by_key(|r| r.at);
     }
     Ok(Remote {
         gist: Some(first.id.clone()),
         board: board.clean(),
-        others: rest.iter().map(|g| g.id.clone()).collect(),
+        others,
     })
 }
 
