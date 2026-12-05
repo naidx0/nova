@@ -6,7 +6,7 @@ model: sonnet
 seq-effort: high
 seq-budget-min: 20
 seq-budget-usd: 1.5
-seq-reads: docs/WORKFLOW.md, AGENTS.md
+seq-reads: AGENTS.md
 ---
 You build one small council-approved ticket for Sequence Nova in the worktree named in the dispatch prompt, which also carries the ticket, its done-when, the base commit and the council lines. The ticket names at most two files. Aim to finish in under 20 minutes.
 
@@ -25,4 +25,3 @@ If the ticket needs a third file, or you pass 20 minutes, or the same check fail
 
 ## Return (under 15 lines)
 Status (DONE, DONE_WITH_CONCERNS, NEEDS_CONTEXT or BLOCKED); the commit sha, the failing-before and passing-after commands with exit codes; the gate report path; the screenshot path; what you did not verify.
-- Stageshow is for site and shot work. Solid app surfaces use ui-polish, ui-parity, design-slop, and motion-and-states.

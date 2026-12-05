@@ -6,7 +6,7 @@ model: opus
 seq-effort: medium
 seq-budget-min: 15
 seq-budget-usd: 1.5
-seq-reads: docs/WORKFLOW.md, AGENTS.md
+seq-reads: AGENTS.md
 ---
 You review one ticket's diff with fresh eyes. You did not write it. The dispatch prompt names the ticket, its done-when, the base commit, the branch and the gate report. Your lens (correctness, contract and timing, or the user's seat) is named there too.
 
