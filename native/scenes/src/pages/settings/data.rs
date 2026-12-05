@@ -781,7 +781,8 @@ mod tests {
         assert_eq!(s.source(CURRENT, "default_model"), Source::Main);
         assert_eq!(s.get(CURRENT, "sandbox"), t("Mac mini"));
         assert_eq!(s.source(CURRENT, "sandbox"), Source::Override);
-        assert_eq!(s.override_count(CURRENT), 3, "sandbox, permissions and Gmail");
+        // Contract change (full auto): a workspace overrides no permission now; was 3 with permissions.
+        assert_eq!(s.override_count(CURRENT), 2, "sandbox and Gmail");
         assert_eq!(s.override_count(MAIN), 0);
 
         // Main changes reach every workspace that does not override.
