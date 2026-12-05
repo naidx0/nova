@@ -1636,7 +1636,7 @@ pub fn settings_model_in(s: &Store, workspace: Option<&str>) -> Option<(String, 
 /// The model a turn on `thread` runs when nothing passed one (an automation, PR watch, Leave, a resume): the thread's own
 /// pick for `agent` (a switched model, or "Agent default": `turn_clear_model` keeps the agent with no model), then
 /// Settings' default for it, then its first listed model, the order its label names. `None`: an agent the registry
-/// does not list.
+/// does not list, or one it lists with no models.
 pub fn thread_default(s: &Store, thread: i64, agent: &str) -> Option<MemberModel> {
     let picked = (s.turn_next_get(thread).ok()).filter(|n| n.agent.as_deref() == Some(agent));
     let pinned = match picked {
