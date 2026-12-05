@@ -619,18 +619,11 @@ fn message_button(sel: String, f: &Person) -> Div {
     }))
 }
 
-/// The peer-chats notice until the person accepts it (the same words Devices shows).
+/// The peer-chats notice, one line under Add friend until its first press accepts it (the same words Devices shows).
 fn notice(cx: &App) -> Div {
     let t = cx.theme();
-    let text = label(nova_data::seq_shell::peers::RISK_NOTICE, Role::SECONDARY, t.text2).whitespace_normal().flex_shrink(1.).debug_selector(|| "people-notice-text".into());
-    let accept = Button::decision("people-accept", "Accept", true).on_click(|_, w, cx| {
-        match nova_data::accept_peers(cx) {
-            Ok(_) => forget(cx),
-            Err(e) => fail(e, cx),
-        }
-        w.refresh();
-    });
-    div().px(u(sp_7)).py(u(sp_6)).flex().items_center().gap(u(sp_6)).child(div().flex_1().min_w_0().child(text)).child(div().flex_none().debug_selector(|| "people-accept".into()).child(accept))
+    let text = label(nova_data::seq_shell::peers::RISK_NOTICE, Role::SECONDARY, t.text2).whitespace_normal().debug_selector(|| "people-notice-text".into());
+    div().px(u(sp_7)).py(u(sp_6)).child(text)
 }
 
 /// A chat row: its title, host link state, chevron into the thread.
@@ -815,7 +808,7 @@ fn join_sheet(p: Option<Peers>, window: &mut Window, cx: &mut App) {
                     sample_github(&code, w, cx);
                     Ok(())
                 },
-                None => Err("Accept the peer chats notice first.".into()),
+                None => Err("Peer chats did not start.".into()),
             };
             match done {
                 // The preview's own sheet takes the place of this one.
@@ -871,7 +864,7 @@ fn share(cx: &mut App) -> Div {
                 }
                 Err(e) => fail(e, cx),
             },
-            _ => fail("Accept the peer chats notice first.", cx),
+            _ => fail("Peer chats did not start.", cx),
         }
         w.refresh();
     });
@@ -1013,8 +1006,23 @@ pub fn answer_request(id: &str, yes: bool, window: &mut Window, cx: &mut App) {
 }
 
 /// Add friend from anywhere (the sidebar's People, a Personal invite): its sheet over the page that is open.
+/// Its first press on a computer that has not accepted the peer-chats notice accepts it, and nothing more is asked. The
+/// scenes' sample (no data) only marks it accepted.
 pub fn add_friend(window: &mut Window, cx: &mut App) {
-    let p = node(cx);
+    let p = match node(cx) {
+        Some(p) if peers::consented(&p) => Some(p),
+        _ if nova_data::api(cx).is_none() => {
+            state(cx).consent = true;
+            None
+        }
+        _ => match nova_data::accept_peers(cx) {
+            Ok(p) => {
+                forget(cx);
+                Some(p)
+            }
+            Err(e) => return fail(e, cx),
+        },
+    };
     join_sheet(p, window, cx);
 }
 
@@ -1164,7 +1172,7 @@ pub fn page(arg: &str, _window: &mut Window, cx: &mut App) -> Div {
         .flex()
         .items_center()
         .gap(u(sp_4))
-        .child(div().debug_selector(|| "people-join".into()).child(Button::setting("people-join", ADD_FRIEND, nova_kit::controls::ButtonKind::Secondary).on_click(move |_, w, cx| join_sheet(p.clone(), w, cx))));
+        .child(div().debug_selector(|| "people-join".into()).child(Button::setting("people-join", ADD_FRIEND, nova_kit::controls::ButtonKind::Secondary).on_click(|_, w, cx| add_friend(w, cx))));
     let mut friends_sec = open_section("Friends", Some(codes.into_any_element()), cx).debug_selector(|| "people-friends".into());
     if !consent {
         friends_sec = friends_sec.child(notice(cx));
@@ -1787,8 +1795,9 @@ mod tests {
         assert!(requests_of(&[again], &[], std::slice::from_ref(&friend), &[]).is_empty(), "a friend asking again waits nowhere");
     }
 
-    /// 1047: with the peer-chats notice up, at 720 px and at full width, Accept and the two code pills stay inside the
-    /// Friends card (the notice's words wrap instead of pushing Accept past the edge).
+    /// 1047: with the peer-chats notice up, at 720 px and at full width, the notice and Add friend stay inside the
+    /// Friends card and the notice's words wrap. Contract change (full auto, Dec 4): the notice is one line under Add
+    /// friend with no Accept of its own; the first Add friend press accepts it.
     #[gpui::test]
     fn the_notice_and_the_code_pills_stay_inside_the_card(cx: &mut TestAppContext) {
         cx.update(nova_kit::theme::init);
@@ -1802,18 +1811,39 @@ mod tests {
             vcx.run_until_parked();
             // Contract change (open rows, Nov 22): Friends is an open section; its controls stay inside it.
             let card = vcx.debug_bounds("people-friends").expect("the Friends section");
-            for el in ["people-accept", "people-join"] {
+            for el in ["people-notice-text", "people-join"] {
                 let b = vcx.debug_bounds(el).unwrap_or_else(|| panic!("{el} drawn at {w}"));
                 assert!(b.right() <= card.right() && b.left() >= card.left(), "{el} at {w} px: {b:?} outside the card {card:?}");
             }
-            let (text, accept) = (vcx.debug_bounds("people-notice-text").expect("the notice"), vcx.debug_bounds("people-accept").unwrap());
-            assert!(text.right() <= accept.left(), "at {w} px the notice ends before Accept: {text:?} vs {accept:?}");
+            assert!(vcx.debug_bounds("people-accept").is_none(), "no Accept of its own at {w} px");
+            let (text, add) = (vcx.debug_bounds("people-notice-text").unwrap(), vcx.debug_bounds("people-join").unwrap());
+            assert!(text.top() >= add.bottom(), "at {w} px the notice is under Add friend: {text:?} vs {add:?}");
             if w < 1000. {
-                assert!(f32::from(text.size.height) > 24., "at {w} px the notice wraps onto more lines (nowrap paints past Accept): {text:?}");
+                assert!(f32::from(text.size.height) > 24., "at {w} px the notice wraps onto more lines: {text:?}");
             }
             let win = vcx.update(|window, _| window.viewport_size().width);
             assert!(card.right() <= win, "the card fits the {w} px window");
         }
+    }
+
+    /// S7: on a computer that has not accepted the peer-chats notice, the first Add friend press accepts it and opens
+    /// the sheet; nothing else is asked. The control: before the press nothing runs.
+    #[gpui::test]
+    fn the_first_add_friend_press_accepts_the_notice_and_opens_the_sheet(cx: &mut TestAppContext) {
+        let net = MemNetwork::new();
+        boot(cx, "first-add", &net);
+        cx.update(|cx| assert!(nova_data::peers(cx).is_none(), "nothing runs before the press"));
+        let (_nova, vcx) = cx.add_window_view(|_, _| Nova::new(Route::SettingsPage("people".into()), Chrome::Mac));
+        vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1064.)));
+        vcx.run_until_parked();
+        let add = vcx.debug_bounds("people-join").expect("Add friend drawn");
+        vcx.simulate_click(add.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            assert!(nova_data::peers(cx).is_some_and(|p| peers::consented(&p)), "the press accepted the notice");
+            assert!(overlays::is_open("people-join-sheet", cx), "and opened Add friend");
+        });
+        assert!(vcx.debug_bounds("people-notice-text").is_none(), "the notice line is gone once accepted");
     }
 
     fn sel(s: String) -> &'static str {
