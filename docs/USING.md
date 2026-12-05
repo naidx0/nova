@@ -127,6 +127,9 @@ to GitHub (on a server, type `link`). Then say yes on one of your other computer
 ![The Add a computer sheet: Link a computer or Link a server, a field for the code, Connect and Cancel](images/devices.png#gh-light-mode-only)
 ![The Add a computer sheet: Link a computer or Link a server, a field for the code, Connect and Cancel](images/devices-dark.png#gh-dark-mode-only)
 
+**Team** holds a workspace's people, their roles and its invites. Open the workspace switcher at the top of the
+sidebar and choose the workspace's name, or **Invite people** to open Team with your friends to pick from.
+
 **Add friends** on the **People** page. First accept the notice: chats you host run on your own plan, and people you
 let in can use your agents. Then **Add friend**, or **Create a code** for a friend to type. Requests wait under
 **Needs you**.
@@ -181,7 +184,6 @@ Open Settings from the gear at the bottom of the sidebar.
 | **Providers** | Accounts, the model menu and coding apps |
 | **Tools** | MCP tools and plugins |
 | **Routines** | Work that runs on a schedule |
-| **Members** | The people in your workspace and their roles |
 | **Security** | Data, keys, sandbox permissions and your Always allowed rules |
 | **Usage** | Tokens and spend over time |
 | **Workspaces** | Settings per workspace |

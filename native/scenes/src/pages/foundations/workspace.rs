@@ -232,7 +232,7 @@ pub fn create(name: &str, folders: Vec<PathBuf>, cx: &mut App) -> Result<SharedS
                 1 => "1 project".to_string(),
                 n => format!("{n} projects"),
             };
-            MADE.with(|m| m.borrow_mut().push(Workspace { id: name.to_string().into(), name: name.to_string().into(), initial, fill: 0x141416, role: role.into() }));
+            MADE.with(|m| m.borrow_mut().push(Workspace { id: name.to_string().into(), name: name.to_string().into(), initial, fill: 0x141416, role: role.into(), members: Some(1) }));
             Ok(name.to_string().into())
         }
     }

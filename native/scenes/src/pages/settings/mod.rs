@@ -104,7 +104,6 @@ pub enum Sub {
     Threads,
     GitHub,
     Account,
-    Access,
     Workspaces,
     Pilots,
     PilotDetail,
@@ -146,7 +145,6 @@ pub fn parse(slug: &str) -> (Sub, &str) {
         ("threads", ..) => Sub::Threads,
         ("github" | "source-control", ..) => Sub::GitHub,
         ("account", ..) => Sub::Account,
-        ("access", ..) => Sub::Access,
         ("workspaces", ..) => Sub::Workspaces,
         ("pilots", true, _) => Sub::Pilots,
         ("pilots", false, _) if b == "new" => return (Sub::PilotNew, c),
@@ -203,7 +201,6 @@ pub fn nav_slug(sub: Sub) -> &'static str {
         Sub::GitHub => "github",
         Sub::Setup => "",
         Sub::Account => "account",
-        Sub::Access => "access",
         Sub::Workspaces => "workspaces",
         Sub::Pilots | Sub::PilotDetail | Sub::PilotMark | Sub::PilotNew => "pilots",
         Sub::Providers => "providers",
@@ -271,7 +268,6 @@ pub const GROUPS: &[(&str, &[(&str, &str, &str, &str)])] = &[
     (
         "Workspace",
         &[
-            ("access", "users", "at", "Members"),
             ("privacy", "shield", "shield-check", "Security"),
             ("usage", "bar-chart", "layout", "Usage"),
             ("workspaces", "folder", "folder", "Workspaces"),
@@ -775,7 +771,6 @@ fn content(sub: Sub, arg: &str, window: &mut Window, cx: &mut App) -> Div {
         Sub::GitHub => github::page_at(arg, window, cx),
         Sub::Account => account::account(arg, window, cx),
         Sub::Import => account::import(arg, window, cx),
-        Sub::Access => account::access(window, cx),
         Sub::Workspaces => workspaces::page(arg, window, cx),
         Sub::Pilots => pilots::list(window, cx),
         Sub::PilotDetail => pilots::detail(arg, window, cx),
@@ -1154,9 +1149,8 @@ mod tests {
         assert!(vcx.debug_bounds("keep-unread").is_none(), "no row that offers nothing to choose");
     }
 
-    /// 604/603/601 dark: a near-black fill (the workspace tile, the black accent swatch) vanishes on the dark ground
-    /// without a hairline ring; each one paints it. A member avatar wears the member's own bright colour
-    /// (`people::fill`), never a near-black fill, so it needs none.
+    /// 604/601 dark: a near-black fill (the workspace tile, the black accent swatch) vanishes on the dark ground
+    /// without a hairline ring; each one paints it. (Members' avatars left Settings with its page, for Team.)
     #[gpui::test]
     fn dark_swatches_and_avatars_have_a_hairline_ring(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
@@ -1183,10 +1177,7 @@ mod tests {
         }
         let mut vcx = drawn("workspaces", cx);
         ringed(&mut vcx, 0x2a2a2e, 28.0, dark.avatar_ring, "the Harbor tile");
-        let mut vcx = drawn("access", cx);
-        let (you, scale) = (gpui::Background::from(gpui::rgb(crate::people::fill(crate::people::ME))), vcx.update(|w, _| w.scale_factor()));
-        let quads = vcx.update(|w, _| w.painted_quads());
-        assert!(quads.iter().any(|q| (q.bounds.size.width.0 - 24.0 * scale).abs() <= 1.0 && q.background == you), "a member avatar wears the member's own bright colour");        let mut vcx = drawn("appearance", cx);
+        let mut vcx = drawn("appearance", cx);
         // The swatch's ring is text3 at 60% (audit r9: the ink dot must not vanish on the dark card), not border_control.
         // Good Company: the ink signal is the mode's own ink, so on dark the swatch is 0xf5f5f5, and still ringed.
         ringed(&mut vcx, 0xf5f5f5, 20.0, dark.text3.opacity(0.6), "the ink signal swatch");
@@ -1212,33 +1203,6 @@ mod tests {
         dead.sort();
         dead.dedup();
         assert!(dead.is_empty(), "Models controls that save where nothing reads them: {dead:?}");
-    }
-
-    /// 603: the Members page says its name once. Invite sits in the title row and the members table has no section
-    /// label repeating "Members" above it.
-    #[gpui::test]
-    fn the_members_page_says_members_once(cx: &mut gpui::TestAppContext) {
-        let mut vcx = drawn("access", cx);
-        assert!(vcx.debug_bounds("section-head-Members").is_none(), "no section label says the title again");
-        let (row, invite) = (vcx.debug_bounds("settings-title-row").unwrap(), vcx.debug_bounds("invite").unwrap());
-        assert!(invite.top() >= row.top() && invite.bottom() <= row.bottom() + gpui::px(1.), "Invite sits in the title row: {row:?} {invite:?}");
-        // Contract change (the member list read as uneven): the member list is the "People"
-        // group card, the same card as Devices; still no label repeats "Members".
-        assert!(vcx.debug_bounds("table-People").is_some() && vcx.debug_bounds("section-head-Devices").is_some());
-    }
-
-    /// Members read as uneven: the member list was an open table over a
-    /// boxed Devices card, and its first line drew the one member twice (a face stack, then "Just you" adrift in the
-    /// middle). Both lists are the same group card, edge to edge, and the count starts where the faces do.
-    #[gpui::test]
-    fn members_and_devices_are_the_same_card_and_the_count_starts_at_the_faces(cx: &mut gpui::TestAppContext) {
-        let mut vcx = drawn("access", cx);
-        let b = |vcx: &mut gpui::VisualTestContext, s: &'static str| vcx.debug_bounds(s).unwrap_or_else(|| panic!("{s} drawn"));
-        let (people, devices) = (b(&mut vcx, "table-People-top"), b(&mut vcx, "table-Devices-top"));
-        assert_eq!((people.left(), people.right()), (devices.left(), devices.right()), "one card width for both lists");
-        assert!(vcx.debug_bounds("members-summary-lead").is_none(), "no face stack repeating the members below");
-        let (count, face) = (b(&mut vcx, "members-summary-title"), b(&mut vcx, "member-0-lead"));
-        assert!((count.left() - face.left()).abs() <= gpui::px(1.), "the count starts at the faces' edge: {count:?} vs {face:?}");
     }
 
     /// New-thread plan slice 5 (Nov 23): Devices' choice is "Pilots run on", the `sandbox` key the core's
@@ -2179,7 +2143,7 @@ mod tests {
         nova_kit::motion::set_virtual_now(None);
     }
 
-    /// #1037 (a click in the settings side rail made the whole settings page flicker, the rail too): through the rail's own handler, Profile to Access to Privacy, the rail and its selected row
+    /// #1037 (a click in the settings side rail made the whole settings page flicker, the rail too): through the rail's own handler, Profile to Devices to Privacy, the rail and its selected row
     /// are drawn in every frame of each move, the rail at the one place.
     #[gpui::test]
     fn the_rail_is_drawn_still_in_every_frame_of_a_settings_switch(cx: &mut gpui::TestAppContext) {
@@ -2195,7 +2159,7 @@ mod tests {
         vcx.run_until_parked();
         let rail0 = vcx.debug_bounds("settings-nav").expect("the rail");
         let mut log = Vec::new();
-        for (i, slug) in ["access", "privacy"].into_iter().enumerate() {
+        for (i, slug) in ["devices", "privacy"].into_iter().enumerate() {
             let start = t0 + Duration::from_millis(1000 * (i as u64 + 1));
             nova_kit::motion::set_virtual_now(Some(start));
             vcx.update(|w, cx| super::go(slug)(&gpui::ClickEvent::default(), w, cx));
@@ -2229,6 +2193,57 @@ mod nav_titles {
         assert!(rows.len() > 10, "{rows:?}");
         let untitled: Vec<&str> = rows.into_iter().filter(|l| !sources.contains(&format!("column(\"{l}\""))).collect();
         assert!(untitled.is_empty(), "nav rows whose page wears another title: {untitled:?}");
+    }
+
+    /// Team holds the people in a workspace (team screens teardown, slice 3b): Settings has no Members row, and the
+    /// old Members route opens Team.
+    #[test]
+    fn members_left_settings_for_team() {
+        use nova_shell::Route;
+        let rows: Vec<&str> = super::GROUPS.iter().flat_map(|(_, rows)| rows.iter().map(|r| r.0)).collect();
+        assert!(!rows.contains(&"access"), "no Members row: {rows:?}");
+        assert_eq!(Route::SettingsPage("access".into()).moved(), Some(Route::Page("team".into())), "the old route opens Team");
+        assert_eq!(Route::SettingsPage("privacy".into()).moved(), None, "control: a page still in Settings keeps its route");
+    }
+
+    /// The keys of `setting_meta`'s match in chat/items.rs: the settings a card or a doc link may name.
+    fn setting_keys(src: &str) -> Vec<String> {
+        let body = src.split("fn setting_meta(").nth(1).and_then(|b| b.split("other =>").next()).unwrap_or("");
+        body.lines().filter_map(|l| l.trim().strip_prefix('"')?.split_once("\" =>").map(|(k, _)| k.to_string())).collect()
+    }
+
+    /// Why a link to Settings page `slug`, named `page` where the rail has no such row, is wrong: it leaves Settings,
+    /// opens a page it does not name (General, the fallback), or says another name than the rail row it lights.
+    fn misplaced(slug: &str, page: &str) -> Option<String> {
+        if nova_shell::Route::SettingsPage(slug.into()).moved().is_some() {
+            return Some(format!("{slug}: the page left Settings"));
+        }
+        let sub = super::parse(slug).0;
+        if sub == super::Sub::General && slug != "general" {
+            return Some(format!("{slug}: no such page, so General opens"));
+        }
+        let lit = super::nav_slug(sub);
+        let row = super::GROUPS.iter().flat_map(|g| g.1.iter()).find(|r| r.0 == lit).map(|r| r.3);
+        let said = crate::pages::surfaces::doc::settings_page_name(slug).unwrap_or(page);
+        (row != Some(said)).then(|| format!("{slug}: says {said}, lights {row:?}"))
+    }
+
+    /// A setting card's and a doc link's "Settings, Limits" opened Members, a page with no limits; when Members left,
+    /// they would have opened General. Every setting a link may name opens a page in Settings and says the name of
+    /// the rail row it lights. Derived from `setting_meta`'s source, so a new key is checked without a list.
+    #[test]
+    fn every_setting_link_says_the_page_it_opens() {
+        let src = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/chat/items.rs")).unwrap();
+        let keys = setting_keys(&src);
+        assert!(keys.len() > 20 && keys.iter().any(|k| k == "theme") && keys.iter().any(|k| k == "permission"), "{keys:?}");
+        let bad: Vec<String> = keys.iter().chain(&["tool.github".to_string()]).filter_map(|k| {
+            let (_, slug, page) = crate::chat::items::setting_meta(k);
+            misplaced(slug, page).map(|why| format!("{k}: {why}"))
+        }).collect();
+        assert!(bad.is_empty(), "setting links that open another page than they say: {bad:#?}");
+        // Controls: a page that left Settings, and a name the rail does not light, are caught; Chats is not.
+        assert!(misplaced("team", "Team").is_some() && misplaced("sandboxes", "Sandboxes").is_some());
+        assert_eq!(misplaced("threads", "Chats"), None);
     }
 }
 

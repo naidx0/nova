@@ -13,7 +13,6 @@ pub struct Ui {
     pub store: Store,
     /// The open choice menu, by its id; one at a time.
     pub menu: Option<SharedString>,
-    pub members: usize,
     pub mode: usize,
     pub skill_filter: usize,
     pub skill: usize,
@@ -370,7 +369,6 @@ impl Ui {
         Self {
             store: Store::fixture(),
             menu: None,
-            members: 0,
             mode: 1,
             skill_filter: 0,
             skill: 1,

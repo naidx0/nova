@@ -1,6 +1,6 @@
 # A real-app script for a pull request's `shots` block: Team on a fresh profile, first on Personal (never shared), then
-# on a workspace the person makes from the switcher. CI runs it once per theme and sets the theme itself. Fixed waits,
-# not handles: the base render has to run it too.
+# on a workspace the person makes from the switcher, then what the old Settings, Members route opens. CI runs it once
+# per theme and sets the theme itself. Fixed waits, not handles: the base render has to run it too.
 wait 2500
 open page:team
 wait 1200
@@ -17,4 +17,9 @@ wait 1500
 open page:team
 wait 1200
 shot team-studio
+key escape
+wait 300
+open settings:access
+wait 1500
+shot team-old-members-route
 quit

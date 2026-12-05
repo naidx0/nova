@@ -1,6 +1,7 @@
 //! COMPONENTS D "Workspace switcher popover" (009): 290 wide, opened from the sidebar's workspace
 //! header (left 2.5 outside it, touching its bottom). Top block 65 (avatar 32 at 16; name 14/500
-//! and email 12 text-3 at 58; secondary "Settings" 16 from the right); divider; "Switch to";
+//! and who is in it 12 text-3 at 58, a press that opens Team; secondary "Settings" 16 from the right); divider;
+//! "Switch to";
 //! workspace rows 44 (avatar 24, name 13/500, role 12 text-3; check on the current one, which
 //! takes `--hover`, the shortcut on the others); divider; "New workspace", "Invite people" and "Customise".
 //! Keys: up and down, enter, and Ctrl/Cmd+1..3 switch directly.
@@ -48,11 +49,15 @@ pub struct Switcher {
     pub list: Vec<Workspace>,
     pub current: usize,
     pub highlighted: Option<usize>,
+    /// How many people are in the current workspace, as its Team lists them; read once, when the switcher opens.
+    pub members: Option<usize>,
 }
 
 impl Switcher {
     pub fn new(current: usize) -> Self {
-        Self { list: workspaces(), current, highlighted: None }
+        let list = workspaces();
+        let members = list.get(current).and_then(|w| w.members);
+        Self { list, current, highlighted: None, members }
     }
     fn rows(&self) -> usize {
         self.list.len() + 3
@@ -95,7 +100,11 @@ impl Switcher {
 
 /// Opens the switcher under the sidebar's workspace header.
 pub fn open(current: usize, actions: &Actions, window: &mut Window, cx: &mut App) {
-    let state = cx.new(|_| Switcher::new(current));
+    let mut s = Switcher::new(current);
+    if let Some(w) = s.list.get(current) {
+        s.members = crate::pages::settings::team::members_now(&w.id, cx).or(s.members);
+    }
+    let state = cx.new(|_| s);
     let view = cx.new(|_| Panel { state: state.clone(), actions: actions.clone() });
     let placement = Placement::new(Side::Bottom, Align::Start).gap(-0.5).shift(-2.5).margin(8.0);
     let acts = actions.clone();
@@ -133,8 +142,10 @@ impl Render for Panel {
         let t = cx.theme().clone();
         let s = self.state.read(cx);
         let (list, current, highlighted) = (s.list.clone(), s.current, s.highlighted);
+        // The head says who is in the workspace; the person's own name is the sidebar footer's.
+        let who = s.members.map_or_else(|| account_line().to_string(), crate::pages::settings::team::members_words);
         // A store with no workspace yet still opens the switcher (New workspace is how one starts).
-        let fallback = Workspace { id: "".into(), name: "Sequence".into(), initial: "S".into(), fill: 0x141416, role: "".into() };
+        let fallback = Workspace { id: "".into(), name: "Sequence".into(), initial: "S".into(), fill: 0x141416, role: "".into(), members: None };
         let me = list.get(current).unwrap_or(&fallback);
         let settings_act = self.actions.clone();
         let team_act = self.actions.clone();
@@ -160,7 +171,7 @@ impl Render for Panel {
                     }),
             )
             .child(div().absolute().left(u(16.)).top(u(18.5)).child(avatar(me.initial.clone(), 32., me.fill)))
-            .child(div().absolute().left(u(58.)).top_0().h_full().flex().items_center().child(card::title_detail(label(me.name.clone(), Role::NAME, t.text1), Some(label(account_line(), Role::META, t.text3)))))
+            .child(div().absolute().left(u(58.)).top_0().h_full().flex().items_center().child(card::title_detail(label(me.name.clone(), Role::NAME, t.text1), Some(label(who, Role::META, t.text3)))))
             .child(
                 div().absolute().right(u(16.)).top(u(20.)).child(Button::secondary("ws-settings", "Settings").icon("sliders").on_click(move |_, window, cx| {
                     overlays::close(window, cx);

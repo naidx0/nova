@@ -152,6 +152,8 @@ pub struct Workspace {
     pub initial: SharedString,
     pub fill: u32,
     pub role: SharedString,
+    /// The sample's people in it; on the person's data Team counts them (`team::members_now`).
+    pub members: Option<usize>,
 }
 
 pub fn workspaces() -> Vec<Workspace> {
@@ -170,14 +172,15 @@ pub fn workspaces() -> Vec<Workspace> {
                     1 => "1 project".into(),
                     n => format!("{n} projects").into(),
                 },
+                members: None,
             })
             .collect();
     }
-    let w = |name: &str, initial: &str, fill, role: &str| Workspace { id: name.to_string().into(), name: name.to_string().into(), initial: initial.to_string().into(), fill, role: role.to_string().into() };
+    let w = |name: &str, initial: &str, fill, role: &str, n| Workspace { id: name.to_string().into(), name: name.to_string().into(), initial: initial.to_string().into(), fill, role: role.to_string().into(), members: Some(n) };
     let mut list = vec![
-        w("Harbor", "H", 0x141416, "Owner, 4 members"),
-        w("Side project", "S", 0x27408f, "Member, 2 members"),
-        w("Personal", "P", 0xa8693f, "Just you"),
+        w("Harbor", "H", 0x141416, "Owner, 4 members", 4),
+        w("Side project", "S", 0x27408f, "Member, 2 members", 2),
+        w("Personal", "P", 0xa8693f, "Just you", 1),
     ];
     list.extend(super::workspace::made());
     list

@@ -43,8 +43,6 @@ pub struct Lists {
     pub builtin: Option<nova_data::seq_mcp::ToolSwitches>,
     /// This computer and the ones pilots are linked to.
     pub devices: Vec<data::Device>,
-    /// The other people in the first workspace: name and role.
-    pub members: Vec<(SharedString, SharedString)>,
     /// Each pilot's page (606), in roster order.
     pub details: Vec<Detail>,
     pub skills: Vec<SkillRow>,
@@ -391,17 +389,6 @@ fn devices_of(team: &[core::teammates::Teammate]) -> Vec<data::Device> {
 pub fn devices(api: &Api) -> Vec<data::Device> {
     let team = api.store.lock().unwrap().teammates().unwrap_or_default();
     devices_of(&team)
-}
-
-/// The people in a workspace besides the person (`workspace_teammates`).
-pub fn members(api: &Api, workspace: Option<&str>) -> Vec<(SharedString, SharedString)> {
-    let Some(ws) = workspace else { return Vec::new() };
-    api.workspace_teammates(ws.to_string(), ME.to_string())
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|m| m.member_id != ME)
-        .map(|m| (SharedString::from(m.name), SharedString::from(capital(&serde_json::to_value(m.role).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()))))
-        .collect()
 }
 
 /// Attaches a tool to every agent, or detaches it from every agent it is on for (`connector_set` with `agents`).
@@ -884,7 +871,6 @@ pub fn lists_fast(api: &Api) -> Lists {
     sandboxes.sort();
     sandboxes.dedup();
     let devices = devices_of(&team);
-    let members = members(api, workspaces.first().map(|w: &WsRow| w.id.as_ref()));
     let presets = api.pilot_defaults_get().map(|d| d.presets).unwrap_or_default();
     Lists {
         workspaces,
@@ -896,7 +882,6 @@ pub fn lists_fast(api: &Api) -> Lists {
         catalog: Vec::new(),
         builtin: api.tool_switches_get().ok(),
         devices,
-        members,
         details,
         skills: Vec::new(),
         rules: Vec::new(),

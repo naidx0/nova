@@ -191,6 +191,25 @@ fn the_switcher_opens_team_from_its_head_and_invite_people_opens_the_picker(cx: 
     assert!(vcx.debug_bounds("settings-sheet").is_none(), "not Settings, Members");
 }
 
+/// The switcher's head says who is in the workspace, not the person's name again (the sidebar's footer says that):
+/// the sample's Harbor has four members, and on Personal it is the person alone.
+#[gpui::test]
+fn the_switchers_head_says_how_many_are_in_the_workspace(cx: &mut TestAppContext) {
+    let (_nova, vcx) = home(cx);
+    let head = |vcx: &mut VisualTestContext| vcx.update(|w, cx| nova_kit::typeface::words_in(|| w.draw(cx).clear(cx)).1);
+    click(vcx, "sb-workspace");
+    let words = head(vcx);
+    assert!(words.iter().any(|w| w == "4 members"), "Harbor's head: {words:?}");
+    vcx.simulate_keystrokes("escape");
+    settled(vcx);
+    click(vcx, "sb-workspace");
+    click(vcx, "ws-row-2");
+    click(vcx, "sb-workspace");
+    let words = head(vcx);
+    // Personal's own row says it too, so the head is the second.
+    assert_eq!(words.iter().filter(|w| *w == "Just you").count(), 2, "Personal's head and row: {words:?}");
+}
+
 /// The sheet fits the smallest window: an 800 wide card was cut off on the left of a 720 one.
 #[gpui::test]
 fn the_sheet_fits_the_smallest_window(cx: &mut TestAppContext) {

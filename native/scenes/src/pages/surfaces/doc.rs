@@ -1422,7 +1422,8 @@ mod tests {
         assert_eq!(link_place("sequence://setting/tool.browser"), s("tools", "Settings, Tools"));
         // A page address names the page as the Settings rail does; a setting's page takes the rail's name too.
         assert_eq!(link_place("sequence://settings/tools"), s("tools", "Settings, Tools"));
-        assert_eq!(link_place("sequence://setting/permission"), s("access", "Settings, Members"));
+        // Contract change: permission is a new chat's, on Chats; Members (where its "Limits" link went) left Settings.
+        assert_eq!(link_place("sequence://setting/permission"), s("threads", "Settings, Chats"));
         assert_eq!(link_place("sequence://setting/delete_after"), s("privacy", "Settings, Security"));
         assert_eq!(link_place("sequence://settings/agents/models"), s("agents/models", "Settings"));
         assert_eq!(link_place("sequence://thread/42"), Some((Opens::Thread(42), "Thread".to_string())));
