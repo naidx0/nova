@@ -835,15 +835,18 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
     let mut members = open_section("Members", Some(usage.into_any_element()), cx).debug_selector(|| "team-members".into());
     let n = v.members.len() + invited.len();
     for (i, m) in v.members.iter().enumerate() {
+        // While Remove asks, the row says what it does in a line that wraps (never cut), Cancel and Remove beside it.
+        if can_remove(&v, m) && ask == Some(Ask::Remove(v.id.clone(), m.id.clone())) {
+            let (ws, id, key) = (ws.clone(), m.id.clone(), m.key.clone());
+            let yes = asked(&format!("team-remove-{}", m.id), "Remove", move |cx| do_remove(&ws, &id, key.as_deref(), cx));
+            members = members.child(entry(format!("team-member-{}", m.id), Some(shown_name(m)), remove_words(&shown_name(m), &v.name), Some(yes), cx));
+            continue;
+        }
         let mut r = row(gpui::ElementId::Name(format!("team-member-{}", m.id).into()), shown_name(m)).flush().last(i + 1 == n);
         if m.id == ME {
             r = r.after(meta("You", cx));
         }
-        let asking = can_remove(&v, m) && ask == Some(Ask::Remove(v.id.clone(), m.id.clone()));
-        let line: Vec<String> = match asking {
-            true => vec![remove_words(&shown_name(m), &v.name)],
-            false => [row_of(&m.id).map(super::metrics::runs_tokens_words), shared_words(m.agents)].into_iter().flatten().collect(),
-        };
+        let line: Vec<String> = [row_of(&m.id).map(super::metrics::runs_tokens_words), shared_words(m.agents)].into_iter().flatten().collect();
         if !line.is_empty() {
             r = r.sub(line.join(", "));
         }
@@ -856,10 +859,6 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
             });
         }
         r = match (can_remove(&v, m), &m.key) {
-            _ if asking => {
-                let (ws, id, key) = (ws.clone(), m.id.clone(), m.key.clone());
-                r.right(asked(&format!("team-remove-{}", m.id), "Remove", move |cx| do_remove(&ws, &id, key.as_deref(), cx)))
-            }
             // A friend in the shared chain: the role is a menu, Remove in it.
             (true, Some(_)) => r.right(role_el(&ws, m, window, cx)),
             // This store's own roster has no role change: the role in words, and Remove beside it.
@@ -1469,6 +1468,8 @@ mod tests {
         // Remove on a row is its own act: Cy stays in the list, not shown on their own. Control: Cy's row opens Cy.
         click(vcx, "team-remove-cy");
         assert!(vcx.debug_bounds("team-person").is_none(), "Remove opens no one");
+        // While Remove asks, the row is the ask; Cancel gives the row back.
+        click(vcx, "team-remove-cy-cancel");
         click(vcx, "team-member-cy");
         assert!(vcx.debug_bounds("team-person").is_some() && drawn(vcx).iter().any(|w| w == "No runs"), "control: Cy, with no runs");
         click(vcx, "team-person-back");
