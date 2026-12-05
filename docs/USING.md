@@ -75,6 +75,10 @@ computer or a friend's chat never runs with your full autonomy; it follows what 
 own question to you (which option to take, a plan waiting for your go-ahead, or a sign-in page it opened for you to sign
 in yourself) is a question, not a permission, and still waits for you.
 
+Under a finished turn, a quiet line says what the run did and whose it was: "your run", or "a friend's run" when a
+friend's prompt started it on your computer. A team workspace's limits name its highest permission and the agents
+allowed there; which tools an agent may use is that agent's own permission.
+
 ![An approval card asking to point two pages at the new domain, with Approve and Decline](images/approval.png#gh-light-mode-only)
 ![An approval card asking to point two pages at the new domain, with Approve and Decline](images/approval-dark.png#gh-dark-mode-only)
 

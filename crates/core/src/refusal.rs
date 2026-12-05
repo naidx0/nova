@@ -39,8 +39,8 @@ refusal_kinds! {
     /// p7: the workspace policy's `highest_mode` capped the run's mode, and the ask that cap forced
     /// went unanswered. `cap` is the ceiling it applied, `what` the call that did not run.
     PolicyCeiling { cap: Mode, what: String },
-    /// `name` (an agent, a plugin, a connector or a tool) is not on `list`'s allow list — the
-    /// workspace policy's, or a setup's tool list; `fix` says who can add it and where.
+    /// `name` (an agent, or a tool) is not on `list`'s allow list: the workspace policy's agents, or a
+    /// connector's stored grant; `fix` says who can add it and where.
     NotAllowed { what: &'static str, name: String, list: String, fix: String },
     /// A person answered the ask with no. `what` is the call that did not run.
     Declined { what: String },
@@ -88,29 +88,12 @@ impl Refusal {
     pub fn agent(agent: &str) -> Refusal {
         Self::policy("agent", agent)
     }
-    /// A plugin the workspace policy's `allowed_plugins` does not list.
-    pub fn plugin(plugin: &str) -> Refusal {
-        Self::policy("plugin", plugin)
-    }
-    /// A connector the workspace policy's `allowed_connectors` does not list.
-    pub fn connector(connector: &str) -> Refusal {
-        Self::policy("connector", connector)
-    }
     fn policy(what: &'static str, name: &str) -> Refusal {
         Refusal::NotAllowed {
             what,
             name: name.into(),
             list: "workspace policy".into(),
             fix: "A workspace admin can add it in the workspace's policy.".into(),
-        }
-    }
-    /// A tool outside the running setup's list; the fix names the list's own tools.
-    pub fn setup_tool(setup: &str, tool: &str, tools: &[String]) -> Refusal {
-        Refusal::NotAllowed {
-            what: "tool",
-            name: tool.into(),
-            list: format!("setup {}", short(setup, 32)),
-            fix: format!("Use one of its tools: {}.", short(&tools.join(", "), 64)),
         }
     }
     /// A connector's stored grant does not allow `tool`; the person can grant it.
@@ -148,7 +131,7 @@ impl Refusal {
                 cap: Mode::Ask,
                 what: "Bash: make deploy".into(),
             },
-            RefusalKind::NotAllowed => Refusal::connector("c-demo"),
+            RefusalKind::NotAllowed => Refusal::agent("codex"),
             RefusalKind::Declined => Refusal::declined("Bash: make deploy"),
             RefusalKind::TimedOut => Refusal::timed_out("Bash: make deploy"),
             RefusalKind::ModeForbids => Refusal::ModeForbids(Forbidden::ReadOnlyPilot),
@@ -285,26 +268,10 @@ mod tests {
 
     #[test]
     fn not_allowed_refusal_says_what_happened_and_what_to_do() {
-        for (r, names) in [
-            (
-                Refusal::agent("codex"),
-                vec!["agent codex", "did not run", "admin"],
-            ),
-            (
-                Refusal::plugin("p-slack"),
-                vec!["plugin p-slack", "did not run", "admin"],
-            ),
-            (
-                Refusal::connector("c-gmail"),
-                vec!["connector c-gmail", "did not run", "admin"],
-            ),
-            (
-                Refusal::setup_tool("reviewer", "Bash", &["Read".into(), "Write".into()]),
-                vec!["tool Bash", "did not run", "Read, Write"],
-            ),
-        ] {
-            told(&r.message(), &names);
-        }
+        told(
+            &Refusal::agent("codex").message(),
+            &["agent codex", "did not run", "admin"],
+        );
     }
 
     #[test]

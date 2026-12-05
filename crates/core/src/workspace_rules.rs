@@ -407,7 +407,6 @@ mod tests {
         let list = |n: &[&str]| Some(words(n));
         let one = WorkspacePolicy {
             allowed_agents: list(&["claude", "codex"]),
-            allowed_connectors: list(&["c-notes"]),
             ..Default::default()
         };
         let two = WorkspacePolicy {
@@ -418,12 +417,14 @@ mod tests {
         let both = WorkspacePolicy {
             highest_mode: Mode::Auto,
             allowed_agents: list(&["codex"]),
-            allowed_connectors: list(&["c-notes"]),
-            allowed_plugins: None,
         };
         assert_eq!(one.and(&two), both);
         assert_eq!(two.and(&one).highest_mode, Mode::Auto);
-        assert_eq!(two.and(&one).allowed_connectors, list(&["c-notes"]));
+        // Contract change: the connector list is gone, so a list on one side only is checked on the agents.
+        assert_eq!(
+            WorkspacePolicy::default().and(&one).allowed_agents,
+            list(&["claude", "codex"])
+        );
     }
 
     /// A known kind with an answer this build does not know (a newer build's word) asks: it never falls back to the mode.

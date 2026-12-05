@@ -159,20 +159,7 @@ pub fn computer_app(input: &Value) -> Option<String> {
     .map(str::to_lowercase)
 }
 
-const TEAMMATE_MEMORY: &str = "mcp__seq__teammate_memory";
 const TEAM: &str = "mcp__seq__team";
-
-/// The `seq` harness tools that hold the person's own data: memory, workspace and chats.
-fn is_seq_data_tool(tool: &str) -> bool {
-    matches!(
-        tool,
-        "mcp__seq__memory"
-            | "mcp__seq__memory_read"
-            | "mcp__seq__memory_write"
-            | "mcp__seq__workspace"
-            | "mcp__seq__chats"
-    )
-}
 
 /// An agent's own file-editing tool (Claude's, Codex's file change), whose call names the paths it writes ([`crate::asks::edit_paths`]).
 pub(crate) fn is_edit_tool(tool: &str) -> bool {
@@ -368,27 +355,24 @@ struct RunPolicy {
     ceiling: Option<Mode>,
 }
 
-/// What governs one run, as the hub enforces it: the workspace's, the folder's, the person's and the Pilot's limits
-/// folded into one record ([`ApprovalHub::effective_policy`]). The same limits give the same [`hash`](Self::hash) on
-/// every machine, whatever the run's id.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct EffectivePolicy {
-    pub mode: Mode,
-    /// Who can answer its questions: `attended`, `peer`, `device`, `unattended`, `held` or `declining`.
-    pub seat: &'static str,
-    pub ceiling: Option<Mode>,
-    pub read_only: bool,
-    /// The `ask_before` words, sorted.
-    pub ask_before: Vec<String>,
-    pub on_its_own: bool,
-    pub workspace: Option<WorkspacePolicy>,
-    /// Its setup and the tools that setup allows.
-    pub setup: Option<(String, Vec<String>)>,
+/// Whose run it was, which is all a receipt says of what governed it ([`ApprovalHub::whose_run`]): each agent runs on
+/// its own permissions, so the one difference left is a friend's prompt, whose every call the person is asked about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Whose {
+    /// The person's own: typed here, a routine of theirs, or their own paired computer's.
+    Yours,
+    /// A friend's prompt in a peer chat.
+    Friend,
 }
 
-impl EffectivePolicy {
-    pub fn hash(&self) -> String {
-        crate::proof::sha256_hex(&crate::json_to_vec(self).unwrap_or_default())
+impl Whose {
+    /// How the app says it.
+    pub fn words(self) -> &'static str {
+        match self {
+            Whose::Yours => "your run",
+            Whose::Friend => "a friend's run",
+        }
     }
 }
 
@@ -551,9 +535,8 @@ impl ApprovalHub {
         st.policy = Some(p);
     }
     /// Pin the workspace's admin `policy` to `run_id` ([`crate::workspace_policy`]): the run is capped
-    /// at its `highest_mode` like a setup's ceiling, its connector and plugin calls are checked
-    /// against the allow lists, and computer use under a policy still asks in every mode. A second policy narrows the
-    /// first ([`WorkspacePolicy::and`]): a run is held by every workspace pinned to it.
+    /// at its `highest_mode` like a setup's ceiling. A second policy narrows the first ([`WorkspacePolicy::and`]): a run
+    /// is held by every workspace pinned to it.
     pub fn set_run_workspace_policy(&self, run_id: &str, policy: &WorkspacePolicy) {
         {
             let mut states = self.states.lock().unwrap();
@@ -587,10 +570,6 @@ impl ApprovalHub {
             .unwrap()
             .get(run_id)
             .and_then(|st| st.ws_policy.clone())
-    }
-    /// What the run's workspace policy refuses this call for, else `None` (the reason names the policy).
-    pub fn workspace_tool_denial(&self, run_id: &str, tool: &str, input: &Value) -> Option<String> {
-        self.ws_policy(run_id)?.tool_denial(tool, input)
     }
     /// Mark `run_id` unattended: Ask semantics, "Always allow" rules ignored (fail closed, nobody can answer).
     pub fn set_run_unattended(&self, run_id: &str) {
@@ -724,29 +703,14 @@ impl ApprovalHub {
             .get(run_id)
             .is_some_and(|st| st.policy.is_some())
     }
-    /// The one record of everything that governs `run_id` now. `None` for a run the hub has no policy for.
-    pub fn effective_policy(&self, run_id: &str) -> Option<EffectivePolicy> {
-        let states = self.states.lock().unwrap();
-        let st = states.get(run_id)?;
-        let p = st.policy?;
-        let (read_only, mut ask_before) = st.pilot.clone().unwrap_or_default();
-        ask_before.sort();
-        Some(EffectivePolicy {
-            mode: p.mode,
-            seat: match p.seat {
-                Seat::Attended => "attended",
-                Seat::Peer => "peer",
-                Seat::Device(_) => "device",
-                Seat::Unattended => "unattended",
-                Seat::Held(_) => "held",
-                Seat::Declining => "declining",
-            },
-            ceiling: p.ceiling,
-            read_only,
-            ask_before,
-            on_its_own: st.on_its_own,
-            workspace: st.ws_policy.clone(),
-            setup: st.setup_tools.clone(),
+    /// Whose run `run_id` is, for its receipt: a friend's when a peer's prompt started it, else the person's own. `None`
+    /// for a run the hub never seated.
+    pub fn whose_run(&self, run_id: &str) -> Option<Whose> {
+        let seat = self.states.lock().unwrap().get(run_id)?.policy?.seat;
+        Some(if seat == Seat::Peer {
+            Whose::Friend
+        } else {
+            Whose::Yours
         })
     }
     /// A run another machine's prompt started: a peer's, or this person's own paired computer's
@@ -797,8 +761,8 @@ impl ApprovalHub {
         st.on_its_own |= on_its_own;
         // A plan turn's child reads too: the plan cannot build by delegating.
         st.plan |= plan;
-        // The workspace's lists bind what its lead starts: the ceiling came with the policy above,
-        // the connector, plugin and computer-use rules come with this.
+        // The workspace's policy binds what its lead starts: the ceiling came with the policy above, and a child keeps
+        // the record for its own refusals.
         if ws.is_some() {
             st.ws_policy = ws;
         }
@@ -1071,9 +1035,10 @@ impl ApprovalHub {
             None
         }
     }
-    /// The run runs as setup `setup` (a profile or teammate), whose `tools` are the only ones it may call. `None` or an
-    /// empty list: no limit of its own, and an inherited list stays. A list over an inherited one keeps only the tools in
-    /// both. Dropped by `detach`.
+    /// The run runs as setup `setup` (a profile or teammate), whose `tools` its CLI is told at spawn
+    /// ([`run_setup_tools`](Self::run_setup_tools)): the agent's own permission, which the hub does not check again. `None`
+    /// or an empty list: no limit of its own, and an inherited list stays. A list over an inherited one keeps only the
+    /// tools in both. Dropped by `detach`.
     pub fn set_run_setup_tools(&self, run_id: &str, setup: &str, tools: Option<Vec<String>>) {
         let mut states = self.states.lock().unwrap();
         let Some(new) = tools.filter(|t| !t.is_empty()) else {
@@ -1119,29 +1084,6 @@ impl ApprovalHub {
         self.setup_tools_enforced
             .store(on, std::sync::atomic::Ordering::Relaxed);
     }
-    /// What the agent is told when `tool` is not in the running setup's list, else `None`. Checked before any rule or mode,
-    /// so a deny beats an allow (deny > ask > allow); a tool in the list still goes through the normal approval.
-    pub fn setup_tool_denial(&self, run_id: &str, tool: &str) -> Option<String> {
-        if !self
-            .setup_tools_enforced
-            .load(std::sync::atomic::Ordering::Relaxed)
-            || tool == REQUEST_TOOLS
-        {
-            return None;
-        }
-        let states = self.states.lock().unwrap();
-        let (setup, tools) = states.get(run_id)?.setup_tools.as_ref()?;
-        if tools.iter().any(|t| t.trim().eq_ignore_ascii_case(tool)) {
-            return None;
-        }
-        // The Pilot's own harness tools are no chip a setup ticks: a list of chips never refuses them (the mode still
-        // judges each call), and only the allows-nothing list does.
-        let nothing = tools.iter().all(|t| t == NO_TOOL);
-        if !nothing && (is_seq_data_tool(tool) || tool == TEAM || tool == TEAMMATE_MEMORY) {
-            return None;
-        }
-        Some(Refusal::setup_tool(setup, tool, tools).message())
-    }
     /// [`request_why`](Self::request_why); kept for callers that named it before it carried the
     /// refusal text itself.
     pub async fn request_why_text(
@@ -1186,10 +1128,6 @@ impl ApprovalHub {
     /// two tools is refused, and so is computer use for a run nobody can answer (an automation, a peer's prompt).
     pub async fn request_tools(&self, run_id: &str, tool: &str) -> Decision {
         if !matches!(tool, "browser" | "computer") {
-            return Decision::Deny;
-        }
-        // `request_tools` itself is exempt from the list, so the two tools it switches on are checked by name here.
-        if self.setup_tool_denial(run_id, tool).is_some() {
             return Decision::Deny;
         }
         if self.run_tool_on(run_id, tool) {
@@ -1958,16 +1896,16 @@ mod tests {
         hub.inherit_run("r", "kid");
         hub.set_mode(Mode::Skip);
         assert_eq!(hub.run_mode("kid"), Mode::Ask);
-        assert!(
-            hub.setup_tool_denial("kid", "Bash").is_some(),
+        // Contract change: the hub no longer refuses a call outside the list; the child's CLI is told the same list.
+        assert_eq!(
+            hub.run_setup_tools("kid"),
+            Some(vec!["Read".to_string()]),
             "the child keeps the list"
         );
-        assert!(hub.setup_tool_denial("kid", "Read").is_none());
     }
-    /// A setup list that leaves out `browser` or `computer` also stops the agent asking to switch them on, and the
-    /// setup's tools reach the spawn.
-    #[tokio::test]
-    async fn request_tools_honours_the_setup_list() {
+    /// The setup's tools reach the spawn, where the CLI holds the agent to them.
+    #[test]
+    fn the_setup_list_reaches_the_spawn() {
         let (hub, _rx) = ApprovalHub::new(Mode::Skip);
         hub.set_run_mode("r", Mode::Skip);
         assert_eq!(hub.run_setup_tools("r"), None);
@@ -1975,53 +1913,6 @@ mod tests {
         assert_eq!(
             hub.run_setup_tools("r"),
             Some(vec!["Read".to_string(), "browser".to_string()])
-        );
-        assert_eq!(hub.request_tools("r", "computer").await, Decision::Deny);
-        assert!(!hub.run_tool_on("r", "computer"));
-        assert_eq!(hub.request_tools("r", "browser").await, Decision::Allow);
-        assert!(hub.run_tool_on("r", "browser"));
-        hub.set_run_setup_tools("r", "Reviewer", Some(vec!["Read".into()]));
-        assert_eq!(hub.request_tools("r", "browser").await, Decision::Deny);
-    }
-    /// A Pilot's own harness tools (its memory, the workspace's chats, its team) are not a capability chip: a setup list
-    /// made of chips (Files, Terminal) never refuses them, while the mode still judges them. The "allows nothing"
-    /// sentinel still refuses everything (a plain hello was once refused with "The setup h does not allow the tool
-    /// mcp__seq__workspace").
-    #[test]
-    fn a_setup_list_never_refuses_the_pilots_own_harness_tools() {
-        let (hub, _rx) = ApprovalHub::new(Mode::Skip);
-        let files: Vec<String> = ["Read", "Grep", "Edit", "Write"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        hub.set_run_setup_tools("r", "h", Some(files));
-        for own in [
-            "mcp__seq__workspace",
-            "mcp__seq__chats",
-            "mcp__seq__memory",
-            "mcp__seq__memory_read",
-            "mcp__seq__memory_write",
-            TEAM,
-            TEAMMATE_MEMORY,
-        ] {
-            assert!(
-                hub.setup_tool_denial("r", own).is_none(),
-                "{own} is the Pilot's own"
-            );
-        }
-        assert!(
-            hub.setup_tool_denial("r", "Bash").is_some(),
-            "a chip it lacks is still refused"
-        );
-        assert!(
-            hub.setup_tool_denial("r", "mcp__seq__browser").is_some(),
-            "browser is a chip, not the Pilot's own"
-        );
-        hub.set_run_setup_tools("none", "Nothing", Some(vec![NO_TOOL.to_string()]));
-        assert!(
-            hub.setup_tool_denial("none", "mcp__seq__workspace")
-                .is_some(),
-            "the allows-nothing list allows nothing"
         );
     }
     /// A second setup list narrows the first: a child of a restricted lead never ends with a wider list, and a setup with
@@ -2033,30 +1924,26 @@ mod tests {
         // The lead is a registered run: a child of one with no policy gets none.
         hub.set_run_mode("lead", Mode::Ask);
         hub.set_run_setup_tools("lead", "Lead", list(&["Read"]));
+        // Contract change: the hub no longer refuses by the list, so each case reads the list the CLI is told.
         hub.inherit_run("lead", "none");
         hub.set_run_setup_tools("none", "Kid", None);
-        assert!(hub.setup_tool_denial("none", "Bash").is_some());
-        assert!(hub.setup_tool_denial("none", "Read").is_none());
+        assert_eq!(hub.run_setup_tools("none"), list(&["Read"]));
         hub.inherit_run("lead", "wider");
         hub.set_run_setup_tools("wider", "Kid", list(&["Read", "Bash"]));
-        assert!(hub.setup_tool_denial("wider", "Bash").is_some());
-        assert!(hub.setup_tool_denial("wider", "read").is_none());
+        assert_eq!(hub.run_setup_tools("wider"), list(&["Read"]));
         hub.set_run_setup_tools("two", "Lead", list(&["Read", "Bash"]));
         hub.set_run_setup_tools("two", "Kid", list(&["bash", "Grep"]));
-        assert!(hub.setup_tool_denial("two", "Bash").is_none());
-        assert!(hub.setup_tool_denial("two", "Read").is_some());
-        assert!(hub.setup_tool_denial("two", "Grep").is_some());
+        assert_eq!(hub.run_setup_tools("two"), list(&["bash"]));
         hub.set_run_setup_tools("apart", "Lead", list(&["Read"]));
         hub.set_run_setup_tools("apart", "Kid", list(&["Bash"]));
-        assert!(hub.setup_tool_denial("apart", "Read").is_some());
-        assert!(hub.setup_tool_denial("apart", "Bash").is_some());
-        assert!(
-            hub.run_setup_tools("apart").is_some_and(|t| !t.is_empty()),
+        assert_eq!(
+            hub.run_setup_tools("apart"),
+            list(&[NO_TOOL]),
             "an empty result must not read as no limit"
         );
         // No list on either side: no limit.
         hub.set_run_setup_tools("free", "Anyone", None);
-        assert!(hub.setup_tool_denial("free", "Bash").is_none());
+        assert_eq!(hub.run_setup_tools("free"), None);
     }
     /// A setup ceiling is the lower of every one set, and every way of marking a run keeps it.
     #[test]
@@ -3533,48 +3420,26 @@ mod tests {
         assert!(!asks_first(&hub, &mut asks, "connector", &send).await);
     }
 
-    /// Slice 8: one record of what governs a run. The same limits give the same hash whatever the run's id and the
-    /// order its words came in; every limit that changes changes it; a run the hub has no policy for has none.
+    /// A receipt says whose run it was: a friend's prompt is a friend's run; the person's own, their paired computer's
+    /// and an unattended run are theirs; a run the hub never seated has no answer.
     #[test]
-    fn a_runs_effective_policy_folds_every_limit_and_its_hash_follows_them() {
+    fn whose_run_names_a_friends_prompt_and_nothing_else() {
         let (hub, _asks) = ApprovalHub::new(Mode::Ask);
-        assert_eq!(hub.effective_policy("nobody"), None);
-        let words = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        for run in ["a", "b"] {
-            hub.set_run_mode(run, Mode::Auto);
+        assert_eq!(hub.whose_run("nobody"), None);
+        hub.set_run_mode("mine", Mode::Auto);
+        hub.set_run_unattended("routine");
+        hub.set_run_device("paired", Mode::Ask, 1_000, Some("laptop"));
+        hub.set_run_peer("friend", Mode::Ask);
+        for run in ["mine", "routine", "paired"] {
+            assert_eq!(hub.whose_run(run), Some(Whose::Yours), "{run}");
         }
-        hub.set_run_pilot("a", false, &words(&["spend", "delete"]));
-        hub.set_run_pilot("b", false, &words(&["delete", "spend"]));
-        let hash = |run: &str| hub.effective_policy(run).unwrap().hash();
-        assert_eq!(hash("a"), hash("b"));
-        let ws = WorkspacePolicy {
-            allowed_connectors: Some(words(&["c-github"])),
-            ..WorkspacePolicy::default()
-        };
-        let changes: [&dyn Fn(); 8] = [
-            &|| hub.set_run_mode("a", Mode::Ask),
-            &|| hub.set_run_ceiling("a", Mode::Ask),
-            &|| hub.set_run_pilot("a", false, &words(&["publish"])),
-            &|| hub.set_run_pilot("a", true, &[]),
-            &|| hub.set_run_on_its_own("a"),
-            &|| hub.set_run_workspace_policy("a", &ws),
-            &|| hub.set_run_setup_tools("a", "Reviewer", Some(words(&["Read"]))),
-            &|| hub.set_run_peer("a", Mode::Ask),
-        ];
-        let mut seen = vec![hash("a")];
-        for (i, change) in changes.iter().enumerate() {
-            change();
-            let h = hash("a");
-            assert!(!seen.contains(&h), "change {i} left the hash as it was");
-            seen.push(h);
-        }
-        let p = hub.effective_policy("a").unwrap();
-        assert_eq!((p.seat, p.read_only, p.on_its_own), ("peer", true, true));
-        assert_eq!(p.ask_before, words(&["delete", "publish", "spend"]));
+        assert_eq!(hub.whose_run("friend"), Some(Whose::Friend));
         assert_eq!(
-            (p.ceiling, p.workspace),
-            (Some(Mode::Ask), Some(ws.clone()))
+            (Whose::Yours.words(), Whose::Friend.words()),
+            ("your run", "a friend's run")
         );
-        assert_eq!(hash("b"), seen[0], "another run's limits did not move");
+        // A friend's run hands that down: what it delegates is the friend's too.
+        hub.inherit_run("friend", "kid");
+        assert_eq!(hub.whose_run("kid"), Some(Whose::Friend));
     }
 }

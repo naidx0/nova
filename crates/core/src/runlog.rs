@@ -33,7 +33,8 @@ pub enum Kind {
     Claim,
     Evidence,
     Verdict,
-    /// What governs the turn (`id` the hash of its [`crate::approval::EffectivePolicy`], `text` the record).
+    /// Whose turn it is (`text` `{"whose":"yours"}` or `{"whose":"friend"}`, [`crate::approval::Whose`]). A log from
+    /// before keeps the whole policy here (`id` its hash, `text` the record with its `seat`).
     Policy,
     /// This computer sent a connector's call (`id` the stored row, `tool` its server and the tool): written only where
     /// the call is sent ([`dispatch_record`]), never made from an event, so nothing streamed, synced or printed is one.
@@ -654,11 +655,25 @@ pub fn evidence_record(provider: &str, payload: &EvidencePayload) -> Record {
     rec
 }
 
-pub fn policy_record(provider: &str, policy: &crate::approval::EffectivePolicy) -> Record {
+pub fn policy_record(provider: &str, whose: crate::approval::Whose) -> Record {
     let mut rec = Record::blank(Kind::Policy, provider);
-    rec.id = policy.hash();
-    rec.text = crate::json_to_string(policy).expect("a policy serializes");
+    rec.text =
+        crate::json_to_string(&serde_json::json!({ "whose": whose })).expect("a name serializes");
     rec
+}
+
+/// Whose turn a `policy` record names: its `whose`, or in a log from before, a `peer` seat is a friend's and any other
+/// seat the person's own. `None` for a record that names neither.
+pub fn policy_whose(rec: &Record) -> Option<crate::approval::Whose> {
+    use crate::approval::Whose;
+    let v: serde_json::Value = crate::json_from_str(&rec.text).ok()?;
+    if let Some(w) = v.get("whose") {
+        return serde_json::from_value(w.clone()).ok();
+    }
+    Some(match v.get("seat")?.as_str()? {
+        "peer" => Whose::Friend,
+        _ => Whose::Yours,
+    })
 }
 
 pub fn verdict_record(provider: &str, payload: &VerdictPayload) -> Record {

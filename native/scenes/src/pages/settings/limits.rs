@@ -1,7 +1,7 @@
 //! A workspace's limits, on its page in Settings, Workspaces: the highest permission any run in it may reach and
-//! which agents and tools may run there (the core's `WorkspacePolicy`, which every run of the workspace is capped by).
-//! The people who manage the workspace set them; everyone else in it reads them. A plugin's tools arrive through its
-//! connector, so Tools allowed covers them; the record's own plugin list is kept as it was stored.
+//! which agents may run there (the core's `WorkspacePolicy`, which every run of the workspace is capped by). The
+//! people who manage the workspace set them; everyone else in it reads them. Tools are each agent's own permission,
+//! so there is no list of them here.
 
 use gpui::{div, App, Div, ElementId, Global, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window};
 use nova_data::sequence_core::approval::Mode;
@@ -24,58 +24,47 @@ use crate::pages::foundations::composer::permissions_hint;
 pub const TITLE: &str = "Limits";
 pub const MODE: &str = "Highest permission";
 pub const AGENTS: &str = "Agents allowed";
-pub const TOOLS: &str = "Tools allowed";
 /// The permissions, least first, in the words the chat box and a Pilot's settings use.
 pub const MODES: [Mode; 4] = [Mode::Ask, Mode::Edits, Mode::Auto, Mode::Skip];
 const MENU_W: f32 = 240.;
 
-/// Which of the record's two lists a control edits.
+/// Which of the record's lists a control edits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Agents,
-    Tools,
 }
 
 impl Kind {
     fn slug(self) -> &'static str {
         match self {
             Kind::Agents => "agents",
-            Kind::Tools => "tools",
         }
     }
     /// The menu's first row and the control's word when nothing is restricted.
     pub fn any(self) -> &'static str {
         match self {
             Kind::Agents => "Any agent",
-            Kind::Tools => "Any tool",
         }
     }
     fn plural(self) -> &'static str {
         match self {
             Kind::Agents => "agents",
-            Kind::Tools => "tools",
         }
     }
     fn list(self, p: &WorkspacePolicy) -> &Option<Vec<String>> {
         match self {
             Kind::Agents => &p.allowed_agents,
-            Kind::Tools => &p.allowed_connectors,
         }
     }
     fn set(self, p: &mut WorkspacePolicy, list: Option<Vec<String>>) {
         match self {
             Kind::Agents => p.allowed_agents = list,
-            Kind::Tools => p.allowed_connectors = list,
         }
     }
-    /// Everything of this kind the person has, by (id, name): the agents on this computer, or their tools.
+    /// Everything of this kind the person has, by (id, name): the agents on this computer.
     fn all(self, cx: &mut App) -> Vec<(String, SharedString)> {
         match self {
             Kind::Agents => super::pilots::agents(cx),
-            Kind::Tools => match ui(cx).real.as_ref() {
-                Some(r) => r.lists.tools.iter().map(|c| (c.id.clone(), c.name.clone())).collect(),
-                None => super::data::WORKSPACE_TOOLS.iter().map(|(k, n, _)| (k.trim_start_matches("tool.").to_string(), SharedString::from(*n))).collect(),
-            },
         }
     }
 }
@@ -239,19 +228,17 @@ pub fn limits_section(ws: &SharedString, name: &SharedString, window: &mut Windo
     } else {
         mode.right(meta(mode_word, cx).debug_selector(|| "ws-limit-mode-read".into()))
     };
-    let mut card = open_section(TITLE, who, cx).debug_selector(|| "ws-limits".into()).child(mode);
-    for (i, (kind, title)) in [(Kind::Agents, AGENTS), (Kind::Tools, TOOLS)].into_iter().enumerate() {
-        let list = kind.list(&l.policy).clone();
-        let r = row(ElementId::Name(format!("ws-limit-{}", kind.slug()).into()), title).flush().role(Role::BODY).last(i == 1);
-        card = card.child(if l.can_set {
-            r.right(pick(ws, kind, &list, window, cx))
-        } else {
-            let all = kind.all(cx);
-            let slug = kind.slug();
-            r.right(meta(words(kind, &list, &all), cx).debug_selector(move || format!("ws-limit-{slug}-read")))
-        });
-    }
-    card
+    let card = open_section(TITLE, who, cx).debug_selector(|| "ws-limits".into()).child(mode);
+    let kind = Kind::Agents;
+    let list = kind.list(&l.policy).clone();
+    let r = row(ElementId::Name(format!("ws-limit-{}", kind.slug()).into()), AGENTS).flush().role(Role::BODY).last(true);
+    card.child(if l.can_set {
+        r.right(pick(ws, kind, &list, window, cx))
+    } else {
+        let all = kind.all(cx);
+        let slug = kind.slug();
+        r.right(meta(words(kind, &list, &all), cx).debug_selector(move || format!("ws-limit-{slug}-read")))
+    })
 }
 
 #[cfg(test)]
@@ -280,12 +267,11 @@ mod tests {
     fn the_control_says_any_none_the_names_or_their_number() {
         let all: Vec<(String, SharedString)> = vec![("claude".into(), "Claude Code".into()), ("codex".into(), "Codex".into()), ("gemini".into(), "Gemini CLI".into())];
         assert_eq!(words(Kind::Agents, &None, &all), "Any agent");
-        assert_eq!(words(Kind::Tools, &None, &all), "Any tool");
         assert_eq!(words(Kind::Agents, &Some(vec![]), &all), "None");
         assert_eq!(words(Kind::Agents, &Some(ids(&["codex"])), &all), "Codex");
         assert_eq!(words(Kind::Agents, &Some(ids(&["claude", "grok"])), &all), "Claude Code, grok");
         assert_eq!(words(Kind::Agents, &Some(ids(&["claude", "codex", "gemini"])), &all), "3 agents");
-        assert_eq!(words(Kind::Tools, &Some(ids(&["a", "b", "c", "d"])), &all), "4 tools");
+        assert_eq!(words(Kind::Agents, &Some(ids(&["a", "b", "c", "d"])), &all), "4 agents");
     }
 
     /// The menu lists what the person has, ticked while allowed, and keeps a stored name this computer lacks.
@@ -329,9 +315,11 @@ mod tests {
         assert!(vcx.debug_bounds("ws-limits-who").is_none(), "a manager is not told who sets them");
         // No grey line under Highest permission: it was too much. The row is its title.
         assert!(vcx.debug_bounds("ws-limit-mode-title").is_some() && vcx.debug_bounds("ws-limit-mode-detail").is_none(), "no second line under Highest permission");
-        for sel in ["ws-limit-mode-pick", "ws-limit-agents-pick", "ws-limit-tools-pick"] {
+        for sel in ["ws-limit-mode-pick", "ws-limit-agents-pick"] {
             assert!(vcx.debug_bounds(sel).is_some(), "{sel} is a control");
         }
+        // Tools are each agent's own permission: the workspace has no list of them.
+        assert!(vcx.debug_bounds("ws-limit-tools-pick").is_none() && vcx.debug_bounds("ws-limit-tools-title").is_none(), "no Tools allowed row");
         // The highest permission.
         vcx.update(|w, cx| set_mode(&ws, "Ask first", w, cx));
         assert_eq!(api.workspace_policy_get(ws.clone(), ME.into()).unwrap().unwrap().highest_mode, Mode::Ask);
@@ -358,10 +346,6 @@ mod tests {
         assert!(api.workspace_policy_get(ws.clone(), ME.into()).unwrap().unwrap().agent_denial("codex").is_none(), "a second switch allows it again");
         vcx.update(|w, cx| toggle(&ws, Kind::Agents, None, w, cx));
         assert_eq!(api.workspace_policy_get(ws.clone(), ME.into()).unwrap().unwrap().allowed_agents, None, "Any lifts the list");
-        vcx.update(|w, cx| toggle(&ws, Kind::Tools, Some("github"), w, cx));
-        let p = api.workspace_policy_get(ws.clone(), ME.into()).unwrap().unwrap();
-        assert!(p.allowed_connectors.is_some() && p.allowed_agents.is_none(), "the tools list is its own: {p:?}");
-        assert!(p.connector_denial("github", None).is_some(), "a tool taken off is refused");
     }
 
     /// Someone in the workspace who does not manage it reads the limits as text, with who sets them, and a write of
@@ -380,10 +364,11 @@ mod tests {
         };
         let vcx = open(cx, &ws);
         assert!(vcx.debug_bounds("ws-limits-who").is_some(), "the section says who sets the limits");
-        for sel in ["ws-limit-mode-read", "ws-limit-agents-read", "ws-limit-tools-read"] {
+        for sel in ["ws-limit-mode-read", "ws-limit-agents-read"] {
             assert!(vcx.debug_bounds(sel).is_some(), "{sel} is plain text");
         }
-        for sel in ["ws-limit-mode-pick", "ws-limit-agents-pick", "ws-limit-tools-pick"] {
+        assert!(vcx.debug_bounds("ws-limit-tools-read").is_none(), "no Tools allowed row");
+        for sel in ["ws-limit-mode-pick", "ws-limit-agents-pick"] {
             assert!(vcx.debug_bounds(sel).is_none(), "{sel}: no control for a member");
         }
         let l = vcx.update(|_, cx| read(&ws, cx));

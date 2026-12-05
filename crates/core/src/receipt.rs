@@ -29,10 +29,10 @@ pub struct Receipt {
     /// member id, ticket t6); the person's own prompt, or a log from before askers were kept, shows `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asked_by: Option<String>,
-    /// The hash of each policy that governed the run (`Kind::Policy`), in order, each once: one unless it changed.
-    /// A run logged before policies were kept shows none.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub policies: Vec<String>,
+    /// Whose run it was, by its latest `Kind::Policy` record: the person's own or a friend's. A run logged before
+    /// policies were kept shows `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whose: Option<crate::approval::Whose>,
 }
 
 /// Connector calls by the scope they needed, in `Scope` order.
@@ -77,8 +77,10 @@ pub fn from_run(records: &[Record], rows: &[Connector]) -> Receipt {
             Kind::Answer if rec.text == "deny" => receipt.denied += 1,
             Kind::Answer => receipt.allowed += 1,
             Kind::ProviderSwitch => receipt.provider_switches += 1,
-            Kind::Policy if !receipt.policies.contains(&rec.id) => {
-                receipt.policies.push(rec.id.clone());
+            Kind::Policy => {
+                if let Some(w) = crate::runlog::policy_whose(rec) {
+                    receipt.whose = Some(w);
+                }
             }
             Kind::User if rec.from.is_some() => {
                 receipt.asked_by = rec.from.clone();
@@ -271,31 +273,45 @@ mod tests {
         );
     }
 
-    /// Slice 8: the receipt names each policy that governed the run, in order and once; a log with none has none,
-    /// and the field is then left out of the bytes.
+    /// The receipt says whose run it was, by the latest turn's record: your run or a friend's. A log from before keeps
+    /// the whole policy with its seat and still reads; a log with no record has no answer, and the field is then left
+    /// out of the bytes.
+    /// Contract change: it named each policy's hash; with each agent on its own permissions only whose run it was is left.
     #[test]
-    fn the_receipt_names_each_policy_that_governed_the_run_once() {
+    fn the_receipt_says_whose_run_it_was() {
+        use crate::approval::Whose;
         let (hub, _asks) = crate::approval::ApprovalHub::new(crate::approval::Mode::Ask);
-        let at = |mode| {
-            hub.set_run_mode("r", mode);
-            runlog::policy_record("claude", &hub.effective_policy("r").unwrap())
-        };
-        use crate::approval::Mode::{Ask, Auto};
-        let (ask, auto, again) = (at(Ask), at(Auto), at(Ask));
+        hub.set_run_mode("mine", crate::approval::Mode::Auto);
+        hub.set_run_peer("theirs", crate::approval::Mode::Ask);
+        let at = |run: &str| runlog::policy_record("claude", hub.whose_run(run).unwrap());
+        let (mine, theirs) = (at("mine"), at("theirs"));
+        assert_eq!(mine.kind, Kind::Policy);
+        assert_eq!(mine.text, r#"{"whose":"yours"}"#);
+        let r = from_records(&[mine.clone(), call("claude", "Read", "a.rs")]);
+        assert_eq!(r.whose, Some(Whose::Yours));
         assert_eq!(
-            (ask.kind, ask.id.len(), &ask.id),
-            (Kind::Policy, 64, &again.id)
+            from_records(&[mine.clone(), theirs]).whose,
+            Some(Whose::Friend),
+            "the latest turn's"
         );
-        assert!(ask.text.contains(r#""mode":"ask""#), "{}", ask.text);
-        let r = from_records(&[
-            ask.clone(),
-            call("claude", "Read", "a.rs"),
-            auto.clone(),
-            again,
-        ]);
-        assert_eq!(r.policies, vec![ask.id, auto.id]);
+        let old = |seat: &str| {
+            let mut rec = mine.clone();
+            rec.id = "a".repeat(64);
+            rec.text = format!(
+                r#"{{"mode":"ask","seat":"{seat}","ceiling":null,"read_only":false,"ask_before":[],"on_its_own":false,"workspace":{{"highest_mode":"ask","allowed_connectors":["c-github"]}},"setup":null}}"#
+            );
+            rec
+        };
+        assert_eq!(from_records(&[old("peer")]).whose, Some(Whose::Friend));
+        assert_eq!(from_records(&[old("attended")]).whose, Some(Whose::Yours));
+        assert_eq!(from_records(&[old("device")]).whose, Some(Whose::Yours));
         let none = crate::json_to_string(&from_records(&[call("claude", "Read", "a.rs")])).unwrap();
-        assert!(!none.contains("policies"), "{none}");
+        assert!(!none.contains("whose"), "{none}");
+        let said = crate::json_to_string(&r).unwrap();
+        assert!(said.contains(r#""whose":"yours""#), "{said}");
+        // A receipt stored with the old hashes still reads.
+        let kept: Receipt = crate::json_from_str(r#"{"tool_calls":{},"scopes":{"read":0,"draft":0,"write":0,"send":0},"asks":0,"allowed":0,"denied":0,"provider_switches":0,"files_written":[],"policies":["ab"]}"#).unwrap();
+        assert_eq!(kept, Receipt::default());
     }
 
     #[test]
