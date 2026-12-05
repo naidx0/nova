@@ -9,7 +9,7 @@ Goals, in order: low latency, small footprint, robust context handling, memory s
 Every crate, module, UI file and script has a one-line purpose in `docs/CODEMAP.md`, and `scripts/codemap.test.mjs` fails when one is missing there. This section is the shape; the codemap is the index.
 
 ```
-Cargo.toml              workspace (release: opt-level s, LTO, strip, panic=abort)
+Cargo.toml              workspace (release: opt-level z, LTO, strip, panic=abort; the app in native/ unwinds)
 crates/core             sequence-core: pure Rust library, no app-shell dependency, about 50 modules
   event.rs              event protocol + adapters for Claude stream-json and Codex JSON
   runner.rs             spawns a CLI, streams stdout lines as typed events, stop = process-group kill

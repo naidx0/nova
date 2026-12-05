@@ -70,6 +70,7 @@ pub mod sheets;
 pub mod sidebar;
 pub mod slides;
 pub mod subscription;
+pub mod supervise;
 pub mod team;
 pub mod teammates;
 pub mod teamrelay;

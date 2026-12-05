@@ -21,6 +21,7 @@ pub mod context;
 pub mod context_handoff;
 pub mod control;
 pub mod corpus;
+pub mod crash;
 pub mod denied;
 pub mod detect;
 pub mod diffstat;

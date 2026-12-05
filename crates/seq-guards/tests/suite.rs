@@ -64,6 +64,8 @@ mod raw_layers;
 mod raw_shadows;
 #[path = "raw_type.rs"]
 mod raw_type;
+#[path = "release_panic.rs"]
+mod release_panic;
 #[path = "row_parts.rs"]
 mod row_parts;
 #[path = "sample_only_draws.rs"]

@@ -3,8 +3,8 @@
 //! automation runs and worktree calls built on it. Moved from the Tauri shell's lib.rs unchanged but for the shell
 //! bits: events go to the Api's `Events`, the provider-switch notice to `Events::provider_switched`.
 use crate::{
-    context_handoff, control, dm, e, live, project_key, routines, savelog, settlement, teammates,
-    Api, R,
+    context_handoff, control, dm, e, live, project_key, routines, savelog, settlement, supervise,
+    teammates, Api, R,
 };
 use seq_clis::detect;
 use sequence_core::approval::Mode;
@@ -686,7 +686,21 @@ pub async fn finalize_open_failure(
     reason: &str,
     emit: &Emit,
 ) -> (String, settlement::SettlementNotice) {
-    let mut failure = start_failure(agent, reason);
+    let failure = start_failure(agent, reason);
+    finalize_failure(store, thread_id, run_id, agent, project, failure, emit).await
+}
+
+/// A run that ended without finishing: `failure` and an exit stored and shown, the thread failed and settled. What could
+/// not be saved is added to the line returned.
+pub(crate) async fn finalize_failure(
+    store: Arc<Mutex<Store>>,
+    thread_id: i64,
+    run_id: &str,
+    agent: &str,
+    project: Option<String>,
+    mut failure: String,
+    emit: &Emit,
+) -> (String, settlement::SettlementNotice) {
     let day = format!(
         "d{}",
         std::time::SystemTime::now()
@@ -1554,7 +1568,19 @@ pub async fn start_turn_inner(
             // Peer turns do not own the remote project's filesystem. Their claims can be
             // summarized, but local settle commands must never run against this machine's root.
             let runs = app.runs.clone();
-            crate::rt::spawn(async move {
+            let end = supervise::End::new(on_end);
+            let scope = supervise::RunScope {
+                store: app.store.clone(),
+                runs: app.runs.clone(),
+                live: Some(lv.clone()),
+                run_id: run_id.clone(),
+                thread_id,
+                agent: agent.clone(),
+                project: settlement_project.clone(),
+                emit: emit.clone(),
+                end: end.clone(),
+            };
+            supervise::run(scope, async move {
                 let run_guard = run_guard;
                 let id = run_id.clone();
                 let (reply, outcome, parked) = lv2
@@ -1563,8 +1589,13 @@ pub async fn start_turn_inner(
                     )
                     .await;
                 // Every event the run sent is stored before the thread's status is settled (the pump ends when the run's
-                // channel closes), so a late `Exit { code: 0 }` cannot turn a failed run back into a done one.
-                let pump_result = pumped.await.unwrap_or_else(|e| Err(e.to_string()));
+                // channel closes), so a late `Exit { code: 0 }` cannot turn a failed run back into a done one. A pump
+                // that panicked ends this run as a crash.
+                let pump_result = match pumped.await {
+                    Ok(result) => result,
+                    Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
+                    Err(e) => Err(e.to_string()),
+                };
                 // The agent failover last moved this chat turn to, from the run's stored rows: it finished the turn.
                 let moved = started_on.as_ref().and_then(|_| {
                     lv2.store
@@ -1636,9 +1667,7 @@ pub async fn start_turn_inner(
                 // `thread://settlement`, with the reply's App line as `app_url` when it has one.
                 lv2.settle_turn(thread_id, &id, settlement_project, &final_outcome, &reply)
                     .await;
-                if let Some(end) = on_end {
-                    end(Some(final_outcome));
-                }
+                end.call(Some(final_outcome));
             });
             return Ok(());
         }
@@ -1710,7 +1739,19 @@ pub async fn start_turn_inner(
     }
     let store = app.store.clone();
     let runs = app.runs.clone();
-    crate::rt::spawn(async move {
+    let end = supervise::End::new(on_end);
+    let scope = supervise::RunScope {
+        store: app.store.clone(),
+        runs: app.runs.clone(),
+        live: None,
+        run_id: run_id.clone(),
+        thread_id,
+        agent: agent.clone(),
+        project: settlement_project,
+        emit: emit.clone(),
+        end: end.clone(),
+    };
+    supervise::run(scope, async move {
         let day = format!(
             "d{}",
             std::time::SystemTime::now()
@@ -1740,9 +1781,7 @@ pub async fn start_turn_inner(
         }
         drop((active, slot));
         runs.finish(&run_id);
-        if let Some(end) = on_end {
-            end(None);
-        }
+        end.call(None);
     });
     Ok(())
 }

@@ -74,6 +74,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/context_handoff.rs` | context handoff: a send on another agent or account hands it the turns it has not seen, the ledger and the record rows |
 | `crates/core/src/control.rs` | control plane storage: security caps, automations, research launches, gates and their runs |
 | `crates/core/src/corpus/` | the company corpus: source/doc/chunk tables, FTS5 and vector search under ACL readers, grant table, folder/vtt/slack_export/connector adapters, cited budgeted search |
+| `crates/core/src/crash.rs` | where a crash is written (the profile's own crash folder in a throwaway profile) and the one line a run that crashed ends with |
 | `crates/core/src/denied.rs` | a CLI's denied calls (Claude Code `permission_denials`) as one plain card each: what, why, and the Settings page that allows it |
 | `crates/core/src/detect.rs` | finds agent CLIs on PATH |
 | `crates/core/src/diffstat.rs` | what a ticket's branch changed: `git diff --numstat <base>...<branch>`, read-only, 5 s limit, "Branch not found" as an answer |
@@ -371,6 +372,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-shell/src/sidebar.rs` | the Api over the sidebar layout: read it, set it, pin and unpin a row; sends settings://changed |
 | `crates/seq-shell/src/slides.rs` | shared slides: a PDF shared in a chat as a read-only deck, its comments pinned to spots on its pages |
 | `crates/seq-shell/src/subscription.rs` | Plugins' subscription connectors: detect via the CLI's own `mcp list` (claude.ai-hosted) plus the Codex/Cursor config scan, connect into the connectors store, headless-CLI import into the company corpus |
+| `crates/seq-shell/src/supervise.rs` | the boundary around one run's task: a panic ends that run with one line, the thread failed and settled, and the app goes on |
 | `crates/seq-shell/src/team.rs` | project members, shared AI teammates, group chats with teammates, session location commands |
 | `crates/seq-shell/src/teammates.rs` | AI teammate commands: the People page, messages to a teammate, routines |
 | `crates/seq-shell/src/teamrelay.rs` | member invites and accepts through the hosted relay: contact cards, the relay URL, sealed transport and polling |
