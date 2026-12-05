@@ -1,0 +1,34 @@
+# A paired run's first computer, linked by code (`verify-nova.mjs pair pair-code-1.txt pair-code-2.txt`,
+# features/computers.md): no account. Devices > Add > Show my code instead; the code goes to the second computer
+# through the run's shared folder, and this one lets it in when it asks. It stays up while the second one links.
+theme light
+relays $RELAY
+folder Studio
+open settings:devices
+wait devices-add
+click devices-add
+wait add-device
+wait 500
+shot 01-add-light
+click add-device
+wait pairing-code
+note pairing-code $SHARE/code
+wait 1000
+shot 02-code-light
+theme dark
+wait 500
+shot 03-code-dark
+theme light
+wait 30000
+wait device-allow-0
+wait 1000
+shot 04-asks-light
+click device-allow-0
+wait device-1-dot:green
+wait 1000
+shot 05-linked-light
+theme dark
+wait 500
+shot 06-linked-dark
+wait 90000
+quit

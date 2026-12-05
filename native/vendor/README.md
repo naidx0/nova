@@ -160,6 +160,10 @@ their selector in the real window, never with the OS pointer. Shipped builds hav
 
 **Dropping it.** When upstream exposes the rendered frame's debug bounds on `Window`.
 
+`Window::debug_selector_names()`, behind `test-support` too, names every selector the last frame recorded: the script's
+`note` step reads the value a handle carries after its prefix (a computer's pairing code, `pairing-code:<code>`), so a
+second run can type it.
+
 ### Where each picture painted
 
 **What changes.** `src/window.rs`: `Window::painted_images()`, behind `test-support`, the bounds and corner radii of

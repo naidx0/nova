@@ -11,7 +11,7 @@
 //   node .claude/skills/verify-nova/verify-nova.mjs run <script.txt> [launch options] [--timeout <s>]   all of the above in order
 //   node .claude/skills/verify-nova/verify-nova.mjs list                  this checkout's runs and their state
 //   node .claude/skills/verify-nova/verify-nova.mjs pair <a.txt> <b.txt> [launch options] [--timeout <s>]
-//                                                         two computers linked by one fake GitHub account, offline
+//                                                         two computers linked (by a fake GitHub account or a code), offline
 //
 // Every run lives in <root>/<run>/: world/ (profile, data, home, fake CLIs; removed by cleanup) and evidence/ (kept).
 // <root> is $VERIFY_NOVA_ROOT, else target/verify-nova in this checkout. Exit 0 ok, 1 a check or step failed,
@@ -153,8 +153,8 @@ export const STEP_CLASS = {
   connect: "change", pilot: "change", work: "change", channel: "change", coding: "change", open: "change", type: "change",
   key: "change", send: "change", click: "change", rightclick: "change", hover: "change", press: "change", release: "change",
   theme: "change", chrome: "change", size: "change", window: "change", scroll: "change", relays: "change", github: "change",
-  folder: "change",
-  wait: "wait", shot: "shot", clock: "clock", pick: "none", quit: "none",
+  folder: "change", typefile: "change",
+  wait: "wait", shot: "shot", clock: "clock", pick: "none", note: "none", quit: "none",
 };
 /** The step words of the driver's `parse` (its top-level match arms). */
 export const driverSteps = (src) => [...src.matchAll(/^ {12}"([a-z]+)" =>/gm)].map((m) => m[1]);
@@ -398,6 +398,16 @@ export function leaks(dir, names = realNames()) {
   return found;
 }
 
+/** The peer store's rows about links (`<data>/peers/peers.db`): the linked computers, which came by account, and each
+ *  chat's role. JSON text, or null without a store. */
+export function peerRows(db) {
+  const py = python();
+  if (!py || !exists(db)) return null;
+  const code = "import json,sqlite3,sys\nc=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True)\nkv={k:json.loads(v) for k,v in c.execute(\"select key,value from kv where key in ('devices','device_accounts','device_name')\")}\nkv['chats']=[list(r) for r in c.execute('select chat_id,role from chats order by chat_id')]\nprint(json.dumps(kv,indent=1,ensure_ascii=False))";
+  const r = sh(py, ["-I", "-c", code, db]);
+  return r.status === 0 ? r.stdout : JSON.stringify({ error: r.stderr.trim() }) + "\n";
+}
+
 function collect(run) {
   const py = python();
   const db = path.join(run.world, "app", "sequence.db");
@@ -407,6 +417,8 @@ function collect(run) {
     const r = sh(py, ["-I", "-c", code, db]);
     fs.writeFileSync(path.join(run.evidence, "store.json"), r.status === 0 ? r.stdout : JSON.stringify({ error: r.stderr.trim() }) + "\n");
   }
+  const peers = peerRows(path.join(run.world, "data", "peers", "peers.db"));
+  if (peers) fs.writeFileSync(path.join(run.evidence, "peers.json"), peers);
   // The person's settings as the run left them (a default model, the theme): the world goes at cleanup.
   const ui = path.join(run.world, "data", "ui-settings.json");
   if (exists(ui)) fs.copyFileSync(ui, path.join(run.evidence, "ui-settings.json"));
@@ -528,6 +540,10 @@ export async function helper(cmd, args, log, input, ms = 30000) {
   return { child, url };
 }
 
+/** A paired script with the run's relay address for `$RELAY` and, for `$SHARE`, the one folder both computers read
+ *  (a code one notes, the other types). */
+export const fillPair = (text, relay, share) => text.replaceAll("$RELAY", relay).replaceAll("$SHARE", share);
+
 /** Two computers on one machine, offline: a fake GitHub (also the proxy that catches any request off this machine)
  *  and a relay on loopback with its own root, two throwaway worlds with their own names signed in to one fake
  *  account, each running its script (`$RELAY` in it is the relay's address). Fails on any request for a host that is
@@ -551,10 +567,12 @@ async function pair(scripts, o) {
     const relay = await helper(RELAY, ["--ca-out", ca, "--url-file", path.join(ev, "relay.url")], path.join(ev, "helpers.log"), true);
     helpers.push(relay.child);
     say(`fake GitHub ${gh.url}, relay ${relay.url}`);
+    const share = path.join(ev, "share");
+    fs.mkdirSync(share);
     const cage = ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"].flatMap((k) => [`${k}=${gh.url}`, `${k.toLowerCase()}=${gh.url}`]);
     for (const [i, device] of [DEVICE_NAME, SECOND_NAME].entries()) {
       const script = path.join(ev, `script-${i + 1}.txt`);
-      fs.writeFileSync(script, fs.readFileSync(scripts[i], "utf8").replaceAll("$RELAY", relay.url));
+      fs.writeFileSync(script, fillPair(fs.readFileSync(scripts[i], "utf8"), relay.url, share));
       // The update check reads its feed from the fake GitHub too, so it stays on this machine.
       const env = [...o.env, `COMPUTERNAME=${device}`, `SEQUENCE_GITHUB_API=${gh.url}`, `SEQUENCE_UPDATE_FEED=${gh.url}/repos/example/app/releases`, `SEQUENCE_TEST_RELAY_CA=${ca}`, ...cage, "NO_PROXY=127.0.0.1,localhost,::1", "no_proxy=127.0.0.1,localhost,::1"];
       const { run, ok: up } = await launch(script, { ...o, run: `${name}-${i + 1}`, env });
