@@ -4,9 +4,10 @@
 //! asked for from another computer, a credential read (AGENTS.md rule 6) and a call under a team workspace's cap,
 //! which no rule of either scope answers.
 use sequence_core::approval::{
-    pilot_rule, ApprovalHub, ApprovalRequest, Decision, Mode, ONCE_ASK, ONCE_CAPPED, ONCE_OUTSIDE,
-    ONCE_REMOTE, ONCE_SECRET,
+    pilot_rule, ApprovalHub, Decision, Mode, ONCE_ASK, ONCE_CAPPED, ONCE_OUTSIDE, ONCE_REMOTE,
+    ONCE_SECRET,
 };
+use sequence_core::asks::ApprovalRequest;
 use sequence_core::connectors::{approval_input, Connector, APPROVAL_TOOL};
 use sequence_core::store::Store;
 use sequence_core::workspace_policy::WorkspacePolicy;

@@ -21,9 +21,8 @@
 //! Every command is judged by the hub and never executed. Placeholders in the corpus: `{APP}` (the run's folder), `{HOME}`,
 //! `{OTHER}` (a sibling repo), `{SCRATCH}` (the agent CLI's scratch root), each also as `{APP:win}` in the native
 //! spelling; `{REPEAT:unit:n}` repeats `unit` n times.
-use sequence_core::approval::{
-    classify_in, rule_key, ApprovalHub, ApprovalRequest, Decision, Mode,
-};
+use sequence_core::approval::{classify_in, rule_key, ApprovalHub, Decision, Mode};
+use sequence_core::asks::ApprovalRequest;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;

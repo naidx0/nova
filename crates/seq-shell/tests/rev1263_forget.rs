@@ -3,7 +3,8 @@
 //! scoped rules `connector:{id}:{scope}` (and the old `connector:{id}`) are gone from the live hub. Another connector's
 //! rules stay. Fixtures only: an in-memory store, a throwaway debug profile for the credential store.
 use seq_shell::Api;
-use sequence_core::approval::{ApprovalHub, ApprovalRequest, Decision, Mode};
+use sequence_core::approval::{ApprovalHub, Decision, Mode};
+use sequence_core::asks::ApprovalRequest;
 use sequence_core::connectors::{approval_input, stamp_scope, Connector, APPROVAL_TOOL};
 use serde_json::{json, Value};
 use std::path::PathBuf;

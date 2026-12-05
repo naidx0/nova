@@ -58,7 +58,7 @@ struct TaskApp {
     api: Arc<seq_shell::Api>,
     project: String,
     item: String,
-    questions: mpsc::UnboundedReceiver<sequence_core::approval::ApprovalRequest>,
+    questions: mpsc::UnboundedReceiver<sequence_core::asks::ApprovalRequest>,
 }
 
 fn task_app(tag: &str, mode: Mode, engine: bool) -> TaskApp {

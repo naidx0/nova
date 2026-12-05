@@ -495,7 +495,7 @@ fn connector_call(params: &Value, ours: &HashSet<String>) -> Option<(String, Val
 /// The card for a `seq` tool call Codex asks about: the tool as Claude names it, so the hub judges both alike.
 fn seq_tool_card(tool: &str, input: Value) -> (String, String, Value) {
     let name = format!("mcp__seq__{tool}");
-    let label = sequence_core::approval::label_for(&name, &input);
+    let label = sequence_core::asks::label_for(&name, &input);
     (name, label, input)
 }
 
@@ -604,12 +604,12 @@ fn approval_card_of(
     let files = item_files
         .or_else(|| {
             let changes = params.get("fileChanges")?;
-            sequence_core::approval::edit_paths(&json!({ "fileChanges": changes }))
+            sequence_core::asks::edit_paths(&json!({ "fileChanges": changes }))
         })
         .unwrap_or_default();
     let (label, mut input) = match files.as_slice() {
         [] => (
-            sequence_core::approval::label_for(tool, &json!({"command": cmd})),
+            sequence_core::asks::label_for(tool, &json!({"command": cmd})),
             json!({"command": cmd}),
         ),
         [one] => (
@@ -777,7 +777,7 @@ impl CodexSession {
                                 .lock()
                                 .unwrap()
                                 .insert(key.clone(), (id.clone(), Reply::Elicitation));
-                            let label = sequence_core::approval::label_for(&tool, &input);
+                            let label = sequence_core::asks::label_for(&tool, &input);
                             let _ = tx
                                 .send(AgentEvent::Approval {
                                     id: key,
@@ -937,7 +937,7 @@ impl CodexSession {
                                     if let Some(id) = item["id"].as_str() {
                                         // Every path it writes, renames included; none when one cannot be read, so
                                         // the question about it asks.
-                                        let paths = sequence_core::approval::edit_paths(
+                                        let paths = sequence_core::asks::edit_paths(
                                             &json!({ "changes": item["changes"] }),
                                         )
                                         .unwrap_or_default();

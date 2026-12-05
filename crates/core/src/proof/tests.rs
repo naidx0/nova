@@ -1109,3 +1109,40 @@ fn the_completion_record_says_whether_the_last_edit_was_checked() {
     assert_eq!(v["verified"], true);
     assert!(v.get("reason").is_none(), "{v}");
 }
+
+/// Slice A (completion gate): a check is the project's own test or build runner; a command that only names one, runs
+/// other code or reaches outside the folder is not.
+#[test]
+fn a_check_is_the_projects_own_test_or_build_runner() {
+    let checks = [
+        "npm test",
+        "cargo test -p sequence-core 2>&1 | tail -30",
+        "cd app && npm run build",
+        "pytest -q tests/test_stats.py",
+        "python -m unittest",
+        "node --test money.test.js",
+        "go vet ./...",
+        "pnpm build",
+    ];
+    for c in checks {
+        assert!(is_project_check(c), "{c}");
+    }
+    assert!(is_project_check(
+        "Set-Location app; npm test 2>&1 | Out-String"
+    ));
+    for c in [
+        "",
+        "echo npm test",
+        "npm build",
+        "npm start",
+        "node range.js",
+        "python app.py",
+        "cat Cargo.toml",
+        "git commit -m test",
+        "npm test --prefix ../other",
+        "cargo test --config evil.toml",
+        "FOO=1 npm test",
+    ] {
+        assert!(!is_project_check(c), "{c}");
+    }
+}

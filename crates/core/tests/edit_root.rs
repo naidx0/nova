@@ -2,7 +2,8 @@
 //! `workspace-write` with `on-request` asks only about a patch it cannot apply inside its sandbox, so every Codex
 //! file-change question is an escape from the folder, and Auto approved it silently; a Claude edit was allowed anywhere.
 //! Each test pairs edits that leave the folder (asked) with edits that stay in it (allowed without a question).
-use sequence_core::approval::{rule_key, ApprovalHub, ApprovalRequest, Decision, Mode};
+use sequence_core::approval::{rule_key, ApprovalHub, Decision, Mode};
+use sequence_core::asks::ApprovalRequest;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
