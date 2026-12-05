@@ -219,7 +219,8 @@ fn a_chat_frame_does_not_wait_on_the_writer_store(cx: &mut TestAppContext) {
     // Each write is read by the next frame, which waits on the held store once (the positive control), then not again.
     let mut run = first_run::Run::new(Vec::new());
     run.skip_setup();
-    let writes: [(&str, Box<dyn Fn() + '_>, bool); 4] = [
+    type Write<'a> = Box<dyn Fn() + 'a>;
+    let writes: [(&str, Write<'_>, bool); 4] = [
         ("save", Box::new(|| first_run::save(&api.store.lock().unwrap(), &run).unwrap()), false),
         ("again", Box::new(|| first_run::again(&api).unwrap()), true),
         ("save", Box::new(|| first_run::save(&api.store.lock().unwrap(), &run).unwrap()), false),
