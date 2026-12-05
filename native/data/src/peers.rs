@@ -218,14 +218,21 @@ pub struct Preview {
 pub const A_DEVICE_CODE: &str = "This code is for Settings > Devices";
 pub const NOT_A_DEVICE_CODE: &str = "This code is for Settings > People";
 
-/// A typed code or `sequence://join/` link read here, with no network: a typo is refused in one plain sentence before
-/// anything starts or is sent.
-pub fn well_formed(code: &str) -> R<()> {
-    // CodeError's words are ASCII and never empty.
-    seq_peer::code::Code::parse(code).map(drop).map_err(|e| {
-        let e = e.to_string();
-        format!("{}{}.", e[..1].to_uppercase(), &e[1..])
-    })
+/// A typed code or `sequence://join/` link that could link a computer, read here with no network: a typo, or a
+/// friend code (a device code is always an invitation), is refused in one plain sentence before anything starts.
+pub fn device_code(code: &str) -> R<()> {
+    use seq_peer::code::{Code, CodeError, CodeKind};
+    match Code::parse(code) {
+        Ok(c) if c.kind() == CodeKind::Friend => Err(NOT_A_DEVICE_CODE.into()),
+        Ok(_) => Ok(()),
+        Err(e) => Err(match e {
+            CodeError::Length => "A code has 16 characters.",
+            CodeError::Character => "A code has only letters and digits, and no U.",
+            CodeError::Checksum => "This code has a typo. Check it with the person who sent it.",
+            CodeError::Version => "This code comes from a newer version of the app.",
+        }
+        .into()),
+    }
 }
 
 /// Look at a code before joining: async, each step travels to the maker's machine (up to 30 s). A refusal (a typo, a

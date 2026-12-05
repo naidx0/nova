@@ -64,7 +64,7 @@ impl fmt::Display for CodeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             CodeError::Length => "a code has 16 characters",
-            CodeError::Character => "a code has only letters and digits (no I, L, O or U)",
+            CodeError::Character => "a code has only letters and digits, and no U",
             CodeError::Checksum => "this code has a typo: check it with the person who sent it",
             CodeError::Version => "this code comes from a newer version of the app",
         })
