@@ -6421,13 +6421,9 @@ impl Live {
                 }
             }
         };
-        let run = match &mate {
-            Some(t) => sequence_core::providers::delegate_args(
-                &t.agent,
-                t.model.as_deref(),
-                t.effort.as_deref(),
-            )?,
-            None => Default::default(),
+        let run = {
+            let s = self.store.lock().map_err(|e| e.to_string())?;
+            sequence_core::groupchat::spawn_run(&s, parent, &agent, mate.as_ref())?
         };
         let name = mate.as_ref().map(|t| t.name.clone()).unwrap_or_else(|| {
             sequence_core::providers::registry()
@@ -7472,16 +7468,38 @@ impl Harness for AppHarness {
             }
             false => task,
         };
+        // A delegation that names no model runs the order a label names for its agent (Settings' default for the lead's
+        // workspace, then its first listed); a Pilot starts on its own, then the same. A read-only one keeps its cheap
+        // child model.
+        let filled;
+        let task = match mate.is_none() {
+            true => {
+                let (model, effort) = {
+                    let s = (live.store.lock()).map_err(|e| HarnessError::Failed(e.to_string()))?;
+                    sequence_core::groupchat::delegate_default(
+                        &s,
+                        Some(ask_in),
+                        &task.agent,
+                        task.model.as_deref(),
+                        task.effort.as_deref(),
+                        task.readonly,
+                    )
+                };
+                filled = DelegateArgs {
+                    model,
+                    effort,
+                    ..task.clone()
+                };
+                &filled
+            }
+            false => task,
+        };
         let (agent, run) = match &mate {
-            Some(t) => (
-                t.agent.clone(),
-                sequence_core::providers::delegate_args(
-                    &t.agent,
-                    t.model.as_deref(),
-                    t.effort.as_deref(),
-                )
-                .map_err(HarnessError::Failed)?,
-            ),
+            Some(t) => (t.agent.clone(), {
+                let s = (live.store.lock()).map_err(|e| HarnessError::Failed(e.to_string()))?;
+                sequence_core::groupchat::spawn_run(&s, ask_in, &t.agent, Some(t))
+                    .map_err(HarnessError::Failed)?
+            }),
             // The model and effort the lead asked for, or the reason they cannot be honoured (before anything is made).
             // The connected check is a direct message's: its pilot cannot otherwise see what it may delegate to, so the
             // refusal names what is connected. Every other lead delegates as it always did; a provider without a
@@ -12540,6 +12558,40 @@ first ask"
         let done = h.await_task(&caller, &id, 30_000).await.unwrap();
         assert_eq!(done.status, TaskStatus::Done, "{done:?}");
         assert_eq!(done.model.as_deref(), Some("Next 1"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A delegation that names no model, through the harness door, starts its child on Settings' default for the agent:
+    /// the model its thread header names. (It started on the CLI's own default, with no model named.)
+    #[tokio::test]
+    async fn a_delegation_that_names_no_model_starts_on_settings_default() {
+        let dir = scratch("delegate-settings-default");
+        let app = live_app(&dir, vec![("claude", fake_bin("fake-claude"))]);
+        let live = &app.live;
+        let lead = {
+            let s = live.store.lock().unwrap();
+            let v = json!({ "default_model": { "provider": "claude", "model": "sonnet" } });
+            s.app_settings_set(None, &v).unwrap();
+            s.create_thread("lead", "claude", None).unwrap()
+        };
+        live.runs.lock().unwrap().insert("lead-run".into(), lead);
+        live.hub.set_run_mode("lead-run", Mode::Auto);
+        let caller = Caller {
+            run_id: "lead-run".into(),
+            depth: 0,
+        };
+        let h = AppHarness(live.clone());
+        let id = h
+            .delegate(&caller, &DelegateArgs::new("claude", "look at the diff"))
+            .await
+            .unwrap();
+        let done = h.await_task(&caller, &id, 30_000).await.unwrap();
+        assert_eq!(done.status, TaskStatus::Done, "{done:?}");
+        let sonnet = DelegateArgs {
+            model: Some("sonnet".into()),
+            ..DelegateArgs::new("claude", "x")
+        };
+        assert_eq!(done.model, delegation_run(&sonnet).unwrap().label);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

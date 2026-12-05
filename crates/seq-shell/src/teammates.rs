@@ -615,10 +615,11 @@ impl Api {
                 .transpose()?;
             let run = match on_device.is_some() {
                 true => None,
-                false => Some(sequence_core::providers::delegate_args(
+                false => Some(sequence_core::groupchat::spawn_run(
+                    &s,
+                    thread_id,
                     &t.agent,
-                    t.model.as_deref(),
-                    t.effort.as_deref(),
+                    Some(&t),
                 )?),
             };
             // The chat keeps what was asked, so the lead's next turn reads it with the teammate's report.

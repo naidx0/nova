@@ -52,7 +52,10 @@ impl Api {
             .filter(|d| !d.is_empty() && *d != sequence_core::sessions::RUNS_LOCAL)
         {
             None => {
-                let run = sequence_core::providers::delegate_args(agent, None, None)?;
+                let run = {
+                    let s = self.store.lock().map_err(|e| e.to_string())?;
+                    sequence_core::groupchat::spawn_run(&s, lead, agent, None)?
+                };
                 let (tid, task_id) = lv.spawn_side(crate::live::SideSpawn {
                     parent: lead,
                     agent: agent.to_string(),
