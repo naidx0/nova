@@ -19659,7 +19659,9 @@ for line in sys.stdin:
     }
 
     /// Slice B wired: a Pilot's run obeys its profile through the shell's own turn start (`start_turn`, fake CLIs). In
-    /// Skip a read only Pilot's Edit is refused without a question and its file is unchanged; a plain Pilot's Edit, push,
+    /// Skip a read only Pilot's Edit is refused without a question and its file is unchanged: its CLI starts without its
+    /// shell and edit tools and refuses the call itself (full auto; it was the hub's READ_ONLY_PILOT refusal, and
+    /// `claude::tests::a_run_outside_a_coding_thread_lists_no_shell_or_edit_tool` pins the flags). A plain Pilot's Edit, push,
     /// publish and merge all run with no question. Changed contract (full autonomy never asks): the publish guardrail
     /// and the Pilot's own merge word used to ask in Skip; they stay saved and do not apply. A read only Pilot on Codex
     /// starts in Codex's read-only sandbox.
@@ -19794,8 +19796,8 @@ for line in sys.stdin:
         assert_eq!(notes, "old\n", "a read only Pilot wrote: {said}");
         assert!(said.contains("call 0 Edit: deny"), "{said}");
         assert!(
-            said.contains(sequence_core::approval::READ_ONLY_PILOT),
-            "{said}"
+            said.contains("told 0: Edit is not available"),
+            "its CLI refused it: {said}"
         );
         assert!(
             !asked.lock().unwrap().iter().any(|q| q.contains("notes.md")),
