@@ -250,27 +250,6 @@ fn the_same_content_again_is_the_newest_version_not_a_new_one() {
     assert_eq!(s.artifacts(th).unwrap().len(), 3);
 }
 
-#[test]
-fn approval_rules_persist_across_hubs() {
-    use sequence_core::approval::{ApprovalHub, Mode};
-    use sequence_core::sync::Mutex;
-    use std::sync::Arc;
-    let dir = std::env::temp_dir().join(format!("seqrules{}.db", std::process::id()));
-    let _ = std::fs::remove_file(&dir);
-    {
-        let store = Arc::new(Mutex::new(Store::open(&dir).unwrap()));
-        let (hub, _rx) = ApprovalHub::new(Mode::Auto);
-        let s2 = store.clone();
-        hub.load_rules(vec![], move |r| s2.lock().unwrap().add_rule(r).unwrap());
-        hub.add_always("Bash:git fetch".into());
-    }
-    let store = Store::open(&dir).unwrap();
-    assert_eq!(store.rules().unwrap(), ["Bash:git fetch"]);
-    let (hub, _rx) = ApprovalHub::new(Mode::Ask);
-    hub.load_rules(store.rules().unwrap(), |_| {});
-    assert_eq!(hub.always_rules(), ["Bash:git fetch"]);
-}
-
 #[tokio::test]
 async fn fake_agent_artifacts_flow_into_store() {
     let store = Store::memory_db().unwrap();

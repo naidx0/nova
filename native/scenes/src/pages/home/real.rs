@@ -22,8 +22,6 @@ use super::platform::this_device;
 use super::{Cap, HomeState, CAP_PRESET, SELECTS};
 use crate::pages::foundations::usage_corner;
 
-/// The store's words for the guardrail chips, in `GUARDRAILS` order.
-pub const GUARD_WORDS: [&str; 5] = ["email", "spend", "delete", "publish", "install"];
 /// The run timeout select's minutes, in `SELECTS` "timeout" order.
 const TIMEOUTS: [u64; 5] = [15, 30, 45, 60, 120];
 /// The parallel runs select's values.
@@ -538,14 +536,8 @@ fn serde_period(c: &nova_data::sequence_core::limits::CapState) -> Option<&'stat
     }
 }
 
-/// Guardrails, permissions and the runtime selects from the store.
+/// Permissions and the runtime selects from the store.
 fn control(b: &Back, s: &mut HomeState) {
-    if let Ok(g) = b.call("guardrails_get", json!({})) {
-        let on: Vec<&str> = g["ask_before"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-        for (i, w) in GUARD_WORDS.iter().enumerate() {
-            s.guardrails[i] = on.contains(w);
-        }
-    }
     if let Ok(r) = b.call("runtime_settings_get", json!({})) {
         s.picks[pick_of("parallel")] = at_or_below(&PARALLEL, r["parallel_runs"].as_u64().unwrap_or(3));
         s.picks[pick_of("timeout")] = at_or_below(&TIMEOUTS, r["run_timeout_min"].as_u64().unwrap_or(45));
@@ -555,9 +547,9 @@ fn control(b: &Back, s: &mut HomeState) {
     if let Ok(d) = b.api.pilot_defaults_get() {
         let p = nova_data::serde_json::to_value(d.permission).ok();
         let word = p.as_ref().and_then(|p| p.as_str());
-        s.picks[pick_of("permissions")] = word
-            .and_then(|word| crate::pages::settings::data::PILOT_PERMISSIONS.iter().position(|(w, _)| *w == word))
-            .unwrap_or(crate::pages::settings::data::PILOT_PERMISSIONS.len() - 1);
+        // Full auto: every stored word that once asked (Auto, Ask first) reads as Full access; an unknown one as Read only.
+        let name = crate::pages::settings::data::pilot_permission_name(word.unwrap_or(""));
+        s.picks[pick_of("permissions")] = crate::pages::settings::data::PILOT_ACCESS_NAMES.iter().position(|n| *n == name).unwrap_or(1);
     }
 }
 
@@ -565,7 +557,6 @@ fn control(b: &Back, s: &mut HomeState) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Setting {
     Cap,
-    Guardrails,
     Pick(&'static str),
     Paused,
 }
@@ -582,13 +573,9 @@ pub fn save(b: &Back, s: &HomeState, what: Setting) -> Result<(), String> {
             let period = if s.cap_day && s.cap == Cap::Custom { "day" } else { "month" };
             b.call("spend_cap_set", json!({ "usd": usd, "period": period })).map(drop)
         }
-        Setting::Guardrails => {
-            let on: Vec<&str> = GUARD_WORDS.iter().zip(s.guardrails).filter(|(_, on)| *on).map(|(w, _)| *w).collect();
-            b.call("guardrails_set", json!({ "ask_before": on })).map(drop)
-        }
         Setting::Pick("permissions") => {
             let mut d = b.api.pilot_defaults_get().map_err(|e| e.message)?;
-            let word = crate::pages::settings::data::PILOT_PERMISSIONS[s.picks[pick_of("permissions")]].0;
+            let word = crate::pages::settings::data::PILOT_ACCESS[s.picks[pick_of("permissions")].min(1)].0;
             d.permission = nova_data::serde_json::from_value(json!(word)).ok();
             return b.api.pilot_defaults_set(&d).map(drop).map_err(|e| e.message);
         }
@@ -625,7 +612,6 @@ pub fn reload(cx: &mut App) {
             s.tab = old.tab;
             s.range = old.range;
             s.open_menu = old.open_menu;
-            s.editing_guardrails = old.editing_guardrails;
             s.advanced = old.advanced;
             s.sort = old.sort;
             s.picks[pick_of("mode")] = old.picks[pick_of("mode")];
@@ -756,7 +742,6 @@ pub fn act(b: &Back, item: &str, action: &str, window: &mut Window, cx: &mut App
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pages::home::GUARDRAILS;
 
     /// A friend's workspace invite waits on Home only while it waits for this person's answer: the ask in People's
     /// words, the friend's face, Decline then Join (Join the main one), the shared-workspace notice as its detail.
@@ -928,7 +913,6 @@ mod tests {
         assert_eq!(at_or_below(&TIMEOUTS, 45), 2);
         assert_eq!(at_or_below(&TIMEOUTS, 1440), 4);
         assert_eq!(SELECTS[pick_of("internet")].1[INTERNET.iter().position(|w| *w == "approved").unwrap()], "Approved sites only");
-        assert_eq!(GUARDRAILS.len(), GUARD_WORDS.len());
     }
 
     /// 636: a linked computer's question is one Needs you row: its words as they arrived, where the person asked and

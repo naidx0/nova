@@ -44,11 +44,10 @@ To download by hand, start over or uninstall, see [docs/INSTALL.md](docs/INSTALL
 
 - **Coding threads.** Point a Pilot at a folder, watch it work, and review its diff beside the conversation.
 - **Channels.** Pilots and people in one conversation. Mention a Pilot with `@` and it picks up the work.
-- **Approvals.** New Pilots start at full autonomy (**Full access**): they act without asking and have no guardrails,
-  the way Claude Code's bypass permissions work. Set a Pilot to **Ask first** and it asks before anything but a read;
-  **Always allow** on a card means that call is not asked again, after a restart too, for that Pilot or for every
-  Pilot (you pick on the card); undo it in **Settings > Security**. A team workspace's admin can cap its Pilots below
-  Full access, and the cap wins over Always allow.
+- **Approvals.** New Pilots start at full autonomy (**Full access**), and so does every run of your own: Nova adds no
+  permission layer and offers no mode to pick. Each agent runs on its own permissions, the way Claude Code's bypass
+  permissions work. A Pilot set to **Read only** only reads. What still waits for you is a Pilot's own question, a plan
+  waiting for your go-ahead, and every step of a friend's run; a yes covers that one call.
 - **Memory.** Pilots keep notes you can read, pin and forget.
 - **Your computers and friends.** Link your other computers and invite friends into a chat. Their prompts wait for
   your yes.
@@ -63,8 +62,7 @@ To download by hand, start over or uninstall, see [docs/INSTALL.md](docs/INSTALL
 2. Press **Continue**. Nova makes your first Pilot and opens a chat with it. **Try a demo** shows a sample thread
    with nothing running.
 3. Start a thread from **New** in the sidebar, choose a project folder, and ask for a change.
-4. Read the diff in the **Changes** pane. Your Pilot acts without asking; set it to **Ask first** to approve each
-   step on a card.
+4. Read the diff in the **Changes** pane. Your Pilot acts without asking, and every step it took is in the chat.
 
 The full tour, with screenshots: [docs/USING.md](docs/USING.md).
 

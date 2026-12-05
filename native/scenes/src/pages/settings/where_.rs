@@ -1391,9 +1391,8 @@ fn local_section(on: bool, cx: &mut App) -> Div {
         .child(row("device-local", "Run Pilots on this computer").flush().right(sel("device-local-runs".into(), switch)).last(true))
 }
 
-/// Devices, with the denied entry's Allow row on top when a denial card opened it (`allow:<entry>`).
+/// Devices.
 fn devices_for(arg: &str, window: &mut Window, cx: &mut App) -> Div {
-    let pending = super::system::allow_card(arg, window, cx);
     let api = nova_data::api(cx);
     let (all, places, chosen) = sandbox_list(cx);
     // `devices/open` is the scene of a computer opened; in the app a press on its row opens it.
@@ -1757,7 +1756,7 @@ fn devices_for(arg: &str, window: &mut Window, cx: &mut App) -> Div {
         card = card.child(sel(format!("read-held-{j}"), r.right(sel(format!("read-never-{j}"), never)).right(sel(format!("read-once-{j}"), once)).right(sel(format!("read-always-{j}"), always)).last(k == n)));
     }
     let mailbox = super::where_mailbox::section(arg, cx);
-    column("Devices", None, cx).children(pending).child(super::ui::lead(local_section(local, cx))).child(gap(super::ui::CARD_GAP, card)).child(gap(super::ui::CARD_GAP, mailbox))
+    column("Devices", None, cx).child(super::ui::lead(local_section(local, cx))).child(gap(super::ui::CARD_GAP, card)).child(gap(super::ui::CARD_GAP, mailbox))
 }
 
 /// The Map (`where_map`) with the chosen computer's detail under it, in the same section: its link, what it offers and

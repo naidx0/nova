@@ -294,8 +294,7 @@ pub fn frame_peer_text(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Admitted {
     /// The mode the run is judged under: the mode the machine's person set for the caller
-    /// ([`PeerPrompt::settings`]), capped at the workspace policy's `highest_mode` — the owner's own
-    /// Ask or Skip for the caller cannot go past it.
+    /// ([`PeerPrompt::settings`]).
     pub mode: Mode,
     /// The member the run's row and receipt name: `prompt.from`, which is the signed
     /// [`crate::wire::CallAttribution`]'s `caller` — the one channel the frame carries (ticket 367).
@@ -305,8 +304,7 @@ pub struct Admitted {
 /// A delivered prompt's last gate before its run starts on this machine (ticket t6): the caller's
 /// role in the workspace the chat is in, then the workspace's admin policy. A viewer never starts
 /// a run ([`Role::may_run`]), the run's agent (`agent`, the provider the prompt's member resolves
-/// to) outside `allowed_agents` is refused, and an admitted run's mode is capped at the policy's
-/// `highest_mode`. A refusal is one message of two parts like every refusal at the boundary
+/// to) outside `allowed_agents` is refused. A refusal is one message of two parts like every refusal at the boundary
 /// ([`sequence_core::refusal`]): what happened, then what to do.
 pub fn admit(
     prompt: &PeerPrompt,
@@ -325,10 +323,7 @@ pub fn admit(
         return Err(why);
     }
     Ok(Admitted {
-        mode: crate::roster::stricter(
-            prompt.settings.mode,
-            policy.map_or(Mode::Skip, |p| p.highest_mode),
-        ),
+        mode: prompt.settings.mode,
         by: prompt.from.clone(),
     })
 }

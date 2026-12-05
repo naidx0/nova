@@ -49,52 +49,46 @@ another one: the work shows as a sub-thread under its message, with its replies.
 ![A channel: a person shares a plan, another asks the Lead Pilot to build it, and the Lead starts a sub-thread](images/channel.png#gh-light-mode-only)
 ![A channel: a person shares a plan, another asks the Lead Pilot to build it, and the Lead starts a sub-thread](images/channel-dark.png#gh-dark-mode-only)
 
-Make a new Pilot in **Settings > Pilots > New Pilot**: give it a name, a job, a model and how much it may do on its own.
+Make a new Pilot in **Settings > Pilots > New Pilot**: give it a name, a job, a model and whether it only reads.
 **Export team** beside it writes your Pilots, their channels and routines into one `.nova-team.json` file; **Import
 team** reads one, shows every Pilot it brings before anything is written, and brings them in with their routines paused
 and no access of their own (docs/TEAM-FILE.md).
 
 ## Approvals
 
-New Pilots start at full autonomy (**Full access**). How much a Pilot asks you comes down to three things:
+New Pilots start at full autonomy (**Full access**), and so does every run of your own: Nova adds no permission layer
+of its own and offers no permission choice. There is no access level in the model menu, no mode to cycle with
+Shift+Tab, and no Auto or Ask first for a Pilot. Your own run does not ask, whatever the step: pushing, deleting files
+or remote data, sending, publishing, paying, installing, signing in or entering a secret on the person's behalf. Each
+agent runs on its own permissions (Claude Code with bypass permissions, Codex with no approval prompts and full
+access), and every step it takes is logged in the chat. Claude Code's own deny rules and hooks, and Codex's own rules,
+still hold.
 
-- **Full access** never asks, whatever the step: pushing, deleting files or remote data, sending, publishing, paying,
-  installing, signing in or entering a secret on the person's behalf. It works like Claude Code's bypass permissions.
-  Every step it takes on its own is logged in the chat.
-- **Ask first** asks before it acts. A card waits in the conversation with **Allow**, **Always allow** and **Deny**.
-- **Always allow** on a card means that call is never asked again, after a restart too, for the Pilot that asked or,
-  if you pick **Every Pilot** on the card, for every Pilot and agent, new ones included. You can see and remove what
-  you allowed in **Settings > Security** under **Always allowed**; a card that says a yes covers that call only (a
-  request from another computer, a read of a key or saved login, a workspace whose mode or limits are below Full
-  access) offers no Always allow.
+Some runs only read, and their agent is started so: a Pilot set to **Read only** in Settings > Pilots, a plan you have
+not left yet, and a chat that is not a coding thread (it hands the change to a coding thread instead).
 
-A Pilot on Full access has no guardrails: the words under **Always ask before** on a Pilot and the actions under **Ask
-before** do not apply to it and are not shown for it, and what you saved there applies again once it leaves Full
-access. A team workspace's admin policy can still cap that workspace's runs (a personal workspace has none). A chat's
-side threads and reply threads stay in the workspace the chat was made in, and so do what they start, unless their own
-folder is one a workspace links; then they are in that workspace, until it is deleted and they go back to their chat's.
-One made on another of your computers is in its chat's workspace on this one too. A prompt from another person's
-computer or a friend's chat never runs with your full autonomy; it follows what you chose when you added them. A Pilot's
-own question to you (which option to take, a plan waiting for your go-ahead, or a sign-in page it opened for you to sign
-in yourself) is a question, not a permission, and still waits for you.
+What still waits for you on a card in the conversation:
+
+- A Pilot's own question to you: which option to take, or a plan waiting for your go-ahead.
+- A step only you can take, such as signing in on a page it opened for you.
+- Every step of a friend's run: a prompt from a friend's chat on your computer asks before each call, and never runs
+  with your full autonomy.
+
+A yes on a card covers that one call only. Nova keeps no "always allow" rules, so nothing you approved once runs later
+without you. A side thread or reply thread stays in the workspace its chat was made in, and so does what it starts,
+unless its own folder is one a workspace links; then it is in that workspace, until it is deleted and it goes back to its
+chat's. One made on another of your computers is in its chat's workspace on this one too.
+
+Under a finished turn, a quiet line says what the run did and whose it was: "your run", or "a friend's run" when a
+friend's prompt started it on your computer. A team workspace's limits name the agents allowed there; which tools an
+agent may use is that agent's own permission.
 
 ![An approval card asking to point two pages at the new domain, with Approve and Decline](images/approval.png#gh-light-mode-only)
 ![An approval card asking to point two pages at the new domain, with Approve and Decline](images/approval-dark.png#gh-dark-mode-only)
 
-A chat's access level, picked under **Access** in the model menu, works the same way. New chats start at **Full
-access**. The levels depend on the agent:
-
-| Level | What it does |
-|---|---|
-| **Full access** | Everything. Nothing asks. |
-| **Auto** | Auto asks before it deletes, pushes, publishes, sends email, goes online, runs a command it does not know, calls a connector, edits outside the folder or uses your screen. |
-| **Accept edits** | Edits in the project folder. Commands ask. |
-| **Plan** / **Read only** | Reading and planning. Any change asks. |
-
-A Pilot's own permission (Full access, Auto, Ask first or Read only) is set in **Settings > Pilots**. Home's **Pilots
-decide** switch puts every Pilot's default on Full access; while it is on, every Pilot acts on its own, one set to Ask
-first included. Waiting approvals also show in Home's **Needs you** card and as a dot on the sidebar row. Your saved
-rules are listed in **Settings > Security** under **Always allowed**, where you can remove any of them.
+A workspace has no permission of its own either: **Settings > Workspaces** has no Permissions row and no Rules card,
+and a chat's settings card offers no Permission control. A workspace or folder set to ask on an older version now
+changes nothing. Waiting approvals also show in Home's **Needs you** card and as a dot on the sidebar row.
 
 ## Memory
 
@@ -173,18 +167,18 @@ Open Settings from the gear at the bottom of the sidebar.
 | **Overview** | Your profile and the theme |
 | **General** | Startup, confirmations, updates and importing your setup |
 | **Appearance** | Theme, text size and accent |
-| **Chats** | The model and permissions for new chats, and archived chats |
+| **Chats** | The model for new chats, and archived chats |
 | **Notifications** | What to be told about, and quiet hours |
 | **Shortcuts** | Key bindings |
 | **Voice** | Voice input |
 | **Profile** | Your name, picture and GitHub |
 | **Source control** | git, `gh` and worktree branches |
 | **Import** | Past sessions and files from your agent CLIs |
-| **Pilots** | Your Pilots: permission, model and spend limit |
+| **Pilots** | Your Pilots: read only or not, model and spend limit |
 | **Providers** | Accounts, the model menu and coding apps |
 | **Tools** | MCP tools and plugins |
 | **Routines** | Work that runs on a schedule |
-| **Security** | Data, keys, sandbox permissions and your Always allowed rules |
+| **Security** | Data, keys and the sandbox |
 | **Usage** | Tokens and spend over time |
 | **Workspaces** | Settings per workspace |
 | **Devices** | Your linked computers and sandboxes |

@@ -51,7 +51,6 @@ const ALLOWED: &[(&str, &str)] = &[
     ("crates/seq-shell/src/agents.rs", "seq-cli-update-{tag}-{}"),
     ("crates/seq-shell/src/dm.rs", "seq-dm-world-{}-{}"),
     ("crates/seq-shell/src/gitwatch.rs", "seq-gitwatch-{}"),
-    ("crates/seq-shell/src/live.rs", "seq-live-cu-list-{}"),
     ("crates/seq-shell/src/naming.rs", "seq-title-{}"),
     ("crates/seq-shell/src/routines.rs", "seq-wake-{}"),
     ("crates/seq-shell/src/teammates.rs", "seq-w43-direct-{}"),

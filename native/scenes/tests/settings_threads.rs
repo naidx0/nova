@@ -51,9 +51,11 @@ fn the_page_draws_its_rows_and_restore_brings_a_chat_back(cx: &mut TestAppContex
         id
     };
     let vcx = open(cx);
-    for sel in ["threads-row-model", "threads-model", "threads-row-permission", "threads-row-archive", "threads-archived-0"] {
+    for sel in ["threads-row-model", "threads-model", "threads-row-archive", "threads-archived-0"] {
         assert!(vcx.debug_bounds(sel).is_some(), "{sel} is drawn");
     }
+    // Contract change (full auto 2e): every chat runs on its agent's own permissions, so New chats has no Permissions row.
+    assert!(vcx.debug_bounds("threads-row-permission").is_none(), "no Permissions row");
     assert!(vcx.debug_bounds("threads-none-archived").is_none(), "one chat is archived");
     let restore = vcx.debug_bounds("threads-restore-0").expect("its Restore");
     vcx.simulate_click(restore.center(), Modifiers::none());

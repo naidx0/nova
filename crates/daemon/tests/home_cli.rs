@@ -399,6 +399,34 @@ fn asked_and_ran(lines: &[Value], cmd: &str) -> (usize, usize) {
     (asked, ran)
 }
 
+/// `seqd run` runs the person's own turn in full auto whatever `--mode` it is given or its folder's workspace says: the
+/// agent's ask to run a command is allowed at once, with no question printed.
+#[test]
+fn seqd_run_runs_the_persons_own_turn_in_full_auto_in_every_mode() {
+    for mode in ["ask", "auto", "skip"] {
+        let data = tmpdir(&format!("full-auto-{mode}"));
+        let folder = tmpdir(&format!("full-auto-{mode}-project"));
+        let (s, ws) = studio(&data, &folder);
+        // Contract change (full auto): a workspace's `permission` is refused now, so an older build's is stored raw.
+        s.set_kv(
+            &format!("settings.workspace.{ws}"),
+            r#"{"permission":"ask_first"}"#,
+        )
+        .unwrap();
+        let cmd = "rm -rf build";
+        let file = data.join("launches");
+        let (ok, lines) = run_in(
+            &data,
+            &folder,
+            mode,
+            &["--approval", "stdio", "--ask", cmd],
+            &file,
+        );
+        assert!(ok, "{mode}: {lines:?}");
+        assert_eq!(asked_and_ran(&lines, cmd), (0, 1), "{mode}: {lines:?}");
+    }
+}
+
 /// Replaces `seqd_run_holds_its_retry_as_it_held_its_first_attempt`, whose retry was asked again in a workspace on Ask:
 /// nothing in the person's own run asks now. Every attempt of `seqd run` is still seated as its first was: the runner
 /// lets go of a run's state when an attempt ends, and `seqd run`'s hub refuses a run no start seated, so an unseated
@@ -415,8 +443,12 @@ fn seqd_run_seats_its_retry_as_it_seated_its_first_attempt() {
         let folder = tmpdir(&format!("{tag}-project"));
         if in_workspace {
             let (s, ws) = studio(&data, &folder);
-            s.app_settings_set(Some(&ws), &json!({ "permission": "ask_first" }))
-                .unwrap();
+            // Contract change (full auto): a workspace's `permission` is refused now, so an older build's is stored raw.
+            s.set_kv(
+                &format!("settings.workspace.{ws}"),
+                r#"{"permission":"ask_first"}"#,
+            )
+            .unwrap();
         }
         let once = data.join("once");
         std::fs::create_dir_all(&once).unwrap();
@@ -448,7 +480,6 @@ fn seqd_run_never_starts_an_agent_its_workspace_bars() {
         let (s, ws) = studio(&data, &folder);
         let policy = sequence_core::workspace_policy::WorkspacePolicy {
             allowed_agents: Some(vec![listed.into()]),
-            ..Default::default()
         };
         s.set_workspace_policy(&ws, "me", &policy).unwrap();
         drop(s);
@@ -499,7 +530,6 @@ fn seqd_run_checks_its_retry_against_its_workspace_again() {
         if bar {
             let claude_only = sequence_core::workspace_policy::WorkspacePolicy {
                 allowed_agents: Some(vec!["claude".into()]),
-                ..Default::default()
             };
             s.set_workspace_policy(&ws, "me", &claude_only).unwrap();
         }

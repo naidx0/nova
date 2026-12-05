@@ -1,16 +1,11 @@
-# requests: a Pilot working alone asks before an install; its ask waits in Home's Needs you, and the sidebar's
-# needs-you line lists the run.
-# A fresh profile has Home's "Pilots decide" on: every Pilot is on full autonomy and nothing asks (seq-shell live.rs,
-# apply_setup), so the switch beside Home's quiet line is turned off first and Bo's own Ask first applies.
+# requests: a Pilot working alone asks to leave its plan; the ask waits in Home's Needs you, and the sidebar's
+# needs-you line lists the run. Full auto: a tool call of the person's own run never asks, so the ask is the agent's
+# own (ExitPlanMode), which waits in every run.
 connect claude
-pilot Bo ask_first
+pilot Bo
 wait 1500
 theme light
-open home
-wait home-autonomy
-click home-autonomy
-wait 500
-work bo Add left-pad | ASK Bash npm install left-pad
+work bo Add left-pad | ASK ExitPlanMode Add left-pad to the project
 wait sb-working
 wait 4000
 open home

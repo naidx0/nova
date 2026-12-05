@@ -1,10 +1,9 @@
-//! The composer's model picker, layered as T3 Code's is: provider, favourites, models, reasoning levels, and at the
-//! bottom the permission access modes. On the left
+//! The composer's model picker, layered as T3 Code's is: provider, favourites, models and reasoning levels. On the left
 //! a rail: the Favourites star, then each connected agent's logo ("narrow stuff down by provider first"). Beside it the
 //! search over the chosen agent's current models; their older generations wait behind one "Older models" row at the
 //! end, and the highlighted model's own description sits under them. On the right the highlighted model's reasoning
-//! levels (a stepped slider under the list where the window is too narrow for the column). Under it all a bar with the
-//! access button, whose popover holds the agent's own levels. The picker sizes itself to the room the window gives it:
+//! levels (a stepped slider under the list where the window is too narrow for the column). Under it all a bar with Save
+//! or Connect. The picker sizes itself to the room the window gives it:
 //! its list, rail and column scroll inside, and its bar is always whole.
 
 use std::collections::BTreeSet;
@@ -25,9 +24,9 @@ use nova_kit::typeface::{label, scaled, Role};
 use nova_kit::units::sp_2;
 use nova_kit::{u, ActiveTheme};
 
-use nova_data::seq_shell::agents::{levels_of, nearest_level, AccessLevel};
+use nova_data::seq_shell::agents::AccessLevel;
 
-use super::composer::{fresh_models, level_icon, levels_of as effort_levels_of, model_providers, pref_id, shared_picker, OnPick, Picker, SELECTOR_ID};
+use super::composer::{fresh_models, levels_of as effort_levels_of, model_providers, pref_id, shared_picker, OnPick, Picker, SELECTOR_ID};
 use super::data::{model_notes, older_flags, ModelProvider};
 
 /// The list's one line while no provider is added.
@@ -35,17 +34,11 @@ pub const NOTHING_TO_PICK: &str = "No models to pick yet";
 
 thread_local! {
     static STAGE_EFFORT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static STAGE_ACCESS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// A scene's next menu opens with the keys in the reasoning levels (the column, or the slider in a narrow window).
 pub fn stage_effort_flyout() {
     STAGE_EFFORT.with(|s| s.set(true));
-}
-
-/// A scene's next menu opens with its access popover out (b10f), as a press on the bar's access button does.
-pub fn stage_access_pop() {
-    STAGE_ACCESS.with(|s| s.set(true));
 }
 
 /// Makes an agent and a model the default.
@@ -63,23 +56,9 @@ pub struct Hooks {
     pub ids: super::composer::Ids,
     /// The owner's own effort level (its id) for the thread's model: the levels check it, not the saved preference.
     pub level: Option<SharedString>,
-    /// The box's access: the bar's button and its popover of the levels the chosen model's agent's CLI has. None: no
-    /// access (a Pilot's model).
-    pub access: Option<Access>,
     /// Agents (their kinds) offered although Nova holds no signed-in account for them yet: the first run offers every
     /// provider it lists, and a pick from one leads into its own sign-in.
     pub offer: Option<Rc<std::collections::BTreeSet<String>>>,
-}
-
-/// The access section's owner (T3 Code's runtime modes in its picker; "you choose them at the model picker").
-#[derive(Clone)]
-#[allow(clippy::type_complexity)] // one-off signatures, an alias would not be reused
-pub struct Access {
-    /// The level a run on an agent (its kind) takes now; none where its mode is no level of the agent's (Ask a
-    /// setting holds).
-    pub now: Rc<dyn Fn(&str, &App) -> Option<&'static AccessLevel>>,
-    /// An agent takes a level: pressed, or carried to the picked model's agent (its nearest where it lacks the one asked for).
-    pub set: Rc<dyn Fn(&str, &'static AccessLevel, &mut Window, &mut App)>,
 }
 
 /// The rail: its logos and the gear at its foot (T3 Code's provider sidebar).
@@ -111,27 +90,20 @@ fn rule() -> f32 {
 }
 /// The search line on top: Reason's, a little over a row; the column's header shares its line.
 const SEARCH_H: f32 = 36.0;
-/// The bar under it all: the access button, Save or Connect.
+/// The bar under it all: Save or Connect.
 const BAR_H: f32 = 44.0;
-/// A bar button and the access popover's segments: the kit's pick pills.
+/// A bar button: the kit's pick pill.
 const BAR_BTN_H: f32 = nova_kit::controls::segmented::PICK_H;
 /// A bar button's side padding, the words inside its pill.
 const BAR_BTN_PAD: f32 = 10.0;
-/// The bar's side inset: the menu's padding and the 2 that sets the access button under the list's row ends.
+/// The bar's side inset: the menu's padding and the 2 that sets a button under the list's row ends.
 const BAR_INSET: f32 = 8.0;
-/// The access glyphs, the size a pick pill draws its icon at.
-const PICK_ICON: f32 = nova_kit::controls::segmented::PICK_ICON;
 const PAD: f32 = 6.0;
 const ROW: f32 = nova_kit::controls::menu::ROW_H;
 /// The description under the list: two lines of its words at most, never cut mid-word.
 const DESC_H: f32 = 48.0;
 /// A check's slot at a row's end, kept on every row so the number keys line up.
 const CHECK: f32 = 14.0;
-/// The access popover: a level's row, its word with "Default" and the check, and its one line under the word whole at
-/// the default text size (it wraps at a larger one).
-const POP_W: f32 = 412.0;
-/// The access list's "Access" label over its levels (the kit's menu label).
-const ACCESS_HEAD_H: f32 = 28.0;
 /// The narrow slider's card inset.
 const POP_PAD: f32 = 12.0;
 /// The slider's thumb overhang (the kit's `Slider` is its track and this much more).
@@ -262,20 +234,16 @@ pub struct ModelMenu {
     /// The agents whose older models are shown.
     expanded: BTreeSet<usize>,
     hl: Option<Row>,
-    /// The model the reasoning levels, the description and the access are for: the highlighted model, the current one
+    /// The model the reasoning levels and the description are for: the highlighted model, the current one
     /// on open.
     target: (usize, usize),
     /// A level stepped with the keys or the slider for the target, before a pick.
     level_sel: Option<usize>,
     zone: Zone,
-    /// The access popover is open over the bar's button.
-    pop: bool,
     query: Query,
     scroll: ScrollHandle,
     /// The reasoning column's scroll: its fold fades where more levels are under it.
     levels_scroll: ScrollHandle,
-    /// The access list's scroll, where the menu is too short for every level.
-    access_scroll: ScrollHandle,
     /// The keys moved the highlight: the list scrolls it into view on the next draw.
     reveal: bool,
     /// The pointer or the keys have moved: the highlight is drawn. On open the chosen row wears only its check.
@@ -295,15 +263,7 @@ pub struct ModelMenu {
     anchor: Rect,
     placement: Placement,
     col_slot: overlays::AnchorSlot,
-    button_slot: overlays::AnchorSlot,
-    /// The access pressed in this menu: it, not the box's own, is carried to the model picked.
-    access_pick: Option<&'static AccessLevel>,
-    /// The box's own agent's level, read once while the menu is open (it draws every frame of its motion).
-    access_now: std::cell::OnceCell<Option<&'static AccessLevel>>,
-    /// The focus the open menu types and keys through (the overlay layer's), as it was before the access popover
-    /// opened: a press on a popover segment hands it back, so typing still searches and a digit never picks a level.
-    home: Option<gpui::FocusHandle>,
-    /// The bar's button the keys are on, from its start (clamped to the last: the access button where there is one).
+    /// The bar's button the keys are on, from its start (clamped to the last).
     bar_key: usize,
 }
 
@@ -333,11 +293,9 @@ impl ModelMenu {
             target: (agent, model),
             level_sel: None,
             zone: Zone::List,
-            pop: false,
             query: Query::default(),
             scroll: ScrollHandle::new(),
             levels_scroll: ScrollHandle::new(),
-            access_scroll: ScrollHandle::new(),
             reveal: true,
             keyed: false,
             rail: ScrollHandle::new(),
@@ -349,42 +307,8 @@ impl ModelMenu {
             anchor: Rect::default(),
             placement: Placement::MENU,
             col_slot: overlays::AnchorSlot::new(),
-            button_slot: overlays::AnchorSlot::new(),
-            access_pick: None,
-            access_now: std::cell::OnceCell::new(),
-            home: None,
             bar_key: usize::MAX,
         }
-    }
-
-    /// Agent `pi`'s kind ("claude", "pi"); sample data names none, so its provider's name stands in.
-    fn kind_of(providers: &[ModelProvider], pi: usize) -> String {
-        providers.get(pi).map(|p| if p.agent.is_empty() { p.name.to_lowercase() } else { p.agent.to_string() }).unwrap_or_default()
-    }
-
-    /// The access asked for: the one pressed here, else the level the box's own agent runs at now.
-    fn wanted(&self, providers: &[ModelProvider], cx: &App) -> Option<&'static AccessLevel> {
-        let a = self.hooks.access.as_ref()?;
-        self.access_pick.or_else(|| *self.access_now.get_or_init(|| (a.now)(&Self::kind_of(providers, self.agent), cx)))
-    }
-
-    /// The level agent `pi`'s runs take: the one asked for, or its nearest where the agent's CLI lacks it. None: Ask, the
-    /// floor a setting holds, which is no pick of the menu's and is never moved.
-    fn access_for(&self, providers: &[ModelProvider], pi: usize, cx: &App) -> Option<&'static AccessLevel> {
-        Some(nearest_level(self.wanted(providers, cx)?, &Self::kind_of(providers, pi)))
-    }
-
-    /// A press on an access segment: the target model's agent takes it now, and a model picked after takes it too.
-    fn press_access(&mut self, level: &'static AccessLevel, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(a) = self.hooks.access.clone() else { return };
-        let kind = Self::kind_of(&model_providers(cx.theme().text1), self.target.0);
-        self.access_pick = Some(level);
-        self.zone = Zone::Bar;
-        (a.set)(&kind, level, window, cx);
-        if let Some(home) = self.home.clone() {
-            window.focus(&home, cx);
-        }
-        cx.notify();
     }
 
     /// The choice's provider may not be added (or switched off); the menu opens on the first model
@@ -581,13 +505,8 @@ impl ModelMenu {
         let name = Self::name_at(&providers, (agent, model));
         let icon = nova_kit::catalog::model_icon(&name).unwrap_or("");
         let ids = self.picker.read(cx).ids_of((agent, model), &providers);
-        // The access goes with the pick: the picked model's agent takes the level asked for, or its nearest.
-        let carried = self.hooks.access.clone().zip(self.access_for(&providers, agent, cx));
         let f = self.on_pick.clone();
         overlays::close(window, cx);
-        if let Some((a, got)) = carried {
-            (a.set)(&Self::kind_of(&providers, agent), got, window, cx);
-        }
         f(name, icon, effort, ids, window, cx);
     }
 
@@ -779,17 +698,13 @@ impl ModelMenu {
         cx.notify();
     }
 
-    /// What the bar holds: the access button (the target's agent offered), else Save (a Pilot's model), else Connect
-    /// (nothing added).
-    /// The bar's buttons, start to end: Connect alone with no agent added; else Save on a Pilot's thread, then the
-    /// access button where the box's turns take one.
+    /// The bar's buttons: Connect alone with no agent added; else Save on a Pilot's thread; else none. The menu holds no
+    /// access: each agent runs on its own permissions.
     fn bar_actions(&self, providers: &[ModelProvider], cx: &App) -> Vec<BarAction> {
         if self.none_added(providers, cx) {
             return vec![BarAction::Connect];
         }
-        let save = self.hooks.on_save.is_some().then_some(BarAction::Save);
-        let access = (self.hooks.access.is_some() && !self.providers_off(providers, self.target.0, cx)).then_some(BarAction::Access);
-        save.into_iter().chain(access).collect()
+        self.hooks.on_save.is_some().then_some(BarAction::Save).into_iter().collect()
     }
 
     /// The bar's button the keys are on.
@@ -815,7 +730,6 @@ impl ModelMenu {
         let z = self.zones(providers, cx);
         let at = z.iter().position(|&x| x == self.zone).unwrap_or(1) as i32;
         self.zone = z[(at + by).rem_euclid(z.len() as i32) as usize];
-        self.pop = false;
         if self.zone == Zone::Reasoning {
             self.level_sel = Some(self.level_for(self.target, providers));
         }
@@ -825,8 +739,8 @@ impl ModelMenu {
     /// bar. Up and Down: in the rail they choose the agent and the list follows; in the list they move the highlight and
     /// the column follows; in the column they step its levels (Left and Right step the narrow slider). Enter: the rail
     /// goes into the list; a model picks it and closes; the Older models row opens it; a level picks the target at it;
-    /// the bar presses its button. cmd-1 to cmd-9 pick a listed model. Escape closes the access popover, then clears a
-    /// search, and a third is left to the overlay, which closes the menu. Typing searches. True when the key was used.
+    /// the bar presses its button. cmd-1 to cmd-9 pick a listed model. Escape clears a search, and another is left to
+    /// the overlay, which closes the menu. Typing searches. True when the key was used.
     pub fn key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let providers = model_providers(cx.theme().text1);
         let k = ev.keystroke.key.as_str();
@@ -845,27 +759,17 @@ impl ModelMenu {
         let narrow = self.narrow(cx);
         let rows = self.rows(&providers, cx);
         match (k, self.zone) {
-            ("escape", _) if self.pop => self.pop = false,
             ("escape", _) if !self.query.text.is_empty() => {
                 self.query = Query::default();
                 self.land_on_first(&providers, cx);
             }
             ("tab", _) => self.step_zone(if shift { -1 } else { 1 }, &providers, cx),
-            ("up" | "down", Zone::Bar) if self.pop && !levels_of(&Self::kind_of(&providers, self.target.0)).is_empty() => {
-                let levels = levels_of(&Self::kind_of(&providers, self.target.0));
-                let on = self.access_for(&providers, self.target.0, cx).and_then(|l| levels.iter().position(|x| x == l)).unwrap_or(0) as i32;
-                let next = (on + if k == "down" { 1 } else { -1 }).clamp(0, levels.len() as i32 - 1) as usize;
-                if let Some(level) = levels.get(next) {
-                    self.press_access(level, window, cx);
-                }
-            }
             ("enter", Zone::Bar) => match self.bar_action(&providers, cx) {
-                Some(BarAction::Access) => self.pop = !self.pop,
                 Some(BarAction::Save) => self.save(window, cx),
                 Some(BarAction::Connect) => self.manage(window, cx),
                 None => return false,
             },
-            ("left" | "right", Zone::Bar) if !self.pop => {
+            ("left" | "right", Zone::Bar) => {
                 let n = self.bar_actions(&providers, cx).len();
                 let at = self.bar_key.min(n.saturating_sub(1));
                 self.bar_key = if k == "right" { (at + 1).min(n.saturating_sub(1)) } else { at.saturating_sub(1) };
@@ -951,14 +855,20 @@ impl ModelMenu {
     /// layer never cuts it), in whole rows ([`fit_h`]).
     fn size(&self, cx: &mut App) -> (f32, f32, bool) {
         let w = if self.narrow(cx) { menu_w() } else { wide_w() };
+        let bar = self.has_bar(cx);
         let (lw, lh) = overlays::layer_size(cx);
         if lw <= 0. || lh <= 0. {
-            let (h, desc) = fit_h(NAT_H);
+            let (h, desc) = fit_h(NAT_H, bar);
             return (w, h, desc);
         }
         let (r, _) = nova_kit::overlays::place::place_cut(self.anchor, w, NAT_H, Rect::new(0., 0., lw, lh), self.placement);
-        let (h, desc) = fit_h(r.h);
+        let (h, desc) = fit_h(r.h, bar);
         (w, h, desc)
+    }
+
+    /// The bar holds a button (Save or Connect): a menu with none has no bar, and no room kept for one.
+    fn has_bar(&self, cx: &App) -> bool {
+        !self.bar_actions(&model_providers(cx.theme().text1), cx).is_empty()
     }
 }
 
@@ -972,24 +882,29 @@ fn fade(t: &nova_kit::Theme, sel: &'static str) -> gpui::Div {
     overlays::fold_fade(t.raised).debug_selector(move || sel.into()).absolute().left_0().bottom_0()
 }
 
-/// The menu's height outside its rows: the search line, the list's top inset, the description when it has room, the bar,
-/// and their rules.
-fn frame_h(desc: bool) -> f32 {
-    SEARCH_H + rule() + PAD + if desc { rule() + DESC_H } else { 0.0 } + rule() + BAR_H
+/// The menu's height outside its rows: the search line, the list's top inset, the description when it has room, the bar
+/// when it holds a button, and their rules.
+fn frame_h(desc: bool, bar: bool) -> f32 {
+    SEARCH_H + rule() + PAD + if desc { rule() + DESC_H } else { 0.0 } + bar_h(bar)
 }
 
-/// The shortest menu that holds [`MIN_ROWS`] rows (the description gives way first).
+/// The bar's height with its rule, or nothing where it holds no button.
+fn bar_h(bar: bool) -> f32 {
+    if bar { rule() + BAR_H } else { 0.0 }
+}
+
+/// The shortest menu that holds [`MIN_ROWS`] rows (the description gives way first), its bar counted.
 pub fn min_h() -> f32 {
-    frame_h(false) + MIN_ROWS as f32 * ROW
+    frame_h(false, true) + MIN_ROWS as f32 * ROW
 }
 
 /// The height the menu takes in `room`, and whether its description shows: whole rows only (no column cuts a row), the
 /// description where [`MIN_ROWS`] rows still fit beside it, at most the natural height.
-fn fit_h(room: f32) -> (f32, bool) {
+fn fit_h(room: f32, bar: bool) -> (f32, bool) {
     let room = room.min(NAT_H);
-    let desc = room >= frame_h(true) + MIN_ROWS as f32 * ROW;
-    let rows = ((room - frame_h(desc)) / ROW).floor().max(1.0);
-    (frame_h(desc) + rows * ROW, desc)
+    let desc = room >= frame_h(true, bar) + MIN_ROWS as f32 * ROW;
+    let rows = ((room - frame_h(desc, bar)) / ROW).floor().max(1.0);
+    (frame_h(desc, bar) + rows * ROW, desc)
 }
 
 /// Where the picker opens from its model button, the standard popover placement: the button's own span across the
@@ -1019,7 +934,6 @@ pub fn place_over(button: Rect, dock: Option<Rect>, input: Option<Rect>, layer: 
 /// What the bar's one button does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BarAction {
-    Access,
     Save,
     Connect,
 }
@@ -1045,7 +959,7 @@ fn provider_lead(p: &ModelProvider, size: f32, t: &nova_kit::Theme) -> gpui::Any
     }
 }
 
-/// An access level's one line in the popover (the hub judges each call by the level's mode).
+/// An access level's one line; Auto's is the core's one sentence.
 pub fn access_note(level: &AccessLevel) -> &'static str {
     match level.id {
         "skip" => "Runs commands and edits without asking.",
@@ -1184,142 +1098,10 @@ impl ModelMenu {
                     .children(gear),
             )
     }
-
-    /// The bar's access button: the level the target's agent runs at, its icon and a chevron.
-    fn access_button(&self, providers: &[ModelProvider], cx: &mut Context<Self>) -> gpui::AnyElement {
-        let t = cx.theme().clone();
-        let m = cx.entity();
-        let level = self.access_for(providers, self.target.0, cx);
-        let word = level.map(|l| l.word).unwrap_or(crate::pages::settings::data::ASK_FIRST_WORD);
-        let btn = div()
-            .id("model-menu-access-btn")
-            .relative()
-            .flex_none()
-            .h(u(BAR_BTN_H))
-            .px(u(BAR_BTN_PAD))
-            .rounded(u(BAR_BTN_H / 2.))
-            .flex()
-            .items_center()
-            .gap(u(6.))
-            .cursor_pointer()
-            .when(self.pop, |d| d.bg(t.selected))
-            .when(!self.pop, |d| d.hover(|s| s.bg(t.hover_raised)))
-            .when(self.zone == Zone::Bar && self.keyed && !self.pop && self.bar_action(providers, cx) == Some(BarAction::Access), |d| d.bg(t.hover_raised))
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                m.update(cx, |v, cx| {
-                    v.pop = !v.pop;
-                    v.zone = Zone::Bar;
-                    v.bar_key = usize::MAX;
-                    cx.notify();
-                })
-            })
-            .children(level.map(|l| icon(level_icon(l), PICK_ICON, t.text2)))
-            .child(label(word, Role::SECONDARY, t.text1).whitespace_nowrap())
-            .child(icon(if self.pop { "chevron-down" } else { "chevron-up" }, 12., t.text3))
-            .child(self.button_slot.probe());
-        named(vec!["model-menu-access".into(), format!("model-menu-access:{word}")], btn)
-    }
-
-    /// The access popover over the bar's button, a short labelled list as T3 Code's access choice and the Reasoning
-    /// column: the target's agent's own levels, each its icon and word with its one line under the word, "Default" on
-    /// the level the agent's runs take with nothing picked (the box's mode on that agent), a check on the level it runs
-    /// at. A press sets it at once and keeps the popover open.
-    fn access_popover(&self, providers: &[ModelProvider], menu_h: f32, window: &Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        if !self.pop || self.hooks.access.is_none() || self.providers_off(providers, self.target.0, cx) {
-            return None;
-        }
-        let t = cx.theme().clone();
-        let me = cx.entity();
-        let kind = Self::kind_of(providers, self.target.0);
-        let lit = self.access_for(providers, self.target.0, cx);
-        let default = nova_data::seq_shell::agents::run_access(&kind, crate::chat::turn::box_mode(cx), None);
-        let mut list = div().debug_selector(|| "model-menu-access-list".into()).flex().flex_col();
-        for l in levels_of(&kind) {
-            let on = Some(l) == lit;
-            let state = if on { "on" } else { "off" };
-            let m = me.clone();
-            let tag = (Some(l) == default).then(|| named(vec![format!("model-menu-access-default-{}", l.word)], label("Default", HINT, t.text3)));
-            let tick = on.then(|| named(vec![format!("model-menu-access-check-{}", l.word)], icon("check", CHECK, t.text1)));
-            let word = named(vec![format!("model-menu-access-word-{}", l.word)], label(l.word, nova_kit::controls::menu::TEXT, t.text1).whitespace_nowrap());
-            let head = div().flex().items_center().gap(u(8.)).child(div().flex_1().min_w(gpui::px(0.)).flex().child(word)).children(tag).child(div().flex_none().w(u(CHECK)).children(tick));
-            let note = access_note(l);
-            // As wide as the row's words: GPUI wraps text only at a width it is given, so the line takes the row's.
-            let line = (!note.is_empty()).then(|| label(note, HINT, t.text3).w_full().whitespace_normal().debug_selector(move || format!("model-menu-access-note-{}", l.word)));
-            let glyph = named(vec![format!("model-menu-access-icon-{}", l.word)], icon(level_icon(l), nova_kit::controls::menu::GLYPH, if on { t.text1 } else { t.text2 }));
-            let row = menu_row(ElementId::Name(format!("model-menu-access-row-{}", l.id).into()), l.word, cx)
-                .leading(glyph)
-                .text(nova_kit::controls::card::title_detail(head, line))
-                .grow()
-                .highlighted(on && self.zone == Zone::Bar && self.keyed)
-                .on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    m.update(cx, |v, cx| v.press_access(l, window, cx))
-                });
-            list = list.child(named(vec![format!("model-menu-access-{}", l.word), format!("model-menu-access-{}:{state}", l.word)], row));
-        }
-        // Over the button inside the menu, its right edge on the button's, its foot a step over it: never past the menu,
-        // so never over what the menu stands clear of; as tall as the menu over the bar at most, its levels scrolling.
-        let foot = (BAR_H + BAR_BTN_H) / 2.0 + sp_2;
-        // Whole rows only where the room is short: a level's row is its word's line and its own line under it, as many
-        // lines as that wraps to in the row's text column (the popover less its padding, the glyph's start and the end).
-        use nova_kit::controls::menu::{GROW_PAD, HINT_R, TEXT, TEXT_X};
-        let column = POP_W - 2.0 * PAD - TEXT_X - HINT_R;
-        let row_h = |l: &AccessLevel| {
-            let lines = nova_kit::typeface::wrapped_lines(access_note(l), HINT, column, window) as f32;
-            let note = if lines > 0.0 { nova_kit::controls::card::DETAIL_GAP + lines * nova_kit::typeface::line_px(HINT) } else { 0.0 };
-            2.0 * GROW_PAD + nova_kit::typeface::line_px(TEXT) + note
-        };
-        let room = menu_h - foot - PAD - 2.0 * PAD - ACCESS_HEAD_H;
-        let heights: Vec<f32> = levels_of(&kind).iter().map(row_h).collect();
-        let mut shown = 0.0;
-        let mut whole = 0;
-        for h in &heights {
-            if whole > 0 && shown + h > room {
-                break;
-            }
-            shown += h;
-            whole += 1;
-        }
-        let cut = whole < heights.len();
-        let close = me.clone();
-        let panel = nova_kit::controls::popover(cx)
-            .id("model-menu-access-pop")
-            .debug_selector(|| "model-menu-access-pop".into())
-            .w(u(POP_W))
-            .p(u(PAD))
-            .flex()
-            .flex_col()
-            .occlude()
-            .on_mouse_down_out(move |ev, _, cx| {
-                close.update(cx, |v, cx| {
-                    if !v.button_slot.pixels().is_some_and(|b| b.contains(&ev.position)) {
-                        v.pop = false;
-                        cx.notify();
-                    }
-                })
-            })
-            .child(nova_kit::controls::menu::menu_label("Access", cx))
-            .absolute()
-            .right(u(BAR_INSET))
-            .bottom(u(foot))
-            .child(
-                div()
-                    .relative()
-                    .flex_none()
-                    .when(cut, |d| d.h(u(shown)))
-                    .child(div().id("model-menu-access-scroll").debug_selector(|| "model-menu-access-scroll".into()).size_full().overflow_y_scroll().track_scroll(&self.access_scroll).child(list))
-                    .children((cut && more(&self.access_scroll)).then(|| fade(&t, "model-menu-more-fade:access"))),
-            );
-        Some(panel.into_any_element())
-    }
 }
 
 impl Render for ModelMenu {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.pop {
-            self.home = window.focused(cx);
-        }
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme().clone();
         let providers = model_providers(t.text1);
         let me = cx.entity();
@@ -1327,7 +1109,8 @@ impl Render for ModelMenu {
         let narrow = self.narrow(cx);
         // The columns' rows: the list's under the search line (and over the description's room), the levels' the
         // column's whole height; each holds whole rows only.
-        let body_h = h - SEARCH_H - 2.0 * rule() - BAR_H;
+        let bar_room = bar_h(!self.bar_actions(&providers, cx).is_empty());
+        let body_h = h - SEARCH_H - rule() - bar_room;
         let list_h = body_h - if desc_room { rule() + DESC_H } else { 0.0 };
         let col_h = PAD + ((body_h - PAD) / ROW).floor() * ROW;
         let fade = |sel: &'static str| fade(&t, sel);
@@ -1578,11 +1361,11 @@ impl Render for ModelMenu {
             .child(content)
             .children(column.then(|| div().absolute().top_0().bottom_0().right(u(scaled(COL_W))).child(rule_v(cx).h_full())));
         // The rail stands beside the search line too: its height is the body's, over the bar.
-        let rail_h = h - if self.bar_actions(&providers, cx).is_empty() { 0.0 } else { rule() + BAR_H };
+        let rail_h = h - bar_room;
         let rail = self.rail(&providers, rail_h, cx);
         let body = div().flex_1().min_h(gpui::px(0.)).flex().relative().child(rail).child(main).child(div().absolute().top_0().bottom_0().left(u(RAIL_W)).child(rule_v(cx).h_full()));
 
-        // The bar: the access button, Save, or Connect.
+        // The bar: Save, or Connect.
         let actions = self.bar_actions(&providers, cx);
         let keyed_bar = (self.zone == Zone::Bar && self.keyed).then(|| self.bar_action(&providers, cx)).flatten();
         let bar = (!actions.is_empty()).then(|| {
@@ -1605,7 +1388,6 @@ impl Render for ModelMenu {
             let els = actions.iter().map(|&what| -> gpui::AnyElement {
                 let m = me.clone();
                 match what {
-                    BarAction::Access => self.access_button(&providers, cx),
                     BarAction::Save => {
                         let (b, sel) = quiet("model-menu-save-btn", crate::chat::dm::SAVE_AS_PILOTS, "model-menu-save", "model-menu-save-label", what);
                         named(vec![sel.into()], b.on_click(move |_, window, cx| m.update(cx, |v, cx| v.save(window, cx))))
@@ -1616,14 +1398,10 @@ impl Render for ModelMenu {
                     }
                 }
             }).collect::<Vec<_>>();
-            // The access button stands at the end, under the box's model words, with Save at the start beside it; Save
-            // or Connect alone, the bar's one press, centred.
-            let alone = !actions.contains(&BarAction::Access);
-            let row = div().debug_selector(|| "model-menu-bar".into()).h(u(BAR_H)).px(u(BAR_INSET)).flex().items_center();
-            let row = if alone { row.justify_center() } else if actions.len() > 1 { row.justify_between() } else { row.justify_end() };
+            // Save or Connect alone, the bar's one press, centred.
+            let row = div().debug_selector(|| "model-menu-bar".into()).h(u(BAR_H)).px(u(BAR_INSET)).flex().items_center().justify_center();
             div().flex_none().child(rule_h(cx)).child(row.children(els))
         });
-        let pop = self.access_popover(&providers, h, window, cx);
         let zone = format!("model-menu-zone:{}", self.zone.word());
         div()
             .relative()
@@ -1635,9 +1413,6 @@ impl Render for ModelMenu {
             .child(div().absolute().top_0().left_0().size_full().debug_selector(move || zone))
             .child(body)
             .children(bar)
-            // The access levels paint over the menu's own rows: a layer of their own, as the shell's over the page.
-            .children(pop.is_some().then(|| div().absolute().top_0().left_0().size_full().debug_selector(|| "overlay-layer".into())))
-            .children(pop)
     }
 }
 
@@ -1683,12 +1458,6 @@ pub fn open_with(anchor: Rect, placement: Placement, current: &str, on_pick: OnP
                 m.level_sel = Some(m.level_for(m.target, &providers));
                 m.keyed = true;
             }
-        });
-    }
-    if STAGE_ACCESS.with(|s| s.replace(false)) {
-        menu.update(cx, |m, _| {
-            m.pop = true;
-            m.zone = Zone::Bar;
         });
     }
     let (draw, keys, typed) = (menu.clone(), menu.clone(), menu);

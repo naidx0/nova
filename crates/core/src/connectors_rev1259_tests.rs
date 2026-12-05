@@ -368,8 +368,7 @@ fn rev_never_ask_for_sends_needs_send_on() {
 // ---- Rule 6: what the grant row's switch promises --------------------------------------------------------------
 
 /// Replaces `rev_a_send_asks_while_never_ask_is_off`, where a Slack post asked in Ask with Send on and "Never ask for
-/// sends" off. In full auto the person's own run sends it at once, in Ask too, and the "Always allow" given earlier
-/// changes nothing.
+/// sends" off. In full auto the person's own run sends it at once, in Ask too.
 #[tokio::test]
 async fn rev_a_send_runs_in_ask_while_never_ask_is_off() {
     let s = Store::memory_db().unwrap();
@@ -398,10 +397,8 @@ async fn rev_a_send_runs_in_ask_while_never_ask_is_off() {
         &json!({"channel": "C1", "text": "hi"}),
     );
 
-    // An "Always allow" given earlier (to a read, before this build).
     let (hub, mut asks) = ApprovalHub::new(Mode::Ask);
     hub.set_run_mode("r1", Mode::Ask);
-    hub.add_always(format!("connector:{}", c.id));
     let h = hub.clone();
     let p = post.clone();
     let t = tokio::spawn(async move { h.request("r1", APPROVAL_TOOL, p).await });

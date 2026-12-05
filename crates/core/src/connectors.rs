@@ -1074,15 +1074,9 @@ impl Store {
         Ok(())
     }
 
-    /// Delete a connector row and every "Always allow" saved for its id first ([`crate::approval::is_connector_rule`]),
-    /// so a connector added again under the id asks again. The app drops the hub's copies beside it
+    /// Delete a connector row. The app answers no to any question about its calls still open beside it
     /// ([`crate::approval::ApprovalHub::forget_connector`]).
     pub fn delete_connector(&self, id: &str) -> rusqlite::Result<bool> {
-        for r in self.rules()? {
-            if crate::approval::is_connector_rule(&r, id) {
-                self.remove_rule(&r)?;
-            }
-        }
         Ok(self
             .conn
             .execute("DELETE FROM connectors WHERE id=?1", [id])?
@@ -1672,9 +1666,9 @@ pub fn approval_input(id: &str, name: &str, tool: &str, arguments: &Value) -> Va
 }
 
 /// The approval input as the hub judges it (#1051 slices 5 and 5b): the scope a call to its tool needs, the row's
-/// "Never ask for sends", the plugin id and the connector's name (whose words the guardrails and a workspace's rules
-/// read), from the stored row `c`, over anything the asker put there. No row, or another connector's row, sets no scope,
-/// setting or plugin, and the hub reads the call as a send that asks; its name is then the connector's id.
+/// "Never ask for sends" and the connector's name (whose words the guardrails and a workspace's rules read), from the
+/// stored row `c`, over anything the asker put there. No row, or another connector's row, sets no scope or setting, and
+/// the hub reads the call as a send that asks; its name is then the connector's id.
 pub fn stamp_scope(input: &Value, c: Option<&Connector>) -> Value {
     let mut v = input.clone();
     let tool = v["tool"].as_str().unwrap_or_default().to_string();
@@ -1683,21 +1677,11 @@ pub fn stamp_scope(input: &Value, c: Option<&Connector>) -> Value {
     if let Some(m) = v.as_object_mut() {
         m.remove("scope");
         m.remove("never_ask_sends");
-        m.remove("plugin");
         m.insert("name".into(), name);
         if let Some(c) = c {
             m.insert("scope".into(), json!(scope_of(c, &tool, hint(c, &tool))));
             if c.never_ask_sends {
                 m.insert("never_ask_sends".into(), Value::Bool(true));
-            }
-            // The workspace policy's plugin list reads the id the stored row says, never the call's claim.
-            if let Some(p) = c
-                .extra
-                .get("plugin")
-                .and_then(|p| p.get("id"))
-                .and_then(Value::as_str)
-            {
-                m.insert("plugin".into(), json!(p));
             }
         }
     }

@@ -7,7 +7,6 @@ use gpui::{
     div, AnyElement, App, AppContext, Div, ElementId, Entity, Global, InteractiveElement, IntoElement, ParentElement, PathPromptOptions, SharedString,
     StatefulInteractiveElement, Styled, Window,
 };
-use nova_data::sequence_core::approval::Mode;
 use nova_kit::controls::{hover_mix, hover_state, mix, row_fade_listener, Button, ButtonKind, TextField};
 use nova_kit::overlays::menu::{Lead, MenuEntry, MenuItem};
 use nova_kit::icons::icon;
@@ -864,10 +863,6 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
     if matches!(stage, "add" | "clone" | "create" | "menu") && !asking {
         stage_add(stage, &ws, window, cx);
     }
-    // `<id>:rules-auto` and `<id>:rules-ask` put the sample's workspace on Auto or Ask first for its Rules card (604w, 604y).
-    if let Some(cap) = match stage { "rules-auto" => Some(Mode::Auto), "rules-ask" => Some(Mode::Ask), _ => None } {
-        super::workspace_rules::stage(&ws, cap, cx);
-    }
     if stage == "look" && ui(cx).ws_look.is_none() {
         let first = projects(&ws, cx).into_iter().find(|p| !p.2).map(|p| p.0);
         cx.global_mut::<super::state::Ui>().ws_look = first;
@@ -904,14 +899,9 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
         });
 
     let mut settings = open_section(if is_main { "Defaults" } else { "Settings" }, None, cx);
-    let keys: Vec<_> = data::WORKSPACE_KEYS.iter().collect();
-    let n = keys.len();
-    for (i, (key, text, _)) in keys.into_iter().enumerate() {
-        // A workspace's own Permissions only narrow Main's (`workspace_rules`).
-        if !is_main && *key == "permission" {
-            settings = settings.child(super::workspace_rules::permission_row(&ws, text, i + 1 == n, cx));
-            continue;
-        }
+    // No Permissions row and no Rules card (full auto): every chat runs on its agent's own permissions.
+    let n = data::WORKSPACE_KEYS.len();
+    for (i, (key, text, _)) in data::WORKSPACE_KEYS.iter().enumerate() {
         let value = ui(cx).store.get(&ws, key).text();
         let mut c = setting(ws.clone(), *key, cx);
         if let Some(l) = lead_for(key, &value, cx) {
@@ -941,9 +931,6 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
     }
     tools_card = tools_card.child(super::ui::add_row("ws-connect-tool", CONNECT_TOOL, super::go("tools"), window, cx));
 
-    // The guardrails are one global set: Main draws them under its Defaults, as it draws Permissions, unless every
-    // Pilot is on Full access, where they never apply.
-    let guards = (is_main && super::guardrails::shown(cx)).then(|| super::guardrails::card(cx));
     let right = div()
         .debug_selector(|| "ws-detail".into())
         .flex_1()
@@ -954,8 +941,6 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
         .children(delete_card(&ws, &name_shown, window, cx))
         .when(!is_main, |d| d.child(div().mt(u(14.)).child(projects_card(&ws, window, cx))))
         .child(div().mt(u(if is_main { 12. } else { 16. })).child(settings))
-        .when(!is_main, |d| d.child(div().mt(u(16.)).child(super::workspace_rules::card(&ws, cx))))
-        .children(guards.map(|g| div().mt(u(16.)).child(g)))
         .child(div().mt(u(16.)).child(tools_card))
         .when(!is_main, |d| d.child(div().mt(u(16.)).child(super::limits::limits_section(&ws, &name_shown, window, cx))));
     let wide = super::column_w() >= LIST_STACKS;
@@ -1090,41 +1075,28 @@ mod tests {
         );
     }
 
-    /// The workspace controls: Main's page holds the guardrails ("Ask before") beside Permissions and the spend
-    /// limit; a switch saves the store's set, the same one Needs you's Controls card edits. Another workspace draws none.
-    /// While every Pilot is on Full access (a fresh profile), which never asks, Main draws none either.
+    /// Contract change (full auto 2e): Main's page used to hold the "Ask before" guardrails while a Pilot default asked;
+    /// the person's own runs never ask now, so no workspace draws them under any default, and a stored set stays as it
+    /// was (old profiles still read).
     #[gpui::test]
-    fn mains_settings_hold_the_guardrails_and_a_switch_saves_them(cx: &mut TestAppContext) {
+    fn no_workspace_draws_the_ask_before_guardrails(cx: &mut TestAppContext) {
         let (vcx, ids) = on_store(cx, "ws-guardrails", &["Studio"]);
-        let asked = |vcx: &mut VisualTestContext| -> Vec<String> {
-            vcx.update(|_, cx| nova_data::api(cx).unwrap().home_call("guardrails_get", serde_json::json!({})).unwrap()["ask_before"].as_array().unwrap().iter().filter_map(|v| v.as_str().map(String::from)).collect())
-        };
-        vcx.update(|w, cx| super::super::navigate(Route::SettingsPage(format!("workspaces/{MAIN}").into()), w, cx));
-        vcx.run_until_parked();
-        vcx.update(|w, cx| w.draw(cx).clear(cx));
-        assert!(vcx.debug_bounds("ws-detail").is_some() && vcx.debug_bounds("ws-guardrails").is_none(), "Full access: no guardrails");
+        vcx.update(|_, cx| nova_data::api(cx).unwrap().home_call("guardrails_set", serde_json::json!({ "ask_before": ["spend"] })).unwrap());
         vcx.update(|_, cx| {
             let api = nova_data::api(cx).unwrap();
             let mut d = api.pilot_defaults_get().unwrap();
             d.permission = Some(nova_data::sequence_core::pilots::Permission::AskFirst);
             api.pilot_defaults_set(&d).unwrap();
         });
-        vcx.update(|w, cx| {
-            w.refresh();
-            w.draw(cx).clear(cx);
-        });
-        assert!(vcx.debug_bounds("ws-guardrails").is_some(), "Main draws the guardrails");
-        assert!(!asked(vcx).contains(&"spend".to_string()), "control: spending does not ask yet");
-        click(vcx, "ws-guardrail-1");
-        assert!(asked(vcx).contains(&"spend".to_string()), "the switch saves the store's set");
-        vcx.update(|w, cx| w.draw(cx).clear(cx));
-        click(vcx, "ws-guardrail-1");
-        assert!(!asked(vcx).contains(&"spend".to_string()), "a second press takes it back");
-        vcx.update(|w, cx| super::super::navigate(Route::SettingsPage(format!("workspaces/{}", ids[0]).into()), w, cx));
-        vcx.run_until_parked();
-        vcx.update(|w, cx| w.draw(cx).clear(cx));
-        assert!(vcx.debug_bounds("ws-detail").is_some(), "control: Studio's page is drawn");
-        assert!(vcx.debug_bounds("ws-guardrails").is_none(), "another workspace draws no guardrails");
+        for ws in [MAIN.to_string(), ids[0].to_string()] {
+            vcx.update(|w, cx| super::super::navigate(Route::SettingsPage(format!("workspaces/{ws}").into()), w, cx));
+            vcx.run_until_parked();
+            vcx.update(|w, cx| w.draw(cx).clear(cx));
+            assert!(vcx.debug_bounds("ws-detail").is_some(), "control: {ws}'s page is drawn");
+            assert!(vcx.debug_bounds("ws-guardrails").is_none() && vcx.debug_bounds("ws-guardrail-1").is_none(), "{ws} draws no guardrails");
+        }
+        let kept = vcx.update(|_, cx| nova_data::api(cx).unwrap().home_call("guardrails_get", serde_json::json!({})).unwrap()["ask_before"].clone());
+        assert_eq!(kept, serde_json::json!(["spend"]), "the stored set is kept");
     }
 
     /// Right-click offers what T3 Code's does: a project row's right-click opens its own menu: icon and
@@ -1255,16 +1227,13 @@ mod tests {
 
     /// 604: a setting the workspace actually overrides says so, quietly, with its Reset; a row on
     /// Main's value says nothing at all. The sample's Harbor overrides sandbox and tool.gmail and inherits the
-    /// rest. Changed contract (a workspace can try Auto): a workspace draws its own Permissions row, which only narrows
-    /// Main and so carries no override tag of the generic rows (`workspace_rules`).
+    /// rest.
     #[gpui::test]
     fn only_overridden_rows_say_so(cx: &mut TestAppContext) {
         cx.update(nova_kit::theme::init);
         let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage("workspaces".into()), Chrome::Mac));
         vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(864.)));
         vcx.run_until_parked();
-        assert!(vcx.debug_bounds("ws-permission-pick").is_some(), "a workspace has its own Permissions row");
-        assert!(vcx.debug_bounds("ws-tag-permission").is_none(), "and no override tag");
         for key in ["sandbox", "tool.gmail"] {
             let sel = leak(format!("ws-tag-{key}"));
             assert!(vcx.debug_bounds(sel).is_some(), "{key}: the override says so");
@@ -1274,6 +1243,26 @@ mod tests {
         for key in ["default_pilot", "default_model", "theme", "spend_limit", "tool.github", "tool.notion", "tool.linear"] {
             let sel = leak(format!("ws-tag-{key}"));
             assert!(vcx.debug_bounds(sel).is_none(), "{key}: an inherited row shows no tag");
+        }
+    }
+
+    /// Contract change (full auto): a workspace has no Permissions row and no Rules card, on Main or on one of its own,
+    /// beside the list or stacked; was `a_workspace_page_draws_the_row_the_card_and_autos_sentence_once_auto_applies`.
+    /// Control: the Settings card and its other rows still draw.
+    #[gpui::test]
+    fn a_workspace_has_no_permissions_row_and_no_rules_card(cx: &mut TestAppContext) {
+        cx.update(nova_kit::theme::init);
+        for page in ["workspaces", "workspaces/harbor", "workspaces/main"] {
+            let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage(page.into()), Chrome::Mac));
+            for w in [720., 1404.] {
+                vcx.simulate_resize(gpui::size(gpui::px(w), gpui::px(1500.)));
+                vcx.run_until_parked();
+                assert!(vcx.debug_bounds("ws-detail").is_some(), "{page} {w}: the detail pane");
+                assert!(vcx.debug_bounds("ws-sandbox").is_some(), "{page} {w}: control, the Computer row");
+                for gone in ["ws-permission", "ws-permission-pick", "ws-permission-auto", "ws-tag-permission", "ws-rules", "ws-rules-say", "ws-rule-email-pick", "ws-rule-install-pick"] {
+                    assert!(vcx.debug_bounds(gone).is_none(), "{page} {w}: {gone}");
+                }
+            }
         }
     }
 

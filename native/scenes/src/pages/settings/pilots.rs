@@ -7,7 +7,7 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{div, AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window};
 use nova_kit::controls::text_area::{AreaStyle, TextArea};
-use nova_kit::controls::{pill_tag, Button, ButtonKind, Composer, ComposerConfig, Segmented};
+use nova_kit::controls::{Button, ButtonKind, Composer, ComposerConfig, Segmented};
 use nova_kit::icons::icon;
 use nova_kit::overlays::{self, Toast};
 use nova_kit::typeface::{label, Role};
@@ -300,13 +300,10 @@ fn profile(d: &Detail, slug: &SharedString, window: &mut Window, cx: &mut App) -
     card
 }
 
-/// Whether a Pilot's page shows its "Always ask before" words: not on Full access, which never asks (the words stay
-/// saved and show again once the permission changes).
-fn asks_shown(permission: &str) -> bool {
-    permission != data::FULL_ACCESS_WORD
+/// A Pilot's one permission choice (full auto): Full access, its agent's own permissions, or Read only.
+fn access_words() -> Vec<SharedString> {
+    data::PILOT_ACCESS.iter().map(|(_, n)| SharedString::from(*n)).collect()
 }
-
-const ASK_WORDS: [(&str, &str, &str); 3] = [("email", "Email", "mail"), ("merge", "Merging", "git-branch"), ("spend", "Spending", "credit-card")];
 
 pub fn detail(slug: &str, window: &mut Window, cx: &mut App) -> Div {
     let t = cx.theme().clone();
@@ -376,15 +373,9 @@ pub fn detail(slug: &str, window: &mut Window, cx: &mut App) -> Div {
 
     let (behavior, instructions_text, notes, tools_line, skills_line) = match &real_d {
         Some(d) => {
-            let mut chips = div().flex().gap(u(6.));
-            for (_, word, glyph_) in ASK_WORDS.iter().filter(|(id, ..)| d.ask_before.iter().any(|a| a == id)) {
-                chips = chips.child(pill_tag(*word, Some(*glyph_), cx));
-            }
-            let chips: AnyElement = if d.ask_before.is_empty() { meta("Nothing", cx).into_any_element() } else { chips.into_any_element() };
             let sandboxes = ui(cx).options("sandbox");
             let efforts: Vec<SharedString> = nova_kit::catalog::EFFORTS.iter().map(|e| SharedString::from(*e)).collect();
             let spends: Vec<SharedString> = ["Off", "$50 a month", "$150 a month", "$500 a month", "Custom"].into_iter().map(SharedString::from).collect();
-            let perms: Vec<SharedString> = data::PILOT_PERMISSIONS.iter().map(|(_, n)| SharedString::from(*n)).collect();
             let behavior = open_section("Model and behaviour", None, cx)
                 .child(line("cap-role", "Role", field("cap-role", &c.slug, "role", if d.role.is_empty() { "None".into() } else { d.role.clone() }, real::role_names()), false).flush())
                 .child(line("cap-model", "Model", model_row(&c.slug, &d.agent, &d.model, cx), false).flush())
@@ -392,8 +383,7 @@ pub fn detail(slug: &str, window: &mut Window, cx: &mut App) -> Div {
                 // overlap); the row says the chain and opens it.
                 .child(line("cap-failover", "Failover", meta(failover_text(&real::agent_name(&d.agent), cx), cx), false).flush().chevron().on_click(go("agents".to_string())))
                 .child(line("cap-effort", "Effort", field("cap-effort", &c.slug, "effort", d.effort.clone(), efforts), false).flush())
-                .child(line("cap-permission", "Permissions", field("cap-permission", &c.slug, "permission", d.permission.clone(), perms), false).flush())
-                .when(asks_shown(&d.permission), |s| s.child(line("cap-ask", "Always ask before", chips, false).flush()))
+                .child(line("cap-permission", "Permissions", field("cap-permission", &c.slug, "permission", d.permission.clone(), access_words()), false).flush())
                 .child(line("cap-sandbox", "Sandbox", field("cap-sandbox", &c.slug, "sandbox", d.sandbox.clone(), sandboxes), false).flush())
                 .child(line("cap-spend", "Spend limit", spend_limit(&c.slug, d.spend.clone(), spends, window, cx), true).flush());
             let tools = cap_line(&d.tools, "Every tool");
@@ -403,18 +393,11 @@ pub fn detail(slug: &str, window: &mut Window, cx: &mut App) -> Div {
             (behavior, shown, notes, tools, skills)
         }
         None => {
-            let chips = div()
-                .flex()
-                .gap(u(6.))
-                .child(pill_tag("Email", Some("mail"), cx))
-                .child(pill_tag("Merging", Some("git-branch"), cx))
-                .child(pill_tag("Spending", Some("credit-card"), cx));
             let behavior = open_section("Model and behaviour", None, cx)
                 .child(line("cap-model", "Model", model_row(&c.slug, &real::agent_kind(&c.agent), &real::default_model(&real::agent_kind(&c.agent)), cx), false).flush())
                 .child(line("cap-failover", "Failover", meta(failover_text(&c.agent, cx), cx), false).flush().chevron().on_click(go("agents".to_string())))
                 .child(line("cap-effort", "Effort", choice("cap-effort", "High", &nova_kit::catalog::EFFORTS).tall(), false).flush())
-                .child(line("cap-permission", "Permissions", choice("cap-permission", c.permission.clone(), &data::PILOT_PERMISSIONS.map(|(_, n)| n)).tall(), false).flush())
-                .when(asks_shown(&c.permission), |s| s.child(line("cap-ask", "Always ask before", chips, false).flush()))
+                .child(line("cap-permission", "Permissions", choice("cap-permission", c.permission.clone(), &data::PILOT_ACCESS.map(|(_, n)| n)).tall(), false).flush())
                 .child(line("cap-sandbox", "Sandbox", choice_of("cap-sandbox", "Mac mini", data::sandbox_names()).tall().lead(brand("server", 12., cx)), false).flush())
                 .child(line("cap-spend", "Spend limit", choice("cap-spend", "$150 a month", &["Off", "$50 a month", "$150 a month"]).tall(), true).flush());
             let text: SharedString =
@@ -1075,7 +1058,6 @@ mod hire_words_tests {
                 model: "".into(),
                 effort: "".into(),
                 permission: "".into(),
-                ask_before: vec![],
                 sandbox: "".into(),
                 spend: "".into(),
                 instructions: "".into(),
@@ -1140,16 +1122,6 @@ mod setup_chat_tests {
     use gpui::{AppContext as _, TestAppContext, VisualTestContext};
     use nova_shell::Route;
 
-    /// Full access shows no guardrail: a Pilot on it has no "Always ask before" line; every other permission keeps it.
-    #[test]
-    fn a_full_access_pilot_shows_no_ask_before_words() {
-        use super::super::data::PILOT_PERMISSION_NAMES;
-        assert!(!super::asks_shown(super::data::FULL_ACCESS_WORD));
-        for p in PILOT_PERMISSION_NAMES.iter().filter(|p| **p != super::data::FULL_ACCESS_WORD) {
-            assert!(super::asks_shown(p), "{p}");
-        }
-    }
-
     /// Settings `slug` in a window as tall as scene 627.
     fn drawn(slug: &str, cx: &mut TestAppContext) -> VisualTestContext {
         cx.update(nova_kit::init);
@@ -1160,6 +1132,23 @@ mod setup_chat_tests {
         let vcx = VisualTestContext::from_window(window.into(), cx);
         vcx.run_until_parked();
         vcx
+    }
+
+    /// Contract change (full auto 2e): a Pilot's page offers Full access or Read only alone (no Auto, no Ask first), and
+    /// no "Always ask before" line. Control: the Permissions row is drawn.
+    #[gpui::test]
+    fn a_pilots_permissions_are_full_access_or_read_only(cx: &mut TestAppContext) {
+        let mut vcx = drawn("pilots/researcher/runs", &mut *cx);
+        assert!(vcx.debug_bounds("cap-permission").is_some(), "control: the Permissions row");
+        assert!(vcx.debug_bounds("cap-ask").is_none(), "no Always ask before line");
+        assert_eq!(super::access_words().iter().map(|w| w.to_string()).collect::<Vec<_>>(), ["Full access", "Read only"]);
+        let src = include_str!("pilots.rs");
+        let body = &src[..src.find("#[cfg(test)]").unwrap()];
+        assert!(body.contains("PILOT_ACCESS"), "control: the scan reads the page's own choices");
+        for gone in ["PILOT_PERMISSIONS", "AUTO_WORD", "ASK_FIRST_WORD", concat!("Always ask ", "before")] {
+            assert!(!body.contains(gone), "the page still offers {gone}");
+        }
+        vcx.update(|w, _| w.remove_window());
     }
 
     /// The Pilot's lines had no bubbles and the box was labelled "Reply" ("It looks like a

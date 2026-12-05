@@ -14,7 +14,7 @@ use nova_kit::units::{hair, radius, sp_2, sp_3, sp_4, sp_8, sp_12};
 use nova_kit::{u, ActiveTheme};
 
 use super::super::pilot_form;
-use super::{accounts, current, folder_name, load, providers, save, thread, Found, Run, Step, MODES};
+use super::{accounts, current, folder_name, load, providers, save, thread, Found, Run, Step};
 use crate::pages::settings::{clis, providers as prov};
 use nova_data::seq_shell::computer::Grant;
 use nova_data::sequence_core::accounts::{AccountRow, ProviderAccounts as Accounts, SignIn as AccountSignIn};
@@ -524,15 +524,15 @@ pub(super) fn shape(run: &Run, cx: &mut App) -> pilot_form::Shape {
         look: run.look.unwrap_or(0),
         draw: draw_look(),
         colour: run.colour.unwrap_or(pilot_form::palette()[0]),
-        modes: &MODES,
-        mode: run.mode.clone(),
+        // No access step (full auto): the first Pilot runs on its agent's own permissions.
+        modes: &[],
+        mode: None,
         agent,
         model: run.model.clone(),
     }
 }
 
-/// Where the form's parts hand their changes: into the run. A model on another provider keeps an access that provider
-/// offers.
+/// Where the form's parts hand their changes: into the run.
 pub(super) fn on() -> pilot_form::On {
     use std::rc::Rc;
     pilot_form::On {
@@ -544,16 +544,11 @@ pub(super) fn on() -> pilot_form::On {
             take_fields(r, cx);
             r.colour = Some(c);
         })),
-        mode: Rc::new(|k, cx| change(cx, move |r, cx| {
-            take_fields(r, cx);
-            r.mode = Some(k.to_string());
-        })),
+        mode: Rc::new(|_, _| {}),
         model: Rc::new(|a, m, cx| {
-            let offered = super::provider_modes(&a, cx);
             change(cx, move |r, cx| {
                 take_fields(r, cx);
                 r.pick_model(a, m);
-                r.mode = Some(super::mode_kept(r.mode.as_deref(), &offered).to_string());
             })
         }),
     }
@@ -586,19 +581,16 @@ fn model_offer(run: &Run, cx: &mut App) -> Vec<Found> {
     run.providers.iter().filter(|p| !NOT_OFFERED.contains(&p.provider.as_str()) && installed.as_ref().is_none_or(|i| i.contains(&p.provider) || p.found)).cloned().collect()
 }
 
-/// Its model, then the access the model's provider offers (each provider's CLI has its own modes). The menu offers every
+/// Its model (it runs on that agent's own permissions, so no access is asked). The menu offers every
 /// provider the run lists (the person chooses which providers' tools to use); a model from one not
 /// signed in yet brings that provider's own sign-in row onto this step, so the person signs in here and carries on.
 fn model_step(run: &Run, night: bool, window: &mut Window, cx: &mut App) -> AnyElement {
     let (s, on) = (shape(run, cx), on());
     let offer = model_offer(run, cx);
-    let offered = run.default.as_deref().map_or_else(|| MODES.to_vec(), |p| super::provider_modes(p, cx));
-    let mode = super::mode_kept(run.mode.as_deref(), &offered);
     // Nothing signed in on the first step: the menu still opens, on the first provider offered.
     let agent = s.agent.clone().or_else(|| offer.first().map(|p| (p.provider.clone(), p.name.clone())));
     let kinds = std::rc::Rc::new(offer.iter().map(|p| p.provider.clone()).collect());
     let model = pilot_form::model_select("first", agent, s.model.clone(), Some(kinds), on.model.clone(), window, cx);
-    let access = pilot_form::access_pills("first", &offered, Some(mode), on.mode.clone(), true, window, cx).into_any_element();
     let mut parts = vec![model];
     let held = accounts(cx);
     if let Some(p) = run.default.as_ref().and_then(|d| run.providers.iter().find(|p| &p.provider == d)).filter(|p| !added(&p.provider, &held, cx)) {
@@ -606,7 +598,6 @@ fn model_step(run: &Run, night: bool, window: &mut Window, cx: &mut App) -> AnyE
         let t = cx.theme().clone();
         parts.push(group("first-model-sign-in", vec![row], night, &t).into_any_element());
     }
-    parts.push(access);
     centred(parts)
 }
 
@@ -780,13 +771,9 @@ fn ready(run: &Run, night: bool, cx: &mut App) -> AnyElement {
     let model = run.model.clone().unwrap_or_else(|| super::DEFAULT_MODEL.into());
     let word = super::models(&agent).into_iter().find(|(m, _)| *m == model).map_or(model, |(_, l)| l);
     let word = crate::pages::settings::threads::button_word(&word);
-    let runs = match super::mode(run) {
-        Some(m) => format!("{word}{}{}", nova_kit::typeface::SEP, m.1),
-        None => word,
-    };
     // The Pilot's own face at the icons' size, in their column.
     let pilot = Lead::Face(face(run, LEAD_ICON, t.bg, cx));
-    rows.push(glass_row(ItemRow::new("first-ready-pilot", pilot, run.pilot.clone().unwrap_or_default()).line_el(parted(runs, ITEM_LINE, t.text2))));
+    rows.push(glass_row(ItemRow::new("first-ready-pilot", pilot, run.pilot.clone().unwrap_or_default()).line_el(parted(word, ITEM_LINE, t.text2))));
     let folder = run.folder.as_deref().map_or_else(|| nova_data::DEFAULT_FOLDER_NAME.to_string(), folder_name);
     rows.push(glass_row(ItemRow::new("first-ready-folder", glyph_lead("folder", &t), "Folder").line(folder, &t)));
     group("first-ready-rows", rows, night, &t).into_any_element()

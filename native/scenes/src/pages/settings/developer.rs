@@ -676,9 +676,6 @@ pub fn agents_page(sub: Sub, window: &mut Window, cx: &mut App) -> Div {
             if let Some(failover) = super::agent_page::failover_card(window, cx) {
                 col = col.child(gap(super::ui::CARD_GAP, failover));
             }
-            if let Some(modes) = super::agent_page::cli_modes_card(cx) {
-                col = col.child(gap(super::ui::CARD_GAP, modes));
-            }
             col = col.child(gap(super::ui::CARD_GAP, super::agent_page::naming_card(cx)));
             match handoffs_card(cx) {
                 Some(h) => col.child(gap(super::ui::CARD_GAP, h)),

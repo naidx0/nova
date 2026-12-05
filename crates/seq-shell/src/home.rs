@@ -420,6 +420,13 @@ impl Api {
         }
         let ask = homeapi::split_prompt(&transcript, &workers);
         let account = lv.account_for(thread_id, &agent);
+        if !crate::naming::may_read(
+            &self.store.lock().unwrap_or_else(|e| e.into_inner()),
+            thread_id,
+            &account,
+        ) {
+            return Err(ApiError::conflict(crate::naming::OTHERS_WORDS_REFUSED));
+        }
         let _active = crate::live::ACTIVE.begin(&agent);
         let raw = crate::naming::ask_raw(
             program,
@@ -620,11 +627,10 @@ impl Api {
         Ok(b)
     }
 
-    /// Set up (616): runs the setup script of local sandbox `id` in its folder once the approval rules agree, judged as
-    /// a `Bash` call of the person's own run in their saved mode with the folder as its root (their "Always allow" rules
-    /// answer it). One they would be asked about returns `ask` with the question; `allow` is their yes to it. A pass
-    /// marks the sandbox set up.
-    pub async fn sandbox_setup(&self, id: &str, allow: bool) -> Result<SetupRun, ApiError> {
+    /// Set up (616): runs the setup script of local sandbox `id` in its folder, judged as a `Bash` call of the person's
+    /// own run in their saved mode with the folder as its root, which full auto allows at once. A pass marks the sandbox
+    /// set up. `allow` was the person's yes to a question this no longer asks; older callers still send it.
+    pub async fn sandbox_setup(&self, id: &str, _allow: bool) -> Result<SetupRun, ApiError> {
         let b = self.sandbox(id)?;
         if b.kind != SandboxKind::Local {
             return Err(ApiError::invalid(format!(
@@ -643,11 +649,7 @@ impl Api {
         let input = serde_json::json!({ "command": script });
         self.hub.set_run_mode(&run_id, self.person_mode());
         self.hub.set_run_root(&run_id, PathBuf::from(&folder));
-        if allow {
-            self.hub
-                .grant_once(&run_id, sequence_core::approval::rule_key("Bash", &input));
-        }
-        // Decided now by a rule or the mode, or a question for the person; dropping the request withdraws the question.
+        // Decided now, or a question for the person; dropping the request withdraws the question.
         let decided = {
             let mut ask = std::pin::pin!(self.hub.request(&run_id, "Bash", input));
             match ask.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
@@ -655,7 +657,7 @@ impl Api {
                 Poll::Pending => None,
             }
         };
-        // The decision is all this run needed the hub for: no mode, root or grant outlives the call.
+        // The decision is all this run needed the hub for: no mode or root outlives the call.
         self.hub.detach(&run_id);
         match decided {
             None => {

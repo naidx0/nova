@@ -53,7 +53,6 @@ async fn a_timed_out_approval_refusal_says_how_to_carry_on() {
 fn an_agent_allow_list_refusal_names_who_can_add_it() {
     let p = WorkspacePolicy {
         allowed_agents: Some(vec!["claude".into()]),
-        ..Default::default()
     };
     let m = p.agent_denial("codex").expect("codex is refused");
     told(&m, &["codex", "workspace policy", "admin"]);
