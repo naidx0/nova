@@ -179,6 +179,9 @@ pub struct EnvHandle {
     seen: Arc<Mutex<Seen>>,
     #[cfg(test)]
     ledger: Arc<Mutex<Ledger>>,
+    /// Tests: this computer answers no shell watch's probe, as one of an earlier version.
+    #[cfg(test)]
+    old: Arc<AtomicBool>,
 }
 
 /// Tests: the watches the channel served and held as of its last pass.
@@ -339,6 +342,8 @@ pub fn spawn(store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) -> Option<E
         seen: Arc::default(),
         #[cfg(test)]
         ledger: Arc::default(),
+        #[cfg(test)]
+        old: Arc::default(),
     };
     peers.set_env(handle.clone());
     let h = handle.clone();
@@ -369,6 +374,9 @@ struct Hosting {
     /// The shell as last read, and when.
     shell: EnvShell,
     shell_at: i64,
+    /// Tests: [`EnvHandle::old`].
+    #[cfg(test)]
+    old: bool,
 }
 
 /// One other computer's shell, watched from here.
@@ -988,6 +996,10 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
                 }
             }
         }
+        #[cfg(test)]
+        {
+            host.old = h.old.load(SeqCst);
+        }
         if let Some((_, t)) = chan.as_mut() {
             let answering = Answering {
                 store: &store,
@@ -1349,6 +1361,8 @@ fn note(
             // it is.
             let served =
                 host.shells.contains_key(&(from, id)) || host.threads.contains_key(&(from, id));
+            #[cfg(test)]
+            let served = served && !(host.old && host.shells.contains_key(&(from, id)));
             if served && cursor.run.is_empty() {
                 let _ = ep.push(t, from, id, json!({}));
                 return false;
