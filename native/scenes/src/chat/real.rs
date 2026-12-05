@@ -1430,10 +1430,11 @@ fn bare_reply(i: &Item) -> bool {
     matches!(i, Item::Message { who: Who::Pilot(_), body, chip: None, brain: None, replies: None, error: None, rate_limit: None, work: None, products, joined: false, reactions, quote: None, .. } if body.is_empty() && products.is_empty() && reactions.is_empty())
 }
 
-/// The run receipt as one line: "3 tool calls; Read 2, Write 1; asked 2 ..." (tool calls, scopes, approvals, provider
-/// switches, files; a part holds commas of its own, so the parts are set off by semicolons). A part with nothing in it
-/// is left out; a receipt of nothing has no line.
+/// The run receipt as one line: "your run; 3 tool calls; Read 2, Write 1; asked 2 ..." (whose run it was, tool calls,
+/// scopes, approvals, provider switches, files; a part holds commas of its own, so the parts are set off by semicolons).
+/// A part with nothing in it is left out; a run of the person's own that did nothing has no line, a friend's always has.
 pub fn receipt_line(r: &nova_data::sequence_core::receipt::Receipt) -> Option<String> {
+    use nova_data::sequence_core::approval::Whose;
     let plural = |n: u64, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     let mut parts = Vec::new();
     let calls: u64 = r.tool_calls.values().sum();
@@ -1458,7 +1459,13 @@ pub fn receipt_line(r: &nova_data::sequence_core::receipt::Receipt) -> Option<St
     if !r.files_written.is_empty() {
         parts.push(plural(r.files_written.len() as u64, "file", "files"));
     }
-    (!parts.is_empty()).then(|| parts.join("; "))
+    if parts.is_empty() && r.whose != Some(Whose::Friend) {
+        return None;
+    }
+    if let Some(w) = r.whose {
+        parts.insert(0, w.words().to_string());
+    }
+    Some(parts.join("; "))
 }
 
 /// The thread's receipt as a footer item: none when its log is unavailable or the run did nothing.
@@ -3070,23 +3077,22 @@ mod tests {
         assert_eq!(opened, (name.clone(), ix), "the picker opens on the last pick, at its level {}", levels[ix].label);
     }
 
-    /// The default is Full access: New with no access chosen for its agent, nor for every chat, starts on Full access
-    /// in its picker and in the mode its turns are given; Auto shows only once it was the last choice. The box shows no
-    /// access icon: its model words carry no access, either way.
+    /// The default is Full access: New with no access chosen for every chat gives its turns Full access. The box shows
+    /// no access icon (its model words carry no access) and its picker offers no access at all.
+    // Contract change (full auto 2e): the picker no longer holds an access level; each agent runs on its own
+    // permissions, so the picker draws no access button and nothing lights a level in it.
     #[gpui::test]
     fn a_new_thread_with_no_access_chosen_starts_on_full_access(cx: &mut gpui::TestAppContext) {
         use nova_data::sequence_core::approval::Mode;
-        use nova_data::seq_shell::agents::AUTO;
         cx.update(|cx| {
             nova_kit::init(cx);
             nova_data::install(nova_data::testing::boot_fakes("access-default"), cx);
         });
         let api = cx.update(|cx| nova_data::api(cx).unwrap());
         new_on_claude_alone(&api);
-        // The specimen: nothing chosen for Claude Code or for every chat.
+        // The specimen: nothing chosen for every chat.
         let data = cx.update(|cx| cx.global::<nova_data::Data>().paths.data.clone());
         let _ = std::fs::remove_file(data.join("agent-settings.json"));
-        assert_eq!(api.agent_mode_get("claude".into()).unwrap().filter(|m| !m.is_empty()), None, "control: no mode kept for Claude Code");
         assert_eq!(api.store.lock().unwrap().app_settings_explicit_permission(), None, "control: no mode chosen for every chat");
         let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::NewThread, nova_shell::Chrome::Mac));
         let draw = |cx: &mut gpui::VisualTestContext| {
@@ -3098,61 +3104,15 @@ mod tests {
         draw(cx);
         let view = cx.update(|_, cx| crate::chat::thread("new", cx));
         let composer = view.read_with(cx, |v, _| v.composer.clone());
-        let mark = |cx: &mut gpui::VisualTestContext| cx.debug_bounds("composer-new-model-access").is_some();
-        let lit = |cx: &mut gpui::VisualTestContext, word: &str| {
-            cx.update(|w, cx| nova_kit::controls::composer::Composer::open_model(&composer, w, cx));
-            // Every agent offered, whatever the fake CLIs' sign-in check has said by now.
-            cx.update(|_, cx| crate::pages::foundations::composer::shared_picker(cx).update(cx, |p, _| p.connected = None));
-            draw(cx);
-            // Contract change (the layered picker): the levels wait behind the bar's access button, which
-            // names the lit one.
-            let on = cx.debug_bounds(Box::leak(format!("model-menu-access:{word}").into_boxed_str())).is_some();
-            cx.update(nova_kit::overlays::close);
-            draw(cx);
-            on
-        };
         assert!(cx.debug_bounds("composer-new-model-name").is_some(), "control: the box names its model");
-        assert!(!mark(cx), "the box: the model words alone");
-        assert!(lit(cx, "Full access"), "the picker: Full access lit");
-        let given = cx.update(|_, cx| (view.read(cx).picks_access(), super::super::turn::box_mode(cx), view.read(cx).access_now("claude", cx)));
-        assert_eq!(given, (true, Mode::Skip, Mode::Skip), "its turns are given Full access");
-        // Auto was the last choice: it shows, in the picker alone.
-        view.update(cx, |v, cx| v.take_access("claude", &AUTO, cx));
+        assert!(cx.debug_bounds("composer-new-model-access").is_none(), "the box: the model words alone");
+        let given = cx.update(|_, cx| (view.read(cx).picks_access(), super::super::turn::box_mode(cx)));
+        assert_eq!(given, (true, Mode::Skip), "its turns are given Full access");
+        cx.update(|w, cx| nova_kit::controls::composer::Composer::open_model(&composer, w, cx));
+        cx.update(|_, cx| crate::pages::foundations::composer::shared_picker(cx).update(cx, |p, _| p.connected = None));
         draw(cx);
-        assert!(lit(cx, "Auto"), "the picker: Auto lit");
-        assert!(!mark(cx), "the box: still the model words alone");
-    }
-
-    /// Access routes to the agent's own permission system: a level of the CLI's own, Claude Code's Plan, is kept for
-    /// the agent, its turns ask, and the picker lights it; the box stays its model words (no access icon in it).
-    #[gpui::test]
-    fn a_level_of_the_clis_own_is_kept_and_the_box_stays_its_model_words(cx: &mut gpui::TestAppContext) {
-        use crate::chat::{data, view::ThreadView};
-        use nova_data::seq_shell::agents::{ACCEPT_EDITS, PLAN};
-        use nova_data::sequence_core::approval::Mode;
-        cx.update(|cx| {
-            nova_kit::init(cx);
-            nova_data::install(nova_data::testing::boot_fakes("access-plan"), cx);
-        });
-        let api = cx.update(|cx| nova_data::api(cx).unwrap());
-        new_on_claude_alone(&api);
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread("new"), cx));
-        let draw = |cx: &mut gpui::VisualTestContext| {
-            for _ in 0..2 {
-                cx.update(|w, cx| w.draw(cx).clear(cx));
-                cx.run_until_parked();
-            }
-        };
-        view.update(cx, |v, cx| v.take_access("claude", &ACCEPT_EDITS, cx));
-        draw(cx);
-        assert!(cx.debug_bounds("composer-new-model-name").is_some(), "control: the box names its model");
-        assert!(cx.debug_bounds("composer-new-model-access").is_none(), "Accept edits: no icon in the box");
-        view.update(cx, |v, cx| v.take_access("claude", &PLAN, cx));
-        draw(cx);
-        assert_eq!(api.agent_mode_get("claude".into()).unwrap().as_deref(), Some("plan"), "kept for Claude Code");
-        let now = cx.update(|_, cx| (view.read(cx).access_now("claude", cx), view.read(cx).access_level("claude", cx)));
-        assert_eq!(now, (Mode::Ask, Some(&PLAN)), "its turns ask, at Plan");
-        assert!(cx.debug_bounds("composer-new-model-access").is_none(), "Plan: no icon in the box");
+        assert!(cx.debug_bounds("model-menu").is_some(), "control: the picker is open");
+        assert!(cx.debug_bounds("model-menu-access").is_none(), "the picker offers no access");
     }
 
     /// Contract change (the default-model order agreed Dec 3): with no pick kept and no Settings default, New starts on
@@ -3427,7 +3387,7 @@ mod tests {
             provider_switches: 1,
             files_written: vec!["a.rs".into(), "b.rs".into()],
             asked_by: None,
-            policies: vec![],
+            whose: None,
         }
     }
 
@@ -3449,6 +3409,19 @@ mod tests {
         assert_eq!(super::receipt_line(&asked).as_deref(), Some("asked 1, denied 1"));
         let sends = Receipt { tool_calls: [("x".to_string(), 3)].into(), scopes: ScopeCounts { send: 3, draft: 1, ..Default::default() }, provider_switches: 2, ..Receipt::default() };
         assert_eq!(super::receipt_line(&sends).as_deref(), Some("3 tool calls; Draft 1, Send 3; 2 provider switches"));
+    }
+
+    /// The line says whose run it was first: your run, or a friend's. A friend's run says so even when it did nothing;
+    /// a run of the person's own that did nothing still has no line.
+    #[test]
+    fn the_receipt_line_says_whose_run_it_was() {
+        use nova_data::sequence_core::approval::Whose;
+        let mine = Receipt { whose: Some(Whose::Yours), ..receipt() };
+        assert_eq!(super::receipt_line(&mine).as_deref(), Some("your run; 3 tool calls; Read 2, Write 1; asked 2, allowed 1, denied 1; 1 provider switch; 2 files"));
+        let theirs = Receipt { whose: Some(Whose::Friend), tool_calls: [("Read".to_string(), 1)].into(), ..Receipt::default() };
+        assert_eq!(super::receipt_line(&theirs).as_deref(), Some("a friend's run; 1 tool call"));
+        assert_eq!(super::receipt_line(&Receipt { whose: Some(Whose::Friend), ..Receipt::default() }).as_deref(), Some("a friend's run"));
+        assert_eq!(super::receipt_line(&Receipt { whose: Some(Whose::Yours), ..Receipt::default() }), None);
     }
 
     /// Through the person's store: a thread with a logged call gets the receipt item, one with no log gets none.

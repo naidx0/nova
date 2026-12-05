@@ -738,6 +738,10 @@ pub async fn start_turn_with_run_id(
     start_turn_inner(app, t, emit, on_end, Some(run_id), None).await
 }
 
+/// Why a friend's prompt in a thread pinned to one of the person's linked computers does not run.
+pub const FRIEND_STAYS_HERE: &str =
+    "This thread runs on another of its owner's computers, which takes no friend's messages.";
+
 pub async fn start_turn_inner(
     app: &Api,
     t: Turn,
@@ -786,6 +790,17 @@ pub async fn start_turn_inner(
         });
     if listed {
         match app.run_route(thread_id) {
+            // A linked computer takes what it is sent as the person's own (the Device seat, full auto), and an older one
+            // cannot be told otherwise: a friend's prompt never goes there.
+            crate::peers::devices::RunRoute::Device(_) if peer && !device => {
+                let _ = (app.store.lock().unwrap_or_else(|e| e.into_inner())).add_message(
+                    thread_id,
+                    "agent",
+                    "error",
+                    FRIEND_STAYS_HERE,
+                );
+                return Err(FRIEND_STAYS_HERE.into());
+            }
             crate::peers::devices::RunRoute::Device(t) => {
                 let live = app
                     .live
@@ -968,21 +983,6 @@ pub async fn start_turn_inner(
     } else {
         app.hub.set_run_mode(&run_id, mode);
     }
-    // The workspace's admin policy caps the run whatever its mode and gates its connector calls (lane p7); its own
-    // access narrows the run to its mode and holds its rules (Settings, Workspaces).
-    sequence_core::workspace_rules::pin_workspace(
-        &app.hub,
-        &app.store.lock().unwrap_or_else(|e| e.into_inner()),
-        thread_id,
-        &run_id,
-    );
-    // The folder's own policy caps the run under that and holds the calls it asks before (project rules).
-    live::apply_project_policy(
-        &app.hub,
-        &app.store.lock().unwrap(),
-        &run_id,
-        project.as_deref(),
-    );
     live::apply_guardrails(&app.hub, &app.store.lock().unwrap(), &run_id);
     // A teammate's direct turn is held to its setup too.
     // A reply typed in a teammate's side thread is its teammate's turn too.
@@ -1188,9 +1188,9 @@ pub async fn start_turn_inner(
         // The seat's session holds the thread up to this message once it has it: when its CLI opened, or when a handed
         // prompt lands.
         let mark = s.handoff_mark(thread_id).map_err(e)?;
-        // What governs this turn goes in its log, after its prompt: the receipt carries the hash (slice 8).
-        if let (Some(root), Some(p)) = (s.runlog_root(), app.hub.effective_policy(&run_id)) {
-            let rec = sequence_core::runlog::policy_record(&agent, &p);
+        // Whose turn this is goes in its log, after its prompt: the receipt says your run or a friend's.
+        if let (Some(root), Some(w)) = (s.runlog_root(), app.hub.whose_run(&run_id)) {
+            let rec = sequence_core::runlog::policy_record(&agent, w);
             let _ = sequence_core::runlog::RunLog::at(root).append(thread_id, rec);
         }
         s.set_status(thread_id, "running").map_err(e)?;
@@ -2098,7 +2098,7 @@ mod turn_tests {
 #[cfg(test)]
 mod peer_run_tests {
     use super::{start_turn, Api, Turn};
-    use sequence_core::approval::{rule_key, ApprovalHub, Decision, Mode};
+    use sequence_core::approval::{ApprovalHub, Decision, Mode};
     use sequence_core::sync::Mutex;
     use sequence_core::{AgentEvent, Store};
     use serde_json::{json, Value};
@@ -2565,17 +2565,17 @@ mod peer_run_tests {
     /// A peer prompt in Ask mode (the fake agent asks to run `git fetch`, the app's run path with its approvals hub):
     /// the question is stored on the agent's member thread here and reaches this machine's page as the same
     /// `thread://event` approval a side thread's run sends, which the chat renders as its approval card. Nothing
-    /// answers it but this person: not the chat's mode switch, not the "Always allow" rule they made in their own chat
-    /// for that very command (control: their own run would be allowed by it at once). Their answer resolves it.
+    /// answers it but this person: not the chat's mode switch (control: their own run is allowed at once). Their answer
+    /// resolves it.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_peer_runs_tool_call_waits_on_the_member_thread_for_this_persons_answer() {
         let (hub, mut asks) = ApprovalHub::new(Mode::Auto);
+        hub.set_run_mode("own-run", Mode::Auto);
         let fetch = json!({ "command": "git fetch" });
-        hub.add_always(rule_key("Bash", &fetch));
         assert_eq!(
             hub.request("own-run", "Bash", fetch.clone()).await,
             Decision::Allow,
-            "control: the rule answers this person's own run"
+            "control: this person's own run runs it"
         );
         let dir = std::env::temp_dir().join(format!("seq-w16-peer-run-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

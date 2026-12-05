@@ -25,6 +25,7 @@ async fn a_peer_run_with_no_folder_asks_for_every_read() {
 #[tokio::test]
 async fn your_own_runs_still_read_freely() {
     let (hub, mut asks) = ApprovalHub::new(Mode::Ask);
+    hub.set_run_mode("p1", Mode::Ask);
     assert_eq!(
         decided(&hub, "Read", json!({"file_path": "/home/me/anything"})).await,
         Some(Decision::Allow)
@@ -64,6 +65,15 @@ async fn a_peer_runs_thread_write_asks_the_owner_in_every_mode_naming_the_thread
             (
                 json!({"action": "delegate", "title": "Tree", "prompt": "draw a tree"}),
                 "Start thread \"Tree\": draw a tree",
+            ),
+            // The folder the work goes to, whenever it has one.
+            (
+                json!({"action": "delegate", "title": "Tree", "prompt": "draw a tree", "folder": "/home/me/.ssh"}),
+                "Start thread \"Tree\" in /home/me/.ssh: draw a tree",
+            ),
+            (
+                json!({"action": "handoff", "thread_id": 4, "title": "Fix login", "prompt": "check the logs", "folder": "/w/site"}),
+                "Hand off to thread \"Fix login\" in /w/site: check the logs",
             ),
             (
                 json!({"action": "merge", "thread_id": 4, "title": "Fix login"}),

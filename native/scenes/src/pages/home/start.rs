@@ -300,12 +300,11 @@ mod tests {
         }
     }
 
-    /// The Autonomy switch at the Needs you head's right reads on only on "Full access"; off sets
-    /// "Ask first" (Read only shows as off and the switch never sets it). Changed contract (full autonomy never asks):
-    /// the switch used to turn the spend and install guardrails on with every flip; it now leaves the person's
-    /// guardrails as they set them.
+    /// Contract change (full auto 2e): the head used to carry the Autonomy ("Pilots decide") switch beside its page; the
+    /// person's own runs never ask now, so the head holds its page alone. At 720 the page stays inside the card, with
+    /// no spend beside it.
     #[gpui::test]
-    fn the_autonomy_switch_sets_every_pilots_default_and_leaves_the_guardrails(cx: &mut TestAppContext) {
+    fn the_deck_head_holds_its_page_alone_and_fits_at_720(cx: &mut TestAppContext) {
         cx.update(|cx| {
             nova_kit::theme::init(cx);
             nova_kit::controls::text_area::bind_keys(cx);
@@ -314,49 +313,21 @@ mod tests {
         let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::Home, nova_shell::Chrome::Mac));
         vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1100.)));
         vcx.run_until_parked();
-        let read = |vcx: &mut gpui::VisualTestContext| vcx.update(|_, cx| {
-            let s = super::super::state(cx);
-            let g = |w: &str| s.guardrails[super::super::real::GUARD_WORDS.iter().position(|x| *x == w).unwrap()];
-            (s.autonomy(), s.value("permissions"), g("spend"), g("install"))
-        });
-        let (head, switch) = (vcx.debug_bounds("home-deck-page").expect("the head"), vcx.debug_bounds("home-autonomy").expect("the switch"));
-        assert!((f32::from(switch.center().y - head.center().y)).abs() <= 2., "in the Needs you head: {switch:?} {head:?}");
-        let flip = |vcx: &mut gpui::VisualTestContext| {
-            let b = vcx.debug_bounds("home-autonomy").expect("the switch");
-            vcx.simulate_click(b.center(), gpui::Modifiers::none());
-            vcx.run_until_parked();
-        };
-        let (on, ..) = read(vcx);
-        assert!(on, "control: the sample starts on Full access");
-        vcx.update(|w, cx| super::super::update(w, cx, |s| for word in ["spend", "install"] {
-            s.toggle_guardrail(super::super::real::GUARD_WORDS.iter().position(|x| *x == word).unwrap(), false);
-        }));
-        vcx.run_until_parked();
-        assert_eq!(read(vcx), (true, "Full access", false, false), "control: both guardrails off");
-        flip(vcx);
-        assert_eq!(read(vcx), (false, "Ask first", false, false), "off is Ask first; the guardrails stay off");
-        flip(vcx);
-        assert_eq!(read(vcx), (true, "Full access", false, false), "on is Full access; nothing turned on asks");
-        vcx.update(|w, cx| super::super::update(w, cx, |s| s.pick("permissions", 3)));
-        vcx.run_until_parked();
-        assert!(!read(vcx).0, "Read only shows as off");
-        flip(vcx);
-        assert_eq!(read(vcx).1, "Full access", "the switch never sets Read only");
-        // The 720 window: the head keeps the switch and the page inside the card, past the title (ui-r4 #15: the page is
-        // the deck's one count).
+        assert!(vcx.debug_bounds("home-deck-page").is_some(), "control: the deck's head is drawn");
+        assert!(vcx.debug_bounds("home-autonomy").is_none() && vcx.debug_bounds("home-pilots-decide").is_none(), "no switch in the head");
         vcx.simulate_resize(gpui::size(gpui::px(720.), gpui::px(1100.)));
         vcx.run_until_parked();
-        let (deck, count, switch) = (vcx.debug_bounds("home-deck").expect("the deck"), vcx.debug_bounds("home-deck-page").expect("the page"), vcx.debug_bounds("home-autonomy").expect("the switch"));
-        assert!(count.right() <= deck.right() && switch.left() >= deck.left() + gpui::px(140.), "the head fits at 720: {switch:?} {count:?} in {deck:?}");
+        let (deck, count) = (vcx.debug_bounds("home-deck").expect("the deck"), vcx.debug_bounds("home-deck-page").expect("the page"));
+        assert!(count.right() <= deck.right() && count.left() >= deck.left() + gpui::px(140.), "the head fits at 720: {count:?} in {deck:?}");
         assert!(vcx.debug_bounds("home-deck-spent").is_none(), "no spend at 720 either");
     }
 
-    /// An Autonomy tag on Needs you did not say what it meant. The switch says what it does: "Pilots decide", and on hover that Pilots answer their
-    /// own approvals and never stop to ask. On with nothing waiting, Home says they act on their own and keeps the switch beside
-    /// it (nothing ever waits under full autonomy, so the deck's switch never shows); off, it says nothing.
+    /// Contract change (full auto 2e): a quiet Home used to show the "Pilots decide" switch and a line for each of its
+    /// states. The person's own runs never ask now, so it shows one line and no switch; with asks waiting the deck shows
+    /// instead and the line does not.
     #[test]
-    fn the_pilots_decide_switch_says_what_it_does() {
-        use super::super::waiting::{PILOTS_DECIDE, PILOTS_DECIDE_EMPTY, PILOTS_DECIDE_OFF, PILOTS_DECIDE_TIP};
+    fn a_quiet_home_says_pilots_act_on_their_own_with_no_switch() {
+        use super::super::waiting::QUIET;
         let rec = std::sync::Arc::new(Drawn::default());
         let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, rec.clone());
         app.update(|cx| {
@@ -368,34 +339,17 @@ mod tests {
         vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1100.)));
         vcx.run_until_parked();
         let drawn = |rec: &Drawn, s: &str| rec.0.lock().unwrap().iter().any(|l| l == s);
-        assert!(drawn(&rec, PILOTS_DECIDE) && !drawn(&rec, "Autonomy"), "the head's switch reads {PILOTS_DECIDE}");
-        let tip: &'static str = Box::leak(format!("tooltip-{PILOTS_DECIDE_TIP}").into_boxed_str());
-        assert!(vcx.debug_bounds(tip).is_none(), "control: no hover line before the hover");
-        let at = vcx.debug_bounds("home-pilots-decide").expect("the switch").center();
-        vcx.simulate_mouse_move(at, None, gpui::Modifiers::none());
-        vcx.executor().advance_clock(std::time::Duration::from_millis(600));
+        assert!(vcx.debug_bounds("home-deck").is_some() && vcx.debug_bounds("home-quiet").is_none(), "control: with asks waiting, the deck shows");
+        assert!(!drawn(&rec, "Pilots decide") && !drawn(&rec, "Autonomy"), "no switch's words");
+        vcx.update(|w, cx| super::super::update(w, cx, |s| s.waiting.clear()));
         vcx.run_until_parked();
-        vcx.update(|w, cx| w.draw(cx).clear(cx));
-        assert!(vcx.debug_bounds(tip).is_some(), "on hover it says what it does");
-        let on = vcx.update(|_, cx| super::super::state(cx).autonomy());
-        assert!(on && vcx.debug_bounds("home-pilots-decide-empty").is_none(), "control: on, with asks waiting, the deck shows");
-        let redraw = |vcx: &mut gpui::VisualTestContext, f: &dyn Fn(&mut super::super::HomeState)| {
-            vcx.update(|w, cx| super::super::update(w, cx, f));
-            vcx.run_until_parked();
-            vcx.update(|w, cx| {
-                w.refresh();
-                w.draw(cx).clear(cx);
-            });
-        };
-        redraw(vcx, &|s| s.waiting.clear());
-        assert!(vcx.debug_bounds("home-deck").is_none() && vcx.debug_bounds("home-pilots-decide-empty").is_some(), "on with nothing waiting: Pilots act on their own");
-        let on_at = vcx.debug_bounds("home-autonomy").expect("and the switch is still there to turn it off");
-        assert!(drawn(&rec, PILOTS_DECIDE_EMPTY), "in its words");
-        redraw(vcx, &|s| s.set_autonomy(false));
-        assert!(vcx.debug_bounds("home-pilots-decide-empty").is_none(), "off: it no longer says Pilots act on their own");
-        let off_at = vcx.debug_bounds("home-autonomy").expect("off with nothing waiting, the switch is still there to turn it on");
-        assert_eq!(on_at, off_at, "and it stays where it was");
-        assert!(drawn(&rec, PILOTS_DECIDE_OFF), "off, in its words");
+        vcx.update(|w, cx| {
+            w.refresh();
+            w.draw(cx).clear(cx);
+        });
+        assert!(vcx.debug_bounds("home-deck").is_none() && vcx.debug_bounds("home-quiet").is_some(), "nothing waiting: the quiet line");
+        assert!(drawn(&rec, QUIET), "in its words");
+        assert!(vcx.debug_bounds("home-autonomy").is_none() && vcx.debug_bounds("home-pilots-decide").is_none(), "and no switch");
     }
 
     /// Deck slice 4: the keys belong to the focused card only; a Y typed in Home's box types a letter and decides nothing.
@@ -466,7 +420,7 @@ mod tests {
 
     /// Cost is not relevant to the person. Home at its widest
     /// draws no cost, though the sample spent today: no spend in the deck's head, no USD or $ anywhere on the page.
-    /// Control: the same recorder reads the head's switch beside the page.
+    /// Control: the same recorder reads the deck's head.
     #[test]
     fn home_draws_no_cost_even_when_today_spent() {
         let rec = std::sync::Arc::new(Drawn::default());
@@ -481,7 +435,7 @@ mod tests {
         vcx.run_until_parked();
         assert_eq!(vcx.update(|_, cx| super::super::state(cx).overview.spend_today_usd), Some(9.40), "control: the sample spent today");
         let drawn = rec.0.lock().unwrap().clone();
-        assert!(vcx.debug_bounds("home-deck-page").is_some() && drawn.iter().any(|l| l == super::super::waiting::PILOTS_DECIDE), "control: the deck's head is drawn and read: {drawn:?}");
+        assert!(vcx.debug_bounds("home-deck-page").is_some() && drawn.iter().any(|l| l == "Needs you"), "control: the deck's head is drawn and read: {drawn:?}");
         assert!(vcx.debug_bounds("home-deck-spent").is_none(), "no spend beside the page");
         let cost: Vec<&String> = drawn.iter().filter(|l| l.contains("USD") || l.contains('$')).collect();
         assert!(cost.is_empty(), "no cost anywhere on Home: {cost:?}");

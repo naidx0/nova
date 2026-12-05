@@ -119,7 +119,8 @@ fn reset_to_main_drops_a_workspaces_overrides(cx: &mut TestAppContext) {
     let (_nova, cx) = open(cx, Route::SettingsPage("workspaces".into()));
     let (x, cw) = (column_x(cx), column_w(cx));
     let count = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Ui>().store.override_count("harbor"));
-    assert_eq!(count(cx), 3);
+    // Contract change (full auto): Harbor overrides sandbox and Gmail, no permission now; was 3.
+    assert_eq!(count(cx), 2);
     // 604: the panel head (28 tall) sits 24 below the title; "Reset to Main" ends at the column edge.
     cx.simulate_click(point(px(x + cw - 40.0), px(BODY_Y + 30.0 + 34.0 + 24.0 + 14.0)), Modifiers::none());
     cx.run_until_parked();

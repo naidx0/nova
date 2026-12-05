@@ -255,17 +255,18 @@ mod tests {
         let a = call(
             &s,
             "app_settings_set",
-            &json!({ "workspace": w, "patch": { "permission": "ask_first" } }),
+            // Contract change (full auto): a workspace takes no `permission`, so the override here is its computer.
+            &json!({ "workspace": w, "patch": { "sandbox": "mac-mini" } }),
         )
         .unwrap();
-        assert_eq!(a["source"]["permission"], "workspace");
+        assert_eq!(a["source"]["sandbox"], "workspace");
         assert_eq!(a["source"]["theme"], "main");
         assert_eq!(
             call(&s, "app_settings_get", &json!({ "workspace": w })).unwrap(),
             a
         );
         let r = call(&s, "workspace_settings_reset", &json!({ "workspace": w })).unwrap();
-        assert_eq!(r["source"]["permission"], "main");
+        assert_eq!(r["source"]["sandbox"], "main");
         assert_eq!(
             call(&s, "workspace_settings_reset", &json!({}))
                 .unwrap_err()

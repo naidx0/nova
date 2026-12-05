@@ -66,20 +66,9 @@ pub const CAP_PRESET: f32 = 500.0;
 pub const CAP_MIN: f32 = 50.0;
 pub const CAP_MAX: f32 = 1000.0;
 
-/// The guardrails 405 shows as chips (GAPS `guardrails_get/set`).
-/// The few actions a Pilot that is not on Full access asks before once the person turns them on (B15); all off by
-/// default. Full access never asks, and they are not shown while Pilots decide.
-pub const GUARDRAILS: [(&str, &str); 5] = [
-    ("Ask before sending messages", "mail"),
-    ("Ask before spending money", "card"),
-    ("Ask before deleting remote data", "alert-triangle"),
-    ("Ask before publishing", "arrow-up-right"),
-    ("Ask before installing", "download"),
-];
-
 /// The selects of 405/406 and their options (GAPS `runtime_settings_get/set`, permissions).
 pub const SELECTS: [(&str, &[&str]); 7] = [
-    ("permissions", &crate::pages::settings::data::PILOT_PERMISSION_NAMES),
+    ("permissions", &crate::pages::settings::data::PILOT_ACCESS_NAMES),
     ("parallel", &["1", "2", "3", "4", "6", "8"]),
     ("mode", &["Auto", "Fast", "Careful"]),
     ("timeout", &["15 min", "30 min", "45 min", "1 hour", "2 hours"]),
@@ -136,8 +125,6 @@ pub struct HomeState {
     pub custom_cap: f32,
     /// The stored limit is per day (set outside this page); it reads "a day".
     pub cap_day: bool,
-    pub guardrails: [bool; 5],
-    pub editing_guardrails: bool,
     pub advanced: bool,
     pub paused: bool,
     /// Selected option per entry of `SELECTS`, and the docs sort.
@@ -180,8 +167,6 @@ impl HomeState {
             cap: Cap::Off,
             custom_cap: 300.0,
             cap_day: false,
-            guardrails: [false; 5],
-            editing_guardrails: false,
             advanced: false,
             paused: false,
             picks: [0, 2, 0, 2, 0, 1, 0],
@@ -236,25 +221,6 @@ impl HomeState {
             Cap::Off => "No spend limit".into(),
             Cap::Preset => format!("Limit ${CAP_PRESET:.0} a month"),
             Cap::Custom => format!("Limit ${:.0} {per}", self.custom_cap),
-        }
-    }
-
-    /// Home's Autonomy switch: on only while every Pilot's default is Full access.
-    pub fn autonomy(&self) -> bool {
-        self.value("permissions") == crate::pages::settings::data::FULL_ACCESS_WORD
-    }
-
-    /// Sets the switch on the one store it reads (`pilot_defaults.permission`): on is Full access, off is Ask
-    /// first, never Read only. The guardrails are the person's own list and stay as they set them.
-    pub fn set_autonomy(&mut self, on: bool) {
-        if let Some(k) = SELECTS.iter().position(|(id, _)| *id == "permissions") {
-            self.picks[k] = if on { 0 } else { crate::pages::settings::data::PILOT_PERMISSION_NAMES.iter().position(|n| *n == crate::pages::settings::data::ASK_FIRST_WORD).unwrap() };
-        }
-    }
-
-    pub fn toggle_guardrail(&mut self, i: usize, on: bool) {
-        if let Some(g) = self.guardrails.get_mut(i) {
-            *g = on;
         }
     }
 
@@ -459,11 +425,6 @@ pub fn change(what: real::Setting, window: &mut Window, cx: &mut App, f: impl Fn
     window.refresh();
 }
 
-/// Home's Autonomy switch turned `on`: it saves the default mode only.
-pub fn set_autonomy(on: bool, window: &mut Window, cx: &mut App) {
-    change(real::Setting::Pick("permissions"), window, cx, |s| s.set_autonomy(on));
-}
-
 /// Opens a view; the Usage view reads the usage store each time it opens.
 pub fn open_tab(tab: Tab, window: &mut Window, cx: &mut App) {
     update(window, cx, |s| s.select(tab));
@@ -557,6 +518,8 @@ mod tests {
     fn picks_are_clamped_and_close_the_menu() {
         let mut s = HomeState::default();
         assert_eq!(s.value("permissions"), crate::pages::settings::data::FULL_ACCESS_WORD);
+        // Full auto 2e: the Permissions select offers only whether Pilots only read; no Auto, no Ask first.
+        assert_eq!(SELECTS[0], ("permissions", &["Full access", "Read only"][..]));
         assert_eq!(s.value("parallel"), "3");
         assert_eq!(s.value("timeout"), "45 min");
         assert_eq!(s.value("retry"), "Once");
@@ -580,8 +543,9 @@ mod tests {
     }
 
     #[test]
-    fn permission_words_are_the_shared_three() {
-        assert_eq!(SELECTS[0].1, crate::pages::settings::data::PILOT_PERMISSION_NAMES.as_slice());
+    // Contract change (full auto 2e): Home offers the two words a Pilot's permission still has, Full access and Read only.
+    fn permission_words_are_the_shared_two() {
+        assert_eq!(SELECTS[0].1, crate::pages::settings::data::PILOT_ACCESS_NAMES.as_slice());
     }
 
     #[test]
@@ -955,12 +919,12 @@ mod tests {
     /// Minimal text, minimal friction: Home never names an empty list. An empty section is not drawn; an empty
     /// page draws what it can
     /// still do and nothing else. Home's source holds no filler line (read from it, a planted one caught, search's
-    /// "No docs match" and Pilots decide's line kept), and no Home view drawn on nothing lays one out.
+    /// "No docs match" and the quiet Home's line kept), and no Home view drawn on nothing lays one out.
     #[test]
     fn no_home_section_draws_an_empty_state_line() {
         let planted = literals("let a = label(\"Nothing running\", ROW, t.text3); // \"No docs yet\" in a comment\nlet b = if q { \"No docs match\" } else { x.contains('\"') };");
         assert_eq!(planted.iter().filter(|l| filler(l)).collect::<Vec<_>>(), ["Nothing running"], "control: {planted:?}");
-        assert!(!filler(super::docs::NO_MATCH) && !filler(super::waiting::PILOTS_DECIDE_EMPTY), "search feedback and Pilots decide's line are not filler");
+        assert!(!filler(super::docs::NO_MATCH) && !filler(super::waiting::QUIET), "search feedback and the quiet Home's line are not filler");
         let source = home_source();
         assert!(source.iter().any(|(_, s)| s.contains("fn waiting_card")), "control: the scan reads waiting.rs");
         let found: Vec<String> = source.iter().flat_map(|(f, s)| literals(s).into_iter().filter(|l| filler(l)).map(move |l| format!("{f}: {l}"))).collect();

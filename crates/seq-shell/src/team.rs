@@ -344,7 +344,7 @@ impl gc::MemberRunner for SessionRunner<'_> {
             || self.api.runs.run_id(self.thread, agent),
             |o| o.own.run.clone(),
         );
-        // The chat's workspace policy bars this agent or caps the run (lane p7); a barred teammate, and every one while
+        // The chat's workspace policy bars this agent (lane p7); a barred teammate, and every one while
         // the policy cannot be read, refuses before its session starts.
         let barred = sequence_core::workspace_rules::agent_barred(
             &self.api.store.lock().unwrap(),
@@ -356,20 +356,6 @@ impl gc::MemberRunner for SessionRunner<'_> {
             return Err(gc::TurnError::Spawn(why));
         }
         hub.set_run_mode(&run_id, member_mode(hub, t));
-        // The chat's workspace: its policy's ceiling and its own access (mode and rules), as a turn pins them.
-        sequence_core::workspace_rules::pin_workspace(
-            hub,
-            &self.api.store.lock().unwrap_or_else(|e| e.into_inner()),
-            self.thread,
-            &run_id,
-        );
-        // The chat folder's own policy caps the run under that and holds the calls it asks before.
-        crate::live::apply_project_policy(
-            hub,
-            &self.api.store.lock().unwrap(),
-            &run_id,
-            self.folder.as_deref(),
-        );
         crate::live::apply_guardrails(hub, &self.api.store.lock().unwrap(), &run_id);
         crate::live::apply_setup(hub, &self.api.store.lock().unwrap(), &run_id, t);
         if let Some(dir) = &self.folder {
@@ -847,6 +833,13 @@ pub async fn roll_summary(
     let Some((prompt, upto)) = due else {
         return false;
     };
+    if !crate::naming::may_read(
+        &store.lock().unwrap_or_else(|e| e.into_inner()),
+        thread_id,
+        &account,
+    ) {
+        return false;
+    }
     let Some(text) = crate::naming::ask_raw(program, account, args, &prompt, SUMMARY_WAIT).await
     else {
         return false;
@@ -961,6 +954,70 @@ mod tests {
         assert!(
             !roll_summary(&s, t, fake, account(), vec![], true).await,
             "nothing new to roll, even forced"
+        );
+    }
+
+    /// A chat a friend wrote in rolled its summary through whatever cheap agent was connected, in full auto with tools
+    /// that read: a friend's words could steer it. Now such a chat rolls only on Claude, which runs it with no tool, and
+    /// on any other agent it is not rolled. Control: the person's own chat rolls on Codex as before.
+    #[tokio::test]
+    async fn a_chat_with_a_friends_words_rolls_its_summary_only_on_claude() {
+        let fake = |name: &str| {
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/fixtures/fake-bins")
+                .join(name)
+                .with_extension(if cfg!(windows) { "cmd" } else { "" })
+        };
+        let account = |provider: &str| seq_providers::AccountEnv {
+            provider: provider.into(),
+            ..Default::default()
+        };
+        let line = |i: usize| {
+            format!(
+                "line {i}: {}",
+                "the signup page needs a shorter form ".repeat(20)
+            )
+        };
+        let s = store("summary-friend");
+        let (own, shared) = (
+            s.create_thread("own", "codex", None).unwrap(),
+            s.create_thread("shared", "codex", None).unwrap(),
+        );
+        s.create_chat(&format!("n{shared}"), "shared").unwrap();
+        s.add_chat_member(
+            &format!("n{shared}"),
+            &sequence_core::group::ChatMember::person("k-friend", "Sam"),
+        )
+        .unwrap();
+        for i in 0..120 {
+            s.add_message_by(own, "user", "text", &line(i), Some("me"))
+                .unwrap();
+            let who = if i == 3 { "k-friend" } else { "me" };
+            s.add_message_by(shared, "user", "text", &line(i), Some(who))
+                .unwrap();
+        }
+        let s = Mutex::new(s);
+        let codex = || (fake("fake-codex"), account("codex"));
+        assert!(
+            roll_summary(&s, own, codex().0, codex().1, vec![], false).await,
+            "control: the person's own chat rolls on Codex"
+        );
+        assert!(
+            !roll_summary(&s, shared, codex().0, codex().1, vec![], false).await,
+            "a friend's words went through Codex"
+        );
+        assert!(s.lock().unwrap().chat_summary(shared).is_none());
+        assert!(
+            roll_summary(
+                &s,
+                shared,
+                fake("fake-claude"),
+                account("claude"),
+                vec![],
+                false
+            )
+            .await,
+            "Claude, with no tool, rolls it"
         );
     }
 

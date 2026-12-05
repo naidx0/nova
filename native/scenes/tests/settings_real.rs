@@ -104,7 +104,9 @@ fn settings_read_and_save_through_the_core(cx: &mut TestAppContext) {
     // Main values save to the core's documents; the permission mode's is `agent-settings.json`, the one source the
     // hub, new chats and Auto read (nothing reads the app-settings key the row used to write).
     save(cx, MAIN, "permission", "Ask first");
-    assert_eq!(api.hub.mode(), nova_data::sequence_core::approval::Mode::Ask);
+    // Contract change (full auto 2e): the save no longer reaches the approval hub (`set_mode` is gone); it keeps its
+    // boot mode.
+    assert_eq!(api.hub.mode(), nova_data::sequence_core::approval::Mode::Skip);
     save(cx, MAIN, "notify_waiting", "Off");
     assert_eq!(get("notify_settings_get", json!({}))["routes"]["waiting"], "off");
     save(cx, MAIN, "delete_after", "90 days");
@@ -1002,8 +1004,7 @@ fn tools_never_says_no_tools_under_the_connector_list(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("tools-empty").is_none(), "and no \"No tools yet\" follows them");
 }
 
-/// #1051 H2: Disconnect on 614b removes the connector by its own id, drops its Always allow (saved and in the hub),
-/// opens the catalogue entry's revoke page only once it is gone, and goes back to Tools. A hand-added server named
+/// #1051 H2: Disconnect on 614b removes the connector by its own id, opens the catalogue entry's revoke page only once it is gone, and goes back to Tools. A hand-added server named
 /// like a catalogue brand opens nothing (LOW 7: the brand is `extra["catalog"]`, never the name's first word).
 #[gpui::test]
 fn disconnect_removes_the_connector_and_opens_its_catalogue_revoke_page(cx: &mut TestAppContext) {
@@ -1022,9 +1023,6 @@ fn disconnect_removes_the_connector_and_opens_its_catalogue_revoke_page(cx: &mut
     };
     let drive = add("Google Drive", Some("drive"));
     let mine = add("GitHub Enterprise", None);
-    let rule = format!("connector:{drive}");
-    api.store.lock().unwrap().add_rule(&rule).unwrap();
-    api.hub.add_always(rule.clone());
     cx.update(|cx| {
         state::ensure(cx);
         cx.global_mut::<Ui>().reload()
@@ -1034,8 +1032,6 @@ fn disconnect_removes_the_connector_and_opens_its_catalogue_revoke_page(cx: &mut
     vcx.run_until_parked();
     click(vcx, "grant-disconnect");
     assert!(api.store.lock().unwrap().connector(&drive).unwrap().is_none(), "Disconnect removed nothing");
-    assert!(!api.store.lock().unwrap().rules().unwrap().contains(&rule), "its saved Always allow outlived it");
-    assert_eq!(api.hub.forget_connector(&drive), 0, "the hub still held its Always allow");
     assert_eq!(vcx.opened_url().as_deref(), Some("https://myaccount.google.com/connections"), "Google's revoke page");
     assert!(vcx.debug_bounds("grant-card").is_none(), "back on Tools");
     // A hand-added server: removed, and no provider page.
@@ -1134,6 +1130,7 @@ fn bot_settings_apply_live_and_setting_card_toggles_in_chat(cx: &mut TestAppCont
                     "items": [
                         { "key": "compact_sidebar", "note": "Keep sidebar rows tight" },
                         { "key": "theme", "quote": true },
+                        { "key": "daily_spend_limit", "proposed": 20 },
                         { "key": "permission", "proposed": "read_only" }
                     ]
                 })),
@@ -1148,6 +1145,10 @@ fn bot_settings_apply_live_and_setting_card_toggles_in_chat(cx: &mut TestAppCont
     // (docs/genui-plan.md slice 2, orchestrator review of 109d); a row from another page (Limits) still names it.
     assert!(vcx.debug_bounds("setting-quote-0-1").is_none(), "a row on the header's page restates no link");
     assert!(vcx.debug_bounds("setting-quote-0-2").is_some(), "a row from another page links to it");
+    // Contract change (full auto): the card has no Permission control, so a proposed `permission` draws no row (its
+    // Chats link would show beside the Usage one); was a Permission row with its Segmented pick.
+    assert!(vcx.debug_bounds("setting-quote-0-3").is_none(), "no Permission row");
+    assert!(vcx.debug_bounds("setting-seg-0-3").is_none(), "no Permission control");
 
     // Clicking the inline toggle flips `compact_sidebar` to true and saves to core immediately.
     click(vcx, "setting-toggle-0-0");

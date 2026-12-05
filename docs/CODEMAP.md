@@ -124,7 +124,6 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/process.rs` | process configuration shared by crates that launch helper commands (no console windows) |
 | `crates/core/src/profiles.rs` | factory agent profiles: the nine built-in .claude/agents files and a repo's overrides by name, read with a flat front-matter parser |
 | `crates/core/src/project_look.rs` | a project's look: a glyph or two letters on a colour, picked or derived from the name |
-| `crates/core/src/project_policy.rs` | a folder's own run policy: the highest-mode ceiling every run in the folder keeps to and the calls it always asks before, under the workspace's admin policy |
 | `crates/core/src/projectfiles.rs` | the project's AGENTS.md and CLAUDE.md files for the Rules page; fixed names only |
 | `crates/core/src/proof.rs` | proof records for the Trace page: claims, verdicts, redaction; whether a command is the project's own test or build (`is_project_check`) |
 | `crates/core/src/proofdb.rs` | the proof store: one row per finished tool step with the output's SHA-256 and a scrubbed, capped copy |
@@ -134,7 +133,6 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/refusal.rs` | the tool-boundary refusal kinds in one table: each says what happened naming the refused thing, then what to do next (who can change it, where) |
 | `crates/core/src/resume.rs` | native continuation of a thread's last vendor session instead of replaying history |
 | `crates/core/src/router.rs` | Auto: which agent, model and effort answer a turn |
-| `crates/core/src/rulescope.rs` | what an "Always allow" rule covers (any arguments or exact), read from the rule key; matching unchanged |
 | `crates/core/src/runfolder.rs` | the folder an agent run may use: refuses the data folder and any folder that holds Sequence's own settings, and gives group turns a default folder |
 | `crates/core/src/runlog.rs` | append-only JSONL per thread: user, assistant, tool_call, tool_result and provider_switch, with blobs, redaction, crash recovery, FTS5 search, a linear-scan fallback and continue-by-retrieval |
 | `crates/core/src/runner.rs` | spawns an agent CLI as a child, streams stdout as events; stop kills the process group |
@@ -172,8 +170,8 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/whereami.rs` | the agent workspace contract's block: stable how-work-shows rules, then a card (at most 600 bytes) of workspace, place, who is here, you, mode, device and other sessions |
 | `crates/core/src/workspace_md.rs` | the `.sequence/WORKSPACE.md` every session worktree carries: the where-you-are card, the checkout's repo commands and the map pointer, plus the marked AGENTS.md section pointing at it; kept out of git status |
 | `crates/core/src/workspace_metrics.rs` | the workspace Metrics read: spend, runs and their outcomes, held approvals and refusals per member and per Pilot over a window |
-| `crates/core/src/workspace_policy.rs` | a workspace's admin policy: a highest-mode ceiling and allow lists for agents, plugins and connectors, enforced in the approval hub |
-| `crates/core/src/workspace_rules.rs` | a workspace's own access: a mode that only narrows its runs and the Rules card's Ask or Allow per kind of act, read once per turn |
+| `crates/core/src/workspace_policy.rs` | a workspace's admin policy: the agents allowed (no mode cap, no tool lists; a record with the old `highest_mode` and plugin and connector lists still reads) |
+| `crates/core/src/workspace_rules.rs` | a thread's workspace at a run start: the admins' agent list (`agent_barred`), read once per turn; no mode or rules of its own (full auto) |
 | `crates/core/src/workspaces.rs` | workspaces linking many projects and repos, many-to-many |
 | `crates/core/src/worktree.rs` | git worktrees for writing side threads, outside the repository |
 | `crates/core/src/writing.rs` | the prompt and answer cleaning for a model-written commit message and pull request (Settings, Source control) |
@@ -308,7 +306,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 |---|---|
 | `crates/seq-shell/src/account.rs` | the Sequence account client: emailed-code sign-in to a seq-idd registry, machine attestation, session token in the credential store, admit/revoke/status commands |
 | `crates/seq-shell/src/accounts.rs` | Settings > Providers accounts: list, add (CLI sign-in, key, proxy), remove, set the default, the CLI sign-in |
-| `crates/seq-shell/src/agents.rs` | agent settings: the mode chats start with, how Auto chooses, edits to Auto's table (agent-settings.json) |
+| `crates/seq-shell/src/agents.rs` | agent settings: how Auto chooses, edits to Auto's table (agent-settings.json), an agent's failover order |
 | `crates/seq-shell/src/alwayson.rs` | Always-on: Start at login through the Run key, a LaunchAgent plist (macOS) or an XDG autostart entry (Linux), and Keep awake holding the power request (Windows; `caffeinate`, `systemd-inhibit`) while a linked computer or a run needs it |
 | `crates/seq-shell/src/antigravity_limits.rs` | Antigravity's plan quota: the CLI's saved Google sign-in, then Cloud Code's quota summary (T3 Code's probe) |
 | `crates/seq-shell/src/bin/` | `seq-node`, a linked environment with no window (a thin wrapper over `seq_shell::node::run`) |
@@ -426,7 +424,6 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `scripts/ci-changes.mjs` | CI only: says whether a pull request reaches the native app, its macOS-only code, the root workspace on macOS and on Windows (its crates and what those link, by cargo metadata, the files their sources name, and the sources under a macOS or Windows cfg), the site, the fidelity scorer and the formal specs (their folders and the paths their sources name), so one that does not skips those jobs; and the `checks` verdict over every job's result |
 | `scripts/ci-mtimes.mjs` | CI only: stamps the commit a cached cargo target dir was built from and dates back the sources cargo checks that are unchanged since, so a restored target rebuilds only the changed crates |
 | `scripts/ci-summary.mjs` | the newest verify report, failures first, for a CI run's summary page |
-| `scripts/claude-friend-args.mjs` | checks the installed `claude` accepts a friend's run's flags (no prompt, no network); skips when none is installed |
 | `scripts/codemap.mjs` | lists the tree's crates, modules, UI files and scripts and keeps docs/CODEMAP.md in step |
 | `scripts/core-captures.sh` | runs seqd's JSON subcommands against fixtures and saves shots/core-*.txt |
 | `scripts/deps-baseline.txt` | the dependency baseline deps-check.mjs compares against |

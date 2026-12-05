@@ -254,19 +254,23 @@ fn retired_hits(src: &str, retired: &[String]) -> Vec<String> {
 }
 
 /// Item 6: the autonomy chosen at creation is what the Pilot has, and Settings and Details name it with the same word.
+/// Contract change (full auto 2e): the words are Full access and Read only; a Pilot stored on the old Auto or Ask first
+/// reads as Full access on both, as nothing of the person's own asks now.
 #[gpui::test]
 fn one_word_for_a_pilots_autonomy_on_every_surface(cx: &mut TestAppContext) {
-    use nova_scenes::pages::settings::data::{pilot_permission_name, PILOT_PERMISSIONS, PILOT_PERMISSION_NAMES};
+    use nova_scenes::pages::settings::data::{pilot_permission_name, FULL_ACCESS_WORD, PILOT_ACCESS_NAMES, PILOT_PERMISSIONS, READ_ONLY_WORD};
     let api = boot(cx, "walk-pilots-words");
-    for (word, name) in PILOT_PERMISSIONS {
-        let draft = Draft { name: format!("{}{}", ["Pa", "Pb", "Pc", "Pd"][PILOT_PERMISSIONS.iter().position(|(w, _)| *w == word).unwrap()], 1), agent: "claude".into(), ..Default::default() };
+    for (i, (word, _)) in PILOT_PERMISSIONS.into_iter().enumerate() {
+        let name = if word == "read_only" { READ_ONLY_WORD } else { FULL_ACCESS_WORD };
+        let draft = Draft { name: format!("{}{}", ["Pa", "Pb", "Pc", "Pd"][i], 1), agent: "claude".into(), ..Default::default() };
         let made = api.pilot_create(&draft).unwrap();
         api.pilot_set(&made.id, &serde_json::json!({ "permission": word })).unwrap();
         let lists = nova_scenes::pages::settings::real::lists(&api, std::path::Path::new("."));
         let detail = lists.details.iter().find(|d| d.id == made.id).expect("Settings reads it");
         assert_eq!(detail.permission.as_ref(), name, "Settings names {word} {name}");
         assert_eq!(pilot_permission_name(word), name);
-        let at = ["ask_first", "act_then_tell", "read_only", "full_autonomy"].iter().position(|w| *w == word).unwrap();
+        let teammate = api.teammates_list(None).unwrap().into_iter().find(|t| t.id == made.id).unwrap();
+        let at = nova_scenes::chat::dm::load_prefs(&api, &teammate, None).permission;
         assert_eq!(nova_scenes::chat::dm::AUTONOMY[at], name, "Details names {word} {name}");
     }
     let retired = retired_autonomy_words();
@@ -283,7 +287,8 @@ fn one_word_for_a_pilots_autonomy_on_every_surface(cx: &mut TestAppContext) {
         .flat_map(|f| retired_hits(&std::fs::read_to_string(f).unwrap(), &retired).into_iter().map(move |w| format!("{}: {w}", f.display())))
         .collect();
     assert!(strays.is_empty(), "retired autonomy words: {strays:?}");
-    assert_eq!(nova_scenes::pages::home::SELECTS[0].1, PILOT_PERMISSION_NAMES.as_slice(), "Home reads the shared list");
+    // Contract change (full auto 2e): Home offers the two words, as Settings does.
+    assert_eq!(nova_scenes::pages::home::SELECTS[0].1, PILOT_ACCESS_NAMES.as_slice(), "Home reads the shared list");
 }
 
 /// Item 12 and 11: the Pilot's editor opens on How it runs, Instructions is a later tab, and the controls are the

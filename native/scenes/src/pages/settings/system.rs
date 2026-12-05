@@ -6,8 +6,8 @@
 //! disagreement), so its rows are plain settings rows.
 
 use gpui::prelude::FluentBuilder;
-use gpui::{div, point, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window};
-use nova_kit::controls::{Button, ButtonKind, Toggle};
+use gpui::{div, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window};
+use nova_kit::controls::{Button, ButtonKind};
 use nova_kit::icons::icon;
 use nova_kit::typeface::{label, Role};
 use nova_kit::{u, ActiveTheme};
@@ -364,214 +364,6 @@ pub(super) fn export_all(api: std::sync::Arc<nova_data::Api>, cx: &mut App) {
     .detach();
 }
 
-/// The Allow toggle's focus for the entry a denial card opened (made once per entry, focused on first draw).
-struct AllowFocus(String, gpui::FocusHandle);
-impl gpui::Global for AllowFocus {}
-
-/// What an Allow row's rule lets through, as the hub answers it (1158 review): a command exactly, or with any arguments
-/// when its rule is the command's first words; an edit tool, every edit of it inside a chat's folder.
-fn grants(rule: &str) -> String {
-    const FILE_TOOLS: &[&str] = &["Edit", "Write", "MultiEdit", "NotebookEdit", "fileChange", "applyPatch", "edit", "Read", "NotebookRead", "LS", "Glob", "Grep"];
-    match rule.split_once(':') {
-        // An exact rule for a file tool names the tool: a Write is not a Read.
-        Some((tool, paths)) if FILE_TOOLS.contains(&tool) => format!("Exactly this {tool}: {paths}"),
-        Some((_, cmd)) if nova_data::sequence_core::rulescope::covers_any_arguments(rule) => format!("This command with any arguments: {cmd}"),
-        Some((_, cmd)) => format!("This exact command: {cmd}"),
-        None => format!("Every {rule} inside a chat's folder"),
-    }
-}
-
-/// The entry an `allow:<entry>` page argument names (a denial card's "Allow in Settings").
-pub fn allow_entry(arg: &str) -> Option<&str> {
-    arg.strip_prefix("allow:").filter(|e| !e.is_empty())
-}
-/// The Allow row's whole command: inset like the row's own text, and the row's bottom space under it (1158 review).
-const COMMAND_INSET_X: f32 = 16.0;
-const COMMAND_INSET_B: f32 = 12.0;
-const COMMAND_WELL_X: f32 = 10.0;
-const COMMAND_WELL_Y: f32 = 6.0;
-
-/// The denied entry's row at the top of Privacy or Sandboxes: called out by its own Needs-you section, its Allow toggle focused, so one click (or
-/// Space or Enter, the kit's activation keys) finishes what the denial card started; on saves the hub's rule for exactly that call (1158, `rule_of`), titled
-/// with what it grants. A tool other than a command or an edit, or a wildcard or root entry (a denial's `what` can be
-/// forged), draws no row and saves nothing.
-pub fn allow_card(arg: &str, window: &mut Window, cx: &mut App) -> Option<Div> {
-    let entry = allow_entry(arg)?.to_string();
-    let rule = nova_data::sequence_core::denied::rule_of(&entry)?;
-    let t = cx.theme().clone();
-    if cx.try_global::<AllowFocus>().is_none_or(|f| f.0 != entry) {
-        let handle = cx.focus_handle();
-        window.focus(&handle, cx);
-        cx.set_global(AllowFocus(entry.clone(), handle));
-        super::scroll(cx).set_offset(point(gpui::px(0.), gpui::px(0.)));
-    }
-    let focus = cx.global::<AllowFocus>().1.clone();
-    // The toggle draws the hub's rule (saved here, by an approval card, or loaded at launch); off is saved like on.
-    let on = nova_data::api(cx).is_some_and(|api| api.hub.always_rules().contains(&rule));
-    let says = grants(&rule);
-    let toggle = div().debug_selector(|| "allow-toggle".into()).child(Toggle::new("allow-entry", on).focus(focus).on_change(move |on, w, cx| {
-        if let Some(api) = nova_data::api(cx) {
-            if on {
-                api.hub.add_always(rule.clone());
-            } else {
-                let _ = api.remove_rule(rule.clone());
-            }
-        }
-        w.refresh();
-    }));
-    let sel = format!("allow-row:{entry}");
-    let said = format!("allow-grants:{says}");
-    // 1158 review (PR 1273): a command is drawn whole, wrapped under the row, never cut to the row's one line: a forged
-    // long denial cannot hide its tail. The row's title is the action the toggle takes; the command sits in a quiet
-    // input well under it (ui pass: the blue fill and the loud text1 mono shouted over the settings page).
-    let (title, command) = match says.split_once(": ") {
-        Some((head, cmd)) => (head.to_string(), Some(cmd.to_string())),
-        None => (says.clone(), None),
-    };
-    let mut title = format!("Allow {title}");
-    title.replace_range(6..7, &title[6..7].to_ascii_lowercase());
-    let whole = command.map(|cmd| {
-        let sel = format!("allow-command:{cmd}");
-        div().mx(u(COMMAND_INSET_X)).mb(u(COMMAND_INSET_B)).px(u(COMMAND_WELL_X)).py(u(COMMAND_WELL_Y)).rounded(u(nova_kit::units::radius::CARD)).bg(t.input_bg).border(nova_kit::units::hair(0.5)).border_color(t.border_card).child(
-            label(cmd, Role::MONO_META, t.text2).w_full().min_w_0().whitespace_normal().debug_selector(move || sel.clone()),
-        )
-    });
-    let card = open_section("Needs you", None, cx).child(
-        div()
-            .debug_selector(move || sel.clone())
-            .child(div().debug_selector(move || said.clone()).child(row("allow-row", title).flush().sub("Denied in a run.").right(toggle).last(true)))
-            .children(whole),
-    );
-    Some(gap(24., card))
-}
-
-thread_local! {
-    /// Scenes: the rules the sample's Always allowed list shows.
-    static SAMPLE_RULES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// Scenes: the sample's Always allowed list shows these rules.
-#[cfg(any(test, feature = "catalog"))]
-pub fn stage_rules(rules: &[&str]) {
-    SAMPLE_RULES.with(|s| *s.borrow_mut() = rules.iter().map(|r| r.to_string()).collect());
-}
-
-/// What a `connector:<id>[:<scope>]` rule reads as: the connector's name while the store still has it (`(<scope>)`
-/// when the rule is scoped), else the rule itself. Every other rule is [`grants`]' wording.
-fn rule_title(rule: &str, names: &std::collections::BTreeMap<String, String>) -> String {
-    let Some(rest) = rule.strip_prefix("connector:") else {
-        return grants(rule);
-    };
-    let (id, scope) = rest.split_once(':').map_or((rest, None), |(id, s)| (id, Some(s)));
-    match names.get(id) {
-        Some(name) => scope.map_or_else(|| name.clone(), |s| format!("{name} ({s})")),
-        None => rule.to_string(),
-    }
-}
-
-/// The rules an approval's "Always allow" saved, as an open list under a quiet head (the workspaces' [`table`]
-/// look): each row says what its rule lets through in the Allow row's [`grants`] words, a command's whole text wraps
-/// in the same quiet well `allow_card` draws under its row, and an X takes the rule back (`api.remove_rule`, which
-/// drops it from the hub and the store). A flush row draws its own hairline under it, so a rule with a well gets its
-/// title line and well first and the hairline under both, matching the rows around it.
-fn always_rules_list(api: Option<std::sync::Arc<nova_data::Api>>, cx: &mut App) -> Option<Div> {
-    let t = cx.theme().clone();
-    let rules = match &api {
-        Some(a) => a.list_rules(),
-        None => SAMPLE_RULES.with(|s| s.borrow().clone()),
-    };
-    let names: std::collections::BTreeMap<String, String> = api
-        .as_ref()
-        .and_then(|a| a.store.lock().ok().and_then(|s| s.connectors().ok()))
-        .unwrap_or_default()
-        .into_iter()
-        .map(|c| (c.id, c.name))
-        .collect();
-    let pilots: std::collections::BTreeMap<String, String> = api
-        .as_ref()
-        .and_then(|a| a.store.lock().ok().and_then(|s| s.teammates().ok()))
-        .unwrap_or_default()
-        .into_iter()
-        .map(|t| (t.id, t.name))
-        .collect();
-    let mut list = super::ui::table("Always allowed", cx);
-    // Minimal friction: nothing saved, no list; it appears with the first rule.
-    if rules.is_empty() {
-        return None;
-    }
-    let n = rules.len();
-    for (i, rule) in rules.iter().enumerate() {
-        // Whom it covers: the Pilot it was kept for (its name while the store has it), or every Pilot.
-        let (pilot, key) = nova_data::sequence_core::approval::rule_parts(rule);
-        let whom = pilot.map_or_else(|| EVERY_PILOT.to_string(), |p| pilots.get(p).cloned().unwrap_or_else(|| p.to_string()));
-        let for_sel = format!("rule-for-{i}:{whom}");
-        let whom = div().debug_selector(move || for_sel.clone()).child(label(whom, Role::META, t.text2));
-        let said = rule_title(key, &names);
-        let sel = format!("rule-grants:{said}");
-        let remove_sel = format!("rule-remove-{i}");
-        let (a, r) = (api.clone(), rule.clone());
-        let remove = Button::icon_only(ElementId::Name(format!("rule-x-{i}").into()), "x").on_click(move |_, w, _cx| {
-            match &a {
-                Some(a) => {
-                    let _ = a.remove_rule(r.clone());
-                }
-                None => SAMPLE_RULES.with(|s| s.borrow_mut().retain(|x| *x != r)),
-            }
-            w.refresh();
-        });
-        let remove = div().debug_selector(move || remove_sel.clone()).child(remove);
-        let (title, command) = match said.split_once(": ") {
-            Some((head, cmd)) if !key.starts_with("connector:") => (head.to_string(), Some(cmd.to_string())),
-            _ => (said, None),
-        };
-        let item = match command {
-            None => div().debug_selector(move || sel.clone()).child(
-                row(ElementId::Name(format!("rule-{i}").into()), title)
-                    .flush()
-                    .role(Role::BODY)
-                    .right(div().flex().items_center().gap(u(nova_kit::units::sp_6)).child(whom).child(remove))
-                    .last(i + 1 == n),
-            ),
-            Some(cmd) => {
-                let wsel = format!("rule-command:{cmd}");
-                let well = div()
-                    .mb(u(COMMAND_INSET_B))
-                    .px(u(COMMAND_WELL_X))
-                    .py(u(COMMAND_WELL_Y))
-                    .rounded(u(nova_kit::units::radius::CARD))
-                    .bg(t.input_bg)
-                    .border(nova_kit::units::hair(0.5))
-                    .border_color(t.border_card)
-                    .child(label(cmd, Role::MONO_META, t.text2).w_full().min_w_0().whitespace_normal().debug_selector(move || wsel.clone()));
-                let line = div()
-                    .id(ElementId::Name(format!("rule-{i}").into()))
-                    .h(u(super::ui::ADD_ROW_H))
-                    .flex()
-                    .items_center()
-                    .child(
-                        div()
-                            .flex_shrink(1.)
-                            .min_w_0()
-                            .overflow_hidden()
-                            .child(nova_kit::typeface::clip_line(label(title, Role::BODY, t.text1), 0.).w_auto().flex_shrink(1.).min_w_0()),
-                    )
-                    .child(div().flex_1())
-                    .child(div().ml(u(nova_kit::units::sp_6)).flex_none().child(whom))
-                    .child(div().ml(u(nova_kit::units::sp_6)).flex_none().child(remove));
-                // Inset like the page's other rows ([`super::ui::ROW_PAD`] each side), its rule under it too.
-                div()
-                    .debug_selector(move || sel.clone())
-                    .px(u(super::ui::ROW_PAD))
-                    .child(line)
-                    .child(well)
-                    .when(i + 1 < n, |d| d.child(div().w_full().h(u(super::ui::TABLE_RULE_H)).bg(t.hairline)))
-            }
-        };
-        list = list.child(item);
-    }
-    Some(list)
-}
-
 /// How sync works, said in a plain paragraph under the cards (1037, PR 1106 review; it wraps, a row's one line cut it). What the code does: the memory op log (notes,
 /// never chats) goes between the person's own paired computers whenever the peer node runs (`seq_shell::peers::sync`),
 /// QUIC encrypted between the two machines and every frame sealed again; n0's public relay carries it only when a
@@ -586,9 +378,6 @@ pub const ON_DEVICE: &str = "Chats, notes and keys";
 /// What a model provider gets, as Where your data goes says it.
 pub const TO_PROVIDERS: &str = "Only the message you send";
 
-/// Whom an "Always allow" rule kept for every Pilot covers, as Security's Always allowed list says it.
-pub const EVERY_PILOT: &str = crate::chat::items::EVERY_PILOT;
-
 /// Security's two tabs (Settings condensation, slice 2): who and what may touch your data, and the checks a Pilot's work
 /// passes before it merges (the old Checks page; `checks` is its route). Each tab is its route, so both keep their links.
 pub fn security_tabs(on_checks: bool) -> Div {
@@ -602,7 +391,7 @@ pub fn security_tabs(on_checks: bool) -> Div {
 /// The tabs' words: the second keeps the checks' purpose in its name, not under an access label.
 pub const SECURITY_TABS: [&str; 2] = ["Access", "Before a Pilot merges"];
 
-pub fn privacy(arg: &str, window: &mut Window, cx: &mut App) -> Div {
+pub fn privacy(cx: &mut App) -> Div {
     let s =|v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
     let on_mac = data_row("laptop", &format!("On {}", this_device_lower()), &s(&[ON_DEVICE]), cx);
     let providers = data_row("globe", "Model providers", &s(&[TO_PROVIDERS]), cx);
@@ -622,25 +411,22 @@ pub fn privacy(arg: &str, window: &mut Window, cx: &mut App) -> Div {
         .child(line("p-touch", format!("Require {} to view a key", biometric()), app_switch("touch_id", cx), true).flush());
     let sandbox = open_section("Sandbox permissions", None, cx)
         .child(line("p-files", "Files", app_setting("files", cx), false).flush())
-        .child(line("p-internet", "Internet", app_setting("internet", cx), false).flush())
-        .child(line("p-terminal", "Terminal commands", app_setting("terminal", cx), true).flush());
+        // No Terminal commands row (full auto): each agent runs commands on its own permissions, so Nova has no
+        // answer of its own to offer there.
+        .child(line("p-internet", "Internet", app_setting("internet", cx), true).flush());
     let telemetry = open_section("Telemetry", None, cx)
         .child(line("p-crash", "Crash reports", app_switch("crash_reports", cx), false).flush())
         .child(line("p-stats", "Usage stats", app_switch("usage_stats", cx), true).flush());
-    let rules = always_rules_list(ui(cx).real.as_ref().map(|r| r.api.clone()), cx);
-    let pending = allow_card(arg, window, cx);
     // While the stored document cannot be read the rows show the defaults, not what is saved (1137): say so, quietly.
     let unreadable = ui(cx).real.as_ref().is_some_and(|r| r.api.ui_store().lock().ok().and_then(|s| s.privacy_unreadable().ok()).unwrap_or(false));
     let note = unreadable.then(|| super::ui::subtitle(meta(UNREADABLE_NOTE, cx).debug_selector(|| "p-unreadable".into())));
     column("Security", None, cx)
         .child(super::ui::lead(security_tabs(false)))
         .children(note)
-        .children(pending)
         .child(gap(super::ui::CARD_GAP, open_section("Where your data goes", None, cx).child(on_mac).child(providers).child(sync)))
         .child(gap(super::ui::CARD_GAP, data_card))
         .child(gap(super::ui::CARD_GAP, keys))
         .child(gap(super::ui::CARD_GAP, sandbox))
-        .children(rules.map(|r| gap(super::ui::CARD_GAP, r)))
         .child(gap(super::ui::CARD_GAP, telemetry))
 }
 
@@ -699,14 +485,13 @@ pub fn advanced_cards(cx: &mut App) -> [Div; 3] {
 
 #[cfg(test)]
 mod allow_tests {
-    use gpui::{Modifiers, TestAppContext};
+    use gpui::TestAppContext;
     use nova_shell::{Chrome, Route};
 
-    /// autonomy-2 item 1: a denial card's "Allow in Settings" (privacy/allow:<entry>) opens Privacy with that entry's
-    /// row on screen and highlighted, its Allow toggle focused; one click saves the entry's hub rule (1158: a write's
-    /// rule is its tool, the one its approval card saves).
+    /// Replaces `routing_to_privacy_allow_renders_the_entry_row_highlighted_with_its_toggle_focused`: full auto keeps no
+    /// rule, so a denial card's link (`privacy/allow:<entry>`) opens Privacy with no Allow row to save one.
     #[gpui::test]
-    fn routing_to_privacy_allow_renders_the_entry_row_highlighted_with_its_toggle_focused(cx: &mut TestAppContext) {
+    fn a_denial_cards_link_opens_privacy_with_no_allow_row(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         cx.update(nova_kit::theme::init);
         let booted = nova_data::testing::boot_temp("privacy-allow");
@@ -717,17 +502,8 @@ mod allow_tests {
             w.refresh();
             w.draw(cx).clear(cx);
         });
-        let row = cx.debug_bounds("allow-row:Write(src/**)").expect("the denied entry's row is drawn highlighted");
-        assert!(cx.debug_bounds("allow-grants:Every Write inside a chat's folder").is_some(), "the row says what it grants, not the entry's folder");
-        let view = cx.debug_bounds("settings-scroll").expect("the settings column");
-        assert!(row.top() >= view.top() && row.bottom() <= view.bottom(), "the row is in view: {row:?} in {view:?}");
-        let focused = cx.update(|w, cx| cx.global::<super::AllowFocus>().1.is_focused(w));
-        assert!(focused, "the Allow toggle has the keyboard focus");
-        let toggle = cx.debug_bounds("allow-toggle").expect("the Allow toggle");
-        cx.simulate_click(toggle.center(), Modifiers::none());
-        cx.run_until_parked();
-        let rules = cx.update(|_, cx| nova_data::api(cx).unwrap().hub.always_rules());
-        assert_eq!(rules, ["Write"], "one click allows it");
+        assert!(cx.debug_bounds("security-tabs").is_some(), "Privacy opened");
+        assert!(cx.debug_bounds("allow-row:Write(src/**)").is_none() && cx.debug_bounds("allow-toggle").is_none());
     }
 
     /// Minimal friction (people can interpret things): the three "Where your data goes" lines are one short phrase
@@ -748,112 +524,6 @@ mod allow_tests {
         let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage("privacy".into()), Chrome::Mac));
         cx.run_until_parked();
         assert!(cx.debug_bounds("allow-toggle").is_none());
-    }
-
-    /// A window on a throwaway store at Privacy, its api handle beside it.
-    fn privacy_window<'a>(cx: &'a mut TestAppContext, tag: &str) -> (std::sync::Arc<nova_data::seq_shell::Api>, &'a mut gpui::VisualTestContext) {
-        cx.executor().allow_parking();
-        let booted = nova_data::testing::boot_temp(tag);
-        let api = booted.api.clone();
-        cx.update(|cx| {
-            nova_kit::theme::init(cx);
-            nova_data::install(booted, cx);
-        });
-        let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage("privacy".into()), Chrome::Mac));
-        vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(2200.)));
-        vcx.run_until_parked();
-        (api, vcx)
-    }
-
-    /// The Always allowed list shows every saved rule in the Allow row's own words, a command whole in its quiet
-    /// well; a row's X takes the rule back from the hub and the store and the list drops it.
-    #[gpui::test]
-    fn the_always_allowed_list_shows_each_rule_and_remove_takes_it_back(cx: &mut TestAppContext) {
-        let (api, cx) = privacy_window(cx, "privacy-rules");
-        api.hub.add_always("Bash:git fetch".into());
-        api.hub.add_always("Write".into());
-        cx.update(|w, cx| {
-            w.refresh();
-            w.draw(cx).clear(cx);
-        });
-        cx.run_until_parked();
-        // The hub answers sorted: "Bash:git fetch" first, then "Write".
-        assert!(cx.debug_bounds("rule-grants:This command with any arguments: git fetch").is_some(), "the command rule says what it grants");
-        assert!(cx.debug_bounds("rule-command:git fetch").is_some(), "its command sits whole in the well");
-        assert!(cx.debug_bounds("rule-grants:Every Write inside a chat's folder").is_some(), "the edit rule says what it grants");
-        let x = cx.debug_bounds("rule-remove-1").expect("the Write rule's Remove");
-        cx.simulate_click(x.center(), Modifiers::none());
-        cx.run_until_parked();
-        assert_eq!(api.hub.always_rules(), ["Bash:git fetch"], "the hub no longer holds it");
-        assert_eq!(api.store.lock().unwrap().rules().unwrap(), ["Bash:git fetch"], "the store no longer holds it");
-        // A redraw of the page shows the one rule that is left.
-        cx.update(|w, cx| {
-            w.refresh();
-            w.draw(cx).clear(cx);
-        });
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("rule-grants:This command with any arguments: git fetch").is_some(), "the kept rule still shows");
-        assert!(cx.debug_bounds("rule-grants:Every Write inside a chat's folder").is_none(), "the removed rule's row is gone");
-    }
-
-    /// Replaces `each_always_allowed_row_says_whom_it_covers_and_remove_asks_again`: no rule answers a call of the
-    /// person's own runs now, so nothing asks again. Each row says whom its rule covers, the Pilot it was kept for (by
-    /// name) or Every Pilot, and its Remove takes the rule out of the hub and the store.
-    #[gpui::test]
-    fn each_always_allowed_row_says_whom_it_covers_and_remove_takes_it_out(cx: &mut TestAppContext) {
-        use nova_data::sequence_core::approval::pilot_rule;
-        let (api, cx) = privacy_window(cx, "privacy-rules-scope");
-        let ada: nova_data::sequence_core::teammates::Teammate =
-            nova_data::serde_json::from_value(nova_data::serde_json::json!({"id": "ada", "name": "Ada", "agent": "claude"})).unwrap();
-        api.store.lock().unwrap().put_teammate(&ada).unwrap();
-        let kept = pilot_rule("ada", "Bash:rm -rf build");
-        api.hub.add_always(kept.clone());
-        api.hub.add_always("Bash:git fetch".into());
-        cx.update(|w, cx| {
-            w.refresh();
-            w.draw(cx).clear(cx);
-        });
-        cx.run_until_parked();
-        // Sorted: Ada's rule ("@ada/..") first, then the one for every Pilot.
-        assert!(cx.debug_bounds("rule-for-0:Ada").is_some(), "Ada's rule says Ada");
-        assert!(cx.debug_bounds("rule-for-1:Every Pilot").is_some(), "the other says Every Pilot");
-        assert!(cx.debug_bounds("rule-command:rm -rf build").is_some(), "and what it allows");
-        // A command's row is inset like the page's other rows: its title, whom and well never touch the card's sides.
-        let (item, cmd) = (cx.debug_bounds("rule-grants:This exact command: rm -rf build").expect("the row"), cx.debug_bounds("rule-command:rm -rf build").unwrap());
-        assert!(cmd.left() - item.left() >= nova_kit::units::u(super::super::ui::ROW_PAD + super::COMMAND_WELL_X), "the well sits a row's inset in: {item:?} {cmd:?}");
-        let x = cx.debug_bounds("rule-remove-0").expect("Ada's rule's Remove");
-        cx.simulate_click(x.center(), Modifiers::none());
-        cx.run_until_parked();
-        assert!(!api.list_rules().contains(&kept) && !api.store.lock().unwrap().rules().unwrap().contains(&kept), "gone from the hub and the store");
-        assert!(api.list_rules().contains(&"Bash:git fetch".to_string()), "control: the other rule stays");
-    }
-
-    /// An exact rule for a file tool says which tool it allows (a Write is not a Read), its paths in
-    /// the well; a command's rule keeps its own words.
-    #[gpui::test]
-    fn an_exact_file_rule_names_its_tool(cx: &mut TestAppContext) {
-        let (api, cx) = privacy_window(cx, "privacy-rules-tool");
-        for r in ["Write:/elsewhere/notes.md", "Glob://server/share/**", "Bash:rm -rf build"] {
-            api.hub.add_always(r.into());
-        }
-        cx.update(|w, cx| {
-            w.refresh();
-            w.draw(cx).clear(cx);
-        });
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("rule-grants:Exactly this Write: /elsewhere/notes.md").is_some(), "the Write says Write");
-        assert!(cx.debug_bounds("rule-grants:Exactly this Glob: //server/share/**").is_some(), "the Glob says Glob");
-        assert!(cx.debug_bounds("rule-command:/elsewhere/notes.md").is_some(), "its path in the well");
-        assert!(cx.debug_bounds("rule-grants:This exact command: rm -rf build").is_some(), "control: a command keeps its words");
-    }
-
-    /// Contract change (people can interpret things; minimal friction; drop empty-state filler): with
-    /// nothing saved there is no Always allowed list and no line saying so; it appears with the first rule.
-    #[gpui::test]
-    fn nothing_always_allowed_draws_no_list(cx: &mut TestAppContext) {
-        let (_api, cx) = privacy_window(cx, "privacy-rules-empty");
-        assert!(cx.debug_bounds("p-sync").is_some(), "control: the page drew");
-        assert!(cx.debug_bounds("rules-empty").is_none() && cx.debug_bounds("section-head-Always allowed").is_none(), "no empty list");
     }
 }
 

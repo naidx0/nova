@@ -24,32 +24,22 @@ sidebar's foot. The person answers there without opening the Pilot's chat.
 
 Preconditions:
 
-- `connect claude`, `pilot Bo ask_first` (seed): a Pilot whose own permission is Ask first.
-- `work bo Add left-pad | ASK Bash npm install left-pad` (seed): Bo starts a chat of its own in the world's `work/`
-  folder; the fake asks to run `npm install left-pad` with Bash.
-- Home's "Pilots decide" off: `open home`, `wait home-autonomy`, `click home-autonomy`, `wait 500`. A fresh world has
-  it on, and while it is on every Pilot is on full autonomy: its run approves every step on its own whatever its own
-  permission, logging "approved on its own", and saved guardrails do not apply (`apply_setup` in
-  `crates/seq-shell/src/live.rs`). Nothing waits then, so Home keeps the switch beside its quiet line. With it on the
-  install never reaches Needs you, the run ends at once and `wait sb-working` times out.
+- `connect claude`, `pilot Bo` (seed): a Pilot.
+- `work bo Add left-pad | ASK ExitPlanMode Add left-pad to the project` (seed): Bo starts a chat of its own in the
+  world's `work/` folder; the fake asks to leave its plan. Full auto: a tool call of the person's own run never asks
+  (`ApprovalHub::request_why`), so the ask is the agent's own, which waits in every run.
 
 - **Running.** `wait sb-working`, `wait 4000`. The sidebar's foot shows the working line.
 - **Home.** `open home`, `wait home-needs`, `wait 500`, `shot 01-home-needs-light`, `theme dark`, `wait 500`,
-  `shot 02-home-needs-dark`. A card asks to run `npm install left-pad`, naming Bo.
+  `shot 02-home-needs-dark`. A card asks for the plan's go-ahead, naming Bo.
 - **Working line.** `theme light`, `click sb-working`, `wait sb-working-menu-working-0`, `wait 500`,
   `shot 03-working-light`, `theme dark`, `wait 500`, `shot 04-working-dark`. The line says how many need the person; its menu lists Bo's run,
   which opens the chat. A tool ask is answered on Home or in the chat, not in the sidebar inbox.
 - **Answer.** `click sb-inbox-0-yes` (Accept) or `click sb-inbox-0-no` (Decline) when the ask is a request row; then
-  Bo's chat says ` ask 0 Bash: allow` after an Accept and ` ask 0 Bash: deny` after a Decline (the fake runs
+  Bo's chat says ` ask 0 ExitPlanMode: allow` after an Accept and ` ask 0 ExitPlanMode: deny` after a Decline (the fake runs
   nothing).
-- **Whole journey.** `run .claude/skills/verify-nova/scripts/requests.txt --run req-1`: exit 0, four shots (Windows 11,
-  2026-12-02: Home's card reads Bo, Bash: npm install left-pad, with Allow, Deny and Later; the sidebar foot says 1
-  needs you).
-
-- **Both modes.** `run .claude/skills/verify-nova/scripts/autonomy.txt --run auto-1`: exit 0, twelve shots. With the
-  switch off, Ada (Full access) pushes with no card and only Bo (Ask first) waits in Needs you; Ada's page has no
-  "Always ask before" line, Bo's does; Main's "Ask before" card shows only once the switch is off. Settings opens as a
-  sheet over Home: `key escape` closes it before the next Home click.
+- **Whole journey.** `run .claude/skills/verify-nova/scripts/requests.txt --run req-1`: four shots: Home's card names Bo
+  and the plan's go-ahead, and the sidebar foot says 1 needs you. Rewritten for full auto 2e and not yet rerun.
 
 ## Gotchas
 

@@ -17,7 +17,6 @@ pub mod draw;
 pub mod developer;
 pub(crate) mod general;
 pub(crate) mod join;
-pub(crate) mod guardrails;
 pub(crate) mod limits;
 pub use general::rows_per_section;
 pub use general::at_launch as updates_at_launch;
@@ -63,7 +62,6 @@ mod where_add;
 mod where_mailbox;
 mod where_map;
 pub(crate) mod workspaces;
-pub mod workspace_rules;
 mod you;
 
 use gpui::{div, prelude::FluentBuilder, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window};
@@ -802,7 +800,7 @@ fn content(sub: Sub, arg: &str, window: &mut Window, cx: &mut App) -> Div {
         Sub::Usage => system::usage(window, cx),
         Sub::Routines => routines::page(window, cx),
         Sub::Checks => checks::page(arg, window, cx),
-        Sub::Privacy => system::privacy(arg, window, cx),
+        Sub::Privacy => system::privacy(cx),
         // The System group folded into General: Advanced's cards are General's now.
         Sub::Advanced => general::page("", window, cx),
     }
