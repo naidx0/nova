@@ -47,6 +47,52 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&o.stdout).trim().to_string()
 }
 
+/// Checkpoints `turn 0` to `turn n-1` of `key`, shaped as `take` writes them on a clean checkout (HEAD's tree, HEAD
+/// as parent, the label as subject, under `refs/sequence/checkpoints/<key>/<13-digit ms>`), in one `git fast-import`.
+/// Their ids are in 2001, so a real `take` after them is newer.
+fn plant_checkpoints(dir: &Path, key: &str, n: usize) {
+    use std::io::Write;
+    let head = git(dir, &["rev-parse", "HEAD"]);
+    let mut script = String::new();
+    for i in 0..n {
+        let msg = format!("turn {i}");
+        script.push_str(&format!(
+            "commit refs/sequence/checkpoints/{key}/{:013}\n\
+             committer Sequence <checkpoint@sequence.invalid> 1000000000 +0000\n\
+             data {}\n{msg}\nfrom {head}\n\n",
+            1_000_000_000_000u64 + i as u64,
+            msg.len()
+        ));
+    }
+    let mut c = Command::new("git");
+    hide_console(&mut c);
+    let mut child = c
+        .arg("-C")
+        .arg(dir)
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(["fast-import", "--quiet"])
+        .stdin(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("git must be installed to run these tests");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(script.as_bytes())
+        .unwrap();
+    let o = child.wait_with_output().unwrap();
+    assert!(
+        o.status.success(),
+        "git fast-import: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+}
+
 fn write(dir: &Path, rel: &str, text: &str) {
     let p = dir.join(rel);
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -178,7 +224,11 @@ fn a_restore_with_nothing_changed_changes_nothing() {
 fn threads_keep_their_own_checkpoints_and_only_the_newest() {
     let t = repo("keys");
     let d = &t.0;
-    for i in 0..KEEP + 3 {
+    // The first KEEP are planted in one git process (`take` spawns about 12 each); the real `take`s that follow
+    // each go past KEEP and prune.
+    plant_checkpoints(d, "1", KEEP);
+    assert_eq!(checkpoint::list(d, "1").unwrap().len(), KEEP);
+    for i in KEEP..KEEP + 3 {
         checkpoint::take(d, "1", &format!("turn {i}"))
             .unwrap()
             .unwrap();
