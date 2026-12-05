@@ -113,8 +113,10 @@ test("a path a source names in a string reaches the job; a comment, a bare word,
     const native = inputs(r.dir, NATIVE);
     assert.deepEqual(native.named, ["assets/icons", "docs/API.md", "docs/brand/BRAND.md", "fixtures/page.json"]);
     const reach = (i, f) => touching(i, [f]).length > 0;
-    for (const f of ["native/app/src/lib.rs", "native/Cargo.toml", "native/Cargo.lock", "crates/a/src/lib.rs", "crates/b/tests/t.rs", "crates/t/Cargo.toml", "Cargo.toml", "assets/icons/new.svg", "docs/brand/BRAND.md", "docs/API.md", "fixtures/page.json", ".github/workflows/ci.yml", ".github/workflows/new.yml", "scripts/used.mjs"]) assert.ok(reach(native, f), `${f} reaches the native app`);
-    for (const f of ["README.md", "docs/guide.md", "docs/brand/other.md", "assets/other/b.svg", "crates/c/src/lib.rs", "crates/d/src/lib.rs", "crates/shell/src/lib.rs", "tests/fixtures/only-b.json", "scripts/unused.mjs", "native-notes.md", "crates/abc/src/lib.rs", "Cargo.lock"]) assert.ok(!reach(native, f), `${f} does not reach the native app`);
+    for (const f of ["native/app/src/lib.rs", "native/Cargo.toml", "native/Cargo.lock", "crates/a/src/lib.rs", "crates/t/Cargo.toml", "Cargo.toml", "assets/icons/new.svg", "docs/brand/BRAND.md", "docs/API.md", "fixtures/page.json", ".github/workflows/ci.yml", ".github/workflows/new.yml", "scripts/used.mjs"]) assert.ok(reach(native, f), `${f} reaches the native app`);
+    // Contract change: a crate the app only links compiles its src and build.rs into the app, never its tests, benches or
+    // examples, so those no longer run the native jobs (they reached it on 40 of 40 pull requests).
+    for (const f of ["crates/b/tests/t.rs", "README.md", "docs/guide.md", "docs/brand/other.md", "assets/other/b.svg", "crates/c/src/lib.rs", "crates/d/src/lib.rs", "crates/shell/src/lib.rs", "tests/fixtures/only-b.json", "scripts/unused.mjs", "native-notes.md", "crates/abc/src/lib.rs", "Cargo.lock"]) assert.ok(!reach(native, f), `${f} does not reach the native app`);
     const shell = inputs(r.dir, SHELL);
     assert.deepEqual(shell.named, ["docs/API.md", "native/app/src/mac.rs", "tests/fixtures/shell.json"], "its own tests' fixture and the app source one reads, and what the crate below it includes");
     for (const f of ["crates/shell/tests/t.rs", "crates/b/src/lib.rs", "crates/c/src/lib.rs", "Cargo.lock", "Cargo.toml", ".config/nextest.toml", "tests/fixtures/shell.json", "docs/API.md", ".github/workflows/ci.yml", "scripts/used.mjs"]) assert.ok(reach(shell, f), `${f} reaches the package`);
@@ -200,7 +202,7 @@ test("macOS-only code (what the desktop tests take, and the app's macOS-only par
       ["crates/shell/src/live.rs", "pub fn turn2() {}\n", false, false, false, "the package's code the macOS tests leave to Linux"],
       ["crates/d/src/lib.rs", "pub fn more() {}\n", false, false, false, "another root crate's plain code: Linux runs its tests"],
       ["crates/d/src/lib.rs", '#[cfg(target_os = "macos")]\npub fn more() {}\n', false, false, true, "another root crate's macOS-only code: only the macOS job runs it"],
-      ["crates/b/tests/t.rs", 'const F: &str = "tests/fixtures/only-b.json";\n#[cfg(target_os = "macos")]\n#[test]\nfn mac() {}\n', true, true, true, "a root crate's macOS-only test (the app's crate folder holds it too)"],
+      ["crates/b/tests/t.rs", 'const F: &str = "tests/fixtures/only-b.json";\n#[cfg(target_os = "macos")]\n#[test]\nfn mac() {}\n', false, false, true, "a root crate's macOS-only test: the root job runs it; the app never builds a linked crate's tests"],
       [".github/workflows/ci.yml", null, true, true, true, "the workflow: any doubt runs the job"],
     ];
     let at = base;
@@ -300,8 +302,8 @@ test("this repository: the app links the core and the shell crates and reads the
   assert.deepEqual(desktop.members, [...members].sort());
   for (const d of [...native.crates, ...desktop.crates]) assert.ok(fs.existsSync(path.join(ROOT, d, "Cargo.toml")), `${d} is a crate`);
   const reach = (i, f) => touching(i, [f]).length > 0;
-  for (const f of ["native/kit/src/lib.rs", "crates/core/src/approval.rs", "crates/seq-shell/src/live.rs", "Cargo.toml", ".github/workflows/ci.yml", "scripts/ci-changes.mjs", "scripts/ci-mtimes.mjs", "assets/icons/more-h.svg", "docs/brand/concepts/good-company/BRAND.md", "tests/fixtures/fake-bins/fake-claude"]) assert.ok(reach(native, f), `${f} reaches the native app`);
-  for (const f of ["README.md", "CONTRIBUTING.md", "docs/USING.md", "docs/CODEMAP.md", "scripts/ci-changes.test.mjs", "crates/seq-guards/src/lib.rs", "crates/daemon/src/main.rs", "Cargo.lock"]) assert.ok(!reach(native, f), `${f} does not reach the native app`);
+  for (const f of ["native/kit/src/lib.rs", "crates/core/src/approval.rs", "crates/seq-shell/src/live.rs", "Cargo.toml", ".github/workflows/ci.yml", "scripts/ci-changes.mjs", "scripts/ci-mtimes.mjs", "assets/icons/more-h.svg", "docs/brand/concepts/good-company/BRAND.md", "tests/fixtures/fake-bins/fake-claude", "crates/seq-shell/Cargo.toml", "crates/seq-providers/build.rs", "crates/core/skills/test-first/SKILL.md"]) assert.ok(reach(native, f), `${f} reaches the native app`);
+  for (const f of ["README.md", "CONTRIBUTING.md", "docs/USING.md", "docs/CODEMAP.md", "scripts/ci-changes.test.mjs", "crates/seq-guards/src/lib.rs", "crates/daemon/src/main.rs", "Cargo.lock", "crates/seq-shell/tests/journey_delegate_failover.rs", "crates/core/tests/rev1174.rs"]) assert.ok(!reach(native, f), `${f} does not reach the native app`);
   for (const f of ["crates/seq-shell/src/browser.rs", "crates/core/src/approval.rs", "crates/core/tests/rev1174.rs", "crates/seq-guards/src/lib.rs", "crates/daemon/src/main.rs", "Cargo.lock", "Cargo.toml", ".config/nextest.toml", ".github/workflows/ci.yml", "tests/fixtures/fake-bins/fake-claude"]) assert.ok(reach(desktop, f), `${f} reaches the desktop tests`);
   for (const f of ["README.md", "docs/USING.md", "site/index.html"]) assert.ok(!reach(desktop, f), `${f} does not reach the desktop tests`);
   // Of what reaches them, the macOS-only part by osOnly's rules (the desktop job's answer; on the app's tree too).

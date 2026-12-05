@@ -154,6 +154,8 @@ export function namedPaths(repo, tracked, dirs, sources) {
         // A path, or the tail of one glued to CARGO_MANIFEST_DIR ("/../../assets"). Not prose, not a URL.
         if (!/^[\w.\/-]+$/.test(lit) || !/[\w]/.test(lit) || lit.length > 200) continue;
         const tail = lit.replace(/^\/+/, "").replace(/\/+$/, "");
+        // A word that steps into a folder and back out ("owner/..") names no path.
+        if (/[^./]\/\.\.(\/|$)/.test(tail)) continue;
         const climbs = tail.startsWith("../");
         // Against the repository root only a path with a folder in it counts: a bare word ("docs", "app") is a label far
         // more often than a folder.
@@ -181,8 +183,10 @@ export function inputs(repo, target) {
     return { members: [], crates: [], files: [], named, paths: [...new Set([...target.dirs, ...named, WORKFLOWS, ...scripts])].sort(), ...(target.also ? { match: FORMAL_PATHS } : {}) };
   }
   const c = crateClosure(repo, target);
-  const dirs = [...(c.folder ? [c.folder] : []), ...c.crates];
-  // The crates whose tests run: every Rust source. A crate below them: what compiles into them (src and build.rs).
+  const tested = new Set(c.members);
+  // A crate whose tests run counts whole. A crate below them counts for what compiles into them: its manifest, src and
+  // build.rs (and what those name, below), never its own tests, benches or examples.
+  const dirs = [...(c.folder ? [c.folder] : []), ...c.crates.flatMap((d) => (tested.has(d) ? [d] : [`${d}/Cargo.toml`, `${d}/src`, `${d}/build.rs`]))];
   // Manifests are cargo metadata's to read. A workspace's vendored crates sit inside its folder already.
   const rust = (f) => f.endsWith(".rs");
   const sources = new Map();
