@@ -1430,10 +1430,11 @@ fn bare_reply(i: &Item) -> bool {
     matches!(i, Item::Message { who: Who::Pilot(_), body, chip: None, brain: None, replies: None, error: None, rate_limit: None, work: None, products, joined: false, reactions, quote: None, .. } if body.is_empty() && products.is_empty() && reactions.is_empty())
 }
 
-/// The run receipt as one line: "3 tool calls; Read 2, Write 1; asked 2 ..." (tool calls, scopes, approvals, provider
-/// switches, files; a part holds commas of its own, so the parts are set off by semicolons). A part with nothing in it
-/// is left out; a receipt of nothing has no line.
+/// The run receipt as one line: "your run; 3 tool calls; Read 2, Write 1; asked 2 ..." (whose run it was, tool calls,
+/// scopes, approvals, provider switches, files; a part holds commas of its own, so the parts are set off by semicolons).
+/// A part with nothing in it is left out; a run of the person's own that did nothing has no line, a friend's always has.
 pub fn receipt_line(r: &nova_data::sequence_core::receipt::Receipt) -> Option<String> {
+    use nova_data::sequence_core::approval::Whose;
     let plural = |n: u64, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     let mut parts = Vec::new();
     let calls: u64 = r.tool_calls.values().sum();
@@ -1458,7 +1459,13 @@ pub fn receipt_line(r: &nova_data::sequence_core::receipt::Receipt) -> Option<St
     if !r.files_written.is_empty() {
         parts.push(plural(r.files_written.len() as u64, "file", "files"));
     }
-    (!parts.is_empty()).then(|| parts.join("; "))
+    if parts.is_empty() && r.whose != Some(Whose::Friend) {
+        return None;
+    }
+    if let Some(w) = r.whose {
+        parts.insert(0, w.words().to_string());
+    }
+    Some(parts.join("; "))
 }
 
 /// The thread's receipt as a footer item: none when its log is unavailable or the run did nothing.
@@ -3427,7 +3434,7 @@ mod tests {
             provider_switches: 1,
             files_written: vec!["a.rs".into(), "b.rs".into()],
             asked_by: None,
-            policies: vec![],
+            whose: None,
         }
     }
 
@@ -3449,6 +3456,19 @@ mod tests {
         assert_eq!(super::receipt_line(&asked).as_deref(), Some("asked 1, denied 1"));
         let sends = Receipt { tool_calls: [("x".to_string(), 3)].into(), scopes: ScopeCounts { send: 3, draft: 1, ..Default::default() }, provider_switches: 2, ..Receipt::default() };
         assert_eq!(super::receipt_line(&sends).as_deref(), Some("3 tool calls; Draft 1, Send 3; 2 provider switches"));
+    }
+
+    /// The line says whose run it was first: your run, or a friend's. A friend's run says so even when it did nothing;
+    /// a run of the person's own that did nothing still has no line.
+    #[test]
+    fn the_receipt_line_says_whose_run_it_was() {
+        use nova_data::sequence_core::approval::Whose;
+        let mine = Receipt { whose: Some(Whose::Yours), ..receipt() };
+        assert_eq!(super::receipt_line(&mine).as_deref(), Some("your run; 3 tool calls; Read 2, Write 1; asked 2, allowed 1, denied 1; 1 provider switch; 2 files"));
+        let theirs = Receipt { whose: Some(Whose::Friend), tool_calls: [("Read".to_string(), 1)].into(), ..Receipt::default() };
+        assert_eq!(super::receipt_line(&theirs).as_deref(), Some("a friend's run; 1 tool call"));
+        assert_eq!(super::receipt_line(&Receipt { whose: Some(Whose::Friend), ..Receipt::default() }).as_deref(), Some("a friend's run"));
+        assert_eq!(super::receipt_line(&Receipt { whose: Some(Whose::Yours), ..Receipt::default() }), None);
     }
 
     /// Through the person's store: a thread with a logged call gets the receipt item, one with no log gets none.

@@ -1,21 +1,20 @@
 //! A workspace's admin policy (the product contract's Permissions row, lane p7): one record the
 //! workspace's admins set, which every run in that workspace is capped by. The record holds the
-//! highest permission mode a run may reach and the allow lists for agents, plugins and connectors;
-//! `None` in a list means no restriction of that kind, and no record at all restricts nothing.
+//! highest permission mode a run may reach and the allow list for agents; `None` means any agent,
+//! and no record at all restricts nothing. Tools are each agent's own permission, never Nova's: a
+//! record stored with the old `allowed_plugins` or `allowed_connectors` lists still reads, and they
+//! are dropped.
 //!
-//! Enforcement lives in the approval hub ([`crate::approval::ApprovalHub::set_run_workspace_policy`]):
-//! the record is pinned to the run and caps it at `highest_mode` like a setup's ceiling, a connector
-//! or plugin call outside its list is refused with a reason naming the policy, and computer use under
-//! a policy still asks in every mode. An agent outside `allowed_agents` is refused before a turn
-//! starts by the run path's check ([`WorkspacePolicy::agent_denial`]), and a viewer never starts a
-//! run ([`crate::members::Role::may_run`]).
+//! The approval hub pins the record to the run ([`crate::approval::ApprovalHub::set_run_workspace_policy`])
+//! and caps it at `highest_mode` like a setup's ceiling. An agent outside `allowed_agents` is refused
+//! before a turn starts by the run path's check ([`WorkspacePolicy::agent_denial`]), and a viewer never
+//! starts a run ([`crate::members::Role::may_run`]).
 use crate::approval::Mode;
 use crate::members::{MemberError, Role};
 use crate::store::{now, Store};
 use crate::workspaces::member_key;
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 type R<T> = std::result::Result<T, MemberError>;
 
@@ -27,12 +26,6 @@ pub struct WorkspacePolicy {
     /// The agents that may start a turn here, by name; `None`: any agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed_agents: Option<Vec<String>>,
-    /// The plugins whose tools may run, by plugin id; `None`: any plugin.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub allowed_plugins: Option<Vec<String>>,
-    /// The connectors whose tools may run, by connector id; `None`: any connector.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub allowed_connectors: Option<Vec<String>>,
 }
 
 impl Default for WorkspacePolicy {
@@ -41,8 +34,6 @@ impl Default for WorkspacePolicy {
         WorkspacePolicy {
             highest_mode: Mode::Skip,
             allowed_agents: None,
-            allowed_plugins: None,
-            allowed_connectors: None,
         }
     }
 }
@@ -54,19 +45,17 @@ fn listed(list: &[String], name: &str) -> bool {
 }
 
 impl WorkspacePolicy {
-    /// The narrowest policy, which a policy that cannot be read holds its runs to: Ask at most, and no agent, plugin or
-    /// connector listed, so nothing runs that an admin could have barred.
+    /// The narrowest policy, which a policy that cannot be read holds its runs to: Ask at most, and no agent listed, so
+    /// nothing runs that an admin could have barred.
     pub fn closed() -> Self {
         WorkspacePolicy {
             highest_mode: Mode::Ask,
             allowed_agents: Some(vec![]),
-            allowed_plugins: Some(vec![]),
-            allowed_connectors: Some(vec![]),
         }
     }
 
-    /// What a run held by both `self` and `other` is held to: the lower highest mode, and on each list only the names
-    /// both allow (no list on one side: the other's).
+    /// What a run held by both `self` and `other` is held to: the lower highest mode, and only the agents both allow
+    /// (no list on one side: the other's).
     pub fn and(&self, other: &WorkspacePolicy) -> WorkspacePolicy {
         let both = |a: &Option<Vec<String>>, b: &Option<Vec<String>>| match (a, b) {
             (Some(a), Some(b)) => Some(a.iter().filter(|n| listed(b, n)).cloned().collect()),
@@ -78,8 +67,6 @@ impl WorkspacePolicy {
                 Some(other.highest_mode),
             ),
             allowed_agents: both(&self.allowed_agents, &other.allowed_agents),
-            allowed_plugins: both(&self.allowed_plugins, &other.allowed_plugins),
-            allowed_connectors: both(&self.allowed_connectors, &other.allowed_connectors),
         }
     }
 
@@ -91,37 +78,6 @@ impl WorkspacePolicy {
             return None;
         }
         Some(crate::refusal::Refusal::agent(agent).message())
-    }
-
-    /// Why a connector call is refused: the connector outside `allowed_connectors`, or the plugin it
-    /// came from (the `plugin` field [`crate::connectors::stamp_scope`] stamps from the stored row)
-    /// outside `allowed_plugins`. Both apply to a plugin's connector: an id either list misses refuses.
-    pub fn connector_denial(&self, connector: &str, plugin: Option<&str>) -> Option<String> {
-        if let Some(list) = &self.allowed_connectors {
-            if !listed(list, connector) {
-                return Some(crate::refusal::Refusal::connector(connector).message());
-            }
-        }
-        if let (Some(list), Some(plugin)) = (&self.allowed_plugins, plugin) {
-            if !listed(list, plugin) {
-                return Some(crate::refusal::Refusal::plugin(plugin).message());
-            }
-        }
-        None
-    }
-
-    /// The refusal of a tool call judged for a run under this policy: a connector's call only (the
-    /// approval tool the wrapper and the bridge ask with, [`crate::connectors::APPROVAL_TOOL`]).
-    pub fn tool_denial(&self, tool: &str, input: &Value) -> Option<String> {
-        if tool != crate::connectors::APPROVAL_TOOL {
-            return None;
-        }
-        let connector = input
-            .get("connector")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let plugin = input.get("plugin").and_then(Value::as_str);
-        self.connector_denial(connector, plugin)
     }
 }
 
@@ -170,7 +126,7 @@ mod tests {
     use super::*;
     use crate::approval::{ApprovalHub, Decision};
     use crate::connectors::approval_input;
-    use serde_json::json;
+    use serde_json::{json, Value};
 
     /// A workspace owned by Ana with Ben (member), Cy (viewer) and Dan (admin).
     fn workspace() -> (Store, String) {
@@ -278,8 +234,37 @@ mod tests {
         assert_eq!(s.workspace_policy(&ws).unwrap(), None);
         assert_eq!(s.workspace_policy_for(&ws, "cy").unwrap(), None);
         assert!(WorkspacePolicy::default().agent_denial("x").is_none());
-        assert!(WorkspacePolicy::default()
-            .tool_denial(crate::connectors::APPROVAL_TOOL, &conn("c-x"))
-            .is_none());
+    }
+
+    /// A record an admin stored with the old plugin and connector lists still reads: the mode cap and the agents stay,
+    /// the tool lists are gone, and writing it back keeps no trace of them.
+    #[test]
+    fn a_stored_record_with_the_old_tool_lists_still_reads() {
+        let (s, ws) = workspace();
+        s.conn
+            .execute(
+                "INSERT INTO workspace_policies(workspace,policy,updated_at) VALUES(?1,?2,0)",
+                rusqlite::params![
+                    ws,
+                    r#"{"highest_mode":"ask","allowed_agents":["claude"],"allowed_plugins":["p-slack"],"allowed_connectors":["c-github"]}"#
+                ],
+            )
+            .unwrap();
+        let p = s
+            .workspace_policy(&ws)
+            .unwrap()
+            .expect("the old record reads");
+        assert_eq!(
+            p,
+            WorkspacePolicy {
+                highest_mode: Mode::Ask,
+                allowed_agents: Some(vec!["claude".into()]),
+            }
+        );
+        let back = crate::json_to_string(&s.set_workspace_policy(&ws, "ana", &p).unwrap()).unwrap();
+        assert!(
+            !back.contains("allowed_connectors") && !back.contains("allowed_plugins"),
+            "{back}"
+        );
     }
 }

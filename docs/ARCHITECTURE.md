@@ -158,6 +158,8 @@ Three paths reach the same `ApprovalHub`:
 
 The hub mirrors each ask and answer into the run's event stream as `approval` and `approval_resolved`, so the chat card and the sidebar status come from the same events.
 
+Nova adds no tool lists of its own. A team admin's policy holds a highest mode and the agents allowed, nothing about connectors or plugins, and a setup's tool list goes to the CLI at spawn, where the agent's own permissions hold it. Each turn's run log gets a `policy` record naming whose run it is (`approval::Whose`, `ApprovalHub::whose_run`), and the receipt under a finished turn says "your run" or "a friend's run".
+
 Note: `seqd mcp-approve` (`serve_mcp_stdio` in `core/approval.rs`) is a small handwritten JSON-RPC loop (initialize, tools/list, tools/call, ping) with no extra dependencies. The harness server that agents use for everything else (tools: docs/CORE-API.md "Harness tool set") is the `rmcp` server in `crates/seq-mcp`.
 
 ## Data model (SQLite, WAL)

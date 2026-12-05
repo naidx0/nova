@@ -9092,9 +9092,6 @@ pub async fn run_computer(
     state: impl Fn(bool),
 ) -> Result<ComputerOut, HarnessError> {
     use crate::computer::TAKEN_OVER;
-    if let Some(told) = hub.setup_tool_denial(run_id, sequence_core::approval::COMPUTER_TOOL) {
-        return Err(HarnessError::Failed(told));
-    }
     let p = c.prepare(run_id, args).map_err(HarnessError::Failed)?;
     if !p.action.harmless() {
         let d = hub
@@ -10653,31 +10650,6 @@ mod tests {
         assert!(hub.is_unattended("held"));
     }
 
-    /// A setup's list leaving out `computer` stops even a harmless action.
-    #[tokio::test]
-    async fn the_computer_tool_honours_the_setup_list_for_harmless_actions() {
-        use crate::computer::fake::{win, FakeScreen};
-        use crate::computer::Computer;
-        let screen = FakeScreen::with(vec![win(7, "notepad.exe", 0, 0, 800, 600)]);
-        let dir = std::env::temp_dir().join(format!("seq-live-cu-list-{}", std::process::id()));
-        let c = Computer::new(screen, Vec::new, dir);
-        let (hub, _asks) = ApprovalHub::new(Mode::Skip);
-        let args = json!({"action": "wait", "duration": 0});
-        run_computer(&c, &hub, "r", &args, |_| {}).await.unwrap();
-        hub.set_run_setup_tools("r", "Reviewer", Some(vec!["Read".into()]));
-        let err = run_computer(&c, &hub, "r", &args, |_| {})
-            .await
-            .unwrap_err();
-        assert!(err.to_string().contains("does not allow"), "{err}");
-        // A second list on the same run only narrows (see `set_run_setup_tools`), so the allowing list is a run of its own.
-        hub.set_run_setup_tools(
-            "r2",
-            "Reviewer",
-            Some(vec!["Read".into(), "computer".into()]),
-        );
-        run_computer(&c, &hub, "r2", &args, |_| {}).await.unwrap();
-    }
-
     /// A resumed side thread is judged as its lead is, then held to its own setup again: a Skip lead does not lift an Ask
     /// reviewer, and the tool list comes back.
     #[test]
@@ -10694,7 +10666,8 @@ mod tests {
         assert_eq!(hub.run_mode("kid"), Mode::Skip);
         apply_setup(&hub, &Store::memory_db().unwrap(), "kid", &mate);
         assert_eq!(hub.run_mode("kid"), Mode::Ask);
-        assert!(hub.setup_tool_denial("kid", "Bash").is_some());
+        // Contract change: the hub no longer refuses by the list; the list the CLI is told comes back.
+        assert_eq!(hub.run_setup_tools("kid"), Some(vec!["Read".to_string()]));
         assert_eq!(setup_mode(Mode::Skip, Some(Mode::Ask)), Mode::Ask);
         assert_eq!(setup_mode(Mode::Ask, Some(Mode::Skip)), Mode::Ask);
         assert_eq!(setup_mode(Mode::Auto, None), Mode::Auto);
@@ -10802,9 +10775,10 @@ mod tests {
         apply_thread_setup(&hub, &store, "side", tid);
         apply_thread_setup(&hub, &store, "plain", plain);
         assert_eq!(hub.run_mode("side"), Mode::Ask);
-        assert!(hub.setup_tool_denial("side", "Bash").is_some());
+        // Contract change: the hub no longer refuses by the list; the list the CLI is told is the teammate's.
+        assert_eq!(hub.run_setup_tools("side"), Some(vec!["Read".to_string()]));
         assert_eq!(hub.run_mode("plain"), Mode::Skip);
-        assert!(hub.setup_tool_denial("plain", "Bash").is_none());
+        assert_eq!(hub.run_setup_tools("plain"), None);
     }
 
     /// A teammate thread whose teammate was deleted or no longer parses is held to Ask with no tool, not the chat's mode.
@@ -10830,9 +10804,13 @@ mod tests {
         apply_thread_setup(&hub, &store, "gone", gone);
         apply_thread_setup(&hub, &store, "plain", plain);
         assert_eq!(hub.run_mode("gone"), Mode::Ask);
-        assert!(hub.setup_tool_denial("gone", "Read").is_some());
+        // Contract change: the hub no longer refuses by the list; the CLI is told the list that allows no tool.
+        assert_eq!(
+            hub.run_setup_tools("gone"),
+            Some(vec![sequence_core::approval::NO_TOOL.to_string()])
+        );
         assert_eq!(hub.run_mode("plain"), Mode::Skip);
-        assert!(hub.setup_tool_denial("plain", "Read").is_none());
+        assert_eq!(hub.run_setup_tools("plain"), None);
     }
 
     /// A held or unattended run is lowered to its setup's mode too, and stays unattended.

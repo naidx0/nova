@@ -1188,9 +1188,9 @@ pub async fn start_turn_inner(
         // The seat's session holds the thread up to this message once it has it: when its CLI opened, or when a handed
         // prompt lands.
         let mark = s.handoff_mark(thread_id).map_err(e)?;
-        // What governs this turn goes in its log, after its prompt: the receipt carries the hash (slice 8).
-        if let (Some(root), Some(p)) = (s.runlog_root(), app.hub.effective_policy(&run_id)) {
-            let rec = sequence_core::runlog::policy_record(&agent, &p);
+        // Whose turn this is goes in its log, after its prompt: the receipt says your run or a friend's.
+        if let (Some(root), Some(w)) = (s.runlog_root(), app.hub.whose_run(&run_id)) {
+            let rec = sequence_core::runlog::policy_record(&agent, w);
             let _ = sequence_core::runlog::RunLog::at(root).append(thread_id, rec);
         }
         s.set_status(thread_id, "running").map_err(e)?;
