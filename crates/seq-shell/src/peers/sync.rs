@@ -11,7 +11,7 @@
 //! it holds each chain, for a removal to name.
 use super::commands::Peers;
 use crate::{Events, R};
-use seq_peer::id::Identity;
+use seq_peer::id::{Identity, KeyId};
 use seq_peer::transport::{Transport, Wake};
 use seq_sync::{own_trust, Config, Engine, PeerSync, SyncStats};
 use sequence_core::sync::Mutex;
@@ -157,6 +157,9 @@ impl Syncer {
             let pumped = eng.pump(&mut **t, &*s, &*members);
             // A copy of another computer's thread keeps that computer's key as the circle names its device.
             s.key_thread_owners(|d| members.device_key(d).map(|k| k.to_hex()))?;
+            // A computer out of the circle takes its threads off this one's list, and a computer that left it (no
+            // circle here) shows none of the others'; linking again brings them back.
+            s.drop_thread_owners(|k| KeyId::from_hex(k).is_some_and(|k| members.is_member(&k)))?;
             let old = std::mem::take(&mut self.heads_old) || pumped.applied > 0;
             (pumped, old.then(|| s.mem_heads()).transpose()?)
         };

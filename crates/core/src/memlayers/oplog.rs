@@ -394,7 +394,7 @@ BEGIN INSERT OR IGNORE INTO sync_threads_dirty(id) VALUES(NEW.id); END;
 CREATE TRIGGER IF NOT EXISTS threads_sync_changed
 AFTER UPDATE OF title, agent, kind, topic, settled_at, color, pinned, archived, parent_id ON threads
 BEGIN INSERT OR IGNORE INTO sync_threads_dirty(id) VALUES(NEW.id); END;
-CREATE TABLE IF NOT EXISTS sync_thread_owner(id INTEGER PRIMARY KEY, device TEXT NOT NULL, project TEXT, key TEXT, guess INTEGER);
+CREATE TABLE IF NOT EXISTS sync_thread_owner(id INTEGER PRIMARY KEY, device TEXT NOT NULL, project TEXT, key TEXT, guess INTEGER, dropped INTEGER);
 CREATE TRIGGER IF NOT EXISTS threads_sync_gone AFTER DELETE ON threads
 BEGIN DELETE FROM sync_thread_owner WHERE id=OLD.id; DELETE FROM sync_threads_dirty WHERE id=OLD.id; END;
 -- A thread deleted here stays deleted: its portable id is kept as gone, so no op makes it again ([`home`]), and goes
@@ -906,7 +906,8 @@ fn fold_owner(c: &rusqlite::Connection, uid: &str, id: i64, dm: bool) -> rusqlit
             c.execute(
                 "INSERT INTO sync_thread_owner(id,device,project) VALUES(?1,?2,?3)
                  ON CONFLICT(id) DO UPDATE SET device=excluded.device, project=excluded.project, guess=NULL,
-                   key=CASE WHEN sync_thread_owner.device=excluded.device THEN sync_thread_owner.key END",
+                   key=CASE WHEN sync_thread_owner.device=excluded.device THEN sync_thread_owner.key END,
+                   dropped=CASE WHEN sync_thread_owner.device=excluded.device THEN sync_thread_owner.dropped END",
                 params![id, o, project],
             )?;
         }
@@ -927,7 +928,11 @@ pub(crate) fn owners_on_open(c: &rusqlite::Connection) -> rusqlite::Result<()> {
     let open = crate::store::Savepoint::new(c, "owners_on_open")?;
     let done = (|| -> rusqlite::Result<()> {
         let mut added = false;
-        for (column, kind) in [("key", "TEXT"), ("guess", "INTEGER")] {
+        for (column, kind) in [
+            ("key", "TEXT"),
+            ("guess", "INTEGER"),
+            ("dropped", "INTEGER"),
+        ] {
             if !c
                 .prepare("SELECT 1 FROM pragma_table_info('sync_thread_owner') WHERE name=?1")?
                 .exists([column])?
@@ -2144,6 +2149,34 @@ impl Store {
             )
             .optional()
             .map_err(db)
+    }
+
+    /// Drop from the thread list each copy whose owner's key `keep` refuses (a computer out of the device circle, or
+    /// every one on a computer that left it), and bring back each one it takes again; how many copies moved. A copy
+    /// with no key yet stays as it is. The rows stay, so linking that computer again shows them at once.
+    pub fn drop_thread_owners(&self, keep: impl Fn(&str) -> bool) -> Result<usize, String> {
+        let keys: Vec<String> = self
+            .conn
+            .prepare("SELECT DISTINCT key FROM sync_thread_owner WHERE key IS NOT NULL")
+            .map_err(db)?
+            .query_map([], |r| r.get(0))
+            .map_err(db)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(db)?;
+        let mut moved = 0;
+        for key in keys {
+            moved += self
+                .conn
+                .execute(
+                    "UPDATE sync_thread_owner SET dropped=?2 WHERE key=?1 AND dropped IS NOT ?2",
+                    params![key, (!keep(&key)).then_some(1)],
+                )
+                .map_err(db)?;
+        }
+        if moved > 0 {
+            self.changed(crate::changes::Change::Threads);
+        }
+        Ok(moved)
     }
 
     /// Give each copy whose owner has no key yet the key `key_of` names for its device (the device circle's); how many

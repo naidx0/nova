@@ -240,6 +240,85 @@ fn a_thread_from_the_other_computer_keeps_that_computers_key() {
     );
 }
 
+/// Removing a computer takes its threads off the other's list and the other's threads off its own; linking it again
+/// brings both back. Control: before the removal each lists the other's.
+#[test]
+fn a_removed_computer_s_threads_leave_and_come_back_when_it_links_again() {
+    let net = MemNetwork::new();
+    let (a, b) = (Pc::new("drop-a", mem(&net)), Pc::new("drop-b", mem(&net)));
+    circle(&[&a, &b]);
+    for (pc, title) in [(&a, "On the laptop"), (&b, "On the studio")] {
+        let s = pc.store.lock().unwrap();
+        let t = s.create_thread(title, "claude", None).unwrap();
+        s.add_message(t, "user", "text", "hello").unwrap();
+    }
+    let ha = spawn(a.store.clone(), a.heard.clone(), a.peers.clone()).unwrap();
+    let hb = spawn(b.store.clone(), b.heard.clone(), b.peers.clone()).unwrap();
+    let lists = |pc: &Pc, title: &str| {
+        let s = pc.store.lock().unwrap();
+        s.threads().unwrap().iter().any(|t| t.title == title)
+    };
+    assert!(
+        wait(10, || lists(&a, "On the studio")
+            && lists(&b, "On the laptop")),
+        "control: {:?} {:?}",
+        ha.stats(),
+        hb.stats()
+    );
+    let id = a.peers.with_quiet(|m| Ok(m.identity().clone())).unwrap();
+    let kept = a
+        .peers
+        .with_quiet(|m| Ok(m.social.circle().unwrap().clone()))
+        .unwrap();
+    let mut out = kept.clone();
+    assert!(out.remove(&id, &b.key, vec![], 3).unwrap());
+    a.peers
+        .with(|m| {
+            assert!(m.social.set_circle(out.entries()));
+            m.sync_links();
+            Ok(())
+        })
+        .unwrap();
+    b.peers
+        .with(|m| {
+            m.social.drop_circle();
+            m.sync_links();
+            Ok(())
+        })
+        .unwrap();
+    assert!(
+        wait(10, || !lists(&a, "On the studio")),
+        "the removed computer's thread stayed"
+    );
+    assert!(
+        wait(10, || !lists(&b, "On the laptop")),
+        "the removed computer kept its copy"
+    );
+    assert!(
+        lists(&a, "On the laptop") && lists(&b, "On the studio"),
+        "an own thread left"
+    );
+    let mut back = out.clone();
+    back.add(&id, b.key, "Studio", 4).unwrap();
+    for pc in [&a, &b] {
+        pc.peers
+            .with(|m| {
+                assert!(m.social.set_circle(back.entries()));
+                m.sync_links();
+                Ok(())
+            })
+            .unwrap();
+    }
+    assert!(
+        wait(10, || lists(&a, "On the studio")),
+        "linked again, its thread did not come back"
+    );
+    assert!(
+        wait(10, || lists(&b, "On the laptop")),
+        "linked again, the copy did not come back"
+    );
+}
+
 #[test]
 fn a_computer_removed_from_the_circle_gets_no_more_notes() {
     let net = MemNetwork::new();

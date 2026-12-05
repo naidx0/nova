@@ -871,7 +871,10 @@ fn an_older_owner_table_gains_the_key_and_the_guess() {
             .unwrap()
             .map(Result::unwrap)
             .collect();
-        assert_eq!(columns, ["id", "device", "project", "key", "guess"]);
+        assert_eq!(
+            columns,
+            ["id", "device", "project", "key", "guess", "dropped"]
+        );
         let device: String = s
             .conn
             .query_row("SELECT device FROM sync_thread_owner WHERE id=1", [], |r| {
@@ -1223,4 +1226,72 @@ fn a_facts_writer_is_read_off_its_notes_own_ops() {
         "{plan:?}"
     );
     assert!(!plan.iter().any(|p| p.starts_with("SCAN")), "{plan:?}");
+}
+
+/// A copy whose owner left the device circle drops out of the thread list, and comes back when that computer is a
+/// member again: [`Store::drop_thread_owners`] follows the circle both ways and says the threads moved.
+#[test]
+fn a_copy_leaves_the_list_with_its_computer_and_comes_back_with_it() {
+    let pc = Store::memory_db().unwrap();
+    let mut mac = Store::memory_db().unwrap();
+    let pc_dev = pc.mem_device().unwrap();
+    let t = pc.create_thread("Fix the build", "claude", None).unwrap();
+    pc.add_message(t, "user", "text", "fix it").unwrap();
+    let own = mac.create_thread("Mac's own", "claude", None).unwrap();
+    sync(&pc, &mac);
+    let copy = titled(&mac, "Fix the build");
+    mac.key_thread_owners(|d| (d == pc_dev).then(|| "ab12".to_string()))
+        .unwrap();
+    let moved = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let m = moved.clone();
+    mac.set_change_hook(move |c| {
+        if *c == crate::changes::Change::Threads {
+            m.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    });
+    let listed = |s: &Store| {
+        s.threads()
+            .unwrap()
+            .iter()
+            .map(|t| t.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        mac.drop_thread_owners(|_| true).unwrap(),
+        0,
+        "control: a member's copy stays"
+    );
+    assert!(listed(&mac).contains(&copy) && listed(&mac).contains(&own));
+    assert_eq!(mac.drop_thread_owners(|k| k != "ab12").unwrap(), 1);
+    assert!(
+        !listed(&mac).contains(&copy),
+        "the removed computer's thread is still listed"
+    );
+    assert!(
+        listed(&mac).contains(&own),
+        "this computer's own thread left with it"
+    );
+    assert_eq!(
+        moved.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "the list was not told"
+    );
+    assert_eq!(
+        mac.drop_thread_owners(|k| k != "ab12").unwrap(),
+        0,
+        "a second pass changes nothing"
+    );
+    pc.add_message(t, "user", "text", "and the tests").unwrap();
+    sync(&pc, &mac);
+    assert!(
+        !listed(&mac).contains(&copy),
+        "an op that came after brought it back"
+    );
+    moved.store(1, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(mac.drop_thread_owners(|_| true).unwrap(), 1);
+    assert!(
+        listed(&mac).contains(&copy),
+        "linked again, it did not come back"
+    );
+    assert_eq!(moved.load(std::sync::atomic::Ordering::SeqCst), 2);
 }

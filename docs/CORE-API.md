@@ -4372,6 +4372,10 @@ The same chain carries the person's other state, each kind folded by its own rul
   copy's change relays the owner as it came, and an op from any other computer leaves the owner and its key as they
   were; a thread this computer owns stays its own). The owner is folded apart from the newest-wins state above, so a
   newer op that names none (a change on a copy that only guesses, an older build's) never hides an older one that does.
+  A copy whose owner's key is not a member of the circle as this computer holds it leaves the thread list
+  (`Store::drop_thread_owners`, each sync pass; `sync_thread_owner.dropped`): removing a computer takes its threads off
+  the others, and the removed computer, with no circle, lists none of theirs. The rows stay, so linking it again lists
+  them at once; `threads://synced` says the list moved.
   A computer names itself owner only of a thread made on it: one first seen here in another computer's op (a `msg` op
   or a `thread` op), or taken before thread state travelled, guesses that op's writer (`guess`) until an op names an
   owner, and a guess never goes into an op: such a copy logs its changes with no `origin`. A store from before the
