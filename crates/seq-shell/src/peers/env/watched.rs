@@ -2,7 +2,7 @@
 //! pushed to, ended, its link down and back, let go for want of a sign of life. One pure step ([`step`]), no clock,
 //! network or lock; [`super::Viewing`] calls it for each shell and thread and does the effects.
 
-use super::{on_tick, KEEP_MS, PING_MS, PROBE_MS, RETRY_MS};
+use super::{on_tick, KEEP_MS, PING_MS, PROBE_MS, RETRY_MS, TICK_MS};
 
 /// The longest a watch refused again and again waits before it is asked again.
 pub(super) const RETRY_MAX_MS: i64 = 120_000;
@@ -33,6 +33,22 @@ pub(super) struct Watched {
 }
 
 impl Watched {
+    /// Its probe, its ask's answer and its next ask, as they stand at `at`: one further ahead than it can be (the clock
+    /// was set back) is due now.
+    fn timers(&self, at: i64) -> [Option<i64>; 3] {
+        let due = |t: Option<i64>, most: i64| t.map(|t| if t > at + most { at } else { t });
+        [
+            due(self.probe, PROBE_MS),
+            due(self.ping, PING_MS),
+            due(self.keep, KEEP_MS + TICK_MS),
+        ]
+    }
+
+    /// When the channel looks at it again for want of a sign of life, or to ask whether it is still served.
+    pub fn wake(&self, at: i64) -> Option<i64> {
+        self.timers(at).into_iter().flatten().min()
+    }
+
     /// When it is asked again, if it is: one with none, unless what it watched is gone, or it was refused and nothing
     /// is `open` here to want it (asked once something is).
     pub fn retry(&self, open: bool) -> Option<i64> {
@@ -170,6 +186,7 @@ pub(super) fn step(w: &Watched, event: Event) -> (Watched, Vec<Effect>) {
             }
         }
         Event::Probe { at } => {
+            [n.probe, n.ping, n.keep] = n.timers(at);
             let silent = n.ping.is_some_and(|p| at >= p);
             if silent && !n.answers {
                 // Never answered: it asks again later, and holds on.

@@ -878,9 +878,9 @@ impl Viewing {
     }
 
     /// When a watch is let go for want of a sign of life, or asks whether it is still served.
-    fn next_probe(&self) -> Option<i64> {
+    fn next_probe(&self, at: i64) -> Option<i64> {
         let w = (self.shells.values().map(|s| &s.w)).chain(self.threads.values().map(|o| &o.w));
-        w.flat_map(|w| [w.probe, w.ping, w.keep]).flatten().min()
+        w.filter_map(|w| w.wake(at)).min()
     }
 }
 
@@ -1133,7 +1133,7 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
         let waits = [
             ("feeds", host.next_deadline()),
             ("a held end", held),
-            ("a probe", view.next_probe()),
+            ("a probe", view.next_probe(at)),
             (
                 "a retry",
                 (view.shells.values())
