@@ -43,8 +43,9 @@ async fn claude_five_hour_window_comes_from_statusline_then_rate_limit_event() {
         "acc_claude_work",
         Some(&data),
     ));
+    let shared = usage.clone();
     spec.limit_sink = Some(LimitSink(seq_usage::live_sink(
-        usage.clone(),
+        move |f| f(&shared.lock().unwrap()),
         "acc_claude_work",
     )));
     assert!(

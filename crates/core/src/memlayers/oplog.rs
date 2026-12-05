@@ -924,8 +924,8 @@ const OWNERS_READ: &str = "sync.owners";
 /// ([`owners_from_log`]), in one savepoint and marked done by a mark of their own: a stop between them (a crash, a busy
 /// store the app and the daemon both open) leaves none of it done, and the next open does all of it.
 pub(crate) fn owners_on_open(c: &rusqlite::Connection) -> rusqlite::Result<()> {
-    c.execute_batch("SAVEPOINT owners_on_open")?;
-    let done = (|| {
+    let open = crate::store::Savepoint::new(c, "owners_on_open")?;
+    let done = (|| -> rusqlite::Result<()> {
         let mut added = false;
         for (column, kind) in [("key", "TEXT"), ("guess", "INTEGER")] {
             if !c
@@ -950,13 +950,8 @@ pub(crate) fn owners_on_open(c: &rusqlite::Connection) -> rusqlite::Result<()> {
         }
         Ok(())
     })();
-    match done {
-        Ok(()) => c.execute_batch("RELEASE owners_on_open"),
-        Err(e) => {
-            let _ = c.execute_batch("ROLLBACK TO owners_on_open; RELEASE owners_on_open");
-            Err(e)
-        }
-    }
+    done?;
+    open.release()
 }
 
 /// What older builds left in the bindings, put right as a store opens, reading only rows with no uid (those waiting for

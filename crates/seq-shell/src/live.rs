@@ -3007,7 +3007,12 @@ impl Live {
                 Some(&self.data),
             ));
             if let Some(u) = self.usage_db() {
-                spec.limit_sink = Some(LimitSink(seq_usage::live_sink(u, &account_id)));
+                let usage = move |f: &mut dyn FnMut(&seq_usage::Usage)| {
+                    if let Ok(u) = u.lock() {
+                        f(&u)
+                    }
+                };
+                spec.limit_sink = Some(LimitSink(seq_usage::live_sink(usage, &account_id)));
             }
         }
         // The session's own server list (Claude's init `mcp_servers`, an ACP agent's step titles) becomes the

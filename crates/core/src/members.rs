@@ -455,7 +455,10 @@ impl Store {
             return Err(MemberError::AlreadyMember(me.into()));
         }
         let at = now();
-        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
         let run = || -> R<()> {
             // The state check again inside the lock: two accepts of one code, one wins.
             let n = self.conn.execute(
@@ -476,13 +479,8 @@ impl Store {
             }
             Ok(())
         };
-        match run() {
-            Ok(()) => self.conn.execute_batch("COMMIT")?,
-            Err(e) => {
-                let _ = self.conn.execute_batch("ROLLBACK");
-                return Err(e);
-            }
-        }
+        run()?;
+        tx.commit()?;
         let member = self.member(&inv.project, me)?.expect("just inserted");
         let shared: Vec<SharedAgent> = self
             .shared_agents(&inv.project)?

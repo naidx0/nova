@@ -1666,7 +1666,11 @@ async fn codex_rate_limit_rpc_and_notification_write_server_snapshots() {
 
     let (acct, _d) = account("codex", "CODEX_HOME");
     let mut spec = SessionSpec::new(bin("fake-codex"), acct);
-    spec.limit_sink = Some(LimitSink(seq_usage::live_sink(usage.clone(), "acc_codex")));
+    let shared = usage.clone();
+    spec.limit_sink = Some(LimitSink(seq_usage::live_sink(
+        move |f| f(&shared.lock().unwrap()),
+        "acc_codex",
+    )));
     let mut s = codex::CodexSession::start(spec).await.unwrap();
     assert_eq!(
         pct(WindowKind::FiveHour),

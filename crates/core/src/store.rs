@@ -1214,11 +1214,11 @@ pub(crate) fn fold_ended_replies(c: &Connection) -> rusqlite::Result<()> {
     // Each reply folds under a savepoint of its own: one that fails is rolled back whole and left as its streamed rows
     // (which read the same), and never fails the write that swept it.
     for (thread, rows) in read()? {
-        c.execute_batch("SAVEPOINT fold_reply")?;
+        let fold = Savepoint::new(c, "fold_reply")?;
         match fold_rows(c, thread, &rows) {
-            Ok(()) => c.execute_batch("RELEASE fold_reply")?,
+            Ok(()) => fold.release()?,
             Err(e) => {
-                c.execute_batch("ROLLBACK TO fold_reply; RELEASE fold_reply")?;
+                fold.rollback()?;
                 eprintln!("sequence: thread {thread}: reply not folded: {e}");
             }
         }
@@ -1287,7 +1287,7 @@ fn imported_lines_named(conn: &Connection) -> Result<()> {
     if !conn.prepare(unnamed)?.exists([])? {
         return Ok(());
     }
-    conn.execute_batch("SAVEPOINT imported_lines_named")?;
+    let named = Savepoint::new(conn, "imported_lines_named")?;
     let done = conn.execute_batch(&format!(
         "DROP TRIGGER IF EXISTS imported_sealed;
          UPDATE messages SET uid=COALESCE((SELECT b.uid FROM sync_msg_uid b WHERE b.msg_id=messages.id),
@@ -1297,14 +1297,8 @@ fn imported_lines_named(conn: &Connection) -> Result<()> {
            WHERE m.id=sync_msg_uid.msg_id) IS NOT NULL;
          {IMPORTED_V43}"
     ));
-    match done {
-        Ok(()) => conn.execute_batch("RELEASE imported_lines_named"),
-        Err(e) => {
-            let _ = conn
-                .execute_batch("ROLLBACK TO imported_lines_named; RELEASE imported_lines_named");
-            Err(e)
-        }
-    }
+    done?;
+    named.release()
 }
 
 /// Schema 36: what the person has seen per thread (`thread_seen`; the step seeds every thread with its newest message, so
@@ -1713,10 +1707,50 @@ fn add_chat_account(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// A savepoint on a shared connection (rusqlite's own needs `&mut`): dropped unreleased, by a failure or by a panic
+/// unwinding through it, it rolls back and releases itself, so the connection is never left inside it.
+pub(crate) struct Savepoint<'a> {
+    conn: &'a Connection,
+    name: &'static str,
+    open: bool,
+}
+
+impl<'a> Savepoint<'a> {
+    pub(crate) fn new(conn: &'a Connection, name: &'static str) -> Result<Self> {
+        conn.execute_batch(&format!("SAVEPOINT {name}"))?;
+        Ok(Self {
+            conn,
+            name,
+            open: true,
+        })
+    }
+
+    pub(crate) fn release(mut self) -> Result<()> {
+        self.open = false;
+        self.conn.execute_batch(&format!("RELEASE {}", self.name))
+    }
+
+    pub(crate) fn rollback(mut self) -> Result<()> {
+        self.open = false;
+        self.conn
+            .execute_batch(&format!("ROLLBACK TO {0}; RELEASE {0}", self.name))
+    }
+}
+
+impl Drop for Savepoint<'_> {
+    fn drop(&mut self) {
+        if self.open {
+            let _ = self
+                .conn
+                .execute_batch(&format!("ROLLBACK TO {0}; RELEASE {0}", self.name));
+        }
+    }
+}
+
 /// Bring an older database to `SCHEMA_VERSION` inside one write transaction. The version is read again once the
 /// write lock is held: another process may have migrated while this one waited, and a column added twice is an error.
 fn migrate(conn: &Connection) -> Result<()> {
-    conn.execute_batch("BEGIN IMMEDIATE")?;
+    let tx = Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     let run = || -> Result<()> {
         let v = user_version(conn)?;
         if v >= SCHEMA_VERSION
@@ -2140,13 +2174,8 @@ ALTER TABLE memory_v12 RENAME TO memory;"
         conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION}"))?;
         Ok(())
     };
-    match run() {
-        Ok(()) => conn.execute_batch("COMMIT"),
-        Err(e) => {
-            let _ = conn.execute_batch("ROLLBACK");
-            Err(e)
-        }
-    }
+    run()?;
+    tx.commit()
 }
 
 /// The shape a `bots` row held while the engine existed; the migration reads only these fields.
@@ -8780,6 +8809,38 @@ mod tests {
             std::process::id(),
             now()
         ))
+    }
+
+    /// A panic between `SAVEPOINT` and its release rolls the savepoint back as it unwinds and leaves the connection
+    /// in no transaction, so the next write commits. A raw `SAVEPOINT` would stay open and swallow every later write.
+    #[test]
+    fn a_savepoint_a_panic_unwinds_through_rolls_back_and_closes() {
+        let path = temp_db("savepoint-panic");
+        let s = Store::open(&path).unwrap();
+        s.conn.execute_batch("CREATE TABLE sp(x INTEGER)").unwrap();
+        let planted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _open = Savepoint::new(&s.conn, "planted").unwrap();
+            s.conn.execute("INSERT INTO sp VALUES (1)", []).unwrap();
+            panic!("planted: a panic inside the savepoint");
+        }));
+        assert!(planted.is_err());
+        assert!(s.conn.is_autocommit(), "the savepoint is still open");
+        let kept = Savepoint::new(&s.conn, "kept").unwrap();
+        s.conn.execute("INSERT INTO sp VALUES (2)", []).unwrap();
+        kept.release().unwrap();
+        drop(s);
+        let again = Store::open(&path).unwrap();
+        let rows: Vec<i64> = again
+            .conn
+            .prepare("SELECT x FROM sp")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(rows, [2]);
+        drop(again);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
