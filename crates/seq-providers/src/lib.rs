@@ -732,7 +732,7 @@ pub fn chat_runnable_in(reg: &sequence_core::providers::Registry, provider: &str
 /// no permission prompts, so it can run neither a friend's prompt (every call must ask the person) nor a run that only
 /// reads. Codex cannot run a friend's prompt: it loads the person's exec-policy allow rules, hooks and approvals
 /// reviewer from their config home, which would answer a friend's calls unasked, and a clean home would need its
-/// sign-in copied, which Nova never does (AGENTS.md rule 6). An ACP agent runs on its own settings, which may approve or
+/// sign-in copied, which Nova never does (AGENTS.md "Vendor terms"). An ACP agent runs on its own settings, which may approve or
 /// read anywhere, so it is refused a friend's prompt too. A friend's runs are Claude's, which drops every setting of the
 /// person's ([`claude::transport_args_for`]).
 pub fn refusal_for(spec: &SessionSpec) -> Option<&'static str> {
