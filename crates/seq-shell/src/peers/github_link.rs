@@ -2590,6 +2590,37 @@ mod tests {
         }
     }
 
+    /// Another gist holding the file that does not read (made by hand, or broken) is passed over: the list reads, and
+    /// that gist is never set aside or written.
+    #[test]
+    fn another_list_that_does_not_read_is_passed_over_and_left_as_it_is() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_home", "octo")]);
+        let home = machine(&net, "Home PC");
+        let list = Board {
+            devices: vec![line_of(&home, T0)],
+            ..Board::default()
+        };
+        put(
+            &gh,
+            "g1",
+            1,
+            GIST_FILE,
+            serde_json::to_string(&list).unwrap(),
+        );
+        put(&gh, "g2", 2, GIST_FILE, "{\"devices\": [".into());
+        let mut r = fetch(&gh, "tok_home").unwrap();
+        assert_eq!(r.gist.as_deref(), Some("g1"));
+        assert_eq!(r.board.devices.len(), 1);
+        assert!(r.others.is_empty(), "never set aside");
+        assert!(store(&gh, "tok_home", &mut r).unwrap());
+        let gists = gh.gists_of("octo");
+        assert!(
+            gists.iter().any(|(_, f)| f == "{\"devices\": ["),
+            "left as it is"
+        );
+    }
+
     /// GitHub refusing every `PATCH` of the gist `refused` while it is set (with 422), as for a gist it would leave
     /// with no file, or one that fails.
     struct Refuses<'a>(&'a FakeGitHub, std::cell::Cell<Option<&'static str>>);
