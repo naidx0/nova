@@ -100,7 +100,7 @@ requests: `.github/workflows/linux-app.yml` builds it, runs its tests with no di
 run by hand from the Actions tab. The jobs above that run on a Linux runner (changes, lint, scripts, rust, secrets)
 check code every platform uses.
 
-Run the lines that cover your change before you push; `cargo install cargo-nextest` once if you have not. While you
+Before you push, run `node scripts/verify.mjs touched`: it runs only the checks and tests your diff reaches (the rules are in `scripts/touched.mjs`), one at a time, and writes a report with the reason for every skip. It is not a second CI; push and let the pull request's jobs gate. `cargo install cargo-nextest` once if you have not. While you
 work, one package or one test is quicker: `cargo nextest run -p <package> <test name>`, or `node --test
 scripts/verify.test.mjs` for one script. Native code under `native/` is formatted by hand; never run `cargo fmt` there.
 
