@@ -405,6 +405,18 @@ mod main_loop {
             .and_then(|i| args.get(i + 1).cloned())
     }
 
+    /// The transport each start of the node gets: the person's settings with `--relays` over them, then `tune`.
+    fn net_factory(relays: Option<RelaysSetting>, tune: fn(&mut IrohOptions)) -> NetFactory {
+        Box::new(move |id, s| {
+            let mut s = s.clone();
+            if let Some(r) = &relays {
+                s.relays = r.clone();
+            }
+            let net = crate::peers::iroh_net::IrohNet::start_tuned(id, &s, tune)?;
+            Ok(Box::new(net) as Box<dyn crate::peers::net::Net>)
+        })
+    }
+
     /// `seq-node`'s life: the arguments, the peer node and the back end, then linking for as long as it runs. `tune`
     /// sees the transport's options before each start (the binary leaves them as they are; a test may trust its local
     /// relay's certificate).
@@ -452,17 +464,7 @@ mod main_loop {
             let at = super::host_mailbox(&addr)?;
             println!("Hosting a mailbox for friends on http://{at}");
         }
-        let factory: NetFactory = Box::new(move |id, s| {
-            let mut s = s.clone();
-            if let Some(r) = &relays {
-                s.relays = r.clone();
-            }
-            s.check()?;
-            let mut o = crate::peers::iroh_net::options(&id.key(), &s);
-            tune(&mut o);
-            let net = crate::peers::iroh_net::IrohNet::with_options(id, o)?;
-            Ok(Box::new(net) as Box<dyn crate::peers::net::Net>)
-        });
+        let factory = net_factory(relays, tune);
         let dir = data.join("node").join("peers");
         // The OS credential store when this computer has one; a key file only this user can read when it does not.
         let user = crate::Api::user_name();
@@ -567,6 +569,36 @@ mod main_loop {
                 return Ok(());
             }
             std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+    }
+
+    #[cfg(all(test, debug_assertions, feature = "local-relay-ca"))]
+    mod tests {
+        use super::*;
+        use crate::peers::PeersSettings;
+
+        /// A paired proof names its relay's root for seq-node too (`SEQUENCE_TEST_RELAY_CA`): the node's own transport
+        /// reads it as the app's does, so a root that is not one stops the start. Control: with none named, the same
+        /// factory starts. Both stay off the network: no relay, no discovery, no port mapping.
+        #[test]
+        fn the_nodes_transport_reads_the_runs_relay_root() {
+            let dir = tempfile::tempdir().unwrap();
+            let empty = dir.path().join("relay-ca.der");
+            std::fs::write(&empty, []).unwrap();
+            std::env::set_var(seq_vault::DEBUG_PROFILE_VAR, dir.path());
+            let offline = PeersSettings {
+                relays: RelaysSetting::Off,
+                ..PeersSettings::default()
+            };
+            let id = seq_peer::id::Identity::from_seed(&[9; 32]);
+            let factory = net_factory(None, |_| {});
+            std::env::set_var(crate::peers::relay_root::VAR, &empty);
+            let e = factory(&id, &offline)
+                .err()
+                .expect("a root that is not one stops the start");
+            assert!(e.contains("no readable relay root"), "{e}");
+            std::env::remove_var(crate::peers::relay_root::VAR);
+            assert!(factory(&id, &offline).is_ok(), "control: no root named");
         }
     }
 }
