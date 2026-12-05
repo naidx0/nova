@@ -793,7 +793,7 @@ pub async fn start_turn_inner(
             // A linked computer takes what it is sent as the person's own (the Device seat, full auto), and an older one
             // cannot be told otherwise: a friend's prompt never goes there.
             crate::peers::devices::RunRoute::Device(_) if peer && !device => {
-                let _ = (app.store.lock().unwrap()).add_message(
+                let _ = (app.store.lock().unwrap_or_else(|e| e.into_inner())).add_message(
                     thread_id,
                     "agent",
                     "error",

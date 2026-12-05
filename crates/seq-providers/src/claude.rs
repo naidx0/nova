@@ -181,8 +181,21 @@ impl FriendHome {
 }
 
 impl Drop for FriendHome {
+    /// A CLI just killed (or what it started) can still hold a file there for a moment, on Windows above all: the folder
+    /// is removed again in the background until it is gone, for a few seconds.
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let dir = std::mem::take(&mut self.0);
+        if std::fs::remove_dir_all(&dir).is_ok() || !dir.exists() {
+            return;
+        }
+        std::thread::spawn(move || {
+            for _ in 0..50 {
+                std::thread::sleep(Duration::from_millis(100));
+                if std::fs::remove_dir_all(&dir).is_ok() || !dir.exists() {
+                    return;
+                }
+            }
+        });
     }
 }
 
@@ -217,7 +230,11 @@ async fn friend_flags_taken(spec: &SessionSpec, friend: &FriendHome) -> Result<(
             FRIEND_FLAGS_OK.lock().unwrap().push(id);
             Ok(())
         }
-        _ => Err(Error::Refused(FRIEND_FLAGS_REFUSED.into())),
+        Ok(Ok(_)) => Err(Error::Refused(FRIEND_FLAGS_REFUSED.into())),
+        Ok(Err(e)) => Err(Error::Spawn(e)),
+        Err(_) => Err(Error::Timeout(
+            "Claude Code to check a friend's run's settings",
+        )),
     }
 }
 

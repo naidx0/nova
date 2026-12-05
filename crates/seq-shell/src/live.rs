@@ -6649,6 +6649,28 @@ impl AppHarness {
         Ok(json!({ "action": action, "thread_id": thread_id, "title": t.title }))
     }
 
+    /// Where work sent to thread `to` lands, for its card: its worktree, else its project. A friend's run sends work only
+    /// to a thread whose project is its own folder or inside it (a worktree is the app's own copy of its project).
+    fn friend_reaches(&self, caller: &Caller, to: i64) -> Result<Option<String>, HarnessError> {
+        let (tree, project) = {
+            let s = self.0.store.lock().unwrap_or_else(|e| e.into_inner());
+            let project = (s.thread(to).ok().flatten())
+                .and_then(|t| t.project)
+                .filter(|p| !p.trim().is_empty());
+            let tree = s.thread_worktree(to).ok().flatten().map(|(dir, _)| dir);
+            (tree.filter(|d| !d.is_empty()), project)
+        };
+        if self.0.hub.is_friend(&caller.run_id)
+            && !friend_may_work_in(
+                self.0.hub.run_root(&caller.run_id).as_deref(),
+                project.as_deref().map(Path::new),
+            )
+        {
+            return Err(HarnessError::Failed(FRIEND_FOLDER_REFUSED.into()));
+        }
+        Ok(tree.or(project))
+    }
+
     /// The caller's run works in `thread_id`: its own thread, or the channel its member thread sits in (Nova MCP: a
     /// group member's run acts in its channel).
     fn works_in(&self, caller: &Caller, thread_id: i64) -> Result<(), HarnessError> {
@@ -7379,7 +7401,12 @@ impl Harness for AppHarness {
         let folder = match (friend, routed || task.folder.is_some()) {
             _ if placed.is_some() => None,
             (true, _) => {
-                let base = side_folder(&live.store.lock().unwrap(), parent, None).1;
+                let base = side_folder(
+                    &live.store.lock().unwrap_or_else(|e| e.into_inner()),
+                    parent,
+                    None,
+                )
+                .1;
                 task.folder
                     .as_deref()
                     .map(str::trim)
@@ -7412,11 +7439,15 @@ impl Harness for AppHarness {
         };
         // The folder the side thread works in, as `spawn_side_at` places it: on the card, and for a friend's run
         // within its own.
-        let works_in = match placed {
-            Some(_) => None,
-            None => side_folder(&live.store.lock().unwrap(), parent, folder.clone()).1,
+        let (project, works_in) = match placed {
+            Some(_) => (None, None),
+            None => side_folder(
+                &live.store.lock().unwrap_or_else(|e| e.into_inner()),
+                parent,
+                folder.clone(),
+            ),
         };
-        if friend && !friend_may_work_in(root.as_deref(), works_in.as_deref()) {
+        if friend && !friend_may_work_in(root.as_deref(), project.as_deref().map(Path::new)) {
             return Err(HarnessError::Failed(FRIEND_FOLDER_REFUSED.into()));
         }
         self.owner_allows(caller, || {
@@ -7637,20 +7668,7 @@ impl Harness for AppHarness {
         let from = self.lead_of(caller)?;
         let target = self.0.store.lock().unwrap().thread(to).ok().flatten();
         if let Some(t) = target {
-            // Where the work lands: the thread's worktree, else its project; a friend's run hands work only within its own.
-            let works_in = {
-                let s = self.0.store.lock().unwrap();
-                let tree = s.thread_worktree(to).ok().flatten().map(|(dir, _)| dir);
-                tree.or(t.project.clone().filter(|p| !p.trim().is_empty()))
-            };
-            if self.0.hub.is_friend(&caller.run_id)
-                && !friend_may_work_in(
-                    self.0.hub.run_root(&caller.run_id).as_deref(),
-                    works_in.as_deref().map(Path::new),
-                )
-            {
-                return Err(HarnessError::Failed(FRIEND_FOLDER_REFUSED.into()));
-            }
+            let works_in = self.friend_reaches(caller, to)?;
             let ask = json!({ "action": "handoff", "thread_id": to, "title": t.title, "prompt": body, "folder": works_in });
             self.owner_allows(caller, || Ok(ask)).await?;
         }
@@ -7804,9 +7822,11 @@ impl Harness for AppHarness {
         }
         let live = self.0.clone();
         let parent = self.lead_of(caller)?;
+        let works_in = self.friend_reaches(caller, thread_id)?;
         self.owner_allows(caller, || {
             let mut ask = self.side_ask(parent, thread_id, "message")?;
             ask["prompt"] = json!(prompt);
+            ask["folder"] = json!(works_in);
             Ok(ask)
         })
         .await?;

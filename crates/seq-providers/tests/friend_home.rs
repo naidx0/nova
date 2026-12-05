@@ -116,6 +116,11 @@ async fn a_friends_run_keeps_its_temp_and_memory_files_in_a_folder_of_its_own() 
     assert!(memory.is_dir(), "{settings}");
     friend.close().await;
     drop(friend);
+    // Removed when the session ends, again in the background while a file there is still held.
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while own_folder.exists() && std::time::Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     assert!(!own_folder.exists(), "the run's folder outlived it");
     let _ = std::fs::remove_dir_all(&dir);
 }
