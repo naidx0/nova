@@ -36,6 +36,8 @@ pub struct ClaudeSession {
     seq: u64,
     /// Which child is current: a fork replaces the child, and the old one ending is not the session ending.
     gen: Arc<AtomicU64>,
+    /// A friend's run's own folder, kept for every CLI of the session and removed after them (fields drop in order).
+    friend: Option<FriendHome>,
 }
 
 /// How long a dead CLI's stderr may take to close before its tail is read anyway: a process it started may hold it open.
@@ -52,7 +54,12 @@ const TAIL_WAIT: Duration = Duration::from_millis(500);
 /// the person's memory folders are denied outright, so a friend cannot plant a note for the person's next run. Nothing of
 /// the person's answers or steers a friend's call; managed policy still applies. The prompt tool stays in both:
 /// the agent's questions (AskUserQuestion asks under bypass too) reach the person through it.
-pub fn transport_args_for(spec: &SessionSpec, resume: Option<&str>, fork: bool) -> Vec<String> {
+pub fn transport_args_for(
+    spec: &SessionSpec,
+    resume: Option<&str>,
+    fork: bool,
+    friend: Option<&FriendHome>,
+) -> Vec<String> {
     let mut a = transport_args(
         resume,
         fork,
@@ -80,7 +87,13 @@ pub fn transport_args_for(spec: &SessionSpec, resume: Option<&str>, fork: bool) 
             .unwrap_or_else(|| serde_json::json!({}));
         v["disableAllHooks"] = Value::Bool(true);
         v["autoMemoryEnabled"] = Value::Bool(false);
-        v["autoMemoryDirectory"] = Value::String(friend_memory_dir().to_string_lossy().into());
+        // With no folder of its own (never from a session), a name that does not exist: the CLI writes nothing it
+        // could not create.
+        let memory = friend.map_or_else(
+            || std::env::temp_dir().join(FRIEND_PARENT).join("none"),
+            FriendHome::memory,
+        );
+        v["autoMemoryDirectory"] = Value::String(memory.to_string_lossy().into());
         let home = rule_path(&spec.account.config_dir);
         let mut deny = vec![];
         for t in ["Read", "Edit"] {
@@ -100,39 +113,116 @@ pub fn transport_args_for(spec: &SessionSpec, resume: Option<&str>, fork: bool) 
     a
 }
 
-/// A fresh, empty, owner-only folder for one friend's run's auto-memory, outside the person's config home: the CLI reads
-/// and writes its memory folder whatever `autoMemoryEnabled` says, so the person's own must never be it. Its name is
-/// random, so nothing waits in it.
-fn friend_memory_dir() -> std::path::PathBuf {
-    use std::hash::{BuildHasher, Hasher};
-    let parent = std::env::temp_dir().join("nova-friend-memory");
-    let _ = std::fs::create_dir_all(&parent);
-    #[cfg(unix)]
-    let b = {
-        let mut b = std::fs::DirBuilder::new();
-        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
-        b
-    };
-    #[cfg(not(unix))]
-    let b = std::fs::DirBuilder::new();
-    let mut dir = parent.clone();
-    // A folder already there is never taken as the run's; past a few tries (an unwritable temp folder) the CLI gets a
-    // random name that does not exist, and writes nothing it could not create.
-    for _ in 0..4 {
-        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-        h.write_u128(
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or_default(),
-        );
-        dir = parent.join(format!("{}-{:016x}", std::process::id(), h.finish()));
-        if b.create(&dir).is_ok() {
-            break;
+/// Where every friend's run's own folder is made, under the app's temp folder.
+const FRIEND_PARENT: &str = "nova-friend";
+
+/// The variables a process takes its temp folder from: Claude Code's own, Node's on each platform, and so every shell
+/// and tool the CLI starts.
+const TEMP_VARS: [&str; 4] = ["CLAUDE_CODE_TMPDIR", "TMPDIR", "TEMP", "TMP"];
+
+/// A friend's run's own folder, fresh, empty and owner-only, made when its session starts and removed when the session
+/// ends: its auto-memory folder (the CLI reads and writes one whatever `autoMemoryEnabled` says, so the person's own must
+/// never be it) and its temp folder, where the CLI keeps its scratch files, tasks and teams. The person's own sessions
+/// keep theirs in the app's temp folder, which a friend's run would otherwise read as the CLI's own.
+#[derive(Debug)]
+pub struct FriendHome(std::path::PathBuf);
+
+impl FriendHome {
+    /// A folder already there is never taken as a run's: its name is random, and past a few tries it fails.
+    pub fn new() -> std::io::Result<FriendHome> {
+        use std::hash::{BuildHasher, Hasher};
+        let parent = std::env::temp_dir().join(FRIEND_PARENT);
+        std::fs::create_dir_all(&parent)?;
+        #[cfg(unix)]
+        let b = {
+            let mut b = std::fs::DirBuilder::new();
+            std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+            b
+        };
+        #[cfg(not(unix))]
+        let b = std::fs::DirBuilder::new();
+        for _ in 0..4 {
+            let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+            h.write_u128(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or_default(),
+            );
+            let dir = parent.join(format!("{}-{:016x}", std::process::id(), h.finish()));
+            if b.create(&dir).is_ok() {
+                let home = FriendHome(dir);
+                b.create(home.memory())?;
+                b.create(home.tmp())?;
+                return Ok(home);
+            }
+        }
+        Err(std::io::Error::other(
+            "no folder of its own could be made for a friend's run",
+        ))
+    }
+
+    pub fn memory(&self) -> std::path::PathBuf {
+        self.0.join("memory")
+    }
+
+    pub fn tmp(&self) -> std::path::PathBuf {
+        self.0.join("tmp")
+    }
+
+    /// `spec`'s variables pointed at this folder's temp folder, after every other: the CLI, Node and what they start
+    /// all keep their temp files there.
+    fn point_temp(&self, spec: &mut SessionSpec) {
+        let tmp = self.tmp().to_string_lossy().into_owned();
+        for v in TEMP_VARS {
+            spec.account.env.push((v.to_string(), tmp.clone()));
         }
     }
-    dir
 }
+
+impl Drop for FriendHome {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Programs whose CLI took a friend's run's flags, by path, size and change time: each is asked once.
+static FRIEND_FLAGS_OK: Mutex<Vec<(std::path::PathBuf, u64, Option<std::time::SystemTime>)>> =
+    Mutex::new(Vec::new());
+
+/// Why a friend's run is not started on a Claude Code that refuses its flags.
+pub const FRIEND_FLAGS_REFUSED: &str = "This Claude Code refuses the settings a friend's run needs (its permission mode or setting sources), so the run was not started. Update Claude Code.";
+
+/// Whether the CLI `spec` starts takes a friend's run's flags: the run's own transport flags, then `--version`. The
+/// CLI checks the value of each option before `--version` (a renamed permission mode or setting source fails, with no
+/// prompt, account or network); it does not refuse an option it does not know, which then fails the run itself. Asked
+/// once per program.
+async fn friend_flags_taken(spec: &SessionSpec, friend: &FriendHome) -> Result<()> {
+    let program = sequence_core::detect::resolve_program(&spec.program, &spec.account.env);
+    let meta = std::fs::metadata(&program).ok();
+    let id = (
+        program,
+        meta.as_ref().map_or(0, std::fs::Metadata::len),
+        meta.and_then(|m| m.modified().ok()),
+    );
+    if FRIEND_FLAGS_OK.lock().unwrap().contains(&id) {
+        return Ok(());
+    }
+    let mut args = transport_args_for(spec, None, false, Some(friend));
+    args.push("--version".into());
+    let mut child = proc::spawn(spec, &args)?;
+    drop(child.stdin().take());
+    match tokio::time::timeout(PROBE_WAIT, child.wait()).await {
+        Ok(Ok(status)) if status.success() => {
+            FRIEND_FLAGS_OK.lock().unwrap().push(id);
+            Ok(())
+        }
+        _ => Err(Error::Refused(FRIEND_FLAGS_REFUSED.into())),
+    }
+}
+
+/// How long the CLI may take to print its version.
+const PROBE_WAIT: Duration = Duration::from_secs(20);
 
 /// `p` in a permission rule's absolute form: `//` and forward slashes, a Windows drive as `/c/` (the CLI matches
 /// Windows paths in that POSIX form).
@@ -288,7 +378,14 @@ pub fn project_slug(cwd: &std::path::Path) -> String {
 /// temporary files). Nothing of the person's is there; the approval hub lets an Auto run copy its files into it
 /// (`ApprovalHub::set_run_scratch`). `<temp>` is this process's temp folder, which the spawned CLI inherits.
 pub fn scratch_root(cwd: &std::path::Path) -> std::path::PathBuf {
-    std::env::temp_dir().join("claude").join(project_slug(cwd))
+    scratch_root_in(None, cwd)
+}
+
+/// [`scratch_root`] under temp folder `temp` (a friend's run's own), else this process's.
+fn scratch_root_in(temp: Option<&std::path::Path>, cwd: &std::path::Path) -> std::path::PathBuf {
+    temp.map_or_else(std::env::temp_dir, std::path::Path::to_path_buf)
+        .join("claude")
+        .join(project_slug(cwd))
 }
 
 /// The CLI's own transcript of session `sid` for `spec`'s folder and account exists: the evidence, before any prompt,
@@ -335,13 +432,32 @@ impl ClaudeSession {
                 ));
             }
         }
+        // A friend's run: a folder of its own for its memory and temp files, on a CLI that takes its flags.
+        let mut spec = spec;
+        let friend = match spec.asks {
+            true => {
+                let home = FriendHome::new()?;
+                home.point_temp(&mut spec);
+                friend_flags_taken(&spec, &home).await?;
+                Some(home)
+            }
+            false => None,
+        };
         let (tx, rx) = mpsc::channel(256);
         let pending = Arc::new(Mutex::new(HashMap::new()));
         let resume = spec.resume.clone();
         let gen = Arc::new(AtomicU64::new(1));
-        with_scratch(&pending, &scratch_root(&spec.cwd));
-        let (child, stdin, sid) =
-            launch(&spec, resume.as_deref(), false, &tx, &pending, (&gen, 1))?;
+        let temp = friend.as_ref().map(FriendHome::tmp);
+        with_scratch(&pending, &scratch_root_in(temp.as_deref(), &spec.cwd));
+        let (child, stdin, sid) = launch(
+            &spec,
+            friend.as_ref(),
+            resume.as_deref(),
+            false,
+            &tx,
+            &pending,
+            (&gen, 1),
+        )?;
         proc::watch_dead(&spec, &child);
         Ok(ClaudeSession {
             spec,
@@ -353,6 +469,7 @@ impl ClaudeSession {
             pending,
             seq: 0,
             gen,
+            friend,
         })
     }
 
@@ -384,13 +501,15 @@ type Launched = (
 
 fn launch(
     spec: &SessionSpec,
+    friend: Option<&FriendHome>,
     resume: Option<&str>,
     fork: bool,
     tx: &mpsc::Sender<AgentEvent>,
     pending: &Arc<Mutex<HashMap<String, Value>>>,
     (gen, mine): (&Arc<AtomicU64>, u64),
 ) -> Result<Launched> {
-    let (mut child, tail) = proc::spawn_tailed(spec, &transport_args_for(spec, resume, fork))?;
+    let (mut child, tail) =
+        proc::spawn_tailed(spec, &transport_args_for(spec, resume, fork, friend))?;
     // The server names Nova puts in the session's own config: the init line reports them too, and they
     // are not connectors the account brings.
     let mut ours: HashSet<String> = spec.mcp_servers.iter().map(|m| m.name.clone()).collect();
@@ -1667,6 +1786,7 @@ impl Session for ClaudeSession {
         let _ = self.child.lock().await.start_kill();
         let (child, stdin, mut sid) = launch(
             &self.spec,
+            self.friend.as_ref(),
             Some(&old),
             true,
             &self.tx,
@@ -2313,7 +2433,7 @@ mod tests {
     #[test]
     fn a_claude_session_asks_for_partial_messages() {
         let spec = SessionSpec::new(std::path::Path::new("claude"), crate::AccountEnv::default());
-        let args = transport_args_for(&spec, None, false);
+        let args = transport_args_for(&spec, None, false, None);
         assert!(
             args.iter().any(|a| a == "--include-partial-messages"),
             "{args:?}"
@@ -3447,9 +3567,10 @@ more"})
     #[test]
     fn setup_tools_disallow_the_built_ins_outside_the_list() {
         let mut spec = SessionSpec::new("claude", crate::AccountEnv::default());
-        assert!(!transport_args_for(&spec, None, false).contains(&"--disallowedTools".to_string()));
+        assert!(!transport_args_for(&spec, None, false, None)
+            .contains(&"--disallowedTools".to_string()));
         spec.setup_tools = Some(vec!["read".into(), "Grep".into()]);
-        let a = transport_args_for(&spec, None, false);
+        let a = transport_args_for(&spec, None, false, None);
         assert!(!a.iter().any(|x| x == "--allowedTools"), "{a:?}");
         let i = a.iter().position(|x| x == "--disallowedTools").unwrap();
         let denied: Vec<&str> = a[i + 1].split(',').collect();
@@ -3482,7 +3603,7 @@ more"})
             "--mcp-config".into(),
             json!({"mcpServers": {"seq": {"command": "seqd"}}}).to_string(),
         ];
-        let a = transport_args_for(&spec, None, false);
+        let a = transport_args_for(&spec, None, false, None);
         assert_eq!(
             a.iter().filter(|x| *x == "--disallowedTools").count(),
             1,
@@ -3496,9 +3617,10 @@ more"})
     #[test]
     fn a_run_outside_a_coding_thread_lists_no_shell_or_edit_tool() {
         let mut spec = SessionSpec::new("claude", crate::AccountEnv::default());
-        assert!(!transport_args_for(&spec, None, false).contains(&"--disallowedTools".to_string()));
+        assert!(!transport_args_for(&spec, None, false, None)
+            .contains(&"--disallowedTools".to_string()));
         spec.codes_elsewhere = true;
-        let a = transport_args_for(&spec, None, false);
+        let a = transport_args_for(&spec, None, false, None);
         let i = a
             .iter()
             .position(|x| x == "--disallowedTools")
@@ -3522,7 +3644,7 @@ more"})
             "--mcp-config".into(),
             json!({"mcpServers": {"seq": {"command": "seqd"}}}).to_string(),
         ];
-        let a = transport_args_for(&spec, None, false);
+        let a = transport_args_for(&spec, None, false, None);
         assert_eq!(
             a.iter().filter(|x| *x == "--disallowedTools").count(),
             1,
@@ -3567,7 +3689,7 @@ more"})
         spec.settings = Some(
             json!({"statusLine": {"type": "command", "command": "seqd statusline"}}).to_string(),
         );
-        let a = transport_args_for(&spec, None, false);
+        let a = transport_args_for(&spec, None, false, None);
         assert_eq!(mode(&a).as_deref(), Some("bypassPermissions"), "{a:?}");
         assert!(prompt_tool(&a), "{a:?}");
         let v = settings(&a);
@@ -3575,7 +3697,7 @@ more"})
         assert_eq!(v["statusLine"]["command"], "seqd statusline");
         // Only reading: its shell and edit tools stay denied at the CLI, which bypass does not lift.
         spec.codes_elsewhere = true;
-        let a = transport_args_for(&spec, None, false);
+        let a = transport_args_for(&spec, None, false, None);
         assert_eq!(mode(&a).as_deref(), Some("bypassPermissions"), "{a:?}");
         let i = a.iter().position(|x| x == "--disallowedTools").unwrap();
         assert!(
@@ -3600,7 +3722,8 @@ more"})
         assert!(settings(&a).get("autoMemoryEnabled").is_none(), "{a:?}");
         assert!(settings(&a).get("autoMemoryDirectory").is_none(), "{a:?}");
         spec.asks = true;
-        let a = transport_args_for(&spec, None, false);
+        let home = FriendHome::new().unwrap();
+        let a = transport_args_for(&spec, None, false, Some(&home));
         assert_eq!(mode(&a).as_deref(), Some("default"), "{a:?}");
         assert!(prompt_tool(&a), "{a:?}");
         // None of the person's settings files load (their allow rules and default mode stay theirs), no hook of theirs
@@ -3612,9 +3735,10 @@ more"})
         assert_eq!(v["autoMemoryEnabled"], false, "{v}");
         assert_eq!(v["statusLine"]["command"], "seqd statusline", "{v}");
         // The CLI reads and writes its memory folder whatever autoMemoryEnabled says, so a friend's run has its own: a
-        // fresh, empty folder outside the person's config home, a new one for each run.
+        // fresh, empty folder outside the person's config home, a new one for each run, gone when the run ends.
         let memory =
             std::path::PathBuf::from(v["autoMemoryDirectory"].as_str().unwrap_or_default());
+        assert_eq!(memory, home.memory(), "{v}");
         assert!(memory.is_absolute(), "{v}");
         assert!(!memory.starts_with(&config), "{v}");
         assert_eq!(
@@ -3622,8 +3746,14 @@ more"})
             Some(0),
             "{v}"
         );
-        let again = settings(&transport_args_for(&spec, None, false));
+        let other = FriendHome::new().unwrap();
+        let again = settings(&transport_args_for(&spec, None, false, Some(&other)));
         assert_ne!(again["autoMemoryDirectory"], v["autoMemoryDirectory"]);
+        drop(other);
+        assert!(
+            !std::path::Path::new(again["autoMemoryDirectory"].as_str().unwrap()).exists(),
+            "a run's own folder outlived it"
+        );
         // The person's own memory folders (auto-memory and their sub-agents' agent-memory) are denied to it outright:
         // Nova's rules only, never an allow rule or a default mode.
         let rules: Vec<&str> = v["permissions"]["deny"]
@@ -3642,8 +3772,6 @@ more"})
             Some(1),
             "{v}"
         );
-        let _ = std::fs::remove_dir(&memory);
-        let _ = std::fs::remove_dir(again["autoMemoryDirectory"].as_str().unwrap_or_default());
     }
 
     /// A path as a permission rule's absolute form: `//` and forward slashes, a Windows drive as `/c/`.

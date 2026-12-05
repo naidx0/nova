@@ -131,21 +131,17 @@ mod wire {
 }
 
 /// A run's Codex `(approvalPolicy, sandbox)`. Full auto: `never` with no sandbox, so Codex asks about nothing and runs
-/// on its own settings (its exec-policy rules still hold); Nova adds no permission layer of its own. A friend's run
-/// ([`SessionSpec::asks`]) takes Codex's own asking preset, `on-request` in `workspace-write`, and each ask reaches the
-/// person. A run that only reads (not a coding thread, a read only Pilot, a title, a setup list with no tool that writes)
-/// keeps its policy in the read-only sandbox, where Codex itself refuses a write.
+/// on its own settings (its exec-policy rules still hold); Nova adds no permission layer of its own. A run that only
+/// reads (not a coding thread, a read only Pilot, a title, a setup list with no tool that writes) runs in the read-only
+/// sandbox, where Codex itself refuses a write. A friend's run never reaches Codex ([`crate::refusal_for`]).
 pub fn policy_for(spec: &SessionSpec) -> (&'static str, &'static str) {
-    let policy = if spec.asks { "on-request" } else { "never" };
     let sandbox = if spec.codes_elsewhere || spec.setup_tools.as_deref().is_some_and(read_only_list)
     {
         "read-only"
-    } else if spec.asks {
-        "workspace-write"
     } else {
         "danger-full-access"
     };
-    (policy, sandbox)
+    ("never", sandbox)
 }
 
 /// Tool names that write, in the setup lists' Claude spelling and Codex's own: the shell (a command can write anywhere)
@@ -1348,22 +1344,19 @@ mod tests {
     }
 
     /// Changed contract (Dec 4, full auto). A run that only reads (not a coding thread, a read only Pilot, a title) runs
-    /// Codex in its read-only sandbox, where Codex itself refuses a write: `never` for the person's own run, so nothing is
-    /// asked, and `on-request` for a friend's. Was a_run_outside_a_coding_thread_runs_codex_read_only_in_every_mode,
-    /// where every write escalated to the hub, which refused it.
+    /// Codex in its read-only sandbox, where Codex itself refuses a write, on `never`, so nothing is asked. Was
+    /// a_run_outside_a_coding_thread_runs_codex_read_only_in_every_mode, where every write escalated to the hub, which
+    /// refused it. A friend's run no longer reaches Codex (`refusal_for`, tested in
+    /// access_tests::an_agent_that_cannot_hold_a_runs_limits_is_refused_it), so its `on-request` case is gone.
     #[test]
     fn a_run_that_only_reads_runs_codex_in_its_read_only_sandbox() {
         let mut spec = crate::SessionSpec::new("codex", crate::AccountEnv::default());
         spec.codes_elsewhere = true;
-        for (asks, policy) in [(false, "never"), (true, "on-request")] {
-            spec.asks = asks;
-            let p = super::thread_start_params(&spec);
-            assert_eq!(
-                (&p["approvalPolicy"], &p["sandbox"]),
-                (&policy.into(), &"read-only".into()),
-                "asks {asks}"
-            );
-        }
+        let p = super::thread_start_params(&spec);
+        assert_eq!(
+            (&p["approvalPolicy"], &p["sandbox"]),
+            (&"never".into(), &"read-only".into())
+        );
     }
 
     /// Rewritten (the app has no plan mode switch): a
@@ -1382,29 +1375,22 @@ mod tests {
 
     /// Changed contract (Dec 4, full auto: each agent runs on its own permissions and Nova adds none of its own). A run of
     /// the person's own starts Codex on `never` with no sandbox, on start and on resume alike, and the network is the
-    /// person's own Codex config's: nothing is asked. A friend's run (`asks`) takes Codex's own asking preset,
-    /// `on-request` in `workspace-write`, and each ask reaches the person. Was
-    /// a_run_with_an_ask_rule_on_full_access_starts_codex_on_untrusted (#210: `untrusted`, the network pinned off).
+    /// person's own Codex config's: nothing is asked. Was a_run_with_an_ask_rule_on_full_access_starts_codex_on_untrusted
+    /// (#210: `untrusted`, the network pinned off). A friend's run no longer reaches Codex (`refusal_for`, tested in
+    /// access_tests::an_agent_that_cannot_hold_a_runs_limits_is_refused_it), so its `on-request` case is gone.
     #[test]
-    fn a_codex_run_is_full_auto_and_a_friends_run_asks() {
-        let mut spec = crate::SessionSpec::new("codex", crate::AccountEnv::default());
+    fn a_codex_run_is_full_auto() {
+        let spec = crate::SessionSpec::new("codex", crate::AccountEnv::default());
         assert!(!spec.asks, "full auto in a fresh spec");
-        for (asks, policy, sandbox) in [
-            (false, "never", "danger-full-access"),
-            (true, "on-request", "workspace-write"),
+        for p in [
+            super::thread_start_params(&spec),
+            super::thread_resume_params(&spec, "t1"),
         ] {
-            spec.asks = asks;
-            for p in [
-                super::thread_start_params(&spec),
-                super::thread_resume_params(&spec, "t1"),
-            ] {
-                assert_eq!(
-                    (&p["approvalPolicy"], &p["sandbox"]),
-                    (&policy.into(), &sandbox.into()),
-                    "asks {asks}"
-                );
-                assert!(p.get("config").is_none(), "asks {asks}: {p}");
-            }
+            assert_eq!(
+                (&p["approvalPolicy"], &p["sandbox"]),
+                (&"never".into(), &"danger-full-access".into())
+            );
+            assert!(p.get("config").is_none(), "{p}");
         }
     }
 

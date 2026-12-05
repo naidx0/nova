@@ -1007,6 +1007,7 @@ mod access_tests {
             &SessionSpec::new("claude", AccountEnv::default()),
             None,
             false,
+            None,
         );
         let at = args.iter().position(|a| a == "--permission-mode").unwrap();
         assert_eq!(args[at + 1], "bypassPermissions", "{args:?}");

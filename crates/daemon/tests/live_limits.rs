@@ -50,7 +50,7 @@ async fn claude_five_hour_window_comes_from_statusline_then_rate_limit_event() {
         "acc_claude_work",
     )));
     assert!(
-        seq_providers::claude::transport_args_for(&spec, None, false)
+        seq_providers::claude::transport_args_for(&spec, None, false, None)
             .contains(&"--settings".to_string())
     );
     let mut s = ClaudeSession::start(spec).await.unwrap();

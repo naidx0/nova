@@ -738,6 +738,10 @@ pub async fn start_turn_with_run_id(
     start_turn_inner(app, t, emit, on_end, Some(run_id), None).await
 }
 
+/// Why a friend's prompt in a thread pinned to one of the person's linked computers does not run.
+pub const FRIEND_STAYS_HERE: &str =
+    "This thread runs on another of its owner's computers, which takes no friend's messages.";
+
 pub async fn start_turn_inner(
     app: &Api,
     t: Turn,
@@ -786,6 +790,17 @@ pub async fn start_turn_inner(
         });
     if listed {
         match app.run_route(thread_id) {
+            // A linked computer takes what it is sent as the person's own (the Device seat, full auto), and an older one
+            // cannot be told otherwise: a friend's prompt never goes there.
+            crate::peers::devices::RunRoute::Device(_) if peer && !device => {
+                let _ = (app.store.lock().unwrap()).add_message(
+                    thread_id,
+                    "agent",
+                    "error",
+                    FRIEND_STAYS_HERE,
+                );
+                return Err(FRIEND_STAYS_HERE.into());
+            }
             crate::peers::devices::RunRoute::Device(t) => {
                 let live = app
                     .live
