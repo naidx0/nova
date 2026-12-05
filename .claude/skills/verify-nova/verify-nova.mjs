@@ -146,7 +146,8 @@ export const QUIET_MS = 500;
 export const STEP_CLASS = {
   connect: "change", pilot: "change", work: "change", channel: "change", coding: "change", open: "change", type: "change",
   key: "change", send: "change", click: "change", rightclick: "change", hover: "change", press: "change", release: "change",
-  theme: "change", chrome: "change", size: "change", window: "change", scroll: "change",
+  theme: "change", chrome: "change", size: "change", window: "change", scroll: "change", relays: "change", github: "change",
+  folder: "change",
   wait: "wait", shot: "shot", clock: "clock", pick: "none", quit: "none",
 };
 /** The step words of the driver's `parse` (its top-level match arms). */

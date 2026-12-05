@@ -384,7 +384,7 @@ fn handle_cmd(
             let text = v["text"].as_str().unwrap_or_default().to_string();
             let r = peers.with(|m| {
                 let chat = link_chat(m).ok_or("no computer is linked")?;
-                let thread = m.thread_for(&chat, AGENT).ok_or("no ask ran here yet")?;
+                let thread = m.thread_for(&chat, AGENT)?.ok_or("no ask ran here yet")?;
                 let to = m.tap_chat(thread).ok_or("this thread's turn reaches no chat")?;
                 let run = m
                     .own_run_started(&to, AGENT, &format!("typed-{id}"), &text, now)
@@ -611,7 +611,7 @@ fn node_main() -> ! {
             for run in m.take_runs() {
                 // The app's runner (`commands::start_run`): the ask runs in the chat agent's own thread here, made
                 // once; the fake agent answers it.
-                let thread = match m.thread_for(&run.chat_id, &run.prompt.agent) {
+                let thread = match m.thread_for(&run.chat_id, &run.prompt.agent)? {
                     Some(t) => t,
                     None => {
                         let s = store.lock().unwrap_or_else(|e| e.into_inner());

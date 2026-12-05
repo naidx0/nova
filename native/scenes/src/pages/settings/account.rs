@@ -1322,7 +1322,8 @@ mod tests {
         vcx.run_until_parked();
         let toasts = vcx.update(|_, cx| nova_kit::overlays::layer(cx).read(cx).toast_texts());
         assert!(toasts.is_empty(), "{toasts:?}");
-        assert!(vcx.debug_bounds("team-invite-go").is_some(), "Team's Invite opens");
+        // Contract change: Team's one Invite is its title row's (the name field shows only with a relay set).
+        assert!(vcx.debug_bounds("team-invite").is_some(), "Team's Invite opens");
         assert!(vcx.debug_bounds("team-remove-cy").is_some(), "it is Work's Team: Cy is listed");
     }
 

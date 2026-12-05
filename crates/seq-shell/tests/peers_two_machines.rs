@@ -3031,3 +3031,93 @@ fn a_member_the_host_takes_out_has_the_workspace_dropped_on_their_computer() {
         w.pcs[bo].m().ws_workspaces().is_empty()
     });
 }
+
+/// A value this version cannot read, under `keys` in `pc`'s peer store, with its machine shut meanwhile.
+fn plant(pc: &mut Pc, net: &MemNetwork, keys: &[&str]) -> Value {
+    let newer = json!("written by a newer version");
+    pc.m = None;
+    let mut db = PeerDb::open(&pc.data.join("peers.db")).unwrap();
+    db.write(|t| keys.iter().try_for_each(|k| t.put(k, &newer)))
+        .unwrap();
+    drop(db);
+    pc.open(net, T0);
+    newer
+}
+
+/// An agent's thread map and the device sync's place that do not read are set aside when the machine opens, kept under
+/// `<key>.unread`, and the status says so: runs and the sync go on from empty instead of failing on every read. The
+/// control: values that read are read and nothing is set aside.
+#[test]
+fn peer_state_that_does_not_read_is_set_aside_and_runs_go_on() {
+    let (root, net) = (Tmp::new("unread-state"), MemNetwork::new());
+    let mut pc = Pc::new(&root.0, "Alex");
+    pc.open(&net, T0);
+    let reads = |m: &mut Machine| {
+        let thread = m.thread_asked("c1", "claude", None).is_ok();
+        let agent = m.chat_agent_of(41).is_ok();
+        (
+            thread,
+            agent,
+            m.asked_threads("c1").is_ok(),
+            m.sync_state().is_ok(),
+        )
+    };
+    assert_eq!(reads(pc.m()), (true, true, true, true));
+    pc.pump(T0 + 1_000);
+    pc.m = None;
+    let db = PeerDb::open(&pc.data.join("peers.db")).unwrap();
+    for key in ["threads.unread", "sync.unread"] {
+        assert_eq!(db.get::<Value>(key).unwrap(), None, "nothing set aside");
+    }
+    drop(db);
+    pc.open(&net, T0);
+    let newer = plant(&mut pc, &net, &["threads", "sync"]);
+    assert_eq!(reads(pc.m()), (true, true, true, true), "runs go on");
+    let said = pc.m().peers_status()["last_error"].clone();
+    assert!(
+        said.as_str().is_some_and(|e| e.contains(".unread")),
+        "{said}"
+    );
+    pc.pump(T0 + 1_000);
+    pc.m = None;
+    let db = PeerDb::open(&pc.data.join("peers.db")).unwrap();
+    for key in ["threads", "sync"] {
+        assert_eq!(
+            db.get::<Value>(&format!("{key}.unread")).unwrap(),
+            Some(newer.clone()),
+            "{key} kept aside"
+        );
+    }
+}
+
+/// A hosted chat whose settings do not read is not opened with made-up ones (fetch on, no title): it stays on disk as
+/// it is, and the error says which chat. The control: with settings that read it opens.
+#[test]
+fn a_hosted_chat_whose_settings_do_not_read_is_left_as_it_is() {
+    let (root, net) = (Tmp::new("unread-meta"), MemNetwork::new());
+    let mut pc = Pc::new(&root.0, "Alex");
+    pc.open(&net, T0);
+    pc.m().acknowledge(T0).unwrap();
+    (pc.m()
+        .host_chat("c1", "Docs", None, &[], Mode::Ask, None, T0))
+    .unwrap();
+    pc.m = None;
+    pc.open(&net, T0);
+    assert!(pc.m().has_chat("c1"), "it opens");
+    pc.m = None;
+    let db = rusqlite::Connection::open(pc.data.join("peers.db")).unwrap();
+    let bad = "\"written by a newer version\"";
+    db.execute("UPDATE chats SET meta = ?1 WHERE chat_id = 'c1'", [bad])
+        .unwrap();
+    pc.open(&net, T0);
+    assert!(!pc.m().has_chat("c1"), "not opened with made-up settings");
+    let said = pc.m().peers_status()["last_error"].clone();
+    assert!(said.as_str().is_some_and(|e| e.contains("c1")), "{said}");
+    pc.pump(T0 + 1_000);
+    pc.m = None;
+    let meta: String = (db.query_row("SELECT meta FROM chats WHERE chat_id = 'c1'", [], |r| {
+        r.get(0)
+    }))
+    .unwrap();
+    assert_eq!(meta, bad, "kept as it was");
+}

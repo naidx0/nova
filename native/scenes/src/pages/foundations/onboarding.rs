@@ -1244,7 +1244,10 @@ pub(crate) mod tests {
                 assert_eq!(n.route, want_route, "{key}: on its first screen");
             });
             if want == First::Team {
-                assert!(cx.debug_bounds("customize-sheet").is_some() && cx.debug_bounds("team-members").is_some(), "{key}: the Customize sheet opens on Team");
+                // Contract change: a fresh store's current workspace is Personal, which is never shared, so Team opens on
+                // its one line and New workspace (team-personal) instead of a roster of one with an Invite that could not
+                // send.
+                assert!(cx.debug_bounds("customize-sheet").is_some() && cx.debug_bounds("team-personal").is_some(), "{key}: the Customize sheet opens on Team");
                 cx.update(nova_kit::overlays::close);
                 redraw(cx);
             }

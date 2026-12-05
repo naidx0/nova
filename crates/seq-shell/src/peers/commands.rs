@@ -942,7 +942,7 @@ pub(crate) fn run_thread(
     // thread if its asking thread asks again), and one archived here gives its place back.
     let mut shut = std::collections::BTreeSet::new();
     if asked.is_some() {
-        let mine = peers.with(|m| Ok(m.asked_threads(chat)))?;
+        let mine = peers.with(|m| m.asked_threads(chat))?;
         let mut gone = std::collections::BTreeSet::new();
         {
             let s = store.lock().unwrap();
@@ -958,7 +958,7 @@ pub(crate) fn run_thread(
             peers.with(|m| m.forget_asked_threads(chat, &gone))?;
         }
     }
-    if let Ok(Some(t)) = peers.with(|m| Ok(m.thread_asked(chat, agent, asked))) {
+    if let Some(t) = peers.with(|m| m.thread_asked(chat, agent, asked))? {
         return Ok(t);
     }
     // A thread it asks from that is new here: only while that computer has room for one more.
