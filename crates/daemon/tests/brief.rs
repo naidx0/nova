@@ -1267,7 +1267,9 @@ fn workspace_with(db: &Path, dir: &Path, settings: serde_json::Value) -> String 
         folder.to_str().unwrap(),
     )
     .unwrap();
-    s.app_settings_set(Some(&ws), &settings).unwrap();
+    // Contract change (full auto): a workspace's `permission` is refused now, so an older build's document is stored raw.
+    s.set_kv(&format!("settings.workspace.{ws}"), &settings.to_string())
+        .unwrap();
     ws
 }
 
