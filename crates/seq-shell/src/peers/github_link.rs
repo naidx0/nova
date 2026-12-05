@@ -464,7 +464,11 @@ pub const UNREADABLE: &str = "GitHub handed back a device list Nova could not re
 /// The pages of the account's gists read, 100 to a page (GitHub lists the newest first).
 const GIST_PAGES: usize = 10;
 
-/// The account's gists, up to [`GIST_PAGES`] pages of them.
+/// More gists on the account than [`GIST_PAGES`] pages: the list may be past them, so none is read (or made).
+pub const TOO_MANY_GISTS: &str =
+    "The GitHub account has more gists than Nova reads to find its device list.";
+
+/// The account's gists, up to [`GIST_PAGES`] pages of them; [`TOO_MANY_GISTS`] when the last is full.
 fn gists(api: &dyn GhApi, token: &str) -> Result<Vec<Gist>, String> {
     let mut all = vec![];
     for page in 1..=GIST_PAGES {
@@ -476,10 +480,10 @@ fn gists(api: &dyn GhApi, token: &str) -> Result<Vec<Gist>, String> {
         let last = got.len() < 100;
         all.extend(got);
         if last {
-            break;
+            return Ok(all);
         }
     }
-    Ok(all)
+    Err(TOO_MANY_GISTS.into())
 }
 
 /// The account's lists among its gists, the secret ones holding [`GIST_FILE`]: the oldest first, a tie going to the
