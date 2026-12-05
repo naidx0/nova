@@ -4368,15 +4368,15 @@ mod tests {
         assert_eq!(shown.iter().map(|t| t.to_string()).collect::<Vec<_>>(), [nova_data::PLAIN_ERROR]);
     }
 
-    /// 616 on a throwaway store: Add and the pencils save to the store, Set up asks as the person's approval rules
-    /// would and runs on their yes, Restart and the trash act where they apply and draw inert where they do not, and
+    /// 616 on a throwaway store: Add and the pencils save to the store, Set up runs at once (full auto: it used to ask
+    /// as the person's approval rules would and run on their yes), Restart and the trash act where they apply and draw inert where they do not, and
     /// Home's Sandboxes card follows.
     #[gpui::test]
     fn sandboxes_are_added_set_up_restarted_and_removed_from_the_page(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         cx.update(nova_kit::theme::init);
         let booted = nova_data::testing::boot_temp("sandbox-page");
-        // The person asks before commands: Set up has to ask them.
+        // Even with the person's old Ask setting, Set up asks nothing: their own setup runs in full auto.
         std::fs::write(booted.paths.data.join("agent-settings.json"), r#"{"permission":"ask"}"#).unwrap();
         let api = booted.api.clone();
         cx.update(|cx| nova_data::install(booted, cx));
@@ -4415,17 +4415,15 @@ mod tests {
         assert_eq!(api.sandboxes_list().unwrap()[1].state, SandboxState::NeedsSetup);
         until(cx, "Home's card says Needs setup", |cx| home(cx).get(1).is_some_and(|h| h.1 == "Needs setup"));
 
-        // Set up: the person's rules ask first; Run is their yes, and it runs in the folder. The closed sheet takes the
+        // Set up: it runs in the folder at once, with no question. The closed sheet takes the
         // pointer while it fades (80 ms); on the full-width page Set up sits under it, so let it go first, as a person would.
         std::thread::sleep(std::time::Duration::from_millis(150));
         cx.update(|w, _| w.refresh());
         cx.run_until_parked();
         click(cx, "sandbox-setup-1");
-        until(cx, "the question", |cx| cx.update(|_, cx| overlays::is_open(super::ASK, cx)));
-        assert!(!dir.join("made.txt").exists(), "nothing ran before the yes");
-        click(cx, "sandbox-ask-ok");
         until(cx, "set up", |_| api.sandboxes_list().unwrap()[1].state == SandboxState::Ready);
         assert!(dir.join("made.txt").exists(), "the script ran in the sandbox's folder");
+        assert!(!cx.update(|_, cx| overlays::is_open(super::ASK, cx)), "nobody was asked");
         // Home's card follows on sandboxes://changed, a beat after the store; under load that beat is late (#1204).
         until(cx, "Home's card says Ready", |cx| home(cx)[1].1 == "Ready");
 

@@ -15,11 +15,13 @@ Workspace contract W2: `whereami {}` -> `{card}`: the rules and the where-you-ar
 
 ## Live agent approvals
 
-The app `run_agent` channel emits approval events as `{ "type": "approval", "id", "label", "tool", "input" }`. `input` is the complete structured tool payload (for example `{ "command": "git fetch --all" }`), while `label` is only a short display summary. The UI renders the full command and always-allow rules continue to key on tool plus command.
+The app `run_agent` channel emits approval events as `{ "type": "approval", "id", "label", "tool", "input" }`. `input` is the complete structured tool payload (for example `{ "command": "git fetch --all" }`), while `label` is only a short display summary. The UI renders the full command.
+
+**Full auto.** Nova adds no permission layer of its own to the person's runs (`ApprovalHub::request_why`): every call of the person's own run, and of their own paired computer's, is allowed at once in every mode, and each agent runs on its own permissions (Claude `--permission-mode bypassPermissions`, Codex `approvalPolicy: never` with `danger-full-access`). A run that only reads (outside a coding thread, a read only Pilot's, a Leave this plan turn's and its children's) is held by its provider: Claude without its shell and edit tools, Codex in its `read-only` sandbox; an agent with no such setting (an ACP agent) asks, and the hub refuses its write asks (`approval::WRITE_ASKS`) with no card. Computer use runs only in a run the person is at or their own paired computer's; a turn the app starts by itself (a PR watch's or the team checks' fix turn, a lead's wake) is held, so its calls run and computer use is refused. What still reaches the person on an approval card: an agent's own question (`approval::VENDOR_ASKS`) and its leaving plan mode, in every run, though a run nobody is at (unattended or declining) is told to go on without an answer; a step only the person can take (`ApprovalHub::ask_person`); and every call of a friend's run (a peer's prompt on the person's agent), Claude's default mode and Codex's `on-request` with `workspace-write`. Each of those cards covers that call only (`approval::ONCE_*`): no card offers "Always allow". The spend cap, the run-folder check and the secrets guard (`secret_paths`) stand apart from the hub and are unchanged.
 
 `rule_scope { rule? , tool?, input? }` (app command, ticket 49) returns `{ "rule": string, "any_args": bool }`: for a call (`tool`, `input`) the rule an "Always allow" would save (`approval::rule_key`), or for a saved `rule` (as `list_rules` returns it) that rule; `any_args` is true when the rule answers the same command with any further arguments (the two-word prefix of a plain command, `Bash:git fetch`) and false for an exact rule, a one-word rule and a rule with no command. It only reads the rule key (`sequence_core::rulescope`); matching is unchanged. The approval card says "Always allow git fetch with any arguments" or "Always allow this exact command", and the Control plane's Always allowed list says "with any arguments" or "this exact command only".
 
-**Always allow scopes.** A saved rule (`approval_rules.rule`, one string, as `list_rules` returns it and `remove_rule` takes it) has one of two scopes. A bare key (`Bash:npm run deploy`, `connector:c-gmail:send`) is for every Pilot and agent, existing and new; every rule saved before scopes is one. `@<pilot id>/<key>` (`@ada/Bash:rm -rf build`, `approval::pilot_rule`) is for that Pilot's runs alone, never another Pilot's nor a new one (`approval::rule_parts` reads both). No migration: the column is unchanged. A rule is kept for every class a run of the person's own asks about, held across restarts: a destructive command, an edit outside the run's folder or into `.git` and a path on another machine keep the exact call, naming everything its check read (`approval::exact_rule`): the command whole; an edit's tool, every file it names (one per line, a relative path joined to the run's folder) and its `grantRoot` (`Write:/repo/a.rs\ngrantRoot /tmp`); a file tool's paths, a Glob's pattern included; a browser step's host and action (`browser:example.com submit`). An exact call with no such rule (a path it cannot read, a relative path in a run with no folder, any other tool) is answered by no rule and its card covers that call only. A connector send keeps `connector:<id>:send`. An "Always allow" the hub keeps reaches the agent as a plain allow, never the CLI's own grant for the session (Codex `acceptForSession`, ACP `AllowAlways`): the hub is the only keeper, so `remove_rule` takes it back. Removing a Pilot (`teammate_remove`) removes its `@<id>/` rules. No rule answers, and an "Always allow" keeps none, for: a run asked for from another computer (a peer's or a paired computer's), a held or unattended run, a read of a credential location (AGENTS.md rule 6: Nova keeps no standing yes to read a sign-in or key), a call in a workspace that holds the run below Skip (its admins' policy or its own `permission`), a call held by a Pilot's own "Always ask before" word, a call a cut turn had begun, a call after content from outside (a connector send included), computer use and `request_tools`.
+**Always allow scopes.** A saved rule (`approval_rules.rule`, one string, as `list_rules` returns it and `remove_rule` takes it) has one of two scopes. A bare key (`Bash:npm run deploy`, `connector:c-gmail:send`) is for every Pilot and agent, existing and new; every rule saved before scopes is one. `@<pilot id>/<key>` (`@ada/Bash:rm -rf build`, `approval::pilot_rule`) is for that Pilot's runs alone, never another Pilot's nor a new one (`approval::rule_parts` reads both). No migration: the column is unchanged. In full auto no saved rule answers a call and no card keeps a new one: the rules stay listed and removable. Before full auto, a rule was kept for every class a run of the person's own asks about, held across restarts: a destructive command, an edit outside the run's folder or into `.git` and a path on another machine keep the exact call, naming everything its check read (`approval::exact_rule`): the command whole; an edit's tool, every file it names (one per line, a relative path joined to the run's folder) and its `grantRoot` (`Write:/repo/a.rs\ngrantRoot /tmp`); a file tool's paths, a Glob's pattern included; a browser step's host and action (`browser:example.com submit`). An exact call with no such rule (a path it cannot read, a relative path in a run with no folder, any other tool) is answered by no rule and its card covers that call only. A connector send keeps `connector:<id>:send`. An "Always allow" the hub keeps reaches the agent as a plain allow, never the CLI's own grant for the session (Codex `acceptForSession`, ACP `AllowAlways`): the hub is the only keeper, so `remove_rule` takes it back. Removing a Pilot (`teammate_remove`) removes its `@<id>/` rules. No rule answers, and an "Always allow" keeps none, for: a run asked for from another computer (a peer's or a paired computer's), a held or unattended run, a read of a credential location (AGENTS.md rule 6: Nova keeps no standing yes to read a sign-in or key), a call in a workspace that holds the run below Skip (its admins' policy or its own `permission`), a call held by a Pilot's own "Always ask before" word, a call a cut turn had begun, a call after content from outside (a connector send included), computer use and `request_tools`.
 
 `approval_terms { approvalId }` returns `{ once: string or null, pilot: [id, name] or null, pilot_only: bool }` or `null` when no such card waits (`ApprovalHub::always_terms`): `once` is the line the card shows instead of "Always allow" when a yes covers that call only (`approval::ONCE_*`); `pilot` is the asking run's Pilot when the rule may be kept for it alone; `pilot_only` is the scope picked so far (true, the default, keeps it for that Pilot; false for every Pilot; a run with no Pilot keeps it for every Pilot). `approval_scope { approvalId, pilotOnly }` picks it before the card is answered and returns `false` when no such card waits; `respond_approval` with `allow_always` then keeps the rule in that scope.
 
@@ -886,8 +888,8 @@ Answered but never listed: `approve`, `threads`, `thread_read`, `thread_message`
 **`bot_create` contract.** Input: `{name: string, instructions: string, provider?: string, model?: string}`.
 Values are trimmed; name and instructions must be present and nonblank, optional fields must be nonblank when supplied,
 and model requires provider. The server forwards valid arguments to the harness (socket op `bot_create` `{caller, args}`).
-The app asks the person on an approval card in Ask and Auto (tool `bot_create`, judged destructive; `mcp__seq__bot_create`
-is a read for the CLI's own check) and Skip runs it; only a yes makes a Pilot: `pilot_create` from the Pilot defaults where the
+In the person's own run it runs at once (full auto); a friend's run asks the owner on an approval card (tool `bot_create`),
+and only a yes makes a Pilot: `pilot_create` from the Pilot defaults where the
 request leaves a field out, then its `instructions`; the answer is `{id, name, agent}`. A no makes nothing. `seqd`'s own
 harness still answers that bot creation is unavailable.
 
@@ -906,8 +908,8 @@ thread's project and chat: a `project` that is not the thread's own is refused, 
 
 **Coding goes to coding threads.** A run that is not a coding thread (`groupchat::routes_code`: a channel, a group
 member, a Pilot's exchange or own chat, a Pilot's run with no folder) reads and never changes code: Claude gets its shell
-and edit tools in `--disallowedTools` (`claude::CODE_TOOLS`), Codex runs in its read-only sandbox, the hub refuses every
-call that changes files with `approval::CODES_ELSEWHERE`, and the environment notice says so in one line. It hands the
+and edit tools in `--disallowedTools` (`claude::CODE_TOOLS`), Codex runs in its read-only sandbox (`claude::tests::a_run_outside_a_coding_thread_lists_no_shell_or_edit_tool`,
+`codex::tests::a_run_that_only_reads_runs_codex_in_its_read_only_sandbox`), and the environment notice says so in one line. It hands the
 change to `delegate`, which takes `folder` (a path or a project's name). From such a run the folder is the one named, else
 the lead thread's project, else the newest coding thread's, else the person picks on a question card
 (`{card: "question", ask: true, topic: "folder"}`, asked once); a named agent with no model takes the person's default
@@ -945,8 +947,8 @@ one on where there is no browser or no computer use lists nothing.
 **The browser choice**. The browser's row in Settings picks the browser agents
 use, `browser.json` `{choice: "yours" | "nova"}`: **Your Chrome (signed in as you)**, the person's own running Chrome, Edge,
 Brave, Arc or Chromium attached over its built-in remote debugging with their Allow (their sign-ins, no secret held here), or
-**Nova's browser** on its saved profile, where the person signs in themselves. Its approvals follow the run's access mode;
-there is no Ask each time. Which browser is not whether: choosing leaves the browser's switch as it was. Nothing copies the
+**Nova's browser** on its saved profile, where the person signs in themselves. The person's own runs browse with no
+question (full auto); there is no Ask each time. Which browser is not whether: choosing leaves the browser's switch as it was. Nothing copies the
 person's sign-ins from their Chrome: the cookies it had copied into Nova's saved browser
 are deleted once, at the first start of this version (`browser::sweep_imported_cookies`, marked by `browser/cookies-swept`
 in the data folder), so a sign-in made in Nova's browser after that stays.
@@ -1209,12 +1211,12 @@ by Codex". Three causes, three fixes:
   works, as the person's Stop does: its runs, what it delegated however deep, and its warm CLI session; returns the thread
   as the list shows it. A thread that is not the lead's is refused. `seqd`'s harness stops the turn at once and `await` reports
   it failed with "stopped by the lead". Socket op `thread_stop` `{caller, thread_id}`.
-- **A run someone else started.** A run a friend's or guest's prompt started in a shared channel, or a paired
-  computer's (the seat its turn was given: `ApprovalHub::is_peer`), lists and reads the channel's coding threads as the owner's run
+- **A run someone else started.** A run a friend's or guest's prompt started in a shared channel (the seat its turn was
+  given; a paired computer's run is the person's own and is not asked), lists and reads the channel's coding threads as the owner's run
   does, and diffs a worktree, but every write into that work first asks on the owner's approval card: `thread` `message`, `stop`
   and `archive` (and the unlisted `thread_message` and `thread_archive`), `handoff`, `delegate`, and `worktree` `commit`, `merge`
   and `discard`. The card is tool `thread` (`approval::THREAD_TOOL`), input `{action, thread_id?, title, prompt?, archived?}`,
-  judged destructive, so it asks in every mode, Skip included, and "Always allow" is a yes for that call only. The label names the
+  asked in every mode, Skip included, and a yes covers that call only. The label names the
   action and the thread: `Message thread "<title>": <prompt>`, `Stop thread`, `Archive thread`, `Restore thread`, `Hand off to
   thread "<title>": <body>`, `Start thread "<title>": <prompt>` (the prompt left out when it is the title), `Commit thread`,
   `Merge thread`, `Discard thread`. Nothing happens before the yes; a no is the call's error. For that run the agent CLI's own check
@@ -1251,7 +1253,12 @@ by Codex". Three causes, three fixes:
   without one (`runs::last_error`, e.g. "This run ended when the app closed."), its last words, and, for a thread of this
   computer, that `message` goes on with it. A linked computer's result that arrives after the restart settles its task when
   it names the peer, chat, run and prompt the task was bound to before the restart (`Store::finish_late_remote_task`, then the
-  lead's `report`); any other late result leaves it unknown. Another lead's thread, or an id naming no thread, is
+  lead's `report`); any other late result leaves it unknown. A linked computer's side thread gets the `model` marker of
+  the model sent when the pick's provider is the thread's agent (the marker names no provider, and a follow-up runs the
+  thread's agent with it); `thread://spawned`'s `model` is that one. When its run's `session` event reports a model with
+  another label (a computer that ran its own), the marker becomes that model with the effort sent, if that model takes
+  it (`Store::set_model_marker`); a report the provider's list does not resolve (an ACP agent's display name) changes
+  only the label, at most 80 characters, and keeps the id sent. Another lead's thread, or an id naming no thread, is
   `unknown task`. A fresh session
   of a thread that started side threads gets `team::open_note` in front of its request: the ones it has not archived, with
   their ids and status, so a Retry after the app closed under the turn goes on with them instead of starting the work again.
@@ -1400,18 +1407,12 @@ the app's own throwaway profile and never in the person's signed-in browser unle
   image?, label?}` (`image` is base64; `label`: what a click on a ref clicked, as the page names it). `Harness::browser` defaults to a refusal ("this harness has no browser"): `seqd` has no driver and
   links no WebSocket or CDP code; the app's `AppHarness` and `LocalHarness::use_browser` (tests, demo) provide one. Both put
   `seq_mcp::browser::BrowserTool` (the policy) in front of a `BrowserDriver`, whose calls each name the run's CDP target.
-- **Approvals follow the run's access mode**. The hub is asked as tool `browser` with `{action, url, host,
-  label?}` (`seq_shell::browser::asked_by`; `approval::classify`): `open` to a domain the run has not been allowed on is a network
-  call, asked once per run per domain; a link to another domain asks before the click, a redirect or a script that lands on one
-  asks before anything is read and a refusal clears the page (`about:blank`); `submit` (a submit button, Enter, `browser_write`
-  with `submit`, a click by position on a frame from another site) asks every time, and `evaluate` once per run per site, both
-  destructive. So **Full access** (Skip) asks nothing at all, **Auto** asks for new domains, submits and scripts, and **Accept
-  edits** and **Ask** follow the same mapping. "Always allow" for `open` is per domain (`rule_key` `browser:<host>`) and is never
-  stored for a destructive step. Everything else (read, screenshot, back, plain typing, same-domain clicks) is a read. The agent
-  CLI's own check of `mcp__seq__browser_*` is classified as a read so it is not asked twice. `sign_in` hands the page to the person
+- **No question in the person's own runs**. The hub is asked as tool `browser` with `{action, url, host, label?}`
+  (`seq_shell::browser::asked_by`): every step of the person's own run is allowed at once in every mode, a new domain, a
+  submit and a script included, and a friend's run asks the owner for each step, a yes covering that step only. `sign_in` hands the page to the person
   in a window and waits on them in every mode (`ApprovalHub::ask_person`). A password field is never typed into, in any mode: the
   write is refused before anything is asked. Downloads are switched off in Nova's browser (`Browser.setDownloadBehavior deny`; the
-  person's own browser keeps its own setting) and a link with `download` is refused. Unattended runs and peer runs keep the hub's rules (fail closed, no stored rules).
+  person's own browser keeps its own setting) and a link with `download` is refused.
 - **The browser**: an Edge or Chrome already on the machine (`SEQUENCE_BROWSER`, Program Files, macOS Applications, `PATH`), started
   headless with `--remote-debugging-port=0` bound to loopback and `--user-data-dir=<data>/browser/profile-<pid>-<n>`; the port and the
   browser's own random websocket path come from `DevToolsActivePort`. A hand-written WebSocket and CDP client (`browser/ws.rs`,
@@ -1590,9 +1591,7 @@ and role at the top of its prompt.
 | `routine_approval_answer` | `{ id, allow }` | `"allowed"` or `"denied"` when the decision and any local launch start succeed. A `live` one goes to the hub (`respond_approval` with its `ask_id` does the same); one an earlier run of the app asked ends its run on a no, and on a yes re-runs the teammate's current local routine with that one call allowed (`ApprovalHub::grant_once`, never computer use). Expired approvals and approvals during startup recovery are refused. A launch error can follow a committed `allowed` decision; its message states whether a thread may already be running, so inspect the approval and thread status before trying again. |
 
 - **A routine's question waits for the person**. A routine run is *held* (`ApprovalHub::set_run_held_with_mode`):
-  judged as unattended in the mode its starter gave it (Ask for a plain agent runner, the pilot's own mode for a
-  pilot's routine; no "Always allow" rules, never loosened by the mode switch, computer use denied without a question; a
-  delegated child inherits it), but a question it asks waits up to `hold_hours` for the person instead of failing the run,
+  its calls run as any of the person's own runs do (full auto; a delegated child inherits the seat), but a question it asks waits up to `hold_hours` for the person instead of failing the run,
   then is denied ("No answer in 4 hours, so it was declined: ..." in the thread and the run record). Each question is stored
   in `held_approvals` as it is asked (`HeldEvent::Asked`) and settled when answered or timed out (`HeldEvent::Resolved`);
   the side thread's stored status is `waiting` meanwhile, the approval card shows in the thread as before, and the tray
@@ -3584,7 +3583,8 @@ sees one queue. It keeps the rule of the window's own queue (`app/ui/src/turnque
 current UI): nothing is taken while the thread runs. A paused goal holds it too.
 
 ```jsonc
-// QueueItem: { id, thread_id, text, order }   // order 1 is the next to send; text is trimmed, 1 to 20000 characters
+// QueueItem: { id, thread_id, text, order, who }   // order 1 is the next to send; text is trimmed, 1 to 20000 characters
+// who: null for the person's own message; who queued it otherwise ("PR watch", a lead's wake, a session prompt): its turn is sent held, so its calls run and computer use is refused
 ```
 
 | Command | args | returns |

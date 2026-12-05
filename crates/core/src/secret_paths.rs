@@ -4,7 +4,7 @@
 /// What a credential location is: a folder, everything in which is a secret (`.ssh`, a cloud CLI's login folder, a
 /// browser profile), or one file (an `.npmrc` with a registry token, an agent CLI's login).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Keep {
+enum Keep {
     Folder,
     File,
 }
@@ -12,8 +12,8 @@ pub(crate) enum Keep {
 /// Where people keep secrets, by the names on the path (lower case, `/` between names), found anywhere on the path a read
 /// names and on the path it resolves to ([`secret_target`]). Any `.env` file is one too ([`env_file`]). Small and explicit
 /// on purpose: a floor against a read whose result an injected page then has sent somewhere, not a boundary (that needs an
-/// OS sandbox). Tested name by name (`every_credential_location_asks_outside_the_folder_and_is_its_own_inside`).
-pub(crate) const SECRETS: &[(&str, Keep)] = &[
+/// OS sandbox). Tested name by name (`tests::every_secret_location_is_one_and_nearby_names_are_not`).
+const SECRETS: &[(&str, Keep)] = &[
     // Keys and cloud logins.
     (".ssh", Keep::Folder),
     (".gnupg", Keep::Folder),
@@ -63,7 +63,7 @@ pub(crate) const SECRETS: &[(&str, Keep)] = &[
 
 /// A `.env` file (`.env`, `.env.local`, `.env.production`), not a template kept in the repo (`.env.example`,
 /// `.env.sample`, `.env.template`).
-pub(crate) fn env_file(name: &str) -> bool {
+fn env_file(name: &str) -> bool {
     name == ".env"
         || name.strip_prefix(".env.").is_some_and(|rest| {
             !rest.is_empty() && !matches!(rest, "example" | "sample" | "template")
@@ -71,7 +71,7 @@ pub(crate) fn env_file(name: &str) -> bool {
 }
 
 /// `p` without the verbatim or device prefix (`\\?\`, `\\.\`) a Windows path may be written with.
-pub(crate) fn unverbatim(p: &str) -> &str {
+fn unverbatim(p: &str) -> &str {
     [r"\\?\", r"\\.\", "//?/", "//./"]
         .iter()
         .find_map(|x| p.strip_prefix(x))
@@ -81,7 +81,7 @@ pub(crate) fn unverbatim(p: &str) -> &str {
 /// The names of a path as the file system compares them: lower case, without what Windows drops (trailing dots and
 /// spaces) or reads as a stream or a provider after a `:` (past the first name, which may be a drive), `.` and `..`
 /// resolved by name (a leading `..` is kept). Also whether it starts at a root (`/x`, `C:\x`).
-pub(crate) fn path_names(p: &str) -> (Vec<String>, bool) {
+fn path_names(p: &str) -> (Vec<String>, bool) {
     let p = unverbatim(p);
     let b = p.as_bytes();
     let rooted =
@@ -114,14 +114,14 @@ pub(crate) fn path_names(p: &str) -> (Vec<String>, bool) {
 }
 
 /// Whether a path name has a wildcard (`*`, `?`, `[..]`).
-pub(crate) fn wild(n: &str) -> bool {
+fn wild(n: &str) -> bool {
     n.contains(['*', '?', '['])
 }
 
 /// Whether the wildcard pattern `g` matches the name `n` (both lower case): `*` any run of characters, `?` one, `[..]` one
 /// of a set (`!` or `^` first negates it, `a-z` is a range). Without `dots` (a POSIX shell's own wildcards) a name that
 /// starts with `.` is matched only by a pattern that starts with one.
-pub(crate) fn glob_match(g: &str, n: &str, dots: bool) -> bool {
+fn glob_match(g: &str, n: &str, dots: bool) -> bool {
     fn go(g: &[char], n: &[char]) -> bool {
         match g.split_first() {
             None => n.is_empty(),
@@ -166,7 +166,7 @@ pub(crate) fn glob_match(g: &str, n: &str, dots: bool) -> bool {
 /// One name of a secret location as [`reaches`] lays it out: a name from [`SECRETS`], any `.env` file, or any names at
 /// all (the folders above it; for a folder, what is in it).
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum Slot {
+enum Slot {
     Name(&'static str),
     Env,
     Any,
@@ -177,17 +177,17 @@ pub(crate) enum Slot {
 /// counts. `broad`: where it starts holds secrets wholesale ([`broad`]). `dots`: its wildcards match a name that starts
 /// with `.` (PowerShell's and the agent tools' do; a POSIX shell's do not).
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct How {
-    pub(crate) files: bool,
-    pub(crate) broad: bool,
-    pub(crate) dots: bool,
+struct How {
+    files: bool,
+    broad: bool,
+    dots: bool,
 }
 
 /// Whether the name `g` of a path a read names (maybe a wildcard) can be the name `slot` of a secret location. A
 /// wildcard alone (`*`) names nothing: it reaches a secret only in a read of files, where secrets are (a broad folder, a
 /// secret location's own names: `mid`), or as a dot file it matches in any folder (`.env`). A literal name also matches a
 /// database's journal (`Cookies-journal`).
-pub(crate) fn matches_slot(g: &str, slot: Slot, how: How, mid: bool) -> bool {
+fn matches_slot(g: &str, slot: Slot, how: How, mid: bool) -> bool {
     let one = |n: &str| {
         if !wild(g) {
             return g == n
@@ -220,7 +220,7 @@ pub(crate) fn matches_slot(g: &str, slot: Slot, how: How, mid: bool) -> bool {
 /// Whether the names `t` (a path, maybe with wildcards; `**` is any names) can be a path laid out as `x`: one secret
 /// location with [`Slot::Any`] around it. A `**` makes up a secret location's names only in a read of files that starts
 /// somewhere broad, or that is already in a secret location's names (`~/.config/**` reaches `gcloud`).
-pub(crate) fn reaches(t: &[String], x: &[Slot], how: How) -> bool {
+fn reaches(t: &[String], x: &[Slot], how: How) -> bool {
     let (m, n) = (t.len(), x.len());
     let mut dp = vec![vec![false; n + 1]; m + 1];
     dp[m][n] = true;
@@ -247,7 +247,7 @@ pub(crate) fn reaches(t: &[String], x: &[Slot], how: How) -> bool {
 }
 
 /// Whether the names `t` can reach a secret location ([`SECRETS`], a `.env` file).
-pub(crate) fn names_secret(t: &[String], how: How) -> bool {
+fn names_secret(t: &[String], how: How) -> bool {
     reaches(t, &[Slot::Any, Slot::Env], how)
         || SECRETS.iter().any(|(p, keep)| {
             let mut x = vec![Slot::Any];
@@ -269,4 +269,50 @@ pub fn secret_path(p: &std::path::Path) -> bool {
         dots: false,
     };
     names_secret(&path_names(&p.to_string_lossy()).0, how)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    /// The guard another of the person's computers meets (`envapi`), name by name: each location is a secret, as is
+    /// everything in a folder one, in any case and after a climb; a `.env` file is one and its template is not. Replaces
+    /// the coverage `credential_reads` and the approval bench gave it before the classifier went.
+    #[test]
+    fn every_secret_location_is_one_and_nearby_names_are_not() {
+        for (name, keep) in SECRETS {
+            let at = format!("/home/u/{name}");
+            assert!(secret_path(Path::new(&at)), "{at}");
+            assert!(
+                secret_path(Path::new(&at.to_uppercase())),
+                "{at} in upper case"
+            );
+            if *keep == Keep::Folder {
+                let inside = format!("{at}/key");
+                assert!(secret_path(Path::new(&inside)), "{inside}");
+            }
+        }
+        for yes in [
+            "/home/u/project/.env",
+            "/home/u/project/.env.local",
+            "/home/u/project/../.ssh/id_ed25519",
+            r"\\?\C:\Users\u\.ssh\id_rsa",
+            r"C:\Users\u\AppData\Roaming\gcloud\credentials.db",
+            "/home/u/.config/google-chrome/Default/Cookies-journal",
+        ] {
+            assert!(secret_path(Path::new(yes)), "{yes}");
+        }
+        for no in [
+            "/home/u/project/src/main.rs",
+            "/home/u/project/.env.example",
+            "/home/u/project/.envrc",
+            "/home/u/sshkeys/notes.md",
+            "/home/u/.ssh-notes",
+            "/home/u/.claude/settings.json",
+            "/home/u/.docker/daemon.json",
+        ] {
+            assert!(!secret_path(Path::new(no)), "{no}");
+        }
+    }
 }

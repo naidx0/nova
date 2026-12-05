@@ -20,6 +20,9 @@ pub struct QueueItem {
     pub text: String,
     /// 1 for the next to send.
     pub order: i64,
+    /// Who queued it: `None` for the person's own message; a part of the app or another session otherwise (the PR
+    /// watch's fix turn, a lead's wake, a session prompt), whose turn is sent held, as nobody may be at the computer.
+    pub who: Option<String>,
 }
 
 /// Running, waiting on a question, or queued for a slot.
@@ -45,16 +48,19 @@ impl Store {
 
     fn queue_rows(&self, thread_id: i64) -> rusqlite::Result<Vec<QueueItem>> {
         let mut st = self.conn.prepare_cached(
-            "SELECT id, thread_id, text FROM turn_queue WHERE thread_id=?1 ORDER BY position, id",
+            "SELECT id, thread_id, text, who FROM turn_queue WHERE thread_id=?1 ORDER BY position, id",
         )?;
-        let rows = st.query_map([thread_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        let rows = st.query_map([thread_id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?;
         rows.enumerate()
             .map(|(i, r)| {
-                r.map(|(id, thread_id, text)| QueueItem {
+                r.map(|(id, thread_id, text, who)| QueueItem {
                     id,
                     thread_id,
                     text,
                     order: i as i64 + 1,
+                    who,
                 })
             })
             .collect()

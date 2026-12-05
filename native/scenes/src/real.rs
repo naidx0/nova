@@ -263,9 +263,11 @@ pub fn group_key(chat_id: &str) -> String {
     format!("g{chat_id}")
 }
 
-/// How many things wait for the person (core `waiting`, the count the Home strip reads).
+/// How many things wait for the person (core `waiting`, the count the Home strip reads), with the linked computers'
+/// questions and the friends' workspace invites Home's Needs you lists beside them.
 pub fn waiting_count(api: &Api) -> usize {
-    api.ui_store().lock().map(|s| s.waiting(nova_data::now_ms()).map(|w| w.total).unwrap_or(0)).unwrap_or(0) + api.device_questions().len()
+    let invites = api.ws_invites().map(|v| crate::pages::home::real::ws_waits(&crate::pages::settings::people::ws_asks_in(&v)).len()).unwrap_or(0);
+    api.ui_store().lock().map(|s| s.waiting(nova_data::now_ms()).map(|w| w.total).unwrap_or(0)).unwrap_or(0) + api.device_questions().len() + invites
 }
 
 /// A group's Direct row status (774): its people apart from its Pilots and plain agents, "1 person, 2 Pilots".
@@ -1675,7 +1677,7 @@ mod tests {
         let run = format!("t{grandchild}-claude-1");
         api.hub.set_run_mode(&run, Mode::Ask);
         let hub = api.hub.clone();
-        let _asked = nova_data::seq_shell::rt::spawn(async move { hub.request(&run, "Bash", nova_data::serde_json::json!({ "command": "rm -rf build" })).await });
+        let _asked = nova_data::seq_shell::rt::spawn(async move { hub.ask_person(&run, "Bash", nova_data::serde_json::json!({ "command": "rm -rf build" })).await });
         for _ in 0..200 {
             if api.approvals_pending().iter().any(|q| q.thread_id() == Some(grandchild)) {
                 break;
@@ -1748,7 +1750,7 @@ mod tests {
         api.hub.set_run_mode(&run, Mode::Ask);
         let hub = api.hub.clone();
         let r = run.clone();
-        let asked = nova_data::seq_shell::rt::spawn(async move { hub.request(&r, "Bash", nova_data::serde_json::json!({ "command": "rm -rf build" })).await });
+        let asked = nova_data::seq_shell::rt::spawn(async move { hub.ask_person(&r, "Bash", nova_data::serde_json::json!({ "command": "rm -rf build" })).await });
         let mut pending = None;
         for _ in 0..200 {
             pending = api.approvals_pending().into_iter().find(|q| q.thread_id() == Some(asks)).map(|q| q.id().to_string());

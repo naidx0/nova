@@ -796,11 +796,12 @@ mod allow_tests {
         assert!(cx.debug_bounds("rule-grants:Every Write inside a chat's folder").is_none(), "the removed rule's row is gone");
     }
 
-    /// Always allow scopes: each row says whom its rule covers, the Pilot it was kept for (by name) or Every Pilot, and
-    /// its Remove makes the next such call ask again.
+    /// Replaces `each_always_allowed_row_says_whom_it_covers_and_remove_asks_again`: no rule answers a call of the
+    /// person's own runs now, so nothing asks again. Each row says whom its rule covers, the Pilot it was kept for (by
+    /// name) or Every Pilot, and its Remove takes the rule out of the hub and the store.
     #[gpui::test]
-    fn each_always_allowed_row_says_whom_it_covers_and_remove_asks_again(cx: &mut TestAppContext) {
-        use nova_data::sequence_core::approval::{pilot_rule, Decision, Mode};
+    fn each_always_allowed_row_says_whom_it_covers_and_remove_takes_it_out(cx: &mut TestAppContext) {
+        use nova_data::sequence_core::approval::pilot_rule;
         let (api, cx) = privacy_window(cx, "privacy-rules-scope");
         let ada: nova_data::sequence_core::teammates::Teammate =
             nova_data::serde_json::from_value(nova_data::serde_json::json!({"id": "ada", "name": "Ada", "agent": "claude"})).unwrap();
@@ -820,34 +821,11 @@ mod allow_tests {
         // A command's row is inset like the page's other rows: its title, whom and well never touch the card's sides.
         let (item, cmd) = (cx.debug_bounds("rule-grants:This exact command: rm -rf build").expect("the row"), cx.debug_bounds("rule-command:rm -rf build").unwrap());
         assert!(cmd.left() - item.left() >= nova_kit::units::u(super::super::ui::ROW_PAD + super::COMMAND_WELL_X), "the well sits a row's inset in: {item:?} {cmd:?}");
-        let hub = api.hub.clone();
-        hub.set_run_mode("ada-run", Mode::Ask);
-        hub.set_run_pilot_id("ada-run", "ada", "Ada");
-        let run = || {
-            let hub = hub.clone();
-            let (tx, rx) = std::sync::mpsc::channel();
-            nova_data::seq_shell::rt::spawn(async move {
-                let _ = tx.send(hub.request("ada-run", "Bash", nova_data::serde_json::json!({"command": "rm -rf build"})).await);
-            });
-            rx
-        };
-        assert_eq!(run().recv_timeout(std::time::Duration::from_secs(5)).unwrap(), Decision::Allow, "control: the rule answers Ada");
         let x = cx.debug_bounds("rule-remove-0").expect("Ada's rule's Remove");
         cx.simulate_click(x.center(), Modifiers::none());
         cx.run_until_parked();
         assert!(!api.list_rules().contains(&kept) && !api.store.lock().unwrap().rules().unwrap().contains(&kept), "gone from the hub and the store");
-        let answered = run();
-        let mut asked = false;
-        for _ in 0..500 {
-            if let Some(q) = api.approvals_pending().into_iter().next() {
-                assert!(api.respond_approval(q.id().to_string(), Decision::Deny));
-                asked = true;
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        assert!(asked, "removed: the next such call asks again");
-        assert_eq!(answered.recv_timeout(std::time::Duration::from_secs(5)).unwrap(), Decision::Deny);
+        assert!(api.list_rules().contains(&"Bash:git fetch".to_string()), "control: the other rule stays");
     }
 
     /// An exact rule for a file tool says which tool it allows (a Write is not a Read), its paths in

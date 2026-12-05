@@ -572,7 +572,7 @@ async fn a_leads_view_hears_what_its_delegate_is_doing_before_it_reports() {
 }
 
 /// Step 2: Stop mid-turn (the call the chat's Stop button makes) ends the lead and the child
-/// it delegated — the child's `approve` ask is still on screen — and nothing lands after.
+/// it delegated — the child's question is still on screen — and nothing lands after.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn stopping_a_turn_mid_delegation_ends_the_lead_and_its_running_child() {
     let dir = scratch("seq-journey-stop");
@@ -580,11 +580,11 @@ async fn stopping_a_turn_mid_delegation_ends_the_lead_and_its_running_child() {
     let project = canonical(&dir.join("project"));
     let (_live, api) = boot_connected(&dir, detected(&dir, &[]), Arc::new(seq_shell::NoEvents));
     let lead = lead(&api, &project);
-    // Ask: the child's "approve git fetch" ask, judged like the lead's run, waits for the
-    // person — both turns are genuinely mid-flight when Stop lands.
+    // The child asks the person its own question (full auto, Dec 4: its commands no longer wait), so both turns are
+    // genuinely mid-flight when Stop lands.
     api.run_agent(
         lead,
-        "please delegate the CLI detection task".into(),
+        "please delegate the CLI detection task and ask user".into(),
         "claude".into(),
         Mode::Ask,
         None,
@@ -599,7 +599,7 @@ async fn stopping_a_turn_mid_delegation_ends_the_lead_and_its_running_child() {
     .unwrap();
 
     let child = wait_child(&api, lead).await;
-    wait_for("the child's approval question", || {
+    wait_for("the child's question", || {
         !api.approvals_pending().is_empty()
     })
     .await;
@@ -1384,95 +1384,6 @@ async fn a_pilot_dm_reports_an_unknown_model_without_starting_a_child() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Ask first puts one clear approval on the DM before the child starts; allowing it starts the named child.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_pilot_dm_asks_once_with_the_child_title_and_model_in_ask_first() {
-    let dir = scratch("seq-journey-pilot-dm-ask");
-    std::fs::create_dir_all(dir.join("project")).unwrap();
-    let project = canonical(&dir.join("project"));
-    let mut clis = detected(&dir, &[]);
-    clis.push(DetectedCli {
-        kind: "gemini".into(),
-        name: "gemini".into(),
-        path: fake(&dir, "fake-acp", &[]),
-    });
-    connect(&dir, "claude");
-    connect(&dir, "gemini");
-    let (_live, api) = boot(&dir, clis, Arc::new(seq_shell::NoEvents));
-    let mate: sequence_core::teammates::Teammate = serde_json::from_value(json!({
-        "id": "lead", "name": "Lead", "agent": "gemini", "permission": "ask_first"
-    }))
-    .unwrap();
-    api.store.lock().unwrap().put_teammate(&mate).unwrap();
-    // Home's "Pilots decide" gives every Pilot Full access (a fresh profile has it on); off, Ask first asks.
-    {
-        let store = api.store.lock().unwrap();
-        let mut d = store.pilot_defaults().unwrap();
-        d.permission = Some(sequence_core::pilots::Permission::AskFirst);
-        store.set_pilot_defaults(&d).unwrap();
-        assert!(!seq_shell::live::pilots_decide(&store));
-    }
-    let dm = api
-        .teammate_dm("lead".into(), Some(project.to_string_lossy().into_owned()))
-        .unwrap()["thread_id"]
-        .as_i64()
-        .unwrap();
-    api.run_agent(
-        dm,
-        "start a coding thread for me under a Sonnet 5.5 subagent, call it tree drawing".into(),
-        "gemini".into(),
-        Mode::Ask,
-        None,
-        None,
-        Some(project.to_string_lossy().into_owned()),
-        None,
-        None,
-        None,
-        quiet(),
-    )
-    .await
-    .unwrap();
-
-    wait_for("the delegation approval", || {
-        !api.approvals_pending().is_empty()
-    })
-    .await;
-    let pending = api.approvals_pending();
-    assert_eq!(pending.len(), 1, "one clear approval");
-    let q = pending.first().unwrap();
-    assert!(
-        q.label().contains("tree drawing")
-            && q.label().contains("Sonnet 5.5")
-            && !q.label().contains("other"),
-        "the approval names the child and model, never other: {}",
-        q.label()
-    );
-    assert!(
-        !api.store
-            .lock()
-            .unwrap()
-            .threads()
-            .unwrap()
-            .into_iter()
-            .any(|t| t.parent_id == Some(dm)),
-        "nothing starts before the person answers"
-    );
-    assert!(api.respond_approval(q.id().to_string(), sequence_core::approval::Decision::Allow));
-
-    wait_for("the approved child thread", || {
-        api.store
-            .lock()
-            .unwrap()
-            .threads()
-            .unwrap()
-            .into_iter()
-            .any(|t| t.parent_id == Some(dm) && t.title == "tree drawing")
-    })
-    .await;
-    wait_idle(&api, dm).await;
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// A lead whose reply ends while a thread it started still runs is idle, not one open turn held for
 /// the thread, so the person's next message runs at once; the thread's result comes back as a turn of its own once it
 /// settles.
@@ -1567,9 +1478,10 @@ async fn a_full_access_leads_wake_turn_is_never_asked() {
         .unwrap();
     let chat = lead(&api, &project);
     // The Pilot's DM is asked in the chat's Ask (full autonomy makes it Skip); the chat runs in Full access (Skip).
-    // Contract change ("A non-coding run (a Pilot's own chat, a channel, a group, a side
-    // thread) gets no file-writing or shell tools"): the DM's wake turn is still never asked, but its shell command is
-    // refused there (it hands code work to a coding thread); the coding chat's is allowed as before.
+    // Changed contract (Dec 4, full auto): neither is asked. The DM is not a coding thread, so it only reads: its agent
+    // CLI starts without its shell (claude::tests::a_run_outside_a_coding_thread_lists_no_shell_or_edit_tool), and the
+    // hub refuses the shell ask this fake sends anyway, with no question
+    // (approval::tests::a_run_that_only_reads_is_refused_every_write_ask_and_a_plan_turns_child_too).
     for (thread, mode, said) in [
         (dm, Mode::Ask, "wake tool deny"),
         (chat, Mode::Skip, "wake tool allow"),

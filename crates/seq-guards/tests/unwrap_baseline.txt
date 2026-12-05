@@ -26,7 +26,7 @@
 14 crates/seq-shell/src/home.rs
 11 crates/seq-shell/src/leave.rs
 3 crates/seq-shell/src/lib.rs
-242 crates/seq-shell/src/live.rs
+239 crates/seq-shell/src/live.rs
 4 crates/seq-shell/src/login_pty.rs
 4 crates/seq-shell/src/memsources.rs
 4 crates/seq-shell/src/naming.rs

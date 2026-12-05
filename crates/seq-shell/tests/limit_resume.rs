@@ -180,3 +180,146 @@ async fn a_limited_turn_resumes_itself_at_the_reset_and_a_stopped_threads_lapses
     wait_resume_at(&api, stopped, None).await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn said(api: &seq_shell::Api, thread: i64) -> String {
+    api.store
+        .lock()
+        .unwrap()
+        .messages(thread, 0, 1_000)
+        .unwrap()
+        .into_iter()
+        .map(|m| m.body)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The asks file every turn of these fakes asks: computer use, then a shell command.
+fn asks_file(dir: &Path) -> String {
+    let asks = dir.join("asks.json");
+    std::fs::write(
+        &asks,
+        r#"[["mcp__seq__computer", {"action": "click", "x": 1, "y": 1}], ["Bash", {"command": "cargo test"}]]"#,
+    )
+    .unwrap();
+    asks.to_string_lossy().into_owned()
+}
+
+fn project_thread(api: &seq_shell::Api, project: &Path) -> i64 {
+    api.store
+        .lock()
+        .unwrap()
+        .create_thread_as(
+            "t",
+            "claude",
+            None,
+            "chat",
+            Some(&project.to_string_lossy()),
+        )
+        .unwrap()
+}
+
+/// A timed resume starts when nobody may be at the computer, so it is seated held: its calls run (full auto) and
+/// computer use is refused, never run on a screen nobody watches. Opus re-check of #241, MUST 2 (a).
+#[tokio::test]
+async fn a_resumed_turn_is_refused_computer_use_and_runs_everything_else() {
+    let dir = std::env::temp_dir().join(format!("seq-resume-held-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let project = dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let claude = fake_with_env(
+        &dir,
+        &[
+            (
+                "FAKE_LIMIT_ONCE",
+                dir.join("limited").to_string_lossy().into_owned(),
+            ),
+            ("FAKE_ASKS_FILE", asks_file(&dir)),
+        ],
+    );
+    let (_live, api) = boot(&dir, claude);
+    let t = project_thread(&api, &project);
+    api.run_agent(
+        t,
+        "say hi".into(),
+        "claude".into(),
+        Mode::Skip,
+        None,
+        None,
+        Some(project.to_string_lossy().into_owned()),
+        None,
+        None,
+        None,
+        quiet(),
+    )
+    .await
+    .unwrap();
+    wait_idle(&api, t).await;
+    wait_resume_at(&api, t, Some(RESET_MS)).await;
+    assert!(
+        !said(&api, t).contains("call 0"),
+        "the limited turn asked nothing"
+    );
+    assert_eq!(api.resume_due(RESET_MS).await.unwrap(), 1);
+    wait_idle(&api, t).await;
+    let said = said(&api, t);
+    assert!(said.contains("call 0 mcp__seq__computer: deny"), "{said}");
+    assert!(said.contains("call 1 Bash: allow"), "{said}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A message another part of the app queued (the PR watch's fix turn, a lead's wake) is sent held when its turn comes,
+/// from a closed chat as from an open one: its calls run and computer use is refused. Control: the person's own queued
+/// message runs as theirs, computer use included. Opus re-check of #241, MUST 2 (b).
+#[tokio::test]
+async fn a_queued_app_turn_is_refused_computer_use_and_the_persons_own_is_not() {
+    let dir = std::env::temp_dir().join(format!("seq-queued-held-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let project = dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let claude = fake_with_env(&dir, &[("FAKE_ASKS_FILE", asks_file(&dir))]);
+    let (_live, api) = boot(&dir, claude);
+    for (who, computer) in [(Some("PR watch"), "deny"), (None, "allow")] {
+        let t = project_thread(&api, &project);
+        api.store
+            .lock()
+            .unwrap()
+            .queue_add_as(t, "fix the checks", who)
+            .unwrap();
+        let next = api
+            .queue_after_turn(t, "")
+            .unwrap()
+            .expect("the queued message");
+        assert_eq!(
+            next.who.as_deref(),
+            who,
+            "an open chat learns who queued it"
+        );
+        api.store
+            .lock()
+            .unwrap()
+            .queue_add_as(t, "fix the checks", who)
+            .unwrap();
+        let sent = api
+            .queue_send_unattended(
+                t,
+                "claude".into(),
+                Mode::Skip,
+                None,
+                None,
+                Some(project.to_string_lossy().into_owned()),
+                None,
+                || false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(sent, 1, "{who:?}");
+        wait_idle(&api, t).await;
+        let said = said(&api, t);
+        assert!(
+            said.contains(&format!("call 0 mcp__seq__computer: {computer}")),
+            "{who:?}: {said}"
+        );
+        assert!(said.contains("call 1 Bash: allow"), "{who:?}: {said}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

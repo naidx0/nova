@@ -3534,6 +3534,17 @@ impl Store {
         }
         Ok(out)
     }
+    /// Put `body` in `thread_id`'s first `model` marker (`team::model_marker`), or add the marker when it has none.
+    pub fn set_model_marker(&self, thread_id: i64, body: &str) -> Result<()> {
+        let kept = self.conn.execute(
+            "UPDATE messages SET body=?2 WHERE id=(SELECT MIN(id) FROM messages WHERE thread_id=?1 AND kind='model')",
+            params![thread_id, body],
+        )?;
+        if kept == 0 {
+            self.add_message(thread_id, "agent", "model", body)?;
+        }
+        Ok(())
+    }
     pub fn add_message(&self, thread_id: i64, role: &str, kind: &str, body: &str) -> Result<i64> {
         let t = now();
         self.conn.execute(

@@ -105,6 +105,9 @@ pub struct NextSend {
     pub auto: bool,
     /// Which turn of [`AUTO_TURNS`] an Auto continue is (2 for the first continue; 0 for a queued message).
     pub turn: u32,
+    /// Who queued it ([`sequence_core::turnqueue::QueueItem::who`]): `None` for the person's own message. One the app
+    /// queued is sent held ([`Api::send_held`]), never as the person's.
+    pub who: Option<String>,
 }
 
 fn auto_key(thread_id: i64) -> String {
@@ -525,6 +528,14 @@ impl Api {
         Ok(item)
     }
 
+    /// Send `text`, a message `who` queued (a part of the app, not the person: [`NextSend::who`]), as a held turn on the
+    /// thread's agent and folder, as the app's own fix and wake turns start (`Live::send_turn_as`): its calls run,
+    /// questions wait up to the hold and computer use is refused. An open chat calls it for such a queue head. `queued`
+    /// or `started`; `None` with no live app.
+    pub fn send_held(&self, thread_id: i64, text: String, who: String) -> Option<&'static str> {
+        Some(self.live.get()?.send_turn_as(thread_id, text, who, None))
+    }
+
     /// The turn ended (`last_reply` is its answer): what to send now. The queue's head first; else, after an Auto send,
     /// the continue prompt while turns are left and the reply did not end with [`AUTO_DONE`]. `None` while the thread
     /// still runs, and when there is nothing to send.
@@ -534,6 +545,7 @@ impl Api {
                 text: q.text,
                 auto: false,
                 turn: 0,
+                who: q.who,
             }));
         }
         let s = self.store.lock().unwrap();
@@ -560,6 +572,7 @@ impl Api {
             text: AUTO_CONTINUE.into(),
             auto: true,
             turn: AUTO_TURNS - left,
+            who: None,
         }))
     }
 
@@ -574,7 +587,7 @@ impl Api {
     /// own: one sender stands per thread, the newest, and the one it replaced stops. A send refused before its turn
     /// began goes back to the head of the queue and the sending stops; nothing is dropped. A turn that does not run
     /// on this computer (one routed to a linked computer) is sent alone, never the rest after it at once. Returns how
-    /// many turns it sent.
+    /// many turns it sent. A message another part of the app queued ([`NextSend::who`]) is sent held.
     #[allow(clippy::too_many_arguments)]
     pub async fn queue_send_unattended(
         &self,
@@ -585,6 +598,27 @@ impl Api {
         effort: Option<String>,
         project: Option<String>,
         teammate: Option<String>,
+        attached: impl Fn() -> bool + Send,
+    ) -> C<u32> {
+        self.queue_drain(
+            thread_id, agent, mode, model, effort, project, teammate, false, attached,
+        )
+        .await
+    }
+
+    /// [`Self::queue_send_unattended`]; `held` sends every turn held (after a timed resume nobody may be at the computer),
+    /// not only the ones the app queued.
+    #[allow(clippy::too_many_arguments)]
+    async fn queue_drain(
+        &self,
+        thread_id: i64,
+        agent: String,
+        mode: sequence_core::approval::Mode,
+        model: Option<String>,
+        effort: Option<String>,
+        project: Option<String>,
+        teammate: Option<String>,
+        held: bool,
         attached: impl Fn() -> bool + Send,
     ) -> C<u32> {
         let me = Sender::claim(self, thread_id);
@@ -640,7 +674,7 @@ impl Api {
                     model.clone(),
                     effort.clone(),
                     project.clone(),
-                    None,
+                    (held || next.who.is_some()).then_some(true),
                     None,
                     teammate.clone(),
                     quiet,
@@ -752,8 +786,8 @@ impl Api {
 
     /// One pass of the services tick (114): every timed resume due at `now` starts as an unattended
     /// send does — its stored prompt on its own agent, model and effort, the thread's folder, the
-    /// chat's permission mode, nobody reading the events live — then its queue goes on the way a
-    /// closed chat's does. A thread still running, stopped, archived or gone gives nothing (the
+    /// chat's permission mode, nobody reading the events live, seated held (nobody may be at the computer: its calls run
+    /// and computer use is refused) — then its queue goes on the way a closed chat's does, held too. A thread still running, stopped, archived or gone gives nothing (the
     /// store's `turns_due` rules). Returns how many turns it started.
     pub async fn resume_due(&self, now: i64) -> C<u32> {
         let mut sent = 0;
@@ -777,7 +811,7 @@ impl Api {
                     r.model.clone(),
                     effort.clone(),
                     project.clone(),
-                    None,
+                    Some(true),
                     None,
                     None,
                     quiet,
@@ -791,7 +825,7 @@ impl Api {
             sent += 1;
             // Nobody watches: its queue goes when the turn ends, as for a chat that is closed (gap 5).
             let _ = self
-                .queue_send_unattended(
+                .queue_drain(
                     r.thread_id,
                     r.agent,
                     mode,
@@ -799,6 +833,7 @@ impl Api {
                     effort,
                     project,
                     None,
+                    true,
                     || false,
                 )
                 .await;

@@ -214,6 +214,8 @@ async fn run(provider: &str, mode: Mode) -> (Seen, Arc<Rec>) {
         _ => spec.mcp_servers.push(mcp),
     }
     let (hub, mut asks_rx) = ApprovalHub::new(mode);
+    // A friend's run: the one run whose agent's asks reach the person (full auto, Dec 4).
+    hub.set_run_peer(RUN_ID, mode);
     let mut s: Box<dyn Session> = match provider {
         "claude" => Box::new(claude::ClaudeSession::start(spec).await.unwrap()),
         "codex" => Box::new(codex::CodexSession::start(spec).await.unwrap()),
@@ -327,7 +329,7 @@ async fn two_calls_pending_at_once_answered_in_reverse() {
         // Every provider's ask names the seq tool: the ACP mapper now keeps the call's Sequence identity instead of
         // leaking the vendor's generic kind ("other").
         let (ask_a, ask_b) = ("mcp__seq__inbox", "mcp__seq__memory");
-        for (mode, prompts_wanted) in [(Mode::Ask, 2), (Mode::Auto, 2), (Mode::Skip, 0)] {
+        for (mode, prompts_wanted) in [(Mode::Ask, 2), (Mode::Auto, 2)] {
             let (seen, rec) = run(provider, mode).await;
 
             // Both asks were pending at once: two asks, distinct ids, first the inbox call then the

@@ -415,96 +415,11 @@ mod tests {
         );
     }
 
-    use crate::approval::{ApprovalHub, Decision, Mode};
-
-    /// What a hub in Ask with nobody to ask, holding `rules`, answers the run `chat` (its folder `root`) for this call.
-    async fn answer(
-        rules: &[String],
-        root: Option<&std::path::Path>,
-        tool: &str,
-        input: &Value,
-    ) -> Decision {
-        let (hub, asks) = ApprovalHub::new(Mode::Ask);
-        drop(asks);
-        hub.load_rules(rules.to_vec(), |_| {});
-        if let Some(r) = root {
-            hub.set_run_root("chat", r.to_path_buf());
-        }
-        hub.request("chat", tool, input.clone()).await
-    }
-
     /// The rule the Allow row saves for a denial of this call, through its card's own link.
     fn allowed(tool: &str, input: &Value) -> Option<String> {
         let d = of_denial(&json!({ "tool_name": tool, "tool_input": input })).unwrap();
         let link = link_of(&d.what);
         rule_of(link.split_once("/allow:")?.1)
-    }
-
-    /// 1158: a denied call that the person allows from its card's row is allowed the next time; a different call is still
-    /// denied. A command's rule is that exact command (backslashes kept), never its first two words.
-    #[tokio::test]
-    async fn allowing_a_denied_call_grants_that_call_and_no_other() {
-        let bash = |c: &str| json!({ "command": c });
-        for (cmd, others) in [
-            (
-                "cargo test -p x",
-                &["cargo test -p y", "cargo test", "cargo build -p x"][..],
-            ),
-            (
-                "cargo test --manifest-path C:\\w\\Cargo.toml",
-                &["cargo test --manifest-path C:/w/Cargo.toml"][..],
-            ),
-        ] {
-            assert_eq!(
-                answer(&[], None, "Bash", &bash(cmd)).await,
-                Decision::Deny,
-                "{cmd}: denied first"
-            );
-            let rule = allowed("Bash", &bash(cmd)).expect(cmd);
-            let rules = [rule.clone()];
-            assert_eq!(
-                answer(&rules, None, "Bash", &bash(cmd)).await,
-                Decision::Allow,
-                "{cmd}: {rule}"
-            );
-            for o in others {
-                assert_eq!(
-                    answer(&rules, None, "Bash", &bash(o)).await,
-                    Decision::Deny,
-                    "{o} under {rule}"
-                );
-            }
-        }
-        // A write in the run's folder: its rule is the one its approval card saves; it answers no other tool and no write
-        // out of the folder.
-        let dir = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
-        std::fs::create_dir_all(root.join("src")).unwrap();
-        let file = root.join("src").join("x.rs").to_string_lossy().into_owned();
-        let write = json!({ "file_path": file, "content": "x" });
-        assert_eq!(
-            answer(&[], Some(&root), "Write", &write).await,
-            Decision::Deny,
-            "denied first"
-        );
-        let rules = [allowed("Write", &write).expect("a write's rule")];
-        assert_eq!(
-            answer(&rules, Some(&root), "Write", &write).await,
-            Decision::Allow,
-            "{rules:?}"
-        );
-        let edit = json!({ "file_path": file, "old_string": "a", "new_string": "b" });
-        assert_eq!(
-            answer(&rules, Some(&root), "Edit", &edit).await,
-            Decision::Deny,
-            "{rules:?}"
-        );
-        let out = json!({ "file_path": "/elsewhere/x.rs", "content": "x" });
-        assert_eq!(
-            answer(&rules, Some(&root), "Write", &out).await,
-            Decision::Deny,
-            "{rules:?}"
-        );
     }
 
     /// 1158: an agent can forge a denial's `what`. A wildcard or root entry, forged or real, has no rule to save; nor

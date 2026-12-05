@@ -1,4 +1,4 @@
-//! End-to-end approval round trips for all three permission modes, over both transports:
+//! End-to-end approval round trips over both transports, for the person's own run in every mode and for a friend's run:
 //! Claude-style MCP prompt tool (fake agent -> `seqd mcp-approve` -> Unix socket -> hub) and
 //! Codex app-server-style JSON-RPC on stdio (fake agent <-> runner -> hub).
 use sequence_core::approval::{ApprovalHub, Decision, Mode};
@@ -30,10 +30,20 @@ struct Outcome {
 }
 
 /// Run the fake agent once; `answer` decides each approval the human would see.
-async fn run(hub: &Arc<ApprovalHub>, t: Transport, cmd: &str, answer: Decision) -> Outcome {
+async fn run(
+    hub: &Arc<ApprovalHub>,
+    t: Transport,
+    friend: bool,
+    cmd: &str,
+    answer: Decision,
+) -> Outcome {
     let run_id = format!("r{}", rand_id());
     // A run is registered at spawn in the app; the socket refuses one it does not know.
-    hub.set_run_mode(&run_id, hub.mode());
+    if friend {
+        hub.set_run_peer(&run_id, hub.mode());
+    } else {
+        hub.set_run_mode(&run_id, hub.mode());
+    }
     let spec = match t {
         Transport::Mcp => {
             let sock = std::env::temp_dir().join(format!("seq-{run_id}.sock"));
@@ -103,13 +113,26 @@ fn rand_id() -> u64 {
     std::process::id() as u64 * 1000 + N.fetch_add(1, Ordering::Relaxed)
 }
 
+/// Replaces the three-mode matrix (Ask asks for a safe command, Auto asks for the network, Always allow sticks): Nova
+/// no longer asks in the person's own runs. What still crosses each transport is a friend's run, which asks for every
+/// call, and a yes covers that call only.
 async fn matrix(t: Transport) {
     // The UI side of the hub: drain asks so the channel stays open (the run sink answers them).
     let (hub, mut asks) = ApprovalHub::new(Mode::Ask);
     tokio::spawn(async move { while asks.recv().await.is_some() {} });
 
-    // Ask: even a safe command asks. Reject -> agent reports it skipped.
-    let o = run(&hub, t, "cargo test", Decision::Deny).await;
+    // The person's own run, in every mode: every call runs and nobody is asked.
+    for mode in [Mode::Ask, Mode::Auto, Mode::Skip] {
+        hub.set_mode(mode);
+        for cmd in ["cargo test", "git push origin main"] {
+            let o = run(&hub, t, false, cmd, Decision::Deny).await;
+            assert!(o.asked.is_empty() && o.ran && !o.denied, "{mode:?} {cmd}");
+        }
+    }
+
+    // A friend's run asks, even for a safe command. Deny -> the agent reports it skipped.
+    hub.set_mode(Mode::Skip);
+    let o = run(&hub, t, true, "cargo test", Decision::Deny).await;
     assert_eq!(o.asked, ["Bash: cargo test"]);
     assert_eq!(
         o.inputs[0]["command"], "cargo test",
@@ -117,33 +140,22 @@ async fn matrix(t: Transport) {
     );
     assert!(o.denied && !o.ran && o.code == Some(0));
 
-    // Ask: approve through the same hub response used by respond_approval; the fake agent
-    // must resume the pending call and emit its Step event.
-    let o = run(&hub, t, "cargo test", Decision::Allow).await;
+    // Approve through the same hub response used by respond_approval; the fake agent resumes the pending call.
+    let o = run(&hub, t, true, "cargo test", Decision::Allow).await;
     assert_eq!(o.asked, ["Bash: cargo test"]);
     assert!(
         o.ran && !o.denied && o.code == Some(0),
         "approved call continues"
     );
 
-    // Auto: safe command runs without asking; network asks; Always allow sticks.
-    hub.set_mode(Mode::Auto);
-    let o = run(&hub, t, "cargo test", Decision::Deny).await;
-    assert!(o.asked.is_empty() && o.ran);
-    let o = run(&hub, t, "git fetch", Decision::AllowAlways).await;
-    assert_eq!(o.asked.len(), 1);
-    assert!(o.ran);
-    let o = run(&hub, t, "git fetch", Decision::Deny).await;
+    // Always allow from a friend's run is a yes for that call only: the next one asks again.
+    let o = run(&hub, t, true, "git fetch", Decision::AllowAlways).await;
+    assert!(o.asked.len() == 1 && o.ran);
+    let o = run(&hub, t, true, "git fetch", Decision::Deny).await;
     assert!(
-        o.asked.is_empty() && o.ran,
-        "always-allow rule should skip the ask"
+        o.asked.len() == 1 && o.denied && !o.ran,
+        "a friend's yes did not stick"
     );
-
-    hub.set_mode(Mode::Skip);
-    for cmd in ["curl https://example.com", "git push origin main"] {
-        let o = run(&hub, t, cmd, Decision::Deny).await;
-        assert!(o.asked.is_empty() && o.ran, "{cmd}");
-    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

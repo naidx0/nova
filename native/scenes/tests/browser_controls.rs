@@ -316,12 +316,13 @@ fn the_browser_panel_and_a_browser_ask_link_to_the_browser_settings(cx: &mut Tes
     // menu_anchor's page list) now opens Tools > Browser"): the page it opens is Tools' sub-page, under its way back.
     assert!(vcx.debug_bounds("browser-back").is_some(), "the panel's link opens Tools > Browser");
 
-    // One agent asks to open a new site in the browser (a network step, asked in Ask), another on its own thread to run a
-    // shell command. Each thread draws its one card; only the browser's links to the browser's settings.
+    // One friend's run asks to open a new site in the browser, another on its own thread to run a shell command (a
+    // friend's run asks for every call; the person's own asks for neither). Each thread draws its one card; only the
+    // browser's links to the browser's settings.
     let web = api.store.lock().unwrap().create_thread("Research", "claude", None).unwrap();
     let ask = |thread: i64, tool: &'static str, input: serde_json::Value| {
         let (run, hub) = (format!("t{thread}-claude-1"), api.hub.clone());
-        hub.set_run_mode(&run, nova_data::sequence_core::approval::Mode::Ask);
+        hub.set_run_peer(&run, nova_data::sequence_core::approval::Mode::Ask);
         nova_data::seq_shell::rt::spawn(async move {
             let _ = hub.request(&run, tool, input).await;
         });
