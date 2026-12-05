@@ -157,8 +157,17 @@ fn ws_answer(id: &str, yes: Option<bool>, cx: &mut App) {
 /// asked.
 pub fn ws_reply(api: &nova_data::Api, id: &str, yes: bool, cx: &mut App) -> Result<(), String> {
     match yes {
-        true => node(cx).filter(|p| !peers::consented(p)).map_or(Ok(()), |_| nova_data::accept_peers(cx).map(drop)).and_then(|_| api.ws_join(id.into()).map(drop)),
+        true => accept_first(cx).and_then(|()| api.ws_join(id.into()).map(drop)),
         false => api.ws_decline(id.into()).map(drop),
+    }
+}
+
+/// A press that needs peer chats is the yes to their notice on a computer that has not given it (peer chats start,
+/// or a running node records the yes); nothing more is asked.
+pub fn accept_first(cx: &mut App) -> Result<(), String> {
+    match node(cx) {
+        Some(p) if peers::consented(&p) => Ok(()),
+        _ => nova_data::accept_peers(cx).map(drop),
     }
 }
 

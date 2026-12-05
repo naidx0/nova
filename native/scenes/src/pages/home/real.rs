@@ -66,8 +66,8 @@ fn wait_item(w: WaitingItem, api: &nova_data::Api, roster: &[Teammate], now: i64
 }
 
 /// The workspace invites waiting for this person's answer, as Needs you rows ("ws:<invite>"): the friend asks in the
-/// words People and the inbox use, with Decline then Join; the shared-workspace notice is the row's detail. One that is
-/// joining or withdrawn waits on nobody here.
+/// words People and the inbox use, with Decline then Join; the shared-workspace notice is the row's second line, said
+/// before the yes as People says it. One that is joining or withdrawn waits on nobody here.
 pub fn ws_waits(asks: &[crate::pages::settings::people::WsAsk]) -> Vec<WaitItem> {
     use nova_data::seq_shell::peers::ws_invites::{ws_sentence, WS_SHARED_NOTICE};
     let pending = asks.iter().filter(|a| a.state == "pending");
@@ -78,9 +78,9 @@ pub fn ws_waits(asks: &[crate::pages::settings::people::WsAsk]) -> Vec<WaitItem>
             pilot: Who::Person { initials: crate::chat::add::initials(&a.friend).into(), name: a.friend.clone().into(), fill: crate::people::fill(&a.from) },
             title: ws_sentence("pending", &a.friend, &a.workspace, &a.role).into(),
             body: None,
-            at: a.friend.clone().into(),
+            at: WS_SHARED_NOTICE.into(),
             actions: vec![WaitAction { id: "decline".into(), label: "Decline".into(), primary: false }, WaitAction { id: "join".into(), label: "Join".into(), primary: true }],
-            hint: Some(WS_SHARED_NOTICE.into()),
+            hint: None,
             trend: None,
         })
         .collect()
@@ -772,7 +772,7 @@ mod tests {
         assert_eq!(w.id.as_ref(), "ws:w1");
         assert_eq!(w.title.to_string(), ws_sentence("pending", "Ana Ruiz", "Studio", "admin"));
         assert_eq!(w.pilot.name().as_ref(), "Ana Ruiz");
-        assert_eq!(w.hint.as_deref(), Some(WS_SHARED_NOTICE));
+        assert_eq!(w.at.as_ref(), WS_SHARED_NOTICE, "the notice is the row's second line");
         let acts: Vec<(&str, &str, bool)> = w.actions.iter().map(|a| (a.id.as_ref(), a.label.as_ref(), a.primary)).collect();
         assert_eq!(acts, [("decline", "Decline", false), ("join", "Join", true)]);
     }
