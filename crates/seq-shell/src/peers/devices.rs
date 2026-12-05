@@ -1395,12 +1395,28 @@ pub(crate) fn shown(name: &str) -> String {
     views::clean_name(name, "Unnamed", 32)
 }
 
+macro_rules! remove_ssh_says {
+    () => {
+        "SSH links are left alone: a server it linked over SSH stays linked to it, removing a server ends only its link here, and your SSH keys and hosts never change."
+    };
+}
+use remove_ssh_says;
+
 /// What removing a linked computer does, as the person reads it before Remove: its link's chat ends and what it held
-/// here goes (`end_link`), its read and corpus grants end, the only thing still sent to it is its unlink (word that it
-/// was removed), and a server it links to stays linked. Each part has its test: `a_removed_computer_leaves_nothing_of_its_links_chat_held_here`,
-/// `a_removed_computer_loses_its_corpus_grant_and_is_not_let_in`, `a_removed_computer_is_sent_only_word_that_it_was_removed`,
-/// `a_removed_computer_stays_out_when_it_links_a_server`.
-pub const REMOVE_SAYS: &str = "Its chat with this computer ends and it can no longer read anything here; it is told it was removed and sent nothing else, while a server it links to stays linked.";
+/// here goes (`end_link`), its read and corpus grants end, its threads leave the person's other computers and theirs
+/// leave it until it links again (the sync's `drop_thread_owners`), the only thing still sent to it is its unlink (word
+/// that it was removed), and SSH links stay as they are ([`REMOVE_SSH_SAYS`]). Each part has its test:
+/// `a_removed_computer_leaves_nothing_of_its_links_chat_held_here`, `a_removed_computer_loses_its_corpus_grant_and_is_not_let_in`,
+/// `a_removed_computer_s_threads_leave_and_come_back_when_it_links_again`, `a_removed_computer_is_sent_only_word_that_it_was_removed`,
+/// `removing_leaves_ssh_links_as_they_are`.
+pub const REMOVE_SAYS: &str = concat!(
+    "Its chat with this computer ends, it can no longer read anything here, and its threads leave your other computers and theirs leave it until you link it again; it is told it was removed and sent nothing else. ",
+    remove_ssh_says!()
+);
+
+/// What Remove does to SSH links, in one sentence: removal runs no `ssh` and changes no other link, so a server the
+/// removed computer linked over SSH stays its own and removing a server ends only its link here.
+pub const REMOVE_SSH_SAYS: &str = remove_ssh_says!();
 
 impl Machine {
     pub(crate) fn device_name(&self) -> String {
@@ -5908,6 +5924,56 @@ mod tests {
             vec![],
             "the forgotten row came back after a restart"
         );
+    }
+
+    /// [`REMOVE_SSH_SAYS`] holds on both sides of a removal: removing a server linked over SSH ends only its link
+    /// here (the laptop keeps its own link to it, and Home PC keeps the laptop), and removing a computer leaves the
+    /// server it linked over SSH linked to it. Nothing goes over SSH: removal never runs `ssh`.
+    #[test]
+    fn removing_leaves_ssh_links_as_they_are() {
+        let net = MemNetwork::new();
+        let mut t = Trio::new(&net);
+        t.pair(0, 1);
+        let (laptop, server) = (t.m[1].key(), t.m[2].key());
+        let over_ssh = |now| DeviceLink {
+            key: server,
+            name: "Build Box".into(),
+            since: now,
+            host: false,
+            kind: DeviceKind::Remote,
+            expires_at: None,
+        };
+        for i in [0, 1] {
+            assert!(t.m[i].social.link_device(over_ssh(t.now)));
+            t.m[i].save_devices().unwrap();
+        }
+        let now = t.now;
+        assert!(
+            t.m[0].unlink(&server.to_hex(), now).unwrap(),
+            "Remove on the server row did nothing"
+        );
+        t.run(20);
+        assert!(!linked(&t.m[0], &server), "the server is still linked here");
+        assert!(linked(&t.m[1], &server), "the laptop lost its own SSH link");
+        assert!(
+            linked(&t.m[0], &laptop),
+            "removing the server removed the laptop"
+        );
+        let now = t.now;
+        assert!(t.m[0].unlink(&laptop.to_hex(), now).unwrap());
+        t.until("the laptop hears it was removed", |t| {
+            !linked(&t.m[1], &t.m[0].key())
+        });
+        t.run(20);
+        assert!(
+            linked(&t.m[1], &server),
+            "the removed laptop lost the server it linked over SSH"
+        );
+        assert!(
+            REMOVE_SAYS.contains(REMOVE_SSH_SAYS),
+            "the confirm leaves the SSH sentence out"
+        );
+        assert_eq!(REMOVE_SSH_SAYS.matches(". ").count(), 0, "one sentence");
     }
 
     /// A removed computer stays out when it links a server over SSH: only a link with another of the person's computers,
