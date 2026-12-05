@@ -2079,6 +2079,16 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
+    // A friend's workspace invite on Home's Needs you: its ask, Decline and Join.
+    Scene {
+        id: "home-workspace-invite",
+        name: "home-workspace-invite",
+        route: || crate::pages::home::scene(crate::pages::home::Preset::WorkspaceInvite),
+        width: WINDOW_W,
+        height: WINDOW_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
     Scene {
         id: "405",
         name: "home-control",

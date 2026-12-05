@@ -3613,3 +3613,23 @@ fn reading_the_plans_again_before_home_ever_opened_does_not_crash(cx: &mut TestA
     let s = vcx.update(|_, cx| state(cx));
     assert!(s.real, "Home, opened later, reads the person's store");
 }
+
+/// Join and Decline on a friend's workspace invite go to the core's `ws_join` and `ws_decline`, as People's do, and are
+/// told apart: Decline starts nothing, Join is also the yes to peer chats on a computer that has not given it (they
+/// start), and neither says it worked for an invite the core does not have. Any other word is refused before the core.
+#[gpui::test]
+fn a_workspace_invite_answered_on_home_reaches_the_core(cx: &mut TestAppContext) {
+    use nova_data::seq_shell::peers::net::MemNetwork;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    cx.executor().allow_parking();
+    let (net, starts) = (MemNetwork::new(), Arc::new(AtomicUsize::new(0)));
+    let booted = nova_data::testing::boot_temp_with("home-ws-invite", nova_data::testing::mem_peers(&net, Arc::default(), starts.clone()));
+    cx.update(|cx| nova_data::install(booted, cx));
+    let b = cx.update(|cx| back(cx).expect("the app runs on its store"));
+    let other = cx.update(|cx| real::perform(&b, "ws:w1", "maybe", cx)).err().unwrap();
+    assert_eq!(other, "This app cannot do maybe yet.");
+    assert!(cx.update(|cx| real::perform(&b, "ws:w1", "decline", cx)).is_err(), "no such invite here");
+    assert_eq!(starts.load(Ordering::SeqCst), 0, "Decline starts nothing");
+    assert!(cx.update(|cx| real::perform(&b, "ws:w1", "join", cx)).is_err(), "no such invite here");
+    assert_eq!(starts.load(Ordering::SeqCst), 1, "Join is the yes to peer chats, so they start");
+}
