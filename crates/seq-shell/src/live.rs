@@ -110,10 +110,6 @@ impl RunGuard {
 impl Drop for RunGuard {
     fn drop(&mut self) {
         if self.armed {
-            // Dropped by a panic: a lock the panic left poisoned would panic again here, and a second panic aborts.
-            if std::thread::panicking() {
-                self.live.heal();
-            }
             self.live.revoke_run(&self.run_id);
         }
     }
@@ -874,25 +870,6 @@ impl Live {
             run_id: run_id.into(),
             armed: true,
         }
-    }
-
-    /// Opens every lock a panic left poisoned: the store and each of this struct's maps (`supervise`), so one run that
-    /// crashed does not make every later lock panic too.
-    pub(crate) fn heal(&self) {
-        self.store.clear_poison();
-        self.usage.clear_poison();
-        self.tasks.clear_poison();
-        self.task_order.clear_poison();
-        self.secrets.clear_poison();
-        self.connector_tokens.clear_poison();
-        self.connector_runs.clear_poison();
-        self.provider_vault.clear_poison();
-        self.fences.clear_poison();
-        self.runs.clear_poison();
-        self.child_runs.clear_poison();
-        self.remote.clear_poison();
-        self.starts.clear_poison();
-        self.aliases.clear_poison();
     }
 
     fn revoke_run(&self, run_id: &str) -> Option<Arc<RunFence>> {
@@ -4064,9 +4041,7 @@ impl Live {
         let hide = self.proof_scrubber(thread_id);
         let live = self.clone();
         let taps = self.taps.clone();
-        let heal = crate::supervise::HealOnPanic(self.clone());
         crate::rt::spawn(async move {
-            let _heal = heal;
             let result = pump_events_hiding_for_run(
                 run_id,
                 class,
@@ -4319,11 +4294,9 @@ impl fo::Host for LiveHost {
     /// when it is idle, else behind what the person queued, in the mode this turn ran in. Always `None`, so the driver
     /// ends the turn.
     async fn settle_open_tasks(&self) -> Option<Vec<sequence_core::runs::Settled>> {
-        // Read before the watched set is locked: a panic in the read must not leave that process-wide set poisoned.
-        let tasks = self.open_tasks();
         let open: Vec<(String, watch::Receiver<TaskResult>)> = {
             let mut watched = WAKE_WATCHED.lock().unwrap();
-            tasks
+            self.open_tasks()
                 .into_iter()
                 .filter(|(id, _)| watched.insert(id.clone()))
                 .collect()

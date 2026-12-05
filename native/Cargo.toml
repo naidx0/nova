@@ -43,10 +43,7 @@ opt-level = 3
 lto = "fat"
 codegen-units = 1
 strip = true
-# Unwind, not abort: a panic in one run ends that run and the app goes on (seq-shell supervise.rs; under abort nothing
-# can catch it). Measured macOS arm64, Dec 4 2026: 31.8 -> 43.0 MB (+35%, about 5.9 MB of it unwind tables); first
-# frame and idle memory unchanged. seqd stays abort (Cargo.toml): its runs are processes of their own.
-panic = "unwind"
+panic = "abort"
 
 # Off-frame third-party dependencies (the back end, TLS, HTTP, image codecs, the terminal) stay at
 # "z"; the frame hot path (GPUI, layout in taffy, the atlas in etagere) builds at 3 alongside the app.
