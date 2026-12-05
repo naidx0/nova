@@ -823,12 +823,9 @@ pub async fn run(args: &[String], store: &Store, db: &Path) -> Result<String, St
         .map_err(|e| e.to_string())?;
     let run_id = sequence_core::runs::RunRegistry::default().run_id(thread, &agent);
     let (hub, mut asks) = ApprovalHub::new(mode);
-    hub.refuse_unseated();
     // Nobody is here: the question goes nowhere, and the hold denies it.
     tokio::spawn(async move { while asks.recv().await.is_some() {} });
     hub.set_run_held_with_mode(&run_id, hold_ms, mode);
-    // The brief's folder places its thread in a workspace: that workspace's mode, rules and admins' policy hold the run.
-    sequence_core::workspace_rules::pin_workspace(&hub, store, thread, &run_id);
     let mut cleanup = BriefRunCleanup {
         hub: hub.clone(),
         run_id: run_id.clone(),

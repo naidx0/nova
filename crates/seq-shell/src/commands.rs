@@ -825,54 +825,16 @@ impl Api {
         .await
     }
 
-    pub fn list_rules(&self) -> Vec<String> {
-        self.hub.always_rules()
-    }
-
-    /// What an "Always allow" saves and covers (ticket 49, P3): for a call (`tool`, `input`) the rule it would save, or for a
-    /// saved `rule` that rule; `any_args` says whether it answers the same command with other arguments. Reads the hub's
-    /// rule key, never changes matching.
-    pub fn rule_scope(
-        rule: Option<String>,
-        tool: Option<String>,
-        input: Option<serde_json::Value>,
-    ) -> sequence_core::rulescope::RuleScope {
-        match rule {
-            Some(rule) => sequence_core::rulescope::RuleScope {
-                any_args: sequence_core::rulescope::covers_any_arguments(&rule),
-                rule,
-            },
-            None => sequence_core::rulescope::scope_of(
-                tool.as_deref().unwrap_or_default(),
-                &input.unwrap_or_default(),
-            ),
-        }
-    }
-
-    pub fn remove_rule(&self, rule: String) -> R<bool> {
-        self.hub.remove_always(&rule);
-        self.store.lock().unwrap().remove_rule(&rule).map_err(e)
-    }
-
-    pub fn set_mode(&self, mode: Mode) {
-        self.hub.set_mode(mode);
-    }
-
     pub fn respond_approval(&self, approval_id: String, decision: Decision) -> bool {
         self.hub.respond(&approval_id, decision)
     }
 
-    /// What waiting card `approval_id`'s "Always allow" may keep (docs/CORE-API.md, Always allow scopes).
+    /// What waiting card `approval_id` says of its yes (docs/CORE-API.md, `approval_terms`).
     pub fn approval_terms(
         &self,
         approval_id: &str,
     ) -> Option<sequence_core::approval::AlwaysTerms> {
         self.hub.always_terms(approval_id)
-    }
-
-    /// Pick the scope of waiting card `approval_id`'s "Always allow": its Pilot only, or every Pilot.
-    pub fn approval_scope(&self, approval_id: &str, pilot_only: bool) -> bool {
-        self.hub.set_always_scope(approval_id, pilot_only)
     }
 
     /// Decline by typing (#1243): a send in a thread while the card `question_id` waits there answers it as Deny, the

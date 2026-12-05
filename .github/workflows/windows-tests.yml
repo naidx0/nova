@@ -44,6 +44,7 @@ jobs:
     outputs:
       native: ${{ steps.reach.outputs.native }}
       desktop: ${{ steps.reach.outputs.desktop }}
+      desktop-tests: ${{ steps.reach.outputs.desktop-tests }}
       windows-root: ${{ steps.reach.outputs.windows-root }}
       site: ${{ steps.reach.outputs.site }}
       fidelity: ${{ steps.reach.outputs.fidelity }}

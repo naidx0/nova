@@ -1228,9 +1228,8 @@ const SYNCED_MAIN: [&str; 15] = [
 ];
 /// `settings.main` keys that name this machine: stripped from a patch before it is logged, and a remote operation
 /// can never touch them (not in `SYNCED_MAIN`, not writable by any op).
-pub(crate) const LOCAL_KEYS: [&str; 10] = [
+pub(crate) const LOCAL_KEYS: [&str; 9] = [
     "sandbox",
-    "rules",
     "source_control_hosts",
     "commit_writing",
     "writing_instructions",

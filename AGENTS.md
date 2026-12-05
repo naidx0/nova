@@ -36,8 +36,10 @@ docs/CODEMAP.md       one line per crate, module and script
 
 ## Commands
 
-A pull request to `main` must pass the `checks` job of `.github/workflows/ci.yml`. Each line marked `ci:` is what one of
-its jobs runs; run the same lines locally before you push.
+A pull request to `main` must pass the `checks` job of `.github/workflows/ci.yml`. Before you push, run
+`node scripts/verify.mjs touched`: only the lines below your diff reaches, one at a time, sized to the machine. Then push
+and let CI gate: a pull request runs what the change reaches, and a push to main runs everything. Each line marked
+`ci:` is what one of its jobs runs; run one by hand only to chase a failure.
 
 ```
 sh scripts/setup-dev.sh                                               # once per checkout

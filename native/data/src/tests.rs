@@ -752,9 +752,11 @@ fn a_short_store_path_keeps_its_socket_in_the_store() {
 }
 
 /// 1162: the short socket is never where an agent sandbox can write. The writable roots come from the sandboxes the
-/// code runs Codex in, for every kind of run: workspace-write (a friend's) grants the run's folder plus `$TMPDIR` and
-/// `/tmp` (Codex's defaults; Sequence sets no extra `writable_roots`), read-only grants nothing. Full auto turns the
-/// sandbox off, so nothing there holds the socket or anything else.
+/// code runs Codex in, for every kind of run: read-only grants nothing, and full auto turns the sandbox off, so nothing
+/// there holds the socket or anything else. Changed contract (friend boundary): a friend's run no longer reaches Codex
+/// (`seq_providers::refusal_for`), so no run gets workspace-write, which was the friend's and grants the run's folder
+/// plus `$TMPDIR` and `/tmp` (Codex's defaults; Sequence sets no extra `writable_roots`). Those roots are still checked,
+/// whether or not a run uses that sandbox, so a run given it again cannot reach the socket.
 #[test]
 fn the_short_approvals_socket_is_never_where_an_agent_sandbox_writes() {
     let home = std::path::PathBuf::from(format!("/Users/{}", "a-long-user-name-".repeat(3)));
@@ -764,23 +766,19 @@ fn the_short_approvals_socket_is_never_where_an_agent_sandbox_writes() {
     assert!(sock.as_os_str().len() < 104, "{} fits sun_path", sock.display());
     let project = home.join("code/project");
     let tmp = |p: &str| std::fs::canonicalize(p).unwrap_or_else(|_| p.into());
-    let mut checked = 0;
-    // Every kind of run: the person's own (full auto), a friend's (`asks`), and each of them only reading.
-    for (asks, ro) in [(false, false), (true, false), (false, true), (true, true)] {
+    let workspace_write = vec![project.clone(), std::env::temp_dir(), tmp(&std::env::temp_dir().to_string_lossy()), "/tmp".into(), tmp("/tmp")];
+    for r in &workspace_write {
+        assert!(!sock.starts_with(r) && !tmp(&sock.to_string_lossy()).starts_with(r), "{} is under writable {}", sock.display(), r.display());
+    }
+    // Every kind of run Codex takes: the person's own (full auto), and only reading.
+    for ro in [false, true] {
         let mut spec = seq_providers::SessionSpec::new("codex", seq_providers::AccountEnv::default());
-        (spec.asks, spec.codes_elsewhere) = (asks, ro);
-        let roots: Vec<std::path::PathBuf> = match seq_providers::codex::policy_for(&spec).1 {
-            "workspace-write" => vec![project.clone(), std::env::temp_dir(), tmp(&std::env::temp_dir().to_string_lossy()), "/tmp".into(), tmp("/tmp")],
-            "read-only" => vec![],
-            "danger-full-access" => continue,
-            other => panic!("asks {asks}: sandbox {other} has no known writable roots"),
-        };
-        for r in &roots {
-            assert!(!sock.starts_with(r) && !tmp(&sock.to_string_lossy()).starts_with(r), "asks {asks}/{ro}: {} is under writable {}", sock.display(), r.display());
-            checked += 1;
+        spec.codes_elsewhere = ro;
+        match seq_providers::codex::policy_for(&spec).1 {
+            "workspace-write" | "read-only" | "danger-full-access" => {}
+            other => panic!("reads only {ro}: sandbox {other} has no known writable roots"),
         }
     }
-    assert!(checked > 0, "some sandbox grants a writable root");
 }
 
 /// A test that points a variable somewhere of its own hands it back as it was, set or unset, when its guard drops,

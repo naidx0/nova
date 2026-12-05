@@ -537,36 +537,14 @@ pub fn apply_guardrails(hub: &ApprovalHub, store: &sequence_core::store::Store, 
     hub.set_run_pilot(run_id, false, &words);
 }
 
-/// The workspace admin policy a run of `thread_id` is capped by (lane p7): the stored record of the thread's
+/// The workspace admin policy a run of `thread_id` keeps to (lane p7): the stored record of the thread's
 /// workspace (`threads.workspace`), `None` when its admins set none, the narrowest policy when it cannot be read
-/// ([`sequence_core::workspace_rules::thread_policy`]). A start asks `workspace_rules::agent_barred` first and pins
-/// with `workspace_rules::pin_workspace`.
+/// ([`sequence_core::workspace_rules::thread_policy`]). A start asks `workspace_rules::agent_barred` first.
 pub fn workspace_policy_of(
     store: &sequence_core::store::Store,
     thread_id: i64,
 ) -> Option<sequence_core::workspace_policy::WorkspacePolicy> {
     sequence_core::workspace_rules::thread_policy(store, thread_id)
-}
-
-/// Pin the folder's own policy to `run_id` ([`sequence_core::project_policy`]): its `highest_mode`
-/// caps the run under whatever mode it was set to like a setup's ceiling, and each `ask_before`
-/// word holds its calls outside full autonomy, added to the person's guardrails and the Pilot's own. A run
-/// with no folder, or a folder with no record, keeps nothing of it; the workspace's admin policy
-/// still caps above it.
-pub fn apply_project_policy(
-    hub: &ApprovalHub,
-    store: &sequence_core::store::Store,
-    run_id: &str,
-    folder: Option<&str>,
-) {
-    let Some(f) = folder.filter(|f| !f.is_empty()) else {
-        return;
-    };
-    let Ok(Some(p)) = store.project_policy(f) else {
-        return;
-    };
-    hub.set_run_ceiling(run_id, p.highest_mode);
-    hub.set_run_pilot(run_id, false, &p.ask_before);
 }
 
 /// [`apply_setup`] for the teammate whose side thread `thread_id` is, if any.
@@ -1726,7 +1704,7 @@ impl Live {
         // when a slot frees. Ten threads asked for are ten threads on screen.
         let permit = live.slots.try_acquire(parent);
         // The side thread works in its lead's project folder (it ran in the app's own folder before).
-        let (tid, folder, roster, run_id, project) = {
+        let (tid, folder, roster, run_id) = {
             let s = live.store.lock().unwrap();
             // The lead's workspace limits bind what is started beside it: a session, a teammate's ask, a routine and
             // a delegate alike (rules map, Nov 20 2026). An agent its admins bar never gets a thread.
@@ -1742,14 +1720,7 @@ impl Live {
                     return Err(seq_mcp::HarnessError::ChildCap(cap).to_string());
                 }
             }
-            let named = at.is_some();
-            let project = at.or_else(|| {
-                s.thread(parent)
-                    .ok()
-                    .flatten()
-                    .and_then(|t| t.project)
-                    .filter(|p| !p.trim().is_empty())
-            });
+            let (project, folder) = side_folder(&s, parent, at);
             let tid = s
                 .create_thread_as(&title, &agent, Some(parent), "chat", project.as_deref())
                 .map_err(|e| e.to_string())?;
@@ -1776,17 +1747,7 @@ impl Live {
                 },
             );
             let roster = s.teammates().unwrap_or_default();
-            // A lead that works in its own worktree hands its children that folder (its work so far is there).
-            let lead_dir = s
-                .thread_worktree(parent)
-                .ok()
-                .flatten()
-                .map(|(dir, _)| PathBuf::from(dir))
-                .filter(|dir| dir.is_dir() && !named);
-            // The project is kept beside the working folder: a lead's worktree stands in for the folder, and the
-            // folder's own policy is keyed by the project.
-            let folder = lead_dir.or(project.clone().map(PathBuf::from));
-            (tid, folder, roster, run_id, project)
+            (tid, folder, roster, run_id)
         };
         live.child_runs.lock().unwrap().insert(tid, run_id.clone());
         match judge {
@@ -1796,30 +1757,10 @@ impl Live {
             Judge::Mode(m) => live.hub.set_run_mode(&run_id, m),
             // A routine: nobody is there now, so it is judged unattended in its pilot's mode, and what that
             // mode still asks waits for the owner.
-            Judge::Held {
-                hold_ms,
-                grant,
-                mode,
-            } => {
+            Judge::Held { hold_ms, mode } => {
                 live.hub.set_run_held_with_mode(&run_id, hold_ms, mode);
-                if let Some(k) = grant {
-                    live.hub.grant_once(&run_id, k);
-                }
             }
         }
-        // After the mode is set, so the ceilings bind under it whoever judged the run: the lead's workspace and its own
-        // thread's (each's policy and own access; a delegate into another workspace's folder is held by both), then the
-        // folder's own, as a turn pins them.
-        let store = live.store.lock().unwrap_or_else(|e| e.into_inner());
-        sequence_core::workspace_rules::pin_workspace(&live.hub, &store, parent, &run_id);
-        sequence_core::workspace_rules::pin_workspace(&live.hub, &store, tid, &run_id);
-        drop(store);
-        apply_project_policy(
-            &live.hub,
-            &live.store.lock().unwrap(),
-            &run_id,
-            project.as_deref(),
-        );
         apply_guardrails(&live.hub, &live.store.lock().unwrap(), &run_id);
         if let Some(t) = &teammate {
             apply_setup(&live.hub, &live.store.lock().unwrap(), &run_id, t);
@@ -1833,6 +1774,7 @@ impl Live {
             live.hub.set_run_root(&run_id, root);
         }
         let task_id = sequence_core::team::task_id(tid);
+        let friend = live.hub.is_friend(&run_id);
         let mate = teammate.as_ref().map(crate::teammates::view);
         let mut spawned = json!({ "parent": parent, "thread_id": tid, "agent": agent, "title": title, "prompt": prompt, "task_id": task_id, "model": run.model, "effort": run.effort, "model_label": run.label, "queued": permit.is_none(), "teammate": mate });
         // A writer in a git project gets its own worktree on this branch as it starts (polish 3.1).
@@ -1878,7 +1820,8 @@ impl Live {
             tx,
             isolate,
         });
-        if from_task {
+        // The namer is the person's own agent in full auto: a friend's task keeps the name made from its words.
+        if from_task && !friend {
             live.name_side(tid, task_words, made);
         }
         Ok((tid, task_id))
@@ -2944,14 +2887,16 @@ impl Live {
                     dir.display()
                 ));
             }
+        } else if self.hub.is_friend(run_id) {
+            // A friend's run with no folder works in an empty one of its own, never in the app's own folder.
+            spec.cwd = PathBuf::new();
         } else if let Ok(cwd) = std::env::current_dir() {
             spec.cwd = cwd;
         }
         let (launches, strict) = self.connector_launches(agent, thread_id, run_id, depth, mate);
         // Full auto, but a friend's run: its agent starts in its own asking mode and each ask reaches the person. A run
-        // from the person's own paired computer is theirs. Codex stores these settings on the provider thread, so the
-        // session key carries them (`resume_config_id`).
-        spec.asks = self.hub.is_peer(run_id) && !self.hub.is_device(run_id);
+        // from the person's own paired computer is theirs.
+        spec.asks = self.hub.is_friend(run_id);
         let vault = self.provider_vault.lock().unwrap().clone();
         provider_env_into(
             &mut spec,
@@ -3442,7 +3387,7 @@ impl Live {
                     .unwrap_or_else(|| format!("{agent} is not connected"))
             })?;
         let run_id = self.run_ids.run_id(thread_id, &agent);
-        // A fork is a run of the same thread: the workspace policy bars its agent and caps it like a turn's (lane p7).
+        // A fork is a run of the same thread: the workspace policy bars its agent like a turn's (lane p7).
         let barred = sequence_core::workspace_rules::agent_barred(
             &self.store.lock().unwrap(),
             thread_id,
@@ -3452,19 +3397,6 @@ impl Live {
             return Err(why);
         }
         self.hub.set_run_mode(&run_id, self.hub.mode());
-        sequence_core::workspace_rules::pin_workspace(
-            &self.hub,
-            &self.store.lock().unwrap_or_else(|e| e.into_inner()),
-            thread_id,
-            &run_id,
-        );
-        // A fork is a run of the same thread: the folder's own policy caps and holds it like a turn's.
-        apply_project_policy(
-            &self.hub,
-            &self.store.lock().unwrap(),
-            &run_id,
-            thread.project.as_deref(),
-        );
         let folder = thread
             .project
             .as_deref()
@@ -3788,8 +3720,8 @@ impl Live {
         (launches, strict)
     }
 
-    /// One turn: prompt, forward events to `out`, route approvals through the hub (mode and
-    /// always-allow rules apply; the UI answers with `respond_approval`). With `failover`, an agent
+    /// One turn: prompt, forward events to `out`, route approvals through the hub (the UI
+    /// answers with `respond_approval`). With `failover`, an agent
     /// that runs out of usage hands the turn to another one (`AgentEvent::Failover`). Returns the
     /// reply text.
     #[allow(clippy::too_many_arguments)]
@@ -5456,11 +5388,7 @@ pub enum Judge {
     /// A routine (wave 35): unattended in `mode` (the pilot's own; ticket 311), but a question that mode still
     /// raises waits up to `hold_ms` for the owner ("Waiting on you") instead of failing the run, then is denied.
     /// `grant` is the one call the owner already allowed (a re-run after a restart).
-    Held {
-        hold_ms: u64,
-        grant: Option<String>,
-        mode: Mode,
-    },
+    Held { hold_ms: u64, mode: Mode },
 }
 
 /// How much of a worktree's patch the `worktree` tool's diff returns to a lead.
@@ -5772,7 +5700,7 @@ impl Live {
         message: Option<String>,
         path: std::ffi::OsString,
     ) -> Result<Value, String> {
-        let (title, project) = {
+        let title = {
             let s = self.store.lock().unwrap();
             let t = s
                 .thread(tid)
@@ -5786,7 +5714,7 @@ impl Live {
                     "thread {tid} is still working. await it, then ship its worktree."
                 ));
             }
-            (t.title, t.project)
+            t.title
         };
         let wt = self.worktree_of(tid)?;
         let run = Self::ship_run_id(tid);
@@ -5806,13 +5734,7 @@ impl Live {
                 sequence_core::router::load(&self.data.join("agent-settings.json")).permission
             });
         self.hub.set_run_mode(&run, mode);
-        {
-            let s = self.store.lock().unwrap();
-            // The thread's workspace narrows Main's mode, wherever that came from, and holds its rules.
-            sequence_core::workspace_rules::pin_workspace(&self.hub, &s, tid, &run);
-            apply_project_policy(&self.hub, &s, &run, project.as_deref());
-            apply_guardrails(&self.hub, &s, &run);
-        }
+        apply_guardrails(&self.hub, &self.store.lock().unwrap(), &run);
         // The card's text is the command: what runs, then what Ship does in words.
         let b = &wt.branch;
         let input = json!({ "command": format!(
@@ -6665,6 +6587,28 @@ impl AppHarness {
         Ok(json!({ "action": action, "thread_id": thread_id, "title": t.title }))
     }
 
+    /// Where work sent to thread `to` lands, for its card: its worktree, else its project. A friend's run sends work only
+    /// to a thread whose project is its own folder or inside it (a worktree is the app's own copy of its project).
+    fn friend_reaches(&self, caller: &Caller, to: i64) -> Result<Option<String>, HarnessError> {
+        let (tree, project) = {
+            let s = self.0.store.lock().unwrap_or_else(|e| e.into_inner());
+            let project = (s.thread(to).ok().flatten())
+                .and_then(|t| t.project)
+                .filter(|p| !p.trim().is_empty());
+            let tree = s.thread_worktree(to).ok().flatten().map(|(dir, _)| dir);
+            (tree.filter(|d| !d.is_empty()), project)
+        };
+        if self.0.hub.is_friend(&caller.run_id)
+            && !friend_may_work_in(
+                self.0.hub.run_root(&caller.run_id).as_deref(),
+                project.as_deref().map(Path::new),
+            )
+        {
+            return Err(HarnessError::Failed(FRIEND_FOLDER_REFUSED.into()));
+        }
+        Ok(tree.or(project))
+    }
+
     /// The caller's run works in `thread_id`: its own thread, or the channel its member thread sits in (Nova MCP: a
     /// group member's run acts in its channel).
     fn works_in(&self, caller: &Caller, thread_id: i64) -> Result<(), HarnessError> {
@@ -7322,23 +7266,6 @@ impl Harness for AppHarness {
         } {
             return Err(HarnessError::ChildCap(cap));
         }
-        self.owner_allows(caller, || {
-            let title = task
-                .title
-                .as_deref()
-                .map(str::trim)
-                .filter(|t| !t.is_empty());
-            let title = title.map_or_else(|| delegation_title(&task.prompt), str::to_string);
-            let prompt = Some(task.prompt.trim()).filter(|p| *p != title);
-            Ok(json!({ "action": "delegate", "title": title, "prompt": prompt }))
-        })
-        .await?;
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as i64);
-        live.turn_spawns
-            .admit(&caller.run_id, now)
-            .map_err(HarnessError::Failed)?;
         // An AI teammate (wave 28): its own agent, model and role, its name and role at the top of its prompt.
         let mate = match task
             .teammate
@@ -7378,6 +7305,111 @@ impl Harness for AppHarness {
             }
             None => None,
         };
+        // A friend's run is judged by its seat here only: a linked computer would take the work as the person's own.
+        let friend = live.hub.is_friend(&caller.run_id);
+        if friend && placed.is_some() {
+            return Err(HarnessError::Failed(FRIEND_COMPUTER_REFUSED.into()));
+        }
+        // Coding goes to coding threads: a handoff from a run that is not one works in the folder it names, the lead's,
+        // or the newest coding thread's, else the person picks; and on the model it names, the person's default for
+        // that agent, else the person picks. Each pick is one question card, asked once.
+        let routed = live.hub.run_codes_elsewhere(&caller.run_id);
+        // A Pilot answering in a room keeps its work in its own chat: the coding thread goes under it there, and the
+        // person is asked in the room, where they are.
+        let (parent, ask_in, by) = {
+            let s = live.store.lock().unwrap();
+            let bound = crate::teammates::run_mate(&caller.run_id).map(|m| m.teammate);
+            let room = s
+                .thread(parent)
+                .ok()
+                .flatten()
+                .is_some_and(|t| sequence_core::groupchat::is_room(&t.kind));
+            let own = bound
+                .as_deref()
+                .filter(|_| routed && room)
+                .and_then(|m| crate::dm::dm_thread(&s, m));
+            let by = bound
+                .or_else(|| crate::teammates::of_thread(&s, parent).map(|t| t.id))
+                .map(|m| sequence_core::groupchat::mate_member_id(&m));
+            (own.unwrap_or(parent), parent, by)
+        };
+        let root = live.hub.run_root(&caller.run_id);
+        // `Some(None)`: nothing to pick, so no folder (it runs where it would have). A friend's run picks nothing of the
+        // person's: the folder it names (a relative one from where its lead works), else where its lead works.
+        let folder = match (friend, routed || task.folder.is_some()) {
+            _ if placed.is_some() => None,
+            (true, _) => {
+                let base = side_folder(
+                    &live.store.lock().unwrap_or_else(|e| e.into_inner()),
+                    parent,
+                    None,
+                )
+                .1;
+                task.folder
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|n| !n.is_empty())
+                    .map(|n| match base.as_ref().or(root.as_ref()) {
+                        Some(b) => b.join(n),
+                        None => PathBuf::from(n),
+                    })
+                    // Resolved once, here: the folder checked, shown on the card and worked in is one path, whatever
+                    // a link along the way points to later. One that does not resolve is refused below.
+                    .map(|p| std::fs::canonicalize(&p).map_or(p, |real| plain_path(&real)))
+                    .map(|p| p.to_string_lossy().into_owned())
+            }
+            (false, true) => {
+                pick(|| {
+                    let s = live.store.lock().unwrap();
+                    Ok(
+                        match sequence_core::team::handoff_folder(
+                            &s,
+                            ask_in,
+                            task.folder.as_deref(),
+                            &live.home,
+                            by.as_deref(),
+                        )? {
+                            sequence_core::team::Folder::At(p) => Some(Some(p)),
+                            sequence_core::team::Folder::Here => Some(None),
+                            sequence_core::team::Folder::Asked(_) => None,
+                        },
+                    )
+                })
+                .await?
+            }
+            (false, false) => None,
+        };
+        // The folder the side thread works in, as `spawn_side_at` places it: on the card, and for a friend's run
+        // within its own.
+        let (project, works_in) = match placed {
+            Some(_) => (None, None),
+            None => side_folder(
+                &live.store.lock().unwrap_or_else(|e| e.into_inner()),
+                parent,
+                folder.clone(),
+            ),
+        };
+        if friend && !friend_may_work_in(root.as_deref(), project.as_deref().map(Path::new)) {
+            return Err(HarnessError::Failed(FRIEND_FOLDER_REFUSED.into()));
+        }
+        self.owner_allows(caller, || {
+            let title = task
+                .title
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty());
+            let title = title.map_or_else(|| delegation_title(&task.prompt), str::to_string);
+            let prompt = Some(task.prompt.trim()).filter(|p| *p != title);
+            let folder = works_in.as_deref().map(Path::to_string_lossy);
+            Ok(json!({ "action": "delegate", "title": title, "prompt": prompt, "folder": folder }))
+        })
+        .await?;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as i64);
+        live.turn_spawns
+            .admit(&caller.run_id, now)
+            .map_err(HarnessError::Failed)?;
         if let Some(t) = placed.as_ref() {
             let mode = if live.hub.is_unattended(&caller.run_id) {
                 sequence_core::approval::Mode::Ask
@@ -7385,7 +7417,7 @@ impl Harness for AppHarness {
                 live.hub.run_mode(&caller.run_id)
             };
             let mode = setup_mode(mode, t.approval);
-            return crate::peers::commands::ask_device(&live, parent, t, &task.prompt, mode)
+            return crate::peers::commands::ask_device(&live, ask_in, t, &task.prompt, mode)
                 .map(|(_, task_id)| task_id)
                 .map_err(HarnessError::Failed);
         }
@@ -7412,52 +7444,6 @@ impl Harness for AppHarness {
                 &own
             }
             _ => task,
-        };
-        // Coding goes to coding threads: a handoff from a run that is not one works in the folder it names, the lead's,
-        // or the newest coding thread's, else the person picks; and on the model it names, the person's default for
-        // that agent, else the person picks. Each pick is one question card, asked once.
-        let routed = live.hub.run_codes_elsewhere(&caller.run_id);
-        // A Pilot answering in a room keeps its work in its own chat: the coding thread goes under it there, and the
-        // person is asked in the room, where they are.
-        let (parent, ask_in, by) = {
-            let s = live.store.lock().unwrap();
-            let bound = crate::teammates::run_mate(&caller.run_id).map(|m| m.teammate);
-            let room = s
-                .thread(parent)
-                .ok()
-                .flatten()
-                .is_some_and(|t| sequence_core::groupchat::is_room(&t.kind));
-            let own = bound
-                .as_deref()
-                .filter(|_| routed && room)
-                .and_then(|m| crate::dm::dm_thread(&s, m));
-            let by = bound
-                .or_else(|| crate::teammates::of_thread(&s, parent).map(|t| t.id))
-                .map(|m| sequence_core::groupchat::mate_member_id(&m));
-            (own.unwrap_or(parent), parent, by)
-        };
-        // `Some(None)`: nothing to pick, so no folder (it runs where it would have).
-        let folder = match routed || task.folder.is_some() {
-            true => {
-                pick(|| {
-                    let s = live.store.lock().unwrap();
-                    Ok(
-                        match sequence_core::team::handoff_folder(
-                            &s,
-                            ask_in,
-                            task.folder.as_deref(),
-                            &live.home,
-                            by.as_deref(),
-                        )? {
-                            sequence_core::team::Folder::At(p) => Some(Some(p)),
-                            sequence_core::team::Folder::Here => Some(None),
-                            sequence_core::team::Folder::Asked(_) => None,
-                        },
-                    )
-                })
-                .await?
-            }
-            false => None,
         };
         // A handoff to the caller's own provider runs as the caller's would; only another provider with no default the
         // person picked asks which model.
@@ -7624,8 +7610,8 @@ impl Harness for AppHarness {
         let from = self.lead_of(caller)?;
         let target = self.0.store.lock().unwrap().thread(to).ok().flatten();
         if let Some(t) = target {
-            let ask =
-                json!({ "action": "handoff", "thread_id": to, "title": t.title, "prompt": body });
+            let works_in = self.friend_reaches(caller, to)?;
+            let ask = json!({ "action": "handoff", "thread_id": to, "title": t.title, "prompt": body, "folder": works_in });
             self.owner_allows(caller, || Ok(ask)).await?;
         }
         let id = sequence_core::inbox::send_in(
@@ -7778,9 +7764,11 @@ impl Harness for AppHarness {
         }
         let live = self.0.clone();
         let parent = self.lead_of(caller)?;
+        let works_in = self.friend_reaches(caller, thread_id)?;
         self.owner_allows(caller, || {
             let mut ask = self.side_ask(parent, thread_id, "message")?;
             ask["prompt"] = json!(prompt);
+            ask["folder"] = json!(works_in);
             Ok(ask)
         })
         .await?;
@@ -7889,13 +7877,6 @@ impl Harness for AppHarness {
             let _ = live.store.lock().unwrap().set_status(thread_id, "running");
         }
         live.hub.inherit_run(&caller.run_id, &run_id);
-        // The lead's pins are from when its turn began. Its workspace and the thread's own (a delegate into another
-        // workspace's folder), read now, hold this run too: a pin only narrows, so it runs no wider than either.
-        {
-            let store = live.store.lock().unwrap_or_else(|e| e.into_inner());
-            sequence_core::workspace_rules::pin_workspace(&live.hub, &store, parent, &run_id);
-            sequence_core::workspace_rules::pin_workspace(&live.hub, &store, thread_id, &run_id);
-        }
         // `inherit_run` copied the lead's limits over the thread's own; its teammate's setup holds again.
         apply_thread_setup(&live.hub, &live.store.lock().unwrap(), &run_id, thread_id);
         let task_id = sequence_core::team::task_id(thread_id);
@@ -8705,6 +8686,57 @@ pub fn delegation_title(prompt: &str) -> String {
     sequence_core::team::title_of(prompt)
 }
 
+/// Where a side thread under `parent` works: folder `at` when one was given, else its lead's worktree (its work so far is
+/// there), else its lead's project. The project is kept beside the folder: a lead's worktree stands in for the folder,
+/// and the folder's own policy is keyed by the project.
+fn side_folder(s: &Store, parent: i64, at: Option<String>) -> (Option<String>, Option<PathBuf>) {
+    let named = at.is_some();
+    let project = at.or_else(|| {
+        s.thread(parent)
+            .ok()
+            .flatten()
+            .and_then(|t| t.project)
+            .filter(|p| !p.trim().is_empty())
+    });
+    let lead_dir = s
+        .thread_worktree(parent)
+        .ok()
+        .flatten()
+        .map(|(dir, _)| PathBuf::from(dir))
+        .filter(|dir| dir.is_dir() && !named);
+    let folder = lead_dir.or(project.clone().map(PathBuf::from));
+    (project, folder)
+}
+
+/// A friend's run hands work only to its own folder or one inside it, and a run with no folder only to none:
+/// `works_in` is where the side thread would work, `root` the friend's run's folder.
+fn friend_may_work_in(root: Option<&Path>, works_in: Option<&Path>) -> bool {
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    match (root, works_in) {
+        (None, None) => true,
+        (Some(root), Some(at)) => real(root)
+            .zip(real(at))
+            .is_some_and(|(root, at)| at.starts_with(root)),
+        _ => false,
+    }
+}
+
+/// `p` without the verbatim prefix `canonicalize` adds on Windows, so a stored folder reads as the person knows it.
+fn plain_path(p: &Path) -> PathBuf {
+    let s = p.to_string_lossy();
+    match s.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with(r"UNC\") => PathBuf::from(rest),
+        _ => p.to_path_buf(),
+    }
+}
+
+/// Why a friend's run may not hand work to a folder.
+const FRIEND_FOLDER_REFUSED: &str =
+    "A friend's run hands work only to this chat's folder or a folder inside it.";
+
+/// Why a friend's run may not hand work to a Pilot on a linked computer: that computer would take it as the person's own.
+const FRIEND_COMPUTER_REFUSED: &str = "A friend's run hands no work to another computer.";
+
 /// A Pilot's side thread is named by that Pilot's task: when an open thread already has its
 /// `title` (two Pilots asked for "Open items"), the Pilot's name leads it, so the two read apart in Threads.
 pub fn distinct_title(s: &Store, title: String, pilot: Option<&str>) -> String {
@@ -9103,9 +9135,6 @@ pub async fn run_computer(
     state: impl Fn(bool),
 ) -> Result<ComputerOut, HarnessError> {
     use crate::computer::TAKEN_OVER;
-    if let Some(told) = hub.setup_tool_denial(run_id, sequence_core::approval::COMPUTER_TOOL) {
-        return Err(HarnessError::Failed(told));
-    }
     let p = c.prepare(run_id, args).map_err(HarnessError::Failed)?;
     if !p.action.harmless() {
         let d = hub
@@ -10349,7 +10378,6 @@ mod tests {
         }))
         .unwrap();
         app.live.store.lock().unwrap().put_connector(&c).unwrap();
-        app.live.hub.add_always("connector:linear:write".into());
         let h = AppHarness(app.live.clone());
         let thread = app
             .live
@@ -10665,31 +10693,6 @@ mod tests {
         assert!(hub.is_unattended("held"));
     }
 
-    /// A setup's list leaving out `computer` stops even a harmless action.
-    #[tokio::test]
-    async fn the_computer_tool_honours_the_setup_list_for_harmless_actions() {
-        use crate::computer::fake::{win, FakeScreen};
-        use crate::computer::Computer;
-        let screen = FakeScreen::with(vec![win(7, "notepad.exe", 0, 0, 800, 600)]);
-        let dir = std::env::temp_dir().join(format!("seq-live-cu-list-{}", std::process::id()));
-        let c = Computer::new(screen, Vec::new, dir);
-        let (hub, _asks) = ApprovalHub::new(Mode::Skip);
-        let args = json!({"action": "wait", "duration": 0});
-        run_computer(&c, &hub, "r", &args, |_| {}).await.unwrap();
-        hub.set_run_setup_tools("r", "Reviewer", Some(vec!["Read".into()]));
-        let err = run_computer(&c, &hub, "r", &args, |_| {})
-            .await
-            .unwrap_err();
-        assert!(err.to_string().contains("does not allow"), "{err}");
-        // A second list on the same run only narrows (see `set_run_setup_tools`), so the allowing list is a run of its own.
-        hub.set_run_setup_tools(
-            "r2",
-            "Reviewer",
-            Some(vec!["Read".into(), "computer".into()]),
-        );
-        run_computer(&c, &hub, "r2", &args, |_| {}).await.unwrap();
-    }
-
     /// A resumed side thread is judged as its lead is, then held to its own setup again: a Skip lead does not lift an Ask
     /// reviewer, and the tool list comes back.
     #[test]
@@ -10706,7 +10709,8 @@ mod tests {
         assert_eq!(hub.run_mode("kid"), Mode::Skip);
         apply_setup(&hub, &Store::memory_db().unwrap(), "kid", &mate);
         assert_eq!(hub.run_mode("kid"), Mode::Ask);
-        assert!(hub.setup_tool_denial("kid", "Bash").is_some());
+        // Contract change: the hub no longer refuses by the list; the list the CLI is told comes back.
+        assert_eq!(hub.run_setup_tools("kid"), Some(vec!["Read".to_string()]));
         assert_eq!(setup_mode(Mode::Skip, Some(Mode::Ask)), Mode::Ask);
         assert_eq!(setup_mode(Mode::Ask, Some(Mode::Skip)), Mode::Ask);
         assert_eq!(setup_mode(Mode::Auto, None), Mode::Auto);
@@ -10814,9 +10818,10 @@ mod tests {
         apply_thread_setup(&hub, &store, "side", tid);
         apply_thread_setup(&hub, &store, "plain", plain);
         assert_eq!(hub.run_mode("side"), Mode::Ask);
-        assert!(hub.setup_tool_denial("side", "Bash").is_some());
+        // Contract change: the hub no longer refuses by the list; the list the CLI is told is the teammate's.
+        assert_eq!(hub.run_setup_tools("side"), Some(vec!["Read".to_string()]));
         assert_eq!(hub.run_mode("plain"), Mode::Skip);
-        assert!(hub.setup_tool_denial("plain", "Bash").is_none());
+        assert_eq!(hub.run_setup_tools("plain"), None);
     }
 
     /// A teammate thread whose teammate was deleted or no longer parses is held to Ask with no tool, not the chat's mode.
@@ -10842,9 +10847,13 @@ mod tests {
         apply_thread_setup(&hub, &store, "gone", gone);
         apply_thread_setup(&hub, &store, "plain", plain);
         assert_eq!(hub.run_mode("gone"), Mode::Ask);
-        assert!(hub.setup_tool_denial("gone", "Read").is_some());
+        // Contract change: the hub no longer refuses by the list; the CLI is told the list that allows no tool.
+        assert_eq!(
+            hub.run_setup_tools("gone"),
+            Some(vec![sequence_core::approval::NO_TOOL.to_string()])
+        );
         assert_eq!(hub.run_mode("plain"), Mode::Skip);
-        assert!(hub.setup_tool_denial("plain", "Read").is_none());
+        assert_eq!(hub.run_setup_tools("plain"), None);
     }
 
     /// A held or unattended run is lowered to its setup's mode too, and stays unattended.
@@ -15099,7 +15108,6 @@ first ask"
             !seq_mcp::ToolSwitches::load(&data.join(seq_mcp::TOOL_SWITCHES_FILE)).computer,
             "computer use is never remembered"
         );
-        assert!(hub.always_rules().is_empty(), "{:?}", hub.always_rules());
         for (run, tool) in [("r2", "browser"), ("c2", "computer")] {
             assert!(
                 !hub.run_tool_on(run, tool),
@@ -15487,6 +15495,23 @@ first ask"
         };
         let task =
             "In the Harbor site folder, make a simple page that shows the research document.";
+        // A friend's side thread is named from its task's words alone: the namer is the person's agent in full auto,
+        // and a friend's words never reach it.
+        live.hub.set_run_peer("friend-lead", Mode::Ask);
+        let friends = live
+            .spawn_side(SideSpawn {
+                parent: lead,
+                agent: "claude".into(),
+                run: Default::default(),
+                prompt: task.into(),
+                title: None,
+                depth: 1,
+                judge: Judge::Inherit("friend-lead".into()),
+                teammate: None,
+                capped: false,
+            })
+            .unwrap()
+            .0;
         let named = spawn(None, task);
         let kept = spawn(
             Some("Viewer page"),
@@ -15508,6 +15533,11 @@ first ask"
             "named as a new thread is"
         );
         assert_eq!(title(kept), "Viewer page", "a title the lead gave stays");
+        assert_eq!(
+            title(friends),
+            delegation_title(task),
+            "a friend's task went through the namer"
+        );
     }
 
     #[cfg(any(windows, target_os = "linux"))]
@@ -17612,6 +17642,26 @@ for line in sys.stdin:
         );
         assert_eq!(logs.spawns().len(), 2);
         assert_eq!(policy(), "default");
+        // With no project folder, the person's run works in the app's folder and the friend's in an empty one of its
+        // own, never the app's.
+        let cwd = |i: usize| {
+            let at = logs.spawns()[i]["cwd"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            std::fs::canonicalize(&at).unwrap_or_else(|_| PathBuf::from(at))
+        };
+        let app_cwd = std::fs::canonicalize(std::env::current_dir().unwrap()).unwrap();
+        assert_eq!(cwd(0), app_cwd, "control: the person's run");
+        assert_ne!(cwd(1), app_cwd, "a friend's run worked in the app's folder");
+        assert!(
+            cwd(1)
+                .parent()
+                .and_then(|p| p.parent())
+                .is_some_and(|p| p.ends_with("nova-friend")),
+            "{}",
+            cwd(1).display()
+        );
         let fourth = turn(true, "ask 4").await;
         assert!(
             fourth.warm,
@@ -20041,8 +20091,8 @@ for line in sys.stdin:
     }
 
     /// Lane p7 at the seams the run path calls: `workspace_policy_of` reads the policy of the thread's own workspace
-    /// (the trigger's placement), pinning it caps a Skip run at the policy's highest_mode, and it names the agent it
-    /// bars. A thread whose workspace has no policy pins and bars nothing.
+    /// (the trigger's placement), and it names the agent it bars. A thread whose workspace has no policy bars nothing.
+    /// Contract change (full auto): the policy is no longer pinned to the run, since nothing on the hub reads it.
     #[test]
     fn workspace_policy_of_reads_the_threads_workspace() {
         use sequence_core::workspace_policy::WorkspacePolicy;
@@ -20059,33 +20109,25 @@ for line in sys.stdin:
             .unwrap();
         assert!(workspace_policy_of(&s, t).is_none(), "no policy set");
         let p = WorkspacePolicy {
-            highest_mode: Mode::Ask,
             allowed_agents: Some(vec!["codex".into()]),
-            ..Default::default()
         };
         s.set_workspace_policy(&ws, "ana", &p).unwrap();
-        assert_eq!(workspace_policy_of(&s, t).unwrap().highest_mode, Mode::Ask);
+        assert_eq!(workspace_policy_of(&s, t), Some(p));
         assert!(
             workspace_policy_of(&s, bare).is_none(),
             "Personal's admins set none"
         );
-        let (hub, _asks) = ApprovalHub::new(Mode::Auto);
-        hub.set_run_mode("r", Mode::Skip);
-        if let Some(p) = workspace_policy_of(&s, t) {
-            assert!(p.agent_denial("claude").is_some(), "not in the list");
-            assert!(p.agent_denial("codex").is_none(), "in the list");
-            hub.set_run_workspace_policy("r", &p);
-        }
-        assert_eq!(hub.run_mode("r"), Mode::Ask, "the pin caps Skip at Ask");
+        let p = workspace_policy_of(&s, t).unwrap();
+        assert!(p.agent_denial("claude").is_some(), "not in the list");
+        assert!(p.agent_denial("codex").is_none(), "in the list");
     }
 
-    /// A workspace's limits bind every run started beside a chat, whoever started it (rules map,
-    /// Nov 20 2026): a session opened in the person's Skip, a routine held in Skip and a side
-    /// thread judged like a lead that was never capped all end at the workspace's Ask, and an
-    /// agent the workspace does not list never gets a thread. A chat in no limited workspace
-    /// keeps its Skip and starts any agent (negative control).
+    /// A workspace's agent list binds every run started beside a chat, whoever started it (rules map,
+    /// Nov 20 2026): an agent the workspace does not list never gets a thread. A chat in no limited
+    /// workspace starts any agent (negative control). Contract change (full auto 2e): the policy has
+    /// no mode cap, so a session opened in the person's Skip keeps Skip inside the workspace too.
     #[tokio::test]
-    async fn a_side_run_in_a_limited_workspace_is_capped_and_a_barred_agent_never_starts() {
+    async fn a_barred_agent_never_starts_a_side_run_in_a_limited_workspace() {
         use sequence_core::workspace_policy::WorkspacePolicy;
         use sequence_core::workspaces::LinkKind;
         let dir = scratch("side-limits");
@@ -20106,9 +20148,7 @@ for line in sys.stdin:
             s.workspace_link(&ws, "ana", LinkKind::Project, &folder)
                 .unwrap();
             let p = WorkspacePolicy {
-                highest_mode: Mode::Ask,
                 allowed_agents: Some(vec!["claude".into()]),
-                ..Default::default()
             };
             s.set_workspace_policy(&ws, "ana", &p).unwrap();
             (
@@ -20134,26 +20174,14 @@ for line in sys.stdin:
             live.hub.run_mode(&run)
         };
         let made = || live.store.lock().unwrap().threads().unwrap().len();
-        // A lead whose own run was never capped: its child still is, from the store's record.
-        live.hub.set_run_mode("uncapped-lead", Mode::Skip);
-        for (what, judge) in [
-            ("a session in the person's Skip", Judge::Mode(Mode::Skip)),
-            (
-                "a routine held in Skip",
-                Judge::Held {
-                    hold_ms: 1000,
-                    grant: None,
-                    mode: Mode::Skip,
-                },
-            ),
-            (
-                "a side thread judged like its lead",
-                Judge::Inherit("uncapped-lead".into()),
-            ),
-        ] {
-            let (tid, _) = live.spawn_side(side(lead, "claude", judge)).unwrap();
-            assert_eq!(mode_of(tid), Mode::Ask, "{what}");
-        }
+        let (tid, _) = live
+            .spawn_side(side(lead, "claude", Judge::Mode(Mode::Skip)))
+            .unwrap();
+        assert_eq!(
+            mode_of(tid),
+            Mode::Skip,
+            "a listed agent keeps the person's Skip"
+        );
         let before = made();
         let no = live
             .spawn_side(side(lead, "codex", Judge::Mode(Mode::Auto)))
@@ -20203,7 +20231,6 @@ for line in sys.stdin:
                 .unwrap();
             let p = WorkspacePolicy {
                 allowed_agents: Some(vec!["claude".into()]),
-                ..Default::default()
             };
             s.set_workspace_policy(&ws, "ana", &p).unwrap();
             (
@@ -20222,72 +20249,6 @@ for line in sys.stdin:
         assert_eq!(names(free), ["gemini"], "signed in, so it is offered");
         assert!(names(limited).is_empty(), "the workspace lists Claude only");
         let _ = std::fs::remove_dir_all(dir);
-    }
-
-    /// A folder's own policy binds its runs through `apply_project_policy` (project rules): an Ask
-    /// ceiling caps a Skip run under it, and a folder with no record — or no folder at all — pins nothing.
-    /// Changed contract (full autonomy never asks): an `ask_before` word used to hold its call in a run
-    /// left at Skip; that run now runs it.
-    #[tokio::test]
-    async fn a_folders_own_policy_caps_and_holds_its_runs() {
-        use sequence_core::project_policy::ProjectPolicy;
-        let s = Store::memory_db().unwrap();
-        s.set_project_policy(
-            "C:/capped",
-            &ProjectPolicy {
-                highest_mode: Mode::Ask,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        s.set_project_policy(
-            "C:/publish",
-            &ProjectPolicy {
-                highest_mode: Mode::Skip,
-                ask_before: vec!["publish".into()],
-            },
-        )
-        .unwrap();
-        let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
-        // The ceiling: a Skip run of the capped folder asks like an Ask run, under any folder spelling.
-        hub.set_run_mode("cap", Mode::Skip);
-        apply_project_policy(&hub, &s, "cap", Some(r"C:\capped\"));
-        assert_eq!(
-            hub.run_mode("cap"),
-            Mode::Ask,
-            "the folder's ceiling caps Skip"
-        );
-        // The word: a run left at Skip is on full autonomy and runs the word's call and another command.
-        hub.set_run_mode("word", Mode::Skip);
-        apply_project_policy(&hub, &s, "word", Some("C:/publish"));
-        assert_eq!(
-            hub.run_mode("word"),
-            Mode::Skip,
-            "a Skip ceiling caps nothing"
-        );
-        assert_eq!(
-            hub.request("word", "Bash", json!({ "command": "npm publish" }))
-                .await,
-            Decision::Allow,
-            "full autonomy runs the folder's publish word"
-        );
-        assert!(asks.try_recv().is_err(), "no card");
-        assert_eq!(
-            hub.request("word", "Bash", json!({ "command": "ls" }))
-                .await,
-            Decision::Allow
-        );
-        // No record and no folder pin nothing: each run stays at Skip and runs the same call.
-        for (run, folder) in [("none", Some("C:/other")), ("nofolder", None)] {
-            hub.set_run_mode(run, Mode::Skip);
-            apply_project_policy(&hub, &s, run, folder);
-            assert_eq!(
-                hub.request(run, "Bash", json!({ "command": "npm publish" }))
-                    .await,
-                Decision::Allow,
-                "{folder:?}"
-            );
-        }
     }
 
     /// Lane p7 wired to `start_turn`: a policy that bars the turn's agent refuses the turn before a session starts, naming
@@ -20358,10 +20319,8 @@ for line in sys.stdin:
                 .unwrap();
             (a, b, ws)
         };
-        let policy = |mode: Mode, agents: &[&str]| WorkspacePolicy {
-            highest_mode: mode,
+        let policy = |agents: &[&str]| WorkspacePolicy {
             allowed_agents: Some(agents.iter().map(|a| a.to_string()).collect()),
-            ..Default::default()
         };
         let turn = |thread: i64, folder: &str| {
             let (api, folder) = (api.clone(), folder.to_string());
@@ -20400,17 +20359,17 @@ for line in sys.stdin:
                 start
             }
         };
-        // An Ask ceiling: the person's own turn still asks nothing, and its edit runs.
+        // A policy that lists the agent: the person's own turn asks nothing, and its edit runs.
         {
             let s = live.store.lock().unwrap();
-            s.set_workspace_policy(&ws, "ana", &policy(Mode::Ask, &["claude"]))
+            s.set_workspace_policy(&ws, "ana", &policy(&["claude"]))
                 .unwrap();
         }
         turn(inside, &folder).await.unwrap();
         assert_eq!(
             std::fs::read_to_string(project.join("notes.md")).unwrap(),
             "new\n",
-            "the edit under the cap ran"
+            "the edit in the workspace ran"
         );
         // A thread whose workspace has no policy runs the same turn.
         turn(outside, &open_path).await.unwrap();
@@ -20427,7 +20386,7 @@ for line in sys.stdin:
         // An agent the policy does not list is refused before a session starts, said in the thread.
         {
             let s = live.store.lock().unwrap();
-            s.set_workspace_policy(&ws, "ana", &policy(Mode::Skip, &["codex"]))
+            s.set_workspace_policy(&ws, "ana", &policy(&["codex"]))
                 .unwrap();
         }
         let why = turn(inside, &folder).await.unwrap_err();

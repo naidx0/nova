@@ -4006,7 +4006,6 @@ async fn a_helper_its_workspace_bars_is_never_opened_within() {
     // The workspace's admins now list Codex alone.
     let codex_only = WorkspacePolicy {
         allowed_agents: Some(vec!["codex".into()]),
-        ..Default::default()
     };
     s.set_workspace_policy(&ws, "me", &codex_only).unwrap();
     let why = sequence_core::refusal::Refusal::agent("claude").message();

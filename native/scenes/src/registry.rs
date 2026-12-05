@@ -298,7 +298,6 @@ pub const SCENES: &[Scene] = &[
         variants: MAC_LIGHT_DARK,
     },
     chat_scene!("b10c", "model-menu-pilot", Picker10Pilot, crate::pages::surfaces::scene_route("changes")),
-    chat_scene!("b10f", "model-menu-access", Picker10Access, crate::pages::surfaces::scene_route("changes")),
     chat_scene!(
         "103",
         "channel-goal-queue",
@@ -2442,35 +2441,6 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
-    // A workspace on Auto: its Rules card offers Allow only for the kinds with acts and says what Allow runs; on Ask
-    // first every rule asks and the card says why.
-    Scene {
-        id: "604w",
-        name: "settings-workspaces-rules-auto",
-        route: || Route::SettingsPage("workspaces/harbor:rules-auto".into()),
-        width: WINDOW_W,
-        height: 1500.0,
-        flags: SceneFlags { link_card: false },
-        variants: MAC_LIGHT_DARK,
-    },
-    Scene {
-        id: "604z",
-        name: "settings-workspaces-rules-auto-720",
-        route: || Route::SettingsPage("workspaces/harbor:rules-auto".into()),
-        width: 720.0,
-        height: 1500.0,
-        flags: SceneFlags { link_card: false },
-        variants: MAC_LIGHT_DARK,
-    },
-    Scene {
-        id: "604y",
-        name: "settings-workspaces-rules-locked",
-        route: || Route::SettingsPage("workspaces/harbor:rules-ask".into()),
-        width: WINDOW_W,
-        height: 1500.0,
-        flags: SceneFlags { link_card: false },
-        variants: MAC_LIGHT_DARK,
-    },
     // 1050: Delete asks in the page, naming the workspace and what goes.
     Scene {
         id: "604x",
@@ -3736,28 +3706,6 @@ pub const SCENES: &[Scene] = &[
         variants: MAC_LIGHT_DARK,
     },
     // autonomy-2: a denial card's "Allow in Settings" opens Privacy with the entry's row highlighted.
-    Scene {
-        id: "623a",
-        name: "settings-privacy-allow",
-        route: || Route::SettingsPage("privacy/allow:Write(src/**)".into()),
-        width: WINDOW_W,
-        height: 1604.0,
-        flags: SceneFlags { link_card: false },
-        variants: MAC_LIGHT_DARK,
-    },
-    // The Always allowed list: every rule an approval's "Always allow" saved, with its Remove.
-    Scene {
-        id: "623b",
-        name: "settings-privacy-always",
-        route: || {
-            crate::pages::settings::system::stage_rules(&["Bash:git fetch", "Bash:cargo test -p core", "Write", "Write:/elsewhere/notes.md"]);
-            Route::SettingsPage("privacy".into())
-        },
-        width: WINDOW_W,
-        height: 1604.0,
-        flags: SceneFlags { link_card: false },
-        variants: MAC_LIGHT_DARK,
-    },
     Scene {
         id: "624",
         name: "settings-advanced",

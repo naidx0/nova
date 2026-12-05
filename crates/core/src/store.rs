@@ -1037,8 +1037,8 @@ const HISTORY_COLS: &str =
 /// 47: `threads.pr_state`, the pull request's last read state ('open', 'draft', 'merged', 'closed'), so a PR icon in
 ///    the session row and the PR pane draw before `gh pr view` answers.
 /// 48: `projects.icon` and `projects.color`, the look a person picks for a project (plan section 14, P1).
-/// `project_policies` (a folder's own run policy: ceiling and ask-before words) is a new table made on open,
-/// so it has no version of its own.
+/// `project_policies` (a folder's own run policy: ceiling and ask-before words) is a table made on open, so it has no
+/// version of its own. Full auto: nothing reads or writes it now; a row an older build stored is left as it is.
 /// 50: `threads.settled_at` and `threads.color` (still-open S1, T3 Code's settled threads): when the person settled a
 ///    thread (a message from them unsettles it, by trigger) and the colour it wears (a `project_look` colour name).
 /// 51: a stored Lead profile with the demo preset job is rewritten to the generic Lead job.
@@ -5263,27 +5263,6 @@ impl Store {
             .optional()
     }
 
-    /// Save an "Always allow" rule, for every Pilot (`key`) or one Pilot (`@<pilot id>/<key>`,
-    /// [`crate::approval::pilot_rule`]). A connector's (`connector:<id>` or `connector:<id>:<scope>`,
-    /// [`crate::approval::is_connector_rule`]) only while that connector is here, checked in the same statement: one
-    /// answered just before a remove and saved after it would answer the next connector under that id (#1051).
-    pub fn add_rule(&self, rule: &str) -> Result<()> {
-        let key = crate::approval::rule_parts(rule).1;
-        self.conn
-            .execute(
-                "INSERT OR IGNORE INTO approval_rules(rule,created_at) SELECT ?1, ?2
-                 WHERE substr(?3, 1, 10) <> 'connector:' OR EXISTS(SELECT 1 FROM connectors
-                   WHERE ?3 = 'connector:' || id OR substr(?3, 1, length(id) + 11) = 'connector:' || id || ':')",
-                params![rule, now(), key],
-            )
-            .map(|_| ())
-    }
-    pub fn remove_rule(&self, rule: &str) -> Result<bool> {
-        Ok(self
-            .conn
-            .execute("DELETE FROM approval_rules WHERE rule=?1", params![rule])?
-            > 0)
-    }
     /// Per-project "Fail over to another agent". A project with an answer of its own keeps it; any other follows the
     /// app's one switch ([`Self::failover_default`]), off until the user turns it on. The page sets it under the folder
     /// as picked and a turn reads it under the canonical folder: one [`project_key`].
@@ -5385,13 +5364,6 @@ impl Store {
                 params![project, json, t],
             )
             .map(|_| ())
-    }
-    pub fn rules(&self) -> Result<Vec<String>> {
-        let mut s = self
-            .conn
-            .prepare_cached("SELECT rule FROM approval_rules ORDER BY rule")?;
-        let r = s.query_map([], |r| r.get(0))?;
-        r.collect()
     }
 
     // ---- group chats: members and usage attribution (see `group`) ----

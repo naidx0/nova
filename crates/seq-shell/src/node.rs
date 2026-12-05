@@ -319,12 +319,6 @@ pub fn boot(store_dir: &Path, data: &Path, home: PathBuf, peers: Peers) -> R<Arc
     sequence_core::connectors::flip_old_agents(&store.lock().unwrap())?;
     let mode = sequence_core::router::load(&data.join("agent-settings.json")).permission;
     let (hub, mut asks) = ApprovalHub::new(mode);
-    hub.refuse_unseated();
-    let rules = store.lock().unwrap().rules().unwrap_or_default();
-    let s2 = store.clone();
-    hub.load_rules(rules, move |r| {
-        let _ = s2.lock().unwrap().add_rule(r);
-    });
     crate::rt::spawn(async move { while asks.recv().await.is_some() {} });
     let socket = store_dir.join("approvals.sock");
     let runs = Arc::new(sequence_core::runs::RunRegistry::default());

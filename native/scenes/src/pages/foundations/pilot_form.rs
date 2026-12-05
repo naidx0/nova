@@ -1,6 +1,6 @@
 //! "Make it yours": the one form a Pilot is made with. New Pilot draws it whole, its name beside its face, its look,
 //! its colour, its access and its model, after shadcn/ui's form items: a small label over each control; the first run
-//! asks the same parts one step at a time, centred. The caller holds the answers and the looks it offers; the form
+//! asks its look and model one step at a time, centred. The caller holds the answers and the looks it offers; the form
 //! draws them and hands each change back.
 
 use std::rc::Rc;
@@ -45,7 +45,7 @@ pub struct Shape {
     pub look: usize,
     pub draw: DrawLook,
     pub colour: usize,
-    /// The access options, (key, name, glyph, what it means), and the one on.
+    /// The access options ([`ACCESS`]: key, name, glyph, what it means), and the one on.
     pub modes: &'static [(&'static str, &'static str, &'static str, &'static str)],
     pub mode: Option<String>,
     /// The agent it runs on, as (id, the name its logo is found by), and its model (none: the agent's default).
@@ -56,7 +56,7 @@ pub struct Shape {
 /// Picks an agent and a model.
 pub type PickModel = Rc<dyn Fn(String, String, &mut App)>;
 
-/// Picks an access mode by its key.
+/// Picks an access by its key (a core `permission` word).
 pub type PickMode = Rc<dyn Fn(&'static str, &mut App)>;
 pub type AccessMode = (&'static str, &'static str, &'static str, &'static str);
 
@@ -72,16 +72,19 @@ pub struct On {
     pub model: PickModel,
 }
 
-/// The access a new Pilot starts on, on both forms, set in this one place: the access already chosen for new Pilots,
-/// in Settings or as the first run's answer. A workspace that never chose holds the core's own default, Full access
-/// (B15); so does one whose choice no mode gives.
-pub fn starting_mode(chosen: Option<&nova_data::sequence_core::pilots::PilotDefaults>) -> &'static str {
-    use super::first_run::{pilot_permission_for_mode, MODES};
-    let mode = |d: &nova_data::sequence_core::pilots::PilotDefaults| {
-        let word = serde_json::to_value(d.permission.as_ref()?).ok()?.as_str()?.to_string();
-        MODES.iter().map(|m| m.0).find(|k| pilot_permission_for_mode(k) == Some(word.as_str()))
-    };
-    chosen.and_then(mode).or_else(|| mode(&Default::default())).unwrap_or(MODES[0].0)
+/// A Pilot's one access choice (full auto): it runs on its agent's own permissions, or it only reads. (the core
+/// `permission` word, its name, its glyph, what it means.)
+pub const ACCESS: [AccessMode; 2] = [
+    ("full_autonomy", crate::pages::settings::data::FULL_ACCESS_WORD, "zap", "Runs on its agent's own permissions."),
+    ("read_only", crate::pages::settings::data::READ_ONLY_WORD, "eye", "Reads and answers; changes nothing."),
+];
+
+/// The access a new Pilot starts on, set in this one place: Read only when that was chosen for new Pilots, else Full
+/// access (an old Auto or Ask first choice included: nothing asks now).
+pub fn starting_access(chosen: Option<&nova_data::sequence_core::pilots::PilotDefaults>) -> &'static str {
+    use nova_data::sequence_core::pilots::Permission;
+    let read_only = chosen.and_then(|d| d.permission).is_some_and(|p| p == Permission::ReadOnly);
+    ACCESS[usize::from(read_only)].0
 }
 
 /// `n` items in even rows of at most [`ROW_MAX`]: how many go in each row.
@@ -340,14 +343,6 @@ pub fn line_faults(vcx: &mut gpui::VisualTestContext, p: &str, within: &str, tex
     bad
 }
 
-/// The control beside [`line_faults`]: the line on screen is two lines or more tall, so the wrap is what is tested.
-#[cfg(test)]
-pub fn wraps(vcx: &mut gpui::VisualTestContext, p: &str, at: &str) -> Option<String> {
-    let line = vcx.debug_bounds(Box::leak(format!("{p}-mode-line").into_boxed_str()))?;
-    let tall = f32::from(line.size.height) / nova_kit::units::zoom();
-    (tall < 2. * nova_kit::typeface::line_px(Role::SECONDARY) - 0.5).then(|| format!("{at}: control: the line is {tall} tall, one line, so wrapping is not tested"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -384,6 +379,20 @@ mod tests {
         assert_eq!(per_row_in(10, LOOK_TILE, sp_2, inside), 5, "ten that do not fit: five and five, not nine and one");
         assert_eq!(per_row_in(9, LOOK_TILE, sp_2, inside), 9, "control: nine 48 tiles fit (9 x 48 + 8 x 4 = 464)");
         assert_eq!(per_row_in(3, LOOK_TILE, sp_2, 10.), 1, "control: a row narrower than one item holds one");
+    }
+
+    /// Contract change (full auto 2e): the form offers Full access and Read only alone, and an old Auto or Ask first
+    /// chosen for new Pilots starts on Full access; Read only stays Read only.
+    #[test]
+    fn a_new_pilot_starts_on_full_access_or_read_only() {
+        use nova_data::sequence_core::pilots::{Permission, PilotDefaults};
+        assert_eq!(ACCESS.map(|a| a.1), ["Full access", "Read only"]);
+        let on = |p: Option<Permission>| starting_access(Some(&PilotDefaults { permission: p, ..Default::default() }));
+        for p in [None, Some(Permission::FullAutonomy), Some(Permission::ActThenTell), Some(Permission::AskFirst)] {
+            assert_eq!(on(p), "full_autonomy", "{p:?}");
+        }
+        assert_eq!(on(Some(Permission::ReadOnly)), "read_only");
+        assert_eq!(starting_access(None), "full_autonomy");
     }
 
     /// The form reads the palette through `palette()` alone: no other colour list is spelled in it (lane M2's list

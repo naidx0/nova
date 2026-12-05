@@ -78,9 +78,23 @@ pub fn title_spec(
     let mut spec = SessionSpec::new(program, account);
     spec.args = args;
     spec.cwd = dir;
-    // A title only reads: its CLI refuses writes itself.
+    // A title only reads: its CLI refuses writes itself, and Claude has no tool at all.
     spec.codes_elsewhere = true;
+    spec.text_only = true;
     spec
+}
+
+/// Why a conversation that holds a friend's words is not read by an agent other than Claude.
+pub const OTHERS_WORDS_REFUSED: &str =
+    "This conversation has a friend's words in it, which only Claude reads here. Connect Claude, then try again.";
+
+/// Whether thread `thread_id`'s text may go through `account`'s agent in a one-shot ([`ask_raw`]): always, unless the
+/// thread holds someone else's words (a friend's prompt or line), which reach only Claude, the one agent started with no
+/// tool for it ([`title_spec`]). Every other agent runs it in full auto with tools that read, where a friend's words
+/// could steer them.
+pub fn may_read(store: &sequence_core::Store, thread_id: i64, account: &AccountEnv) -> bool {
+    seq_providers::transport_for(&account.provider) == seq_providers::Transport::ClaudeStreamJson
+        || store.has_others_words(thread_id).ok() == Some(false)
 }
 
 /// The cheap model for the connected agents and the flags it starts with: `(agent, args)`.
@@ -325,6 +339,8 @@ mod tests {
             spec.codes_elsewhere && !spec.asks,
             "a title reads only, by its CLI's own setting"
         );
+        // And on Claude it has no tool at all: a summary or facts of a chat with a friend's words go through it.
+        assert!(spec.text_only);
         assert_eq!(seq_providers::codex::policy_for(&spec).1, "read-only");
         // The fake Claude asks to run `git fetch` when the request says "approve", then reports what it was told.
         let account = AccountEnv {

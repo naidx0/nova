@@ -472,7 +472,6 @@ impl Focusable for ThreadView {
     }
 }
 
-pub const PERMISSIONS: [&str; 3] = ["Ask first", "Auto", "Read only"];
 #[cfg(test)]
 thread_local! {
     /// Tests stand in for a core that offers the cloud.
@@ -1087,71 +1086,21 @@ impl ThreadView {
         let ids = view
             .upgrade()
             .and_then(|v| super::dm::thread_ids(&v.read(cx).model));
-        // The access the box's turns run in sits in its picker, as T3 Code's does; a Pilot's chat runs in the Pilot's.
-        let access = view.upgrade().filter(|v| v.read(cx).picks_access()).map(|_| {
-            let (now, set) = (view.clone(), view.clone());
-            crate::pages::foundations::model_menu::Access {
-                now: std::rc::Rc::new(move |kind, cx| now.upgrade().map_or_else(|| nova_data::seq_shell::agents::run_access(kind, super::turn::box_mode(cx), None), |v| v.read(cx).access_level(kind, cx))),
-                set: std::rc::Rc::new(move |kind, level, _, cx| {
-                    set.update(cx, |v, cx| v.take_access(kind, level, cx)).ok();
-                }),
-            }
-        });
         crate::pages::foundations::model_menu::Hooks {
             on_save,
             on_default: Some(on_default),
             at_default,
             ids,
             level: None,
-            access,
             offer: None,
         }
     }
 
-    /// A box whose picker holds its access and whose turns run in it: a coding thread's and New's (the boxes that name
+    /// A box whose turns run in the box's mode (`turn::box_mode`): a coding thread's and New's (the boxes that name
     /// their model), never a Pilot's chat, which runs in the Pilot's.
     pub(crate) fn picks_access(&self) -> bool {
         let new_code = self.model.kind == Kind::NewThread && self.new_kind != super::add::NewKind::Channel;
         !self.pilot_dm() && (self.coding || new_code || self.retired_guide)
-    }
-
-    /// The mode this box's turns on agent `kind` run in: the thread's access answer, the agent's own mode, else the
-    /// one chosen for every chat, else Full access, as a turn reads them (`thread_turn_mode`).
-    pub(crate) fn access_now(&self, kind: &str, cx: &App) -> nova_data::sequence_core::approval::Mode {
-        let mode = super::turn::box_mode(cx);
-        let Some(api) = nova_data::api(cx) else { return mode };
-        let Ok(s) = api.store.lock() else { return mode };
-        let mate = self.model.real.as_ref().and_then(|r| r.teammate.as_deref()).and_then(|t| s.teammate(t).ok().flatten());
-        match self.real_thread() {
-            Some(id) => nova_data::seq_shell::turn::thread_turn_mode(&s, id, kind, mode, mate.as_ref()),
-            None => nova_data::seq_shell::turn::chat_turn_mode(&s, kind, mode, mate.as_ref()),
-        }
-    }
-
-    /// The level a run of this box's on agent `kind` takes: the one kept for the agent while it is the mode its turns run
-    /// in ([`Self::access_now`]), else that mode's own; none where the agent has no level for it.
-    pub(crate) fn access_level(&self, kind: &str, cx: &App) -> Option<&'static nova_data::seq_shell::agents::AccessLevel> {
-        let kept = nova_data::api(cx).and_then(|api| api.store.lock().ok().and_then(|s| nova_data::seq_shell::agents::saved_level(&s, kind)));
-        nova_data::seq_shell::agents::run_access(kind, self.access_now(kind, cx), kept.map(|l| l.id))
-    }
-
-    /// The picker gave agent `kind` the access `level`: its turns run at it, kept as the agent's level Settings > Agents
-    /// shows and its CLI is started with, and a full-access answer this thread gave gives way to it.
-    pub(crate) fn take_access(&mut self, kind: &str, level: &'static nova_data::seq_shell::agents::AccessLevel, cx: &mut Context<Self>) {
-        use nova_data::sequence_core::approval::Mode;
-        if self.access_level(kind, cx) != Some(level) {
-            if let Some(api) = nova_data::api(cx) {
-                if let (Some(id), Ok(s)) = (self.real_thread(), api.store.lock()) {
-                    if level.mode != Mode::Skip && s.thread_access(id) == Some(true) {
-                        let _ = s.set_thread_access(id, false);
-                    }
-                }
-                if let Err(e) = api.agent_mode_set(kind.to_string(), Some(level.id.to_string())) {
-                    nova_kit::overlays::toast(nova_kit::overlays::Toast::error("Could not save the access").detail(e), cx);
-                }
-            }
-        }
-        cx.notify();
     }
 
     /// "Load earlier" (1057): the page before the loaded range is drawn over it, and the row on top stays on top.

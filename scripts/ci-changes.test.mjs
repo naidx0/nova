@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { TARGETS, crateClosure, inputs, literals, macTestModules, osOnly, touching, verdict } from "./ci-changes.mjs";
+import { TARGETS, crateClosure, inputs, literals, macTestModules, osOnly, osTests, touching, verdict } from "./ci-changes.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = path.join(ROOT, "scripts", "ci-changes.mjs");
@@ -113,8 +113,10 @@ test("a path a source names in a string reaches the job; a comment, a bare word,
     const native = inputs(r.dir, NATIVE);
     assert.deepEqual(native.named, ["assets/icons", "docs/API.md", "docs/brand/BRAND.md", "fixtures/page.json"]);
     const reach = (i, f) => touching(i, [f]).length > 0;
-    for (const f of ["native/app/src/lib.rs", "native/Cargo.toml", "native/Cargo.lock", "crates/a/src/lib.rs", "crates/b/tests/t.rs", "crates/t/Cargo.toml", "Cargo.toml", "assets/icons/new.svg", "docs/brand/BRAND.md", "docs/API.md", "fixtures/page.json", ".github/workflows/ci.yml", ".github/workflows/new.yml", "scripts/used.mjs"]) assert.ok(reach(native, f), `${f} reaches the native app`);
-    for (const f of ["README.md", "docs/guide.md", "docs/brand/other.md", "assets/other/b.svg", "crates/c/src/lib.rs", "crates/d/src/lib.rs", "crates/shell/src/lib.rs", "tests/fixtures/only-b.json", "scripts/unused.mjs", "native-notes.md", "crates/abc/src/lib.rs", "Cargo.lock"]) assert.ok(!reach(native, f), `${f} does not reach the native app`);
+    for (const f of ["native/app/src/lib.rs", "native/Cargo.toml", "native/Cargo.lock", "crates/a/src/lib.rs", "crates/t/Cargo.toml", "Cargo.toml", "assets/icons/new.svg", "docs/brand/BRAND.md", "docs/API.md", "fixtures/page.json", ".github/workflows/ci.yml", ".github/workflows/new.yml", "scripts/used.mjs"]) assert.ok(reach(native, f), `${f} reaches the native app`);
+    // Contract change: a crate the app only links compiles its src and build.rs into the app, never its tests, benches or
+    // examples, so those no longer run the native jobs (they reached it on 40 of 40 pull requests).
+    for (const f of ["crates/b/tests/t.rs", "README.md", "docs/guide.md", "docs/brand/other.md", "assets/other/b.svg", "crates/c/src/lib.rs", "crates/d/src/lib.rs", "crates/shell/src/lib.rs", "tests/fixtures/only-b.json", "scripts/unused.mjs", "native-notes.md", "crates/abc/src/lib.rs", "Cargo.lock"]) assert.ok(!reach(native, f), `${f} does not reach the native app`);
     const shell = inputs(r.dir, SHELL);
     assert.deepEqual(shell.named, ["docs/API.md", "native/app/src/mac.rs", "tests/fixtures/shell.json"], "its own tests' fixture and the app source one reads, and what the crate below it includes");
     for (const f of ["crates/shell/tests/t.rs", "crates/b/src/lib.rs", "crates/c/src/lib.rs", "Cargo.lock", "Cargo.toml", ".config/nextest.toml", "tests/fixtures/shell.json", "docs/API.md", ".github/workflows/ci.yml", "scripts/used.mjs"]) assert.ok(reach(shell, f), `${f} reaches the package`);
@@ -134,11 +136,12 @@ test("the command: a docs-only change skips both jobs, a change to a linked crat
       const p = cli(r.dir, args, { GITHUB_OUTPUT: out });
       assert.equal(p.status, 0, p.stderr);
       const text = fs.readFileSync(out, "utf8");
-      // One line per answer, in TARGETS' order; the planted repository has no site, fidelity or formal folder.
-      const m = /^native=(true|false)\ndesktop=(true|false)\nwindows-root=(true|false)\nsite=(true|false)\nfidelity=(true|false)\nformal=(true|false)\n$/.exec(text);
+      // One line per answer, in TARGETS' order; the planted repository has no site, fidelity or formal folder. Contract
+      // change: the desktop answer is followed by the filter its test step runs (osTests).
+      const m = /^native=(true|false)\ndesktop=(true|false)\ndesktop-tests=([^\n]+)\nwindows-root=(true|false)\nsite=(true|false)\nfidelity=(true|false)\nformal=(true|false)\n$/.exec(text);
       assert.ok(m, `one line for each answer: ${text}`);
       for (const line of text.trim().split("\n")) assert.ok(p.stdout.includes(`${line} (`), "the log says the same, and why");
-      return { native: m[1] === "true", desktop: m[2] === "true", log: p.stdout };
+      return { native: m[1] === "true", desktop: m[2] === "true", tests: m[3], log: p.stdout };
     };
     const answers = (args) => { const s = say(args); return [s.native, s.desktop]; };
     const docs = commit("docs/guide.md");
@@ -155,6 +158,9 @@ test("the command: a docs-only change skips both jobs, a change to a linked crat
     // Doubt: no pull request to compare, a base git does not have, a manifest cargo cannot read.
     assert.match(say(["reach"]).log, /^native=true \(not a pull request: the job runs\)\ndesktop=true \(not a pull request/);
     assert.match(say(["reach", "0".repeat(40), linked]).log, /^native=true \(could not tell .*\ndesktop=true \(could not tell/);
+    assert.equal(say(["reach"]).tests, "all()", "not a pull request (a push to main): every macOS test");
+    assert.equal(say(["reach", "0".repeat(40), linked]).tests, "all()", "doubt: every macOS test");
+    assert.equal(hit.tests, "package(=b) | rdeps(=b)", "a pull request: the changed crate and every crate above it");
     r.write("native/Cargo.toml", "not toml [");
     const broken = say(["reach", base, docs]);
     assert.match(broken.log, /^native=true \(could not tell/, "the job whose crates cannot be read runs");
@@ -200,7 +206,7 @@ test("macOS-only code (what the desktop tests take, and the app's macOS-only par
       ["crates/shell/src/live.rs", "pub fn turn2() {}\n", false, false, false, "the package's code the macOS tests leave to Linux"],
       ["crates/d/src/lib.rs", "pub fn more() {}\n", false, false, false, "another root crate's plain code: Linux runs its tests"],
       ["crates/d/src/lib.rs", '#[cfg(target_os = "macos")]\npub fn more() {}\n', false, false, true, "another root crate's macOS-only code: only the macOS job runs it"],
-      ["crates/b/tests/t.rs", 'const F: &str = "tests/fixtures/only-b.json";\n#[cfg(target_os = "macos")]\n#[test]\nfn mac() {}\n', true, true, true, "a root crate's macOS-only test (the app's crate folder holds it too)"],
+      ["crates/b/tests/t.rs", 'const F: &str = "tests/fixtures/only-b.json";\n#[cfg(target_os = "macos")]\n#[test]\nfn mac() {}\n', false, false, true, "a root crate's macOS-only test: the root job runs it; the app never builds a linked crate's tests"],
       [".github/workflows/ci.yml", null, true, true, true, "the workflow: any doubt runs the job"],
     ];
     let at = base;
@@ -216,6 +222,15 @@ test("macOS-only code (what the desktop tests take, and the app's macOS-only par
     assert.equal(answers(at, gone).macos, true, "a deleted module that only macOS declared");
     fs.rmSync(out, { force: true });
   } finally { fs.rmSync(r.dir, { recursive: true, force: true }); }
+});
+
+test("the macOS tests a pull request runs: the crates its macOS-only changes are in and every crate above them; anything else, all", () => {
+  const r = repo();
+  const t = (files) => osTests(r.dir, TARGETS.desktop, files);
+  assert.equal(t(["crates/b/src/lib.rs"]), "package(=b) | rdeps(=b)");
+  assert.equal(t(["crates/shell/src/browser/tab.rs", "crates/b/src/lib.rs", "crates/b/Cargo.toml"]), "package(=b) | rdeps(=b) | package(=seq-shell) | rdeps(=seq-shell)");
+  for (const f of [".github/workflows/ci.yml", "Cargo.lock", ".config/nextest.toml", "scripts/used.mjs"]) assert.equal(t(["crates/b/src/lib.rs", f]), "all()", `${f} is in no crate: every test`);
+  assert.equal(t([]), "all()", "nothing to go on: every test");
 });
 
 test("Windows-only code (what the Windows root job takes): a cfg naming Windows, a module declared under one, the build's own files; not the macOS tests' modules", () => {
@@ -300,8 +315,8 @@ test("this repository: the app links the core and the shell crates and reads the
   assert.deepEqual(desktop.members, [...members].sort());
   for (const d of [...native.crates, ...desktop.crates]) assert.ok(fs.existsSync(path.join(ROOT, d, "Cargo.toml")), `${d} is a crate`);
   const reach = (i, f) => touching(i, [f]).length > 0;
-  for (const f of ["native/kit/src/lib.rs", "crates/core/src/approval.rs", "crates/seq-shell/src/live.rs", "Cargo.toml", ".github/workflows/ci.yml", "scripts/ci-changes.mjs", "scripts/ci-mtimes.mjs", "assets/icons/more-h.svg", "docs/brand/concepts/good-company/BRAND.md", "tests/fixtures/fake-bins/fake-claude"]) assert.ok(reach(native, f), `${f} reaches the native app`);
-  for (const f of ["README.md", "CONTRIBUTING.md", "docs/USING.md", "docs/CODEMAP.md", "scripts/ci-changes.test.mjs", "crates/seq-guards/src/lib.rs", "crates/daemon/src/main.rs", "Cargo.lock"]) assert.ok(!reach(native, f), `${f} does not reach the native app`);
+  for (const f of ["native/kit/src/lib.rs", "crates/core/src/approval.rs", "crates/seq-shell/src/live.rs", "Cargo.toml", ".github/workflows/ci.yml", "scripts/ci-changes.mjs", "scripts/ci-mtimes.mjs", "assets/icons/more-h.svg", "docs/brand/concepts/good-company/BRAND.md", "tests/fixtures/fake-bins/fake-claude", "crates/seq-shell/Cargo.toml", "crates/seq-providers/build.rs", "crates/core/skills/test-first/SKILL.md"]) assert.ok(reach(native, f), `${f} reaches the native app`);
+  for (const f of ["README.md", "CONTRIBUTING.md", "docs/USING.md", "docs/CODEMAP.md", "scripts/ci-changes.test.mjs", "crates/seq-guards/src/lib.rs", "crates/daemon/src/main.rs", "Cargo.lock", "crates/seq-shell/tests/journey_delegate_failover.rs", "crates/core/tests/rev1174.rs"]) assert.ok(!reach(native, f), `${f} does not reach the native app`);
   for (const f of ["crates/seq-shell/src/browser.rs", "crates/core/src/approval.rs", "crates/core/tests/rev1174.rs", "crates/seq-guards/src/lib.rs", "crates/daemon/src/main.rs", "Cargo.lock", "Cargo.toml", ".config/nextest.toml", ".github/workflows/ci.yml", "tests/fixtures/fake-bins/fake-claude"]) assert.ok(reach(desktop, f), `${f} reaches the desktop tests`);
   for (const f of ["README.md", "docs/USING.md", "site/index.html"]) assert.ok(!reach(desktop, f), `${f} does not reach the desktop tests`);
   // Of what reaches them, the macOS-only part by osOnly's rules (the desktop job's answer; on the app's tree too).

@@ -290,6 +290,8 @@ pub struct SessionSpec {
     /// every other argument on each spawn of a session, except a friend's run's ([`SessionSpec::asks`]). Checked by
     /// [`launch_args`] when saved.
     pub launch_args: Vec<String>,
+    /// The folder the agent works in. Empty only for a friend's run ([`Self::asks`]) with no folder of its own, which
+    /// then works in an empty one of its own ([`claude::FriendHome::work`]).
     pub cwd: PathBuf,
     pub account: AccountEnv,
     /// Resume this provider session instead of starting a new one.
@@ -318,6 +320,9 @@ pub struct SessionSpec {
     /// The run is not a coding thread (`groupchat::routes_code`): it reads and never changes code. Claude is denied its
     /// shell and edit tools at the CLI ([`claude::CODE_TOOLS`]); Codex runs in its read-only sandbox.
     pub codes_elsewhere: bool,
+    /// A one-shot that only answers in text (a title, a summary, facts): Claude starts with no tool at all and no MCP
+    /// server (`--tools=`, `--strict-mcp-config`). Other agents keep what [`Self::codes_elsewhere`] gives them.
+    pub text_only: bool,
     /// Opaque resources that must remain alive for the provider session (for example a private
     /// MCP config file used again by Claude when it forks).
     pub keepalive: Vec<std::sync::Arc<dyn std::any::Any + Send + Sync>>,
@@ -348,6 +353,7 @@ impl std::fmt::Debug for SessionSpec {
             .field("mcp_strict", &self.mcp_strict)
             .field("asks", &self.asks)
             .field("codes_elsewhere", &self.codes_elsewhere)
+            .field("text_only", &self.text_only)
             .field(
                 "keepalive",
                 &format_args!("{} retained resources", self.keepalive.len()),
@@ -394,6 +400,7 @@ impl SessionSpec {
             asks: false,
             setup_tools: None,
             codes_elsewhere: false,
+            text_only: false,
             keepalive: vec![],
             where_block: None,
             instructions: None,
@@ -765,7 +772,10 @@ not start on it. Pick Claude for this chat.",
 pub async fn open(spec: SessionSpec) -> Result<Box<dyn Session>> {
     use sequence_core::agent_slots::{global, Slot};
     // Issue 1169: no agent of any provider starts in a folder that holds Sequence's own settings.
-    sequence_core::runfolder::check(&spec.cwd).map_err(Error::Refused)?;
+    // A friend's run with no folder (an empty `cwd`) gets an empty one of its own when its Claude session starts.
+    if !(spec.asks && spec.cwd.as_os_str().is_empty()) {
+        sequence_core::runfolder::check(&spec.cwd).map_err(Error::Refused)?;
+    }
     if let Some(why) = refusal_for(&spec) {
         return Err(Error::Refused(why.into()));
     }
@@ -1007,6 +1017,7 @@ mod access_tests {
             &SessionSpec::new("claude", AccountEnv::default()),
             None,
             false,
+            None,
         );
         let at = args.iter().position(|a| a == "--permission-mode").unwrap();
         assert_eq!(args[at + 1], "bypassPermissions", "{args:?}");

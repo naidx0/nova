@@ -187,6 +187,8 @@ async fn run(provider: &str, mode: Mode) -> (Seen, Arc<Rec>, Vec<String>) {
         _ => spec.mcp_servers.push(mcp),
     }
     let (hub, mut asks_rx) = ApprovalHub::new(mode);
+    // Seated as the person's own run, as `run_agent` does: since full auto 2c an unseated run is refused.
+    hub.set_run_mode(RUN_ID, mode);
     let expected_tools = expected_tools(rec.clone()).await;
     // The ask whose answer is a deny: Claude and Codex asks name the seq tool; ACP asks name only
     // the call's kind (`delete` for the denied inbox call).

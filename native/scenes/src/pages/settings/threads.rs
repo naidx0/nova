@@ -3,8 +3,8 @@
 //! settings/ProjectDefaultsSettings.tsx` "New threads": model and permissions, and `ArchivedThreadsPanel.tsx`; MIT,
 //! T3 Tools Inc.). The logic is theirs, the look is ours (BRAND.md): open rows on hairlines, no boxed cards.
 //!
-//! Every row is a setting the engine already honours: `default_model` and `permission` in the app settings (new chats
-//! start on them, `groupchat::default_model`, `turn::mode`), `archive_idle_minutes` in `agent-settings.json`
+//! Every row is a setting the engine already honours: `default_model` in the app settings (new chats start on it,
+//! `groupchat::default_model`), `archive_idle_minutes` in `agent-settings.json`
 //! (`routines::start_idle_archive`), and each thread's `archived` flag (`Api::thread_set_archived`).
 
 use gpui::prelude::FluentBuilder;
@@ -16,7 +16,7 @@ use nova_kit::{u, ActiveTheme};
 
 use super::real;
 use super::state::update;
-use super::ui::{app_setting, brand, choice_of, column, row, table};
+use super::ui::{brand, choice_of, column, row, table};
 
 /// The idle-archive choices T3 Code offers, as minutes (0 is never).
 pub const ARCHIVE_AFTER: [(&str, u32); 5] = [("Never", 0), ("After 1 hour", 60), ("After 12 hours", 720), ("After 1 day", 1440), ("After 1 week", 10080)];
@@ -164,20 +164,14 @@ fn model_button(model: &Option<(String, String)>, cx: &mut App) -> impl IntoElem
 pub fn page(_window: &mut Window, cx: &mut App) -> Div {
     let shown = nova_data::api(cx).map(|api| read(&api)).unwrap_or_else(sample);
 
-    let new_chats = table("New chats", cx)
-        .child(
-            row("threads-row-model", "Model")
-                .flush()
-                .sub("What a new chat runs on until you pick another")
-                .right(model_button(&shown.model, cx)),
-        )
-        .child(
-            row("threads-row-permission", "Permissions")
-                .flush()
-                .sub("How much a new chat may do before it asks")
-                .right(app_setting("permission", cx))
-                .last(true),
-        );
+    // No Permissions row (full auto): every chat runs on its agent's own permissions.
+    let new_chats = table("New chats", cx).child(
+        row("threads-row-model", "Model")
+            .flush()
+            .sub("What a new chat runs on until you pick another")
+            .right(model_button(&shown.model, cx))
+            .last(true),
+    );
 
     let options: Vec<SharedString> = ARCHIVE_AFTER.iter().map(|(w, _)| SharedString::from(*w)).collect();
     let after = choice_of("threads-archive-after", archive_word(shown.archive_minutes), options).on_pick(|word, w, cx| {

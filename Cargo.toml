@@ -46,6 +46,10 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.poly1305]
 opt-level = 3
+# The guards scan the whole tree several times, in our own code: three of them took 45 s together unoptimised and 6 s
+# at level 1 (Linux CI, Dec 5 2026). Same tests and scans. (seq-peer at level 1 did not move its circle searches.)
+[profile.dev.package.seq-guards]
+opt-level = 1
 
 # seqd's size budget is 6 MiB (scripts/check-footprint.mjs). The whole release profile builds at "z" (ticket 255,
 # Nov 8): everything the daemon runs is per-message glue - sqlite, tokio and the approval engine are not in a

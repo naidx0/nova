@@ -1498,7 +1498,7 @@ impl PeerView {
     }
 
     /// The decider's click on a waiting approval of a run on this machine (`respond_approval`, like any run here):
-    /// Allow, Always allow or Deny. Never shown for another machine's run — nothing here answers for it.
+    /// Allow or Deny. Never shown for another machine's run — nothing here answers for it.
     pub fn answer_approval(&mut self, id: &str, decision: Decision, cx: &mut Context<Self>) {
         if let Some(api) = nova_data::api(cx) {
             api.respond_approval(id.to_string(), decision);
@@ -2319,7 +2319,7 @@ impl Render for PeerView {
         }
 
         // Approvals waiting in the chat's runs: the agent, what it asks, its thread of notes, and a note box. On the
-        // decider's own machine and run the card decides (Allow / Always allow / Deny); for everyone else it says who
+        // decider's own machine and run the card decides (Allow / Deny); for everyone else it says who
         // they wait for — a note never answers it.
         let mut approval_cards = div().flex().flex_col().gap(u(10.)).w_full().max_w(u(CHAT_COLUMN));
         for (ai, a) in self.approvals.iter().enumerate() {
@@ -2345,10 +2345,8 @@ impl Render for PeerView {
             }
             // Buttons only where the run lives and its person decides; anything else waits, never answers.
             let deciding = me && run.is_some_and(|(_, r)| r.local);
-            // What its "Always allow" may keep, as every card reads it (docs/CORE-API.md, Always allow scopes): offered
-            // only when the hub says a yes is kept; a yes for this call only says so instead (fail closed).
+            // Why a yes covers this call only, as every card reads it (docs/CORE-API.md, `approval_terms`).
             let terms = nova_data::api(cx).and_then(|api| api.approval_terms(&aid));
-            let keeps = terms.as_ref().is_some_and(|t| t.once.is_none());
             // A card in a peer chat is asked for by another person's computer: with no terms to read it says so.
             let once = terms.map_or(Some(nova_data::sequence_core::approval::ONCE_REMOTE), |t| t.once);
             approval_cards = approval_cards.child(
@@ -2372,7 +2370,7 @@ impl Render for PeerView {
                     .when(deciding, |d| {
                         d.child(nova_kit::controls::card::decision_row(
                             &format!("peer-approval-row-{ai}"),
-                            [("Allow", Decision::Allow, true), ("Always allow", Decision::AllowAlways, false), ("Deny", Decision::Deny, false)].into_iter().filter(|(_, d, _)| keeps || *d != Decision::AllowAlways).enumerate().map(|(bi, (word, decision, primary))| {
+                            [("Allow", Decision::Allow, true), ("Deny", Decision::Deny, false)].into_iter().enumerate().map(|(bi, (word, decision, primary))| {
                                 let v = v.clone();
                                 let aid = aid.clone();
                                 let b = Button::decision(gpui::ElementId::Name(format!("peer-approval-yes-{ai}-{bi}").into()), word, primary);

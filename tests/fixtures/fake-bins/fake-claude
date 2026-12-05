@@ -49,6 +49,11 @@ if os.environ.get("FAKE_ENV_CAPTURE"):
     with open(os.environ["FAKE_ENV_CAPTURE"] + ".tmp", "w", encoding="utf-8") as f: json.dump({"CLAUDE_CODE_ENTRYPOINT": os.environ.get("CLAUDE_CODE_ENTRYPOINT")}, f)
     os.replace(os.environ["FAKE_ENV_CAPTURE"] + ".tmp", os.environ["FAKE_ENV_CAPTURE"])
 if "--version" in a:
+    # FAKE_REFUSE_ARG: an argument this CLI does not take (a renamed permission mode, say). Like the real CLI, it checks
+    # the options before `--version` and fails on that one, and checks nothing after.
+    _refused = os.environ.get("FAKE_REFUSE_ARG")
+    if _refused and _refused in a[:a.index("--version")]:
+        print(f"error: option argument '{_refused}' is invalid.", file=sys.stderr); sys.exit(1)
     print(os.environ.get("FAKE_VERSION", "2.1.296 (Claude Code)")); sys.exit(0)
 if "--help" in a:  # the CLI's own help, with the permission modes it lists (Settings > Agents reads them)
     print("Options:\n  --permission-mode <mode>   Permission mode to use for the session (choices: \"acceptEdits\", \"bypassPermissions\", \"default\", \"plan\")\n  --model <model>  Model"); sys.exit(0)
@@ -138,10 +143,10 @@ if a[:2] == ["mcp", "remove"]:
     with open(p + ".tmp", "w", encoding="utf-8") as f: json.dump(cfg, f, indent=2)
     os.replace(p + ".tmp", p)
     print(f'Removed MCP server "{name}" from user config'); sys.exit(0)
-# FAKE_SPAWN_LOG: one JSON line per session process (its pid and argv, --resume included), so a test can count spawns.
+# FAKE_SPAWN_LOG: one JSON line per session process (its pid, argv with --resume, and folder), so a test can count spawns.
 if os.environ.get("FAKE_SPAWN_LOG"):
     _env = {k: os.environ.get(k) for k in os.environ.get("FAKE_ENV_NAMES", "").split(",") if k}
-    with open(os.environ["FAKE_SPAWN_LOG"], "a", encoding="utf-8") as f: f.write(json.dumps({"pid": os.getpid(), "argv": a, "env": _env}) + "\n")
+    with open(os.environ["FAKE_SPAWN_LOG"], "a", encoding="utf-8") as f: f.write(json.dumps({"pid": os.getpid(), "argv": a, "env": _env, "cwd": os.getcwd()}) + "\n")
 sid = "claude-s1"
 if "--resume" in a:
     sid = a[a.index("--resume") + 1] + ("-fork" if "--fork-session" in a else "")
@@ -168,12 +173,19 @@ def _raw(o): sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
 # `assistant` line (a sub agent's and an error line come whole).
 PARTIAL = "--include-partial-messages" in a
 def _partial(e): _raw({"type": "stream_event", "event": e, "session_id": sid, "parent_tool_use_id": None})
-def say(mid, pieces, ms=0, line=None):
+def pace(ms, until=None):
+    """Wait `ms`; with `until` (a path) no longer than until that file exists, so a test holds a stream open exactly as
+    long as it needs and then lets the rest come at once."""
+    if not until: return time.sleep(ms / 1000)
+    end = time.monotonic() + ms / 1000
+    while not os.path.exists(until) and time.monotonic() < end: time.sleep(min(0.02, max(0, end - time.monotonic())))
+def say(mid, pieces, ms=0, line=None, until=None):
     """One message as the real CLI streams it with partial messages, in the order a real turn showed: message_start;
     with FAKE_PARTIAL_THINK a thinking block first (thinking deltas, a system thinking_tokens line, its signature); the
-    text block's deltas `ms` apart, with a rate_limit_event and a system status line among them; each block's whole
-    assistant line (`line` for the text, else a plain one) before that block's stop; with FAKE_PARTIAL_TOOL_MS a tool
-    call whose input streams for that many ms with no gap, and its result after the message; message_delta, message_stop.
+    text block's deltas `ms` apart (`pace`, held by `until`), with a rate_limit_event and a system status line among
+    them; each block's whole assistant line (`line` for the text, else a plain one) before that block's stop; with
+    FAKE_PARTIAL_TOOL_MS a tool call whose input streams for that many ms with no gap, and its result after the message;
+    message_delta, message_stop.
     With FAKE_PARTIAL_TOOL_UNTIL (a path) the input streams until that file exists, FAKE_PARTIAL_TOOL_MS at most, and a
     call whose time ran out first runs `late` instead of `ls`."""
     _partial({"type": "message_start", "message": {"id": mid, "type": "message", "role": "assistant", "content": [], "model": MODEL}})
@@ -190,7 +202,7 @@ def say(mid, pieces, ms=0, line=None):
         ix += 1
     _partial({"type": "content_block_start", "index": ix, "content_block": {"type": "text", "text": ""}})
     for k, p in enumerate(pieces):
-        if k and ms: time.sleep(ms / 1000)
+        if k and ms: pace(ms, until)
         if k and k == len(pieces) // 2:
             _raw({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "rateLimitType": "five_hour",
                   "utilization": 0.8 + 0.05 * n, "resetsAt": RESET_5H}, "uuid": f"rl-mid-{n}", "session_id": sid})
@@ -470,14 +482,15 @@ for line in turns:
         lines = [l[len("person: "):] for l in (convo.group(1) if convo else "").splitlines() if l.startswith("person: ")]
         answer = chr(10).join("TICKET: " + " ".join(l.split()[:5]).rstrip(".").capitalize() + " | " + worker for l in lines if l.strip())
         out({"type": "assistant", "message": {"id": f"msg_{n}", "content": [{"type": "text", "text": answer}]}})
-    elif _re.search(r"^STREAM(?: \d+)?(?: \d+)?\s*$", _re.sub(r"<history>.*?</history>", "", text, flags=_re.S), _re.M):
+    elif _re.search(r"^STREAM(?: \d+)?(?: \d+)?(?: UNTIL .+)?\s*$", _re.sub(r"<history>.*?</history>", "", text, flags=_re.S), _re.M):
         # "STREAM <deltas> <ms>": one long markdown answer as <deltas> small text events <ms> apart (default 300 at 10 ms).
-        _a = _re.search(r"^STREAM(?: (\d+))?(?: (\d+))?\s*$", _re.sub(r"<history>.*?</history>", "", text, flags=_re.S), _re.M).groups()
+        # "... UNTIL <path>": paced only until that file exists, then the rest at once (a turn a test holds open).
+        _a = _re.search(r"^STREAM(?: (\d+))?(?: (\d+))?(?: UNTIL (.+?))?\s*$", _re.sub(r"<history>.*?</history>", "", text, flags=_re.S), _re.M).groups()
         _ms = int(_a[1]) if _a[1] else 10
         _ds = stream_deltas(min(int(_a[0]) if _a[0] else 300, 200000))
-        if PARTIAL: say(f"msg_{n}d", _ds, _ms)
+        if PARTIAL: say(f"msg_{n}d", _ds, _ms, until=_a[2])
         for _k, _d in enumerate(_ds if not PARTIAL else []):
-            if _k and _ms: time.sleep(_ms / 1000)
+            if _k and _ms: pace(_ms, _a[2])
             out({"type": "assistant", "message": {"id": f"msg_{n}d{_k}", "content": [{"type": "text", "text": _d}]}})
     elif "Continue on your own with the next step" in _re.sub(r"<history>.*?</history>", "", text, flags=_re.S):
         # An Auto turn's continue prompt (T56): "step <k>", and "step <k> DONE" once a turn's "DONEAFTER <k>" is reached;

@@ -261,7 +261,9 @@ async fn a_codex_turn_starts_full_auto_and_a_friends_turn_is_refused() {
                 project.to_str().unwrap(),
             )
             .unwrap();
-            s.app_settings_set(Some(&ws), &settings).unwrap();
+            // Contract change (full auto): a workspace's `rules` are no setting now, so an older build's are stored raw.
+            s.set_kv(&format!("settings.workspace.{ws}"), &settings.to_string())
+                .unwrap();
         }
         let t = thread(&api, "codex", &project);
         let started = seq_shell::start_turn(

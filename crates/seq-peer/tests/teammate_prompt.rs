@@ -167,36 +167,29 @@ fn a_teammates_prompt_carries_the_owners_mode_and_every_call_asks_the_owner() {
     assert_eq!(poll(&mut call), Poll::Ready(Decision::Deny));
 }
 
+/// Contract change (full auto 2e): the workspace policy has no `highest_mode` cap any more, so an admitted prompt
+/// keeps the owner's mode for the caller; a friend's run still asks for every call. The agent allow list still gates.
 #[test]
-fn a_prompt_over_the_workspace_policy_ceiling_is_capped_or_refused() {
+fn a_prompt_outside_the_workspace_policy_is_refused() {
     let (mut w, ana) = world_with_pilot();
     set_mode(&mut w, "ana", Mode::Skip);
     let p = anas_prompt(&mut w, ana, "@pilot ship it");
-    // The ceiling wins over the owner's Skip: the run is capped at the policy's highest mode.
-    let policy = WorkspacePolicy {
-        highest_mode: Mode::Ask,
-        ..Default::default()
-    };
-    let admitted = admit(&p, "claude", Role::Member, Some(&policy)).unwrap();
-    assert_eq!(
-        admitted.mode,
-        Mode::Ask,
-        "the cap is inside the owner's mode"
-    );
+    let admitted = admit(
+        &p,
+        "claude",
+        Role::Member,
+        Some(&WorkspacePolicy::default()),
+    )
+    .unwrap();
+    assert_eq!(admitted.mode, Mode::Skip, "no cap: the owner's mode");
     let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
     hub.set_run_peer(&p.root_run, admitted.mode);
-    hub.set_run_workspace_policy(&p.root_run, &policy);
-    assert_eq!(hub.run_mode(&p.root_run), Mode::Ask);
     let mut call = Box::pin(hub.request(&p.root_run, "Bash", json!({"command": "make deploy"})));
-    assert_eq!(poll(&mut call), Poll::Pending, "under the cap the run asks");
-    assert!(
-        asks.try_recv().is_ok(),
-        "the owner sees the ask the cap forced"
-    );
+    assert_eq!(poll(&mut call), Poll::Pending, "a friend's run still asks");
+    assert!(asks.try_recv().is_ok(), "the owner sees the ask");
     // An agent the policy does not allow is refused in two parts: what happened, then what to do.
     let gate = WorkspacePolicy {
         allowed_agents: Some(vec!["codex".into()]),
-        ..Default::default()
     };
     let why = admit(&p, "claude", Role::Member, Some(&gate)).unwrap_err();
     sequence_core::refusal::check(&why).expect("a refusal reads in two parts");
@@ -206,7 +199,6 @@ fn a_prompt_over_the_workspace_policy_ceiling_is_capped_or_refused() {
     // One it allows is admitted under the same rules.
     let allow = WorkspacePolicy {
         allowed_agents: Some(vec!["claude".into()]),
-        ..Default::default()
     };
     assert!(admit(&p, "claude", Role::Member, Some(&allow)).is_ok());
 }

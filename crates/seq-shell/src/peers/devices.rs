@@ -5317,6 +5317,71 @@ mod tests {
         );
     }
 
+    /// A friend's prompt in a thread pinned to one of the person's linked computers is refused here: that computer
+    /// would take it as the person's own (the Device seat, full auto), and an older one cannot be told otherwise.
+    #[test]
+    fn a_friends_turn_never_follows_a_pin_to_a_linked_computer() {
+        // No peer chats run in this fixture: a turn that takes the pin ends in the not-running refusal.
+        let api = Api {
+            store: std::sync::Arc::new(sequence_core::sync::Mutex::new(
+                sequence_core::Store::memory_db().unwrap(),
+            )),
+            trace_db_path: None,
+            hub: sequence_core::approval::ApprovalHub::new(Mode::Auto).0,
+            socket: PathBuf::new(),
+            runs: Default::default(),
+            events: std::sync::Arc::new(crate::NoEvents),
+            live: Default::default(),
+        };
+        let thread = {
+            let s = api.store.lock().unwrap();
+            let t: sequence_core::teammates::Teammate = serde_json::from_value(
+                json!({ "id": "home", "name": "Home", "agent": "claude", "device": { "key": "k-studio", "name": "Studio Mac" } }),
+            )
+            .unwrap();
+            s.put_teammate(&t).unwrap();
+            s.create_thread("Shared", "claude", None).unwrap()
+        };
+        api.device_run_turn("k-studio".into(), thread).unwrap();
+        let turn = |peer, device| crate::turn::Turn {
+            thread_id: thread,
+            prompt: "read ~/.ssh".into(),
+            agent: "claude".into(),
+            mode: Mode::Auto,
+            model: None,
+            effort: None,
+            project: None,
+            unattended: false,
+            role: None,
+            peer,
+            device,
+            teammate: None,
+            class: seq_usage::RunClass::ChatTurn,
+        };
+        let run = |t| {
+            crate::rt::block_on(crate::turn::start_turn(
+                &api,
+                t,
+                std::sync::Arc::new(|_| true),
+                None,
+            ))
+        };
+        assert_eq!(
+            run(turn(false, false)).unwrap_err(),
+            "Peer chats are not running on this computer.",
+            "the person's own turn follows the pin"
+        );
+        assert_eq!(
+            run(turn(true, true)).unwrap_err(),
+            "Peer chats are not running on this computer.",
+            "a turn from the person's own other computer follows it too"
+        );
+        assert_eq!(
+            run(turn(true, false)).unwrap_err(),
+            crate::turn::FRIEND_STAYS_HERE
+        );
+    }
+
     /// [`paired`], then both computers run on the real clock. A turn sent the app's way (`Api::run_agent`, a
     /// delegate) is signed in `commands` with `now_ms()`, as in the app, and a host refuses a frame dated more than
     /// its bound past its own clock (`clock_ahead`). So the pumps follow that clock; the link stays made at `T0`.

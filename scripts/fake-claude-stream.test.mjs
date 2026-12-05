@@ -2,6 +2,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -52,6 +54,24 @@ test("STREAM n ms: the deltas are spread over time, ms apart", async () => {
   assert.ok(ms >= 9 * 40 * 0.8);
   const fast = await ask("STREAM 10 0");
   assert.ok(fast.events.at(-1).at - fast.events[0].at < 9 * 40 * 0.8, "negative control: ms 0 does not wait");
+});
+
+test("STREAM n ms UNTIL path: paced only until that file exists, then the same text at once", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fake-claude-until-"));
+  const release = path.join(dir, "release");
+  // The file comes 300 ms in, while 10 deltas 2000 ms apart would take 18 s.
+  const timer = setTimeout(() => fs.writeFileSync(release, ""), 300);
+  const held = await ask(`STREAM 10 2000 UNTIL ${release}`);
+  clearTimeout(timer);
+  assert.equal(held.events.length, 10, "every delta still comes");
+  assert.ok(held.events.at(-1).at >= 250, `held open until the file: last delta at ${held.events.at(-1).at} ms`);
+  assert.ok(held.ms < 5000, `released at once once the file exists: ${held.ms} ms`);
+  assert.equal(held.events.map((e) => e.text).join(""), (await ask("STREAM 10 0")).events.map((e) => e.text).join(""), "the same text");
+  const partial = await ask(`STREAM 10 2000 UNTIL ${release}`, ["--include-partial-messages"]);
+  assert.ok(partial.ms < 5000, `with partial messages too: ${partial.ms} ms`);
+  const unreleased = await ask(`STREAM 5 100 UNTIL ${path.join(dir, "never")}`);
+  assert.ok(unreleased.ms >= 4 * 100 * 0.8, `negative control: no file, the full pacing: ${unreleased.ms} ms`);
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test("a prompt that only mentions STREAM, and a plain one, still get the one echoing reply", async () => {

@@ -222,8 +222,9 @@ fn the_title_clears_the_choices_and_send_fits_the_card(cx: &mut TestAppContext) 
 /// your OK" eyebrow and shield tile, 28 px pills and a "..." menu): the needs-you glyph heads the ask (the
 /// hand did not fit, so it is alert-circle now); Approve (filled ink) and
 /// Decline (outline) are full pills 40 high and 120 wide at least; Always allow is a grey pill at the far right; the
-/// card is ink at 3.5% in a hairline at corners 20. Contract change: the row reads Approve, Always
-/// allow, Decline, so Decline is the one at the far right and Always allow sits between the pair.
+/// card is ink at 3.5% in a hairline at corners 20. Contract change (full auto, Dec 4; was Approve, Always allow,
+/// Decline with Always allow a grey pill between the pair): no card offers Always allow, even when the hub's options
+/// name it, so the row is Approve and Decline, and Decline ends it at the far right.
 #[gpui::test]
 fn an_approval_answers_with_one_pill_click(cx: &mut TestAppContext) {
     init(cx);
@@ -244,9 +245,8 @@ fn an_approval_answers_with_one_pill_click(cx: &mut TestAppContext) {
     for (p, name) in [(allow, "Approve"), (deny, "Decline")] {
         assert_eq!(f32::from(p.size.height), nova_kit::controls::card::PILL_H, "{name}: 32 high");
     }
-    let (third, card) = (cx.debug_bounds("q-third-1").expect("Always allow, a pill"), cx.debug_bounds("q-card-1").expect("the card"));
-    assert!(third.left() > allow.right() && third.right() < deny.left() && (third.top() - deny.top()).abs() < gpui::px(0.5), "between the pair, on their row: {allow:?} {third:?} {deny:?}");
-    assert!(f32::from(third.size.height) == nova_kit::controls::card::PILL_H, "a pill, not a link: {third:?}");
+    assert!(cx.debug_bounds("q-third-1").is_none(), "no Always allow: full auto keeps no rule");
+    let card = cx.debug_bounds("q-card-1").expect("the card");
     let pad = f32::from(card.right() - deny.right());
     assert!(pad <= f32::from(allow.left() - card.left()) + 1.0, "Decline ends the row at the far right: {deny:?} {card:?}");
     cx.simulate_click(deny.center(), gpui::Modifiers::none());
@@ -255,7 +255,8 @@ fn an_approval_answers_with_one_pill_click(cx: &mut TestAppContext) {
 }
 
 /// Audit r1 (all three raters, after xai-ref/01-bot-thread-approval.jpg): an approval says what it will run in one grey
-/// line under its title, keeps its "..." beside the pills, and stays a compact pop-up card.
+/// line under its title and stays a compact pop-up card. Contract change (full auto, Dec 4; was Approve, a grey Always
+/// allow and Decline at 60:40:40): the row is Approve and Decline at 60:40.
 #[gpui::test]
 fn an_approval_shows_what_it_will_run(cx: &mut TestAppContext) {
     init(cx);
@@ -269,23 +270,19 @@ fn an_approval_shows_what_it_will_run(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("q-detail-1").is_some_and(|d| well.contains(&d.center())), "the command is in its well");
     assert!(well.top() >= title.bottom() && (well.left() - title.left()).abs() < gpui::px(1.), "under the title, on its edge");
     assert!(cx.debug_bounds("q-mark-1-queued").is_none(), "no hook glyph: the Pilot's name heads the card");
-    // Contract change (Good Company BRAND.md 12, Nov 19 2026; was the "..." beside the pills): the third action is a
-    // grey pill on the pills' row, never a bare glyph. Contract change: it sits before Decline.
-    let (deny, third) = (cx.debug_bounds("q-pill-1-2").expect("Decline"), cx.debug_bounds("q-third-1").expect("the third pill"));
-    assert!(third.right() < deny.left() && (third.top() - deny.top()).abs() < gpui::px(0.5), "the third pill sits on the pills' row, before Decline: {deny:?} {third:?}");
+    let deny = cx.debug_bounds("q-pill-1-2").expect("Decline");
+    assert!(cx.debug_bounds("q-third-1").is_none(), "no third pill");
     let card = cx.debug_bounds("q-card-1").expect("card");
     // Contract change: the card is the compact pop-up width, not the chat's
-    // whole column. Its one primary and two quiet buttons still split 60:40:40, 8 apart.
+    // whole column. Its primary and its quiet button split 60:40, 8 apart.
     assert!((card.size.width - gpui::px(items::POPUP_CARD_W)).abs() <= gpui::px(1.), "the compact pop-up width: {card:?}");
     let allow = cx.debug_bounds("q-pill-1-0").expect("Approve");
     let row = cx.debug_bounds("q-row-1").expect("the decision row");
-    let widths = [allow, deny, third].map(|b| f32::from(b.size.width));
-    let button_sum: f32 = widths.iter().sum();
-    assert!((widths[0] / button_sum - 60.0 / 140.0).abs() <= 0.02, "Allow takes 60 of 140 parts: {allow:?} {deny:?} {third:?}");
-    assert!((deny.size.width - third.size.width).abs() <= gpui::px(1.5), "the quiet actions match: {deny:?} {third:?}");
-    let filled = allow.size.width + deny.size.width + third.size.width + gpui::px(2. * nova_kit::controls::card::PILL_GAP);
+    let (a, d) = (f32::from(allow.size.width), f32::from(deny.size.width));
+    assert!((a / (a + d) - 0.60).abs() <= 0.02, "Allow takes 60 of 100 parts: {allow:?} {deny:?}");
+    let filled = allow.size.width + deny.size.width + gpui::px(nova_kit::controls::card::PILL_GAP);
     assert_eq!(filled, row.size.width, "they fill the row: {filled:?} of {row:?}");
-    assert!(deny.right() <= card.right() && (deny.left() - third.right()).abs() <= gpui::px(9.), "Decline ends the row: {deny:?} {third:?} {card:?}");
+    assert!(deny.right() <= card.right() && (deny.left() - allow.right()).abs() <= gpui::px(9.), "Decline ends the row: {allow:?} {deny:?} {card:?}");
     // Contract change (Good Company BRAND.md 10, Nov 19 2026): a Pilot thread draws no face beside its posts; the top
     // bar's pill names the Pilot.
     assert!(cx.debug_bounds("post-face").is_none(), "no face beside the card in a Pilot thread");
@@ -357,10 +354,11 @@ fn a_questions_send_fills_its_row(cx: &mut TestAppContext) {
     assert!(go.left() == row.left() && (f32::from(row.right() - go.right())).abs() < 0.5, "Send fills the row: {go:?} in {row:?}");
 }
 
-/// A tool approval reads Approve, Always allow, Decline at 60:40:40. A Pilot's own ask has no rule
-/// to keep, so it is Approve and Decline alone at 60:40, and no approval offers Reply in thread.
+/// Every approval is Approve and Decline alone at 60:40, whatever options the hub sent, and none offers Reply in thread.
+/// Full auto (Dec 4) keeps no rule, so a tool approval whose options name "Always allow" draws no third pill either.
+/// Was an_ask_with_no_rule_to_keep_is_approve_and_decline_alone (a tool approval drew Always allow at 60:40:40).
 #[gpui::test]
-fn an_ask_with_no_rule_to_keep_is_approve_and_decline_alone(cx: &mut TestAppContext) {
+fn every_approval_is_approve_and_decline_alone(cx: &mut TestAppContext) {
     init(cx);
     let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::Fixtures.thread("dm:Lead"), cx));
     let ask = |options: &[&str]| {
@@ -368,13 +366,13 @@ fn an_ask_with_no_rule_to_keep_is_approve_and_decline_alone(cx: &mut TestAppCont
         let q = Question { title: "Email the launch list?".into(), options, other: "".into(), detail: "".into(), picked: None };
         vec![Item::bubble("Announce it."), Item::PilotLine { mark: Mark::Lead, text: "".into(), citations: vec![], question: Some(q), id: None, reactions: vec![] }]
     };
-    put(&view, ask(&["Allow", "Always allow", "Deny"]), cx);
-    assert!(cx.debug_bounds("q-third-1").is_some(), "control: an ask that can keep a rule draws the third pill");
-    put(&view, ask(nova_data::sequence_core::threadtools::APPROVAL_OPTIONS.as_slice()), cx);
-    let mut at = |s: &'static str| cx.debug_bounds(s).unwrap_or_else(|| panic!("{s} is drawn"));
-    let (row, approve, decline) = (at("q-row-1"), at("q-pill-1-0"), at("q-pill-1-1"));
-    assert!(cx.debug_bounds("q-third-1").is_none(), "no third pill: nothing would keep a rule");
-    let (a, d) = (f32::from(approve.size.width), f32::from(decline.size.width));
-    assert!((a / (a + d) - 0.60).abs() <= 0.02, "Approve takes 60 of 100 parts: {approve:?} {decline:?}");
-    assert!(approve.left() == row.left() && (f32::from(row.right() - decline.right())).abs() < 0.5, "the pair fills the row: {row:?}");
+    for (options, last) in [(vec!["Allow", "Always allow", "Deny"], "q-pill-1-2"), (nova_data::sequence_core::threadtools::APPROVAL_OPTIONS.to_vec(), "q-pill-1-1")] {
+        put(&view, ask(&options), cx);
+        let mut at = |s: &'static str| cx.debug_bounds(s).unwrap_or_else(|| panic!("{s} is drawn"));
+        let (row, approve, decline) = (at("q-row-1"), at("q-pill-1-0"), at(last));
+        assert!(cx.debug_bounds("q-third-1").is_none(), "no third pill: {options:?}");
+        let (a, d) = (f32::from(approve.size.width), f32::from(decline.size.width));
+        assert!((a / (a + d) - 0.60).abs() <= 0.02, "Approve takes 60 of 100 parts: {approve:?} {decline:?}");
+        assert!(approve.left() == row.left() && (f32::from(row.right() - decline.right())).abs() < 0.5, "the pair fills the row: {row:?}");
+    }
 }
