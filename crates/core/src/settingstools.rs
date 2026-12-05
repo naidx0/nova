@@ -545,7 +545,9 @@ mod tests {
                 "writing_instructions",
                 "source_control_extra_hosts",
                 "local_runs",
-                "devices_enabled"
+                "devices_enabled",
+                // Contract change (the host): where new links and shares are made, on every computer of the person. where new links and shares are made on every computer of the person.
+                "device_host",
             ]
         );
         assert!(s
