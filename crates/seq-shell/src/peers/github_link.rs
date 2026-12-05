@@ -472,15 +472,19 @@ const GIST_PAGES: usize = 10;
 pub const TOO_MANY_GISTS: &str =
     "The GitHub account has more gists than Nova reads to find its device list.";
 
-/// The account's gists, up to [`GIST_PAGES`] pages of them; [`TOO_MANY_GISTS`] when the last is full.
+/// The account's gists, up to [`GIST_PAGES`] pages of them; [`TOO_MANY_GISTS`] when there are more.
 fn gists(api: &dyn GhApi, token: &str) -> Result<Vec<Gist>, String> {
     let mut all = vec![];
-    for page in 1..=GIST_PAGES {
+    // The page past the last tells a full last page from a cut-off list.
+    for page in 1..=GIST_PAGES + 1 {
         let path = match page {
             1 => "/gists?per_page=100".to_string(),
             n => format!("/gists?per_page=100&page={n}"),
         };
         let got: Vec<Gist> = ok_json(api.call("GET", &path, token, None))?;
+        if page > GIST_PAGES && !got.is_empty() {
+            break;
+        }
         let last = got.len() < 100;
         all.extend(got);
         if last {
@@ -1378,13 +1382,18 @@ pub fn spawn_with(peers: Peers, source: Box<dyn Fn() -> Option<String> + Send>, 
         });
 }
 
-/// The background round between passes: the linker, the list it read last and when, and whether a link is under way.
+/// The background round between passes: the linker, the list it read last and when, whether a link is under way, and
+/// until when a list it could not reach or read is left alone.
 #[derive(Default)]
 pub struct Looper {
     pub linker: Linker,
     last: Option<(i64, Remote)>,
     busy: bool,
+    quiet_until: i64,
 }
+
+/// How long a list Nova cannot reach ([`TOO_MANY_GISTS`]) or read ([`UNREADABLE`]) is left before it is read again.
+const QUIET_MS: i64 = 60 * 60 * 1000;
 
 impl Looper {
     /// How long until the next pass.
@@ -1411,13 +1420,17 @@ impl Looper {
         let (read_at, mut remote, token) = match self.last.take() {
             Some((at, r)) if now - at < ROUND_MS && !self.linker.reread => (at, r, None),
             _ => {
-                let Some(token) = source() else {
+                let token = source().filter(|_| now >= self.quiet_until);
+                let Some(token) = token else {
                     self.busy = false;
                     return None;
                 };
                 match fetch(gh, &token) {
                     Ok(r) => (now, r, Some(token)),
-                    Err(_) => {
+                    Err(e) => {
+                        if e == TOO_MANY_GISTS || e == UNREADABLE {
+                            self.quiet_until = now + QUIET_MS;
+                        }
                         self.busy = false;
                         return None;
                     }
