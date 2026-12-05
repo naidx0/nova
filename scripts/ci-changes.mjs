@@ -325,11 +325,12 @@ export function osOnly(repo, target, changed, { base, head }) {
  *  and every crate that depends on them. Linux runs the whole suite on every pull request and main runs it here; a hit
  *  in no crate (a workflow, the lock file, a script) or no hit at all runs every test. */
 export function osTests(repo, target, hits) {
-  const crates = crateClosure(repo, target).crates;
+  // The workspace's own members: nextest fails on a package name it does not run.
+  const c = crateClosure(repo, target), members = new Set(c.members);
   const names = new Set();
   for (const f of hits) {
-    const dir = crates.filter((d) => under(d, f)).sort((x, y) => y.length - x.length)[0];
-    if (!dir) return "all()";
+    const dir = c.crates.filter((d) => under(d, f)).sort((x, y) => y.length - x.length)[0];
+    if (!dir || !members.has(dir)) return "all()";
     names.add(pkgName(fs.readFileSync(path.join(repo, dir, "Cargo.toml"), "utf8")));
   }
   return names.size ? [...names].sort().map((n) => `package(=${n}) | rdeps(=${n})`).join(" | ") : "all()";
