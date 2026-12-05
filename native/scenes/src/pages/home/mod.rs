@@ -213,6 +213,7 @@ impl HomeState {
         let answer = match action {
             "approve" => "Approved",
             "decline" => "Declined",
+            "join" => "Joined",
             "merge" => "Merged",
             "send" => "Sent",
             "review" => return Some(Route::Factory),
@@ -329,6 +330,7 @@ impl HomeState {
                 s.pinned_hover = Some(0);
             }
             Preset::DeviceQuestion => s.waiting.insert(0, device_question_row()),
+            Preset::WorkspaceInvite => s.waiting.insert(0, workspace_invite_row()),
             // The person's store with nothing waiting and nothing running.
             Preset::Empty => {
                 s = Self::empty();
@@ -361,8 +363,16 @@ pub enum Preset {
     ControlAdvanced,
     /// 636: a linked computer's question first in Needs you, above the sample's two rows.
     DeviceQuestion,
+    /// A friend's workspace invite first on Home's Needs you, with Decline and Join.
+    WorkspaceInvite,
     /// 401e: nothing waiting and nothing running, on the person's data (Mission Control's Needs you, empty).
     Empty,
+}
+
+/// Ana Ruiz's invite to her workspace Studio, as a member, waiting for this person's answer.
+pub fn workspace_invite_row() -> WaitItem {
+    let ask = crate::pages::settings::people::WsAsk { id: "w1".into(), from: "ana".into(), friend: "Ana Ruiz".into(), workspace: "Studio".into(), role: "member".into(), state: "pending".into() };
+    real::ws_waits(&[ask]).remove(0)
 }
 
 /// The question a linked computer's run raises (seq-shell's `devices.rs` test), as the asker's row draws it, asked a
@@ -393,7 +403,7 @@ pub fn scene(p: Preset) -> Route {
     let route = match p {
         Preset::UsageStress => Route::SettingsPage("usage".into()),
         // 401e: nothing waits, so the quiet page is Home itself, never a Needs you page with no Needs you on it.
-        Preset::Overview | Preset::Empty | Preset::Usage | Preset::UsageWeek | Preset::UsageQuarter | Preset::UsageFree | Preset::UsageLimits | Preset::UsageKeychain | Preset::Docs => Route::Home,
+        Preset::Overview | Preset::Empty | Preset::WorkspaceInvite | Preset::Usage | Preset::UsageWeek | Preset::UsageQuarter | Preset::UsageFree | Preset::UsageLimits | Preset::UsageKeychain | Preset::Docs => Route::Home,
         _ => crate::pages::factory::scene(crate::pages::factory::Preset::Needs),
     };
     // 636: the sidebar's count is the page's own Needs you list's, as in the running app (`real::waiting_count`).
