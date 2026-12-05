@@ -14,7 +14,7 @@ use seq_peer::wire::{
     Frame, HoldWhy, MessageKind, Payload, Receipt, ReceiptState, Refusal, SignedEnvelope,
 };
 use seq_peer::{Consent, HostSession, Inbound, Policy, Transport};
-use sequence_core::approval::{classify, policy, Mode, Policy as Gate};
+use sequence_core::approval::Mode;
 use sequence_core::group::{BotGrant, ChatMember, Envelope, EnvelopeBody};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -189,19 +189,8 @@ fn the_receiving_machines_ask_rule_holds_a_released_notes_tool_call() {
     note(&mut w, bo, "codex", "run the tests");
     let id = held(&w, ana)[0].0;
     release(&mut w, ana, id).unwrap();
-    let call = classify("Bash", &json!({ "command": "cargo test" }));
-    assert_eq!(
-        policy(Mode::Skip, call),
-        Gate::Allow,
-        "control: Bo's mode would run it"
-    );
     let run = &w.peers[ana].sink.0[0];
-    assert_eq!(run.settings.mode, Mode::Ask);
-    assert_eq!(
-        policy(run.settings.mode, call),
-        Gate::Ask,
-        "it waits at Ana's hub"
-    );
+    assert_eq!(run.settings.mode, Mode::Ask, "Ana's mode, not Bo's Skip");
     // On the owner's machine his rule for Ana applies (Ask), not his Claude's own Auto.
     set_mode(&mut w, "ana", Mode::Ask);
     note(&mut w, ana, "claude", "and lint");
@@ -209,7 +198,7 @@ fn the_receiving_machines_ask_rule_holds_a_released_notes_tool_call() {
         .release(w.host.held()[0].id, &mut w.hsink, w.now)
         .unwrap();
     assert_eq!(w.hsink.0.len(), 1);
-    assert_eq!(policy(w.hsink.0[0].settings.mode, call), Gate::Ask);
+    assert_eq!(w.hsink.0[0].settings.mode, Mode::Ask);
 }
 
 #[test]

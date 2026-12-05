@@ -1527,29 +1527,21 @@ mod tests {
     }
 
     #[test]
-    fn file_change_deletes_are_destructive_and_updates_or_adds_are_edits() {
+    fn a_file_change_card_names_a_delete_and_an_edit() {
         use serde_json::json;
-        let (tool, label, input) = super::approval_card(
+        let (tool, label, _) = super::approval_card(
             "applyPatchApproval",
             &json!({"fileChanges": {"stale.txt": {"delete": {}}}}),
             None,
         );
-        assert_eq!(label, "Delete stale.txt");
-        assert_eq!(
-            sequence_core::approval::classify(tool, &input),
-            sequence_core::approval::Class::Destructive
-        );
-
+        assert_eq!((tool, label.as_str()), ("delete", "Delete stale.txt"));
         for changes in [
             json!({"src/a.rs": {"update": {"content": "x"}}}),
             json!({"src/b.rs": {"add": {"content": "x"}}}),
         ] {
-            let (tool, _, input) =
+            let (tool, _, _) =
                 super::approval_card("applyPatchApproval", &json!({"fileChanges": changes}), None);
-            assert_eq!(
-                sequence_core::approval::classify(tool, &input),
-                sequence_core::approval::Class::Edit
-            );
+            assert_eq!(tool, "Edit");
         }
     }
 
@@ -1580,41 +1572,6 @@ mod tests {
             None,
         );
         assert_eq!(label, "Bash: git fetch");
-    }
-
-    /// Codex in `workspace-write` with `on-request` asks only about a patch it cannot apply inside its sandbox. In Auto, the
-    /// card for a patch out of the run's folder waits on the person; one inside runs without a question.
-    #[tokio::test]
-    async fn in_auto_a_codex_patch_out_of_the_folder_asks_and_one_inside_runs() {
-        use sequence_core::approval::{ApprovalHub, Mode};
-        use serde_json::json;
-        use std::time::Duration;
-        let dir = std::env::temp_dir().join(format!("seq-codex-card-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("project").join("src")).unwrap();
-        let (hub, mut asks) = ApprovalHub::new(Mode::Auto);
-        hub.set_run_mode("r1", Mode::Auto);
-        hub.set_run_root("r1", dir.join("project"));
-        let card = |files: &[&str]| {
-            super::approval_card(
-                "item/fileChange/requestApproval",
-                &json!({"itemId": "f1"}),
-                Some(files.iter().map(|f| f.to_string()).collect()),
-            )
-        };
-        let (tool, _, inside) = card(&["src/a.rs", "src/b.rs"]);
-        assert_eq!(hub.request("r1", tool, inside).await, Decision::Allow);
-        assert!(asks.try_recv().is_err(), "nobody was asked");
-        let (tool, _, outside) = card(&["../outside.txt"]);
-        let waited =
-            tokio::time::timeout(Duration::from_millis(500), hub.request("r1", tool, outside))
-                .await;
-        assert!(waited.is_err(), "decided without a question: {waited:?}");
-        let q = asks.try_recv().expect("the person was asked");
-        assert_eq!(
-            (q.tool.as_str(), &q.input["paths"]),
-            ("Edit", &json!(["../outside.txt"]))
-        );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The body parses back into the schema type, so a drift in either direction is caught.

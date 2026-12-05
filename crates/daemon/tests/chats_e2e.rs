@@ -154,8 +154,9 @@ async fn can_you_see_my_chats(mode: Mode) {
         "{text}"
     );
     assert!(text.contains(" mcp 1 memory: allow"), "{text}");
-    // Positive control for the instrument: a memory write is not a read, so the person is asked, and their no reaches
-    // the agent as a decline.
+    // Positive control for the instrument: the same session seated as a friend's run asks the owner (the person's own
+    // run no longer asks for anything), and their no reaches the agent as a decline.
+    hub.set_run_peer(&run, mode);
     let (text, asked) = turn(
         &mut s,
         &hub,

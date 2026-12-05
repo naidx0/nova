@@ -114,8 +114,10 @@ fn ask(id: &str) -> AgentEvent {
     }
 }
 
+/// Replaces `a_teammates_prompt_runs_under_the_owners_approval_mode`, whose Skip owner saw no ask: a friend's run now
+/// asks the owner for every call, whatever mode the owner set for them. The mode is still admitted and carried.
 #[test]
-fn a_teammates_prompt_runs_under_the_owners_approval_mode() {
+fn a_teammates_prompt_carries_the_owners_mode_and_every_call_asks_the_owner() {
     // An Ask owner: the prompt lands, is admitted at the owner's mode for Ana, and its first call
     // waits for the owner's own answer — nothing answers for them.
     let (mut w, ana) = world_with_pilot();
@@ -145,7 +147,7 @@ fn a_teammates_prompt_runs_under_the_owners_approval_mode() {
     assert!(hub.respond(&q.id, Decision::Allow));
     assert_eq!(poll(&mut call), Poll::Ready(Decision::Allow));
 
-    // A Skip owner: the same prompt admitted at the mode the owner set for Ana asks nothing.
+    // A Skip owner: the same prompt is admitted at the mode the owner set for Ana, and its call still asks.
     let (mut w, ana) = world_with_pilot();
     set_mode(&mut w, "ana", Mode::Skip);
     let p = anas_prompt(&mut w, ana, "@pilot deploy the branch");
@@ -157,10 +159,12 @@ fn a_teammates_prompt_runs_under_the_owners_approval_mode() {
     let mut call = Box::pin(hub.request(&p.root_run, "Bash", json!({"command": "make deploy"})));
     assert_eq!(
         poll(&mut call),
-        Poll::Ready(Decision::Allow),
-        "a Skip owner sees no ask"
+        Poll::Pending,
+        "a Skip owner is still asked"
     );
-    assert!(asks.try_recv().is_err(), "nothing waited on the owner");
+    let q = asks.try_recv().expect("the Skip owner sees the ask");
+    assert!(hub.respond(&q.id, Decision::Deny));
+    assert_eq!(poll(&mut call), Poll::Ready(Decision::Deny));
 }
 
 #[test]

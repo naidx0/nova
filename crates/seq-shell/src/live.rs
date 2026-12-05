@@ -214,6 +214,9 @@ pub struct Live {
     pub runs: Mutex<HashMap<String, i64>>,
     /// The unique run currently using each side thread, for approval-aware `await` status.
     child_runs: Mutex<HashMap<i64, String>>,
+    /// Threads whose turn is a Leave this plan: it only reads, so its agent starts without its shell and edit tools
+    /// (Codex in its read-only sandbox). The provider refuses a write, not the hub (`leave::spawn_run`).
+    pub(crate) plan_turns: Mutex<std::collections::HashSet<i64>>,
     /// Stop handles of delegated threads, so stopping a lead thread stops what it started.
     pub children: sequence_core::runs::ChildStops,
     /// How many sub-threads each turn started, against its cap.
@@ -842,25 +845,10 @@ impl Live {
         }
         fences.insert(run_id.into(), Arc::new(RunFence::default()));
         drop(fences);
-        let kept = self.store.lock().unwrap().kv(&read_outside_key(thread_id));
-        let places = kept
-            .ok()
-            .flatten()
-            .and_then(|v| crate::json_from_str(&v).ok());
-        self.hub
-            .set_read_outside(run_id, places.unwrap_or_default());
         true
     }
 
-    /// The hub drops the run. Where it read outside content from goes to its chat first: the chat's next turn starts
-    /// held for it (`ApprovalHub::set_read_outside`).
     fn detach_run(&self, run_id: &str) {
-        let thread = self.runs.lock().unwrap().get(run_id).copied();
-        if let (Some(thread), Some(places)) = (thread, self.hub.read_outside(run_id)) {
-            let text = crate::json_to_string(&places).unwrap_or_default();
-            let store = self.store.lock().unwrap();
-            let _ = store.set_kv(&read_outside_key(thread), &text);
-        }
         self.hub.detach(run_id);
     }
 
@@ -1078,6 +1066,7 @@ impl Live {
             fences: Mutex::default(),
             runs: Mutex::default(),
             child_runs: Mutex::default(),
+            plan_turns: Mutex::default(),
             children: Default::default(),
             turn_spawns: Default::default(),
             limits: broadcast::channel(16).0,
@@ -2980,7 +2969,17 @@ impl Live {
                 spec.codes_elsewhere = true;
             }
         }
-        // A read only Pilot reads as a run outside a coding thread does: its CLI refuses its writes itself.
+        // A Leave this plan turn reads until the person's yes, and so do the children it delegates to.
+        if self
+            .plan_turns
+            .lock()
+            .expect("plan_turns: nothing panics while holding it")
+            .contains(&thread_id)
+        {
+            self.hub.set_run_plan(run_id);
+        }
+        // A read only Pilot, and a plan turn, read as a run outside a coding thread does: its CLI refuses its writes
+        // itself, and the hub refuses an ACP agent's ask to write.
         if self.hub.run_read_only(run_id) {
             spec.codes_elsewhere = true;
         }
@@ -4379,7 +4378,7 @@ impl fo::Host for LiveHost {
             }
             let text = sequence_core::runs::continuation(&done);
             if !text.is_empty() {
-                live.send_turn_as(lead, text, LEAD_WAKE_WHO, Some(mode));
+                live.send_turn_as(lead, text, LEAD_WAKE_WHO.into(), Some(mode));
             }
         });
         None
@@ -6515,11 +6514,6 @@ impl Live {
 /// The app's harness for `seqd mcp`: approvals, side threads (delegate/await, and the lead's threads, thread_read and
 /// thread_message over its earlier ones), shared memory and its writers' worktrees.
 pub struct AppHarness(pub Arc<Live>);
-
-/// The store key of where a chat's turns read outside content from (`detach_run`).
-fn read_outside_key(thread_id: i64) -> String {
-    format!("thread.read_outside.{thread_id}")
-}
 
 fn mapped_run_thread(
     runs: &Mutex<HashMap<String, i64>>,
@@ -10316,74 +10310,6 @@ mod tests {
         (url, calls)
     }
 
-    /// System design slice 8: the agent still has a page in front of it in the chat's next turn, so what a turn read
-    /// from outside holds the first call that acts outside in a later turn of that chat, until the person says yes to
-    /// one. Another chat is not held, and a run dropped twice keeps what it read.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn what_a_turn_read_from_outside_holds_the_chats_next_turn() {
-        use sequence_core::approval::{rule_key, Decision};
-        let dir = scratch("read-outside");
-        let app = live_app(&dir, vec![]);
-        let (live, hub) = (app.live.clone(), app.live.hub.clone());
-        let page = || ("WebFetch", json!({"url": "https://example.com/planted"}));
-        let deploy = || ("Bash", json!({"command": "make deploy"}));
-        for (tool, input) in [page(), deploy()] {
-            hub.add_always(rule_key(tool, &input));
-        }
-        let (tx, rx) = tokio::sync::mpsc::channel(64);
-        let rx = Arc::new(tokio::sync::Mutex::new(rx));
-        let thread = |title: &str| {
-            let s = live.store.lock().unwrap();
-            s.create_thread(title, "claude", None).unwrap()
-        };
-        let (chat, other) = (thread("chat"), thread("other"));
-        // One call of a new turn of `thread`, then the turn ends: the label of the question it raised, if any.
-        let turn = |run: &'static str,
-                    thread: i64,
-                    call: (&'static str, Value),
-                    answer: Decision| {
-            assert!(live.activate_run(run, thread));
-            hub.set_run_mode(run, Mode::Auto);
-            hub.attach(run, tx.clone());
-            let (h, live, rx) = (hub.clone(), live.clone(), rx.clone());
-            async move {
-                let mut rx = rx.lock().await;
-                while rx.try_recv().is_ok() {}
-                let mut made = tokio::spawn(async move { h.request(run, call.0, call.1).await });
-                let label = loop {
-                    tokio::select! {
-                        d = &mut made => {
-                            assert_eq!(d.unwrap(), Decision::Allow);
-                            break None;
-                        }
-                        ev = rx.recv() => if let Some(AgentEvent::Approval { id, label, .. }) = ev {
-                            assert!(live.hub.respond(&id, answer));
-                            made.await.unwrap();
-                            break Some(label);
-                        },
-                    }
-                };
-                live.close_run(run);
-                live.close_run(run);
-                label
-            }
-        };
-        assert_eq!(
-            turn("c0", chat, deploy(), Decision::Deny).await,
-            None,
-            "control"
-        );
-        assert_eq!(turn("c1", chat, page(), Decision::Deny).await, None);
-        assert_eq!(turn("o1", other, deploy(), Decision::Deny).await, None);
-        let held = turn("c2", chat, deploy(), Decision::Deny)
-            .await
-            .expect("held");
-        assert!(held.ends_with("so a yes covers this call only"), "{held}");
-        assert!(turn("c3", chat, deploy(), Decision::Allow).await.is_some());
-        assert_eq!(turn("c4", chat, deploy(), Decision::Deny).await, None);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     /// A connector call this computer sent whose record the run log refused (its folder is a file) is told on its run,
     /// once, after the call answers; the call still answers. Control: with a log that takes it, the run is told
     /// nothing and the record names the run.
@@ -10469,170 +10395,6 @@ mod tests {
                     assert_eq!(runs, [Some("n-2")], "the record names its run");
                 }
             }
-        }
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    /// System design slice 7. A turn made an issue and was cut before it ended: the next turn's same call gets the
-    /// stored answer and the server is not called, once (asked for again on purpose, it is done). A turn cut while
-    /// the call was out left no answer: the next turn's same call is held for the person, in a run whose rule would
-    /// let it through, and it is sent again only on their yes.
-    #[tokio::test]
-    async fn an_outside_action_a_cut_turn_took_is_not_done_again_unasked() {
-        use sequence_core::approval::Decision;
-        use std::sync::atomic::Ordering::SeqCst;
-        let dir = scratch("steps");
-        std::env::set_var(seq_vault::DEBUG_PROFILE_VAR, dir.join("profile"));
-        let app = live_app(&dir, vec![]);
-        let (url, calls) = counting_mcp().await;
-        let c: sequence_core::connectors::Connector = serde_json::from_value(json!({
-            "id":"linear","name":"Linear","server":"seqc_linear","kind":"http","url":url,"created_at":0,
-            "grants":["read","draft","write","send"],"tool_scopes":{"list_issues":"read"}
-        }))
-        .unwrap();
-        app.live.store.lock().unwrap().put_connector(&c).unwrap();
-        for scope in ["read", "write"] {
-            let rule = format!("connector:linear:{scope}");
-            app.live.hub.add_always(rule);
-        }
-        let h = AppHarness(app.live.clone());
-        let (tx, mut rx) = tokio::sync::mpsc::channel(64);
-        let turn = |run: &str, thread: i64| {
-            app.live.runs.lock().unwrap().insert(run.into(), thread);
-            app.live.hub.set_run_mode(run, Mode::Auto);
-            app.live.hub.attach(run, tx.clone());
-            Caller {
-                run_id: run.into(),
-                depth: 0,
-            }
-        };
-        let thread = |title: &str| {
-            let s = app.live.store.lock().unwrap();
-            s.create_thread(title, "claude", None).unwrap()
-        };
-        let call = |id: u32, tool: &str, title: &str| json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":tool,"arguments":{"title":title}}});
-        let within = std::time::Duration::from_secs(10);
-
-        let done = thread("done");
-        let (one, two) = (turn("d-1", done), turn("d-2", done));
-        let sent = |caller: &Caller, id: u32, tool: &str, title: &str| {
-            let (h, caller, msg) = (&h, caller.clone(), call(id, tool, title));
-            async move {
-                let asked = h.connector_http(&caller, "linear", "s", msg);
-                let got = tokio::time::timeout(within, asked).await;
-                let got = got.expect("answered, asking nothing").unwrap();
-                let said = got[0]["result"]["content"][0]["text"].as_str();
-                (said.unwrap().to_string(), got[0]["id"].clone())
-            }
-        };
-        let made = |n: usize, id: u32| (format!("made {n}"), json!(id));
-        assert_eq!(sent(&one, 1, "create_issue", "x").await, made(1, 1));
-        assert_eq!(sent(&one, 2, "list_issues", "x").await, made(2, 2));
-        // Other arguments are another action; the same ones get the stored answer and the server is not called.
-        assert_eq!(sent(&two, 9, "create_issue", "y").await, made(3, 9));
-        assert_eq!(sent(&two, 10, "create_issue", "x").await, made(1, 10));
-        assert_eq!(calls.load(SeqCst), 3, "the server was not called again");
-        // A read is done again, and so is the same action asked for a second time in this turn.
-        assert_eq!(sent(&two, 11, "list_issues", "x").await, made(4, 11));
-        assert_eq!(sent(&two, 12, "create_issue", "x").await, made(5, 12));
-
-        let cut = thread("cut");
-        let first = turn("c-1", cut);
-        let asked = h.connector_http(&first, "linear", "s", call(1, "create_issue", "hang"));
-        let brief = std::time::Duration::from_millis(500);
-        assert!(tokio::time::timeout(brief, asked).await.is_err());
-        assert_eq!(calls.load(SeqCst), 6, "the call went out, the turn was cut");
-        for (run, answer, sent) in [("c-2", Decision::Deny, 6), ("c-3", Decision::Allow, 7)] {
-            let caller = turn(run, cut);
-            while rx.try_recv().is_ok() {}
-            let asked = h.connector_http(&caller, "linear", "s", call(2, "create_issue", "hang"));
-            tokio::pin!(asked);
-            let label = loop {
-                tokio::select! {
-                    got = &mut asked => panic!("{run}: sent again unasked: {got:?}"),
-                    ev = rx.recv() => if let Some(AgentEvent::Approval { id, label, .. }) = ev {
-                        assert!(app.live.hub.respond(&id, answer));
-                        break label;
-                    },
-                }
-            };
-            assert!(label.contains("it may already have happened"), "{label}");
-            let got = tokio::time::timeout(within, asked).await.unwrap().unwrap();
-            assert_eq!(calls.load(SeqCst), sent, "{run}: {got:?}");
-        }
-        // A stdio connector's wrapper asks here and calls its server itself, so no answer is stored: a repeat is held.
-        use sequence_core::connectors as cx;
-        let wrapped = thread("stdio");
-        let input = cx::approval_input("linear", "Linear", "create_issue", &json!({"title": "w"}));
-        let (first, next) = (turn("s-1", wrapped), turn("s-2", wrapped));
-        let asked = h.approve_why(&first, cx::APPROVAL_TOOL, &input);
-        let (d, _) = tokio::time::timeout(within, asked).await.unwrap();
-        assert_eq!(d, Decision::Allow);
-        while rx.try_recv().is_ok() {}
-        let asked = h.approve_why(&next, cx::APPROVAL_TOOL, &input);
-        tokio::pin!(asked);
-        loop {
-            tokio::select! {
-                got = &mut asked => panic!("allowed again unasked: {got:?}"),
-                ev = rx.recv() => if matches!(ev, Some(AgentEvent::Approval { .. })) { break },
-            }
-        }
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    /// A connector call's name is its stored row's, never the asker's, wherever the gate reads it. In a workspace that
-    /// asks before spending, a payment connector named "Stripe" (whose id and tool say nothing of it) asks though its
-    /// asker calls it "Notes"; and a notes connector the asker calls "Stripe" runs, on Full access.
-    #[tokio::test]
-    async fn a_connector_calls_name_is_its_stored_rows() {
-        use sequence_core::approval::Decision;
-        use sequence_core::connectors as cx;
-        use sequence_core::workspace_rules::WorkspaceAccess;
-        let dir = scratch("connector-name");
-        let app = live_app(&dir, vec![]);
-        for (id, name) in [("c-1", "Stripe"), ("c-2", "Notes")] {
-            let c: cx::Connector = serde_json::from_value(json!({
-                "id": id, "name": name, "server": format!("seqc_{id}"), "kind": "http",
-                "url": "http://127.0.0.1:9", "created_at": 0, "grants": ["read", "draft", "write", "send"]
-            }))
-            .unwrap();
-            app.live.store.lock().unwrap().put_connector(&c).unwrap();
-        }
-        let thread = app
-            .live
-            .store
-            .lock()
-            .unwrap()
-            .create_thread("t", "claude", None)
-            .unwrap();
-        let h = AppHarness(app.live.clone());
-        let (tx, mut rx) = tokio::sync::mpsc::channel(64);
-        let spend = WorkspaceAccess {
-            ask: vec!["spend".into()],
-            ..Default::default()
-        };
-        for (id, claimed, asks) in [("c-1", "Notes", true), ("c-2", "Stripe", false)] {
-            let run = format!("run-{id}");
-            app.live.runs.lock().unwrap().insert(run.clone(), thread);
-            app.live.hub.set_run_mode(&run, Mode::Skip);
-            app.live.hub.set_run_workspace_access(&run, &spend);
-            app.live.hub.attach(&run, tx.clone());
-            let caller = Caller {
-                run_id: run.clone(),
-                depth: 0,
-            };
-            let input = cx::approval_input(id, claimed, "create_item", &json!({}));
-            let asked = h.approve_why(&caller, cx::APPROVAL_TOOL, &input);
-            tokio::pin!(asked);
-            let carded = loop {
-                tokio::select! {
-                    (d, _) = &mut asked => break d == Decision::Deny,
-                    ev = rx.recv() => if let Some(AgentEvent::Approval { id: q, .. }) = ev {
-                        assert!(app.live.hub.respond(&q, Decision::Deny));
-                    },
-                }
-            };
-            assert_eq!(carded, asks, "{id} called {claimed}");
         }
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -11012,197 +10774,6 @@ mod tests {
             !asks("npm install left-pad").await,
             "a saved guardrail does not apply while Pilots decide"
         );
-    }
-
-    /// Full autonomy is full autonomy: a Pilot on Full access with a saved ask-before word ("merge") and a saved guardrail
-    /// ("install") runs both without a card, in a chat that asks and with Home's switch off. Both stay saved: the same
-    /// Pilot set to Ask first is asked before each again.
-    #[tokio::test]
-    async fn a_full_autonomy_pilot_runs_past_its_saved_words_and_guardrails_and_ask_first_asks() {
-        let store = Store::memory_db().unwrap();
-        let mut d = store.pilot_defaults().unwrap();
-        d.permission = Some(sequence_core::pilots::Permission::AskFirst);
-        store.set_pilot_defaults(&d).unwrap();
-        assert!(!pilots_decide(&store), "control: Home's switch is off");
-        store.set_guardrails(vec!["install".into()]).unwrap();
-        let bo = |permission: &str| -> sequence_core::teammates::Teammate {
-            serde_json::from_value(json!({"id": "bo", "name": "Bo", "agent": "claude",
-                "permission": permission, "ask_before": ["merge"]}))
-            .unwrap()
-        };
-        let asks = |permission: &'static str, cmd: &'static str| {
-            let (hub, mut asks) = ApprovalHub::new(Mode::Ask);
-            hub.set_run_mode("bo-run", Mode::Ask);
-            apply_setup(&hub, &store, "bo-run", &bo(permission));
-            apply_guardrails(&hub, &store, "bo-run");
-            async move {
-                let h = hub.clone();
-                let mut call = tokio::spawn(async move {
-                    h.request("bo-run", "Bash", json!({ "command": cmd })).await
-                });
-                tokio::select! {
-                    d = &mut call => {
-                        assert!(d.unwrap().allowed(), "{permission} {cmd}: answered on its own");
-                        false
-                    }
-                    q = asks.recv() => {
-                        hub.respond(&q.expect("a question").id, sequence_core::approval::Decision::Deny);
-                        let _ = call.await;
-                        true
-                    }
-                }
-            }
-        };
-        for cmd in ["git merge feature", "npm install left-pad"] {
-            assert!(
-                !asks("full_autonomy", cmd).await,
-                "Full access asks nothing: {cmd}"
-            );
-            assert!(asks("ask_first", cmd).await, "Ask first asks: {cmd}");
-        }
-        assert_eq!(
-            store.guardrails().unwrap().ask_before,
-            ["install"],
-            "the guardrail stays saved"
-        );
-    }
-
-    /// Whether `tool` with `input` in run `r` ran without a card; a card is answered no.
-    async fn ran_unasked(
-        hub: &std::sync::Arc<ApprovalHub>,
-        asks: &mut tokio::sync::mpsc::UnboundedReceiver<sequence_core::asks::ApprovalRequest>,
-        tool: &'static str,
-        input: Value,
-    ) -> bool {
-        let h = hub.clone();
-        let mut call = tokio::spawn(async move { h.request("r", tool, input).await });
-        tokio::select! {
-            d = &mut call => d.unwrap().allowed(),
-            q = asks.recv() => {
-                hub.respond(&q.expect("a question").id, sequence_core::approval::Decision::Deny);
-                assert!(!call.await.unwrap().allowed(), "{tool}: a no is a no");
-                false
-            }
-        }
-    }
-
-    /// Every class the approvals audit lists, one call each: an edit, a push, an install, a network command, a
-    /// connector send and computer use.
-    fn every_class() -> Vec<(&'static str, Value)> {
-        let mut send =
-            sequence_core::connectors::approval_input("c-gmail", "Gmail", "send_email", &json!({}));
-        send["scope"] = json!("send");
-        vec![
-            (
-                "Write",
-                json!({"file_path": "/repo/notes.md", "content": "x"}),
-            ),
-            ("Bash", json!({"command": "git push origin main"})),
-            ("Bash", json!({"command": "npm install left-pad"})),
-            ("Bash", json!({"command": "curl https://example.com"})),
-            (sequence_core::connectors::APPROVAL_TOOL, send),
-            (
-                "computer",
-                json!({"action": "click", "target": {"app": "Notepad"}}),
-            ),
-        ]
-    }
-
-    /// A team workspace's admin policy wins over full autonomy: in a workspace capped to Ask, a Full access Pilot's run
-    /// and an Ask first Pilot's run while Pilots decide is on both ask before every class, whichever order the shell
-    /// pins the policy and the setup in. Control: the same Full access Pilot outside the workspace runs them all.
-    #[tokio::test]
-    async fn a_workspace_capped_to_ask_holds_full_autonomy_to_asking_for_every_class() {
-        use sequence_core::workspace_policy::WorkspacePolicy;
-        use sequence_core::workspaces::LinkKind;
-        let s = Store::memory_db().unwrap();
-        let ws = s.create_workspace("Team", "ana").unwrap().id;
-        s.workspace_link(&ws, "ana", LinkKind::Project, "/repo")
-            .unwrap();
-        let t = s
-            .create_thread_as("t", "claude", None, "chat", Some("/repo"))
-            .unwrap();
-        let capped = WorkspacePolicy {
-            highest_mode: Mode::Ask,
-            ..Default::default()
-        };
-        s.set_workspace_policy(&ws, "ana", &capped).unwrap();
-        assert!(pilots_decide(&s), "control: Home's switch is on");
-        let pilot = |permission: &str| -> sequence_core::teammates::Teammate {
-            serde_json::from_value(
-                json!({"id": "bo", "name": "Bo", "agent": "claude", "permission": permission}),
-            )
-            .unwrap()
-        };
-        for permission in ["full_autonomy", "ask_first"] {
-            for policy_first in [true, false] {
-                for (tool, input) in every_class() {
-                    let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
-                    hub.set_run_mode("r", Mode::Skip);
-                    let policy = workspace_policy_of(&s, t).expect("the workspace's policy");
-                    if policy_first {
-                        hub.set_run_workspace_policy("r", &policy);
-                        apply_setup(&hub, &s, "r", &pilot(permission));
-                    } else {
-                        apply_setup(&hub, &s, "r", &pilot(permission));
-                        hub.set_run_workspace_policy("r", &policy);
-                    }
-                    assert!(
-                        !ran_unasked(&hub, &mut asks, tool, input.clone()).await,
-                        "{permission} (policy first: {policy_first}) ran {tool} {input} past the workspace's Ask"
-                    );
-                }
-            }
-        }
-        for (tool, input) in every_class() {
-            let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
-            hub.set_run_mode("r", Mode::Skip);
-            apply_setup(&hub, &s, "r", &pilot("full_autonomy"));
-            assert!(
-                ran_unasked(&hub, &mut asks, tool, input.clone()).await,
-                "control: outside the workspace Full access runs {tool} {input}"
-            );
-        }
-    }
-
-    /// On its own never widens a permission: while Pilots decide is on, a Read only Pilot, and one whose permission this
-    /// build does not know (read as Read only), still do not run a connector send, a shell command that writes or
-    /// computer use. Control: an Ask first Pilot under the same switch runs them on its own.
-    #[tokio::test]
-    async fn pilots_decide_never_widens_a_read_only_pilot() {
-        let s = Store::memory_db().unwrap();
-        assert!(pilots_decide(&s), "control: Home's switch is on");
-        let mut send =
-            sequence_core::connectors::approval_input("c-gmail", "Gmail", "send_email", &json!({}));
-        send["scope"] = json!("send");
-        let calls = [
-            (sequence_core::connectors::APPROVAL_TOOL, send),
-            ("Bash", json!({"command": "touch notes.md"})),
-            (
-                "computer",
-                json!({"action": "click", "target": {"app": "Notepad"}}),
-            ),
-        ];
-        for (permission, want) in [
-            ("read_only", false),
-            ("ask_twice", false),
-            ("ask_first", true),
-        ] {
-            let p: sequence_core::teammates::Teammate = serde_json::from_value(
-                json!({"id": "cy", "name": "Cy", "agent": "claude", "permission": permission}),
-            )
-            .unwrap();
-            for (tool, input) in &calls {
-                let (hub, mut asks) = ApprovalHub::new(Mode::Ask);
-                hub.set_run_mode("r", Mode::Ask);
-                apply_setup(&hub, &s, "r", &p);
-                assert_eq!(
-                    ran_unasked(&hub, &mut asks, tool, input.clone()).await,
-                    want,
-                    "{permission}: {tool} {input}"
-                );
-            }
-        }
     }
 
     /// A reply typed in a teammate's side thread runs under that teammate's setup, found from the thread.
@@ -14367,95 +13938,6 @@ first ask"
         assert_eq!(kinds, ["failover"], "the note stays in the thread");
     }
 
-    #[tokio::test]
-    async fn the_computer_tool_asks_about_the_found_window_in_auto() {
-        use crate::computer::fake::{win, FakeScreen};
-        use crate::computer::{Computer, Input, TAKEN_OVER};
-        let screen = FakeScreen::with(vec![win(7, "notepad.exe", 0, 0, 800, 600)]);
-        let dir = std::env::temp_dir().join(format!("seq-live-cu-{}", std::process::id()));
-        let c = Computer::new(screen.clone(), Vec::new, dir.clone());
-        let (hub, mut asks) = ApprovalHub::new(Mode::Auto);
-        let (tx, mut chat) = mpsc::channel(16);
-        hub.attach("r1", tx);
-        let call = |args: Value| {
-            let (c, hub) = (c.clone(), hub.clone());
-            tokio::spawn(async move { run_computer(&c, &hub, "r1", &args, |_| {}).await })
-        };
-        // The permission prompt passes only the harness's own computer tool on to it.
-        assert!(asks_inside("mcp__seq__computer"));
-        assert!(!asks_inside("mcp__other__computer") && !asks_inside("Bash"));
-        let t = call(
-            json!({"action": "screenshot", "target": {"app": "Notepad", "exe": "claimed.exe"}}),
-        );
-        let q = tokio::time::timeout(std::time::Duration::from_secs(5), asks.recv())
-            .await
-            .expect("Auto ran computer use without asking")
-            .unwrap();
-        assert_eq!(
-            q.input["target"]["exe"], "notepad.exe",
-            "asked about the window found, not the claim"
-        );
-        assert_eq!(q.label, "computer: screenshot in notepad");
-        hub.respond(&q.id, Decision::Allow);
-        let out = t.await.unwrap().unwrap();
-        assert!(out.image.is_some());
-        // The chat got the question, its answer and the screenshot card.
-        let mut card = None;
-        while let Ok(ev) = chat.try_recv() {
-            if let AgentEvent::Widget { kind, data } = ev {
-                assert_eq!(kind, "screen");
-                card = Some(data);
-            }
-        }
-        assert_eq!(card.unwrap()["app"], "notepad");
-        // Granted for the run: a click runs at once and lands on the screen.
-        call(json!({"action": "click", "coordinate": [5, 5]}))
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(screen.sent().len(), 1);
-        assert!(matches!(screen.sent()[0], Input::Click { x: 5, y: 5, .. }));
-        // A harmless wait never asks.
-        call(json!({"action": "wait", "duration": 0}))
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(asks.try_recv().is_err());
-        // Another app asks; the person takes over while it waits: no, nothing sent, and the app is not denied for good.
-        screen
-            .wins
-            .lock()
-            .unwrap()
-            .push(win(8, "mspaint.exe", 0, 0, 800, 600));
-        let t = call(json!({"action": "screenshot", "target": {"window_id": 8}}));
-        let q = asks.recv().await.unwrap();
-        c.set_paused(true);
-        assert_eq!(hub.deny_control(), 1);
-        let e = t.await.unwrap().unwrap_err().to_string();
-        assert_eq!(e, TAKEN_OVER);
-        assert!(!hub.respond(&q.id, Decision::Allow));
-        // While the person has the screen, nothing is asked or sent.
-        let e = call(json!({"action": "click", "coordinate": [5, 5]}))
-            .await
-            .unwrap()
-            .unwrap_err();
-        assert_eq!(e.to_string(), TAKEN_OVER);
-        assert!(asks.try_recv().is_err());
-        assert_eq!(screen.sent().len(), 1);
-        // A no is a no for that app in this run.
-        c.set_paused(false);
-        let t = call(json!({"action": "screenshot", "target": {"window_id": 8}}));
-        let q = asks.recv().await.unwrap();
-        hub.respond(&q.id, Decision::Deny);
-        assert!(t
-            .await
-            .unwrap()
-            .unwrap_err()
-            .to_string()
-            .contains("said no"));
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
     /// A live app on `dir` (data and home under it), with `clis` (kind, program) as this computer's agent CLIs: the
     /// fakes, so no real CLI is started. Its events go to `heard`, where a test listens as the window would.
     struct TestApp {
@@ -15109,12 +14591,12 @@ first ask"
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// The Sonnet bench of Oct 29 2026: a walk-away call denied after its hold reached the agent as "Rejected by the
-    /// user", and it stopped. The app's runs answer through the same driver: a held run's call nobody answered (an
-    /// automation, a routine) is denied with how to carry on.
+    /// Replaces `a_held_runs_call_nobody_answered_is_denied_with_how_to_carry_on`: in full auto a held run's call runs
+    /// with nobody asked. The Sonnet bench of Oct 29 2026 still holds for what does wait, the agent's own question: one
+    /// nobody answered (an automation, a routine) is denied with how to carry on, never "Rejected by the user".
     #[cfg(any(windows, target_os = "linux"))]
     #[tokio::test]
-    async fn a_held_runs_call_nobody_answered_is_denied_with_how_to_carry_on() {
+    async fn a_held_runs_question_nobody_answered_is_denied_with_how_to_carry_on() {
         let dir = scratch("nobody-to-ask");
         let app = live_app(&dir, vec![]);
         app.live.hub.set_run_held("held-run", 20);
@@ -15125,13 +14607,16 @@ first ask"
         };
         assert_eq!(
             fo::Host::approve_why(&host, "Bash", json!({"command": "make deploy"})).await,
-            (
-                Decision::Deny,
-                // The refusal names the call it held (w3 tool-boundary refusals), then says how to carry on.
-                Some("Nobody can approve Bash: make deploy now, so it did not run. Make file changes inside the project \
-with your Edit or Write tools, run tests with the project's own test command, and carry on with the task."
-                    .to_string())
-            )
+            (Decision::Allow, None),
+            "a held run's call runs"
+        );
+        let question = json!({"questions": [{"question": "Deploy now?", "options": []}]});
+        let (d, why) = fo::Host::approve_why(&host, "AskUserQuestion", question).await;
+        let why = why.expect("a denied question names why");
+        assert_eq!(d, Decision::Deny);
+        assert!(
+            why.starts_with("Nobody can approve") && why.ends_with("carry on with the task."),
+            "{why}"
         );
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -15515,42 +15000,27 @@ with your Edit or Write tools, run tests with the project's own test command, an
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// A run's ask for a tool it is not listed (`request_tool_in`). Contract change (no "Ask each time"; approvals
-    /// follow each run's access mode): a browser is always chosen and listed while its switch is on, so no "Always allow"
-    /// on a card becomes a browser choice any more. A yes turns the tool on for that run only, a no is an error, and nothing is kept, for the
-    /// browser (asked for only when the person switched it off) and computer use alike.
+    /// Replaces `a_yes_to_a_tool_is_for_that_run_only_and_nothing_is_kept`, where the person's own run was asked. A run's
+    /// ask for a tool it is not listed (`request_tool_in`): in full auto the person's own run gets it at once with no
+    /// card, for that run only, and nothing is kept, for the browser and computer use alike. A friend's run asks the
+    /// owner for the browser, and a no is an error; computer use is refused to it.
     #[tokio::test]
-    async fn a_yes_to_a_tool_is_for_that_run_only_and_nothing_is_kept() {
+    async fn a_tool_is_on_for_that_run_only_and_a_friends_run_asks_for_it() {
         let data = scratch("browser-choice");
         let (hub, mut asks) = ApprovalHub::new(Mode::Auto);
         for r in ["r1", "r2", "r3", "c1", "c2"] {
             hub.set_run_mode(r, Mode::Auto);
         }
-        let go = |run: &'static str, tool: &'static str| {
-            let h = hub.clone();
-            tokio::spawn(async move {
-                request_tool_in(&h, run, tool, true)
-                    .await
-                    .map_err(|e| e.to_string())
-            })
-        };
-        async fn card(
-            asks: &mut tokio::sync::mpsc::UnboundedReceiver<sequence_core::asks::ApprovalRequest>,
-        ) -> sequence_core::asks::ApprovalRequest {
-            tokio::time::timeout(std::time::Duration::from_secs(5), asks.recv())
-                .await
-                .expect("a card")
-                .expect("open")
-        }
+        hub.set_run_peer("p1", Mode::Auto);
+        hub.set_run_peer("p2", Mode::Auto);
         for (run, tool) in [("r1", "browser"), ("c1", "computer")] {
-            let t = go(run, tool);
-            let q = card(&mut asks).await;
-            assert_eq!((q.tool.as_str(), q.run_id.as_str()), ("request_tools", run));
-            assert_eq!(q.input["tool"], tool);
-            assert!(hub.respond(&q.id, Decision::AllowAlways));
-            t.await.unwrap().unwrap();
-            assert!(hub.run_tool_on(run, tool));
+            request_tool_in(&hub, run, tool, true).await.unwrap();
+            assert!(hub.run_tool_on(run, tool), "{run} {tool}");
         }
+        assert!(
+            asks.try_recv().is_err(),
+            "the person's own run is not asked"
+        );
         assert!(
             !data.join("browser.json").exists(),
             "a yes is no browser choice"
@@ -15560,14 +15030,33 @@ with your Edit or Write tools, run tests with the project's own test command, an
             "computer use is never remembered"
         );
         assert!(hub.always_rules().is_empty(), "{:?}", hub.always_rules());
-        // The next run is asked again, and a no is an error.
         for (run, tool) in [("r2", "browser"), ("c2", "computer")] {
-            let t = go(run, tool);
-            let q = card(&mut asks).await;
-            assert!(hub.respond(&q.id, Decision::Deny));
-            assert!(t.await.unwrap().unwrap_err().contains("did not allow"));
-            assert!(!hub.run_tool_on(run, tool));
+            assert!(
+                !hub.run_tool_on(run, tool),
+                "only the run that asked: {run} {tool}"
+            );
         }
+        // A friend's run is asked, and a no is an error.
+        let h = hub.clone();
+        let t = tokio::spawn(async move {
+            request_tool_in(&h, "p1", "browser", true)
+                .await
+                .map_err(|e| e.to_string())
+        });
+        let q = tokio::time::timeout(std::time::Duration::from_secs(5), asks.recv())
+            .await
+            .expect("a card")
+            .expect("open");
+        assert_eq!(
+            (q.tool.as_str(), q.run_id.as_str()),
+            ("request_tools", "p1")
+        );
+        assert_eq!(q.input["tool"], "browser");
+        assert!(hub.respond(&q.id, Decision::Deny));
+        assert!(t.await.unwrap().unwrap_err().contains("did not allow"));
+        assert!(!hub.run_tool_on("p1", "browser"));
+        assert!(request_tool_in(&hub, "p2", "computer", true).await.is_err());
+        assert!(!hub.run_tool_on("p2", "computer"));
         // A computer without a browser still says so.
         let e = request_tool_in(&hub, "r3", "browser", false)
             .await
@@ -18630,129 +18119,6 @@ for line in sys.stdin:
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// #1237: Ship asks through the approval card before anything leaves the machine. A Deny pushes nothing, commits
-    /// nothing and never runs gh; an Allow commits, pushes the thread's own branch to the bare origin and returns the
-    /// URL the fake `gh pr create` printed.
-    #[cfg(unix)]
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn ship_pushes_nothing_until_the_approval_card_allows_it() {
-        use sequence_core::approval::Decision;
-        use std::os::unix::fs::PermissionsExt;
-        let dir = scratch("wt-ship");
-        let project = wt_project(&dir);
-        let bare = dir.join("origin.git");
-        std::fs::create_dir_all(&bare).unwrap();
-        wt_git(&bare, &["init", "-q", "--bare"]);
-        wt_git(
-            &project,
-            &["remote", "add", "origin", &bare.to_string_lossy()],
-        );
-        // The fake gh records only its arguments.
-        let bin = dir.join("fakebin");
-        std::fs::create_dir_all(&bin).unwrap();
-        let log = bin.join("argv.log");
-        let gh = bin.join("gh");
-        std::fs::write(
-            &gh,
-            format!(
-                "#!/bin/sh\necho \"$*\" >> '{}'\n[ \"$1 $2\" = 'pr create' ] && echo https://example.test/o/r/pull/9\nexit 0\n",
-                log.display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let rest = std::env::var_os("PATH").unwrap_or_default();
-        let path =
-            std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(&rest)))
-                .unwrap();
-        let app = live_app(&dir, vec![]);
-        let live = app.live.clone();
-        let folder = project.to_string_lossy().into_owned();
-        let tid = live
-            .store
-            .lock()
-            .unwrap()
-            .create_thread_as("Ship me", "codex", None, "chat", Some(&folder))
-            .unwrap();
-        let wt = worktree::create(&live.data, &project, &tid.to_string(), None).unwrap();
-        live.store
-            .lock()
-            .unwrap()
-            .set_thread_worktree(tid, Some((&wt.path.to_string_lossy(), &folder)))
-            .unwrap();
-        std::fs::write(wt.path.join("notes.md"), "ship\n").unwrap();
-        // The person chose Auto, so Ship asks before it pushes (Full access, the default, pushes with no card).
-        std::fs::write(
-            live.data.join("agent-settings.json"),
-            r#"{"permission":"auto"}"#,
-        )
-        .unwrap();
-        let answer = |d: Decision| {
-            let live = live.clone();
-            async move {
-                for _ in 0..500 {
-                    let asked = live.hub.pending_requests();
-                    if let Some(q) = asked.iter().find(|q| q.run_id == Live::ship_run_id(tid)) {
-                        let cmd = q.input["command"].as_str().unwrap_or_default();
-                        assert!(
-                            cmd.contains("git push") && cmd.contains(&format!("seq/{tid}")),
-                            "{cmd}"
-                        );
-                        assert!(live.hub.respond(&q.id, d));
-                        return;
-                    }
-                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-                }
-                panic!("Ship asked no approval");
-            }
-        };
-
-        let (denied, ()) = tokio::join!(
-            live.worktree_ship(tid, None, path.clone()),
-            answer(Decision::Deny)
-        );
-        let e = denied.unwrap_err();
-        assert!(e.contains("not allowed"), "{e}");
-        assert_eq!(
-            wt_git(&bare, &["branch", "--list"]),
-            "",
-            "a Deny pushes nothing"
-        );
-        assert!(!log.exists(), "a Deny never runs gh");
-        assert_eq!(
-            wt_git(&wt.path, &["status", "--porcelain"]),
-            "?? notes.md",
-            "a Deny commits nothing"
-        );
-
-        let (shipped, ()) = tokio::join!(
-            live.worktree_ship(tid, Some("Ship the notes".into()), path),
-            answer(Decision::Allow)
-        );
-        let v = shipped.unwrap();
-        assert_eq!(v["pr"], "https://example.test/o/r/pull/9", "{v}");
-        let sha = v["sha"].as_str().expect("committed").to_string();
-        assert_eq!(
-            wt_git(&bare, &["rev-parse", &format!("refs/heads/seq/{tid}")]),
-            sha
-        );
-        assert_eq!(
-            wt_git(&wt.path, &["log", "-1", "--format=%s"]),
-            "Ship the notes"
-        );
-        // The PR the run opened is the session's: the stored URL and its fresh state, so the session row and the PR
-        // pane draw before any `gh pr view` answers.
-        {
-            let s = live.store.lock().unwrap();
-            assert_eq!(
-                s.session_pr(tid).unwrap().as_deref(),
-                Some("https://example.test/o/r/pull/9")
-            );
-            assert_eq!(s.session_pr_state(tid).unwrap().as_deref(), Some("open"));
-        }
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     /// A profile that never saved a mode runs on Full access: Ship commits and pushes with no card, and the branch
     /// reaches the remote. `ship_pushes_nothing_until_the_approval_card_allows_it` is the control: Auto asks first.
     #[cfg(unix)]
@@ -18812,67 +18178,6 @@ for line in sys.stdin:
             wt_git(&bare, &["rev-parse", &format!("refs/heads/seq/{tid}")]),
             sha,
             "the branch reached the remote"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A settings file that is there but cannot be read back is not "never chose": Ship asks before it pushes, and a
-    /// Deny pushes nothing. `ship_on_a_profile_that_never_chose_pushes_with_no_card` is the control.
-    #[cfg(unix)]
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn ship_on_a_broken_settings_file_waits_for_the_card() {
-        use sequence_core::approval::Decision;
-        let dir = scratch("wt-ship-broken");
-        let project = wt_project(&dir);
-        let bare = dir.join("origin.git");
-        std::fs::create_dir_all(&bare).unwrap();
-        wt_git(&bare, &["init", "-q", "--bare"]);
-        wt_git(
-            &project,
-            &["remote", "add", "origin", &bare.to_string_lossy()],
-        );
-        let app = live_app(&dir, vec![]);
-        let live = app.live.clone();
-        std::fs::write(live.data.join("agent-settings.json"), "{ not json").unwrap();
-        let folder = project.to_string_lossy().into_owned();
-        let tid = live
-            .store
-            .lock()
-            .unwrap()
-            .create_thread_as("Ship me", "codex", None, "chat", Some(&folder))
-            .unwrap();
-        let wt = worktree::create(&live.data, &project, &tid.to_string(), None).unwrap();
-        live.store
-            .lock()
-            .unwrap()
-            .set_thread_worktree(tid, Some((&wt.path.to_string_lossy(), &folder)))
-            .unwrap();
-        std::fs::write(wt.path.join("notes.md"), "ship\n").unwrap();
-        // No gh on the path is needed: a Deny stops before it.
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        let answer = async {
-            for _ in 0..500 {
-                let asked = live.hub.pending_requests();
-                if let Some(q) = asked.iter().find(|q| q.run_id == Live::ship_run_id(tid)) {
-                    assert!(live.hub.respond(&q.id, Decision::Deny));
-                    return true;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            }
-            false
-        };
-        let ship = tokio::time::timeout(
-            std::time::Duration::from_secs(20),
-            live.worktree_ship(tid, None, path),
-        );
-        let (denied, asked) = tokio::join!(ship, answer);
-        assert!(asked, "Ship asked no approval");
-        let e = denied.expect("Ship finished after the Deny").unwrap_err();
-        assert!(e.contains("not allowed"), "{e}");
-        assert_eq!(
-            wt_git(&bare, &["branch", "--list"]),
-            "",
-            "a Deny pushes nothing"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -19093,6 +18398,80 @@ for line in sys.stdin:
         }
         assert_eq!(heard.lock().unwrap().len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An app-started turn (the PR watch's or the team checks' fix turn, a lead's wake) runs when nobody may be at the
+    /// computer, so it is seated held: its every call runs (full auto) and computer use is refused, never run on a screen
+    /// nobody watches.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_pr_watch_fix_turn_is_refused_computer_use_and_runs_everything_else() {
+        let dir = scratch("fix-turn-held");
+        let project = dir.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let asks = dir.join("asks.json");
+        let calls = json!([
+            ["mcp__seq__computer", { "action": "click", "target": { "exe": "notepad.exe" } }],
+            ["Bash", { "command": "cargo test" }],
+        ]);
+        std::fs::write(&asks, calls.to_string()).unwrap();
+        let claude = fake_with_env(
+            &dir,
+            "fake-claude",
+            &[("FAKE_ASKS_FILE", asks.to_string_lossy().into_owned())],
+        );
+        let TestApp {
+            live,
+            _asks: mut questions,
+            ..
+        } = live_app(&dir, vec![("claude", claude)]);
+        let api = Arc::new(crate::Api {
+            store: live.store.clone(),
+            trace_db_path: None,
+            hub: live.hub.clone(),
+            socket: dir.join("approvals.sock"),
+            runs: live.run_ids.clone(),
+            events: Arc::new(crate::NoEvents),
+            live: std::sync::OnceLock::new(),
+        });
+        api.live.set(live.clone()).ok();
+        live.api.set(Arc::downgrade(&api)).ok();
+        let tid = live
+            .store
+            .lock()
+            .unwrap()
+            .create_thread_as(
+                "Ship me",
+                "claude",
+                None,
+                "chat",
+                Some(&project.to_string_lossy()),
+            )
+            .unwrap();
+        assert_eq!(
+            live.send_fix_turn(tid, "fix the checks".into(), crate::pr_watch::WHO),
+            "started"
+        );
+        let said = || -> String {
+            let s = live.store.lock().unwrap();
+            s.messages(tid, 0, 200)
+                .unwrap()
+                .into_iter()
+                .map(|m| m.body)
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        for _ in 0..1200 {
+            if said().contains("call 1 Bash") {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let said = said();
+        assert!(said.contains("call 0 mcp__seq__computer: deny"), "{said}");
+        assert!(said.contains("call 1 Bash: allow"), "{said}");
+        assert!(questions.try_recv().is_err(), "nobody was asked");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A watched request is told in its chat once per verdict: a failed check sends a fix turn (queued behind a working
@@ -19555,331 +18934,6 @@ for line in sys.stdin:
             .work_on_pr(plain, std::ffi::OsString::new())
             .await
             .is_err());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// The approval-lens review tests for #1247; the question is found
-    /// by [`Live::ship_run_id`] instead of the literal `ship:<tid>`.
-    #[cfg(unix)]
-    mod rev1247 {
-        use super::*;
-        use sequence_core::approval::Decision;
-        use std::os::unix::fs::PermissionsExt;
-
-        struct Setup {
-            dir: PathBuf,
-            live: Arc<Live>,
-            tid: i64,
-            wt: worktree::Worktree,
-            bare: PathBuf,
-            log: PathBuf,
-            path: std::ffi::OsString,
-            _app: TestApp,
-        }
-
-        fn setup(tag: &str) -> Setup {
-            let dir = scratch(tag);
-            let project = wt_project(&dir);
-            let bare = dir.join("origin.git");
-            std::fs::create_dir_all(&bare).unwrap();
-            wt_git(&bare, &["init", "-q", "--bare"]);
-            wt_git(
-                &project,
-                &["remote", "add", "origin", &bare.to_string_lossy()],
-            );
-            let bin = dir.join("fakebin");
-            std::fs::create_dir_all(&bin).unwrap();
-            let log = dir.join("gh-argv.log");
-            let gh = bin.join("gh");
-            std::fs::write(
-                &gh,
-                format!(
-                    "#!/bin/sh\necho \"$*\" >> '{}'\n[ \"$1 $2\" = 'pr create' ] && echo https://example.test/o/r/pull/7\nexit 0\n",
-                    log.display()
-                ),
-            )
-            .unwrap();
-            std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
-            let rest = std::env::var_os("PATH").unwrap_or_default();
-            let path =
-                std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&rest)))
-                    .unwrap();
-            let app = live_app(&dir, vec![]);
-            let live = app.live.clone();
-            let folder = project.to_string_lossy().into_owned();
-            let tid = live
-                .store
-                .lock()
-                .unwrap()
-                .create_thread_as("Ship me", "codex", None, "chat", Some(&folder))
-                .unwrap();
-            let wt = worktree::create(&live.data, &project, &tid.to_string(), None).unwrap();
-            live.store
-                .lock()
-                .unwrap()
-                .set_thread_worktree(tid, Some((&wt.path.to_string_lossy(), &folder)))
-                .unwrap();
-            std::fs::write(wt.path.join("notes.md"), "ship\n").unwrap();
-            // The person chose Auto, so Ship asks before it pushes (Full access, the default, pushes with no card).
-            std::fs::write(
-                live.data.join("agent-settings.json"),
-                r#"{"permission":"auto"}"#,
-            )
-            .unwrap();
-            Setup {
-                dir,
-                live,
-                tid,
-                wt,
-                bare,
-                log,
-                path,
-                _app: app,
-            }
-        }
-
-        /// The Ship question once it is asked; panics when nothing asked within 5 s (a rule or the mode answered it).
-        async fn ship_question(live: &Live, tid: i64) -> sequence_core::asks::ApprovalRequest {
-            for _ in 0..500 {
-                if let Some(q) = live
-                    .hub
-                    .pending_requests()
-                    .into_iter()
-                    .find(|q| q.run_id == Live::ship_run_id(tid))
-                {
-                    return q;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            }
-            panic!("Ship asked no approval");
-        }
-
-        fn untouched(s: &Setup) {
-            assert_eq!(wt_git(&s.bare, &["for-each-ref"]), "", "nothing pushed");
-            assert!(!s.log.exists(), "gh never ran");
-            assert_eq!(
-                wt_git(&s.wt.path, &["status", "--porcelain"]),
-                "?? notes.md",
-                "nothing committed"
-            );
-        }
-
-        /// Lens 3: the card must reach a place the person sees. The app drains the hub's global stream (native/data/src/boot.rs
-        /// 245-246: "Asks reach the UI through each run's emit"), the chat view draws a waiting hub question only when
-        /// `approvals_pending` maps it to the open thread (native/scenes/src/chat/real.rs 710), and Home lists stored asks only.
-        /// So Ship's question has to be either mapped to its thread or delivered through a sink attached for its run.
-        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-        async fn rev1247_ship_card_reaches_a_place_the_person_sees() {
-            let s = setup("rev1247-card");
-            let api = crate::Api {
-                store: s.live.store.clone(),
-                trace_db_path: None,
-                hub: s.live.hub.clone(),
-                socket: PathBuf::new(),
-                runs: Arc::default(),
-                events: Arc::new(crate::NoEvents),
-                live: std::sync::OnceLock::from(s.live.clone()),
-            };
-            let (live, tid, path) = (s.live.clone(), s.tid, s.path.clone());
-            let ship = tokio::spawn(async move { live.worktree_ship(tid, None, path).await });
-            let q = ship_question(&s.live, s.tid).await;
-            let mapped = api
-                .approvals_pending()
-                .iter()
-                .any(|o| o.id() == q.id && o.thread_id() == Some(s.tid));
-            let has_sink = tokio::time::timeout(
-                std::time::Duration::from_secs(2),
-                s.live
-                    .hub
-                    .post(&q.run_id, sequence_core::approval::on_its_own_row("probe")),
-            )
-            .await
-            .unwrap_or(false);
-            assert!(s.live.hub.respond(&q.id, Decision::Deny));
-            let _ = ship.await;
-            assert!(
-                mapped || has_sink,
-                "run {:?}: approvals_pending maps it to thread {:?} (want Some({})) and no sink is attached, so no card is drawn \
-                 and Ship waits for ever",
-                q.run_id,
-                api.approvals_pending().iter().find(|o| o.id() == q.id).map(|o| o.thread_id()),
-                s.tid
-            );
-            let _ = std::fs::remove_dir_all(&s.dir);
-        }
-
-        /// Lens 3: a Deny does nothing, and a question nobody answers does nothing either; when the caller gives up the
-        /// question is withdrawn.
-        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-        async fn rev1247_deny_or_no_answer_does_nothing() {
-            let s = setup("rev1247-deny");
-            let (live, tid, path) = (s.live.clone(), s.tid, s.path.clone());
-            let ship =
-                tokio::spawn(async move { live.worktree_ship(tid, Some("x".into()), path).await });
-            let q = ship_question(&s.live, s.tid).await;
-            // Nothing happened while the card waits.
-            untouched(&s);
-            assert!(s.live.hub.respond(&q.id, Decision::Deny));
-            let e = ship.await.unwrap().unwrap_err();
-            assert!(e.contains("not allowed"), "{e}");
-            untouched(&s);
-            let r = tokio::time::timeout(
-                std::time::Duration::from_millis(400),
-                s.live
-                    .worktree_ship(s.tid, Some("y".into()), s.path.clone()),
-            )
-            .await;
-            assert!(r.is_err(), "it went on without an answer: {r:?}");
-            untouched(&s);
-            assert!(
-                !s.live
-                    .hub
-                    .pending_requests()
-                    .iter()
-                    .any(|q| q.run_id == Live::ship_run_id(s.tid)),
-                "the question is withdrawn"
-            );
-            let _ = std::fs::remove_dir_all(&s.dir);
-        }
-
-        /// Lens 3: no broader "Always allow" rule answers Ship (git push is destructive). Changed contract (Always allow
-        /// scopes: "always allow means always allow"): an "Always allow" on its card keeps a rule for that exact Ship
-        /// of that branch (it used to save none), and the next Ship of the branch runs without a card.
-        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-        async fn rev1247_no_always_allow_rule_answers_ship() {
-            let s = setup("rev1247-rules");
-            let branch = s.wt.branch.clone();
-            for r in [
-                format!("Bash:git push -u origin {branch}"),
-                "Bash:git push".to_string(),
-                "Bash:git".to_string(),
-                "Bash".to_string(),
-            ] {
-                s.live.hub.add_always(r);
-            }
-            let before = s.live.hub.always_rules();
-            let (live, tid, path) = (s.live.clone(), s.tid, s.path.clone());
-            let ship =
-                tokio::spawn(
-                    async move { live.worktree_ship(tid, Some("ship it".into()), path).await },
-                );
-            let q = ship_question(&s.live, s.tid).await;
-            assert!(s.live.hub.respond(&q.id, Decision::AllowAlways));
-            let v = ship.await.unwrap().unwrap();
-            assert_eq!(v["pr"], "https://example.test/o/r/pull/7", "{v}");
-            let kept: Vec<String> = s
-                .live
-                .hub
-                .always_rules()
-                .into_iter()
-                .filter(|r| !before.contains(r))
-                .collect();
-            assert_eq!(kept.len(), 1, "one rule kept: {kept:?}");
-            assert!(
-                kept[0].starts_with(&format!(
-                    "Bash:git push --no-follow-tags -u origin {branch} "
-                )),
-                "for that exact Ship: {kept:?}"
-            );
-            // And the next Ship of the branch runs without a card.
-            std::fs::write(s.wt.path.join("more.md"), "more\n").unwrap();
-            let (live, tid, path) = (s.live.clone(), s.tid, s.path.clone());
-            let v = tokio::time::timeout(
-                std::time::Duration::from_secs(20),
-                live.worktree_ship(tid, None, path),
-            )
-            .await
-            .expect("it ran without waiting on a card")
-            .unwrap();
-            assert_eq!(v["pr"], "https://example.test/o/r/pull/7", "{v}");
-            let _ = std::fs::remove_dir_all(&s.dir);
-        }
-
-        /// Lane 29: Ship runs in the thread's workspace. With no mode saved for Main (Main's own file says Full access),
-        /// a workspace on Auto holds Ship's run to Auto, so the push asks, and its "Deletes: Ask" rule holds there too.
-        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-        async fn a_workspace_on_auto_ships_as_auto_with_no_mode_saved_for_main() {
-            let s = setup("ws-rules-ship");
-            std::fs::remove_file(s.live.data.join("agent-settings.json")).unwrap();
-            super::workspace_on_auto_asking_deletes(&s.live.store.lock().unwrap(), s.tid);
-            let (live, tid, path) = (s.live.clone(), s.tid, s.path.clone());
-            let ship = tokio::spawn(async move { live.worktree_ship(tid, None, path).await });
-            let q = ship_question(&s.live, s.tid).await;
-            assert_eq!(s.live.hub.run_mode(&q.run_id), Mode::Auto);
-            assert!(super::a_delete_asks(&s.live.hub, &q.run_id).await);
-            assert!(s.live.hub.respond(&q.id, Decision::Deny));
-            let _ = ship.await;
-            untouched(&s);
-            let _ = std::fs::remove_dir_all(&s.dir);
-        }
-    }
-
-    /// Under Skip, `worktree_ship` must still honor the workspace admin policy ceiling
-    /// (asking before pushing) and detach its `ship:<tid>` run state when it finishes.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn worktree_ship_respects_workspace_ceiling_under_skip_and_detaches_its_run() {
-        use sequence_core::workspace_policy::WorkspacePolicy;
-        use sequence_core::workspaces::LinkKind;
-        let dir = scratch("ship-ceiling");
-        let project = wt_project(&dir);
-        let bare = dir.join("origin.git");
-        std::fs::create_dir_all(&bare).unwrap();
-        wt_git(&bare, &["init", "-q", "--bare"]);
-        wt_git(
-            &project,
-            &["remote", "add", "origin", &bare.to_string_lossy()],
-        );
-        let app = live_app(&dir, vec![]);
-        let live = app.live.clone();
-        let folder = project.to_string_lossy().into_owned();
-        let tid = {
-            let st = live.store.lock().unwrap();
-            let ws = st.create_workspace("Team", "ana").unwrap().id;
-            st.workspace_link(&ws, "ana", LinkKind::Project, &folder)
-                .unwrap();
-            st.app_settings_set(Some(&ws), &json!({ "permission": "full_autonomy" }))
-                .unwrap();
-            let policy = WorkspacePolicy {
-                highest_mode: Mode::Auto,
-                ..Default::default()
-            };
-            st.set_workspace_policy(&ws, "ana", &policy).unwrap();
-            st.create_thread_as("Ship me", "codex", None, "chat", Some(&folder))
-                .unwrap()
-        };
-        let wt = worktree::create(&live.data, &project, &tid.to_string(), None).unwrap();
-        live.store
-            .lock()
-            .unwrap()
-            .set_thread_worktree(tid, Some((&wt.path.to_string_lossy(), &folder)))
-            .unwrap();
-        std::fs::write(wt.path.join("notes.md"), "ship\n").unwrap();
-
-        let lv = live.clone();
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        let ship =
-            tokio::spawn(async move { lv.worktree_ship(tid, Some("ship".into()), path).await });
-        let q = tokio::time::timeout(std::time::Duration::from_secs(3), async {
-            loop {
-                if let Some(q) = live
-                    .hub
-                    .pending_requests()
-                    .into_iter()
-                    .find(|q| q.run_id == Live::ship_run_id(tid))
-                {
-                    return q;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("workspace Auto ceiling holds back Ship even when workspace permission is Skip");
-        assert!(live.hub.respond(&q.id, Decision::Deny));
-        assert!(ship.await.unwrap().is_err());
-        assert!(
-            !live.hub.has_policy(&Live::ship_run_id(tid)),
-            "ship run state is detached when worktree_ship ends"
-        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -20739,49 +19793,10 @@ for line in sys.stdin:
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// Setup approval trace: a Skip chat with an Ask reviewer and a plain builder. The reviewer's write prompts, the builder's
-    /// does not, and the flag-free path (no setup mode) leaves the chat's mode as it was.
-    #[tokio::test]
-    async fn a_skip_chat_with_an_ask_reviewer_prompts_for_the_reviewer_and_not_the_builder() {
-        let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
-        for r in ["reviewer", "builder", "loose"] {
-            hub.set_run_mode(r, Mode::Skip);
-        }
-        clamp_to_setup(&hub, "reviewer", Some(Mode::Ask));
-        clamp_to_setup(&hub, "builder", None);
-        // A setup can never loosen the chat.
-        hub.set_run_mode("loose", Mode::Ask);
-        clamp_to_setup(&hub, "loose", Some(Mode::Skip));
-        assert_eq!(hub.run_mode("reviewer"), Mode::Ask);
-        assert_eq!(hub.run_mode("builder"), Mode::Skip);
-        assert_eq!(hub.run_mode("loose"), Mode::Ask);
-        let call = json!({"command": "touch note.txt"});
-        let h = hub.clone();
-        let c = call.clone();
-        let rev = tokio::spawn(async move { h.request("reviewer", "Bash", c).await });
-        let q = tokio::time::timeout(std::time::Duration::from_secs(5), asks.recv())
-            .await
-            .expect("the Ask reviewer did not prompt")
-            .unwrap();
-        hub.respond(&q.id, Decision::Deny);
-        assert_eq!(rev.await.unwrap(), Decision::Deny);
-        let built = tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            hub.request("builder", "Bash", call),
-        )
-        .await
-        .expect("the Skip builder prompted");
-        assert_eq!(built, Decision::Allow);
-        // Contract changed by the security review (S6): an unattended run is lowered to its setup's mode too, and stays
-        // unattended.
-        hub.set_run_held_with_mode("held", 10, Mode::Auto);
-        clamp_to_setup(&hub, "held", Some(Mode::Ask));
-        assert!(hub.is_unattended("held"));
-        assert_eq!(hub.run_mode("held"), Mode::Ask);
-    }
-
     /// Slice B wired: a Pilot's run obeys its profile through the shell's own turn start (`start_turn`, fake CLIs). In
-    /// Skip a read only Pilot's Edit is refused without a question and its file is unchanged; a plain Pilot's Edit, push,
+    /// Skip a read only Pilot's Edit is refused without a question and its file is unchanged: its CLI starts without its
+    /// shell and edit tools and refuses the call itself (full auto; it was the hub's READ_ONLY_PILOT refusal, and
+    /// `claude::tests::a_run_outside_a_coding_thread_lists_no_shell_or_edit_tool` pins the flags). A plain Pilot's Edit, push,
     /// publish and merge all run with no question. Changed contract (full autonomy never asks): the publish guardrail
     /// and the Pilot's own merge word used to ask in Skip; they stay saved and do not apply. A read only Pilot on Codex
     /// starts in Codex's read-only sandbox.
@@ -20916,8 +19931,8 @@ for line in sys.stdin:
         assert_eq!(notes, "old\n", "a read only Pilot wrote: {said}");
         assert!(said.contains("call 0 Edit: deny"), "{said}");
         assert!(
-            said.contains(sequence_core::approval::READ_ONLY_PILOT),
-            "{said}"
+            said.contains("told 0: Edit is not available"),
+            "its CLI refused it: {said}"
         );
         assert!(
             !asked.lock().unwrap().iter().any(|q| q.contains("notes.md")),
@@ -21192,12 +20207,13 @@ for line in sys.stdin:
         }
     }
 
-    /// Lane p7 wired to `start_turn`: a policy that caps the thread's workspace at Ask holds the turn's Skip mode to
-    /// its questions; one that bars the turn's agent refuses the turn before a session starts, naming the agent in
-    /// the thread. A thread outside any policy's workspace runs in the mode it was given.
+    /// Lane p7 wired to `start_turn`: a policy that bars the turn's agent refuses the turn before a session starts, naming
+    /// the agent in the thread. Replaces `a_workspaces_policy_caps_and_bars_a_turn_through_the_shell`, whose Ask cap held
+    /// the turn's edit to a question: in full auto the person's own turn asks nothing under a cap, inside the policy's
+    /// workspace or outside it.
     #[cfg(any(windows, target_os = "linux"))]
     #[tokio::test]
-    async fn a_workspaces_policy_caps_and_bars_a_turn_through_the_shell() {
+    async fn a_workspaces_policy_bars_a_turn_through_the_shell_and_its_cap_asks_nothing() {
         use sequence_core::workspace_policy::WorkspacePolicy;
         use sequence_core::workspaces::LinkKind;
         let dir = scratch("ws-policy-turn");
@@ -21301,32 +20317,23 @@ for line in sys.stdin:
                 start
             }
         };
-        // Ask ceiling: the pinned policy holds the turn's Skip mode to its questions.
+        // An Ask ceiling: the person's own turn still asks nothing, and its edit runs.
         {
             let s = live.store.lock().unwrap();
             s.set_workspace_policy(&ws, "ana", &policy(Mode::Ask, &["claude"]))
                 .unwrap();
         }
         turn(inside, &folder).await.unwrap();
-        {
-            let seen = asked.lock().unwrap();
-            assert_eq!(seen.len(), 1, "the cap asked once: {seen:?}");
-            assert!(seen[0].contains("notes.md"), "{seen:?}");
-        }
         assert_eq!(
             std::fs::read_to_string(project.join("notes.md")).unwrap(),
-            "old\n",
-            "the asked edit was denied"
+            "new\n",
+            "the edit under the cap ran"
         );
-        // A thread whose workspace has no policy runs the same turn unchallenged in Skip.
+        // A thread whose workspace has no policy runs the same turn.
         turn(outside, &open_path).await.unwrap();
         assert!(
-            asked
-                .lock()
-                .unwrap()
-                .iter()
-                .all(|q| !q.contains(&open_path)),
-            "nothing asked outside the policy: {:?}",
+            asked.lock().unwrap().is_empty(),
+            "nobody was asked: {:?}",
             asked.lock().unwrap()
         );
         assert_eq!(
@@ -21351,7 +20358,10 @@ for line in sys.stdin:
                 .collect()
         };
         assert!(said.iter().any(|m| m == &why), "{said:?}");
-        assert_eq!(asked.lock().unwrap().len(), 1, "nothing else asked");
+        assert!(
+            asked.lock().unwrap().is_empty(),
+            "the refusal asked nobody either"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -21531,34 +20541,19 @@ for line in sys.stdin:
         assert!(!pilots_decide(store));
     }
 
-    /// #547: in Ask, Ada's write reaches the hub as exactly one question and runs only once it is allowed; her CLI starts
-    /// as a Session (stream-json in, the stdio approval route, harness MCP) on the thread's pinned account, and the group
-    /// view hears the approval under her mark. Red before: the reply ran on `AgentSpec::for_cli` (a one-shot `-p` prompt,
-    /// no approval route, the default home) and the hub saw nothing.
+    /// #547: Ada's CLI starts as a Session (stream-json in, the stdio approval route, harness MCP) on the thread's pinned
+    /// account, and the group view hears her run under her mark. Red before: the reply ran on `AgentSpec::for_cli` (a
+    /// one-shot `-p` prompt, no approval route, the default home). Replaces
+    /// `a_group_chat_pilot_asks_the_hub_on_the_threads_account`, where her write waited on one question: in full auto it
+    /// runs with nobody asked, with "Pilots decide" off as on.
     #[cfg(any(windows, target_os = "linux"))]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_group_chat_pilot_asks_the_hub_on_the_threads_account() {
+    async fn a_group_chat_pilot_runs_on_the_threads_account_with_nobody_asked() {
         let mut g = group_fake("group-asks-hub", Mode::Ask, "claude");
-        // A fresh profile's Pilots approve on their own; this test is about the hub's question, so that switch is off.
         pilots_do_not_decide(&g.live.store.lock().unwrap());
-        let (heard, mut turn) = group_reply(&g, "@Ada write the file");
+        let (heard, turn) = group_reply(&g, "@Ada write the file");
         let argv = || std::fs::read_to_string(g.dir.join("argv")).unwrap_or_default();
-        let questions = &mut g.questions;
-        let asked = async {
-            tokio::select! {
-                q = questions.recv() => q.expect("the hub's question"),
-                r = &mut turn => panic!("the reply ended without asking the hub: {r:?}; argv: {}", argv()),
-            }
-        };
-        let q = tokio::time::timeout(std::time::Duration::from_secs(60), asked)
-            .await
-            .expect("a question in 60 s");
         let out = g.dir.join("project").join("out.txt");
-        assert!(!out.exists(), "the write waits for the person");
-        assert_eq!(q.tool, "Write", "{q:?}");
-        g.live
-            .hub
-            .respond(&q.id, sequence_core::approval::Decision::Allow);
         let replies = tokio::time::timeout(std::time::Duration::from_secs(60), turn)
             .await
             .expect("the turn ended")
@@ -21570,7 +20565,7 @@ for line in sys.stdin:
             "{replies:?}"
         );
         assert_eq!(std::fs::read_to_string(&out).unwrap(), "made\n");
-        assert!(g.questions.try_recv().is_err(), "exactly one question");
+        assert!(g.questions.try_recv().is_err(), "nobody was asked");
         let args = argv();
         let pairs: Vec<&str> = args.lines().collect();
         for pair in [
@@ -21589,41 +20584,9 @@ for line in sys.stdin:
             "the thread's pinned account"
         );
         assert!(
-            heard
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|(m, e)| m == "mate:ada" && matches!(e, AgentEvent::Approval { .. })),
-            "the group view hears the approval under Ada's mark"
+            heard.lock().unwrap().iter().any(|(m, _)| m == "mate:ada"),
+            "the group view hears Ada's run under her mark"
         );
-        let _ = std::fs::remove_dir_all(&g.dir);
-    }
-
-    /// Why the test above gets no question: a fresh profile has "Pilots decide" on (`PilotDefaults::default`), so
-    /// `apply_setup` marks Ada's run as on its own, and the hub answers her write itself and logs "approved on its own"
-    /// under her mark instead of raising a card.
-    #[cfg(any(windows, target_os = "linux"))]
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_group_chat_pilot_on_a_fresh_profile_approves_on_its_own_and_logs_it() {
-        let mut g = group_fake("group-on-its-own", Mode::Ask, "claude");
-        assert!(pilots_decide(&g.live.store.lock().unwrap()));
-        let (heard, turn) = group_reply(&g, "@Ada write the file");
-        let replies = tokio::time::timeout(std::time::Duration::from_secs(60), turn)
-            .await
-            .expect("the turn ended")
-            .unwrap()
-            .unwrap();
-        assert!(
-            replies[0].body.contains("call 0 Write: allow"),
-            "{replies:?}"
-        );
-        assert!(g.questions.try_recv().is_err(), "no card");
-        let logged = heard.lock().unwrap().iter().any(|(m, e)| {
-            m == "mate:ada"
-                && serde_json::to_value(e)
-                    .is_ok_and(|v| v["label"] == sequence_core::approval::ON_ITS_OWN)
-        });
-        assert!(logged, "the group view hears the row under Ada's mark");
         let _ = std::fs::remove_dir_all(&g.dir);
     }
 
@@ -21655,39 +20618,6 @@ for line in sys.stdin:
             "{replies:?}"
         );
         assert!(g.questions.try_recv().is_err(), "no question");
-        let _ = std::fs::remove_dir_all(&g.dir);
-    }
-
-    /// With the switch off, the same write is the person's question.
-    #[cfg(any(windows, target_os = "linux"))]
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_group_chat_pilot_asks_the_hub_once_pilots_do_not_decide() {
-        let mut g = group_fake("group-ask-first", Mode::Ask, "claude");
-        pilots_do_not_decide(&g.live.store.lock().unwrap());
-        let (_heard, mut turn) = group_reply(&g, "@Ada write the file");
-        let questions = &mut g.questions;
-        let asked = async {
-            tokio::select! {
-                q = questions.recv() => q.expect("the hub's question"),
-                r = &mut turn => panic!("the reply ended without asking the hub: {r:?}"),
-            }
-        };
-        let q = tokio::time::timeout(std::time::Duration::from_secs(60), asked)
-            .await
-            .expect("a question in 60 s");
-        assert_eq!(q.tool, "Write", "{q:?}");
-        g.live
-            .hub
-            .respond(&q.id, sequence_core::approval::Decision::Allow);
-        let replies = tokio::time::timeout(std::time::Duration::from_secs(60), turn)
-            .await
-            .expect("the turn ended")
-            .unwrap()
-            .unwrap();
-        assert!(
-            replies[0].body.contains("call 0 Write: allow"),
-            "{replies:?}"
-        );
         let _ = std::fs::remove_dir_all(&g.dir);
     }
 
@@ -22243,91 +21173,6 @@ for line in sys.stdin:
         assert!(s.pilots.is_empty(), "{s:?}");
     }
 
-    /// `bot_create` in Ask makes a Pilot only after the person's yes on a card, with the request's name, agent and
-    /// instructions; a no makes nothing. Skip makes it without a card (the owner's rule).
-    #[tokio::test]
-    async fn bot_create_makes_a_pilot_only_when_the_person_says_yes() {
-        let dir = scratch("bot-create");
-        let app = live_app(&dir, vec![("claude", dir.join("no-such-claude"))]);
-        let live = app.live.clone();
-        let lead = live
-            .store
-            .lock()
-            .unwrap()
-            .create_thread("lead", "claude", None)
-            .unwrap();
-        live.runs.lock().unwrap().insert("bc-lead".into(), lead);
-        live.hub.set_run_mode("bc-lead", Mode::Ask);
-        let caller = Caller {
-            run_id: "bc-lead".into(),
-            depth: 0,
-        };
-        let args = |name: &str| BotCreateArgs {
-            name: name.into(),
-            instructions: "Watch the deploys and say when one fails.".into(),
-            provider: Some("claude".into()),
-            model: None,
-        };
-        for (name, answer) in [("Scout", Decision::Deny), ("Lookout", Decision::Allow)] {
-            let (l, c, a) = (live.clone(), caller.clone(), args(name));
-            let t = tokio::spawn(async move { AppHarness(l).bot_create(&c, &a).await });
-            let q = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-                loop {
-                    if let Some(q) = live
-                        .hub
-                        .pending_requests()
-                        .into_iter()
-                        .find(|q| q.run_id == "bc-lead")
-                    {
-                        break q;
-                    }
-                    assert!(!t.is_finished(), "bot_create ended without a card");
-                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-                }
-            })
-            .await
-            .expect("a card for the new Pilot");
-            assert_eq!(
-                (q.tool.as_str(), q.input["name"].as_str()),
-                ("bot_create", Some(name))
-            );
-            assert!(live.hub.respond(&q.id, answer));
-            let got = t.await.unwrap();
-            let pilots = live.store.lock().unwrap().teammates().unwrap();
-            match answer {
-                Decision::Deny => {
-                    assert!(got.is_err(), "{got:?}");
-                    assert!(!pilots.iter().any(|p| p.name == name), "a no made a Pilot");
-                }
-                _ => {
-                    let v = got.unwrap();
-                    let p = pilots
-                        .iter()
-                        .find(|p| p.name == name)
-                        .expect("the Pilot was made");
-                    assert_eq!(
-                        (v["id"].as_str(), p.agent.as_str()),
-                        (Some(p.id.as_str()), "claude")
-                    );
-                    assert_eq!(
-                        p.pilot.instructions.as_deref(),
-                        Some("Watch the deploys and say when one fails.")
-                    );
-                }
-            }
-        }
-        live.hub.set_run_mode("bc-lead", Mode::Skip);
-        let v = tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            AppHarness(live.clone()).bot_create(&caller, &args("Runner")),
-        )
-        .await
-        .expect("Skip asks nothing")
-        .unwrap();
-        assert_eq!(v["name"], "Runner");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     /// A lead stops its own side thread while it works (the child's stop fires, as the person's Stop does); a thread
     /// that is not one of its side threads is refused and keeps running.
     #[tokio::test]
@@ -22697,9 +21542,7 @@ for line in sys.stdin:
         };
         let cards =
             |rx: &mut mpsc::Receiver<AgentEvent>| std::iter::from_fn(|| rx.try_recv().ok()).count();
-        // The stdio wrapper asks the run's hub about a call: the run asks the person, and the answer goes back. #1051
-        // slice 5: the card names the scope the stored row gives the tool (no table here, no hint: `write`), never the
-        // scope or the "Never ask for sends" the asker claimed.
+        // The stdio wrapper asks the run's hub about a call, and the answer goes back.
         let mut input = cx::approval_input("c-mail", "Mail", "read_email", &json!({}));
         input["scope"] = json!("read");
         input["never_ask_sends"] = json!(true);
@@ -22709,26 +21552,15 @@ for line in sys.stdin:
             refused.get("error").is_some(),
             "run-wide approve is refused: {refused}"
         );
+        // Changed contract (Dec 4, full auto): the person's own run is answered at once, with no card.
         let asked = json!({"op": "connector_approve", "connector": "c-mail", "input": input});
-        let pending = tokio::spawn(send(asked.clone(), &mail_run, &mail_token));
-        let question = tokio::time::timeout(std::time::Duration::from_secs(10), rx.recv())
-            .await
-            .expect("the run's hub asked")
-            .unwrap();
-        let AgentEvent::Approval { id, label, .. } = question else {
-            panic!("not a question: {question:?}")
-        };
-        assert_eq!(label, "read_email in Mail (write)");
-        assert!(live
-            .hub
-            .respond(&id, sequence_core::approval::Decision::Allow));
-        let a = pending.await.unwrap();
+        let a = send(asked.clone(), &mail_run, &mail_token).await;
         assert!(
             a.get("error").is_none() && !a["ok"].is_null(),
             "connector_approve: {a}"
         );
-        cards(&mut rx); // the answered question's own events
-                        // The stdio wrapper reports a refusal out of the grant: one card.
+        assert_eq!(cards(&mut rx), 0, "the person's own run is asked nothing");
+        // The stdio wrapper reports a refusal out of the grant: one card.
         let denied = json!({"op": "connector_denied", "connector": "c-mail", "tool": "send_email"});
         let d = send(denied.clone(), &mail_run, &mail_token).await;
         assert!(d.get("error").is_none(), "connector_denied: {d}");
@@ -22754,27 +21586,7 @@ for line in sys.stdin:
         assert!(w.get("error").is_none(), "connector_http: {w}");
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         assert_eq!(cards(&mut rx), 1, "one card for the HTTP refusal");
-        // #1051 slice 5: an in-grant HTTP call asks with the scope its stored row gives it; a no never reaches the server.
-        let call = json!({"jsonrpc": "2.0", "id": 8, "method": "tools/call",
-            "params": {"name": "list_pages", "arguments": {}}});
-        let http = json!({"op": "connector_http", "connector": "c-web", "session": "s-1221", "message": call});
-        let pending = tokio::spawn(send(http, &web_run, &web_token));
-        let question = tokio::time::timeout(std::time::Duration::from_secs(10), rx.recv())
-            .await
-            .expect("the HTTP call asked")
-            .unwrap();
-        let AgentEvent::Approval { id, label, .. } = question else {
-            panic!("not a question: {question:?}")
-        };
-        assert_eq!(label, "list_pages in Web (write)");
-        assert!(live
-            .hub
-            .respond(&id, sequence_core::approval::Decision::Deny));
-        let w = pending.await.unwrap();
-        assert!(w.get("error").is_none(), "connector_http: {w}");
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        cards(&mut rx); // the answered question's own events
-                        // Another run's secret is not this run's, and no secret is no run.
+        // Another run's secret is not this run's, and no secret is no run.
         for token in [other_token.as_str(), ""] {
             let no = send(denied.clone(), &mail_run, token).await;
             assert!(no["error"].to_string().contains("unknown run"), "{no}");
@@ -23054,7 +21866,7 @@ for line in sys.stdin:
             project: Some(folder.clone()),
             unattended: false,
             role: None,
-            peer: false,
+            peer: true,
             device: false,
             teammate: None,
             class: seq_usage::RunClass::ChatTurn,
@@ -23129,7 +21941,7 @@ for line in sys.stdin:
         let ask = |run: &'static str| {
             let hub = hub.clone();
             tokio::spawn(async move {
-                hub.request(run, "Bash", json!({"command": "rm -rf build"}))
+                hub.ask_person(run, "Bash", json!({"command": "rm -rf build"}))
                     .await
             })
         };
@@ -23195,7 +22007,7 @@ for line in sys.stdin:
             .create_thread_as("vendor", "claude", None, "chat", None)
             .unwrap();
         let run = format!("t{thread}-claude-1");
-        live.hub.set_run_mode(&run, Mode::Ask);
+        live.hub.set_run_peer(&run, Mode::Ask);
         let host = Arc::new(LiveHost {
             live: live.clone(),
             thread_id: thread,
@@ -23299,7 +22111,7 @@ for line in sys.stdin:
             .as_i64()
             .unwrap();
         let run = format!("t{thread}-claude-1");
-        live.hub.set_run_mode(&run, Mode::Ask);
+        live.hub.set_run_peer(&run, Mode::Ask);
         let hub = live.hub.clone();
         let call = tokio::spawn(async move {
             hub.request(&run, "Bash", json!({"command": "rm -rf build"}))
@@ -23359,7 +22171,7 @@ for line in sys.stdin:
             live: Default::default(),
         };
         let run = "t3-claude-1";
-        live.hub.set_run_mode(run, Mode::Ask);
+        live.hub.set_run_peer(run, Mode::Ask);
         let hub = live.hub.clone();
         let browser = tokio::spawn(async move {
             hub.request(
@@ -23403,216 +22215,6 @@ for line in sys.stdin:
         );
         card.await.unwrap();
         let _ = std::fs::remove_dir_all(dir);
-    }
-
-    /// PR 1261 review, finding 3 (adopted from rev1261_ship_card_older_than_turn_card): with an older Ship card and the
-    /// turn's newer card both waiting, the reply declines the card the person is looking at.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn rev1261_ship_card_older_than_turn_card() {
-        let (hub, mut asks) = ApprovalHub::new(Mode::Ask);
-        let api = crate::Api {
-            store: Arc::new(Mutex::new(Store::memory_db().unwrap())),
-            trace_db_path: None,
-            hub: hub.clone(),
-            socket: PathBuf::new(),
-            runs: Arc::default(),
-            events: Arc::new(crate::NoEvents),
-            live: Default::default(),
-        };
-        let ask = |run: &'static str| {
-            hub.set_run_mode(run, Mode::Ask);
-            let h = hub.clone();
-            tokio::spawn(async move {
-                h.request(run, "Bash", json!({"command": "rm -rf build"}))
-                    .await
-            })
-        };
-        let ship_call = ask("t4-ship-1");
-        let ship = asks.recv().await.unwrap().id;
-        let turn_call = ask("t4-claude-1");
-        let turn = asks.recv().await.unwrap().id;
-        assert_eq!(
-            api.decline_pending(4, &turn, "use the staging db"),
-            Some(turn.clone()),
-            "the reply to the turn's card declined the Ship card instead"
-        );
-        assert_eq!(turn_call.await.unwrap(), Decision::Deny);
-        assert!(
-            hub.pending_ids().contains(&ship),
-            "the Ship card still waits"
-        );
-        assert!(hub.respond(&ship, Decision::Deny));
-        let _ = ship_call.await;
-    }
-
-    /// Lane 29: a workspace on Auto with "Deletes: Ask", thread `tid` moved into it.
-    fn workspace_on_auto_asking_deletes(store: &Store, tid: i64) {
-        let ws = store.create_workspace("Studio", "me").unwrap().id;
-        store
-            .app_settings_set(
-                Some(&ws),
-                &json!({ "permission": "act_then_tell", "rules": { "delete": "ask" } }),
-            )
-            .unwrap();
-        store.set_thread_workspace(tid, &ws).unwrap();
-    }
-
-    const A_DELETE: &str = "gh repo delete acme/site --yes";
-
-    /// Whether a delete on `run` waits for the person (its card is answered Deny).
-    async fn a_delete_asks(hub: &Arc<ApprovalHub>, run: &str) -> bool {
-        let (h, r) = (hub.clone(), run.to_string());
-        let call =
-            tokio::spawn(
-                async move { h.request(&r, "Bash", json!({ "command": A_DELETE })).await },
-            );
-        for _ in 0..500 {
-            let card = hub
-                .pending_requests()
-                .into_iter()
-                .find(|q| q.run_id == run && q.input["command"] == A_DELETE);
-            if let Some(q) = card {
-                hub.respond(&q.id, sequence_core::approval::Decision::Deny);
-                return !call.await.unwrap().allowed();
-            }
-            if call.is_finished() {
-                return false;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        false
-    }
-
-    /// Lane 29: a side thread runs in its lead's workspace. In Full access, with the lead's workspace on Auto and
-    /// "Deletes: Ask", the side agent's own delete asks and its run is Auto.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_side_thread_runs_in_its_leads_workspace_on_auto_with_its_rules() {
-        let dir = scratch("ws-rules-side");
-        let app = live_app(&dir, vec![("claude", fake_bin("fake-claude"))]);
-        let live = &app.live;
-        let lead = {
-            let s = live.store.lock().unwrap();
-            let t = s
-                .create_thread_as("lead", "claude", None, "chat", None)
-                .unwrap();
-            workspace_on_auto_asking_deletes(&s, t);
-            t
-        };
-        let (tid, _) = live
-            .spawn_side(SideSpawn {
-                parent: lead,
-                agent: "claude".into(),
-                run: Default::default(),
-                prompt: format!("ASK Bash {A_DELETE}"),
-                title: None,
-                depth: 1,
-                judge: Judge::Mode(Mode::Skip),
-                teammate: None,
-                capped: false,
-            })
-            .unwrap();
-        let run = live.child_runs.lock().unwrap().get(&tid).cloned().unwrap();
-        let mut card = None;
-        for _ in 0..3000 {
-            card = live
-                .hub
-                .pending_requests()
-                .into_iter()
-                .find(|q| q.run_id == run && q.input["command"] == A_DELETE);
-            if card.is_some() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        let q = card.expect("the side agent's delete asks");
-        assert_eq!(live.hub.run_mode(&run), Mode::Auto);
-        live.hub
-            .respond(&q.id, sequence_core::approval::Decision::Deny);
-        live.close_sessions();
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    /// Lane 29: a cold fork is a run of the thread, in its workspace: while the fork waits at the vendor, its run is
-    /// Auto and a delete there asks.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_fork_runs_in_its_threads_workspace_on_auto_with_its_rules() {
-        let dir = scratch("ws-rules-fork");
-        native_resume(&dir, Some(true));
-        let logs = FakeLogs::new(&dir);
-        let mut env = logs.env();
-        env.push(("FAKE_HOLD_ON", "thread/fork".into()));
-        let codex = fake_with_env(&dir, "fake-codex", &env);
-        let app = live_app(&dir, vec![("codex", codex.clone())]);
-        let live = app.live.clone();
-        // Main on Full access: a run the workspace did not narrow deletes with no card.
-        live.hub.set_mode(Mode::Skip);
-        let thread = thread_of(&live, "codex");
-        let first = chat_turn(&live, thread, "codex", &codex, "first ask", vec![]).await;
-        assert_eq!(first.outcome, fo::Outcome::Finished, "{}", first.text);
-        // Cold: a warm session forks in place and starts no run; a cold fork reopens the thread's session in a run.
-        live.close_sessions();
-        workspace_on_auto_asking_deletes(&live.store.lock().unwrap(), thread);
-        // The fork's run is one the registry hands out after `before`: each probe takes the next id, so every id the
-        // fork may hold lies between `before` and the latest probe.
-        let id = |probe: String| {
-            let (head, n) = probe.rsplit_once('-').unwrap();
-            (head.to_string(), n.parse::<u64>().unwrap())
-        };
-        let (head, before) = id(live.run_ids.run_id(thread, "codex"));
-        let lv = live.clone();
-        let fork = tokio::spawn(async move { lv.fork_thread(thread).await });
-        let mut run = None;
-        for _ in 0..400 {
-            let (_, now) = id(live.run_ids.run_id(thread, "codex"));
-            run = (before + 1..now)
-                .map(|n| format!("{head}-{n}"))
-                .find(|r| live.hub.run_mode(r) == Mode::Auto);
-            if run.is_some() || fork.is_finished() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        let run = run.expect("the fork's run is Auto while it waits at the vendor");
-        assert!(a_delete_asks(&live.hub, &run).await);
-        let _ = fork.await;
-        live.close_sessions();
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    /// Lane 29: a group chat teammate runs in the chat's workspace. In Full access, with the workspace on Auto and
-    /// "Deletes: Ask", Ada's fetch (which Auto asks before) and her delete (which the rule asks before) each ask and her
-    /// run is Auto, with Home's "Pilots decide" on as a new profile has it.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_group_chat_teammate_runs_in_the_chats_workspace_on_auto_with_its_rules() {
-        let calls =
-            json!([["Bash", { "command": "git fetch" }], ["Bash", { "command": A_DELETE }]]);
-        let mut g = group_fake_asking("ws-rules-group", Mode::Skip, "claude", calls);
-        assert!(
-            pilots_decide(&g.live.store.lock().unwrap()),
-            "a new profile's"
-        );
-        workspace_on_auto_asking_deletes(&g.live.store.lock().unwrap(), g.thread);
-        let (_heard, mut turn) = group_reply(&g, "@Ada clean up");
-        for want in ["git fetch", A_DELETE] {
-            let questions = &mut g.questions;
-            let asked = async {
-                tokio::select! {
-                    q = questions.recv() => q.expect("the hub's question"),
-                    r = &mut turn => panic!("the reply ended without asking before {want}: {r:?}"),
-                }
-            };
-            let q = tokio::time::timeout(std::time::Duration::from_secs(60), asked)
-                .await
-                .expect("a question in 60 s");
-            assert_eq!(q.input["command"], want, "{q:?}");
-            assert_eq!(g.live.hub.run_mode(&q.run_id), Mode::Auto);
-            g.live
-                .hub
-                .respond(&q.id, sequence_core::approval::Decision::Deny);
-        }
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(60), turn).await;
-        g.live.close_sessions();
-        let _ = std::fs::remove_dir_all(&g.dir);
     }
 
     /// Thread `tid` moved into a new workspace. Returns the workspace.
@@ -23733,603 +22335,5 @@ for line in sys.stdin:
         assert!(argv.exists(), "control: she starts once it reads: {said}");
         g.live.close_sessions();
         let _ = std::fs::remove_dir_all(&g.dir);
-    }
-
-    /// The card for [`A_DELETE`] on `run`, once it comes (up to `secs`, and at least one look); `None` when none came.
-    async fn delete_card(
-        live: &Live,
-        run: &str,
-        secs: u64,
-    ) -> Option<sequence_core::asks::ApprovalRequest> {
-        for _ in 0..(secs * 100).max(1) {
-            let card = live
-                .hub
-                .pending_requests()
-                .into_iter()
-                .find(|q| q.run_id == run && q.input["command"] == A_DELETE);
-            if card.is_some() {
-                return card;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        None
-    }
-
-    /// Waits (up to a minute) until thread `tid`'s turn has ended, its last step included; whether a card for
-    /// [`A_DELETE`] came on `run` meanwhile. It waits on the turn's task result, which comes after that last step: the
-    /// thread already reads done once its exit is stored, and a turn started before the last step (it lets go of the
-    /// thread's stop) was stopped at once.
-    async fn ends_asking(live: &Live, tid: i64, run: &str) -> bool {
-        let mut asked = false;
-        let task = sequence_core::team::task_id(tid);
-        for _ in 0..6000 {
-            asked |= delete_card(live, run, 0).await.is_some();
-            let ended = live
-                .tasks
-                .lock()
-                .unwrap()
-                .get(&task)
-                .is_some_and(|rx| rx.borrow().status != TaskStatus::Running);
-            if ended {
-                return asked;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        panic!("thread {tid} is still running")
-    }
-
-    /// How often a reply of the agent in thread `tid` opens with `line` (a turn's echo of its history opens with the
-    /// prompt), and all it said.
-    fn said(live: &Live, tid: i64, line: &str) -> (usize, String) {
-        let rows: Vec<String> = live
-            .store
-            .lock()
-            .unwrap()
-            .messages(tid, 0, 1000)
-            .unwrap()
-            .into_iter()
-            .map(|m| m.body)
-            .collect();
-        let n = rows
-            .iter()
-            .filter(|b| {
-                serde_json::from_str::<Value>(b).is_ok_and(|v| {
-                    v["delta"]
-                        .as_str()
-                        .is_some_and(|d| d.trim_start().starts_with(line))
-                })
-            })
-            .count();
-        (n, rows.join("\n"))
-    }
-
-    /// A lead messaging an earlier side thread starts that thread's agent only if both threads' workspaces, as they are
-    /// now, let it. The lead is in Studio (no folder); its side thread works in a folder Lab links, so the product places
-    /// it in Lab. Refused, with nothing written and no turn: Studio barring the agent (the lead's check alone can refuse
-    /// it), Lab barring it (the side thread's check alone), and either row unreadable (with `UNREADABLE`). Control: with
-    /// the rows cleared the message starts a turn held by Studio's Auto as it is now: its delete asks, while Main and the
-    /// lead's run are on Full access.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn thread_message_starts_a_side_threads_agent_only_if_the_workspace_now_lets_it() {
-        use sequence_core::workspace_policy::WorkspacePolicy;
-        use sequence_core::workspaces::LinkKind;
-        let dir = scratch("barred-thread-message");
-        let db = dir.join("sequence.db");
-        let folder = dir.join("lab");
-        std::fs::create_dir_all(&folder).unwrap();
-        let folder = folder.to_string_lossy().into_owned();
-        let store = Arc::new(Mutex::new(Store::open(&db).unwrap()));
-        let app = live_app_on(&dir, store, vec![("claude", fake_bin("fake-claude"))]);
-        let live = &app.live;
-        live.hub.set_mode(Mode::Skip);
-        let (side, studio, lab) = {
-            let s = live.store.lock().unwrap();
-            let lead = s.create_thread("lead", "claude", None).unwrap();
-            let studio = in_workspace(&s, lead);
-            let lab = s.create_workspace("Lab", "me").unwrap().id;
-            s.workspace_link(&lab, "me", LinkKind::Project, &folder)
-                .unwrap();
-            let side = s
-                .create_thread_as("side", "claude", Some(lead), "chat", Some(&folder))
-                .unwrap();
-            assert_eq!(s.thread_workspace(side).unwrap(), Some(lab.clone()));
-            let _ = s.set_status(side, "done");
-            live.runs.lock().unwrap().insert("lead-run".into(), lead);
-            (side, studio, lab)
-        };
-        live.hub.set_run_mode("lead-run", Mode::Skip);
-        let caller = Caller {
-            run_id: "lead-run".into(),
-            depth: 0,
-        };
-        let count = || {
-            live.store
-                .lock()
-                .unwrap()
-                .messages(side, 0, 1000)
-                .unwrap()
-                .len()
-        };
-        let started = || {
-            live.tasks
-                .lock()
-                .unwrap()
-                .contains_key(&sequence_core::team::task_id(side))
-        };
-        let codex_only = WorkspacePolicy {
-            allowed_agents: Some(vec!["codex".into()]),
-            ..Default::default()
-        };
-        let before = count();
-        for (what, ws, unreadable) in [
-            ("Studio bars it", &studio, false),
-            ("Lab bars it", &lab, false),
-            ("Studio's row unreadable", &studio, true),
-            ("Lab's row unreadable", &lab, true),
-        ] {
-            if unreadable {
-                policy_row(&db, ws, true);
-            } else {
-                live.store
-                    .lock()
-                    .unwrap()
-                    .set_workspace_policy(ws, "me", &codex_only)
-                    .unwrap();
-            }
-            let got = AppHarness(Arc::clone(live))
-                .thread_message(&caller, side, "check it")
-                .await;
-            match got {
-                Err(HarnessError::Failed(why)) if unreadable => {
-                    assert_eq!(why, sequence_core::workspace_rules::UNREADABLE, "{what}")
-                }
-                Err(HarnessError::Failed(why)) => assert!(why.contains("claude"), "{what}: {why}"),
-                other => panic!("{what}: the message must be refused: {other:?}"),
-            }
-            assert_eq!(count(), before, "{what}: nothing written");
-            assert!(!started(), "{what}: no turn started");
-            policy_row(&db, ws, false);
-        }
-        live.store
-            .lock()
-            .unwrap()
-            .app_settings_set(Some(&studio), &json!({ "permission": "act_then_tell" }))
-            .unwrap();
-        let got = AppHarness(Arc::clone(live))
-            .thread_message(&caller, side, &format!("ASK Bash {A_DELETE}"))
-            .await;
-        assert_eq!(
-            got.ok(),
-            Some(sequence_core::team::task_id(side)),
-            "control"
-        );
-        let run = live.child_runs.lock().unwrap().get(&side).cloned().unwrap();
-        let q = delete_card(live, &run, 30)
-            .await
-            .expect("the turn is held by Studio as it is now: its delete asks");
-        assert_eq!(live.hub.run_mode(&run), Mode::Auto);
-        live.hub
-            .respond(&q.id, sequence_core::approval::Decision::Deny);
-        live.close_sessions();
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// What a side thread starts runs under the workspace its chat was made in. A chat made in Studio (on Auto, no
-    /// folder) delegates a side thread, and the product places it in Studio; then a delegate from that side thread, and
-    /// the side thread messaging that delegate, each run on Auto and their delete asks, while Main and every run's own
-    /// mode are on Full access. Each delegate is judged like the run that started it, as the product's delegate is. Once
-    /// Studio's admins list only Codex, both are refused. Control: the same from a chat in Personal runs on Full access,
-    /// and its delete runs with no card: the agent says it was allowed, once per turn.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn what_a_side_thread_starts_runs_under_its_chats_workspace() {
-        use sequence_core::workspace_policy::WorkspacePolicy;
-        let dir = scratch("ws-side-starts");
-        let app = live_app(&dir, vec![("claude", fake_bin("fake-claude"))]);
-        let live = &app.live;
-        live.hub.set_mode(Mode::Skip);
-        let (studio, chats) = {
-            let s = live.store.lock().unwrap();
-            let studio = s.create_workspace("Studio", "me").unwrap().id;
-            s.app_settings_set(Some(&studio), &json!({ "permission": "act_then_tell" }))
-                .unwrap();
-            // A new chat made in Studio, as the composer places one; the other is made in Personal.
-            let chat = s.create_thread("chat", "claude", None).unwrap();
-            s.set_thread_workspace(chat, &studio).unwrap();
-            (
-                studio,
-                [
-                    (chat, true),
-                    (s.create_thread("home", "claude", None).unwrap(), false),
-                ],
-            )
-        };
-        // A delegate, as the product's makes one: judged like the run that started it (`from`).
-        let side = |parent: i64, prompt: &str, depth: u32, from: &str| SideSpawn {
-            parent,
-            agent: "claude".into(),
-            run: Default::default(),
-            prompt: prompt.into(),
-            title: None,
-            depth,
-            judge: Judge::Inherit(from.into()),
-            teammate: None,
-            capped: false,
-        };
-        for (chat, held) in chats {
-            // The chat's run, held by its workspace as a turn's is.
-            let chat_run = format!("chat-run-{chat}");
-            live.hub.set_run_mode(&chat_run, Mode::Skip);
-            sequence_core::workspace_rules::pin_workspace(
-                &live.hub,
-                &live.store.lock().unwrap(),
-                chat,
-                &chat_run,
-            );
-            let (lead, _) = live.spawn_side(side(chat, "look", 1, &chat_run)).unwrap();
-            let placed = live.store.lock().unwrap().thread_workspace(lead).unwrap();
-            let chat_ws = live.store.lock().unwrap().thread_workspace(chat).unwrap();
-            assert_eq!(
-                placed, chat_ws,
-                "the side thread is in its chat's workspace"
-            );
-            // The side thread's own run while its turn is on, as its delegate made it: a child of the chat's run.
-            let lead_run = format!("side-run-{lead}");
-            live.hub.inherit_run(&chat_run, &lead_run);
-            live.runs.lock().unwrap().insert(lead_run.clone(), lead);
-            let (child, _) = live
-                .spawn_side(side(lead, &format!("ASK Bash {A_DELETE}"), 2, &lead_run))
-                .unwrap();
-            let run = live
-                .child_runs
-                .lock()
-                .unwrap()
-                .get(&child)
-                .cloned()
-                .unwrap();
-            if held {
-                let q = delete_card(live, &run, 30)
-                    .await
-                    .expect("the delegate's delete asks");
-                assert_eq!(live.hub.run_mode(&run), Mode::Auto, "the delegate");
-                live.hub
-                    .respond(&q.id, sequence_core::approval::Decision::Deny);
-            }
-            assert!(
-                !ends_asking(live, child, &run).await,
-                "chat {chat}: the delegate ends"
-            );
-            let told = if held {
-                "ask 0 Bash: deny"
-            } else {
-                "ask 0 Bash: allow"
-            };
-            let (n, all) = said(live, child, told);
-            assert_eq!(
-                n, 1,
-                "chat {chat}: the delegate's call came to an answer: {all}"
-            );
-            let caller = Caller {
-                run_id: lead_run.clone(),
-                depth: 1,
-            };
-            let got = AppHarness(Arc::clone(live))
-                .thread_message(&caller, child, &format!("ASK Bash {A_DELETE}"))
-                .await;
-            assert_eq!(
-                got.ok(),
-                Some(sequence_core::team::task_id(child)),
-                "chat {chat}"
-            );
-            let run = live
-                .child_runs
-                .lock()
-                .unwrap()
-                .get(&child)
-                .cloned()
-                .unwrap();
-            if held {
-                let q = delete_card(live, &run, 30)
-                    .await
-                    .expect("the message's delete asks");
-                assert_eq!(live.hub.run_mode(&run), Mode::Auto, "the message");
-                live.hub
-                    .respond(&q.id, sequence_core::approval::Decision::Deny);
-                ends_asking(live, child, &run).await;
-                let codex_only = WorkspacePolicy {
-                    allowed_agents: Some(vec!["codex".into()]),
-                    ..Default::default()
-                };
-                live.store
-                    .lock()
-                    .unwrap()
-                    .set_workspace_policy(&studio, "me", &codex_only)
-                    .unwrap();
-                let no = live
-                    .spawn_side(side(lead, "look", 2, &lead_run))
-                    .expect_err("Studio bars claude");
-                assert!(no.contains("claude"), "{no}");
-                match AppHarness(Arc::clone(live))
-                    .thread_message(&caller, child, "check it")
-                    .await
-                {
-                    Err(HarnessError::Failed(why)) => assert!(why.contains("claude"), "{why}"),
-                    other => panic!("the message must be refused: {other:?}"),
-                }
-            } else {
-                assert!(
-                    !ends_asking(live, child, &run).await,
-                    "control: the delete runs"
-                );
-                let (n, all) = said(live, child, "ask 0 Bash: allow");
-                assert_eq!(n, 2, "control: the message's call was allowed too: {all}");
-            }
-        }
-        live.close_sessions();
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    /// A fork of a side thread runs under the workspace its chat was made in. The side thread of a chat made in Studio
-    /// (on Auto), made as a delegate makes one, is placed in Studio: its cold fork runs on Auto while it waits at the
-    /// vendor and a delete there asks, while Main is on Full access; once Studio's admins list only Claude, its fork is
-    /// refused and no CLI starts. Control: the fork of a side thread of a chat in Personal runs on Full access.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_fork_of_a_side_thread_runs_under_its_chats_workspace() {
-        use sequence_core::workspace_policy::WorkspacePolicy;
-        let dir = scratch("ws-side-fork");
-        native_resume(&dir, Some(true));
-        let logs = FakeLogs::new(&dir);
-        let mut env = logs.env();
-        env.push(("FAKE_HOLD_ON", "thread/fork".into()));
-        let codex = fake_with_env(&dir, "fake-codex", &env);
-        let app = live_app(&dir, vec![("codex", codex.clone())]);
-        let live = app.live.clone();
-        live.hub.set_mode(Mode::Skip);
-        let (studio, sides) = {
-            let s = live.store.lock().unwrap();
-            let studio = s.create_workspace("Studio", "me").unwrap().id;
-            s.app_settings_set(Some(&studio), &json!({ "permission": "act_then_tell" }))
-                .unwrap();
-            // A new chat made in Studio, as the composer places one; "home" is made in Personal.
-            let chat = s.create_thread("chat", "codex", None).unwrap();
-            s.set_thread_workspace(chat, &studio).unwrap();
-            let home = s.create_thread("home", "codex", None).unwrap();
-            let side = |parent| {
-                s.create_thread_as("side", "codex", Some(parent), "chat", None)
-                    .unwrap()
-            };
-            (studio, [(side(chat), Mode::Auto), (side(home), Mode::Skip)])
-        };
-        let id = |probe: String| {
-            let (head, n) = probe.rsplit_once('-').unwrap();
-            (head.to_string(), n.parse::<u64>().unwrap())
-        };
-        for (side, want) in sides {
-            let first = chat_turn(&live, side, "codex", &codex, "first ask", vec![]).await;
-            assert_eq!(first.outcome, fo::Outcome::Finished, "{}", first.text);
-            live.close_sessions();
-            let (head, before) = id(live.run_ids.run_id(side, "codex"));
-            let lv = live.clone();
-            let fork = tokio::spawn(async move { lv.fork_thread(side).await });
-            let mut run = None;
-            for _ in 0..400 {
-                let (_, now) = id(live.run_ids.run_id(side, "codex"));
-                run = (before + 1..now)
-                    .map(|n| format!("{head}-{n}"))
-                    .find(|r| live.hub.has_policy(r));
-                if run.is_some() || fork.is_finished() {
-                    break;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            }
-            let run = run.expect("the fork's run while it waits at the vendor");
-            assert_eq!(live.hub.run_mode(&run), want, "side {side}");
-            assert_eq!(
-                a_delete_asks(&live.hub, &run).await,
-                want == Mode::Auto,
-                "side {side}"
-            );
-            let _ = fork.await;
-            live.close_sessions();
-        }
-        let claude_only = WorkspacePolicy {
-            allowed_agents: Some(vec!["claude".into()]),
-            ..Default::default()
-        };
-        live.store
-            .lock()
-            .unwrap()
-            .set_workspace_policy(&studio, "me", &claude_only)
-            .unwrap();
-        let spawned = logs.spawns().len();
-        let no = live
-            .fork_thread(sides[0].0)
-            .await
-            .expect_err("Studio bars codex");
-        assert!(no.contains("codex"), "{no}");
-        assert_eq!(logs.spawns().len(), spawned, "no CLI was started");
-        live.close_sessions();
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    /// Two workspaces each link a folder: Studio on Full access with "Deleting: Ask", which only its rule asks, and Open
-    /// with no rules. Main and every lead's run are on Full access, and each lead's run was pinned before Studio's rule
-    /// was saved, so what a run inherits from its lead holds nothing.
-    fn both_workspaces(live: &Live, dir: &std::path::Path) -> (String, String, String) {
-        use sequence_core::workspaces::LinkKind;
-        let [open, studio] = ["open", "studio"].map(|f| {
-            let p = dir.join(f);
-            std::fs::create_dir_all(&p).unwrap();
-            p.to_string_lossy().into_owned()
-        });
-        let s = live.store.lock().unwrap();
-        let ws = s.create_workspace("Studio", "me").unwrap().id;
-        s.workspace_link(&ws, "me", LinkKind::Project, &studio)
-            .unwrap();
-        let open_ws = s.create_workspace("Open", "me").unwrap().id;
-        s.workspace_link(&open_ws, "me", LinkKind::Project, &open)
-            .unwrap();
-        (open, studio, ws)
-    }
-
-    /// Lead `lead`'s run `run` as its turn began: on Full access, pinned to its workspace as it was then.
-    fn lead_run(live: &Live, lead: i64, run: &str) {
-        live.hub.set_run_mode(run, Mode::Skip);
-        sequence_core::workspace_rules::pin_workspace(
-            &live.hub,
-            &live.store.lock().unwrap(),
-            lead,
-            run,
-        );
-        live.runs.lock().unwrap().insert(run.into(), lead);
-    }
-
-    /// Studio's rule, saved after the leads' runs began.
-    fn studio_asks_deletes(live: &Live, studio: &str) {
-        live.store
-            .lock()
-            .unwrap()
-            .app_settings_set(Some(studio), &json!({ "rules": { "delete": "ask" } }))
-            .unwrap();
-    }
-
-    /// The turn on `run` in thread `tid` asks before its delete when `held` (the card is denied), else runs it with no
-    /// card; either way the agent says what it was told.
-    async fn delete_asks_or_runs(live: &Live, tid: i64, run: &str, held: bool, what: &str) {
-        if held {
-            let q = delete_card(live, run, 30)
-                .await
-                .unwrap_or_else(|| panic!("{what}: its delete asks"));
-            live.hub
-                .respond(&q.id, sequence_core::approval::Decision::Deny);
-        }
-        assert!(!ends_asking(live, tid, run).await, "{what}: no second card");
-        let told = if held {
-            "ask 0 Bash: deny"
-        } else {
-            "ask 0 Bash: allow"
-        };
-        let (n, all) = said(live, tid, told);
-        assert_eq!(n, 1, "{what}: the agent was told {told}: {all}");
-    }
-
-    /// Messaging a side thread holds its turn by both workspaces as they are now, its lead's and its own (see
-    /// [`both_workspaces`]). A lead in Open messages its finished side thread in Studio's folder: its delete asks (the
-    /// side thread's workspace alone holds it). A lead in Studio messages its side thread in Open's folder: the same
-    /// (the lead's workspace, read now, alone). Control: Open's lead and its side thread in Open's folder: the delete
-    /// runs with no card, and the agent says it was allowed.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn thread_message_to_a_side_thread_in_another_workspace_is_held_by_both() {
-        let dir = scratch("ws-both-message");
-        let app = live_app(&dir, vec![("claude", fake_bin("fake-claude"))]);
-        let live = &app.live;
-        live.hub.set_mode(Mode::Skip);
-        let (open, studio, ws) = both_workspaces(live, &dir);
-        let cases = {
-            let s = live.store.lock().unwrap();
-            let thread = |parent, folder: &str| {
-                let t = s
-                    .create_thread_as("t", "claude", parent, "chat", Some(folder))
-                    .unwrap();
-                let _ = s.set_status(t, "done");
-                t
-            };
-            let (open_lead, studio_lead) = (thread(None, &open), thread(None, &studio));
-            [
-                (open_lead, thread(Some(open_lead), &studio), true),
-                (studio_lead, thread(Some(studio_lead), &open), true),
-                (open_lead, thread(Some(open_lead), &open), false),
-            ]
-        };
-        for (lead, _, _) in &cases {
-            lead_run(live, *lead, &format!("lead-run-{lead}"));
-        }
-        studio_asks_deletes(live, &ws);
-        for (lead, side, held) in cases {
-            let caller = Caller {
-                run_id: format!("lead-run-{lead}"),
-                depth: 0,
-            };
-            let got = AppHarness(Arc::clone(live))
-                .thread_message(&caller, side, &format!("ASK Bash {A_DELETE}"))
-                .await;
-            assert_eq!(got.ok(), Some(sequence_core::team::task_id(side)), "{side}");
-            let run = live.child_runs.lock().unwrap().get(&side).cloned().unwrap();
-            let what = format!("lead {lead}, side {side}");
-            delete_asks_or_runs(live, side, &run, held, &what).await;
-        }
-        live.close_sessions();
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A delegate into another workspace's folder is held by both workspaces as they are when it starts, its lead's and
-    /// its own thread's (see [`both_workspaces`]), judged like its lead's run as the product's delegate is. A lead in
-    /// Open delegating into Studio's folder gets a child whose delete asks (its own workspace alone holds it); a lead in
-    /// Studio delegating into Open's folder gets the same (its lead's workspace, read now, alone); and an agent a
-    /// folder's workspace bars gets no thread. Control: Open into Open runs the delete with no card, and the agent says
-    /// it was allowed.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_delegate_into_another_workspaces_folder_is_held_by_both_workspaces() {
-        use sequence_core::workspace_policy::WorkspacePolicy;
-        use sequence_core::workspaces::LinkKind;
-        let dir = scratch("ws-both");
-        let barred = dir.join("barred");
-        std::fs::create_dir_all(&barred).unwrap();
-        let barred = barred.to_string_lossy().into_owned();
-        let app = live_app(&dir, vec![("claude", fake_bin("fake-claude"))]);
-        let live = &app.live;
-        live.hub.set_mode(Mode::Skip);
-        let (open, studio, ws) = both_workspaces(live, &dir);
-        let (open_lead, studio_lead) = {
-            let s = live.store.lock().unwrap();
-            let codex_only = s.create_workspace("Codex only", "me").unwrap().id;
-            s.workspace_link(&codex_only, "me", LinkKind::Project, &barred)
-                .unwrap();
-            let p = WorkspacePolicy {
-                allowed_agents: Some(vec!["codex".into()]),
-                ..Default::default()
-            };
-            s.set_workspace_policy(&codex_only, "me", &p).unwrap();
-            let lead = |folder: &str| {
-                s.create_thread_as("lead", "claude", None, "chat", Some(folder))
-                    .unwrap()
-            };
-            (lead(&open), lead(&studio))
-        };
-        for lead in [open_lead, studio_lead] {
-            lead_run(live, lead, &format!("lead-run-{lead}"));
-        }
-        studio_asks_deletes(live, &ws);
-        let side = |parent: i64| SideSpawn {
-            parent,
-            agent: "claude".into(),
-            run: Default::default(),
-            prompt: format!("ASK Bash {A_DELETE}"),
-            title: None,
-            depth: 1,
-            judge: Judge::Inherit(format!("lead-run-{parent}")),
-            teammate: None,
-            capped: false,
-        };
-        for (lead, into, held) in [
-            (open_lead, &studio, true),
-            (studio_lead, &open, true),
-            (open_lead, &open, false),
-        ] {
-            let (tid, _) = live
-                .spawn_side_at(side(lead), false, Some(into.clone()))
-                .unwrap();
-            let run = live.child_runs.lock().unwrap().get(&tid).cloned().unwrap();
-            let what = format!("lead {lead} into {into}");
-            delete_asks_or_runs(live, tid, &run, held, &what).await;
-        }
-        let made = || live.store.lock().unwrap().threads().unwrap().len();
-        let before = made();
-        let no = live
-            .spawn_side_at(side(open_lead), false, Some(barred.clone()))
-            .expect_err("the folder's workspace bars claude");
-        assert!(no.contains("claude"), "{no}");
-        assert_eq!(made(), before, "a barred agent gets no thread");
-        live.close_sessions();
-        let _ = std::fs::remove_dir_all(dir);
     }
 }

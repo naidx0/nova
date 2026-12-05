@@ -470,10 +470,10 @@ async fn codex_steps_run_from_their_start_and_end_under_the_same_id() {
     s.close().await;
 }
 
-/// A v2 `item/fileChange/requestApproval` names only its item: the delete in the patch that item started with makes
-/// the card destructive and says what goes, the same as Claude's `rm`.
+/// A v2 `item/fileChange/requestApproval` names only its item: the card says what the patch that item started with
+/// deletes.
 #[tokio::test]
-async fn a_v2_patch_that_deletes_asks_as_destructive() {
+async fn a_v2_patch_that_deletes_says_what_goes() {
     let (spec, _h) = spec("v2-delete", &[]);
     let mut s = codex::CodexSession::start(spec).await.unwrap();
     s.prompt("perm-delete").await.unwrap();
@@ -484,11 +484,11 @@ async fn a_v2_patch_that_deletes_asks_as_destructive() {
     else {
         panic!("{evs:?}")
     };
-    assert_eq!(label, "Delete stale.txt");
     assert_eq!(
-        sequence_core::approval::classify(&tool, &input),
-        sequence_core::approval::Class::Destructive
+        (label.as_str(), tool.as_str()),
+        ("Delete stale.txt", "delete")
     );
+    assert_eq!(input["paths"], serde_json::json!(["stale.txt"]));
     s.close().await;
 }
 

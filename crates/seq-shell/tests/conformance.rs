@@ -342,7 +342,7 @@ async fn two_seq_calls_conform_across_providers_and_modes() {
         // Claude and Codex asks name the seq tool and carry its input. ACP repeats no input in its
         // permission request, so the client rejoins it to the announced call before the hub sees it.
         let (ask_a, ask_b) = ("mcp__seq__inbox", "mcp__seq__memory");
-        for (mode, prompts_wanted) in [(Mode::Ask, 2), (Mode::Auto, 2), (Mode::Skip, 0)] {
+        for mode in [Mode::Ask, Mode::Auto, Mode::Skip] {
             let (seen, rec, expected) = run(provider, mode).await;
 
             // (a) the same `seq` tool set on every transport — the real server's own list.
@@ -391,49 +391,26 @@ async fn two_seq_calls_conform_across_providers_and_modes() {
                 }
             }
 
-            // Exactly one approval prompt per call, and only when approval::policy asks: Term asks
-            // in Ask and Auto, runs in Skip.
-            assert_eq!(
-                seen.prompts.len(),
-                prompts_wanted,
-                "{provider}/{mode:?}: one prompt per call while the policy asks"
+            // Changed contract (Dec 4, full auto): the person's own run puts no prompt in any mode.
+            assert!(
+                seen.prompts.is_empty(),
+                "{provider}/{mode:?}: no prompt in full auto"
             );
-            if prompts_wanted > 0 {
-                assert_eq!(seen.prompts[0].tool, ask_a);
-                assert_eq!(seen.prompts[1].tool, ask_b);
-                assert_eq!(seen.prompts[0].run_id, RUN_ID);
-                assert_eq!(seen.prompts[1].run_id, RUN_ID);
-            }
 
             // What the harness executed: in Skip both calls in order; otherwise the denied inbox
             // call never reached it and the allowed memory call did.
             let calls = rec.calls.lock().unwrap().clone();
-            match mode {
-                Mode::Skip => {
-                    assert_eq!(calls.len(), 2, "{provider}/Skip: both calls ran");
-                    assert_eq!(calls[0].0, "inbox", "{provider}/Skip: call order kept");
-                    assert_eq!(
-                        calls[1].0, "memory_write",
-                        "{provider}/Skip: call order kept"
-                    );
-                    assert_eq!(calls[1].1["key"], "conform");
-                }
-                _ => {
-                    assert_eq!(
-                        calls.len(),
-                        1,
-                        "{provider}/{mode:?}: the denied call never executed: {calls:?}"
-                    );
-                    assert_eq!(calls[0].0, "memory_write");
-                    assert_eq!(calls[0].1["key"], "conform");
-                    assert_eq!(calls[0].1["body"], "two-call");
-                }
-            }
+            assert_eq!(calls.len(), 2, "{provider}/{mode:?}: both calls ran");
+            assert_eq!(calls[0].0, "inbox", "{provider}/{mode:?}: call order kept");
+            assert_eq!(
+                calls[1].0, "memory_write",
+                "{provider}/{mode:?}: call order kept"
+            );
+            assert_eq!(calls[1].1["key"], "conform");
 
             // Each call's result returned under its own call id: a denied call fails, an allowed one
             // finishes; the two running steps of the turn precede either of their results.
-            let denied = mode != Mode::Skip;
-            check_steps(&seen, provider, &["inbox"], denied);
+            check_steps(&seen, provider, &["inbox"], false);
             check_steps(&seen, provider, &["memory", "remembered"], false);
             let call_step = |l: &str| is_call_step(l, &["inbox", "memory", "remembered"]);
             let first_terminal = seen

@@ -9,15 +9,10 @@
 //! The tool both tests connect is Linear. They used Gmail and Drive until Connect stopped installing a server for a
 //! service that comes through the person's agent; what they check, the rule forgotten on remove, is the same.
 use seq_shell::Api;
-use sequence_core::approval::{ApprovalHub, Decision, Mode};
+use sequence_core::approval::{ApprovalHub, Mode};
 use sequence_core::asks::ApprovalRequest;
-use sequence_core::connectors::{approval_input, stamp_scope, APPROVAL_TOOL};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
-
-/// The tests share the process's environment: one at a time, each with its own profile.
-static ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn api() -> (Api, UnboundedReceiver<ApprovalRequest>) {
     let (hub, asks) = ApprovalHub::new(Mode::Ask);
@@ -32,86 +27,6 @@ fn api() -> (Api, UnboundedReceiver<ApprovalRequest>) {
         live: Default::default(),
     };
     (api, asks)
-}
-
-/// Every rule a person could have saved for connector `id`, before and after scopes.
-fn always_allow(api: &Api, id: &str) {
-    for r in ["", ":read", ":draft", ":write", ":send"] {
-        api.hub.add_always(format!("connector:{id}{r}"));
-    }
-}
-
-/// Whether the first call to `tool` on connector `id` asks (true) or runs unasked on a saved rule (false). The stored
-/// row stamps the call's scope, as the app's door does.
-async fn asks(
-    api: &Api,
-    asks: &mut UnboundedReceiver<ApprovalRequest>,
-    id: &str,
-    tool: &str,
-) -> bool {
-    let row = api.store.lock().unwrap().connector(id).unwrap();
-    let row = row.expect("the connector is there");
-    let input = approval_input(id, &row.name, tool, &serde_json::json!({}));
-    let input = stamp_scope(&input, Some(&row));
-    let hub = api.hub.clone();
-    let mut call = tokio::spawn(async move { hub.request("r", APPROVAL_TOOL, input).await });
-    let out = tokio::time::timeout(Duration::from_secs(10), async {
-        tokio::select! {
-            d = &mut call => {
-                assert!(d.unwrap().allowed(), "refused without asking");
-                false
-            }
-            q = asks.recv() => {
-                assert!(api.hub.respond(&q.unwrap().id, Decision::Deny));
-                call.await.unwrap();
-                true
-            }
-        }
-    })
-    .await;
-    out.expect("the call neither ran nor asked in 10 s")
-}
-
-#[tokio::test]
-async fn a_connector_removed_and_added_again_asks_its_first_write() {
-    let _one = ENV.lock().await;
-    let profile = tempfile::tempdir().unwrap();
-    std::env::set_var(seq_vault::DEBUG_PROFILE_VAR, profile.path());
-    let (api, mut q) = api();
-    let id = api.tools_connect("linear".into(), None).unwrap().id;
-    always_allow(&api, &id);
-    assert!(
-        !asks(&api, &mut q, &id, "create_issue").await,
-        "control: the saved write rule answers"
-    );
-    assert!(api.connector_remove(id.clone()).unwrap());
-    let again = api.tools_connect("linear".into(), None).unwrap().id;
-    assert_eq!(again, id, "added again under the same id");
-    assert!(
-        asks(&api, &mut q, &id, "create_issue").await,
-        "the removed connector's rule answered the new one's first write"
-    );
-}
-
-#[tokio::test]
-async fn a_tool_removed_and_added_again_asks_its_first_write() {
-    let _one = ENV.lock().await;
-    let profile = tempfile::tempdir().unwrap();
-    std::env::set_var(seq_vault::DEBUG_PROFILE_VAR, profile.path());
-    let (api, mut q) = api();
-    let id = api.tools_connect("linear".into(), None).unwrap().id;
-    always_allow(&api, &id);
-    assert!(
-        !asks(&api, &mut q, &id, "create_issue").await,
-        "control: the saved write rule answers"
-    );
-    assert!(api.tools_remove("linear".into()).unwrap());
-    let again = api.tools_connect("linear".into(), None).unwrap().id;
-    assert_eq!(again, id, "added again under the same id");
-    assert!(
-        asks(&api, &mut q, &id, "create_issue").await,
-        "the removed tool's rule answered the new one's first write"
-    );
 }
 
 /// Removing a Pilot removes its own "Always allow" rules (`@<id>/...`) from the hub and the

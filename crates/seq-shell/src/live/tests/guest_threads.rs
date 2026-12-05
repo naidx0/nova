@@ -468,11 +468,8 @@ async fn a_guests_write_on_the_cli_path_shows_the_owner_one_card_the_named_one()
             message.clone(),
         )
         .await;
-        assert_eq!(
-            got.as_deref(),
-            Some("Messaged a thread"),
-            "{mode:?}: owner's message"
-        );
+        // Changed contract (Dec 4, full auto): the owner's own run asks nothing.
+        assert_eq!(got.as_deref(), None, "{mode:?}: owner's message");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

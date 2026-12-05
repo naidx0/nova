@@ -862,66 +862,6 @@ mod tests {
         d
     }
 
-    /// Set up runs the script only once the approval rules agree: the person's mode asks (and the question is withdrawn
-    /// until they say yes), their "Always allow" rule answers it, and a pass makes the sandbox ready.
-    #[test]
-    fn set_up_runs_the_script_once_the_approval_rules_agree() {
-        let (hub, _asks) = ApprovalHub::new(sequence_core::approval::Mode::Ask);
-        let api = api_with(hub.clone());
-        let dir = folder("setup");
-        let add = |args: Value| api.home_call("sandbox_add", args).unwrap();
-        add(json!({ "name": "Site", "folder": dir, "setup_script": "echo ready > made.txt" }));
-        add(json!({ "name": "Cloud box", "kind": "cloud", "setup_script": "pnpm install" }));
-        add(json!({ "name": "Bare", "folder": dir }));
-        let setup = |id: &str, allow: bool| {
-            let r = crate::rt::block_on(api.sandbox_setup(id, allow));
-            let run = format!("sandbox-setup:{id}");
-            assert!(
-                !hub.has_policy(&run) && hub.run_root(&run).is_none(),
-                "{id}: its run mode and root are gone after the call"
-            );
-            r
-        };
-        let e = setup("Site", false).unwrap_err();
-        assert_eq!(e.code, "ask", "{}", e.message);
-        assert!(e.message.contains("echo ready > made.txt"), "{}", e.message);
-        assert!(!dir.join("made.txt").exists(), "nothing ran before the yes");
-        assert!(
-            hub.pending_requests().is_empty(),
-            "the question was withdrawn"
-        );
-        let run = setup("Site", true).unwrap();
-        assert!(run.ok && run.exit_code == Some(0), "{run:?}");
-        assert!(
-            dir.join("made.txt").exists(),
-            "it ran in the sandbox's folder"
-        );
-        assert_eq!(
-            api.sandbox("Site").unwrap().state,
-            sequence_core::sandboxes::SandboxState::Ready
-        );
-        // The person's rule for that exact command answers it next time.
-        api.home_call(
-            "sandbox_set",
-            json!({ "id": "Site", "setup_script": "echo again > two.txt" }),
-        )
-        .unwrap();
-        hub.add_always(sequence_core::approval::rule_key(
-            "Bash",
-            &json!({ "command": "echo again > two.txt" }),
-        ));
-        assert!(setup("Site", false).unwrap().ok);
-        assert!(dir.join("two.txt").exists());
-        for (id, code) in [
-            ("Cloud box", "invalid"),
-            ("Bare", "invalid"),
-            ("Nowhere", "not_found"),
-        ] {
-            assert_eq!(setup(id, true).unwrap_err().code, code, "{id}");
-        }
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     struct Idle(tokio::sync::mpsc::Receiver<sequence_core::event::AgentEvent>);
 
     #[async_trait::async_trait]

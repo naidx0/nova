@@ -25,10 +25,6 @@ regexTarget = "line"
 regexes = ['''"ya29-signed-in-1051"''']
 
 [[allowlists]]
-description = "fake memory-rule keys in an integration test"
-paths = ['''^crates/seq-shell/tests/rev1263_forget\.rs$''']
-
-[[allowlists]]
 description = "a sample webhook secret in the automations page's demo data"
 condition = "AND"
 paths = ['''^native/scenes/src/pages/automations/data\.rs$''']
