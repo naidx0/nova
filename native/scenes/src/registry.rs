@@ -3059,6 +3059,49 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
+    // Team on a workspace this computer shares: a friend's invite in each state Invite a friend draws.
+    Scene {
+        id: "612x",
+        name: "settings-team-friends",
+        route: || {
+            use crate::pages::settings::team::{stage_sharing, Friend, Sharing};
+            let f = |key: &str, name: &str, state: Option<&str>| Friend { key: key.into(), name: name.into(), invite: state.map(|s| ("i".to_string(), s.to_string())) };
+            stage_sharing(Sharing::Here { shared: true, friends: vec![f("b", "Bo Chen", Some("delivered")), f("c", "Fay Lin", Some("waiting")), f("d", "Dee Park", Some("declined")), f("e", "Eli Moss", None)] });
+            Route::Page("team".into())
+        },
+        width: WINDOW_W,
+        height: WINDOW_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
+    // Before the first invite, at the smallest window with a long name: the notice and each sentence wrap under the row.
+    Scene {
+        id: "612y",
+        name: "settings-team-friends-min",
+        route: || {
+            use crate::pages::settings::team::{stage_sharing, Friend, Sharing};
+            let f = |name: &str, state: Option<&str>| Friend { key: "k".into(), name: name.into(), invite: state.map(|s| ("i".to_string(), s.to_string())) };
+            stage_sharing(Sharing::Here { shared: false, friends: vec![f("Maximiliana Oyelaran Featherstonehaugh", Some("withdrawing")), f("Bo Chen", None)] });
+            Route::Page("team".into())
+        },
+        width: WINDOW_MIN_W,
+        height: WINDOW_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
+    // Team on a computer that joined a workspace a friend's computer hosts: where it is hosted, and Leave.
+    Scene {
+        id: "612z",
+        name: "settings-team-joined",
+        route: || {
+            crate::pages::settings::team::stage_sharing(crate::pages::settings::team::Sharing::Joined { host: "Ana Ruiz".into(), leaving: false });
+            Route::Page("team".into())
+        },
+        width: WINDOW_W,
+        height: WINDOW_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
     // Memory, Home's fourth view (its scene keeps its old name: the fidelity map knows it by it).
     Scene {
         id: "613",

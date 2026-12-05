@@ -32,6 +32,8 @@ libc = "0.2"
 [features]
 # Test builds: a test boot that `install` puts in the app tells GPUI's test scheduler that real threads wake it.
 test-support = ["gpui/test-support"]
+# Debug builds only: the paired real-app proof's relay on this machine (seq-shell's `local-relay-ca`).
+local-relay-ca = ["seq-shell/local-relay-ca"]
 
 [dev-dependencies]
 # Tests keep their secrets in a throwaway store, never the OS credential store (seq-vault `testing`).

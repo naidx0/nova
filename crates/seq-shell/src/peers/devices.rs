@@ -5147,7 +5147,7 @@ mod tests {
             );
         }
         // Home's side, as start_run builds the turn.
-        let plan = super::super::runner::plan(&req, &Default::default()).unwrap();
+        let plan = super::super::runner::plan(&req, None).unwrap();
         assert_eq!(
             home.device_of_chat(&req.chat_id),
             Some(req.prompt.from_key),

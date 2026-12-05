@@ -1040,10 +1040,25 @@ fn update_lock(data_dir: &Path) -> R<std::fs::File> {
     }
 }
 
-/// What tells one install of a target from another: a swap under a waiting start changes it.
-fn stamp(target: &Path) -> Option<(Option<u64>, u64, Option<std::time::SystemTime>)> {
+/// What tells one install of a target from another: a swap under a waiting start changes it. Its identity when that
+/// can be read (a read that fails on one side only reads as a change); when it cannot, its modified time as well,
+/// which a rename keeps and NTFS does not hand down like the creation time. Never "changed" for every unread
+/// identity: a start that is told so hands over to the installed app, and that app would hand over to itself.
+type Stamp = (
+    Option<u64>,
+    u64,
+    Option<std::time::SystemTime>,
+    Option<std::time::SystemTime>,
+);
+fn stamp(target: &Path) -> Option<Stamp> {
     let m = std::fs::symlink_metadata(target).ok()?;
-    Some((identity(target), m.len(), m.created().ok()))
+    let id = identity(target);
+    let modified = if id.is_none() {
+        m.modified().ok()
+    } else {
+        None
+    };
+    Some((id, m.len(), m.created().ok(), modified))
 }
 
 /// The tree a withdrawal of the current marker would remove.
@@ -1147,14 +1162,35 @@ fn write_whole(f: &Path, text: &str) -> std::io::Result<()> {
 }
 
 /// The inode of `target` itself (a folder keeps it through a rename and an exchange), so a start can tell a bundle
-/// that was swapped from one that was not, whatever is inside it. `None` where there is none to read.
+/// that was swapped from one that was not, whatever is inside it; on Windows its file index. Without it a swap to an
+/// exe of the same length went unseen there, since NTFS gives a file put in place of another the old one's creation
+/// time. `None` where there is none to read.
 fn identity(target: &Path) -> Option<u64> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         std::fs::symlink_metadata(target).ok().map(|m| m.ino())
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::Storage::FileSystem::{
+            GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS,
+            FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+        };
+        // Only its attributes, of the entry itself (a folder too, a link not followed), so a running exe is not held.
+        let f = std::fs::OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES.0)
+            .custom_flags((FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).0)
+            .open(target)
+            .ok()?;
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        // SAFETY: the handle is open for the call and `info` is a valid out parameter of the size it writes.
+        unsafe { GetFileInformationByHandle(HANDLE(f.as_raw_handle()), &mut info) }.ok()?;
+        Some(((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64)
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = target;
         None

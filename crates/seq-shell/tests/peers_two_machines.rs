@@ -182,7 +182,7 @@ fn run_on_fake_claude(
     config: &Path,
     capture: &Path,
 ) -> Vec<AgentEvent> {
-    let plan = runner::plan(req, &sequence_core::router::AgentSettings::default()).unwrap();
+    let plan = runner::plan(req, None).unwrap();
     let account = seq_providers::AccountEnv {
         account_id: "acc_claude".into(),
         provider: "claude".into(),
@@ -1633,7 +1633,7 @@ fn a_friends_pilot_is_on_the_roster_and_a_call_runs_as_that_pilot_on_its_owners_
         (Some("juniper"), "claude", "bo")
     );
     assert_eq!(breq.project.as_deref(), Some(folders[bo].as_path()));
-    let plan = runner::plan(&breq, &sequence_core::router::AgentSettings::default()).unwrap();
+    let plan = runner::plan(&breq, None).unwrap();
     assert_eq!(
         plan.teammate.as_deref(),
         Some("juniper"),
