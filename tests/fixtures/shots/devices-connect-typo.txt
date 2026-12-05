@@ -1,0 +1,15 @@
+# A real-app script for a pull request's `shots` block: Settings > Devices > Add in a fresh profile, a mistyped code
+# sent with Connect. The refusal is a toast over the open sheet, and the notice above its two ways stays unanswered.
+# CI runs it once per theme and sets the theme itself.
+wait 2500
+open settings:devices
+wait devices-add
+wait 300
+click devices-add
+wait pair-code-field
+click pair-code-field
+type not-a-code
+click pair-code-connect
+wait 500
+shot devices-connect-typo
+quit
