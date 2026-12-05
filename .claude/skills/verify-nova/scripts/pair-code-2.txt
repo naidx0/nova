@@ -1,5 +1,6 @@
 # A paired run's second computer, linked by code: it types the code the first computer shows, previews it, presses
-# Link, then Link again once the first one let it in, and shows the first computer as linked.
+# Link, then Link again once the first one let it in (its next retry, at most 30 s on), shows the first computer as
+# linked and notes that in the shared folder so the first can quit.
 theme light
 relays $RELAY
 open settings:devices
@@ -22,12 +23,12 @@ click devices-preview-ok
 wait device-joining
 wait 1000
 shot 04-joining-light
-wait 20000
 wait device-link-0
 wait 1000
 shot 05-held-light
 click device-link-0
 wait device-1-dot:green
+note device-1-dot $SHARE/linked
 wait 1000
 shot 06-linked-light
 theme dark

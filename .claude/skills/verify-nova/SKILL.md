@@ -106,7 +106,7 @@ A script is one step a line (`#` lines are comments). The full list is the doc c
 | `coding <pilot id> <title>` | a coding thread in the world's `code/` folder with you and that Pilot, opened |
 | `open <route>` | `new`, `home`, `activity`, `automations`, `settings:<page>` (`pilots`, `tools`, `devices`, `providers`, ...), `page:memory`, `dm:<id>`, `channel:<key>`, `thread:<a>/<b>` |
 | `type <text>`, `key <keystroke>`, `send` | keys into whatever has focus (`key cmd-k`, `key escape`) |
-| `note <prefix> <file>`, `typefile <file>` | the value a drawn handle carries after `<prefix>:` written to a file; that file's text typed once it has some (a paired run's code, through `$SHARE`) |
+| `note <prefix> <file>`, `typefile <file>`, `waitfile <file>` | the value a drawn handle carries after `<prefix>:` written to a file; that file's text typed once it has some; or a wait until it has some (a paired run's code and done note, through `$SHARE`) |
 | `click`, `rightclick`, `hover`, `press`, `release`, `scroll <sel> <px>` | at the centre of the element drawn with that `debug_selector` |
 | `wait <ms>`, `wait <selector>` | a fresh frame, then a pause; or until that element is drawn (fails the script after 60 s) |
 | `theme light\|dark`, `size small\|default\|large`, `window <w> <h>` | appearance |
@@ -223,9 +223,10 @@ per computer, each with its own shots. Every process the run started stops at th
   a handle), never a shorter round.
 - Linking by code (`pair-code-1.txt`, `pair-code-2.txt`) signs in to nothing: the first computer's Show my code instead
   draws `pairing-code:<code>`, `note pairing-code $SHARE/code` keeps it, and the second's `typefile $SHARE/code` types
-  it. The second computer's Link waits on the first one's retry (30 s), so its script waits for it. Each computer's
+  it. The second computer's Link comes on the first one's retry (30 s), inside a selector wait's 60 s, so no fixed pause is needed; the first stays up until the second notes it is linked (`waitfile`). Each computer's
   `peers.json` (the peer store's `devices`, `device_accounts` and chats) proves the link: the other computer listed,
-  not by account.
+  not by account. `<run>/evidence/share/` keeps the code that was used (and the second computer's done note) after the
+  run.
 - Keep `connect claude` out of a paired script: in a debug profile it reached three outside hosts (a planted control:
   the run failed on them).
 

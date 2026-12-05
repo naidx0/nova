@@ -1284,8 +1284,8 @@ fn pairing_row(api: Option<&Arc<Api>>, code: &str, server: bool, cx: &mut App) -
         }
         false => {
             // The handle carries the code too, so a scripted run can read it (`note`).
-            let drawn = format!("pairing-code:{text}");
-            sel("pairing-code".into(), styled(Role { mono: true, ..Role::BODY }, t.text1).child(text.clone()).debug_selector(move || drawn))
+            let drawn = text.clone();
+            sel("pairing-code".into(), styled(Role { mono: true, ..Role::BODY }, t.text1).child(text.clone()).debug_selector(move || format!("pairing-code:{drawn}")))
         }
     };
     let input_bg = t.fill;

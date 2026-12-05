@@ -178,3 +178,16 @@ test("a run keeps the peer store's link rows", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("linking by code: the first computer stays up until the second notes it is linked, with no long fixed pause", () => {
+  const dir = path.join(REPO, ".claude", "skills", "verify-nova", "scripts");
+  const [one, two] = ["pair-code-1.txt", "pair-code-2.txt"].map((f) => fs.readFileSync(path.join(dir, f), "utf8"));
+  const done = two.match(/^note device-1-dot (\$SHARE\/\S+)$/m)?.[1];
+  assert.ok(done, "the second computer notes its dot once the first is listed");
+  const lines = two.split("\n");
+  assert.ok(lines.indexOf("wait device-1-dot:green") < lines.indexOf(`note device-1-dot ${done}`), "only after the dot is green");
+  const tail = one.trim().split("\n").slice(-2);
+  assert.deepEqual(tail, [`waitfile ${done}`, "quit"], "the first quits once the second is done");
+  const long = (one + two).split("\n").filter((l) => /^wait \d+$/.test(l) && Number(l.split(" ")[1]) > 5000);
+  assert.deepEqual(long, [], "no fixed pause stands in for a handshake");
+});

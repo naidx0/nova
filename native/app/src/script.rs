@@ -25,6 +25,7 @@
 //!   note <prefix> <file>   once an element whose handle is `<prefix>:<value>` is drawn (at most 60 s), the value
 //!                       written to that file (a paired run's `$SHARE`: a pairing code the other computer types)
 //!   typefile <file>     once that file has text (at most 120 s), the text, key by key, into what has focus
+//!   waitfile <file>     until that file has text (at most 120 s): another run's note that it is done
 //!   key <keystroke>     one keystroke, as GPUI writes it: enter, escape, cmd-k
 //!   send                key enter
 //!   click <selector>    a click at the centre of the element drawn with that `debug_selector`
@@ -78,6 +79,8 @@ pub enum Step {
     Note(String, String),
     /// The file's text, typed once it has some.
     TypeFile(String),
+    /// Until the file has text.
+    WaitFile(String),
     Key(String),
     Click(String),
     RightClick(String),
@@ -160,6 +163,7 @@ pub fn parse(text: &str) -> Result<Vec<Step>, String> {
                 Step::Note(prefix.into(), file.trim().into())
             }
             "typefile" => Step::TypeFile(need("a file")?),
+            "waitfile" => Step::WaitFile(need("a file")?),
             "key" => Step::Key(need("a keystroke")?),
             "send" => Step::Key("enter".into()),
             "click" => Step::Click(need("a selector")?),
@@ -248,7 +252,7 @@ enum Route {
 
 fn route(step: &Step) -> Route {
     match step {
-        Step::WaitMs(_) | Step::WaitFor(_) | Step::Note(..) | Step::TypeFile(_) | Step::Shot(_) | Step::Quit => Route::Runner,
+        Step::WaitMs(_) | Step::WaitFor(_) | Step::Note(..) | Step::TypeFile(_) | Step::WaitFile(_) | Step::Shot(_) | Step::Quit => Route::Runner,
         Step::Type(_) | Step::Key(_) | Step::Click(_) | Step::RightClick(_) | Step::Hover(_) | Step::Press(_) | Step::Release(_) | Step::Clock(_) | Step::Theme(_) | Step::Chrome(_) | Step::Size(_) | Step::Window(..) | Step::Scroll(..) | Step::Pick(..) => Route::Window,
         Step::Connect(_) | Step::Pilot(_) | Step::PilotAs(..) | Step::Work(..) | Step::Channel(..) | Step::Coding(..) | Step::Open(_) | Step::Relays(_) | Step::GitHub(_) | Step::Folder(_) => Route::Root,
     }
@@ -259,7 +263,7 @@ fn route(step: &Step) -> Route {
 fn draws_first(step: &Step) -> bool {
     match step {
         Step::WaitFor(_) | Step::WaitMs(_) | Step::Note(..) => true,
-        Step::TypeFile(_) | Step::Connect(_) | Step::Pilot(_) | Step::PilotAs(..) | Step::Work(..) | Step::Channel(..) | Step::Coding(..) | Step::Open(_) | Step::Relays(_) | Step::GitHub(_) | Step::Folder(_) | Step::Type(_) | Step::Key(_) | Step::Click(_) | Step::RightClick(_) | Step::Hover(_) | Step::Press(_) | Step::Release(_) | Step::Clock(_) | Step::Theme(_) | Step::Chrome(_) | Step::Size(_) | Step::Window(..) | Step::Scroll(..) | Step::Pick(..) | Step::Shot(_) | Step::Quit => false,
+        Step::TypeFile(_) | Step::WaitFile(_) | Step::Connect(_) | Step::Pilot(_) | Step::PilotAs(..) | Step::Work(..) | Step::Channel(..) | Step::Coding(..) | Step::Open(_) | Step::Relays(_) | Step::GitHub(_) | Step::Folder(_) | Step::Type(_) | Step::Key(_) | Step::Click(_) | Step::RightClick(_) | Step::Hover(_) | Step::Press(_) | Step::Release(_) | Step::Clock(_) | Step::Theme(_) | Step::Chrome(_) | Step::Size(_) | Step::Window(..) | Step::Scroll(..) | Step::Pick(..) | Step::Shot(_) | Step::Quit => false,
     }
 }
 
@@ -305,12 +309,15 @@ pub fn run(handle: gpui::WindowHandle<nova_scenes::Nova>, steps: Vec<Step>, out:
                         pause(200).await;
                     }
                 }
-                Step::TypeFile(file) => {
+                Step::TypeFile(file) | Step::WaitFile(file) => {
                     // The other run notes it once its window shows it, which may be a while after this run starts.
                     let until = Instant::now() + Duration::from_secs(120);
                     loop {
                         if let Some(text) = kept(Path::new(file)) {
-                            break cx.update(|cx| act(handle, &Step::Type(text), &out, cx));
+                            break match step {
+                                Step::TypeFile(_) => cx.update(|cx| act(handle, &Step::Type(text), &out, cx)),
+                                _ => Ok(()),
+                            };
                         }
                         if Instant::now() > until {
                             break Err(format!("{file} had no text in 120 s"));
@@ -694,6 +701,11 @@ mod tests {
         assert!(parse("typefile").unwrap_err().contains("typefile needs a file"));
         assert_eq!(route(&Step::Note("a".into(), "f".into())), Route::Runner, "it waits for the handle, as wait does");
         assert_eq!(route(&Step::TypeFile("f".into())), Route::Runner, "it waits for the file");
+        // The other run's done file: the first computer stays up until the second has linked, with no fixed pause.
+        assert_eq!(parse("waitfile /tmp/p/share/linked").unwrap(), [Step::WaitFile("/tmp/p/share/linked".into())]);
+        assert!(parse("waitfile").unwrap_err().contains("waitfile needs a file"));
+        assert_eq!(route(&Step::WaitFile("f".into())), Route::Runner, "it waits for the file");
+        assert!(!draws_first(&Step::WaitFile("f".into())), "it changes nothing drawn");
         let names = ["pairing", "pairing-code", "pairing-copy", "pairing-code:K7M2QX"];
         assert_eq!(noted(names.iter().copied(), "pairing-code"), Some("K7M2QX".into()));
         assert_eq!(noted(["pairing-code", "pairing-code:"].into_iter(), "pairing-code"), None, "control: no value, nothing noted");

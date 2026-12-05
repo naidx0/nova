@@ -1,6 +1,7 @@
 # A paired run's first computer, linked by code (`verify-nova.mjs pair pair-code-1.txt pair-code-2.txt`,
 # features/computers.md): no account. Devices > Add > Show my code instead; the code goes to the second computer
-# through the run's shared folder, and this one lets it in when it asks. It stays up while the second one links.
+# through the run's shared folder, and this one lets it in when it asks. It stays up until the second notes that it
+# has linked. Each selector wait has 60 s, more than any one of these steps needs.
 theme light
 relays $RELAY
 open settings:devices
@@ -18,7 +19,6 @@ theme dark
 wait 500
 shot 03-code-dark
 theme light
-wait 30000
 wait device-allow-0
 wait 1000
 shot 04-asks-light
@@ -29,5 +29,5 @@ shot 05-linked-light
 theme dark
 wait 500
 shot 06-linked-dark
-wait 90000
+waitfile $SHARE/linked
 quit
