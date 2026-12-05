@@ -121,46 +121,93 @@ fn memorys_old_page_opens_settings_memory(cx: &mut TestAppContext) {
     assert_eq!(nova_scenes::decode_route(&nova_scenes::encode_route(&nova_shell::sidebar::memory()).unwrap()), Some(nova_shell::sidebar::memory()), "Memory reopens on Memory");
 }
 
-#[gpui::test]
-fn the_customize_sheet_swaps_pages_on_its_tabs_and_escape_closes(cx: &mut TestAppContext) {
+fn settled(vcx: &mut VisualTestContext) {
+    frame(vcx);
+    nova_kit::motion::run_out();
+    vcx.update(|w, cx| { w.simulate_next_frame(cx); });
+    frame(vcx);
+}
+
+fn home(cx: &mut TestAppContext) -> (gpui::Entity<Nova>, &mut VisualTestContext) {
     cx.update(nova_kit::theme::init);
     let (nova, vcx) = cx.add_window_view(|_, _| Nova::new(Route::Home, Chrome::Mac));
     vcx.update(|window, _| window.activate_window());
-    frame(vcx);
-    nova_kit::motion::run_out();
-    vcx.update(|w, cx| { w.simulate_next_frame(cx); });
-    frame(vcx);
-    frame(vcx);
-    nova_kit::motion::run_out();
-    vcx.update(|w, cx| { w.simulate_next_frame(cx); });
-    frame(vcx);
-    // A9: the sheet is one card with the four pill tabs; each tab reuses the page's own body. Contract change (the
-    // tab was not seen in use): Memory left the sheet, where it was the third tab; it is now a view of
-    // Home's switch.
-    vcx.update(|w, cx| nova_scenes::pages::settings::navigate(Route::Page("people".into()), w, cx));
-    frame(vcx);
-    nova_kit::motion::run_out();
-    vcx.update(|w, cx| { w.simulate_next_frame(cx); });
-    frame(vcx);
+    settled(vcx);
+    settled(vcx);
+    (nova, vcx)
+}
+
+fn go(vcx: &mut VisualTestContext, route: Route) {
+    vcx.update(|w, cx| nova_scenes::pages::settings::navigate(route, w, cx));
+    settled(vcx);
+}
+
+fn escape(vcx: &mut VisualTestContext) {
+    vcx.simulate_keystrokes("escape");
+    settled(vcx);
+    assert!(vcx.debug_bounds("customize-sheet").is_none(), "Escape closes the sheet");
+}
+
+/// Contract change (team screens teardown): who a person works with is no customisation. People and Team open on the
+/// same sheet on their own, with no tabs, over the route they were opened from; Customise keeps Plugins and Skills.
+/// Each body is the page's own, and Escape closes each. (Memory left the sheet earlier for Home's switch.)
+#[gpui::test]
+fn people_and_team_open_on_their_own_sheet_and_customise_keeps_two_tabs(cx: &mut TestAppContext) {
+    let (nova, vcx) = home(cx);
+    go(vcx, Route::Page("people".into()));
     assert!(vcx.debug_bounds("customize-sheet").is_some(), "navigate opens the sheet");
     assert_eq!(vcx.update(|_, cx| nova.read(cx).route.clone()), Route::Home, "route stays Home");
     // the relay waits behind Advanced, so the People body is its Friends card.
     assert!(vcx.debug_bounds("people-friends").is_some(), "People body");
-    assert!(vcx.debug_bounds("customize-tabs-seg3").is_some(), "four pill tabs drawn");
-    assert!(vcx.debug_bounds("customize-tabs-seg4").is_none(), "no fifth, Memory, tab");
-    // Tab Team swaps the body in place — the sheet does not close, the route does not move.
-    click(vcx, "customize-tabs-seg3");
-    assert!(vcx.debug_bounds("team-members").is_some(), "Team body under the Team tab");
-    assert!(vcx.debug_bounds("people-relay").is_none(), "People body swapped out");
+    assert!(vcx.debug_bounds("customize-tabs-seg0").is_none(), "People has no tabs");
+    escape(vcx);
+    go(vcx, Route::Page("team".into()));
+    assert!(vcx.debug_bounds("team-members").is_some(), "Team body");
+    assert!(vcx.debug_bounds("customize-tabs-seg0").is_none() && vcx.debug_bounds("people-friends").is_none(), "Team alone");
+    escape(vcx);
+    go(vcx, Route::Page("plugins".into()));
+    assert!(vcx.debug_bounds("customize-tabs-seg1").is_some(), "Plugins and Skills");
+    assert!(vcx.debug_bounds("customize-tabs-seg2").is_none(), "no People or Team tab");
+    escape(vcx);
     assert_eq!(vcx.update(|_, cx| nova.read(cx).route.clone()), Route::Home);
-    // Escape closes, the app is still on Home.
-    vcx.simulate_keystrokes("escape");
-    frame(vcx);
-    nova_kit::motion::run_out();
-    vcx.update(|w, cx| { w.simulate_next_frame(cx); });
-    frame(vcx);
-    assert!(vcx.debug_bounds("customize-sheet").is_none(), "Escape closes the sheet");
-    assert_eq!(vcx.update(|_, cx| nova.read(cx).route.clone()), Route::Home);
+}
+
+/// Team is reached from the workspace the person is in: the switcher's head opens it, and Invite people opens it with
+/// its Invite's picker already open (no Settings page between).
+#[gpui::test]
+fn the_switcher_opens_team_from_its_head_and_invite_people_opens_the_picker(cx: &mut TestAppContext) {
+    let (_nova, vcx) = home(cx);
+    click(vcx, "sb-workspace");
+    click(vcx, "ws-team");
+    assert!(vcx.debug_bounds("team-members").is_some(), "the head opens Team");
+    assert!(vcx.debug_bounds("settings-sheet").is_none(), "not Settings");
+    escape(vcx);
+    click(vcx, "sb-workspace");
+    // The sample's three workspaces, then New workspace, then Invite people.
+    click(vcx, "ws-row-4");
+    settled(vcx);
+    assert!(vcx.debug_bounds("team-members").is_some(), "Invite people opens Team");
+    assert!(vcx.debug_bounds("team-invite-menu-add").is_some(), "with its picker open");
+    assert!(vcx.debug_bounds("settings-sheet").is_none(), "not Settings, Members");
+}
+
+/// The sheet fits the smallest window: an 800 wide card was cut off on the left of a 720 one.
+#[gpui::test]
+fn the_sheet_fits_the_smallest_window(cx: &mut TestAppContext) {
+    let (_nova, vcx) = home(cx);
+    vcx.simulate_resize(gpui::size(gpui::px(720.), gpui::px(720.)));
+    settled(vcx);
+    for page in ["team", "plugins"] {
+        go(vcx, Route::Page(page.into()));
+        let sheet = vcx.debug_bounds("customize-sheet").expect("the sheet");
+        assert!(sheet.left() >= gpui::px(0.) && sheet.right() <= gpui::px(720.), "{page}: {sheet:?}");
+        if page == "team" {
+            // Its title row's Invite stands clear of the sheet's x (it ran under it).
+            let (x, invite) = (vcx.debug_bounds("customize-close").expect("the x"), vcx.debug_bounds("team-invite").expect("Invite"));
+            assert!(!x.intersects(&invite), "{x:?} over {invite:?}");
+        }
+        escape(vcx);
+    }
 }
 
 #[test]
