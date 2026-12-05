@@ -318,6 +318,9 @@ pub struct SessionSpec {
     /// The run is not a coding thread (`groupchat::routes_code`): it reads and never changes code. Claude is denied its
     /// shell and edit tools at the CLI ([`claude::CODE_TOOLS`]); Codex runs in its read-only sandbox.
     pub codes_elsewhere: bool,
+    /// A one-shot that only answers in text (a title, a summary, facts): Claude starts with no tool at all and no MCP
+    /// server (`--tools=`, `--strict-mcp-config`). Other agents keep what [`Self::codes_elsewhere`] gives them.
+    pub text_only: bool,
     /// Opaque resources that must remain alive for the provider session (for example a private
     /// MCP config file used again by Claude when it forks).
     pub keepalive: Vec<std::sync::Arc<dyn std::any::Any + Send + Sync>>,
@@ -348,6 +351,7 @@ impl std::fmt::Debug for SessionSpec {
             .field("mcp_strict", &self.mcp_strict)
             .field("asks", &self.asks)
             .field("codes_elsewhere", &self.codes_elsewhere)
+            .field("text_only", &self.text_only)
             .field(
                 "keepalive",
                 &format_args!("{} retained resources", self.keepalive.len()),
@@ -394,6 +398,7 @@ impl SessionSpec {
             asks: false,
             setup_tools: None,
             codes_elsewhere: false,
+            text_only: false,
             keepalive: vec![],
             where_block: None,
             instructions: None,

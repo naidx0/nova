@@ -67,6 +67,11 @@ pub fn transport_args_for(
         spec.setup_tools.as_deref(),
         spec.codes_elsewhere,
     );
+    // One token each: an empty argument can be lost through a Windows `.cmd` launcher.
+    if spec.text_only {
+        a.push("--tools=".into());
+        a.push("--strict-mcp-config".into());
+    }
     a.push("--permission-mode".into());
     a.push(
         if spec.asks {
@@ -2444,6 +2449,19 @@ mod tests {
             let _ = read_line(&line, &pending, &hooks);
             assert_eq!(crate::PARSES.with(std::cell::Cell::get) - before, 1, "{line}");
         }
+    }
+
+    /// A one-shot that only answers in text (a title, a summary, facts) starts with no tool and no MCP server: a friend's
+    /// words in its prompt can steer nothing. Control: a run of the person's own keeps its tools.
+    #[test]
+    fn a_text_only_session_starts_with_no_tool_and_no_server() {
+        let mut spec = SessionSpec::new("claude", crate::AccountEnv::default());
+        let none = ["--tools=", "--strict-mcp-config"];
+        let a = transport_args_for(&spec, None, false, None);
+        assert!(none.iter().all(|f| !a.contains(&f.to_string())), "{a:?}");
+        spec.text_only = true;
+        let a = transport_args_for(&spec, None, false, None);
+        assert!(none.iter().all(|f| a.contains(&f.to_string())), "{a:?}");
     }
 
     /// Partial messages are asked for on every stream-json session.
