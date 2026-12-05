@@ -2286,6 +2286,8 @@ impl ApprovalHub {
                     while let Some(l) =
                         crate::ipc::bounded_line(&mut r, crate::ipc::REQUEST_LINE_MAX).await
                     {
+                        // empty is the safe answer: an unreadable line names no registered run, so it is refused
+                        // (`the_socket_refuses_a_run_nobody_registered`, its unreadable line).
                         let v: Value = crate::json_from_str(&l).unwrap_or_default();
                         let s = |k: &str| {
                             v.get(k)
@@ -3481,6 +3483,15 @@ mod tests {
             Decision::Deny,
             "an unregistered run is refused at the door"
         );
+        // An unreadable line names no run either: it is refused, never served as an empty request.
+        let (r, mut w) = crate::ipc::connect(&sock).await.unwrap();
+        tokio::io::AsyncWriteExt::write_all(&mut w, b"not json\n")
+            .await
+            .unwrap();
+        let mut lines = tokio::io::AsyncBufReadExt::lines(tokio::io::BufReader::new(r));
+        let said: Value = crate::json_from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+        assert_eq!(said["decision"], json!(Decision::Deny), "{said}");
+        assert_eq!(said["why"], json!(Refusal::RelayNotAccepted.message()));
         // Control: the registered run's own request is answered.
         hub.set_run_mode("r", Mode::Skip);
         let (d, _) = ask_over_socket_why(&sock, "r", "Bash", &input).await;

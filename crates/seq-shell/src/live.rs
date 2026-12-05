@@ -2913,7 +2913,13 @@ impl Live {
         }
         // A read only Pilot, and a Leave this plan turn, read as a run outside a coding thread does: its CLI refuses its
         // writes itself.
-        if self.hub.run_read_only(run_id) || self.plan_turns.lock().unwrap().contains(&thread_id) {
+        if self.hub.run_read_only(run_id)
+            || self
+                .plan_turns
+                .lock()
+                .expect("plan_turns: nothing panics while holding it")
+                .contains(&thread_id)
+        {
             spec.codes_elsewhere = true;
         }
         let shaped = self.session_identity(thread_id, agent, &account_id, &spec, &launches, strict);

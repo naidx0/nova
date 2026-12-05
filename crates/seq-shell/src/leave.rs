@@ -371,11 +371,17 @@ fn spawn_run(
     plan: bool,
 ) {
     if plan {
-        live.plan_turns.lock().unwrap().insert(thread);
+        live.plan_turns
+            .lock()
+            .expect("plan_turns: nothing panics while holding it")
+            .insert(thread);
     }
     crate::rt::spawn(async move {
         let Some(app) = live.api() else {
-            live.plan_turns.lock().unwrap().remove(&thread);
+            live.plan_turns
+                .lock()
+                .expect("plan_turns: nothing panics while holding it")
+                .remove(&thread);
             return;
         };
         let events = live.events.clone();
@@ -405,7 +411,11 @@ fn spawn_run(
         let on_end: Box<dyn FnOnce(Option<seq_providers::failover::Outcome>) + Send> =
             Box::new(move |outcome| {
                 let finished = matches!(outcome, Some(seq_providers::failover::Outcome::Finished));
-                ended.plan_turns.lock().unwrap().remove(&thread);
+                ended
+                    .plan_turns
+                    .lock()
+                    .expect("plan_turns: nothing panics while holding it")
+                    .remove(&thread);
                 crate::rt::spawn_blocking(move || {
                     if plan {
                         plan_ready(&ended, thread, finished)
@@ -415,7 +425,10 @@ fn spawn_run(
                 });
             });
         if let Err(e) = crate::start_turn(&app, turn, emit, Some(on_end)).await {
-            live.plan_turns.lock().unwrap().remove(&thread);
+            live.plan_turns
+                .lock()
+                .expect("plan_turns: nothing panics while holding it")
+                .remove(&thread);
             {
                 let s = app.store.lock().unwrap();
                 say(&s, thread, &format!("This run could not start: {e}"));
