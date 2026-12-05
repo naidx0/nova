@@ -96,7 +96,8 @@ fn sheet(window: &mut Window, cx: &mut App) -> Div {
         (t.0, t.1.clone())
     };
     let (ww, wh) = root_size();
-    let card = dialog::surface(cx).debug_selector(|| "customize-sheet".into()).w(u(W.min(ww - SIDE * 2.))).h(u((wh - EDGE * 2.).max(360.)));
+    let h = (wh - EDGE * 2.).max(360.);
+    let card = dialog::surface(cx).debug_selector(|| "customize-sheet".into()).w(u(W.min(ww - SIDE * 2.))).h(u(h));
     let tab = match shown {
         Shown::Tab(i) => i,
         // A page alone has no head: its own title row starts under the sheet's x, so the row's action stands clear of it.
