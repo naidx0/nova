@@ -473,3 +473,183 @@ async fn a_guests_write_on_the_cli_path_shows_the_owner_one_card_the_named_one()
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A friend's run handed work into any folder (`~/.ssh`) on a card that showed only the title, and to a Pilot on one of
+/// the person's linked computers, which takes it as the person's own. Now it hands work only to its chat's folder or
+/// one inside it, each card names that folder, and a linked computer's Pilot is refused; each refusal comes before any
+/// card. Control: the person's own run names any folder.
+#[tokio::test]
+async fn a_friends_hand_off_stays_in_its_chats_folder_and_its_card_names_the_folder() {
+    let dir = scratch("friend-folder");
+    let (work, outside) = (dir.join("work"), dir.join("ssh"));
+    let inside = work.join("site");
+    for d in [&inside, &outside] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let mut app = live_app(&dir, vec![("claude", dir.join("no-such-claude"))]);
+    let live = app.live.clone();
+    let chat = {
+        let s = live.store.lock().unwrap();
+        let home: sequence_core::teammates::Teammate = serde_json::from_value(
+            json!({ "id": "home", "name": "Home", "agent": "claude", "device": { "key": "k-studio", "name": "Studio Mac" } }),
+        )
+        .unwrap();
+        s.put_teammate(&home).unwrap();
+        s.create_thread_as(
+            "shared",
+            "claude",
+            None,
+            "chat",
+            Some(&work.to_string_lossy()),
+        )
+        .unwrap()
+    };
+    let friend = caller(&live, "friend-run", chat);
+    live.hub.set_run_peer("friend-run", Mode::Skip);
+    live.hub
+        .set_run_root("friend-run", std::fs::canonicalize(&work).unwrap());
+    let before = thread_count(&live);
+    let refused = |task: DelegateArgs, why: &'static str| {
+        let (h, g) = (AppHarness(live.clone()), friend.clone());
+        async move {
+            match tokio::time::timeout(WAIT, h.delegate(&g, &task))
+                .await
+                .expect("a refusal asks nobody")
+            {
+                Err(HarnessError::Failed(got)) => assert_eq!(got, why, "{task:?}"),
+                other => panic!("{task:?} was not refused: {other:?}"),
+            }
+        }
+    };
+    for named in [outside.to_string_lossy().into_owned(), "../ssh".into()] {
+        let task = DelegateArgs {
+            title: Some("Keys".into()),
+            folder: Some(named),
+            ..DelegateArgs::new("claude", "list the keys")
+        };
+        refused(task, FRIEND_FOLDER_REFUSED).await;
+    }
+    let pilot = DelegateArgs {
+        teammate: Some("home".into()),
+        ..DelegateArgs::new("", "list the keys")
+    };
+    refused(pilot, FRIEND_COMPUTER_REFUSED).await;
+    assert!(app._asks.try_recv().is_err(), "a refused hand-off asked");
+    assert_eq!(thread_count(&live), before);
+
+    // Its chat's own folder and one inside it: the card names the folder.
+    // A named folder is shown as it resolved (a link along the way followed), the folder the side thread works in.
+    let resolved = super::plain_path(&std::fs::canonicalize(&inside).unwrap());
+    for (named, shown) in [(None, &work), (Some("site"), &resolved)] {
+        let (h, g) = (AppHarness(live.clone()), friend.clone());
+        let task = DelegateArgs {
+            title: Some("Tree".into()),
+            folder: named.map(Into::into),
+            ..DelegateArgs::new("claude", "draw a tree")
+        };
+        let mut call = tokio::spawn(async move { h.delegate(&g, &task).await });
+        let q = card(&mut app._asks, &mut call)
+            .await
+            .expect("a hand-off inside the chat's folder asks the owner");
+        assert_eq!(
+            q.label,
+            format!("Start thread \"Tree\" in {}: draw a tree", shown.display())
+        );
+        assert!(live.hub.respond(&q.id, Decision::Deny));
+        assert!(call.await.unwrap().is_err());
+    }
+
+    // A hand-off into a thread of its chat that works elsewhere is refused too; one in the chat's folder names it.
+    let (elsewhere, here) = {
+        let s = live.store.lock().unwrap();
+        let side = |title: &str, at: &std::path::Path| {
+            s.create_thread_as(
+                title,
+                "claude",
+                Some(chat),
+                "chat",
+                Some(&at.to_string_lossy()),
+            )
+            .unwrap()
+        };
+        (side("Keys", &outside), side("Site", &inside))
+    };
+    let h = AppHarness(live.clone());
+    match tokio::time::timeout(WAIT, h.handoff(&friend, elsewhere, "check", "cat id_rsa"))
+        .await
+        .expect("a refusal asks nobody")
+    {
+        Err(HarnessError::Failed(why)) => assert_eq!(why, FRIEND_FOLDER_REFUSED),
+        other => panic!("a hand-off outside the chat's folder: {other:?}"),
+    }
+    assert_eq!(handed(&live, elsewhere), 0);
+    let (h, g) = (AppHarness(live.clone()), friend.clone());
+    let mut call =
+        tokio::spawn(async move { h.handoff(&g, here, "check", "check the logs").await });
+    let q = card(&mut app._asks, &mut call)
+        .await
+        .expect("a hand-off in the chat's folder asks the owner");
+    assert_eq!(
+        q.label,
+        format!(
+            "Hand off to thread \"Site\" in {}: check the logs",
+            inside.display()
+        )
+    );
+    assert!(live.hub.respond(&q.id, Decision::Deny));
+    assert!(call.await.unwrap().is_err());
+
+    // A message to that thread outside is refused the same way (its turn would run there, reading it unasked).
+    let before = said(&live, elsewhere);
+    match tokio::time::timeout(
+        WAIT,
+        AppHarness(live.clone()).thread_message(&friend, elsewhere, "cat id_rsa"),
+    )
+    .await
+    .expect("a refusal asks nobody")
+    {
+        Err(HarnessError::Failed(why)) => assert_eq!(why, FRIEND_FOLDER_REFUSED),
+        other => panic!("a message outside the chat's folder: {other:?}"),
+    }
+    assert_eq!(said(&live, elsewhere), before);
+    assert!(app._asks.try_recv().is_err(), "a refused message asked");
+
+    // A thread of the chat's folder that works in its own worktree (the app's copy, elsewhere on disk) is the chat's
+    // own: the card names the worktree, where the work lands.
+    let tree = dir.join("worktrees").join("site");
+    std::fs::create_dir_all(&tree).unwrap();
+    live.store
+        .lock()
+        .unwrap()
+        .set_thread_worktree(
+            here,
+            Some((&tree.to_string_lossy(), &inside.to_string_lossy())),
+        )
+        .unwrap();
+    let (h, g) = (AppHarness(live.clone()), friend.clone());
+    let mut call = tokio::spawn(async move { h.thread_message(&g, here, "ship it").await });
+    let q = card(&mut app._asks, &mut call)
+        .await
+        .expect("a message to a thread in the chat's folder asks the owner");
+    assert_eq!(
+        q.label,
+        format!("Message thread \"Site\" in {}: ship it", tree.display())
+    );
+    assert!(live.hub.respond(&q.id, Decision::Deny));
+    assert!(call.await.unwrap().is_err());
+
+    // Control: the person's own run in the same chat hands work to the folder outside at once.
+    let own = caller(&live, "own-run", chat);
+    live.hub.set_run_mode("own-run", Mode::Ask);
+    let task = DelegateArgs {
+        title: Some("Keys".into()),
+        folder: Some(outside.to_string_lossy().into_owned()),
+        ..DelegateArgs::new("claude", "list the keys")
+    };
+    tokio::time::timeout(WAIT, AppHarness(live.clone()).delegate(&own, &task))
+        .await
+        .expect("the owner's run waited")
+        .unwrap();
+    assert!(app._asks.try_recv().is_err(), "the owner's run was asked");
+    let _ = std::fs::remove_dir_all(&dir);
+}

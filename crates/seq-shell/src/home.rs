@@ -420,6 +420,13 @@ impl Api {
         }
         let ask = homeapi::split_prompt(&transcript, &workers);
         let account = lv.account_for(thread_id, &agent);
+        if !crate::naming::may_read(
+            &self.store.lock().unwrap_or_else(|e| e.into_inner()),
+            thread_id,
+            &account,
+        ) {
+            return Err(ApiError::conflict(crate::naming::OTHERS_WORDS_REFUSED));
+        }
         let _active = crate::live::ACTIVE.begin(&agent);
         let raw = crate::naming::ask_raw(
             program,

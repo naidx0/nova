@@ -25,6 +25,13 @@ pub async fn learn(
         .mem_facts_ask(thread_id)
         .ok()
         .flatten()?;
+    if !crate::naming::may_read(
+        &store.lock().unwrap_or_else(|e| e.into_inner()),
+        thread_id,
+        &cheap.account,
+    ) {
+        return None;
+    }
     let raw = {
         let _active = crate::live::ACTIVE.begin(&cheap.agent);
         crate::naming::ask_raw(cheap.program, cheap.account, cheap.args, &ask.prompt, wait).await?

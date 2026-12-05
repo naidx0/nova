@@ -407,7 +407,11 @@ pub fn label_for(tool: &str, input: &Value) -> String {
             _ => "Change thread",
         };
         let said: String = g("prompt").chars().take(80).collect();
-        let thread = format!("{verb} \"{}\"", g("title"));
+        // Where the work goes, whenever it goes to a folder: a hand-off's card never hides it behind a title.
+        let thread = match g("folder") {
+            "" => format!("{verb} \"{}\"", g("title")),
+            f => format!("{verb} \"{}\" in {f}", g("title")),
+        };
         return match said.is_empty() {
             true => thread,
             false => format!("{thread}: {said}"),

@@ -1059,7 +1059,7 @@ person's own paired computer) is the one exception: its agent starts in its own 
 | Run | Claude Code | Codex `approvalPolicy` | Codex `sandbox` |
 |---|---|---|---|
 | The person's own | `--permission-mode bypassPermissions` | `never` | `danger-full-access` |
-| A friend's (`asks`) | `--permission-mode default`; `--setting-sources=`, so no settings file loads; in its `--settings`, `disableAllHooks`, `autoMemoryEnabled: false`, its own fresh empty `autoMemoryDirectory`, and Nova's deny rules on the person's memory folders (`Read` and `Edit` of `<config home>/agent-memory/**` and `<config home>/projects/*/memory/**`); `--strict-mcp-config` with Nova's harness alone (`live::configure_connectors`); an environment cut to an allow-list (`proc::FRIEND_ENV`) plus the account's sign-in variables, with `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` | refused | refused |
+| A friend's (`asks`) | `--permission-mode default`; `--setting-sources=`, so no settings file loads; in its `--settings`, `disableAllHooks`, `autoMemoryEnabled: false`, an `autoMemoryDirectory` in its own folder, and Nova's deny rules on the person's memory folders (`Read` and `Edit` of `<config home>/agent-memory/**` and `<config home>/projects/*/memory/**`); `--strict-mcp-config` with Nova's harness alone (`live::configure_connectors`); an environment cut to an allow-list (`proc::FRIEND_ENV`) plus the account's sign-in variables, with `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` and its temp folder (`CLAUDE_CODE_TMPDIR`, `TMPDIR`, `TEMP`, `TMP`) in its own folder | refused | refused |
 | One that only reads (not a coding thread, a read only Pilot, a title, a setup list with no tool that writes) | its shell and edit tools in `--disallowedTools` | as above | `read-only` |
 
 Claude keeps `--permission-prompt-tool stdio` in every run: the agent's questions (AskUserQuestion, which asks under bypass
@@ -1079,6 +1079,31 @@ A friend's run also loses the settings `env` block, `apiKeyHelper` and the works
 person's provider variables (Settings, Providers; `live::provider_env_into`) nor the app's environment beyond the allow-list.
 A person whose Claude provider is set up only in one of those (a proxy, Bedrock or Vertex) sees a friend's run fail to sign
 in.
+
+**A friend's run keeps to its own folders.** Each friend's session gets a folder of its own (`claude::FriendHome`,
+`<temp>/nova-friend/<pid>-<random>`, owner-only), made when the session starts and removed when it ends, with its memory
+folder and its temp folder in it: the CLI keeps its scratch files, tasks and teams under its temp folder, and the person's
+own sessions keep theirs in the app's. A friend's run with no folder (an empty `SessionSpec.cwd`) works in an empty
+`work/` folder there, never in the app's own folder. Before its first run on a CLI, Nova starts that CLI with the friend's flags and
+`--version` last (the CLI checks each option's value before it prints its version, and no option after it); a CLI that
+refuses them is not started, with `claude::FRIEND_FLAGS_REFUSED`. A program that took them is not asked again until it
+changes.
+
+A friend's run reaches nothing it would run on as the person's own:
+- A friend's prompt in a thread pinned to one of the person's linked computers is refused (`turn::FRIEND_STAYS_HERE`, also
+  said in the thread): that computer would run it in the Device seat, full auto, and an older one could not be told it is a
+  friend's.
+- Its `delegate` to a Pilot on a linked computer is refused for the same reason. Its `delegate` and `handoff` reach only
+  the run's own folder or a folder inside it; a run with no folder reaches only a thread with none. A folder it names may be
+  relative to where its chat works. Anything else is refused before any card, with "A friend's run hands work only to this
+  chat's folder or a folder inside it."
+- A side thread a friend's run started is named from its task's first words only: the namer runs on the person's own
+  agent in full auto, so a friend's words never reach it.
+- A one-shot text task (`naming::ask_raw`: a title, a chat's rolling summary, facts, a dream, a split into tickets,
+  ship text) starts Claude with no tool and no MCP server (`SessionSpec.text_only`: `--tools=`, `--strict-mcp-config`).
+  Another agent cannot promise that, so a thread that holds someone else's words (`Store::has_others_words`: a line or
+  prompt whose author is neither the person nor one of its chat's agents) reaches no other agent (`naming::may_read`):
+  its summary and facts are not made there, and a split into tickets is refused with `naming::OTHERS_WORDS_REFUSED`.
 
 **Project folder.** `run_agent` runs a turn in the folder the chat names (`project`), else the folder its thread was created
 in (`threads.project`). An attended turn with neither is refused before anything is stored or started, with "This chat has no
@@ -1224,11 +1249,13 @@ by Codex". Three causes, three fixes:
   given; a paired computer's run is the person's own and is not asked), lists and reads the channel's coding threads as the owner's run
   does, and diffs a worktree, but every write into that work first asks on the owner's approval card: `thread` `message`, `stop`
   and `archive` (and the unlisted `thread_message` and `thread_archive`), `handoff`, `delegate`, and `worktree` `commit`, `merge`
-  and `discard`. The card is tool `thread` (`approval::THREAD_TOOL`), input `{action, thread_id?, title, prompt?, archived?}`,
+  and `discard`. The card is tool `thread` (`approval::THREAD_TOOL`), input `{action, thread_id?, title, prompt?, archived?, folder?}`,
   asked in every mode, Skip included, and a yes covers that call only. The label names the
   action and the thread: `Message thread "<title>": <prompt>`, `Stop thread`, `Archive thread`, `Restore thread`, `Hand off to
   thread "<title>": <body>`, `Start thread "<title>": <prompt>` (the prompt left out when it is the title), `Commit thread`,
-  `Merge thread`, `Discard thread`. Nothing happens before the yes; a no is the call's error. For that run the agent CLI's own check
+  `Merge thread`, `Discard thread`. A `handoff` or `delegate` card's input also carries `folder`, where the work lands (the
+  thread's worktree, else its project), and its label names it whenever there is one: `Start thread "<title>" in <folder>:
+  <prompt>`. Nothing happens before the yes; a no is the call's error. For that run the agent CLI's own check
   of the same call (`mcp__seq__thread` with one of those actions, `mcp__seq__thread_message`, `mcp__seq__thread_archive`,
   `mcp__seq__handoff`, `mcp__seq__delegate`, `mcp__seq__worktree` commit, merge or discard: `approval::harness_asks_owner`) lets it
   through, so the owner sees one card, the named one. The owner's own run is not asked by the harness, and its CLI check is unchanged.

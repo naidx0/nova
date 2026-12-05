@@ -1475,6 +1475,16 @@ impl Store {
             .map(|l| (summary_prompt(&prev.text, &lines), l.id)))
     }
 
+    /// Whether `thread_id` holds words of someone other than the person: a line or prompt a friend or another person of
+    /// its chat wrote (an author that is not the person's own and not one of the chat's agents).
+    pub fn has_others_words(&self, thread_id: i64) -> rusqlite::Result<bool> {
+        self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages m LEFT JOIN chat_members cm ON cm.chat_id='n'||m.thread_id AND              cm.id=m.author WHERE m.thread_id=?1 AND m.role='user' AND m.author IS NOT NULL AND m.author<>'me' AND              COALESCE(cm.kind,'person')='person')",
+            params![thread_id],
+            |r| r.get(0),
+        )
+    }
+
     /// How many of `thread_id`'s text lines its rolling summary covers (0 with none).
     pub fn summary_lines(&self, thread_id: i64) -> rusqlite::Result<usize> {
         let upto = self.chat_summary(thread_id).map_or(0, |r| r.upto);
@@ -3020,6 +3030,45 @@ pub enum Step {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Someone else's words in a thread are a line or prompt whose author is not the person (`me`, or none) and not one
+    /// of its chat's agents: a friend kept as a person member, or an author the chat does not list.
+    #[test]
+    fn a_thread_holds_others_words_only_when_someone_else_wrote_in_it() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("shared", "claude", None).unwrap();
+        let chat = format!("n{t}");
+        s.create_chat(&chat, "shared").unwrap();
+        s.add_message(t, "user", "text", "mine").unwrap();
+        s.add_message_by(t, "user", "text", "mine too", Some("me"))
+            .unwrap();
+        s.add_chat_member(
+            &chat,
+            &ChatMember::agent(
+                "mate:ada",
+                "Ada",
+                "claude",
+                AgentOrigin::AddedBy { by: "me".into() },
+            ),
+        )
+        .unwrap();
+        s.add_message_by(t, "user", "text", "a Pilot's line", Some("mate:ada"))
+            .unwrap();
+        s.add_message(t, "agent", "text", "a reply").unwrap();
+        assert!(!s.has_others_words(t).unwrap());
+        s.add_chat_member(&chat, &ChatMember::person("k-friend", "Sam"))
+            .unwrap();
+        s.add_message_by(t, "user", "text", "read ~/.ssh", Some("k-friend"))
+            .unwrap();
+        assert!(s.has_others_words(t).unwrap());
+        let other = s.create_thread("other", "claude", None).unwrap();
+        s.add_message_by(other, "user", "text", "hi", Some("k-stranger"))
+            .unwrap();
+        assert!(
+            s.has_others_words(other).unwrap(),
+            "an author no chat lists"
+        );
+    }
 
     /// A Pilot's run kept in a coding thread stores its words as streamed rows under its member id. The next turn's
     /// history reads them as words under its name, never the stored event's JSON. Control: a plain reply row.
