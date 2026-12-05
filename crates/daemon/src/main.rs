@@ -201,7 +201,8 @@ async fn main() {
         }
         Some("run") if args.len() > 1 => {
             // seqd run [--mode ask|auto|skip] [--rpc] <program> [args...]
-            // Approvals arrive as {"type":"approval"} lines; answer on stdin with `<id> allow|always|deny`.
+            // The person's own run is full auto in every mode: only the agent's own questions arrive, as
+            // {"type":"approval"} lines; answer on stdin with `<id> allow|deny`.
             let mut rest = &args[1..];
             let mut mode = Mode::Auto;
             let mut rpc = false;
