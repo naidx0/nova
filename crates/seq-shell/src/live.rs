@@ -1927,6 +1927,7 @@ impl Live {
         parent: i64,
         t: &sequence_core::teammates::Teammate,
         prompt: &str,
+        pick: Option<&crate::peers::devices::DevicePick>,
     ) -> Result<(i64, String), String> {
         let title = delegation_title(prompt);
         let (tid, task_id) = {
@@ -1937,19 +1938,37 @@ impl Live {
                 .flatten()
                 .and_then(|t| t.project)
                 .filter(|p| !p.trim().is_empty());
-            s.create_remote_task(
-                &title,
-                &t.agent,
-                parent,
-                project.as_deref(),
-                prompt,
-                &crate::teammates::marker(t),
-            )
-            .map_err(|e| e.to_string())?
+            let made = s
+                .create_remote_task(
+                    &title,
+                    &t.agent,
+                    parent,
+                    project.as_deref(),
+                    prompt,
+                    &crate::teammates::marker(t),
+                )
+                .map_err(|e| e.to_string())?;
+            // Its header names the model sent, as a local side thread's does.
+            let run = pick.and_then(|p| {
+                sequence_core::providers::delegate_args(
+                    &p.provider,
+                    p.model.as_deref(),
+                    p.effort.as_deref(),
+                )
+                .ok()
+            });
+            if let Some(mark) = run.as_ref().and_then(model_marker) {
+                s.add_message(made.0, "agent", "model", &mark)
+                    .map_err(|e| e.to_string())?;
+            }
+            made
         };
         let mate = crate::teammates::view(t);
         let device = t.device.as_ref().map(|d| d.name.clone());
-        let _ = self.events.send("thread://spawned", json!({ "parent": parent, "thread_id": tid, "agent": t.agent, "title": title, "prompt": prompt, "task_id": task_id, "model": t.model, "queued": false, "teammate": mate, "device": device }));
+        let model = pick
+            .and_then(|p| p.model.clone())
+            .or_else(|| t.model.clone());
+        let _ = self.events.send("thread://spawned", json!({ "parent": parent, "thread_id": tid, "agent": t.agent, "title": title, "prompt": prompt, "task_id": task_id, "model": model, "queued": false, "teammate": mate, "device": device }));
         let tx = self.register_task(&task_id, tid, &t.agent, t.model.as_deref());
         self.remote.lock().unwrap().insert(
             task_id.clone(),
@@ -1969,12 +1988,38 @@ impl Live {
         Ok((tid, task_id))
     }
 
-    /// One event of a remote side thread's run, shown in its thread like a local one's.
+    /// One event of a remote side thread's run, shown in its thread like a local one's. The model the run reports, when
+    /// it is not the one sent (a computer that ran its own), becomes the model its header names.
     pub fn remote_event(&self, thread: i64, ev: &Value) {
+        let reported = (ev["type"] == "session")
+            .then(|| ev["model"].as_str())
+            .flatten();
+        if let Some(model) = reported.map(str::trim).filter(|m| !m.is_empty()) {
+            self.remote_model(thread, model);
+        }
         let _ = self.events.send(
             "thread://event",
             json!({ "thread_id": thread, "event": ev }),
         );
+    }
+
+    fn remote_model(&self, thread: i64, model: &str) {
+        let Ok(s) = self.store.lock() else { return };
+        let Some(agent) = s.thread(thread).ok().flatten().map(|t| t.agent) else {
+            return;
+        };
+        let reg = sequence_core::providers::registry();
+        let label = |id: &str| {
+            reg.provider(&agent)
+                .map_or(id.to_string(), |p| p.model_label(id))
+        };
+        let sent = sequence_core::team::asked_of(&s, thread).0;
+        if sent.is_some_and(|m| label(&m) == label(model)) {
+            return;
+        }
+        let mark =
+            json!({ "type": "model", "model": model, "effort": null, "label": label(model) });
+        let _ = s.set_model_marker(thread, &mark.to_string());
     }
 
     /// Persist the exact peer binding after the outbox entry has been committed. The in-memory binding is set first so
