@@ -1,6 +1,6 @@
 // Import the person's MCP servers from the agent CLIs' own config files (docs/ui-wave2-plan.md slices 2 and 13): Claude
 // Code `~/.claude.json` (`mcpServers`, then each project's), Codex `$CODEX_HOME/config.toml` (`[mcp_servers.<name>]`) and
-// Cursor `~/.cursor/mcp.json`. Read-only: the files are never written (AGENTS.md rule 4). A scan carries names, commands,
+// Cursor `~/.cursor/mcp.json`. Read-only: the files are never written (AGENTS.md "Vendor terms"). A scan carries names, commands,
 // URLs and the *names* of secrets; values are read again at import, straight into the credential store
 // (`connectors::add`). A value that names an environment variable (`${VAR}`, `${env:VAR}`, `$VAR`, Codex `env_vars` and
 // `bearer_token_env_var`) is taken from this app's environment when it is set there; otherwise it stays where it is and

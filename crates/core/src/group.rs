@@ -549,7 +549,7 @@ mod tests {
             assert_eq!(role_id(none), None, "{none}");
         }
         assert!(role_brief("review").unwrap().contains("review"));
-        // Every brief is one short paragraph with no middle dot (AGENTS.md rule 6).
+        // Every brief is one short paragraph with no middle dot (crates/seq-guards/tests/no_middle_dot.rs).
         for (_, _, brief) in ROLES {
             assert!(brief.len() < 240 && !brief.contains('\u{b7}'), "{brief}");
         }
