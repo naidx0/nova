@@ -427,9 +427,10 @@ fn said_el(said: &Said, cx: &App) -> Div {
 fn do_invite_friend(ws: &str, key: &str, cx: &mut App) {
     let Some(api) = nova_data::api(cx) else { return overlays::toast(Toast::done("Sample team"), cx) };
     let shared = api.store.lock().ok().and_then(|s| s.workspace(ws).ok().flatten()).is_some_and(|w| w.team.is_some());
+    // Sharing runs on peer chats: on a computer that has not accepted their notice, this press is the yes.
     let sent = match shared {
         true => Ok(()),
-        false => api.ws_share(ws.into()).map(|_| ()),
+        false => super::people::accept_first(cx).and_then(|()| api.ws_share(ws.into()).map(|_| ())),
     };
     if let Err(e) = sent.and_then(|_| api.ws_invite(ws.into(), key.into(), None).map(|_| ())) {
         bad("Could not invite", plain(&e), cx);
@@ -873,8 +874,14 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
     // Before the first share: what sharing it means, under the people it would be shared with.
     if let Some(Sharing::Here { shared: false, friends }) = &v.sharing {
         if v.can_admin && !friends.is_empty() {
+            // The first invite is also the yes to peer chats on a computer that has not given it: their words first.
+            let consented = nova_data::peers(cx).is_none_or(|p| nova_data::peers::consented(&p));
+            let words = match consented {
+                true => WS_SHARED_NOTICE.to_string(),
+                false => format!("{} {WS_SHARED_NOTICE}", nova_data::seq_shell::peers::RISK_NOTICE),
+            };
             let t = cx.theme();
-            let notice = label(WS_SHARED_NOTICE, super::ui::ROW_DETAIL, t.text2).whitespace_normal().flex_shrink(1.);
+            let notice = label(words, super::ui::ROW_DETAIL, t.text2).whitespace_normal().flex_shrink(1.);
             members = members.child(div().debug_selector(|| "team-shared-notice".into()).px(u(super::ui::ROW_PAD)).pb(u(nova_kit::units::sp_8)).child(notice));
         }
     }
@@ -1630,5 +1637,28 @@ mod tests {
         click(vcx, "team-leave");
         click(vcx, "team-leave-yes");
         assert_eq!(did(), ["leave sample"]);
+    }
+
+    /// Inviting a friend on a computer that never accepted the peer-chats notice: the press is the yes (peer chats
+    /// start here), and what is said after is about the invite, never that peer chats are off.
+    #[gpui::test]
+    fn inviting_a_friend_before_the_notice_accepts_it(cx: &mut TestAppContext) {
+        use nova_data::seq_shell::peers::net::MemNetwork;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        cx.executor().allow_parking();
+        let (net, starts) = (MemNetwork::new(), std::sync::Arc::new(AtomicUsize::new(0)));
+        let booted = nova_data::testing::boot_temp_with("team-invite-notice", nova_data::testing::mem_peers(&net, std::sync::Arc::default(), starts.clone()));
+        cx.update(|cx| {
+            nova_kit::theme::init(cx);
+            nova_data::install(booted, cx);
+        });
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let ws = api.workspaces_create("Studio".into(), ME.into()).unwrap().id;
+        let vcx = open(format!("team/{ws}"), cx);
+        assert_eq!(starts.load(Ordering::SeqCst), 0, "nothing started before the press");
+        vcx.update(|_, cx| do_invite_friend(&ws, &"ab".repeat(32), cx));
+        assert_eq!(starts.load(Ordering::SeqCst), 1, "the press starts peer chats");
+        let said = vcx.update(|_, cx| nova_kit::overlays::layer(cx).read(cx).toast_texts_with_details());
+        assert!(said.iter().all(|t| !t.contains("Peer chats are off")), "{said:?}");
     }
 }
