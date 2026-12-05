@@ -3,10 +3,11 @@
 //! shared with friends adds its people from the shared chain, the friends to invite with each invite's state, or, on a
 //! computer that joined it, where it is hosted and Leave. Every sentence is `ws_sentence`'s.
 
-use gpui::{div, App, AppContext, Div, Entity, InteractiveElement, ParentElement, SharedString, Styled, Window};
+use gpui::{div, App, AppContext, Div, Entity, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window};
 use nova_data::sequence_core::members::{NotSent, Role};
 use nova_data::sequence_core::workspaces::member_key;
 use nova_kit::controls::{pill_host_h, pill_tag, Button, ButtonKind, TextField};
+use nova_kit::overlays::menu::{Lead, MenuEntry, MenuItem};
 use nova_kit::overlays::{self, Toast};
 use nova_kit::typeface::{label, Role as Type};
 use nova_kit::{u, ActiveTheme};
@@ -54,6 +55,8 @@ pub struct View {
     pub members: Vec<Member>,
     /// Personal: only the person's, never shared.
     pub personal: bool,
+    /// A relay is set, so an invite by name or email can leave this computer.
+    pub relay: bool,
     pub sharing: Option<Sharing>,
 }
 
@@ -71,6 +74,7 @@ pub fn sample() -> View {
         can_admin: true,
         members: vec![m("ana", "Ana Ruiz", "Owner", 2), m(ME, "You", "Admin", 1), m("cy", "Cy Okafor", "Viewer", 0)],
         personal: false,
+        relay: false,
         sharing: None,
     }
 }
@@ -85,6 +89,7 @@ pub fn read(store: &nova_data::sequence_core::Store, ws: &str, person: &str) -> 
         can_admin: o.can_admin,
         members: o.members.iter().map(|m| Member { id: m.member_id.clone(), name: m.name.clone(), role: capital(m.role.as_str()), agents: m.agents.len(), key: None }).collect(),
         personal,
+        relay: false,
         sharing: None,
     })
 }
@@ -342,34 +347,68 @@ fn do_leave(ws: &str, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// Invite a friend: the notice before the first share, then a row per friend with Invite, or their invite's sentence
-/// and Withdraw while it can be taken back.
-fn friends_el(ws: &SharedString, shared: bool, friends: &[Friend], cx: &App) -> Div {
-    let mut sec = open_section("Invite a friend", None, cx).debug_selector(|| "team-friends".into());
-    if !shared {
-        let t = cx.theme();
-        let notice = label(WS_SHARED_NOTICE, super::ui::ROW_DETAIL, t.text2).whitespace_normal().flex_shrink(1.);
-        sec = sec.child(div().debug_selector(|| "team-shared-notice".into()).px(u(super::ui::ROW_PAD)).pb(u(nova_kit::units::sp_8)).child(notice));
+thread_local! {
+    /// Where Team's Invite is drawn, so its picker drops from it.
+    static INVITE_SLOT: overlays::AnchorSlot = overlays::AnchorSlot::new();
+}
+
+/// The picker's width: a friend's name and its face.
+const PICKER_W: f32 = 260.;
+
+/// A friend the picker offers: no open invite to this workspace (a declined or expired one is offered again).
+fn offered(f: &Friend) -> bool {
+    f.invite.as_ref().is_none_or(|(_, s)| !open(s) && s != "withdrawing")
+}
+
+/// Up to two initials for a name's face.
+fn initials(name: &str) -> String {
+    name.split_whitespace().filter_map(|p| p.chars().next()).take(2).collect::<String>().to_uppercase()
+}
+
+/// Team's one Invite, on its title row: it opens the picker.
+fn invite_el(ws: &SharedString, friends: &[Friend]) -> Div {
+    let (ws, friends) = (ws.clone(), friends.to_vec());
+    div()
+        .debug_selector(|| "team-invite".into())
+        .relative()
+        .flex_none()
+        .child(Button::setting("team-invite-btn", "Invite", ButtonKind::Secondary).icon("plus").on_click(move |_, w, cx| picker(&ws, &friends, w, cx)))
+        .child(INVITE_SLOT.with(|s| s.probe()))
+}
+
+/// The friends with no open invite here, one click each, then Add friend.
+fn picker(ws: &SharedString, friends: &[Friend], window: &mut Window, cx: &mut App) {
+    let Some(anchor) = INVITE_SLOT.with(|s| s.rect(cx)) else { return };
+    let mut entries: Vec<MenuEntry> = friends
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| offered(f))
+        .map(|(i, f)| {
+            let (ws, key) = (ws.clone(), f.key.clone());
+            let face = Lead::Avatar(initials(&f.name).into(), crate::people::fill(&f.key));
+            MenuEntry::Item(MenuItem::new(format!("pick-{i}"), face, f.name.clone()).on_select(move |_, cx| do_invite_friend(&ws, &key, cx)))
+        })
+        .collect();
+    if !entries.is_empty() {
+        entries.push(MenuEntry::Divider);
     }
-    for (i, f) in friends.iter().enumerate() {
-        let state = f.invite.as_ref().map(|(_, s)| s.as_str()).unwrap_or_default();
-        let line = ws_sentence(state, &f.name, "", "");
-        let (ws, key) = (ws.clone(), f.key.clone());
-        let right = match &f.invite {
-            Some((id, s)) if open(s) => {
-                let id = id.clone();
-                Some(div().debug_selector(move || format!("team-friend-withdraw-{i}")).flex_none().child(
-                    Button::quiet_text(gpui::ElementId::Name(format!("team-friend-withdraw-btn-{i}").into()), "Withdraw").on_click(move |_, _, cx| do_withdraw(&id, cx)),
-                ))
-            }
-            Some((_, s)) if s == "withdrawing" => None,
-            _ => Some(div().debug_selector(move || format!("team-friend-invite-{i}")).flex_none().child(
-                Button::setting(gpui::ElementId::Name(format!("team-friend-invite-btn-{i}").into()), "Invite", ButtonKind::Secondary).on_click(move |_, _, cx| do_invite_friend(&ws, &key, cx)),
-            )),
-        };
-        sec = sec.child(entry(format!("team-friend-{i}"), Some(f.name.clone()), line, right, cx));
-    }
-    sec
+    entries.push(MenuEntry::Item(MenuItem::new("add", Lead::Icon("plus"), super::people::ADD_FRIEND).on_select(super::people::add_friend)));
+    overlays::open_menu("team-invite-menu", anchor, overlays::Placement::MENU, PICKER_W, entries, None, None, window, cx);
+}
+
+/// An open invite as a row of the member list: the friend, the invite's sentence, Invited, and Withdraw while it can
+/// be taken back.
+fn invited_el(i: usize, f: &Friend, id: &str, state: &str, cx: &App) -> Div {
+    let withdraw = open(state).then(|| {
+        let id = id.to_string();
+        div().debug_selector(move || format!("team-invited-withdraw-{i}")).flex_none().child(
+            Button::setting(gpui::ElementId::Name(format!("team-invited-withdraw-btn-{i}").into()), "Withdraw", ButtonKind::Secondary).on_click(move |_, _, cx| do_withdraw(&id, cx)),
+        )
+    });
+    // A withdraw on its way is no invite any more: its sentence says so, with no pill and nothing to press.
+    let pill = open(state).then(|| pill_tag("Invited", None, cx));
+    let right = div().flex_none().flex().items_center().gap(u(nova_kit::units::sp_6)).children(pill).children(withdraw);
+    entry(format!("team-invited-{i}"), Some(f.name.clone()), ws_sentence(state, &f.name, "", ""), Some(right), cx)
 }
 
 /// One entry of a sharing section: a name, its sentence wrapped under it (never cut), and its button on the right.
@@ -451,12 +490,26 @@ pub fn page(arg: &str, _window: &mut Window, cx: &mut App) -> Div {
             None => return column("Team", None, cx),
         },
     };
-    let page = column("Team", None, cx);
-    let v = match view {
+    let mut v = match view {
         Ok(v) => v,
-        Err(e) => return page.child(super::ui::lead(meta(e, cx))),
+        Err(e) => return column("Team", None, cx).child(super::ui::lead(meta(e, cx))),
     };
     let ws: SharedString = v.id.clone().into();
+    if let Some(staged) = STAGE.with(|s| s.borrow_mut().take()) {
+        state(cx).said = Some((v.id.clone(), staged));
+    }
+    v.relay = match nova_data::api(cx) {
+        Some(api) => api.relay_url().ok().flatten().is_some(),
+        // Scenes: a staged relay outcome draws the row it belongs to.
+        None => state(cx).said.is_some(),
+    };
+    let joined = matches!(v.sharing, Some(Sharing::Joined { .. }));
+    let friends: &[Friend] = match &v.sharing {
+        Some(Sharing::Here { friends, .. }) => friends,
+        _ => &[],
+    };
+    let header = (v.can_admin && !joined && !v.personal).then(|| invite_el(&ws, friends).into_any_element());
+    let page = column("Team", header, cx);
 
     if v.personal {
         let new = div().debug_selector(|| "team-new-workspace".into()).flex_none().child(
@@ -466,8 +519,12 @@ pub fn page(arg: &str, _window: &mut Window, cx: &mut App) -> Div {
         return page.child(super::ui::lead(personal));
     }
 
+    let invited: Vec<(usize, &Friend, &str, &str)> = match v.can_admin {
+        true => friends.iter().enumerate().filter(|(_, f)| !offered(f)).filter_map(|(i, f)| f.invite.as_ref().map(|(id, s)| (i, f, id.as_str(), s.as_str()))).collect(),
+        false => vec![],
+    };
     let mut members = open_section("Members", None, cx).debug_selector(|| "team-members".into());
-    let n = v.members.len();
+    let n = v.members.len() + invited.len();
     for (i, m) in v.members.iter().enumerate() {
         let you = m.id == ME;
         // The person is their own name (the store keeps them as "me"), with You beside it.
@@ -487,23 +544,26 @@ pub fn page(arg: &str, _window: &mut Window, cx: &mut App) -> Div {
         }
         members = members.child(r);
     }
+    for (i, f, id, s) in &invited {
+        members = members.child(invited_el(*i, f, id, s, cx));
+    }
+    // Before the first share: what sharing it means, under the people it would be shared with.
+    if let Some(Sharing::Here { shared: false, friends }) = &v.sharing {
+        if v.can_admin && !friends.is_empty() {
+            let t = cx.theme();
+            let notice = label(WS_SHARED_NOTICE, super::ui::ROW_DETAIL, t.text2).whitespace_normal().flex_shrink(1.);
+            members = members.child(div().debug_selector(|| "team-shared-notice".into()).px(u(super::ui::ROW_PAD)).pb(u(nova_kit::units::sp_8)).child(notice));
+        }
+    }
     let mut page = page.child(super::ui::lead(members));
 
-    match &v.sharing {
-        Some(Sharing::Here { shared, friends }) if v.can_admin && !friends.is_empty() => {
-            page = page.child(super::ui::gap(super::ui::SECTION_GAP, friends_el(&ws, *shared, friends, cx)));
-        }
-        Some(Sharing::Joined { host, leaving }) => {
-            page = page.child(super::ui::gap(super::ui::SECTION_GAP, joined_el(&ws, host, *leaving, cx)));
-        }
-        _ => {}
+    if let Some(Sharing::Joined { host, leaving }) = &v.sharing {
+        page = page.child(super::ui::gap(super::ui::SECTION_GAP, joined_el(&ws, host, *leaving, cx)));
     }
 
-    if v.can_admin && !matches!(v.sharing, Some(Sharing::Joined { .. })) {
+    // By name or email: only through a relay, so only while one is set (People, Show advanced).
+    if v.can_admin && !joined && v.relay {
         let field = invitee(cx);
-        if let Some(staged) = STAGE.with(|s| s.borrow_mut().take()) {
-            state(cx).said = Some((v.id.clone(), staged));
-        }
         let said = state(cx).said.clone().filter(|(on, _)| *on == v.id).map(|(_, s)| said_el(&s, cx));
         let ws2 = ws.clone();
         let invite = open_section("Invite", None, cx).debug_selector(|| "team-invite-section".into()).child(
@@ -562,11 +622,12 @@ mod tests {
         let vcx = open(format!("team/{theirs}"), cx);
         assert!(vcx.debug_bounds("team-members").is_some(), "the roster draws");
         assert!(vcx.debug_bounds("team-member-ana").is_some(), "Ana is listed");
-        assert!(vcx.debug_bounds("team-invite-go").is_none(), "a member has no Invite");
+        assert!(vcx.debug_bounds("team-invite").is_none(), "a member has no Invite");
         assert!(vcx.debug_bounds("team-remove-ana").is_none() && vcx.debug_bounds("team-remove-me").is_none(), "a member has no Remove");
 
         let vcx = open(format!("team/{mine}"), cx);
-        assert!(vcx.debug_bounds("team-invite-go").is_some(), "an owner has Invite");
+        // Contract change: Team's one Invite is its title row's (the name field shows only with a relay set).
+        assert!(vcx.debug_bounds("team-invite").is_some(), "an owner has Invite");
         assert!(vcx.debug_bounds("team-remove-cy").is_some(), "an owner can remove Cy");
         assert!(vcx.debug_bounds("team-remove-me").is_none(), "never offered on oneself");
     }
@@ -647,17 +708,21 @@ mod tests {
         format!("http://{}", l.local_addr().unwrap())
     }
 
-    /// With no relay nothing leaves this computer: Invite says so and what to do now, copies no code and invites nobody.
+    /// Contract change: with no relay the name field could only come to Not sent, so it is not drawn and Team's one
+    /// Invite (its friends, then Add a friend) is the way in; with a relay set the field is there. Nothing is copied
+    /// and nobody is invited by opening the page.
     #[gpui::test]
-    fn an_invite_with_no_relay_reads_not_sent(cx: &mut TestAppContext) {
+    fn the_name_field_shows_only_with_a_relay(cx: &mut TestAppContext) {
         let (mine, _) = two(cx);
-        let vcx = invite("Bo", &mine, cx);
-        assert!(vcx.debug_bounds("team-invite-not-sent").is_some(), "the page says it was not sent");
-        assert!(vcx.debug_bounds("team-invite-sent").is_none());
-        reads(vcx, Some(NOT_SENT), "Nothing left this computer. In People, choose Show advanced, set a Relay URL and add their card, then invite again.");
-        assert!(vcx.read_from_clipboard().is_none(), "no code that works nowhere is copied");
-        assert!(toasts(vcx).iter().all(|t| !t.contains("copied")), "{:?}", toasts(vcx));
+        let vcx = open(format!("team/{mine}"), cx);
+        assert!(vcx.debug_bounds("team-invite").is_some(), "the one Invite");
+        assert!(vcx.debug_bounds("team-invite-field").is_none() && vcx.debug_bounds("team-invite-go").is_none(), "no relay, no name field");
+        assert!(vcx.read_from_clipboard().is_none());
         nobody_invited(&mine, vcx);
+        let api = vcx.update(|_, cx| nova_data::api(cx).unwrap());
+        api.relay_set_url(Some(closed())).unwrap();
+        let vcx = open(format!("team/{mine}"), cx);
+        assert!(vcx.debug_bounds("team-invite-field").is_some() && vcx.debug_bounds("team-invite-go").is_some(), "with a relay, the field");
     }
 
     /// A relay is set but Bo is no contact: the relay is never asked, and the page says Bo is not a contact.
@@ -724,6 +789,8 @@ mod tests {
         let (mine, _) = two(cx);
         let api = cx.update(|cx| nova_data::api(cx).unwrap());
         let other = api.workspaces_create("Other".into(), ME.into()).unwrap().id;
+        // Contract change: the name field shows only with a relay set (Bo is no contact there, so it is not sent).
+        api.relay_set_url(Some(closed())).unwrap();
         let vcx = invite("Bo", &mine, cx);
         assert!(vcx.debug_bounds("team-invite-not-sent").is_some());
         let vcx = open(format!("team/{other}"), cx);
@@ -796,20 +863,53 @@ mod tests {
         })
     }
 
-    /// Invite a friend: the notice before the first share, each friend's sentence from `ws_sentence`, Withdraw only
-    /// while an invite can be taken back, Invite otherwise.
+    /// Contract change (one Invite): an open invite is a row of the member list, not of a second section. Before the
+    /// first share the notice shows under the members; each open invite reads its `ws_sentence` with Withdraw while it
+    /// can be taken back (a withdraw on its way has none); a friend with no open invite has no row, the picker offers
+    /// them.
     #[gpui::test]
-    fn invite_a_friend_says_each_invites_state_in_its_one_sentence(cx: &mut TestAppContext) {
-        let f = |name: &str, state: Option<&str>| Friend { key: name.into(), name: name.into(), invite: state.map(|s| ("i".to_string(), s.to_string())) };
-        let vcx = staged(Sharing::Here { shared: false, friends: vec![f("Bo", Some("delivered")), f("Cy", Some("waiting")), f("Dee", Some("declined")), f("Eli", None)] }, cx);
+    fn an_open_invite_is_a_member_row_with_its_sentence_and_withdraw(cx: &mut TestAppContext) {
+        let vcx = staged(Sharing::Here { shared: false, friends: vec![friend("Bo", Some("delivered")), friend("Cy", Some("withdrawing")), friend("Dee", Some("declined")), friend("Eli", None)] }, cx);
         let words = drawn(vcx).join(" ");
-        for line in [WS_SHARED_NOTICE.to_string(), ws_sentence("delivered", "Bo", "", ""), ws_sentence("waiting", "Cy", "", ""), ws_sentence("declined", "Dee", "", "")] {
+        for line in [WS_SHARED_NOTICE.to_string(), ws_sentence("delivered", "Bo", "", ""), ws_sentence("withdrawing", "Cy", "", "")] {
             assert!(words.contains(&line), "{line:?} in {words:?}");
         }
-        assert!(vcx.debug_bounds("team-friend-withdraw-0").is_some() && vcx.debug_bounds("team-friend-withdraw-1").is_some());
-        assert!(vcx.debug_bounds("team-friend-invite-0").is_none(), "an open invite is withdrawn, not sent again");
-        assert!(vcx.debug_bounds("team-friend-invite-2").is_some() && vcx.debug_bounds("team-friend-invite-3").is_some());
+        assert!(vcx.debug_bounds("team-friends").is_none(), "no second invite section");
+        assert!(vcx.debug_bounds("team-invited-0").is_some() && vcx.debug_bounds("team-invited-withdraw-0").is_some(), "Bo's invite, Withdraw");
+        assert!(vcx.debug_bounds("team-invited-1").is_some() && vcx.debug_bounds("team-invited-withdraw-1").is_none(), "Cy's withdraw is on its way");
+        assert_eq!(drawn(vcx).iter().filter(|w| *w == "Invited").count(), 1, "only Bo's is still an invite");
+        assert!(vcx.debug_bounds("team-invited-2").is_none() && vcx.debug_bounds("team-invited-3").is_none(), "Dee and Eli are offered by the picker");
         assert!(!words.contains("Sent to"), "nothing reads as sent");
+    }
+
+    fn friend(name: &str, state: Option<&str>) -> Friend {
+        Friend { key: name.into(), name: name.into(), invite: state.map(|s| ("i".to_string(), s.to_string())) }
+    }
+
+    fn click(vcx: &mut gpui::VisualTestContext, sel: &str) {
+        let sel: &'static str = Box::leak(sel.to_string().into_boxed_str());
+        let b = vcx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel} drawn"));
+        vcx.simulate_click(b.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+    }
+
+    /// One Invite: Team's title row opens a picker of the friends not in the workspace (an open invite is not offered
+    /// again, a declined one is), then Add a friend. Picking one invites them (the sample says so); Add a friend opens
+    /// its sheet.
+    #[gpui::test]
+    fn one_invite_offers_friends_not_in_it_then_add_a_friend(cx: &mut TestAppContext) {
+        let vcx = staged(Sharing::Here { shared: true, friends: vec![friend("Bo", Some("delivered")), friend("Cy", Some("waiting")), friend("Dee", Some("declined")), friend("Eli", None)] }, cx);
+        click(vcx, "team-invite");
+        for (i, offered) in [(0, false), (1, false), (2, true), (3, true)] {
+            let sel: &'static str = Box::leak(format!("team-invite-menu-pick-{i}").into_boxed_str());
+            assert_eq!(vcx.debug_bounds(sel).is_some(), offered, "friend {i}");
+        }
+        assert!(vcx.debug_bounds("team-invite-menu-add").is_some(), "Add a friend ends the picker");
+        click(vcx, "team-invite-menu-pick-3");
+        assert!(toasts(vcx).iter().any(|t| t == "Sample team"), "picking Eli invites them: {:?}", toasts(vcx));
+        click(vcx, "team-invite");
+        click(vcx, "team-invite-menu-add");
+        assert!(vcx.update(|_, cx| overlays::is_open("people-join-sheet", cx)), "Add friend's sheet opens");
     }
 
     /// The same person is one row: a chain entry already a local row (by key), or listed twice, adds nothing; this
@@ -888,10 +988,10 @@ mod tests {
         let vcx = open(format!("team/{personal}"), cx);
         assert!(words(vcx).iter().any(|x| x == PERSONAL), "the sentence draws");
         assert!(vcx.debug_bounds("team-new-workspace").is_some(), "New workspace");
-        assert!(vcx.debug_bounds("team-invite-field").is_none() && vcx.debug_bounds("team-invite-go").is_none(), "no Invite on Personal");
+        assert!(vcx.debug_bounds("team-invite").is_none() && vcx.debug_bounds("team-invite-field").is_none(), "no Invite on Personal");
         assert!(vcx.debug_bounds("team-members").is_none(), "nobody to manage");
         let vcx = open(format!("team/{mine}"), cx);
-        assert!(vcx.debug_bounds("team-invite-field").is_some(), "control: a workspace of one's own has Invite");
+        assert!(vcx.debug_bounds("team-invite").is_some(), "control: a workspace of one's own has Invite");
         assert!(vcx.debug_bounds("team-new-workspace").is_none());
     }
 
@@ -909,7 +1009,7 @@ mod tests {
         let vcx = staged(Sharing::Joined { host: "Ana Ruiz".into(), leaving: false }, cx);
         assert!(drawn(vcx).join(" ").contains(&ws_sentence("hosted", "Ana Ruiz", "", "")));
         assert!(vcx.debug_bounds("team-leave").is_some(), "Leave");
-        assert!(vcx.debug_bounds("team-invite-go").is_none() && vcx.debug_bounds("team-friends").is_none(), "no Invite");
+        assert!(vcx.debug_bounds("team-invite").is_none() && vcx.debug_bounds("team-invite-go").is_none(), "no Invite");
         assert!(vcx.debug_bounds("team-remove-cy").is_none(), "nothing to manage on a computer that joined");
     }
 }
