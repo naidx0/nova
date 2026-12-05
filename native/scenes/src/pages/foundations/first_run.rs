@@ -1793,7 +1793,7 @@ mod tests {
         assert!(joined.is_empty(), "no line holds the separator: {joined:?}");
         // Contract change (full auto 2e): the Pilot's line is its model alone (no access beside it), so the control is
         // its name, laid out on its own.
-        assert!(ready.iter().any(|l| *l == pilot), "control: the last look lays out the Pilot's name on its own: {ready:?}");
+        assert!(ready.contains(&pilot), "control: the last look lays out the Pilot's name on its own: {ready:?}");
         for part in ["Max 20x", "dev@example.com"] {
             assert!(signed.iter().any(|l| l == part), "control: the row lays out {part} on its own: {signed:?}");
         }

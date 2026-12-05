@@ -2,7 +2,7 @@
 # unwraps_outside_tests_never_rise_in_the_app). A count may only fall: when a change removes unwraps, lower the file's
 # line to the new count, or delete the line at 0, in the same change; the guard fails until it is lowered.
 8 crates/seq-shell/src/account.rs
-5 crates/seq-shell/src/agents.rs
+3 crates/seq-shell/src/agents.rs
 5 crates/seq-shell/src/alwayson.rs
 8 crates/seq-shell/src/browser/cdp.rs
 22 crates/seq-shell/src/browser/chrome.rs
@@ -77,7 +77,6 @@
 4 native/scenes/src/chat/turn.rs
 1 native/scenes/src/pages/automations/real.rs
 1 native/scenes/src/pages/foundations/palette.rs
-1 native/scenes/src/pages/home/mod.rs
 1 native/scenes/src/pages/home/real.rs
 5 native/scenes/src/pages/settings/github.rs
 1 native/scenes/src/pages/settings/live.rs

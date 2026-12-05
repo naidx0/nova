@@ -637,10 +637,6 @@ const NOT_SEATS: &[(&str, &str)] = &[
         "inherit_run",
         "a child keeps its lead's mode and both of its pins (workspace_rules::tests::hub::a_pin_never_leaves_a_run_less_held_than_it_was)",
     ),
-    (
-        "set_run_workspace_policy",
-        "it is half of the pin, called only by pin_workspace (pin_misses)",
-    ),
 ];
 /// A new hub gives every run it has not seated its default mode.
 const NEW_HUB: &str = "ApprovalHub";
