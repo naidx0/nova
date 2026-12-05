@@ -123,3 +123,21 @@ fn agents_md_rules_are_cited_by_name() {
         bad.join("\n")
     );
 }
+
+/// AGENTS.md's layout names every crate under crates/: the block went stale by six crates before this check.
+#[test]
+fn agents_md_layout_names_every_crate() {
+    let text = std::fs::read_to_string(root().join("AGENTS.md")).unwrap();
+    let mut missing = vec![];
+    for e in std::fs::read_dir(root().join("crates")).unwrap().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if e.path().join("Cargo.toml").is_file() && !text.contains(&format!("crates/{name} ")) {
+            missing.push(name);
+        }
+    }
+    missing.sort();
+    assert!(
+        missing.is_empty(),
+        "RULE agents-md-layout: add a line to AGENTS.md's layout for {missing:?}"
+    );
+}

@@ -483,11 +483,10 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   for (const bad of [/action-gh-release/, /gh release/, /signtool/i, /contents:\s*write/, /npm publish/, /cargo publish/]) assert.doesNotMatch(text, bad, `ci.yml never signs or publishes (${bad})`);
 });
 
-// AGENTS.md is the one place the local commands are listed; CONTRIBUTING.md points at it rather than keeping a copy.
-test("AGENTS.md names the `checks` job and the commands its jobs run", () => {
+test("AGENTS.md and CONTRIBUTING.md name the `checks` job and the commands its jobs run", () => {
   const doc = (f) => fs.readFileSync(fs.existsSync(path.join(PUBLIC, f)) ? path.join(PUBLIC, f) : path.join(ROOT, f), "utf8");
   const ci = fs.readFileSync(PUB.get("ci.yml"), "utf8");
-  for (const f of ["AGENTS.md"]) {
+  for (const f of ["AGENTS.md", "CONTRIBUTING.md"]) {
     const text = doc(f);
     assert.match(text, /`checks`/, `${f} says a pull request must pass checks`);
     for (const cmd of ["cargo fmt --all -- --check", "cargo clippy --workspace --all-targets --locked -- -D warnings", "node --test 'scripts/*.test.mjs'", "cargo nextest run --workspace --locked", "cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run", "cargo nextest run --locked --manifest-path native/Cargo.toml --workspace", "cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings", "native/tools/bundle_macos_test.py"]) {

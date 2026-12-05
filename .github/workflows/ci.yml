@@ -1,5 +1,5 @@
 # CI: every pull request to main and every push to main. The `checks` job at the end is the one to require: it is green
-# only when every job above it is. AGENTS.md lists the local commands that run the same checks. The Windows
+# only when every job above it is. CONTRIBUTING.md lists the local commands that run the same checks. The Windows
 # native tests, which cannot fail yet, run in windows-tests.yml.
 #   changes    which of the long jobs the pull request reaches (scripts/ci-changes.mjs): the native jobs run only when
 #              it reaches what they build or read, and rust-macos and rust-windows only when it reaches the root
