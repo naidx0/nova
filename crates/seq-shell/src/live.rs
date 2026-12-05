@@ -1930,6 +1930,16 @@ impl Live {
         pick: Option<&crate::peers::devices::DevicePick>,
     ) -> Result<(i64, String), String> {
         let title = delegation_title(prompt);
+        // Its header names the model sent, as a local side thread's does. The marker names no provider and a follow-up
+        // runs the thread's agent with it, so a pick of another provider writes none.
+        let run = pick.filter(|p| p.provider == t.agent).and_then(|p| {
+            sequence_core::providers::delegate_args(
+                &p.provider,
+                p.model.as_deref(),
+                p.effort.as_deref(),
+            )
+            .ok()
+        });
         let (tid, task_id) = {
             let s = self.store.lock().unwrap();
             let project = s
@@ -1948,15 +1958,6 @@ impl Live {
                     &crate::teammates::marker(t),
                 )
                 .map_err(|e| e.to_string())?;
-            // Its header names the model sent, as a local side thread's does.
-            let run = pick.and_then(|p| {
-                sequence_core::providers::delegate_args(
-                    &p.provider,
-                    p.model.as_deref(),
-                    p.effort.as_deref(),
-                )
-                .ok()
-            });
             if let Some(mark) = run.as_ref().and_then(model_marker) {
                 s.add_message(made.0, "agent", "model", &mark)
                     .map_err(|e| e.to_string())?;
@@ -1965,8 +1966,9 @@ impl Live {
         };
         let mate = crate::teammates::view(t);
         let device = t.device.as_ref().map(|d| d.name.clone());
-        let model = pick
-            .and_then(|p| p.model.clone())
+        let model = run
+            .as_ref()
+            .and_then(|r| r.model.clone())
             .or_else(|| t.model.clone());
         let _ = self.events.send("thread://spawned", json!({ "parent": parent, "thread_id": tid, "agent": t.agent, "title": title, "prompt": prompt, "task_id": task_id, "model": model, "queued": false, "teammate": mate, "device": device }));
         let tx = self.register_task(&task_id, tid, &t.agent, t.model.as_deref());
@@ -2003,22 +2005,33 @@ impl Live {
         );
     }
 
-    fn remote_model(&self, thread: i64, model: &str) {
+    /// Only a thread with a marker (the pick was its agent's): a report it resolves names the model a follow-up runs, one
+    /// it does not (an ACP agent's display name) names only the label. The effort sent stays where that model takes it.
+    fn remote_model(&self, thread: i64, reported: &str) {
         let Ok(s) = self.store.lock() else { return };
-        let Some(agent) = s.thread(thread).ok().flatten().map(|t| t.agent) else {
+        let (Some(sent), effort) = sequence_core::team::asked_of(&s, thread) else {
             return;
         };
         let reg = sequence_core::providers::registry();
-        let label = |id: &str| {
-            reg.provider(&agent)
-                .map_or(id.to_string(), |p| p.model_label(id))
+        let Some(p) = (s.thread(thread).ok().flatten()).and_then(|t| reg.provider(&t.agent)) else {
+            return;
         };
-        let sent = sequence_core::team::asked_of(&s, thread).0;
-        if sent.is_some_and(|m| label(&m) == label(model)) {
+        let id = p.resolve_model(reported);
+        let label = match &id {
+            Some(id) => p.model_label(id),
+            None => reported
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(80)
+                .collect(),
+        };
+        if label == p.model_label(&sent) {
             return;
         }
-        let mark =
-            json!({ "type": "model", "model": model, "effort": null, "label": label(model) });
+        let model = id.unwrap_or(sent);
+        let takes = |e: &String| p.model(&model).is_none_or(|m| m.efforts.contains(e));
+        let effort = effort.filter(takes);
+        let mark = json!({ "type": "model", "model": model, "effort": effort, "label": label });
         let _ = s.set_model_marker(thread, &mark.to_string());
     }
 

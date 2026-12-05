@@ -1252,9 +1252,11 @@ by Codex". Three causes, three fixes:
   computer, that `message` goes on with it. A linked computer's result that arrives after the restart settles its task when
   it names the peer, chat, run and prompt the task was bound to before the restart (`Store::finish_late_remote_task`, then the
   lead's `report`); any other late result leaves it unknown. A linked computer's side thread gets the `model` marker of
-  the model sent (`thread://spawned`'s `model` is that one); when its run's `session` event reports a model with another
-  label (a computer that ran its own), the marker becomes that model (`Store::set_model_marker`), so the header names what
-  ran. Another lead's thread, or an id naming no thread, is
+  the model sent when the pick's provider is the thread's agent (the marker names no provider, and a follow-up runs the
+  thread's agent with it); `thread://spawned`'s `model` is that one. When its run's `session` event reports a model with
+  another label (a computer that ran its own), the marker becomes that model with the effort sent, if that model takes
+  it (`Store::set_model_marker`); a report the provider's list does not resolve (an ACP agent's display name) changes
+  only the label, at most 80 characters, and keeps the id sent. Another lead's thread, or an id naming no thread, is
   `unknown task`. A fresh session
   of a thread that started side threads gets `team::open_note` in front of its request: the ones it has not archived, with
   their ids and status, so a Retry after the app closed under the turn goes on with them instead of starting the work again.

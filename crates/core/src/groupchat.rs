@@ -1730,10 +1730,14 @@ pub fn delegate_default(
         .provider(agent)
         .and_then(|p| p.model(&m.model))
         .map(|x| (x.efforts.clone(), x.recommended.clone()));
-    let effort = match (asked.1, listed) {
-        (Some(e), Some((efforts, recommended))) if !efforts.contains(&e) => recommended,
-        (Some(e), _) => Some(e),
-        (None, _) => m.effort,
+    // A level as the lead wrote it (" High "); a word that is no level at all stays, for `delegate_args` to refuse.
+    let level = asked.1.as_deref().map(|e| e.trim().to_lowercase());
+    let level = level.filter(|e| crate::providers::registry().effort_labels.contains_key(e));
+    let effort = match (level, asked.1, listed) {
+        (Some(e), _, Some((efforts, recommended))) if !efforts.contains(&e) => recommended,
+        (Some(e), ..) => Some(e),
+        (None, Some(asked), _) => Some(asked),
+        (None, None, _) => m.effort,
     };
     (Some(m.model), effort)
 }
@@ -5064,10 +5068,11 @@ Signup form shipped; copy review open."
             "a level as the lead wrote it"
         );
         assert_eq!(
-            got(None, Some("ultra")),
-            pair("sonnet", Some("ultra")),
+            got(None, Some("turbo")),
+            pair("sonnet", Some("turbo")),
             "not a level at all: kept, for delegate_args to refuse with the list"
         );
+        assert!(crate::providers::delegate_args("claude", Some("sonnet"), Some("turbo")).is_err());
     }
 
     /// A session spawned off a lead with no model of its own (one the person starts, a Pilot's ask, a routine, a member
