@@ -2213,6 +2213,122 @@ mod tests {
         assert_eq!(r.board.devices[0].name, "first");
     }
 
+    /// `octo`'s secret gist `id`, the `n`th made, holding `file`.
+    fn put(gh: &FakeGitHub, id: &str, n: usize, file: &str, content: String) {
+        gh.gists.lock().unwrap().push(fake::FakeGist {
+            id: id.into(),
+            owner: "octo".into(),
+            public: false,
+            files: [(file.to_string(), content)].into(),
+            created: fake::created(n),
+        });
+    }
+
+    /// `m`'s line on the account's list, written at `at`.
+    fn line_of(m: &Machine, at: i64) -> Entry {
+        Entry {
+            key: m.key().to_hex(),
+            name: m.device_name(),
+            linked: 0,
+            at,
+            relay: None,
+            again: false,
+        }
+    }
+
+    /// An account that already has two lists (an earlier build read the newest, so the older one stopped there) is
+    /// read as one: the oldest gist, holding the lines of both. A removal on the newer one is never lost.
+    #[test]
+    fn an_account_with_two_lists_reads_the_lines_of_both() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_home", "octo")]);
+        let [home, desk, gone] = ["Home PC", "Desk PC", "Old laptop"].map(|n| machine(&net, n));
+        let older = Board {
+            devices: vec![line_of(&home, T0)],
+            ..Board::default()
+        };
+        let removal = RemovalLine {
+            key: gone.key().to_hex(),
+            by: desk.key().to_hex(),
+            at: T0,
+            adds: vec![],
+            yes: false,
+        };
+        let newer = Board {
+            devices: vec![line_of(&desk, T0)],
+            removed: vec![removal.clone()],
+            ..Board::default()
+        };
+        put(
+            &gh,
+            "g1",
+            1,
+            GIST_FILE,
+            serde_json::to_string(&older).unwrap(),
+        );
+        put(
+            &gh,
+            "g2",
+            2,
+            GIST_FILE,
+            serde_json::to_string(&newer).unwrap(),
+        );
+        let r = fetch(&gh, "tok_home").unwrap();
+        assert_eq!(r.gist.as_deref(), Some("g1"));
+        assert_eq!(r.board.removed, vec![removal], "the newer list's removal");
+        let keys: Vec<String> = r.board.devices.into_iter().map(|e| e.key).collect();
+        assert_eq!(keys, vec![home.key().to_hex(), desk.key().to_hex()]);
+    }
+
+    /// The next write puts both lists' lines on the one read, though this computer had nothing new to say, and takes the
+    /// file off the other gist (which stays): its lines are read once, so a line taken off the list since never comes
+    /// back from it.
+    #[test]
+    fn a_second_list_s_lines_go_to_the_list_once_and_it_is_read_no_more() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_home", "octo")]);
+        let [mut home, desk, gone] = ["Home PC", "Desk PC", "Old laptop"].map(|n| machine(&net, n));
+        let me = home.key().to_hex();
+        let mut lp = Looper::default();
+        let mut now = T0;
+        let mut pass = |now: i64, home: &mut Machine| {
+            lp.pass(&gh, &|| Some("tok_home".into()), &me, now, |l, b, fresh| {
+                l.step_read(home, b, fresh, now)
+            })
+        };
+        assert!(pass(now, &mut home).is_some());
+        assert_eq!(gh.gists_of("octo").len(), 1, "the list is made");
+        let removal = RemovalLine {
+            key: gone.key().to_hex(),
+            by: desk.key().to_hex(),
+            at: T0,
+            adds: vec![],
+            yes: false,
+        };
+        let newer = Board {
+            devices: vec![line_of(&desk, T0)],
+            removed: vec![removal.clone()],
+            ..Board::default()
+        };
+        put(
+            &gh,
+            "g2",
+            2,
+            GIST_FILE,
+            serde_json::to_string(&newer).unwrap(),
+        );
+        now += ROUND_MS;
+        assert!(pass(now, &mut home).is_some());
+        assert_eq!(gh.gists_of("octo").len(), 1, "one gist holds the list");
+        let board = gh.board_of("octo");
+        assert_eq!(board.removed, vec![removal]);
+        assert!(board.devices.iter().any(|e| e.key == desk.key().to_hex()));
+        assert!(
+            gh.gists.lock().unwrap().iter().any(|g| g.id == "g2"),
+            "the other gist is not deleted"
+        );
+    }
+
     /// Both directions of hosting: a computer that signs in after two others linked joins each of them, though the
     /// side that leaves the code is the one with more devices linked (not the lower key), and every pair ends linked
     /// both ways with no click. Each linked computer's row says the account linked it; one linked by a typed device
