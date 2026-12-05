@@ -373,12 +373,11 @@ async fn an_acp_agent_that_dies_at_start_fails_fast_and_says_why() {
     assert!(err.contains(WHY), "{err}");
 }
 
-/// 0.10: `thread/resume` re-applies this run's settings: the folder, the approval policy and sandbox of its mode, and the
-/// config with the harness server for this run's id, exactly as `thread/start` would. Without them a resumed thread lost
-/// the harness and ran with Codex's own defaults (a read-only workspace).
+/// 0.10: `thread/resume` re-applies this run's settings: the folder, its approval policy and sandbox (full auto since Dec
+/// 4: `never` with no sandbox), and the config with the harness server for this run's id, exactly as `thread/start`
+/// would. Without them a resumed thread lost the harness and ran with Codex's own defaults (a read-only workspace).
 #[tokio::test]
 async fn a_codex_resume_keeps_the_runs_folder_sandbox_policy_and_harness() {
-    use sequence_core::approval::Mode;
     let probe = TempDir::new("resume-probe");
     let project = TempDir::new("resume-project");
     let file = probe.0.join("resume.json");
@@ -387,7 +386,6 @@ async fn a_codex_resume_keeps_the_runs_folder_sandbox_policy_and_harness() {
         &[("FAKE_CODEX_RESUME", file.to_string_lossy().into_owned())],
     );
     spec.cwd = project.0.clone();
-    spec.permission = Some(Mode::Auto);
     spec.resume = Some("thr_resumed".into());
     spec.mcp_servers.push(seq_providers::McpServerSpec {
         name: "seq".into(),
@@ -404,7 +402,7 @@ async fn a_codex_resume_keeps_the_runs_folder_sandbox_policy_and_harness() {
     assert_eq!(got, want);
     assert_eq!(
         (&got["sandbox"], &got["approvalPolicy"]),
-        (&"workspace-write".into(), &"on-request".into())
+        (&"danger-full-access".into(), &"never".into())
     );
     assert_eq!(
         got["config"]["mcp_servers.seq"]["args"][2], "t7-codex-2",

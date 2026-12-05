@@ -366,57 +366,8 @@ async fn an_agents_edit_and_delete_wait_for_the_person_through_a_real_turn() {
     assert!(said.contains(" call 1 Bash: allow"), "{said}");
     assert!(asks.try_recv().is_err(), "two asks, no more");
 
-    // -- Codex: the app-server's own fileChange requestApproval; Ask runs it read-only (#1890). --
-    let xproj = canonical(&dir.join("codex-project"));
-    std::fs::write(xproj.join("stale.txt"), "old\n").unwrap();
-    let xt = thread(&api, "codex", &xproj);
-    let (added, stale) = (xproj.join("src/b.rs"), xproj.join("stale.txt"));
-
-    start(&api, xt, "codex", "change files perm-delete", &xproj).await;
-    let q = next_ask(&mut asks, "the patch").await;
-    assert_eq!(q.tool, "Edit", "{q:?}");
-    assert_eq!(q.input["paths"], json!(["src/a.rs", "src/b.rs"]), "{q:?}");
-    assert!(!added.exists(), "the patch waits for the person");
-    assert!(api.hub.respond(&q.id, Decision::Deny));
-    let q = next_ask(&mut asks, "the delete").await;
-    // A patch that deletes asks as a delete (destructive), the same as Claude's `rm`.
-    assert_eq!(q.tool, "delete", "{q:?}");
-    assert_eq!(q.input["paths"], json!(["stale.txt"]), "{q:?}");
-    assert!(stale.exists(), "the delete waits for the person");
-    assert!(api.hub.respond(&q.id, Decision::Deny));
-    wait_outcome(&api, xt, "finished").await;
-    wait_idle(&api, xt).await;
-    assert!(!added.exists(), "a denied patch must never be applied");
-    assert!(stale.exists(), "a denied delete must never happen");
-    let said = text(&api, xt);
-    assert!(said.contains(" patch=decline"), "{said}");
-    assert!(said.contains(" rm=decline"), "{said}");
-
-    // #1890: the run's Ask mode put Codex in its read-only sandbox, so the edit had to ask.
-    let start_json: Value = serde_json::from_str(
-        &std::fs::read_to_string(dir.join("codex-start.json"))
-            .expect("Codex's thread/start params were captured"),
-    )
-    .unwrap();
-    assert_eq!(
-        start_json["sandbox"], "read-only",
-        "Ask launches Codex read-only so every write asks: {start_json}"
-    );
-    assert_eq!(start_json["approvalPolicy"], "on-request", "{start_json}");
-
-    start(&api, xt, "codex", "change files perm-delete", &xproj).await;
-    let q = next_ask(&mut asks, "the patch").await;
-    assert!(api.hub.respond(&q.id, Decision::Allow));
-    let q = next_ask(&mut asks, "the delete").await;
-    assert!(api.hub.respond(&q.id, Decision::Allow));
-    wait_outcome(&api, xt, "finished").await;
-    wait_idle(&api, xt).await;
-    assert_eq!(std::fs::read_to_string(&added).unwrap(), "line1\nline2\n");
-    assert!(!stale.exists(), "the allowed delete ran");
-    let said = text(&api, xt);
-    assert!(said.contains(" patch=accept"), "{said}");
-    assert!(said.contains(" rm=accept"), "{said}");
-    assert!(asks.try_recv().is_err(), "two asks per turn, no more");
+    // Codex runs full auto since Dec 4 (`never` with no sandbox, whatever the mode), so it has no asks here: its
+    // Ask-mode section (#1890, the read-only sandbox) went with that contract.
 
     // -- ACP: request_permission asks whose kind is the tool, applied only on allow. --
     let aproj = canonical(&dir.join("acp-project"));
@@ -463,28 +414,55 @@ async fn an_agents_edit_and_delete_wait_for_the_person_through_a_real_turn() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A turn that holds its workspace's Ask rule starts Codex so that it asks, through the app's own launch (`run_agent`):
-/// on Full access in a folder of a workspace that asks before deleting, Codex starts on `untrusted`, not `never`, which
-/// would run every command unasked. Control: the same turn in a workspace with no rule starts it on `never`.
+/// Changed contract (Dec 4, full auto: each agent runs on its own permissions and Nova adds none of its own), through the
+/// app's own launch: a turn of the person's own starts Codex on `never` with no sandbox, on Auto in a workspace that asks
+/// before deleting as on Full access with no rule. A friend's turn (a peer's prompt) starts it on Codex's own asking
+/// preset, `on-request` in `workspace-write`, so each ask reaches the person; a turn from the person's own paired computer
+/// is theirs, full auto. The person's saved launch arguments (Settings, Providers) are their own agent's: a friend's turn
+/// starts without them, so a saved approval flag never switches a friend's asks off. Was
+/// a_codex_turn_that_holds_an_ask_rule_starts_codex_so_that_it_asks (#210: `untrusted`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_codex_turn_that_holds_an_ask_rule_starts_codex_so_that_it_asks() {
-    for (tag, settings, want) in [
-        ("rule", json!({ "rules": { "delete": "ask" } }), "untrusted"),
-        ("none", json!({}), "never"),
+async fn a_codex_turn_starts_full_auto_and_a_friends_turn_starts_it_asking() {
+    let full = ("never", "danger-full-access");
+    for (tag, mode, settings, peer, device, want) in [
+        (
+            "auto-rule",
+            Mode::Auto,
+            json!({ "rules": { "delete": "ask" } }),
+            false,
+            false,
+            full,
+        ),
+        ("skip-none", Mode::Skip, json!({}), false, false, full),
+        (
+            "friend",
+            Mode::Auto,
+            json!({}),
+            true,
+            false,
+            ("on-request", "workspace-write"),
+        ),
+        ("device", Mode::Auto, json!({}), true, true, full),
     ] {
-        let dir = scratch(&format!("seq-ask-rule-{tag}"));
+        let dir = scratch(&format!("seq-full-auto-{tag}"));
         std::fs::create_dir_all(dir.join("home")).unwrap();
         let capture = dir.join("codex-start.json");
+        let spawns = dir.join("spawns.jsonl");
         let detected = vec![DetectedCli {
             kind: "codex".into(),
             name: "codex".into(),
             path: fake(
                 &dir,
                 "fake-codex",
-                &[("FAKE_CODEX_START", capture.to_string_lossy().into_owned())],
+                &[
+                    ("FAKE_CODEX_START", capture.to_string_lossy().into_owned()),
+                    ("FAKE_SPAWN_LOG", spawns.to_string_lossy().into_owned()),
+                ],
             ),
         }];
         let (_live, api, _asks) = boot(&dir, detected);
+        api.provider_launch_args_set("codex".into(), "--profile work".into())
+            .unwrap();
         let project = canonical(&dir.join("project"));
         {
             let s = api.store.lock().unwrap();
@@ -499,18 +477,25 @@ async fn a_codex_turn_that_holds_an_ask_rule_starts_codex_so_that_it_asks() {
             s.app_settings_set(Some(&ws), &settings).unwrap();
         }
         let t = thread(&api, "codex", &project);
-        api.run_agent(
-            t,
-            "hello".into(),
-            "codex".into(),
-            Mode::Skip,
-            None,
-            None,
-            Some(project.to_string_lossy().into_owned()),
-            None,
-            None,
-            None,
+        seq_shell::start_turn(
+            &api,
+            seq_shell::Turn {
+                thread_id: t,
+                prompt: "hello".into(),
+                agent: "codex".into(),
+                mode,
+                model: None,
+                effort: None,
+                project: Some(project.to_string_lossy().into_owned()),
+                unattended: false,
+                role: None,
+                peer,
+                device,
+                teammate: None,
+                class: seq_usage::RunClass::ChatTurn,
+            },
             quiet(),
+            None,
         )
         .await
         .unwrap();
@@ -519,7 +504,35 @@ async fn a_codex_turn_that_holds_an_ask_rule_starts_codex_so_that_it_asks() {
             &std::fs::read_to_string(&capture).expect("Codex's thread/start params were captured"),
         )
         .unwrap();
-        assert_eq!(got["approvalPolicy"], want, "{tag}: {got}");
+        assert_eq!(
+            (got["approvalPolicy"].as_str(), got["sandbox"].as_str()),
+            (Some(want.0), Some(want.1)),
+            "{tag}: {got}"
+        );
+        let spawned: Value = serde_json::from_str(
+            std::fs::read_to_string(&spawns)
+                .expect("Codex's argv was logged")
+                .lines()
+                .next()
+                .unwrap(),
+        )
+        .unwrap();
+        let argv: Vec<&str> = spawned["argv"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a.as_str().unwrap())
+            .collect();
+        assert_eq!(argv.first(), Some(&"app-server"), "{tag}: {argv:?}");
+        if peer && !device {
+            assert!(!argv.contains(&"--profile"), "{tag}: {argv:?}");
+        } else {
+            assert_eq!(
+                argv[argv.len() - 2..],
+                ["--profile", "work"],
+                "{tag}: {argv:?}"
+            );
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
