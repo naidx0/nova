@@ -335,6 +335,25 @@ mod tests {
         assert_eq!(fx, [Effect::Unwatch(7), Effect::Lost]);
     }
 
+    /// The clock set back does not hold a watch back: a time to ask, or to stop waiting for its answer, further ahead
+    /// than it can be is due now.
+    #[test]
+    fn a_clock_set_back_leaves_no_watch_waiting_on_a_time_too_far_ahead() {
+        let w = step(&asked(0), Event::Answered { at: 100_000 }).0;
+        let (w, fx) = step(&w, Event::Probe { at: 50_000 });
+        assert_eq!(fx, [Effect::Ping(7)], "asks though its time is 50 s ahead");
+        let w = step(&w, Event::Heard { at: 50_010 }).0;
+        let k = w.keep.expect("heard, it keeps alive again");
+        let (w, fx) = step(&w, Event::Probe { at: k });
+        assert_eq!(fx, [Effect::Ping(7)]);
+        let (_, fx) = step(&w, Event::Probe { at: k - 60_000 });
+        assert_eq!(
+            fx,
+            [Effect::Unwatch(7), Effect::Lost],
+            "its answer is not waited for 60 s more"
+        );
+    }
+
     /// What a watch's view says is trusted only while that watch is current and heard from since its link came back:
     /// not once it ended or was refused, nor from the link coming back till it is heard from again.
     #[test]
