@@ -131,17 +131,22 @@ fn delete(api: &dyn GhApi, token: &str, id: &str) -> Result<(), String> {
     }
 }
 
+const FINDABLE: &str = "github_findable";
+
 impl Machine {
     /// "Friends can find me by my GitHub name" on this computer and when it was set (on, at 0, until set).
-    /// One that does not read is an error: never "on", and never the choice the account's list is told.
-    pub fn github_findable(&self) -> R<Findable> {
-        let kept = self.db.get::<Findable>("github_findable")?;
-        Ok(kept.unwrap_or(Findable { on: true, at: 0 }))
+    /// One that does not read is never "on": it is set aside and reads as off, set at 0, so any computer's choice wins.
+    pub fn github_findable(&mut self) -> R<Findable> {
+        if self.db.get::<Findable>(FINDABLE).is_err() {
+            super::github_link::kept::<Option<Findable>>(self, FINDABLE)?;
+            self.set_github_findable(Findable { on: false, at: 0 })?;
+        }
+        Ok((self.db.get(FINDABLE)?).unwrap_or(Findable { on: true, at: 0 }))
     }
 
     /// Sets it here; the account's list carries it to the person's other computers (`github_link`).
     pub fn set_github_findable(&mut self, f: Findable) -> R<()> {
-        self.save("github_findable", &f)
+        self.save(FINDABLE, &f)
     }
 
     fn code_open(&self, id: &str) -> bool {

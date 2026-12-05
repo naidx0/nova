@@ -286,6 +286,17 @@ impl Tx<'_> {
         Ok(())
     }
 
+    /// Moves the value under `key` to `<key>.unread`, kept for the person; refused while one is kept there already.
+    pub fn set_aside(&self, key: &str) -> R<()> {
+        self.0
+            .execute(
+                "INSERT INTO kv(key, value) SELECT ?2, value FROM kv WHERE key = ?1",
+                params![key, format!("{key}.unread")],
+            )
+            .map_err(e)?;
+        self.delete(key)
+    }
+
     pub fn delete(&self, key: &str) -> R<()> {
         self.0
             .execute("DELETE FROM kv WHERE key = ?1", [key])
