@@ -168,7 +168,7 @@ test("a run keeps the peer store's link rows", () => {
     const db = path.join(dir, "peers.db");
     assert.equal(vn.peerRows(db), null, "control: no peer store, no rows");
     const make = "import sqlite3,sys\nc=sqlite3.connect(sys.argv[1])\nc.execute('create table kv(key text primary key, value text)')\nc.execute('create table chats(chat_id text primary key, role text, saved text, meta text)')\nc.execute(\"insert into kv values('devices','[{\\\"name\\\":\\\"Desk Mac\\\"}]'),('device_accounts','{}'),('profile','{}')\")\nc.execute(\"insert into chats values('dev-1','host','{}','{}')\")\nc.commit()";
-    assert.equal(spawnSync(process.platform === "win32" ? "python" : "python3", ["-I", "-c", make, db]).status, 0);
+    assert.equal(spawnSync(process.platform === "win32" ? "python" : "python3", ["-I", "-c", make, db], { windowsHide: true }).status, 0);
     const rows = JSON.parse(vn.peerRows(db));
     assert.deepEqual(rows.devices, [{ name: "Desk Mac" }]);
     assert.deepEqual(rows.device_accounts, {});
