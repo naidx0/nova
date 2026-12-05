@@ -46,10 +46,8 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.poly1305]
 opt-level = 3
-# Our own code where its tests compute: the circle searches refold thousands of rounds in seq-peer (five tests, 10 to 37 s
-# each on macOS CI), and the guards scan the whole tree several times (three tests, 10 to 15 s). Same tests and rounds.
-[profile.dev.package.seq-peer]
-opt-level = 1
+# The guards scan the whole tree several times, in our own code: three of them took 45 s together unoptimised and 6 s
+# at level 1 (Linux CI, Dec 5 2026). Same tests and scans. (seq-peer at level 1 did not move its circle searches.)
 [profile.dev.package.seq-guards]
 opt-level = 1
 
