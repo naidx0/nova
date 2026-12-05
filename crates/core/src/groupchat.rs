@@ -1670,6 +1670,22 @@ pub fn spawn_run(
     agent: &str,
     pilot: Option<&Teammate>,
 ) -> Result<crate::providers::DelegateRun, String> {
+    let m = spawn_model(s, Some(lead), agent, pilot);
+    let (model, effort) = match &m {
+        Some(m) => (Some(m.model.as_str()), m.effort.as_deref()),
+        None => (None, None),
+    };
+    crate::providers::delegate_args(agent, model, effort)
+}
+
+/// [`spawn_run`]'s model: the Pilot's own, then Settings' default for `agent` (`lead`'s workspace, then Main; Main with
+/// no lead), then its first listed. `None`: an agent the registry does not list.
+pub fn spawn_model(
+    s: &Store,
+    lead: Option<i64>,
+    agent: &str,
+    pilot: Option<&Teammate>,
+) -> Option<MemberModel> {
     let own = pilot.and_then(|t| {
         let model = t.model.clone()?;
         Some(MemberModel {
@@ -1681,17 +1697,35 @@ pub fn spawn_run(
         agent: Some(agent),
         pinned: Pinned::None,
         pilot: own,
-        settings: settings_model(s, Some(lead)),
+        settings: settings_model(s, lead),
         kept: None,
         added: &[],
         shown: true,
     };
-    let m = default_model(&ask, crate::providers::registry()).map(|(_, m)| m);
-    let (model, effort) = match &m {
-        Some(m) => (Some(m.model.as_str()), m.effort.as_deref()),
-        None => (None, None),
-    };
-    crate::providers::delegate_args(agent, model, effort)
+    default_model(&ask, crate::providers::registry()).map(|(_, m)| m)
+}
+
+/// The model and effort a delegation runs (the `delegate` tool, in the app and in the standalone server; `seqd brief`
+/// with no lead): a named model as named; with none, the order a label names for `agent` ([`spawn_model`]), at the
+/// effort asked else the model's recommended. A read-only one with none keeps the cheap child model it is given later
+/// (`providers::READONLY_CHILD_MODEL`).
+pub fn delegate_default(
+    s: &Store,
+    lead: Option<i64>,
+    agent: &str,
+    model: Option<&str>,
+    effort: Option<&str>,
+    readonly: bool,
+) -> (Option<String>, Option<String>) {
+    let named = model.map(str::trim).filter(|m| !m.is_empty());
+    let asked = (named.map(str::to_string), effort.map(str::to_string));
+    if named.is_some() || readonly {
+        return asked;
+    }
+    match spawn_model(s, lead, agent, None) {
+        Some(m) => (Some(m.model), asked.1.or(m.effort)),
+        None => asked,
+    }
 }
 
 /// The prompt of one teammate's turn: who it is, who is in the chat, the conversation so far, and whose turn it is.
@@ -4922,6 +4956,57 @@ Signup form shipped; copy review open."
         assert_eq!(level(Some("high")).as_deref(), Some("high"));
         assert_eq!(level(Some("turbo")), rec, "a level it does not list");
         assert_eq!(level(None), rec);
+    }
+
+    /// A delegation that names no model (the `delegate` tool, in the app and in the standalone server) runs the order a
+    /// label names for its agent: Settings' default for the lead's workspace, then its first listed, at the effort asked
+    /// else the model's recommended. A named model stays as named, and a read-only one with none keeps the cheap child
+    /// model it is given (`providers::READONLY_CHILD_MODEL`). With no lead (`seqd brief`), Main's default.
+    #[test]
+    fn a_delegation_that_names_no_model_runs_the_order() {
+        let s = Store::memory_db().unwrap();
+        let lead = s.create_thread("T", "claude", None).unwrap();
+        let v = serde_json::json!({ "default_model": { "provider": "claude", "model": "sonnet" } });
+        s.app_settings_set(None, &v).unwrap();
+        let w = s.create_workspace("Studio", "me").unwrap().id;
+        s.set_thread_workspace(lead, &w).unwrap();
+        let v = serde_json::json!({ "default_model": { "provider": "claude", "model": "haiku" } });
+        s.app_settings_set(Some(&w), &v).unwrap();
+        let got = |model: Option<&str>, effort: Option<&str>, readonly: bool| {
+            delegate_default(&s, Some(lead), "claude", model, effort, readonly)
+        };
+        assert_eq!(
+            got(None, None, false).0.as_deref(),
+            Some("haiku"),
+            "the lead's workspace default"
+        );
+        assert_eq!(
+            got(Some("opus"), None, false),
+            (Some("opus".to_string()), None),
+            "a named model stays"
+        );
+        assert_eq!(
+            got(None, None, true),
+            (None, None),
+            "read-only keeps its cheap child model"
+        );
+        assert_eq!(
+            got(None, Some("high"), false),
+            (Some("haiku".to_string()), Some("high".to_string())),
+            "the effort asked"
+        );
+        assert_eq!(
+            delegate_default(&s, None, "claude", None, None, false)
+                .0
+                .as_deref(),
+            Some("sonnet"),
+            "no lead: Main's"
+        );
+        assert_eq!(
+            delegate_default(&s, Some(lead), "fakepeer", None, None, false),
+            (None, None),
+            "an unlisted agent"
+        );
     }
 
     /// A session spawned off a lead with no model of its own (one the person starts, a Pilot's ask, a routine, a member

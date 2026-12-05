@@ -12,6 +12,7 @@ use seq_peer::id::{Identity, KeyId, KeyVault};
 use seq_peer::prompt::RunSettings;
 use seq_peer::roster::MemberOp;
 use seq_peer::stream::{PeerOutcome, PeerOutcomeKind};
+use seq_peer::team::TeamRole;
 use seq_peer::transport::{Route, Transport};
 use seq_peer::wire::{Frame, MessageKind, Payload, SignedEnvelope};
 use seq_peer::Sealed;
@@ -3042,6 +3043,109 @@ fn a_member_the_host_takes_out_has_the_workspace_dropped_on_their_computer() {
     w.until("dropped on Bo's computer", |w| {
         w.pcs[bo].m().ws_workspaces().is_empty()
     });
+}
+
+/// Each person's role in `pc`'s one shared workspace, by machine key, as its chain says.
+fn ws_roles(w: &mut World, pc: usize) -> Vec<(String, String)> {
+    let ws = w.pcs[pc].m().ws_workspaces();
+    let people = ws
+        .first()
+        .and_then(|t| t["people"].as_array().cloned())
+        .unwrap_or_default();
+    people
+        .iter()
+        .map(|p| {
+            let s = |k: &str| p[k].as_str().unwrap_or_default().to_string();
+            (s("key"), s("role"))
+        })
+        .collect()
+}
+
+/// Alex's computer makes Bo an admin of Studio: Alex's chain says so at once, and Bo's computer reads "admin" once
+/// that chain is back there. Making Bo a member again reaches Bo's computer the same way.
+#[test]
+fn the_host_makes_a_member_an_admin_and_the_joined_computer_reads_it() {
+    let root = Tmp::new("ws-role");
+    let mut w = friends(&root, &MemNetwork::new());
+    let (alex, bo) = (0, 1);
+    let team = bo_joined_studio(&mut w);
+    let keys = [w.pcs[alex].key().to_hex(), w.pcs[bo].key().to_hex()];
+    let role_of = |w: &mut World, pc: usize| {
+        let roles = ws_roles(w, pc);
+        let bo = roles.iter().find(|(k, _)| *k == keys[1]);
+        bo.map(|(_, r)| r.clone()).unwrap_or_default()
+    };
+    assert_eq!(role_of(&mut w, bo), "member", "invited as a member");
+    let now = w.now;
+    w.pcs[alex]
+        .m()
+        .ws_set_role(&team, &keys[1], TeamRole::Admin, now)
+        .unwrap();
+    assert_eq!(
+        role_of(&mut w, alex),
+        "admin",
+        "on the host's chain at once"
+    );
+    w.until("Bo's computer reads admin", |w| role_of(w, bo) == "admin");
+    let now = w.now;
+    w.pcs[alex]
+        .m()
+        .ws_set_role(&team, &keys[1], TeamRole::Member, now)
+        .unwrap();
+    w.until("and member again", |w| role_of(w, bo) == "member");
+    let owner = ws_roles(&mut w, bo)
+        .into_iter()
+        .find(|(k, _)| *k == keys[0]);
+    assert_eq!(owner.map(|(_, r)| r).as_deref(), Some("owner"));
+}
+
+/// Bo, a member, cannot change a role from his computer: neither his own nor the host's, and no chain changes. The
+/// control: the same call on Alex's computer, the host, goes through.
+#[test]
+fn a_member_is_refused_a_role_change() {
+    let root = Tmp::new("ws-role-member");
+    let mut w = friends(&root, &MemNetwork::new());
+    let (alex, bo) = (0, 1);
+    let team = bo_joined_studio(&mut w);
+    let keys = [w.pcs[alex].key().to_hex(), w.pcs[bo].key().to_hex()];
+    let before = (ws_roles(&mut w, alex), ws_roles(&mut w, bo));
+    let now = w.now;
+    for key in &keys {
+        let r = w.pcs[bo].m().ws_set_role(&team, key, TeamRole::Admin, now);
+        assert!(r.is_err(), "a member's computer changed {key}'s role");
+    }
+    w.now += 3 * RESEND_MS;
+    w.run(50);
+    assert_eq!((ws_roles(&mut w, alex), ws_roles(&mut w, bo)), before);
+    let now = w.now;
+    let ok = w.pcs[alex]
+        .m()
+        .ws_set_role(&team, &keys[1], TeamRole::Admin, now);
+    assert!(ok.is_ok(), "the host's own call: {ok:?}");
+}
+
+/// The owner stays the owner: Alex's computer cannot make Alex a member or an admin, nor make anyone an owner, and a
+/// role a shared workspace does not use is refused. The chain is as it was after each try.
+#[test]
+fn the_owner_cannot_be_demoted_and_no_one_else_is_made_owner() {
+    let root = Tmp::new("ws-role-owner");
+    let mut w = friends(&root, &MemNetwork::new());
+    let (alex, bo) = (0, 1);
+    let team = bo_joined_studio(&mut w);
+    let keys = [w.pcs[alex].key().to_hex(), w.pcs[bo].key().to_hex()];
+    let before = ws_roles(&mut w, alex);
+    let tries = [
+        (&keys[0], TeamRole::Member),
+        (&keys[0], TeamRole::Admin),
+        (&keys[1], TeamRole::Owner),
+        (&keys[1], TeamRole::TechnicalStaff),
+    ];
+    for (key, role) in tries {
+        let now = w.now;
+        let r = w.pcs[alex].m().ws_set_role(&team, key, role, now);
+        assert!(r.is_err(), "{key} became {role:?}");
+        assert_eq!(ws_roles(&mut w, alex), before);
+    }
 }
 
 /// A value this version cannot read, under `keys` in `pc`'s peer store, with its machine shut meanwhile.
