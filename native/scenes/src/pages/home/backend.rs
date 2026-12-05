@@ -45,7 +45,7 @@ pub enum Area {
 /// Which areas an event changes (none for the rest: chat streams, peers, settings).
 pub fn areas(topic: &str) -> &'static [Area] {
     match topic {
-        "waiting://changed" | "pilots://status" | "goal://changed" | "control://changed" | "sandboxes://changed" | "peers://device_question" => &[Area::Home],
+        "waiting://changed" | "pilots://status" | "goal://changed" | "control://changed" | "sandboxes://changed" | "peers://device_question" | "peers://ws_invite" => &[Area::Home],
         "factory://changed" => &[Area::Home, Area::Factory],
         "automation://scheduler" => &[Area::Automations],
         // A finished side thread may now wait on a merge; a run ending changes the running count.
@@ -351,6 +351,7 @@ mod tests {
         assert_eq!(areas("factory://changed"), [Area::Home, Area::Factory]);
         assert_eq!(areas("automation://scheduler"), [Area::Automations]);
         assert_eq!(areas("peers://device_question"), [Area::Home], "636: a linked computer's question opened or closed");
+        assert_eq!(areas("peers://ws_invite"), [Area::Home], "a friend's workspace invite came or was answered");
         assert_eq!(areas("routines://inbox"), [Area::Home], "a Pilot's held question was stored or settled");
         assert!(areas("thread://event").is_empty(), "a run's stream redraws nothing here");
         assert!(areas("peers://device_run").is_empty(), "nor a linked run's stream");

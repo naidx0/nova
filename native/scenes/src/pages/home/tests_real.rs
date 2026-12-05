@@ -3613,3 +3613,16 @@ fn reading_the_plans_again_before_home_ever_opened_does_not_crash(cx: &mut TestA
     let s = vcx.update(|_, cx| state(cx));
     assert!(s.real, "Home, opened later, reads the person's store");
 }
+
+/// Join and Decline on a friend's workspace invite go to the core's `ws_join` and `ws_decline`, as People's do: with
+/// peer chats not running here each says why, and Home never says it joined. Any other word is refused before the core.
+#[gpui::test]
+fn a_workspace_invite_answered_on_home_reaches_the_core(cx: &mut TestAppContext) {
+    let (_api, b) = boot("home-ws-invite", cx);
+    let other = cx.update(|cx| real::perform(&b, "ws:w1", "maybe", cx)).err().unwrap();
+    assert_eq!(other, "This app cannot do maybe yet.");
+    for word in ["join", "decline"] {
+        let said = cx.update(|cx| real::perform(&b, "ws:w1", word, cx)).err().unwrap_or_else(|| panic!("{word} cannot be done with peer chats off"));
+        assert_ne!(said, other, "{word} reached the core");
+    }
+}

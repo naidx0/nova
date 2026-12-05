@@ -1475,6 +1475,28 @@ mod tests {
         assert!(!open(cx), "Escape closes it");
         assert_eq!(cx.update(|_, cx| cx.global::<HomeState>().clone()), before);
     }
+    /// Home's Needs you leads with a friend's workspace invite: its ask, and Join one press away. On the sample, Join
+    /// answers it and the next card comes up.
+    #[gpui::test]
+    fn a_workspace_invite_is_joined_from_home_in_one_press(cx: &mut TestAppContext) {
+        cx.update(nova_kit::theme::init);
+        let route = super::super::scene(super::super::Preset::WorkspaceInvite);
+        let (_v, vcx) = cx.add_window_view(move |_, _| crate::Nova::new(route, Chrome::Mac));
+        vcx.run_until_parked();
+        let ask = nova_data::seq_shell::peers::ws_invites::ws_sentence("pending", "Ana Ruiz", "Studio", "member");
+        let words = vcx.update(|w, cx| {
+            w.refresh();
+            let ((), words) = nova_kit::typeface::words_in(|| w.draw(cx).clear(cx));
+            words.into_iter().map(|s| s.to_string()).collect::<Vec<_>>()
+        });
+        assert!(words.contains(&ask), "{ask:?} in {words:?}");
+        let join = vcx.debug_bounds("deck-join").expect("Join on Home");
+        vcx.simulate_click(join.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        let s = vcx.update(|_, cx| cx.global::<HomeState>().clone());
+        assert!(s.waiting.iter().all(|w| w.id.as_ref() != "ws:w1"), "answered");
+        assert_eq!(s.asked.first().map(|a| a.answer.as_str()), Some("Joined"));
+    }
 }
 
 /// 849 round 2: what `Hitbox::is_covered` reads in the last frame, on a row's probe at (100, 100), 600 by 64, with

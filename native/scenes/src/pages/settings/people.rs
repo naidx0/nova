@@ -116,6 +116,11 @@ pub struct WsAsk {
 
 fn ws_asks(cx: &mut App) -> Vec<WsAsk> {
     let v = nova_data::api(cx).and_then(|a| a.ws_invites().ok()).unwrap_or_default();
+    ws_asks_in(&v)
+}
+
+/// The workspace invites this computer was sent, from `ws_invites`' answer.
+pub fn ws_asks_in(v: &nova_data::serde_json::Value) -> Vec<WsAsk> {
     let rows = v["received"].as_array().into_iter().flatten();
     rows.map(|i| {
         let s = |k: &str| i[k].as_str().unwrap_or_default().to_string();
@@ -136,17 +141,25 @@ fn ws_answer(id: &str, yes: Option<bool>, cx: &mut App) {
         cx.refresh_windows();
         return publish_requests(cx);
     };
-    // The friend's own yes is the whole answer: on a computer that has not accepted the peer-chats notice, it accepts
-    // it too, and nothing more is asked.
     let done = match yes {
-        Some(true) => node(cx).filter(|p| !peers::consented(p)).map_or(Ok(()), |_| nova_data::accept_peers(cx).map(drop)).and_then(|_| api.ws_join(id.into())),
-        _ => api.ws_decline(id.into()),
+        Some(yes) => ws_reply(&api, id, yes, cx),
+        None => api.ws_decline(id.into()).map(drop),
     };
     match done {
         Err(e) => fail(e, cx),
         Ok(_) => forget(cx),
     }
     publish_requests(cx);
+}
+
+/// Join or decline workspace invite `id`, wherever it is answered (People, the inbox, Home). The friend's own yes is
+/// the whole answer: on a computer that has not accepted the peer-chats notice, it accepts it too, and nothing more is
+/// asked.
+pub fn ws_reply(api: &nova_data::Api, id: &str, yes: bool, cx: &mut App) -> Result<(), String> {
+    match yes {
+        true => node(cx).filter(|p| !peers::consented(p)).map_or(Ok(()), |_| nova_data::accept_peers(cx).map(drop)).and_then(|_| api.ws_join(id.into()).map(drop)),
+        false => api.ws_decline(id.into()).map(drop),
+    }
 }
 
 /// One workspace invite in Needs you: the ask and its line wrap (never cut), the friend's disc before them. Waiting
