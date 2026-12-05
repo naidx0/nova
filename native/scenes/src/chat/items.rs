@@ -7754,8 +7754,6 @@ fn approval_pills(
         .into_any_element()
 }
 
-/// The approval card's scope line: what an "Always allow" covers, and the choice for every Pilot and agent.
-
 /// A card whose choices are things to do now (a walk-away run's plan and result, `chat::leave`): the approval's quiet
 /// card, its title, what it reports in plain lines, then one pill per choice in its own words. The first is the
 /// filled one; the pills share the card's width. A last of three (the one that throws work away) sits at the far
