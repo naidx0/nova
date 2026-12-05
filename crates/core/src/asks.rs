@@ -425,11 +425,10 @@ pub fn label_for(tool: &str, input: &Value) -> String {
 /// The scope a connector call needs, as the app stamped it from the stored row ([`crate::connectors::stamp_scope`]).
 /// Missing or unknown is a send, never a read (#1051).
 pub(crate) fn connector_scope(input: &Value) -> crate::connectors::Scope {
-    // empty is the safe answer: a scope that is missing or does not read is the widest, a send
-    // (a_connector_calls_missing_or_unknown_scope_is_a_send).
     input
         .get("scope")
         .and_then(|s| serde_json::from_value(s.clone()).ok())
+        // empty is the safe answer: a missing or unknown scope is the widest, a send (a_connector_calls_missing_or_unknown_scope_is_a_send)
         .unwrap_or(crate::connectors::Scope::Send)
 }
 
