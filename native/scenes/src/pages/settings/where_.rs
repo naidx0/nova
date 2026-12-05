@@ -2120,7 +2120,7 @@ mod devices_tests {
     /// with its name and line in the middle of it.
     /// Contract change: Choose folder was the row's ink primary and Accept the notice's filled decision button.
     #[gpui::test]
-    fn choose_folder_and_accept_are_the_add_pill_on_a_standard_row(cx: &mut TestAppContext) {
+    fn choose_folder_is_the_add_pill_on_a_standard_row(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         let (net, starts) = (MemNetwork::new(), Arc::new(AtomicUsize::new(0)));
         let booted = nova_data::testing::boot_temp_with("settings-devices-pills", nova_data::testing::mem_peers(&net, Arc::default(), starts));
@@ -2133,11 +2133,9 @@ mod devices_tests {
         let add = cx.debug_bounds(ADD).expect("Add");
         let inks: Vec<_> = cx.debug_selectors().into_iter().filter(|(s, _)| s == nova_kit::controls::INK_PRIMARY).map(|(_, b)| b).collect();
         // Contract change: the notice has no Accept of its own any more, so only the folder's pill is measured.
-        for sel in ["device-folder"] {
-            let b = cx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel} is drawn"));
-            assert!((f32::from(b.size.height) - f32::from(add.size.height)).abs() < 0.5, "{sel} is Add's height: {b:?} {add:?}");
-            assert!(!inks.iter().any(|i| b.contains(&i.center())), "{sel} is an outline pill, not an ink fill: {b:?}");
-        }
+        let b = cx.debug_bounds("device-folder").expect("device-folder is drawn");
+        assert!((f32::from(b.size.height) - f32::from(add.size.height)).abs() < 0.5, "device-folder is Add's height: {b:?} {add:?}");
+        assert!(!inks.iter().any(|i| b.contains(&i.center())), "device-folder is an outline pill, not an ink fill: {b:?}");
         let row = cx.debug_bounds("device-0").expect("this computer's row");
         let (title, lead) = (cx.debug_bounds("device-0-title-label").expect("its name"), cx.debug_bounds("device-0-detail-lead:Needs a work folder").expect("its line"));
         assert!((f32::from(row.size.height) - f32::from(nova_kit::u(super::super::ui::GROUP_TWO_LINE_H))).abs() < 0.5, "a standard two-line row: {row:?}");
