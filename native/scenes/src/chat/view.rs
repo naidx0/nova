@@ -5143,6 +5143,10 @@ pub(super) fn quote_owner(me: gpui::WeakEntity<ThreadView>) -> nova_kit::selecta
 }
 
 #[cfg(test)]
+#[path = "render_cost_tests.rs"]
+mod render_cost_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use gpui::{TestAppContext, VisualTestContext};
