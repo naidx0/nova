@@ -79,9 +79,12 @@ pub fn open_for(route: &Route, window: &mut Window, cx: &mut App) -> bool {
 /// Invite's picker).
 pub fn open(slug: &str, window: &mut Window, cx: &mut App) {
     let (shown, mut arg) = entry(slug).unwrap_or((Shown::Tab(0), ""));
-    if shown == Shown::Alone("team") && arg == settings::team::INVITE_ARG {
-        settings::team::invite_next();
-        arg = "";
+    if shown == Shown::Alone("team") {
+        settings::team::opened(cx);
+        if arg == settings::team::INVITE_ARG {
+            settings::team::invite_next();
+            arg = "";
+        }
     }
     let t = cx.default_global::<Tab>();
     t.0 = shown;

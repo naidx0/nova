@@ -112,6 +112,40 @@ pub fn members_words(n: usize) -> String {
     }
 }
 
+/// A member's name as the page shows it: the person is their own name (the store keeps them as "me").
+fn shown_name(m: &Member) -> String {
+    match m.id == ME {
+        true => crate::pages::home::platform::me().0.to_string(),
+        false => m.name.clone(),
+    }
+}
+
+/// One member on their own, under "Team", which goes back to the list: their runs in full, their tokens and what
+/// waits for approval over Usage's window, and the Pilots they share.
+fn person_page(m: &Member, r: &nova_data::sequence_core::workspace_metrics::MetricsRow, window: &mut Window, cx: &mut App) -> Div {
+    use super::metrics::{runs_words, waiting_words, WINDOW_WORDS};
+    let mut rows = vec![
+        row("team-person-runs", "Runs").flush().right(meta(runs_words(r), cx)),
+        row("team-person-tokens", "Tokens").flush().right(meta(super::real::tokens_word(r.tokens.max(0) as u64), cx)),
+    ];
+    if r.approvals_held > 0 {
+        rows.push(row("team-person-held", "Waiting for approval").flush().right(pill_tag(waiting_words(r.approvals_held), None, cx)));
+    }
+    if let Some(s) = shared_words(m.agents) {
+        rows.push(row("team-person-pilots", "Pilots").flush().right(meta(s, cx)));
+    }
+    let n = rows.len();
+    let mut sec = open_section(WINDOW_WORDS, None, cx).debug_selector(|| "team-person".into());
+    for (i, line) in rows.into_iter().enumerate() {
+        sec = sec.child(line.last(i + 1 == n));
+    }
+    let back = |w: &mut Window, cx: &mut App| {
+        state(cx).person = None;
+        w.refresh();
+    };
+    super::ui::crumb_column_by("Team", shown_name(m), "team-person-back", back, window, cx).child(super::ui::lead(sec))
+}
+
 /// A name another computer wrote (the shared chain's), as the page shows it.
 fn clean(raw: &str, key: &str) -> String {
     let short: String = key.chars().take(8).collect();
@@ -258,14 +292,29 @@ struct State {
     said: Option<(String, Said)>,
     /// Scenes: how the sample workspace is shared, as staged.
     sample_sharing: Option<Sharing>,
+    /// The workspace and the member shown on their own (their row was pressed); the list while `None`.
+    person: Option<(String, String)>,
 }
 impl gpui::Global for State {}
+
+/// Team opens on its list: a member shown on their own the last time is not shown again.
+pub fn opened(cx: &mut App) {
+    state(cx).person = None;
+}
 
 thread_local! {
     /// Scenes: the page draws as the last Invite left it.
     static STAGE: std::cell::RefCell<Option<Said>> = const { std::cell::RefCell::new(None) };
     /// Scenes: how the sample workspace is shared.
     static SHARING: std::cell::RefCell<Option<Sharing>> = const { std::cell::RefCell::new(None) };
+    /// Scenes: the member the page shows on their own.
+    static PERSON: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Scenes: the page shows member `id` on their own, as a press of their row leaves it.
+#[cfg(any(test, feature = "catalog"))]
+pub fn stage_person(id: &str) {
+    PERSON.with(|p| *p.borrow_mut() = Some(id.to_string()));
 }
 
 /// Scenes: the sample workspace is shared as `sharing` says.
@@ -283,7 +332,7 @@ pub fn stage(said: Said) {
 fn state(cx: &mut App) -> &mut State {
     if cx.try_global::<State>().is_none() {
         let invitee = cx.new(|cx| TextField::new("Name or email", Type::BODY, cx));
-        cx.set_global(State { invitee, said: None, sample_sharing: None });
+        cx.set_global(State { invitee, said: None, sample_sharing: None, person: None });
     }
     cx.global_mut::<State>()
 }
@@ -557,6 +606,16 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
         Some(Sharing::Here { friends, .. }) => friends,
         _ => &[],
     };
+    if let Some(id) = PERSON.with(|p| p.borrow_mut().take()) {
+        state(cx).person = Some((v.id.clone(), id));
+    }
+    // Each member's runs and tokens over Usage's window; a person from the shared chain has no row here.
+    let stats = super::metrics::load_for(&v.id, cx).map(|(m, _)| m.members).unwrap_or_default();
+    let row_of = |id: &str| stats.iter().find(|r| r.id == id);
+    let alone = state(cx).person.clone().filter(|(on, _)| *on == v.id).and_then(|(_, id)| v.members.iter().find(|m| m.id == id));
+    if let Some((m, r)) = alone.and_then(|m| row_of(&m.id).map(|r| (m, r))) {
+        return person_page(m, r, window, cx);
+    }
     let header = (v.can_admin && !joined && !v.personal).then(|| invite_el(&ws, friends).into_any_element());
     match header.is_some() {
         true if PICK_TRIES.with(|p| p.get()) > 0 => pick_after_draw(ws.clone(), friends.to_vec(), window, cx),
@@ -578,23 +637,36 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
         true => friends.iter().enumerate().filter(|(_, f)| !offered(f)).filter_map(|(i, f)| f.invite.as_ref().map(|(id, s)| (i, f, id.as_str(), s.as_str()))).collect(),
         false => vec![],
     };
-    let mut members = open_section("Members", None, cx).debug_selector(|| "team-members".into());
+    let usage = div().debug_selector(|| "team-usage".into()).flex_none().child(
+        Button::quiet_text("team-usage-btn", "See all usage").on_click(|_, w, cx| super::navigate(nova_shell::Route::SettingsPage("usage".into()), w, cx)),
+    );
+    let mut members = open_section("Members", Some(usage.into_any_element()), cx).debug_selector(|| "team-members".into());
     let n = v.members.len() + invited.len();
     for (i, m) in v.members.iter().enumerate() {
-        let you = m.id == ME;
-        // The person is their own name (the store keeps them as "me"), with You beside it.
-        let name = if you { crate::pages::home::platform::me().0.to_string() } else { m.name.clone() };
-        let mut r = row(gpui::ElementId::Name(format!("team-member-{}", m.id).into()), name).flush().right(pill_tag(m.role.clone(), None, cx)).last(i + 1 == n);
-        if you {
+        let mut r = row(gpui::ElementId::Name(format!("team-member-{}", m.id).into()), shown_name(m)).flush().right(pill_tag(m.role.clone(), None, cx)).last(i + 1 == n);
+        if m.id == ME {
             r = r.after(meta("You", cx));
         }
-        if let Some(s) = shared_words(m.agents) {
-            r = r.sub(s);
+        let line: Vec<String> = [row_of(&m.id).map(super::metrics::runs_tokens_words), shared_words(m.agents)].into_iter().flatten().collect();
+        if !line.is_empty() {
+            r = r.sub(line.join(", "));
+        }
+        // A member with runs here opens on their own.
+        if row_of(&m.id).is_some() {
+            let (ws, id) = (v.id.clone(), m.id.clone());
+            r = r.on_click(move |_, w, cx| {
+                state(cx).person = Some((ws.clone(), id.clone()));
+                w.refresh();
+            });
         }
         if can_remove(&v, m) {
             let (ws, id, key) = (ws.clone(), m.id.clone(), m.key.clone());
             r = r.right(div().debug_selector({ let id = id.clone(); move || format!("team-remove-{id}") }).flex_none().child(
-                Button::setting(gpui::ElementId::Name(format!("team-remove-btn-{id}").into()), "Remove", ButtonKind::Secondary).on_click(move |_, _, cx| do_remove(&ws, &id, key.as_deref(), cx)),
+                Button::setting(gpui::ElementId::Name(format!("team-remove-btn-{id}").into()), "Remove", ButtonKind::Secondary).on_click(move |_, _, cx| {
+                    // Remove is its own act, not a press of the row under it.
+                    cx.stop_propagation();
+                    do_remove(&ws, &id, key.as_deref(), cx)
+                }),
             ));
         }
         members = members.child(r);
@@ -1161,5 +1233,63 @@ mod tests {
         crate::pages::foundations::workspace::keep_current(&api, &work).unwrap();
         go(vcx, format!("team/{INVITE_ARG}"));
         assert!(vcx.debug_bounds("team-invite-menu-add").is_some(), "control: asked on Work, the picker opens");
+    }
+
+    /// The sample's Team, as the app draws it with no back end.
+    fn sample_team(cx: &mut TestAppContext) -> &mut gpui::VisualTestContext {
+        cx.update(nova_kit::theme::init);
+        let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(Route::Page("team".into()), Chrome::Mac));
+        vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(900.)));
+        vcx.run_until_parked();
+        vcx
+    }
+
+    /// Each member's row says their runs and tokens over Usage's 30 days, from their metrics row, then the Pilots they
+    /// share: Ana's and the person's numbers, and Cy, who has none.
+    #[gpui::test]
+    fn a_members_row_says_their_runs_and_tokens(cx: &mut TestAppContext) {
+        let vcx = sample_team(cx);
+        let words = drawn(vcx);
+        for line in ["18 runs, 1.8M tokens, 2 Pilots shared", "9 runs, 620K tokens, 1 Pilot shared", "No runs"] {
+            assert!(words.iter().any(|w| w == line), "{line:?} in {words:?}");
+        }
+    }
+
+    /// A member's row opens that person on the sheet, under "Team", which goes back to the list: their runs in full,
+    /// their tokens and what waits for approval. See all usage opens Settings, Usage.
+    #[gpui::test]
+    fn a_member_opens_on_their_own_and_team_goes_back(cx: &mut TestAppContext) {
+        let vcx = sample_team(cx);
+        click(vcx, "team-member-ana");
+        assert!(vcx.debug_bounds("team-person").is_some() && vcx.debug_bounds("team-members").is_none(), "Ana, on her own");
+        let words = drawn(vcx);
+        for line in ["Team", "Ana Ruiz", "18 runs, 15 done, 2 failed", "1.8M", "1 waiting"] {
+            assert!(words.iter().any(|w| w == line), "{line:?} in {words:?}");
+        }
+        click(vcx, "team-person-back");
+        assert!(vcx.debug_bounds("team-members").is_some() && vcx.debug_bounds("team-person").is_none(), "back to the list");
+        // Remove on a row is its own act: Cy stays in the list, not shown on their own. Control: Cy's row opens Cy.
+        click(vcx, "team-remove-cy");
+        assert!(vcx.debug_bounds("team-person").is_none(), "Remove opens no one");
+        click(vcx, "team-member-cy");
+        assert!(vcx.debug_bounds("team-person").is_some() && drawn(vcx).iter().any(|w| w == "No runs"), "control: Cy, with no runs");
+        click(vcx, "team-person-back");
+        click(vcx, "team-usage");
+        for _ in 0..4 {
+            vcx.run_until_parked();
+            vcx.update(|w, cx| w.draw(cx).clear(cx));
+        }
+        assert!(vcx.debug_bounds("settings-title:Usage").is_some(), "See all usage opens Settings, Usage");
+    }
+
+    /// Team reads the runs of the workspace it shows, not the current one: on Theirs (Mine is current), Ana and the
+    /// person each have a metrics row, so both read "No runs"; Mine's rows would give the person alone.
+    #[gpui::test]
+    fn team_reads_the_runs_of_the_workspace_it_shows(cx: &mut TestAppContext) {
+        let (_mine, theirs) = two(cx);
+        let vcx = open(format!("team/{theirs}"), cx);
+        assert!(vcx.debug_bounds("team-member-ana").is_some(), "control: Theirs, with Ana");
+        let words = drawn(vcx);
+        assert_eq!(words.iter().filter(|w| *w == "No runs").count(), 2, "{words:?}");
     }
 }

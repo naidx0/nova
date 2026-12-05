@@ -3093,6 +3093,19 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
+    // One member on their own: their runs, tokens and what waits for approval, under "Team" (a press of their row).
+    Scene {
+        id: "612p",
+        name: "settings-team-member",
+        route: || {
+            crate::pages::settings::team::stage_person("ana");
+            Route::Page("team".into())
+        },
+        width: WINDOW_W,
+        height: WINDOW_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
     // Memory, Home's fourth view (its scene keeps its old name: the fidelity map knows it by it).
     Scene {
         id: "613",

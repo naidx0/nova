@@ -176,6 +176,12 @@ const TITLE_ROW: f32 = 34.0;
 /// A sub-page's title row: its parent page's name, a link back to `back_to`, then the page's own name, as the header
 /// draws a page under its parent (Tools > Browser, Providers > Add agent; the parent names the lit rail row).
 pub fn crumb_column(parent: &'static str, back_to: &'static str, title: &'static str, id: &'static str, window: &mut Window, cx: &mut App) -> Div {
+    crumb_column_by(parent, title, id, move |w, cx| super::navigate(nova_shell::Route::SettingsPage(back_to.into()), w, cx), window, cx)
+}
+
+/// [`crumb_column`] whose parent runs `back`: a page that goes back within itself (Team's list, from one member).
+pub fn crumb_column_by(parent: &'static str, title: impl Into<SharedString>, id: &'static str, back: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> Div {
+    let back = Rc::new(back);
     let t = cx.theme().clone();
     let hs = hover_state(id, window, cx);
     let h = hover_mix(&hs, window, cx);
@@ -186,15 +192,18 @@ pub fn crumb_column(parent: &'static str, back_to: &'static str, title: &'static
         .rounded(u(nova_kit::units::radius::ROW))
         .cursor_pointer()
         .on_hover(fade_listener(hs))
-        .on_click(super::go(back_to))
+        .on_click({
+            let back = back.clone();
+            move |_, w, cx| back(w, cx)
+        })
         .on_key_down(move |e: &gpui::KeyDownEvent, w, cx| {
             if matches!(e.keystroke.key.as_str(), "enter" | "space") {
-                super::navigate(nova_shell::Route::SettingsPage(back_to.into()), w, cx);
+                back(w, cx);
                 cx.stop_propagation();
             }
         })
         .child(div().debug_selector(move || format!("settings-title:{parent}")).child(label(parent, PAGE_TITLE, mix(t.text3, t.text1, h))));
-    let title = label(title, PAGE_TITLE, t.text1).debug_selector(|| "settings-title".into());
+    let title = label(title.into(), PAGE_TITLE, t.text1).debug_selector(|| "settings-title".into());
     let row = div().h(u(TITLE_ROW)).flex().items_center().gap(u(8.)).child(back).child(icon("chevron-right", 12., t.text3)).child(title);
     bare_column().child(row.debug_selector(|| "settings-title-row".into()))
 }
