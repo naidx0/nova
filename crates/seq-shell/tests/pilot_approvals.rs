@@ -203,13 +203,13 @@ async fn wait_idle(api: &Api, thread: i64) {
 
 /// Changed contract (Dec 4, full auto: each agent runs on its own permissions and Nova adds none of its own), through the
 /// app's own launch: a turn of the person's own starts Codex on `never` with no sandbox, on Auto in a workspace that asks
-/// before deleting as on Full access with no rule. A friend's turn (a peer's prompt) starts it on Codex's own asking
-/// preset, `on-request` in `workspace-write`, so each ask reaches the person; a turn from the person's own paired computer
-/// is theirs, full auto. The person's saved launch arguments (Settings, Providers) are their own agent's: a friend's turn
-/// starts without them, so a saved approval flag never switches a friend's asks off. Was
-/// a_codex_turn_that_holds_an_ask_rule_starts_codex_so_that_it_asks (#210: `untrusted`).
+/// before deleting as on Full access with no rule; a turn from the person's own paired computer is theirs, full auto, with
+/// the person's saved launch arguments (Settings, Providers). A friend's turn (a peer's prompt) never starts Codex: it
+/// would load the person's own Codex rules, hooks and reviewer, which answer a friend's calls unasked, so the thread says
+/// why and nothing is spawned (`seq_providers::refusal_for`). Was a_codex_turn_starts_full_auto_and_a_friends_turn_starts_it_asking
+/// (a friend's Codex in `workspace-write`, which read anywhere and ran the person's allow rules unsandboxed).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_codex_turn_starts_full_auto_and_a_friends_turn_starts_it_asking() {
+async fn a_codex_turn_starts_full_auto_and_a_friends_turn_is_refused() {
     let full = ("never", "danger-full-access");
     for (tag, mode, settings, peer, device, want) in [
         (
@@ -264,7 +264,7 @@ async fn a_codex_turn_starts_full_auto_and_a_friends_turn_starts_it_asking() {
             s.app_settings_set(Some(&ws), &settings).unwrap();
         }
         let t = thread(&api, "codex", &project);
-        seq_shell::start_turn(
+        let started = seq_shell::start_turn(
             &api,
             seq_shell::Turn {
                 thread_id: t,
@@ -284,8 +284,20 @@ async fn a_codex_turn_starts_full_auto_and_a_friends_turn_starts_it_asking() {
             quiet(),
             None,
         )
-        .await
-        .unwrap();
+        .await;
+        if peer && !device {
+            let why = started.expect_err("a friend's Codex turn is refused");
+            assert!(
+                why.contains("Codex would run a friend's prompt under your own Codex rules"),
+                "{tag}: {why}"
+            );
+            assert!(
+                !capture.exists() && !spawns.exists(),
+                "{tag}: Codex never started"
+            );
+            continue;
+        }
+        started.unwrap();
         wait_idle(&api, t).await;
         let got: Value = serde_json::from_str(
             &std::fs::read_to_string(&capture).expect("Codex's thread/start params were captured"),

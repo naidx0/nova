@@ -17,6 +17,10 @@ path = "tests/rev1174_root.rs"
 name = "run_folder"
 path = "tests/run_folder.rs"
 
+[[test]]
+name = "friend_env"
+path = "tests/friend_env.rs"
+
 [dependencies]
 agent-client-protocol = { version = "3.4", features = ["unstable_session_fork"] }
 async-trait = "0.1.92"
