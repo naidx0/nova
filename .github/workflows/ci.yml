@@ -66,6 +66,7 @@ jobs:
     outputs:
       native: ${{ steps.reach.outputs.native }}
       desktop: ${{ steps.reach.outputs.desktop }}
+      desktop-tests: ${{ steps.reach.outputs.desktop-tests }}
       windows-root: ${{ steps.reach.outputs.windows-root }}
       site: ${{ steps.reach.outputs.site }}
       fidelity: ${{ steps.reach.outputs.fidelity }}
@@ -282,10 +283,13 @@ jobs:
         run: |
           cargo nextest run --workspace --locked --no-run
           node scripts/ci-mtimes.mjs stamp target
-      # Every root test on macOS, as the Mac's local gate ran them: the code under a macOS cfg, and the macOS branch of a
-      # cfg!, run nowhere else. The MACOS_TESTS ones apart, with the real keyring.
+      # The root tests on macOS: the code under a macOS cfg, and the macOS branch of a cfg!, run nowhere else. A pull
+      # request runs the crates its macOS-only changes are in and every crate above them (Linux ran the whole suite);
+      # main runs every test. The MACOS_TESTS ones apart, with the real keyring.
       - name: cargo test
-        run: cargo nextest run --workspace --locked --no-fail-fast -E "not ($MACOS_TESTS)"
+        env:
+          TESTS: ${{ needs.changes.outputs.desktop-tests || 'all()' }}
+        run: cargo nextest run --workspace --locked --no-fail-fast -E "($TESTS) & not ($MACOS_TESTS)"
       - name: cargo test (browser and keyring)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         # These run against the runner's real keyring on purpose; every other test run keeps a throwaway store.

@@ -8,6 +8,7 @@
 //
 //   native    the native app's jobs on macOS and Windows: the whole native workspace
 //   desktop   the root workspace's tests and clippy on macOS: the whole root workspace, its macOS-only part
+//   desktop-tests  the nextest filter the desktop job's test step runs (osTests on a pull request; all() otherwise)
 //   windows-root  the root workspace's tests and clippy on Windows: the whole root workspace, its Windows-only part
 //   site      the site's build and tests: site/ and site-nova/
 //   fidelity  the fidelity scorer's tests: tools/fidelity/
@@ -154,6 +155,8 @@ export function namedPaths(repo, tracked, dirs, sources) {
         // A path, or the tail of one glued to CARGO_MANIFEST_DIR ("/../../assets"). Not prose, not a URL.
         if (!/^[\w.\/-]+$/.test(lit) || !/[\w]/.test(lit) || lit.length > 200) continue;
         const tail = lit.replace(/^\/+/, "").replace(/\/+$/, "");
+        // A word that steps into a folder and back out ("owner/..") names no path.
+        if (/[^./]\/\.\.(\/|$)/.test(tail)) continue;
         const climbs = tail.startsWith("../");
         // Against the repository root only a path with a folder in it counts: a bare word ("docs", "app") is a label far
         // more often than a folder.
@@ -181,8 +184,10 @@ export function inputs(repo, target) {
     return { members: [], crates: [], files: [], named, paths: [...new Set([...target.dirs, ...named, WORKFLOWS, ...scripts])].sort(), ...(target.also ? { match: FORMAL_PATHS } : {}) };
   }
   const c = crateClosure(repo, target);
-  const dirs = [...(c.folder ? [c.folder] : []), ...c.crates];
-  // The crates whose tests run: every Rust source. A crate below them: what compiles into them (src and build.rs).
+  const tested = new Set(c.members);
+  // A crate whose tests run counts whole. A crate below them counts for what compiles into them: its manifest, src and
+  // build.rs (and what those name, below), never its own tests, benches or examples.
+  const dirs = [...(c.folder ? [c.folder] : []), ...c.crates.flatMap((d) => (tested.has(d) ? [d] : [`${d}/Cargo.toml`, `${d}/src`, `${d}/build.rs`]))];
   // Manifests are cargo metadata's to read. A workspace's vendored crates sit inside its folder already.
   const rust = (f) => f.endsWith(".rs");
   const sources = new Map();
@@ -316,6 +321,21 @@ export function osOnly(repo, target, changed, { base, head }) {
   });
 }
 
+/** The nextest filter for a pull request's run of the target's tests on its OS: the crates `hits` (osOnly's answer) are in
+ *  and every crate that depends on them. Linux runs the whole suite on every pull request and main runs it here; a hit
+ *  in no crate (a workflow, the lock file, a script) or no hit at all runs every test. */
+export function osTests(repo, target, hits) {
+  // The workspace's own members: nextest fails on a package name it does not run.
+  const c = crateClosure(repo, target), members = new Set(c.members);
+  const names = new Set();
+  for (const f of hits) {
+    const dir = c.crates.filter((d) => under(d, f)).sort((x, y) => y.length - x.length)[0];
+    if (!dir || !members.has(dir)) return "all()";
+    names.add(pkgName(fs.readFileSync(path.join(repo, dir, "Cargo.toml"), "utf8")));
+  }
+  return names.size ? [...names].sort().map((n) => `package(=${n}) | rdeps(=${n})`).join(" | ") : "all()";
+}
+
 /** The `checks` verdict over the workflow's `needs` context: every job passed. A job in `skippable` (job -> the
  *  changes job's answer that decides it) may be skipped instead, and only when the changes job itself passed and that
  *  answer is "false". */
@@ -347,7 +367,8 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
     try { changed = run("git", ["diff", "--name-only", "-z", "--no-renames", base, head], repo).split("\0").filter(Boolean); } catch (e) { noDiff = `could not tell (${String(e.message).trim().split("\n")[0]})`; }
   }
   for (const [name, target] of Object.entries(TARGETS)) {
-    let reached = true, why = `${noDiff}: the job runs`;
+    const macRoot = target.mac && target.manifest === "Cargo.toml";
+    let reached = true, why = `${noDiff}: the job runs`, tests = "all()";
     if (changed) {
       try {
         let hit = touching(inputs(repo, target), changed);
@@ -355,6 +376,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
         const what = os ? `reach its ${os.name}-only code` : "reach it";
         if (os) hit = osOnly(repo, target, hit, { base, head });
         reached = hit.length > 0;
+        if (macRoot) tests = osTests(repo, target, hit);
         why = reached ? `${hit.length} of ${changed.length} changed files ${what}: ${hit.slice(0, 5).join(", ")}${hit.length > 5 ? ", ..." : ""}` : `none of the ${changed.length} changed files ${os ? `reaches its ${os.name}-only code` : "reaches it"}`;
       } catch (e) {
         why = `could not tell (${String(e.message).trim().split("\n")[0]}): the job runs`;
@@ -362,5 +384,9 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
     }
     console.log(`${name}=${reached} (${why})`);
     if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${reached}\n`);
+    if (macRoot) {
+      console.log(`${name}-tests=${tests} (${tests === "all()" ? "every test" : "these crates and every crate above them"})`);
+      if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `${name}-tests=${tests}\n`);
+    }
   }
 }
