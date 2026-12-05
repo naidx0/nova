@@ -2482,6 +2482,109 @@ mod tests {
         );
     }
 
+    /// Two lists' lines merge by the list's own rules: a computer's newer line replaces its older one; a yes on either
+    /// copy of a removal answers it; the newer "Friends can find me" choice wins and a tie goes to off; and a code from
+    /// one computer to another already on the list keeps out an older one, so it never looks like a newer code.
+    #[test]
+    fn two_lists_lines_merge_by_the_list_s_rules() {
+        let net = MemNetwork::new();
+        let [a, b, c] = ["Home PC", "Desk PC", "Old laptop"].map(|n| machine(&net, n));
+        let (ka, kb, kc) = (a.key().to_hex(), b.key().to_hex(), c.key().to_hex());
+        let removal = |yes| RemovalLine {
+            key: kc.clone(),
+            by: kb.clone(),
+            at: T0,
+            adds: vec![],
+            yes,
+        };
+        let code = |to: &str, code: &str| Invite {
+            from: ka.clone(),
+            to: to.into(),
+            code: code.into(),
+            expires_at: T0,
+        };
+        let mut list = Board {
+            devices: vec![line_of(&a, T0), line_of(&b, T0 + 5)],
+            invites: vec![code(&kb, "new")],
+            findable: Some(Findable { on: true, at: T0 }),
+            removed: vec![removal(false)],
+        };
+        let mut renamed = line_of(&a, T0 + 1);
+        renamed.name = "Studio".into();
+        list.merge(Board {
+            devices: vec![renamed.clone(), line_of(&b, T0)],
+            invites: vec![code(&kb, "old"), code(&kc, "for c")],
+            findable: Some(Findable { on: false, at: T0 }),
+            removed: vec![removal(true)],
+        });
+        assert_eq!(list.devices, vec![renamed, line_of(&b, T0 + 5)]);
+        assert_eq!(list.removed, vec![removal(true)], "answered");
+        assert_eq!(list.findable, Some(Findable { on: false, at: T0 }));
+        assert_eq!(list.invites, vec![code(&kb, "new"), code(&kc, "for c")]);
+        list.merge(Board {
+            findable: Some(Findable {
+                on: true,
+                at: T0 + 1,
+            }),
+            removed: vec![removal(false)],
+            ..Board::default()
+        });
+        assert_eq!(
+            list.findable,
+            Some(Findable {
+                on: true,
+                at: T0 + 1
+            })
+        );
+        assert_eq!(list.removed, vec![removal(true)], "still answered");
+    }
+
+    /// Two lists with more removals between them than the list holds keep the newest by when each was written, from
+    /// whichever list.
+    #[test]
+    fn two_lists_over_the_cap_keep_their_newest_removals() {
+        let net = MemNetwork::new();
+        let [home, by, gone] = ["Home PC", "Desk PC", "Old laptop"].map(|n| machine(&net, n));
+        let line = |at| RemovalLine {
+            key: gone.key().to_hex(),
+            by: by.key().to_hex(),
+            at,
+            adds: vec![],
+            yes: false,
+        };
+        for (other_at, kept_first) in [(T0, T0 + 1), (T0 + 1000, T0 + 2)] {
+            let gh = FakeGitHub::new(&[("tok_home", "octo")]);
+            let full = Board {
+                devices: vec![line_of(&home, T0)],
+                removed: (1..=MAX_REMOVALS as i64).map(|i| line(T0 + i)).collect(),
+                ..Board::default()
+            };
+            let other = Board {
+                removed: vec![line(other_at)],
+                ..Board::default()
+            };
+            put(
+                &gh,
+                "g1",
+                1,
+                GIST_FILE,
+                serde_json::to_string(&full).unwrap(),
+            );
+            put(
+                &gh,
+                "g2",
+                2,
+                GIST_FILE,
+                serde_json::to_string(&other).unwrap(),
+            );
+            let r = fetch(&gh, "tok_home").unwrap();
+            let at: Vec<i64> = r.board.removed.iter().map(|r| r.at).collect();
+            assert_eq!(at.len(), MAX_REMOVALS);
+            assert_eq!(at.iter().min(), Some(&kept_first), "{at:?}");
+            assert_eq!(at.contains(&other_at), other_at > T0, "{at:?}");
+        }
+    }
+
     /// GitHub refusing every `PATCH` of the gist `refused` while it is set (with 422), as for a gist it would leave
     /// with no file, or one that fails.
     struct Refuses<'a>(&'a FakeGitHub, std::cell::Cell<Option<&'static str>>);
