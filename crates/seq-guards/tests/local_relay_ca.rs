@@ -1,10 +1,11 @@
 //! seq-peer's `local-relay-ca` (a debug run trusts its own relay root in place of the public ones) never reaches a
-//! release build. Each layer has a control that shows it can fail:
+//! release build. Four layers, each with a control that shows it can fail:
 //! 1. its module refuses to compile without debug assertions: rustc compiles that very file both ways;
 //! 2. every shipped binary asserts the flag is off in release: rustc compiles each assert against a stub flag;
 //! 3. no manifest turns it on where a shipped build follows (here), and the resolved features of the shipped builds
 //!    leave it out (native_release_features.rs); no release-like profile turns debug assertions on, since 1 and 2
-//!    rest on them.
+//!    rest on them;
+//! 4. the packaged binaries are scanned for its marker (scripts/test-switch-check.mjs).
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;

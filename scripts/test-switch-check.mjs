@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-// Fails when a binary about to ship carries seq-vault's test switch (crates/seq-vault/src/test_switch.rs): a build with
-// it keeps every secret in a throwaway store instead of the OS credential store. The switch's code names its folder with
-// MARKER, so a binary that holds the string was built with it. The marker is read from that source, never copied here.
+// Fails when a binary about to ship carries a debug-only switch, found by the marker string its code holds:
+// - seq-vault's test switch (crates/seq-vault/src/test_switch.rs), which keeps every secret in a throwaway store instead
+//   of the OS credential store;
+// - seq-peer's `local-relay-ca` (crates/seq-peer/src/local_relay_ca.rs), which trusts a run's own relay root.
+// Each marker is read from its source, never copied here.
 // Usage: node scripts/test-switch-check.mjs <binary>...   (release.yml and scripts/release-local.sh, after the builds)
 import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -9,10 +11,16 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-/** The marker the test switch's code holds, from its own source. */
-export function marker(src = readFileSync(join(ROOT, "crates/seq-vault/src/test_switch.rs"), "utf8")) {
+/** The debug-only switches a shipped binary must not carry: where each marker is, and what the switch does. */
+export const SWITCHES = [
+  { file: "crates/seq-vault/src/test_switch.rs", what: "seq-vault's test switch (`testing`)" },
+  { file: "crates/seq-peer/src/local_relay_ca.rs", what: "seq-peer's `local-relay-ca`, which trusts a run's own relay root" },
+];
+
+/** The marker a switch's code holds, from its own source (the test switch's by default). */
+export function marker(src = readFileSync(join(ROOT, SWITCHES[0].file), "utf8"), file = SWITCHES[0].file) {
   const m = /pub const MARKER: &str = "([^"]+)";/.exec(src);
-  if (!m) throw new Error("no MARKER in crates/seq-vault/src/test_switch.rs");
+  if (!m) throw new Error(`no MARKER in ${file}`);
   return m[1];
 }
 
@@ -27,10 +35,15 @@ function main(paths) {
     console.error("usage: node scripts/test-switch-check.mjs <binary>...");
     return 2;
   }
-  const bad = carriers(paths);
-  for (const p of bad) console.error(`${p}: built with seq-vault's test switch (\`testing\`); a shipped binary must not have it`);
-  if (bad.length === 0) console.log(`test-switch-check: ${paths.length} binaries without the test switch`);
-  return bad.length ? 1 : 0;
+  let bad = 0;
+  for (const { file, what } of SWITCHES) {
+    for (const p of carriers(paths, marker(readFileSync(join(ROOT, file), "utf8"), file))) {
+      console.error(`${p}: built with ${what}; a shipped binary must not have it`);
+      bad++;
+    }
+  }
+  if (bad === 0) console.log(`test-switch-check: ${paths.length} binaries without a debug-only switch`);
+  return bad ? 1 : 0;
 }
 
 // Real paths on both sides: node resolves this module through symlinks (and junctions, drive-letter case) while argv[1]

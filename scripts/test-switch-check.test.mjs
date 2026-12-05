@@ -35,6 +35,23 @@ test("a binary with the marker planted fails the check and a clean one passes", 
   }
 });
 
+test("a binary built with seq-peer's local-relay-ca fails the check, named as that switch", () => {
+  const mark = marker(readFileSync(join(ROOT, "crates/seq-peer/src/local_relay_ca.rs"), "utf8"));
+  assert.match(mark, /^[a-z-]{8,}$/);
+  assert.notEqual(mark, marker(), "its own marker, not the test switch's");
+  const dir = mkdtempSync(join(tmpdir(), "test-switch-check-relay-"));
+  try {
+    const planted = join(dir, "planted");
+    writeFileSync(planted, Buffer.concat([Buffer.from([0, 0xff]), Buffer.from(`relay root refused (${mark})`), Buffer.from([0])]));
+    const r = spawnSync(process.execPath, [SCRIPT, planted], { encoding: "utf8", windowsHide: true });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /local-relay-ca/);
+    assert.doesNotMatch(r.stderr, /test switch/, "named as the switch it is");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("run through a symlinked folder or a relative path, the check still scans and fails on a planted file", () => {
   const dir = mkdtempSync(join(tmpdir(), "test-switch-check-link-"));
   try {
