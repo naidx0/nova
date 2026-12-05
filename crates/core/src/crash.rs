@@ -150,7 +150,8 @@ mod tests {
                     .map(|(_, v)| OsString::from(v))
             }
         };
-        let cases: [(&[(&str, &str)], Option<PathBuf>); 5] = [
+        type Vars = &'static [(&'static str, &'static str)];
+        let cases: [(Vars, Option<PathBuf>); 5] = [
             (
                 &[("SEQUENCE_DEBUG_PROFILE", "/p"), ("HOME", "/h")],
                 Some(PathBuf::from("/p").join("crash")),

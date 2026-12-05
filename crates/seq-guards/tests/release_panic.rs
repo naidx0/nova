@@ -14,8 +14,8 @@ fn manifest(rel: &str) -> String {
 /// The `panic` value of `[profile.release]`, or `None` when the section does not set it.
 fn release_panic(toml: &str) -> Option<String> {
     let toml = format!("\n{toml}");
-    let section = toml.split("\n[profile.release]\n").nth(1)?;
-    let section = section.split("\n[").next().unwrap_or(section);
+    let (_, section) = toml.split_once("\n[profile.release]\n")?;
+    let section = section.split_once("\n[").map_or(section, |(s, _)| s);
     section.lines().find_map(|l| {
         let (key, value) = l.split_once('=')?;
         (key.trim() == "panic").then(|| value.trim().trim_matches('"').to_string())
