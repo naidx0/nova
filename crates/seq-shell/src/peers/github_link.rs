@@ -2362,6 +2362,66 @@ mod tests {
         assert_eq!(gh.gists_of("octo").len(), 1, "no second list");
     }
 
+    /// An account with exactly as many gists as Nova reads finds its list: the page after the last is empty.
+    #[test]
+    fn an_account_with_as_many_gists_as_are_read_finds_its_list() {
+        let gh = FakeGitHub::new(&[("tok_home", "octo")]);
+        put(
+            &gh,
+            "g1",
+            1,
+            GIST_FILE,
+            serde_json::to_string(&Board::default()).unwrap(),
+        );
+        for n in 2..=100 * GIST_PAGES {
+            put(&gh, &format!("g{n}"), n, "notes.md", "hi".into());
+        }
+        assert_eq!(fetch(&gh, "tok_home").unwrap().gist.as_deref(), Some("g1"));
+    }
+
+    /// A list Nova cannot reach (too many gists) or read stays so for a while: the round reads it again in an hour, not
+    /// every round, so it does not spend the account's GitHub calls.
+    #[test]
+    fn a_list_that_cannot_be_read_is_read_again_an_hour_later() {
+        let net = MemNetwork::new();
+        for too_many in [true, false] {
+            let gh = FakeGitHub::new(&[("tok_home", "octo")]);
+            if too_many {
+                for n in 1..=100 * GIST_PAGES + 1 {
+                    put(&gh, &format!("g{n}"), n, "notes.md", "hi".into());
+                }
+            } else {
+                put(&gh, "g1", 1, GIST_FILE, "{\"devices\": [".into());
+            }
+            let mut home = machine(&net, "Home PC");
+            let me = home.key().to_hex();
+            let mut lp = Looper::default();
+            let lists = || {
+                (gh.calls.lock().unwrap().iter())
+                    .filter(|c| c.starts_with("GET /gists?"))
+                    .count()
+            };
+            let mut pass = |now: i64| {
+                lp.pass(&gh, &|| Some("tok_home".into()), &me, now, |l, b, fresh| {
+                    l.step_read(&mut home, b, fresh, now)
+                })
+            };
+            assert!(pass(T0).is_none());
+            let first = lists();
+            assert!(first > 0);
+            for i in 1..120 {
+                assert!(pass(T0 + i * ROUND_MS).is_none());
+            }
+            assert_eq!(
+                lists(),
+                first,
+                "no read for an hour (too many gists: {too_many})"
+            );
+            assert!(pass(T0 + 60 * 60 * 1000).is_none());
+            assert!(lists() > first, "read again (too many gists: {too_many})");
+        }
+    }
+
     /// `octo`'s secret gist `id`, the `n`th made, holding `file`.
     fn put(gh: &FakeGitHub, id: &str, n: usize, file: &str, content: String) {
         gh.gists.lock().unwrap().push(fake::FakeGist {
