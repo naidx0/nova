@@ -425,6 +425,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `scripts/ci-changes.mjs` | CI only: says whether a pull request reaches the native app, its macOS-only code, the root workspace on macOS and on Windows (its crates and what those link, by cargo metadata, the files their sources name, and the sources under a macOS or Windows cfg), the site, the fidelity scorer and the formal specs (their folders and the paths their sources name), so one that does not skips those jobs; and the `checks` verdict over every job's result |
 | `scripts/ci-mtimes.mjs` | CI only: stamps the commit a cached cargo target dir was built from and dates back the sources cargo checks that are unchanged since, so a restored target rebuilds only the changed crates |
 | `scripts/ci-summary.mjs` | the newest verify report, failures first, for a CI run's summary page |
+| `scripts/claude-friend-args.mjs` | checks the installed `claude` accepts a friend's run's flags (no prompt, no network); skips when none is installed |
 | `scripts/codemap.mjs` | lists the tree's crates, modules, UI files and scripts and keeps docs/CODEMAP.md in step |
 | `scripts/core-captures.sh` | runs seqd's JSON subcommands against fixtures and saves shots/core-*.txt |
 | `scripts/deps-baseline.txt` | the dependency baseline deps-check.mjs compares against |

@@ -728,32 +728,40 @@ pub fn chat_runnable_in(reg: &sequence_core::providers::Registry, provider: &str
     transport_for(provider) != Transport::Acp || acp_args_in(reg, provider).is_some()
 }
 
-/// Open a session with the provider's default transport.
-/// Every agent CLI starts here and holds a machine-wide slot (ticket 1054, [`sequence_core::agent_slots`]) for as long
-/// as its session lives: the one the caller put in `spec.keepalive` (with its thread and depth), else one taken here
-/// at the deepest level, waiting for it when the machine is full.
-/// Why an agent cannot keep this run inside its limits itself, so it is refused before it starts (fail closed): Pi has no
-/// permission prompts, so it can run neither a friend's prompt (every call must ask the person) nor a run that only
-/// reads; Codex cannot keep a friend's reads inside the workspace on Windows (its restricted-token sandbox cannot enforce
-/// a filesystem profile without reading everything).
+/// Why an agent cannot keep this run inside its limits itself, so it is refused before it starts (fail closed). Pi has
+/// no permission prompts, so it can run neither a friend's prompt (every call must ask the person) nor a run that only
+/// reads. Codex cannot run a friend's prompt: it loads the person's exec-policy allow rules, hooks and approvals
+/// reviewer from their config home, which would answer a friend's calls unasked, and a clean home would need its
+/// sign-in copied, which Nova never does (AGENTS.md rule 6). An ACP agent runs on its own settings, which may approve or
+/// read anywhere, so it is refused a friend's prompt too. A friend's runs are Claude's, which drops every setting of the
+/// person's ([`claude::transport_args_for`]).
 pub fn refusal_for(spec: &SessionSpec) -> Option<&'static str> {
     match transport_for(&spec.account.provider) {
         Transport::PiRpc if spec.asks => Some(
             "Pi has no permission prompts, so it cannot run a friend's prompt: every call of one must ask you. Pick \
-another agent for this chat.",
+Claude for this chat.",
         ),
         Transport::PiRpc if spec.codes_elsewhere => Some(
             "Pi has no permission prompts, so it cannot run a chat that only reads. Pick another agent, or run it in a \
 coding thread.",
         ),
-        Transport::CodexAppServer if spec.asks && cfg!(windows) => Some(
-            "Codex cannot keep a friend's run inside the workspace on Windows, so it did not start. Pick Claude for \
+        Transport::CodexAppServer if spec.asks => Some(
+            "Codex would run a friend's prompt under your own Codex rules and hooks, so it did not start. Pick Claude for \
 this chat.",
+        ),
+        Transport::Acp if spec.asks => Some(
+            "This agent runs on its own settings, which may approve a call without asking you, so a friend's prompt did \
+not start on it. Pick Claude for this chat.",
         ),
         _ => None,
     }
 }
 
+/// Open a session with the provider's default transport.
+/// Every agent CLI starts here and holds a machine-wide slot (ticket 1054, [`sequence_core::agent_slots`]) for as long
+/// as its session lives: the one the caller put in `spec.keepalive` (with its thread and depth), else one taken here
+/// at the deepest level, waiting for it when the machine is full. A run its agent cannot hold is refused first
+/// ([`refusal_for`]).
 pub async fn open(spec: SessionSpec) -> Result<Box<dyn Session>> {
     use sequence_core::agent_slots::{global, Slot};
     // Issue 1169: no agent of any provider starts in a folder that holds Sequence's own settings.
@@ -953,9 +961,11 @@ impl Session for Slotted {
 #[cfg(test)]
 mod access_tests {
     /// Fail closed where an agent cannot keep a run inside its limits itself: Pi has no permission prompts, so it is
-    /// refused a friend's run (every call must ask the person) and a run that only reads, before anything starts; Codex
-    /// cannot keep a friend's reads inside the workspace on Windows, so it is refused that there. Controls: the person's
-    /// own Pi run, and a friend's run on Claude and on Codex off Windows, start.
+    /// refused a friend's run (every call must ask the person) and a run that only reads, before anything starts. Codex
+    /// is refused a friend's run: it loads the person's exec-policy allow rules, hooks and reviewer from their config
+    /// home, which answer a friend's call unasked, and Nova may not copy its sign-in into a clean one. An ACP agent is
+    /// refused a friend's run until one is known to ask for every call and stay in the workspace. Controls: the person's
+    /// own Pi, Codex and ACP runs, and a friend's run on Claude, start.
     #[test]
     fn an_agent_that_cannot_hold_a_runs_limits_is_refused_it() {
         let spec = |provider: &str, asks: bool, reads: bool| {
@@ -969,11 +979,10 @@ mod access_tests {
         assert!(refusal_for(&spec("pi", false, true)).is_some_and(|w| w.contains("Pi")));
         assert_eq!(refusal_for(&spec("pi", false, false)), None);
         assert_eq!(refusal_for(&spec("claude", true, true)), None);
-        assert_eq!(
-            refusal_for(&spec("codex", true, false)).is_some(),
-            cfg!(windows)
-        );
+        assert!(refusal_for(&spec("codex", true, false)).is_some_and(|w| w.contains("Codex")));
         assert_eq!(refusal_for(&spec("codex", false, false)), None);
+        assert!(refusal_for(&spec("gemini", true, false)).is_some());
+        assert_eq!(refusal_for(&spec("gemini", false, true)), None);
     }
 
     use super::*;
