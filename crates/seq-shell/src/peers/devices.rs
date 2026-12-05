@@ -2050,6 +2050,27 @@ impl Machine {
         pair_number(&self.key(), other)
     }
 
+    /// This computer's name for linked computer `k`: the label it gave, else the name `k` told, its link's, its
+    /// circle entry's.
+    fn device_shown_name(&self, k: &KeyId) -> Option<String> {
+        let link = self.social.devices().iter().find(|d| d.key == *k);
+        let member = (self.social.circle()).and_then(|c| c.members().find(|m| m.key == *k));
+        (self.dev.labels.iter())
+            .find(|(x, _)| x == k)
+            .map(|(_, l)| l.clone())
+            .or(self.social.told_name_of(k).map(String::from))
+            .or(link.map(|d| d.name.clone()))
+            .or(member.map(|m| m.name.clone()))
+    }
+
+    /// A link chat's name here: the other computer's, as Devices names it. Its host titled it with the joiner's name,
+    /// so on the joiner the title alone would name this computer.
+    pub(crate) fn link_chat_title(&self, chat: &str) -> Option<String> {
+        (self.social.device_keys().into_iter())
+            .find(|k| self.device_chat(k) == chat)
+            .and_then(|k| self.device_shown_name(&k))
+    }
+
     /// The Devices page (617): this computer, then the others in pairing order, each online or last seen, and the
     /// computers waiting for a yes on a device code.
     pub fn device_list(&self) -> DeviceList {
@@ -2064,12 +2085,7 @@ impl Machine {
                     .social
                     .circle()
                     .and_then(|c| c.members().find(|m| m.key == k));
-                let label = (self.dev.labels.iter()).find(|(x, _)| *x == k);
-                let name = label
-                    .map(|(_, l)| l.clone())
-                    .or(self.social.told_name_of(&k).map(String::from))
-                    .or(link.map(|d| d.name.clone()))
-                    .or(member.map(|m| m.name.clone()));
+                let name = self.device_shown_name(&k);
                 let since = link
                     .map(|d| d.since)
                     .or(member.map(|m| m.since))
@@ -9318,6 +9334,28 @@ mod tests {
             "Studio Mac",
             "a label never renames the laptop"
         );
+    }
+
+    /// The link chat between two computers is named on each after the other one, as its Devices page names it. The
+    /// host titled it with the joiner's name, so the joiner listed a thread named after itself.
+    #[test]
+    fn the_link_chat_is_named_after_the_other_computer_on_each() {
+        let net = MemNetwork::new();
+        let p = paired(&net, None);
+        let chat = p.chat();
+        let other = |m: &Machine| {
+            (m.device_list().devices.into_iter())
+                .find(|d| !d.this)
+                .map(|d| d.name)
+        };
+        let title = |m: &Machine| {
+            m.chat_status(&chat)
+                .ok()
+                .and_then(|s| s["title"].as_str().map(String::from))
+        };
+        assert_ne!(other(&p.home), other(&p.laptop), "control: two names");
+        assert_eq!(title(&p.home), other(&p.home), "the host");
+        assert_eq!(title(&p.laptop), other(&p.laptop), "the joiner");
     }
 
     /// 840 review (finding 5): the laptop quits while it holds Home's yes. The hold is not kept, but it ends as a no:
