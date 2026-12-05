@@ -1400,7 +1400,6 @@ macro_rules! remove_ssh_says {
         "SSH links are left alone: a server it linked over SSH stays linked to it, removing a server ends only its link here, and your SSH keys and hosts never change."
     };
 }
-use remove_ssh_says;
 
 /// What removing a linked computer does, as the person reads it before Remove: its link's chat ends and what it held
 /// here goes (`end_link`), its read and corpus grants end, its threads leave the person's other computers and theirs
@@ -1513,10 +1512,10 @@ impl Machine {
         self.social
             .set_work_folder(Some(folder.display().to_string()));
         self.save_devices()?;
+        // Every link's chat here takes it, the ones it joined too: the other computer's asks run here as well.
         let chats: Vec<String> = (self.social.devices().iter())
-            .filter(|d| d.host)
             .map(|d| self.device_chat(&d.key))
-            .filter(|c| self.hosted(c).is_some())
+            .filter(|c| self.chat_meta(c).is_some())
             .collect();
         for chat in chats {
             self.set_folder(&chat, folder.clone(), now)?;
@@ -2456,7 +2455,7 @@ impl Machine {
         self.persist()?;
         self.emit(
             "peers://device",
-            json!({ "key": a.key, "name": a.name.trim(), "linked": true, "host": true, "chat_id": chat }),
+            json!({ "key": a.key, "name": a.name.trim(), "linked": true, "host": true, "remote": kind == DeviceKind::Remote, "chat_id": chat }),
         );
         self.emit("devices://changed", json!({}));
         Ok(())
@@ -2569,6 +2568,10 @@ impl Machine {
         self.save_devices()?;
         let chat = self.device_chat(&key);
         self.join_chat(&chat, name, key, None)?;
+        // Its asks to this computer's agents run in this computer's work folder, as the host's do there.
+        if let Some(folder) = self.work_folder() {
+            let _ = self.set_folder(&chat, folder, now);
+        }
         self.sync_links();
         self.emit(
             "peers://device",
@@ -2596,7 +2599,7 @@ impl Machine {
                 json!({ "key": d.key, "name": d.name, "since": d.since, "host": d.host,
                     "online": online.contains(&d.key), "chat_id": chat,
                     "pair_number": self.pair_number_with(&d.key),
-                    "needs_folder": d.host && self.needs_folder(&chat),
+                    "needs_folder": self.needs_folder(&chat),
                     "member_id": member.as_ref().map(|m| m.0.clone()),
                     "mode": member.map(|m| m.1) })
             })
@@ -2993,12 +2996,20 @@ impl Machine {
                 link.name
             ));
         }
-        let agent = match pick.filter(|p| !p.provider.is_empty()) {
+        // A bare agent id names the host's own: right when the other computer hosts the link's chat, but in a chat
+        // hosted here it would run here, so this side names the agent that computer offers for that provider.
+        let offered = self.offered_agents(&k);
+        let bare = link.host && !offered.iter().any(|a| a.id == agent);
+        let provider = (pick
+            .filter(|p| !p.provider.is_empty())
+            .map(|p| p.provider.as_str()))
+        .or(bare.then_some(agent));
+        let agent = match provider {
             None => agent.to_string(),
-            Some(p) => (self.offered_agents(&k).into_iter())
-                .find(|a| a.provider == p.provider)
+            Some(provider) => (offered.into_iter())
+                .find(|a| a.provider == provider)
                 .map(|a| a.id)
-                .ok_or_else(|| format!("{} does not run {}.", link.name, p.provider))?,
+                .ok_or_else(|| format!("{} does not run {provider}.", link.name))?,
         };
         let agent = agent.as_str();
         if self.dev.runs.len() >= MAX_RUNS {
@@ -4823,6 +4834,180 @@ mod tests {
             !laptop_spawns(dir.path()).exists(),
             "the laptop's claude CLI never started"
         );
+    }
+
+    /// Pilots work both ways: the computer that showed the code and said yes gets a Pilot for the computer that joined,
+    /// as the joiner gets one for it, and a thread it starts on that computer runs there, on the joiner's own agent,
+    /// never in the chat it hosts on itself. Control: the joiner's side was always so.
+    #[test]
+    fn the_computer_that_said_yes_gets_a_pilot_for_the_one_that_joined_and_runs_there() {
+        let net = MemNetwork::new();
+        let Pair {
+            home,
+            mut laptop,
+            mut now,
+            dir,
+            eh,
+            el,
+        } = paired_on_the_real_clock(&net, Some(Mode::Ask));
+        let lk = laptop.key().to_hex();
+        let said = |ev: &[(String, Value)]| {
+            ev.iter()
+                .filter(|(n, v)| n == "peers://device" && v["linked"] == true)
+                .map(|(_, v)| v.clone())
+                .last()
+                .expect("a linked event")
+        };
+        let (host_said, joiner_said) = (said(&eh), said(&el));
+        assert_eq!(
+            (&host_said["host"], &joiner_said["host"]),
+            (&json!(true), &json!(false))
+        );
+        let api = std::sync::Arc::new(api_with_peers(home, &dir));
+        let live = api.live.get().unwrap().clone();
+        live.api.set(std::sync::Arc::downgrade(&api)).ok();
+        let peers = live.peers.get().unwrap().clone();
+        let pilot = |api: &Api| {
+            let s = api.store.lock().unwrap();
+            super::super::devices::device_pilot(&s, &lk)
+        };
+        assert!(pilot(&api).is_none(), "control: none before the event");
+        super::super::commands::on_device_event(&live, &peers, "peers://device", &host_said);
+        assert!(
+            pilot(&api).is_some(),
+            "the computer that said yes has no Pilot for the laptop"
+        );
+        // The laptop offers its own claude in the link's chat and has its work folder, as a set-up app does.
+        let work = tempfile::tempdir().unwrap();
+        laptop.set_runner(true);
+        laptop
+            .choose_device_folder(work.path().to_path_buf(), now)
+            .unwrap();
+        laptop.set_device_agents(vec![(
+            "claude".into(),
+            "Claude Code".into(),
+            "claude".into(),
+        )]);
+        let k = laptop.key();
+        for _ in 0..500 {
+            now += 20;
+            laptop.pump(now).unwrap();
+            peers.with(|m| m.pump(now)).unwrap();
+            if peers
+                .with(|m| Ok(!m.offered_agents(&k).is_empty()))
+                .unwrap()
+            {
+                break;
+            }
+        }
+        let t = (api.create_thread_on(
+            "On the laptop".into(),
+            "claude".into(),
+            Some("chat".into()),
+            None,
+            None,
+            Some(lk.clone()),
+        ))
+        .unwrap();
+        crate::rt::block_on(api.run_agent(
+            t,
+            "build it".into(),
+            "claude".into(),
+            Mode::Auto,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            std::sync::Arc::new(|_| true),
+        ))
+        .unwrap();
+        for _ in 0..500 {
+            now += 20;
+            peers.with(|m| m.pump(now)).unwrap();
+            laptop.pump(now).unwrap();
+            if let Some(r) = laptop.take_runs().pop() {
+                assert!(r.prompt.text.contains("build it"), "{}", r.prompt.text);
+                assert!(
+                    peers.with(|m| Ok(m.take_runs())).unwrap().is_empty(),
+                    "it ran on itself too"
+                );
+                // An ask with no model picked names the agent bare; from this side it is still the laptop's.
+                let sent = peers.with(|m| {
+                    m.device_ask_placed(
+                        &lk,
+                        "claude",
+                        "and test it",
+                        Mode::Ask,
+                        None,
+                        None,
+                        None,
+                        DevicePlace::default(),
+                        now,
+                    )
+                });
+                assert!(sent.is_ok(), "{sent:?}");
+                for _ in 0..500 {
+                    now += 20;
+                    peers.with(|m| m.pump(now)).unwrap();
+                    laptop.pump(now).unwrap();
+                    if laptop
+                        .take_runs()
+                        .iter()
+                        .any(|r| r.prompt.text.contains("and test it"))
+                    {
+                        return;
+                    }
+                    assert!(
+                        peers.with(|m| Ok(m.take_runs())).unwrap().is_empty(),
+                        "a bare agent ran on the host"
+                    );
+                }
+                panic!("the bare ask never reached the laptop");
+            }
+            assert!(
+                peers.with(|m| Ok(m.take_runs())).unwrap().is_empty(),
+                "the ask ran on the computer that hosts the chat"
+            );
+        }
+        let offered = peers.with(|m| Ok(m.offered_agents(&k))).unwrap();
+        let evs: Vec<String> = laptop
+            .take_events()
+            .into_iter()
+            .map(|(n, v)| format!("{n} {v}"))
+            .collect();
+        panic!("the ask never reached the laptop: offered {offered:?} laptop events {evs:#?}");
+    }
+
+    /// A link made before both sides got a Pilot gets one when the app starts ([`device_pilots`]): once, for a
+    /// computer, never for a remote. Control: none before.
+    ///
+    /// [`device_pilots`]: super::super::commands::device_pilots
+    #[test]
+    fn a_link_from_before_gets_its_pilot_at_start() {
+        let s = sequence_core::Store::memory_db().unwrap();
+        let link = |byte: u8, kind| DeviceLink {
+            key: KeyId([byte; 32]),
+            name: "Desk PC".into(),
+            since: T0,
+            host: true,
+            kind,
+            expires_at: None,
+        };
+        let links = [link(1, DeviceKind::Computer), link(2, DeviceKind::Remote)];
+        let count = |s: &sequence_core::Store| {
+            s.teammates()
+                .unwrap()
+                .iter()
+                .filter(|t| t.device.is_some())
+                .count()
+        };
+        assert_eq!(count(&s), 0, "control");
+        super::super::commands::device_pilots(&s, &links);
+        super::super::commands::device_pilots(&s, &links);
+        assert_eq!(count(&s), 1, "one Pilot, for the computer only");
+        assert!(device_pilot(&s, &KeyId([1; 32]).to_hex()).is_some());
     }
 
     /// Two threads started on the same linked computer shared one thread and one session there: the runner kept one

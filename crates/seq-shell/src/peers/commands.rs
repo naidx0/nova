@@ -200,6 +200,12 @@ pub fn spawn_pump(live: Arc<crate::live::Live>, peers: Peers) {
             Ok(())
         });
     }
+    // A link made before both sides got a Pilot (the side that said yes had none) gets its Pilot now.
+    if let Ok(links) = peers.with_quiet(|m| Ok(m.social.devices().to_vec())) {
+        if let Ok(s) = live.store.lock() {
+            device_pilots(&s, &links);
+        }
+    }
     if let Ok(Some(network_wake)) = peers.with_quiet(|m| Ok(m.transport_wake())) {
         let app_wake = peers.wake.clone();
         if let Err(error) = std::thread::Builder::new()
@@ -566,7 +572,8 @@ pub(crate) fn on_device_event(
             }
             return None;
         }
-        "peers://device" if v["linked"] == true && v["host"] == false => {
+        // Both sides of a computer link get a Pilot for the other; a remote (a phone, a server's client) gets none.
+        "peers://device" if v["linked"] == true && v["remote"] != true => {
             let (Some(key), Some(dname)) = (v["key"].as_str(), v["name"].as_str()) else {
                 return Some(v.clone());
             };
@@ -587,7 +594,20 @@ fn remote_event_is_nonterminal(event: &Value) -> bool {
     !matches!(event["type"].as_str(), Some("done" | "exit"))
 }
 
-/// The laptop's teammate for a linked computer: made once per link, its runs go to that computer.
+/// A Pilot for each linked computer that has none ([`device_teammate`]); a remote link gets none.
+pub(crate) fn device_pilots(
+    s: &sequence_core::store::Store,
+    links: &[seq_peer::social::DeviceLink],
+) {
+    for d in links
+        .iter()
+        .filter(|d| d.kind == seq_peer::social::DeviceKind::Computer)
+    {
+        let _ = device_teammate(s, &d.key.to_hex(), &d.name);
+    }
+}
+
+/// A computer's teammate for a linked computer, on both sides of the link: made once per link, its runs go there.
 pub fn device_teammate(s: &sequence_core::store::Store, key: &str, name: &str) -> R<()> {
     use sequence_core::teammates as tm;
     let all = s.teammates().map_err(|e| e.to_string())?;
