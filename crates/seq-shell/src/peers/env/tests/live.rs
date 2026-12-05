@@ -1778,6 +1778,13 @@ async fn idle_watches_served_stay_past_their_probes() {
     idle_watches_stay(false).await;
 }
 
+/// A computer of an earlier version answers no shell watch's probe: the laptop does not take that silence for a watch
+/// nobody serves, so it does not let the shell go and ask again every 20 s, its statuses reading off meanwhile.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn idle_watches_stay_on_a_computer_that_answers_no_shell_probe() {
+    idle_watches_stay(true).await;
+}
+
 /// A second window opens the studio's thread while a finished run's end waits for the device sync: it reads the run's
 /// reply from what came live (the run's stored rows stay left out while its end is held), and the end comes once the
 /// sync brings them. Control: the end was held.
