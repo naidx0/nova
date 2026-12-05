@@ -5009,6 +5009,46 @@ Signup form shipped; copy review open."
         );
     }
 
+    /// A delegation that names no model but an effort the defaulted model does not list runs that model's recommended
+    /// effort (a defaulted model is not the lead's ask, so its effort must fit it), and no effort for a model that lists
+    /// none. A named model keeps the effort as asked, for `delegate_args` to judge.
+    #[test]
+    fn a_defaulted_model_runs_its_recommended_effort_when_the_asked_one_is_not_its() {
+        let s = Store::memory_db().unwrap();
+        let lead = s.create_thread("T", "claude", None).unwrap();
+        let set = |model: &str| {
+            let v =
+                serde_json::json!({ "default_model": { "provider": "claude", "model": model } });
+            s.app_settings_set(None, &v).unwrap();
+        };
+        let got = |model: Option<&str>, effort: Option<&str>| {
+            delegate_default(&s, Some(lead), "claude", model, effort, false)
+        };
+        let pair = |m: &str, e: Option<&str>| (Some(m.to_string()), e.map(str::to_string));
+        set("claude-sonnet-4-6[1m]");
+        assert_eq!(
+            got(None, Some("xhigh")),
+            pair("claude-sonnet-4-6[1m]", Some("high")),
+            "its recommended"
+        );
+        assert_eq!(
+            got(None, Some("low")),
+            pair("claude-sonnet-4-6[1m]", Some("low")),
+            "control: an effort it lists stays"
+        );
+        assert_eq!(
+            got(Some("claude-sonnet-4-6[1m]"), Some("xhigh")),
+            pair("claude-sonnet-4-6[1m]", Some("xhigh")),
+            "a named model keeps the ask"
+        );
+        set("claude-haiku-4-5");
+        assert_eq!(
+            got(None, Some("high")),
+            pair("claude-haiku-4-5", None),
+            "a model with no efforts"
+        );
+    }
+
     /// A session spawned off a lead with no model of its own (one the person starts, a Pilot's ask, a routine, a member
     /// an agent spawns) starts on the order a label names: the Pilot's own model, then Settings' default for its agent
     /// (the lead's workspace before Main), then its first listed. An agent the registry does not list gets no flags.
