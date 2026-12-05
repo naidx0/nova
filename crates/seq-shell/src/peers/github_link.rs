@@ -1624,16 +1624,22 @@ pub mod fake {
                     }
                     let g = &mut gists[at];
                     if m == "PATCH" && g.owner == login {
-                        for (n, c) in files_of(body) {
-                            match c {
-                                Some(c) => {
-                                    g.files.insert(n, c);
-                                }
-                                None => {
-                                    g.files.remove(&n);
-                                }
+                        // A file is set, renamed (`filename`) or taken off (null); a gist left with no file is
+                        // refused, as GitHub does.
+                        let mut files = g.files.clone();
+                        let asked = body.and_then(|b| b["files"].as_object());
+                        for (n, f) in asked.into_iter().flatten() {
+                            let had = files.remove(n);
+                            let to = f["filename"].as_str().unwrap_or(n).to_string();
+                            let content = f["content"].as_str().map(String::from).or(had);
+                            if let Some(c) = content.filter(|_| !f.is_null()) {
+                                files.insert(to, c);
                             }
                         }
+                        if files.is_empty() {
+                            return Ok((422, r#"{"message":"Validation Failed"}"#.into()));
+                        }
+                        g.files = files;
                     }
                     Ok((200, view(&*g, true).to_string()))
                 }
@@ -2140,18 +2146,19 @@ mod tests {
             assert!(w.l[i].step(&mut w.m[i], &mut read[i].board, w.now).unwrap());
             store(&gh, t, &mut read[i]).unwrap();
         }
-        assert_eq!(
-            gh.gists_of("octo").len(),
-            1,
-            "the second list made is taken back"
-        );
+        let made = || {
+            (gh.gists.lock().unwrap().iter())
+                .filter(|g| g.owner == "octo")
+                .count()
+        };
+        assert_eq!(made(), 1, "the second list made is taken back");
         let on: Vec<Option<String>> = toks.iter().map(|t| fetch(&gh, t).unwrap().gist).collect();
         assert!(
             on[0].is_some() && on[0] == on[1],
             "both read one list: {on:?}"
         );
         assert!(w.until(&gh, &[], 200, |w| w.both(0, 1)), "they link");
-        assert_eq!(gh.gists_of("octo").len(), 1, "one gist for the account");
+        assert_eq!(made(), 1, "one gist for the account");
         let keys: Vec<String> = gh
             .board_of("octo")
             .devices
@@ -2444,12 +2451,95 @@ mod tests {
         assert!(pass(now, &mut home).is_some());
         assert_eq!(gh.gists_of("octo").len(), 1, "one gist holds the list");
         let board = gh.board_of("octo");
-        assert_eq!(board.removed, vec![removal]);
+        assert_eq!(board.removed, vec![removal.clone()]);
         assert!(board.devices.iter().any(|e| e.key == desk.key().to_hex()));
         assert!(
             gh.gists.lock().unwrap().iter().any(|g| g.id == "g2"),
             "the other gist is not deleted"
         );
+        let kept = gh.gists_of_file("octo", "sequence-devices.retired.json");
+        assert_eq!(kept.len(), 1, "its file is kept under another name");
+        assert!(kept[0].1.contains(&removal.key));
+        // Its remover takes the line off the list: the other gist does not bring it back.
+        {
+            let mut gists = gh.gists.lock().unwrap();
+            let g = gists.iter_mut().find(|g| g.id == "g1").unwrap();
+            let mut b: Board = serde_json::from_str(&g.files[GIST_FILE]).unwrap();
+            b.removed.clear();
+            g.files
+                .insert(GIST_FILE.into(), serde_json::to_string(&b).unwrap());
+        }
+        now += ROUND_MS;
+        assert!(pass(now, &mut home).is_some());
+        assert!(
+            gh.board_of("octo").removed.is_empty(),
+            "a line taken off stays off"
+        );
+    }
+
+    /// GitHub refusing every `PATCH` of the gist `refused` while it is set (with 422), as for a gist it would leave
+    /// with no file, or one that fails.
+    struct Refuses<'a>(&'a FakeGitHub, std::cell::Cell<Option<&'static str>>);
+
+    impl GhApi for Refuses<'_> {
+        fn call(
+            &self,
+            m: &str,
+            p: &str,
+            t: &str,
+            b: Option<&Value>,
+        ) -> Result<(u16, String), String> {
+            if m == "PATCH" && self.1.get().is_some_and(|id| p == format!("/gists/{id}")) {
+                return Ok((422, r#"{"message":"Validation Failed"}"#.into()));
+            }
+            self.0.call(m, p, t, b)
+        }
+    }
+
+    /// The account's two lists, `g1` with `home`'s line and `g2` (newer) with `desk`'s, read as one.
+    fn two_lists(gh: &FakeGitHub, home: &Machine, desk: &Machine) -> Remote {
+        for (id, n, m) in [("g1", 1, home), ("g2", 2, desk)] {
+            let b = Board {
+                devices: vec![line_of(m, T0)],
+                ..Board::default()
+            };
+            put(gh, id, n, GIST_FILE, serde_json::to_string(&b).unwrap());
+        }
+        let r = fetch(gh, "tok_home").unwrap();
+        assert_eq!(r.others, vec!["g2".to_string()]);
+        r
+    }
+
+    /// Setting the other list aside that GitHub refuses leaves it to be set aside on the next write: it is never
+    /// dropped from the lists to set aside while it still holds the file.
+    #[test]
+    fn a_list_github_refuses_to_set_aside_is_set_aside_on_the_next_write() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_home", "octo")]);
+        let [home, desk] = ["Home PC", "Desk PC"].map(|n| machine(&net, n));
+        let mut r = two_lists(&gh, &home, &desk);
+        let refuses = Refuses(&gh, std::cell::Cell::new(Some("g2")));
+        assert!(store(&refuses, "tok_home", &mut r).unwrap());
+        assert_eq!(r.others, vec!["g2".to_string()], "still to set aside");
+        assert_eq!(gh.gists_of("octo").len(), 2);
+        refuses.1.set(None);
+        assert!(store(&refuses, "tok_home", &mut r).unwrap());
+        assert!(r.others.is_empty());
+        assert_eq!(gh.gists_of("octo").len(), 1);
+    }
+
+    /// A write to the list that fails leaves the other list as it was: it is set aside only once its lines are on
+    /// the list.
+    #[test]
+    fn a_failed_write_leaves_the_other_list_as_it_was() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_home", "octo")]);
+        let [home, desk] = ["Home PC", "Desk PC"].map(|n| machine(&net, n));
+        let mut r = two_lists(&gh, &home, &desk);
+        let refuses = Refuses(&gh, std::cell::Cell::new(Some("g1")));
+        assert!(store(&refuses, "tok_home", &mut r).is_err());
+        assert_eq!(r.others, vec!["g2".to_string()]);
+        assert_eq!(gh.gists_of("octo").len(), 2, "the other list is untouched");
     }
 
     /// Both directions of hosting: a computer that signs in after two others linked joins each of them, though the
