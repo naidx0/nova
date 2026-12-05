@@ -143,7 +143,7 @@ fn ws_answer(id: &str, yes: Option<bool>, cx: &mut App) {
     };
     let done = match yes {
         Some(yes) => ws_reply(&api, id, yes, cx),
-        None => api.ws_decline(id.into()).map(drop),
+        None => api.ws_decline(id.into()).map(drop).map_err(gone),
     };
     // A refused answer rereads too, so the row of an invite the core no longer holds goes.
     if let Err(e) = done {
@@ -161,11 +161,26 @@ pub const WS_GONE: &str = "That invite is no longer open.";
 /// the whole answer: on a computer that has not accepted the peer-chats notice, it accepts it too, and nothing more is
 /// asked.
 pub fn ws_reply(api: &nova_data::Api, id: &str, yes: bool, cx: &mut App) -> Result<(), String> {
-    let gone = |e: String| if e == "no such invite" { WS_GONE.to_string() } else { e };
     match yes {
-        true => accept_first(cx).and_then(|()| api.ws_join(id.into()).map_err(gone)?.then_some(()).ok_or_else(|| WS_GONE.to_string())),
+        true => match accept_first(cx).and_then(|()| api.ws_join(id.into()).map_err(gone))? {
+            true => Ok(()),
+            // The core refuses a yes already given too: a second press while the join goes through stays quiet.
+            false if joining(api, id) => Ok(()),
+            false => Err(WS_GONE.into()),
+        },
         false => api.ws_decline(id.into()).map(drop).map_err(gone),
     }
+}
+
+/// The core's word for an invite it no longer holds, as the person reads it.
+fn gone(e: String) -> String {
+    if e == "no such invite" { WS_GONE.into() } else { e }
+}
+
+/// Whether this computer already said yes to invite `id` and waits for the host's computer.
+fn joining(api: &nova_data::Api, id: &str) -> bool {
+    let v = api.ws_invites().unwrap_or_default();
+    ws_asks_in(&v).iter().any(|a| a.id == id && a.state == "joining")
 }
 
 /// A press that needs peer chats is the yes to their notice on a computer that has not given it (peer chats start,
@@ -1707,8 +1722,9 @@ mod tests {
         panic!("Bo's message never drew");
     }
 
-    /// A Join the core cannot take (the invite was answered already, or lapsed while its row was on screen, which
-    /// fires nothing) says so in one sentence, never passes as joined, and the stale row goes.
+    /// A Join pressed again while it goes through stays quiet. A Join the core cannot take (the invite was declined, or
+    /// lapsed while its pending row was on screen and the page had not reread it yet) says so in one sentence, never
+    /// passes as joined, and the stale row goes.
     #[gpui::test]
     fn a_join_on_a_lapsed_workspace_invite_says_so_and_the_row_goes(cx: &mut TestAppContext) {
         let net = MemNetwork::new();
@@ -1719,29 +1735,54 @@ mod tests {
         befriend(&p, &mut bo, cx);
         let api = cx.update(|cx| nova_data::api(cx).unwrap());
         let ours: String = p.with(|m| Ok(m.key().to_hex())).unwrap();
-        let team = bo.m.ws_share("Studio", now_ms()).expect("Bo shares a workspace");
-        let role = nova_data::serde_json::from_value(nova_data::serde_json::json!("member")).unwrap();
-        bo.m.ws_invite(&team, &ours, role, now_ms()).expect("Bo invites us");
+        for name in ["Twice", "Declined", "Lapsed"] {
+            let team = bo.m.ws_share(name, now_ms()).expect("Bo shares a workspace");
+            let role = nova_data::serde_json::from_value(nova_data::serde_json::json!("member")).unwrap();
+            bo.m.ws_invite(&team, &ours, role, now_ms()).expect("Bo invites us");
+        }
         let received = || api.ws_invites().ok().and_then(|v| v["received"].as_array().cloned()).unwrap_or_default();
-        until(&mut bo.m, "the invite reaches us", |_| !received().is_empty());
-        let (id, until_ms) = (received()[0]["id"].as_str().unwrap().to_string(), received()[0]["expires_at"].as_i64().unwrap());
+        until(&mut bo.m, "the invites reach us", |_| received().len() == 3);
+        let id = |name: &str| received().iter().find(|i| i["name"] == name).and_then(|i| i["id"].as_str().map(String::from)).unwrap();
+        let (twice, declined, lapsed) = (id("Twice"), id("Declined"), id("Lapsed"));
+        let until_ms = received().iter().map(|i| i["expires_at"].as_i64().unwrap()).max().unwrap();
+        let toasts = |cx: &mut TestAppContext| cx.update(|cx| nova_kit::overlays::layer(cx).read(cx).toast_texts());
 
-        assert_eq!(cx.update(|cx| ws_reply(&api, &id, true, cx)), Ok(()), "the first Join is taken");
-        assert_eq!(cx.update(|cx| ws_reply(&api, &id, true, cx)), Err(WS_GONE.to_string()), "a Join the core refuses is never a quiet Ok");
+        cx.update(|cx| ws_answer(&twice, Some(true), cx));
+        cx.update(|cx| ws_answer(&twice, Some(true), cx));
+        assert!(toasts(cx).is_empty(), "a second press on a Join going through says nothing: {:?}", toasts(cx));
+        assert_eq!(cx.update(|cx| ws_reply(&api, &twice, true, cx)), Ok(()));
 
-        // The invite lapses on our clock; the row the page last read is still there to press.
+        assert_eq!(cx.update(|cx| ws_reply(&api, &declined, false, cx)), Ok(()));
+        assert_eq!(cx.update(|cx| ws_reply(&api, &declined, true, cx)), Err(WS_GONE.to_string()), "a declined invite is never joined quietly");
+
+        // The pending invite lapses on our clock; its row, as the page last read it, is still there to press.
         cx.update(|cx| {
             state(cx).read = false;
             read(cx);
         });
-        assert_eq!(cx.update(|cx| state(cx).ws.len()), 1, "control: the row is on the page");
+        let row = cx.update(|cx| state(cx).ws.iter().find(|a| a.id == lapsed).map(|a| a.state.clone()));
+        assert_eq!(row.as_deref(), Some("pending"), "control: the pending row is on the page");
         pump_ours(&p, until_ms + 1);
         cx.update(|cx| state(cx).read = true);
-        cx.update(|cx| ws_answer(&id, Some(true), cx));
-        let said = cx.update(|cx| nova_kit::overlays::layer(cx).read(cx).toast_texts());
+        cx.update(|cx| ws_answer(&lapsed, Some(true), cx));
+        let said = toasts(cx);
         assert!(said.iter().any(|t| t.as_ref() == WS_GONE), "one plain sentence says why: {said:?}");
         cx.update(read);
-        assert!(cx.update(|cx| state(cx).ws.is_empty()), "the stale row goes");
+        assert!(cx.update(|cx| state(cx).ws.iter().all(|a| a.id != lapsed)), "the stale row goes");
+    }
+
+    /// Decline, and Dismiss on a withdrawn row, on an invite the core no longer holds say the same plain sentence,
+    /// never the core's words.
+    #[gpui::test]
+    fn a_decline_or_dismiss_on_a_gone_workspace_invite_says_so(cx: &mut TestAppContext) {
+        let net = MemNetwork::new();
+        boot(cx, "ws-gone", &net);
+        cx.update(|cx| nova_data::accept_peers(cx).unwrap());
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        assert_eq!(cx.update(|cx| ws_reply(&api, "w1", false, cx)), Err(WS_GONE.to_string()));
+        cx.update(|cx| ws_answer("w1", None, cx));
+        let said = cx.update(|cx| nova_kit::overlays::layer(cx).read(cx).toast_texts());
+        assert_eq!(said.iter().map(|t| t.to_string()).collect::<Vec<_>>(), [WS_GONE], "Dismiss says it too");
     }
 
     /// Workspace invites a friend sent wait in Needs you. One for an answer says the whole ask with the
