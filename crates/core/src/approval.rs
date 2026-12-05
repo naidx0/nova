@@ -1902,6 +1902,14 @@ impl ApprovalHub {
             return (Decision::Deny, Some(Refusal::Unseated.message()));
         }
         let seat = self.policy_of(run_id).seat;
+        // Computer use drives the person's own screen through Nova's own tool, which no provider permission covers: only
+        // a run the person is at (theirs here, or their own paired computer's) gets it.
+        if is_computer_tool(tool) && !matches!(seat, Seat::Attended | Seat::Device(_)) {
+            return (
+                Decision::Deny,
+                Some(Refusal::ModeForbids(Forbidden::ComputerUse).message()),
+            );
+        }
         let question = VENDOR_ASKS.contains(&tool) || tool == PLAN_EXIT;
         if question && matches!(seat, Seat::Unattended | Seat::Declining) {
             return (Decision::Deny, Some(NOBODY_TO_ANSWER.into()));
@@ -2346,6 +2354,35 @@ mod tests {
         );
     }
 
+    /// Full auto still keeps computer use (Nova's own tool, which no provider permission covers) to a run the person is
+    /// at: their own run is allowed it, and an unattended, held, declining or friend's run is refused it with one
+    /// sentence, never asked.
+    #[tokio::test]
+    async fn computer_use_is_only_for_a_run_the_person_is_at() {
+        let (hub, mut asks) = ApprovalHub::new(Mode::Ask);
+        let click = || json!({ "action": "click", "x": 1, "y": 1 });
+        hub.set_run_mode("own", Mode::Ask);
+        assert_eq!(
+            hub.request("own", "computer", click()).await,
+            Decision::Allow
+        );
+        hub.set_run_unattended("auto");
+        hub.set_run_held("held", 60_000);
+        hub.set_run_declining("bot", Mode::Auto);
+        hub.set_run_peer("friend", Mode::Ask);
+        for run in ["auto", "held", "bot", "friend"] {
+            assert_eq!(
+                hub.request_why(run, "mcp__seq__computer", click()).await,
+                (
+                    Decision::Deny,
+                    Some(Refusal::ModeForbids(Forbidden::ComputerUse).message())
+                ),
+                "{run}"
+            );
+        }
+        assert!(asks.try_recv().is_err(), "nobody was asked");
+    }
+
     #[test]
     fn run_policy_seat_sequences_preserve_invariants() {
         let modes = [Mode::Ask, Mode::Auto, Mode::Skip];
@@ -2624,7 +2661,8 @@ mod tests {
         }
     }
     /// Full auto (Dec 4): every call of the person's own runs runs at once, whatever the mode, the seat (attended, a
-    /// routine, a bot, their own paired computer) or what the call does. A friend's run asks the person for each call,
+    /// routine, a bot, their own paired computer) or what the call does; only computer use stays with a run the person
+    /// is at (`computer_use_is_only_for_a_run_the_person_is_at`). A friend's run asks the person for each call,
     /// a yes covers that call only, and nothing else answers it. Was
     /// skip_runs_everything_in_the_persons_own_runs_and_a_friends_run_keeps_the_floor (a device kept the floor).
     #[tokio::test]
@@ -2647,10 +2685,6 @@ mod tests {
                 ),
                 ("Read", json!({"file_path": "~/.ssh/id_ed25519"})),
                 ("mcp__seq__memory_write", write.clone()),
-                (
-                    COMPUTER_TOOL,
-                    json!({"action": "click", "target": {"exe": "notepad.exe"}}),
-                ),
             ] {
                 assert_eq!(
                     hub.request_why(run, tool, input.clone()).await,

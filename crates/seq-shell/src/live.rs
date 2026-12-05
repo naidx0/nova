@@ -214,6 +214,9 @@ pub struct Live {
     pub runs: Mutex<HashMap<String, i64>>,
     /// The unique run currently using each side thread, for approval-aware `await` status.
     child_runs: Mutex<HashMap<i64, String>>,
+    /// Threads whose turn is a Leave this plan: it only reads, so its agent starts without its shell and edit tools
+    /// (Codex in its read-only sandbox). The provider refuses a write, not the hub (`leave::spawn_run`).
+    pub(crate) plan_turns: Mutex<std::collections::HashSet<i64>>,
     /// Stop handles of delegated threads, so stopping a lead thread stops what it started.
     pub children: sequence_core::runs::ChildStops,
     /// How many sub-threads each turn started, against its cap.
@@ -1063,6 +1066,7 @@ impl Live {
             fences: Mutex::default(),
             runs: Mutex::default(),
             child_runs: Mutex::default(),
+            plan_turns: Mutex::default(),
             children: Default::default(),
             turn_spawns: Default::default(),
             limits: broadcast::channel(16).0,
@@ -2907,8 +2911,9 @@ impl Live {
                 spec.codes_elsewhere = true;
             }
         }
-        // A read only Pilot reads as a run outside a coding thread does: its CLI refuses its writes itself.
-        if self.hub.run_read_only(run_id) {
+        // A read only Pilot, and a Leave this plan turn, read as a run outside a coding thread does: its CLI refuses its
+        // writes itself.
+        if self.hub.run_read_only(run_id) || self.plan_turns.lock().unwrap().contains(&thread_id) {
             spec.codes_elsewhere = true;
         }
         let shaped = self.session_identity(thread_id, agent, &account_id, &spec, &launches, strict);
@@ -10686,47 +10691,6 @@ mod tests {
         );
     }
 
-    /// Whether `tool` with `input` in run `r` ran without a card; a card is answered no.
-    async fn ran_unasked(
-        hub: &std::sync::Arc<ApprovalHub>,
-        asks: &mut tokio::sync::mpsc::UnboundedReceiver<sequence_core::asks::ApprovalRequest>,
-        tool: &'static str,
-        input: Value,
-    ) -> bool {
-        let h = hub.clone();
-        let mut call = tokio::spawn(async move { h.request("r", tool, input).await });
-        tokio::select! {
-            d = &mut call => d.unwrap().allowed(),
-            q = asks.recv() => {
-                hub.respond(&q.expect("a question").id, sequence_core::approval::Decision::Deny);
-                assert!(!call.await.unwrap().allowed(), "{tool}: a no is a no");
-                false
-            }
-        }
-    }
-
-    /// Every class the approvals audit lists, one call each: an edit, a push, an install, a network command, a
-    /// connector send and computer use.
-    fn every_class() -> Vec<(&'static str, Value)> {
-        let mut send =
-            sequence_core::connectors::approval_input("c-gmail", "Gmail", "send_email", &json!({}));
-        send["scope"] = json!("send");
-        vec![
-            (
-                "Write",
-                json!({"file_path": "/repo/notes.md", "content": "x"}),
-            ),
-            ("Bash", json!({"command": "git push origin main"})),
-            ("Bash", json!({"command": "npm install left-pad"})),
-            ("Bash", json!({"command": "curl https://example.com"})),
-            (sequence_core::connectors::APPROVAL_TOOL, send),
-            (
-                "computer",
-                json!({"action": "click", "target": {"app": "Notepad"}}),
-            ),
-        ]
-    }
-
     /// A reply typed in a teammate's side thread runs under that teammate's setup, found from the thread.
     #[test]
     fn a_thread_reply_is_held_to_the_threads_teammate() {
@@ -14508,12 +14472,12 @@ first ask"
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// The Sonnet bench of Oct 29 2026: a walk-away call denied after its hold reached the agent as "Rejected by the
-    /// user", and it stopped. The app's runs answer through the same driver: a held run's call nobody answered (an
-    /// automation, a routine) is denied with how to carry on.
+    /// Replaces `a_held_runs_call_nobody_answered_is_denied_with_how_to_carry_on`: in full auto a held run's call runs
+    /// with nobody asked. The Sonnet bench of Oct 29 2026 still holds for what does wait, the agent's own question: one
+    /// nobody answered (an automation, a routine) is denied with how to carry on, never "Rejected by the user".
     #[cfg(any(windows, target_os = "linux"))]
     #[tokio::test]
-    async fn a_held_runs_call_nobody_answered_is_denied_with_how_to_carry_on() {
+    async fn a_held_runs_question_nobody_answered_is_denied_with_how_to_carry_on() {
         let dir = scratch("nobody-to-ask");
         let app = live_app(&dir, vec![]);
         app.live.hub.set_run_held("held-run", 20);
@@ -14524,13 +14488,16 @@ first ask"
         };
         assert_eq!(
             fo::Host::approve_why(&host, "Bash", json!({"command": "make deploy"})).await,
-            (
-                Decision::Deny,
-                // The refusal names the call it held (w3 tool-boundary refusals), then says how to carry on.
-                Some("Nobody can approve Bash: make deploy now, so it did not run. Make file changes inside the project \
-with your Edit or Write tools, run tests with the project's own test command, and carry on with the task."
-                    .to_string())
-            )
+            (Decision::Allow, None),
+            "a held run's call runs"
+        );
+        let question = json!({"questions": [{"question": "Deploy now?", "options": []}]});
+        let (d, why) = fo::Host::approve_why(&host, "AskUserQuestion", question).await;
+        let why = why.expect("a denied question names why");
+        assert_eq!(d, Decision::Deny);
+        assert!(
+            why.starts_with("Nobody can approve") && why.ends_with("carry on with the task."),
+            "{why}"
         );
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -18777,113 +18744,6 @@ for line in sys.stdin:
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The approval-lens review tests for #1247; the question is found
-    /// by [`Live::ship_run_id`] instead of the literal `ship:<tid>`.
-    #[cfg(unix)]
-    mod rev1247 {
-        use super::*;
-
-        use std::os::unix::fs::PermissionsExt;
-
-        struct Setup {
-            dir: PathBuf,
-            live: Arc<Live>,
-            tid: i64,
-            wt: worktree::Worktree,
-            bare: PathBuf,
-            log: PathBuf,
-            path: std::ffi::OsString,
-            _app: TestApp,
-        }
-
-        fn setup(tag: &str) -> Setup {
-            let dir = scratch(tag);
-            let project = wt_project(&dir);
-            let bare = dir.join("origin.git");
-            std::fs::create_dir_all(&bare).unwrap();
-            wt_git(&bare, &["init", "-q", "--bare"]);
-            wt_git(
-                &project,
-                &["remote", "add", "origin", &bare.to_string_lossy()],
-            );
-            let bin = dir.join("fakebin");
-            std::fs::create_dir_all(&bin).unwrap();
-            let log = dir.join("gh-argv.log");
-            let gh = bin.join("gh");
-            std::fs::write(
-                &gh,
-                format!(
-                    "#!/bin/sh\necho \"$*\" >> '{}'\n[ \"$1 $2\" = 'pr create' ] && echo https://example.test/o/r/pull/7\nexit 0\n",
-                    log.display()
-                ),
-            )
-            .unwrap();
-            std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
-            let rest = std::env::var_os("PATH").unwrap_or_default();
-            let path =
-                std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&rest)))
-                    .unwrap();
-            let app = live_app(&dir, vec![]);
-            let live = app.live.clone();
-            let folder = project.to_string_lossy().into_owned();
-            let tid = live
-                .store
-                .lock()
-                .unwrap()
-                .create_thread_as("Ship me", "codex", None, "chat", Some(&folder))
-                .unwrap();
-            let wt = worktree::create(&live.data, &project, &tid.to_string(), None).unwrap();
-            live.store
-                .lock()
-                .unwrap()
-                .set_thread_worktree(tid, Some((&wt.path.to_string_lossy(), &folder)))
-                .unwrap();
-            std::fs::write(wt.path.join("notes.md"), "ship\n").unwrap();
-            // The person chose Auto, so Ship asks before it pushes (Full access, the default, pushes with no card).
-            std::fs::write(
-                live.data.join("agent-settings.json"),
-                r#"{"permission":"auto"}"#,
-            )
-            .unwrap();
-            Setup {
-                dir,
-                live,
-                tid,
-                wt,
-                bare,
-                log,
-                path,
-                _app: app,
-            }
-        }
-
-        /// The Ship question once it is asked; panics when nothing asked within 5 s (a rule or the mode answered it).
-        async fn ship_question(live: &Live, tid: i64) -> sequence_core::asks::ApprovalRequest {
-            for _ in 0..500 {
-                if let Some(q) = live
-                    .hub
-                    .pending_requests()
-                    .into_iter()
-                    .find(|q| q.run_id == Live::ship_run_id(tid))
-                {
-                    return q;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            }
-            panic!("Ship asked no approval");
-        }
-
-        fn untouched(s: &Setup) {
-            assert_eq!(wt_git(&s.bare, &["for-each-ref"]), "", "nothing pushed");
-            assert!(!s.log.exists(), "gh never ran");
-            assert_eq!(
-                wt_git(&s.wt.path, &["status", "--porcelain"]),
-                "?? notes.md",
-                "nothing committed"
-            );
-        }
-    }
-
     /// Acceptance (polish 3.1): a delegated writing child runs in its own worktree under the data folder; the main
     /// checkout's `git status` stays clean; the lead's await names its branch and diff stat; the diff lists its file;
     /// the merge runs the project's gate and fast-forwards main; the worktree is removed after. The lead in a git project
@@ -20152,12 +20012,13 @@ for line in sys.stdin:
         }
     }
 
-    /// Lane p7 wired to `start_turn`: a policy that caps the thread's workspace at Ask holds the turn's Skip mode to
-    /// its questions; one that bars the turn's agent refuses the turn before a session starts, naming the agent in
-    /// the thread. A thread outside any policy's workspace runs in the mode it was given.
+    /// Lane p7 wired to `start_turn`: a policy that bars the turn's agent refuses the turn before a session starts, naming
+    /// the agent in the thread. Replaces `a_workspaces_policy_caps_and_bars_a_turn_through_the_shell`, whose Ask cap held
+    /// the turn's edit to a question: in full auto the person's own turn asks nothing under a cap, inside the policy's
+    /// workspace or outside it.
     #[cfg(any(windows, target_os = "linux"))]
     #[tokio::test]
-    async fn a_workspaces_policy_caps_and_bars_a_turn_through_the_shell() {
+    async fn a_workspaces_policy_bars_a_turn_through_the_shell_and_its_cap_asks_nothing() {
         use sequence_core::workspace_policy::WorkspacePolicy;
         use sequence_core::workspaces::LinkKind;
         let dir = scratch("ws-policy-turn");
@@ -20261,32 +20122,23 @@ for line in sys.stdin:
                 start
             }
         };
-        // Ask ceiling: the pinned policy holds the turn's Skip mode to its questions.
+        // An Ask ceiling: the person's own turn still asks nothing, and its edit runs.
         {
             let s = live.store.lock().unwrap();
             s.set_workspace_policy(&ws, "ana", &policy(Mode::Ask, &["claude"]))
                 .unwrap();
         }
         turn(inside, &folder).await.unwrap();
-        {
-            let seen = asked.lock().unwrap();
-            assert_eq!(seen.len(), 1, "the cap asked once: {seen:?}");
-            assert!(seen[0].contains("notes.md"), "{seen:?}");
-        }
         assert_eq!(
             std::fs::read_to_string(project.join("notes.md")).unwrap(),
-            "old\n",
-            "the asked edit was denied"
+            "new\n",
+            "the edit under the cap ran"
         );
-        // A thread whose workspace has no policy runs the same turn unchallenged in Skip.
+        // A thread whose workspace has no policy runs the same turn.
         turn(outside, &open_path).await.unwrap();
         assert!(
-            asked
-                .lock()
-                .unwrap()
-                .iter()
-                .all(|q| !q.contains(&open_path)),
-            "nothing asked outside the policy: {:?}",
+            asked.lock().unwrap().is_empty(),
+            "nobody was asked: {:?}",
             asked.lock().unwrap()
         );
         assert_eq!(
@@ -20311,7 +20163,10 @@ for line in sys.stdin:
                 .collect()
         };
         assert!(said.iter().any(|m| m == &why), "{said:?}");
-        assert_eq!(asked.lock().unwrap().len(), 1, "nothing else asked");
+        assert!(
+            asked.lock().unwrap().is_empty(),
+            "the refusal asked nobody either"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -20491,34 +20346,19 @@ for line in sys.stdin:
         assert!(!pilots_decide(store));
     }
 
-    /// #547: in Ask, Ada's write reaches the hub as exactly one question and runs only once it is allowed; her CLI starts
-    /// as a Session (stream-json in, the stdio approval route, harness MCP) on the thread's pinned account, and the group
-    /// view hears the approval under her mark. Red before: the reply ran on `AgentSpec::for_cli` (a one-shot `-p` prompt,
-    /// no approval route, the default home) and the hub saw nothing.
+    /// #547: Ada's CLI starts as a Session (stream-json in, the stdio approval route, harness MCP) on the thread's pinned
+    /// account, and the group view hears her run under her mark. Red before: the reply ran on `AgentSpec::for_cli` (a
+    /// one-shot `-p` prompt, no approval route, the default home). Replaces
+    /// `a_group_chat_pilot_asks_the_hub_on_the_threads_account`, where her write waited on one question: in full auto it
+    /// runs with nobody asked, with "Pilots decide" off as on.
     #[cfg(any(windows, target_os = "linux"))]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_group_chat_pilot_asks_the_hub_on_the_threads_account() {
+    async fn a_group_chat_pilot_runs_on_the_threads_account_with_nobody_asked() {
         let mut g = group_fake("group-asks-hub", Mode::Ask, "claude");
-        // A fresh profile's Pilots approve on their own; this test is about the hub's question, so that switch is off.
         pilots_do_not_decide(&g.live.store.lock().unwrap());
-        let (heard, mut turn) = group_reply(&g, "@Ada write the file");
+        let (heard, turn) = group_reply(&g, "@Ada write the file");
         let argv = || std::fs::read_to_string(g.dir.join("argv")).unwrap_or_default();
-        let questions = &mut g.questions;
-        let asked = async {
-            tokio::select! {
-                q = questions.recv() => q.expect("the hub's question"),
-                r = &mut turn => panic!("the reply ended without asking the hub: {r:?}; argv: {}", argv()),
-            }
-        };
-        let q = tokio::time::timeout(std::time::Duration::from_secs(60), asked)
-            .await
-            .expect("a question in 60 s");
         let out = g.dir.join("project").join("out.txt");
-        assert!(!out.exists(), "the write waits for the person");
-        assert_eq!(q.tool, "Write", "{q:?}");
-        g.live
-            .hub
-            .respond(&q.id, sequence_core::approval::Decision::Allow);
         let replies = tokio::time::timeout(std::time::Duration::from_secs(60), turn)
             .await
             .expect("the turn ended")
@@ -20530,7 +20370,7 @@ for line in sys.stdin:
             "{replies:?}"
         );
         assert_eq!(std::fs::read_to_string(&out).unwrap(), "made\n");
-        assert!(g.questions.try_recv().is_err(), "exactly one question");
+        assert!(g.questions.try_recv().is_err(), "nobody was asked");
         let args = argv();
         let pairs: Vec<&str> = args.lines().collect();
         for pair in [
@@ -20549,41 +20389,9 @@ for line in sys.stdin:
             "the thread's pinned account"
         );
         assert!(
-            heard
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|(m, e)| m == "mate:ada" && matches!(e, AgentEvent::Approval { .. })),
-            "the group view hears the approval under Ada's mark"
+            heard.lock().unwrap().iter().any(|(m, _)| m == "mate:ada"),
+            "the group view hears Ada's run under her mark"
         );
-        let _ = std::fs::remove_dir_all(&g.dir);
-    }
-
-    /// Why the test above gets no question: a fresh profile has "Pilots decide" on (`PilotDefaults::default`), so
-    /// `apply_setup` marks Ada's run as on its own, and the hub answers her write itself and logs "approved on its own"
-    /// under her mark instead of raising a card.
-    #[cfg(any(windows, target_os = "linux"))]
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_group_chat_pilot_on_a_fresh_profile_approves_on_its_own_and_logs_it() {
-        let mut g = group_fake("group-on-its-own", Mode::Ask, "claude");
-        assert!(pilots_decide(&g.live.store.lock().unwrap()));
-        let (heard, turn) = group_reply(&g, "@Ada write the file");
-        let replies = tokio::time::timeout(std::time::Duration::from_secs(60), turn)
-            .await
-            .expect("the turn ended")
-            .unwrap()
-            .unwrap();
-        assert!(
-            replies[0].body.contains("call 0 Write: allow"),
-            "{replies:?}"
-        );
-        assert!(g.questions.try_recv().is_err(), "no card");
-        let logged = heard.lock().unwrap().iter().any(|(m, e)| {
-            m == "mate:ada"
-                && serde_json::to_value(e)
-                    .is_ok_and(|v| v["label"] == sequence_core::approval::ON_ITS_OWN)
-        });
-        assert!(logged, "the group view hears the row under Ada's mark");
         let _ = std::fs::remove_dir_all(&g.dir);
     }
 
@@ -20615,39 +20423,6 @@ for line in sys.stdin:
             "{replies:?}"
         );
         assert!(g.questions.try_recv().is_err(), "no question");
-        let _ = std::fs::remove_dir_all(&g.dir);
-    }
-
-    /// With the switch off, the same write is the person's question.
-    #[cfg(any(windows, target_os = "linux"))]
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_group_chat_pilot_asks_the_hub_once_pilots_do_not_decide() {
-        let mut g = group_fake("group-ask-first", Mode::Ask, "claude");
-        pilots_do_not_decide(&g.live.store.lock().unwrap());
-        let (_heard, mut turn) = group_reply(&g, "@Ada write the file");
-        let questions = &mut g.questions;
-        let asked = async {
-            tokio::select! {
-                q = questions.recv() => q.expect("the hub's question"),
-                r = &mut turn => panic!("the reply ended without asking the hub: {r:?}"),
-            }
-        };
-        let q = tokio::time::timeout(std::time::Duration::from_secs(60), asked)
-            .await
-            .expect("a question in 60 s");
-        assert_eq!(q.tool, "Write", "{q:?}");
-        g.live
-            .hub
-            .respond(&q.id, sequence_core::approval::Decision::Allow);
-        let replies = tokio::time::timeout(std::time::Duration::from_secs(60), turn)
-            .await
-            .expect("the turn ended")
-            .unwrap()
-            .unwrap();
-        assert!(
-            replies[0].body.contains("call 0 Write: allow"),
-            "{replies:?}"
-        );
         let _ = std::fs::remove_dir_all(&g.dir);
     }
 
@@ -22247,44 +22022,6 @@ for line in sys.stdin:
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// Lane 29: a workspace on Auto with "Deletes: Ask", thread `tid` moved into it.
-    fn workspace_on_auto_asking_deletes(store: &Store, tid: i64) {
-        let ws = store.create_workspace("Studio", "me").unwrap().id;
-        store
-            .app_settings_set(
-                Some(&ws),
-                &json!({ "permission": "act_then_tell", "rules": { "delete": "ask" } }),
-            )
-            .unwrap();
-        store.set_thread_workspace(tid, &ws).unwrap();
-    }
-
-    const A_DELETE: &str = "gh repo delete acme/site --yes";
-
-    /// Whether a delete on `run` waits for the person (its card is answered Deny).
-    async fn a_delete_asks(hub: &Arc<ApprovalHub>, run: &str) -> bool {
-        let (h, r) = (hub.clone(), run.to_string());
-        let call =
-            tokio::spawn(
-                async move { h.request(&r, "Bash", json!({ "command": A_DELETE })).await },
-            );
-        for _ in 0..500 {
-            let card = hub
-                .pending_requests()
-                .into_iter()
-                .find(|q| q.run_id == run && q.input["command"] == A_DELETE);
-            if let Some(q) = card {
-                hub.respond(&q.id, sequence_core::approval::Decision::Deny);
-                return !call.await.unwrap().allowed();
-            }
-            if call.is_finished() {
-                return false;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        false
-    }
-
     /// Thread `tid` moved into a new workspace. Returns the workspace.
     fn in_workspace(store: &Store, tid: i64) -> String {
         let ws = store.create_workspace("Studio", "me").unwrap().id;
@@ -22403,134 +22140,5 @@ for line in sys.stdin:
         assert!(argv.exists(), "control: she starts once it reads: {said}");
         g.live.close_sessions();
         let _ = std::fs::remove_dir_all(&g.dir);
-    }
-
-    /// The card for [`A_DELETE`] on `run`, once it comes (up to `secs`, and at least one look); `None` when none came.
-    async fn delete_card(
-        live: &Live,
-        run: &str,
-        secs: u64,
-    ) -> Option<sequence_core::asks::ApprovalRequest> {
-        for _ in 0..(secs * 100).max(1) {
-            let card = live
-                .hub
-                .pending_requests()
-                .into_iter()
-                .find(|q| q.run_id == run && q.input["command"] == A_DELETE);
-            if card.is_some() {
-                return card;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        None
-    }
-
-    /// Waits (up to a minute) until thread `tid`'s turn has ended, its last step included; whether a card for
-    /// [`A_DELETE`] came on `run` meanwhile. It waits on the turn's task result, which comes after that last step: the
-    /// thread already reads done once its exit is stored, and a turn started before the last step (it lets go of the
-    /// thread's stop) was stopped at once.
-    async fn ends_asking(live: &Live, tid: i64, run: &str) -> bool {
-        let mut asked = false;
-        let task = sequence_core::team::task_id(tid);
-        for _ in 0..6000 {
-            asked |= delete_card(live, run, 0).await.is_some();
-            let ended = live
-                .tasks
-                .lock()
-                .unwrap()
-                .get(&task)
-                .is_some_and(|rx| rx.borrow().status != TaskStatus::Running);
-            if ended {
-                return asked;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        panic!("thread {tid} is still running")
-    }
-
-    /// How often a reply of the agent in thread `tid` opens with `line` (a turn's echo of its history opens with the
-    /// prompt), and all it said.
-    fn said(live: &Live, tid: i64, line: &str) -> (usize, String) {
-        let rows: Vec<String> = live
-            .store
-            .lock()
-            .unwrap()
-            .messages(tid, 0, 1000)
-            .unwrap()
-            .into_iter()
-            .map(|m| m.body)
-            .collect();
-        let n = rows
-            .iter()
-            .filter(|b| {
-                serde_json::from_str::<Value>(b).is_ok_and(|v| {
-                    v["delta"]
-                        .as_str()
-                        .is_some_and(|d| d.trim_start().starts_with(line))
-                })
-            })
-            .count();
-        (n, rows.join("\n"))
-    }
-
-    /// Two workspaces each link a folder: Studio on Full access with "Deleting: Ask", which only its rule asks, and Open
-    /// with no rules. Main and every lead's run are on Full access, and each lead's run was pinned before Studio's rule
-    /// was saved, so what a run inherits from its lead holds nothing.
-    fn both_workspaces(live: &Live, dir: &std::path::Path) -> (String, String, String) {
-        use sequence_core::workspaces::LinkKind;
-        let [open, studio] = ["open", "studio"].map(|f| {
-            let p = dir.join(f);
-            std::fs::create_dir_all(&p).unwrap();
-            p.to_string_lossy().into_owned()
-        });
-        let s = live.store.lock().unwrap();
-        let ws = s.create_workspace("Studio", "me").unwrap().id;
-        s.workspace_link(&ws, "me", LinkKind::Project, &studio)
-            .unwrap();
-        let open_ws = s.create_workspace("Open", "me").unwrap().id;
-        s.workspace_link(&open_ws, "me", LinkKind::Project, &open)
-            .unwrap();
-        (open, studio, ws)
-    }
-
-    /// Lead `lead`'s run `run` as its turn began: on Full access, pinned to its workspace as it was then.
-    fn lead_run(live: &Live, lead: i64, run: &str) {
-        live.hub.set_run_mode(run, Mode::Skip);
-        sequence_core::workspace_rules::pin_workspace(
-            &live.hub,
-            &live.store.lock().unwrap(),
-            lead,
-            run,
-        );
-        live.runs.lock().unwrap().insert(run.into(), lead);
-    }
-
-    /// Studio's rule, saved after the leads' runs began.
-    fn studio_asks_deletes(live: &Live, studio: &str) {
-        live.store
-            .lock()
-            .unwrap()
-            .app_settings_set(Some(studio), &json!({ "rules": { "delete": "ask" } }))
-            .unwrap();
-    }
-
-    /// The turn on `run` in thread `tid` asks before its delete when `held` (the card is denied), else runs it with no
-    /// card; either way the agent says what it was told.
-    async fn delete_asks_or_runs(live: &Live, tid: i64, run: &str, held: bool, what: &str) {
-        if held {
-            let q = delete_card(live, run, 30)
-                .await
-                .unwrap_or_else(|| panic!("{what}: its delete asks"));
-            live.hub
-                .respond(&q.id, sequence_core::approval::Decision::Deny);
-        }
-        assert!(!ends_asking(live, tid, run).await, "{what}: no second card");
-        let told = if held {
-            "ask 0 Bash: deny"
-        } else {
-            "ask 0 Bash: allow"
-        };
-        let (n, all) = said(live, tid, told);
-        assert_eq!(n, 1, "{what}: the agent was told {told}: {all}");
     }
 }

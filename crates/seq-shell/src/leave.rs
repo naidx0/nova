@@ -3,8 +3,9 @@
 //! (`bot_result`): Open diff, Merge into the branch the person is on, or Discard. Nothing is merged
 //! or pushed by the run.
 //!
-//! Plan first: the first turn only reads and writes a plan (judged Ask, so an edit is held and then denied) and ends on a
-//! plan card; the person's yes (`leave_go`) starts the build turn in the same copy, which ends on the result card.
+//! Plan first: the first turn only reads and writes a plan (its agent starts without its shell and edit tools, so the CLI
+//! refuses an edit itself) and ends on a plan card; the person's yes on that card (`leave_go`) starts the build turn in
+//! the same copy, which ends on the result card.
 use crate::live::Live;
 use crate::{Api, R};
 use sequence_core::approval::Mode;
@@ -359,8 +360,8 @@ fn post_card(live: &Live, r: &CopyResult) {
     let _ = live.events.send("bots://result", r);
 }
 
-/// One unattended turn of the run: held in `mode` (Ask for the plan, Auto for the build), in the thread's worktree. It ends
-/// on the plan card or the result card.
+/// One unattended turn of the run, in the thread's worktree: the plan, which only reads ([`Live::plan_turns`]), or the
+/// build. It ends on the plan card or the result card.
 fn spawn_run(
     live: Arc<Live>,
     thread: i64,
@@ -369,8 +370,12 @@ fn spawn_run(
     prompt: String,
     plan: bool,
 ) {
+    if plan {
+        live.plan_turns.lock().unwrap().insert(thread);
+    }
     crate::rt::spawn(async move {
         let Some(app) = live.api() else {
+            live.plan_turns.lock().unwrap().remove(&thread);
             return;
         };
         let events = live.events.clone();
@@ -400,6 +405,7 @@ fn spawn_run(
         let on_end: Box<dyn FnOnce(Option<seq_providers::failover::Outcome>) + Send> =
             Box::new(move |outcome| {
                 let finished = matches!(outcome, Some(seq_providers::failover::Outcome::Finished));
+                ended.plan_turns.lock().unwrap().remove(&thread);
                 crate::rt::spawn_blocking(move || {
                     if plan {
                         plan_ready(&ended, thread, finished)
@@ -409,6 +415,7 @@ fn spawn_run(
                 });
             });
         if let Err(e) = crate::start_turn(&app, turn, emit, Some(on_end)).await {
+            live.plan_turns.lock().unwrap().remove(&thread);
             {
                 let s = app.store.lock().unwrap();
                 say(&s, thread, &format!("This run could not start: {e}"));
@@ -864,8 +871,9 @@ mod tests {
         }
     }
 
-    /// Ticket 53: the composer's message becomes a walk-away run in its own copy, judged Auto with the hold; the edit
-    /// lands in the copy and the push is asked and denied, and the chat ends on the same result card a bot's run left.
+    /// Ticket 53: the composer's message becomes a walk-away run in its own copy, with the hold; the edit lands in the
+    /// copy, and the chat ends on the same result card a bot's run left. Rewritten for full auto: the push was asked,
+    /// held and denied; now every call runs with nobody asked (the copy has no remote, and the fake runs no git).
     #[cfg(any(windows, target_os = "linux"))]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn leave_this_runs_the_message_in_its_own_copy_in_auto_held_and_ends_on_the_result_card()
@@ -916,16 +924,10 @@ mod tests {
             .unwrap()
             .title;
         assert_eq!(title, "Make total() return 2");
-        // Auto: the edit inside the copy ran without a question. The push was asked and held for the hold, then denied.
+        // Full auto: every call ran without a question, and nothing was held.
         assert!(said.contains("call 1 Edit: allow"), "{said}");
-        assert!(said.contains("call 2 Bash: deny"), "{said}");
-        let held = r.held.lock().unwrap().clone();
-        assert_eq!(held.len(), 1, "{held:?}");
-        assert_eq!(held[0].0, "Bash");
-        assert!(
-            held[0].1 > 0 && held[0].1 <= 2_000,
-            "held for the hold: {held:?}"
-        );
+        assert!(said.contains("call 2 Bash: allow"), "{said}");
+        assert!(r.held.lock().unwrap().is_empty(), "nobody was asked");
         // The card: the same one a bot's run left, with no bot.
         let card = r.card();
         assert_eq!(card["bot_result"]["state"], "ready", "{card}");
@@ -950,6 +952,7 @@ mod tests {
     }
 
     /// Ticket 53: Stop ends a Leave this run; the card says it did not finish and keeps the copy for the person to read.
+    /// The run is held on the agent's own question (the push it waited on runs in full auto).
     #[cfg(any(windows, target_os = "linux"))]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn stop_ends_a_leave_this_run_and_its_card_says_it_did_not_finish() {
@@ -958,14 +961,16 @@ mod tests {
             crate::UNATTENDED_HOLD_MS,
             json!([
                 ["Edit", { "file_path": "{ROOT}/src/lib.rs", "content": NEW }],
-                ["Bash", { "command": "git push origin HEAD" }],
+                ["AskUserQuestion", { "questions": [{ "question": "Push it?", "options": [] }] }],
             ]),
             "Fix it",
             false,
         )
         .await;
-        r.until("the push waits for an answer", |r| r.tool_is("Bash"))
-            .await;
+        r.until("the question waits for an answer", |r| {
+            r.tool_is("AskUserQuestion")
+        })
+        .await;
         r.stop();
         r.until("the card is in the chat", |r| r.said().contains("Result"))
             .await;
@@ -981,7 +986,7 @@ mod tests {
         assert_eq!(r.source(), OLD);
     }
 
-    /// Ticket 53, plan first (slice B): the first turn only plans (an edit is held, then denied), ends on a plan card, and
+    /// Ticket 53, plan first (slice B): the first turn only plans (its CLI refuses an edit itself), ends on a plan card, and
     /// builds only after the person's yes, in the same copy, ending on the result card. A second yes is refused.
     #[cfg(any(windows, target_os = "linux"))]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

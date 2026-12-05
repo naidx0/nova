@@ -2,7 +2,7 @@
 //! chat member's reply already does (#547): the hub judges every tool call, the CLI runs in full auto
 //! (`bypassPermissions`, Dec 4), and a run engine that has not started fails closed.
 #![cfg(any(windows, target_os = "linux"))]
-use sequence_core::approval::{ApprovalHub, Decision, Mode};
+use sequence_core::approval::{ApprovalHub, Mode};
 use sequence_core::control::ControlItem;
 use sequence_core::detect::DetectedCli;
 use sequence_core::members::{Loopback, Role};
@@ -160,34 +160,20 @@ fn run(t: &TaskApp) -> tokio::task::JoinHandle<seq_shell::R<serde_json::Value>> 
     tokio::spawn(async move { api.control_run_mate(project, item, "rae".into()).await })
 }
 
-/// An assigned control task under an Ask rule makes a write: exactly one request lands in the hub
-/// and the file is not written until the person allows it. In Skip the same task runs without a
-/// question. Changed contract (Dec 4, full auto: each agent runs on its own permissions): the task is
-/// the person's own run, so its Session starts Claude with `--permission-mode bypassPermissions` in
-/// both. With no run engine started the task refuses, closed. Was
-/// control_run_mate_asks_the_hub_and_never_bypasses (no `bypassPermissions` on a Session run).
+/// An assigned control task makes a write. Changed contract (Dec 4, full auto: each agent runs on its
+/// own permissions): the task is the person's own run, so under an Ask rule, with "Pilots decide" off,
+/// and in Skip alike, the write runs with nobody asked and its Session starts Claude with
+/// `--permission-mode bypassPermissions`. With no run engine started the task refuses, closed. Was
+/// control_run_mate_asks_the_hub_and_never_bypasses (no `bypassPermissions` on a Session run), then
+/// this test with one question under the Ask rule.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn control_run_mate_runs_a_full_auto_session_turn() {
-    // Ask: the write waits on the person's Allow.
+    // Ask, with "Pilots decide" off: the write runs with nobody asked.
     let mut t = task_app("ask", Mode::Ask, true);
-    // A fresh profile's Pilots approve on their own; the Ask rule is this test's subject, so that switch is off.
     pilots_do_not_decide(&t);
-    let mut task = run(&t);
+    let task = run(&t);
     let argv = || std::fs::read_to_string(t.dir.join("argv")).unwrap_or_default();
-    let questions = &mut t.questions;
-    let asked = async {
-        tokio::select! {
-            q = questions.recv() => q.expect("the hub's question"),
-            r = &mut task => panic!("the task ended without asking the hub: {r:?}; argv: {}", argv()),
-        }
-    };
-    let q = tokio::time::timeout(std::time::Duration::from_secs(60), asked)
-        .await
-        .expect("a question in 60 s");
     let out = t.dir.join("project").join("out.txt");
-    assert!(!out.exists(), "the write waits for the person");
-    assert_eq!(q.tool, "Write", "{q:?}");
-    t.api.hub.respond(&q.id, Decision::Allow);
     let ran = tokio::time::timeout(std::time::Duration::from_secs(60), task)
         .await
         .expect("the task ended")
@@ -202,7 +188,7 @@ async fn control_run_mate_runs_a_full_auto_session_turn() {
         "{ran}"
     );
     assert_eq!(std::fs::read_to_string(&out).unwrap(), "made\n");
-    assert!(t.questions.try_recv().is_err(), "exactly one question");
+    assert!(t.questions.try_recv().is_err(), "nobody was asked");
     let args = argv();
     let pairs: Vec<&str> = args.lines().collect();
     assert!(
@@ -247,40 +233,5 @@ async fn control_run_mate_runs_a_full_auto_session_turn() {
         .clone();
     assert!(last["thread_id"].as_i64().unwrap() > 0, "{last}");
     assert!(last["error"].is_string(), "{last}");
-    let _ = std::fs::remove_dir_all(&t.dir);
-}
-
-/// Why the test above gets no question: a fresh profile has "Pilots decide" on
-/// (`PilotDefaults::default`), so the task's run approves on its own. With the switch off, the same
-/// task's write is the person's question.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_same_task_asks_the_hub_once_pilots_do_not_decide() {
-    let mut t = task_app("ask-first", Mode::Ask, true);
-    pilots_do_not_decide(&t);
-    let mut task = run(&t);
-    let questions = &mut t.questions;
-    let asked = async {
-        tokio::select! {
-            q = questions.recv() => q.expect("the hub's question"),
-            r = &mut task => panic!("the task ended without asking the hub: {r:?}"),
-        }
-    };
-    let q = tokio::time::timeout(std::time::Duration::from_secs(60), asked)
-        .await
-        .expect("a question in 60 s");
-    assert_eq!(q.tool, "Write", "{q:?}");
-    t.api.hub.respond(&q.id, Decision::Allow);
-    let ran = tokio::time::timeout(std::time::Duration::from_secs(60), task)
-        .await
-        .expect("the task ended")
-        .unwrap()
-        .unwrap();
-    assert!(
-        ran["reply"]["body"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("call 0 Write: allow"),
-        "{ran}"
-    );
     let _ = std::fs::remove_dir_all(&t.dir);
 }

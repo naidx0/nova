@@ -662,7 +662,13 @@ for line in turns:
     if os.environ.get("FAKE_ASKS_FILE"):
         # "{ROOT}" in a call's input is the folder the agent was started in (a worktree's path is only known to the run).
         asks = json.loads(open(os.environ["FAKE_ASKS_FILE"], encoding="utf-8").read().replace("{ROOT}", json.dumps(root)[1:-1]))
+        # A tool in --disallowedTools is not this run's: the CLI refuses its call itself, with no permission prompt.
+        _off = set(a[a.index("--disallowedTools") + 1].split(",")) if "--disallowedTools" in a[:-1] else set()
         for k, (tool, inp) in enumerate(asks):
+            if tool in _off:
+                out({"type": "assistant", "message": {"id": f"msg_{n}c{k}", "content": [{"type": "text", "text": f" call {k} {tool}: deny"}]}})
+                out({"type": "assistant", "message": {"id": f"msg_{n}t{k}", "content": [{"type": "text", "text": f" told {k}: {tool} is not available"}]}})
+                continue
             out({"type": "control_request", "request_id": f"perm-call-{n}-{k}", "request": {"subtype": "can_use_tool", "tool_name": tool, "input": inp}})
             r = json.loads(sys.stdin.readline())
             beh = r["response"]["response"]["behavior"]
