@@ -3106,6 +3106,51 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
+    // On the computer that hosts a shared workspace: a friend's role menu, open (Admin, Member, Remove).
+    Scene {
+        id: "612r",
+        name: "settings-team-role-menu",
+        route: || {
+            use crate::pages::settings::team::{stage_role_menu, stage_sharing, Sharing};
+            stage_sharing(Sharing::Here { shared: true, friends: vec![] });
+            stage_role_menu("cy");
+            Route::Page("team".into())
+        },
+        width: WINDOW_W,
+        height: WINDOW_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
+    // Remove asks once, on the member's row: Cancel, then Remove.
+    Scene {
+        id: "612s",
+        name: "settings-team-remove-asks",
+        route: || {
+            use crate::pages::settings::team::{stage_ask, stage_sharing, Ask, Sharing};
+            stage_sharing(Sharing::Here { shared: true, friends: vec![] });
+            stage_ask(Ask::Remove("sample".into(), "cy".into()));
+            Route::Page("team".into())
+        },
+        width: WINDOW_W,
+        height: WINDOW_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
+    // Leave asks once, on a computer that joined: Cancel, then Leave.
+    Scene {
+        id: "612q",
+        name: "settings-team-leave-asks",
+        route: || {
+            use crate::pages::settings::team::{stage_ask, stage_sharing, Ask, Sharing};
+            stage_sharing(Sharing::Joined { host: "Ana Ruiz".into(), leaving: false });
+            stage_ask(Ask::Leave("sample".into()));
+            Route::Page("team".into())
+        },
+        width: WINDOW_W,
+        height: WINDOW_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
     // Memory, Home's fourth view (its scene keeps its old name: the fidelity map knows it by it).
     Scene {
         id: "613",

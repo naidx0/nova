@@ -1,12 +1,13 @@
-//! Team: who is in the workspace, what each is there (their role), and, only for an admin, Invite and Remove. Reads the
+//! Team: who is in the workspace, what each is there (their role), and, only for an admin, Invite and a role menu (Admin,
+//! Member, Remove, which asks once on the row). Reads the
 //! store's `workspace_overview` (the roster the machine holds, no network); the sample draws three members. A workspace
 //! shared with friends adds its people from the shared chain, the friends to invite with each invite's state, or, on a
 //! computer that joined it, where it is hosted and Leave. Every sentence is `ws_sentence`'s.
 
-use gpui::{div, App, AppContext, Div, Entity, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window};
+use gpui::{div, App, AppContext, Div, Entity, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window};
 use nova_data::sequence_core::members::{NotSent, Role};
 use nova_data::sequence_core::workspaces::member_key;
-use nova_kit::controls::{pill_host_h, pill_tag, Button, ButtonKind, TextField};
+use nova_kit::controls::{pill_host_h, pill_tag, select_hover, Button, ButtonKind, TextField};
 use nova_kit::overlays::menu::{Lead, MenuEntry, MenuItem};
 use nova_kit::overlays::{self, Toast};
 use nova_kit::typeface::{label, Role as Type};
@@ -214,7 +215,9 @@ fn plain(e: &str) -> String {
         "consent_needed" => "Peer chats are off on this computer.",
         "not a machine key" => "That computer could not be found.",
         "no such workspace here" | "no such workspace" => "This workspace is no longer on this computer.",
-        "only the computer that shared the workspace invites to it" | "another computer hosts this workspace" => "This workspace is hosted on another computer.",
+        "only the computer that shared the workspace invites to it" | "only the computer that shared the workspace changes a role" | "another computer hosts this workspace" => {
+            "This workspace is hosted on another computer."
+        }
         "this workspace is not shared that way" => "This workspace is no longer shared this way.",
         "this workspace is not shared" => "Nobody has been invited to this workspace yet.",
         "this workspace cannot be shared" => "This workspace is Personal or shared already.",
@@ -294,12 +297,22 @@ struct State {
     sample_sharing: Option<Sharing>,
     /// The workspace and the member shown on their own (their row was pressed); the list while `None`.
     person: Option<(String, String)>,
+    /// What the page asks once before it acts, drawn where it was pressed.
+    ask: Option<Ask>,
+}
+
+/// An act Team asks about once before it acts: take a member out (the workspace, their id), or leave the workspace.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ask {
+    Remove(String, String),
+    Leave(String),
 }
 impl gpui::Global for State {}
 
 /// Team opens on its list: a member shown on their own the last time is not shown again.
 pub fn opened(cx: &mut App) {
-    state(cx).person = None;
+    let s = state(cx);
+    (s.person, s.ask) = (None, None);
 }
 
 thread_local! {
@@ -309,6 +322,22 @@ thread_local! {
     static SHARING: std::cell::RefCell<Option<Sharing>> = const { std::cell::RefCell::new(None) };
     /// Scenes: the member the page shows on their own.
     static PERSON: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    /// Scenes: what the page asks about.
+    static ASK: std::cell::RefCell<Option<Ask>> = const { std::cell::RefCell::new(None) };
+    /// Scenes: the member whose role menu opens once their row has drawn, and the frames left to try.
+    static ROLE_MENU: std::cell::RefCell<Option<(String, u8)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Scenes: the page asks `ask`, as its first press leaves it.
+#[cfg(any(test, feature = "catalog"))]
+pub fn stage_ask(ask: Ask) {
+    ASK.with(|a| *a.borrow_mut() = Some(ask));
+}
+
+/// Scenes: member `id`'s role menu is open.
+#[cfg(any(test, feature = "catalog"))]
+pub fn stage_role_menu(id: &str) {
+    ROLE_MENU.with(|m| *m.borrow_mut() = Some((id.to_string(), 10)));
 }
 
 /// Scenes: the page shows member `id` on their own, as a press of their row leaves it.
@@ -332,7 +361,7 @@ pub fn stage(said: Said) {
 fn state(cx: &mut App) -> &mut State {
     if cx.try_global::<State>().is_none() {
         let invitee = cx.new(|cx| TextField::new("Name or email", Type::BODY, cx));
-        cx.set_global(State { invitee, said: None, sample_sharing: None, person: None });
+        cx.set_global(State { invitee, said: None, sample_sharing: None, person: None, ask: None });
     }
     cx.global_mut::<State>()
 }
@@ -526,12 +555,110 @@ fn entry(sel: String, title: Option<String>, line: String, right: Option<Div>, c
         .children(right)
 }
 
-/// A workspace another computer hosts: where, and Leave (or that leaving waits for that computer).
-fn joined_el(ws: &SharedString, host: &str, leaving: bool, cx: &App) -> Div {
+/// A workspace another computer hosts: where, and Leave (or that leaving waits for that computer), which asks once.
+fn joined_el(ws: &SharedString, host: &str, leaving: bool, asking: bool, cx: &App) -> Div {
     let line = ws_sentence(if leaving { "leaving" } else { "hosted" }, host, "", "");
     let ws = ws.clone();
-    let leave = (!leaving).then(|| div().debug_selector(|| "team-leave".into()).flex_none().child(Button::setting("team-leave-btn", "Leave", ButtonKind::Secondary).on_click(move |_, _, cx| do_leave(&ws, cx))));
+    let leave = (!leaving).then(|| match asking {
+        true => asked("team-leave", "Leave", move |cx| do_leave(&ws, cx)),
+        false => div().debug_selector(|| "team-leave".into()).flex_none().child(Button::setting("team-leave-btn", "Leave", ButtonKind::Secondary).on_click(move |_, w, cx| {
+            state(cx).ask = Some(Ask::Leave(ws.to_string()));
+            w.refresh();
+        })),
+    });
     open_section("Shared", None, cx).debug_selector(|| "team-shared".into()).child(entry("team-hosted".into(), None, line, leave, cx))
+}
+
+/// The one ask, in place of what was pressed: Cancel, then the act in its own colour. Neither presses the row under it.
+fn asked(sel: &str, act: &'static str, on_yes: impl Fn(&mut App) + 'static) -> Div {
+    let (yes, no) = (format!("{sel}-yes"), format!("{sel}-cancel"));
+    let cancel = Button::setting(gpui::ElementId::Name(format!("{no}-btn").into()), "Cancel", ButtonKind::Secondary).on_click(|_, w, cx| {
+        cx.stop_propagation();
+        state(cx).ask = None;
+        w.refresh();
+    });
+    let act = Button::setting(gpui::ElementId::Name(format!("{yes}-btn").into()), act, ButtonKind::Destructive).on_click(move |_, _, cx| {
+        cx.stop_propagation();
+        state(cx).ask = None;
+        on_yes(cx);
+    });
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(u(nova_kit::units::sp_6))
+        .child(div().debug_selector(move || no).child(cancel))
+        .child(div().debug_selector(move || yes).child(act))
+}
+
+/// The roles Team offers in a shared workspace's chain: the word drawn and the one `ws_set_role` takes.
+const ROLES: [(&str, &str); 2] = [("Admin", "admin"), ("Member", "member")];
+
+/// The role menu's width: its longest word and a check.
+const ROLE_MENU_W: f32 = 180.;
+
+/// Member `m`'s role menu: Admin and Member for a friend in the shared chain (this store's own roster has no role
+/// change), then Remove, which asks on their row.
+fn role_menu(ws: &SharedString, m: &Member, anchor: overlays::Rect, window: &mut Window, cx: &mut App) {
+    let mut entries: Vec<MenuEntry> = vec![];
+    if let Some(key) = &m.key {
+        for (word, role) in ROLES {
+            let had = m.role == word;
+            let (ws, key) = (ws.clone(), key.clone());
+            let lead = if had { Lead::Icon("check") } else { Lead::None };
+            entries.push(MenuEntry::Item(MenuItem::new(role, lead, word).on_select(move |_, cx| if !had { do_set_role(&ws, &key, role, cx) })));
+        }
+        entries.push(MenuEntry::Divider);
+    }
+    let ask = Ask::Remove(ws.to_string(), m.id.clone());
+    entries.push(MenuEntry::Item(MenuItem::new("remove", Lead::Icon("trash"), "Remove").on_select(move |w, cx| {
+        state(cx).ask = Some(ask.clone());
+        w.refresh();
+    })));
+    overlays::open_menu("team-role-menu", anchor, overlays::Placement::MENU, ROLE_MENU_W, entries, None, None, window, cx);
+}
+
+/// Member `m`'s role as a select that opens their role menu; a press is not one of the row under it.
+fn role_el(ws: &SharedString, m: &Member, window: &mut Window, cx: &mut App) -> Div {
+    let slot = overlays::AnchorSlot::new();
+    let probe = slot.probe();
+    if ROLE_MENU.with(|r| r.borrow().as_ref().is_some_and(|(id, _)| *id == m.id)) {
+        menu_after_draw(ws.clone(), m.clone(), slot.clone(), window, cx);
+    }
+    let (ws, who) = (ws.clone(), m.clone());
+    let pick = select_hover(gpui::ElementId::Name(format!("team-role-btn-{}", m.id).into()), m.role.clone(), None, false, false, window, cx).on_click(move |_, w, cx| {
+        cx.stop_propagation();
+        if let Some(anchor) = slot.rect(cx) {
+            role_menu(&ws, &who, anchor, w, cx);
+        }
+    });
+    let id = m.id.clone();
+    div().debug_selector(move || format!("team-role-{id}")).relative().flex_none().child(pick).child(probe)
+}
+
+/// Scenes: opens `m`'s role menu once their role has drawn (its anchor is a drawn frame's); not drawn yet, the next
+/// frame tries, a few times.
+fn menu_after_draw(ws: SharedString, m: Member, slot: overlays::AnchorSlot, window: &mut Window, cx: &mut App) {
+    window.defer(cx, move |w, cx| {
+        let Some((id, tries)) = ROLE_MENU.with(|r| r.borrow_mut().take()) else { return };
+        match slot.rect(cx) {
+            Some(anchor) => role_menu(&ws, &m, anchor, w, cx),
+            None if tries > 0 => {
+                ROLE_MENU.with(|r| *r.borrow_mut() = Some((id, tries - 1)));
+                w.refresh();
+            }
+            None => {}
+        }
+    });
+}
+
+/// Make `key` (a friend in the shared chain) an admin or a member: the computer that hosts it signs the change.
+fn do_set_role(ws: &str, key: &str, role: &str, cx: &mut App) {
+    let Some(api) = nova_data::api(cx) else { return overlays::toast(Toast::done("Sample team"), cx) };
+    if let Err(e) = api.ws_set_role(ws.into(), key.into(), role.into()) {
+        bad("Could not change the role", plain(&e), cx);
+    }
+    cx.refresh_windows();
 }
 
 /// Remove a member: one in the shared chain by its key, through the computer that hosts it; else from this store.
@@ -569,6 +696,10 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
                 state(cx).sample_sharing = Some(staged);
             }
             let mut v = View { sharing: state(cx).sample_sharing.clone(), ..sample() };
+            if matches!(v.sharing, Some(Sharing::Here { shared: true, .. })) {
+                // As on the computer that hosts it: Cy is a friend whose computer is in the shared chain.
+                v.members.iter_mut().filter(|m| m.id == "cy").for_each(|m| (m.role, m.key) = ("Member".into(), Some("cy".into())));
+            }
             if matches!(v.sharing, Some(Sharing::Joined { .. })) {
                 // As on a computer that joined: the shared chain's role, and nothing to manage here.
                 (v.my_role, v.can_admin) = ("Member".into(), false);
@@ -609,6 +740,10 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
     if let Some(id) = PERSON.with(|p| p.borrow_mut().take()) {
         state(cx).person = Some((v.id.clone(), id));
     }
+    if let Some(ask) = ASK.with(|a| a.borrow_mut().take()) {
+        state(cx).ask = Some(ask);
+    }
+    let ask = state(cx).ask.clone();
     // Each member's runs and tokens over Usage's window; a person from the shared chain has no row here.
     let stats = super::metrics::load_for(&v.id, cx).map(|(m, _)| m.members).unwrap_or_default();
     let row_of = |id: &str| stats.iter().find(|r| r.id == id);
@@ -643,7 +778,7 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
     let mut members = open_section("Members", Some(usage.into_any_element()), cx).debug_selector(|| "team-members".into());
     let n = v.members.len() + invited.len();
     for (i, m) in v.members.iter().enumerate() {
-        let mut r = row(gpui::ElementId::Name(format!("team-member-{}", m.id).into()), shown_name(m)).flush().right(pill_tag(m.role.clone(), None, cx)).last(i + 1 == n);
+        let mut r = row(gpui::ElementId::Name(format!("team-member-{}", m.id).into()), shown_name(m)).flush().last(i + 1 == n);
         if m.id == ME {
             r = r.after(meta("You", cx));
         }
@@ -659,16 +794,15 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
                 w.refresh();
             });
         }
-        if can_remove(&v, m) {
-            let (ws, id, key) = (ws.clone(), m.id.clone(), m.key.clone());
-            r = r.right(div().debug_selector({ let id = id.clone(); move || format!("team-remove-{id}") }).flex_none().child(
-                Button::setting(gpui::ElementId::Name(format!("team-remove-btn-{id}").into()), "Remove", ButtonKind::Secondary).on_click(move |_, _, cx| {
-                    // Remove is its own act, not a press of the row under it.
-                    cx.stop_propagation();
-                    do_remove(&ws, &id, key.as_deref(), cx)
-                }),
-            ));
-        }
+        let asking = ask == Some(Ask::Remove(v.id.clone(), m.id.clone()));
+        r = match can_remove(&v, m) {
+            true if asking => {
+                let (ws, id, key) = (ws.clone(), m.id.clone(), m.key.clone());
+                r.right(asked(&format!("team-remove-{}", m.id), "Remove", move |cx| do_remove(&ws, &id, key.as_deref(), cx)))
+            }
+            true => r.right(role_el(&ws, m, window, cx)),
+            false => r.right(pill_tag(m.role.clone(), None, cx)),
+        };
         members = members.child(r);
     }
     for (i, f, id, s) in &invited {
@@ -685,7 +819,8 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
     let mut page = page.child(super::ui::lead(members));
 
     if let Some(Sharing::Joined { host, leaving }) = &v.sharing {
-        page = page.child(super::ui::gap(super::ui::SECTION_GAP, joined_el(&ws, host, *leaving, cx)));
+        let asking = ask == Some(Ask::Leave(v.id.clone()));
+        page = page.child(super::ui::gap(super::ui::SECTION_GAP, joined_el(&ws, host, *leaving, asking, cx)));
     }
 
     // By name or email: only through a relay, so only while one is set (People, Show advanced).
@@ -750,13 +885,15 @@ mod tests {
         assert!(vcx.debug_bounds("team-members").is_some(), "the roster draws");
         assert!(vcx.debug_bounds("team-member-ana").is_some(), "Ana is listed");
         assert!(vcx.debug_bounds("team-invite").is_none(), "a member has no Invite");
-        assert!(vcx.debug_bounds("team-remove-ana").is_none() && vcx.debug_bounds("team-remove-me").is_none(), "a member has no Remove");
+        // Contract change: Remove is in the role menu, which a member does not get.
+        assert!(vcx.debug_bounds("team-role-ana").is_none() && vcx.debug_bounds("team-role-me").is_none(), "a member has no role menu");
 
         let vcx = open(format!("team/{mine}"), cx);
         // Contract change: Team's one Invite is its title row's (the name field shows only with a relay set).
         assert!(vcx.debug_bounds("team-invite").is_some(), "an owner has Invite");
-        assert!(vcx.debug_bounds("team-remove-cy").is_some(), "an owner can remove Cy");
-        assert!(vcx.debug_bounds("team-remove-me").is_none(), "never offered on oneself");
+        // Contract change: Remove is in the role menu on Cy's row.
+        assert!(vcx.debug_bounds("team-role-cy").is_some(), "an owner can remove Cy");
+        assert!(vcx.debug_bounds("team-role-me").is_none(), "never offered on oneself");
     }
 
     /// Types `who` into Invite and presses it on the admin's workspace; the page after it.
@@ -1137,7 +1274,8 @@ mod tests {
         assert!(drawn(vcx).join(" ").contains(&ws_sentence("hosted", "Ana Ruiz", "", "")));
         assert!(vcx.debug_bounds("team-leave").is_some(), "Leave");
         assert!(vcx.debug_bounds("team-invite").is_none() && vcx.debug_bounds("team-invite-go").is_none(), "no Invite");
-        assert!(vcx.debug_bounds("team-remove-cy").is_none(), "nothing to manage on a computer that joined");
+        // Contract change: Remove is in the role menu, which a computer that joined does not get.
+        assert!(vcx.debug_bounds("team-role-cy").is_none(), "nothing to manage on a computer that joined");
     }
 
     /// Settings, Members left for Team (team screens teardown, slice 3b). Its old route, from a link kept from before,
@@ -1168,7 +1306,8 @@ mod tests {
         vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(900.)));
         vcx.run_until_parked();
         assert!(vcx.debug_bounds("team-invite").is_some(), "Team opens, with its Invite");
-        assert!(vcx.debug_bounds("team-remove-cy").is_some(), "it is Work's Team: Cy is listed");
+        // Contract change: Cy's row offers the role menu, which holds Remove.
+        assert!(vcx.debug_bounds("team-role-cy").is_some(), "it is Work's Team: Cy is listed");
         assert!(vcx.debug_bounds("settings-nav").is_none(), "Team, not a Settings page");
     }
 
@@ -1268,9 +1407,11 @@ mod tests {
         }
         click(vcx, "team-person-back");
         assert!(vcx.debug_bounds("team-members").is_some() && vcx.debug_bounds("team-person").is_none(), "back to the list");
-        // Remove on a row is its own act: Cy stays in the list, not shown on their own. Control: Cy's row opens Cy.
-        click(vcx, "team-remove-cy");
-        assert!(vcx.debug_bounds("team-person").is_none(), "Remove opens no one");
+        // The role menu on a row is its own act: Cy stays in the list, not shown on their own. Control: Cy's row opens
+        // Cy. Contract change: the menu holds Remove.
+        click(vcx, "team-role-cy");
+        assert!(vcx.debug_bounds("team-person").is_none(), "the role menu opens no one");
+        vcx.update(overlays::close_all);
         click(vcx, "team-member-cy");
         assert!(vcx.debug_bounds("team-person").is_some() && drawn(vcx).iter().any(|w| w == "No runs"), "control: Cy, with no runs");
         click(vcx, "team-person-back");
@@ -1291,5 +1432,124 @@ mod tests {
         assert!(vcx.debug_bounds("team-member-ana").is_some(), "control: Theirs, with Ana");
         let words = drawn(vcx);
         assert_eq!(words.iter().filter(|w| *w == "No runs").count(), 2, "{words:?}");
+    }
+
+    /// A shared workspace this computer hosts, as the sample stages it: Cy is a friend in its chain.
+    fn hosted(cx: &mut TestAppContext) -> &mut gpui::VisualTestContext {
+        staged(Sharing::Here { shared: true, friends: vec![] }, cx)
+    }
+
+    fn drawn_sel(vcx: &mut gpui::VisualTestContext, sel: &str) -> bool {
+        let sel: &'static str = Box::leak(sel.to_string().into_boxed_str());
+        vcx.debug_bounds(sel).is_some()
+    }
+
+    /// The role menu: on the computer that hosts the workspace, for an admin, on anyone but the person and the owner.
+    /// A friend in the chain gets Admin, Member and Remove; a member of this store's own roster only Remove (the core
+    /// changes no role there). A computer that joined and a plain member get no menu.
+    #[gpui::test]
+    fn the_role_menu_is_offered_on_the_host_to_an_admin(cx: &mut TestAppContext) {
+        let vcx = hosted(cx);
+        assert!(drawn_sel(vcx, "team-role-cy"), "Cy's role is a menu");
+        assert!(!drawn_sel(vcx, "team-role-ana") && !drawn_sel(vcx, "team-role-me"), "never on the owner or oneself");
+        click(vcx, "team-role-cy");
+        for item in ["admin", "member", "remove"] {
+            assert!(drawn_sel(vcx, &format!("team-role-menu-{item}")), "{item} in the menu");
+        }
+    }
+
+    #[gpui::test]
+    fn on_the_persons_data_a_member_gets_no_menu_and_the_roster_only_remove(cx: &mut TestAppContext) {
+        let (mine, theirs) = two(cx);
+        let vcx = open(format!("team/{theirs}"), cx);
+        assert!(!drawn_sel(vcx, "team-role-ana") && !drawn_sel(vcx, "team-role-cy"), "a member gets no menu");
+        let vcx = open(format!("team/{mine}"), cx);
+        click(vcx, "team-role-cy");
+        assert!(drawn_sel(vcx, "team-role-menu-remove"), "Cy, of this store's roster, can be removed");
+        assert!(!drawn_sel(vcx, "team-role-menu-admin") && !drawn_sel(vcx, "team-role-menu-member"), "and has no role to pick");
+    }
+
+    #[gpui::test]
+    fn a_joined_workspace_has_no_role_menu(cx: &mut TestAppContext) {
+        let vcx = staged(Sharing::Joined { host: "Ana Ruiz".into(), leaving: false }, cx);
+        assert!(!drawn_sel(vcx, "team-role-cy") && drawn_sel(vcx, "team-leave"), "words, and Leave");
+    }
+
+    /// Picking Admin goes to the core's `ws_set_role` (the sample says so), and picking the role they have does
+    /// nothing. On the person's data the same press reaches the core: with peer chats not running it says why, never
+    /// that it was done.
+    #[gpui::test]
+    fn picking_admin_asks_the_core_to_set_the_role(cx: &mut TestAppContext) {
+        let vcx = hosted(cx);
+        click(vcx, "team-role-cy");
+        click(vcx, "team-role-menu-member");
+        assert!(toasts(vcx).is_empty(), "Cy is a member already: {:?}", toasts(vcx));
+        click(vcx, "team-role-cy");
+        click(vcx, "team-role-menu-admin");
+        assert_eq!(toasts(vcx), ["Sample team"]);
+    }
+
+    #[gpui::test]
+    fn a_role_change_on_the_persons_data_reaches_the_core(cx: &mut TestAppContext) {
+        let (mine, _) = two(cx);
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        api.store.lock().unwrap().share_workspace(&mine, "ws-test").unwrap();
+        let vcx = open(format!("team/{mine}"), cx);
+        vcx.update(|_, cx| do_set_role(&mine, &"ab".repeat(32), "admin", cx));
+        assert_eq!(toasts(vcx), ["Could not change the role"]);
+    }
+
+    /// Remove asks once, on the member's row: Remove and Cancel in place of the role. Cancel goes back with nothing
+    /// done; Remove acts. Opening Team again forgets an ask left open. On the person's data the yes takes Cy out.
+    #[gpui::test]
+    fn remove_asks_once_on_the_row_before_it_acts(cx: &mut TestAppContext) {
+        let vcx = hosted(cx);
+        click(vcx, "team-role-cy");
+        click(vcx, "team-role-menu-remove");
+        assert!(drawn_sel(vcx, "team-remove-cy-yes") && drawn_sel(vcx, "team-remove-cy-cancel"), "the row asks");
+        assert!(!drawn_sel(vcx, "team-role-cy") && drawn_sel(vcx, "team-member-cy"), "Cy is still listed, asked about");
+        assert!(toasts(vcx).is_empty(), "nothing done on the menu's press");
+        click(vcx, "team-remove-cy-cancel");
+        assert!(drawn_sel(vcx, "team-role-cy") && !drawn_sel(vcx, "team-remove-cy-yes"), "Cancel goes back");
+        click(vcx, "team-role-cy");
+        click(vcx, "team-role-menu-remove");
+        vcx.update(|w, cx| {
+            opened(cx);
+            w.refresh();
+        });
+        vcx.run_until_parked();
+        assert!(drawn_sel(vcx, "team-role-cy") && !drawn_sel(vcx, "team-remove-cy-yes"), "a new opening asks nothing");
+        click(vcx, "team-role-cy");
+        click(vcx, "team-role-menu-remove");
+        click(vcx, "team-remove-cy-yes");
+        assert_eq!(toasts(vcx), ["Sample team"]);
+        assert!(!drawn_sel(vcx, "team-person"), "the yes opens no one");
+    }
+
+    #[gpui::test]
+    fn the_yes_on_the_persons_data_takes_the_member_out(cx: &mut TestAppContext) {
+        let (mine, _) = two(cx);
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let vcx = open(format!("team/{mine}"), cx);
+        click(vcx, "team-role-cy");
+        click(vcx, "team-role-menu-remove");
+        let cy_in = || api.store.lock().unwrap().workspace_members(&mine).unwrap().iter().any(|m| m.member_id == "cy");
+        assert!(cy_in(), "asked, not removed");
+        click(vcx, "team-remove-cy-yes");
+        assert!(!cy_in(), "the yes takes Cy out");
+    }
+
+    /// Leave asks once: Leave and Cancel in its place. Cancel goes back; Leave acts.
+    #[gpui::test]
+    fn leave_asks_once_before_it_acts(cx: &mut TestAppContext) {
+        let vcx = staged(Sharing::Joined { host: "Ana Ruiz".into(), leaving: false }, cx);
+        click(vcx, "team-leave");
+        assert!(toasts(vcx).is_empty(), "nothing done on the first press");
+        assert!(drawn_sel(vcx, "team-leave-yes") && drawn_sel(vcx, "team-leave-cancel"), "it asks");
+        click(vcx, "team-leave-cancel");
+        assert!(drawn_sel(vcx, "team-leave") && !drawn_sel(vcx, "team-leave-yes"), "Cancel goes back");
+        click(vcx, "team-leave");
+        click(vcx, "team-leave-yes");
+        assert_eq!(toasts(vcx), ["Sample team"]);
     }
 }
