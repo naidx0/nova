@@ -755,13 +755,18 @@ pub async fn run(args: &[String], store: &Store, db: &Path) -> Result<String, St
     let agent = flag(args, "--agent").unwrap_or_else(|| "claude".into());
     let config_dir = flag(args, "--config-dir").map(PathBuf::from);
     let lead_account = account(&agent, config_dir.as_deref());
+    // No `--model`: the order a label names for the agent (Main's Settings default, then its first listed).
+    let (model, effort) = sequence_core::groupchat::delegate_default(
+        store,
+        None,
+        &agent,
+        flag(args, "--model").as_deref(),
+        flag(args, "--effort").as_deref(),
+        false,
+    );
     let lead_args = seq_providers::start_args(
         &agent,
-        model_args(
-            &agent,
-            flag(args, "--model").as_deref(),
-            flag(args, "--effort").as_deref(),
-        ),
+        model_args(&agent, model.as_deref(), effort.as_deref()),
     );
     let json_out = args.iter().any(|a| a == "--json");
     // The app surface for a bench arm: the lead's `seq` server carries its thread's scope env (and for Codex and ACP
