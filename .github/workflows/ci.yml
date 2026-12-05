@@ -255,7 +255,7 @@ jobs:
     if: needs.changes.outputs.desktop == 'true'
     runs-on: macos-15
     env:
-      NEXTEST_TEST_THREADS: 8
+      NEXTEST_TEST_THREADS: 12
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -377,7 +377,7 @@ jobs:
     if: needs.changes.outputs.native == 'true'
     runs-on: macos-15
     env:
-      NEXTEST_TEST_THREADS: 8
+      NEXTEST_TEST_THREADS: 12
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
