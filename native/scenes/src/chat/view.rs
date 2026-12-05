@@ -518,7 +518,7 @@ pub fn run_places() -> Vec<String> {
 
 /// J5: the `@` list with this thread's sessions first (the Sessions group), then everyone the list already offers
 /// (excluding this thread's own lane chip so you only `@`-tag other lanes).
-/// Out of line: it is called from three closures, and inlined it cost the app 10 KB (size cap, docs/footprint.md).
+/// Out of line: it is called from three closures, and inlined it cost the app 10 KB (size cap, scripts/check-footprint.mjs).
 #[inline(never)]
 fn with_sessions(
     base: std::rc::Rc<Vec<nova_kit::controls::composer::Mention>>,
