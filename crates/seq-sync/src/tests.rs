@@ -10,9 +10,31 @@ struct World {
     queues: HashMap<KeyId, VecDeque<Received>>,
     links: HashSet<(KeyId, KeyId)>,
     sent: Vec<(KeyId, KeyId, Vec<u8>)>,
-    /// A slow link: each frame arrives this long after it was sent, in order, and none is lost.
-    delay: std::time::Duration,
-    held: VecDeque<(std::time::Instant, KeyId, Received)>,
+    /// A slow link: each frame arrives this many ms of the test clock after it was sent, in order, and none is lost.
+    delay: i64,
+    held: VecDeque<(i64, KeyId, Received)>,
+}
+
+thread_local! {
+    static NOW: std::cell::Cell<i64> = const { std::cell::Cell::new(1_000_000) };
+}
+
+/// The test clock (ms): it moves only when a test says, so timing against `ask_ms` is exact on any machine.
+fn test_now() -> i64 {
+    NOW.with(|c| c.get())
+}
+
+fn tick(ms: i64) {
+    NOW.with(|c| c.set(c.get() + ms));
+}
+
+/// Devices whose engines read the test clock.
+fn clocked(w: &Wire, n: u8, cfg: Config) -> Vec<Dev> {
+    let mut d = devs(w, n, cfg);
+    for x in d.iter_mut() {
+        x.eng.set_clock(test_now);
+    }
+    d
 }
 
 #[derive(Clone, Default)]
@@ -121,17 +143,17 @@ impl Transport for End {
             from: self.k,
             bytes,
         };
-        if w.delay.is_zero() {
+        if w.delay == 0 {
             w.queues.entry(*to).or_default().push_back(f);
         } else {
-            let due = std::time::Instant::now() + w.delay;
+            let due = test_now() + w.delay;
             w.held.push_back((due, *to, f));
         }
         Ok(())
     }
     fn try_recv(&mut self) -> Option<Received> {
         let mut w = self.w.w();
-        let now = std::time::Instant::now();
+        let now = test_now();
         while w.held.front().is_some_and(|(due, ..)| *due <= now) {
             if let Some((_, to, f)) = w.held.pop_front() {
                 w.queues.entry(to).or_default().push_back(f);
@@ -702,7 +724,7 @@ fn a_lost_batch_or_receipt_is_asked_for_again_and_the_notes_arrive() {
             ask_ms: 30,
             ..small()
         };
-        let mut d = devs(&w, 2, cfg);
+        let mut d = clocked(&w, 2, cfg);
         notes(&mut d[0], 3, "laptop");
         let (laptop, studio) = (d[0].key(), d[1].key());
         w.link(laptop, studio);
@@ -726,11 +748,11 @@ fn a_lost_batch_or_receipt_is_asked_for_again_and_the_notes_arrive() {
         } else {
             w.lose(laptop, studio);
         }
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while !(d[1].texts().len() == 3 && d.iter().all(|x| x.eng.settled()))
-            && std::time::Instant::now() < until
-        {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        for _ in 0..1000 {
+            if d[1].texts().len() == 3 && d.iter().all(|x| x.eng.settled()) {
+                break;
+            }
+            tick(5);
             d[0].pump();
             d[1].pump();
         }
@@ -755,9 +777,10 @@ fn a_lost_batch_or_receipt_is_asked_for_again_and_the_notes_arrive() {
     }
 }
 
-/// A slow link that loses nothing: every frame arrives, in order, a round trip later than the ask's time. A receipt slower
-/// than `ask_ms` is asked about once; each ask doubles the wait for the next, so the transfer finishes instead of asking
-/// again behind its own batches for good, and what an ask made stale is at most a window.
+/// A slow link that loses nothing: every frame arrives, in order, a round trip (50 ms) later than `ask_ms` (30). The first
+/// slow receipt is asked about once; that ask doubles the wait for the next past the round trip, so the transfer finishes
+/// instead of asking again behind its own batches for good, and what the ask made stale is at most a window. On the test
+/// clock, so a busy machine cannot stretch a round trip past the doubled wait.
 #[test]
 fn a_slow_link_that_loses_nothing_is_asked_about_once_and_finishes() {
     let w = Wire::default();
@@ -765,16 +788,16 @@ fn a_slow_link_that_loses_nothing_is_asked_about_once_and_finishes() {
         ask_ms: 30,
         ..small()
     };
-    w.w().delay = std::time::Duration::from_millis(25);
-    let mut d = devs(&w, 2, cfg);
+    w.w().delay = 25;
+    let mut d = clocked(&w, 2, cfg);
     notes(&mut d[0], 20, "laptop");
     let (laptop, studio) = (d[0].key(), d[1].key());
     w.link(laptop, studio);
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while !(d[1].texts().len() == 20 && w.quiet() && d.iter().all(|x| x.eng.settled()))
-        && std::time::Instant::now() < until
-    {
-        std::thread::sleep(std::time::Duration::from_millis(2));
+    for _ in 0..10_000 {
+        if d[1].texts().len() == 20 && w.quiet() && d.iter().all(|x| x.eng.settled()) {
+            break;
+        }
+        tick(1);
         d[0].pump();
         d[1].pump();
     }
@@ -789,7 +812,10 @@ fn a_slow_link_that_loses_nothing_is_asked_about_once_and_finishes() {
         .iter()
         .filter(|(f, _, x)| *f == laptop && matches!(x, Frame::Hello { again: true, .. }))
         .count();
-    assert!(asks <= 1, "{asks} asks: laptop {a:?} studio {b:?}");
+    assert_eq!(
+        asks, 1,
+        "one ask, for the first receipt slower than ask_ms: laptop {a:?} studio {b:?}"
+    );
     assert!(
         a.stale <= cfg.window as u64 && b.stale <= cfg.window as u64,
         "laptop {a:?} studio {b:?}"

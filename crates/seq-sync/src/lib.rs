@@ -318,6 +318,8 @@ pub struct Engine {
     synced_at: HashMap<KeyId, i64>,
     stats: SyncStats,
     last_error: Option<String>,
+    /// Milliseconds since 1970: the system clock, or a test's own.
+    clock: fn() -> i64,
 }
 
 fn plain(s: &str) -> bool {
@@ -365,6 +367,7 @@ impl Engine {
             synced_at: HashMap::new(),
             stats: SyncStats::default(),
             last_error: None,
+            clock: now_ms,
         }
     }
 
@@ -388,6 +391,12 @@ impl Engine {
     /// The state to keep, once after each change.
     pub fn take_state(&mut self) -> Option<SyncState> {
         std::mem::take(&mut self.state_changed).then(|| self.state.clone())
+    }
+
+    /// Tests: read time from `clock`, so a slow link's timing is exact.
+    #[cfg(test)]
+    fn set_clock(&mut self, clock: fn() -> i64) {
+        self.clock = clock;
     }
 
     /// Nothing waits to be sent, acknowledged or applied.
@@ -514,7 +523,7 @@ impl Engine {
             }
         }
         self.flush(t);
-        let now = now_ms();
+        let now = (self.clock)();
         let up: Vec<KeyId> = self
             .up
             .iter()
@@ -570,7 +579,7 @@ impl Engine {
     /// Each computer of the circle the sync has been with since it started: in a round now or not, busy, stuck, and
     /// when it last had nothing in flight.
     pub fn peers(&self) -> Vec<PeerSync> {
-        let now = now_ms();
+        let now = (self.clock)();
         let keys: BTreeSet<KeyId> = self
             .synced_at
             .keys()
@@ -692,7 +701,7 @@ impl Engine {
             Frame::Got { round, .. } => match self.outbound.get_mut(&from) {
                 Some(o) if o.round == round => {
                     o.inflight = o.inflight.saturating_sub(1);
-                    o.moved = now_ms();
+                    o.moved = (self.clock)();
                 }
                 _ => self.stats.stale += 1,
             },
@@ -1094,7 +1103,7 @@ impl Engine {
                     Ok(()) => {
                         if let Some(o) = self.outbound.get_mut(&k) {
                             if o.inflight == 0 {
-                                o.moved = now_ms();
+                                o.moved = (self.clock)();
                             }
                             o.inflight += 1;
                         }
