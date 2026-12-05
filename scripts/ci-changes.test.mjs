@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { TARGETS, crateClosure, inputs, literals, macTestModules, osOnly, touching, verdict } from "./ci-changes.mjs";
+import { TARGETS, crateClosure, inputs, literals, macTestModules, osOnly, osTests, touching, verdict } from "./ci-changes.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = path.join(ROOT, "scripts", "ci-changes.mjs");
@@ -136,11 +136,12 @@ test("the command: a docs-only change skips both jobs, a change to a linked crat
       const p = cli(r.dir, args, { GITHUB_OUTPUT: out });
       assert.equal(p.status, 0, p.stderr);
       const text = fs.readFileSync(out, "utf8");
-      // One line per answer, in TARGETS' order; the planted repository has no site, fidelity or formal folder.
-      const m = /^native=(true|false)\ndesktop=(true|false)\nwindows-root=(true|false)\nsite=(true|false)\nfidelity=(true|false)\nformal=(true|false)\n$/.exec(text);
+      // One line per answer, in TARGETS' order; the planted repository has no site, fidelity or formal folder. Contract
+      // change: the desktop answer is followed by the filter its test step runs (osTests).
+      const m = /^native=(true|false)\ndesktop=(true|false)\ndesktop-tests=([^\n]+)\nwindows-root=(true|false)\nsite=(true|false)\nfidelity=(true|false)\nformal=(true|false)\n$/.exec(text);
       assert.ok(m, `one line for each answer: ${text}`);
       for (const line of text.trim().split("\n")) assert.ok(p.stdout.includes(`${line} (`), "the log says the same, and why");
-      return { native: m[1] === "true", desktop: m[2] === "true", log: p.stdout };
+      return { native: m[1] === "true", desktop: m[2] === "true", tests: m[3], log: p.stdout };
     };
     const answers = (args) => { const s = say(args); return [s.native, s.desktop]; };
     const docs = commit("docs/guide.md");
@@ -157,6 +158,9 @@ test("the command: a docs-only change skips both jobs, a change to a linked crat
     // Doubt: no pull request to compare, a base git does not have, a manifest cargo cannot read.
     assert.match(say(["reach"]).log, /^native=true \(not a pull request: the job runs\)\ndesktop=true \(not a pull request/);
     assert.match(say(["reach", "0".repeat(40), linked]).log, /^native=true \(could not tell .*\ndesktop=true \(could not tell/);
+    assert.equal(say(["reach"]).tests, "all()", "not a pull request (a push to main): every macOS test");
+    assert.equal(say(["reach", "0".repeat(40), linked]).tests, "all()", "doubt: every macOS test");
+    assert.equal(hit.tests, "package(=b) | rdeps(=b)", "a pull request: the changed crate and every crate above it");
     r.write("native/Cargo.toml", "not toml [");
     const broken = say(["reach", base, docs]);
     assert.match(broken.log, /^native=true \(could not tell/, "the job whose crates cannot be read runs");
@@ -218,6 +222,15 @@ test("macOS-only code (what the desktop tests take, and the app's macOS-only par
     assert.equal(answers(at, gone).macos, true, "a deleted module that only macOS declared");
     fs.rmSync(out, { force: true });
   } finally { fs.rmSync(r.dir, { recursive: true, force: true }); }
+});
+
+test("the macOS tests a pull request runs: the crates its macOS-only changes are in and every crate above them; anything else, all", () => {
+  const r = repo();
+  const t = (files) => osTests(r.dir, TARGETS.desktop, files);
+  assert.equal(t(["crates/b/src/lib.rs"]), "package(=b) | rdeps(=b)");
+  assert.equal(t(["crates/shell/src/browser/tab.rs", "crates/b/src/lib.rs", "crates/b/Cargo.toml"]), "package(=b) | rdeps(=b) | package(=seq-shell) | rdeps(=seq-shell)");
+  for (const f of [".github/workflows/ci.yml", "Cargo.lock", ".config/nextest.toml", "scripts/used.mjs"]) assert.equal(t(["crates/b/src/lib.rs", f]), "all()", `${f} is in no crate: every test`);
+  assert.equal(t([]), "all()", "nothing to go on: every test");
 });
 
 test("Windows-only code (what the Windows root job takes): a cfg naming Windows, a module declared under one, the build's own files; not the macOS tests' modules", () => {

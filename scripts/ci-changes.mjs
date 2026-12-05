@@ -8,6 +8,7 @@
 //
 //   native    the native app's jobs on macOS and Windows: the whole native workspace
 //   desktop   the root workspace's tests and clippy on macOS: the whole root workspace, its macOS-only part
+//   desktop-tests  the nextest filter the desktop job's test step runs (osTests on a pull request; all() otherwise)
 //   windows-root  the root workspace's tests and clippy on Windows: the whole root workspace, its Windows-only part
 //   site      the site's build and tests: site/ and site-nova/
 //   fidelity  the fidelity scorer's tests: tools/fidelity/
@@ -320,6 +321,20 @@ export function osOnly(repo, target, changed, { base, head }) {
   });
 }
 
+/** The nextest filter for a pull request's run of the target's tests on its OS: the crates `hits` (osOnly's answer) are in
+ *  and every crate that depends on them. Linux runs the whole suite on every pull request and main runs it here; a hit
+ *  in no crate (a workflow, the lock file, a script) or no hit at all runs every test. */
+export function osTests(repo, target, hits) {
+  const crates = crateClosure(repo, target).crates;
+  const names = new Set();
+  for (const f of hits) {
+    const dir = crates.filter((d) => under(d, f)).sort((x, y) => y.length - x.length)[0];
+    if (!dir) return "all()";
+    names.add(pkgName(fs.readFileSync(path.join(repo, dir, "Cargo.toml"), "utf8")));
+  }
+  return names.size ? [...names].sort().map((n) => `package(=${n}) | rdeps(=${n})`).join(" | ") : "all()";
+}
+
 /** The `checks` verdict over the workflow's `needs` context: every job passed. A job in `skippable` (job -> the
  *  changes job's answer that decides it) may be skipped instead, and only when the changes job itself passed and that
  *  answer is "false". */
@@ -351,7 +366,8 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
     try { changed = run("git", ["diff", "--name-only", "-z", "--no-renames", base, head], repo).split("\0").filter(Boolean); } catch (e) { noDiff = `could not tell (${String(e.message).trim().split("\n")[0]})`; }
   }
   for (const [name, target] of Object.entries(TARGETS)) {
-    let reached = true, why = `${noDiff}: the job runs`;
+    const macRoot = target.mac && target.manifest === "Cargo.toml";
+    let reached = true, why = `${noDiff}: the job runs`, tests = "all()";
     if (changed) {
       try {
         let hit = touching(inputs(repo, target), changed);
@@ -359,6 +375,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
         const what = os ? `reach its ${os.name}-only code` : "reach it";
         if (os) hit = osOnly(repo, target, hit, { base, head });
         reached = hit.length > 0;
+        if (macRoot) tests = osTests(repo, target, hit);
         why = reached ? `${hit.length} of ${changed.length} changed files ${what}: ${hit.slice(0, 5).join(", ")}${hit.length > 5 ? ", ..." : ""}` : `none of the ${changed.length} changed files ${os ? `reaches its ${os.name}-only code` : "reaches it"}`;
       } catch (e) {
         why = `could not tell (${String(e.message).trim().split("\n")[0]}): the job runs`;
@@ -366,5 +383,9 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
     }
     console.log(`${name}=${reached} (${why})`);
     if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${reached}\n`);
+    if (macRoot) {
+      console.log(`${name}-tests=${tests} (${tests === "all()" ? "every test" : "these crates and every crate above them"})`);
+      if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `${name}-tests=${tests}\n`);
+    }
   }
 }

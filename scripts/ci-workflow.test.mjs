@@ -273,7 +273,12 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   // And every other root test and the lint, as the Mac's local gate did: the code under a macOS cfg, and the macOS branch
   // of a cfg!, run and are linted nowhere else.
   assert.match(run("rust-macos"), /cargo nextest run --workspace --locked --no-run/, "the whole root workspace is built");
-  assert.match(run("rust-macos"), /cargo nextest run --workspace --locked --no-fail-fast -E "not \(\$MACOS_TESTS\)"/, "every other root test runs on macOS too");
+  // Contract change: a pull request runs the root tests its macOS-only changes reach (ci-changes.mjs osTests); Linux ran
+  // the whole suite, and a push to main, with no filter, runs every one.
+  assert.match(run("rust-macos"), /cargo nextest run --workspace --locked --no-fail-fast -E "\(\$TESTS\) & not \(\$MACOS_TESTS\)"/, "every other root test the change reaches runs on macOS too");
+  const macTest = job("rust-macos").steps.find((st) => /\$TESTS/.test(st.run ?? ""));
+  assert.equal(macTest.env.TESTS, "${{ needs.changes.outputs.desktop-tests || 'all()' }}", "the filter comes from the changes job, every test without one");
+  assert.equal(job("changes").outputs["desktop-tests"], "${{ steps.reach.outputs.desktop-tests }}", "the changes job passes it on");
   assert.ok(run("rust-macos").includes(run("lint").match(/cargo clippy [^\n]*/)[0]), "the lint job's clippy, on macOS");
   // And on Windows, as the PC's local gate did: the root tests built and the lint here, and the tests (every one but the
   // macOS ones) in windows-tests.yml, which shows their reds without blocking until they are fixed.
@@ -445,8 +450,10 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
     if (answer[j]) assert.deepEqual([job(j).needs].flat(), ["changes"], `${j} waits for the changes job`);
   }
   assert.match(runner("changes"), /ubuntu/);
-  assert.deepEqual(job("changes").outputs, Object.fromEntries(Object.keys(TARGETS).map((t) => [t, `\${{ steps.reach.outputs.${t} }}`])));
-  assert.deepEqual(Object.keys(job("changes").outputs).sort(), Object.keys(TARGETS).sort(), "an output per answer");
+  // Contract change: an output per answer, and the macOS root job's test filter beside its answer.
+  const outputs = [...Object.keys(TARGETS), "desktop-tests"];
+  assert.deepEqual(job("changes").outputs, Object.fromEntries(outputs.map((t) => [t, `\${{ steps.reach.outputs.${t} }}`])));
+  assert.deepEqual(Object.keys(job("changes").outputs).sort(), outputs.sort(), "an output per answer");
   const diff = job("changes").steps.find((s) => s.id === "reach");
   assert.match(diff.run, /"\$EVENT" = pull_request \]; then node scripts\/ci-changes\.mjs reach HEAD\^1 HEAD; else node scripts\/ci-changes\.mjs reach; fi/, "the merge commit against its first parent, main; any other event runs everything");
   assert.equal(diff.env.EVENT, "${{ github.event_name }}");
