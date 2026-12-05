@@ -2259,6 +2259,36 @@ mod tests {
         assert_eq!(r.board.devices[0].name, "first");
     }
 
+    /// An account with more gists than Nova reads is not taken for one with no list: the read fails and no second list
+    /// is made, so the other computers' removals on the one it did not reach are not left behind.
+    #[test]
+    fn an_account_with_more_gists_than_are_read_makes_no_second_list() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_home", "octo")]);
+        put(
+            &gh,
+            "g1",
+            1,
+            GIST_FILE,
+            serde_json::to_string(&Board::default()).unwrap(),
+        );
+        for n in 2..(2 + 100 * GIST_PAGES) {
+            put(&gh, &format!("g{n}"), n, "notes.md", "hi".into());
+        }
+        assert!(
+            fetch(&gh, "tok_home").is_err(),
+            "a list cut off does not read"
+        );
+        let mut home = machine(&net, "Home PC");
+        let me = home.key().to_hex();
+        let read =
+            Looper::default().pass(&gh, &|| Some("tok_home".into()), &me, T0, |l, b, fresh| {
+                l.step_read(&mut home, b, fresh, T0)
+            });
+        assert!(read.is_none());
+        assert_eq!(gh.gists_of("octo").len(), 1, "no second list");
+    }
+
     /// `octo`'s secret gist `id`, the `n`th made, holding `file`.
     fn put(gh: &FakeGitHub, id: &str, n: usize, file: &str, content: String) {
         gh.gists.lock().unwrap().push(fake::FakeGist {
