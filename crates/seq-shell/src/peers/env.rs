@@ -44,14 +44,15 @@ pub const OFF: &str = "off";
 pub const HOLD_MS: i64 = 10_000;
 /// A watch that could not start is asked again after this long (or when its computer's link comes back).
 const RETRY_MS: i64 = 15_000;
-/// While another computer watches this one's shell, the shell is read again this often even with no run moving (on the
-/// tick after: [`on_tick`]).
+/// While another computer watches this one's shell, the shell is read again this often even with no run moving, then on
+/// the tick after ([`on_tick`]): a reread falls just after a tick, so in practice every 15 s.
 const SHELL_EVERY_MS: i64 = 10_000;
 /// After a link comes back, a watch with no sign of life (an item, its end) in this long is let go and started again:
 /// the cursor it sent may be lost (one sent on a session the other computer no longer has is).
 const PROBE_MS: i64 = 3_000;
-/// A watch held that heard nothing from its computer in this long asks whether it is still served, and must show a sign
-/// of life in [`PING_MS`]: that computer may have restarted with no link event here, and serve it no more.
+/// A watch held that heard nothing from its computer in this long, then on the tick after (so 15 to 20 s), asks whether
+/// it is still served, and must show a sign of life in [`PING_MS`]: that computer may have restarted with no link event
+/// here, and serve it no more.
 const KEEP_MS: i64 = 15_000;
 /// A watch that asked waits this long for its answer before it is let go: as long as a question does
 /// ([`seq_peer::env::TIMEOUT`]), so a computer stalled a few seconds, or an answer queued behind a large item on a relayed

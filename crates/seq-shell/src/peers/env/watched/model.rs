@@ -120,6 +120,8 @@ fn effects(w: &mut World, fx: Vec<Effect>) {
                 send_stop(w, id);
             }
             Effect::Resend(id) => w.resent = Some(id),
+            // A shell's answer is read as an item (`pushed`); the code takes its `{}` as `Heard` while trusted, the same
+            // here, as only a trusted shell asks.
             Effect::Ping(id) => w.resent = Some(id),
             // A thread's live view ends on screen (`drop_live`); a shell's status is read again.
             Effect::Lost if w.kind == Kind::Thread => w.view = None,
