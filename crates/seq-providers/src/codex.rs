@@ -1398,7 +1398,8 @@ mod tests {
     /// apply_patch) runs Codex in its read-only sandbox, where Codex itself refuses a write; a list that names one runs
     /// with the run's own sandbox, since Codex cannot let edits through and keep commands out. Before, every write
     /// escalated to the hub, which allowed it by the list's names. The harness and connectors reach Codex as `config`
-    /// overrides. Was each_mode_maps_to_a_codex_policy_and_sandbox_and_the_harness_is_a_config_override.
+    /// overrides. Was each_mode_maps_to_a_codex_policy_and_sandbox_and_the_harness_is_a_config_override. A friend's run
+    /// no longer reaches Codex (`refusal_for`), so its `on-request` cases are gone.
     #[test]
     fn a_setup_list_and_the_harness_reach_codex_as_its_sandbox_and_config() {
         let mut spec = crate::SessionSpec::new("codex", crate::AccountEnv::default());
@@ -1416,21 +1417,18 @@ mod tests {
             (vec![], false),
         ] {
             spec.setup_tools = Some(tools.iter().map(|t| t.to_string()).collect());
-            for (asks, policy, sandbox) in [
-                (false, "never", "danger-full-access"),
-                (true, "on-request", "workspace-write"),
-            ] {
-                spec.asks = asks;
-                let p = super::thread_start_params(&spec);
-                let sandbox = if readonly { "read-only" } else { sandbox };
-                assert_eq!(
-                    (&p["approvalPolicy"], &p["sandbox"]),
-                    (&policy.into(), &sandbox.into()),
-                    "{tools:?} asks {asks}"
-                );
-            }
+            let p = super::thread_start_params(&spec);
+            let sandbox = if readonly {
+                "read-only"
+            } else {
+                "danger-full-access"
+            };
+            assert_eq!(
+                (&p["approvalPolicy"], &p["sandbox"]),
+                (&"never".into(), &sandbox.into()),
+                "{tools:?}"
+            );
         }
-        spec.asks = false;
         spec.setup_tools = None;
         spec.mcp_servers.push(crate::McpServerSpec {
             name: "seq".into(),

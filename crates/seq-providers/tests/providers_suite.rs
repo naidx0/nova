@@ -27,6 +27,9 @@ mod codex_fidelity;
 #[path = "failover.rs"]
 mod failover;
 
+#[path = "friend_home.rs"]
+mod friend_home;
+
 #[path = "limits_probe.rs"]
 mod limits_probe;
 
