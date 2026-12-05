@@ -6,11 +6,12 @@ use crate::{mcp_import, Api, R};
 use seq_accounts::oauth::{self, mcp};
 use seq_http_bridge::{Bridge, Challenge};
 use sequence_core::connectors::{self as cx, Connector, Draft, SecretValue, Total};
+use sequence_core::sync::Mutex;
 use serde::Serialize;
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant, SystemTime};
 
 /// The agents Settings shows a switch and a total for, when the UI does not name them.

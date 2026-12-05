@@ -238,7 +238,7 @@ impl Store {
         } else {
             InviteState::Declined
         };
-        self.conn.execute_batch("SAVEPOINT chat_invite_answer")?;
+        let answer = crate::store::Savepoint::new(&self.conn, "chat_invite_answer")?;
         let done = (|| -> InviteResult<Option<ChatMember>> {
             self.conn.execute(
                 "UPDATE chat_invites SET state=?3, decided_at=?4 WHERE chat_id=?1 AND member_id=?2",
@@ -251,18 +251,9 @@ impl Store {
             self.add_chat_member(chat_id, &m)?;
             Ok(Some(m))
         })();
-        match done {
-            Ok(m) => {
-                self.conn.execute_batch("RELEASE chat_invite_answer")?;
-                Ok(m)
-            }
-            Err(e) => {
-                let _ = self
-                    .conn
-                    .execute_batch("ROLLBACK TO chat_invite_answer; RELEASE chat_invite_answer");
-                Err(e)
-            }
-        }
+        let member = done?;
+        answer.release()?;
+        Ok(member)
     }
 }
 

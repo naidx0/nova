@@ -4,8 +4,9 @@
 //! The trait is non-blocking on purpose: sessions are plain state machines the app pumps, and a full queue is the
 //! backpressure signal (`TransportError::Full`), never a wait.
 use crate::id::KeyId;
+use sequence_core::sync::{Condvar, Mutex};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// How a link's traffic travels, nearest first: the same network, straight over the internet, a relay this

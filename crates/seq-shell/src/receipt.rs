@@ -187,9 +187,10 @@ mod tests {
     use sequence_core::approval::{ApprovalHub, Mode};
     use sequence_core::event::{AgentEvent, StepKind, StepStatus};
     use sequence_core::runlog::{self, RunLog};
+    use sequence_core::sync::Mutex;
     use sequence_core::Store;
     use std::path::PathBuf;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     #[test]
     fn a_threads_log_receipts_through_the_api() {

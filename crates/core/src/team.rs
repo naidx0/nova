@@ -3,10 +3,11 @@
 //! The store is the record, so a thread of an earlier session is as reachable as one started a minute ago. Pure over
 //! [`Store`]: the app's harness and the in-process one share it.
 use crate::store::ThreadStatus;
+use crate::sync::Mutex;
 use crate::Store;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// How many side threads of one lead run at once. A `delegate` past this cap is refused (the lead

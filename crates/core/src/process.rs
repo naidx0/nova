@@ -100,11 +100,12 @@ pub fn run_bounded(
     timeout: std::time::Duration,
     max_out: usize,
 ) -> std::io::Result<BoundedOutput> {
+    use crate::sync::Mutex;
     use process_wrap::std::CommandWrap;
     use std::io::Read;
     use std::process::Stdio;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
     hide_console(&mut command);
     command
         .stdin(Stdio::null())

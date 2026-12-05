@@ -231,11 +231,9 @@ impl BrainStore {
             .optional()
     }
 
-    pub(crate) fn begin(&self) -> Result<()> {
-        self.conn.execute_batch("BEGIN")
-    }
-    pub(crate) fn commit(&self) -> Result<()> {
-        self.conn.execute_batch("COMMIT")
+    /// One write transaction, rolled back unless committed: an import that fails or panics part way leaves nothing.
+    pub(crate) fn begin(&self) -> Result<rusqlite::Transaction<'_>> {
+        rusqlite::Transaction::new_unchecked(&self.conn, rusqlite::TransactionBehavior::Deferred)
     }
 }
 

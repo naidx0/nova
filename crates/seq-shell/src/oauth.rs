@@ -6,9 +6,10 @@
 use crate::{e, Api, Events, R};
 use seq_accounts::oauth::{self, Pending, TokenExchange};
 use seq_accounts::{Account, Accounts};
+use sequence_core::sync::Mutex;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 /// How long the browser has to come back.

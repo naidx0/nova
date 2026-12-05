@@ -148,7 +148,7 @@ mod tests {
         }
         let (hub, _) = ApprovalHub::new(Mode::Ask);
         crate::Api {
-            store: std::sync::Arc::new(std::sync::Mutex::new(
+            store: std::sync::Arc::new(sequence_core::sync::Mutex::new(
                 sequence_core::Store::memory_db().unwrap(),
             )),
             trace_db_path: None,

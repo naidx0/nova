@@ -539,7 +539,7 @@ mod tests {
     #[test]
     fn runtime_settings_change_by_patch_and_refuse_what_they_do_not_know() {
         let mut s = Store::memory_db().unwrap();
-        let seen = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+        let seen = std::sync::Arc::new(crate::sync::Mutex::new(vec![]));
         let to = seen.clone();
         s.set_change_hook(move |c| to.lock().unwrap().push(c.clone()));
         assert_eq!(s.runtime_settings().unwrap(), RuntimeSettings::default());

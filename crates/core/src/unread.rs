@@ -450,7 +450,8 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Arc, Mutex};
+    use crate::sync::Mutex;
+    use std::sync::Arc;
 
     fn turn(s: &Store, t: i64, deltas: &[&str]) {
         s.add_text_events(t, &deltas.iter().map(|d| d.to_string()).collect::<Vec<_>>())

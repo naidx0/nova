@@ -73,7 +73,7 @@ fn every_command_is_documented_and_every_documented_command_answers() {
     let mut ours: Vec<String> = COMMANDS.iter().map(|c| c.to_string()).collect();
     ours.sort();
     assert_eq!(doc, ours);
-    let s = std::sync::Mutex::new(Store::memory_db().unwrap());
+    let s = crate::sync::Mutex::new(Store::memory_db().unwrap());
     let p = pc();
     let here = Here {
         name: "Studio",
@@ -171,7 +171,7 @@ fn a_file_is_read_in_bounded_pages() {
 #[test]
 fn threads_and_projects_are_listed_with_status_and_remote() {
     let p = pc();
-    let m = std::sync::Mutex::new(Store::memory_db().unwrap());
+    let m = crate::sync::Mutex::new(Store::memory_db().unwrap());
     let s = || m.lock().unwrap();
     let a = s().create_thread("Fix the build", "claude", None).unwrap();
     let b = s().create_thread("Write the notes", "codex", None).unwrap();
@@ -302,7 +302,7 @@ fn every_row(s: &Store) -> Vec<(String, Vec<String>)> {
 #[test]
 fn a_listing_leaves_the_store_as_it_found_it() {
     let p = pc();
-    let m = std::sync::Mutex::new(Store::memory_db().unwrap());
+    let m = crate::sync::Mutex::new(Store::memory_db().unwrap());
     let fresh = m
         .lock()
         .unwrap()
@@ -438,7 +438,7 @@ fn a_binary_file_is_binary_at_any_offset() {
 #[test]
 fn a_threads_finished_messages_come_in_pages_after_a_uid() {
     let p = pc();
-    let m = std::sync::Mutex::new(Store::memory_db().unwrap());
+    let m = crate::sync::Mutex::new(Store::memory_db().unwrap());
     let s = || m.lock().unwrap();
     let t = s().create_thread("Fix the build", "claude", None).unwrap();
     let uid = s().sync_uid("thread", &t.to_string()).unwrap();
@@ -535,7 +535,7 @@ fn a_threads_finished_messages_come_in_pages_after_a_uid() {
 #[test]
 fn an_imported_threads_lines_are_never_answered() {
     let p = pc();
-    let m = std::sync::Mutex::new(Store::memory_db().unwrap());
+    let m = crate::sync::Mutex::new(Store::memory_db().unwrap());
     let session = crate::history_import::Session {
         key: "claude:past".into(),
         title: "Past session".into(),

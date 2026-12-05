@@ -1298,7 +1298,8 @@ fn codex_app_server_rate_limits_store_as_server_snapshots() {
     }
     // The shared live sink routes the payload to the right ingester.
     let shared = std::sync::Arc::new(std::sync::Mutex::new(Usage::memory(UTC()).unwrap()));
-    (live_sink(shared.clone(), "acc_codex"))(&body);
+    let lent = shared.clone();
+    (live_sink(move |f| f(&lent.lock().unwrap()), "acc_codex"))(&body);
     assert_eq!(
         shared.lock().unwrap().limits(None, i64::MAX).unwrap().len(),
         2

@@ -5,10 +5,11 @@ use rmcp::model::{CallToolRequestParams, ClientConfig};
 use rmcp::{ClientHandler, ServiceExt};
 use seq_mcp::*;
 use sequence_core::settingstools::PERSON_ANSWER;
+use sequence_core::sync::Mutex;
 use sequence_core::threadtools::Scope;
 use sequence_core::Store;
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 #[derive(Clone, Default)]
 struct C;

@@ -3107,7 +3107,8 @@ mod tool_count {
     /// whole working time from the answer on. The poll was charged to the task, and a 100 ms await kept 50 to 100 ms.
     #[tokio::test]
     async fn an_answer_inside_a_poll_leaves_await_its_whole_budget() {
-        use std::sync::{Arc, Mutex};
+        use sequence_core::sync::Mutex;
+        use std::sync::Arc;
         use std::time::{Duration, Instant};
         let (_tx, rx) = tokio::sync::watch::channel(super::TaskResult::new(
             "t1",

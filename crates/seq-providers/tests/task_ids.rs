@@ -3,9 +3,9 @@ use seq_providers::claude::map_line;
 use seq_providers::models::claude_context;
 use seq_providers::AgentEvent;
 use sequence_core::event::PlanStatus;
+use sequence_core::sync::Mutex;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::sync::Mutex;
 
 fn calls(blocks: Vec<(&str, &str, Value)>) -> String {
     let content: Vec<Value> = blocks

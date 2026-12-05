@@ -9,11 +9,12 @@ use crate::{Caller, Harness};
 use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
 use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::{schemars, tool, tool_handler, tool_router, ErrorData as McpError, ServerHandler};
+use sequence_core::sync::Mutex;
 use sequence_core::threadtools::{Post, Scope, Spawned};
 use sequence_core::Store;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 pub use sequence_core::threadtools::{

@@ -4,11 +4,12 @@
 use crate::{Api, Events};
 use sequence_core::approval::{ApprovalHub, Mode};
 use sequence_core::control::ControlItem;
+use sequence_core::sync::Mutex;
 use sequence_core::teammates::{self, Teammate};
 use sequence_core::Store;
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 struct Sink;
 impl Events for Sink {

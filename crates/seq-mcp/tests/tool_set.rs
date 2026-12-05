@@ -229,7 +229,8 @@ async fn seq_serves_the_former_sequence_tools_exactly_once() {
         read_only: false,
         on_its_own: false,
     };
-    let thread = seq_mcp::thread::ThreadServer::new(Arc::new(std::sync::Mutex::new(store)), scope);
+    let thread =
+        seq_mcp::thread::ThreadServer::new(Arc::new(sequence_core::sync::Mutex::new(store)), scope);
     let (a, b) = tokio::io::duplex(1 << 16);
     let server = HarnessServer::new(
         Arc::new(Host(all())),
@@ -294,7 +295,8 @@ async fn a_standalone_thread_server_lists_reads_only_when_the_scope_is_read_only
         read_only: true,
         on_its_own: false,
     };
-    let thread = seq_mcp::thread::ThreadServer::new(Arc::new(std::sync::Mutex::new(store)), scope);
+    let thread =
+        seq_mcp::thread::ThreadServer::new(Arc::new(sequence_core::sync::Mutex::new(store)), scope);
     let (a, b) = tokio::io::duplex(1 << 16);
     tokio::spawn(async move { thread.serve(a).await.unwrap().waiting().await.unwrap() });
     let c = C.serve(b).await.unwrap();
@@ -344,7 +346,8 @@ async fn names_in_thread(caps: Caps, read_only: bool) -> Vec<String> {
         read_only,
         on_its_own: false,
     };
-    let thread = seq_mcp::thread::ThreadServer::new(Arc::new(std::sync::Mutex::new(store)), scope);
+    let thread =
+        seq_mcp::thread::ThreadServer::new(Arc::new(sequence_core::sync::Mutex::new(store)), scope);
     let (a, b) = tokio::io::duplex(1 << 16);
     let server = HarnessServer::new(
         Arc::new(Host(caps)),
@@ -410,8 +413,10 @@ async fn a_read_only_thread_scope_lists_reads_only() {
             read_only: true,
             on_its_own: false,
         };
-        let thread =
-            seq_mcp::thread::ThreadServer::new(Arc::new(std::sync::Mutex::new(store)), scope);
+        let thread = seq_mcp::thread::ThreadServer::new(
+            Arc::new(sequence_core::sync::Mutex::new(store)),
+            scope,
+        );
         let (a, b) = tokio::io::duplex(1 << 16);
         let server = HarnessServer::new(
             Arc::new(Host(all())),

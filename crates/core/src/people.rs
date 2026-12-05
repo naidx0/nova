@@ -303,7 +303,10 @@ impl Store {
                 // the id must be one, and someone already in the project is refused with the invite left open.
                 let me = crate::members::id_ok(&member.member_id)?;
                 self.expire_invites(now())?;
-                self.conn.execute_batch("BEGIN IMMEDIATE")?;
+                let tx = rusqlite::Transaction::new_unchecked(
+                    &self.conn,
+                    rusqlite::TransactionBehavior::Immediate,
+                )?;
                 let run = || -> R<()> {
                     let mine: Option<(String, String, String, String)> = self
                         .conn
@@ -347,13 +350,8 @@ impl Store {
                     }
                     Ok(())
                 };
-                match run() {
-                    Ok(()) => self.conn.execute_batch("COMMIT")?,
-                    Err(e) => {
-                        let _ = self.conn.execute_batch("ROLLBACK");
-                        return Err(e);
-                    }
-                }
+                run()?;
+                tx.commit()?;
                 let _ = self.note_contact(me);
                 Ok(())
             }

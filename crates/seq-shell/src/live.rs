@@ -17,13 +17,14 @@ use sequence_core::approval::{ApprovalHub, Mode};
 use sequence_core::detect::DetectedCli;
 use sequence_core::failover::{note_why, pick_start, Candidate, Why, PREEMPT_AT};
 use sequence_core::store::{MemoryItem, Message, ThreadStatus};
+use sequence_core::sync::Mutex;
 use sequence_core::worktree;
 use sequence_core::Store;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::{broadcast, mpsc, oneshot, watch, Notify};
 
@@ -3064,7 +3065,12 @@ impl Live {
                 Some(&self.data),
             ));
             if let Some(u) = self.usage_db() {
-                spec.limit_sink = Some(LimitSink(seq_usage::live_sink(u, &account_id)));
+                let usage = move |f: &mut dyn FnMut(&seq_usage::Usage)| {
+                    if let Ok(u) = u.lock() {
+                        f(&u)
+                    }
+                };
+                spec.limit_sink = Some(LimitSink(seq_usage::live_sink(usage, &account_id)));
             }
         }
         // The session's own server list (Claude's init `mcp_servers`, an ACP agent's step titles) becomes the
@@ -7205,7 +7211,7 @@ impl Harness for AppHarness {
             }
         };
         // This computer's record of the call, written as it is sent: what the run's receipt counts.
-        let lost = std::sync::Mutex::new(None::<String>);
+        let lost = sequence_core::sync::Mutex::new(None::<String>);
         let sent = |tool: &str| {
             if let Ok(thread) = mapped_run_thread(&self.0.runs, &caller.run_id) {
                 if crate::connectors::keep_dispatch(&self.0.store, thread, &caller.run_id, &c, tool)
@@ -13875,7 +13881,7 @@ first ask"
         let e = setup("lockscope");
         let found = [fake_cli("claude"), fake_cli("codex")];
         let codex = e.accounts.add("codex", "Work", None, false).unwrap();
-        let asked = std::sync::Mutex::new(vec![]);
+        let asked = sequence_core::sync::Mutex::new(vec![]);
         let spent = |id: &str| {
             asked.lock().unwrap().push(id.to_string());
             false

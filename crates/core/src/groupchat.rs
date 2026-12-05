@@ -2045,7 +2045,7 @@ pub async fn group_turn(
     text: &str,
     spec: impl Fn(&Teammate, &str) -> AgentSpec,
 ) -> Result<Vec<Reply>, TurnError> {
-    let lock = std::sync::Mutex::new(());
+    let lock = crate::sync::Mutex::new(());
     group_turn_with(
         |f| {
             let _g = lock.lock().unwrap();
@@ -2341,7 +2341,7 @@ pub async fn handoff_reply_run<W>(
 where
     W: Fn(&dyn Fn(&Store) -> Result<Step, TurnError>) -> Result<Step, TurnError>,
 {
-    let peer = std::sync::Mutex::new(None::<(ChatMember, Teammate)>);
+    let peer = crate::sync::Mutex::new(None::<(ChatMember, Teammate)>);
     let Step::Prompt(prompt) = with(&|s| {
         let h = s
             .handoff_thread(thread_id)?
@@ -2536,8 +2536,8 @@ where
         // A peer's answer to a Pilot that works in its own chat is kept there, never in the room.
         let kept_for = asker.as_ref().filter(|a| a.kept).map(|a| a.thread);
         // The handoff threads where the person wrote to this member since its last line there: its answer goes there too.
-        let steered = std::sync::Mutex::new(Vec::<i64>::new());
-        let first = std::sync::Mutex::new(0i64);
+        let steered = crate::sync::Mutex::new(Vec::<i64>::new());
+        let first = crate::sync::Mutex::new(0i64);
         let Step::Prompt(prompt) = with(&|s| {
             let history = s.transcript(thread_id, HISTORY_LINES)?;
             let project = s.thread(thread_id)?.and_then(|x| x.project);
@@ -2613,8 +2613,8 @@ where
         // A run that started and failed must not end as an empty reply: the tap keeps its terminal event, and a
         // member that ends with nothing to show stores that event under its own author, so the page draws the
         // limit card or the error card back on reload instead of dropping it.
-        let ended = std::sync::Mutex::new(None::<AgentEvent>);
-        let words = std::sync::Mutex::new(Words::default());
+        let ended = crate::sync::Mutex::new(None::<AgentEvent>);
+        let words = crate::sync::Mutex::new(Words::default());
         let tap = |e: &AgentEvent| {
             match e {
                 AgentEvent::Paused { .. } | AgentEvent::Error { .. } => {
@@ -2936,7 +2936,7 @@ where
         else {
             unreachable!()
         };
-        let words = std::sync::Mutex::new(Words::default());
+        let words = crate::sync::Mutex::new(Words::default());
         let body = runner
             .run(t, &prompt, &|e| {
                 if own.is_some() || here.is_some() {
@@ -3178,7 +3178,7 @@ mod tests {
 
     /// A runner that keeps each run in the thread as it goes, under its member id, as the app's does in a coding thread.
     struct Keeps<'a> {
-        store: &'a std::sync::Mutex<Store>,
+        store: &'a crate::sync::Mutex<Store>,
         thread: i64,
         events: Vec<AgentEvent>,
     }
@@ -3245,7 +3245,7 @@ mod tests {
                     .create_thread_as("Fix login", "codex", None, "chat", Some("/tmp/repo"))
                     .unwrap();
                 s.add_thread_person(t, "me", "Bank").unwrap();
-                let s = std::sync::Mutex::new(s);
+                let s = crate::sync::Mutex::new(s);
                 let runner = Keeps {
                     store: &s,
                     thread: t,
@@ -3712,7 +3712,7 @@ Signup form shipped; copy review open."
         let fake = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/fixtures/fake-bins/fake-claude")
             .with_extension(if cfg!(windows) { "cmd" } else { "" });
-        let prompts = std::sync::Mutex::new(Vec::<(String, String)>::new());
+        let prompts = crate::sync::Mutex::new(Vec::<(String, String)>::new());
         let spec = |m: &Teammate, prompt: &str| {
             prompts
                 .lock()
@@ -3837,7 +3837,7 @@ Signup form shipped; copy review open."
             };
             AgentSpec::for_cli("claude", fake.clone(), said)
         };
-        let prompts = std::sync::Mutex::new(Vec::<(String, String)>::new());
+        let prompts = crate::sync::Mutex::new(Vec::<(String, String)>::new());
         let turn = |text: &'static str| {
             let (s, spec, prompts) = (&s, &spec, &prompts);
             async move {

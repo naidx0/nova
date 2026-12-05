@@ -14,12 +14,13 @@
 //! links and junctions before anything is made or removed there. Calls on one repository are serialised in this process.
 use crate::control::{Gate, NewGateRun};
 use crate::process::{hide_console, run_bounded, BoundedOutput};
+use crate::sync::Mutex;
 use crate::writing::Written;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 /// A new worktree's branch starts with this unless Settings, Source control, "Branch prefix" names another; worktrees
@@ -1540,7 +1541,7 @@ fn gh_bin(path: &std::ffi::OsStr) -> Option<PathBuf> {
 /// Where Nova's own gh runs get a github.com token from when the person signed in with the Nova GitHub App
 /// (`seq_shell::github_app::token`, which keeps it in the OS credential store only). `None`: gh uses its own login.
 type AppTokenSource = std::sync::Arc<dyn Fn() -> Option<String> + Send + Sync>;
-static APP_TOKEN: std::sync::RwLock<Option<AppTokenSource>> = std::sync::RwLock::new(None);
+static APP_TOKEN: crate::sync::RwLock<Option<AppTokenSource>> = crate::sync::RwLock::new(None);
 
 /// Sets (or clears) where gh runs for a github.com repository get the Nova GitHub App's token.
 pub fn set_app_token_source(source: Option<AppTokenSource>) {

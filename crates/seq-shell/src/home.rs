@@ -12,12 +12,13 @@ use sequence_core::home::{HomeOverview, Spend};
 use sequence_core::homeapi::{self, Ctx, TicketActivity};
 use sequence_core::sandboxes::{run_setup, Sandbox, SandboxKind, SetupRun};
 use sequence_core::store::ThreadStatus;
+use sequence_core::sync::Mutex;
 use sequence_core::waiting::Answered;
 use sequence_core::Store;
 use serde_json::Value;
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 use std::time::SystemTime;
 

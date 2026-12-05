@@ -12,8 +12,9 @@ use seq_peer::transport::{LinkStatus, PeerAddr, Received, Route, Transport, Tran
 use seq_peer::Sealed;
 use seq_sync::{Config, Engine, Keys, Members, SyncState, CHANNEL};
 use sequence_core::memlayers::{Layer, MemOpts, Place, Who};
+use sequence_core::sync::Mutex;
 use sequence_core::Store;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 fn opts() -> IrohOptions {

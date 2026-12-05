@@ -6,9 +6,10 @@
 use crate::Api;
 use seq_providers::probe::ProbeResult;
 use seq_providers::status::{Book, ProviderStatus};
+use sequence_core::sync::Mutex;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 
 /// The rows by data folder: one app has one set of providers, and test apps never share theirs.
 static BOOKS: LazyLock<Mutex<BTreeMap<PathBuf, Book>>> = LazyLock::new(Mutex::default);

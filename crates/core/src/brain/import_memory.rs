@@ -102,7 +102,7 @@ pub fn import_file(
         }
         _ => String::new(),
     };
-    store.begin()?;
+    let tx = store.begin()?;
     let mut src = old.clone().unwrap_or(Source {
         kind: KIND.into(),
         path: key,
@@ -147,7 +147,7 @@ pub fn import_file(
             report.added(Author::Curated, r);
         }
     }
-    store.commit()
+    tx.commit()
 }
 
 /// A refused file: the reason is counted, and what an earlier import kept from it goes (#902). Its row is left with a
@@ -170,10 +170,10 @@ fn refuse(
     let Some(old) = old.filter(|s| s.size >= 0) else {
         return Ok(());
     };
-    store.begin()?;
+    let tx = store.begin()?;
     report.chunks_removed += store.drop_chunks(old.id)?;
     store.put_source(&Source { size: -1, ..old })?;
-    store.commit()
+    tx.commit()
 }
 
 /// The purge every import ends with (#902): what an earlier import kept from a memory file under `root` that is

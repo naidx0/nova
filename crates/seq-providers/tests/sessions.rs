@@ -1637,7 +1637,8 @@ fn login_is_the_cli_flow_and_carries_no_secret() {
 #[tokio::test]
 async fn codex_rate_limit_rpc_and_notification_write_server_snapshots() {
     use seq_usage::{Source, Usage, WindowKind};
-    use std::sync::{Arc, Mutex};
+    use sequence_core::sync::Mutex;
+    use std::sync::Arc;
     let usage = Arc::new(Mutex::new(Usage::memory(jiff::tz::TimeZone::UTC).unwrap()));
     let now = || {
         std::time::SystemTime::now()
@@ -1666,7 +1667,11 @@ async fn codex_rate_limit_rpc_and_notification_write_server_snapshots() {
 
     let (acct, _d) = account("codex", "CODEX_HOME");
     let mut spec = SessionSpec::new(bin("fake-codex"), acct);
-    spec.limit_sink = Some(LimitSink(seq_usage::live_sink(usage.clone(), "acc_codex")));
+    let shared = usage.clone();
+    spec.limit_sink = Some(LimitSink(seq_usage::live_sink(
+        move |f| f(&shared.lock().unwrap()),
+        "acc_codex",
+    )));
     let mut s = codex::CodexSession::start(spec).await.unwrap();
     assert_eq!(
         pct(WindowKind::FiveHour),
@@ -1855,7 +1860,8 @@ async fn codex_file_changes_become_two_edit_steps_and_a_card_that_names_them() {
 #[tokio::test]
 async fn claude_init_server_list_reaches_the_brought_sink() {
     use sequence_core::connectors::BroughtServer;
-    use std::sync::{Arc, Mutex};
+    use sequence_core::sync::Mutex;
+    use std::sync::Arc;
     let (mut acct, _d) = account("claude", "CLAUDE_CONFIG_DIR");
     acct.env.push((
         "FAKE_CLAUDE_MCP".into(),

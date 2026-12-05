@@ -10,11 +10,12 @@ use seq_peer::id::{Identity, KeyId};
 use seq_peer::mailbox::{self as mb, Drop, Item, Refusal, SignedList};
 use seq_peer::transport::{LinkStatus, Received, Route, Transport, TransportError, Wake};
 use seq_peer::wire::{Frame, SignedEnvelope};
+use sequence_core::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 #[cfg(any(test, feature = "testing"))]
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// The mailbox template's page: its README's first line is Cloudflare's Deploy button, which copies it into the
 /// person's GitHub and deploys it to their own Cloudflare account.

@@ -43,8 +43,8 @@ pub use seq_peer::read::{ReadReply, ReadScope, ReadWant};
 /// Helpers for tests (the app itself never uses them): a key vault in memory, never on disk.
 pub mod testing {
     use seq_peer::id::KeyVault;
+    use sequence_core::sync::Mutex;
     use std::collections::HashMap;
-    use std::sync::Mutex;
 
     #[derive(Default)]
     pub struct MemVault(Mutex<HashMap<String, [u8; 32]>>);

@@ -5,9 +5,10 @@
 //! exactly the lexical one.
 use crate::memlayers::MemEntry;
 use crate::store::{now, Store};
+use crate::sync::Mutex;
 use rusqlite::params;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
 /// What turns texts into vectors. `embed` returns `None` when the model cannot (it is not running): a write then
 /// keeps the entry without a vector and never fails, and a recall ranks by words alone.

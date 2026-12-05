@@ -1,7 +1,8 @@
 //! D5: `relay_http`, the seqd side of the HTTP connector bridge, with a fake bridge (no network).
 use sequence_core::connectors::relay_http;
+use sequence_core::sync::Mutex;
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 #[tokio::test]
 async fn messages_go_to_the_bridge_and_replies_come_back_scrubbed_and_fenced() {

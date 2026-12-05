@@ -213,9 +213,10 @@ mod tests {
     use sequence_core::approval::{ApprovalHub, Mode};
     use sequence_core::members::{Loopback, Role};
     use sequence_core::store::{RemoteTaskOutcome, Store};
+    use sequence_core::sync::Mutex;
     use serde_json::json;
     use std::path::{Path, PathBuf};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     fn api() -> Api {
         let (hub, _asks) = ApprovalHub::new(Mode::Auto);

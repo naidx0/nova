@@ -103,6 +103,7 @@ pub mod slash;
 pub mod sort;
 pub mod steps;
 pub mod store;
+pub mod sync;
 pub mod team;
 pub mod teamfile;
 pub mod teammates;

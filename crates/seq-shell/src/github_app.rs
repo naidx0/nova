@@ -460,7 +460,7 @@ pub fn token(store: &dyn Store, fetch: &dyn Fetch, client_id: &str, now: u64) ->
 mod tests {
     use super::*;
     use seq_vault::MemStore;
-    use std::sync::Mutex;
+    use sequence_core::sync::Mutex;
 
     /// A debug run (a test profile, or debug variables that name no usable one) never reaches github.com: every call
     /// is refused with a clear error before curl runs, so in a test world only a fake GitHub answers. A normal run's

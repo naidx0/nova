@@ -3737,7 +3737,7 @@ mod tests {
     #[test]
     fn port_mapping_is_off_until_the_person_turns_it_on() {
         let net = MemNetwork::new();
-        let seen: std::sync::Arc<std::sync::Mutex<Vec<bool>>> = Default::default();
+        let seen: std::sync::Arc<sequence_core::sync::Mutex<Vec<bool>>> = Default::default();
         let s2 = seen.clone();
         let f: NetFactory = Box::new(move |id, s| {
             s2.lock().unwrap().push(s.port_mapping);
@@ -4937,7 +4937,8 @@ mod tests {
     #[test]
     fn a_chat_message_notifies_the_recipient_and_a_side_thread_for_others_does_not() {
         use crate::peers::machine::PeerNotice;
-        use std::sync::{Arc, Mutex};
+        use sequence_core::sync::Mutex;
+        use std::sync::Arc;
 
         fn notify_of(m: &mut Machine, store: Arc<Mutex<sequence_core::store::Store>>) {
             m.set_notify_sink(Box::new(move |n: PeerNotice| {

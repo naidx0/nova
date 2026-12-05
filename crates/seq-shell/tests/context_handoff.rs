@@ -7,11 +7,12 @@ use sequence_core::approval::{ApprovalHub, Mode};
 use sequence_core::context_handoff::{Plan, Side, State};
 use sequence_core::detect::DetectedCli;
 use sequence_core::store::Message;
+use sequence_core::sync::Mutex;
 use sequence_core::threadstatus::ThreadStatus;
 use sequence_core::Store;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 const KEY: &str = "sk-ant-api03-Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7";
 

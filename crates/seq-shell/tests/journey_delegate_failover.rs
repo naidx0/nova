@@ -14,11 +14,12 @@ use seq_shell::{Api, Emit};
 use sequence_core::approval::{ApprovalHub, Mode};
 use sequence_core::detect::DetectedCli;
 use sequence_core::store::Message;
+use sequence_core::sync::Mutex;
 use sequence_core::threadstatus::ThreadStatus;
 use sequence_core::Store;
 use serde_json::json;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 fn bin(name: &str) -> PathBuf {
@@ -225,6 +226,69 @@ fn messages(api: &Api, thread: i64) -> Vec<Message> {
         .unwrap()
         .messages(thread, 0, 10_000)
         .unwrap()
+}
+
+/// Whether one turn's agent text says `said`: its text rows joined in order. A row another task writes while the turn
+/// streams (a card from the harness) splits the turn's text into rows, so no single row need hold the phrase. Two
+/// turns' text, or the person's words, never make it up.
+fn turn_said(msgs: &[Message], said: &str) -> bool {
+    let mut turns: Vec<(Option<&str>, String)> = vec![];
+    for m in msgs
+        .iter()
+        .filter(|m| m.role == "agent" && m.kind == "text")
+    {
+        match turns
+            .iter_mut()
+            .find(|(run, _)| *run == m.run_id.as_deref())
+        {
+            Some((_, text)) => text.push_str(&m.body),
+            None => turns.push((m.run_id.as_deref(), m.body.clone())),
+        }
+    }
+    turns.iter().any(|(_, text)| text.contains(said))
+}
+
+#[test]
+fn a_turns_phrase_split_by_a_card_is_still_found_and_never_made_of_two_turns() {
+    let row = |role: &str, kind: &str, body: &str, run: &str| Message {
+        id: 0,
+        thread_id: 1,
+        role: role.into(),
+        kind: kind.into(),
+        body: body.into(),
+        created_at: 0,
+        run_id: Some(run.into()),
+    };
+    // As a loaded run stored it: the harness's model card landed between the turn's two text rows.
+    let split = [
+        row("agent", "text", "\n\nwake ", "r1"),
+        row("assistant", "card", "{\"card\":\"question\"}", "r1"),
+        row(
+            "agent",
+            "text",
+            "tool deny\n\n Starting a Codex thread.",
+            "r1",
+        ),
+    ];
+    assert!(turn_said(&split, "wake tool deny"));
+    assert!(
+        !split
+            .iter()
+            .any(|m| m.kind == "text" && m.body.contains("wake tool deny")),
+        "a one-row match misses it"
+    );
+    let two_turns = [
+        row("agent", "text", "wake ", "r1"),
+        row("agent", "text", "tool deny", "r2"),
+    ];
+    assert!(!turn_said(&two_turns, "wake tool deny"));
+    let persons = [
+        row("user", "text", "wake ", "r1"),
+        row("agent", "text", "tool deny", "r1"),
+    ];
+    assert!(!turn_said(&persons, "wake tool deny"));
+    let other = [row("agent", "text", "wake tool allow", "r1")];
+    assert!(!turn_said(&other, "wake tool deny"));
 }
 
 fn working(api: &Api, thread: i64) -> bool {
@@ -1509,9 +1573,7 @@ async fn a_full_access_leads_wake_turn_is_never_asked() {
                     "thread {thread}: a Full access lead's wake turn asked: {:?}",
                     api.approvals_pending().first().map(|q| q.label())
                 );
-                messages(&api, thread)
-                    .iter()
-                    .any(|m| m.kind == "text" && m.body.contains(said))
+                turn_said(&messages(&api, thread), said)
             },
             || seen_by(&api, thread),
         )

@@ -14,12 +14,12 @@
 //! invitations of docs/PEER-CHATS-PLAN.md 0b) or `seq-relay`, behind [`MemberTransport`]; keep the shared profiles in
 //! sync when their owner edits one; carry the member's identity (their peer key) instead of a free-form id.
 use crate::store::{now, Store};
+use crate::sync::Mutex;
 use crate::teammates::Teammate;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::sync::Mutex;
 
 /// What a member may do in a project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -455,7 +455,10 @@ impl Store {
             return Err(MemberError::AlreadyMember(me.into()));
         }
         let at = now();
-        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
         let run = || -> R<()> {
             // The state check again inside the lock: two accepts of one code, one wins.
             let n = self.conn.execute(
@@ -476,13 +479,8 @@ impl Store {
             }
             Ok(())
         };
-        match run() {
-            Ok(()) => self.conn.execute_batch("COMMIT")?,
-            Err(e) => {
-                let _ = self.conn.execute_batch("ROLLBACK");
-                return Err(e);
-            }
-        }
+        run()?;
+        tx.commit()?;
         let member = self.member(&inv.project, me)?.expect("just inserted");
         let shared: Vec<SharedAgent> = self
             .shared_agents(&inv.project)?

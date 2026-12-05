@@ -4,8 +4,9 @@ use seq_providers::{
     claude::ClaudeSession, AccountEnv, AgentEvent, LimitSink, Session, SessionSpec,
 };
 use seq_usage::{LimitVia, Source, Usage, WindowKind};
+use sequence_core::sync::Mutex;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -43,8 +44,9 @@ async fn claude_five_hour_window_comes_from_statusline_then_rate_limit_event() {
         "acc_claude_work",
         Some(&data),
     ));
+    let shared = usage.clone();
     spec.limit_sink = Some(LimitSink(seq_usage::live_sink(
-        usage.clone(),
+        move |f| f(&shared.lock().unwrap()),
         "acc_claude_work",
     )));
     assert!(

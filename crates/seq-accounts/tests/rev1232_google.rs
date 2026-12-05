@@ -6,9 +6,9 @@ use seq_accounts::oauth::mcp::{Failed, Fetch};
 use seq_vault::{connector_load_from, connector_store_in, MemStore};
 use sequence_core::accounts::GOOGLE_TOKEN_VAR;
 use sequence_core::connectors::OAUTH_REFRESH_KEY;
+use sequence_core::sync::Mutex;
 use std::io::{Read, Write};
 use std::net::{TcpStream, UdpSocket};
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const ID: &str = "c-gmail";

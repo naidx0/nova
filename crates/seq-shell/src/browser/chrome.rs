@@ -12,11 +12,12 @@ use super::page::{self, Refs};
 use super::tree::Tree;
 use async_trait::async_trait;
 use seq_mcp::browser::{BrowserDriver, Element, Page, Step, Target};
+use sequence_core::sync::Mutex;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Where Edge or Chrome might be, best first. `os` is "windows", "macos" or "linux"; `env` reads an environment variable.

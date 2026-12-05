@@ -10,8 +10,9 @@ use seq_peer::transport::{LinkStatus, MemHub, Received, Route, Transport, Transp
 use seq_peer::wire::{Presence, PresenceState};
 use seq_peer::{ChatSpec, Consent, HostSession, KeyId, Policy, Sealed};
 use sequence_core::group::{AgentOrigin, ChatMember};
+use sequence_core::sync::Mutex;
 use sequence_core::AgentEvent;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 const T0: i64 = 1_792_600_000_000;
 

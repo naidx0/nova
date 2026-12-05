@@ -837,7 +837,7 @@ mod tests {
     #[test]
     fn an_unknown_workspace_is_not_found_and_each_write_names_its_workspace() {
         let mut s = Store::memory_db().unwrap();
-        let seen = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+        let seen = std::sync::Arc::new(crate::sync::Mutex::new(vec![]));
         let log = seen.clone();
         s.set_change_hook(move |c| log.lock().unwrap().push((c.clone(), c.event())));
         assert_eq!(s.app_settings(Some("ghost")).unwrap_err().code, "not_found");

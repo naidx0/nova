@@ -236,22 +236,15 @@ fn db(e: rusqlite::Error) -> String {
     e.to_string()
 }
 
-/// Run `f` in one write transaction (`BEGIN IMMEDIATE`: another process cannot interleave), committed when it returns Ok.
+/// Run `f` in one write transaction (`BEGIN IMMEDIATE`: another process cannot interleave), committed when it returns Ok
+/// and rolled back otherwise, also when `f` panics.
 fn atomic<T>(store: &Store, f: impl FnOnce() -> R<T>) -> R<T> {
-    store.conn.execute_batch("BEGIN IMMEDIATE").map_err(db)?;
-    match f() {
-        Ok(v) => match store.conn.execute_batch("COMMIT") {
-            Ok(()) => Ok(v),
-            Err(e) => {
-                let _ = store.conn.execute_batch("ROLLBACK");
-                Err(db(e))
-            }
-        },
-        Err(e) => {
-            let _ = store.conn.execute_batch("ROLLBACK");
-            Err(e)
-        }
-    }
+    let tx =
+        rusqlite::Transaction::new_unchecked(&store.conn, rusqlite::TransactionBehavior::Immediate)
+            .map_err(db)?;
+    let v = f()?;
+    tx.commit().map_err(db)?;
+    Ok(v)
 }
 
 /// The top of `thread`'s tree (the lead of the chat), or `None` when the thread does not exist.
@@ -681,6 +674,81 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    /// A panic inside a handoff's write transaction rolls it back as it unwinds: the next write on the same connection
+    /// commits, and another connection to the file reads it. Left open, every later write joins the dead transaction
+    /// and is lost, and the other connection reads none of it.
+    #[test]
+    fn a_panic_inside_a_write_transaction_leaves_the_next_write_committed() {
+        let tmp = Tmp::new("panic");
+        let s = Store::open(tmp.db()).unwrap();
+        let thread = s.create_thread("Lead", "claude", None).unwrap();
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = atomic(&s, || -> R<()> {
+                s.conn
+                    .execute(
+                        "UPDATE threads SET title='half-written' WHERE id=?1",
+                        [thread],
+                    )
+                    .map_err(db)?;
+                panic!("planted: a panic inside the transaction");
+            });
+        }));
+        assert!(panicked.is_err());
+        assert!(s.conn.is_autocommit(), "no transaction is left open");
+        s.set_status(thread, "done").unwrap();
+        let other = Store::open(tmp.db()).unwrap();
+        let after = other.thread(thread).unwrap().unwrap();
+        assert_eq!(
+            (after.title.as_str(), after.status.as_str()),
+            ("Lead", "done")
+        );
+    }
+
+    /// The store's lock and its transaction together: a thread panics inside a write transaction while it holds the
+    /// store, with a second writer already waiting on the lock. The second gets the store and commits; the panicked
+    /// write is gone. With std's lock the second panics on the poisoned lock; with a raw `BEGIN` its write joins the
+    /// transaction left open and is never committed.
+    #[test]
+    fn a_writer_waiting_on_the_store_gets_it_after_a_panic_and_commits() {
+        use std::sync::{Arc, Barrier};
+        let tmp = Tmp::new("panic-wait");
+        let s = Store::open(tmp.db()).unwrap();
+        let thread = s.create_thread("Lead", "claude", None).unwrap();
+        let store = Arc::new(crate::sync::Mutex::new(s));
+        let held = Arc::new(Barrier::new(2));
+        let (st, h) = (store.clone(), held.clone());
+        let panicking = std::thread::spawn(move || {
+            let s = st.lock().unwrap();
+            let _ = atomic(&s, || -> R<()> {
+                s.conn
+                    .execute(
+                        "UPDATE threads SET title='half-written' WHERE id=?1",
+                        [thread],
+                    )
+                    .map_err(db)?;
+                h.wait();
+                // Long enough for the second writer to be blocked on the store before the panic unwinds.
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                panic!("planted: a panic inside the transaction, holding the store");
+            });
+        });
+        held.wait();
+        let waiting = {
+            let st = store.clone();
+            std::thread::spawn(move || st.lock().unwrap().set_status(thread, "done").unwrap())
+        };
+        assert!(panicking.join().is_err());
+        waiting
+            .join()
+            .expect("the waiting writer got the store and committed");
+        let other = Store::open(tmp.db()).unwrap();
+        let after = other.thread(thread).unwrap().unwrap();
+        assert_eq!(
+            (after.title.as_str(), after.status.as_str()),
+            ("Lead", "done")
+        );
     }
 
     /// A lead and two side threads (one tree), and a thread of another chat.

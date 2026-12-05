@@ -8,8 +8,9 @@ use sequence_core::context_handoff::{
 };
 use sequence_core::event::AgentEvent;
 use sequence_core::failover::agent_label;
+use sequence_core::sync::Mutex;
 use sequence_core::Store;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tokio::sync::mpsc;
 
 /// The seat a chat turn of `agent` takes on `thread_id`, and for a thread from before the ledger the agent its last turn
