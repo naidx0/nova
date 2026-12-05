@@ -36,6 +36,9 @@ use std::collections::{HashMap, HashSet};
 pub const API: &str = "https://api.github.com";
 /// The gist file the account's computers meet in.
 pub const GIST_FILE: &str = "sequence-devices.json";
+/// What the file is renamed to in another list set aside ([`Remote::others`]): GitHub keeps no gist with no file, and
+/// the lines stay in its history.
+pub const RETIRED_FILE: &str = "sequence-devices.retired.json";
 /// The gist's description, shown on the person's gist list.
 pub const GIST_DESCRIPTION: &str =
     "Your computers signed in to this account find each other here. Deleting it unlists them.";
@@ -431,8 +434,8 @@ pub fn whoami(api: &dyn GhApi, token: &str) -> Result<GhUser, String> {
 pub struct Remote {
     pub gist: Option<String>,
     pub board: Board,
-    /// The account's other lists (made at once by two computers), whose lines `board` holds too: the next write takes
-    /// the file off them, so their lines are taken in once.
+    /// The account's other lists (made at once by two computers), whose lines `board` holds too: the next write renames
+    /// the file in them to [`RETIRED_FILE`], so their lines are taken in once.
     pub others: Vec<String>,
 }
 
@@ -533,10 +536,12 @@ pub fn store(api: &dyn GhApi, token: &str, remote: &mut Remote) -> Result<bool, 
         Some(id) => {
             let body = json!({ "files": files });
             let _: Value = ok_json(api.call("PATCH", &format!("/gists/{id}"), token, Some(&body)))?;
-            let off = json!({ "files": { GIST_FILE: Value::Null } });
-            for other in remote.others.drain(..) {
-                let _ = api.call("PATCH", &format!("/gists/{other}"), token, Some(&off));
-            }
+            // One GitHub does not set aside is set aside on the next write.
+            let off = json!({ "files": { GIST_FILE: { "filename": RETIRED_FILE } } });
+            (remote.others).retain(|other| {
+                let r = api.call("PATCH", &format!("/gists/{other}"), token, Some(&off));
+                !matches!(r, Ok((200, _)))
+            });
         }
         None => {
             let body = json!({ "description": GIST_DESCRIPTION, "public": false, "files": files });
@@ -2457,7 +2462,7 @@ mod tests {
             gh.gists.lock().unwrap().iter().any(|g| g.id == "g2"),
             "the other gist is not deleted"
         );
-        let kept = gh.gists_of_file("octo", "sequence-devices.retired.json");
+        let kept = gh.gists_of_file("octo", RETIRED_FILE);
         assert_eq!(kept.len(), 1, "its file is kept under another name");
         assert!(kept[0].1.contains(&removal.key));
         // Its remover takes the line off the list: the other gist does not bring it back.
