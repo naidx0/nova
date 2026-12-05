@@ -306,6 +306,30 @@ mod tests {
         );
     }
 
+    /// A watch that asked whether it is still served, and was answered before, is let go only when its answer is as late
+    /// as a question's time out ([`super::PING_MS`]), not after a link-back probe's few seconds.
+    #[test]
+    fn an_unanswered_ping_is_let_go_only_after_a_questions_time_out() {
+        let w = step(&asked(0), Event::Answered { at: 0 }).0;
+        let k = w.keep.expect("an answered watch keeps alive");
+        let (w, fx) = step(&w, Event::Probe { at: k });
+        assert_eq!(fx, [Effect::Ping(7)]);
+        let w = step(&w, Event::Heard { at: k + 10 }).0;
+        let k = w.keep.expect("heard, it keeps alive again");
+        let (w, fx) = step(&w, Event::Probe { at: k });
+        assert_eq!(fx, [Effect::Ping(7)]);
+        let (still, fx) = step(&w, Event::Probe { at: k + PROBE_MS });
+        assert!(fx.is_empty(), "let go {PROBE_MS} ms after it asked: {fx:?}");
+        assert_eq!(still.watch, Some(7));
+        let (_, fx) = step(
+            &w,
+            Event::Probe {
+                at: k + super::super::PING_MS,
+            },
+        );
+        assert_eq!(fx, [Effect::Unwatch(7), Effect::Lost]);
+    }
+
     /// What a watch's view says is trusted only while that watch is current and heard from since its link came back:
     /// not once it ended or was refused, nor from the link coming back till it is heard from again.
     #[test]
