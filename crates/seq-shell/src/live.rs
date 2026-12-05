@@ -4065,7 +4065,8 @@ impl Live {
         let live = self.clone();
         let taps = self.taps.clone();
         let heal = crate::supervise::HealOnPanic(self.clone());
-        crate::rt::spawn(async move {
+        let named = crate::supervise::unit(&run_id, thread_id, &agent);
+        crate::rt::spawn(sequence_core::crash::within(named, async move {
             let _heal = heal;
             let result = pump_events_hiding_for_run(
                 run_id,
@@ -4087,7 +4088,7 @@ impl Live {
                 failed(error.clone());
             }
             result
-        })
+        }))
     }
 
     /// How the proof store hides this computer's folders in a step's kept output: the same scrubber peer chats use, with

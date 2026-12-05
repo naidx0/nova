@@ -2,24 +2,7 @@ use nova_data::sequence_core::crash;
 use std::time::{Duration, SystemTime};
 
 pub fn install() {
-    let prev = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |p| {
-        let thread = std::thread::current();
-        let msg = match p.payload().downcast_ref::<&str>() {
-            Some(s) => (*s).to_string(),
-            None => p.payload().downcast_ref::<String>().cloned().unwrap_or_default(),
-        };
-        let at = p.location().map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column())).unwrap_or_default();
-        let info = format!(
-            "thread: {}\nmessage: {msg}\nlocation: {at}\nbacktrace:\n{}",
-            thread.name().unwrap_or("<unnamed>"),
-            std::backtrace::Backtrace::force_capture()
-        );
-        if let Some(dir) = crash::dir() {
-            crash::append(&dir, &format!("version: {}\n{info}", env!("CARGO_PKG_VERSION")));
-        }
-        prev(p);
-    }));
+    crash::install(env!("CARGO_PKG_VERSION"));
 }
 
 /// Tells the person where the last crash went when it was within a day.

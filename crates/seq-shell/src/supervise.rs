@@ -1,7 +1,7 @@
 //! The boundary around one run's task. A panic in it ends that run: one line in its thread
-//! ([`sequence_core::crash::RUN_STOPPED`]), the thread failed and settled, its Stop handle and end callback released, a
-//! record in the crash file. The app and the other runs go on (the app's release build unwinds for this,
-//! native/Cargo.toml).
+//! ([`sequence_core::crash::RUN_STOPPED`]), the thread failed and settled, its Stop handle and end callback released.
+//! The panic's one record in the crash file names the run ([`unit`]). The app and the other runs go on (the app's
+//! release build unwinds for this, native/Cargo.toml).
 use crate::turn::Emit;
 use seq_providers::failover::Outcome;
 use sequence_core::crash::RUN_STOPPED;
@@ -53,9 +53,15 @@ pub(crate) struct RunScope {
     pub(crate) end: End,
 }
 
+/// How a run is named in the crash record of a panic inside it.
+pub(crate) fn unit(run_id: &str, thread_id: i64, agent: &str) -> String {
+    format!("run {run_id} on thread {thread_id} ({agent})")
+}
+
 /// Runs `run` as its own task. A panic in it ends the run as a crash; a run aborted on purpose ends as it always did.
 pub(crate) fn run(scope: RunScope, run: impl Future<Output = ()> + Send + 'static) {
-    let job = crate::rt::spawn(run);
+    let named = unit(&scope.run_id, scope.thread_id, &scope.agent);
+    let job = crate::rt::spawn(sequence_core::crash::within(named, run));
     crate::rt::spawn(async move {
         if matches!(job.await, Err(error) if error.is_panic()) {
             crashed(scope).await;
@@ -67,13 +73,6 @@ async fn crashed(scope: RunScope) {
     scope.store.clear_poison();
     if let Some(live) = &scope.live {
         live.heal();
-    }
-    if let Some(dir) = sequence_core::crash::dir() {
-        let line = format!(
-            "stopped: run {} on thread {} ({})",
-            scope.run_id, scope.thread_id, scope.agent
-        );
-        sequence_core::crash::append(&dir, &line);
     }
     // The window's sink may be what panicked: it is told, but a sink that panics again is not called after that, and
     // the lock it held is opened again for the records below.
@@ -118,7 +117,8 @@ mod tests {
 
     const WAIT: Duration = Duration::from_secs(30);
 
-    /// One crash folder for this test process (the variable is process-wide); each test finds its own run in it.
+    /// One crash folder for this test process, with the app's panic hook writing to it (both are process-wide); each test
+    /// finds its own run in it.
     fn crash_dir() -> std::path::PathBuf {
         static DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
         DIR.get_or_init(|| {
@@ -126,6 +126,7 @@ mod tests {
                 std::env::temp_dir().join(format!("seq-supervise-crash-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&d);
             std::env::set_var("NOVA_CRASH_DIR", &d);
+            sequence_core::crash::install("test");
             d
         })
         .clone()
@@ -293,7 +294,16 @@ mod tests {
             );
         }
         let log = std::fs::read_to_string(crash.join("crash.log")).unwrap();
-        assert!(log.contains(&format!("stopped: run {run_id} on thread {crashing}")));
+        let named = format!("unit: {}\n", unit(&run_id, crashing, agent));
+        let records: Vec<&str> = log.split("---\n").filter(|r| r.contains(&run_id)).collect();
+        if hold_store && agent == "claude" {
+            // The turn's own task may trip on the lock the pump poisoned: a second panic, a second record.
+            assert!(!records.is_empty(), "{log}");
+        } else {
+            assert_eq!(records.len(), 1, "one panic, one record: {log}");
+        }
+        assert!(records[0].contains(&named) && records[0].contains("message: planted"));
+        assert!(records[0].contains("backtrace:"));
 
         let done: Arc<Mutex<Option<String>>> = Arc::default();
         let d = done.clone();
