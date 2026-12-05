@@ -674,6 +674,60 @@ fn a_lost_hello_is_asked_for_again_and_the_notes_arrive() {
     assert_eq!(asks(&w), asked, "both rounds are open: nothing more to ask");
 }
 
+/// A batch or its receipt lost while the connection stays up left the round waiting on it for good: the sender's window
+/// never moved and nothing asked again, so the notes never arrived and the sync never settled. A round with something in
+/// flight and no receipt for `ask_ms` is asked again, and the notes arrive once, with nothing applied twice.
+#[test]
+fn a_lost_batch_or_receipt_is_asked_for_again_and_the_notes_arrive() {
+    for lost_receipt in [false, true] {
+        let w = Wire::default();
+        let cfg = Config {
+            ask_ms: 30,
+            ..small()
+        };
+        let mut d = devs(&w, 2, cfg);
+        notes(&mut d[0], 3, "laptop");
+        let (laptop, studio) = (d[0].key(), d[1].key());
+        w.link(laptop, studio);
+        let batch = |w: &Wire| {
+            w.frames()
+                .iter()
+                .any(|(a, _, f)| *a == laptop && matches!(f, Frame::Ops { .. }))
+        };
+        for _ in 0..50 {
+            d[0].pump();
+            if batch(&w) {
+                break;
+            }
+            d[1].pump();
+        }
+        assert!(batch(&w), "control: the batch went");
+        if lost_receipt {
+            d[1].pump();
+            w.lose(studio, laptop);
+            assert_eq!(d[1].texts().len(), 3, "control: the batch arrived");
+        } else {
+            w.lose(laptop, studio);
+        }
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !(d[1].texts().len() == 3 && d.iter().all(|x| x.eng.settled()))
+            && std::time::Instant::now() < until
+        {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            d[0].pump();
+            d[1].pump();
+        }
+        let s = d[1].eng.stats();
+        assert_eq!(d[1].texts().len(), 3, "lost receipt {lost_receipt}: {s:?}");
+        assert!(
+            d.iter().all(|x| x.eng.settled()),
+            "lost receipt {lost_receipt}: {:?} / {s:?}",
+            d[0].eng.stats()
+        );
+        assert_eq!(s.ops_applied, 3, "nothing applied twice: {s:?}");
+    }
+}
+
 fn round_of(w: &Wire, from: KeyId, to: KeyId) -> u64 {
     w.frames()
         .into_iter()
