@@ -1757,22 +1757,6 @@ mod tests {
         assert_eq!(hub.request("seated", "Bash", ls()).await, Decision::Allow);
     }
 
-    /// Codex audit of #241: the person's own paired computer is the person, so its run gets computer use for that run
-    /// with no card, as the person's own run on this computer does. Control: a friend's run is refused it.
-    #[tokio::test]
-    async fn a_paired_computers_run_gets_computer_use_with_no_card() {
-        let (hub, mut asks) = ApprovalHub::new(Mode::Ask);
-        hub.set_run_device("dev", Mode::Ask, 60_000, Some("Studio"));
-        assert_eq!(hub.request_tools("dev", "computer").await, Decision::Allow);
-        assert!(hub.run_tool_on("dev", "computer"));
-        assert!(asks.try_recv().is_err(), "nobody was asked");
-        hub.set_run_peer("friend", Mode::Ask);
-        assert_eq!(
-            hub.request_tools("friend", "computer").await,
-            Decision::Deny
-        );
-    }
-
     /// The person's own paired computer is the person (full auto), so its run gets computer use on this computer with no
     /// card: the tool switched on, and each call allowed. Control: a friend's run is refused both, never asked.
     #[tokio::test]
