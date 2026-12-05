@@ -43,6 +43,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       native: ${{ steps.reach.outputs.native }}
+      native-tests: ${{ steps.reach.outputs.native-tests }}
       desktop: ${{ steps.reach.outputs.desktop }}
       desktop-tests: ${{ steps.reach.outputs.desktop-tests }}
       windows-root: ${{ steps.reach.outputs.windows-root }}

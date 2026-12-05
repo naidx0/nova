@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { TARGETS, crateClosure, inputs, literals, macTestModules, osOnly, osTests, touching, verdict } from "./ci-changes.mjs";
+import { TARGETS, crateClosure, inputs, literals, macTestModules, nativeTests, osOnly, osTests, touching, verdict } from "./ci-changes.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = path.join(ROOT, "scripts", "ci-changes.mjs");
@@ -137,8 +137,8 @@ test("the command: a docs-only change skips both jobs, a change to a linked crat
       assert.equal(p.status, 0, p.stderr);
       const text = fs.readFileSync(out, "utf8");
       // One line per answer, in TARGETS' order; the planted repository has no site, fidelity or formal folder. Contract
-      // change: the desktop answer is followed by the filter its test step runs (osTests).
-      const m = /^native=(true|false)\ndesktop=(true|false)\ndesktop-tests=([^\n]+)\nwindows-root=(true|false)\nsite=(true|false)\nfidelity=(true|false)\nformal=(true|false)\n$/.exec(text);
+      // change: the native and desktop answers are each followed by the filter their macOS test step runs.
+      const m = /^native=(true|false)\nnative-tests=[^\n]+\ndesktop=(true|false)\ndesktop-tests=([^\n]+)\nwindows-root=(true|false)\nsite=(true|false)\nfidelity=(true|false)\nformal=(true|false)\n$/.exec(text);
       assert.ok(m, `one line for each answer: ${text}`);
       for (const line of text.trim().split("\n")) assert.ok(p.stdout.includes(`${line} (`), "the log says the same, and why");
       return { native: m[1] === "true", desktop: m[2] === "true", tests: m[3], log: p.stdout };
@@ -156,8 +156,8 @@ test("the command: a docs-only change skips both jobs, a change to a linked crat
     assert.match(hit.log, /native=true \(1 of 1 changed files reach it: crates\/b\/Cargo\.toml\)/);
     assert.deepEqual(answers(["reach", linked, linked]), [false, false], "nothing changed");
     // Doubt: no pull request to compare, a base git does not have, a manifest cargo cannot read.
-    assert.match(say(["reach"]).log, /^native=true \(not a pull request: the job runs\)\ndesktop=true \(not a pull request/);
-    assert.match(say(["reach", "0".repeat(40), linked]).log, /^native=true \(could not tell .*\ndesktop=true \(could not tell/);
+    assert.match(say(["reach"]).log, /^native=true \(not a pull request: the job runs\)\nnative-tests=all\(\) \(every test\)\ndesktop=true \(not a pull request/);
+    assert.match(say(["reach", "0".repeat(40), linked]).log, /^native=true \(could not tell .*\nnative-tests=all\(\) \(every test\)\ndesktop=true \(could not tell/);
     assert.equal(say(["reach"]).tests, "all()", "not a pull request (a push to main): every macOS test");
     assert.equal(say(["reach", "0".repeat(40), linked]).tests, "all()", "doubt: every macOS test");
     assert.equal(hit.tests, "package(=b) | rdeps(=b)", "a pull request: the changed crate and every crate above it");
@@ -230,6 +230,15 @@ test("the macOS tests a pull request runs: the crates its macOS-only changes are
   assert.equal(t(["crates/b/src/lib.rs"]), "package(=b) | rdeps(=b)");
   assert.equal(t(["crates/shell/src/browser/tab.rs", "crates/b/src/lib.rs", "crates/b/Cargo.toml"]), "package(=b) | rdeps(=b) | package(=seq-shell) | rdeps(=seq-shell)");
   for (const f of [".github/workflows/ci.yml", "Cargo.lock", ".config/nextest.toml", "scripts/used.mjs"]) assert.equal(t(["crates/b/src/lib.rs", f]), "all()", `${f} is in no crate: every test`);
+  assert.equal(t([]), "all()", "nothing to go on: every test");
+});
+
+test("this repository: the native tests a pull request runs on macOS, the local selection when the change is all in native/, every test otherwise", () => {
+  const t = (files) => nativeTests(ROOT, files);
+  const kit = t(["native/kit/src/lib.rs"]);
+  assert.notEqual(kit, "all()", "a kit change selects");
+  assert.match(kit, /package\(nova-kit\)/, "the kit's own tests run");
+  for (const f of ["crates/core/src/approval.rs", ".github/workflows/ci.yml", "native/Cargo.lock", "native/Cargo.toml"]) assert.equal(t(["native/kit/src/lib.rs", f]), "all()", `${f}: every native test`);
   assert.equal(t([]), "all()", "nothing to go on: every test");
 });
 

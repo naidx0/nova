@@ -279,6 +279,10 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   const macTest = job("rust-macos").steps.find((st) => /\$TESTS/.test(st.run ?? ""));
   assert.equal(macTest.env.TESTS, "${{ needs.changes.outputs.desktop-tests || 'all()' }}", "the filter comes from the changes job, every test without one");
   assert.equal(job("changes").outputs["desktop-tests"], "${{ steps.reach.outputs.desktop-tests }}", "the changes job passes it on");
+  // And the native tests on macOS: a change all in native/ runs the local selection's tests (ci-changes.mjs nativeTests).
+  const nativeTest = job("macos").steps.find((st) => /native\/Cargo\.toml --workspace --no-fail-fast/.test(st.run ?? ""));
+  assert.match(nativeTest.run, /-E "\$TESTS"/, "the native test step takes the filter");
+  assert.equal(nativeTest.env?.TESTS, "${{ needs.changes.outputs.native-tests || 'all()' }}", "from the changes job, every test without one");
   assert.ok(run("rust-macos").includes(run("lint").match(/cargo clippy [^\n]*/)[0]), "the lint job's clippy, on macOS");
   // And on Windows, as the PC's local gate did: the root tests built and the lint here, and the tests (every one but the
   // macOS ones) in windows-tests.yml, which shows their reds without blocking until they are fixed.
@@ -451,7 +455,7 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   }
   assert.match(runner("changes"), /ubuntu/);
   // Contract change: an output per answer, and the macOS root job's test filter beside its answer.
-  const outputs = [...Object.keys(TARGETS), "desktop-tests"];
+  const outputs = [...Object.keys(TARGETS), "desktop-tests", "native-tests"];
   assert.deepEqual(job("changes").outputs, Object.fromEntries(outputs.map((t) => [t, `\${{ steps.reach.outputs.${t} }}`])));
   assert.deepEqual(Object.keys(job("changes").outputs).sort(), outputs.sort(), "an output per answer");
   const diff = job("changes").steps.find((s) => s.id === "reach");
@@ -460,6 +464,12 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.equal(job("changes").steps.find((s) => /actions\/checkout@/.test(s.uses ?? "")).with["fetch-depth"], 2, "the merge commit and its parents");
   const verdict = job("checks").steps.find((s) => s.run);
   assert.equal(verdict.run.trim(), "node scripts/ci-changes.mjs verdict");
+  // The verdict's sparse checkout holds ci-changes.mjs and every script it imports, read from its source: a missing one
+  // fails the import and turns `checks` red on every pull request.
+  const imports = [...fs.readFileSync(path.join(ROOT, "scripts/ci-changes.mjs"), "utf8").matchAll(/^import .* from "\.\/([\w.-]+)";$/gm)].map((m) => `scripts/${m[1]}`);
+  assert.ok(imports.length > 0, "control: ci-changes.mjs's own imports are read");
+  const sparse = String(job("checks").steps.find((s) => /actions\/checkout@/.test(s.uses ?? "")).with["sparse-checkout"]).split(/\s+/).filter(Boolean);
+  for (const f of ["scripts/ci-changes.mjs", ...imports]) assert.ok(sparse.includes(f), `the checks job checks out ${f}`);
   assert.equal(verdict.env.NEEDS, "${{ toJSON(needs) }}");
   const requiredAnswer = Object.fromEntries(Object.entries(answer).filter(([j]) => required.includes(j)));
   assert.deepEqual(Object.fromEntries(verdict.env.SKIPPABLE.split(" ").map((s) => s.split(":"))), requiredAnswer, "the verdict may take a skip for exactly these jobs, each on its own answer");

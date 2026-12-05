@@ -65,6 +65,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       native: ${{ steps.reach.outputs.native }}
+      native-tests: ${{ steps.reach.outputs.native-tests }}
       desktop: ${{ steps.reach.outputs.desktop }}
       desktop-tests: ${{ steps.reach.outputs.desktop-tests }}
       windows-root: ${{ steps.reach.outputs.windows-root }}
@@ -422,9 +423,13 @@ jobs:
         run: |
           defaults write com.apple.universalaccess reduceMotion -bool false
           test "$(defaults read com.apple.universalaccess reduceMotion)" = 0
-      # A process per test (native/.config/nextest.toml): the motion tests read one clock.
+      # A process per test (native/.config/nextest.toml): the motion tests read one clock. A pull request whose change is all
+      # in native/ runs the tests the local touched run would (scripts/touched.mjs nativeFilter, through ci-changes.mjs);
+      # main, and any other change, runs every one.
       - name: tests (no GPU)
-        run: cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-fail-fast
+        env:
+          TESTS: ${{ needs.changes.outputs.native-tests || 'all()' }}
+        run: cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-fail-fast -E "$TESTS"
       # Only main saves, and only a target whose build finished: every pull request restores main's. The repository's
       # caches are capped at 10 GB, and a gigabyte per pull request evicted main's own. caches.yml then deletes main's
       # older entry of the family.
@@ -570,7 +575,9 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          sparse-checkout: scripts/ci-changes.mjs
+          sparse-checkout: |
+            scripts/ci-changes.mjs
+            scripts/touched.mjs
           sparse-checkout-cone-mode: false
       - name: Every job passed
         env:
