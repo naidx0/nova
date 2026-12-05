@@ -344,3 +344,24 @@ fn the_kit_builds_its_tests_optimised() {
         "the check reads the kit's own table"
     );
 }
+
+/// Gate speed (Dec 5 2026): seq-guards' tree scans are our own code doing the work of their tests; three of them took
+/// 45 s together at level 0 and 6 s at level 1 on Linux CI. A planted control: the crate's table gone reads level 0.
+#[test]
+fn the_guards_build_their_tests_optimised() {
+    let root = read("Cargo.toml");
+    assert_ne!(
+        dev_opt_level(&root, "seq-guards"),
+        "0",
+        "RULE guards-dev-opt: Cargo.toml keeps [profile.dev.package.seq-guards] opt-level = 1 (gate speed)"
+    );
+    let planted = root.replace(
+        "[profile.dev.package.seq-guards]",
+        "[profile.dev.package.seq-guards-gone]",
+    );
+    assert_eq!(
+        dev_opt_level(&planted, "seq-guards"),
+        "0",
+        "the check reads the guards' own table"
+    );
+}
