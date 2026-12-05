@@ -2161,30 +2161,73 @@ mod tests {
         assert!(keys.contains(&w.m[0].key().to_hex()) && keys.contains(&w.m[1].key().to_hex()));
     }
 
+    /// GitHub behind on its list of gists: the next `n` lists it hands back are empty.
+    struct Lags<'a>(&'a FakeGitHub, std::cell::Cell<usize>);
+
+    impl GhApi for Lags<'_> {
+        fn call(
+            &self,
+            m: &str,
+            p: &str,
+            t: &str,
+            b: Option<&Value>,
+        ) -> Result<(u16, String), String> {
+            let n = self.1.get();
+            if m == "GET" && p.starts_with("/gists?") && n > 0 {
+                self.1.set(n - 1);
+                return Ok((200, "[]".into()));
+            }
+            self.0.call(m, p, t, b)
+        }
+    }
+
+    /// Two computers make the account's list at once while GitHub's list of gists has caught up with neither new gist:
+    /// each keeps its own. From the next read on both read one list holding the lines of both, and they end on one
+    /// gist, linked.
+    #[test]
+    fn two_lists_kept_while_github_lags_come_to_one_with_every_line() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_home", "octo"), ("tok_laptop", "octo")]);
+        let mut w = World::new(
+            &net,
+            &[
+                ("Home PC", Some("tok_home")),
+                ("Rae's laptop", Some("tok_laptop")),
+            ],
+        );
+        let toks = ["tok_home", "tok_laptop"];
+        let lags = Lags(&gh, std::cell::Cell::new(4));
+        let mut read: Vec<Remote> = toks.iter().map(|t| fetch(&lags, t).unwrap()).collect();
+        for (i, t) in toks.iter().enumerate() {
+            assert!(w.l[i].step(&mut w.m[i], &mut read[i].board, w.now).unwrap());
+            assert!(store(&lags, t, &mut read[i]).unwrap(), "each keeps its own");
+        }
+        assert_eq!(gh.gists_of("octo").len(), 2);
+        let keys = |b: &Board| b.devices.iter().map(|e| e.key.clone()).collect::<Vec<_>>();
+        let mine = [w.m[0].key().to_hex(), w.m[1].key().to_hex()];
+        let on: Vec<Remote> = toks.iter().map(|t| fetch(&gh, t).unwrap()).collect();
+        assert!(on[0].gist.is_some() && on[0].gist == on[1].gist, "one list");
+        for r in &on {
+            assert!(
+                mine.iter().all(|k| keys(&r.board).contains(k)),
+                "both lines"
+            );
+        }
+        assert!(w.until(&gh, &[], 200, |w| w.both(0, 1)), "they link");
+        assert_eq!(gh.gists_of("octo").len(), 1, "one gist holds the list");
+        let board = gh.board_of("octo");
+        assert!(mine.iter().all(|k| keys(&board).contains(k)));
+    }
+
     /// A computer whose list read missed the one another computer made (GitHub's list lags a new gist) makes a second;
     /// the round that finds it lost reads the account's list again at once, and its line goes there, not a round later.
     #[test]
     fn a_computer_whose_list_lost_reads_the_account_s_list_again_at_once() {
-        struct Lags<'a>(&'a FakeGitHub, std::cell::Cell<bool>);
-        impl GhApi for Lags<'_> {
-            fn call(
-                &self,
-                m: &str,
-                p: &str,
-                t: &str,
-                b: Option<&Value>,
-            ) -> Result<(u16, String), String> {
-                if m == "GET" && p.starts_with("/gists?") && self.1.replace(false) {
-                    return Ok((200, "[]".into()));
-                }
-                self.0.call(m, p, t, b)
-            }
-        }
         let net = MemNetwork::new();
         let gh = FakeGitHub::new(&[("tok_home", "octo"), ("tok_laptop", "octo")]);
         let mut m = [machine(&net, "Home PC"), machine(&net, "Rae's laptop")];
         let mut loops = [Looper::default(), Looper::default()];
-        let lags = Lags(&gh, std::cell::Cell::new(true));
+        let lags = Lags(&gh, std::cell::Cell::new(1));
         let apis: [&dyn GhApi; 2] = [&gh, &lags];
         let mut now = T0;
         for (i, tok) in ["tok_home", "tok_laptop"].into_iter().enumerate() {
