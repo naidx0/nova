@@ -26,9 +26,39 @@ fn a_hung_status_command_is_killed_and_reaped() {
         .unwrap()
         .trim()
         .to_string();
-    // Killed but never waited for, a child stays in /proc as a zombie until its parent ends.
+    // Killed but never waited for, a child stays a zombie until its parent ends, and `kill -0` still finds it. On macOS
+    // there is no /proc, so this asks the process table itself, on every unix.
+    // Control: a child that has exited and that nobody waited for is a zombie (`ps` says Z), and `alive` finds it.
+    let mut control = std::process::Command::new("true").spawn().unwrap();
+    let planted = control.id().to_string();
+    let zombie = (0..200).any(|_| {
+        let stat = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", &planted])
+            .output()
+            .unwrap();
+        let z = String::from_utf8_lossy(&stat.stdout)
+            .trim()
+            .starts_with('Z');
+        if !z {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        z
+    });
+    assert!(zombie, "control: the exited child became a zombie");
+    assert!(alive(&planted), "control: a zombie is found");
+    control.wait().unwrap();
     assert!(
-        !std::path::Path::new(&format!("/proc/{pid}")).exists(),
+        !alive(&pid),
         "the timed-out status command was left as a zombie"
     );
+}
+
+/// Whether `pid` is still in the process table, a zombie included.
+fn alive(pid: &str) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", pid])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap()
+        .success()
 }
