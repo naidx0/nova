@@ -205,21 +205,46 @@ fn quoted(v: &str) -> Result<String, String> {
 /// The environment variable that points the GitHub calls at another API (a fake GitHub on this machine for a test).
 pub const API_VAR: &str = "SEQUENCE_GITHUB_API";
 
-/// Where the GitHub calls go: [`API`], or `over` ([`API_VAR`]). A debug run (`profile`: one the GitHub site refuses,
-/// [`gh_base`]) reaches only this machine, so it never reads or writes a real gist.
+/// Where the GitHub calls go, and so where the person's token goes. A run that reaches GitHub (`profile` false: the
+/// normal and release one) always uses [`API`] and ignores `over` ([`API_VAR`]), so no variable can send the token to
+/// another host. A debug run (`profile`: one the GitHub site refuses, [`gh_base`]) reaches only this machine: `over`
+/// must be an http(s) address whose host is loopback, and with none it is refused, so it never reads or writes a real
+/// gist.
 pub fn api_base_in(profile: bool, over: Option<&str>) -> Result<String, String> {
-    let base = over.map(str::trim).filter(|b| !b.is_empty()).unwrap_or(API);
-    let base = base.trim_end_matches('/');
-    let host = (base.split_once("://"))
-        .map(|(_, rest)| rest.split(['/', ':']).next().unwrap_or_default())
-        .unwrap_or_default();
-    if !(base.starts_with("https://") || base.starts_with("http://")) {
-        return Err("not a GitHub API address".into());
+    const NEVER: &str = "A test profile never reaches GitHub.";
+    if !profile {
+        return Ok(API.to_string());
     }
-    if profile && !(host == "localhost" || host.starts_with("127.")) {
-        return Err("A test profile never reaches GitHub.".into());
+    let base = over.map(str::trim).filter(|b| !b.is_empty()).ok_or(NEVER)?;
+    let base = base.trim_end_matches('/');
+    let rest = (base.strip_prefix("http://"))
+        .or_else(|| base.strip_prefix("https://"))
+        .ok_or("not a GitHub API address")?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if !on_this_machine(authority) {
+        return Err(NEVER.into());
     }
     Ok(base.to_string())
+}
+
+/// `authority` (host and optional port, no user part) names this machine: `localhost` or a loopback IP.
+fn on_this_machine(authority: &str) -> bool {
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(v6) => match v6.split_once(']') {
+            Some((h, after)) => (h, after.strip_prefix(':')),
+            None => return false,
+        },
+        None => match authority.split_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (authority, None),
+        },
+    };
+    let port_ok = port.is_none_or(|p| p.parse::<u16>().is_ok());
+    let host_ok = host == "localhost"
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    port_ok && host_ok
 }
 
 /// Where the gist calls go for a run whose GitHub site is `site`: a run the sign-in may not take to github.com reaches
@@ -4132,12 +4157,56 @@ mod tests {
             "a test profile with the real API"
         );
         assert!(api_base_in(true, Some("https://api.github.com.evil.example")).is_err());
-        assert!(api_base_in(false, Some("file:///etc")).is_err());
+        // A normal profile ignores the override whatever it says (only_a_debug_profile_reads_the_api_override...), so
+        // a bad one resolves to the real API instead of failing: the token can never be sent where it names.
+        assert_eq!(api_base_in(false, Some("file:///etc")).as_deref(), Ok(API));
         let at = config_at("http://127.0.0.1:9123", "GET", "/user", "ghu_abc", None).unwrap();
         assert!(
             at.contains("url = \"http://127.0.0.1:9123/user\"\n"),
             "{at}"
         );
+    }
+
+    /// The person's GitHub token goes only to the real API, or in a debug profile only to this machine. A normal
+    /// profile ignores SEQUENCE_GITHUB_API whatever it names; a debug profile refuses any host that is not loopback,
+    /// however the address dresses one up (a user part, a look-alike name, a bad port).
+    #[test]
+    fn only_a_debug_profile_reads_the_api_override_and_only_for_this_machine() {
+        for over in [
+            "https://example.com",
+            "http://127.0.0.1:9123",
+            "file:///etc",
+            "nonsense",
+            "",
+        ] {
+            assert_eq!(api_base_in(false, Some(over)).as_deref(), Ok(API), "{over}");
+        }
+        let normal = crate::github_app::Site::on(&seq_vault::Backend::Os);
+        assert_eq!(
+            gh_base(&normal, Some("https://example.com")).as_deref(),
+            Ok(API)
+        );
+        for far in [
+            "https://example.com",
+            "http://127.0.0.1@evil.example",
+            "http://127.0.0.1:80@evil.example/",
+            "http://127.evil.example",
+            "http://localhost.evil.example",
+            "http://[::2]:80",
+            "http://[::1",
+            "http://127.0.0.1:notaport",
+            "ftp://127.0.0.1",
+        ] {
+            assert!(api_base_in(true, Some(far)).is_err(), "{far}");
+        }
+        for near in [
+            "http://127.0.0.1:9123",
+            "https://localhost:4433/",
+            "http://[::1]:8080",
+            "http://127.0.0.2",
+        ] {
+            assert!(api_base_in(true, Some(near)).is_ok(), "control: {near}");
+        }
     }
 
     /// "Friends can find me by my GitHub name" is the person's: turned off on one computer, the account's list
