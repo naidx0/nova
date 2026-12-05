@@ -37,8 +37,19 @@ pub fn options(key: &KeyId, s: &PeersSettings) -> IrohOptions {
 
 impl IrohNet {
     pub fn start(id: &Identity, s: &PeersSettings) -> R<IrohNet> {
+        IrohNet::start_tuned(id, s, |_| {})
+    }
+
+    /// [`IrohNet::start`] with `tune` seeing the options first (seq-node's hook), so every start reads a debug run's
+    /// relay root.
+    pub fn start_tuned(
+        id: &Identity,
+        s: &PeersSettings,
+        tune: impl FnOnce(&mut IrohOptions),
+    ) -> R<IrohNet> {
         s.check()?;
-        let o = options(&id.key(), s);
+        let mut o = options(&id.key(), s);
+        tune(&mut o);
         // A debug run's relay on this machine: only its root is trusted (seq-peer refuses it for any relay that is not
         // on loopback), and the endpoint binds loopback alone.
         #[cfg(all(debug_assertions, feature = "local-relay-ca"))]
