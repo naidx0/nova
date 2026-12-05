@@ -104,7 +104,9 @@ fn settings_read_and_save_through_the_core(cx: &mut TestAppContext) {
     // Main values save to the core's documents; the permission mode's is `agent-settings.json`, the one source the
     // hub, new chats and Auto read (nothing reads the app-settings key the row used to write).
     save(cx, MAIN, "permission", "Ask first");
-    assert_eq!(api.hub.mode(), nova_data::sequence_core::approval::Mode::Ask);
+    // Contract change (full auto 2e): the save no longer reaches the approval hub (`set_mode` is gone); it keeps its
+    // boot mode.
+    assert_eq!(api.hub.mode(), nova_data::sequence_core::approval::Mode::Skip);
     save(cx, MAIN, "notify_waiting", "Off");
     assert_eq!(get("notify_settings_get", json!({}))["routes"]["waiting"], "off");
     save(cx, MAIN, "delete_after", "90 days");

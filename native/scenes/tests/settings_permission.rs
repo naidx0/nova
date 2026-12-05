@@ -28,8 +28,9 @@ fn boot_isolated(cx: &mut TestAppContext) -> (Arc<Api>, std::path::PathBuf) {
     (cx.update(|cx| nova_data::api(cx).unwrap()), data.join("agent-settings.json"))
 }
 
-/// Changing Permissions in Settings writes the mode runs use: the file `turn::mode` reads, the hub's live default,
-/// and the row itself on a reload.
+/// Changing Permissions in Settings writes the mode runs use: the file `turn::mode` reads and the row itself on a
+/// reload. Contract change (full auto 2e): the save no longer reaches the approval hub (`set_mode` is gone), which keeps
+/// the mode it booted on: the person's own runs are full auto whatever is saved.
 #[gpui::test]
 fn the_permission_row_saves_the_mode_runs_start_with(cx: &mut TestAppContext) {
     let (api, file) = boot_isolated(cx);
@@ -40,9 +41,9 @@ fn the_permission_row_saves_the_mode_runs_start_with(cx: &mut TestAppContext) {
     // The file every run decides by holds the new mode.
     let saved = std::fs::read_to_string(&file).unwrap_or_default();
     assert_eq!(serde_json::from_str::<serde_json::Value>(&saved).unwrap_or_default()["permission"], "ask", "{saved}");
-    // What a new chat and the "+" menu read, and the approval hub's live default.
+    // What a new chat and the "+" menu read; the approval hub keeps its boot mode.
     assert_eq!(cx.update(|cx| turn::mode(cx)), Mode::Ask);
-    assert_eq!(api.hub.mode(), Mode::Ask);
+    assert_eq!(api.hub.mode(), Mode::Skip, "the save does not reach the hub");
     // The page's own reread shows the saved mode, not a stale app-settings value.
     let shown = cx.update(|cx| state::ui(cx).store.app("permission").text().to_string());
     assert_eq!(shown, "Ask first");
@@ -59,7 +60,8 @@ fn a_workspace_cannot_change_the_global_permission(cx: &mut TestAppContext) {
     assert!(refused.is_some(), "a workspace's Permissions save is refused");
     let saved = std::fs::read_to_string(&file).unwrap_or_default();
     assert_eq!(serde_json::from_str::<serde_json::Value>(&saved).unwrap_or_default()["permission"], "ask", "{saved}");
-    assert_eq!(api.hub.mode(), Mode::Ask, "the hub keeps Main's mode");
+    // Contract change (full auto 2e): no save reaches the hub, so it keeps the mode it booted on.
+    assert_eq!(api.hub.mode(), Mode::Skip, "the hub keeps its boot mode");
 }
 
 /// A settings file that is there but cannot be read back is not "never chose": the hub boots on Ask, never Full access,
