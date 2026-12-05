@@ -136,12 +136,13 @@ fn ws_answer(id: &str, yes: Option<bool>, cx: &mut App) {
         cx.refresh_windows();
         return publish_requests(cx);
     };
+    // The friend's own yes is the whole answer: on a computer that has not accepted the peer-chats notice, it accepts
+    // it too, and nothing more is asked.
     let done = match yes {
-        Some(true) => api.ws_join(id.into()),
+        Some(true) => node(cx).filter(|p| !peers::consented(p)).map_or(Ok(()), |_| nova_data::accept_peers(cx).map(drop)).and_then(|_| api.ws_join(id.into())),
         _ => api.ws_decline(id.into()),
     };
     match done {
-        Err(e) if e == "consent_needed" => fail("Accept the notice above first.", cx),
         Err(e) => fail(e, cx),
         Ok(_) => forget(cx),
     }
