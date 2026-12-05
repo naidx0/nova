@@ -1329,6 +1329,10 @@ impl ApprovalHub {
     pub fn is_device(&self, run_id: &str) -> bool {
         matches!(self.policy_of(run_id).seat, Seat::Device(_))
     }
+    /// A run a friend's prompt started ([`set_run_peer`](Self::set_run_peer)): a peer's, not the person's own computer's.
+    pub fn is_friend(&self, run_id: &str) -> bool {
+        self.policy_of(run_id).seat == Seat::Peer
+    }
     /// A run started by another run (a delegated side thread, and every spawn nested under it) is judged like its
     /// parent: when Skip is on for the parent, every sub-agent and nested spawn runs in Skip too,
     /// and an unattended, held or peer parent passes that on as well. The child gets the parent's effective policy,

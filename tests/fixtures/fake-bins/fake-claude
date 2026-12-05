@@ -49,6 +49,11 @@ if os.environ.get("FAKE_ENV_CAPTURE"):
     with open(os.environ["FAKE_ENV_CAPTURE"] + ".tmp", "w", encoding="utf-8") as f: json.dump({"CLAUDE_CODE_ENTRYPOINT": os.environ.get("CLAUDE_CODE_ENTRYPOINT")}, f)
     os.replace(os.environ["FAKE_ENV_CAPTURE"] + ".tmp", os.environ["FAKE_ENV_CAPTURE"])
 if "--version" in a:
+    # FAKE_REFUSE_ARG: an argument this CLI does not take (a renamed permission mode, say). Like the real CLI, it checks
+    # the options before `--version` and fails on that one, and checks nothing after.
+    _refused = os.environ.get("FAKE_REFUSE_ARG")
+    if _refused and _refused in a[:a.index("--version")]:
+        print(f"error: option argument '{_refused}' is invalid.", file=sys.stderr); sys.exit(1)
     print(os.environ.get("FAKE_VERSION", "2.1.296 (Claude Code)")); sys.exit(0)
 if "--help" in a:  # the CLI's own help, with the permission modes it lists (Settings > Agents reads them)
     print("Options:\n  --permission-mode <mode>   Permission mode to use for the session (choices: \"acceptEdits\", \"bypassPermissions\", \"default\", \"plan\")\n  --model <model>  Model"); sys.exit(0)
@@ -138,10 +143,10 @@ if a[:2] == ["mcp", "remove"]:
     with open(p + ".tmp", "w", encoding="utf-8") as f: json.dump(cfg, f, indent=2)
     os.replace(p + ".tmp", p)
     print(f'Removed MCP server "{name}" from user config'); sys.exit(0)
-# FAKE_SPAWN_LOG: one JSON line per session process (its pid and argv, --resume included), so a test can count spawns.
+# FAKE_SPAWN_LOG: one JSON line per session process (its pid, argv with --resume, and folder), so a test can count spawns.
 if os.environ.get("FAKE_SPAWN_LOG"):
     _env = {k: os.environ.get(k) for k in os.environ.get("FAKE_ENV_NAMES", "").split(",") if k}
-    with open(os.environ["FAKE_SPAWN_LOG"], "a", encoding="utf-8") as f: f.write(json.dumps({"pid": os.getpid(), "argv": a, "env": _env}) + "\n")
+    with open(os.environ["FAKE_SPAWN_LOG"], "a", encoding="utf-8") as f: f.write(json.dumps({"pid": os.getpid(), "argv": a, "env": _env, "cwd": os.getcwd()}) + "\n")
 sid = "claude-s1"
 if "--resume" in a:
     sid = a[a.index("--resume") + 1] + ("-fork" if "--fork-session" in a else "")
