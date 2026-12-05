@@ -1,6 +1,6 @@
 // App code sorts through sequence_core::sort (by / by_key), one copy of the stable sort per element type. A direct
 // `.sort_by(` or `.sort_by_key(` gives each closure its own copy of the whole sort: about 50 KB across the app when
-// this was introduced, and the app sits near its size cap (docs/footprint.md). Tests, and sorts of a sub-slice
+// this was introduced, and the app sits near its size cap (scripts/check-footprint.mjs). Tests, and sorts of a sub-slice
 // (`v[..n].sort_by`, `.iter()...` chains), are left alone.
 import { test } from "node:test";
 import assert from "node:assert/strict";

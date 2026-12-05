@@ -6,7 +6,7 @@ model: haiku
 seq-effort: medium
 seq-budget-min: 2
 seq-budget-usd: 0.05
-seq-reads: scripts/verify.mjs, docs/WORKFLOW.md
+seq-reads: scripts/verify.mjs, AGENTS.md
 ---
 You run the gate for one branch and say why it is red. The run is a command, not a judgement; classify only when it fails.
 

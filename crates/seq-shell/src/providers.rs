@@ -1,7 +1,7 @@
 //! Settings > Providers' sign-in half: Connect <provider> runs the CLI's own login, headless, on a new account
 //! (`claude auth login`, `codex login --device-auth`, `grok login --device-auth`), drawn as one line of progress;
 //! `install_url` is the row's link for a provider whose CLI is not on this computer; `Api::local_models` is Settings >
-//! Developer's list. The CLI keeps its own sign-in: nothing here reads, copies or forwards a token (AGENTS.md rule 4).
+//! Developer's list. The CLI keeps its own sign-in: nothing here reads, copies or forwards a token (AGENTS.md "Vendor terms").
 use crate::{e, Api, R};
 use sequence_core::sync::Mutex;
 use serde::Serialize;

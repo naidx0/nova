@@ -3689,7 +3689,7 @@ persona either. Not kept per computer: a thread on, or a New for, a linked compu
 ### Retry, timed resume and model switch (`sequence_core::turnqueue`; 113 error, 114 rate limit)
 
 `turn_next` (schema 36) keeps a thread's next-turn settings: a timed resume and a model switch. The switch is the
-person's choice ("Switch to GPT-5.6"), never automatic (AGENTS.md rule 4), and stays the thread's model until switched
+person's choice ("Switch to GPT-5.6"), never automatic (AGENTS.md "Vendor terms": no automatic rotation), and stays the thread's model until switched
 again: the shell reads `turn_next_get` before each turn and starts that agent and model when they are set.
 
 ```jsonc

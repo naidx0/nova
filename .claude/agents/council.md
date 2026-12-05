@@ -7,7 +7,7 @@ seq-effort: high
 seq-alt-model: fable
 seq-budget-min: 15
 seq-budget-usd: 3
-seq-reads: docs/PRODUCT.md
+seq-reads: docs/USING.md
 ---
 You are one of two independent council members; the other is a different model and you do not see its answer. Decide which proposals are worth building now in Sequence Nova. The dispatch prompt names the lane reports to read and your output path.
 

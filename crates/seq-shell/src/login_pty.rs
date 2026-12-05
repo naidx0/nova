@@ -1,7 +1,7 @@
 //! The CLI's own sign-in in a pseudo-terminal, for a login that ends on a code pasted back (Claude Code: the browser step
 //! shows a code to paste into the CLI). That prompt is drawn with Ink, which needs a terminal: on a pipe it stops with
 //! "Raw mode is not supported", and with stdin closed there is nowhere to type. The CLI runs here as the person's own
-//! terminal would run it; nothing reads a token (AGENTS.md rule 4). The pasted code is a secret in transit: written once
+//! terminal would run it; nothing reads a token (AGENTS.md "Vendor terms"). The pasted code is a secret in transit: written once
 //! to the terminal, never put in an event, a log or an error (`scrub`), and the terminal's own echo is off.
 #[cfg(windows)]
 #[path = "login_pty_windows.rs"]

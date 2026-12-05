@@ -1097,7 +1097,7 @@ Tests pass.";
         );
         assert!(lines[2].contains(RESULT_CUT_NOTE), "{c}");
         assert!(words(&c) < words(&long) / 3, "{} words", words(&c));
-        assert!(!c.contains('\u{b7}'), "AGENTS.md rule 6: {c}");
+        assert!(!c.contains('\u{b7}'), "no middle dot: {c}");
     }
 
     #[test]

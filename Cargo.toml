@@ -54,4 +54,4 @@ opt-level = 1
 # seqd's size budget is 6 MiB (scripts/check-footprint.mjs). The whole release profile builds at "z" (ticket 255,
 # Nov 8): everything the daemon runs is per-message glue - sqlite, tokio and the approval engine are not in a
 # nanosecond loop. Earlier rounds that z-optimised only the cold glue list (tickets 42 and 114) bought 426,912 B;
-# making "z" the base profile bought 728,064 B more (7,641,600 to 6,913,536 B). The floor is in docs/footprint.md.
+# making "z" the base profile bought 728,064 B more (7,641,600 to 6,913,536 B). The cap is in scripts/check-footprint.mjs.

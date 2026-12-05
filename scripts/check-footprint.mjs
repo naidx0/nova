@@ -20,7 +20,7 @@ export const SEQD_LIMIT_WIN32 = 7 * 1024 * 1024; // 7 MiB, 7340032: MSVC floor +
 // 18 MiB when the v0.1.0 release build (ad5f3b03e, macOS arm64) measured 17,863,056 B. Raised to 24 MiB the same day
 // (functionality over size); the final v0.1.0 build at
 // 8b765c9b1 (macOS arm64) measured 17,913,072 B, so the gate leaves room for rich preview and the like.
-// iroh (peers) is linked but starts lazily, so its ~1.5 MB costs disk only for people who never pair a computer (docs/footprint.md).
+// iroh (peers) is linked but starts lazily, so its ~1.5 MB costs disk only for people who never pair a computer.
 export const APP_LIMIT_BYTES = 24 * 1024 * 1024; // 25165824
 // Nov 24 2026: report-only. The app's size is printed with its headroom (or how far over) and the exit stays 0; an explicit
 // --limit still enforces, for a one-off check. seqd keeps its hard cap: the daemon's size is idle cost.
