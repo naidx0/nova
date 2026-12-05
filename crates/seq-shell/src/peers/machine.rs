@@ -800,6 +800,9 @@ impl Machine {
         }
         self.load_devices(now)?;
         self.load_ws();
+        // A thread map or a sync place that does not read is set aside: runs and the sync go on from empty.
+        let _ = super::github_link::kept::<BTreeMap<String, i64>>(self, "threads");
+        let _ = super::github_link::kept::<seq_sync::SyncState>(self, "sync");
         self.invitations = self
             .db
             .get::<Vec<ChatInvitation>>("invitations")?
@@ -3423,8 +3426,8 @@ impl Machine {
         &self.id
     }
 
-    /// What the sync keeps between runs (heads to pass chains on with). One that does not read starts over: the heads
-    /// come again with the chains.
+    /// What the sync keeps between runs (heads to pass chains on with). One that does not read is set aside when the
+    /// machine opens, and the sync starts over: the heads come again with the chains.
     pub fn sync_state(&self) -> R<seq_sync::SyncState> {
         Ok(self.db.get("sync")?.unwrap_or_default())
     }

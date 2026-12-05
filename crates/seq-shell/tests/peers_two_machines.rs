@@ -3044,11 +3044,11 @@ fn plant(pc: &mut Pc, net: &MemNetwork, keys: &[&str]) -> Value {
     newer
 }
 
-/// An agent's thread map and the device sync's place that do not read are errors to whoever reads them, never empty:
-/// a run gets no new thread from them and the sync no fresh start, and their bytes stay. The control: the same reads
-/// over values that read.
+/// An agent's thread map and the device sync's place that do not read are set aside when the machine opens, kept under
+/// `<key>.unread`, and the status says so: runs and the sync go on from empty instead of failing on every read. The
+/// control: values that read are read and nothing is set aside.
 #[test]
-fn peer_state_that_does_not_read_is_an_error_never_empty() {
+fn peer_state_that_does_not_read_is_set_aside_and_runs_go_on() {
     let (root, net) = (Tmp::new("unread-state"), MemNetwork::new());
     let mut pc = Pc::new(&root.0, "Alex");
     pc.open(&net, T0);
@@ -3063,16 +3063,29 @@ fn peer_state_that_does_not_read_is_an_error_never_empty() {
         )
     };
     assert_eq!(reads(pc.m()), (true, true, true, true));
+    pc.pump(T0 + 1_000);
+    pc.m = None;
+    let db = PeerDb::open(&pc.data.join("peers.db")).unwrap();
+    for key in ["threads.unread", "sync.unread"] {
+        assert_eq!(db.get::<Value>(key).unwrap(), None, "nothing set aside");
+    }
+    drop(db);
+    pc.open(&net, T0);
     let newer = plant(&mut pc, &net, &["threads", "sync"]);
-    assert_eq!(reads(pc.m()), (false, false, false, false));
+    assert_eq!(reads(pc.m()), (true, true, true, true), "runs go on");
+    let said = pc.m().peers_status()["last_error"].clone();
+    assert!(
+        said.as_str().is_some_and(|e| e.contains(".unread")),
+        "{said}"
+    );
     pc.pump(T0 + 1_000);
     pc.m = None;
     let db = PeerDb::open(&pc.data.join("peers.db")).unwrap();
     for key in ["threads", "sync"] {
         assert_eq!(
-            db.get::<Value>(key).unwrap(),
+            db.get::<Value>(&format!("{key}.unread")).unwrap(),
             Some(newer.clone()),
-            "{key} kept"
+            "{key} kept aside"
         );
     }
 }
