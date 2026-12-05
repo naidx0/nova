@@ -283,6 +283,8 @@ struct Outbound {
     sent: BTreeMap<String, i64>,
     queue: VecDeque<Frame>,
     inflight: usize,
+    /// When its window last moved (a batch went with none in flight, or a receipt came).
+    moved: i64,
 }
 
 pub struct Engine {
@@ -529,7 +531,19 @@ impl Engine {
                 true if !self.busy(&k) => {
                     self.synced_at.insert(k, now);
                 }
-                true => {}
+                true => {
+                    // A batch or its receipt was lost while the connection stayed up: the window never moves again.
+                    let stuck = self
+                        .outbound
+                        .get(&k)
+                        .is_some_and(|o| o.inflight > 0 && now - o.moved >= self.cfg.ask_ms);
+                    let last = self.asked.get(&k).copied().unwrap_or(0);
+                    if stuck && now - last >= self.cfg.ask_ms {
+                        self.asked.insert(k, now);
+                        self.apply(k, log, members, &mut out);
+                        self.hello(k, t, log, true);
+                    }
+                }
             }
         }
         out
@@ -665,7 +679,10 @@ impl Engine {
                 }
             }
             Frame::Got { round, .. } => match self.outbound.get_mut(&from) {
-                Some(o) if o.round == round => o.inflight = o.inflight.saturating_sub(1),
+                Some(o) if o.round == round => {
+                    o.inflight = o.inflight.saturating_sub(1);
+                    o.moved = now_ms();
+                }
                 _ => self.stats.stale += 1,
             },
             Frame::Ops {
@@ -1065,6 +1082,9 @@ impl Engine {
                 match self.send(t, k, &f) {
                     Ok(()) => {
                         if let Some(o) = self.outbound.get_mut(&k) {
+                            if o.inflight == 0 {
+                                o.moved = now_ms();
+                            }
                             o.inflight += 1;
                         }
                     }
