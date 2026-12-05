@@ -5252,7 +5252,7 @@ mod tests {
         };
         // The guest's run waits on the owner's hub, as a peer run does.
         let (run, hub) = (format!("t{t}-guest-1"), api.hub.clone());
-        hub.set_run_mode(&run, nova_data::sequence_core::approval::Mode::Ask);
+        hub.set_run_peer(&run, nova_data::sequence_core::approval::Mode::Ask);
         nova_data::seq_shell::rt::spawn(async move {
             let _ = hub.request(&run, "Bash", nova_data::serde_json::json!({ "command": "rm -rf build" })).await;
         });
@@ -5296,9 +5296,10 @@ mod tests {
         let (run, hub) = (format!("t{t}-claude-1"), api.hub.clone());
         hub.set_run_mode(&run, nova_data::sequence_core::approval::Mode::Ask);
         let (tx, answered) = std::sync::mpsc::channel();
+        // A step only the person can take: the person's own run asks for nothing else.
         nova_data::seq_shell::rt::spawn(async move {
             let _ = tx.send(
-                hub.request(
+                hub.ask_person(
                     &run,
                     "Bash",
                     nova_data::serde_json::json!({ "command": "rm -rf build" }),
@@ -5390,14 +5391,15 @@ mod tests {
         });
     }
 
-    /// A tool approval waiting on run `run`, as its id and the channel its answer comes back on.
+    /// A question waiting on run `run` (a step only the person can take, which the person's own run still asks), as its
+    /// id and the channel its answer comes back on.
     fn waiting_approval(api: &std::sync::Arc<nova_data::Api>, run: String) -> (String, std::sync::mpsc::Receiver<nova_data::sequence_core::approval::Decision>) {
         let before: Vec<String> = api.approvals_pending().iter().map(|q| q.id().to_string()).collect();
         let hub = api.hub.clone();
         hub.set_run_mode(&run, nova_data::sequence_core::approval::Mode::Ask);
         let (tx, answered) = std::sync::mpsc::channel();
         nova_data::seq_shell::rt::spawn(async move {
-            let _ = tx.send(hub.request(&run, "Bash", nova_data::serde_json::json!({ "command": "rm -rf build" })).await);
+            let _ = tx.send(hub.ask_person(&run, "Bash", nova_data::serde_json::json!({ "command": "rm -rf build" })).await);
         });
         for _ in 0..500 {
             if let Some(q) = api.approvals_pending().iter().find(|q| !before.iter().any(|b| b == q.id())) {
@@ -5469,12 +5471,12 @@ mod tests {
         }
     }
 
-    /// Always allow scopes: a card in a Pilot's own run offers "Always allow" with whom it covers, Only <Pilot> (the
-    /// default) or Every Pilot, and the pick is the rule's scope. A card asked for from another computer offers no
-    /// "Always allow" and says a yes covers that call only.
+    /// Replaces `an_approval_card_picks_whom_always_allow_covers_and_a_peers_card_offers_none`: the person's own run no
+    /// longer asks, so no card of theirs offers Always allow or whom it covers. A card asked for from another computer
+    /// offers no "Always allow" and says a yes covers that call only.
     #[gpui::test]
-    fn an_approval_card_picks_whom_always_allow_covers_and_a_peers_card_offers_none(cx: &mut TestAppContext) {
-        use nova_data::sequence_core::approval::{Decision, Mode, ONCE_REMOTE};
+    fn a_peers_approval_card_offers_no_always_allow_and_says_a_yes_covers_that_call(cx: &mut TestAppContext) {
+        use nova_data::sequence_core::approval::{Mode, ONCE_REMOTE};
         cx.update(|cx| {
             nova_kit::theme::init(cx);
             nova_kit::controls::text_area::bind_keys(cx);
@@ -5486,53 +5488,24 @@ mod tests {
         let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&crate::real::thread_key(t)), cx));
         cx.run_until_parked();
         frame(cx);
-        // A peer's run keeps its seat: `waiting_approval` makes the run the person's own.
-        let peer_ask = |run: String| -> (String, std::sync::mpsc::Receiver<Decision>) {
-            let hub = api.hub.clone();
-            hub.set_run_peer(&run, Mode::Ask);
-            let (tx, answered) = std::sync::mpsc::channel();
-            nova_data::seq_shell::rt::spawn(async move {
-                let _ = tx.send(hub.request(&run, "Bash", nova_data::serde_json::json!({ "command": "rm -rf build" })).await);
-            });
-            for _ in 0..500 {
-                if let Some(q) = api.approvals_pending().into_iter().next() {
-                    return (q.id().to_string(), answered);
-                }
-                std::thread::sleep(Duration::from_millis(10));
+        let (run, hub) = (format!("t{t}-claude-2"), api.hub.clone());
+        hub.set_run_peer(&run, Mode::Ask);
+        nova_data::seq_shell::rt::spawn(async move {
+            let _ = hub.request(&run, "Bash", nova_data::serde_json::json!({ "command": "rm -rf build" })).await;
+        });
+        for _ in 0..500 {
+            if !api.approvals_pending().is_empty() {
+                break;
             }
-            panic!("the peer's question never waited");
-        };
-        let ask = |run: &str, peer: bool, cx: &mut VisualTestContext| -> (String, std::sync::mpsc::Receiver<Decision>, usize) {
-            let (id, answered) = if peer { peer_ask(run.to_string()) } else { waiting_approval(&api, run.to_string()) };
-            let ev = nova_data::serde_json::json!({ "type": "approval", "id": id, "label": "Run rm -rf build", "tool": "Bash", "input": { "command": "rm -rf build" } });
-            api.events.emit("thread://event", nova_data::serde_json::json!({ "thread_id": t, "event": ev }));
-            cx.run_until_parked();
-            frame(cx);
-            frame(cx);
-            let ix = view.read_with(cx, |v, _| v.model.items.iter().rposition(|i| matches!(i, Item::PilotLine { question: Some(q), .. } if q.other.as_ref() == id)).expect("its card"));
-            (id, answered, ix)
-        };
-        let own = format!("t{t}-claude-1");
-        api.hub.set_run_pilot_id(&own, "ada", "Ada");
-        let (id, answered, ix) = ask(&own, false, cx);
-        assert!(cx.debug_bounds(sel(format!("q-third-{ix}"))).is_some(), "its Always allow");
-        assert!(cx.debug_bounds(sel(format!("q-scope-{ix}"))).is_some(), "whom it covers");
-        assert!(cx.debug_bounds(sel(format!("q-once-{ix}"))).is_none(), "control: no one-call line");
-        assert!(api.approval_terms(&id).unwrap().pilot_only, "Only Ada by default");
-        let every = cx.debug_bounds(sel(format!("q-scope-pick-{ix}-seg1"))).expect("Every Pilot").center();
-        cx.simulate_mouse_move(every, None, gpui::Modifiers::none());
-        cx.simulate_click(every, gpui::Modifiers::none());
-        frame(cx);
-        assert!(!api.approval_terms(&id).unwrap().pilot_only, "Every Pilot picked");
-        let always = cx.debug_bounds(sel(format!("q-third-{ix}"))).unwrap().center();
-        cx.simulate_mouse_move(always, None, gpui::Modifiers::none());
-        cx.simulate_click(always, gpui::Modifiers::none());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let id = api.approvals_pending().first().expect("the peer's question waits").id().to_string();
+        let ev = nova_data::serde_json::json!({ "type": "approval", "id": id, "label": "Run rm -rf build", "tool": "Bash", "input": { "command": "rm -rf build" } });
+        api.events.emit("thread://event", nova_data::serde_json::json!({ "thread_id": t, "event": ev }));
         cx.run_until_parked();
-        // Contract change (Always allow scopes): the hub keeps the rule and the agent hears a plain allow, so no CLI
-        // keeps its own session grant that Remove in Settings cannot take back.
-        assert_eq!(answered.recv_timeout(Duration::from_secs(5)).unwrap(), Decision::Allow);
-        assert_eq!(api.list_rules(), ["Bash:rm -rf build"], "kept for every Pilot");
-        let (id, _answered, ix) = ask(&format!("t{t}-claude-2"), true, cx);
+        frame(cx);
+        frame(cx);
+        let ix = view.read_with(cx, |v, _| v.model.items.iter().rposition(|i| matches!(i, Item::PilotLine { question: Some(q), .. } if q.other.as_ref() == id)).expect("its card"));
         assert_eq!(api.approval_terms(&id).unwrap().once, Some(ONCE_REMOTE));
         assert!(cx.debug_bounds(sel(format!("q-third-{ix}"))).is_none(), "a peer's card offers no Always allow");
         assert!(cx.debug_bounds(sel(format!("q-scope-{ix}"))).is_none(), "nor whom it covers");

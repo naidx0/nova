@@ -56,11 +56,11 @@ async fn two_concurrent_runs_on_one_thread_get_their_own_approvals() {
     let (h1, h2) = (hub.clone(), hub.clone());
     let (a2, b2) = (a.clone(), b.clone());
     let ja = tokio::spawn(async move {
-        h1.request(&a2, "Bash", serde_json::json!({"command": "git push"}))
+        h1.ask_person(&a2, "Bash", serde_json::json!({"command": "git push"}))
             .await
     });
     let jb = tokio::spawn(async move {
-        h2.request(&b2, "Bash", serde_json::json!({"command": "rm -rf x"}))
+        h2.ask_person(&b2, "Bash", serde_json::json!({"command": "rm -rf x"}))
             .await
     });
     // Each approval card reaches the sink of its own run.

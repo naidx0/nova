@@ -10,7 +10,7 @@
 use seq_mcp::HarnessServer;
 use seq_shell::live::{AppHarness, Live};
 use seq_shell::{Api, Emit};
-use sequence_core::approval::{ApprovalHub, Decision, Mode};
+use sequence_core::approval::{ApprovalHub, Mode};
 use sequence_core::asks::ApprovalRequest;
 use sequence_core::detect::DetectedCli;
 use sequence_core::threadstatus::ThreadStatus;
@@ -20,8 +20,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
-
-const ASK_WAIT: Duration = Duration::from_secs(60);
 
 fn bin(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -179,32 +177,6 @@ fn thread(api: &Api, agent: &str, project: &Path) -> i64 {
         .unwrap()
 }
 
-/// A turn the way the app starts one: `run_agent` in Ask, nobody reading the events live.
-async fn start(api: &Api, thread: i64, agent: &str, prompt: &str, project: &Path) {
-    api.run_agent(
-        thread,
-        prompt.into(),
-        agent.into(),
-        Mode::Ask,
-        None,
-        None,
-        Some(project.to_string_lossy().into_owned()),
-        None,
-        None,
-        None,
-        quiet(),
-    )
-    .await
-    .unwrap();
-}
-
-async fn next_ask(asks: &mut UnboundedReceiver<ApprovalRequest>, what: &str) -> ApprovalRequest {
-    tokio::time::timeout(ASK_WAIT, asks.recv())
-        .await
-        .unwrap_or_else(|_| panic!("no approval ask for {what} within {ASK_WAIT:?}"))
-        .unwrap_or_else(|| panic!("asks closed before {what}"))
-}
-
 /// `want` becomes true inside a generous bound (fake CLIs answer in ms; never a fixed sleep).
 async fn wait_for(what: &str, mut want: impl FnMut() -> bool) {
     for _ in 0..1200 {
@@ -214,21 +186,6 @@ async fn wait_for(what: &str, mut want: impl FnMut() -> bool) {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     panic!("timed out waiting for {what}");
-}
-
-/// The last turn of `thread` closes with `result`.
-async fn wait_outcome(api: &Api, thread: i64, result: &str) {
-    let result = result.to_string();
-    wait_for("the turn's outcome", || {
-        api.store
-            .lock()
-            .unwrap()
-            .turn_outcomes(thread)
-            .unwrap()
-            .last()
-            .is_some_and(|o| o.result == result)
-    })
-    .await;
 }
 
 async fn wait_idle(api: &Api, thread: i64) {
@@ -241,178 +198,6 @@ async fn wait_idle(api: &Api, thread: i64) {
             .is_some_and(|t| ThreadStatus::parse(&t.status).is_some_and(ThreadStatus::is_working))
     })
     .await;
-}
-
-/// The thread's `kind="text"` bodies joined, event JSON decoded to its text.
-fn text(api: &Api, thread: i64) -> String {
-    api.store
-        .lock()
-        .unwrap()
-        .messages(thread, 0, 1_000)
-        .unwrap()
-        .into_iter()
-        .filter(|m| m.kind == "text")
-        .map(|m| {
-            serde_json::from_str::<Value>(&m.body)
-                .ok()
-                .and_then(|v| {
-                    v["delta"]
-                        .as_str()
-                        .or_else(|| v["text"].as_str())
-                        .map(String::from)
-                })
-                .unwrap_or(m.body)
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_agents_edit_and_delete_wait_for_the_person_through_a_real_turn() {
-    let dir = scratch("seq-pilot-approvals");
-    std::fs::create_dir_all(dir.join("home")).unwrap();
-
-    // fake-claude asks for a write and an `rm`, in every turn, from this list.
-    let asks_file = dir.join("asks.json");
-    std::fs::write(
-        &asks_file,
-        json!([
-            ["Write", {"file_path": "{ROOT}/made.txt", "content": "made\n"}],
-            ["Bash", {"command": "rm {ROOT}/stale.txt"}],
-        ])
-        .to_string(),
-    )
-    .unwrap();
-    let detected = vec![
-        DetectedCli {
-            kind: "claude".into(),
-            name: "claude".into(),
-            path: fake(
-                &dir,
-                "fake-claude",
-                &[("FAKE_ASKS_FILE", asks_file.to_string_lossy().into_owned())],
-            ),
-        },
-        DetectedCli {
-            kind: "codex".into(),
-            name: "codex".into(),
-            path: fake(
-                &dir,
-                "fake-codex",
-                &[
-                    (
-                        "FAKE_CODEX_START",
-                        dir.join("codex-start.json").to_string_lossy().into_owned(),
-                    ),
-                    (
-                        "FAKE_CODEX_RESUME",
-                        dir.join("codex-resume.json").to_string_lossy().into_owned(),
-                    ),
-                ],
-            ),
-        },
-        DetectedCli {
-            kind: "gemini".into(),
-            name: "gemini".into(),
-            path: fake(&dir, "fake-acp", &[]),
-        },
-    ];
-    let (_live, api, mut asks) = boot(&dir, detected);
-
-    // -- Claude: a Write and an `rm`, asked as the CLI's own can_use_tool requests. --
-    let cproj = canonical(&dir.join("claude-project"));
-    std::fs::write(cproj.join("stale.txt"), "old\n").unwrap();
-    let ct = thread(&api, "claude", &cproj);
-    let (made, stale) = (cproj.join("made.txt"), cproj.join("stale.txt"));
-
-    // Denied: both asks reach the person, the file system stays untouched.
-    start(&api, ct, "claude", "update the files please", &cproj).await;
-    let q = next_ask(&mut asks, "the write").await;
-    assert_eq!(q.tool, "Write", "{q:?}");
-    assert_eq!(
-        q.input["file_path"].as_str().unwrap_or_default(),
-        made.to_string_lossy()
-    );
-    assert!(!made.exists(), "the write waits for the person");
-    assert!(api.hub.respond(&q.id, Decision::Deny));
-    let q = next_ask(&mut asks, "the delete").await;
-    assert_eq!(q.tool, "Bash", "{q:?}");
-    assert_eq!(
-        q.input["command"].as_str().unwrap_or_default(),
-        format!("rm {}", stale.display())
-    );
-    assert!(stale.exists(), "the delete waits for the person");
-    assert!(api.hub.respond(&q.id, Decision::Deny));
-    wait_outcome(&api, ct, "finished").await;
-    wait_idle(&api, ct).await;
-    assert!(!made.exists(), "a denied write must never happen");
-    assert!(stale.exists(), "a denied delete must never happen");
-    let said = text(&api, ct);
-    assert!(said.contains(" call 0 Write: deny"), "{said}");
-    assert!(said.contains(" call 1 Bash: deny"), "{said}");
-    assert!(asks.try_recv().is_err(), "two asks, no more");
-
-    // Allowed: the write lands once with its content, the delete runs once.
-    start(&api, ct, "claude", "update the files please", &cproj).await;
-    let q = next_ask(&mut asks, "the write").await;
-    assert!(api.hub.respond(&q.id, Decision::Allow));
-    let q = next_ask(&mut asks, "the delete").await;
-    assert!(api.hub.respond(&q.id, Decision::Allow));
-    wait_outcome(&api, ct, "finished").await;
-    wait_idle(&api, ct).await;
-    assert_eq!(std::fs::read_to_string(&made).unwrap(), "made\n");
-    assert!(!stale.exists(), "the allowed delete ran");
-    let said = text(&api, ct);
-    assert!(said.contains(" call 0 Write: allow"), "{said}");
-    assert!(said.contains(" call 1 Bash: allow"), "{said}");
-    assert!(asks.try_recv().is_err(), "two asks, no more");
-
-    // Codex runs full auto since Dec 4 (`never` with no sandbox, whatever the mode), so it has no asks here: its
-    // Ask-mode section (#1890, the read-only sandbox) went with that contract.
-
-    // -- ACP: request_permission asks whose kind is the tool, applied only on allow. --
-    let aproj = canonical(&dir.join("acp-project"));
-    std::fs::write(aproj.join("stale.txt"), "old\n").unwrap();
-    let at = thread(&api, "gemini", &aproj);
-    let (made, stale) = (aproj.join("made.txt"), aproj.join("stale.txt"));
-
-    start(&api, at, "gemini", "perm-edit perm-delete", &aproj).await;
-    let q = next_ask(&mut asks, "the edit").await;
-    // ACP asks carry the toolCall's kind, title, raw input and file locations into the approval card.
-    assert_eq!(q.tool, "edit", "{q:?}");
-    assert_eq!(q.label, "Edit made.txt", "{q:?}");
-    assert_eq!(q.input["file_path"], "made.txt", "{q:?}");
-    assert_eq!(q.input["paths"][0], made.to_str().unwrap(), "{q:?}");
-    assert!(!made.exists(), "the write waits for the person");
-    assert!(api.hub.respond(&q.id, Decision::Deny));
-    let q = next_ask(&mut asks, "the delete").await;
-    assert_eq!(q.tool, "delete", "{q:?}");
-    assert_eq!(q.label, "Delete stale.txt", "{q:?}");
-    assert!(stale.exists(), "the delete waits for the person");
-    assert!(api.hub.respond(&q.id, Decision::Deny));
-    wait_outcome(&api, at, "finished").await;
-    wait_idle(&api, at).await;
-    assert!(!made.exists(), "a denied write must never happen");
-    assert!(stale.exists(), "a denied delete must never happen");
-    let said = text(&api, at);
-    assert!(said.contains(" edit=reject"), "{said}");
-    assert!(said.contains(" delete=reject"), "{said}");
-
-    start(&api, at, "gemini", "perm-edit perm-delete", &aproj).await;
-    let q = next_ask(&mut asks, "the edit").await;
-    assert!(api.hub.respond(&q.id, Decision::Allow));
-    let q = next_ask(&mut asks, "the delete").await;
-    assert!(api.hub.respond(&q.id, Decision::Allow));
-    wait_outcome(&api, at, "finished").await;
-    wait_idle(&api, at).await;
-    assert_eq!(std::fs::read_to_string(&made).unwrap(), "made\n");
-    assert!(!stale.exists(), "the allowed delete ran");
-    let said = text(&api, at);
-    assert!(said.contains(" edit=allow"), "{said}");
-    assert!(said.contains(" delete=allow"), "{said}");
-    assert!(asks.try_recv().is_err(), "two asks per turn, no more");
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Changed contract (Dec 4, full auto: each agent runs on its own permissions and Nova adds none of its own), through the

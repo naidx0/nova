@@ -912,6 +912,8 @@ async fn the_app_takes_the_screen_over_and_hands_it_back() {
     );
     let (tx, _chat) = tokio::sync::mpsc::channel(16);
     hub.attach("r1", tx);
+    // A friend's run asks the person about computer use (the person's own runs ask nothing, Dec 4).
+    hub.set_run_peer("r1", Mode::Ask);
     let (c2, hub2) = (c.clone(), hub.clone());
     let call = tokio::spawn(async move {
         let args = json!({"action": "screenshot", "target": {"window_id": 7}});

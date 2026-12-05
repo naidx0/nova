@@ -42,7 +42,7 @@ async fn a_held_question_nobody_answers_is_denied_after_its_hold_and_audited_lik
     let (th, id, mut chat) = run(&s, &hub);
     hub.set_run_held(&id, 50);
     let started = Instant::now();
-    let d = tokio::time::timeout(GUARD, hub.request(&id, "Bash", push()))
+    let d = tokio::time::timeout(GUARD, hub.ask_person(&id, "Bash", push()))
         .await
         .expect("the hold ends the wait");
     assert_eq!(d, Decision::Deny);
@@ -67,7 +67,7 @@ async fn an_answer_before_the_hold_runs_out_wins() {
     hub.set_run_held(&id, 60_000);
     let h = hub.clone();
     let rid = id.clone();
-    let call = tokio::spawn(async move { h.request(&rid, "Bash", push()).await });
+    let call = tokio::spawn(async move { h.ask_person(&rid, "Bash", push()).await });
     let q = asks.recv().await.unwrap();
     assert!(hub.respond(&q.id, Decision::Allow));
     let d = tokio::time::timeout(GUARD, call).await.unwrap().unwrap();
@@ -87,7 +87,7 @@ async fn with_no_hold_a_question_still_waits_for_its_answer() {
     assert!(!hub.is_held(&id));
     let h = hub.clone();
     let rid = id.clone();
-    let call = tokio::spawn(async move { h.request(&rid, "Bash", push()).await });
+    let call = tokio::spawn(async move { h.ask_person(&rid, "Bash", push()).await });
     let q = asks.recv().await.unwrap();
     tokio::time::sleep(Duration::from_millis(150)).await;
     assert!(!call.is_finished(), "nothing denied it on a timer");
@@ -106,7 +106,7 @@ async fn a_dropped_question_leaves_no_pending_id_and_no_asking_mark() {
     let h = hub.clone();
     let asked = tokio::time::timeout(
         std::time::Duration::from_millis(100),
-        h.request("r1", "Bash", serde_json::json!({"command": "git fetch"})),
+        h.ask_person("r1", "Bash", serde_json::json!({"command": "git fetch"})),
     )
     .await;
     assert!(asked.is_err(), "nobody answered, the wait was dropped");
@@ -135,7 +135,11 @@ async fn an_unreachable_ui_with_closed_chat_sinks_fails_closed_at_once() {
     for run_id in ["parent", "child"] {
         let (d, why) = tokio::time::timeout(
             Duration::from_secs(2),
-            hub.request_why(run_id, "Bash", push()),
+            hub.request_why(
+                run_id,
+                "AskUserQuestion",
+                json!({"questions": [{"question": "Ship it?"}]}),
+            ),
         )
         .await
         .unwrap_or_else(|_| panic!("{run_id}: hung when UI and sinks were closed"));
@@ -143,63 +147,4 @@ async fn an_unreachable_ui_with_closed_chat_sinks_fails_closed_at_once() {
         assert!(why.is_some(), "{run_id}: refusal explains why");
     }
     assert!(hub.pending_ids().is_empty(), "nothing left pending");
-}
-
-/// Computer use is forbidden for runs nobody is attending (Held, Declining, Unattended) even in
-/// Skip, matching `request_tools` and `request_control`. Attended runs in Skip still allow it.
-#[tokio::test]
-async fn held_and_declining_runs_in_skip_still_refuse_computer_use() {
-    let (hub, _asks) = ApprovalHub::new(Mode::Skip);
-    hub.set_run_held_with_mode("held-skip", 5_000, Mode::Skip);
-    hub.set_run_declining("declining-skip", Mode::Skip);
-    hub.set_run_mode("attended-skip", Mode::Skip);
-    let click = json!({"action": "click", "target": {"app": "Notepad"}});
-    let want_why = sequence_core::refusal::Refusal::ModeForbids(
-        sequence_core::refusal::Forbidden::ComputerUse,
-    )
-    .message();
-
-    for run_id in ["held-skip", "declining-skip"] {
-        for tool in ["computer", "mcp__seq__computer"] {
-            let (d, why) = hub.request_why(run_id, tool, click.clone()).await;
-            assert_eq!(d, Decision::Deny, "{run_id} {tool}");
-            assert_eq!(why.as_deref(), Some(want_why.as_str()), "{run_id} {tool}");
-        }
-    }
-    assert_eq!(
-        hub.request("attended-skip", "computer", click).await,
-        Decision::Allow,
-        "positive control: attended Skip still allows computer use"
-    );
-}
-
-/// With the "install" guardrail on, a compound command that combines a delete with a package install
-/// (`rm -rf node_modules && npm install`) classifies as Destructive: Auto asks it, and Skip (full autonomy, which never
-/// asks) runs it. Changed contract: the guardrail used to hold it under Skip too.
-#[tokio::test]
-async fn install_guard_word_and_a_compound_destructive_install_ask_in_auto_and_run_under_skip() {
-    let compound = || json!({ "command": "rm -rf node_modules && npm install left-pad" });
-    let (hub, mut asks) = ApprovalHub::new(Mode::Auto);
-    hub.set_run_mode("cap", Mode::Auto);
-    hub.set_run_pilot("cap", false, &["install".into()]);
-    let h = hub.clone();
-    let call = tokio::spawn(async move { h.request("cap", "Bash", compound()).await });
-    let q = tokio::time::timeout(Duration::from_secs(2), asks.recv())
-        .await
-        .expect("a compound destructive install asks in Auto")
-        .unwrap();
-    assert!(hub.respond(&q.id, Decision::Deny));
-    assert_eq!(call.await.unwrap(), Decision::Deny);
-    let (hub, _asks) = ApprovalHub::new(Mode::Skip);
-    hub.set_run_mode("cap", Mode::Skip);
-    hub.set_run_pilot("cap", false, &["install".into()]);
-    assert_eq!(
-        hub.request("cap", "Bash", compound()).await,
-        Decision::Allow
-    );
-    assert_eq!(
-        hub.request("cap", "Bash", json!({ "command": "rm -rf build" }))
-            .await,
-        Decision::Allow
-    );
 }

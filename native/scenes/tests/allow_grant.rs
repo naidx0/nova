@@ -2,7 +2,6 @@
 //! card a stdout widget line makes, the Settings page its link opens, a click on the row's toggle, and the approval hub
 //! deciding the next call with the rules that click saved. A forged wildcard or root denial offers no Allow.
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
-use nova_data::sequence_core::approval::{ApprovalHub, Decision, Mode};
 use nova_data::sequence_core::event::AgentEvent;
 use nova_data::serde_json::{json, to_value, Value};
 use nova_scenes::chat::{data::Item, real::Builder};
@@ -116,34 +115,6 @@ fn space_and_enter_on_the_focused_allow_toggle_flip_it_like_every_kit_control(cx
     vcx.simulate_keystrokes("enter");
     vcx.run_until_parked();
     assert_eq!(rules(vcx), rule, "Enter, the kit's other activation key, saves it too");
-}
-
-/// What the approval hub answers this call in Ask with `rules` saved and nobody to ask.
-fn answer(rules: &[String], tool: &str, input: &Value) -> Decision {
-    let (hub, asks) = ApprovalHub::new(Mode::Ask);
-    drop(asks);
-    hub.load_rules(rules.to_vec(), |_| {});
-    nova_data::seq_shell::rt::block_on(hub.request("chat", tool, input.clone()))
-}
-
-#[gpui::test]
-fn allow_in_settings_grants_the_denied_call_and_no_other(cx: &mut TestAppContext) {
-    let bash = |c: &str| json!({ "command": c });
-    let call = bash("cargo test -p x");
-    assert_eq!(answer(&[], "Bash", &call), Decision::Deny, "the call is denied");
-    let denial = json!({ "tool_name": "Bash", "tool_input": call });
-    let d = nova_data::sequence_core::denied::of_denial(&denial).unwrap();
-    let link = card(to_value(&d).unwrap());
-    boot(cx, "allow-grant");
-    let vcx = open(cx, link);
-    assert!(rules(vcx).is_empty(), "opening saves nothing");
-    assert!(vcx.debug_bounds("allow-grants:This exact command: cargo test -p x").is_some(), "the row says what it grants");
-    click(vcx);
-    let saved = rules(vcx);
-    assert_eq!(answer(&saved, "Bash", &call), Decision::Allow, "the same call is allowed: {saved:?}");
-    for other in ["cargo test -p y", "cargo test", "cargo build -p x"] {
-        assert_eq!(answer(&saved, "Bash", &bash(other)), Decision::Deny, "{other} under {saved:?}");
-    }
 }
 
 /// A forged wildcard or root denial, and any tool but a command or an edit (whose rule would answer every call of it in

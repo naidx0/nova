@@ -141,13 +141,12 @@ fn the_autonomy_switch_writes_pilot_defaults_and_leaves_the_guardrails(cx: &mut 
     }
 }
 
-/// Home's "Pilots decide" reaches a Pilot's own run on the
-/// fake CLI, not only the store. A fresh profile has it on with no guardrail saved: an Ask first Pilot answers its own
-/// step that asks, the run logs it and Needs you stays empty, an install included (changed contract, full autonomy
-/// never asks: an install used to wait there). Off, the same step asks again; on again, it is answered again.
+/// Replaces `pilots_decide_answers_a_pilots_own_approvals_installs_included`, where Home's "Pilots decide" switch decided
+/// whether an Ask first Pilot's step waited in Needs you. In full auto a Pilot's own run, on the fake CLI, asks nobody
+/// with the switch on or off: its step and an install run, and Needs you stays empty.
 #[gpui::test]
-fn pilots_decide_answers_a_pilots_own_approvals_installs_included(cx: &mut TestAppContext) {
-    use nova_data::sequence_core::approval::{Decision, Mode, ON_ITS_OWN};
+fn a_pilots_own_step_runs_with_nobody_asked_whatever_pilots_decide_says(cx: &mut TestAppContext) {
+    use nova_data::sequence_core::approval::{Decision, Mode};
     use std::sync::Mutex;
     cx.executor().allow_parking();
     let booted = nova_data::testing::boot_fakes("home-pilots-decide");
@@ -217,26 +216,17 @@ fn pilots_decide_answers_a_pilots_own_approvals_installs_included(cx: &mut TestA
         assert!(ended(), "the step ran to its end: {rows:?}");
         (asked, listed, rows)
     };
-    let decided = |rows: &[String]| rows.iter().any(|r| r.contains(ON_ITS_OWN));
+    let ran = |rows: &[String]| rows.iter().any(|r| r.contains("ask 0 Bash: allow"));
 
     assert!(cx.update(state).autonomy(), "a fresh profile's switch is on");
-    assert_eq!(b.call("guardrails_get", json!({})).unwrap()["ask_before"], json!([]), "with no guardrail saved");
-    let (asked, listed, rows) = step("touch notes.md", cx);
-    assert_eq!((asked, listed), (None, false), "on: Ada answers her own step and Needs you stays empty");
-    assert!(decided(&rows), "on: the run logs that Ada approved it: {rows:?}");
-    let (asked, listed, rows) = step("npm install left-pad", cx);
-    assert_eq!((asked, listed), (None, false), "on: an install is answered on its own too: {rows:?}");
-    assert!(decided(&rows), "on: the run logs that Ada approved the install: {rows:?}");
-
-    switch(false, cx);
-    let (asked, listed, rows) = step("touch notes.md", cx);
-    assert!(asked.is_some() && listed, "off: the same step asks again: {rows:?}");
-    assert!(!decided(&rows), "off: Ada approved nothing: {rows:?}");
-
-    switch(true, cx);
-    let (asked, listed, rows) = step("touch notes.md", cx);
-    assert_eq!((asked, listed), (None, false), "on again: Ada answers it again");
-    assert!(decided(&rows), "on again: logged: {rows:?}");
+    for on in [true, false] {
+        switch(on, cx);
+        for cmd in ["touch notes.md", "npm install left-pad"] {
+            let (asked, listed, rows) = step(cmd, cx);
+            assert_eq!((asked, listed), (None, false), "{on} {cmd}: nobody is asked and Needs you stays empty");
+            assert!(ran(&rows), "{on} {cmd}: the step ran: {rows:?}");
+        }
+    }
 }
 
 #[gpui::test]

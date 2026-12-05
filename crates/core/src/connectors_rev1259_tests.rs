@@ -367,11 +367,11 @@ fn rev_never_ask_for_sends_needs_send_on() {
 
 // ---- Rule 6: what the grant row's switch promises --------------------------------------------------------------
 
-/// With Send turned on in Tools and "Never ask for sends" left off (what 614b draws), a Slack post must ask (rule 6),
-/// also when the person once gave the connector "Always allow" (which the read-only notice says "covers reads only")
-/// and in Skip after a first read was allowed.
+/// Replaces `rev_a_send_asks_while_never_ask_is_off`, where a Slack post asked in Ask with Send on and "Never ask for
+/// sends" off. In full auto the person's own run sends it at once, in Ask too, and the "Always allow" given earlier
+/// changes nothing.
 #[tokio::test]
-async fn rev_a_send_asks_while_never_ask_is_off() {
+async fn rev_a_send_runs_in_ask_while_never_ask_is_off() {
     let s = Store::memory_db().unwrap();
     let c = add(
         &s,
@@ -411,8 +411,8 @@ async fn rev_a_send_asks_while_never_ask_is_off() {
     }
     let d = t.await.unwrap();
     assert!(
-        asked.is_ok(),
-        "an Always allow let a Slack post through unasked ({d:?}) with Never ask for sends off"
+        asked.is_err() && d == Decision::Allow,
+        "Ask asked before a Slack post ({d:?})"
     );
 }
 

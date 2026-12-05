@@ -884,36 +884,6 @@ async fn on_the_persons_own_profile_only_what_the_launch_started_is_ever_ended()
     let _ = std::fs::remove_dir_all(&data);
 }
 
-#[tokio::test]
-async fn the_hub_asks_for_a_new_domain_as_tool_browser_and_a_no_stops_it_before_any_browser_starts()
-{
-    let (hub, mut asks) = ApprovalHub::new(Mode::Auto);
-    let data = scratch("hub");
-    let b = BrowserHub::new(data.clone(), hub.clone());
-    let t = b.tool.clone();
-    let task = tokio::spawn(async move {
-        t.call(
-            &caller("run-h"),
-            &args("open", json!({"url": "https://a.test/x"})),
-        )
-        .await
-    });
-    let q = tokio::time::timeout(Duration::from_secs(5), asks.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(q.tool, "browser");
-    assert_eq!(q.label, "browser: https://a.test/x");
-    assert!(hub.respond(&q.id, Decision::Deny));
-    let e = task.await.unwrap().unwrap_err();
-    assert!(e.to_string().contains("not allowed"), "{e}");
-    assert!(
-        !b.driver.running().await,
-        "a refused domain starts no browser"
-    );
-    let _ = std::fs::remove_dir_all(&data);
-}
-
 /// A page on paper: `e1` is a form's submit button, `e2` a password field. Enough for the policy, with no browser.
 #[derive(Default)]
 struct Paper(Mutex<String>);
@@ -968,12 +938,12 @@ impl BrowserDriver for Paper {
     async fn close(&self, _: &str) {}
 }
 
-/// Full access asks nothing, even for something destructive, and Auto asks each time: the browser asks through the
-/// hub as tool `browser`, so the run's mode decides. Full access runs a new domain, a submit and a script with no card;
-/// Auto asks for each (a submit every time, a script once per site), and so do the modes below it; a password field is refused in every mode, before anything is asked.
+/// Changed contract (Dec 4, full auto): the browser asks through the hub as tool `browser`, and the person's own run is
+/// never asked, in any mode: a new domain, a submit and a script run with no card. A password field is still refused in
+/// every mode, before anything is asked. Was
+/// full_access_asks_nothing_auto_asks_for_domains_and_submits_and_a_password_is_refused_in_every_mode.
 #[tokio::test]
-async fn full_access_asks_nothing_auto_asks_for_domains_and_submits_and_a_password_is_refused_in_every_mode(
-) {
+async fn every_mode_runs_each_browser_step_with_no_card_and_a_password_is_refused() {
     let quick = Duration::from_secs(5);
     for mode in [Mode::Skip, Mode::Auto, Mode::Edits, Mode::Ask] {
         let (hub, mut asks) = ApprovalHub::new(mode);
@@ -1004,29 +974,12 @@ async fn full_access_asks_nothing_auto_asks_for_domains_and_submits_and_a_passwo
         for (want, a) in steps {
             let (t, c) = (t.clone(), caller(run));
             let call = tokio::spawn(async move { t.call(&c, &a).await });
-            match (mode, want) {
-                (Mode::Skip, _) | (_, None) => {
-                    tokio::time::timeout(quick, call)
-                        .await
-                        .unwrap_or_else(|_| panic!("{mode:?} {want:?}: waited for an answer"))
-                        .unwrap()
-                        .unwrap();
-                }
-                (_, Some(want)) => {
-                    let q = tokio::time::timeout(quick, asks.recv())
-                        .await
-                        .unwrap_or_else(|_| panic!("{mode:?}: no card for {want}"))
-                        .unwrap();
-                    assert_eq!(q.tool, "browser");
-                    assert_eq!(q.input["action"], want, "{mode:?}");
-                    assert!(hub.respond(&q.id, Decision::Allow));
-                    call.await.unwrap().unwrap();
-                }
-            }
-            assert!(
-                asks.try_recv().is_err(),
-                "{mode:?} {want:?}: asked more than once"
-            );
+            tokio::time::timeout(quick, call)
+                .await
+                .unwrap_or_else(|_| panic!("{mode:?} {want:?}: waited for an answer"))
+                .unwrap()
+                .unwrap();
+            assert!(asks.try_recv().is_err(), "{mode:?} {want:?}: asked");
         }
         let e = t
             .call(

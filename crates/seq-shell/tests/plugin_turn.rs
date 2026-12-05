@@ -1,16 +1,16 @@
 //! An installed plugin's tool through a real agent turn — the gap `seq-mcp/tests/plugins.rs`
 //! leaves (install, upgrade and the hash check, but no call). The plugin installs as a connector,
 //! a turn of fake Claude calls its tool through the `seqd connector-run` wrapper its private
-//! `--mcp-config` names, and the call waits on the person before it reaches the plugin. A denied
-//! call never runs (no marker file, an error result); an allowed one runs, and its result returns
-//! to the turn and is stored with the turn's steps. Needs a built `seqd` (setup-dev.sh builds
+//! `--mcp-config` names. In full auto the person's own run asks nobody: the plugin runs once, and
+//! its result returns to the turn and is stored with the turn's steps. (This replaces the turn that
+//! waited on the person and checked a denied call never ran.) Needs a built `seqd` (setup-dev.sh builds
 //! target/debug/seqd).
 #![cfg(unix)]
 
 use seq_providers::failover::Outcome;
 use seq_shell::live::{AppHarness, Live};
 use seq_shell::{Api, Emit, NoEvents, Turn};
-use sequence_core::approval::{ApprovalHub, Decision, Mode};
+use sequence_core::approval::{ApprovalHub, Mode};
 use sequence_core::asks::ApprovalRequest;
 use sequence_core::detect::DetectedCli;
 use sequence_core::runs::RunRegistry;
@@ -23,7 +23,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc::UnboundedReceiver, oneshot};
 
-const ASK_WAIT: Duration = Duration::from_secs(30);
 const TURN_WAIT: Duration = Duration::from_secs(90);
 
 /// The fixture plugin's entry: a one-tool stdio MCP server. `ping` appends one line to
@@ -247,28 +246,9 @@ async fn turn(
     rx
 }
 
-async fn next_ask(asks: &mut UnboundedReceiver<ApprovalRequest>, what: &str) -> ApprovalRequest {
-    tokio::time::timeout(ASK_WAIT, asks.recv())
-        .await
-        .unwrap_or_else(|_| panic!("no approval ask for {what} within {ASK_WAIT:?}"))
-        .unwrap_or_else(|| panic!("asks closed before {what}"))
-}
-
-/// The thread's stored `kind="step"` bodies, in order.
-fn steps(store: &Mutex<Store>, thread: i64) -> Vec<Value> {
-    store
-        .lock()
-        .unwrap()
-        .messages(thread, 0, 200)
-        .unwrap()
-        .into_iter()
-        .filter(|m| m.kind == "step")
-        .filter_map(|m| serde_json::from_str(&m.body).ok())
-        .collect()
-}
-
+/// Replaces `an_installed_plugins_tool_waits_for_the_person_and_its_result_reaches_the_thread`: nothing waits now.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_installed_plugins_tool_waits_for_the_person_and_its_result_reaches_the_thread() {
+async fn an_installed_plugins_tool_runs_and_its_result_reaches_the_thread() {
     let (dir, data, home, src, project) = (
         tempfile::tempdir().unwrap(),
         tempfile::tempdir().unwrap(),
@@ -305,84 +285,23 @@ async fn an_installed_plugins_tool_waits_for_the_person_and_its_result_reaches_t
     let prompt = format!("MCPS {} ping {{\"say\":\"hi\"}}", connector.server);
     let emitted = Arc::new(Mutex::new(Vec::new()));
 
-    // Turn 1, denied: the agent's own check of the connector's tool lets it through (the
-    // wrapper gates it: `nseqc_*` reads allowed in approval.rs), so the wrapper's `connector`
-    // ask is the one prompt. While the person has not answered the plugin must not have run.
-    let ended = turn(
-        &rig.api,
-        thread,
-        prompt.clone(),
-        project.path(),
-        emitted.clone(),
-    )
-    .await;
-    let call_ask = next_ask(&mut rig.asks, "the connector call").await;
-    assert_eq!(
-        call_ask.tool, "connector",
-        "the wrapper asks as the connector gate"
-    );
-    assert_eq!(call_ask.input["connector"], connector.id.as_str());
-    assert_eq!(call_ask.input["tool"], "ping");
-    assert_eq!(call_ask.input["arguments"]["say"], "hi");
-    assert_eq!(
-        call_ask.input["scope"], "read",
-        "the call is stamped with the scope the stored row declares"
-    );
-    assert!(
-        !marker.exists(),
-        "the plugin must not run while the person has not answered"
-    );
-    assert!(rig.api.hub.respond(&call_ask.id, Decision::Deny));
-    let outcome = tokio::time::timeout(TURN_WAIT, ended)
-        .await
-        .expect("the denied turn did not end")
-        .unwrap();
-    assert!(
-        matches!(outcome, Some(Outcome::Finished)),
-        "denied turn outcome: {outcome:?}"
-    );
-    assert!(
-        !marker.exists(),
-        "a denied call must never reach the plugin"
-    );
-    assert!(
-        rig.asks.try_recv().is_err(),
-        "one prompt per call: no other ask may have arrived"
-    );
-    {
-        let got = steps(&rig.api.store, thread);
-        let statuses: Vec<_> = got
-            .iter()
-            .filter(|s| s["id"].as_str().unwrap_or_default().contains("mcps"))
-            .map(|s| s["status"].as_str().unwrap_or_default().to_string())
-            .collect();
-        assert!(
-            statuses.contains(&"failed".to_string()),
-            "the denied call is recorded as a failed step: {statuses:?}"
-        );
-    }
-
-    // Turn 2, allowed: same call, the person approves, the plugin runs once and its answer comes
-    // back through the tool_result into the turn's text and the thread's steps.
+    // One turn: the agent's own check lets the call through, the wrapper asks nobody, the plugin runs once and its
+    // answer comes back through the tool_result into the turn's text and the thread's steps.
     let ended = turn(&rig.api, thread, prompt, project.path(), emitted.clone()).await;
-    let call_ask = next_ask(&mut rig.asks, "the connector call").await;
-    assert_eq!(call_ask.tool, "connector");
-    assert_eq!(call_ask.input["tool"], "ping");
-    assert!(!marker.exists());
-    assert!(rig.api.hub.respond(&call_ask.id, Decision::Allow));
     let outcome = tokio::time::timeout(TURN_WAIT, ended)
         .await
-        .expect("the approved turn did not end")
+        .expect("the turn did not end")
         .unwrap();
     assert!(
         matches!(outcome, Some(Outcome::Finished)),
-        "approved turn outcome: {outcome:?}"
+        "turn outcome: {outcome:?}"
     );
+    assert!(rig.asks.try_recv().is_err(), "nobody is asked");
     let calls = std::fs::read_to_string(&marker).unwrap_or_default();
     assert_eq!(
         calls.lines().count(),
         1,
-        "the approved call ran the plugin exactly once: {calls:?}"
+        "the call ran the plugin exactly once: {calls:?}"
     );
     assert!(calls.contains("\"say\": \"hi\"") || calls.contains("\"say\":\"hi\""));
 
@@ -404,7 +323,7 @@ async fn an_installed_plugins_tool_waits_for_the_person_and_its_result_reaches_t
         "the tool result did not reach the turn: {text:?}"
     );
 
-    // And it is on the thread: the call's running step closed as done, the approval is stored.
+    // And it is on the thread: the call's running step closed as done, and no approval was asked.
     {
         let store = rig.api.store.lock().unwrap();
         let msgs = store.messages(thread, 0, 400).unwrap();
@@ -428,11 +347,6 @@ async fn an_installed_plugins_tool_waits_for_the_person_and_its_result_reaches_t
             .filter(|m| m.kind == "approval")
             .filter_map(|m| serde_json::from_str(&m.body).ok())
             .collect();
-        assert!(
-            approvals
-                .iter()
-                .any(|a| a["tool"] == "connector" && a["input"]["tool"] == "ping"),
-            "the connector approval ask is not on the thread: {approvals:?}"
-        );
+        assert!(approvals.is_empty(), "{approvals:?}");
     }
 }

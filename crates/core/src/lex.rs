@@ -955,32 +955,6 @@ pub(crate) fn escape_run(
     Some((text, sure, i))
 }
 
-/// `text` as `printf` and `echo -e` decode it ([`escape_run`]), and whether that is surely what they print.
-pub(crate) fn decode_escapes(text: &str, zero: bool) -> (String, bool) {
-    let c: Vec<char> = text.chars().collect();
-    escape_run(&c, 0, None, zero).map_or((text.to_string(), false), |(t, sure, _)| (t, sure))
-}
-
-/// `cmd` with each ANSI-C quoted string in it (`$'..'`) replaced by its text ([`ansi_c`]), for a script judged by its
-/// words ([`unread_destroys`]).
-pub(crate) fn decode_ansi_c(cmd: &str) -> String {
-    let c: Vec<char> = cmd.chars().collect();
-    let mut out = String::with_capacity(cmd.len());
-    let mut i = 0;
-    while let Some(&x) = c.get(i) {
-        if x == '$' && c.get(i + 1) == Some(&'\'') {
-            if let Some((text, _, next)) = ansi_c(&c, i + 2) {
-                out.push_str(&text);
-                i = next;
-                continue;
-            }
-        }
-        out.push(x);
-        i += 1;
-    }
-    out
-}
-
 /// The index of the backquote that closes the backquoted command opened at `c[open]` (POSIX), past `\` escapes.
 pub(crate) fn backquote_end(c: &[char], open: usize) -> Option<usize> {
     let mut i = open + 1;
