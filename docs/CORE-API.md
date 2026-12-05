@@ -4570,8 +4570,10 @@ may be lost; the shell's statuses count as what that computer says only once its
 that hears nothing from its computer in `KEEP_MS` (15 s, then the next 5 s tick of the clock, as a watched shell's
 reread waits for one) sends a cursor of no run, which the computer watched answers
 with `{}` (a shell watch's too) or, serving it no more, with its `end`; with no answer in `PROBE_MS` it is let go and
-started again (a computer that restarted can come back on a new connection with no link event here). A shell watch
-that starts again replaces what the one before held.
+started again (a computer that restarted can come back on a new connection with no link event here). The computer
+watched pushes `{}` on each feed that sent nothing in `IDLE_MS` (10 s, then the next tick), so a watcher that no
+longer holds the watch (its network started again and its stop was lost) answers with its `unwatch` and the feed goes,
+whether or not anything moves on it. A shell watch that starts again replaces what the one before held.
 
 ## Sequence account (`seq-idd` + `crates/seq-shell/src/account.rs`)
 

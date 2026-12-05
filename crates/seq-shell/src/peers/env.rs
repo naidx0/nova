@@ -29,7 +29,7 @@ use sequence_core::store::ThreadStatus;
 use sequence_core::sync::Mutex;
 use sequence_core::{AgentEvent, Store};
 use serde_json::{json, Value};
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, OnceLock};
@@ -53,6 +53,10 @@ const PROBE_MS: i64 = 3_000;
 /// A watch held that heard nothing from its computer in this long asks whether it is still served, and must show a sign
 /// of life in [`PROBE_MS`]: that computer may have restarted with no link event here, and serve it no more.
 const KEEP_MS: i64 = 15_000;
+/// A feed that sent nothing in this long (then the next tick) pushes an empty item: a watcher that no longer holds its
+/// watch (its network started again, its stop lost, with no link event there) answers with its stop. Shorter than
+/// [`KEEP_MS`], so a watcher served hears from it before it asks.
+const IDLE_MS: i64 = 10_000;
 /// What comes round on its own (a shell read again, a watch asking whether it is still served) waits for a whole tick
 /// of the clock, the same on every computer: they come together, and each channel wakes for them once.
 const TICK_MS: i64 = 5_000;
@@ -369,6 +373,9 @@ struct Hosting {
     /// The shell as last read, and when.
     shell: EnvShell,
     shell_at: i64,
+    /// The feeds that sent something since `idle_at`, when the others were last pushed an empty item ([`IDLE_MS`]).
+    fed: HashSet<(KeyId, u64)>,
+    idle_at: i64,
 }
 
 /// One other computer's shell, watched from here.
@@ -591,6 +598,7 @@ impl Hosting {
             ep.end(t, to, id);
         }
         let mut gone = vec![];
+        let fed = &mut self.fed;
         let mut send = |to, id, item: Value| {
             let sent = ep.push(t, to, id, item);
             if let Err(TransportError::Closed) = sent {
@@ -600,6 +608,7 @@ impl Hosting {
         };
         for (&(to, id), feed) in self.shells.iter_mut() {
             feed.due_with(&self.shell, at, |item| {
+                fed.insert((to, id));
                 send(to, id, serde_json::to_value(item).unwrap_or_default())
             });
         }
@@ -607,10 +616,30 @@ impl Hosting {
         runs.tick(at);
         for (&(to, id), feed) in self.threads.iter_mut() {
             feed.due_with(&runs, at, |item| {
+                fed.insert((to, id));
                 send(to, id, serde_json::to_value(item).unwrap_or_default())
             });
         }
         drop(runs);
+        if at >= on_tick(self.idle_at + IDLE_MS) {
+            let up = (self
+                .shells
+                .iter()
+                .filter(|(_, f)| !f.is_away())
+                .map(|(k, _)| *k))
+            .chain(
+                self.threads
+                    .iter()
+                    .filter(|(_, f)| !f.is_away())
+                    .map(|(k, _)| *k),
+            );
+            let idle: Vec<(KeyId, u64)> = up.filter(|k| !fed.contains(k)).collect();
+            for (to, id) in idle {
+                send(to, id, json!({}));
+            }
+            fed.clear();
+            self.idle_at = at;
+        }
         for k in gone {
             self.shells.remove(&k);
             self.threads.remove(&k);
@@ -662,6 +691,10 @@ impl Hosting {
             // A batch waiting its window is due only for a watcher of a thread whose link is up.
             .chain(runs.next_deadline().filter(|_| self.reached()))
             .chain((!self.shells.is_empty()).then_some(on_tick(self.shell_at + SHELL_EVERY_MS)))
+            .chain(
+                (!self.shells.is_empty() || !self.threads.is_empty())
+                    .then_some(on_tick(self.idle_at + IDLE_MS)),
+            )
             .min()
     }
 }

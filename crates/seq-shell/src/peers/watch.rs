@@ -215,6 +215,11 @@ impl ShellFeed {
         self.away = true;
     }
 
+    /// Whether the watcher's link is down.
+    pub fn is_away(&self) -> bool {
+        self.away
+    }
+
     /// Whether the shell as it is (`now`) differs from what the watcher holds once every item sent so far arrived.
     pub fn behind(&self, now: &EnvShell) -> bool {
         *now != self.sent

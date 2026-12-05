@@ -1721,6 +1721,59 @@ async fn a_held_watch_its_computer_forgot_with_no_link_event_is_watched_again() 
     run.await.unwrap().unwrap();
 }
 
+/// The laptop's network starts again and its stops of the old network's watches do not go (each send answered offline
+/// with the link up, as iroh answers one on a connection that just closed while another lives), and the studio hears
+/// no link event: the studio feeds the old watches, though nothing moves on them. Within a while it pushes each feed
+/// that sent nothing an empty item, the laptop answers each it does not hold with its stop, and the studio serves only
+/// what the laptop holds. Control: right after the laptop watches again, the studio still serves an old watch.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_watchers_old_network_feeds_go_with_no_link_event_and_nothing_moving() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let _live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let lc = copy_of(&laptop, &uid);
+    let _held = here.watch_thread(lc);
+    until("the studio serves the laptop's watches", || {
+        there.watched.load(SeqCst) == 1 && served_to(&there, laptop.key).len() == 2
+    })
+    .await;
+
+    let chan = seq_peer::env::CHANNEL;
+    let old = served_to(&there, laptop.key);
+    // Its first sends after the restart: the end of the studio's watch it served, then each stop on `Up` and again on
+    // the studio's `PeerUp`.
+    net.refuse(laptop.key, studio.key, chan, 1 + 2 * old.len());
+    restart(&laptop);
+    let holds = || -> BTreeSet<u64> {
+        (here.ledger.lock().unwrap().held.iter())
+            .filter(|(k, _)| *k == studio.key)
+            .map(|(_, id)| *id)
+            .collect()
+    };
+    until("control: the laptop watches the studio again", || {
+        let h = holds();
+        h.len() == 2 && h.is_disjoint(&old) && net.refusing(laptop.key, studio.key, chan) == 0
+    })
+    .await;
+    two_passes(&there).await;
+    assert!(
+        !served_to(&there, laptop.key).is_disjoint(&old),
+        "control: the studio still feeds an old watch"
+    );
+    let within = Duration::from_millis(2 * SHELL_EVERY_MS as u64) + WAIT;
+    until_within(
+        "the studio serves only what the laptop holds",
+        within,
+        || served_to(&there, laptop.key) == holds(),
+    )
+    .await;
+}
+
 /// A second window opens the studio's thread while a finished run's end waits for the device sync: it reads the run's
 /// reply from what came live (the run's stored rows stay left out while its end is held), and the end comes once the
 /// sync brings them. Control: the end was held.

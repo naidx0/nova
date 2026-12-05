@@ -64,5 +64,5 @@ a row, to 120 s, and a shell with nothing open is not asked again; (5) an item i
 the watch it came on. The endpoint, the other computer and the callers' effects are a hand model of `Viewing` and
 `view_started` (env.rs) and of seq-peer's endpoint. A computer that restarts is heard as no link event here: sentence 1
 then holds only because a watch heard nothing from in `KEEP_MS` asks whether it is still served (control `NoKeep`).
-Left out: several watches at once, and the feeds a computer keeps for an earlier network of its
-watcher until it next pushes to them.
+Left out: several watches at once, and the computer watched's side (its feeds of an earlier network of its watcher go
+within `IDLE_MS`, by the live test `a_watchers_old_network_feeds_go_with_no_link_event_and_nothing_moving`).
