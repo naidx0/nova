@@ -189,24 +189,46 @@ fn wait(secs: u64, mut step: impl FnMut() -> bool) -> bool {
     false
 }
 
+/// What each computer saw, for a wait that ran out: its sync, its sealing layer and its endpoint.
+fn said(pcs: &[&mut Pc]) {
+    for (i, p) in pcs.iter().enumerate() {
+        eprintln!(
+            "pc {i}: settled {} {:?} {:?}; seal {:?}; node {:?}",
+            p.eng.settled(),
+            p.eng.stats(),
+            p.eng.last_error(),
+            p.t.inner.stats(),
+            p.node.stats()
+        );
+    }
+}
+
 /// Pump everyone until `done` holds (whatever is still in flight), up to `secs` seconds.
 fn step(pcs: &mut [&mut Pc], secs: u64, mut done: impl FnMut(&[&mut Pc]) -> bool) -> bool {
-    wait(secs, || {
+    let ok = wait(secs, || {
         for p in pcs.iter_mut() {
             p.pump();
         }
         done(pcs)
-    })
+    });
+    if !ok {
+        said(pcs);
+    }
+    ok
 }
 
 /// Pump everyone until `done` and nothing is left to send, acknowledge or apply, up to `secs` seconds.
 fn run(pcs: &mut [&mut Pc], secs: u64, mut done: impl FnMut(&[&mut Pc]) -> bool) -> bool {
-    wait(secs, || {
+    let ok = wait(secs, || {
         for p in pcs.iter_mut() {
             p.pump();
         }
         done(pcs) && pcs.iter().all(|p| p.eng.settled())
-    })
+    });
+    if !ok {
+        said(pcs);
+    }
+    ok
 }
 
 #[test]
