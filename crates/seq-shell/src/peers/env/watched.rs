@@ -2,7 +2,7 @@
 //! pushed to, ended, its link down and back, let go for want of a sign of life. One pure step ([`step`]), no clock,
 //! network or lock; [`super::Viewing`] calls it for each shell and thread and does the effects.
 
-use super::{on_tick, KEEP_MS, PROBE_MS, RETRY_MS};
+use super::{on_tick, KEEP_MS, PING_MS, PROBE_MS, RETRY_MS, TICK_MS};
 
 /// The longest a watch refused again and again waits before it is asked again.
 pub(super) const RETRY_MAX_MS: i64 = 120_000;
@@ -27,9 +27,28 @@ pub(super) struct Watched {
     pub keep: Option<i64>,
     /// It asked whether it is still served: when it is let go if nothing of it was heard.
     pub ping: Option<i64>,
+    /// Its computer answered such an ask once: only then is no answer taken for a watch nobody serves (a computer of an
+    /// earlier version answers no shell watch's ask).
+    pub answers: bool,
 }
 
 impl Watched {
+    /// Its probe, its ask's answer and its next ask, as they stand at `at`: one further ahead than it can be (the clock
+    /// was set back) is due now.
+    fn timers(&self, at: i64) -> [Option<i64>; 3] {
+        let due = |t: Option<i64>, most: i64| t.map(|t| if t > at + most { at } else { t });
+        [
+            due(self.probe, PROBE_MS),
+            due(self.ping, PING_MS),
+            due(self.keep, KEEP_MS + TICK_MS),
+        ]
+    }
+
+    /// When the channel looks at it again for want of a sign of life, or to ask whether it is still served.
+    pub fn wake(&self, at: i64) -> Option<i64> {
+        self.timers(at).into_iter().flatten().min()
+    }
+
     /// When it is asked again, if it is: one with none, unless what it watched is gone, or it was refused and nothing
     /// is `open` here to want it (asked once something is).
     pub fn retry(&self, open: bool) -> Option<i64> {
@@ -135,11 +154,13 @@ pub(super) fn step(w: &Watched, event: Event) -> (Watched, Vec<Effect>) {
             n.gone |= gone;
         }
         Event::Heard { at } => {
+            n.answers |= n.ping.is_some();
             n.probe = None;
             n.ping = None;
             n.keep = n.watch.map(|_| keep_at(at));
         }
         Event::Read { at } => {
+            n.answers |= n.ping.is_some();
             n.up = true;
             n.probe = None;
             n.ping = None;
@@ -165,7 +186,13 @@ pub(super) fn step(w: &Watched, event: Event) -> (Watched, Vec<Effect>) {
             }
         }
         Event::Probe { at } => {
-            if n.probe.is_some_and(|p| at >= p) || n.ping.is_some_and(|p| at >= p) {
+            [n.probe, n.ping, n.keep] = n.timers(at);
+            let silent = n.ping.is_some_and(|p| at >= p);
+            if silent && !n.answers {
+                // Never answered: it asks again later, and holds on.
+                n.ping = None;
+                n.keep = n.watch.map(|_| keep_at(at));
+            } else if n.probe.is_some_and(|p| at >= p) || silent {
                 n.probe = None;
                 n.ping = None;
                 n.keep = None;
@@ -176,7 +203,7 @@ pub(super) fn step(w: &Watched, event: Event) -> (Watched, Vec<Effect>) {
                 }
             } else if let Some(id) = n.watch.filter(|_| n.keep.is_some_and(|k| at >= k)) {
                 n.keep = None;
-                n.ping = Some(at + PROBE_MS);
+                n.ping = Some(at + PING_MS);
                 fx.push(Effect::Ping(id));
             }
         }
@@ -303,6 +330,44 @@ mod tests {
             )
             .1,
             []
+        );
+    }
+
+    /// A watch that asked whether it is still served, and was answered before, is let go only when its answer is as late
+    /// as a question's time out ([`PING_MS`]), not after a link-back probe's few seconds.
+    #[test]
+    fn an_unanswered_ping_is_let_go_only_after_a_questions_time_out() {
+        let w = step(&asked(0), Event::Answered { at: 0 }).0;
+        let k = w.keep.expect("an answered watch keeps alive");
+        let (w, fx) = step(&w, Event::Probe { at: k });
+        assert_eq!(fx, [Effect::Ping(7)]);
+        let w = step(&w, Event::Heard { at: k + 10 }).0;
+        let k = w.keep.expect("heard, it keeps alive again");
+        let (w, fx) = step(&w, Event::Probe { at: k });
+        assert_eq!(fx, [Effect::Ping(7)]);
+        let (still, fx) = step(&w, Event::Probe { at: k + PROBE_MS });
+        assert!(fx.is_empty(), "let go {PROBE_MS} ms after it asked: {fx:?}");
+        assert_eq!(still.watch, Some(7));
+        let (_, fx) = step(&w, Event::Probe { at: k + PING_MS });
+        assert_eq!(fx, [Effect::Unwatch(7), Effect::Lost]);
+    }
+
+    /// The clock set back does not hold a watch back: a time to ask, or to stop waiting for its answer, further ahead
+    /// than it can be is due now.
+    #[test]
+    fn a_clock_set_back_leaves_no_watch_waiting_on_a_time_too_far_ahead() {
+        let w = step(&asked(0), Event::Answered { at: 100_000 }).0;
+        let (w, fx) = step(&w, Event::Probe { at: 50_000 });
+        assert_eq!(fx, [Effect::Ping(7)], "asks though its time is 50 s ahead");
+        let w = step(&w, Event::Heard { at: 50_010 }).0;
+        let k = w.keep.expect("heard, it keeps alive again");
+        let (w, fx) = step(&w, Event::Probe { at: k });
+        assert_eq!(fx, [Effect::Ping(7)]);
+        let (_, fx) = step(&w, Event::Probe { at: k - 60_000 });
+        assert_eq!(
+            fx,
+            [Effect::Unwatch(7), Effect::Lost],
+            "its answer is not waited for 60 s more"
         );
     }
 

@@ -44,19 +44,24 @@ pub const OFF: &str = "off";
 pub const HOLD_MS: i64 = 10_000;
 /// A watch that could not start is asked again after this long (or when its computer's link comes back).
 const RETRY_MS: i64 = 15_000;
-/// While another computer watches this one's shell, the shell is read again this often even with no run moving (on the
-/// tick after: [`on_tick`]).
+/// While another computer watches this one's shell, the shell is read again this often even with no run moving, then on
+/// the tick after ([`on_tick`]): a reread falls just after a tick, so in practice every 15 s.
 const SHELL_EVERY_MS: i64 = 10_000;
 /// After a link comes back, a watch with no sign of life (an item, its end) in this long is let go and started again:
 /// the cursor it sent may be lost (one sent on a session the other computer no longer has is).
 const PROBE_MS: i64 = 3_000;
-/// A watch held that heard nothing from its computer in this long asks whether it is still served, and must show a sign
-/// of life in [`PROBE_MS`]: that computer may have restarted with no link event here, and serve it no more.
+/// A watch held that heard nothing from its computer in this long, then on the tick after (so 15 to 20 s), asks whether
+/// it is still served, and must show a sign of life in [`PING_MS`]: that computer may have restarted with no link event
+/// here, and serve it no more.
 const KEEP_MS: i64 = 15_000;
 /// A feed that sent nothing in this long (then the next tick) pushes an empty item: a watcher that no longer holds its
 /// watch (its network started again, its stop lost, with no link event there) answers with its stop. Shorter than
 /// [`KEEP_MS`], so a watcher served hears from it before it asks.
 const IDLE_MS: i64 = 10_000;
+/// A watch that asked waits this long for its answer before it is let go: as long as a question does
+/// ([`seq_peer::env::TIMEOUT`]), so a computer stalled a few seconds, or an answer queued behind a large item on a relayed
+/// link, does not cost every idle watch the page and run snapshots a new one sends again.
+const PING_MS: i64 = seq_peer::env::TIMEOUT.as_millis() as i64;
 /// What comes round on its own (a shell read again, a watch asking whether it is still served) waits for a whole tick
 /// of the clock, the same on every computer: they come together, and each channel wakes for them once.
 const TICK_MS: i64 = 5_000;
@@ -183,6 +188,9 @@ pub struct EnvHandle {
     seen: Arc<Mutex<Seen>>,
     #[cfg(test)]
     ledger: Arc<Mutex<Ledger>>,
+    /// Tests: this computer answers no shell watch's probe, as one of an earlier version.
+    #[cfg(test)]
+    old: Arc<AtomicBool>,
 }
 
 /// Tests: the watches the channel served and held as of its last pass.
@@ -343,6 +351,8 @@ pub fn spawn(store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) -> Option<E
         seen: Arc::default(),
         #[cfg(test)]
         ledger: Arc::default(),
+        #[cfg(test)]
+        old: Arc::default(),
     };
     peers.set_env(handle.clone());
     let h = handle.clone();
@@ -376,6 +386,9 @@ struct Hosting {
     /// The feeds that sent something since `idle_at`, when the others were last pushed an empty item ([`IDLE_MS`]).
     fed: HashSet<(KeyId, u64)>,
     idle_at: i64,
+    /// Tests: [`EnvHandle::old`].
+    #[cfg(test)]
+    old: bool,
 }
 
 /// One other computer's shell, watched from here.
@@ -899,9 +912,9 @@ impl Viewing {
     }
 
     /// When a watch is let go for want of a sign of life, or asks whether it is still served.
-    fn next_probe(&self) -> Option<i64> {
+    fn next_probe(&self, at: i64) -> Option<i64> {
         let w = (self.shells.values().map(|s| &s.w)).chain(self.threads.values().map(|o| &o.w));
-        w.flat_map(|w| [w.probe, w.ping, w.keep]).flatten().min()
+        w.filter_map(|w| w.wake(at)).min()
     }
 }
 
@@ -1020,6 +1033,10 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
                     }
                 }
             }
+        }
+        #[cfg(test)]
+        {
+            host.old = h.old.load(SeqCst);
         }
         if let Some((_, t)) = chan.as_mut() {
             let answering = Answering {
@@ -1150,7 +1167,7 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
         let waits = [
             ("feeds", host.next_deadline()),
             ("a held end", held),
-            ("a probe", view.next_probe()),
+            ("a probe", view.next_probe(at)),
             (
                 "a retry",
                 (view.shells.values())
@@ -1382,6 +1399,8 @@ fn note(
             // it is.
             let served =
                 host.shells.contains_key(&(from, id)) || host.threads.contains_key(&(from, id));
+            #[cfg(test)]
+            let served = served && !(host.old && host.shells.contains_key(&(from, id)));
             if served && cursor.run.is_empty() {
                 let _ = ep.push(t, from, id, json!({}));
                 return false;
