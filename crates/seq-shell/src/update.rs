@@ -3929,7 +3929,9 @@ mod tests {
             return;
         }
         let d = tmp("orphan");
-        let mut app = std::process::Command::new(std::env::current_exe().unwrap())
+        let mut app = std::process::Command::new(std::env::current_exe().unwrap());
+        sequence_core::process::hide_console(&mut app);
+        let mut app = app
             .args([NAME, "--exact", "--nocapture"])
             .env("NOVA_TEST_DOWNLOADER", &d)
             .env("FAKE_CURL_FOREVER", "1")
@@ -3951,25 +3953,29 @@ mod tests {
         }
         let pid = pid();
         assert!(!pid.is_empty(), "the download started curl");
-        std::thread::sleep(Duration::from_millis(300));
+        let written = || std::fs::metadata(d.join("a.part")).is_ok_and(|m| m.len() > 0);
+        while !written() && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(written(), "the download is under way");
         app.kill().unwrap();
         app.wait().unwrap();
-        let alive = || {
-            std::process::Command::new("kill")
-                .args(["-0", &pid])
+        let kill = |signal: &str| {
+            let mut c = std::process::Command::new("kill");
+            sequence_core::process::hide_console(&mut c);
+            c.args([signal, &pid])
                 .stderr(std::process::Stdio::null())
                 .status()
                 .is_ok_and(|s| s.success())
         };
+        let alive = || kill("-0");
         let until = std::time::Instant::now() + Duration::from_secs(5);
         while alive() && std::time::Instant::now() < until {
             std::thread::sleep(Duration::from_millis(100));
         }
         let orphan = alive();
         if orphan {
-            let _ = std::process::Command::new("kill")
-                .args(["-9", &pid])
-                .status();
+            kill("-9");
         }
         assert!(!orphan, "curl outlived the app that started it");
     }
