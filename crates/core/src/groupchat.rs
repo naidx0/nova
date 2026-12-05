@@ -5057,6 +5057,17 @@ Signup form shipped; copy review open."
             pair("claude-haiku-4-5", None),
             "a model with no efforts"
         );
+        set("sonnet");
+        assert_eq!(
+            got(None, Some(" High ")),
+            pair("sonnet", Some("high")),
+            "a level as the lead wrote it"
+        );
+        assert_eq!(
+            got(None, Some("ultra")),
+            pair("sonnet", Some("ultra")),
+            "not a level at all: kept, for delegate_args to refuse with the list"
+        );
     }
 
     /// A session spawned off a lead with no model of its own (one the person starts, a Pilot's ask, a routine, a member

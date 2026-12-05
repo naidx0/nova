@@ -11555,6 +11555,89 @@ mod tests {
         );
     }
 
+    /// What a linked run reports never leaves its side thread unable to run again. A display name the provider's list
+    /// does not resolve changes only the label, never the id a follow-up runs with; a report keeps the effort sent; and a
+    /// pick of another provider than the thread's agent writes no marker, which names no provider (a follow-up runs the
+    /// thread's agent with the marker's model).
+    #[test]
+    fn a_linked_runs_report_keeps_a_model_its_side_thread_can_run_again() {
+        let net = MemNetwork::new();
+        let Pair { laptop, dir, .. } = paired_on_the_real_clock(&net, Some(Mode::Ask));
+        let (api, _heard) = session_app(laptop, dir.path(), vec![]);
+        let live = api.live.get().unwrap().clone();
+        let lead = api
+            .store
+            .lock()
+            .unwrap()
+            .create_thread("Lead", "claude", None)
+            .unwrap();
+        let mate = |agent: &str| -> sequence_core::teammates::Teammate {
+            serde_json::from_value(json!({ "id": agent, "name": "Home", "agent": agent, "device": { "key": "ab".repeat(32), "name": "Home PC" } })).unwrap()
+        };
+        let pick = |provider: &str, model: &str, effort: Option<&str>| DevicePick {
+            provider: provider.into(),
+            model: Some(model.into()),
+            effort: effort.map(String::from),
+        };
+        let report = |tid: i64, model: &str| {
+            live.remote_event(
+                tid,
+                &json!({ "type": "session", "session_id": "s1", "model": model }),
+            );
+        };
+        let marked = |tid: i64| {
+            let s = api.store.lock().unwrap();
+            (
+                sequence_core::team::asked_of(&s, tid),
+                sequence_core::team::model_of(&s, tid),
+            )
+        };
+        let gemini = pick("gemini", "gemini-3-pro", None);
+        let (tid, _) = live
+            .open_remote(lead, &mate("gemini"), "check the release", Some(&gemini))
+            .unwrap();
+        report(tid, "Gemini 3 Pro Preview");
+        let ((model, effort), label) = marked(tid);
+        assert_eq!(model.as_deref(), Some("gemini-3-pro"), "the id sent stays");
+        assert_eq!(
+            label.as_deref(),
+            Some("Gemini 3 Pro Preview"),
+            "the label it reported"
+        );
+        assert!(
+            sequence_core::providers::delegate_args("gemini", model.as_deref(), effort.as_deref())
+                .is_ok(),
+            "a follow-up still runs"
+        );
+        let long = "x".repeat(500);
+        report(tid, &long);
+        let label = marked(tid).1.unwrap_or_default();
+        assert!(label.chars().count() <= 80, "{}", label.len());
+        let sonnet = pick("claude", "sonnet", Some("high"));
+        let (tid, _) = live
+            .open_remote(lead, &mate("claude"), "check the release", Some(&sonnet))
+            .unwrap();
+        report(tid, "claude-opus-5-5");
+        assert_eq!(
+            marked(tid).0,
+            (
+                Some("claude-opus-5-5".to_string()),
+                Some("high".to_string())
+            ),
+            "the effort sent stays"
+        );
+        let codex = pick("codex", "gpt-6-sol", None);
+        let (tid, _) = live
+            .open_remote(lead, &mate("claude"), "check the release", Some(&codex))
+            .unwrap();
+        report(tid, "gpt-6-sol");
+        assert_eq!(
+            marked(tid),
+            ((None, None), None),
+            "another provider: no marker"
+        );
+    }
+
     /// J7: a target that is not one of the person's linked devices is refused in two parts — the live
     /// link check and the computer's own Pilot row — and makes no thread here: an unknown key, a
     /// teammate's computer (its device row is here, its link is not) and a linked computer whose Pilot
