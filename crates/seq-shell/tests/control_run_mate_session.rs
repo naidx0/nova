@@ -1,6 +1,6 @@
 //! #595: an assigned control task runs as the teammate's turn on the Session engine, the way a group
-//! chat member's reply already does (#547): the hub judges every tool call, a member run in Skip
-//! never hands the CLI `bypassPermissions`, and a run engine that has not started fails closed.
+//! chat member's reply already does (#547): the hub judges every tool call, the CLI runs in full auto
+//! (`bypassPermissions`, Dec 4), and a run engine that has not started fails closed.
 #![cfg(any(windows, target_os = "linux"))]
 use sequence_core::approval::{ApprovalHub, Decision, Mode};
 use sequence_core::control::ControlItem;
@@ -147,6 +147,14 @@ fn pilots_do_not_decide(t: &TaskApp) {
     assert!(!seq_shell::live::pilots_decide(&s));
 }
 
+/// The fake's captured argv (one argument a line) starts Claude in full auto.
+fn full_auto(args: &str) -> bool {
+    let lines: Vec<&str> = args.lines().collect();
+    lines
+        .windows(2)
+        .any(|w| w == ["--permission-mode", "bypassPermissions"])
+}
+
 fn run(t: &TaskApp) -> tokio::task::JoinHandle<seq_shell::R<serde_json::Value>> {
     let (api, project, item) = (t.api.clone(), t.project.clone(), t.item.clone());
     tokio::spawn(async move { api.control_run_mate(project, item, "rae".into()).await })
@@ -154,10 +162,12 @@ fn run(t: &TaskApp) -> tokio::task::JoinHandle<seq_shell::R<serde_json::Value>> 
 
 /// An assigned control task under an Ask rule makes a write: exactly one request lands in the hub
 /// and the file is not written until the person allows it. In Skip the same task runs without a
-/// question and the fake's argv never carries `bypassPermissions` (a Session run is judged by the
-/// hub, never let loose by a CLI flag). With no run engine started the task refuses, closed.
+/// question. Changed contract (Dec 4, full auto: each agent runs on its own permissions): the task is
+/// the person's own run, so its Session starts Claude with `--permission-mode bypassPermissions` in
+/// both. With no run engine started the task refuses, closed. Was
+/// control_run_mate_asks_the_hub_and_never_bypasses (no `bypassPermissions` on a Session run).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn control_run_mate_asks_the_hub_and_never_bypasses() {
+async fn control_run_mate_runs_a_full_auto_session_turn() {
     // Ask: the write waits on the person's Allow.
     let mut t = task_app("ask", Mode::Ask, true);
     // A fresh profile's Pilots approve on their own; the Ask rule is this test's subject, so that switch is off.
@@ -201,10 +211,10 @@ async fn control_run_mate_asks_the_hub_and_never_bypasses() {
             .any(|w| w == ["--input-format", "stream-json"]),
         "a Session run, not a one-shot -p spec: {args}"
     );
-    assert!(!args.contains("bypassPermissions"), "{args}");
+    assert!(full_auto(&args), "{args}");
     let _ = std::fs::remove_dir_all(&t.dir);
 
-    // Skip: the hub allows without a question; the CLI is still never handed bypassPermissions.
+    // Skip: the hub allows without a question; the CLI runs in full auto as well.
     let t = task_app("skip", Mode::Skip, true);
     let ran = tokio::time::timeout(std::time::Duration::from_secs(60), run(&t))
         .await
@@ -219,7 +229,7 @@ async fn control_run_mate_asks_the_hub_and_never_bypasses() {
         "{ran}"
     );
     let args = std::fs::read_to_string(t.dir.join("argv")).unwrap_or_default();
-    assert!(!args.contains("bypassPermissions"), "{args}");
+    assert!(full_auto(&args), "{args}");
     let _ = std::fs::remove_dir_all(&t.dir);
 
     // No run engine: the task refuses closed and the item records why.

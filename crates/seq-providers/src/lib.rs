@@ -287,7 +287,8 @@ pub struct SessionSpec {
     /// Extra arguments (model, effort). Transport flags are added by the driver.
     pub args: Vec<String>,
     /// The person's own arguments for this provider (Settings, Providers, "Launch arguments"; T3 Code's), added after
-    /// every other argument on each spawn of a session. Checked by [`launch_args`] when saved.
+    /// every other argument on each spawn of a session, except a friend's run's ([`SessionSpec::asks`]). Checked by
+    /// [`launch_args`] when saved.
     pub launch_args: Vec<String>,
     pub cwd: PathBuf,
     pub account: AccountEnv,

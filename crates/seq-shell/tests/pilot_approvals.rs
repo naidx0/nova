@@ -418,7 +418,9 @@ async fn an_agents_edit_and_delete_wait_for_the_person_through_a_real_turn() {
 /// app's own launch: a turn of the person's own starts Codex on `never` with no sandbox, on Auto in a workspace that asks
 /// before deleting as on Full access with no rule. A friend's turn (a peer's prompt) starts it on Codex's own asking
 /// preset, `on-request` in `workspace-write`, so each ask reaches the person; a turn from the person's own paired computer
-/// is theirs, full auto. Was a_codex_turn_that_holds_an_ask_rule_starts_codex_so_that_it_asks (#210: `untrusted`).
+/// is theirs, full auto. The person's saved launch arguments (Settings, Providers) are their own agent's: a friend's turn
+/// starts without them, so a saved approval flag never switches a friend's asks off. Was
+/// a_codex_turn_that_holds_an_ask_rule_starts_codex_so_that_it_asks (#210: `untrusted`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_codex_turn_starts_full_auto_and_a_friends_turn_starts_it_asking() {
     let full = ("never", "danger-full-access");
@@ -445,16 +447,22 @@ async fn a_codex_turn_starts_full_auto_and_a_friends_turn_starts_it_asking() {
         let dir = scratch(&format!("seq-full-auto-{tag}"));
         std::fs::create_dir_all(dir.join("home")).unwrap();
         let capture = dir.join("codex-start.json");
+        let spawns = dir.join("spawns.jsonl");
         let detected = vec![DetectedCli {
             kind: "codex".into(),
             name: "codex".into(),
             path: fake(
                 &dir,
                 "fake-codex",
-                &[("FAKE_CODEX_START", capture.to_string_lossy().into_owned())],
+                &[
+                    ("FAKE_CODEX_START", capture.to_string_lossy().into_owned()),
+                    ("FAKE_SPAWN_LOG", spawns.to_string_lossy().into_owned()),
+                ],
             ),
         }];
         let (_live, api, _asks) = boot(&dir, detected);
+        api.provider_launch_args_set("codex".into(), "--profile work".into())
+            .unwrap();
         let project = canonical(&dir.join("project"));
         {
             let s = api.store.lock().unwrap();
@@ -501,6 +509,30 @@ async fn a_codex_turn_starts_full_auto_and_a_friends_turn_starts_it_asking() {
             (Some(want.0), Some(want.1)),
             "{tag}: {got}"
         );
+        let spawned: Value = serde_json::from_str(
+            std::fs::read_to_string(&spawns)
+                .expect("Codex's argv was logged")
+                .lines()
+                .next()
+                .unwrap(),
+        )
+        .unwrap();
+        let argv: Vec<&str> = spawned["argv"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a.as_str().unwrap())
+            .collect();
+        assert_eq!(argv.first(), Some(&"app-server"), "{tag}: {argv:?}");
+        if peer && !device {
+            assert!(!argv.contains(&"--profile"), "{tag}: {argv:?}");
+        } else {
+            assert_eq!(
+                argv[argv.len() - 2..],
+                ["--profile", "work"],
+                "{tag}: {argv:?}"
+            );
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

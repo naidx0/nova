@@ -16446,7 +16446,7 @@ for line in sys.stdin:
         .await
     }
 
-    /// [`chat_turn_with`] as run `run_id`, which a test may seat first (its workspace's rules, say).
+    /// [`chat_turn_with`] as run `run_id`, which a test may seat first (a friend's run, say); unseated, it runs on Auto.
     #[allow(clippy::too_many_arguments)]
     async fn chat_turn_as(
         live: &Arc<Live>,
@@ -16460,7 +16460,9 @@ for line in sys.stdin:
         opened_hook: Option<&(dyn Fn(&str) + Sync)>,
     ) -> ChatTurn {
         use sequence_core::context::{brief_in, pack, Setting};
-        live.hub.set_run_mode(&run_id, Mode::Auto);
+        if !live.hub.has_policy(&run_id) {
+            live.hub.set_run_mode(&run_id, Mode::Auto);
+        }
         let hist = {
             let s = live.store.lock().unwrap();
             let hist = s.text_messages(thread, 4000).unwrap();
@@ -17111,7 +17113,9 @@ for line in sys.stdin:
     }
 
     /// Settings, Providers, "Launch arguments" on a chat turn: saved for Codex, they reach `codex app-server` after
-    /// Sequence's own arguments; a line that would switch Codex's approvals off is refused and saves nothing.
+    /// Sequence's own arguments. Changed contract (Dec 4, full auto): Codex's own approval flag is the person's setting
+    /// for their agent and passes; a line Sequence cannot pass on (a control character) is not passed. Was the same
+    /// test with `--yolo` refused.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_chat_turn_starts_codex_with_its_launch_arguments() {
         let dir = scratch("codex-launch-args");
@@ -17143,11 +17147,23 @@ for line in sys.stdin:
             ["--profile", "work"],
             "after Sequence's own: {argv:?}"
         );
-        // A saved line that is no longer valid is not passed on.
         live.store
             .lock()
             .unwrap()
             .set_kv(&crate::commands::launch_args_key("codex"), "--yolo")
+            .unwrap();
+        assert_eq!(
+            crate::commands::launch_args_of(&live.store.lock().unwrap(), "codex"),
+            ["--yolo"]
+        );
+        // A saved line that is no longer valid is not passed on.
+        live.store
+            .lock()
+            .unwrap()
+            .set_kv(
+                &crate::commands::launch_args_key("codex"),
+                "--profile wo\u{7}rk",
+            )
             .unwrap();
         assert!(crate::commands::launch_args_of(&live.store.lock().unwrap(), "codex").is_empty());
         live.close_sessions();
@@ -17863,14 +17879,16 @@ for line in sys.stdin:
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// A rule takes effect at the next turn: each turn pins its workspace's rules as it starts (`turn.rs`), and a Codex
-    /// session keeps the policy it started with. So a turn that holds an Ask rule does not take the session a turn
-    /// without one left warm: it starts Codex anew, with the sandbox's network pinned off (Auto), and the next turn that
-    /// holds the rule takes that one. Control: two turns with no rule share one process.
+    /// Changed contract (Dec 4, full auto: a friend's run is the one run whose agent asks). A Codex session keeps the
+    /// policy it started with, so the session key carries it: a friend's turn does not take the person's warm session
+    /// (it starts Codex anew on `on-request`), the friend's next turn takes that one, and the person's next turn never
+    /// takes the friend's. Control: two of the person's turns share one process on `never`. Was
+    /// a_turn_that_holds_an_ask_rule_does_not_take_a_session_started_without_one (#210's network pin).
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_turn_that_holds_an_ask_rule_does_not_take_a_session_started_without_one() {
-        let dir = scratch("warm-codex-rule");
-        native_resume(&dir, Some(true));
+    async fn a_friends_turn_does_not_take_the_persons_warm_session() {
+        let dir = scratch("warm-codex-friend");
+        // Each new process starts its Codex thread (no native resume), so each start's policy is captured.
+        native_resume(&dir, Some(false));
         let logs = FakeLogs::new(&dir);
         let start = dir.join("codex-start.json");
         let mut env = logs.env();
@@ -17879,89 +17897,55 @@ for line in sys.stdin:
         let app = live_app(&dir, vec![("codex", codex.clone())]);
         let live = &app.live;
         let thread = thread_of(live, "codex");
-        // Each turn is a run of its own, seated with its workspace's rules as `turn.rs` pins them at its start.
-        let hold = |rule: bool| {
+        let seat = |friend: bool| {
             let run = live.run_ids.run_id(thread, "codex");
-            let access = sequence_core::workspace_rules::WorkspaceAccess {
-                ask: if rule { vec!["delete".into()] } else { vec![] },
-                ..Default::default()
-            };
-            live.hub.set_run_workspace_access(&run, &access);
+            if friend {
+                live.hub.set_run_peer(&run, Mode::Auto);
+            } else {
+                live.hub.set_run_mode(&run, Mode::Auto);
+            }
             run
         };
-        let pinned = || {
+        let policy = || {
             let started: Value =
                 crate::json_from_str(&std::fs::read_to_string(&start).unwrap()).unwrap();
-            started["config"]["sandbox_workspace_write.network_access"] == json!(false)
+            started["approvalPolicy"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string()
         };
-        let run = hold(false);
-        let first = chat_turn_as(
-            live,
-            run,
-            thread,
-            "codex",
-            &codex,
-            "ask 1",
-            vec![],
-            false,
-            None,
-        )
-        .await;
+        let turn = |friend: bool, ask: &'static str| {
+            let run = seat(friend);
+            chat_turn_as(live, run, thread, "codex", &codex, ask, vec![], false, None)
+        };
+        let first = turn(false, "ask 1").await;
         assert_eq!(first.outcome, fo::Outcome::Finished, "{}", first.text);
-        let run = hold(false);
-        let second = chat_turn_as(
-            live,
-            run,
-            thread,
-            "codex",
-            &codex,
-            "ask 2",
-            vec![],
-            false,
-            None,
-        )
-        .await;
-        assert!(second.warm, "control: no rule, one process");
+        let second = turn(false, "ask 2").await;
+        assert!(second.warm, "control: the person's turns share one process");
         assert_eq!(logs.spawns().len(), 1);
-        assert!(!pinned(), "no rule: the network is the config's");
-        let run = hold(true);
-        let third = chat_turn_as(
-            live,
-            run,
-            thread,
-            "codex",
-            &codex,
-            "ask 3",
-            vec![],
-            false,
-            None,
-        )
-        .await;
+        assert_eq!(policy(), "never");
+        let third = turn(true, "ask 3").await;
         assert_eq!(third.outcome, fo::Outcome::Finished, "{}", third.text);
         assert!(
             !third.warm,
-            "the session started without the rule is not taken"
+            "a friend's turn does not take the person's session"
         );
         assert_eq!(logs.spawns().len(), 2);
-        assert!(pinned(), "the new session starts with the network off");
-        let run = hold(true);
-        let fourth = chat_turn_as(
-            live,
-            run,
-            thread,
-            "codex",
-            &codex,
-            "ask 4",
-            vec![],
-            false,
-            None,
-        )
-        .await;
+        assert_eq!(policy(), "on-request");
+        let fourth = turn(true, "ask 4").await;
         assert!(
             fourth.warm,
-            "a turn that holds the rule takes the session started with it"
+            "the friend's next turn takes the friend's session"
         );
         assert_eq!(logs.spawns().len(), 2);
+        let fifth = turn(false, "ask 5").await;
+        assert_eq!(fifth.outcome, fo::Outcome::Finished, "{}", fifth.text);
+        assert!(
+            !fifth.warm,
+            "the person's turn does not take the friend's session"
+        );
+        assert_eq!(logs.spawns().len(), 3);
+        assert_eq!(policy(), "never");
         live.close_sessions();
         let _ = std::fs::remove_dir_all(dir);
     }
