@@ -1,4 +1,6 @@
 //! A chat frame must not wait on a live run's writes: what `render` reads each frame, timed alone and under a writer.
+// The source scans (motion, hosts, sample words) skip a file by this line; its mod line carries a #[path].
+#![cfg(test)]
 use std::time::Instant;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
