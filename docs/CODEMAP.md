@@ -134,7 +134,6 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/refusal.rs` | the tool-boundary refusal kinds in one table: each says what happened naming the refused thing, then what to do next (who can change it, where) |
 | `crates/core/src/resume.rs` | native continuation of a thread's last vendor session instead of replaying history |
 | `crates/core/src/router.rs` | Auto: which agent, model and effort answer a turn |
-| `crates/core/src/rulescope.rs` | what an "Always allow" rule covers (any arguments or exact), read from the rule key; matching unchanged |
 | `crates/core/src/runfolder.rs` | the folder an agent run may use: refuses the data folder and any folder that holds Sequence's own settings, and gives group turns a default folder |
 | `crates/core/src/runlog.rs` | append-only JSONL per thread: user, assistant, tool_call, tool_result and provider_switch, with blobs, redaction, crash recovery, FTS5 search, a linear-scan fallback and continue-by-retrieval |
 | `crates/core/src/runner.rs` | spawns an agent CLI as a child, streams stdout as events; stop kills the process group |

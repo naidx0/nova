@@ -41,7 +41,7 @@ fn entry(tool: &str, t: &str) -> String {
     match tool {
         "Bash" => format!("Bash({t})"),
         _ => {
-            // Strip Windows' extended-length prefix (`\\?\C:\...`) so `//?/` neither shows nor trips `rule_of`'s `?` check.
+            // Strip Windows' extended-length prefix (`\\?\C:\...`) so `//?/` never shows.
             let t = t
                 .strip_prefix(r"\\?\")
                 .filter(|r| r.as_bytes().get(1) == Some(&b':'))
@@ -185,41 +185,6 @@ fn odd(c: char) -> bool {
             | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}'
             | '\u{fff9}'..='\u{fffb}' | '\u{110bd}' | '\u{110cd}' | '\u{13430}'..='\u{1343f}'
             | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e007f}')
-}
-
-/// 1158: the "Always allow" rule an Allow row saves for its entry (one [`link_of`] makes), in the hub's own
-/// [`rule_key`](crate::approval::rule_key) form, so it answers the denied call: `Bash(cmd)` is that exact command
-/// (`Bash:cmd`, which the hub answers for that command only), an edit tool's `Tool(dir/**)` the tool's rule (the one its
-/// approval card's "Always allow" saves, which the hub answers only for an edit inside the run's folder). `None`, so the
-/// row offers nothing, for any other tool (its rule would answer every call of it in every chat), any other shape, a
-/// wildcard (`Bash(*)`, `Write(src/*/**)`) or a root (`Write(/**)`, `Write(C:/**)`, `Write(~/**)`, a `..`): an agent can
-/// forge a denial's `what`, and such a row reads as allowing everything.
-pub fn rule_of(entry: &str) -> Option<String> {
-    let (tool, t) = entry.strip_suffix(')')?.split_once('(')?;
-    if !plain(tool) || !shown(t) {
-        return None;
-    }
-    if tool == "Bash" {
-        let cmd = t.trim();
-        return (!cmd.is_empty() && !cmd.contains('*')).then(|| format!("Bash:{cmd}"));
-    }
-    if !crate::approval::is_edit_tool(tool) {
-        return None;
-    }
-    let dir = t.strip_suffix("/**")?;
-    let parts: Vec<&str> = dir
-        .split('/')
-        .filter(|p| !p.is_empty() && *p != ".")
-        .collect();
-    let root = match parts[..] {
-        [] => true,
-        [p] => p == "~" || (p.len() == 2 && p.ends_with(':')),
-        _ => false,
-    };
-    if root || parts.contains(&"..") || dir.contains(['*', '?']) {
-        return None;
-    }
-    Some(crate::approval::rule_key(tool, &Value::Null))
 }
 
 /// The cards a stdout line carries: a Claude Code result line's `permission_denials`, at most [`MAX`], each once.
@@ -415,68 +380,6 @@ mod tests {
         );
     }
 
-    /// The rule the Allow row saves for a denial of this call, through its card's own link.
-    fn allowed(tool: &str, input: &Value) -> Option<String> {
-        let d = of_denial(&json!({ "tool_name": tool, "tool_input": input })).unwrap();
-        let link = link_of(&d.what);
-        rule_of(link.split_once("/allow:")?.1)
-    }
-
-    /// 1158: an agent can forge a denial's `what`. A wildcard or root entry, forged or real, has no rule to save; nor
-    /// has an entry no denial makes.
-    #[test]
-    fn a_wildcard_or_root_entry_has_no_rule() {
-        for what in [
-            "Bash *",
-            "Bash git:*",
-            "Bash ls *.rs",
-            "Bash",
-            "Write /x",
-            "Write /",
-            "Read /",
-            "Read //x",
-            "Write C:\\x",
-            "Write \\\\?\\C:\\x",
-            "Write \\\\?\\x",
-            "Write ~/x",
-            "Write ./x",
-            "Write ../x",
-            "Write /a/../x",
-            "Write src/*/x.rs",
-            "Write src/?/x.rs",
-            "Glob **/x",
-            "WebFetch",
-            "connector x",
-            "browser a.test/x",
-        ] {
-            let link = link_of(what);
-            let entry = link.split_once("/allow:").map_or("", |(_, e)| e);
-            assert_eq!(rule_of(entry), None, "{what:?} -> {link:?}");
-        }
-        for entry in [
-            "Bash(*)",
-            "Bash()",
-            "Bash( )",
-            "Write(/**)",
-            "Read(/**)",
-            "Write(/)",
-            "Write(src)",
-            "Write(**)",
-            "Write(src/**",
-            "write:src/x.rs",
-            "Bash(a\u{202e}b)",
-            "a b(x/**)",
-            "",
-        ] {
-            assert_eq!(rule_of(entry), None, "{entry:?}");
-        }
-        assert_eq!(
-            rule_of("Bash(cargo test -p x)").as_deref(),
-            Some("Bash:cargo test -p x")
-        );
-        assert_eq!(rule_of("Write(src/**)").as_deref(), Some("Write"));
-    }
-
     /// 1158 (rev-1148 review, adopted): every tool shape a real Claude Code denial makes either opens its own entry
     /// again from its `what`, or plain Privacy. The set that opens plain Privacy is pinned: an MCP tool whose server or
     /// name holds `-` keeps its entry; a command with a newline, a tab or over 512 bytes does not (see
@@ -561,11 +464,6 @@ mod tests {
             link_of("mcp__claude-in-chrome__navigate https://x.test/"),
             "privacy/allow:mcp__claude-in-chrome__navigate(https://x.test/**)"
         );
-        // Its tool is neither a command nor an edit, so its row still offers nothing.
-        assert_eq!(
-            rule_of("mcp__claude-in-chrome__navigate(https://x.test/**)"),
-            None
-        );
     }
 
     /// 1158 (rev-1148 review, adopted): whatever `what` an agent or peer forges, the link names Privacy or Sandboxes
@@ -648,19 +546,13 @@ mod tests {
                 "privacy",
                 "U+{n:04X}"
             );
-            assert_eq!(rule_of(&format!("Bash(echo a{c}b)")), None, "U+{n:04X}");
-            assert_eq!(rule_of(&format!("Write(src/a{c}b/**)")), None, "U+{n:04X}");
         }
         assert_eq!(
-            rule_of("Bash(echo é ü 日本)").as_deref(),
-            Some("Bash:echo é ü 日本")
+            link_of("Bash echo é ü 日本"),
+            "privacy/allow:Bash(echo é ü 日本)"
         );
         let what = "Write /Users/me/Документы/notes.md";
         assert_eq!(link_of(what), "privacy/allow:Write(/Users/me/Документы/**)");
-        assert_eq!(
-            rule_of("Write(/Users/me/Документы/**)").as_deref(),
-            Some("Write")
-        );
     }
 
     /// 1158 (rev-1148 review LOW, decided: keep refusing). The Allow row draws its command on one line ("This exact
@@ -682,74 +574,10 @@ mod tests {
             let d = of_denial(&json!({ "tool_name": "Bash", "tool_input": { "command": cmd } }))
                 .unwrap();
             assert_eq!(link_of(&d.what), "privacy", "{cmd:?}");
-            assert_eq!(rule_of(&format!("Bash({cmd})")), None, "{cmd:?}");
         }
         let d =
             of_denial(&json!({ "tool_name": "Bash", "tool_input": { "command": at } })).unwrap();
         assert_eq!(link_of(&d.what), d.link);
-        assert_eq!(rule_of(&format!("Bash({at})")), Some(format!("Bash:{at}")));
-    }
-
-    /// 1158 review (M1): the hub keeps a tool's own rule inside the run's folder only for an edit tool. Any other tool's
-    /// rule (a fetch, an MCP tool, a read) would answer every call of it in every chat, wider than its row reads, so
-    /// only an exact command or an edit tool has a rule: the list is the hub's own.
-    #[test]
-    fn only_a_command_or_an_edit_tool_has_a_rule() {
-        for (tool, input, want) in [
-            (
-                "Bash",
-                json!({ "command": "cargo test -p x" }),
-                Some("Bash:cargo test -p x"),
-            ),
-            ("Write", json!({ "file_path": "src/x.rs" }), Some("Write")),
-            ("Edit", json!({ "file_path": "/a/b.rs" }), Some("Edit")),
-            (
-                "MultiEdit",
-                json!({ "file_path": "/a/b.rs" }),
-                Some("MultiEdit"),
-            ),
-            (
-                "NotebookEdit",
-                json!({ "path": "/a/n.ipynb" }),
-                Some("NotebookEdit"),
-            ),
-            (
-                "fileChange",
-                json!({ "path": "/a/b.rs" }),
-                Some("fileChange"),
-            ),
-            (
-                "applyPatch",
-                json!({ "path": "/a/b.rs" }),
-                Some("applyPatch"),
-            ),
-            (
-                "WebFetch",
-                json!({ "url": "https://docs.rs/serde/latest" }),
-                None,
-            ),
-            (
-                "mcp__gh__delete_repo",
-                json!({ "path": "owner/repo" }),
-                None,
-            ),
-            ("mcp__fs__write", json!({ "path": "a b/c.txt" }), None),
-            ("Read", json!({ "file_path": "/Users/me/notes/a.md" }), None),
-            (
-                "Glob",
-                json!({ "pattern": "x", "path": "/Users/me/src" }),
-                None,
-            ),
-            ("Grep", json!({ "pattern": "foo", "path": "/tmp/a" }), None),
-            ("LS", json!({ "path": "/tmp/x" }), None),
-            (
-                "PowerShell",
-                json!({ "command": "Get-ChildItem C:\\x" }),
-                None,
-            ),
-        ] {
-            assert_eq!(allowed(tool, &input).as_deref(), want, "{tool} {input}");
-        }
     }
 
     /// 1158 review (PR 1273, LOWs 2 and 3): every default-ignorable character (variation selectors, the combining
@@ -781,12 +609,6 @@ mod tests {
         ];
         for c in refused {
             assert!(!shown(&cmd(c)), "U+{:04X} passed", c as u32);
-            assert_eq!(
-                rule_of(&format!("Bash({})", &cmd(c)[5..])),
-                None,
-                "U+{:04X} made a rule",
-                c as u32
-            );
         }
         assert!(
             shown("Bash cargo test -p café"),

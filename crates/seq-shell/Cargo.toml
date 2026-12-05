@@ -12,10 +12,6 @@ name = "shell_suite"
 path = "tests/shell_suite.rs"
 
 [[test]]
-name = "forget_on_remove"
-path = "tests/forget_on_remove.rs"
-
-[[test]]
 name = "key_wipe"
 path = "tests/key_wipe.rs"
 

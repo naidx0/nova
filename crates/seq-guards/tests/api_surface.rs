@@ -68,7 +68,6 @@ const UNCALLED: &[&str] = &[
     "recall_memory",
     "routine_approval_page",
     "routine_approvals",
-    "rule_scope",
     "rules_files",
     "rules_save",
     "session_start",

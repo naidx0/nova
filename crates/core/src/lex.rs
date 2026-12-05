@@ -10,15 +10,7 @@ pub(crate) enum Shell {
     PowerShell,
 }
 
-impl Shell {
-    pub(crate) fn of(tool: &str) -> Shell {
-        if tool.eq_ignore_ascii_case("powershell") {
-            Shell::PowerShell
-        } else {
-            Shell::Posix
-        }
-    }
-}
+impl Shell {}
 
 /// One shell word as the shell would pass it: quotes removed, and whether a `$` expansion makes its value unknown here.
 #[derive(Debug, Default)]
@@ -90,7 +82,6 @@ pub(crate) struct HereDoc {
 #[derive(Debug, Default)]
 pub(crate) struct Script {
     pub(crate) parts: Vec<Part>,
-    pub(crate) inner: Vec<Script>,
     /// How a script inside another was opened: a bare `(` whose commands just run where they are read (a subshell),
     /// which [`script_class`] judges in place; anything else stands for a value or a side channel it keeps asking about.
     pub(crate) nest: Nest,
@@ -136,8 +127,6 @@ pub(crate) struct Lex<'a> {
     pub(crate) docs: Vec<HereDoc>,
     /// Read for the delete check ([`commands`]), at this depth of nesting: what [`shell_parts`] stops at is followed.
     pub(crate) follow: Option<Follow<'a>>,
-    /// The scripts inside this one's commands (follow mode).
-    pub(crate) inner: Vec<Script>,
 }
 
 impl Lex<'_> {
@@ -148,9 +137,7 @@ impl Lex<'_> {
     /// `inner`.
     pub(crate) fn follow_into(&mut self, c: &[char]) -> Option<()> {
         let deeper = self.follow?.deeper();
-        let mut s = read_script(c, self.shell, Some(deeper))?;
-        s.nest = Nest::Other;
-        self.inner.push(s);
+        read_script(c, self.shell, Some(deeper))?;
         Some(())
     }
     /// Follow mode: the group opened just before `c[i]` (a subshell's `(`, `$(`, `<(`, PowerShell's `{`, `@(`), read as
@@ -165,7 +152,6 @@ impl Lex<'_> {
         let deeper = self.follow?.deeper();
         let (mut s, end) = read_from(c, i, self.shell, Some(deeper), Some(close))?;
         s.nest = nest;
-        self.inner.push(s);
         Some(end)
     }
     /// Follow mode: a `$` at `c[i - 1]`. A command substitution `$(..)` and (POSIX) a `${..}`, whose value can come from
@@ -309,46 +295,6 @@ pub(crate) fn shell_parts(cmd: &str, shell: Shell) -> Option<Vec<Part>> {
 /// deeper stops in every mode ([`destroys`]).
 pub(crate) const MAX_DEPTH: usize = 16;
 
-/// Every command the shell would run for `cmd`, for the delete check ([`destroys`]): [`shell_parts`]'s reading, but what
-/// that stops at is followed. A command or process substitution, a subshell, a group, a PowerShell script block or
-/// expression, a backquoted command and an unquoted here-document's substitutions are read as scripts of their own
-/// ([`Script::inner`]); a background `&` ends a command as `;` does; ANSI-C quoting is decoded ([`ansi_c`]);
-/// PowerShell's escapes, block comments and here-strings are read. A here-document's lines and a here-string are kept
-/// as the input of the command they feed ([`Part::input`]), never read as commands, and where a redirection points is
-/// not checked. `None` only when the script cannot be read: an unclosed quote, group or here-document, a `)` that closes
-/// nothing (a `case` pattern), nesting deeper than [`MAX_DEPTH`], a typographic quote in PowerShell ([`read_commands`]
-/// says which).
-pub(crate) fn commands(cmd: &str, shell: Shell, depth: usize) -> Option<Script> {
-    read_commands(cmd, shell, depth).ok()
-}
-
-/// Why [`commands`] could not read a script.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Unread {
-    /// Nesting deeper than [`MAX_DEPTH`]: what runs down there is not known at all ([`Judge::script`] stops).
-    TooDeep,
-    /// Anything else (an unclosed quote, a `case` pattern's `)`): judged by its words ([`unread_destroys`]).
-    Other,
-}
-
-/// [`commands`], and when it cannot read the script, why.
-pub(crate) fn read_commands(cmd: &str, shell: Shell, depth: usize) -> Result<Script, Unread> {
-    let c: Vec<char> = cmd.chars().collect();
-    let too_deep = std::cell::Cell::new(false);
-    let follow = Follow {
-        depth,
-        too_deep: &too_deep,
-    };
-    // Reading stops at the first thing it cannot follow, so a script nested too deep was stopped by that.
-    read_script(&c, shell, Some(follow)).ok_or_else(|| {
-        if too_deep.get() {
-            Unread::TooDeep
-        } else {
-            Unread::Other
-        }
-    })
-}
-
 /// The lexer behind [`shell_parts`] (`follow` is `None`) and [`commands`] (`follow` is the depth of nesting).
 pub(crate) fn read_script(c: &[char], shell: Shell, follow: Option<Follow<'_>>) -> Option<Script> {
     read_from(c, 0, shell, follow, None).map(|(s, _)| s)
@@ -385,7 +331,6 @@ pub(crate) fn read_from(
         shell,
         docs: vec![],
         follow,
-        inner: vec![],
     };
     let at = |i: usize| c.get(i).copied();
     let mut i = start;
@@ -693,7 +638,6 @@ pub(crate) fn read_from(
     }
     let script = Script {
         parts: lx.parts,
-        inner: lx.inner,
         nest: Nest::Top,
     };
     Some((script, closed.unwrap_or(c.len())))

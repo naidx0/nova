@@ -3,8 +3,6 @@
 
 #[path = "agent_page.rs"]
 mod agent_page;
-#[path = "allow_grant.rs"]
-mod allow_grant;
 #[path = "appearance_defaults.rs"]
 mod appearance_defaults;
 #[path = "browser_controls.rs"]
