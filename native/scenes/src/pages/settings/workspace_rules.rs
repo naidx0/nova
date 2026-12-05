@@ -117,9 +117,10 @@ fn read(ws: &str, cx: &mut App) -> (Mode, Mode, WorkspaceAccess) {
         Some(api) => {
             let main = crate::chat::turn::mode(cx);
             // A store or a policy that cannot be read shows the narrowest answer, as core fails closed.
+            // The admins' policy caps no mode (full auto 2e): it only lists the agents a workspace allows.
             let read = api.ui_store().lock().map_err(drop).and_then(|s| Ok((s.workspace_access(ws), s.workspace_policy(ws).map_err(drop)?)));
             let (access, ceiling) = match read {
-                Ok((access, policy)) => (access, policy.map(|p| p.highest_mode)),
+                Ok((access, _)) => (access, None),
                 Err(()) => (WorkspaceAccess { cap: Some(Mode::Ask), ..Default::default() }, Some(Mode::Ask)),
             };
             (main, effective_mode(main, ceiling), access)

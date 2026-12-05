@@ -298,7 +298,6 @@ pub const SCENES: &[Scene] = &[
         variants: MAC_LIGHT_DARK,
     },
     chat_scene!("b10c", "model-menu-pilot", Picker10Pilot, crate::pages::surfaces::scene_route("changes")),
-    chat_scene!("b10f", "model-menu-access", Picker10Access, crate::pages::surfaces::scene_route("changes")),
     chat_scene!(
         "103",
         "channel-goal-queue",

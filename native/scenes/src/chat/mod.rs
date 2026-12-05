@@ -333,8 +333,6 @@ pub enum Moment {
     Picker10Edge,
     /// B10b: the open menu on a Pilot's thread, ending with "Save as this Pilot's model".
     Picker10Pilot,
-    /// b10f: the coding thread's menu with its access popover out: each level's icon, word and line.
-    Picker10Access,
     /// 102i: a tool, a skill and a file linked inline in a message, and a file going in at the cursor of the draft.
     Inline102i,
     /// 102y: a reply: the person's post quoting the Pilot's line, Reply beside the add-reaction button on a hovered
@@ -599,7 +597,7 @@ fn moment_key(m: Moment) -> &'static str {
         GroupTeam => "dm:group-team",
         GroupPilots => "dm:group-pilots",
         Turns102tt => "launch-email",
-        Ask201k | Lines201m | Details201d | Warn201w | Done201f | LiveRun201lv | LiveWork201lw | RunDone201ld | RunOpen201lo | Picker10 | Picker10Menu | Picker10Pilot | Picker10Access => crate::pages::surfaces::SAMPLE_THREAD,
+        Ask201k | Lines201m | Details201d | Warn201w | Done201f | LiveRun201lv | LiveWork201lw | RunDone201ld | RunOpen201lo | Picker10 | Picker10Menu | Picker10Pilot => crate::pages::surfaces::SAMPLE_THREAD,
         Handoff201g | HandoffOpen201go | HandoffFailed201gf | HandoffLive201gp => crate::pages::surfaces::SAMPLE_THREAD,
         Picker10Edge => "new",
         _ => "site-launch",
@@ -848,7 +846,7 @@ fn apply(m: Moment, view: &Entity<ThreadView>, cx: &mut App) {
             Tools105t => data::items_105t(),
             QuestionChannel106c | QuestionGoal106g => data::items_question_channel(),
             Ask201k => v.model.items.iter().cloned().chain(data::items_coding_ask()).collect(),
-            Lines201m | Details201d | Warn201w | Picker10 | Picker10Menu | Picker10Edge | Picker10Pilot | Picker10Access => v.model.items.clone(),
+            Lines201m | Details201d | Warn201w | Picker10 | Picker10Menu | Picker10Edge | Picker10Pilot => v.model.items.clone(),
             Done201f | LiveRun201lv | LiveWork201lw | RunDone201ld | RunOpen201lo => v.model.items.iter().take(2).cloned().collect(),
             Handoff201g | HandoffOpen201go | HandoffFailed201gf | HandoffLive201gp => switch::scene_items(m, v.model.items.iter().take(2).cloned().collect()),
             QuestionAnswered106d | Questions106m => data::items_questions(m == Questions106m),
@@ -978,19 +976,16 @@ fn apply(m: Moment, view: &Entity<ThreadView>, cx: &mut App) {
         if m == Add102ad {
             ADD_OPEN.with(|o| o.set(true));
         }
-        if m == Picker10Access {
-            crate::pages::foundations::model_menu::stage_access_pop();
-        }
         if m == Picker10Pilot {
             v.model.pilot = Some((Mark::Lead, MarkState::Idle, "".into()));
         }
-        if matches!(m, Picker10 | Picker10Menu | Picker10Edge | Picker10Pilot | Picker10Access) {
+        if matches!(m, Picker10 | Picker10Menu | Picker10Edge | Picker10Pilot) {
             v.composer.update(cx, |c, _| {
                 c.config.model = "Sonnet 5.5".into();
             });
             PICKER_OPEN.with(|o| o.set(match m {
                 Picker10Menu | Picker10Edge => Some(true),
-                Picker10Pilot | Picker10Access => Some(false),
+                Picker10Pilot => Some(false),
                 _ => None,
             }));
         }
@@ -10287,33 +10282,6 @@ name: old
                     assert!((menu.right() - chip.right()).abs() <= gpui::px(0.5), "{tag}: right on the model button: {menu:?} {chip:?}");
                     assert!(menu.bottom() <= boxed.top(), "{tag}: over the box, as T3 Code's: {menu:?} {boxed:?}");
                 }
-                // The access list over the bar's button stands clear of them too: shorter where the room is short.
-                let access = cx.debug_bounds("model-menu-access").unwrap_or_else(|| panic!("{tag}: the access button"));
-                cx.simulate_click(access.center(), gpui::Modifiers::none());
-                for _ in 0..3 {
-                    cx.update(|window, cx| window.draw(cx).clear(cx));
-                    cx.run_until_parked();
-                }
-                let pop = cx.debug_bounds("model-menu-access-pop").unwrap_or_else(|| panic!("{tag}: the access list opens"));
-                assert!(!pop.intersects(&boxed), "{tag}: the access list stands clear of the box: {pop:?} {boxed:?} (menu {menu:?}, button {access:?})");
-                if key == "new" && h >= 720. {
-                    let kinds = cx.debug_bounds("start-kind").unwrap_or_else(|| panic!("{tag}: the switch is drawn"));
-                    assert!(!pop.intersects(&kinds), "{tag}: the access list stands clear of the switch: {pop:?} {kinds:?}");
-                }
-                assert!(pop.bottom() <= access.top(), "{tag}: the access list opens up from its button: {pop:?} {access:?}");
-                // Its levels whole or not shown, its fold faded where more are under it.
-                let words: Vec<String> = ["claude", "codex", "pi", "gemini"].iter().flat_map(|k| nova_data::seq_shell::agents::levels_of(k).iter().map(|l| format!("model-menu-access-{}", l.word))).collect();
-                let scroll = cx.debug_bounds("model-menu-access-scroll").unwrap_or_else(|| panic!("{tag}: the access list's levels"));
-                let mut under = false;
-                for (name, b) in cx.debug_selectors() {
-                    if !words.contains(&name) {
-                        continue;
-                    }
-                    let cut = |edge: gpui::Pixels| b.top() < edge - gpui::px(0.5) && b.bottom() > edge + gpui::px(0.5);
-                    assert!(!cut(scroll.bottom()), "{tag}: {name} {b:?} is cut by the access list {scroll:?}");
-                    under |= b.top() >= scroll.bottom() - gpui::px(0.5);
-                }
-                assert_eq!(under, cx.debug_bounds("model-menu-more-fade:access").is_some(), "{tag}: the access list fades its fold exactly when more is under");
                 cx.update(nova_kit::overlays::close);
                 // The layer's size is the app's: a window left open would lend the next one its own.
                 cx.update(|w, _| w.remove_window());
@@ -10502,8 +10470,7 @@ name: old
             );
             assert_eq!(cx.debug_bounds("model-menu-save").is_some(), saves, "{m:?}");
             if saves {
-                // Contract change (the Permission access modes at the bottom): Save
-                // stands in the bar under the list, beside the access button.
+                // Save stands in the bar under the list (full auto 2e: alone there, no access button beside it).
                 let (save, list) = (
                     cx.debug_bounds("model-menu-save").unwrap(),
                     cx.debug_bounds("model-menu-list").unwrap(),

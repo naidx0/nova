@@ -1,10 +1,8 @@
-//! A workspace's limits, on its page in Settings, Workspaces: the highest permission any run in it may reach and
-//! which agents may run there (the core's `WorkspacePolicy`, which every run of the workspace is capped by). The
-//! people who manage the workspace set them; everyone else in it reads them. Tools are each agent's own permission,
-//! so there is no list of them here.
+//! A workspace's limits, on its page in Settings, Workspaces: which agents may run there (the core's
+//! `WorkspacePolicy`). The people who manage the workspace set them; everyone else in it reads them. Permissions and
+//! tools are each agent's own (full auto), so there is no permission cap and no list of tools here.
 
 use gpui::{div, App, Div, ElementId, Global, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window};
-use nova_data::sequence_core::approval::Mode;
 use nova_data::sequence_core::members::Role as MemberRole;
 use nova_data::sequence_core::workspace_policy::WorkspacePolicy;
 use nova_data::sequence_core::workspaces::member_key;
@@ -18,14 +16,10 @@ use nova_kit::{centered, u, ActiveTheme};
 
 use super::real::ME;
 use super::state::ui;
-use super::ui::{choice_of, meta, row, open_section};
-use crate::pages::foundations::composer::permissions_hint;
+use super::ui::{meta, row, open_section};
 
 pub const TITLE: &str = "Limits";
-pub const MODE: &str = "Highest permission";
 pub const AGENTS: &str = "Agents allowed";
-/// The permissions, least first, in the words the chat box and a Pilot's settings use.
-pub const MODES: [Mode; 4] = [Mode::Ask, Mode::Edits, Mode::Auto, Mode::Skip];
 const MENU_W: f32 = 240.;
 
 /// Which of the record's lists a control edits.
@@ -75,7 +69,7 @@ struct Sample(Option<WorkspacePolicy>);
 impl Global for Sample {}
 
 fn sample(cx: &App) -> WorkspacePolicy {
-    cx.try_global::<Sample>().and_then(|s| s.0.clone()).unwrap_or(WorkspacePolicy { highest_mode: Mode::Auto, ..Default::default() })
+    cx.try_global::<Sample>().and_then(|s| s.0.clone()).unwrap_or_default()
 }
 
 /// What the section shows of one workspace.
@@ -150,12 +144,6 @@ pub fn write(ws: &str, f: impl FnOnce(&mut WorkspacePolicy), window: &mut Window
     window.refresh();
 }
 
-/// The permission named `word` becomes the workspace's highest.
-pub fn set_mode(ws: &str, word: &str, window: &mut Window, cx: &mut App) {
-    let Some(mode) = MODES.into_iter().find(|m| permissions_hint(*m) == word) else { return };
-    write(ws, |p| p.highest_mode = mode, window, cx);
-}
-
 /// Switches `id` in the workspace's `kind` list; `None` lifts the list (anything of the kind, new ones too).
 pub fn toggle(ws: &str, kind: Kind, id: Option<&str>, window: &mut Window, cx: &mut App) {
     let all: Vec<String> = kind.all(cx).into_iter().map(|a| a.0).collect();
@@ -219,16 +207,7 @@ fn pick(ws: &SharedString, kind: Kind, list: &Option<Vec<String>>, window: &mut 
 pub fn limits_section(ws: &SharedString, name: &SharedString, window: &mut Window, cx: &mut App) -> Div {
     let l = read(ws, cx);
     let who = (!l.can_set).then(|| meta(format!("Set by the people who manage {name}"), cx).debug_selector(|| "ws-limits-who".into()).into_any_element());
-    let mode_word = permissions_hint(l.policy.highest_mode);
-    let mode = row("ws-limit-mode", MODE).flush().role(Role::BODY);
-    let mode = if l.can_set {
-        let ws = ws.clone();
-        let options = MODES.iter().map(|m| SharedString::from(permissions_hint(*m))).collect();
-        mode.right(div().debug_selector(|| "ws-limit-mode-pick".into()).flex_none().child(choice_of("limit-mode", mode_word, options).on_pick(move |word, w, cx| set_mode(&ws, &word, w, cx))))
-    } else {
-        mode.right(meta(mode_word, cx).debug_selector(|| "ws-limit-mode-read".into()))
-    };
-    let card = open_section(TITLE, who, cx).debug_selector(|| "ws-limits".into()).child(mode);
+    let card = open_section(TITLE, who, cx).debug_selector(|| "ws-limits".into());
     let kind = Kind::Agents;
     let list = kind.list(&l.policy).clone();
     let r = row(ElementId::Name(format!("ws-limit-{}", kind.slug()).into()), AGENTS).flush().role(Role::BODY).last(true);
@@ -304,27 +283,23 @@ mod tests {
         cx.update(|cx| nova_data::api(cx).expect("the temp store"))
     }
 
-    /// A workspace the person made: the section's controls write the workspace's record, which the run path reads.
+    /// A workspace the person made: the section's control writes the workspace's record, which the run path reads.
+    /// Contract change (full auto 2e): the record caps no permission, so the section has no Highest permission row;
+    /// was a_manager_sets_the_highest_permission_and_the_lists.
     #[gpui::test]
-    fn a_manager_sets_the_highest_permission_and_the_lists(cx: &mut TestAppContext) {
+    fn a_manager_sets_the_agents_and_there_is_no_permission_row(cx: &mut TestAppContext) {
         let api = boot(cx, "ws-limits-set");
         let ws = api.workspaces_create("Acme".into(), ME.into()).unwrap().id;
         assert_eq!(api.workspace_policy_get(ws.clone(), ME.into()).unwrap(), None, "nothing is set to begin with");
         let vcx = open(cx, &ws);
         assert!(vcx.debug_bounds("ws-limits").is_some(), "the section draws");
         assert!(vcx.debug_bounds("ws-limits-who").is_none(), "a manager is not told who sets them");
-        // No grey line under Highest permission: it was too much. The row is its title.
-        assert!(vcx.debug_bounds("ws-limit-mode-title").is_some() && vcx.debug_bounds("ws-limit-mode-detail").is_none(), "no second line under Highest permission");
-        for sel in ["ws-limit-mode-pick", "ws-limit-agents-pick"] {
-            assert!(vcx.debug_bounds(sel).is_some(), "{sel} is a control");
+        assert!(vcx.debug_bounds("ws-limit-agents-pick").is_some(), "Agents allowed is a control");
+        for sel in ["ws-limit-mode-title", "ws-limit-mode-pick", "ws-limit-mode-read"] {
+            assert!(vcx.debug_bounds(sel).is_none(), "{sel}: no Highest permission row");
         }
         // Tools are each agent's own permission: the workspace has no list of them.
         assert!(vcx.debug_bounds("ws-limit-tools-pick").is_none() && vcx.debug_bounds("ws-limit-tools-title").is_none(), "no Tools allowed row");
-        // The highest permission.
-        vcx.update(|w, cx| set_mode(&ws, "Ask first", w, cx));
-        assert_eq!(api.workspace_policy_get(ws.clone(), ME.into()).unwrap().unwrap().highest_mode, Mode::Ask);
-        vcx.update(|w, cx| set_mode(&ws, "no such word", w, cx));
-        assert_eq!(api.workspace_policy_get(ws.clone(), ME.into()).unwrap().unwrap().highest_mode, Mode::Ask, "a word that is no permission writes nothing");
         // The agents' menu opens under its control, and its Any row is there to pick.
         let b = vcx.debug_bounds("ws-limit-agents-pick").unwrap();
         vcx.simulate_click(b.center(), Modifiers::none());
@@ -336,12 +311,11 @@ mod tests {
         assert!(vcx.update(|_, cx| overlays::is_open("ws-limit-agents-menu", cx)), "the menu is open");
         assert!(vcx.debug_bounds("ws-limit-agents-menu-any").is_some(), "its Any row is drawn");
         vcx.update(overlays::close);
-        // A switch on a named agent restricts the list; Any lifts it. The mode set before stays.
+        // A switch on a named agent restricts the list; Any lifts it.
         vcx.update(|w, cx| toggle(&ws, Kind::Agents, Some("codex"), w, cx));
         let p = api.workspace_policy_get(ws.clone(), ME.into()).unwrap().unwrap();
         assert!(p.allowed_agents.as_ref().is_some_and(|l| !l.iter().any(|a| a == "codex")), "codex is off the list: {:?}", p.allowed_agents);
         assert!(p.agent_denial("codex").is_some(), "and the run path's check now refuses it");
-        assert_eq!(p.highest_mode, Mode::Ask, "the other fields are kept");
         vcx.update(|w, cx| toggle(&ws, Kind::Agents, Some("codex"), w, cx));
         assert!(api.workspace_policy_get(ws.clone(), ME.into()).unwrap().unwrap().agent_denial("codex").is_none(), "a second switch allows it again");
         vcx.update(|w, cx| toggle(&ws, Kind::Agents, None, w, cx));
@@ -359,22 +333,19 @@ mod tests {
             let net = nova_data::sequence_core::members::Loopback::default();
             let inv = s.workspace_invite(&net, &ws, "ana", ME, MemberRole::Member).unwrap();
             s.accept_invite(&net, &inv.code, ME, "Me", &[]).unwrap();
-            s.set_workspace_policy(&ws, "ana", &WorkspacePolicy { highest_mode: Mode::Edits, allowed_agents: Some(vec!["claude".into()]), ..Default::default() }).unwrap();
+            s.set_workspace_policy(&ws, "ana", &WorkspacePolicy { allowed_agents: Some(vec!["claude".into()]) }).unwrap();
             ws
         };
         let vcx = open(cx, &ws);
         assert!(vcx.debug_bounds("ws-limits-who").is_some(), "the section says who sets the limits");
-        for sel in ["ws-limit-mode-read", "ws-limit-agents-read"] {
-            assert!(vcx.debug_bounds(sel).is_some(), "{sel} is plain text");
-        }
-        assert!(vcx.debug_bounds("ws-limit-tools-read").is_none(), "no Tools allowed row");
-        for sel in ["ws-limit-mode-pick", "ws-limit-agents-pick"] {
-            assert!(vcx.debug_bounds(sel).is_none(), "{sel}: no control for a member");
-        }
+        // Contract change (full auto 2e): no Highest permission row; the agents row is the one left to read.
+        assert!(vcx.debug_bounds("ws-limit-agents-read").is_some(), "Agents allowed is plain text");
+        assert!(vcx.debug_bounds("ws-limit-tools-read").is_none() && vcx.debug_bounds("ws-limit-mode-read").is_none(), "no Tools allowed or Highest permission row");
+        assert!(vcx.debug_bounds("ws-limit-agents-pick").is_none(), "no control for a member");
         let l = vcx.update(|_, cx| read(&ws, cx));
-        assert_eq!((l.can_set, l.policy.highest_mode), (false, Mode::Edits));
+        assert_eq!((l.can_set, l.policy.allowed_agents), (false, Some(vec!["claude".to_string()])));
         let before = api.workspace_policy_get(ws.clone(), ME.into()).unwrap();
-        vcx.update(|w, cx| set_mode(&ws, "Full access", w, cx));
+        vcx.update(|w, cx| toggle(&ws, Kind::Agents, Some("claude"), w, cx));
         assert_eq!(api.workspace_policy_get(ws.clone(), ME.into()).unwrap(), before, "the core refuses the write");
         let said = vcx.update(|_, cx| overlays::layer(cx).read(cx).toast_texts());
         assert!(said.iter().any(|t| t.contains("Only the people who manage this workspace")), "and the page says why: {said:?}");

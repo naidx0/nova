@@ -126,8 +126,8 @@ pub fn agent_barred(store: &Store, thread_id: i64, agent: &str) -> Option<String
     }
 }
 
-/// Pin thread `thread_id`'s workspace to run `run_id`, after the run's mode is set: its admins' policy (the ceiling
-/// and the connector gates, [`ApprovalHub::set_run_workspace_policy`]) and its own access
+/// Pin thread `thread_id`'s workspace to run `run_id`, after the run's mode is set: its admins' policy
+/// ([`ApprovalHub::set_run_workspace_policy`]) and its own access
 /// ([`ApprovalHub::set_run_workspace_access`]). The one place a run start does either (`seq-guards` checks), so no start
 /// keeps one and drops the other. Returns the policy. A thread in no workspace pins nothing; a workspace or a policy
 /// that cannot be read holds the run closed ([`WorkspacePolicy::closed`], [`WorkspaceAccess::closed`]).
@@ -325,7 +325,9 @@ mod tests {
                 )
                 .unwrap();
         };
-        for bad in ["{not json", r#"{"highest_mode":"turbo"}"#] {
+        // Contract change (full auto 2e): the old `highest_mode` cap is no longer read, so a mode word this build does
+        // not know is no longer a bad row; an allow list that is not a list still is.
+        for bad in ["{not json", r#"{"allowed_agents":"turbo"}"#] {
             row(bad);
             for agent in ["claude", "codex"] {
                 assert_eq!(
@@ -345,8 +347,8 @@ mod tests {
         assert_eq!(agent_barred(&s, t, "claude"), None, "the valid half stays");
         assert!(agent_barred(&s, t, "codex").is_some_and(|w| w != UNREADABLE));
         assert_eq!(
-            thread_policy(&s, t).map(|p| p.highest_mode),
-            Some(Mode::Auto)
+            thread_policy(&s, t).and_then(|p| p.allowed_agents),
+            Some(vec!["claude".to_string()])
         );
         assert_eq!(crate::refusal::check(UNREADABLE), Ok(()));
     }
@@ -407,19 +409,14 @@ mod tests {
         let list = |n: &[&str]| Some(words(n));
         let one = WorkspacePolicy {
             allowed_agents: list(&["claude", "codex"]),
-            ..Default::default()
         };
         let two = WorkspacePolicy {
-            highest_mode: Mode::Auto,
             allowed_agents: list(&["Codex"]),
-            ..Default::default()
         };
         let both = WorkspacePolicy {
-            highest_mode: Mode::Auto,
             allowed_agents: list(&["codex"]),
         };
         assert_eq!(one.and(&two), both);
-        assert_eq!(two.and(&one).highest_mode, Mode::Auto);
         // Contract change: the connector list is gone, so a list on one side only is checked on the agents.
         assert_eq!(
             WorkspacePolicy::default().and(&one).allowed_agents,

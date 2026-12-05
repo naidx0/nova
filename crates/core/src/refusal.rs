@@ -4,8 +4,6 @@
 //! no middle dot (rule 6). The kinds live in the `refusal_kinds!` table: a kind added there with no
 //! `message` arm or no `sample` does not compile, so every refusal kind has a message.
 
-use crate::approval::Mode;
-
 /// The longest a refusal reads, in bytes.
 pub const MAX: usize = 240;
 
@@ -36,9 +34,6 @@ macro_rules! refusal_kinds {
 }
 
 refusal_kinds! {
-    /// p7: the workspace policy's `highest_mode` capped the run's mode, and the ask that cap forced
-    /// went unanswered. `cap` is the ceiling it applied, `what` the call that did not run.
-    PolicyCeiling { cap: Mode, what: String },
     /// `name` (an agent, or a tool) is not on `list`'s allow list: the workspace policy's agents, or a
     /// connector's stored grant; `fix` says who can add it and where.
     NotAllowed { what: &'static str, name: String, list: String, fix: String },
@@ -127,10 +122,6 @@ impl Refusal {
     /// One refusal of `kind`; each [`RefusalKind::sample`] row lands here.
     fn sample(kind: RefusalKind) -> Refusal {
         match kind {
-            RefusalKind::PolicyCeiling => Refusal::PolicyCeiling {
-                cap: Mode::Ask,
-                what: "Bash: make deploy".into(),
-            },
             RefusalKind::NotAllowed => Refusal::agent("codex"),
             RefusalKind::Declined => Refusal::declined("Bash: make deploy"),
             RefusalKind::TimedOut => Refusal::timed_out("Bash: make deploy"),
@@ -145,11 +136,6 @@ impl Refusal {
     /// (who can change it, where). At most [`MAX`] bytes, no "error" prefix, no middle dot.
     pub fn message(&self) -> String {
         match self {
-            Refusal::PolicyCeiling { cap, what } => format!(
-                "The workspace policy caps this run at {}, so {} waited for approval nobody gave and did not run. A workspace admin can change the policy.",
-                mode_name(*cap),
-                short(what, 60)
-            ),
             Refusal::NotAllowed {
                 what,
                 name,
@@ -188,16 +174,6 @@ impl Refusal {
                 short(what, 96)
             ),
         }
-    }
-}
-
-/// A mode's name inside a message.
-fn mode_name(m: Mode) -> &'static str {
-    match m {
-        Mode::Ask => "Ask",
-        Mode::Edits => "Accept edits",
-        Mode::Auto => "Auto",
-        Mode::Skip => "Skip",
     }
 }
 
@@ -246,24 +222,6 @@ mod tests {
         for n in names {
             assert!(m.contains(n), "{m:?} names {n}");
         }
-    }
-
-    #[test]
-    fn policy_ceiling_refusal_says_what_happened_and_what_to_do() {
-        let m = Refusal::PolicyCeiling {
-            cap: Mode::Ask,
-            what: "Bash: make deploy".into(),
-        }
-        .message();
-        told(
-            &m,
-            &[
-                "Bash: make deploy",
-                "workspace policy",
-                "did not run",
-                "admin",
-            ],
-        );
     }
 
     #[test]

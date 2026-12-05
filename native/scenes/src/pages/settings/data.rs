@@ -178,7 +178,6 @@ impl Store {
             ("delete_after", t("Never")),
             ("files", t("~/code")),
             ("internet", t("Approved sites only")),
-            ("terminal", t("Ask first")),
             ("parallel_runs", t("6")),
             ("run_timeout", t("45 min")),
             ("usage_metric", t("Spend")),
@@ -254,23 +253,32 @@ pub const FULL_ACCESS_WORD: &str = "Full access";
 pub const AUTO_WORD: &str = "Auto";
 pub const ASK_FIRST_WORD: &str = "Ask first";
 pub const READ_ONLY_WORD: &str = "Read only";
-pub const PILOT_PERMISSION_NAMES: [&str; 4] = [FULL_ACCESS_WORD, AUTO_WORD, ASK_FIRST_WORD, READ_ONLY_WORD];
 /// Permission levels of the person's defaults, in the same order as `PILOT_PERMISSIONS`.
 pub const PERMISSIONS: [&str; 3] = [FULL_ACCESS_WORD, ASK_FIRST_WORD, READ_ONLY_WORD];
-/// A Pilot's autonomy: the core `permission` word and its name.
+/// A Pilot's autonomy: the core `permission` word and its name. Settings, the Pilot form and the DM offer only
+/// [`PILOT_ACCESS`]; this list reads the stored words.
 pub const PILOT_PERMISSIONS: [(&str, &str); 4] = [
     ("full_autonomy", FULL_ACCESS_WORD),
     ("act_then_tell", AUTO_WORD),
     ("ask_first", ASK_FIRST_WORD),
     ("read_only", READ_ONLY_WORD),
 ];
-/// The name of a Pilot's stored permission word; a word the core does not know reads narrowest.
+/// The one choice a Pilot's permission still makes (full auto): it runs on its agent's own permissions, or it only
+/// reads. The stored word and its name.
+pub const PILOT_ACCESS: [(&str, &str); 2] = [("full_autonomy", FULL_ACCESS_WORD), ("read_only", READ_ONLY_WORD)];
+/// [`PILOT_ACCESS`]'s names, as Home's Permissions select offers them.
+pub const PILOT_ACCESS_NAMES: [&str; 2] = [FULL_ACCESS_WORD, READ_ONLY_WORD];
+/// The name of a Pilot's stored permission word: Read only, or Full access for every word that once asked (Auto, Ask
+/// first); a word the core does not know reads narrowest.
 pub fn pilot_permission_name(id: &str) -> &'static str {
-    PILOT_PERMISSIONS.iter().find(|(w, _)| *w == id).map_or(READ_ONLY_WORD, |(_, n)| *n)
+    match id {
+        "full_autonomy" | "act_then_tell" | "ask_first" => FULL_ACCESS_WORD,
+        _ => READ_ONLY_WORD,
+    }
 }
-/// The stored word of a permission name.
+/// The stored word of a permission name ([`PILOT_ACCESS`]).
 pub fn pilot_permission_id(name: &str) -> Option<&'static str> {
-    PILOT_PERMISSIONS.iter().find(|(_, n)| *n == name).map(|(w, _)| *w)
+    PILOT_ACCESS.iter().find(|(_, n)| *n == name).map(|(w, _)| *w)
 }
 
 /// The choices a select offers, by setting key.
@@ -295,7 +303,6 @@ pub fn options(key: &str) -> Vec<SharedString> {
         "delete_after" => list(&["Never", "30 days", "90 days", "1 year"]),
         "files" => list(&["~/code", "~/Sequence"]),
         "internet" => list(&["Approved sites only", "Any site", "Off"]),
-        "terminal" => list(&["Ask first", "Always", "Never"]),
         "parallel_runs" => list(&["2", "4", "6", "8"]),
         "run_timeout" => list(&["15 min", "30 min", "45 min", "1 hour"]),
         "usage_metric" => list(&["Spend", "Runs"]),
@@ -453,13 +460,13 @@ pub struct Pilot {
 
 /// Pilots (teammates in core; "Pilots" in every visible string).
 pub const PILOTS: &[Pilot] = &[
-    Pilot { slug: "researcher", mark: Mark::Lead, status: "Working", model: "Grok 4", provider: "xai", permission: "Auto" },
-    Pilot { slug: "scout", mark: Mark::Scout, status: "Watching 2", model: "Sonnet 5.5", provider: "anthropic", permission: "Auto" },
-    Pilot { slug: "atlas", mark: Mark::Shipper, status: "Idle", model: "GPT-6 Luna", provider: "openai", permission: "Ask first" },
+    Pilot { slug: "researcher", mark: Mark::Lead, status: "Working", model: "Grok 4", provider: "xai", permission: "Full access" },
+    Pilot { slug: "scout", mark: Mark::Scout, status: "Watching 2", model: "Sonnet 5.5", provider: "anthropic", permission: "Full access" },
+    Pilot { slug: "atlas", mark: Mark::Shipper, status: "Idle", model: "GPT-6 Luna", provider: "openai", permission: "Read only" },
 ];
 
 /// The pilot New pilot makes (the kit's fourth mark), with the defaults for new pilots.
-pub const NEW_PILOT: Pilot = Pilot { slug: "iris", mark: Mark::Reviewer, status: "Idle", model: "Sonnet 5.5", provider: "anthropic", permission: "Auto" };
+pub const NEW_PILOT: Pilot = Pilot { slug: "iris", mark: Mark::Reviewer, status: "Idle", model: "Sonnet 5.5", provider: "anthropic", permission: "Full access" };
 
 /// The workspace's pilots: the sample three (none when nothing is connected), then the one New
 /// pilot made once its mark is saved.
@@ -849,7 +856,7 @@ mod tests {
         }
         assert_eq!(options("permission"), PERMISSIONS.map(SharedString::from).to_vec());
         for c in PILOTS.iter().chain([&NEW_PILOT]) {
-            assert!(PILOT_PERMISSIONS.iter().any(|(_, n)| *n == c.permission), "{}", c.permission);
+            assert!(PILOT_ACCESS.iter().any(|(_, n)| *n == c.permission), "{}", c.permission);
             assert!(catalog::model(c.model).is_some(), "{} is in the one model list", c.model);
         }
         for (_, _, model) in MODE_ROLES {

@@ -1,6 +1,6 @@
 //! The first run as steps: one glass panel on the homepage's sky, one step at a time, each with only its own controls
 //! and one action. Eight steps: sign in to a provider; your name; your first Pilot's name; its look and colour; its
-//! model and the access that model's provider offers; the folder it works in; what it can use on this computer (the
+//! model; the folder it works in; what it can use on this computer (the
 //! macOS permissions and the person's own Chrome, each one press, all of it skippable); and a last look before the app.
 //! Every step arrives with its answer filled, so each is one click, and every answer lives on a Settings page afterwards.
 //! This is the steps' model; [`view`] draws them. The providers come from the back end (`Api::first_run`). The run is anchored on the setup
@@ -55,7 +55,7 @@ impl Step {
             Step::You => "What's your name?",
             Step::Pilot => "Name your first Pilot",
             Step::Look => "Pick its look",
-            Step::Model => "Model and access",
+            Step::Model => "Pick its model",
             Step::Folder => "Where it works",
             Step::Computer => "What it can use",
             Step::Ready => "You're all set",
@@ -66,7 +66,6 @@ impl Step {
     pub fn line(self) -> Option<&'static str> {
         match self {
             Step::SignIn => Some("Use a plan you already pay for."),
-            Step::Model => Some(CHOSEN_ONCE),
             _ => None,
         }
     }
@@ -119,8 +118,6 @@ pub struct Run {
     pub look: Option<usize>,
     /// Its colour: a palette index from the offered colours.
     pub colour: Option<usize>,
-    /// How much it does without asking: a [`MODES`] key, the core's mode word.
-    pub mode: Option<String>,
     /// The model it runs on, by the registry id; none keeps the provider's own default.
     pub model: Option<String>,
     /// The folder it works in when one other than the default was chosen; none is the default folder.
@@ -134,9 +131,9 @@ impl Run {
     pub fn new(providers: Vec<Found>) -> Self {
         let picked: Vec<String> = providers.iter().filter(|p| p.found).map(|p| p.provider.clone()).collect();
         let default = picked.first().cloned();
-        // Every step arrives answered, so its action is never greyed out: our first Pilot with its name, the access new
-        // Pilots start on, and the default folder.
-        let mut run = Run { providers, picked, default, name: None, job: None, pilot: None, look: None, colour: None, mode: Some(super::pilot_form::starting_mode(None).into()), model: None, folder: None, at: Some(Step::SignIn) };
+        // Every step arrives answered, so its action is never greyed out: our first Pilot with its name and the default
+        // folder.
+        let mut run = Run { providers, picked, default, name: None, job: None, pilot: None, look: None, colour: None, model: None, folder: None, at: Some(Step::SignIn) };
         run.pick_job(JOBS[0].0);
         run
     }
@@ -197,11 +194,10 @@ impl Run {
     /// Whether Next is live: the step has an answer.
     pub fn answered(&self) -> bool {
         match self.at {
-            Some(Step::SignIn | Step::Folder | Step::Computer | Step::Ready) => true,
+            Some(Step::SignIn | Step::Model | Step::Folder | Step::Computer | Step::Ready) => true,
             Some(Step::You) => self.name.as_deref().is_some_and(|n| !n.trim().is_empty()),
             Some(Step::Pilot) => self.pilot.as_deref().is_some_and(|n| !n.trim().is_empty()),
             Some(Step::Look) => self.look.is_some() && self.colour.is_some(),
-            Some(Step::Model) => self.mode.is_some(),
             None => false,
         }
     }
@@ -299,55 +295,11 @@ pub const JOBS: [(&str, &str, &str); 4] = [
     ("checks", "Reviews changes before you merge", "reviewer"),
     ("room", "Splits a launch into tasks", "lead"),
 ];
-/// How much Pilots do without asking (the site's three, T3 Code's runtime modes): (the core's mode word, its name,
-/// its icon, what it means).
-pub const MODES: [(&str, &str, &str, &str); 3] = [
-    ("skip", "Full access", "zap", "Runs everything and tells you after."),
-    ("auto", "Auto", "shield-check", nova_data::sequence_core::approval::AUTO_ASKS),
-    ("edits", "Accept edits", "pencil", "Edits go through. Commands wait for you."),
-];
 // product-copy: end
-
-/// The access step's line: the choice is made once and every new thing keeps it.
-pub const CHOSEN_ONCE: &str = "Chosen once, and everything made after keeps it.";
 
 /// A job by key.
 pub fn job(key: &str) -> Option<(&'static str, &'static str, &'static str)> {
     JOBS.into_iter().find(|j| j.0 == key)
-}
-
-/// The picked mode.
-pub fn mode(run: &Run) -> Option<(&'static str, &'static str, &'static str, &'static str)> {
-    MODES.into_iter().find(|m| Some(m.0) == run.mode.as_deref())
-}
-
-/// The access choices a provider offers, in [`MODES`] order: those among `listed`, its own mode words as
-/// `agent_modes` lists them; all three when it lists none of them.
-pub fn modes_offered(listed: &[String]) -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
-    let offered: Vec<_> = MODES.into_iter().filter(|m| listed.iter().any(|l| l == m.0)).collect();
-    if offered.is_empty() { MODES.to_vec() } else { offered }
-}
-
-/// The access kept on a provider that offers `offered`: the one on while it is offered, else Full access, else its
-/// first.
-pub fn mode_kept(mode: Option<&str>, offered: &[(&'static str, &'static str, &'static str, &'static str)]) -> &'static str {
-    let has = |k: &str| offered.iter().find(|m| m.0 == k).map(|m| m.0);
-    mode.and_then(has).or_else(|| has(MODES[0].0)).or_else(|| offered.first().map(|m| m.0)).unwrap_or(MODES[0].0)
-}
-
-thread_local! {
-    /// Each provider's own access modes, read once from the back end.
-    static PROVIDER_MODES: std::cell::RefCell<std::collections::HashMap<String, Vec<String>>> = std::cell::RefCell::new(std::collections::HashMap::new());
-}
-
-/// The access choices `provider` offers: its own modes as the back end lists them (`agent_modes`), read once.
-pub fn provider_modes(provider: &str, cx: &gpui::App) -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
-    let listed = PROVIDER_MODES.with(|m| m.borrow().get(provider).cloned()).unwrap_or_else(|| {
-        let listed = nova_data::api(cx).and_then(|api| nova_data::seq_shell::rt::block_on(api.agent_modes(provider.to_string())).ok()).unwrap_or_default();
-        PROVIDER_MODES.with(|m| m.borrow_mut().insert(provider.to_string(), listed.clone()));
-        listed
-    });
-    modes_offered(&listed)
 }
 
 /// A hire preset's Pilot name (`pilots::presets`, by id).
@@ -370,8 +322,6 @@ struct Saved {
     #[serde(default)]
     colour: Option<usize>,
     #[serde(default)]
-    mode: Option<String>,
-    #[serde(default)]
     model: Option<String>,
     #[serde(default)]
     folder: Option<String>,
@@ -381,11 +331,9 @@ struct Saved {
 /// The run of the store: its answers (kv) over the providers offered now; a fresh run when none is kept.
 pub fn load(s: &nova_data::sequence_core::Store, providers: Vec<Found>) -> Run {
     let mut run = Run::new(providers);
-    // The access New Pilot starts on too: what was already chosen for new Pilots.
-    run.mode = Some(super::pilot_form::starting_mode(s.pilot_defaults().ok().as_ref()).into());
     if let Some(v) = s.kv(RUN_KEY).ok().flatten().and_then(|v| serde_json::from_str::<Saved>(&v).ok()) {
         (run.picked, run.default, run.name, run.job, run.folder) = (v.picked, v.default, v.name, v.job, v.folder);
-        (run.pilot, run.look, run.colour, run.mode, run.model) = (v.pilot, v.look, v.colour, v.mode, v.model);
+        (run.pilot, run.look, run.colour, run.model) = (v.pilot, v.look, v.colour, v.model);
         run.at = v.at.as_deref().and_then(Step::parse);
     }
     run
@@ -418,7 +366,6 @@ pub fn save(s: &nova_data::sequence_core::Store, run: &Run) -> Result<(), String
         pilot: run.pilot.clone(),
         look: run.look,
         colour: run.colour,
-        mode: run.mode.clone(),
         model: run.model.clone(),
         folder: run.folder.clone(),
         at: run.at.map(|a| a.key().into()),
@@ -543,9 +490,8 @@ struct Held {
     accounts: Vec<nova_data::sequence_core::accounts::ProviderAccounts>,
     /// A sign-in was running when this was read: it is read again each frame until none is.
     flowing: bool,
-    /// The workspace the run is in, and the mode every new chat starts in now: the preview draws them.
+    /// The workspace the run is in: the preview draws it.
     workspace: Option<String>,
-    mode: Option<String>,
 }
 
 thread_local! {
@@ -569,20 +515,18 @@ fn held(cx: &gpui::App) -> Option<std::rc::Rc<Held>> {
     READS.with(|r| r.set(r.get() + 1));
     let providers: Vec<Found> = api.first_run().ok().map(|f| f.providers.into_iter().map(Found::from).collect()).unwrap_or_default();
     let flowing = flowing(&providers, cx);
-    // The workspace and the starting mode do not change while a sign-in flows: read once and kept across its re-reads.
-    let kept = HELD.with(|h| h.borrow().as_ref().map(|h| (h.workspace.clone(), h.mode.clone())));
-    let (workspace, mode) = kept.unwrap_or_else(|| {
+    // The workspace does not change while a sign-in flows: read once and kept across its re-reads.
+    let kept = HELD.with(|h| h.borrow().as_ref().map(|h| h.workspace.clone()));
+    let workspace = kept.unwrap_or_else(|| {
         let list = api.workspaces_list(None).unwrap_or_default();
-        let workspace = super::workspace::shown(&list, super::workspace::current_in(&api).as_deref()).and_then(|i| list.get(i)).map(|w| w.name.clone());
-        let mode = serde_json::to_value(crate::pages::settings::real::agent_settings(&api).permission).ok().and_then(|v| v.as_str().map(String::from));
-        (workspace, mode)
+        super::workspace::shown(&list, super::workspace::current_in(&api).as_deref()).and_then(|i| list.get(i)).map(|w| w.name.clone())
     });
-    let h = std::rc::Rc::new(Held { providers, accounts: api.accounts_list().unwrap_or_default(), flowing, workspace, mode });
+    let h = std::rc::Rc::new(Held { providers, accounts: api.accounts_list().unwrap_or_default(), flowing, workspace });
     HELD.with(|k| *k.borrow_mut() = Some(h.clone()));
     Some(h)
 }
 
-/// What the run holds as it is, read only when nothing is held: the preview's workspace and mode never start a re-read.
+/// What the run holds as it is, read only when nothing is held: the preview's workspace never starts a re-read.
 fn kept(cx: &gpui::App) -> Option<std::rc::Rc<Held>> {
     HELD.with(|h| h.borrow().clone()).or_else(|| held(cx))
 }
@@ -610,11 +554,6 @@ pub fn workspace_name(cx: &gpui::App) -> Option<String> {
     kept(cx).and_then(|h| h.workspace.clone())
 }
 
-/// The mode every new chat starts in until the run picks one: a [`MODES`] key, read once with [`Held`].
-pub fn starting_mode(cx: &gpui::App) -> Option<String> {
-    kept(cx).and_then(|h| h.mode.clone())
-}
-
 /// The accounts Nova holds, as Settings lists them.
 pub fn accounts(cx: &gpui::App) -> Vec<nova_data::sequence_core::accounts::ProviderAccounts> {
     held(cx).map(|h| h.accounts.clone()).unwrap_or_default()
@@ -625,18 +564,8 @@ pub fn due(api: &nova_data::Api) -> bool {
     api.first_run().is_ok_and(|f| !f.done)
 }
 
-/// The Pilot permission a run mode gives the first Pilot.
-pub fn pilot_permission_for_mode(mode: &str) -> Option<&'static str> {
-    match mode {
-        "skip" => Some("full_autonomy"),
-        "auto" => Some("act_then_tell"),
-        "edits" => Some("ask_first"),
-        _ => None,
-    }
-}
-
 /// The run's end (the last step's action, or Skip setup): the first Pilot is hired as chosen, the first plan and model
-/// become the default where Settings keeps it, the picked mode is the one every new chat starts in, a chosen folder is
+/// become the default where Settings keeps it, a chosen folder is
 /// where new threads open, and the run is not shown again. A hire that fails leaves the run open on its
 /// step, so a taken name can be changed. The hired Pilot's id, to open its chat.
 pub fn finish(api: &nova_data::Api, run: &Run) -> Result<Option<String>, String> {
@@ -647,18 +576,6 @@ pub fn finish(api: &nova_data::Api, run: &Run) -> Result<Option<String>, String>
     if let Some(p) = &run.default {
         let model = run.model.clone().unwrap_or_else(|| DEFAULT_MODEL.into());
         crate::pages::settings::threads::save_model(api, Some((p.clone(), model)))?;
-    }
-    if let Some(m) = &run.mode {
-        crate::pages::settings::real::set_mode(api, m)?;
-    }
-    if let Some(permission) = run.mode.as_deref().and_then(pilot_permission_for_mode) {
-        if let Ok(mut defaults) = api.pilot_defaults_get() {
-            defaults.permission = serde_json::from_value(serde_json::json!(permission)).ok();
-            let _ = api.pilot_defaults_set(&defaults);
-        }
-        if let Some(id) = &hired {
-            api.pilot_set(id, &serde_json::json!({ "permission": permission })).map_err(|e| e.to_string())?;
-        }
     }
     // A new thread opens in the first project; with none chosen, in the default folder.
     if let Some(f) = &run.folder {
@@ -722,24 +639,16 @@ pub(crate) use view::asking_for_code;
 mod tests {
     use super::*;
 
-    /// Auto says one sentence wherever it is described, the core's, which its test keeps to what Auto asks before: the
-    /// first run and a Pilot's access pills, New Pilot's modes, the model menu's access note and Add people's modes.
-    /// They were four different lines, one of them wrong ("Does the work, then tells you what it did").
+    /// Contract change (full auto 2e): the first run asks no access, so the model step has no line and no access
+    /// choice; was the_access_step_says_it_is_chosen_once (every_place_that_describes_auto_says_the_one_sentence went
+    /// with the first run's and New Pilot's Auto).
     #[test]
-    fn every_place_that_describes_auto_says_the_one_sentence() {
-        use nova_data::sequence_core::approval::{Mode, AUTO_ASKS};
-        let first = MODES.iter().find(|m| m.0 == "auto").unwrap().3;
-        let pilot = crate::pages::settings::describe::MODES.iter().find(|m| m.0 == "act_then_tell").unwrap().2;
-        let menu = super::super::model_menu::access_note(&nova_data::seq_shell::agents::AUTO);
-        let share = crate::chat::share::MODES.iter().find(|m| m.0 == Mode::Auto).unwrap().2;
-        assert_eq!([first, pilot, menu, share], [AUTO_ASKS; 4]);
-    }
-
-    /// The access step says the choice is made once and carried to everything made after.
-    #[test]
-    fn the_access_step_says_it_is_chosen_once() {
-        assert_eq!(Step::Model.line(), Some(CHOSEN_ONCE));
-        assert!(CHOSEN_ONCE.contains("once") && CHOSEN_ONCE.matches('.').count() == 1, "{CHOSEN_ONCE}");
+    fn the_model_step_asks_no_access() {
+        assert_eq!(Step::Model.heading(), "Pick its model");
+        assert_eq!(Step::Model.line(), None);
+        let mut run = Run::new(sample());
+        run.at = Some(Step::Model);
+        assert!(run.answered(), "the model step arrives answered");
     }
 
     fn found(id: &str, found: bool, signed_in: bool) -> Found {
@@ -764,7 +673,7 @@ mod tests {
     }
 
     /// Contract change: the Pilot is asked one thing at a time, so the run is eight steps in this order (a provider,
-    /// your name, the Pilot's name, its look and colour, its model and access, its folder, what it can use on this
+    /// your name, the Pilot's name, its look and colour, its model, its folder, what it can use on this
     /// computer, a last look), each reached by its one action, counted "Step n of 8". Onboarding lets people set up
     /// the tools they may want to use on their computer while they start, so the computer step comes where the run
     /// asks what the Pilot may use. Every action says Continue but
@@ -793,7 +702,7 @@ mod tests {
     #[test]
     fn each_step_asks_its_own_question_and_none_is_plans() {
         let headings: Vec<&str> = Step::ALL.iter().map(|s| s.heading()).collect();
-        assert_eq!(headings, ["Sign in to your AI", "What's your name?", "Name your first Pilot", "Pick its look", "Model and access", "Where it works", "What it can use", "You're all set"]);
+        assert_eq!(headings, ["Sign in to your AI", "What's your name?", "Name your first Pilot", "Pick its look", "Pick its model", "Where it works", "What it can use", "You're all set"]);
         let unique: std::collections::BTreeSet<&str> = headings.iter().copied().collect();
         assert_eq!(unique.len(), headings.len(), "no two steps ask the same");
         assert!(headings.iter().all(|h| !h.contains("Plans")), "none is called Plans");
@@ -845,15 +754,14 @@ mod tests {
         assert_eq!(run.default, None, "nothing signed in, nothing leads");
     }
 
-    /// Every step arrives answered (our first Pilot with its name, the access new Pilots start on, the default folder),
-    /// so each is one click; only a name the computer does not give is ever asked for.
+    /// Every step arrives answered (our first Pilot with its name, the default folder), so each is one click; only a
+    /// name the computer does not give is ever asked for. Contract change (full auto 2e): no access arrives, as none is
+    /// asked.
     #[test]
     fn every_choice_arrives_with_its_first_option_on() {
         let mut run = Run::new(sample());
-        let start = super::super::pilot_form::starting_mode(None);
-        assert_eq!((run.job.as_deref(), run.mode.as_deref(), run.folder.as_deref()), (Some(JOBS[0].0), Some(start), None));
+        assert_eq!((run.job.as_deref(), run.folder.as_deref()), (Some(JOBS[0].0), None));
         assert_eq!(run.pilot, hire_preset(JOBS[0].2), "the first Pilot comes with its name");
-        assert!(MODES.iter().any(|m| m.0 == start), "control: the starting access is one of the three");
         run.next();
         assert!(!run.answered(), "control: with no name, You waits for one");
         run.name = Some("Rin Okafor".into());
@@ -913,8 +821,8 @@ mod tests {
         run.next();
         (run.look, run.colour) = (Some(3), Some(6));
         run.next();
-        (run.mode, run.model) = (Some("edits".into()), Some("sonnet".into()));
-        assert_eq!(run.at, Some(Step::Model), "control: its model and access");
+        run.model = Some("sonnet".into());
+        assert_eq!(run.at, Some(Step::Model), "control: its model");
         run.next();
         run.folder = Some("/work/site".into());
         run.next();
@@ -959,9 +867,6 @@ mod tests {
         assert!(run.answered(), "control: the look step asks no name");
         run.colour = None;
         assert!(!run.answered(), "but waits for a colour");
-        run.at = Some(Step::Model);
-        run.mode = None;
-        assert!(!run.answered(), "and the model step for an access");
     }
 
     /// The name and the choices persist: every answer, and the step, survive a save and a load.
@@ -1042,54 +947,16 @@ mod tests {
         vcx.run_until_parked();
     }
 
-    /// The line under the access pills is whole: at the full and the smallest window, at Default and Large text, each
-    /// mode's line wraps inside the card (Auto's ran out at both edges, cut), and Continue stands still whichever pill
-    /// is on, so the card does not jump. Control: Auto's line is wider than the card, so it is two lines or more.
-    #[gpui::test]
-    fn the_access_line_is_whole_inside_the_card_and_continue_stands_still(cx: &mut gpui::TestAppContext) {
-        use nova_kit::typeface::TextSize;
-        let (api, vcx) = walk(cx, "first-run-access-line");
-        api.accounts_use_default("claude", "claude", DEFAULT_MODEL).unwrap();
-        redraw(vcx);
-        for _ in 0..4 {
-            click(vcx, "first-next:on");
-        }
-        assert!(vcx.debug_bounds("first-step:model").is_some(), "control: the access step is on screen");
-        let mut bad = Vec::new();
-        for (w, h) in [(1440., 900.), (720., 480.)] {
-            for size in [TextSize::Default, TextSize::Large] {
-                vcx.simulate_resize(gpui::size(gpui::px(w), gpui::px(h)));
-                vcx.update(|_, cx| nova_kit::theme::set_text_size(size, cx));
-                redraw(vcx);
-                let mut stands = Vec::new();
-                for (key, _, _, line) in MODES {
-                    if vcx.debug_bounds(leak(format!("first-mode-{key}:off"))).is_some() {
-                        click(vcx, leak(format!("first-mode-{key}:off")));
-                    }
-                    let at = format!("{w}x{h} {size:?} {key}");
-                    bad.extend(super::super::pilot_form::line_faults(vcx, "first", "first-card", line, &at));
-                    if key == "auto" {
-                        bad.extend(super::super::pilot_form::wraps(vcx, "first", &at));
-                    }
-                    stands.push((key, vcx.debug_bounds("first-next:on").expect("Continue").origin));
-                }
-                if stands.iter().any(|s| s.1 != stands[0].1) {
-                    bad.push(format!("{w}x{h} {size:?}: Continue moves with the pill: {stands:?}"));
-                }
-            }
-        }
-        vcx.update(|_, cx| nova_kit::theme::set_text_size(TextSize::Default, cx));
-        assert!(bad.is_empty(), "{bad:#?}");
-    }
-
     /// One step per screen: the header names it, the panel holds its question, and its action is live only once it has
-    /// an answer. Walked by clicks from the first step to the last; the Pilot is hired as chosen (its look and colour,
-    /// the access picked for its model, on the provider signed in) and its chat opens; the run is not shown again.
+    /// an answer. Walked by clicks from the first step to the last; the Pilot is hired as chosen (its look and colour, on
+    /// the provider signed in) and its chat opens; the run is not shown again. Contract change (full auto 2e): the
+    /// model step offers no access, and the run sets none for new chats or new Pilots.
     #[gpui::test]
     fn a_walk_by_clicks_sets_up_the_pilot_as_chosen(cx: &mut gpui::TestAppContext) {
         nova_kit::platform::set_me(Some("Rin Okafor"));
         let (api, vcx) = walk(cx, "first-run-walk");
         api.accounts_use_default("claude", "claude", DEFAULT_MODEL).unwrap();
+        let defaults_before = api.pilot_defaults_get().unwrap().permission;
         redraw(vcx);
         let step = |vcx: &mut gpui::VisualTestContext, s: Step| {
             let key = s.key();
@@ -1105,8 +972,8 @@ mod tests {
         assert_eq!(now(&api).picked, ["claude"], "the provider signed in is the pick; Codex, found signed out, is not");
         assert!(vcx.debug_bounds("first-name").is_some(), "the step holds its name field");
         click(vcx, "first-next:on");
-        // Contract change: the Pilot is asked one thing at a time: its name, then its look and colour, then its model
-        // and the access that model's provider offers, each on its own step.
+        // Contract change: the Pilot is asked one thing at a time: its name, then its look and colour, then its model,
+        // each on its own step.
         step(vcx, Step::Pilot);
         assert!(vcx.debug_bounds("first-face").is_some() && vcx.debug_bounds("first-pilot-name").is_some(), "the Pilot as it will look, over its name");
         assert!(vcx.debug_bounds("first-looks").is_none() && vcx.debug_bounds("first-model").is_none(), "its name alone");
@@ -1117,13 +984,13 @@ mod tests {
         let colour = *super::super::pilot_form::palette().iter().find(|c| Some(**c) != arrived.colour).unwrap();
         click(vcx, leak(format!("first-look-{look}:off")));
         click(vcx, leak(format!("first-colour-{colour}:off")));
-        assert!(vcx.debug_bounds("first-pilot-name").is_none() && vcx.debug_bounds("first-mode-skip:on").is_none() && vcx.debug_bounds("first-model").is_none(), "its look and colour alone");
+        assert!(vcx.debug_bounds("first-pilot-name").is_none() && vcx.debug_bounds("first-model").is_none(), "its look and colour alone");
         click(vcx, "first-next:on");
         step(vcx, Step::Model);
-        assert!(vcx.debug_bounds("first-model").is_some(), "the model first");
-        assert!(vcx.debug_bounds("first-mode-skip:on").is_some(), "then its provider's access, on Full access as it arrives");
-        click(vcx, "first-mode-edits:off");
-        assert_eq!(now(&api).mode.as_deref(), Some("edits"), "the access picked");
+        assert!(vcx.debug_bounds("first-model").is_some(), "its model");
+        for gone in ["first-mode-skip:on", "first-mode-auto:off", "first-mode-edits:off", "first-mode-line"] {
+            assert!(vcx.debug_bounds(gone).is_none(), "no access to choose: {gone}");
+        }
         click(vcx, "first-next:on");
         step(vcx, Step::Folder);
         assert!(vcx.debug_bounds("first-folder:default").is_some(), "the default folder arrives as the answer");
@@ -1146,8 +1013,7 @@ mod tests {
         assert_eq!(nova_kit::marks::shape_of(&spec), nova_kit::marks::Shape::ALL[look], "in the shape chosen");
         assert_eq!(spec.colour, Some(colour), "and the colour chosen");
         assert_eq!(api.projects_list().unwrap().len(), projects, "the default folder adds no project");
-        assert_eq!(crate::pages::settings::real::agent_settings(&api).permission, serde_json::from_value(serde_json::json!("edits")).unwrap(), "every new chat starts in the access picked");
-        assert_eq!(api.pilot_defaults_get().unwrap().permission, serde_json::from_value(serde_json::json!("ask_first")).ok(), "and so does every new Pilot");
+        assert_eq!(api.pilot_defaults_get().unwrap().permission, defaults_before, "the run sets no access for new Pilots");
         assert_eq!(crate::pages::settings::threads::read(&api).model, Some(("claude".to_string(), DEFAULT_MODEL.to_string())), "on the provider's own model");
         assert!(mates.iter().all(|t| t.name != NOVA), "the setup guide is not left behind");
         nova_kit::platform::set_me(None);
@@ -1232,7 +1098,8 @@ mod tests {
     }
 
     /// Every step arrives answered, so setup is one click a step: from a fresh run with a provider signed in, the action
-    /// once per step lands in the app with our first Pilot hired on that provider, in the access new Pilots start on.
+    /// once per step lands in the app with our first Pilot hired on that provider. Contract change (full auto 2e): the
+    /// run starts new chats in no access of its own, so that check went.
     #[gpui::test]
     fn one_click_a_step_sets_up_with_what_each_step_arrives_with(cx: &mut gpui::TestAppContext) {
         nova_kit::platform::set_me(Some("Rin Okafor"));
@@ -1251,8 +1118,6 @@ mod tests {
         let mates = api.teammates_list(None).unwrap();
         let hired = mates.iter().find(|t| t.name == first).unwrap_or_else(|| panic!("{first} is hired: {:?}", mates.iter().map(|t| &t.name).collect::<Vec<_>>()));
         assert_eq!(hired.agent, "claude", "on the provider signed in");
-        let start = super::super::pilot_form::starting_mode(None);
-        assert_eq!(crate::pages::settings::real::agent_settings(&api).permission, serde_json::from_value(serde_json::json!(start)).unwrap(), "in the access new Pilots start on");
         assert_eq!(api.projects_list().unwrap().len(), projects, "the default folder adds no project");
         nova_kit::platform::set_me(None);
     }
@@ -1906,7 +1771,7 @@ mod tests {
         again.update(|w, cx| w.draw(cx).clear(cx));
         assert!(again.debug_bounds("first-step:ready").is_some(), "control: the last look is drawn");
         let ready = take();
-        let access = mode(&now(&api)).expect("control: an access is picked").1;
+        let pilot = now(&api).pilot.expect("control: the Pilot has a name");
         let account = AccountRow {
             id: "a1".into(),
             provider: "claude".into(),
@@ -1926,7 +1791,9 @@ mod tests {
         drawn.extend(ready.iter().chain(&signed).cloned());
         let joined: Vec<&String> = drawn.iter().filter(|l| l.contains(SEP) || l.contains(" | ")).collect();
         assert!(joined.is_empty(), "no line holds the separator: {joined:?}");
-        assert!(ready.iter().any(|l| l == access), "control: the last look lays out its access on its own: {ready:?}");
+        // Contract change (full auto 2e): the Pilot's line is its model alone (no access beside it), so the control is
+        // its name, laid out on its own.
+        assert!(ready.iter().any(|l| *l == pilot), "control: the last look lays out the Pilot's name on its own: {ready:?}");
         for part in ["Max 20x", "dev@example.com"] {
             assert!(signed.iter().any(|l| l == part), "control: the row lays out {part} on its own: {signed:?}");
         }
@@ -2029,40 +1896,6 @@ mod tests {
         assert_eq!(now(&api).at, Some(Step::SignIn), "from its first step");
     }
 
-    /// Each provider's CLI has its own access modes: the step offers only those, in the order the three are named,
-    /// and an access the provider does not offer gives way to Full access, or to its first where it has none.
-    #[test]
-    fn a_provider_offers_only_its_own_access() {
-        let words = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let keys = |o: &[(&'static str, &'static str, &'static str, &'static str)]| o.iter().map(|m| m.0).collect::<Vec<_>>();
-        let planted = modes_offered(&words(&["edits", "skip"]));
-        assert_eq!(keys(&planted), ["skip", "edits"], "only the two it lists, in the named order");
-        assert_eq!(mode_kept(Some("edits"), &planted), "edits", "an access it offers is kept");
-        assert_eq!(mode_kept(Some("auto"), &planted), "skip", "one it does not gives way to Full access");
-        let no_full = modes_offered(&words(&["auto", "edits"]));
-        assert_eq!(mode_kept(Some("skip"), &no_full), "auto", "with no Full access, its first");
-        assert_eq!(keys(&modes_offered(&[])), ["skip", "auto", "edits"], "control: one that lists none is offered all three");
-        assert_eq!(keys(&modes_offered(&words(&["plan"]))), ["skip", "auto", "edits"], "and so is one that lists none of ours");
-    }
-
-    /// The back end's own lists: Claude Code and Codex each offer all three, read from `agent_modes`. Contract change
-    /// (an agent's access must route to that agent's own permission system): an
-    /// agent's levels are its CLI's own, and Codex's CLI has no Accept edits (its third is Read only, which the first run
-    /// does not name), so Codex offers the two of the three it has. Each agent's expectation comes from its levels.
-    #[gpui::test]
-    fn claude_and_codex_offer_the_three_their_back_end_lists(cx: &mut gpui::TestAppContext) {
-        cx.update(|cx| nova_data::install(nova_data::testing::boot_temp("first-run-provider-modes"), cx));
-        for p in ["claude", "codex"] {
-            let ids: Vec<&str> = nova_data::seq_shell::agents::levels_of(p).iter().map(|l| l.id).collect();
-            let want: Vec<_> = MODES.iter().copied().filter(|m| ids.contains(&m.0)).collect();
-            let offered = cx.update(|cx| provider_modes(p, cx));
-            assert_eq!(offered, want, "{p} offers the ones of the three its CLI has");
-        }
-        assert_eq!(cx.update(|cx| provider_modes("claude", cx)), MODES.to_vec(), "control: Claude Code offers all three");
-        let codex: Vec<&str> = cx.update(|cx| provider_modes("codex", cx)).iter().map(|m| m.0).collect();
-        assert_eq!(codex, ["skip", "auto"], "control: Codex lacks Accept edits");
-    }
-
     /// The rows the items drawn under `sels` (each `:on` or `:off`) fall in, top to bottom: each row's middle x and
     /// how many it holds.
     fn rows_of(vcx: &mut gpui::VisualTestContext, sels: &[String]) -> Vec<(f32, usize)> {
@@ -2121,7 +1954,8 @@ mod tests {
     }
 
     /// Centre everything: on the Pilot, look and model steps the question, the Pilot's face, every row of looks
-    /// and colours, the model select and the access with its line stand on the panel's middle.
+    /// and colours and the model select stand on the panel's middle. Contract change (full auto 2e): the model step has
+    /// no access pills or line to centre.
     #[gpui::test]
     fn the_pilot_steps_stand_on_the_panels_middle(cx: &mut gpui::TestAppContext) {
         // Measured at rest: a step comes in on a motion that slides it.
@@ -2160,15 +1994,9 @@ mod tests {
         assert_eq!(counts(rows_of(vcx, &colour_sels("first"))), [12], "the twelve colours in one row");
         click(vcx, "first-next:on");
         assert_eq!(now(&api).at, Some(Step::Model), "control: at the model");
-        let modes: Vec<String> = provider_modes_now(vcx).into_iter().map(|k| format!("first-mode-{k}")).collect();
-        assert!(!modes.is_empty(), "control: the provider offers its access");
-        for (i, x) in row_middles(vcx, &modes).into_iter().enumerate() {
-            on_middle(vcx, &format!("access row {i}"), x);
-        }
-        for sel in ["first-model", "first-mode-line"] {
-            let x = centre(vcx, sel);
-            on_middle(vcx, sel, x);
-        }
+        let x = centre(vcx, "first-model");
+        on_middle(vcx, "first-model", x);
+        assert!(vcx.debug_bounds("first-mode-line").is_none(), "no access line");
         nova_kit::motion::set_rest(false);
     }
 
@@ -2213,11 +2041,6 @@ mod tests {
         vcx.run_until_parked();
         vcx.update(|w, cx| w.draw(cx).clear(cx));
         assert!(vcx.debug_bounds("first-face").is_some() && vcx.debug_bounds("first-face-tile").is_some(), "the form's face in its tile");
-    }
-
-    /// The access keys the run's provider offers, as the model step reads them.
-    fn provider_modes_now(vcx: &mut gpui::VisualTestContext) -> Vec<&'static str> {
-        vcx.update(|_, cx| provider_modes("claude", cx).into_iter().map(|m| m.0).collect())
     }
 
     /// With nothing held of the back end, the gates a frame asks locked the store and then read the

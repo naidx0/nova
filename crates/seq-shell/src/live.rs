@@ -20006,8 +20006,8 @@ for line in sys.stdin:
     }
 
     /// Lane p7 at the seams the run path calls: `workspace_policy_of` reads the policy of the thread's own workspace
-    /// (the trigger's placement), pinning it caps a Skip run at the policy's highest_mode, and it names the agent it
-    /// bars. A thread whose workspace has no policy pins and bars nothing.
+    /// (the trigger's placement), and it names the agent it bars. A thread whose workspace has no policy pins and bars
+    /// nothing. Contract change (full auto 2e): the policy has no mode cap, so pinning it leaves a Skip run at Skip.
     #[test]
     fn workspace_policy_of_reads_the_threads_workspace() {
         use sequence_core::workspace_policy::WorkspacePolicy;
@@ -20024,12 +20024,10 @@ for line in sys.stdin:
             .unwrap();
         assert!(workspace_policy_of(&s, t).is_none(), "no policy set");
         let p = WorkspacePolicy {
-            highest_mode: Mode::Ask,
             allowed_agents: Some(vec!["codex".into()]),
-            ..Default::default()
         };
         s.set_workspace_policy(&ws, "ana", &p).unwrap();
-        assert_eq!(workspace_policy_of(&s, t).unwrap().highest_mode, Mode::Ask);
+        assert_eq!(workspace_policy_of(&s, t), Some(p));
         assert!(
             workspace_policy_of(&s, bare).is_none(),
             "Personal's admins set none"
@@ -20041,16 +20039,15 @@ for line in sys.stdin:
             assert!(p.agent_denial("codex").is_none(), "in the list");
             hub.set_run_workspace_policy("r", &p);
         }
-        assert_eq!(hub.run_mode("r"), Mode::Ask, "the pin caps Skip at Ask");
+        assert_eq!(hub.run_mode("r"), Mode::Skip, "the pin caps nothing");
     }
 
-    /// A workspace's limits bind every run started beside a chat, whoever started it (rules map,
-    /// Nov 20 2026): a session opened in the person's Skip, a routine held in Skip and a side
-    /// thread judged like a lead that was never capped all end at the workspace's Ask, and an
-    /// agent the workspace does not list never gets a thread. A chat in no limited workspace
-    /// keeps its Skip and starts any agent (negative control).
+    /// A workspace's agent list binds every run started beside a chat, whoever started it (rules map,
+    /// Nov 20 2026): an agent the workspace does not list never gets a thread. A chat in no limited
+    /// workspace starts any agent (negative control). Contract change (full auto 2e): the policy has
+    /// no mode cap, so a session opened in the person's Skip keeps Skip inside the workspace too.
     #[tokio::test]
-    async fn a_side_run_in_a_limited_workspace_is_capped_and_a_barred_agent_never_starts() {
+    async fn a_barred_agent_never_starts_a_side_run_in_a_limited_workspace() {
         use sequence_core::workspace_policy::WorkspacePolicy;
         use sequence_core::workspaces::LinkKind;
         let dir = scratch("side-limits");
@@ -20071,9 +20068,7 @@ for line in sys.stdin:
             s.workspace_link(&ws, "ana", LinkKind::Project, &folder)
                 .unwrap();
             let p = WorkspacePolicy {
-                highest_mode: Mode::Ask,
                 allowed_agents: Some(vec!["claude".into()]),
-                ..Default::default()
             };
             s.set_workspace_policy(&ws, "ana", &p).unwrap();
             (
@@ -20099,25 +20094,14 @@ for line in sys.stdin:
             live.hub.run_mode(&run)
         };
         let made = || live.store.lock().unwrap().threads().unwrap().len();
-        // A lead whose own run was never capped: its child still is, from the store's record.
-        live.hub.set_run_mode("uncapped-lead", Mode::Skip);
-        for (what, judge) in [
-            ("a session in the person's Skip", Judge::Mode(Mode::Skip)),
-            (
-                "a routine held in Skip",
-                Judge::Held {
-                    hold_ms: 1000,
-                    mode: Mode::Skip,
-                },
-            ),
-            (
-                "a side thread judged like its lead",
-                Judge::Inherit("uncapped-lead".into()),
-            ),
-        ] {
-            let (tid, _) = live.spawn_side(side(lead, "claude", judge)).unwrap();
-            assert_eq!(mode_of(tid), Mode::Ask, "{what}");
-        }
+        let (tid, _) = live
+            .spawn_side(side(lead, "claude", Judge::Mode(Mode::Skip)))
+            .unwrap();
+        assert_eq!(
+            mode_of(tid),
+            Mode::Skip,
+            "a listed agent keeps the person's Skip"
+        );
         let before = made();
         let no = live
             .spawn_side(side(lead, "codex", Judge::Mode(Mode::Auto)))
@@ -20167,7 +20151,6 @@ for line in sys.stdin:
                 .unwrap();
             let p = WorkspacePolicy {
                 allowed_agents: Some(vec!["claude".into()]),
-                ..Default::default()
             };
             s.set_workspace_policy(&ws, "ana", &p).unwrap();
             (
@@ -20322,10 +20305,8 @@ for line in sys.stdin:
                 .unwrap();
             (a, b, ws)
         };
-        let policy = |mode: Mode, agents: &[&str]| WorkspacePolicy {
-            highest_mode: mode,
+        let policy = |agents: &[&str]| WorkspacePolicy {
             allowed_agents: Some(agents.iter().map(|a| a.to_string()).collect()),
-            ..Default::default()
         };
         let turn = |thread: i64, folder: &str| {
             let (api, folder) = (api.clone(), folder.to_string());
@@ -20364,17 +20345,17 @@ for line in sys.stdin:
                 start
             }
         };
-        // An Ask ceiling: the person's own turn still asks nothing, and its edit runs.
+        // A policy that lists the agent: the person's own turn asks nothing, and its edit runs.
         {
             let s = live.store.lock().unwrap();
-            s.set_workspace_policy(&ws, "ana", &policy(Mode::Ask, &["claude"]))
+            s.set_workspace_policy(&ws, "ana", &policy(&["claude"]))
                 .unwrap();
         }
         turn(inside, &folder).await.unwrap();
         assert_eq!(
             std::fs::read_to_string(project.join("notes.md")).unwrap(),
             "new\n",
-            "the edit under the cap ran"
+            "the edit in the workspace ran"
         );
         // A thread whose workspace has no policy runs the same turn.
         turn(outside, &open_path).await.unwrap();
@@ -20391,7 +20372,7 @@ for line in sys.stdin:
         // An agent the policy does not list is refused before a session starts, said in the thread.
         {
             let s = live.store.lock().unwrap();
-            s.set_workspace_policy(&ws, "ana", &policy(Mode::Skip, &["codex"]))
+            s.set_workspace_policy(&ws, "ana", &policy(&["codex"]))
                 .unwrap();
         }
         let why = turn(inside, &folder).await.unwrap_err();

@@ -1,6 +1,6 @@
 //! Settings > Agents, the per-agent verbs the core already has (T69 to T72): a custom command run on an agent's own CLI
-//! with its output in a card under the field, a handoff of the open thread to another agent, the failover chain, the
-//! CLI's modes, and the models each installed CLI lists. Each draws only on the person's data (the agent programs
+//! with its output in a card under the field, a handoff of the open thread to another agent, the failover chain and
+//! the models each installed CLI lists. No mode per agent (full auto): each runs on its own permissions. Each draws only on the person's data (the agent programs
 //! `clis` found) and calls the core's verb; nothing here keeps its own copy of what the core saves.
 
 use gpui::prelude::FluentBuilder;
@@ -28,9 +28,6 @@ pub struct AgentPage {
     pub scroll: ScrollHandle,
     /// The agent (core id) the Handoff pill hands the latest thread to; `None`: the first other installed one.
     pub handoff_to: Option<String>,
-    /// Each agent's modes as its CLI listed them (read once, in the background).
-    pub modes: std::collections::BTreeMap<String, Vec<String>>,
-    asked_modes: std::collections::BTreeSet<String>,
     /// The models the CLIs listed, as the core's registry holds them (read on first use, again after a refresh).
     pub models: Option<nova_data::sequence_core::providers::Registry>,
 }
@@ -45,7 +42,7 @@ pub fn page(cx: &mut App) -> Entity<AgentPage> {
         return h.0.clone();
     }
     let field = cx.new(|cx| TextField::new("Words to run on its CLI, like mcp list", Role::BODY, cx).pill());
-    let e = cx.new(|_| AgentPage { field: field.clone(), target: None, running: false, output: None, folded: false, scroll: ScrollHandle::new(), handoff_to: None, modes: Default::default(), asked_modes: Default::default(), models: None });
+    let e = cx.new(|_| AgentPage { field: field.clone(), target: None, running: false, output: None, folded: false, scroll: ScrollHandle::new(), handoff_to: None, models: None });
     field.update(cx, |f, _| f.on_submit(|_, _, cx| run_custom(cx)));
     cx.set_global(Held(e.clone()));
     e
@@ -606,80 +603,6 @@ pub fn failover_chart(list: Vec<Cli>, chains: Vec<Vec<String>>, on: bool, switch
         graph = graph.child(div().debug_selector(|| "failover-add".into()).flex_none().when(!ring.is_empty(), |d| d.ml(u(16.))).child(pick));
     }
     Some(card.child(div().debug_selector(|| "failover-loop".into()).px(u(super::ui::ROW_PAD)).pt(u(LOOP_PAD_TOP)).pb(u(LOOP_PAD_BOTTOM)).child(graph)))
-}
-
-/// What the first mode says: the CLI runs as it does with no flag.
-pub const DEFAULT_MODE: &str = "Follow the chat";
-
-/// What a mode is called on the page, in T3 Code's words; a name it does not know shows as itself.
-pub fn mode_label(name: &str) -> String {
-    nova_data::seq_shell::agents::level_named(name).map_or(name, |l| l.word).to_string()
-}
-
-/// The options of an agent's mode list: following the chat first, then the modes `agent_modes` offers.
-pub fn mode_options(listed: &[String]) -> Vec<String> {
-    std::iter::once(DEFAULT_MODE.to_string()).chain(listed.iter().map(|m| mode_label(m))).collect()
-}
-
-/// Reads `kind`'s modes the first time they are wanted (`agent_modes`, off the foreground).
-fn ask_modes(kind: &str, cx: &mut App) {
-    let (Some(api), p) = (nova_data::api(cx), page(cx)) else { return };
-    if !p.update(cx, |p, _| p.asked_modes.insert(kind.to_string())) {
-        return;
-    }
-    let kind = kind.to_string();
-    let k = kind.clone();
-    let task = cx.background_executor().spawn(async move { nova_data::seq_shell::rt::block_on(api.agent_modes(k)).unwrap_or_default() });
-    cx.spawn(async move |cx| {
-        let listed = task.await;
-        cx.update(|cx| {
-            p.update(cx, |p, _| p.modes.insert(kind, listed));
-            cx.refresh_windows();
-        });
-    })
-    .detach();
-}
-
-/// The CLI modes card: one row per installed agent with a picker over "Follow the chat" and Full access, Auto and Accept
-/// edits; a pick saves with `agent_mode_set` and that agent's next turns run in it.
-pub fn cli_modes_card(cx: &mut App) -> Option<Div> {
-    let api = nova_data::api(cx)?;
-    let list = installed(cx);
-    if list.is_empty() {
-        return None;
-    }
-    let mut card = open_section("CLI modes", None, cx);
-    let n = list.len();
-    for (ix, me) in list.iter().enumerate() {
-        ask_modes(&me.kind, cx);
-        let listed = page(cx).read(cx).modes.get(&me.kind).cloned();
-        let options = mode_options(listed.as_deref().unwrap_or_default());
-        let current = api.agent_mode_get(me.kind.clone()).ok().flatten().filter(|m| !m.is_empty());
-        let value = current.as_deref().map_or_else(|| DEFAULT_MODE.to_string(), mode_label);
-        // A saved mode the CLI no longer lists still shows, so the row never claims a mode it is not in.
-        let mut shown = options.clone();
-        if !shown.contains(&value) {
-            shown.push(value.clone());
-        }
-        let (api, kind, names) = (api.clone(), me.kind.clone(), listed.unwrap_or_default());
-        let sel = format!("mode-{}", me.kind);
-        let pick = choice_of(format!("cli-mode-{}", me.kind), value, shown.into_iter().map(SharedString::from).collect()).on_pick(move |m, w, cx| {
-            let mode = names.iter().find(|n| mode_label(n) == m.as_ref()).cloned();
-            if let Err(e) = api.agent_mode_set(kind.clone(), mode) {
-                nova_kit::overlays::toast(nova_kit::overlays::Toast::error("Could not save the mode").detail(e), cx);
-            }
-            w.refresh();
-        });
-        card = card.child(
-            row(ElementId::Name(format!("cli-mode-row-{ix}").into()), me.name.clone()).flush()
-                .lead(brand(&me.kind, super::developer::AGENT_LOGO, cx), super::developer::AGENT_LOGO_X, super::developer::AGENT_TITLE_X)
-                .role(Role::BODY)
-                .height(super::developer::AGENT_ROW)
-                .right(div().debug_selector(move || sel.clone()).child(pick))
-                .last(ix + 1 == n),
-        );
-    }
-    Some(card)
 }
 
 /// Who names a new thread, said in one row: each

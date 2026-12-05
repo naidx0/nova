@@ -280,26 +280,15 @@ fn a_loop_gives_each_agent_the_agents_after_it_round_the_loop() {
     assert_eq!(ring_of(&kinds, &saved), k(&["a", "d", "c"]), "read from the first agent with a chain, the same cycle");
 }
 
-/// T72: the CLI modes list is "Follow the chat" first, then the agent's levels; a pick saves the level's id with
-/// `agent_mode_set` and reads back, and the first option clears it. Contract change (an agent's levels route to
-/// that agent's own permission system): Claude Code's levels are its CLI's own, so its Plan follows Accept edits.
+/// Contract change (full auto 2e): each agent runs on its own permissions, so the Agents page offers no mode per agent;
+/// was modes_list_the_agents_levels_with_following_the_chat_first_and_save_the_pick. Control: the page's own cards draw.
 #[gpui::test]
-fn modes_list_the_agents_levels_with_following_the_chat_first_and_save_the_pick(cx: &mut TestAppContext) {
-    let (api, mut vcx) = open(cx, "agent-modes");
-    settle(cx, |cx| agent_page::page(cx).read(cx).modes.contains_key("claude"));
-    vcx.run_until_parked();
-    let listed = vcx.update(|_, cx| agent_page::page(cx).read(cx).modes.get("claude").cloned()).unwrap();
-    assert_eq!(listed, ["skip", "auto", "edits", "plan"]);
-    assert_eq!(agent_page::mode_options(&listed), ["Follow the chat", "Full access", "Auto", "Accept edits", "Plan"]);
-    assert_eq!(api.agent_mode_get("claude".into()).unwrap(), None, "the default to start");
-    pick(&mut vcx, "mode-claude", 4);
-    assert_eq!(api.agent_mode_get("claude".into()).unwrap().as_deref(), Some("plan"));
-    pick(&mut vcx, "mode-claude", 3);
-    assert_eq!(api.agent_mode_get("claude".into()).unwrap().as_deref(), Some("edits"));
-    pick(&mut vcx, "mode-claude", 1);
-    assert_eq!(api.agent_mode_get("claude".into()).unwrap().as_deref(), Some("skip"));
-    pick(&mut vcx, "mode-claude", 0);
-    assert_eq!(api.agent_mode_get("claude".into()).unwrap().filter(|m| !m.is_empty()), None, "the default clears it");
+fn the_agents_page_offers_no_mode_per_agent(cx: &mut TestAppContext) {
+    let (_api, mut vcx) = open(cx, "agent-modes");
+    assert!(vcx.debug_bounds("custom-field").is_some(), "control: the Agents page is drawn");
+    for sel in ["mode-claude", "mode-codex"] {
+        assert!(vcx.debug_bounds(sel).is_none(), "{sel}: no CLI modes row");
+    }
 }
 
 /// T72: the Models tab lists what the installed CLIs report: a fake claude whose cache holds three models shows exactly

@@ -1281,7 +1281,6 @@ fn a_brief_never_starts_a_lead_its_workspace_bars() {
         let ws = workspace_on_auto(&db, &d.0);
         let policy = sequence_core::workspace_policy::WorkspacePolicy {
             allowed_agents: Some(vec![listed.into()]),
-            ..Default::default()
         };
         Store::open(&db)
             .unwrap()

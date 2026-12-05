@@ -69,12 +69,13 @@ fn create_on_the_persons_data_makes_the_pilot(cx: &mut TestAppContext) {
     let mark = cx.update(|_, cx| describe::state(cx).draft.clone().unwrap().mark);
     assert_eq!(mark, 3, "control: the look picked is the draft's");
     // The form arrives on the access already chosen for new Pilots (Full access on this data); a move away and back
-    // shows the pill pressed is the one the Pilot gets.
-    assert!(cx.debug_bounds("describe-mode-skip:on").is_some(), "it arrives on the access already chosen");
-    click(cx, "describe-mode-auto:off");
+    // shows the pill pressed is the one the Pilot gets. Contract change (full auto 2e): the pills are Full access and
+    // Read only, keyed by the core's own permission words (were Full access, Auto and Accept edits).
+    assert!(cx.debug_bounds("describe-mode-full_autonomy:on").is_some(), "it arrives on the access already chosen");
+    click(cx, "describe-mode-read_only:off");
     let picked = cx.update(|_, cx| describe::state(cx).draft.clone().unwrap().permission);
-    assert_eq!(Some(picked.as_str()), nova_scenes::pages::foundations::first_run::pilot_permission_for_mode("auto"), "control: the pill pressed is the draft's");
-    click(cx, "describe-mode-skip:off");
+    assert_eq!(picked, "read_only", "control: the pill pressed is the draft's");
+    click(cx, "describe-mode-full_autonomy:off");
     click(cx, "describe-create:on");
 
     let api = cx.update(|_, cx| nova_data::api(cx)).unwrap();

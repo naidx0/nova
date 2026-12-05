@@ -461,16 +461,11 @@ struct RunState {
 }
 
 impl RunState {
-    /// Its workspace holds it below Skip, by the admins' ceiling or by the workspace's own mode: no "Always allow" rule
-    /// answers it and it never approves on its own.
+    /// Its workspace's own mode holds it below Skip: it never approves on its own.
     fn held_by_workspace(&self) -> bool {
-        self.ws_policy
+        self.ws_access
             .as_ref()
-            .is_some_and(|p| p.highest_mode != Mode::Skip)
-            || self
-                .ws_access
-                .as_ref()
-                .is_some_and(|a| a.cap.is_some_and(|c| c != Mode::Skip))
+            .is_some_and(|a| a.cap.is_some_and(|c| c != Mode::Skip))
     }
 }
 
@@ -534,19 +529,16 @@ impl ApprovalHub {
         p.mode = effective_mode(p.mode, p.ceiling);
         st.policy = Some(p);
     }
-    /// Pin the workspace's admin `policy` to `run_id` ([`crate::workspace_policy`]): the run is capped
-    /// at its `highest_mode` like a setup's ceiling. A second policy narrows the first ([`WorkspacePolicy::and`]): a run
-    /// is held by every workspace pinned to it.
+    /// Pin the workspace's admin `policy` to `run_id` ([`crate::workspace_policy`]), kept for its receipt and handed to
+    /// its children. A second policy narrows the first ([`WorkspacePolicy::and`]): a run is held by every workspace
+    /// pinned to it.
     pub fn set_run_workspace_policy(&self, run_id: &str, policy: &WorkspacePolicy) {
-        {
-            let mut states = self.states.lock().unwrap();
-            let st = states.entry(run_id.into()).or_default();
-            st.ws_policy = Some(match &st.ws_policy {
-                Some(held) => held.and(policy),
-                None => policy.clone(),
-            });
-        }
-        self.set_run_ceiling(run_id, policy.highest_mode);
+        let mut states = self.states.lock().unwrap();
+        let st = states.entry(run_id.into()).or_default();
+        st.ws_policy = Some(match &st.ws_policy {
+            Some(held) => held.and(policy),
+            None => policy.clone(),
+        });
     }
     /// Pin what the run's workspace adds ([`crate::workspace_rules`]): its mode caps the run and every later switch and
     /// child, its Ask rules hold in every mode, and its Allow rules answer only as the run would without that cap. A
@@ -562,14 +554,6 @@ impl ApprovalHub {
             Some(held) => held.and(access),
             None => access.clone(),
         });
-    }
-    /// The run's pinned workspace policy, if one was set.
-    fn ws_policy(&self, run_id: &str) -> Option<WorkspacePolicy> {
-        self.states
-            .lock()
-            .unwrap()
-            .get(run_id)
-            .and_then(|st| st.ws_policy.clone())
     }
     /// Mark `run_id` unattended: Ask semantics, "Always allow" rules ignored (fail closed, nobody can answer).
     pub fn set_run_unattended(&self, run_id: &str) {
@@ -761,8 +745,7 @@ impl ApprovalHub {
         st.on_its_own |= on_its_own;
         // A plan turn's child reads too: the plan cannot build by delegating.
         st.plan |= plan;
-        // The workspace's policy binds what its lead starts: the ceiling came with the policy above, and a child keeps
-        // the record for its own refusals.
+        // The workspace's policy binds what its lead starts: a child keeps the record.
         if ws.is_some() {
             st.ws_policy = ws;
         }
@@ -1283,9 +1266,8 @@ impl ApprovalHub {
     }
 
     /// The [`Refusal`] message for a denied call, by who could not or did not answer: a take-over
-    /// is a bare refusal, a run that never asks names its limit, an unanswered ask under a
-    /// workspace policy names the ceiling, another unanswered ask names the timeout, and the
-    /// person's own no names the call.
+    /// is a bare refusal, a run that never asks names its limit, an unanswered ask names the
+    /// timeout, and the person's own no names the call.
     fn refused_why(
         &self,
         run_id: &str,
@@ -1303,11 +1285,6 @@ impl ApprovalHub {
             Refusal::ModeForbids(Forbidden::NeverAsks)
         } else if !unanswered {
             Refusal::declined(label)
-        } else if let Some(policy) = self.ws_policy(run_id) {
-            Refusal::PolicyCeiling {
-                cap: policy.highest_mode,
-                what: label.to_string(),
-            }
         } else {
             Refusal::timed_out(label)
         };

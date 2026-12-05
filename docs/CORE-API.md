@@ -21,6 +21,8 @@ The app `run_agent` channel emits approval events as `{ "type": "approval", "id"
 
 **No Always allow.** Full auto keeps no rule: no card offers "Always allow", and an `allow_always` answer is a yes for that call only. The `approval_rules` table an older build filled is left as it is and never read.
 
+**No mode picker.** Full auto offers no permission choice: no chat access level, no Shift+Tab cycle, no per-agent level (`set_mode`, `agent_modes`, `agent_mode_get` and `agent_mode_set` are gone), no per-Pilot Auto or Ask first (a Pilot is Read only or not), no "Always ask before" words or Home guardrails, and no admin mode cap: a `WorkspacePolicy` holds only `allowed_agents`. Old stored values still read and change nothing: an agent settings file's `permission`, an `agent.mode.<kind>` key, a Pilot's `act_then_tell` or `ask_first`, its `ask_before` words, the guardrails, and a workspace policy row's `highest_mode`, which is dropped on read. The internal `approval::Mode` stays: it still carries a friend's run (a peer chat member's mode) and the read-only holds.
+
 `approval_terms { approvalId }` returns `{ once: string or null }` or `null` when no such card waits (`ApprovalHub::always_terms`): `once` is the line the card shows under its question, why a yes covers that call only (`approval::ONCE_*`); `null` for a card asked with no reason given. The card offers Approve and Decline only, in a peer chat too.
 
 Status: the accounts, usage and CLI sections below are the v3 contract for the UI (v1 plus the additions marked **v2** and **v3**, closing the gaps in sequence-next-flows `docs/GAPS.md`); every later section carries its own version or wave (up to v13) and names its crate. New fields and enum values are additive: older readers keep working if they tolerate unknown enum values. The Rust crates `seq-accounts`, `seq-usage` and `seq-clis` serialize exactly these shapes (serde, `snake_case`, enums as lowercase strings). `seqd accounts|usage|clis ...` prints the same JSON, so the UI can be built against `seqd` output before the app commands land. Fields marked `?` may be `null`. Timestamps are Unix milliseconds (UTC) unless named `*_day` (local `YYYY-MM-DD`).
@@ -174,7 +176,6 @@ Rules: a thread is pinned to one account at creation. Switching is manual only (
 | `user_name` | | `string` |
 | `save_file` | `{ name: string, text: string }` | `string` or `null`, or command error |
 | `project_check` | `{ path: string }` | `home`, `root`, `synced`, `large`, or `null`, or command error |
-| `set_mode` | `{ mode: string }` | `null`; mode is `ask`, `edits`, `auto`, or `skip` (the product offers T3 Code's three: `skip` Full access, `auto` Auto, `edits` Accept edits; `ask` is the floor a ceiling or a friend's run holds to, and `Mode::next` cycles the three) |
 | `auto_name` | `{ prompt: string, reply?: string, available: string[] }` | `{ title: string or null, topic: string }` or command error |
 | `thread_set_topic` | `{ thread_id: number, topic: string }` | `bool` or command error |
 | `chat_set_topic` | `{ chat_id: string, topic: string }` | `bool` or command error |
@@ -1500,7 +1501,7 @@ file, a stricter hand edit, and every unattended run).
 | App command | args | returns |
 |---|---|---|
 | `agent_settings_get` | `{}` | `AgentSettings` plus `effective` |
-| `agent_settings_set` | `{ settings: AgentSettings }` | the same view. A cell naming an unknown agent, an unsafe model id or an effort that is not one lowercase word is refused with a sentence and nothing is written. The hub's mode becomes `settings.permission` at once (`set_mode`) |
+| `agent_settings_set` | `{ settings: AgentSettings }` | the same view. A cell naming an unknown agent, an unsafe model id or an effort that is not one lowercase word is refused with a sentence and nothing is written. Its `permission` field still reads and changes nothing: the person's own runs are full auto |
 | `auto_route` | `{ prompt, role?, available: string[] }` | `Route` or `null` (nothing connected). `role` is a preset id or name (Settings default role or the chat member's). Classification: a role of review, research, design or image decides; otherwise the request's words (whole words, strongest first: 3d, image, architecture, design, review, research, complex), a request over 600 characters is complex, a short one with words like rename or typo is a small (written) task, a short one asking for ideas (brainstorm, names, suggest, tagline) is a small inventive task |
 
 The chat calls `auto_route` before a turn whose composer is on Auto and runs `run_agent` with the route's agent, model
@@ -1870,9 +1871,8 @@ object, validated by the UI) and falls back to a local rule based parser in the 
 
 **Per-run approval mode.** `run_agent` takes an optional `unattended: bool` and never changes a mode shared with other runs. The approval hub keeps a
 mode per run id: `run_agent` registers `mode` for an attended run and Ask for an unattended one (an automation or a swarm lead;
-the side threads it starts with `delegate` inherit that). The chat's `set_mode` command sets the default for runs without a mode of their own and the mode of
-attended runs in flight; it never loosens an unattended run, so an automation cannot flip the user's Ask chat to auto-allow and a chat in Auto cannot let an
-automation edit files. The hub forgets a run's mode when the run ends.
+the side threads it starts with `delegate` inherit that). Nothing the person sees sets a mode: the chat has no mode picker and no Shift+Tab cycle, and
+an agent has no access level of its own, since every run of the person's own is full auto. The hub forgets a run's mode when the run ends.
 
 **Computer use (the tool comes later).** A tool named `computer` under any server prefix
 (`mcp__seq__computer`) is its own class, `Class::Control`, keyed by `input.action` (`screenshot`, `zoom`, `cursor_position`,

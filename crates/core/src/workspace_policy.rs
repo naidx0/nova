@@ -1,15 +1,13 @@
 //! A workspace's admin policy (the product contract's Permissions row, lane p7): one record the
-//! workspace's admins set, which every run in that workspace is capped by. The record holds the
-//! highest permission mode a run may reach and the allow list for agents; `None` means any agent,
-//! and no record at all restricts nothing. Tools are each agent's own permission, never Nova's: a
-//! record stored with the old `allowed_plugins` or `allowed_connectors` lists still reads, and they
-//! are dropped.
+//! workspace's admins set. The record holds the allow list for agents; `None` means any agent, and
+//! no record at all restricts nothing. Permissions are each agent's own, never Nova's (full auto):
+//! a record stored with the old `highest_mode` cap or the old `allowed_plugins` or
+//! `allowed_connectors` lists still reads, and they are dropped.
 //!
-//! The approval hub pins the record to the run ([`crate::approval::ApprovalHub::set_run_workspace_policy`])
-//! and caps it at `highest_mode` like a setup's ceiling. An agent outside `allowed_agents` is refused
-//! before a turn starts by the run path's check ([`WorkspacePolicy::agent_denial`]), and a viewer never
-//! starts a run ([`crate::members::Role::may_run`]).
-use crate::approval::Mode;
+//! The approval hub pins the record to the run ([`crate::approval::ApprovalHub::set_run_workspace_policy`]),
+//! and a child run keeps it. An agent outside `allowed_agents` is refused before a turn starts by the
+//! run path's check ([`WorkspacePolicy::agent_denial`]), and a viewer never starts a run
+//! ([`crate::members::Role::may_run`]).
 use crate::members::{MemberError, Role};
 use crate::store::{now, Store};
 use crate::workspaces::member_key;
@@ -19,23 +17,11 @@ use serde::{Deserialize, Serialize};
 type R<T> = std::result::Result<T, MemberError>;
 
 /// The policy one workspace's admins set (the `workspace_policies` table: one JSON row per workspace).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct WorkspacePolicy {
-    /// The highest mode a run in the workspace may reach: a person's Skip under an Ask ceiling still asks.
-    pub highest_mode: Mode,
     /// The agents that may start a turn here, by name; `None`: any agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed_agents: Option<Vec<String>>,
-}
-
-impl Default for WorkspacePolicy {
-    /// No restriction: a record that caps nothing reads the same as no record.
-    fn default() -> Self {
-        WorkspacePolicy {
-            highest_mode: Mode::Skip,
-            allowed_agents: None,
-        }
-    }
 }
 
 /// `name` is on `list`, letter case and padding ignored.
@@ -45,27 +31,22 @@ fn listed(list: &[String], name: &str) -> bool {
 }
 
 impl WorkspacePolicy {
-    /// The narrowest policy, which a policy that cannot be read holds its runs to: Ask at most, and no agent listed, so
-    /// nothing runs that an admin could have barred.
+    /// The narrowest policy, which a policy that cannot be read holds its runs to: no agent listed, so nothing runs
+    /// that an admin could have barred.
     pub fn closed() -> Self {
         WorkspacePolicy {
-            highest_mode: Mode::Ask,
             allowed_agents: Some(vec![]),
         }
     }
 
-    /// What a run held by both `self` and `other` is held to: the lower highest mode, and only the agents both allow
-    /// (no list on one side: the other's).
+    /// What a run held by both `self` and `other` is held to: only the agents both allow (no list on one side: the
+    /// other's).
     pub fn and(&self, other: &WorkspacePolicy) -> WorkspacePolicy {
         let both = |a: &Option<Vec<String>>, b: &Option<Vec<String>>| match (a, b) {
             (Some(a), Some(b)) => Some(a.iter().filter(|n| listed(b, n)).cloned().collect()),
             (a, b) => a.clone().or_else(|| b.clone()),
         };
         WorkspacePolicy {
-            highest_mode: crate::profiles::effective_mode(
-                self.highest_mode,
-                Some(other.highest_mode),
-            ),
             allowed_agents: both(&self.allowed_agents, &other.allowed_agents),
         }
     }
@@ -124,7 +105,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::approval::{ApprovalHub, Decision};
+    use crate::approval::{ApprovalHub, Decision, Mode};
     use crate::connectors::approval_input;
     use serde_json::{json, Value};
 
@@ -144,13 +125,6 @@ mod tests {
         (s, ws)
     }
 
-    fn policy(mode: Mode) -> WorkspacePolicy {
-        WorkspacePolicy {
-            highest_mode: mode,
-            ..Default::default()
-        }
-    }
-
     fn conn(id: &str) -> Value {
         // A read-scope call, as `stamp_scope` writes it: an unstamped one reads as a send and asks.
         let mut v = approval_input(id, "A connector", "a_tool", &json!({}));
@@ -161,7 +135,9 @@ mod tests {
     #[test]
     fn viewer_member_admin_access_to_the_policy() {
         let (s, ws) = workspace();
-        let p = policy(Mode::Ask);
+        let p = WorkspacePolicy {
+            allowed_agents: Some(vec!["claude".into()]),
+        };
         s.set_workspace_policy(&ws, "ana", &p).unwrap();
         for who in ["ana", "ben", "cy", "dan"] {
             assert_eq!(
@@ -195,7 +171,6 @@ mod tests {
     fn an_agent_outside_the_allow_list_is_rejected_by_the_check() {
         let p = WorkspacePolicy {
             allowed_agents: Some(vec!["claude".into()]),
-            ..Default::default()
         };
         let no = p.agent_denial("codex").expect("codex is refused");
         assert!(
@@ -236,8 +211,9 @@ mod tests {
         assert!(WorkspacePolicy::default().agent_denial("x").is_none());
     }
 
-    /// A record an admin stored with the old plugin and connector lists still reads: the mode cap and the agents stay,
-    /// the tool lists are gone, and writing it back keeps no trace of them.
+    /// A record an admin stored with the old mode cap and plugin and connector lists still reads: the agents stay, the
+    /// cap and the tool lists are gone, and writing it back keeps no trace of them. Contract change (full auto 2e): the
+    /// `highest_mode` cap is dropped with the tool lists, since a run of the person's own never asks.
     #[test]
     fn a_stored_record_with_the_old_tool_lists_still_reads() {
         let (s, ws) = workspace();
@@ -257,13 +233,14 @@ mod tests {
         assert_eq!(
             p,
             WorkspacePolicy {
-                highest_mode: Mode::Ask,
                 allowed_agents: Some(vec!["claude".into()]),
             }
         );
         let back = crate::json_to_string(&s.set_workspace_policy(&ws, "ana", &p).unwrap()).unwrap();
         assert!(
-            !back.contains("allowed_connectors") && !back.contains("allowed_plugins"),
+            !back.contains("allowed_connectors")
+                && !back.contains("allowed_plugins")
+                && !back.contains("highest_mode"),
             "{back}"
         );
     }

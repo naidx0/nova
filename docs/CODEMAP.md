@@ -171,7 +171,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/whereami.rs` | the agent workspace contract's block: stable how-work-shows rules, then a card (at most 600 bytes) of workspace, place, who is here, you, mode, device and other sessions |
 | `crates/core/src/workspace_md.rs` | the `.sequence/WORKSPACE.md` every session worktree carries: the where-you-are card, the checkout's repo commands and the map pointer, plus the marked AGENTS.md section pointing at it; kept out of git status |
 | `crates/core/src/workspace_metrics.rs` | the workspace Metrics read: spend, runs and their outcomes, held approvals and refusals per member and per Pilot over a window |
-| `crates/core/src/workspace_policy.rs` | a workspace's admin policy: a highest-mode ceiling and the agents allowed (no tool lists; a record with the old plugin and connector lists still reads) |
+| `crates/core/src/workspace_policy.rs` | a workspace's admin policy: the agents allowed (no mode cap, no tool lists; a record with the old `highest_mode` and plugin and connector lists still reads) |
 | `crates/core/src/workspace_rules.rs` | a workspace's own access: a mode that only narrows its runs and the Rules card's Ask or Allow per kind of act, read once per turn |
 | `crates/core/src/workspaces.rs` | workspaces linking many projects and repos, many-to-many |
 | `crates/core/src/worktree.rs` | git worktrees for writing side threads, outside the repository |
@@ -307,7 +307,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 |---|---|
 | `crates/seq-shell/src/account.rs` | the Sequence account client: emailed-code sign-in to a seq-idd registry, machine attestation, session token in the credential store, admit/revoke/status commands |
 | `crates/seq-shell/src/accounts.rs` | Settings > Providers accounts: list, add (CLI sign-in, key, proxy), remove, set the default, the CLI sign-in |
-| `crates/seq-shell/src/agents.rs` | agent settings: the mode chats start with, how Auto chooses, edits to Auto's table (agent-settings.json) |
+| `crates/seq-shell/src/agents.rs` | agent settings: how Auto chooses, edits to Auto's table (agent-settings.json), an agent's failover order |
 | `crates/seq-shell/src/alwayson.rs` | Always-on: Start at login through the Run key, a LaunchAgent plist (macOS) or an XDG autostart entry (Linux), and Keep awake holding the power request (Windows; `caffeinate`, `systemd-inhibit`) while a linked computer or a run needs it |
 | `crates/seq-shell/src/antigravity_limits.rs` | Antigravity's plan quota: the CLI's saved Google sign-in, then Cloud Code's quota summary (T3 Code's probe) |
 | `crates/seq-shell/src/bin/` | `seq-node`, a linked environment with no window (a thin wrapper over `seq_shell::node::run`) |

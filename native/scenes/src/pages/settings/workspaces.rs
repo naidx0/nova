@@ -904,7 +904,8 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
         });
 
     let mut settings = open_section(if is_main { "Defaults" } else { "Settings" }, None, cx);
-    let keys: Vec<_> = data::WORKSPACE_KEYS.iter().collect();
+    // Main has no Permissions row (full auto): every chat runs on its agent's own permissions.
+    let keys: Vec<_> = data::WORKSPACE_KEYS.iter().filter(|k| !(is_main && k.0 == "permission")).collect();
     let n = keys.len();
     for (i, (key, text, _)) in keys.into_iter().enumerate() {
         // A workspace's own Permissions only narrow Main's (`workspace_rules`).
@@ -941,9 +942,6 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
     }
     tools_card = tools_card.child(super::ui::add_row("ws-connect-tool", CONNECT_TOOL, super::go("tools"), window, cx));
 
-    // The guardrails are one global set: Main draws them under its Defaults, as it draws Permissions, unless every
-    // Pilot is on Full access, where they never apply.
-    let guards = (is_main && super::guardrails::shown(cx)).then(|| super::guardrails::card(cx));
     let right = div()
         .debug_selector(|| "ws-detail".into())
         .flex_1()
@@ -955,7 +953,6 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
         .when(!is_main, |d| d.child(div().mt(u(14.)).child(projects_card(&ws, window, cx))))
         .child(div().mt(u(if is_main { 12. } else { 16. })).child(settings))
         .when(!is_main, |d| d.child(div().mt(u(16.)).child(super::workspace_rules::card(&ws, cx))))
-        .children(guards.map(|g| div().mt(u(16.)).child(g)))
         .child(div().mt(u(16.)).child(tools_card))
         .when(!is_main, |d| d.child(div().mt(u(16.)).child(super::limits::limits_section(&ws, &name_shown, window, cx))));
     let wide = super::column_w() >= LIST_STACKS;
@@ -1090,41 +1087,28 @@ mod tests {
         );
     }
 
-    /// The workspace controls: Main's page holds the guardrails ("Ask before") beside Permissions and the spend
-    /// limit; a switch saves the store's set, the same one Needs you's Controls card edits. Another workspace draws none.
-    /// While every Pilot is on Full access (a fresh profile), which never asks, Main draws none either.
+    /// Contract change (full auto 2e): Main's page used to hold the "Ask before" guardrails while a Pilot default asked;
+    /// the person's own runs never ask now, so no workspace draws them under any default, and a stored set stays as it
+    /// was (old profiles still read).
     #[gpui::test]
-    fn mains_settings_hold_the_guardrails_and_a_switch_saves_them(cx: &mut TestAppContext) {
+    fn no_workspace_draws_the_ask_before_guardrails(cx: &mut TestAppContext) {
         let (vcx, ids) = on_store(cx, "ws-guardrails", &["Studio"]);
-        let asked = |vcx: &mut VisualTestContext| -> Vec<String> {
-            vcx.update(|_, cx| nova_data::api(cx).unwrap().home_call("guardrails_get", serde_json::json!({})).unwrap()["ask_before"].as_array().unwrap().iter().filter_map(|v| v.as_str().map(String::from)).collect())
-        };
-        vcx.update(|w, cx| super::super::navigate(Route::SettingsPage(format!("workspaces/{MAIN}").into()), w, cx));
-        vcx.run_until_parked();
-        vcx.update(|w, cx| w.draw(cx).clear(cx));
-        assert!(vcx.debug_bounds("ws-detail").is_some() && vcx.debug_bounds("ws-guardrails").is_none(), "Full access: no guardrails");
+        vcx.update(|_, cx| nova_data::api(cx).unwrap().home_call("guardrails_set", serde_json::json!({ "ask_before": ["spend"] })).unwrap());
         vcx.update(|_, cx| {
             let api = nova_data::api(cx).unwrap();
             let mut d = api.pilot_defaults_get().unwrap();
             d.permission = Some(nova_data::sequence_core::pilots::Permission::AskFirst);
             api.pilot_defaults_set(&d).unwrap();
         });
-        vcx.update(|w, cx| {
-            w.refresh();
-            w.draw(cx).clear(cx);
-        });
-        assert!(vcx.debug_bounds("ws-guardrails").is_some(), "Main draws the guardrails");
-        assert!(!asked(vcx).contains(&"spend".to_string()), "control: spending does not ask yet");
-        click(vcx, "ws-guardrail-1");
-        assert!(asked(vcx).contains(&"spend".to_string()), "the switch saves the store's set");
-        vcx.update(|w, cx| w.draw(cx).clear(cx));
-        click(vcx, "ws-guardrail-1");
-        assert!(!asked(vcx).contains(&"spend".to_string()), "a second press takes it back");
-        vcx.update(|w, cx| super::super::navigate(Route::SettingsPage(format!("workspaces/{}", ids[0]).into()), w, cx));
-        vcx.run_until_parked();
-        vcx.update(|w, cx| w.draw(cx).clear(cx));
-        assert!(vcx.debug_bounds("ws-detail").is_some(), "control: Studio's page is drawn");
-        assert!(vcx.debug_bounds("ws-guardrails").is_none(), "another workspace draws no guardrails");
+        for ws in [MAIN.to_string(), ids[0].to_string()] {
+            vcx.update(|w, cx| super::super::navigate(Route::SettingsPage(format!("workspaces/{ws}").into()), w, cx));
+            vcx.run_until_parked();
+            vcx.update(|w, cx| w.draw(cx).clear(cx));
+            assert!(vcx.debug_bounds("ws-detail").is_some(), "control: {ws}'s page is drawn");
+            assert!(vcx.debug_bounds("ws-guardrails").is_none() && vcx.debug_bounds("ws-guardrail-1").is_none(), "{ws} draws no guardrails");
+        }
+        let kept = vcx.update(|_, cx| nova_data::api(cx).unwrap().home_call("guardrails_get", serde_json::json!({})).unwrap()["ask_before"].clone());
+        assert_eq!(kept, serde_json::json!(["spend"]), "the stored set is kept");
     }
 
     /// Right-click offers what T3 Code's does: a project row's right-click opens its own menu: icon and

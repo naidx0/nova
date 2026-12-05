@@ -17,7 +17,6 @@ pub mod draw;
 pub mod developer;
 pub(crate) mod general;
 pub(crate) mod join;
-pub(crate) mod guardrails;
 pub(crate) mod limits;
 pub use general::rows_per_section;
 pub use general::at_launch as updates_at_launch;

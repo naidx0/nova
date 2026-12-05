@@ -825,10 +825,6 @@ impl Api {
         .await
     }
 
-    pub fn set_mode(&self, mode: Mode) {
-        self.hub.set_mode(mode);
-    }
-
     pub fn respond_approval(&self, approval_id: String, decision: Decision) -> bool {
         self.hub.respond(&approval_id, decision)
     }

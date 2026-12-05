@@ -411,8 +411,9 @@ pub fn privacy(cx: &mut App) -> Div {
         .child(line("p-touch", format!("Require {} to view a key", biometric()), app_switch("touch_id", cx), true).flush());
     let sandbox = open_section("Sandbox permissions", None, cx)
         .child(line("p-files", "Files", app_setting("files", cx), false).flush())
-        .child(line("p-internet", "Internet", app_setting("internet", cx), false).flush())
-        .child(line("p-terminal", "Terminal commands", app_setting("terminal", cx), true).flush());
+        // No Terminal commands row (full auto): each agent runs commands on its own permissions, so Nova has no
+        // answer of its own to offer there.
+        .child(line("p-internet", "Internet", app_setting("internet", cx), true).flush());
     let telemetry = open_section("Telemetry", None, cx)
         .child(line("p-crash", "Crash reports", app_switch("crash_reports", cx), false).flush())
         .child(line("p-stats", "Usage stats", app_switch("usage_stats", cx), true).flush());

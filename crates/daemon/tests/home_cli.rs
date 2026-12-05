@@ -448,7 +448,6 @@ fn seqd_run_never_starts_an_agent_its_workspace_bars() {
         let (s, ws) = studio(&data, &folder);
         let policy = sequence_core::workspace_policy::WorkspacePolicy {
             allowed_agents: Some(vec![listed.into()]),
-            ..Default::default()
         };
         s.set_workspace_policy(&ws, "me", &policy).unwrap();
         drop(s);
@@ -499,7 +498,6 @@ fn seqd_run_checks_its_retry_against_its_workspace_again() {
         if bar {
             let claude_only = sequence_core::workspace_policy::WorkspacePolicy {
                 allowed_agents: Some(vec!["claude".into()]),
-                ..Default::default()
             };
             s.set_workspace_policy(&ws, "me", &claude_only).unwrap();
         }

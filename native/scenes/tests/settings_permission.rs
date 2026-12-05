@@ -1,6 +1,7 @@
-//! The General page's Permissions row on the person's data: the one source is `agent-settings.json` (what the
-//! approval hub seeds from at boot, what new chats and the "+" menu read through `turn::mode`), never the
-//! app-settings table it used to write. Its own test binary: `SEQUENCE_DATA` is process-wide.
+//! The `permission` setting on the person's data: the one source is `agent-settings.json` (what the approval hub seeds
+//! from at boot, what new chats and the "+" menu read through `turn::mode`), never the app-settings table it used to
+//! write. Settings draws no row for it now (full auto); a chat's settings card still saves it. Its own test binary:
+//! `SEQUENCE_DATA` is process-wide.
 
 use gpui::TestAppContext;
 use nova_data::sequence_core::approval::Mode;
@@ -109,12 +110,13 @@ fn the_apps_hub_refuses_a_run_no_start_seated(cx: &mut TestAppContext) {
 }
 
 /// A workspace's Rules card on the person's data: on Auto under Main's Full access, Allow is offered for the kinds with
-/// acts and not for sending email or spending, and the card says what Allow runs. Once its admins hold it below Full
-/// access, no row offers Allow and the card says why.
+/// acts and not for sending email or spending, and the card says what Allow runs. Contract change (full auto 2e): an
+/// admins' policy caps no permission now, so a policy on the workspace (an agent list) leaves the card as it was; was
+/// "once its admins hold it below Full access, no row offers Allow".
 #[gpui::test]
 fn a_workspaces_rules_offer_allow_only_where_it_runs(cx: &mut TestAppContext) {
     use nova_data::sequence_core::workspace_policy::WorkspacePolicy;
-    use nova_scenes::pages::settings::workspace_rules::{rule_now, rules_say_now, ALLOW_WORD, ASK_WORD, LOCKED_BY_ADMINS, RULES_AUTO};
+    use nova_scenes::pages::settings::workspace_rules::{rule_now, rules_say_now, ALLOW_WORD, ASK_WORD, RULES_AUTO};
     let (api, _) = boot_isolated(cx);
     let ws = api.store.lock().unwrap().create_workspace("Studio", "me").unwrap().id;
     assert_eq!(cx.update(|cx| state::save(MAIN, "permission", Val::Text("Full access".into()), cx)), None);
@@ -122,8 +124,8 @@ fn a_workspaces_rules_offer_allow_only_where_it_runs(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| rule_now(&ws, "install", cx)), (ASK_WORD, vec![ASK_WORD, ALLOW_WORD]));
     assert_eq!(cx.update(|cx| rule_now(&ws, "email", cx)), (ASK_WORD, vec![]), "an email Allow would run nothing");
     assert_eq!(cx.update(|cx| rules_say_now(&ws, cx)), RULES_AUTO);
-    let ceiling = WorkspacePolicy { highest_mode: Mode::Auto, ..Default::default() };
-    api.store.lock().unwrap().set_workspace_policy(&ws, "me", &ceiling).unwrap();
-    assert_eq!(cx.update(|cx| rule_now(&ws, "install", cx)), (ASK_WORD, vec![]), "under the admins' ceiling");
-    assert_eq!(cx.update(|cx| rules_say_now(&ws, cx)), LOCKED_BY_ADMINS);
+    let policy = WorkspacePolicy { allowed_agents: Some(vec!["claude".into()]) };
+    api.store.lock().unwrap().set_workspace_policy(&ws, "me", &policy).unwrap();
+    assert_eq!(cx.update(|cx| rule_now(&ws, "install", cx)), (ASK_WORD, vec![ASK_WORD, ALLOW_WORD]), "an admins' policy caps nothing");
+    assert_eq!(cx.update(|cx| rules_say_now(&ws, cx)), RULES_AUTO);
 }

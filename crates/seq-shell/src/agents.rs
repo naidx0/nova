@@ -1,6 +1,6 @@
-//! Agent settings (Settings, Agents and onboarding): the permission mode chats start with, how Auto chooses, and the
-//! person's changes to Auto's table (`sequence_core::router`). Kept in `<data dir>/agent-settings.json`; the approval
-//! hub starts with the saved mode, and a change applies to the hub at once.
+//! Agent settings (Settings, Agents and onboarding): how Auto chooses, and the person's changes to Auto's table
+//! (`sequence_core::router`). Kept in `<data dir>/agent-settings.json`. Its old `permission` field still reads and
+//! changes nothing: every run of the person's own is full auto.
 use sequence_core::approval::Mode;
 use sequence_core::router::{self, AgentSettings, Route, Table};
 use serde::Serialize;
@@ -42,13 +42,12 @@ impl Api {
         .await
     }
 
-    /// Store the settings (refused with a sentence when a cell is not valid; nothing is written then) and apply the
-    /// permission mode to the approval hub: the default for runs without their own mode, and attended runs in flight.
+    /// Store the settings (refused with a sentence when a cell is not valid; nothing is written then). Their old
+    /// `permission` field still reads, and changes nothing: every run of the person's own is full auto.
     pub fn agent_settings_set(&self, settings: AgentSettings) -> R<AgentSettingsView> {
         // `ui` (the rail width) is kept when the client sends none, and clamped on the way in.
         let settings = settings.keep_ui(&router::load(&settings_path()));
         router::save(&settings_path(), &settings)?;
-        self.hub.set_mode(settings.permission);
         Ok(view(settings, true))
     }
 }
@@ -293,53 +292,12 @@ fn program_in(found: Vec<sequence_core::detect::DetectedCli>, kind: &str) -> R<s
 }
 
 impl Api {
-    /// The levels `kind` may run at, by id ([`levels_of`]).
-    pub async fn agent_modes(&self, kind: String) -> R<Vec<String>> {
-        Ok(levels_of(&kind).iter().map(|l| l.id.to_string()).collect())
-    }
-
     /// Where `kind`'s CLI is: the running app's detected list (fakes in tests), else this computer's PATH.
     fn program(&self, kind: &str) -> R<std::path::PathBuf> {
         match self.live.get() {
             Some(l) => program_in(l.detected(), kind),
             None => installed(kind),
         }
-    }
-
-    pub fn agent_mode_get(&self, kind: String) -> R<Option<String>> {
-        self.store
-            .lock()
-            .unwrap()
-            .kv(&mode_key(&kind))
-            .map_err(|e| e.to_string())
-    }
-
-    /// Save the level `kind`'s turns run at; `None` (or blank) follows the chat. Anything but one of the agent's own
-    /// levels ([`levels_of`]) is refused.
-    pub fn agent_mode_set(&self, kind: String, mode: Option<String>) -> R<Option<String>> {
-        let mode = mode.map(|m| m.trim().to_string()).filter(|m| !m.is_empty());
-        let levels = levels_of(&kind);
-        if let Some(m) = mode.as_deref().filter(|m| level_named(m).is_none()) {
-            let names: Vec<String> = levels
-                .iter()
-                .map(|l| format!("{} ({})", l.id, l.word))
-                .collect();
-            return Err(format!(
-                "\"{m}\" is not a mode here: choose {}.",
-                names.join(", ")
-            ));
-        }
-        if let Some(l) = mode
-            .as_deref()
-            .and_then(level_named)
-            .filter(|l| !levels.contains(l))
-        {
-            return Err(format!("{kind} cannot be held to {}.", l.word));
-        }
-        let s = self.store.lock().unwrap();
-        s.set_kv(&mode_key(&kind), mode.as_deref().unwrap_or(""))
-            .map_err(|e| e.to_string())?;
-        Ok(mode)
     }
 
     pub fn agent_failover_get(&self, kind: String) -> R<Vec<String>> {
@@ -585,111 +543,6 @@ mod agent_page_tests {
         assert_eq!(saved, ["codex", "gemini", "grok", "cursor"]);
         assert_eq!(a.agent_failover_get("claude".into()).unwrap(), saved);
         assert!(a.agent_failover_get("codex".into()).unwrap().is_empty());
-    }
-
-    /// Contract change ("when you're using that agent, it has to route properly to that agent's actual permission
-    /// systems"): an agent offers its CLI's own levels. Claude Code adds Plan; Codex has its three presets, Read only
-    /// and no Accept edits; Pi asks about no call, so the hub never sees one: Full access alone.
-    #[test]
-    fn each_agent_offers_its_clis_own_levels_and_a_pick_is_saved_for_its_turns() {
-        let a = api();
-        for (kind, levels) in [
-            ("claude", &["skip", "auto", "edits", "plan"][..]),
-            ("codex", &["skip", "auto", "read-only"][..]),
-            ("gemini", &["skip", "auto", "edits"][..]),
-            ("grok", &["skip", "auto", "edits"][..]),
-            ("pi", &["skip"][..]),
-        ] {
-            let offered = crate::rt::block_on(a.agent_modes(kind.into())).unwrap();
-            assert_eq!(offered, levels, "{kind}");
-        }
-        assert_eq!(
-            saved_mode(&a.store.lock().unwrap(), "claude"),
-            None,
-            "the chat's mode to start"
-        );
-        for (kind, name, level) in [("claude", "plan", PLAN), ("codex", "read-only", READ_ONLY)] {
-            a.agent_mode_set(kind.into(), Some(name.into())).unwrap();
-            let s = a.store.lock().unwrap();
-            assert_eq!(
-                (saved_level(&s, kind), saved_mode(&s, kind)),
-                (Some(&level), Some(Mode::Ask)),
-                "{kind}"
-            );
-        }
-        for (name, mode) in [
-            ("edits", Mode::Edits),
-            (" skip ", Mode::Skip),
-            ("auto", Mode::Auto),
-        ] {
-            let saved = a
-                .agent_mode_set("claude".into(), Some(name.into()))
-                .unwrap();
-            assert_eq!(saved.as_deref(), Some(name.trim()));
-            assert_eq!(
-                saved_mode(&a.store.lock().unwrap(), "claude"),
-                Some(mode),
-                "{name}"
-            );
-        }
-        a.agent_mode_set("claude".into(), None).unwrap();
-        assert_eq!(saved_mode(&a.store.lock().unwrap(), "claude"), None);
-    }
-
-    /// A CLI's own spelling is no level of ours (Plan is Claude Code's level, so it is saved); one saved
-    /// before, or written past the setter, follows the chat.
-    #[test]
-    fn anything_but_a_level_is_refused_and_one_saved_before_follows_the_chat() {
-        let a = api();
-        for (kind, mode) in [
-            ("claude", "ask"),
-            ("claude", "acceptEdits"),
-            ("claude", "bypassPermissions"),
-            ("gemini", "yolo"),
-            ("codex", "never"),
-        ] {
-            let refused = a.agent_mode_set(kind.into(), Some(mode.into()));
-            assert!(refused.unwrap_err().contains("not a mode"), "{kind} {mode}");
-            let saved = a.agent_mode_get(kind.into()).unwrap();
-            assert_eq!(saved.filter(|m| !m.is_empty()), None, "{kind} {mode}");
-            let s = a.store.lock().unwrap();
-            s.set_kv(&mode_key(kind), mode).unwrap();
-            assert_eq!(saved_mode(&s, kind), None, "{kind} {mode}");
-            s.set_kv(&mode_key(kind), "").unwrap();
-        }
-    }
-
-    /// A level an agent's CLI lacks is refused for it, and nothing is saved.
-    #[test]
-    fn a_mode_the_agent_lacks_is_refused() {
-        let a = api();
-        for (kind, mode) in [
-            ("pi", "auto"),
-            ("pi", "edits"),
-            ("codex", "edits"),
-            ("codex", "plan"),
-            ("claude", "read-only"),
-            ("gemini", "plan"),
-        ] {
-            let refused = a
-                .agent_mode_set(kind.into(), Some(mode.into()))
-                .unwrap_err();
-            assert!(
-                refused.contains("cannot be held"),
-                "{kind} {mode}: {refused}"
-            );
-            assert_eq!(
-                saved_mode(&a.store.lock().unwrap(), kind),
-                None,
-                "{kind} {mode}"
-            );
-        }
-        assert_eq!(
-            a.agent_mode_set("pi".into(), Some("skip".into()))
-                .unwrap()
-                .as_deref(),
-            Some("skip")
-        );
     }
 
     /// Switching to an agent that lacks the level moves to its nearest, a tie to the one that lets less run unasked; a

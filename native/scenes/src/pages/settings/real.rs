@@ -124,7 +124,6 @@ pub struct Detail {
     pub model: SharedString,
     pub effort: SharedString,
     pub permission: SharedString,
-    pub ask_before: Vec<String>,
     pub sandbox: SharedString,
     pub spend: SharedString,
     /// What it is for, in its own words (the profile's role and job).
@@ -755,17 +754,6 @@ pub(crate) fn agent_settings(api: &Api) -> core::router::AgentSettings {
     core::router::load(&agent_settings_path(api))
 }
 
-/// The first run's last answer (`skip`, `auto`, `edits`): the one mode every new chat starts in, kept where the
-/// Permissions row keeps it.
-pub fn set_mode(api: &Api, word: &str) -> Result<(), String> {
-    let mut s = agent_settings(api);
-    s.permission = serde_json::from_value(json!(word)).map_err(|e| e.to_string())?;
-    // The live folder's file (the one the app's own setter writes), then the hub, so runs pick it up now.
-    core::router::save(&agent_settings_path(api), &s).map_err(|e| e.to_string())?;
-    api.hub.set_mode(s.permission);
-    Ok(())
-}
-
 /// The row's permission id for the mode runs start with (`pilots::Permission`'s ids are the row's values).
 fn mode_permission_id(m: core::approval::Mode) -> &'static str {
     use core::approval::Mode;
@@ -976,7 +964,6 @@ fn lists_of_pilots_from(api: &Api, models: &[Model], team: &[core::teammates::Te
                 model: model.unwrap_or_else(|| default_model(&t.agent)),
                 effort: t.effort.as_deref().map(capital).unwrap_or_else(|| "Default".into()).into(),
                 permission: permission.text(),
-                ask_before: t.pilot.ask_before.clone(),
                 sandbox: sandbox_word(t.pilot.sandbox.as_deref().unwrap_or("local")).into(),
                 spend: dollars_a_month(&t.pilot.spend_cap_month_usd.map_or(Value::Null, |v| json!(v))).text(),
                 instructions: instructions.into(),

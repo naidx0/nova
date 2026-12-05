@@ -223,7 +223,7 @@ pub fn mode(cx: &App) -> Mode {
     chosen_mode(cx).unwrap_or_else(|| nova_data::sequence_core::router::load(&agent_settings(cx)).permission)
 }
 
-/// The mode a coding thread's or New's turns start from, which their picker shows, where the person chose none for its
+/// The mode a coding thread's or New's turns start from, where the person chose none for its
 /// agent (a person may put their Pilot on full access by default): the one chosen for every chat, else Full access.
 pub fn box_mode(cx: &App) -> Mode {
     chosen_mode(cx).unwrap_or(Mode::Skip)
@@ -1237,7 +1237,7 @@ impl ThreadView {
         let (tx, rx) = async_channel::unbounded::<Msg>();
         let sink = tx.clone();
         let emit: seq_shell::Emit = Arc::new(move |ev| sink.try_send(Msg::Ev(serde_json::to_value(&ev).unwrap_or_default())).is_ok());
-        // A box whose picker shows its access runs in what it shows.
+        // A coding thread's or New's box runs in the box's mode.
         let mode = if self.picks_access() { box_mode(cx) } else { mode(cx) };
         // A thread with no folder works in the default one, as a first chat does in the Tauri app.
         let project = r.project.clone().or_else(|| {

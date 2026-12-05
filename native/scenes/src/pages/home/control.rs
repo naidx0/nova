@@ -1,27 +1,24 @@
-//! 405/406 Control, since 1048 the cards under Mission Control's Needs you: Running, then the controls: permissions, guardrails, the monthly spend limit and parallel runs, then the
-//! Advanced disclosure. Editing the guardrails shows kit toggles; a custom limit shows the kit
-//! slider; both keep the 001 motion.
+//! 405/406 Control, since 1048 the cards under Mission Control's Needs you: Running, then the controls: permissions, the
+//! monthly spend limit and parallel runs, then the Advanced disclosure. A custom limit shows the kit slider. No "Ask
+//! before" guardrails: the person's own runs never ask (full auto), so there is nothing for them to choose.
 
 use std::rc::Rc;
 
-use gpui::prelude::FluentBuilder as _;
 use gpui::{div, AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window};
 use nova_data::sequence_core::store::AuditRow;
-use nova_kit::controls::{card, Button, Segmented, Slider, Toggle};
+use nova_kit::controls::{card, Button, Segmented, Slider};
 use nova_kit::icons::icon;
 use nova_kit::typeface::{label, Role};
 use nova_kit::{u, ActiveTheme, Theme};
-use nova_kit::units::{sp_1, sp_3, sp_4, sp_5};
+use nova_kit::units::{sp_1, sp_4, sp_5};
 
 use super::backend;
 use super::data::PilotStatus;
 use super::ui::{at_right, at_x, clipped, home_head, lead, meta_ink, one_line, row, select_menu, Menu, CARD_GAP, PAD, ROW, TEXT_X};
 use super::real::Setting;
-use super::{change, update, Cap, HomeState, CAP_MAX, CAP_MIN, CAP_PRESET, GUARDRAILS, SELECTS};
+use super::{change, update, Cap, HomeState, CAP_MAX, CAP_MIN, CAP_PRESET, SELECTS};
 
 // Heights and paddings by role (#1029), one name per place a design fixes a size.
-const CONTROL_TAG_H: f32 = 22.;
-const CONTROL_TAG_PAD_X: f32 = 6.;
 const CONTROL_ADVANCED_H: f32 = 28.;
 const CONTROL_CHEVRON_PAD_L: f32 = 6.;
 
@@ -43,64 +40,17 @@ fn menu(s: &HomeState, id: &'static str) -> Menu {
     }
 }
 
-/// 405 guardrail chip: 22 tall, radius 5, pill fill, icon 12 and label 12 text-2.
-fn guard_chip(text: &str, glyph_name: &'static str, compact: bool, t: &Theme) -> Div {
-    div()
-        .flex_none()
-        .h(u(CONTROL_TAG_H))
-        .px(u(CONTROL_TAG_PAD_X))
-        .gap(u(sp_3))
-        .flex()
-        .items_center()
-        .rounded(u(nova_kit::units::radius::CHIP))
-        .bg(t.pill)
-        .child(icon(glyph_name, 12., t.text2))
-        .when(!compact, |d| d.child(label(text.to_string(), Role::META, t.text2)))
-}
-
-fn control_card(s: &HomeState, width: f32, window: &mut Window, cx: &mut App) -> Div {
-    // A narrow column keeps the chips to their icons, so they never run over the Guardrails label.
-    let compact = width < 680.;
+fn control_card(s: &HomeState, window: &mut Window, cx: &mut App) -> Div {
     let t = cx.theme().clone();
-    let mut chips = div().debug_selector(|| "guardrail-chips".into()).flex().items_center().gap(u(sp_4));
-    for (i, (text, g)) in GUARDRAILS.iter().enumerate() {
-        if s.guardrails[i] {
-            chips = chips.child(guard_chip(text, g, compact, &t));
-        }
-    }
-    let editing = s.editing_guardrails;
-    let edit = Button::secondary("guardrails-edit", if editing { "Done" } else { "Edit" })
-        .on_click(move |_, w, cx| update(w, cx, |s| s.editing_guardrails = !editing));
     let preset = format!("${CAP_PRESET:.0} a month");
     let cap = Segmented::view("spend-cap", ["Off".to_string(), preset, "Custom".into()], s.cap as usize).on_change(|i, w, cx| {
         let c = [Cap::Off, Cap::Preset, Cap::Custom][i];
         change(Setting::Cap, w, cx, |s| s.set_cap(c))
     });
-    // Full access never asks, so while Pilots decide the guardrails are not shown; what the person saved stays.
-    let guards = !s.autonomy();
     let mut c = card(cx)
         .child(home_head("Controls", None, None, cx))
         .child(setting("Permissions", select_menu(menu(s, "permissions"), window, cx), false, &t))
-        .when(guards, |c| c.child(setting("Guardrails", div().flex().items_center().gap(u(sp_4)).child(chips).child(div().debug_selector(|| "guardrails-edit".into()).child(edit)), false, &t)));
-    // Edit drops the three toggles down with the kit's motion (the tray's 200 ms, soft curve) and Done folds them away;
-    // reduced motion shows and hides them at once (expansions were not smooth).
-    let k = guardrails_open(editing && guards, window, cx);
-    if k > 0.001 {
-        let mut rows = div().flex().flex_col();
-        for (i, (text, g)) in GUARDRAILS.iter().enumerate() {
-            let toggle = Toggle::new(ElementId::Name(format!("guardrail-{i}").into()), s.guardrails[i])
-                .on_change(move |on, w, cx| change(Setting::Guardrails, w, cx, |s| s.toggle_guardrail(i, on)));
-            rows = rows.child(
-                row(44., false, &t)
-                    .child(at_x(PAD + 16.).child(icon(g, 14., t.text2)))
-                    .child(at_x(PAD + 40.).child(label(*text, Role::SECONDARY, t.text1)))
-                    .child(at_right(PAD).child(toggle)),
-            );
-        }
-        let full = 44. * GUARDRAILS.len() as f32;
-        c = c.child(div().debug_selector(|| "guardrail-rows".into()).h(u(full * k)).overflow_hidden().opacity(k).child(rows));
-    }
-    c = c.child(setting("Spend limit", cap, false, &t));
+        .child(setting("Spend limit", cap, false, &t));
     if s.cap == Cap::Custom {
         let span = CAP_MAX - CAP_MIN;
         let v = (s.custom_cap - CAP_MIN) / span;
@@ -172,20 +122,6 @@ fn running_card(s: &HomeState, width: f32, window: &mut Window, cx: &mut App) ->
         }));
     }
     c
-}
-
-/// How far the guardrail toggles are dropped down (0 folded, 1 open), eased towards `editing`.
-fn guardrails_open(editing: bool, window: &mut Window, cx: &mut App) -> f32 {
-    use nova_kit::motion::{ease, Tween};
-    let want = if editing { 1.0 } else { 0.0 };
-    let tw = window.use_keyed_state("guardrails-open", cx, move |_, _| Tween::new(want));
-    if tw.read(cx).target() != want {
-        tw.update(cx, |t, _| t.to(want, ease::TRAY.dur, ease::TRAY.curve));
-    }
-    if cx.reduce_motion() {
-        return want;
-    }
-    nova_kit::controls::hover_mix(&tw, window, cx)
 }
 
 fn disclosure(open: bool, t: &Theme) -> impl IntoElement {
@@ -280,7 +216,7 @@ pub fn parts(s: &HomeState, width: f32, window: &mut Window, cx: &mut App) -> Ve
         out.push(div().debug_selector(|| "control-running".into()).child(running_card(s, width, window, cx)).into_any_element());
     }
     let mut controls = div().debug_selector(|| "control-controls".into()).flex_none().w(u(width)).flex().flex_col().gap(u(CARD_GAP));
-    controls = controls.child(control_card(s, width, window, cx)).child(disclosure(s.advanced, &t));
+    controls = controls.child(control_card(s, window, cx)).child(disclosure(s.advanced, &t));
     if s.advanced {
         controls = controls.child(advanced_card(s, window, cx));
     }
@@ -290,10 +226,7 @@ pub fn parts(s: &HomeState, width: f32, window: &mut Window, cx: &mut App) -> Ve
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
-
     use gpui::{Modifiers, TestAppContext};
-    use nova_kit::motion::set_virtual_now;
     use nova_shell::Chrome;
 
     /// T29 (Control was a blank page; Waiting on you and Control come together): Control is one page
@@ -304,16 +237,14 @@ mod tests {
         cx.update(nova_kit::theme::init);
         let route = super::super::scene(super::super::Preset::Control);
         let (_v, cx) = cx.add_window_view(move |_, _| crate::Nova::new(route, Chrome::Mac));
-        // The guardrails show only while Pilots do not decide (full autonomy has none).
-        cx.update(|w, cx| super::update(w, cx, |s| s.set_autonomy(false)));
         cx.run_until_parked();
         let last = cx.update(|_, cx| cx.global::<super::HomeState>().waiting.last().map(|w| w.id.to_string())).expect("a row");
         let waiting = cx.debug_bounds(Box::leak(format!("wait-row-{last}").into_boxed_str())).expect("Needs you");
         let running = cx.debug_bounds("control-running").expect("Running");
         let controls = cx.debug_bounds("control-controls").expect("Controls");
-        assert!(cx.debug_bounds("pause-all").is_some() && cx.debug_bounds("guardrails-edit").is_some(), "the kit rows");
-        let chips = cx.debug_bounds("guardrail-chips").expect("the guardrail chips");
-        assert!(chips.left() - controls.left() >= nova_kit::units::u(100.), "the chips clear the Guardrails label: {chips:?}");
+        // Contract change (full auto 2e): the Guardrails row is gone (the person's own runs never ask), so the kit rows
+        // checked here are Pause all alone, inside the Controls.
+        assert!(cx.debug_bounds("pause-all").is_some_and(|b| controls.contains(&b.center())), "the kit rows");
         let s = cx.update(|_, cx| cx.global::<super::HomeState>().clone());
         assert!(!s.waiting.is_empty());
         for w in &s.waiting {
@@ -373,53 +304,23 @@ mod tests {
         assert_eq!(running(cx), 10, "the click shows all ten");
     }
 
-    /// Edit on the guardrails drops the toggles down over the tray's 200 ms (expansions were not smooth): the rows
-    /// start folded, are part way at 100 ms and full at 300 ms.
+    /// Full auto 2e: the person's own runs never ask, so Home offers no "Ask before" choice and no Autonomy switch. Under
+    /// every permission the Controls card draws no Guardrails row, chips or toggles, and Mission Control no switch;
+    /// control: the Controls card is drawn.
     #[gpui::test]
-    fn the_guardrail_toggles_drop_down_with_the_kits_motion(cx: &mut TestAppContext) {
+    fn home_draws_no_autonomy_switch_and_no_guardrails(cx: &mut TestAppContext) {
         cx.update(nova_kit::theme::init);
         let route = super::super::scene(super::super::Preset::Control);
         let (_v, cx) = cx.add_window_view(move |_, _| crate::Nova::new(route, Chrome::Mac));
-        cx.update(|w, cx| super::update(w, cx, |s| s.set_autonomy(false)));
-        cx.run_until_parked();
-        let t0 = Instant::now();
-        set_virtual_now(Some(t0));
-        let edit = cx.debug_bounds("guardrails-edit").expect("Edit");
-        cx.simulate_click(edit.center(), Modifiers::none());
-        cx.run_until_parked();
-        let height = |cx: &mut gpui::VisualTestContext, at: Duration| {
-            set_virtual_now(Some(t0 + at));
-            cx.update(|w, _| w.refresh());
+        let n = crate::pages::settings::data::PILOT_ACCESS_NAMES.len();
+        for k in 0..n {
+            cx.update(|w, cx| super::update(w, cx, |s| s.pick("permissions", k)));
             cx.run_until_parked();
-            cx.debug_bounds("guardrail-rows").map(|b| f32::from(b.size.height)).unwrap_or(0.)
-        };
-        let (start, mid, end) = (height(cx, Duration::ZERO), height(cx, Duration::from_millis(100)), height(cx, Duration::from_millis(300)));
-        set_virtual_now(None);
-        // One 44 row per guardrail, derived from the set (it grew to five with "install").
-        let full = f32::from(nova_kit::units::u(44. * super::super::GUARDRAILS.len() as f32));
-        assert!(start < full * 0.1, "starts folded: {start}");
-        assert!(mid > start && mid < full, "part way at 100 ms: {mid}");
-        assert!((end - full).abs() < 1.0, "open at 300 ms: {end}");
-    }
-
-    /// Full access shows no guardrail: while Pilots decide the Controls card draws no Guardrails row; with the switch
-    /// off it draws it again, and the saved set was kept.
-    #[gpui::test]
-    fn the_guardrails_show_only_while_pilots_do_not_decide(cx: &mut TestAppContext) {
-        cx.update(nova_kit::theme::init);
-        let route = super::super::scene(super::super::Preset::Control);
-        let (_v, cx) = cx.add_window_view(move |_, _| crate::Nova::new(route, Chrome::Mac));
-        cx.update(|w, cx| super::update(w, cx, |s| {
-            s.set_autonomy(true);
-            s.toggle_guardrail(0, true);
-        }));
-        cx.run_until_parked();
-        cx.update(|w, cx| w.draw(cx).clear(cx));
-        assert!(cx.debug_bounds("guardrails-edit").is_none() && cx.debug_bounds("guardrail-chips").is_none(), "Pilots decide: no guardrail");
-        cx.update(|w, cx| super::update(w, cx, |s| s.set_autonomy(false)));
-        cx.run_until_parked();
-        cx.update(|w, cx| w.draw(cx).clear(cx));
-        assert!(cx.debug_bounds("guardrails-edit").is_some(), "off: the guardrails show");
-        assert!(cx.update(|_, cx| super::super::state(cx).guardrails[0]), "the saved guardrail was kept");
+            cx.update(|w, cx| w.draw(cx).clear(cx));
+            assert!(cx.debug_bounds("control-controls").is_some() && cx.debug_bounds("pause-all").is_some(), "control: the Controls card is drawn ({k})");
+            for gone in ["guardrails-edit", "guardrail-chips", "guardrail-rows", "home-autonomy", "home-pilots-decide"] {
+                assert!(cx.debug_bounds(gone).is_none(), "{gone} is not drawn ({k})");
+            }
+        }
     }
 }

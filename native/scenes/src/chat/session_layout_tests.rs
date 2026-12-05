@@ -159,7 +159,7 @@ fn settings_is_visibly_bigger_in_its_card(cx: &mut TestAppContext) {
 
 /// Reason 04, 05: the chat box's model chooser is one menu (no rail of large marks, no
 /// third column), Settings at its foot. When it closes, typing goes back to the chat box. Contract change (after
-/// T3 Code's layered picker: providers, favourites, models, reasoning levels, then access modes at the foot): still one menu, now in layers: a rail of
+/// T3 Code's layered picker: providers, favourites, models, reasoning levels): still one menu, now in layers: a rail of
 /// the agents' logos with Settings at its foot, the list, the reasoning column, all inside it.
 #[gpui::test]
 fn l4_the_model_chooser_is_reasons_narrow_menu_and_the_box_types_after(cx: &mut TestAppContext) {
@@ -176,7 +176,9 @@ fn l4_the_model_chooser_is_reasons_narrow_menu_and_the_box_types_after(cx: &mut 
     vcx.update(|w, cx| w.draw(cx).clear(cx));
     let menu = at(vcx, "model-menu".into()).expect("the chooser");
     // Contract change (the picker redo): one menu; nothing stands beside it.
-    for s in ["model-menu-rail", "model-menu-group-Claude Code", "model-menu-manage", "model-menu-list", "model-menu-reasoning", "model-menu-bar"] {
+    // Contract change (full auto 2e): no "model-menu-bar" here: it held the access button, and a coding thread's menu
+    // has nothing left to put in it.
+    for s in ["model-menu-rail", "model-menu-group-Claude Code", "model-menu-manage", "model-menu-list", "model-menu-reasoning"] {
         let b = at(vcx, s.into()).unwrap_or_else(|| panic!("{s}"));
         assert!(menu.contains(&b.center()), "{s} is in the menu");
     }
