@@ -147,6 +147,9 @@ pub const DETAIL: &str = "wait-detail";
 /// forward), or it was not a mouse click.
 pub const JUST_SHOWN: &str = "That question just came into view. Read it, then click Allow.";
 pub const CLICK_ALLOW: &str = "Click Allow to let it run.";
+/// A friend's workspace invite's Join, held the same way.
+pub const JOIN_JUST_SHOWN: &str = "That invite just came into view. Read it, then click Join.";
+pub const CLICK_JOIN: &str = "Click Join to join it.";
 
 /// Where each waiting row (or the open sheet) was drawn and since when (the kit's clock: the real one in the app, which
 /// tests pin): a linked computer's Allow acts only [`super::real::FRESH_MS`] after that (review N1), and only while the
@@ -397,18 +400,21 @@ fn is_reject(action: &str) -> bool {
 /// [`super::real::FRESH_MS`] after its row or sheet was drawn where it is (`placed`, review N1), when its press went
 /// down on it already settled in a window GPUI had in front and the window is in front still (`pressed`, review40); a
 /// refused one says why in a toast (review N7) that never covers the row or sheet it was on (`near`, review32 F5).
+/// A friend's workspace invite's Join is held the same way: it can come up under the pointer between two answers.
 fn acts(item: &str, action: &str, e: &gpui::ClickEvent, placed: Option<Instant>, pressed: bool, near: Option<Bounds<Pixels>>, cx: &mut App) -> bool {
     if e.click_count() > 1 {
         return false;
     }
-    if !item.starts_with("device:") || action != "allow" {
-        return true;
-    }
+    let (just, click) = match (item.split_once(':').map(|(k, _)| k), action) {
+        (Some("device"), "allow") => (JUST_SHOWN, CLICK_ALLOW),
+        (Some("ws"), "join") => (JOIN_JUST_SHOWN, CLICK_JOIN),
+        _ => return true,
+    };
     let settled = pressed && settled_since(placed);
     let why = match e {
         gpui::ClickEvent::Mouse(_) if settled && !e.first_focus() => return true,
-        gpui::ClickEvent::Mouse(_) => JUST_SHOWN,
-        _ => CLICK_ALLOW,
+        gpui::ClickEvent::Mouse(_) => just,
+        _ => click,
     };
     let toast = overlays::Toast::info(why);
     let toast = match near {
@@ -679,10 +685,17 @@ fn deck_face(w: &WaitItem, top: bool, moving: bool, t: &nova_kit::Theme, cx: &Ap
         } else {
             wait_glyph(w, nova_kit::icons::list_face(f32::INFINITY), t)
         }))
-        .child(div().flex_1().min_w_0().child(card::title_detail(
-            label(w.pilot.name(), Role::NAME, t.text1).debug_selector(move || who),
-            Some(label(w.title.clone(), ROW, t.text1).debug_selector(move || ask).into_any_element()),
-        )))
+        .child(div().flex_1().min_w_0().child(match w.is_invite() {
+            // The ask names the friend; under it, the notice its Join is the yes to, said before the yes.
+            true => card::title_detail(
+                label(w.title.clone(), Role::NAME, t.text1).whitespace_normal().debug_selector(move || ask),
+                Some(label(w.at.clone(), ROW, t.text2).whitespace_normal().debug_selector(move || who).into_any_element()),
+            ),
+            false => card::title_detail(
+                label(w.pilot.name(), Role::NAME, t.text1).debug_selector(move || who),
+                Some(label(w.title.clone(), ROW, t.text1).debug_selector(move || ask).into_any_element()),
+            ),
+        }))
         // ui-r4 #15: under the "Needs you" head a card wears its status only when it says more ("Done").
         .children(st.2.then(|| div().flex_none().debug_selector(move || status).child(nova_kit::controls::pill_dot(st.0, st.1, cx))));
     // A card's own body (Generated UI's themed chart block) sits between the ask and the actions.
@@ -758,6 +771,11 @@ fn deck(rows: &[WaitItem], autonomy: bool, window: &mut Window, cx: &mut App) ->
                 return;
             }
             let (action, way) = match ev.keystroke.key.as_str() {
+                // An invite is joined by a click on Join only, as `acts` holds it, never by a key.
+                "y" if card.is_invite() => {
+                    overlays::toast(overlays::Toast::info(CLICK_JOIN), cx);
+                    return cx.stop_propagation();
+                }
                 "y" => (main.clone(), Way::Right),
                 "n" => (other.clone(), Way::Left),
                 "s" => {
@@ -1474,6 +1492,80 @@ mod tests {
         key(cx, "escape");
         assert!(!open(cx), "Escape closes it");
         assert_eq!(cx.update(|_, cx| cx.global::<HomeState>().clone()), before);
+    }
+    /// Home's Needs you leads with a friend's workspace invite: its ask, the notice its Join is the yes to (said before
+    /// the yes, as People says it) and the friend's name once. Join is held as a linked computer's Allow is: a click on
+    /// a card just come into view, or Y, joins nothing and says why; a settled click joins, and the next card comes up.
+    #[gpui::test]
+    fn a_workspace_invite_is_joined_from_home_in_one_settled_press(cx: &mut TestAppContext) {
+        use std::time::{Duration, Instant};
+        cx.update(nova_kit::theme::init);
+        let t0 = Instant::now();
+        let at = |ms: u64| nova_kit::motion::set_virtual_now(Some(t0 + Duration::from_millis(ms)));
+        at(0);
+        let route = super::super::scene(super::super::Preset::WorkspaceInvite);
+        let (_v, vcx) = cx.add_window_view(move |_, _| crate::Nova::new(route, Chrome::Mac));
+        vcx.update(|w, _| w.activate_window());
+        let frames = |vcx: &mut gpui::VisualTestContext| {
+            for _ in 0..3 {
+                vcx.run_until_parked();
+                vcx.update(|w, cx| {
+                    w.refresh();
+                    w.draw(cx).clear(cx);
+                });
+            }
+        };
+        frames(vcx);
+        let ask = nova_data::seq_shell::peers::ws_invites::ws_sentence("pending", "Ana Ruiz", "Studio", "member");
+        let words = vcx.update(|w, cx| {
+            w.refresh();
+            let ((), words) = nova_kit::typeface::words_in(|| w.draw(cx).clear(cx));
+            words.into_iter().map(|s| s.to_string()).collect::<Vec<_>>()
+        });
+        for line in [ask.as_str(), nova_data::seq_shell::peers::ws_invites::WS_SHARED_NOTICE] {
+            assert!(words.iter().any(|w| w == line), "{line:?} in {words:?}");
+        }
+        assert!(!words.iter().any(|w| w == "Ana Ruiz"), "the name is in the ask, not a line of its own: {words:?}");
+        let toasts = |vcx: &mut gpui::VisualTestContext| vcx.update(|_, cx| nova_kit::overlays::layer(cx).read(cx).toast_texts().iter().map(|t| t.to_string()).collect::<Vec<_>>());
+        let waiting = |vcx: &mut gpui::VisualTestContext| vcx.update(|_, cx| cx.global::<HomeState>().waiting.iter().any(|w| w.id.as_ref() == "ws:w1"));
+        let join = vcx.debug_bounds("deck-join").expect("Join on Home");
+        vcx.simulate_click(join.center(), Modifiers::none());
+        frames(vcx);
+        assert!(waiting(vcx) && toasts(vcx).last().map(String::as_str) == Some(super::JOIN_JUST_SHOWN), "just shown: held, {:?}", toasts(vcx));
+        at(700);
+        frames(vcx);
+        vcx.simulate_keystrokes("y");
+        frames(vcx);
+        assert!(waiting(vcx) && toasts(vcx).last().map(String::as_str) == Some(super::CLICK_JOIN), "Y joins nothing: {:?}", toasts(vcx));
+        let join = vcx.debug_bounds("deck-join").expect("Join on Home");
+        vcx.simulate_click(join.center(), Modifiers::none());
+        frames(vcx);
+        nova_kit::motion::set_virtual_now(None);
+        let s = vcx.update(|_, cx| cx.global::<HomeState>().clone());
+        assert!(!waiting(vcx), "a settled click joins");
+        assert_eq!(s.asked.first().map(|a| a.answer.as_str()), Some("Joined"));
+    }
+
+    /// An invite's Join takes a settled mouse click only (as `a_device_allow_takes_only_a_settled_mouse_click`), in
+    /// the invite's own words; its Decline is never held.
+    #[gpui::test]
+    fn an_invite_join_takes_only_a_settled_mouse_click(cx: &mut TestAppContext) {
+        use gpui::{ClickEvent, MouseButton, MouseClickEvent, MouseDownEvent, MouseUpEvent};
+        use std::time::{Duration, Instant};
+        let position = gpui::point(gpui::px(10.), gpui::px(10.));
+        let mouse = ClickEvent::Mouse(MouseClickEvent {
+            down: MouseDownEvent { button: MouseButton::Left, position, modifiers: Modifiers::none(), click_count: 1, first_mouse: false },
+            up: MouseUpEvent { button: MouseButton::Left, position, modifiers: Modifiers::none(), click_count: 1 },
+        });
+        let key = ClickEvent::default();
+        let ago = |ms: u64| Some(Instant::now() - Duration::from_millis(ms));
+        let said = |cx: &mut TestAppContext| cx.update(|cx| nova_kit::overlays::layer(cx).read(cx).toast_texts());
+        assert!(cx.update(|cx| super::acts("ws:w1", "join", &mouse, ago(550), true, None, cx)), "a settled click joins");
+        assert!(!cx.update(|cx| super::acts("ws:w1", "join", &mouse, ago(450), true, None, cx)));
+        assert_eq!(said(cx).last().map(|t| t.to_string()).as_deref(), Some(super::JOIN_JUST_SHOWN));
+        assert!(!cx.update(|cx| super::acts("ws:w1", "join", &key, ago(5_000), true, None, cx)));
+        assert_eq!(said(cx).last().map(|t| t.to_string()).as_deref(), Some(super::CLICK_JOIN));
+        assert!(cx.update(|cx| super::acts("ws:w1", "decline", &key, None, false, None, cx)), "a Decline is never held");
     }
 }
 

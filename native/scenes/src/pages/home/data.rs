@@ -57,6 +57,14 @@ pub struct WaitItem {
     pub trend: Option<serde_json::Value>,
 }
 
+impl WaitItem {
+    /// A friend's workspace invite ("ws:<invite>"): its yes is a join, held as a linked computer's Allow is, and its
+    /// card says the ask and then the notice the yes is given to, with no name line of its own.
+    pub fn is_invite(&self) -> bool {
+        self.id.starts_with("ws:")
+    }
+}
+
 /// GAPS `waiting_history` item.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Asked {

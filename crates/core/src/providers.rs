@@ -100,6 +100,15 @@ fn acp_option_args(p: &mut Provider) {
     }
 }
 
+/// The built-in agents with only the names looked up on PATH: no fixed install path (Devin's app bundle), which names
+/// the real program installed on this computer. A test profile's registry, so a walk on fakes never runs a real agent.
+fn on_path_only(mut reg: Registry) -> Registry {
+    for p in &mut reg.providers {
+        p.bin.retain(|b| !Path::new(b).is_absolute());
+    }
+    reg
+}
+
 /// Providers Nova still runs inside (Gemini CLI over ACP) but never lists to a person (Gemini
 /// CLI appears neither in providers nor in the model picker; Antigravity is the Google entry). Every list a
 /// person sees goes through [`shown`]: [`known_rows`], the picker's registry ([`Registry::shown`]), provider status,
@@ -166,6 +175,9 @@ pub fn reload_registry() -> &'static Registry {
 
 fn reload() -> (&'static Registry, &'static [KnownRow]) {
     let mut reg = builtin_registry();
+    if crate::fakeguard::test_profile() {
+        reg = on_path_only(reg);
+    }
     let set = DATA_DIR.read().unwrap_or_else(|e| e.into_inner()).clone();
     if let Some(data) = local_agents_dir_in(set, std::env::var_os("SEQUENCE_DATA")) {
         reg = with_local_agents(reg, &data);

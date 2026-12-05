@@ -65,6 +65,27 @@ fn wait_item(w: WaitingItem, api: &nova_data::Api, roster: &[Teammate], now: i64
     }
 }
 
+/// The workspace invites waiting for this person's answer, as Needs you rows ("ws:<invite>"): the friend asks in the
+/// words People and the inbox use, with Decline then Join; the shared-workspace notice is the row's second line, said
+/// before the yes as People says it. One that is joining or withdrawn waits on nobody here.
+pub fn ws_waits(asks: &[crate::pages::settings::people::WsAsk]) -> Vec<WaitItem> {
+    use nova_data::seq_shell::peers::ws_invites::{ws_sentence, WS_SHARED_NOTICE};
+    let pending = asks.iter().filter(|a| a.state == "pending");
+    pending
+        .map(|a| WaitItem {
+            id: format!("ws:{}", a.id).into(),
+            kind: WaitKind::Other,
+            pilot: Who::Person { initials: crate::chat::add::initials(&a.friend).into(), name: a.friend.clone().into(), fill: crate::people::fill(&a.from) },
+            title: ws_sentence("pending", &a.friend, &a.workspace, &a.role).into(),
+            body: None,
+            at: WS_SHARED_NOTICE.into(),
+            actions: vec![WaitAction { id: "decline".into(), label: "Decline".into(), primary: false }, WaitAction { id: "join".into(), label: "Join".into(), primary: true }],
+            hint: None,
+            trend: None,
+        })
+        .collect()
+}
+
 /// 636: a linked computer's question as one Needs you row: the Pilot made for that computer asks it, worded as it
 /// arrived, with where the person asked and Deny then Allow, as core gives a local approval; never a third action.
 pub(super) fn device_wait(q: &DeviceQuestion, place: Option<String>, roster: &[Teammate], now: i64) -> WaitItem {
@@ -477,6 +498,9 @@ pub fn load(b: &Back, with_usage: bool) -> Result<HomeState, String> {
     s.sandboxes = sandboxes(&b.api.sandboxes_list().map_err(|e| backend::say(&e))?);
     // A linked computer's question first: its run holds it 10 minutes, then denies it.
     s.waiting = b.api.device_questions().iter().map(|q| device_wait(q, asked_in(b, q.thread_id), &roster, o.now)).collect();
+    // Then a friend's workspace invite: Join is one press from Home.
+    let asks = b.api.ws_invites().map(|v| crate::pages::settings::people::ws_asks_in(&v)).unwrap_or_default();
+    s.waiting.extend(ws_waits(&asks));
     s.waiting.extend(o.waiting.iter().cloned().map(|w| wait_item(w, &b.api, &roster, o.now)));
     s.asked = history.into_iter().map(|a| asked(a, &roster)).collect();
     s.overview_waiting = 2;
@@ -653,6 +677,17 @@ pub fn perform(b: &Back, item: &str, action: &str, cx: &mut App) -> Result<Next,
         }
         return b.api.device_question_answer(&q.chat_id, &q.run, &q.id, allow).map(|()| Next::Stay);
     }
+    // A friend's workspace invite is answered as People and the inbox answer it, and the inbox forgets it.
+    if let Some(invite) = item.strip_prefix("ws:") {
+        let yes = match action {
+            "join" => true,
+            "decline" => false,
+            other => return Err(format!("This app cannot do {other} yet.")),
+        };
+        let done = crate::pages::settings::people::ws_reply(&b.api, invite, yes, cx);
+        crate::pages::settings::people::publish_requests(cx);
+        return done.map(|()| Next::Stay);
+    }
     let acted = b.call("waiting_act", json!({ "id": item, "action": action })).map_err(|e| backend::say(&e))?;
     if acted["done"] == true {
         return Ok(Next::Stay);
@@ -722,6 +757,25 @@ pub fn act(b: &Back, item: &str, action: &str, window: &mut Window, cx: &mut App
 mod tests {
     use super::*;
     use crate::pages::home::GUARDRAILS;
+
+    /// A friend's workspace invite waits on Home only while it waits for this person's answer: the ask in People's
+    /// words, the friend's face, Decline then Join (Join the main one), the shared-workspace notice as its detail.
+    /// One joining or withdrawn waits on nobody.
+    #[test]
+    fn a_pending_workspace_invite_waits_on_home_with_decline_and_join() {
+        use crate::pages::settings::people::WsAsk;
+        use nova_data::seq_shell::peers::ws_invites::{ws_sentence, WS_SHARED_NOTICE};
+        let ask = |id: &str, state: &str| WsAsk { id: id.into(), from: "ana".into(), friend: "Ana Ruiz".into(), workspace: "Studio".into(), role: "admin".into(), state: state.into() };
+        let rows = ws_waits(&[ask("w1", "pending"), ask("w2", "joining"), ask("w3", "withdrawn")]);
+        assert_eq!(rows.len(), 1, "only the one waiting for an answer");
+        let w = &rows[0];
+        assert_eq!(w.id.as_ref(), "ws:w1");
+        assert_eq!(w.title.to_string(), ws_sentence("pending", "Ana Ruiz", "Studio", "admin"));
+        assert_eq!(w.pilot.name().as_ref(), "Ana Ruiz");
+        assert_eq!(w.at.as_ref(), WS_SHARED_NOTICE, "the notice is the row's second line");
+        let acts: Vec<(&str, &str, bool)> = w.actions.iter().map(|a| (a.id.as_ref(), a.label.as_ref(), a.primary)).collect();
+        assert_eq!(acts, [("decline", "Decline", false), ("join", "Join", true)]);
+    }
 
     #[test]
     fn series_fill_every_day_and_end_today() {

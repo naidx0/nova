@@ -707,6 +707,38 @@ impl Machine {
         self.append_team_request(team_id, &req, now)
     }
 
+    /// Make a member of a shared workspace this machine hosts an admin, or a member again; their computer reads it
+    /// from the chain it is sent. The chain refuses a change to the owner.
+    pub fn ws_set_role(
+        &mut self,
+        team_id: &str,
+        member: &str,
+        role: TeamRole,
+        now: i64,
+    ) -> R<Value> {
+        if self.ws.unread {
+            return Err(UNREAD.into());
+        }
+        let team = self.teams.get(team_id).map(|l| l.team().clone());
+        let team = team
+            .filter(is_workspace_team)
+            .ok_or("no such workspace here")?;
+        if team.owner().map(|o| o.key) != Some(self.key()) {
+            return Err("only the computer that shared the workspace changes a role".into());
+        }
+        if !matches!(role, TeamRole::Member | TeamRole::Admin) {
+            return Err("a workspace role is member or admin".into());
+        }
+        let key = KeyId::from_hex(member).ok_or("not a machine key")?;
+        let p = team.person_by_key(&key).ok_or("not in the workspace")?;
+        let op = TeamOp::SetRole {
+            member_id: p.id.clone(),
+            role,
+        };
+        let req = TeamLog::request(&self.id, team_id, op, now);
+        self.append_team_request(team_id, &req, now)
+    }
+
     /// The host side: `gone` were just taken out of `team` (or left it); each is sent its chain for a while.
     pub(crate) fn ws_parted(&mut self, team: &seq_peer::team::Team, gone: Vec<KeyId>, now: i64) {
         if !is_workspace_team(team) || gone.is_empty() {
@@ -949,7 +981,7 @@ fn ws_reconcile(s: &Store, held: &WsHeld) -> R<()> {
     Ok(())
 }
 
-/// Shared workspaces for the app: share one, invite a friend, answer an invite, leave, take someone out.
+/// Shared workspaces for the app: share one, invite a friend, answer an invite, leave, change a role, take someone out.
 impl crate::Api {
     fn ws_store<T>(&self, f: impl FnOnce(&Store) -> R<T>) -> R<T> {
         let s = self.store.lock().map_err(|_| "the store is unavailable")?;
@@ -1026,6 +1058,15 @@ impl crate::Api {
         let team = self.ws_team(&workspace, true)?;
         let now = super::commands::now_ms();
         self.peers()?.with(|m| m.ws_remove(&team, &member, now))
+    }
+
+    /// Make a member (by machine key) of a workspace this computer shares an `admin` or a `member`.
+    pub fn ws_set_role(&self, workspace: String, member: String, role: String) -> R<Value> {
+        let role: TeamRole = serde_json::from_value(json!(role)).map_err(|_| "not a role")?;
+        let team = self.ws_team(&workspace, true)?;
+        let now = super::commands::now_ms();
+        self.peers()?
+            .with(|m| m.ws_set_role(&team, &member, role, now))
     }
 
     /// The people of a shared workspace, from its chain, and which computer hosts it.

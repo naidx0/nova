@@ -1529,13 +1529,12 @@ impl Machine {
                 }
                 seq_peer::HostState::Deleted => json!({ "why": "deleted" }),
             };
-            return Ok(
-                json!({ "chat_id": chat_id, "role": "host", "title": s.roster().title,
+            return Ok(json!({ "chat_id": chat_id, "role": "host",
+                "title": self.link_chat_title(chat_id).unwrap_or_else(|| s.roster().title.clone()),
                 "link": self.link_name(), "host_key": self.key(), "fingerprint": self.key().fingerprint(),
                 "online": online, "held": s.held().len(), "ended": state,
                 "needs_folder": self.needs_folder(chat_id),
-                "waiting_for_folder": self.waiting_for_folder(chat_id).len() }),
-            );
+                "waiting_for_folder": self.waiting_for_folder(chat_id).len() }));
         }
         if let Some(s) = self.joined_session(chat_id) {
             let link = if s.ended().is_some() {
@@ -1545,9 +1544,8 @@ impl Machine {
             } else {
                 "connecting"
             };
-            let title = s
-                .roster()
-                .map(|r| r.title.clone())
+            let title = (self.link_chat_title(chat_id))
+                .or_else(|| s.roster().map(|r| r.title.clone()))
                 .or_else(|| self.chat_meta(chat_id).map(|m| m.title.clone()));
             return Ok(
                 json!({ "chat_id": chat_id, "role": "member", "title": title, "link": link,

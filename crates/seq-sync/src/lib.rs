@@ -32,6 +32,8 @@ const MAX_BATCH_OPS: usize = 4096;
 const MAX_UIDS: usize = 64;
 /// A connected computer of the circle whose rounds have not both opened in this long is stuck.
 pub const STUCK_MS: i64 = 30_000;
+/// A stuck round's wait doubles this many times at most (`ask_ms` 3 s: 192 s).
+const STUCK_ASKS_DOUBLE: u32 = 6;
 
 /// The memory operation log of this computer (sequence-core's `Store`).
 pub trait OpLog {
@@ -283,6 +285,8 @@ struct Outbound {
     sent: BTreeMap<String, i64>,
     queue: VecDeque<Frame>,
     inflight: usize,
+    /// When its window last moved (a batch went with none in flight, or a receipt came).
+    moved: i64,
 }
 
 pub struct Engine {
@@ -308,9 +312,14 @@ pub struct Engine {
     half_since: HashMap<KeyId, i64>,
     /// When each computer whose Hello has not come was last asked for it.
     asked: HashMap<KeyId, i64>,
+    /// Asks about a stuck round with each computer since its rounds were last quiet: each doubles the wait for the next,
+    /// so a slow link that loses nothing is not asked again behind its own batches for good.
+    stuck_asks: HashMap<KeyId, u32>,
     synced_at: HashMap<KeyId, i64>,
     stats: SyncStats,
     last_error: Option<String>,
+    /// Milliseconds since 1970: the system clock, or a test's own.
+    clock: fn() -> i64,
 }
 
 fn plain(s: &str) -> bool {
@@ -354,9 +363,11 @@ impl Engine {
             refused_by: HashSet::new(),
             half_since: HashMap::new(),
             asked: HashMap::new(),
+            stuck_asks: HashMap::new(),
             synced_at: HashMap::new(),
             stats: SyncStats::default(),
             last_error: None,
+            clock: now_ms,
         }
     }
 
@@ -380,6 +391,12 @@ impl Engine {
     /// The state to keep, once after each change.
     pub fn take_state(&mut self) -> Option<SyncState> {
         std::mem::take(&mut self.state_changed).then(|| self.state.clone())
+    }
+
+    /// Tests: read time from `clock`, so a slow link's timing is exact.
+    #[cfg(test)]
+    fn set_clock(&mut self, clock: fn() -> i64) {
+        self.clock = clock;
     }
 
     /// Nothing waits to be sent, acknowledged or applied.
@@ -506,7 +523,7 @@ impl Engine {
             }
         }
         self.flush(t);
-        let now = now_ms();
+        let now = (self.clock)();
         let up: Vec<KeyId> = self
             .up
             .iter()
@@ -515,6 +532,7 @@ impl Engine {
             .collect();
         self.half_since.retain(|k, _| up.contains(k));
         self.asked.retain(|k, _| up.contains(k));
+        self.stuck_asks.retain(|k, _| up.contains(k));
         for k in up {
             match self.inbound.contains_key(&k) && self.outbound.contains_key(&k) {
                 false => {
@@ -528,8 +546,24 @@ impl Engine {
                 }
                 true if !self.busy(&k) => {
                     self.synced_at.insert(k, now);
+                    self.stuck_asks.remove(&k);
                 }
-                true => {}
+                true => {
+                    // A batch or its receipt was lost while the connection stayed up: the window never moves again.
+                    let asks = self.stuck_asks.get(&k).copied().unwrap_or(0);
+                    let wait = self.cfg.ask_ms << asks.min(STUCK_ASKS_DOUBLE);
+                    let stuck = self
+                        .outbound
+                        .get(&k)
+                        .is_some_and(|o| o.inflight > 0 && now - o.moved >= wait);
+                    let last = self.asked.get(&k).copied().unwrap_or(0);
+                    if stuck && now - last >= wait {
+                        self.asked.insert(k, now);
+                        self.stuck_asks.insert(k, asks + 1);
+                        self.apply(k, log, members, &mut out);
+                        self.hello(k, t, log, true);
+                    }
+                }
             }
         }
         out
@@ -545,7 +579,7 @@ impl Engine {
     /// Each computer of the circle the sync has been with since it started: in a round now or not, busy, stuck, and
     /// when it last had nothing in flight.
     pub fn peers(&self) -> Vec<PeerSync> {
-        let now = now_ms();
+        let now = (self.clock)();
         let keys: BTreeSet<KeyId> = self
             .synced_at
             .keys()
@@ -665,7 +699,10 @@ impl Engine {
                 }
             }
             Frame::Got { round, .. } => match self.outbound.get_mut(&from) {
-                Some(o) if o.round == round => o.inflight = o.inflight.saturating_sub(1),
+                Some(o) if o.round == round => {
+                    o.inflight = o.inflight.saturating_sub(1);
+                    o.moved = (self.clock)();
+                }
                 _ => self.stats.stale += 1,
             },
             Frame::Ops {
@@ -1065,6 +1102,9 @@ impl Engine {
                 match self.send(t, k, &f) {
                     Ok(()) => {
                         if let Some(o) = self.outbound.get_mut(&k) {
+                            if o.inflight == 0 {
+                                o.moved = (self.clock)();
+                            }
                             o.inflight += 1;
                         }
                     }

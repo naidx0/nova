@@ -21,6 +21,11 @@ path = "tests/local_agent_live.rs"
 name = "rev1174"
 path = "tests/rev1174.rs"
 
+# Sets the process's profile and data variables and reads the registry again: its own process under `cargo test` too.
+[[test]]
+name = "test_profile_agents"
+path = "tests/test_profile_agents.rs"
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
