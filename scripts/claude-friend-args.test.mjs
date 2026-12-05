@@ -12,11 +12,26 @@ test("the probe's flags are the ones claude.rs passes a friend's run", () => {
   for (const flag of ["--permission-mode", "--setting-sources=", "--settings", "--strict-mcp-config"]) {
     assert.ok(FRIEND_ARGS.includes(flag), flag);
   }
-  for (const literal of ['"default"', '"--setting-sources="', '"disableAllHooks"', '"autoMemoryEnabled"']) {
+  for (const literal of [
+    '"default"',
+    '"--setting-sources="',
+    '"disableAllHooks"',
+    '"autoMemoryEnabled"',
+    '"autoMemoryDirectory"',
+    '"agent-memory"',
+    '"projects/*/memory"',
+  ]) {
     assert.ok(src.includes(literal), `claude.rs no longer has ${literal}`);
   }
   const settings = JSON.parse(FRIEND_ARGS[FRIEND_ARGS.indexOf("--settings") + 1]);
-  assert.deepEqual(settings, { disableAllHooks: true, autoMemoryEnabled: false });
+  assert.deepEqual(Object.keys(settings).sort(), [
+    "autoMemoryDirectory",
+    "autoMemoryEnabled",
+    "disableAllHooks",
+    "permissions",
+  ]);
+  assert.equal(settings.autoMemoryEnabled, false);
+  assert.deepEqual(Object.keys(settings.permissions), ["deny"]);
 });
 
 test("a CLI that accepts the flags passes, one that refuses the mode fails, and a missing one is skipped", (t) => {

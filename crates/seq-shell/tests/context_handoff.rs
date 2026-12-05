@@ -1332,8 +1332,9 @@ async fn a_command_turn_hands_nothing_and_the_next_message_carries_the_handoff()
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Only the person's own message in a one-agent thread goes bare. Controls: a command the agent did not report, the same
-/// command in a room (a role brief) and from a peer are wrapped as any message is; `//review` is not `/review`.
+/// Only the person's own message in a one-agent thread goes bare. Controls: a command the agent did not report and the
+/// same command in a room (a role brief) are wrapped as any message is; `//review` is not `/review`. Changed contract
+/// (Dec 5, #256): a peer's command was wrapped; an ACP agent now refuses a friend's run, so it never reaches the agent.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn only_the_persons_own_command_goes_bare() {
     let dir = scratch("seq-command-who");
@@ -1385,7 +1386,7 @@ async fn only_the_persons_own_command_goes_bare() {
     );
 
     let peer = gemini(&api);
-    seq_shell::start_turn(
+    let refused = seq_shell::start_turn(
         &api,
         seq_shell::Turn {
             thread_id: peer,
@@ -1406,12 +1407,13 @@ async fn only_the_persons_own_command_goes_bare() {
         None,
     )
     .await
-    .unwrap();
-    wait_for("the peer turn", || last(&dir).contains("/review the peer")).await;
+    .expect_err("an ACP agent refuses a friend's run");
+    assert!(refused.contains("Pick Claude"), "{refused}");
     assert!(
-        !last(&dir).starts_with('/'),
-        "a peer: wrapped: {}",
-        last(&dir)
+        !prompts(&dir, "gemini")
+            .iter()
+            .any(|p| p.contains("/review the peer")),
+        "a peer's command never reaches the agent"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -4,6 +4,8 @@
 // setting source fails here with no prompt, no account and no network. Skips (exit 0) when no `claude` is installed.
 // Usage: node scripts/claude-friend-args.mjs [--claude PATH]
 import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** A friend's run's flags, as `transport_args_for` passes them (each a single token). */
@@ -12,7 +14,12 @@ export const FRIEND_ARGS = [
   "default",
   "--setting-sources=",
   "--settings",
-  JSON.stringify({ disableAllHooks: true, autoMemoryEnabled: false }),
+  JSON.stringify({
+    disableAllHooks: true,
+    autoMemoryEnabled: false,
+    autoMemoryDirectory: join(tmpdir(), "nova-friend-memory", "probe"),
+    permissions: { deny: ["Read(//probe/.claude/agent-memory/**)", "Edit(//probe/.claude/projects/*/memory/**)"] },
+  }),
   "--strict-mcp-config",
 ];
 

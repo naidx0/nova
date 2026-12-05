@@ -45,10 +45,11 @@ const TAIL_WAIT: Duration = Duration::from_millis(500);
 /// hooks and the tools denied below still hold). A friend's run ([`SessionSpec::asks`]) takes the CLI's default mode,
 /// named here so the person's own `permissions.defaultMode` (the run uses their config home) never switches its asks
 /// off; it asks through the prompt tool. It loads none of the person's settings files (`--setting-sources=`: their
-/// allow rules and default mode are theirs), runs no hook of theirs (`disableAllHooks` in its `--settings`, which also
-/// stops the statusline) and neither reads nor writes their auto-memory (`autoMemoryEnabled: false`, so a friend cannot
-/// plant a note for the person's next run), so nothing of the person's answers or steers a friend's call; managed policy
-/// still applies. The prompt tool stays in both:
+/// allow rules and default mode are theirs, and so are their deny rules, which it loses too), runs no hook of theirs
+/// (`disableAllHooks` in its `--settings`, which also stops the statusline) and never touches their memory: auto-memory is
+/// off and its folder is the run's own (the CLI reads and writes its memory folder whatever `autoMemoryEnabled` says), and
+/// the person's memory folders are denied outright, so a friend cannot plant a note for the person's next run. Nothing of
+/// the person's answers or steers a friend's call; managed policy still applies. The prompt tool stays in both:
 /// the agent's questions (AskUserQuestion asks under bypass too) reach the person through it.
 pub fn transport_args_for(spec: &SessionSpec, resume: Option<&str>, fork: bool) -> Vec<String> {
     let mut a = transport_args(
@@ -78,6 +79,15 @@ pub fn transport_args_for(spec: &SessionSpec, resume: Option<&str>, fork: bool) 
             .unwrap_or_else(|| serde_json::json!({}));
         v["disableAllHooks"] = Value::Bool(true);
         v["autoMemoryEnabled"] = Value::Bool(false);
+        v["autoMemoryDirectory"] = Value::String(friend_memory_dir().to_string_lossy().into());
+        let home = rule_path(&spec.account.config_dir);
+        let mut deny = vec![];
+        for t in ["Read", "Edit"] {
+            for d in ["agent-memory", "projects/*/memory"] {
+                deny.push(format!("{t}({home}/{d}/**)"));
+            }
+        }
+        v["permissions"] = serde_json::json!({ "deny": deny });
         Some(v.to_string())
     } else {
         spec.settings.clone()
@@ -87,6 +97,48 @@ pub fn transport_args_for(spec: &SessionSpec, resume: Option<&str>, fork: bool) 
         a.push(s);
     }
     a
+}
+
+/// A fresh, empty, owner-only folder for one friend's run's auto-memory, outside the person's config home: the CLI reads
+/// and writes its memory folder whatever `autoMemoryEnabled` says, so the person's own must never be it. Its name is
+/// random, so nothing waits in it.
+fn friend_memory_dir() -> std::path::PathBuf {
+    use std::hash::{BuildHasher, Hasher};
+    let parent = std::env::temp_dir().join("nova-friend-memory");
+    let _ = std::fs::create_dir_all(&parent);
+    let mut b = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    let mut dir = parent.clone();
+    // A folder already there is never taken as the run's; past a few tries (an unwritable temp folder) the CLI gets a
+    // random name that does not exist, and writes nothing it could not create.
+    for _ in 0..4 {
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u128(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or_default(),
+        );
+        dir = parent.join(format!("{}-{:016x}", std::process::id(), h.finish()));
+        if b.create(&dir).is_ok() {
+            break;
+        }
+    }
+    dir
+}
+
+/// `p` in a permission rule's absolute form: `//` and forward slashes, a Windows drive as `/c/` (the CLI matches
+/// Windows paths in that POSIX form).
+fn rule_path(p: &std::path::Path) -> String {
+    let s = p.to_string_lossy().replace('\\', "/");
+    let s = match s.as_bytes() {
+        [d, b':', ..] if d.is_ascii_alphabetic() => {
+            format!("/{}{}", char::from(d.to_ascii_lowercase()), &s[2..])
+        }
+        _ => s,
+    };
+    format!("/{s}")
 }
 
 /// The built-in tools that run commands or change files: denied at the CLI to a run that is not a coding thread
@@ -3502,6 +3554,10 @@ more"})
                 .any(|w| w[0] == "--permission-prompt-tool" && w[1] == "stdio")
         };
         let mut spec = SessionSpec::new("claude", crate::AccountEnv::default());
+        let config = std::env::temp_dir()
+            .join("seqp-friend-home")
+            .join(".claude");
+        spec.account.config_dir = config.clone();
         spec.settings = Some(
             json!({"statusLine": {"type": "command", "command": "seqd statusline"}}).to_string(),
         );
@@ -3523,7 +3579,7 @@ more"})
             "{a:?}"
         );
         spec.codes_elsewhere = false;
-        // A friend's run: the CLI's own default mode, asking through the prompt tool, with no rules of Nova's.
+        // A friend's run: default mode, asking through the prompt tool; Nova's only rules are its memory denies.
         let sources = |a: &[String]| {
             a.iter()
                 .find_map(|x| x.strip_prefix("--setting-sources="))
@@ -3536,6 +3592,7 @@ more"})
         );
         assert!(settings(&a).get("disableAllHooks").is_none(), "{a:?}");
         assert!(settings(&a).get("autoMemoryEnabled").is_none(), "{a:?}");
+        assert!(settings(&a).get("autoMemoryDirectory").is_none(), "{a:?}");
         spec.asks = true;
         let a = transport_args_for(&spec, None, false);
         assert_eq!(mode(&a).as_deref(), Some("default"), "{a:?}");
@@ -3548,7 +3605,52 @@ more"})
         assert_eq!(v["disableAllHooks"], true, "{v}");
         assert_eq!(v["autoMemoryEnabled"], false, "{v}");
         assert_eq!(v["statusLine"]["command"], "seqd statusline", "{v}");
-        assert!(v.get("permissions").is_none(), "{v}");
+        // The CLI reads and writes its memory folder whatever autoMemoryEnabled says, so a friend's run has its own: a
+        // fresh, empty folder outside the person's config home, a new one for each run.
+        let memory =
+            std::path::PathBuf::from(v["autoMemoryDirectory"].as_str().unwrap_or_default());
+        assert!(memory.is_absolute(), "{v}");
+        assert!(!memory.starts_with(&config), "{v}");
+        assert_eq!(
+            std::fs::read_dir(&memory).map(|d| d.count()).ok(),
+            Some(0),
+            "{v}"
+        );
+        let again = settings(&transport_args_for(&spec, None, false));
+        assert_ne!(again["autoMemoryDirectory"], v["autoMemoryDirectory"]);
+        // The person's own memory folders (auto-memory and their sub-agents' agent-memory) are denied to it outright:
+        // Nova's rules only, never an allow rule or a default mode.
+        let rules: Vec<&str> = v["permissions"]["deny"]
+            .as_array()
+            .map(|r| r.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let at = rule_path(&config);
+        for tool in ["Read", "Edit"] {
+            for dir in ["agent-memory", "projects/*/memory"] {
+                let rule = format!("{tool}({at}/{dir}/**)");
+                assert!(rules.contains(&rule.as_str()), "{rule} in {v}");
+            }
+        }
+        assert_eq!(
+            v["permissions"].as_object().map(|p| p.len()),
+            Some(1),
+            "{v}"
+        );
+        let _ = std::fs::remove_dir(&memory);
+        let _ = std::fs::remove_dir(again["autoMemoryDirectory"].as_str().unwrap_or_default());
+    }
+
+    /// A path as a permission rule's absolute form: `//` and forward slashes, a Windows drive as `/c/`.
+    #[test]
+    fn a_rule_names_an_absolute_path_the_way_the_cli_matches_it() {
+        assert_eq!(
+            rule_path(std::path::Path::new("/Users/p/.claude")),
+            "//Users/p/.claude"
+        );
+        assert_eq!(
+            rule_path(std::path::Path::new(r"C:\Users\p\.claude")),
+            "//c/Users/p/.claude"
+        );
     }
 
     fn errors(evs: &[AgentEvent]) -> Vec<String> {
