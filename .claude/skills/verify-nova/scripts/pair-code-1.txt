@@ -3,7 +3,6 @@
 # through the run's shared folder, and this one lets it in when it asks. It stays up while the second one links.
 theme light
 relays $RELAY
-folder Studio
 open settings:devices
 wait devices-add
 click devices-add

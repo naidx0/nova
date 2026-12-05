@@ -2,7 +2,6 @@
 # Link, then Link again once the first one let it in, and shows the first computer as linked.
 theme light
 relays $RELAY
-folder Desk
 open settings:devices
 wait devices-add
 click devices-add
