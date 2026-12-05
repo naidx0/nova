@@ -152,7 +152,7 @@ impl Syncer {
             self.heads_old = true;
             snapshot_memory(&self.store, id);
         }
-        let (pumped, heads) = {
+        let (pumped, heads, host) = {
             let s = self.store.lock().unwrap_or_else(|e| e.into_inner());
             let pumped = eng.pump(&mut **t, &*s, &*members);
             // A copy of another computer's thread keeps that computer's key as the circle names its device.
@@ -161,8 +161,22 @@ impl Syncer {
             // circle here) shows none of the others'; linking again brings them back.
             s.drop_thread_owners(|k| KeyId::from_hex(k).is_some_and(|k| members.is_member(&k)))?;
             let old = std::mem::take(&mut self.heads_old) || pumped.applied > 0;
-            (pumped, old.then(|| s.mem_heads()).transpose()?)
+            // The host is a setting the sync carries: one chosen or moved on another computer counts here at once.
+            let host = (pumped.applied > 0).then(|| {
+                sequence_core::settings::device_host(&s).and_then(|k| KeyId::from_hex(&k))
+            });
+            (pumped, old.then(|| s.mem_heads()).transpose()?, host)
         };
+        if let Some(host) = host {
+            let moved = self.peers.with_quiet(|m| {
+                let moved = m.host != host;
+                m.set_device_host(host);
+                Ok(moved)
+            })?;
+            if moved {
+                self.events.emit("devices://changed", serde_json::json!({}));
+            }
+        }
         if let Some(h) = heads {
             self.peers.with_quiet(|m| {
                 m.set_sync_heads(h);

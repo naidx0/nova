@@ -420,9 +420,10 @@ pub fn set_login(os: &dyn Os, exe: &Path, on: bool) -> R<()> {
     os.set_at_login(on.then_some(exe))
 }
 
-/// The hold rule: Keep awake is on, and a linked computer is connected or a run is active.
-pub fn needed(on: bool, link: bool, run: bool) -> bool {
-    on && (link || run)
+/// The hold rule: Keep awake is on or this computer is the host (always on without the switch), and a linked computer
+/// is connected or a run is active.
+pub fn needed(on: bool, host: bool, link: bool, run: bool) -> bool {
+    (on || host) && (link || run)
 }
 
 /// Applies `want` to the power request, calling the OS only on a change. `held` is what the OS has.
@@ -434,15 +435,18 @@ pub fn hold(os: &dyn Os, held: &mut bool, want: bool) -> R<()> {
     Ok(())
 }
 
-/// What the watcher holds for: the Keep awake choice, a linked computer connected, a run active.
+/// What the watcher holds for: the Keep awake choice, or this computer being the host (always on without the switch),
+/// with a linked computer connected or a run active.
 fn want(live: &Live) -> bool {
-    let on = pref(&live.store);
-    let link = live.peers.get().is_some_and(|p| {
-        p.with_quiet(|m| Ok(m.device_list().devices.iter().any(|d| !d.this && d.online)))
-            .unwrap_or(false)
+    let (link, host) = live.peers.get().map_or((false, false), |p| {
+        p.with_quiet(|m| {
+            let link = m.device_list().devices.iter().any(|d| !d.this && d.online);
+            Ok((link, m.is_host()))
+        })
+        .unwrap_or((false, false))
     });
     let run = !live.runs.lock().unwrap().is_empty();
-    needed(on, link, run)
+    needed(pref(&live.store), host, link, run)
 }
 
 /// The Keep awake choice (`Api::keep_awake` reads the same store the same way).

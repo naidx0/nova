@@ -319,6 +319,32 @@ fn a_removed_computer_s_threads_leave_and_come_back_when_it_links_again() {
     );
 }
 
+/// A host chosen on one computer is the host on the other as soon as the sync brings the setting, and so is a move.
+/// Control: none before.
+#[test]
+fn a_host_chosen_on_one_computer_is_the_host_on_the_other() {
+    let net = MemNetwork::new();
+    let (a, b) = (Pc::new("host-a", mem(&net)), Pc::new("host-b", mem(&net)));
+    circle(&[&a, &b]);
+    let _ha = spawn(a.store.clone(), a.heard.clone(), a.peers.clone()).unwrap();
+    let _hb = spawn(b.store.clone(), b.heard.clone(), b.peers.clone()).unwrap();
+    let host_on = |pc: &Pc| pc.peers.with_quiet(|m| Ok(m.device_host())).unwrap();
+    assert_eq!(host_on(&b), None, "control");
+    for (on, to) in [(&a, a.key), (&b, b.key), (&a, a.key)] {
+        on.store
+            .lock()
+            .unwrap()
+            .app_settings_set(None, &serde_json::json!({ "device_host": to.to_hex() }))
+            .unwrap();
+        let other = if std::ptr::eq(on, &a) { &b } else { &a };
+        assert!(
+            wait(10, || host_on(other) == Some(to)),
+            "{:?}",
+            host_on(other)
+        );
+    }
+}
+
 #[test]
 fn a_computer_removed_from_the_circle_gets_no_more_notes() {
     let net = MemNetwork::new();

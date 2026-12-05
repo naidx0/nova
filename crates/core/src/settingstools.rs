@@ -43,6 +43,7 @@ fn key_name(key: &str) -> String {
         "source_control_extra_hosts" => "GitHub hosts".into(),
         "local_runs" => "Agents on this computer".into(),
         "devices_enabled" => "Linked computers".into(),
+        "device_host" => "Host computer".into(),
         "worktrees_from_origin" => "New worktrees start from origin".into(),
         "worktree_branch_prefix" => "Branch prefix".into(),
         "show_marks" => "Show marks".into(),

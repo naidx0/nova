@@ -111,7 +111,15 @@ fact only a Pilot said is marked unverified until you accept it. Open **Home > M
 **Link your computers** in **Settings > Devices > Add**. Choose **Link a computer**, then either paste the code or
 `sequence://join` link from the other computer, or pick **Show my code instead** and type it there. Before the link is
 made, both computers show six groups of characters. Check that they match. **Link a server** links a machine over SSH.
-A linked computer can run Pilots and work, and its row shows whether it is connected.
+A linked computer can run Pilots and work, and its row shows whether it is connected. Both computers of a link get a
+Pilot for the other, whichever one showed the code.
+
+**Remove** on a computer ends its link. Its threads leave your other computers, and theirs leave it, until you link it
+again. SSH links are left alone.
+
+**Host for new links and shares**, in a computer's detail, makes it your host: new links, friend codes, guest links and
+workspace shares are made there, and your other computers say so. Pick one that stays on: the host keeps itself awake
+while it is needed. Turn the switch on for another computer to move the host.
 
 Signing in to the same GitHub account (**Settings > Profile > GitHub**) links your computers too, with nothing to type.
 Each of your other computers then says once that the new one joined, with **Remove**. A computer you removed does not

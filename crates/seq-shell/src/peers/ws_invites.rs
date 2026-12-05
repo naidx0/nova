@@ -386,6 +386,7 @@ impl Machine {
     /// Share a workspace: a new workspace team with this machine as its owner and host.
     /// Its members are machine keys, so each one's id in the team is its key.
     pub fn ws_share(&mut self, name: &str, now: i64) -> R<String> {
+        self.host_refusal()?;
         let consent = self.consent.clone().ok_or("consent_needed")?;
         let id = seq_peer::ws_invite::new_workspace_team_id()?;
         let (me, my_name) = (self.key().to_hex(), self.me.name.clone());
@@ -401,6 +402,7 @@ impl Machine {
     /// Invite a friend's machine into a workspace team this machine hosts. Stored before it is sent; "delivered" only
     /// once that machine says it stored it.
     pub fn ws_invite(&mut self, team_id: &str, friend: &str, role: TeamRole, now: i64) -> R<Value> {
+        self.host_refusal()?;
         let to = KeyId::from_hex(friend).ok_or("not a machine key")?;
         if self.ws.unread {
             return Err(UNREAD.into());

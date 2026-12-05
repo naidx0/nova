@@ -309,21 +309,29 @@ fn keep_awake_without_its_program_is_one_plain_line_and_holds_nothing() {
 
 #[test]
 fn awake_is_held_only_while_a_link_is_connected_or_a_run_is_active() {
-    for (on, link, run, want) in [
-        (false, true, true, false),
-        (true, true, false, true),
-        (true, false, true, true),
-        (true, false, false, false),
+    for (on, host, link, run, want) in [
+        (false, false, true, true, false),
+        (true, false, true, false, true),
+        (true, false, false, true, true),
+        (true, false, false, false, false),
+        // The host holds it with the switch off, on the same rule.
+        (false, true, true, false, true),
+        (false, true, false, true, true),
+        (false, true, false, false, false),
     ] {
-        assert_eq!(needed(on, link, run), want, "on={on} link={link} run={run}");
+        assert_eq!(
+            needed(on, host, link, run),
+            want,
+            "on={on} host={host} link={link} run={run}"
+        );
     }
     let os = Fake::default();
     let mut held = false;
-    hold(&os, &mut held, needed(true, true, false)).unwrap();
+    hold(&os, &mut held, needed(true, false, true, false)).unwrap();
     assert!(held);
-    hold(&os, &mut held, needed(true, true, true)).unwrap();
-    hold(&os, &mut held, needed(true, false, false)).unwrap();
-    hold(&os, &mut held, needed(false, true, true)).unwrap();
+    hold(&os, &mut held, needed(true, false, true, true)).unwrap();
+    hold(&os, &mut held, needed(true, false, false, false)).unwrap();
+    hold(&os, &mut held, needed(false, false, true, true)).unwrap();
     assert_eq!(
         *os.awake.lock().unwrap(),
         vec![true, false],

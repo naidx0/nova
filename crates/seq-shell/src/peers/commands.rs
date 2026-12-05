@@ -200,11 +200,17 @@ pub fn spawn_pump(live: Arc<crate::live::Live>, peers: Peers) {
             Ok(())
         });
     }
-    // A link made before both sides got a Pilot (the side that said yes had none) gets its Pilot now.
+    // A link made before both sides got a Pilot (the side that said yes had none) gets its Pilot now, and the
+    // machine takes the host the settings name.
     if let Ok(links) = peers.with_quiet(|m| Ok(m.social.devices().to_vec())) {
-        if let Ok(s) = live.store.lock() {
+        let host = live.store.lock().ok().and_then(|s| {
             device_pilots(&s, &links);
-        }
+            sequence_core::settings::device_host(&s).and_then(|k| KeyId::from_hex(&k))
+        });
+        let _ = peers.with_quiet(|m| {
+            m.set_device_host(host);
+            Ok(())
+        });
     }
     if let Ok(Some(network_wake)) = peers.with_quiet(|m| Ok(m.transport_wake())) {
         let app_wake = peers.wake.clone();
@@ -1454,6 +1460,7 @@ pub fn create_invite(
     uses: Option<u8>,
 ) -> R<Value> {
     p.with(|m| {
+        m.host_refusal()?;
         if let Some(chat) = into
             .as_ref()
             .filter(|v| v["into"] == "chat")
@@ -1821,6 +1828,7 @@ pub fn peer_devices(p: P<'_>) -> R<Value> {
 /// A device code on this (always-on) computer: 10 minutes, always waits for this person's yes.
 pub fn peer_device_code(p: P<'_>, name: Option<String>) -> R<Value> {
     p.with(|m| {
+        m.host_refusal()?;
         m.create_invite(
             "invitation",
             Some(json!({ "into": "device", "name": name })),

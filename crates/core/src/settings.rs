@@ -8,7 +8,7 @@ use serde::Serialize;
 use serde_json::{json, Map, Value};
 
 /// Every key with what it takes; a value outside it is refused (fail closed) and nothing is written.
-pub const KEYS: [(&str, &str); 24] = [
+pub const KEYS: [(&str, &str); 25] = [
     ("theme", "light, dark or system"),
     ("accent", "blue, green, purple, orange or black"),
     ("text_size", "small, default or large"),
@@ -57,6 +57,10 @@ pub const KEYS: [(&str, &str); 24] = [
         "an object of a linked computer's key (64 hex characters) to true or false; a computer with no entry is on",
     ),
     (
+        "device_host",
+        "the key (64 hex characters) of the one computer new links and shares are made on, or null for none",
+    ),
+    (
         "confirm_thread_delete",
         "true or false: ask before a thread is deleted",
     ),
@@ -92,7 +96,7 @@ fn defaults() -> Value {
         "sandbox": "local", "permission": "full_autonomy", "daily_spend_limit": null, "tools_enabled": {},
         "source_control_hosts": {}, "commit_writing": "off", "writing_instructions": null,
         "source_control_extra_hosts": [], "local_runs": true, "devices_enabled": {},
-        "confirm_thread_delete": true, "confirm_thread_archive": false,
+        "device_host": null, "confirm_thread_delete": true, "confirm_thread_archive": false,
         "worktrees_from_origin": false,
         "worktree_branch_prefix": crate::worktree::BRANCH_PREFIX })
 }
@@ -160,11 +164,10 @@ fn valid(key: &str, v: &Value) -> bool {
         },
         "permission" => one_of(&crate::pilots::PERMISSIONS),
         "daily_spend_limit" => v.as_f64().is_some_and(|n| n > 0.0 && n <= 1_000_000.0),
-        "devices_enabled" => v.as_object().is_some_and(|m| {
-            m.iter().all(|(k, on)| {
-                k.len() == 64 && k.chars().all(|c| c.is_ascii_hexdigit()) && on.is_boolean()
-            })
-        }),
+        "device_host" => v.as_str().is_some_and(hex_key),
+        "devices_enabled" => v
+            .as_object()
+            .is_some_and(|m| m.iter().all(|(k, on)| hex_key(k) && on.is_boolean())),
         "tools_enabled" | "source_control_hosts" => v
             .as_object()
             .is_some_and(|m| m.iter().all(|(t, on)| slug(t) && on.is_boolean())),
@@ -238,6 +241,21 @@ pub fn device_off(store: &Store, key: &str) -> bool {
         .unwrap_or_default()
         .iter()
         .any(|(k, on)| k.eq_ignore_ascii_case(key) && on == &Value::Bool(false))
+}
+
+/// A computer's key as settings keep it: 64 hex characters.
+fn hex_key(k: &str) -> bool {
+    k.len() == 64 && k.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// The computer new links and shares are made on (Settings, Devices, "Make host"): Main's `device_host`, lowercase.
+/// It travels with the device sync, so every computer of the person reads the same one; none when unset or unreadable.
+pub fn device_host(store: &Store) -> Option<String> {
+    store.app_settings(None).ok().and_then(|a| {
+        a.values["device_host"]
+            .as_str()
+            .map(str::to_ascii_lowercase)
+    })
 }
 
 /// What an ask to a linked computer that is switched off gets.
@@ -539,6 +557,46 @@ mod tests {
         }
         assert_eq!(a.source["theme"], "main");
         assert_eq!(a.source["tools_enabled"], json!({}));
+    }
+
+    /// The host is one computer's key, every computer of the person reads the same one (the device sync carries it),
+    /// choosing another moves it there too, and anything but a key is refused. Control: none before it is chosen.
+    #[test]
+    fn the_host_is_one_key_every_computer_reads() {
+        let (pc, mac) = (Store::memory_db().unwrap(), Store::memory_db().unwrap());
+        let sync = |from: &Store, to: &Store| {
+            let device = from.mem_device().unwrap();
+            let after = to.mem_vector().unwrap().get(&device).copied().unwrap_or(0);
+            to.mem_apply(&from.mem_ops_since(&device, after).unwrap())
+                .unwrap();
+        };
+        assert_eq!(device_host(&mac), None, "control");
+        let (a, b) = ("AB".repeat(32), "cd".repeat(32));
+        pc.app_settings_set(None, &json!({ "device_host": a }))
+            .unwrap();
+        sync(&pc, &mac);
+        assert_eq!(
+            device_host(&mac),
+            Some("ab".repeat(32)),
+            "the other computer reads it"
+        );
+        mac.app_settings_set(None, &json!({ "device_host": b }))
+            .unwrap();
+        sync(&mac, &pc);
+        assert_eq!(
+            device_host(&pc),
+            Some(b.clone()),
+            "moved from the other computer"
+        );
+        for bad in [json!("studio"), json!("ab".repeat(31)), json!(7)] {
+            assert!(pc
+                .app_settings_set(None, &json!({ "device_host": bad }))
+                .is_err());
+        }
+        assert_eq!(device_host(&pc), Some(b));
+        pc.app_settings_set(None, &json!({ "device_host": null }))
+            .unwrap();
+        assert_eq!(device_host(&pc), None, "null: no host");
     }
 
     #[test]

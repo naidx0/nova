@@ -1089,7 +1089,14 @@ impl Linker {
             if asking {
                 continue;
             }
-            let hosts = asks_again || (mine.linked, &e.key) > (e.linked, &mine.key);
+            // With a host, a computer new to the circle links on the host: the host leaves it the code and no other
+            // computer does. Two that are in the circle already link by the rule.
+            let hosts = asks_again
+                || match m.device_host() {
+                    Some(h) if h == me => true,
+                    Some(h) if h == key || !m.social.device_keys().contains(&key) => false,
+                    _ => (mine.linked, &e.key) > (e.linked, &mine.key),
+                };
             let left = (board.invites.iter()).any(|i| {
                 i.from == me_hex
                     && i.to == e.key
@@ -2256,6 +2263,53 @@ mod tests {
 
     /// A device code read from the account's list by a computer the account does not list (a leaked gist address)
     /// asks, and the ask waits for its person's yes: the account's list is what says yes on its own.
+    /// With a host chosen, a computer new to the account joins on the host: its first link is with the host, not with
+    /// the other computer, which would leave it a code by the rule (it hosts the first link). Once in the circle it
+    /// links with the others by the rule. Control: the
+    /// first two link by the rule, with no host yet.
+    #[test]
+    fn a_new_computer_links_on_the_host() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_a", "octo"), ("tok_b", "octo"), ("tok_c", "octo")]);
+        let mut w = World::new(
+            &net,
+            &[
+                ("Home PC", Some("tok_a")),
+                ("Rae's laptop", Some("tok_b")),
+                ("Desk", Some("tok_c")),
+            ],
+        );
+        for _ in 0..40 {
+            w.round(&gh, &[2]);
+        }
+        assert!(
+            w.linked(0, 1) && w.linked(1, 0),
+            "control: the first two link"
+        );
+        // The host is the one that did not host their link: the other one has the link it hosts and would leave the
+        // new computer a code by the rule.
+        let k1 = w.m[1].key();
+        let zero_hosts = (w.m[0].social.devices().iter()).any(|d| d.key == k1 && d.host);
+        let host = if zero_hosts { 1 } else { 0 };
+        let hk = w.m[host].key();
+        for m in &mut w.m[..2] {
+            m.set_device_host(Some(hk));
+        }
+        let mut first = vec![];
+        for _ in 0..40 {
+            w.round(&gh, &[]);
+            first = (w.m[2].social.devices().iter()).map(|d| d.key).collect();
+            if !first.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(
+            first,
+            vec![hk],
+            "the new computer's first link is not with the host"
+        );
+    }
+
     #[test]
     fn a_key_the_account_does_not_list_still_waits_for_a_yes() {
         let net = MemNetwork::new();

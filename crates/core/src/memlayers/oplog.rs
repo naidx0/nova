@@ -1214,7 +1214,7 @@ pub(crate) const SYNCED: [(&str, &[&str]); 3] = [
 ];
 
 /// Every `settings.main` key the log carries.
-const SYNCED_MAIN: [&str; 15] = [
+const SYNCED_MAIN: [&str; 16] = [
     "theme",
     "accent",
     "text_size",
@@ -1230,6 +1230,7 @@ const SYNCED_MAIN: [&str; 15] = [
     "tools_enabled",
     "confirm_thread_delete",
     "confirm_thread_archive",
+    "device_host",
 ];
 /// `settings.main` keys that name this machine: stripped from a patch before it is logged, and a remote operation
 /// can never touch them (not in `SYNCED_MAIN`, not writable by any op).
