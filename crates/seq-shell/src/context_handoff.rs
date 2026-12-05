@@ -92,12 +92,20 @@ impl crate::Api {
             return Ok(Preview::Same);
         };
         let seat = seat_of(lv, &self.store, thread_id, agent);
+        let s = self.store.lock().unwrap();
+        // A send with no model runs the thread's default-model order (`start_turn`), so the preview names that model.
+        let top = (s.thread(thread_id).ok().flatten()).is_some_and(|t| t.parent_id.is_none());
+        let order = match model {
+            None if top => sequence_core::groupchat::thread_default(&s, thread_id, agent),
+            _ => None,
+        };
         let side = Side {
             agent: agent.to_string(),
-            model: model.unwrap_or_default().to_string(),
-            effort: effort.map(str::to_string),
+            model: (model.map(str::to_string))
+                .or(order.as_ref().map(|m| m.model.clone()))
+                .unwrap_or_default(),
+            effort: effort.map(str::to_string).or(order.and_then(|m| m.effort)),
         };
-        let s = self.store.lock().unwrap();
         Ok(
             match next(&s, thread_id, &seat, &side).map_err(|e| e.to_string())? {
                 Next::Same => Preview::Same,

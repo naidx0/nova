@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 
 const KEY: &str = "sk-ant-api03-Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7";
 
-fn scratch(tag: &str) -> PathBuf {
+pub(crate) fn scratch(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     // Claude's home exists before its first run, as it does once the CLI is set up: a session's fingerprint names it.
@@ -67,7 +67,7 @@ fn clis(dir: &Path) -> Vec<DetectedCli> {
 }
 
 /// One app run on `dir`'s data folder; a second call after the first pair dropped is a restart.
-fn boot(dir: &Path) -> (Arc<Live>, Arc<seq_shell::Api>) {
+pub(crate) fn boot(dir: &Path) -> (Arc<Live>, Arc<seq_shell::Api>) {
     boot_without(dir, &[])
 }
 
@@ -108,14 +108,14 @@ fn boot_without(dir: &Path, missing: &[&str]) -> (Arc<Live>, Arc<seq_shell::Api>
     (live, api)
 }
 
-fn project(dir: &Path) -> String {
+pub(crate) fn project(dir: &Path) -> String {
     std::fs::canonicalize(dir.join("project"))
         .unwrap()
         .to_string_lossy()
         .into_owned()
 }
 
-fn thread(api: &seq_shell::Api, dir: &Path) -> i64 {
+pub(crate) fn thread(api: &seq_shell::Api, dir: &Path) -> i64 {
     api.store
         .lock()
         .unwrap()
@@ -123,7 +123,7 @@ fn thread(api: &seq_shell::Api, dir: &Path) -> i64 {
         .unwrap()
 }
 
-async fn wait_for(what: &str, mut want: impl FnMut() -> bool) {
+pub(crate) async fn wait_for(what: &str, mut want: impl FnMut() -> bool) {
     for _ in 0..600 {
         if want() {
             return;
@@ -134,7 +134,7 @@ async fn wait_for(what: &str, mut want: impl FnMut() -> bool) {
 }
 
 /// One send from the composer with `agent` and `model` picked, then its turn to the end.
-async fn send(
+pub(crate) async fn send(
     api: &seq_shell::Api,
     dir: &Path,
     t: i64,
@@ -178,7 +178,7 @@ fn prompts(dir: &Path, kind: &str) -> Vec<String> {
         .collect()
 }
 
-fn spawns(dir: &Path, kind: &str) -> Vec<Value> {
+pub(crate) fn spawns(dir: &Path, kind: &str) -> Vec<Value> {
     std::fs::read_to_string(dir.join(format!("{kind}-spawns.jsonl")))
         .unwrap_or_default()
         .lines()
@@ -802,6 +802,14 @@ async fn the_preview_says_what_the_next_send_does_and_writes_nothing() {
     .await
     .unwrap();
     let (rows_before, ledger_before) = (rows(&api, t).len(), ledger(&api, t));
+    // Contract change (one default-model order): a send to Gemini with no model runs Gemini's first listed model, the one
+    // its label names, so the preview and the handoff it records name that model; they named none before.
+    let gemini = sequence_core::providers::registry()
+        .provider("gemini")
+        .unwrap()
+        .models[0]
+        .id
+        .clone();
     assert_eq!(
         api.handoff_preview(t, "claude", Some("opus"), None)
             .unwrap(),
@@ -819,7 +827,7 @@ async fn the_preview_says_what_the_next_send_does_and_writes_nothing() {
         api.handoff_preview(t, "gemini", None, None).unwrap(),
         Preview::Handoff {
             from: vec![side("claude", "opus")],
-            to: side("gemini", ""),
+            to: side("gemini", &gemini),
         }
     );
     assert_eq!(rows(&api, t).len(), rows_before, "asking wrote no row");
@@ -831,7 +839,7 @@ async fn the_preview_says_what_the_next_send_does_and_writes_nothing() {
     assert_eq!(handed.len(), 1, "{handed:?}");
     assert_eq!(
         (handed[0].from.clone(), handed[0].to.clone()),
-        (vec![side("claude", "opus")], side("gemini", ""))
+        (vec![side("claude", "opus")], side("gemini", &gemini))
     );
     assert_eq!(
         api.handoff_preview(t, "gemini", None, None).unwrap(),

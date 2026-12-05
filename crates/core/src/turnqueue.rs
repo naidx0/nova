@@ -374,8 +374,9 @@ impl Store {
         self.put_turn_next(&n)
     }
 
-    /// Clear the thread's model pick (the person chose "Agent default"): the next turns run on `provider` with no model
-    /// argument, so the agent's own default applies. The row keeps the agent, which marks the choice as deliberate.
+    /// Clear the thread's model pick (the person chose "Agent default"): the next turns run on `provider`'s first listed
+    /// model (`groupchat::default_model`), never Settings' default. The row keeps the agent, which marks the choice as
+    /// deliberate.
     pub fn turn_clear_model(&self, thread_id: i64, provider: &str) -> Result<TurnNext, ApiError> {
         let mut n = self.turn_next_get(thread_id)?;
         n.agent = Some(provider.trim().to_lowercase());
