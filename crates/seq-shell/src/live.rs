@@ -7415,9 +7415,13 @@ impl Harness for AppHarness {
                     .map(str::trim)
                     .filter(|n| !n.is_empty())
                     .map(|n| match base.as_ref().or(root.as_ref()) {
-                        Some(b) => b.join(n).to_string_lossy().into_owned(),
-                        None => n.to_string(),
+                        Some(b) => b.join(n),
+                        None => PathBuf::from(n),
                     })
+                    // Resolved once, here: the folder checked, shown on the card and worked in is one path, whatever
+                    // a link along the way points to later. One that does not resolve is refused below.
+                    .map(|p| std::fs::canonicalize(&p).map_or(p, |real| plain_path(&real)))
+                    .map(|p| p.to_string_lossy().into_owned())
             }
             (false, true) => {
                 pick(|| {
@@ -8786,6 +8790,15 @@ fn friend_may_work_in(root: Option<&Path>, works_in: Option<&Path>) -> bool {
             .zip(real(at))
             .is_some_and(|(root, at)| at.starts_with(root)),
         _ => false,
+    }
+}
+
+/// `p` without the verbatim prefix `canonicalize` adds on Windows, so a stored folder reads as the person knows it.
+fn plain_path(p: &Path) -> PathBuf {
+    let s = p.to_string_lossy();
+    match s.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with(r"UNC\") => PathBuf::from(rest),
+        _ => p.to_path_buf(),
     }
 }
 

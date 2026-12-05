@@ -538,7 +538,9 @@ async fn a_friends_hand_off_stays_in_its_chats_folder_and_its_card_names_the_fol
     assert_eq!(thread_count(&live), before);
 
     // Its chat's own folder and one inside it: the card names the folder.
-    for (named, shown) in [(None, &work), (Some("site"), &inside)] {
+    // A named folder is shown as it resolved (a link along the way followed), the folder the side thread works in.
+    let resolved = super::plain_path(&std::fs::canonicalize(&inside).unwrap());
+    for (named, shown) in [(None, &work), (Some("site"), &resolved)] {
         let (h, g) = (AppHarness(live.clone()), friend.clone());
         let task = DelegateArgs {
             title: Some("Tree".into()),
