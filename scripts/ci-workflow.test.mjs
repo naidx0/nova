@@ -464,6 +464,12 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.equal(job("changes").steps.find((s) => /actions\/checkout@/.test(s.uses ?? "")).with["fetch-depth"], 2, "the merge commit and its parents");
   const verdict = job("checks").steps.find((s) => s.run);
   assert.equal(verdict.run.trim(), "node scripts/ci-changes.mjs verdict");
+  // The verdict's sparse checkout holds ci-changes.mjs and every script it imports, read from its source: a missing one
+  // fails the import and turns `checks` red on every pull request.
+  const imports = [...fs.readFileSync(path.join(ROOT, "scripts/ci-changes.mjs"), "utf8").matchAll(/^import .* from "\.\/([\w.-]+)";$/gm)].map((m) => `scripts/${m[1]}`);
+  assert.ok(imports.length > 0, "control: ci-changes.mjs's own imports are read");
+  const sparse = String(job("checks").steps.find((s) => /actions\/checkout@/.test(s.uses ?? "")).with["sparse-checkout"]).split(/\s+/).filter(Boolean);
+  for (const f of ["scripts/ci-changes.mjs", ...imports]) assert.ok(sparse.includes(f), `the checks job checks out ${f}`);
   assert.equal(verdict.env.NEEDS, "${{ toJSON(needs) }}");
   const requiredAnswer = Object.fromEntries(Object.entries(answer).filter(([j]) => required.includes(j)));
   assert.deepEqual(Object.fromEntries(verdict.env.SKIPPABLE.split(" ").map((s) => s.split(":"))), requiredAnswer, "the verdict may take a skip for exactly these jobs, each on its own answer");

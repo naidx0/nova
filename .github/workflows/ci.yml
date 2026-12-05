@@ -575,7 +575,9 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          sparse-checkout: scripts/ci-changes.mjs
+          sparse-checkout: |
+            scripts/ci-changes.mjs
+            scripts/touched.mjs
           sparse-checkout-cone-mode: false
       - name: Every job passed
         env:
