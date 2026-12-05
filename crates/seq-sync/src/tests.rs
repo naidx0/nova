@@ -10,6 +10,9 @@ struct World {
     queues: HashMap<KeyId, VecDeque<Received>>,
     links: HashSet<(KeyId, KeyId)>,
     sent: Vec<(KeyId, KeyId, Vec<u8>)>,
+    /// A slow link: each frame arrives this long after it was sent, in order, and none is lost.
+    delay: std::time::Duration,
+    held: VecDeque<(std::time::Instant, KeyId, Received)>,
 }
 
 #[derive(Clone, Default)]
@@ -64,7 +67,8 @@ impl Wire {
     }
 
     fn quiet(&self) -> bool {
-        self.w().queues.values().all(|q| q.is_empty())
+        let w = self.w();
+        w.held.is_empty() && w.queues.values().all(|q| q.is_empty())
     }
 
     /// Every frame sent so far, decoded.
@@ -113,14 +117,27 @@ impl Transport for End {
             return Err(TransportError::Offline);
         }
         w.sent.push((self.k, *to, bytes.clone()));
-        w.queues.entry(*to).or_default().push_back(Received::Frame {
+        let f = Received::Frame {
             from: self.k,
             bytes,
-        });
+        };
+        if w.delay.is_zero() {
+            w.queues.entry(*to).or_default().push_back(f);
+        } else {
+            let due = std::time::Instant::now() + w.delay;
+            w.held.push_back((due, *to, f));
+        }
         Ok(())
     }
     fn try_recv(&mut self) -> Option<Received> {
-        self.w.w().queues.get_mut(&self.k)?.pop_front()
+        let mut w = self.w.w();
+        let now = std::time::Instant::now();
+        while w.held.front().is_some_and(|(due, ..)| *due <= now) {
+            if let Some((_, to, f)) = w.held.pop_front() {
+                w.queues.entry(to).or_default().push_back(f);
+            }
+        }
+        w.queues.get_mut(&self.k)?.pop_front()
     }
     fn status(&self) -> LinkStatus {
         LinkStatus::Online
@@ -672,6 +689,112 @@ fn a_lost_hello_is_asked_for_again_and_the_notes_arrive() {
     std::thread::sleep(std::time::Duration::from_millis(60));
     settle(&w, &mut d);
     assert_eq!(asks(&w), asked, "both rounds are open: nothing more to ask");
+}
+
+/// A batch or its receipt lost while the connection stays up left the round waiting on it for good: the sender's window
+/// never moved and nothing asked again, so the notes never arrived and the sync never settled. A round with something in
+/// flight and no receipt for `ask_ms` is asked again, and the notes arrive once, with nothing applied twice.
+#[test]
+fn a_lost_batch_or_receipt_is_asked_for_again_and_the_notes_arrive() {
+    for lost_receipt in [false, true] {
+        let w = Wire::default();
+        let cfg = Config {
+            ask_ms: 30,
+            ..small()
+        };
+        let mut d = devs(&w, 2, cfg);
+        notes(&mut d[0], 3, "laptop");
+        let (laptop, studio) = (d[0].key(), d[1].key());
+        w.link(laptop, studio);
+        let batch = |w: &Wire| {
+            w.frames()
+                .iter()
+                .any(|(a, _, f)| *a == laptop && matches!(f, Frame::Ops { .. }))
+        };
+        for _ in 0..50 {
+            d[0].pump();
+            if batch(&w) {
+                break;
+            }
+            d[1].pump();
+        }
+        assert!(batch(&w), "control: the batch went");
+        if lost_receipt {
+            d[1].pump();
+            w.lose(studio, laptop);
+            assert_eq!(d[1].texts().len(), 3, "control: the batch arrived");
+        } else {
+            w.lose(laptop, studio);
+        }
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !(d[1].texts().len() == 3 && d.iter().all(|x| x.eng.settled()))
+            && std::time::Instant::now() < until
+        {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            d[0].pump();
+            d[1].pump();
+        }
+        let s = d[1].eng.stats();
+        assert_eq!(d[1].texts().len(), 3, "lost receipt {lost_receipt}: {s:?}");
+        assert!(
+            d.iter().all(|x| x.eng.settled()),
+            "lost receipt {lost_receipt}: {:?} / {s:?}",
+            d[0].eng.stats()
+        );
+        assert_eq!(
+            (s.ops_in, s.ops_dup, s.ops_applied),
+            (3, 0, 3),
+            "each arrived once: {s:?}"
+        );
+        let asks = w
+            .frames()
+            .iter()
+            .filter(|(a, _, f)| *a == laptop && matches!(f, Frame::Hello { again: true, .. }))
+            .count();
+        assert_eq!(asks, 1, "lost receipt {lost_receipt}: asked once");
+    }
+}
+
+/// A slow link that loses nothing: every frame arrives, in order, a round trip later than the ask's time. A receipt slower
+/// than `ask_ms` is asked about once; each ask doubles the wait for the next, so the transfer finishes instead of asking
+/// again behind its own batches for good, and what an ask made stale is at most a window.
+#[test]
+fn a_slow_link_that_loses_nothing_is_asked_about_once_and_finishes() {
+    let w = Wire::default();
+    let cfg = Config {
+        ask_ms: 30,
+        ..small()
+    };
+    w.w().delay = std::time::Duration::from_millis(25);
+    let mut d = devs(&w, 2, cfg);
+    notes(&mut d[0], 20, "laptop");
+    let (laptop, studio) = (d[0].key(), d[1].key());
+    w.link(laptop, studio);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !(d[1].texts().len() == 20 && w.quiet() && d.iter().all(|x| x.eng.settled()))
+        && std::time::Instant::now() < until
+    {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        d[0].pump();
+        d[1].pump();
+    }
+    let (a, b) = (d[0].eng.stats(), d[1].eng.stats());
+    assert_eq!(d[1].texts().len(), 20, "laptop {a:?} studio {b:?}");
+    assert!(
+        d.iter().all(|x| x.eng.settled()),
+        "laptop {a:?} studio {b:?}"
+    );
+    let asks = w
+        .frames()
+        .iter()
+        .filter(|(f, _, x)| *f == laptop && matches!(x, Frame::Hello { again: true, .. }))
+        .count();
+    assert!(asks <= 1, "{asks} asks: laptop {a:?} studio {b:?}");
+    assert!(
+        a.stale <= cfg.window as u64 && b.stale <= cfg.window as u64,
+        "laptop {a:?} studio {b:?}"
+    );
+    assert_eq!(b.ops_dup, 0, "{b:?}");
 }
 
 fn round_of(w: &Wire, from: KeyId, to: KeyId) -> u64 {
