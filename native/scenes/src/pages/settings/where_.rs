@@ -3334,7 +3334,8 @@ mod devices_tests {
         let toasts = |cx: &mut VisualTestContext| cx.update(|_, cx| overlays::layer(cx).read(cx).toast_texts());
         click(cx, ADD);
         placed(cx);
-        cx.update(|_, cx| pairing(cx).field.clone().expect("the code field").update(cx, |f, cx| f.set_text("not-a-code".to_string(), cx)));
+        // A well-formed invitation code nobody made: only its preview, which needs the node, can tell it is not real.
+        cx.update(|_, cx| pairing(cx).field.clone().expect("the code field").update(cx, |f, cx| f.set_text("8000-EJRE-TAB5-M708".to_string(), cx)));
         click(cx, "pair-code-connect");
         assert_eq!(starts.load(Ordering::SeqCst), 1, "Connect's press starts peer chats");
         assert!(toasts(cx).iter().all(|t| !t.contains("notice")), "{:?}", toasts(cx));
