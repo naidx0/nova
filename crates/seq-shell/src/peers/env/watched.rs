@@ -36,9 +36,9 @@ pub(super) struct Watched {
 
 impl Watched {
     /// Its probe, its ask's answer and its next ask, as they stand at `at`: one further ahead than it can be (the clock
-    /// was set back) is due now.
+    /// was set back) waits only as long as it can from now.
     fn timers(&self, at: i64) -> [Option<i64>; 3] {
-        let due = |t: Option<i64>, most: i64| t.map(|t| if t > at + most { at } else { t });
+        let due = |t: Option<i64>, most: i64| t.map(|t| t.min(at + most));
         [
             due(self.probe, PROBE_MS),
             due(self.ping, PING_MS),
