@@ -678,7 +678,7 @@ mod tests {
         assert_eq!(accounts_stamp(&data), at_rest, "after it closed");
     }
 
-    /// Review of #292: a WAL reused at the same length within one mtime tick is a real change the (length, mtime) stamp
+    /// A WAL reused at the same length within one mtime tick is a real change the (length, mtime) stamp
     /// dropped. The stamp reads the content too.
     #[test]
     fn a_same_length_same_mtime_rewrite_changes_the_stamp() {
@@ -695,7 +695,7 @@ mod tests {
         assert_ne!(accounts_stamp(&dir), before, "new content at the same length and mtime");
     }
 
-    /// Review of #292: an active Antigravity session writes its WAL many times a second, and each write read every store
+    /// An active Antigravity session writes its WAL many times a second, and each write read every store
     /// again. Store events in one short window are one read.
     #[test]
     fn a_burst_of_store_writes_is_read_once() {
@@ -733,7 +733,7 @@ mod tests {
         })
     }
 
-    /// Review of #292: when the folder watcher cannot start (or stops working) nothing refreshed and nothing said so.
+    /// When the folder watcher cannot start (or stops working) nothing refreshed and nothing said so.
     /// A slow poll takes over then, and only then: an account seqd (or the app's own adoption) adds is still heard.
     #[test]
     fn account_changes_are_heard_when_the_folder_watcher_fails_or_dies() {
@@ -766,7 +766,7 @@ mod tests {
         assert!(heard_within_an_hour(&clock, &rx), "a watcher that died: later changes are heard");
     }
 
-    /// Review of #292: the watched folders were fixed at launch, so an Antigravity folder made later (the CLI's first
+    /// The watched folders were fixed at launch, so an Antigravity folder made later (the CLI's first
     /// run) was never read. Its nearest existing parent is watched, and the folder is read once it appears.
     #[test]
     fn an_antigravity_folder_made_after_launch_is_read() {
