@@ -60,11 +60,19 @@ test("the kinds are the four Nova runs and the two with the tools switched on, e
     ["lead", "child_max_depth", "teammate", "seqd_brief", "lead_tools_on", "child_tools_on"],
   );
   assert.equal(new Set(KINDS.map((k) => k.run)).size, KINDS.length);
-  // Lean by default: only the kinds switched on carry a browser and a screen; only a teammate's run is a teammate's.
-  assert.deepEqual(KINDS.filter((k) => k.caps.browser || k.caps.computer).map((k) => k.kind), ["lead_tools_on", "child_tools_on"]);
+  // Real app defaults: browser is ON by default (crates/seq-shell/src/browser/mod.rs), computer is OFF by default;
+  // seqd_brief has neither; only *_tools_on has computer enabled; only a teammate's run is a teammate's.
+  assert.deepEqual(KINDS.filter((k) => k.caps.browser).map((k) => k.kind), ["lead", "child_max_depth", "teammate", "lead_tools_on", "child_tools_on"]);
+  assert.deepEqual(KINDS.filter((k) => k.caps.computer).map((k) => k.kind), ["lead_tools_on", "child_tools_on"]);
   assert.deepEqual(KINDS.filter((k) => k.caps.teammate).map((k) => k.kind), ["teammate"]);
   // A switched-on kind reads the preamble of the run it is (the switch changes no preamble); the others their own.
   assert.deepEqual(KINDS.map((k) => k.preamble ?? k.kind), ["lead", "child_max_depth", "teammate", "seqd_brief", "lead", "child_max_depth"]);
+});
+
+test("harness-bytes builds seqd via cargo without referencing deleted sidecar.mjs", () => {
+  const src = readFileSync(new URL("./harness-bytes.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /sidecar\.mjs/);
+  assert.match(src, /cargo.*build.*sequence-daemon|["']build["'],\s*["']-p["'],\s*["']sequence-daemon["']/);
 });
 
 test("listServer reports exactly what the server sent", async () => {

@@ -1033,11 +1033,33 @@ pub fn teammate_memory_phrase(args: &Value) -> (String, String) {
 }
 
 /// What a call to an MCP tool reads as in the chat when the agent names only the server and the tool (Codex
-/// `mcpToolCall`, ACP tool calls): the harness's `artifact` and `show` are "Published artifact <title>" and
+/// `mcpToolCall`, ACP tool calls): a deferred `use_tool` reads as the call it stands for and `find_tools` as the
+/// search it is, the harness's `artifact` and `show` are "Published artifact <title>" and
 /// "Showed <widget kind>", the other harness tools keep their phrases, anything else is "Used <tool> in <server>".
 pub fn mcp_call_phrase(server: &str, tool: &str, args: &Value) -> (String, String) {
     if let Some(said) = crate::connectors::web_search_phrase(server, tool, args) {
         return said;
+    }
+    // A use_tool call is the call it names (toolsearch): it reads as that call, so a deferred browser step reads
+    // exactly like a direct one.
+    if tool == crate::toolsearch::USE {
+        let inner = args.get("arguments").cloned().unwrap_or_default();
+        return mcp_call_phrase(
+            server,
+            args.get("name").and_then(Value::as_str).unwrap_or_default(),
+            &inner,
+        );
+    }
+    if tool == crate::toolsearch::FIND {
+        return (
+            "Searched for a tool".into(),
+            args.get("query")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .chars()
+                .take(80)
+                .collect(),
+        );
     }
     let g = |k: &str| {
         args.get(k)
