@@ -1177,13 +1177,19 @@ impl ThreadView {
 
     /// Replaces the items (scene staging) and resets the list.
     pub fn set_items(&mut self, items: Vec<Item>) {
+        self.swap_items(items);
+        self.list.reset(self.model.items.len());
+    }
+
+    /// Replaces the items, leaving the list to its caller: how many leading rows are the same as before.
+    pub(super) fn swap_items(&mut self, mut items: Vec<Item>) -> usize {
+        items::settle_waits(&mut items);
+        let same = self.model.items.iter().zip(&items).take_while(|(a, b)| a == b).count();
         self.model.items = items;
-        items::settle_waits(&mut self.model.items);
         // Items from anywhere but a turn's stored read: the next turn's end reads the whole thread again (1056).
         if let Some(r) = self.model.real.as_mut() {
             r.drawn = None;
         }
-        self.list.reset(self.model.items.len());
         self.rows.entering.clear();
         self.new_below = false;
         self.new_count = 0;
@@ -1191,6 +1197,7 @@ impl ThreadView {
         self.opened.clear();
         self.run_held.clear();
         self.pages.clear();
+        same
     }
 
     /// Item `ix` leaves the list outside [`Self::set_items`]. When the view's cursor keeps it, the cursor no longer

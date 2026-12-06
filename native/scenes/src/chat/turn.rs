@@ -1563,9 +1563,7 @@ impl ThreadView {
     /// ([`Self::end_place`]), where a reset would forget every height and the replaced rows would take a reader in them
     /// to the range's top. A reader on the tail stays on it. `fresh` is the thread read again (the setup thread).
     pub(super) fn relist(&mut self, (from, place): (usize, Option<gpui::ListOffset>), fresh: Option<Vec<Item>>) {
-        if let Some(items) = fresh {
-            self.set_items(items);
-        }
+        let from = fresh.map_or(from, |items| from.min(self.swap_items(items)));
         let (now, old) = (self.model.items.len(), self.list.item_count());
         let from = from.min(now).min(old);
         if from < old || now > old {
