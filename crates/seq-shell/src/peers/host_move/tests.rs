@@ -356,6 +356,31 @@ fn a_host_picked_without_the_notice_takes_the_chat_on_the_yes_given_where_it_ran
     assert_eq!(consent.map(|c| c.machine), Some(key), "home's own record");
 }
 
+/// After the move the laptop still reads the owner as its own person (what they wrote there is this person's), and
+/// every list of the chat's people names the key the owner had before, so a friend who knows them by it still does.
+#[test]
+fn the_owner_stays_this_person_on_the_computer_the_chat_left() {
+    let mut r = Rig::new();
+    let key = |p: &Peers| p.with_quiet(|m| Ok(m.key())).unwrap();
+    let (home, laptop) = (key(&r.home), key(&r.laptop));
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    r.until("Bo follows the chat home", |r| {
+        r.bo.joined_session(CHAT).is_some_and(|s| s.host() == home)
+    });
+    let owner = |people: Vec<Value>| people.into_iter().find(|p| p["role"] == "owner").unwrap();
+    let on_laptop = owner(r.laptop.with_quiet(|m| m.members(CHAT)).unwrap());
+    assert_eq!(
+        (&on_laptop["key"], &on_laptop["earlier"], &on_laptop["me"]),
+        (&json!(home), &json!([laptop]), &json!(true))
+    );
+    let on_bo = owner(r.bo.members(CHAT).unwrap());
+    assert_eq!(
+        (&on_bo["key"], &on_bo["earlier"], &on_bo["me"]),
+        (&json!(home), &json!([laptop]), &json!(false))
+    );
+}
+
 #[test]
 fn a_move_stopped_after_the_laptop_retired_goes_on_and_never_runs_two_hosts() {
     let mut r = Rig::new();

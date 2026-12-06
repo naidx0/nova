@@ -2351,16 +2351,18 @@ code does both), `peer_fetch_timer` (it is `peer_chat_settings { fetch }`).
 // project: the display name (the folder's name, else the chat's title), never the path; released: prompts started now.
 
 // PeerMember (people and agents; agents carry the payer computed locally by billing_owner)
-{ "id": "ana", "kind": "person", "name": "Ana", "role": "member", "key": "<64 hex>", "fingerprint": "...", "online": true,
-  "rung": "direct", "mode": "auto", "mode_set": true, "me": false, "guest": false }
+{ "id": "ana", "kind": "person", "name": "Ana", "role": "member", "key": "<64 hex>", "earlier": [], "fingerprint": "...",
+  "online": true, "rung": "direct", "mode": "auto", "mode_set": true, "me": false, "guest": false }
 { "id": "codex", "kind": "agent", "name": "Codex", "agent": "codex", "origin": { "how": "local_of", "owner": "ana" }, "billed_to": "ana",
   "owner": "ana", "owner_name": "Ana", "owner_chip": true, "pilot": null }
 // `pilot`: null, or the PilotCard its owner shared (`peer_share_pilot`): { "id": "juniper", "role": "Reviews pull requests",
 // "color": "#3366FF" } (`role` one plain line of at most 120 characters, `color` `#RRGGBB`; either is left out when empty).
 // The id is the Pilot's on its owner's machine and only that machine resolves it.
 // A person's `mode` is the one their prompts run with on the owner's agents (null for the chat's owner); `mode_set`
-// false means none was set (the fallback, "ask"); `me` marks this machine's person; `guest` a person this machine
-// does not trust (not a friend, teammate or own computer, in a chat that is not a team's): their prompts to its agents wait; a person's `rung` is the
+// false means none was set (the fallback, "ask"); `earlier`: the keys the person's chat moved away from (`move_host`), so
+// someone who knows them by an older computer's key still does; `me` marks this machine's person (its key, or one of
+// their `earlier` keys: on the computer a chat moved away from, the owner is still this person); `guest` a person this
+// machine does not trust (not a friend, teammate or own computer, in a chat that is not a team's): their prompts to its agents wait; a person's `rung` is the
 // `PeersStatus` rung of this machine's link to theirs (null when not connected, and for `me`). Agents come grouped by owner (the chat
 // owner's first); `owner_chip` says when the chat shows whose it is (its owner is not the chat's owner, or another agent
 // runs the same provider).
