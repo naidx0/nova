@@ -1044,6 +1044,41 @@ mod tests {
         crate::motion::set_virtual_now(None);
     }
 
+    /// The fade steps only on frames the display delivers, and a window the system does not draw (minimized, fully
+    /// covered, a script's unfocused window) gets none: a switch there held the old colours with no end. A fade that
+    /// gets no frame lands once it has waited twice its own length. The control: it still fades for its own length.
+    #[gpui::test]
+    fn a_fade_that_gets_no_frame_lands_within_its_bound(cx: &mut TestAppContext) {
+        cx.update(init);
+        let (_probe, cx) = cx.add_window_view(|_, _| Probe);
+        crate::motion::set_virtual_now(Some(std::time::Instant::now()));
+        cx.update(|_, cx| set_mode(Mode::Dark, cx));
+        cx.run_until_parked();
+        cx.executor().advance_clock(crate::motion::ease::THEME.dur);
+        cx.run_until_parked();
+        assert!(fading_in(cx), "control: no frame yet, and it is still inside its own length");
+        cx.executor().advance_clock(crate::motion::ease::THEME.dur * 2);
+        cx.run_until_parked();
+        assert_eq!(cx.update(|_, cx| cx.theme().bg), Theme::dark().bg, "it lands on dark with no frame delivered");
+        assert!(!fading_in(cx), "nothing left fading");
+        crate::motion::set_virtual_now(None);
+    }
+
+    /// A switch on a window the system is not drawing lands at once: no frame will come to step it.
+    #[gpui::test]
+    fn a_switch_on_a_window_not_drawn_lands_at_once(cx: &mut TestAppContext) {
+        cx.update(init);
+        let (_probe, cx) = cx.add_window_view(|_, _| Probe);
+        crate::motion::set_virtual_now(Some(std::time::Instant::now()));
+        cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+        cx.update(|_, cx| set_mode(Mode::Dark, cx));
+        cx.run_until_parked();
+        assert_eq!(cx.update(|_, cx| cx.theme().bg), Theme::dark().bg, "dark at once");
+        assert!(!fading_in(cx), "nothing left fading");
+        assert_eq!(cx.update(|w, cx| w.simulate_next_frame(cx)), 0, "and no frame asked for");
+        crate::motion::set_virtual_now(None);
+    }
+
     fn fading_in(cx: &mut VisualTestContext) -> bool {
         cx.update(|_, cx| fading(cx))
     }
