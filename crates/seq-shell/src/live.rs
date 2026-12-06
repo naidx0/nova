@@ -125,7 +125,9 @@ pub(crate) const OPEN_STOPPED: &str = "sequence: stopped while queued for an age
 #[derive(Clone, Copy)]
 enum Opening<'a> {
     Run,
-    Chat,
+    /// A chat turn's open: the id of the Pilot the turn is for (named directly, or the DM's) when it
+    /// is one, so the session's identity keys on the same Pilot the brief is for.
+    Chat(Option<&'a str>),
     Member(&'a str),
 }
 
@@ -2781,14 +2783,16 @@ impl Live {
         extra: Vec<String>,
         project: Option<PathBuf>,
     ) -> Result<OpenedSession, String> {
-        let how = Opening::Chat;
+        let how = Opening::Chat(None);
         self.open_with(
             agent, program, thread_id, run_id, 0, extra, project, how, None,
         )
         .await
     }
 
-    /// [`Live::open_chat`], with the run's stop receiver racing the machine-wide slot wait.
+    /// [`Live::open_chat`], with the run's stop receiver racing the machine-wide slot wait. `pilot`
+    /// is the turn's own Pilot (named directly, or the thread's DM), the same one
+    /// [`crate::teammates::turn_brief`] writes its `<sequence>` lines for.
     #[allow(clippy::too_many_arguments)]
     pub async fn open_chat_stoppable(
         self: &Arc<Self>,
@@ -2798,9 +2802,10 @@ impl Live {
         run_id: &str,
         extra: Vec<String>,
         project: Option<PathBuf>,
+        pilot: Option<&str>,
         stop: &mut oneshot::Receiver<()>,
     ) -> Result<OpenedSession, String> {
-        let how = Opening::Chat;
+        let how = Opening::Chat(pilot);
         self.open_with(
             agent,
             program,
@@ -2832,10 +2837,10 @@ impl Live {
         if !self.hub.has_policy(run_id) {
             return Err(sequence_core::refusal::Refusal::Unseated.message());
         }
-        let (chat, mate) = match how {
-            Opening::Chat => (true, None),
-            Opening::Member(mate) => (false, Some(mate)),
-            Opening::Run => (false, None),
+        let (chat, mate, pilot) = match how {
+            Opening::Chat(pilot) => (true, None, pilot),
+            Opening::Member(mate) => (false, Some(mate), Some(mate)),
+            Opening::Run => (false, None, None),
         };
         // Establish cleanup ownership before any fallible project, resume, connector or private
         // config work. If setup fails, a fresh run is synchronously revoked by Drop; failover
@@ -2929,7 +2934,15 @@ impl Live {
         if self.hub.run_read_only(run_id) {
             spec.codes_elsewhere = true;
         }
-        let shaped = self.session_identity(thread_id, agent, &account_id, &spec, &launches, strict);
+        let shaped = self.session_identity(
+            thread_id,
+            agent,
+            &account_id,
+            &spec,
+            &launches,
+            strict,
+            pilot,
+        );
         let resume = shaped
             .clone()
             .filter(|_| mate.is_none() && self.native_resume_on());
@@ -3633,9 +3646,22 @@ impl Live {
         spec: &SessionSpec,
         launches: &[sequence_core::connectors::Launch],
         strict: bool,
+        pilot: Option<&str>,
     ) -> Option<ResumeContext> {
         let s = self.store.lock().unwrap();
-        let persona = s.thread_teammate(thread_id);
+        // The same Pilot the turn's brief is for: named directly, a member run's or the thread's DM
+        // marker, else the side-thread `teammate` marker. Only a lead's turn is `None` and keys on
+        // the roster note its brief renders; a Pilot's turn keys on the persona, so an edit the
+        // persona renders (its instructions) always changes the key.
+        let persona = pilot
+            .and_then(|id| s.teammate(id).ok().flatten())
+            .or_else(|| s.thread_teammate(thread_id))
+            .or_else(|| {
+                s.dm_teammate(thread_id)
+                    .ok()
+                    .flatten()
+                    .and_then(|id| s.teammate(&id).ok().flatten())
+            });
         let roster = if persona.is_none() {
             s.teammates().ok()?
         } else {
@@ -11407,6 +11433,89 @@ mod tests {
             key(&[remote]),
             "remote-only roster renders identically to an empty roster"
         );
+    }
+
+    /// A Pilot DM's warm session must be keyed on the same Pilot its brief is: a DM marks its thread
+    /// with `dm.thread.<n>`, not the side-thread `teammate` marker, so without it `session_identity`
+    /// treats the turn as a lead and an edit only the persona renders — the Pilot's instructions —
+    /// leaves the key identical. The warm session then keeps the stale persona until
+    /// `PERSONA_RESEND_EVERY` forces a resend, seven turns late.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_dm_turns_warm_session_drops_when_its_pilots_persona_changes() {
+        let dir = scratch("warm-dm-persona");
+        let codex = fake_bin("fake-codex");
+        let app = live_app(&dir, vec![("codex", codex.clone())]);
+        let live = &app.live;
+        let dm = {
+            let s = live.store.lock().unwrap();
+            let mate: sequence_core::teammates::Teammate = serde_json::from_value(json!({
+                "id": "juniper", "name": "Juniper", "agent": "codex"
+            }))
+            .unwrap();
+            s.put_teammate(&mate).unwrap();
+            crate::dm::open(&s, &mate, None).unwrap()
+        };
+        let first = chat_turn(live, dm, "codex", &codex, "ask 1", vec![]).await;
+        assert_eq!(first.outcome, fo::Outcome::Finished, "{}", first.text);
+        let second = chat_turn(live, dm, "codex", &codex, "ask 2", vec![]).await;
+        assert!(second.warm, "control: the DM's second turn stays warm");
+        {
+            let s = live.store.lock().unwrap();
+            let mut mate = s.teammate("juniper").unwrap().unwrap();
+            mate.pilot.instructions = Some("answer in one word".into());
+            s.put_teammate(&mate).unwrap();
+        }
+        let third = chat_turn(live, dm, "codex", &codex, "ask 3", vec![]).await;
+        assert!(
+            !third.warm,
+            "the edited persona must not be served by the session holding the old one"
+        );
+        live.close_sessions();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A Pilot named directly in a plain chat has no marker of any kind: `session_identity` keys its
+    /// turn on the Pilot the turn is for (the `pilot` `open_chat_stoppable` is handed), so an
+    /// instructions edit changes that turn's key while a lead turn's roster-note key stays put.
+    #[test]
+    fn a_named_pilot_turns_resume_key_tracks_its_persona() {
+        let dir = scratch("named-pilot-key");
+        let app = live_app(&dir, vec![]);
+        let live = &app.live;
+        let chat = {
+            let s = live.store.lock().unwrap();
+            let mate: sequence_core::teammates::Teammate = serde_json::from_value(json!({
+                "id": "juniper", "name": "Juniper", "role": "design", "agent": "codex"
+            }))
+            .unwrap();
+            s.put_teammate(&mate).unwrap();
+            s.create_thread("chat", "codex", None).unwrap()
+        };
+        let spec = SessionSpec::new(
+            fake_bin("fake-codex"),
+            AccountEnv {
+                provider: "codex".into(),
+                account_id: "acc".into(),
+                config_dir: dir.join("home"),
+                ..AccountEnv::default()
+            },
+        );
+        let key = |pilot: Option<&str>| {
+            live.session_identity(chat, "codex", "acc", &spec, &[], false, pilot)
+                .unwrap()
+                .config_id
+        };
+        let (pilot_key, lead_key) = (key(Some("juniper")), key(None));
+        assert_ne!(pilot_key, lead_key, "a Pilot's turn is not the lead's");
+        {
+            let s = live.store.lock().unwrap();
+            let mut mate = s.teammate("juniper").unwrap().unwrap();
+            mate.pilot.instructions = Some("answer in one word".into());
+            s.put_teammate(&mate).unwrap();
+        }
+        assert_ne!(pilot_key, key(Some("juniper")), "the persona's key");
+        assert_eq!(lead_key, key(None), "lead_note never rendered instructions");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A Claude run's scratch folder is inside bounds for Auto. The app tells the hub which
