@@ -11174,7 +11174,8 @@ mod tests {
     }
 
     /// A session opened before a harness tools change is never resumed with its stale tool list: the fingerprint is
-    /// not the pre-contract fingerprint of the same launch shape.
+    /// not the pre-contract fingerprint of the same launch shape. The roster rides in it as the note the lead's brief
+    /// renders ([`sequence_core::teammates::lead_note`]), not the raw rows.
     #[test]
     fn resume_identity_changes_with_the_harness_contract() {
         let spec = SessionSpec::new(
@@ -11203,7 +11204,7 @@ mod tests {
             false,
             Vec::<(&String, &String, Vec<&String>)>::new(),
             &persona,
-            &roster,
+            sequence_core::teammates::lead_note(&roster),
         ))
         .unwrap();
         let suffix = format!(":harness-v{}", seq_mcp::HARNESS_CONTRACT_VERSION);
