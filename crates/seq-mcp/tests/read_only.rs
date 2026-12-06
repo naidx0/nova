@@ -488,8 +488,8 @@ async fn a_read_only_runs_thread_writes_are_refused_whatever_its_scope_says() {
 }
 
 /// A read only listing keeps the tools that both read and write — but their descriptors offer only what
-/// `seq_call_read` serves: the description names the read actions alone and the schema's `action` enum is the reads.
-/// A writable run's descriptors are unchanged.
+/// `seq_call_read` serves: the description names the read actions alone, the schema's `action` enum is the reads,
+/// and the properties only a write takes are gone. A writable run's descriptors are unchanged.
 #[tokio::test]
 async fn a_read_only_run_lists_mixed_tools_with_only_their_read_actions() {
     let caps = Caps {
@@ -524,10 +524,21 @@ async fn a_read_only_run_lists_mixed_tools_with_only_their_read_actions() {
             .unwrap_or_default()
     };
     let desc = |t: &rmcp::model::Tool| t.description.as_deref().unwrap_or_default().to_string();
+    let props = |t: &rmcp::model::Tool| -> Vec<String> {
+        let mut v: Vec<String> = Value::Object((*t.input_schema).clone())
+            .pointer("/properties")
+            .and_then(Value::as_object)
+            .map(|o| o.keys().cloned().collect())
+            .unwrap_or_default();
+        v.sort();
+        v
+    };
 
     let memory = find("memory");
     assert!(!desc(memory).contains("write"), "memory: {}", desc(memory));
     assert_eq!(actions(memory), ["search"]);
+    // key, body, project and aliases are a write's alone.
+    assert_eq!(props(memory), ["action", "limit", "query", "scope"]);
     let teammate_memory = find("teammate_memory");
     assert!(
         !desc(teammate_memory).contains("add") && !desc(teammate_memory).contains("remove"),
@@ -535,6 +546,8 @@ async fn a_read_only_run_lists_mixed_tools_with_only_their_read_actions() {
         desc(teammate_memory)
     );
     assert_eq!(actions(teammate_memory), ["list"]);
+    // text is an add's and id a remove's.
+    assert_eq!(props(teammate_memory), ["action", "scope"]);
     let worktree = find("worktree");
     assert!(
         !desc(worktree).contains("commit")
@@ -544,6 +557,8 @@ async fn a_read_only_run_lists_mixed_tools_with_only_their_read_actions() {
         desc(worktree)
     );
     assert_eq!(actions(worktree), ["diff"]);
+    // message is a commit's alone.
+    assert_eq!(props(worktree), ["action", "thread_id"]);
     let thread = find("thread");
     assert!(
         !desc(thread).contains("archive") && !desc(thread).contains("stop"),
@@ -551,6 +566,8 @@ async fn a_read_only_run_lists_mixed_tools_with_only_their_read_actions() {
         desc(thread)
     );
     assert_eq!(actions(thread), ["list", "read", "message"]);
+    // archived is an archive's alone; message still takes its prompt.
+    assert_eq!(props(thread), ["action", "limit", "prompt", "thread_id"]);
     let team = find("team");
     assert!(
         !desc(team).contains("add {") && !desc(team).contains("handoff"),
@@ -558,6 +575,8 @@ async fn a_read_only_run_lists_mixed_tools_with_only_their_read_actions() {
         desc(team)
     );
     assert_eq!(actions(team), ["who", "board"]);
+    // who and board take nothing; id, to, body, title and blocked_by are a write's.
+    assert_eq!(props(team), ["action"]);
 
     // Control: a writable run's descriptors keep their write actions.
     let h = Arc::new(Hit {
@@ -583,5 +602,73 @@ async fn a_read_only_run_lists_mixed_tools_with_only_their_read_actions() {
     assert!(
         actions(find("memory")).is_empty(),
         "no enum without read only"
+    );
+}
+
+/// The launch scope's read only is the run's effective restriction too, not only the caps': a run whose scope
+/// says read only (its caps do not) lists no seq tool that only writes, and the mixed tools list their read
+/// actions alone — the same boundary `call_tool` draws at the call, which `served_names` shares for the notice.
+#[tokio::test]
+async fn a_launch_scope_marked_read_only_lists_like_the_caps_do() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = sequence_core::Store::open(dir.path().join("s.db")).unwrap();
+    let thread_id = store.create_thread("t", "claude", None).unwrap();
+    let scope = sequence_core::threadtools::Scope {
+        thread_id,
+        pilot: "claude".into(),
+        read_only: true,
+        on_its_own: false,
+    };
+    let thread = thread::ThreadServer::new(Arc::new(Mutex::new(store)), scope);
+    let h = Arc::new(Hit {
+        caps: Caps {
+            // The caps say nothing of read only: the launch scope alone restricts this run.
+            teammate: true,
+            worktree: true,
+            team: true,
+            computer: true,
+            ask_tools: true,
+            ..Caps::default()
+        },
+        seen: Default::default(),
+    });
+    let (a, b) = tokio::io::duplex(1 << 16);
+    let server = HarnessServer::new(
+        h.clone(),
+        Caller {
+            run_id: "scoped".into(),
+            depth: 0,
+        },
+        DEFAULT_MAX_DEPTH,
+    )
+    .with_thread(thread);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let c = C.serve(b).await.unwrap();
+    let tools = c.list_all_tools().await.unwrap();
+    let find = |name: &str| tools.iter().find(|t| t.name.as_ref() == name);
+    for w in ["computer", "bot_create", "request_tools"] {
+        assert!(find(w).is_none(), "{w} listed on a scope read only run");
+    }
+    // A mixed tool still lists, with its read descriptor alone.
+    let team = find("team").unwrap_or_else(|| panic!("team not listed"));
+    let enum_actions: Vec<String> = Value::Object((*team.input_schema).clone())
+        .pointer("/properties/action/enum")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(enum_actions, ["who", "board"]);
+    // The dispatch draws the same line the listing does.
+    let (ok, text) = call(&c, "computer", json!({ "action": "screenshot" })).await;
+    assert!(!ok && text.contains("only reads"), "computer: {text}");
+    // And the notice's names agree (served_names is the same list).
+    let names = served_names(0, DEFAULT_MAX_DEPTH, h.caps, Some(true));
+    assert!(
+        !names.iter().any(|n| n == "computer"),
+        "served_names: {names:?}"
     );
 }
