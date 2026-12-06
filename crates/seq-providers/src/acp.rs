@@ -611,8 +611,10 @@ fn sequence_tool_name(title: &str, name: Option<&str>) -> Option<String> {
 /// under ACP's `other` kind — a display hint, never a tool's name — the title stays the name, while a bare ask, or
 /// a title spelled like a name a read only run trusts (the harness's, the connector ask), is only an action.
 /// `read_only` is the run's own restriction (`SessionSpec::codes_elsewhere`): the name a call reported is metadata,
-/// not proof, so a bound seq name stands only on a read kind and a call the run may make, and an unbound, untyped
-/// ask is only an action. `input` is the ask's payload (`seq_call_read` reads the `action` of a mixed tool).
+/// not proof, so a bound seq name stands only on a read kind and a call the run may make — a bound call it may not
+/// make keeps its seq name, refused by the allow-list whatever the kind claims — and an unbound or untyped ask is
+/// [`sequence_core::approval::UNCLASSIFIED_ASK`]. `input` is the ask's payload (`seq_call_read` reads the `action`
+/// of a mixed tool).
 fn permission_tool(
     label: &str,
     kind: &str,
@@ -623,16 +625,18 @@ fn permission_tool(
     if let Some(t) = bound.filter(|t| t.server == "seq") {
         if read_only {
             // The name a call reported is metadata, not proof: a read only run takes it only on a read kind and
-            // a call the run may make (`seq_call_read`). Anything else is judged by its kind — a write kind
-            // refuses it, and a missing or ambiguous one leaves it only an action.
+            // a call the run may make (`seq_call_read`). A call the allow-list does not serve keeps its name —
+            // refused outright, never reclassified by the ask's kind. An allowed read under a write kind is
+            // judged as the write it claims; a missing or ambiguous kind is unclassifiable.
             let named = format!("mcp__seq__{}", t.tool);
-            if sequence_core::approval::is_read_ask(kind)
-                && sequence_core::approval::seq_call_read(&named, input)
-            {
+            if !sequence_core::approval::seq_call_read(&named, input) {
+                return named;
+            }
+            if sequence_core::approval::is_read_ask(kind) {
                 return named;
             }
             return if matches!(kind, "other" | "") {
-                "action".into()
+                sequence_core::approval::UNCLASSIFIED_ASK.into()
             } else {
                 kind.into()
             };
@@ -643,9 +647,9 @@ fn permission_tool(
     if !untyped {
         return kind.into();
     }
-    // On a read only run a title proves nothing either: an unbound, untyped ask is only an action.
+    // On a read only run a title proves nothing either: an unbound, untyped ask is unclassifiable.
     if read_only {
-        return "action".into();
+        return sequence_core::approval::UNCLASSIFIED_ASK.into();
     }
     let free = label.trim();
     let named = free.strip_prefix("Run ").unwrap_or(free);
@@ -656,7 +660,7 @@ fn permission_tool(
             .iter()
             .any(|p| named.starts_with(p))
     {
-        "action".into()
+        sequence_core::approval::UNCLASSIFIED_ASK.into()
     } else {
         label.into()
     }
