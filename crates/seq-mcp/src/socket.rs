@@ -55,13 +55,19 @@ impl SocketHarness {
 
 #[async_trait]
 impl Harness for SocketHarness {
-    /// The host's capabilities for this run. A host that does not answer (unreachable, or older than `caps`) gets the
-    /// lean list: fail closed.
+    /// The host's capabilities for this run. Fails closed: a failed request, a reply that is not a `Caps`,
+    /// and a reply that never says `read_only` all mean the run only reads. Only an explicit
+    /// `read_only: false` opens its writes.
     async fn caps(&self, caller: &Caller) -> Caps {
-        match self.call(json!({"op":"caps","caller":caller})).await {
-            Ok(v) => serde_json::from_value(v).unwrap_or_default(),
-            Err(_) => Caps::default(),
-        }
+        let Ok(v) = self.call(json!({"op":"caps","caller":caller})).await else {
+            return Caps {
+                read_only: true,
+                ..Caps::default()
+            };
+        };
+        let mut caps: Caps = serde_json::from_value(v.clone()).unwrap_or_default();
+        caps.read_only = v.get("read_only") != Some(&Value::Bool(false));
+        caps
     }
     async fn approve(&self, caller: &Caller, tool: &str, input: &Value) -> Decision {
         self.approve_why(caller, tool, input).await.0
