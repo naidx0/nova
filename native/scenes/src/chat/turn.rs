@@ -4946,4 +4946,195 @@ mod tests {
         coding.update(vcx, |v, cx| v.on_turn(usage(150_000, 200_000), cx));
         assert_eq!(coding.read_with(vcx, |v, _| v.context), said, "a coding thread keeps it");
     }
+
+    /// A 120-row thread of short posts in a window of its own, drawn twice.
+    fn posts(cx: &mut TestAppContext) -> (gpui::Entity<ThreadView>, &mut VisualTestContext) {
+        init(cx);
+        let (view, vcx) = cx.add_window_view(|_, cx| {
+            let mut v = ThreadView::new(data::source(cx).thread("site-launch"), cx);
+            v.set_items((0..120).map(|i| Item::message(if i % 2 == 0 { Who::priya() } else { Who::me() }, "11:42", data::spans(&format!("Message {i}")))).collect());
+            v
+        });
+        draw(vcx);
+        draw(vcx);
+        (view, vcx)
+    }
+
+    fn draw(vcx: &mut VisualTestContext) {
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    fn start(v: &mut ThreadView, cx: &mut Context<ThreadView>) {
+        let thinking = Item::Thinking { mark: Mark::Lead, state: MarkState::Thinking, label: "Thinking".into(), subs: vec![] };
+        let task = cx.spawn(async move |_, _| ());
+        assert!(v.turn_move(TurnGo::Start { task, thinking }, cx).is_ok());
+    }
+
+    /// A live reply's later row, split off the row before it.
+    fn split(mut item: Item) -> Item {
+        if let Item::Message { id, .. } = &mut item {
+            *id = Some(i64::MIN);
+        }
+        item
+    }
+
+    /// A thread drawn as turns, mid-turn: its thinking row (120), a long reply's head (121) and the two rows split off it (122 and
+    /// 123), 32 paragraphs each, with the reply's one heading 8 paragraphs into row `row`. The reader's top line is 10 px
+    /// into row `row` (after a window resize when `resize`, which forgets every measured height). The turn ends: where
+    /// the heading was on screen before and after.
+    fn heading_over_turn_end(row: usize, resize: bool, cx: &mut TestAppContext) -> (f32, f32) {
+        let (view, vcx) = posts(cx);
+        vcx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                // A thread drawn as turns: the rows of one reply stand a turn's gap apart, wider than a paragraph's.
+                v.turns = true;
+                start(v, cx);
+                for k in 0..3 {
+                    let text: String = (0..32).map(|p| if 121 + k == row && p == 8 { "## The line read\n\n".to_string() } else { format!("Paragraph {p} of part {k}.\n\n") }).collect();
+                    let part = Item::message(Who::Pilot(Mark::Lead), "11:44", data::spans(&text));
+                    v.push(if k == 0 { part } else { split(part) }, cx);
+                }
+            })
+        });
+        draw(vcx);
+        if resize {
+            let was = vcx.update(|_, cx| view.read(cx).list.viewport_bounds().size.width);
+            vcx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(900.)));
+            draw(vcx);
+            let now = vcx.update(|_, cx| view.read(cx).list.viewport_bounds().size.width);
+            assert_ne!(was, now, "control: the list's width changed");
+        }
+        let at = gpui::ListOffset { item_ix: row, offset_in_item: gpui::px(10.) };
+        vcx.update(|_, cx| view.update(cx, |v, _| v.list.scroll_to(at)));
+        draw(vcx);
+        assert_eq!(vcx.update(|_, cx| view.read(cx).list.logical_scroll_top()), at, "control: the reader is 10 px into row {row}");
+        let before = vcx.debug_bounds("md-heading").map(|b| f32::from(b.top())).expect("control: the heading is on screen");
+        vcx.update(|_, cx| view.update(cx, |v, cx| v.end_turn(cx)));
+        draw(vcx);
+        draw(vcx);
+        let n = vcx.update(|_, cx| view.read(cx).model.items.len());
+        assert_eq!(n, 121, "the thinking row goes and the reply is one message again");
+        let after = vcx.debug_bounds("md-heading").map(|b| f32::from(b.top())).expect("the heading is still on screen");
+        (before, after)
+    }
+
+    /// A reader in a split reply's second row stays on their line (within 1 px) when the turn ends and the rows become
+    /// one message, whose paragraphs sit closer than the rows did.
+    #[gpui::test]
+    fn a_turn_end_keeps_a_reader_in_a_replys_second_row_on_their_line(cx: &mut TestAppContext) {
+        let (before, after) = heading_over_turn_end(122, false, cx);
+        assert!((after - before).abs() <= 1.0, "the line read stays put: {before} to {after}");
+    }
+
+    /// A reader in a split reply's third row stays on their line (within 1 px), though the reply's first row is too far
+    /// above to have been measured.
+    #[gpui::test]
+    fn a_turn_end_keeps_a_reader_in_a_replys_third_row_on_their_line(cx: &mut TestAppContext) {
+        let (before, after) = heading_over_turn_end(123, false, cx);
+        assert!((after - before).abs() <= 1.0, "the line read stays put: {before} to {after}");
+    }
+
+    /// After a window resize, which forgets every row's measured height, a reader in a split reply's later row still
+    /// stays on their line (within 1 px) when the turn ends.
+    #[gpui::test]
+    fn a_turn_end_after_a_resize_keeps_a_reader_in_a_split_reply_on_their_line(cx: &mut TestAppContext) {
+        let (before, after) = heading_over_turn_end(123, true, cx);
+        assert!((after - before).abs() <= 1.0, "the line read stays put: {before} to {after}");
+    }
+
+    /// On the setup thread the store's read folds the turn's steps into its reply, so the rows from the first changed
+    /// one on are not the rows the reader was in. A reader there goes to the thread's end (the next step's card), never
+    /// to the live row's index in the new rows.
+    #[gpui::test]
+    fn a_setup_turn_end_read_again_takes_a_reader_in_the_turn_to_the_end(cx: &mut TestAppContext) {
+        let (view, vcx) = posts(cx);
+        let reply = || Item::message(Who::Pilot(Mark::Lead), "11:44", data::spans(&(0..40).map(|p| format!("Paragraph {p} of the reply.\n\n")).collect::<String>()));
+        vcx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                start(v, cx);
+                v.push(Item::System("Read the setup guide".into()), cx);
+                v.push(reply(), cx);
+            })
+        });
+        draw(vcx);
+        // Rows 120 to 122: the thinking row, a step and the reply. The reader is 300 px into the reply.
+        let at = gpui::ListOffset { item_ix: 122, offset_in_item: gpui::px(300.) };
+        vcx.update(|_, cx| view.update(cx, |v, _| v.list.scroll_to(at)));
+        draw(vcx);
+        assert_eq!(vcx.update(|_, cx| view.read(cx).list.logical_scroll_top()), at, "control: the reader is in the reply");
+        let top = vcx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                let rows = v.end_rows();
+                assert!(v.turn_move(TurnGo::End(TurnRest::Done), cx).is_ok());
+                super::super::real::merge_tails(&mut v.model.items);
+                // The store's read: the step folded into the reply, then the next step's card and a line under it.
+                let mut fresh = v.model.items[..120].to_vec();
+                fresh.push(reply());
+                fresh.push(Item::message(Who::Pilot(Mark::Lead), "11:45", data::spans("Next, pick a folder to work in.")));
+                fresh.push(Item::message(Who::Pilot(Mark::Lead), "11:45", data::spans("Or skip it for now.")));
+                v.relist(rows, Some(fresh));
+                (v.list.logical_scroll_top(), v.model.items.len())
+            })
+        });
+        assert_eq!(top.0, gpui::ListOffset { item_ix: top.1, offset_in_item: gpui::px(0.) }, "the reader goes to the end, not to row 121 of the new rows");
+        draw(vcx);
+        assert!(vcx.update(|_, cx| view.read(cx).follows_tail()), "the end is drawn");
+    }
+
+    /// The turn's end finishes every running step in the thread (`done`), so a coding thread's run from an earlier turn
+    /// that still went folds. Its row is above the rows the end replaces, yet its height is measured again: a row in the
+    /// list's leading overdraw keeps no stale height.
+    #[gpui::test]
+    fn a_turn_end_measures_again_an_earlier_run_it_finishes(cx: &mut TestAppContext) {
+        let (view, vcx) = posts(cx);
+        let step = |text: &str| data::Step { glyph: "terminal", text: text.to_string().into(), meta: None, running: true, failed: false, opens: None, call: None };
+        let r = 90;
+        vcx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                v.coding = true;
+                // Row 90: an earlier answer whose run never heard its end, its steps open; 119 is the person's last line.
+                let mut item = Item::message(Who::Pilot(Mark::Lead), "11:40", data::spans("Ran the checks."));
+                if let Item::Message { work, .. } = &mut item {
+                    *work = Some(data::Work { duration: "4s".into(), steps: (0..8).map(|i| step(&format!("Ran check {i}"))).collect(), collapsed: true, turn: None });
+                }
+                v.model.items[r] = item;
+                v.list.splice(r..r + 1, 1);
+                start(v, cx);
+                v.push(Item::message(Who::Pilot(Mark::Lead), "11:44", data::spans("Done.")), cx);
+            })
+        });
+        draw(vcx);
+        // The run's row in the leading overdraw, just above the reader's top row.
+        let at = gpui::ListOffset { item_ix: r + 1, offset_in_item: gpui::px(0.) };
+        vcx.update(|_, cx| view.update(cx, |v, _| v.list.scroll_to(at)));
+        draw(vcx);
+        // The run's height as the list holds it: the scroll distance between its top and the next row's.
+        let held = |vcx: &mut VisualTestContext| {
+            vcx.update(|_, cx| {
+                let v = view.read(cx);
+                let keep = v.list.logical_scroll_top();
+                let y = |ix| {
+                    v.list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: gpui::px(0.) });
+                    -f32::from(v.list.scroll_px_offset_for_scrollbar().y)
+                };
+                let h = y(r + 1) - y(r);
+                v.list.scroll_to(keep);
+                h
+            })
+        };
+        let open = held(vcx);
+        vcx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                v.live = Some(super::super::real::Builder::new(false, Mark::Lead));
+                v.end_turn(cx);
+            })
+        });
+        draw(vcx);
+        let kept = held(vcx);
+        vcx.update(|_, cx| view.update(cx, |v, _| v.list.scroll_to(gpui::ListOffset { item_ix: r, offset_in_item: gpui::px(0.) })));
+        draw(vcx);
+        let folded = vcx.update(|_, cx| view.read(cx).list.bounds_for_item(r).map(|b| f32::from(b.size.height))).expect("the run is drawn");
+        assert!(open - folded > 1.0, "control: the finished run folds ({open} to {folded})");
+        assert!((kept - folded).abs() <= 1.0, "the list measured the run again: it held {kept}, the run is {folded}");
+    }
 }
