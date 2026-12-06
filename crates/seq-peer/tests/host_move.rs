@@ -2,12 +2,14 @@
 //! of the owner's machine key and retires, the new computer takes up what it saved, and members follow it with their
 //! place in the log, so nothing is lost and nothing is applied twice.
 use crate::common::{key, World, CHAT};
+use seq_peer::history::{HistoryItem, Past};
 use seq_peer::host::RestoreError;
 use seq_peer::id::Identity;
 use seq_peer::member::{Ended, MemberEvent};
-use seq_peer::roster::{Change, Denied, MemberOp};
-use seq_peer::wire::ReceiptState;
-use seq_peer::{Consent, HostSession, HostState, Policy};
+use seq_peer::roster::{Access, Change, Denied, MemberOp};
+use seq_peer::transport::Route;
+use seq_peer::wire::{Frame, Payload, ReceiptState, SignedEnvelope};
+use seq_peer::{Consent, HostSession, HostState, Policy, Transport};
 
 fn texts(evs: &[MemberEvent]) -> Vec<(u64, String, String)> {
     evs.iter()
@@ -30,6 +32,182 @@ fn dropped(evs: &[MemberEvent]) -> Vec<String> {
             _ => None,
         })
         .collect()
+}
+
+/// What a machine was shown as history, in host order: the text said or the file's name.
+fn past(evs: &[MemberEvent]) -> Vec<String> {
+    let mut v: Vec<(u64, String)> = evs
+        .iter()
+        .filter_map(|e| match e {
+            MemberEvent::History { items } => Some(items.clone()),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|p| match p {
+            Past::Message { host_seq, text, .. } => Some((host_seq, text)),
+            Past::Artifact { host_seq, name, .. } => Some((host_seq, name)),
+            _ => None,
+        })
+        .collect();
+    v.sort();
+    v.into_iter().map(|(_, t)| t).collect()
+}
+
+fn history(on: bool) -> Access {
+    Access {
+        history: on,
+        mode: None,
+    }
+}
+
+#[test]
+fn someone_who_joins_after_the_move_reads_what_the_owner_said_and_shared_before_it() {
+    let mut w = World::new(Policy::default());
+    w.host
+        .local_text("said on the old computer", &[], &mut w.hsink, w.now)
+        .unwrap();
+    w.host
+        .share("plan.txt", "text/plain", b"the plan", None, w.now)
+        .unwrap();
+    let bo = w.add(3, "bo", "Bo");
+    w.peers[bo]
+        .s
+        .send_text("bo before the move", &[], w.now)
+        .unwrap();
+    w.settle();
+    w.move_host(9);
+    w.settle();
+    w.host
+        .local_text("said on the new computer", &[], &mut w.hsink, w.now)
+        .unwrap();
+    let ana = w.add(2, "ana", "Ana");
+    let ev = w.peers[ana].s.take_events();
+    assert!(dropped(&ev).is_empty(), "{:?}", dropped(&ev));
+    assert_eq!(
+        past(&ev),
+        [
+            "said on the old computer",
+            "plan.txt",
+            "bo before the move",
+            "said on the new computer"
+        ]
+    );
+}
+
+/// The old computer's key speaks for the owner only in the log before its move: an entry it signed for a place at or
+/// after the move is never shown as the owner's, even on a page the new host sends.
+#[test]
+fn an_entry_the_old_computer_signed_for_after_the_move_is_never_the_owners() {
+    let mut w = World::new(Policy::default());
+    w.move_host(9);
+    w.settle();
+    let moved = w.retired[0].0.head();
+    let off = MemberOp::SetDefaults {
+        access: history(false),
+    };
+    w.host.local_op(off, w.now).unwrap();
+    let ana = w.add(2, "ana", "Ana");
+    let on = MemberOp::SetAccess {
+        member_id: "ana".into(),
+        access: history(true),
+    };
+    w.host.local_op(on, w.now).unwrap();
+    w.host.pump(&mut w.ht, &mut w.hsink, w.now);
+    let (now, p) = (w.now, &mut w.peers[ana]);
+    p.s.pump(&mut p.t, &mut p.sink, now);
+    p.s.take_events();
+    let before = p.s.saved().history_floor.unwrap();
+    assert!(
+        before > moved + 1,
+        "room for a page past the move: {before}"
+    );
+    let old = Identity::from_seed(&[1; 32]);
+    let said = |seq: u64, at: i64, text: &str| {
+        let env = serde_json::json!({"v": 1, "id": format!("alex-{seq}"), "chat_id": CHAT, "from": "alex",
+            "sent_at": at, "body": {"kind": "text", "text": text, "mentions": []}});
+        let p: Payload =
+            serde_json::from_value(serde_json::json!({"chat": CHAT, "seq": seq, "sent_at": at,
+            "frame": {"kind": "chat", "env": env}}))
+            .unwrap();
+        SignedEnvelope::seal(&old, &p).unwrap()
+    };
+    let items = vec![
+        HistoryItem {
+            host_seq: moved - 1,
+            entry: said(1, w.now - 2, "before the move"),
+        },
+        HistoryItem {
+            host_seq: moved,
+            entry: said(2, w.now - 1, "at the move"),
+        },
+        HistoryItem {
+            host_seq: moved + 1,
+            entry: said(3, w.now, "after the move"),
+        },
+    ];
+    let page = Payload {
+        chat: CHAT.into(),
+        seq: 0,
+        sent_at: w.now,
+        frame: Frame::History {
+            before,
+            items,
+            more: false,
+            allowed: true,
+        },
+    };
+    let bytes = SignedEnvelope::seal(&Identity::from_seed(&[9; 32]), &page)
+        .unwrap()
+        .to_bytes();
+    w.ht.send(&Route::Peer(key(2)), bytes).unwrap();
+    let (now, p) = (w.now, &mut w.peers[ana]);
+    p.s.pump(&mut p.t, &mut p.sink, now);
+    let ev = w.peers[ana].s.take_events();
+    assert_eq!(past(&ev), ["before the move"], "control: the page is taken");
+    let refused: Vec<String> = dropped(&ev)
+        .into_iter()
+        .filter(|why| why.contains("does not speak for its author"))
+        .collect();
+    assert_eq!(refused.len(), 2, "{refused:?}");
+}
+
+/// The bytes of a file the owner shared stay on the old computer; the new host serves the file once they come (the app
+/// ships them in the move), and takes bytes of no other file.
+#[test]
+fn a_file_the_owner_shared_before_the_move_is_served_by_the_new_host_once_its_bytes_come() {
+    let mut w = World::new(Policy::default());
+    let bo = w.add(3, "bo", "Bo");
+    w.host
+        .share("plan.txt", "text/plain", b"the plan", None, w.now)
+        .unwrap();
+    w.settle();
+    let hash = seq_peer::blob::file_hash(b"the plan");
+    assert_eq!(
+        w.host
+            .own_files()
+            .iter()
+            .map(|m| &m.hash)
+            .collect::<Vec<_>>(),
+        [&hash]
+    );
+    assert!(w.host.files_missing().is_empty());
+    w.move_host(9);
+    w.settle();
+    assert_eq!(
+        w.host.files_missing(),
+        std::slice::from_ref(&hash),
+        "its bytes stayed on the old computer"
+    );
+    let bytes = w.retired[0]
+        .0
+        .file_bytes(&hash)
+        .expect("the old computer has them");
+    assert!(w.host.take_file(b"not a file of this chat").is_err());
+    w.host.take_file(&bytes).unwrap();
+    assert!(w.host.files_missing().is_empty());
+    w.peers[bo].s.fetch(&hash, w.now).unwrap();
+    w.run_for(3_000, 50);
+    assert_eq!(w.peers[bo].s.file(&hash), Some(&b"the plan"[..]));
 }
 
 #[test]
