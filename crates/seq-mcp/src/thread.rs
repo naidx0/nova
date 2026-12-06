@@ -29,50 +29,50 @@ const ASK_POLL: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ReadArgs {
-    /// The message id to read after (an earlier read's cursor); 0 or absent: from the start.
+    /// read after message id (0/omit = start)
     #[serde(default)]
     pub cursor: Option<i64>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct CardArgs {
-    /// "question" (with options), "approval" (approve or deny), "answer" (a verdict card) or "form" (with fields); absent for a plain card.
+    /// question|approval|answer|form (omit for plain)
     #[serde(default)]
     pub kind: Option<String>,
     pub title: String,
     #[serde(default)]
     pub body: String,
-    /// The card's choices.
+    /// choices
     #[serde(default)]
     pub options: Vec<String>,
-    /// A form's questions: [{id, label, type: pick|picks|text|toggle, options?}].
+    /// form fields: [{id,label,type:pick|picks|text|toggle,options?}]
     #[serde(default)]
     pub fields: serde_json::Value,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ReactionArgs {
-    /// The message to react to (from thread_read).
+    /// from thread_read
     pub message_id: i64,
     pub emoji: String,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct PostArgs {
-    /// A message.
+    // A message.
     #[serde(default)]
     pub text: Option<String>,
-    /// Or a card.
+    // Or a card.
     #[serde(default)]
     pub card: Option<CardArgs>,
-    /// Or an emoji on a message (not in a direct message).
+    // Or an emoji on a message (not in a direct message).
     #[serde(default)]
     pub reaction: Option<ReactionArgs>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ChildArgs {
-    /// The goal, one line: it becomes the sub-thread's title and first message.
+    /// one-line sub-thread goal
     pub goal: String,
 }
 
@@ -97,42 +97,42 @@ pub struct WaitArgs {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct AskArgs {
-    /// The question, one line.
+    // The question, one line.
     pub question: String,
-    /// Choices (default Approve, Deny).
+    /// choices (default Approve, Deny)
     #[serde(default)]
     pub options: Vec<String>,
-    /// Seconds to wait (default 120, at most 900).
+    /// seconds (default 120, max 900)
     #[serde(default)]
     pub timeout: Option<u64>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct MemoryArgs {
-    /// Words to match in this thread's notes.
+    // Words to match in this thread's notes.
     pub query: String,
-    /// At most this many notes (default 8).
+    /// max notes (default 8)
     #[serde(default)]
     pub limit: Option<i64>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct SettingsArgs {
-    /// {key: value}, keys from settings_read; null resets one.
+    /// {key: value} from settings_read; null resets
     pub settings: serde_json::Map<String, Value>,
-    /// Only this thread's workspace (default: Main).
+    /// this workspace only (default Main)
     #[serde(default)]
     pub this_workspace: bool,
-    /// Seconds to wait (default 120, at most 900).
+    /// seconds (default 120, max 900)
     #[serde(default)]
     pub timeout: Option<u64>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct TicketArgs {
-    /// Title, one line.
+    // Title, one line.
     pub title: String,
-    /// What and why, a few lines.
+    // What and why, a few lines.
     #[serde(default)]
     pub body: String,
 }
@@ -147,7 +147,7 @@ pub struct GoalArgs {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct GoalStepArg {
     pub text: String,
-    /// waiting, running, done or failed
+    /// waiting|running|done|failed
     #[serde(default)]
     pub state: Option<String>,
 }
@@ -276,7 +276,7 @@ impl ThreadServer {
     }
 
     #[tool(
-        description = "Read this thread's messages after a cursor, its members and handoffs. Returns {thread_id, messages: [{id, role, kind, author, body}], members, handoffs, cursor}; pass cursor for only what is new."
+        description = "Read thread messages after cursor, members, and handoffs. Returns {thread_id, messages, members, handoffs, cursor}."
     )]
     async fn thread_read(
         &self,
@@ -290,7 +290,7 @@ impl ThreadServer {
     }
 
     #[tool(
-        description = "Where you are: workspace, place, who is here, your mode, other sessions in this thread. Returns {card}."
+        description = "Workspace, place, members, mode, and sessions in this thread. Returns {card}."
     )]
     async fn whereami(&self) -> Result<CallToolResult, McpError> {
         answer(match self.where_block() {
@@ -300,7 +300,7 @@ impl ThreadServer {
     }
 
     #[tool(
-        description = "Post into this thread under your name: exactly one of text, card {title, body, kind?: question|approval|answer, options?} or reaction {message_id, emoji} (not in a direct message). Returns {thread_id, message_id}."
+        description = "Post one of text, card, or reaction (no reactions in DMs) to this thread. Returns {thread_id, message_id}."
     )]
     async fn thread_post(
         &self,
@@ -326,7 +326,7 @@ impl ThreadServer {
     }
 
     #[tool(
-        description = "Open an empty sub-thread under this thread for one goal (at most 2 levels deep); nothing runs in it. To start work, use delegate instead. Returns {thread_id, parent_id, depth}."
+        description = "Open an empty sub-thread (max depth 2; nothing runs, use delegate to start work). Returns {thread_id, parent_id, depth}."
     )]
     async fn thread_child(
         &self,
@@ -369,7 +369,7 @@ impl ThreadServer {
     }
 
     #[tool(
-        description = "Ask the person in this thread with an approval card (bounded: timeout seconds, default 120). Returns {answer}."
+        description = "Ask the person via approval card (default 120s timeout). Returns {answer}."
     )]
     async fn approval_ask(
         &self,
@@ -397,7 +397,7 @@ impl ThreadServer {
     }
 
     #[tool(
-        description = "The person's settings, Main's and this workspace's, and what each key takes. Returns {main, this_workspace, keys}."
+        description = "Read Main and workspace settings and key schema. Returns {main, this_workspace, keys}."
     )]
     async fn settings_read(&self) -> Result<CallToolResult, McpError> {
         let scope = self.scope.clone();
@@ -405,7 +405,7 @@ impl ThreadServer {
     }
 
     #[tool(
-        description = "Change the person's settings. permission, sandbox, daily_spend_limit and tools_enabled wait for their Approve on a card. Returns {changed, values}."
+        description = "Change settings (permission, sandbox, daily_spend_limit, tools_enabled require card approval). Returns {changed, values}."
     )]
     async fn settings_change(
         &self,
@@ -437,7 +437,7 @@ impl ThreadServer {
     }
 
     #[tool(
-        description = "Look up memory: the notes this thread's turns are given (global, project's, chat's) matching query, at most limit (default 8). Returns {rows: [{source, key, text}]}."
+        description = "Search this thread's memory notes (default limit 8). Returns {rows: [{source, key, text}]}."
     )]
     async fn memory_query(
         &self,
@@ -451,9 +451,7 @@ impl ThreadServer {
         )
     }
 
-    #[tool(
-        description = "Open a ticket from this thread: the ticket card (title, body, status open, owner you). Returns {ticket_id}."
-    )]
+    #[tool(description = "Create a ticket card from this thread. Returns {ticket_id}.")]
     async fn tickets_create(
         &self,
         Parameters(a): Parameters<TicketArgs>,
@@ -465,9 +463,7 @@ impl ThreadServer {
         )
     }
 
-    #[tool(
-        description = "Set this thread's goal and steps, shown over the chat box; set again, it changes."
-    )]
+    #[tool(description = "Set/update thread goal and steps shown above chat.")]
     async fn goal_set(
         &self,
         Parameters(a): Parameters<GoalArgs>,
