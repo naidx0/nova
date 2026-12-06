@@ -486,3 +486,102 @@ async fn a_read_only_runs_thread_writes_are_refused_whatever_its_scope_says() {
         assert!(names.iter().any(|n| n == w), "{w} not listed: {names:?}");
     }
 }
+
+/// A read only listing keeps the tools that both read and write — but their descriptors offer only what
+/// `seq_call_read` serves: the description names the read actions alone and the schema's `action` enum is the reads.
+/// A writable run's descriptors are unchanged.
+#[tokio::test]
+async fn a_read_only_run_lists_mixed_tools_with_only_their_read_actions() {
+    let caps = Caps {
+        read_only: true,
+        teammate: true,
+        worktree: true,
+        team: true,
+        ..Caps::default()
+    };
+    let h = Arc::new(Hit {
+        caps,
+        seen: Default::default(),
+    });
+    let c = client(h, 0).await;
+    let tools = c.list_all_tools().await.unwrap();
+    let find = |name: &str| {
+        tools
+            .iter()
+            .find(|t| t.name.as_ref() == name)
+            .unwrap_or_else(|| panic!("{name} not listed"))
+    };
+    let actions = |t: &rmcp::model::Tool| -> Vec<String> {
+        Value::Object((*t.input_schema).clone())
+            .pointer("/properties/action/enum")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let desc = |t: &rmcp::model::Tool| t.description.as_deref().unwrap_or_default().to_string();
+
+    let memory = find("memory");
+    assert!(!desc(memory).contains("write"), "memory: {}", desc(memory));
+    assert_eq!(actions(memory), ["search"]);
+    let teammate_memory = find("teammate_memory");
+    assert!(
+        !desc(teammate_memory).contains("add") && !desc(teammate_memory).contains("remove"),
+        "teammate_memory: {}",
+        desc(teammate_memory)
+    );
+    assert_eq!(actions(teammate_memory), ["list"]);
+    let worktree = find("worktree");
+    assert!(
+        !desc(worktree).contains("commit")
+            && !desc(worktree).contains("merge")
+            && !desc(worktree).contains("discard"),
+        "worktree: {}",
+        desc(worktree)
+    );
+    assert_eq!(actions(worktree), ["diff"]);
+    let thread = find("thread");
+    assert!(
+        !desc(thread).contains("archive") && !desc(thread).contains("stop"),
+        "thread: {}",
+        desc(thread)
+    );
+    assert_eq!(actions(thread), ["list", "read", "message"]);
+    let team = find("team");
+    assert!(
+        !desc(team).contains("add {") && !desc(team).contains("handoff"),
+        "team: {}",
+        desc(team)
+    );
+    assert_eq!(actions(team), ["who", "board"]);
+
+    // Control: a writable run's descriptors keep their write actions.
+    let h = Arc::new(Hit {
+        caps: Caps {
+            teammate: true,
+            worktree: true,
+            team: true,
+            ..Caps::default()
+        },
+        seen: Default::default(),
+    });
+    let c = client(h, 0).await;
+    let tools = c.list_all_tools().await.unwrap();
+    let find = |name: &str| {
+        tools
+            .iter()
+            .find(|t| t.name.as_ref() == name)
+            .unwrap_or_else(|| panic!("{name} not listed"))
+    };
+    assert!(desc(find("memory")).contains("write"));
+    assert!(desc(find("worktree")).contains("commit"));
+    assert!(desc(find("thread")).contains("archive"));
+    assert!(
+        actions(find("memory")).is_empty(),
+        "no enum without read only"
+    );
+}
