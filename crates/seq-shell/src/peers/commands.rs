@@ -30,6 +30,8 @@ pub struct PeersApp {
     env: std::sync::OnceLock<super::env::EnvHandle>,
     /// The asks waiting on the host, as this computer last read them (`peers/host.rs`).
     pub(crate) relay: super::host::Relay,
+    /// Wakes the always-on keep-awake watcher when peer presence or host ownership changes.
+    alwayson: std::sync::OnceLock<Arc<tokio::sync::Notify>>,
 }
 
 pub type Peers = Arc<PeersApp>;
@@ -49,6 +51,7 @@ impl PeersApp {
             wake: Wake::new(),
             env: Default::default(),
             relay: Default::default(),
+            alwayson: Default::default(),
         }
     }
 
@@ -59,6 +62,7 @@ impl PeersApp {
             wake: Wake::new(),
             env: Default::default(),
             relay: Default::default(),
+            alwayson: Default::default(),
         }
     }
 
@@ -114,6 +118,16 @@ impl PeersApp {
 
     pub(crate) fn set_env(&self, h: super::env::EnvHandle) {
         let _ = self.env.set(h);
+    }
+
+    pub(crate) fn attach_alwayson(&self, notify: Arc<tokio::sync::Notify>) {
+        let _ = self.alwayson.set(notify);
+    }
+
+    pub(crate) fn notify_alwayson(&self) {
+        if let Some(notify) = self.alwayson.get() {
+            notify.notify_one();
+        }
     }
 
     /// The app exits: the network closes (and the router's port mapping with it).
@@ -188,6 +202,7 @@ pub fn start_with(
 
 /// Pump on transport or command notifications, bounded by the machine's next timer.
 pub fn spawn_pump(live: Arc<crate::live::Live>, peers: Peers) {
+    peers.attach_alwayson(live.alwayson.clone());
     if !peers.running() {
         return;
     }
@@ -216,6 +231,7 @@ pub fn spawn_pump(live: Arc<crate::live::Live>, peers: Peers) {
             Ok(())
         });
     }
+    live.notify_alwayson();
     if let Ok(Some(network_wake)) = peers.with_quiet(|m| Ok(m.transport_wake())) {
         let app_wake = peers.wake.clone();
         if let Err(error) = std::thread::Builder::new()
@@ -353,6 +369,9 @@ pub fn spawn_pump(live: Arc<crate::live::Live>, peers: Peers) {
                     if let Some((thread, before, id)) = kept {
                         live.thread_tools_changed(thread, before, id);
                     }
+                }
+                if name == "devices://changed" {
+                    live.notify_alwayson();
                 }
                 if let Some(payload) = on_device_event(&live, &peers, &name, &payload) {
                     let _ = live.events.send(&name, payload);

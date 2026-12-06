@@ -61,7 +61,6 @@
 2 native/app/src/place.rs
 4 native/data/src/boot.rs
 5 native/data/src/lib.rs
-1 native/data/src/usage_watch.rs
 11 native/kit/build.rs
 1 native/kit/src/controls/text_area.rs
 1 native/kit/src/controls/text_field.rs

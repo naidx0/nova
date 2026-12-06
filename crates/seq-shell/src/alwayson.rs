@@ -21,7 +21,7 @@ const KEEP_AWAKE: &str = "alwayson.keep_awake";
 /// The app_kv key that says who owns Start at login while this computer is the host: `nova` turned it on, so leaving
 /// host turns it off; `person` had it on or switched it, so it stays as they set it. No key: not the host.
 const HOST_LOGIN: &str = "alwayson.host_login";
-/// How often the need is re-read; the OS call runs only on a change.
+/// Safety check interval while a holder child process is live or a refused hold is retrying; never armed at idle.
 const TICK: Duration = Duration::from_secs(5);
 const ID: &str = "app.sequence.next";
 const ENTRY_MAX: usize = 64 * 1024;
@@ -548,43 +548,100 @@ fn pref(store: &Mutex<Store>) -> bool {
         == Some("true")
 }
 
-/// The services' watcher: every [`TICK`] the power request is held exactly while needed; a refusal is one
-/// line once, not a stream. When this computer becomes or stops being the host, Start at login follows it.
+/// The services' watcher: reacts to run, peer-presence, host, and keep-awake preference changes so the power request
+/// is held exactly while needed with no timer wakeups at idle; a refusal is one line once, not a stream. When this
+/// computer becomes or stops being the host, Start at login follows it.
 pub fn start(live: Arc<Live>) {
     crate::rt::spawn(async move {
         let os = system();
-        let (mut held, mut warned, mut was_host) = (false, false, None);
-        let mut every = tokio::time::interval(TICK);
-        loop {
-            every.tick().await;
-            let (want, host) = want(&live);
-            if let Some(now) = host.filter(|_| host != was_host) {
-                was_host = host;
+        let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+        let notify = live.alwayson.clone();
+        drive(
+            || want(&live),
+            |now| {
                 let exe = std::env::current_exe().map_err(e);
-                let followed = exe.and_then(|exe| {
+                exe.and_then(|exe| {
                     follow_host(
                         &*os,
                         &live.store.lock().unwrap_or_else(|e| e.into_inner()),
                         &exe,
                         now,
                     )
-                });
-                if let Err(e) = followed {
-                    eprintln!("start at login: {e}");
+                })
+            },
+            &*os,
+            &HOLDER,
+            notify,
+            stop_rx,
+        )
+        .await;
+        drop(stop_tx);
+    });
+}
+
+async fn drive(
+    mut state: impl FnMut() -> (bool, Option<bool>),
+    mut on_host: impl FnMut(bool) -> R<()>,
+    os: &dyn Os,
+    holder: &Mutex<Option<Child>>,
+    notify: Arc<tokio::sync::Notify>,
+    mut stop: tokio::sync::watch::Receiver<bool>,
+) {
+    let (mut held, mut warned, mut was_host) = (false, false, None);
+    loop {
+        // Register before reading state so a change signaled during evaluation is never missed.
+        let notified = notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+
+        let (want, host) = state();
+        if let Some(now) = host.filter(|_| host != was_host) {
+            was_host = host;
+            if let Err(e) = on_host(now) {
+                eprintln!("start at login: {e}");
+            }
+        }
+        let before = held;
+        match tick(os, holder, &mut held, want) {
+            Ok(()) => warned &= held != before,
+            Err(e) => {
+                if !warned {
+                    eprintln!("keep awake: {e}");
+                }
+                warned = true;
+            }
+        }
+
+        if *stop.borrow() {
+            let _ = hold(os, &mut held, false);
+            return;
+        }
+
+        let holder_live = holder.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+        let needs_poll = holder_live || (want && !held);
+        if needs_poll {
+            tokio::select! {
+                _ = &mut notified => {}
+                _ = tokio::time::sleep(TICK) => {}
+                changed = stop.changed() => {
+                    if changed.is_err() || *stop.borrow() {
+                        let _ = hold(os, &mut held, false);
+                        return;
+                    }
                 }
             }
-            let before = held;
-            match tick(&*os, &HOLDER, &mut held, want) {
-                Ok(()) => warned &= held != before,
-                Err(e) => {
-                    if !warned {
-                        eprintln!("keep awake: {e}");
+        } else {
+            tokio::select! {
+                _ = &mut notified => {}
+                changed = stop.changed() => {
+                    if changed.is_err() || *stop.borrow() {
+                        let _ = hold(os, &mut held, false);
+                        return;
                     }
-                    warned = true;
                 }
             }
         }
-    });
+    }
 }
 
 impl Api {
@@ -613,7 +670,11 @@ impl Api {
             .lock()
             .unwrap()
             .set_kv(KEEP_AWAKE, if on { "true" } else { "false" })
-            .map_err(e)
+            .map_err(e)?;
+        if let Some(live) = self.live.get() {
+            live.notify_alwayson();
+        }
+        Ok(())
     }
 }
 

@@ -4,7 +4,7 @@
 //! never did once it replaced it (be3d8a6b6). This runs the same scan and tail in the app: every account's config
 //! folder plus the default CLI homes (`~/.claude`, `~/.codex`, or `$CLAUDE_CONFIG_DIR` / `$CODEX_HOME`) no account
 //! covers, into `<data>/usage.db`, and says `usage://ingested` when rows land so the open page reads them. Antigravity's
-//! turns live in SQLite stores, read every minute (`seq_usage::antigravity`, T3 Code's reader).
+//! turns live in SQLite stores, watched for file changes (`seq_usage::antigravity`, T3 Code's reader).
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -14,6 +14,9 @@ use seq_usage::LogRoot;
 /// The accounts whose usage is read: the usage set (`limits_probe::usage_accounts`: accounts Nova holds
 /// whose provider is on). A CLI home no account covers is never scanned.
 fn usage_set(data: &Path, home: &Path) -> Vec<seq_accounts::Account> {
+    if !data.join("accounts.db").exists() {
+        return Vec::new();
+    }
     let list = seq_accounts::Accounts::open(data.to_path_buf(), home.to_path_buf()).and_then(|a| a.list()).unwrap_or_default();
     seq_shell::limits_probe::usage_accounts(data, list)
 }
@@ -61,8 +64,77 @@ pub fn run(db: &Path, roots: &[LogRoot], stop: mpsc::Receiver<()>, mut ingested:
     let _ = seq_usage::watch::tail(&u, roots, stop, ingested);
 }
 
-/// How often Antigravity's stores are looked at again (a store that did not change is not opened).
-const ANTIGRAVITY_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+/// What wakes the log-root supervisor (`usage-watch`): an account or provider-toggle change, or shutdown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Signal {
+    Refresh,
+    Stop,
+}
+
+/// What wakes the Antigravity usage supervisor (`usage-antigravity`): an account change, a store file change, or
+/// shutdown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgSignal {
+    AccountsChanged,
+    StoreChanged,
+    Stop,
+}
+
+type FileStamp = Option<(u64, std::time::SystemTime)>;
+type AccountsStamp = [FileStamp; 3];
+
+fn file_stamp(p: &Path) -> FileStamp {
+    let m = std::fs::metadata(p).ok()?;
+    Some((m.len(), m.modified().ok()?))
+}
+
+/// Metadata stamp of the files that determine `usage_set`: `accounts.db`, its WAL, and `ui-settings.json`.
+/// Checked with `stat()` only so unrelated writes (such as `usage.db`) never open SQLite.
+fn accounts_stamp(data: &Path) -> AccountsStamp {
+    [
+        file_stamp(&data.join("accounts.db")),
+        file_stamp(&data.join("accounts.db-wal")),
+        file_stamp(&data.join("ui-settings.json")),
+    ]
+}
+
+fn is_accounts_file(p: &Path) -> bool {
+    matches!(
+        p.file_name().and_then(|n| n.to_str()),
+        Some("accounts.db" | "accounts.db-wal" | "ui-settings.json")
+    )
+}
+
+/// Watches `data` non-recursively for changes to `accounts.db`, `accounts.db-wal`, or `ui-settings.json`.
+/// Only calls `on_change` when the metadata stamp actually changes, avoiding SQLite opens on unrelated files or
+/// stale startup events.
+pub fn watch_accounts(data: &Path, on_change: impl Fn() + Send + 'static) -> Option<notify::RecommendedWatcher> {
+    use notify::{EventKind, RecursiveMode, Watcher};
+    let _ = std::fs::create_dir_all(data);
+    let dir = std::fs::canonicalize(data).unwrap_or_else(|_| data.to_path_buf());
+    let stamp_dir = dir.clone();
+    let last = sequence_core::sync::Mutex::new(accounts_stamp(&stamp_dir));
+    let mut w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+        let Ok(ev) = res else { return };
+        if matches!(ev.kind, EventKind::Access(_)) {
+            return;
+        }
+        let relevant = ev.paths.is_empty() || ev.paths.iter().any(|p| is_accounts_file(p) || p == &stamp_dir);
+        if !relevant {
+            return;
+        }
+        let now = accounts_stamp(&stamp_dir);
+        let mut guard = last.lock().unwrap_or_else(|e| e.into_inner());
+        if *guard != now {
+            *guard = now;
+            drop(guard);
+            on_change();
+        }
+    })
+    .ok()?;
+    w.watch(&dir, RecursiveMode::NonRecursive).ok()?;
+    Some(w)
+}
 
 /// Reads Antigravity's conversation stores under `dirs` into `db` once, as `account`'s; the rows added.
 pub fn antigravity_once(db: &Path, account: &str, dirs: &[PathBuf]) -> usize {
@@ -71,58 +143,173 @@ pub fn antigravity_once(db: &Path, account: &str, dirs: &[PathBuf]) -> usize {
         .unwrap_or(0)
 }
 
-/// Polls `accounts_now()` and reads Antigravity stores for every active Antigravity account, sleeping `active_every`
-/// once at least one account exists or `empty_every` while none are connected yet so accounts added after launch start
-/// ingesting without a restart.
+fn existing_antigravity_dirs(data: &Path, dirs: &[PathBuf], accounts: &[String]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut push = |p: PathBuf| {
+        let p = std::fs::canonicalize(&p).unwrap_or(p);
+        if p.is_dir() && !out.contains(&p) {
+            out.push(p);
+        }
+    };
+    for d in dirs {
+        push(d.clone());
+    }
+    for account_id in accounts {
+        if account_id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')) {
+            let profile = data.join("accounts").join(account_id);
+            if profile.is_dir() {
+                push(profile.clone());
+                for d in seq_usage::antigravity::profile_roots(&profile) {
+                    push(d);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn is_antigravity_store_event(ev: &notify::Event) -> bool {
+    if matches!(ev.kind, notify::EventKind::Access(_)) {
+        return false;
+    }
+    ev.paths.is_empty()
+        || ev.paths.iter().any(|p| {
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            name.ends_with(".db") || name.ends_with(".db-wal") || name.contains("antigravity") || name == "conversations"
+        })
+}
+
+fn watch_antigravity_dirs(dirs: &[PathBuf], tx: mpsc::Sender<AgSignal>) -> Option<notify::RecommendedWatcher> {
+    use notify::{RecursiveMode, Watcher};
+    if dirs.is_empty() {
+        return None;
+    }
+    let mut w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+        if let Ok(ev) = res {
+            if is_antigravity_store_event(&ev) {
+                let _ = tx.send(AgSignal::StoreChanged);
+            }
+        }
+    })
+    .ok()?;
+    for d in dirs {
+        let _ = w.watch(d, RecursiveMode::Recursive);
+    }
+    Some(w)
+}
+
+/// Reads Antigravity stores for every active Antigravity account on startup and whenever notified of an account
+/// change (`AgSignal::AccountsChanged`) or a watched conversation store change (`AgSignal::StoreChanged`). Parks on
+/// `signals.recv()` with no timer at idle, including when no Antigravity accounts or folders exist.
 pub fn supervise_antigravity(
+    data: &Path,
     db: &Path,
     dirs: &[PathBuf],
     accounts_now: impl Fn() -> Vec<String>,
-    stop: mpsc::Receiver<()>,
-    empty_every: std::time::Duration,
-    active_every: std::time::Duration,
+    store_tx: mpsc::Sender<AgSignal>,
+    signals: mpsc::Receiver<AgSignal>,
     mut ingested: impl FnMut(usize),
 ) {
-    loop {
-        let accounts = accounts_now();
+    let mut accounts = accounts_now();
+    let mut watched_dirs = if accounts.is_empty() {
+        Vec::new()
+    } else {
+        existing_antigravity_dirs(data, dirs, &accounts)
+    };
+    let mut store_watcher = watch_antigravity_dirs(&watched_dirs, store_tx.clone());
+    if !accounts.is_empty() {
         let n: usize = accounts.iter().map(|account| antigravity_once(db, account, dirs)).sum();
         if n > 0 {
             ingested(n);
         }
-        let wait = if accounts.is_empty() { empty_every } else { active_every };
-        if !matches!(stop.recv_timeout(wait), Err(mpsc::RecvTimeoutError::Timeout)) {
+    }
+    loop {
+        let first = match signals.recv() {
+            Ok(sig) => sig,
+            Err(_) => return,
+        };
+        if first == AgSignal::Stop {
             return;
+        }
+        let mut refresh_accounts = first == AgSignal::AccountsChanged;
+        let mut store_changed = first == AgSignal::StoreChanged;
+        while let Ok(sig) = signals.try_recv() {
+            match sig {
+                AgSignal::Stop => return,
+                AgSignal::AccountsChanged => refresh_accounts = true,
+                AgSignal::StoreChanged => store_changed = true,
+            }
+        }
+        if refresh_accounts {
+            accounts = accounts_now();
+            let next_dirs = if accounts.is_empty() {
+                Vec::new()
+            } else {
+                existing_antigravity_dirs(data, dirs, &accounts)
+            };
+            if next_dirs != watched_dirs {
+                watched_dirs = next_dirs;
+                store_watcher = watch_antigravity_dirs(&watched_dirs, store_tx.clone());
+            }
+        }
+        if (refresh_accounts || store_changed) && !accounts.is_empty() {
+            let n: usize = accounts.iter().map(|account| antigravity_once(db, account, dirs)).sum();
+            if n > 0 {
+                ingested(n);
+            }
+        }
+        let _ = &store_watcher;
+    }
+}
+
+/// The signal senders and accounts-directory watcher `start` keeps alive for the process.
+type Watchers = (mpsc::Sender<Signal>, mpsc::Sender<AgSignal>, Option<notify::RecommendedWatcher>);
+
+static WATCHERS: std::sync::OnceLock<sequence_core::sync::Mutex<Option<Watchers>>> = std::sync::OnceLock::new();
+
+/// Wakes both usage watchers immediately when accounts or provider toggles change (`accounts://changed`).
+pub fn notify_accounts_changed() {
+    if let Some(slot) = WATCHERS.get() {
+        let g = slot.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((tx, ag_tx, _)) = g.as_ref() {
+            let _ = tx.send(Signal::Refresh);
+            let _ = ag_tx.send(AgSignal::AccountsChanged);
         }
     }
 }
 
-/// The two stop senders `start` keeps.
-type Stops = (mpsc::Sender<()>, mpsc::Sender<()>);
-
 /// Starts [`run`] on its own thread for the app's data folder; usage lands with `usage://ingested` on `events`.
-/// Kept for the life of the process: the stop senders live in a static, so the threads end with the app.
+/// Kept for the life of the process: the signal senders and directory watcher live in a static, so the threads stay
+/// parked at idle and end with the app.
 pub fn start(data: PathBuf, home: PathBuf, events: std::sync::Arc<dyn seq_shell::Events>) {
-    static STOP: std::sync::OnceLock<sequence_core::sync::Mutex<Option<Stops>>> = std::sync::OnceLock::new();
     let (tx, rx) = mpsc::channel();
     let (ag_tx, ag_rx) = mpsc::channel();
-    let slot = STOP.get_or_init(Default::default);
-    if let Some((old, old_ag)) = slot.lock().unwrap().replace((tx, ag_tx)) {
-        let _ = old.send(());
-        let _ = old_ag.send(());
+    let fs_tx = tx.clone();
+    let fs_ag_tx = ag_tx.clone();
+    let watcher = watch_accounts(&data, move || {
+        let _ = fs_tx.send(Signal::Refresh);
+        let _ = fs_ag_tx.send(AgSignal::AccountsChanged);
+    });
+    let ag_store_tx = ag_tx.clone();
+    let slot = WATCHERS.get_or_init(Default::default);
+    if let Some((old, old_ag, _old_watcher)) = slot.lock().unwrap_or_else(|e| e.into_inner()).replace((tx, ag_tx, watcher)) {
+        let _ = old.send(Signal::Stop);
+        let _ = old_ag.send(AgSignal::Stop);
     }
-    // Antigravity keeps its turns in SQLite stores and per-account Gemini profiles, not logs to tail: check `usage_set`
-    // periodically so an account added after launch begins ingesting immediately too.
+    // Antigravity keeps its turns in SQLite stores and per-account Gemini profiles, not logs to tail: wake only when
+    // accounts or watched Antigravity store files change.
     {
         let (ag_data, ag_home, ag_db, ag_events) = (data.clone(), home.clone(), data.join("usage.db"), events.clone());
         let _ = std::thread::Builder::new().name("usage-antigravity".into()).spawn(move || {
             let dirs = seq_usage::antigravity::roots(&ag_home, std::env::var("ANTIGRAVITY_DATA_DIR").ok().as_deref());
+            let acc_data = ag_data.clone();
             supervise_antigravity(
+                &ag_data,
                 &ag_db,
                 &dirs,
-                move || usage_set(&ag_data, &ag_home).into_iter().filter(|a| a.provider == "antigravity").map(|a| a.id).collect(),
+                move || usage_set(&acc_data, &ag_home).into_iter().filter(|a| a.provider == "antigravity").map(|a| a.id).collect(),
+                ag_store_tx,
                 ag_rx,
-                ROOTS_EVERY,
-                ANTIGRAVITY_EVERY,
                 |n| ag_events.emit("usage://ingested", serde_json::json!({ "count": n })),
             );
         });
@@ -143,7 +330,7 @@ pub fn start(data: PathBuf, home: PathBuf, events: std::sync::Arc<dyn seq_shell:
             }
             r
         };
-        supervise(&db, roots_now, rx, ROOTS_EVERY, std::sync::Arc::new(ingested));
+        supervise(&db, roots_now, rx, std::sync::Arc::new(ingested));
     });
 }
 
@@ -175,45 +362,54 @@ pub fn claim_default_homes(db: &Path, roots: &[LogRoot], defaults: &[LogRoot]) -
     moved
 }
 
-/// How often the usage set is looked at again for an account added or removed while the app runs.
-const ROOTS_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
-
 /// What a set of roots reads, to tell when it changed.
 fn keys(roots: &[LogRoot]) -> Vec<(String, String, PathBuf)> {
     roots.iter().map(|r| (r.provider.clone(), r.account_id.clone(), r.dir.clone())).collect()
 }
 
-/// [`run`] on `roots_now()`'s roots, started again whenever they change (clean-machine pass, Nov 23: the roots were read
-/// once at launch, before the first probe adopted the CLIs already signed in, so a fresh machine read no usage at all;
-/// an account added in Settings was not read until the next launch either). Looks every `every` until `stop` says so
-/// or is dropped.
+/// [`run`] on `roots_now()`'s roots, started again whenever `signals` notifies of an account or provider change
+/// (clean-machine pass, Nov 23: the roots were read once at launch, before the first probe adopted the CLIs already
+/// signed in, so a fresh machine read no usage at all; an account added in Settings was not read until the next
+/// launch either). Parks on `signals.recv()` with no timer at idle until a refresh or stop arrives.
 pub fn supervise(
     db: &Path,
     roots_now: impl Fn() -> Vec<LogRoot>,
-    stop: mpsc::Receiver<()>,
-    every: std::time::Duration,
+    signals: mpsc::Receiver<Signal>,
     ingested: std::sync::Arc<dyn Fn(usize) + Send + Sync>,
 ) {
     type Watching = (Vec<(String, String, PathBuf)>, mpsc::Sender<()>, std::thread::JoinHandle<()>);
     let mut current: Option<Watching> = None;
+    let stop_child = |current: &mut Option<Watching>| {
+        if let Some((_, tx, t)) = current.take() {
+            let _ = tx.send(());
+            let _ = t.join();
+        }
+    };
     loop {
         let roots = roots_now();
-        if current.as_ref().is_none_or(|(k, _, _)| *k != keys(&roots)) {
-            if let Some((_, tx, t)) = current.take() {
-                let _ = tx.send(());
-                let _ = t.join();
+        let next_keys = keys(&roots);
+        if current.as_ref().is_none_or(|(k, _, _)| *k != next_keys) {
+            stop_child(&mut current);
+            if !roots.is_empty() {
+                let (tx, rx) = mpsc::channel();
+                let (db, heard) = (db.to_path_buf(), ingested.clone());
+                let t = std::thread::spawn(move || run(&db, &roots, rx, |n| heard(n)));
+                current = Some((next_keys, tx, t));
             }
-            let (tx, rx) = mpsc::channel();
-            let (db, k, heard) = (db.to_path_buf(), keys(&roots), ingested.clone());
-            let t = std::thread::spawn(move || run(&db, &roots, rx, |n| heard(n)));
-            current = Some((k, tx, t));
         }
-        if !matches!(stop.recv_timeout(every), Err(mpsc::RecvTimeoutError::Timeout)) {
-            if let Some((_, tx, t)) = current.take() {
-                let _ = tx.send(());
-                let _ = t.join();
+        match signals.recv() {
+            Ok(Signal::Refresh) => {
+                while let Ok(sig) = signals.try_recv() {
+                    if sig == Signal::Stop {
+                        stop_child(&mut current);
+                        return;
+                    }
+                }
             }
-            return;
+            Ok(Signal::Stop) | Err(_) => {
+                stop_child(&mut current);
+                return;
+            }
         }
     }
 }
@@ -282,19 +478,24 @@ mod tests {
         std::fs::create_dir_all(&project).unwrap();
         std::fs::create_dir_all(&data).unwrap();
         std::fs::write(project.join("s1.jsonl"), format!("{}\n", claude_line("m1", "2026-11-20T10:00:00Z"))).unwrap();
-        let (stop_tx, stop_rx) = mpsc::channel();
+        let (sig_tx, sig_rx) = mpsc::channel();
+        let fs_tx = sig_tx.clone();
+        let _watcher = watch_accounts(&data, move || {
+            let _ = fs_tx.send(Signal::Refresh);
+        })
+        .expect("accounts watcher starts");
         let (got_tx, got_rx) = mpsc::channel::<usize>();
         let got_tx = sequence_core::sync::Mutex::new(got_tx);
         let (db, d2, h2) = (data.join("usage.db"), data.clone(), home.clone());
         let t = std::thread::spawn(move || {
             let heard = move |n: usize| got_tx.lock().unwrap().send(n).unwrap();
-            supervise(&db, || roots(&d2, &h2), stop_rx, std::time::Duration::from_millis(50), std::sync::Arc::new(heard));
+            supervise(&db, || roots(&d2, &h2), sig_rx, std::sync::Arc::new(heard));
         });
         assert!(got_rx.recv_timeout(std::time::Duration::from_millis(300)).is_err(), "no account, nothing read");
         seq_accounts::Accounts::open(data.clone(), home.clone()).unwrap().add("claude", "Default", None, true).unwrap();
         let n = got_rx.recv_timeout(std::time::Duration::from_secs(10)).expect("the added account's logs are read");
         assert_eq!(n, 1);
-        stop_tx.send(()).unwrap();
+        sig_tx.send(Signal::Stop).unwrap();
         t.join().unwrap();
     }
 
@@ -401,34 +602,142 @@ mod tests {
         assert_eq!(heard, vec![1], "the first slice lands, then the stop is seen and the thread returns");
     }
 
+    /// The old polling expectation (`calls >= 3` on a 10ms timer with no change) tested timer polling; `supervise_antigravity`
+    /// is now event-driven with zero idle polling, so an account added after start is picked up immediately upon
+    /// `AgSignal::AccountsChanged` without polling at idle.
     #[test]
     fn antigravity_watcher_picks_up_an_account_added_after_start() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
         let dir = crate::testing::TestDir::new("usage-watch-ag-later").into_inner();
         let db = dir.join("usage.db");
-        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let calls = std::sync::Arc::new(AtomicUsize::new(0));
         let seen_calls = calls.clone();
-        let (stop_tx, stop_rx) = mpsc::channel();
-        let db2 = db.clone();
+        let (sig_tx, sig_rx) = mpsc::channel();
+        let store_tx = sig_tx.clone();
+        let (dir2, db2) = (dir.clone(), db.clone());
         let t = std::thread::spawn(move || {
             supervise_antigravity(
+                &dir2,
                 &db2,
                 &[],
                 move || {
-                    let n = seen_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let n = seen_calls.fetch_add(1, Ordering::SeqCst);
                     if n == 0 { vec![] } else { vec!["ag-1".into()] }
                 },
-                stop_rx,
-                std::time::Duration::from_millis(10),
-                std::time::Duration::from_millis(10),
+                store_tx,
+                sig_rx,
                 |_| {},
             );
         });
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while calls.load(std::sync::atomic::Ordering::SeqCst) < 3 && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(10));
+        while calls.load(Ordering::SeqCst) < 1 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        assert!(calls.load(std::sync::atomic::Ordering::SeqCst) >= 3, "re-queries accounts after empty launch");
-        stop_tx.send(()).unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "initial startup check only");
+
+        // Adding an account triggers an account-change signal and picks up the new account immediately.
+        sig_tx.send(AgSignal::AccountsChanged).unwrap();
+        while calls.load(Ordering::SeqCst) < 2 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 2, "re-queries accounts on change after empty launch");
+
+        // With no Antigravity folders on disk, stays parked with zero additional wakeups.
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        assert_eq!(calls.load(Ordering::SeqCst), 2, "no timer polling after account added");
+
+        sig_tx.send(AgSignal::Stop).unwrap();
         t.join().unwrap();
+    }
+
+    #[test]
+    fn idle_usage_watch_performs_zero_repeated_accounts_opens_and_refreshes_on_change() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = crate::testing::TestDir::new("usage-watch-idle").into_inner();
+        let (data, home) = (dir.join("data"), dir.join("home"));
+        let project = home.join(".claude/projects/-work-site");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(project.join("s1.jsonl"), format!("{}\n", claude_line("m1", "2026-11-20T10:00:00Z"))).unwrap();
+
+        let (sig_tx, sig_rx) = mpsc::channel();
+        let (ag_tx, ag_rx) = mpsc::channel();
+        let fs_tx = sig_tx.clone();
+        let fs_ag_tx = ag_tx.clone();
+        let _watcher = watch_accounts(&data, move || {
+            let _ = fs_tx.send(Signal::Refresh);
+            let _ = fs_ag_tx.send(AgSignal::AccountsChanged);
+        })
+        .expect("accounts watcher starts");
+
+        let opens = std::sync::Arc::new(AtomicUsize::new(0));
+        let opens_w = opens.clone();
+        let (got_tx, got_rx) = mpsc::channel::<usize>();
+        let got_tx = sequence_core::sync::Mutex::new(got_tx);
+        let (db, d2, h2) = (data.join("usage.db"), data.clone(), home.clone());
+        let t = std::thread::spawn(move || {
+            let heard = move |n: usize| got_tx.lock().unwrap().send(n).unwrap();
+            supervise(
+                &db,
+                || {
+                    opens_w.fetch_add(1, Ordering::SeqCst);
+                    roots(&d2, &h2)
+                },
+                sig_rx,
+                std::sync::Arc::new(heard),
+            );
+        });
+
+        let ag_opens = std::sync::Arc::new(AtomicUsize::new(0));
+        let ag_opens_w = ag_opens.clone();
+        let ag_store_tx = ag_tx.clone();
+        let (ag_db, ag_d, ag_h) = (data.join("usage.db"), data.clone(), home.clone());
+        let ag_t = std::thread::spawn(move || {
+            let acc_d = ag_d.clone();
+            supervise_antigravity(
+                &ag_d,
+                &ag_db,
+                &[],
+                move || {
+                    ag_opens_w.fetch_add(1, Ordering::SeqCst);
+                    usage_set(&acc_d, &ag_h).into_iter().filter(|a| a.provider == "antigravity").map(|a| a.id).collect()
+                },
+                ag_store_tx,
+                ag_rx,
+                |_| {},
+            );
+        });
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while (opens.load(Ordering::SeqCst) < 1 || ag_opens.load(Ordering::SeqCst) < 1) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+
+        // Unrelated writes in <data> (e.g. usage.db-wal) and idle time must not reopen accounts.db.
+        std::fs::write(data.join("usage.db-wal"), b"unrelated").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let watch_at_idle = opens.load(Ordering::SeqCst);
+        let ag_at_idle = ag_opens.load(Ordering::SeqCst);
+        assert_eq!(watch_at_idle, 1, "usage-watch must not repeatedly reopen accounts.db at idle (opened {watch_at_idle} times)");
+        assert_eq!(ag_at_idle, 1, "usage-antigravity must not repeatedly reopen accounts.db at idle (opened {ag_at_idle} times)");
+
+        // Adding an account via accounts.db must refresh promptly via the file watcher and ingest its logs.
+        seq_accounts::Accounts::open(data.clone(), home.clone()).unwrap().add("claude", "Default", None, true).unwrap();
+        let n = got_rx.recv_timeout(std::time::Duration::from_secs(10)).expect("the added account's logs are read");
+        assert_eq!(n, 1);
+
+        // Explicit accounts://changed refresh signal also refreshes promptly.
+        let before_signal = opens.load(Ordering::SeqCst);
+        sig_tx.send(Signal::Refresh).unwrap();
+        let sig_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while opens.load(Ordering::SeqCst) <= before_signal && std::time::Instant::now() < sig_deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(opens.load(Ordering::SeqCst) > before_signal, "explicit accounts://changed signal refreshes roots");
+
+        sig_tx.send(Signal::Stop).unwrap();
+        ag_tx.send(AgSignal::Stop).unwrap();
+        t.join().unwrap();
+        ag_t.join().unwrap();
     }
 }
