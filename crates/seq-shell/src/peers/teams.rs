@@ -82,13 +82,11 @@ impl Machine {
         Ok(self.team_current().unwrap_or(Value::Null))
     }
 
+    /// Store the chains in one write with every chat change waiting: a team op made with a chat's move is never stored
+    /// without it.
     pub(crate) fn save_teams(&mut self) -> R<()> {
-        let all: std::collections::BTreeMap<String, Vec<seq_peer::team::Signed>> = self
-            .teams
-            .iter()
-            .map(|(k, l)| (k.clone(), l.entries().to_vec()))
-            .collect();
-        self.save("teams", &all)
+        self.teams_dirty = true;
+        self.persist()
     }
 
     /// The teams the Team page shows: every team but a shared workspace's.

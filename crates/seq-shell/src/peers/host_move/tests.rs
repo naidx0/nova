@@ -990,3 +990,98 @@ fn a_team_chat_move_going_on_asks_again_for_a_computer_that_takes_its_team() {
     assert_eq!(state_of(&r.home, TEAM_CHAT), Some(HostState::Active));
     assert_eq!(place(&r.laptop), Some(home));
 }
+
+/// A team chat's move waits on home while another of the team's chats takes the team to the desk. Told now, it would
+/// run on home with the team on the desk: it is taken back instead, runs on the laptop again, and follows the team to
+/// the desk, Bo with it.
+#[test]
+fn a_team_chat_move_the_team_left_behind_is_taken_back_and_follows_the_team() {
+    let mut r = Rig::new();
+    r.team();
+    // Chats move in the order of their ids: this one before the team chat.
+    const OPS: &str = "t0";
+    let now = r.now;
+    (r.laptop)
+        .with(|m| m.host_chat(OPS, "Ops", None, &[], Mode::Ask, Some("acme"), now))
+        .unwrap();
+    let desk = r.third();
+    let (laptop, home, desk_key) = (key(&r.laptop), key(&r.home), key(&desk));
+    r.host_on(&r.home.clone());
+    let home_peers = r.home.clone();
+    // Home takes the team chat up but its answer never comes, and turns the other team chat down.
+    move_hosts(&r.laptop, &mut |_, method, args| {
+        if args["chat"] == OPS {
+            return Err(Refusal::new("refused", "Not now."));
+        }
+        match answer(&home_peers, method, &args).unwrap() {
+            Ok(v) if v["done"] == true => {
+                Err(Refusal::new("offline", "That computer did not answer."))
+            }
+            a => a,
+        }
+    });
+    assert_eq!(
+        state_of(&r.laptop, TEAM_CHAT),
+        Some(HostState::Retired { host: home })
+    );
+    r.host_on(&desk);
+    let ask = |r: &Rig, home_answers: bool| {
+        let (home, desk) = (r.home.clone(), desk.clone());
+        move_hosts(&r.laptop, &mut |to, method, args| match to {
+            k if k == desk_key => answer(&desk, method, &args).unwrap(),
+            _ if home_answers => answer(&home, method, &args).unwrap(),
+            _ => Err(Refusal::new("offline", "That computer did not answer.")),
+        });
+    };
+    // The desk becomes the host while home is away: the other team chat takes the team there.
+    ask(&r, false);
+    assert_eq!(place(&r.laptop), Some(desk_key));
+    ask(&r, true);
+    assert_eq!(state_of(&r.laptop, TEAM_CHAT), Some(HostState::Active));
+    assert_eq!(r.bo.joined_session(TEAM_CHAT).unwrap().host(), laptop);
+    ask(&r, true);
+    assert_eq!(
+        state_of(&r.laptop, TEAM_CHAT),
+        Some(HostState::Retired { host: desk_key })
+    );
+    r.until("Bo follows the team chat to the desk", |r| {
+        r.bo.joined_session(TEAM_CHAT)
+            .is_some_and(|s| s.host() == desk_key)
+    });
+    assert_eq!(place(&desk), Some(desk_key));
+}
+
+/// The release and the team op are stored in one write. A write that fails keeps neither, and the next keeps both, even
+/// with home removed meanwhile: the team the laptop keeps names the computer the chat runs on.
+#[test]
+fn a_team_chat_move_is_told_with_its_team_op_in_one_write() {
+    let mut r = Rig::new();
+    r.team();
+    let home = key(&r.home);
+    r.host_on(&r.home.clone());
+    let full = "CREATE TRIGGER teams_i BEFORE INSERT ON kv WHEN NEW.key = 'teams' BEGIN SELECT RAISE(FAIL, 'disk full'); END;
+                CREATE TRIGGER teams_u BEFORE UPDATE ON kv WHEN NEW.key = 'teams' BEGIN SELECT RAISE(FAIL, 'disk full'); END;";
+    r.laptop.with_quiet(|m| m.db.test_sql(full)).unwrap();
+    r.move_to_home();
+    (r.laptop)
+        .with_quiet(|m| m.db.test_sql("DROP TRIGGER teams_i; DROP TRIGGER teams_u;"))
+        .unwrap();
+    let now = r.now;
+    (r.laptop)
+        .with(|m| m.unlink(&home.to_hex(), now).map(|_| ()))
+        .unwrap();
+    move_hosts(&r.laptop, &mut |_, method, _| {
+        panic!("{method} asked of a computer that is no longer the person's")
+    });
+    r.run(3);
+    restart(&r.laptop, &r.net, r.now);
+    assert_eq!(
+        state_of(&r.laptop, TEAM_CHAT),
+        Some(HostState::Retired { host: home })
+    );
+    assert_eq!(
+        place(&r.laptop),
+        Some(home),
+        "the team names where the chat runs"
+    );
+}

@@ -210,10 +210,10 @@ impl Machine {
         Ok(())
     }
 
-    /// The team op that moves team chat `chat`'s owner to `to` in its team (a team chat's owner key is the one the team
-    /// names), as this computer, the team host, would append it: checked against the chain held here. `None` for a chat
-    /// without a team, or when the team names `to` already.
-    fn team_place(&self, chat: &str, to: KeyId, now: i64) -> R<Option<(String, Signed)>> {
+    /// Team chat `chat`'s team with its owner moved to `to` (a team chat's owner key is the one the team names): the
+    /// chain held here with the team op this computer, the team host, appends. `None` for a chat without a team, or when
+    /// the team names `to` already.
+    fn team_place(&self, chat: &str, to: KeyId, now: i64) -> R<Option<(String, TeamLog)>> {
         let s = self.hosted(chat).ok_or("that chat is not hosted here")?;
         let Some(tid) = s.roster().team.clone() else {
             return Ok(None);
@@ -224,8 +224,9 @@ impl Machine {
             Some(k) if k == to => Ok(None),
             Some(k) if k == self.key() => {
                 let req = TeamLog::request(&self.id, &tid, TeamOp::MoveHost { key: to }, now);
-                (log.clone().append(&self.id, &req, now)).map_err(|e| format!("{e:?}"))?;
-                Ok(Some((tid, req)))
+                let mut moved = log.clone();
+                (moved.append(&self.id, &req, now)).map_err(|e| format!("{e:?}"))?;
+                Ok(Some((tid, moved)))
             }
             _ => Err("the team does not name this computer for that chat's owner".into()),
         }
@@ -279,19 +280,34 @@ impl Machine {
         Ok(Some(parts))
     }
 
-    /// Step 4. Not to a computer that is no longer the person's: that move is taken back instead.
+    /// Step 4. Not to a computer that is no longer the person's: that move is taken back instead. A team chat's team
+    /// op goes with the release, in the same write, so a told move always moved its team and one taken back never did;
+    /// a move its team can no longer follow is taken back.
     pub(crate) fn host_move_done(&mut self, chat: &str, to: KeyId, now: i64) -> R<()> {
         if !self.social.device_keys().contains(&to) {
             return Err("that computer is no longer one of yours".into());
         }
-        if self.with_host(chat, |s, _| s.release_move())? {
-            self.persist()?;
+        if self.hosted(chat).is_some_and(HostSession::move_held) {
+            let team = match self.team_place(chat, to, now) {
+                Ok(team) => team,
+                Err(e) => {
+                    self.host_move_back(chat)?;
+                    return Err(e);
+                }
+            };
+            self.with_host(chat, |s, _| s.release_move())?;
+            if let Some((tid, log)) = team {
+                let t = log.team().clone();
+                self.teams.insert(tid.clone(), log);
+                self.teams_dirty = true;
+                self.social.set_team(&t);
+                self.team_changed(&tid);
+                self.sync_links();
+                self.emit("peers://team", json!({ "team_id": tid }));
+            }
         }
-        // Only a told move moves the team: one taken back leaves it where the chat runs.
-        if let Some((tid, req)) = self.team_place(chat, to, now)? {
-            self.append_team_request(&tid, &req, now)?;
-            self.emit("peers://team", json!({ "team_id": tid }));
-        }
+        // Nothing to store when the release is stored already.
+        self.persist()?;
         let head = self.hosted(chat).map(HostSession::head).unwrap_or(0);
         let mut done = self.moves_done();
         done.insert((chat.to_string(), head));

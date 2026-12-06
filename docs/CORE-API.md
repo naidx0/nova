@@ -4549,11 +4549,13 @@ owner's files ship, since a file a member added is served only until its host re
 proof after one). A team chat moves when this computer runs its team (the person owns it). The retirement first checks
 that the team would take the team op `move_host` naming the new host (a refusal changes nothing), and the save carries
 the team's chain as it stands. The new host takes the chain before the chat: kept when it verifies whole, names the
-chat's owner at the new host or at another of the person's computers, and is the chain it holds or ahead of it. Once
-the move is told, the old computer, the team host until then, appends the team op, so the person's place in the team
-and the team host move to the new host (a team chat's owner key is the one the team names); one that fails is appended
-at the next pass. A move taken back was never told, so it never moved the team: the team names the computer its chat
-runs on. A team chat whose team names its owner on another of the person's computers already goes there, whatever the
+chat's owner at the new host or at another of the person's computers, and is the chain it holds or ahead of it. The
+old computer, the team host until then, appends the team op as it tells the move, and stores both in one write (the
+team chains are stored with the chats, always together), so the person's place in the team and the team host move to
+the new host (a team chat's owner key is the one the team names) exactly when the move is told: a write that fails
+keeps neither, and a crash between them cannot happen. A move taken back was never told, so it never moved the team,
+and a move whose team op the team no longer takes by its release (another of the team's chats took the team elsewhere
+meanwhile) is taken back: the team names the computer its chat runs on. A team chat whose team names its owner on another of the person's computers already goes there, whatever the
 host is now, but not while the chat's own team does not name its owner where it runs: a chat just moved holds the team
 it came with, which names the computer it left, until that computer hands the team's move over. Teammates take a chain only from a key they know, so the old computer hands the move over: while the
 team's owner is another of the person's computers and the old one is out of the team without having been removed
@@ -4564,9 +4566,7 @@ new host; the old computer is out of that team. Not covered: a computer that kep
 again while it holds it (the move to it is refused each pass); a move an earlier build retired, which it told at once,
 whose new host is removed before it took the chat still leaves the chat on neither; a team chat whose team another
 person runs stays where it is (only that person's machine appends to the team, and it does not hear from this one), and
-so does a shared workspace's chat (its host keeps the workspace's invites as well as the chain); a team chat's move told
-but stopped before its team op, whose new host is then removed or whose team op the team refuses by then, leaves the
-team host on the old computer while the chat runs on the new one (a refused op is tried again each pass).
+so does a shared workspace's chat (its host keeps the workspace's invites as well as the chain).
 
 **A thread on another computer.** Each of the person's threads runs in a thread of its own on the computer it runs on,
 in the folder it was started in there. A device ask (`SocialFrame::DeviceAsk`, own linked computers only) carries an
