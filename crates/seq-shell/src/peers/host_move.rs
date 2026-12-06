@@ -15,8 +15,10 @@
 //!    chat went.
 //!
 //! A move stopped before step 2 starts again from step 1; one stopped after it goes on from step 3 (a retired chat whose
-//! new host is one of this person's computers and whose move is not done). A chat with an agent turn running here
-//! moves once the turn ends, so the turn answers in the chat it runs in.
+//! new host is one of this person's computers and whose move is not done). A move not told whose new host is no longer
+//! one of this person's computers is taken back: no member followed it, so the chat runs here again, and a copy that
+//! computer took reaches nobody. A chat with an agent turn running here moves once the turn ends, so the turn answers
+//! in the chat it runs in.
 use super::commands::{now_ms, Peers};
 use super::machine::{ChatMeta, Machine};
 use crate::R;
@@ -62,10 +64,12 @@ fn refused(why: impl Into<String>) -> Refusal {
 
 impl Machine {
     /// The chats this computer hosts that go to another computer of this person's: an active one when the host is
-    /// another computer, and one retired to a computer of this person's whose move is not done. A link's chat and a
-    /// team chat stay.
+    /// another computer, and one retired to a computer of this person's whose move is not done. A move not told to a
+    /// computer that is no longer the person's comes back here (this computer's key). A link's chat and a team chat
+    /// stay.
     pub(crate) fn host_moves(&self) -> Vec<(String, KeyId)> {
-        let to = self.device_host().filter(|k| *k != self.key());
+        let me = self.key();
+        let to = self.device_host().filter(|k| *k != me);
         let mine = self.social.device_keys();
         let due: Vec<(String, KeyId, u64)> = (self.hosted_ids().into_iter())
             .filter(|c| !c.starts_with("dev-"))
@@ -76,6 +80,7 @@ impl Machine {
                     HostState::Active if self.turn_runs(&c) => return None,
                     HostState::Active => to?,
                     HostState::Retired { host } if mine.contains(host) => *host,
+                    HostState::Retired { .. } if s.move_held() => me,
                     _ => return None,
                 };
                 Some((c, k, s.head()))
@@ -143,8 +148,11 @@ impl Machine {
         Ok(parts)
     }
 
-    /// Step 4.
-    pub(crate) fn host_move_done(&mut self, chat: &str) -> R<()> {
+    /// Step 4. Not to a computer that is no longer the person's: that move is taken back instead.
+    pub(crate) fn host_move_done(&mut self, chat: &str, to: KeyId) -> R<()> {
+        if !self.social.device_keys().contains(&to) {
+            return Err("that computer is no longer one of yours".into());
+        }
         if self.with_host(chat, |s, _| s.release_move())? {
             self.persist()?;
         }
@@ -152,6 +160,14 @@ impl Machine {
         let mut done = self.moves_done();
         done.insert((chat.to_string(), head));
         self.db.write(|t| t.put(DONE, &done))
+    }
+
+    /// The move of chat `chat`, not told yet, is taken back: the chat runs here again.
+    pub(crate) fn host_move_back(&mut self, chat: &str) -> R<()> {
+        if self.with_host(chat, |s, _| s.undo_move())? {
+            self.persist()?;
+        }
+        Ok(())
     }
 
     /// The new host's side of a move: [`PREPARE`] and [`TAKE`].
@@ -174,6 +190,11 @@ impl Machine {
             return Err(refused("This computer is a member of that chat."));
         }
         if self.taken(&chat) {
+            // Only the computer that runs the chat asks to prepare: two running means one is a copy of a move taken
+            // back, which no member follows, and neither replaces the other.
+            if method == PREPARE {
+                return Err(refused("This computer runs that chat already."));
+            }
             return Ok(json!({ "ok": true, "done": true }));
         }
         if method == PREPARE {
@@ -285,6 +306,9 @@ pub(crate) fn move_hosts(peers: &Peers, ask: &mut Ask<'_>) {
 }
 
 fn move_one(peers: &Peers, chat: &str, to: KeyId, ask: &mut Ask<'_>) -> R<()> {
+    if peers.with_quiet(|m| Ok(m.key() == to))? {
+        return peers.with(|m| m.host_move_back(chat));
+    }
     let active = peers.with_quiet(|m| {
         Ok(m.hosted(chat)
             .is_some_and(|s| *s.state() == HostState::Active))
@@ -305,7 +329,7 @@ fn move_one(peers: &Peers, chat: &str, to: KeyId, ask: &mut Ask<'_>) -> R<()> {
         let args = json!({ "chat": chat, "part": i, "parts": n, "data": data });
         if ask(to, TAKE, args).map_err(|r| r.message)?["done"] == true {
             // Taken up and stored there (a chat taken before says so at its first part).
-            return peers.with(|m| m.host_move_done(chat));
+            return peers.with(|m| m.host_move_done(chat, to));
         }
     }
     Err("the new host did not take every part".into())

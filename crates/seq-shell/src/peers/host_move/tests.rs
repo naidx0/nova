@@ -27,6 +27,9 @@ struct Rig {
     home: Peers,
     bo: Machine,
     now: i64,
+    net: MemNetwork,
+    /// Alex's other computers ([`Rig::third`]).
+    others: Vec<Peers>,
 }
 
 impl Rig {
@@ -37,6 +40,8 @@ impl Rig {
             home: Arc::new(PeersApp::on(machine(&net, "Alex"))),
             bo: machine(&net, "Bo"),
             now: T0,
+            net: net.clone(),
+            others: vec![],
         };
         r.circle();
         r.friends();
@@ -63,7 +68,11 @@ impl Rig {
         let home = self.home.with_quiet(|m| Ok(m.key())).unwrap();
         let mut c = Circle::found(&id, "Laptop", 1);
         c.add(&id, home, "Home", 2).unwrap();
-        for p in [&self.laptop, &self.home] {
+        for (i, p) in self.others.iter().enumerate() {
+            let k = p.with_quiet(|m| Ok(m.key())).unwrap();
+            c.add(&id, k, "Desk", 3 + i as i64).unwrap();
+        }
+        for p in [&self.laptop, &self.home].into_iter().chain(&self.others) {
             p.with_quiet(|m| {
                 assert!(m.social.set_circle(c.entries()));
                 m.sync_links();
@@ -106,7 +115,7 @@ impl Rig {
         for _ in 0..rounds {
             self.now += 20;
             let now = self.now;
-            for p in [&self.laptop, &self.home] {
+            for p in [&self.laptop, &self.home].into_iter().chain(&self.others) {
                 p.with_quiet(|m| {
                     m.pump(now)?;
                     m.take_events();
@@ -128,10 +137,18 @@ impl Rig {
         panic!("never happened: {what}");
     }
 
-    /// The person makes `host` the host on both computers, as the device sync carries it.
+    /// A third computer of Alex's joins the circle.
+    fn third(&mut self) -> Peers {
+        let desk: Peers = Arc::new(PeersApp::on(machine(&self.net, "Alex")));
+        self.others.push(desk.clone());
+        self.circle();
+        desk
+    }
+
+    /// The person makes `host` the host on every computer, as the device sync carries it.
     fn host_on(&self, host: &Peers) {
         let k = host.with_quiet(|m| Ok(m.key())).unwrap();
-        for p in [&self.laptop, &self.home] {
+        for p in [&self.laptop, &self.home].into_iter().chain(&self.others) {
             p.with_quiet(|m| {
                 m.set_device_host(Some(k));
                 Ok(())
@@ -403,5 +420,162 @@ fn a_retirement_the_store_cannot_keep_leaves_the_chat_running_here() {
     r.bo.send(CHAT, "still here", &[], None, r.now).unwrap();
     r.until("the laptop logs Bo's message", |r| head(&r.laptop) > before);
     let laptop = r.laptop.with_quiet(|m| Ok(m.key())).unwrap();
+    assert_eq!(r.bo.joined_session(CHAT).unwrap().host(), laptop);
+}
+
+/// Home took the chat up but its answer never came, and the person removed home from their computers. Bo was not told
+/// of the move while it waited, so the laptop takes the chat back: it runs there again, what Bo wrote meanwhile lands
+/// there, removed home is asked nothing, and its copy reaches Bo never.
+#[test]
+fn a_chat_whose_new_host_is_removed_before_it_was_told_comes_back() {
+    let mut r = Rig::new();
+    let laptop = r.laptop.with_quiet(|m| Ok(m.key())).unwrap();
+    let home = r.home.with_quiet(|m| Ok(m.key())).unwrap();
+    r.host_on(&r.home.clone());
+    let home_peers = r.home.clone();
+    move_hosts(
+        &r.laptop,
+        &mut |_, method, args| match answer(&home_peers, method, &args).unwrap() {
+            Ok(v) if v["done"] == true => {
+                Err(Refusal::new("offline", "That computer did not answer."))
+            }
+            a => a,
+        },
+    );
+    assert_eq!(
+        Rig::state(&r.laptop),
+        Some(HostState::Retired { host: home })
+    );
+    assert_eq!(
+        Rig::state(&r.home),
+        Some(HostState::Active),
+        "home took it up"
+    );
+    let head = |p: &Peers| {
+        p.with_quiet(|m| Ok(m.hosted(CHAT).unwrap().head()))
+            .unwrap()
+    };
+    let before = head(&r.laptop);
+    r.bo.send(CHAT, "while it moves", &[], None, r.now).unwrap();
+    r.run(200);
+    assert_eq!(
+        r.bo.joined_session(CHAT).unwrap().host(),
+        laptop,
+        "Bo is not told of a move home has not answered"
+    );
+    let now = r.now;
+    (r.laptop)
+        .with(|m| m.unlink(&home.to_hex(), now).map(|_| ()))
+        .unwrap();
+    move_hosts(&r.laptop, &mut |_, method, _| {
+        panic!("{method} asked of a computer that is no longer the person's")
+    });
+    assert_eq!(Rig::state(&r.laptop), Some(HostState::Active));
+    assert!(r
+        .laptop
+        .with_quiet(|m| Ok(m.host_moves()))
+        .unwrap()
+        .is_empty());
+    r.until("the laptop logs what Bo wrote meanwhile", |r| {
+        head(&r.laptop) > before
+    });
+    let copy = head(&r.home);
+    r.bo.send(CHAT, "after", &[], None, r.now).unwrap();
+    r.until("the laptop logs it", |r| head(&r.laptop) > before + 1);
+    let bo = r.bo.joined_session(CHAT).unwrap();
+    assert_eq!(bo.host(), laptop);
+    assert_eq!(bo.ended(), None);
+    assert_eq!(bo.upto(), head(&r.laptop));
+    assert_eq!(head(&r.home), copy, "home's copy takes nothing");
+}
+
+/// A chat taken back goes on to the host the person picked next, when that is another of their computers.
+#[test]
+fn a_chat_taken_back_moves_on_to_the_host_picked_next() {
+    let mut r = Rig::new();
+    let desk = r.third();
+    let (home, desk_key) = (
+        r.home.with_quiet(|m| Ok(m.key())).unwrap(),
+        desk.with_quiet(|m| Ok(m.key())).unwrap(),
+    );
+    r.host_on(&r.home.clone());
+    move_hosts(&r.laptop, &mut |_, method, args| match method {
+        TAKE => Err(Refusal::new("offline", "That computer did not answer.")),
+        _ => answer(&r.home, method, &args).unwrap(),
+    });
+    assert_eq!(
+        Rig::state(&r.laptop),
+        Some(HostState::Retired { host: home })
+    );
+    let now = r.now;
+    (r.laptop)
+        .with(|m| m.unlink(&home.to_hex(), now).map(|_| ()))
+        .unwrap();
+    r.host_on(&desk);
+    let to_desk = |r: &Rig| {
+        let desk = desk.clone();
+        move_hosts(&r.laptop, &mut |to, method, args| {
+            assert_eq!(to, desk_key);
+            answer(&desk, method, &args).expect("a move's method")
+        });
+    };
+    to_desk(&r);
+    to_desk(&r);
+    assert_eq!(
+        Rig::state(&r.laptop),
+        Some(HostState::Retired { host: desk_key })
+    );
+    assert_eq!(Rig::state(&desk), Some(HostState::Active));
+    r.until("Bo follows the chat to the desk", |r| {
+        r.bo.joined_session(CHAT)
+            .is_some_and(|s| s.host() == desk_key)
+    });
+}
+
+/// A computer that took up a move the laptop then took back holds a copy no member follows. Neither copy replaces the
+/// other: asked to take the chat again, that computer says it runs it already, and the laptop says so to its copy's
+/// move too, so the chat keeps running on the laptop with Bo.
+#[test]
+fn a_copy_of_a_move_taken_back_never_replaces_the_chat_either_way() {
+    let mut r = Rig::new();
+    let laptop = r.laptop.with_quiet(|m| Ok(m.key())).unwrap();
+    r.host_on(&r.home.clone());
+    let home_peers = r.home.clone();
+    move_hosts(
+        &r.laptop,
+        &mut |_, method, args| match answer(&home_peers, method, &args).unwrap() {
+            Ok(v) if v["done"] == true => {
+                Err(Refusal::new("offline", "That computer did not answer."))
+            }
+            a => a,
+        },
+    );
+    assert_eq!(Rig::state(&r.home), Some(HostState::Active));
+    // As when home was removed and linked again: the laptop took the move back.
+    r.laptop.with(|m| m.host_move_back(CHAT)).unwrap();
+    assert_eq!(Rig::state(&r.laptop), Some(HostState::Active));
+    let mut asked = vec![];
+    move_hosts(&r.laptop, &mut |_, method, args| {
+        asked.push(method.to_string());
+        answer(&home_peers, method, &args).unwrap()
+    });
+    assert_eq!(asked, [PREPARE], "home refused: nothing more was asked");
+    assert_eq!(Rig::state(&r.laptop), Some(HostState::Active));
+    // Home's copy asked to move to the laptop: refused too, and the laptop's chat is as it was.
+    r.host_on(&r.laptop.clone());
+    let head = |p: &Peers| {
+        p.with_quiet(|m| Ok(m.hosted(CHAT).unwrap().head()))
+            .unwrap()
+    };
+    let before = head(&r.laptop);
+    let laptop_peers = r.laptop.clone();
+    move_hosts(&r.home, &mut |_, method, args| {
+        answer(&laptop_peers, method, &args).unwrap()
+    });
+    assert_eq!(Rig::state(&r.laptop), Some(HostState::Active));
+    assert_eq!(Rig::state(&r.home), Some(HostState::Active));
+    r.bo.send(CHAT, "still on the laptop", &[], None, r.now)
+        .unwrap();
+    r.until("the laptop logs it", |r| head(&r.laptop) > before);
     assert_eq!(r.bo.joined_session(CHAT).unwrap().host(), laptop);
 }
