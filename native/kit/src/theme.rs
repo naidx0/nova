@@ -565,8 +565,6 @@ fn crossfade_frame(run: u64, window: &mut Window, cx: &mut App) {
     if crossfade_step(cx) {
         window.refresh();
         window.on_next_frame(move |w, cx| crossfade_frame(run, w, cx));
-    } else {
-        cx.refresh_windows();
     }
 }
 
@@ -609,17 +607,14 @@ fn crossfade_step(cx: &mut App) -> bool {
     let Some(f) = cx.try_global::<Crossfade>() else {
         return false;
     };
-    let (active, k) = (f.t.active(), f.t.progress());
-    let next = if active {
-        Theme::mix(&f.from, &f.to, k)
-    } else {
-        f.to.clone()
-    };
-    if !active {
-        cx.remove_global::<Crossfade>();
+    if !f.t.active() {
+        // It rests: the one way a fade ends, which redraws every window on the new theme.
+        land_fade(cx);
+        return false;
     }
+    let next = Theme::mix(&f.from, &f.to, f.t.progress());
     cx.set_global(next);
-    active
+    true
 }
 
 /// Sets the person's text size: the UI type scales by it ([`crate::typeface::TextSize`]) and every window redraws.
