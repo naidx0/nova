@@ -6,6 +6,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::{div, AnyElement, App, AppContext, Div, Entity, Focusable, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window};
 use nova_data::peers::{self, Chat, Code, Invitation, Join, Leads, Person, Preview};
 use nova_data::seq_shell::peers::devices::DeviceJoin;
+use nova_data::seq_shell::peers::host::ON_HOST;
 use nova_data::seq_shell::peers::ws_invites::{ws_sentence, WS_SHARED_NOTICE};
 use nova_data::{AppEvent, Peers};
 use nova_kit::controls::{dialog, Button, ButtonKind, PillSize, TextField, Toggle};
@@ -777,10 +778,34 @@ fn settle_known(p: Option<&Peers>, joins: Vec<Join>, friends: &[Person]) -> Vec<
     let (done, wait): (Vec<Join>, Vec<Join>) = joins.into_iter().partition(|j| j.chat.is_none() && !j.key.is_empty() && friends.iter().any(|f| f.key == j.key));
     if let Some(p) = p {
         for j in &done {
-            let _ = peers::answer_join(p, &j.request, true);
+            // One waiting on the host computer is a round trip there: never on a read of the page.
+            if j.request.starts_with(ON_HOST) {
+                let (p, r) = (p.clone(), j.request.clone());
+                std::thread::spawn(move || peers::answer_join(&p, &r, true));
+            } else {
+                let _ = peers::answer_join(p, &j.request, true);
+            }
         }
     }
     wait
+}
+
+/// Answer a join. One waiting on the host computer (`host:`) is a round trip there, answered off the window's thread;
+/// `done` takes the answer on the window's thread either way.
+fn answer_join_then(p: Peers, request: String, yes: bool, cx: &mut App, done: impl FnOnce(Result<(), String>, &mut App) + 'static) {
+    if !request.starts_with(ON_HOST) {
+        let r = peers::answer_join(&p, &request, yes);
+        return done(r, cx);
+    }
+    let task = cx.background_executor().spawn(async move { peers::answer_join(&p, &request, yes) });
+    cx.spawn(async move |cx| {
+        let r = task.await;
+        cx.update(|cx| {
+            done(r, cx);
+            cx.refresh_windows();
+        });
+    })
+    .detach();
 }
 
 /// An ask's age ("12m") for the right of its row, on the pills' centre line. Contract change: it
@@ -1048,7 +1073,15 @@ pub fn answer_request(id: &str, yes: bool, window: &mut Window, cx: &mut App) {
             }
             Ok(())
         }
-        Some(("join", r)) => peers::answer_join(&p, r, yes),
+        Some(("join", r)) => {
+            return answer_join_then(p, r.into(), yes, cx, |done, cx| {
+                if let Err(e) = done {
+                    fail(e, cx);
+                }
+                forget(cx);
+                publish_requests(cx);
+            })
+        }
         Some(("ws", invite)) => return ws_answer(invite, Some(yes), cx),
         Some(("inv", chat)) => peers::answer_invitation(&p, chat, yes).map(|_| {
             if yes {
@@ -1190,10 +1223,11 @@ pub fn page(arg: &str, _window: &mut Window, cx: &mut App) -> Div {
             let answer = |yes: bool| -> Answer {
                 let r = j.request.clone();
                 std::rc::Rc::new(move |w: &mut Window, cx: &mut App| {
-                    match node(cx).map(|p| peers::answer_join(&p, &r, yes)) {
-                        Some(Ok(_)) => forget(cx),
-                        Some(Err(e)) => fail(e, cx),
-                        None => {}
+                    if let Some(p) = node(cx) {
+                        answer_join_then(p, r.clone(), yes, cx, |done, cx| match done {
+                            Ok(()) => forget(cx),
+                            Err(e) => fail(e, cx),
+                        });
                     }
                     w.refresh();
                 })

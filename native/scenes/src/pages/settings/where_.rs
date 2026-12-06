@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use gpui::{div, prelude::FluentBuilder, AnyElement, App, AppContext, Div, ElementId, Entity, Focusable, Global, InteractiveElement, IntoElement, ParentElement, PathPromptOptions, SharedString, StatefulInteractiveElement, Styled, Window};
 use nova_data::seq_shell::peers::devices::{device_pilot, DeviceEnded, DeviceJoin, DeviceList, DeviceRow, HeldReadRow, PairCode, Rejoin, SOME_COMPUTER};
+use nova_data::seq_shell::peers::host::ON_HOST;
 use nova_data::seq_shell::peers::RELAY_WAIT;
 use nova_data::sequence_core::approval::Mode;
 use nova_data::sequence_core::sandboxes::{Sandbox as Place, SandboxKind};
@@ -627,10 +628,27 @@ pub(super) fn act(api: &Arc<Api>, what: Action, cx: &mut App) {
             Ok(())
         }
         Action::Remove(key) => api.devices_remove(key).map(|_| ()),
-        Action::Answer(request, yes) => api.devices_answer(request, yes).map(|()| {
-            pairing(cx).code = None;
-            ask_folder_after(api, yes, cx);
-        }),
+        // One waiting on the host computer (`host:`) is a round trip there, answered off the window's thread.
+        Action::Answer(request, yes) if request.starts_with(ON_HOST) => {
+            let task = cx.background_executor().spawn({
+                let api = api.clone();
+                async move { api.devices_answer(request, yes) }
+            });
+            let api = api.clone();
+            cx.spawn(async move |cx| {
+                let done = task.await;
+                cx.update(|cx| {
+                    match done {
+                        Ok(()) => answered(&api, yes, cx),
+                        Err(e) => overlays::toast(Toast::error(e), cx),
+                    }
+                    cx.refresh_windows();
+                });
+            })
+            .detach();
+            Ok(())
+        }
+        Action::Answer(request, yes) => api.devices_answer(request, yes).map(|()| answered(api, yes, cx)),
         Action::Confirm(key, yes) => api.devices_confirm(key, yes).map(|()| ask_folder_after(api, yes, cx)),
         Action::RunHere(key) => latest(api).and_then(|t| api.device_run_turn(key, t.id)).map(|v| {
             overlays::toast(Toast::done(format!("Running on {}", v["name"].as_str().unwrap_or_default())), cx);
@@ -743,18 +761,26 @@ fn show_code(api: &Arc<Api>, c: PairCode, server: bool, cx: &mut App) {
 }
 
 /// Another computer is the host: the code is a round trip to it (`devices_pair`), asked off the window's thread and
-/// drawn when it comes.
+/// drawn when it comes. A host that has not reached its relay yet is asked again there, as [`pair_when_relay`] does.
 fn pair_on_host(api: &Arc<Api>, server: bool, cx: &mut App) {
     let task = cx.background_executor().spawn({
         let api = api.clone();
-        async move { api.devices_pair() }
+        async move {
+            let mut left = RELAY_TRIES;
+            loop {
+                match api.devices_pair() {
+                    Err(e) if e == RELAY_WAIT && left > 0 => left -= 1,
+                    done => return done,
+                }
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+        }
     });
     let api = api.clone();
     cx.spawn(async move |cx| {
         let done = task.await;
         cx.update(|cx| {
             match done {
-                Err(e) if e == RELAY_WAIT => pair_when_relay(&api, server, cx),
                 Ok(c) => show_code(&api, c, server, cx),
                 Err(e) => overlays::toast(Toast::error(e), cx),
             }
@@ -839,6 +865,12 @@ fn adopt_onboarding_folder(api: &Api, list: &DeviceList) -> bool {
 
 /// A yes to linking with no work folder here asks for one at once, the next step of linking (it must be clear that
 /// it is required).
+/// A computer's ask was answered: its code is spent, and a yes asks for the work folder next.
+fn answered(api: &Arc<Api>, yes: bool, cx: &mut App) {
+    pairing(cx).code = None;
+    ask_folder_after(api, yes, cx);
+}
+
 fn ask_folder_after(api: &Arc<Api>, yes: bool, cx: &mut App) {
     let none = api.devices_list().ok().and_then(|l| l.devices.into_iter().find(|d| d.this)).is_some_and(|d| d.folder.is_none());
     if yes && none {

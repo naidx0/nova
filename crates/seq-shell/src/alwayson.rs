@@ -552,8 +552,14 @@ pub fn start(live: Arc<Live>) {
             if let Some(now) = host.filter(|_| host != was_host) {
                 was_host = host;
                 let exe = std::env::current_exe().map_err(e);
-                let followed =
-                    exe.and_then(|exe| follow_host(&*os, &live.store.lock().unwrap(), &exe, now));
+                let followed = exe.and_then(|exe| {
+                    follow_host(
+                        &*os,
+                        &live.store.lock().unwrap_or_else(|e| e.into_inner()),
+                        &exe,
+                        now,
+                    )
+                });
                 if let Err(e) = followed {
                     eprintln!("start at login: {e}");
                 }
@@ -585,7 +591,7 @@ impl Api {
     /// person's choice wins over the host's.
     pub fn start_at_login_set(&self, on: bool) -> R<()> {
         set_login(&*system(), &std::env::current_exe().map_err(e)?, on)?;
-        chose(&self.store.lock().unwrap())
+        chose(&*self.store.lock().map_err(e)?)
     }
 
     /// Settings, Keep awake: the person's choice (the request itself is held only while the computer is needed).
