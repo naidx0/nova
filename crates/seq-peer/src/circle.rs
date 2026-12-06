@@ -165,7 +165,8 @@ fn hash(s: &Signed) -> String {
     sha256_hex(&[b"seq-peer/v1/circle-hash\n", &s.key.0, s.body.as_bytes()])
 }
 
-fn open(s: &Signed) -> Option<(String, KeyId, Entry)> {
+/// The entry `s` signs, when it verifies and is well formed.
+fn open(s: &Signed) -> Option<Entry> {
     if s.body.len() > MAX_BODY || !s.check(DOMAIN) {
         return None;
     }
@@ -182,7 +183,7 @@ fn open(s: &Signed) -> Option<(String, KeyId, Entry)> {
             CircleOp::Device { device } => !e.parents.is_empty() && device_ok(device),
             CircleOp::Recovery { .. } => !e.parents.is_empty(),
         };
-    ok.then(|| (hash(s), s.key, e))
+    ok.then_some(e)
 }
 
 impl Circle {
@@ -202,10 +203,12 @@ impl Circle {
 
     /// A circle from its entries, each checked (any order).
     pub fn from_entries(entries: &[Signed]) -> Result<Circle, CircleError> {
-        let roots: HashSet<String> = entries
-            .iter()
-            .filter_map(open)
-            .filter(|(_, _, e)| e.parents.is_empty())
+        // Each entry is checked once: the founding entry is found among those that open, and they all go in.
+        let opened: Vec<(String, Entry, &Signed)> = (entries.iter())
+            .filter_map(|s| Some((hash(s), open(s)?, s)))
+            .collect();
+        let roots: HashSet<&String> = (opened.iter())
+            .filter(|(_, e, _)| e.parents.is_empty())
             .map(|(h, ..)| h)
             .collect();
         if roots.len() != 1 {
@@ -218,7 +221,7 @@ impl Circle {
         let mut c = Circle {
             entries: vec![],
             parsed: HashMap::new(),
-            root: roots.into_iter().next().unwrap_or_default(),
+            root: roots.into_iter().next().cloned().unwrap_or_default(),
             members: BTreeMap::new(),
             removed: HashSet::new(),
             removers: HashMap::new(),
@@ -228,7 +231,7 @@ impl Circle {
             adds: HashMap::new(),
             papers: vec![],
         };
-        c.merge(entries)?;
+        c.take(opened)?;
         Ok(c)
     }
 
@@ -436,26 +439,36 @@ impl Circle {
 
     /// Take the entries this circle lacks. True when something changed; nothing changes on `Err`.
     pub fn merge(&mut self, entries: &[Signed]) -> Result<bool, CircleError> {
+        // An entry held already (the same signer and body) was checked when it came: it is not checked again.
+        let opened = (entries.iter())
+            .map(|s| (hash(s), s))
+            .filter(|(h, _)| !self.parsed.contains_key(h))
+            .filter_map(|(h, s)| Some((h, open(s)?, s)))
+            .collect();
+        self.take(opened)
+    }
+
+    /// Take the opened entries this circle lacks (`merge`).
+    fn take(&mut self, opened: Vec<(String, Entry, &Signed)>) -> Result<bool, CircleError> {
         let mut new = vec![];
         let mut seen = HashSet::new();
-        for s in entries {
-            let Some((h, key, e)) = open(s) else { continue };
+        for (h, e, s) in opened {
             if e.parents.is_empty() && h != self.root {
                 return Err(CircleError::OtherCircle);
             }
             if !self.parsed.contains_key(&h) && seen.insert(h.clone()) {
-                new.push((h, key, e, s.clone()));
+                new.push((h, e, s));
             }
         }
         if new.is_empty() {
             return Ok(false);
         }
-        for (h, key, e, s) in new {
+        for (h, e, s) in new {
             if self.entries.len() >= MAX_ENTRIES {
                 break;
             }
-            self.parsed.insert(h, (key, e));
-            self.entries.push(s);
+            self.parsed.insert(h, (s.key, e));
+            self.entries.push(s.clone());
         }
         self.fold();
         Ok(true)
@@ -2215,8 +2228,8 @@ mod tests {
             assert!(!c.is_member(&x.key()) && c.was_removed(&x.key()));
             assert_eq!(names(&c), vec!["H", "Y"]);
             let last = c.entries().last().unwrap();
-            let (_, signer, e) = open(last).expect("the removal opens");
-            assert!(signer == by.key() && matches!(e.op, CircleOp::Remove { .. }));
+            let e = open(last).expect("the removal opens");
+            assert!(last.key == by.key() && matches!(e.op, CircleOp::Remove { .. }));
             assert!(e.parents.len() <= 16 && last.body.len() <= MAX_BODY);
             same_every_order(&c);
         }
@@ -2493,8 +2506,8 @@ mod tests {
             assert_eq!(names(&c), vec!["H", "X", "Y", "Z"]);
             assert_eq!(c.entries().len(), before + 2);
             for s in &c.entries()[before..] {
-                let (_, signer, e) = open(s).expect("the entry opens");
-                assert!(signer == y.key() && e.parents.len() <= MAX_PARENTS);
+                let e = open(s).expect("the entry opens");
+                assert!(s.key == y.key() && e.parents.len() <= MAX_PARENTS);
                 assert!(s.body.len() <= MAX_BODY);
             }
             same_every_order(&c);
@@ -2543,7 +2556,7 @@ mod tests {
             );
             assert!(!c.is_member(&x.key()) && c.was_removed(&x.key()));
             assert_eq!(c.entries().len(), before + 1);
-            let (_, _, e) = open(c.entries().last().unwrap()).expect("the removal opens");
+            let e = open(c.entries().last().unwrap()).expect("the removal opens");
             assert!(tips.iter().all(|t| e.parents.contains(t)));
             same_every_order(&c);
         }
@@ -3988,7 +4001,7 @@ mod tests {
             last = c.enroll(&home, ph2.key(), 200 + round);
             calls += 1;
             let s = c.entries().last().unwrap();
-            let (_, _, e) = open(s).unwrap();
+            let e = open(s).unwrap();
             max_parents = max_parents.max(e.parents.len());
             max_body = max_body.max(s.body.len());
             if last == Ok(true) {
