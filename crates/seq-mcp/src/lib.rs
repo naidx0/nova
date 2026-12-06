@@ -3180,7 +3180,8 @@ mod tool_count {
     }
 
     /// Changed contract (polish 1.3): runs list different tools, so the count Settings shows is the most one run lists,
-    /// a lead with every capability, counted from the router through the same filter the server uses.
+    /// a lead with every capability, counted the way the server serves it (lane C1: the browser's eight defer behind
+    /// `find_tools`/`use_tool`).
     #[test]
     fn the_harness_tool_count_is_the_most_a_run_lists() {
         let full = super::Caps {
@@ -3195,13 +3196,8 @@ mod tool_count {
             brain: true,
             corpus: true,
         };
-        let listed = |depth| {
-            super::HarnessServer::tool_router()
-                .list_all()
-                .iter()
-                .filter(|t| super::lists(&t.name, depth, super::DEFAULT_MAX_DEPTH, full))
-                .count() as u32
-        };
+        let listed =
+            |depth| super::served_names(depth, super::DEFAULT_MAX_DEPTH, full, None).len() as u32;
         assert_eq!(listed(0), super::TOOL_COUNT);
         assert!(listed(super::DEFAULT_MAX_DEPTH) < super::TOOL_COUNT);
         assert!(!super::lists("approve", 0, super::DEFAULT_MAX_DEPTH, full));

@@ -676,50 +676,61 @@ const TOOLS: [&str; 8] = [
     "browser_write",
 ];
 
-/// The eight tools' share of every request: their `tools/list` entries as the model gets them, in bytes.
-fn browser_bytes(tools: &[rmcp::model::Tool]) -> usize {
-    tools
-        .iter()
-        .filter(|t| t.name.starts_with("browser_"))
-        .map(|t| serde_json::to_string(t).unwrap().len())
-        .sum()
-}
-
-/// The browser's `tools/list` entries ride in every request of a run that has it: eight tools, at most 2,560 bytes
-/// together. The control plants a long description in one entry and the same measure must catch it.
+/// Lane C1: the eight tools defer behind `find_tools`/`use_tool`, so their cards reach an agent only on a search.
+/// What `find_tools` hands back for them stays under the same 2,560 bytes. The control plants a long description
+/// in one card and the same measure must catch it.
 #[tokio::test]
 async fn the_eight_browser_tools_stay_under_their_byte_cap() {
     const CAP: usize = 2_560;
     let (t, _, _) = tool(Decision::Allow);
+    let (a, b) = tokio::io::duplex(1 << 16);
     let server = HarnessServer::new(Arc::new(WithBrowser(t, true)), caller(), DEFAULT_MAX_DEPTH);
-    let tools = server.listed_tools().await;
-    let mut names: Vec<String> = tools
-        .iter()
-        .filter(|t| t.name.starts_with("browser_"))
-        .map(|t| t.name.to_string())
-        .collect();
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let c = C.serve(b).await.unwrap();
+    let listed = c.list_all_tools().await.unwrap();
+    assert!(
+        !listed.iter().any(|t| t.name.starts_with("browser_")),
+        "browser tools defer behind find/use"
+    );
+    for pair in ["find_tools", "use_tool"] {
+        assert!(
+            listed.iter().any(|t| t.name == pair),
+            "{pair} listed in {:?}",
+            listed
+                .iter()
+                .map(|t| t.name.to_string())
+                .collect::<Vec<_>>()
+        );
+    }
+    let r = c
+        .call_tool(
+            CallToolRequestParams::new("find_tools")
+                .with_arguments(json!({"query": "browser"}).as_object().unwrap().clone()),
+        )
+        .await
+        .unwrap();
+    let text = r.content[0].as_text().unwrap().text.clone();
+    let mut found: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap();
+    let mut names: Vec<&str> = found.iter().map(|t| t["name"].as_str().unwrap()).collect();
     names.sort();
     assert_eq!(names, TOOLS);
-    let bytes = browser_bytes(&tools);
+    let bytes: usize = found.iter().map(|t| t.to_string().len()).sum();
     assert!(
         bytes <= CAP,
-        "the eight browser tools list {bytes} bytes, over {CAP}"
+        "the eight browser cards answer {bytes} bytes, over {CAP}"
     );
-    let mut planted = tools.clone();
-    let one = planted
+    let one = found
         .iter_mut()
-        .find(|t| t.name == "browser_read")
+        .find(|t| t["name"] == "browser_read")
         .unwrap();
-    one.description = Some(
-        format!(
-            "{} {}",
-            one.description.clone().unwrap_or_default(),
-            "x".repeat(CAP)
-        )
-        .into(),
-    );
+    one["description"] = json!(format!(
+        "{} {}",
+        one["description"].as_str().unwrap_or_default(),
+        "x".repeat(CAP)
+    ));
+    let planted: usize = found.iter().map(|t| t.to_string().len()).sum();
     assert!(
-        browser_bytes(&planted) > CAP,
+        planted > CAP,
         "the measure missed a planted long description"
     );
 }
@@ -769,9 +780,12 @@ async fn with_the_switch_off_no_browser_tool_is_listed() {
         .collect();
     assert_eq!(
         names.iter().filter(|n| n.starts_with("browser_")).count(),
-        TOOLS.len(),
-        "{names:?}"
+        0,
+        "the eight defer behind find/use: {names:?}"
     );
+    for pair in ["find_tools", "use_tool"] {
+        assert!(names.iter().any(|n| n == pair), "{pair} in {names:?}");
+    }
     assert!(
         !names.iter().any(|n| n == "browser"),
         "the old tool is gone: {names:?}"
@@ -779,6 +793,8 @@ async fn with_the_switch_off_no_browser_tool_is_listed() {
     let _ = fake;
 }
 
+/// Lane C1: `use_tool` names a deferred tool and becomes that call before anything judges it — the same text and
+/// image blocks, the same refusals. `find_tools` answers the cards that fit, or every name when none does.
 #[tokio::test]
 async fn the_browser_tools_over_mcp_return_text_and_a_screenshot_as_an_image_block() {
     let (t, _, _) = tool(Decision::Allow);
@@ -786,20 +802,39 @@ async fn the_browser_tools_over_mcp_return_text_and_a_screenshot_as_an_image_blo
     let server = HarnessServer::new(Arc::new(WithBrowser(t, true)), caller(), DEFAULT_MAX_DEPTH);
     tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
     let c = C.serve(b).await.unwrap();
-    let r = c
-        .call_tool(
-            CallToolRequestParams::new("browser_screenshot")
-                .with_arguments(json!({}).as_object().unwrap().clone()),
+    let use_tool = |name: &str, arguments: serde_json::Value| {
+        CallToolRequestParams::new("use_tool").with_arguments(
+            json!({"name": name, "arguments": arguments})
+                .as_object()
+                .unwrap()
+                .clone(),
         )
+    };
+    let r = c
+        .call_tool(use_tool("browser_screenshot", json!({})))
         .await
         .unwrap();
     assert_ne!(r.is_error, Some(true), "{r:?}");
     assert!(r.content.iter().any(|c| c.as_image().is_some()), "{r:?}");
     assert!(r.content.iter().any(|c| c.as_text().is_some()), "{r:?}");
+    // A query finds the card that fits; one that fits nothing gets every name.
     let r = c
         .call_tool(
-            CallToolRequestParams::new("browser_open").with_arguments(
-                json!({"url": "file:///etc/passwd"})
+            CallToolRequestParams::new("find_tools")
+                .with_arguments(json!({"query": "click a ref"}).as_object().unwrap().clone()),
+        )
+        .await
+        .unwrap();
+    let found: Vec<serde_json::Value> =
+        serde_json::from_str(r.content[0].as_text().unwrap().text.as_str()).unwrap();
+    assert!(
+        found.iter().any(|t| t["name"] == "browser_click"),
+        "{found:?}"
+    );
+    let r = c
+        .call_tool(
+            CallToolRequestParams::new("find_tools").with_arguments(
+                json!({"query": "weather in Paris"})
                     .as_object()
                     .unwrap()
                     .clone(),
@@ -807,7 +842,26 @@ async fn the_browser_tools_over_mcp_return_text_and_a_screenshot_as_an_image_blo
         )
         .await
         .unwrap();
+    let text = r.content[0].as_text().unwrap().text.clone();
+    assert!(
+        text.starts_with("No tool fits that.") && text.contains("browser_open"),
+        "{text}"
+    );
+    // The same refusals a direct call gets, and a direct call still answers a client that knows the name.
+    let r = c
+        .call_tool(use_tool(
+            "browser_open",
+            json!({"url": "file:///etc/passwd"}),
+        ))
+        .await
+        .unwrap();
     assert_eq!(r.is_error, Some(true));
+    let r = c
+        .call_tool(use_tool("browser_open", json!({"url": "https://a.test/"})))
+        .await
+        .unwrap();
+    let text = r.content[0].as_text().unwrap().text.clone();
+    assert!(text.contains("[ref=e"), "{text}");
     let r = c
         .call_tool(
             CallToolRequestParams::new("browser_open").with_arguments(
@@ -821,6 +875,16 @@ async fn the_browser_tools_over_mcp_return_text_and_a_screenshot_as_an_image_blo
         .unwrap();
     let text = r.content[0].as_text().unwrap().text.clone();
     assert!(text.contains("[ref=e"), "{text}");
+    // A use_tool with no tool name inside, or an unknown one, is a tool error.
+    let r = c
+        .call_tool(
+            CallToolRequestParams::new("use_tool")
+                .with_arguments(json!({}).as_object().unwrap().clone()),
+        )
+        .await;
+    assert!(r.is_err() || r.unwrap().is_error == Some(true));
+    let r = c.call_tool(use_tool("browser_bogus", json!({}))).await;
+    assert!(r.is_err() || r.unwrap().is_error == Some(true));
 }
 
 #[tokio::test]
