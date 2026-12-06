@@ -1882,10 +1882,12 @@ mod tests {
         hub.set_run_pilot("pilot", true, &[]);
         hub.set_run_plan("plan");
         hub.set_run_codes_elsewhere("chat");
+        hub.inherit_run("pilot", "pilot-child");
         hub.inherit_run("plan", "plan-child");
         hub.inherit_run("chat", "chat-child");
         for (run, why) in [
             ("pilot", Some(READ_ONLY_PILOT)),
+            ("pilot-child", Some(READ_ONLY_PILOT)),
             ("plan", Some(PLAN_ONLY_READS)),
             ("plan-child", Some(PLAN_ONLY_READS)),
             ("chat", Some(ONLY_READS)),
@@ -1921,7 +1923,7 @@ mod tests {
             );
             assert_eq!(
                 hub.run_read_only(run),
-                matches!(run, "pilot" | "plan" | "plan-child"),
+                matches!(run, "pilot" | "pilot-child" | "plan" | "plan-child"),
                 "{run}"
             );
         }
@@ -2026,6 +2028,109 @@ mod tests {
         assert_eq!(ask.run_id, "friend");
         hub.respond(&ask.id, Decision::Allow);
         assert_eq!(t.await.unwrap().0, Decision::Allow);
+    }
+
+    /// The `mcp__seq__` carve-out on a read only run names the same calls the `seq` server itself serves it
+    /// (`seq_call_read`, `Caps::read_only`): reads, the run's own output (`show`, `artifact`) and delegation to a
+    /// child that inherits read only (`delegate`, `await`, `thread_message`). Every other name — a write, a write
+    /// action of a tool that also reads, an unknown seq name — is refused, and a run outside a coding thread keeps
+    /// its post (`mcp__seq__thread_post` reaches the thread server, whose own scope decides). Controls: the person's
+    /// own run is untouched.
+    #[tokio::test]
+    async fn a_read_only_run_keeps_only_the_seq_reads() {
+        let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
+        for run in ["ro", "own"] {
+            hub.set_run_mode(run, Mode::Skip);
+        }
+        hub.set_run_pilot("ro", true, &[]);
+        for (tool, input) in [
+            // Durable writes, each refused: shared memory, a teammate's memory, the repo's worktree,
+            // other runs' threads, another agent's queue, the board, a new Pilot, the screen and browser,
+            // asking for more tools, and a seq name nothing serves.
+            ("mcp__seq__memory_write", json!({})),
+            ("mcp__seq__memory", json!({"action": "write"})),
+            ("mcp__seq__teammate_memory", json!({"action": "add"})),
+            ("mcp__seq__teammate_memory", json!({"action": "remove"})),
+            ("mcp__seq__worktree", json!({"action": "commit"})),
+            ("mcp__seq__worktree", json!({"action": "merge"})),
+            ("mcp__seq__worktree", json!({"action": "discard"})),
+            ("mcp__seq__thread", json!({"action": "archive"})),
+            ("mcp__seq__thread", json!({"action": "stop"})),
+            ("mcp__seq__thread_archive", json!({})),
+            ("mcp__seq__handoff", json!({})),
+            ("mcp__seq__team", json!({"action": "add"})),
+            ("mcp__seq__team", json!({"action": "claim"})),
+            ("mcp__seq__team", json!({"action": "release"})),
+            ("mcp__seq__team", json!({"action": "done"})),
+            ("mcp__seq__team", json!({"action": "handoff"})),
+            ("mcp__seq__bot_create", json!({})),
+            ("mcp__seq__computer", json!({})),
+            ("mcp__seq__browser_open", json!({})),
+            ("mcp__seq__request_tools", json!({})),
+            ("mcp__seq__thread_post", json!({})),
+            ("mcp__seq__thread_child", json!({})),
+            ("mcp__seq__settings_change", json!({})),
+            ("mcp__seq__goal_set", json!({})),
+            ("mcp__seq__tickets_create", json!({})),
+            ("mcp__seq__approval_ask", json!({})),
+            ("mcp__seq__agent_spawn", json!({})),
+            ("mcp__seq__memory_notes", json!({})),
+        ] {
+            assert_eq!(
+                hub.request_why("ro", tool, input).await,
+                (Decision::Deny, Some(READ_ONLY_PILOT.to_string())),
+                "ro {tool}"
+            );
+        }
+        for (tool, input) in [
+            ("mcp__seq__memory", json!({"action": "search"})),
+            ("mcp__seq__memory_read", json!({})),
+            ("mcp__seq__teammate_memory", json!({"action": "list"})),
+            ("mcp__seq__worktree", json!({"action": "diff"})),
+            ("mcp__seq__thread", json!({"action": "list"})),
+            ("mcp__seq__thread", json!({"action": "read"})),
+            ("mcp__seq__thread", json!({"action": "message"})),
+            ("mcp__seq__thread_read", json!({})),
+            ("mcp__seq__thread_message", json!({})),
+            ("mcp__seq__threads", json!({})),
+            ("mcp__seq__delegate", json!({})),
+            ("mcp__seq__await", json!({})),
+            ("mcp__seq__inbox", json!({})),
+            ("mcp__seq__run_search", json!({})),
+            ("mcp__seq__run_read", json!({})),
+            ("mcp__seq__team", json!({"action": "who"})),
+            ("mcp__seq__team", json!({"action": "board"})),
+            ("mcp__seq__show", json!({})),
+            ("mcp__seq__artifact", json!({})),
+            ("mcp__seq__workspace", json!({})),
+            ("mcp__seq__chats", json!({})),
+            ("mcp__seq__query_user_brain", json!({})),
+            ("mcp__seq__corpus", json!({})),
+            ("mcp__seq__repo", json!({})),
+            ("mcp__seq__approve", json!({})),
+            ("mcp__seq__whereami", json!({})),
+            ("mcp__seq__settings_read", json!({})),
+            ("mcp__seq__memory_query", json!({})),
+        ] {
+            assert_eq!(
+                hub.request_why("ro", tool, input).await,
+                (Decision::Allow, None),
+                "ro {tool}"
+            );
+        }
+        // An ordinary run is untouched.
+        for tool in [
+            "mcp__seq__memory_write",
+            "mcp__seq__handoff",
+            "mcp__seq__thread_post",
+        ] {
+            assert_eq!(
+                hub.request_why("own", tool, json!({})).await,
+                (Decision::Allow, None),
+                "own {tool}"
+            );
+        }
+        assert!(asks.try_recv().is_err(), "nobody was asked");
     }
 
     /// Full auto (Dec 4): every call of the person's own runs runs at once, whatever the mode, the seat (attended, a

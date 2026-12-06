@@ -350,6 +350,11 @@ pub struct Caps {
     /// `corpus`. A call from anywhere else is answered `unavailable`, in code.
     #[serde(default)]
     pub corpus: bool,
+    /// The run only reads (a read only Pilot's, a plan turn's or a run outside a coding thread's): it lists and makes
+    /// the reads, its own output (`show`, `artifact`) and delegation (`delegate`, `await`, `thread_message`) only;
+    /// every other call is refused in code, listed or not (`sequence_core::approval::seq_call_read` is the boundary).
+    #[serde(default)]
+    pub read_only: bool,
 }
 
 /// The file a host keeps its [`ToolSwitches`] in, under its data folder.
@@ -3170,6 +3175,7 @@ mod tool_count {
             team: false,
             brain: true,
             corpus: true,
+            read_only: false,
         };
         let bytes: usize = super::HarnessServer::tool_router()
             .list_all()
@@ -3199,6 +3205,7 @@ mod tool_count {
             team: false,
             brain: true,
             corpus: true,
+            read_only: false,
         };
         let listed = |depth| {
             super::HarnessServer::tool_router()

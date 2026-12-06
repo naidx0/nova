@@ -527,6 +527,7 @@ async fn listed_schemas_carry_no_boilerplate() {
         team: false,
         brain: true,
         corpus: true,
+        read_only: false,
     };
     let c = client(Arc::new(Capable(full)), 0).await;
     let tools = c.list_all_tools().await.unwrap();
@@ -865,6 +866,7 @@ async fn each_run_lists_only_the_tools_it_can_use() {
         team: false,
         brain: true,
         corpus: true,
+        read_only: false,
     };
     let lead = client(Arc::new(harness(Decision::Allow, Arc::default())), 0).await;
     assert_eq!(names(&lead).await, LEAD_TOOLS);
@@ -3219,6 +3221,7 @@ async fn prompt_sizes_stay_under_budget_per_scenario() {
         team: false,
         brain: false,
         corpus: false,
+        read_only: false,
     };
     let on = Caps {
         browser: true,

@@ -78,6 +78,7 @@ fn all() -> Caps {
         team: false,
         brain: true,
         corpus: true,
+        read_only: false,
     }
 }
 

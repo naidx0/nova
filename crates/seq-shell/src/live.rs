@@ -6901,6 +6901,7 @@ impl Harness for AppHarness {
             team,
             brain,
             corpus,
+            read_only: false,
         }
     }
 
@@ -14927,6 +14928,58 @@ first ask"
         assert!(mate.teammate, "{mate:?}");
         // A run the app does not know is told nothing extra.
         assert!(!h.caps(&at("caps-unknown")).await.teammate);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A read only run (a read only Pilot's, a plan turn's or a run outside a coding thread's) is told so in its
+    /// caps: the `seq` server then serves it reads only (`Caps::read_only`), and it gets no browser, screen or
+    /// `request_tools` — browser actions that ask nothing (typing, same-domain clicks) are real mutations. A run the
+    /// hub does not mark keeps what the person switched on.
+    #[tokio::test]
+    async fn a_read_only_run_is_told_so_and_gets_no_browser_screen_or_asks() {
+        let dir = scratch("run-caps-ro");
+        let app = live_app(&dir, vec![]);
+        let live = &app.live;
+        let thread = live
+            .store
+            .lock()
+            .unwrap()
+            .create_thread("t", "claude", None)
+            .unwrap();
+        for run in ["ro-pilot", "ro-plan", "ro-chat", "ro-plain"] {
+            live.runs.lock().unwrap().insert(run.into(), thread);
+        }
+        live.hub.set_run_pilot("ro-pilot", true, &[]);
+        live.hub.set_run_plan("ro-plan");
+        live.hub.set_run_codes_elsewhere("ro-chat");
+        // The tools switched on: a read only run is still told no browser, no screen and nothing to ask for.
+        seq_mcp::ToolSwitches {
+            browser: true,
+            computer: true,
+        }
+        .save(&live.data.join(seq_mcp::TOOL_SWITCHES_FILE))
+        .unwrap();
+        let h = AppHarness(live.clone());
+        let at = |run: &str| Caller {
+            run_id: run.into(),
+            depth: 0,
+        };
+        for run in ["ro-pilot", "ro-plan", "ro-chat"] {
+            let caps = h.caps(&at(run)).await;
+            assert!(caps.read_only, "{run}: {caps:?}");
+            assert!(
+                !caps.browser && !caps.computer && !caps.ask_tools,
+                "{run}: {caps:?}"
+            );
+        }
+        let plain = h.caps(&at("ro-plain")).await;
+        assert!(!plain.read_only, "{plain:?}");
+        assert_eq!(
+            plain.browser,
+            crate::browser::chrome::ChromeDriver::available(),
+            "{plain:?}"
+        );
+        assert_eq!(plain.computer, live.computer.get().is_some(), "{plain:?}");
         let _ = std::fs::remove_dir_all(dir);
     }
 
