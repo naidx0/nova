@@ -14,6 +14,24 @@ fn ms(since: Instant) -> f64 {
     since.elapsed().as_secs_f64() * 1e3
 }
 
+/// This thread's CPU time on Unix (`CLOCK_THREAD_CPUTIME_ID`, as tests/settings_fps.rs measures), wall time elsewhere.
+/// The test app lays out and paints on the calling thread, so a machine busy with other tests cannot add to it.
+fn thread_cpu() -> Duration {
+    #[cfg(unix)]
+    {
+        let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        // SAFETY: `ts` is a valid out pointer on this stack.
+        let rc = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
+        assert_eq!(rc, 0, "clock_gettime(CLOCK_THREAD_CPUTIME_ID)");
+        Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)
+    }
+    #[cfg(not(unix))]
+    {
+        static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        START.get_or_init(Instant::now).elapsed()
+    }
+}
+
 fn frame(cx: &mut VisualTestContext) -> f64 {
     let s = Instant::now();
     cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -137,10 +155,10 @@ fn stream_frames(key: &str, coding: bool, cx: &mut TestAppContext) -> (Vec<f64>,
     let mut costs = Vec::new();
     for i in 0..600 {
         let d = if i % 25 == 24 { format!("word{i}.\n\n") } else if i % 31 == 0 { format!("`code{i}` ") } else { format!("word{i} ") };
-        let s = Instant::now();
+        let s = thread_cpu();
         cx.update(|_, cx| view.update(cx, |v, cx| v.bench_text(&d, cx)));
         frame(cx);
-        costs.push(ms(s));
+        costs.push(thread_cpu().saturating_sub(s).as_secs_f64() * 1e3);
     }
     let rows = view.read_with(cx, |v, _| v.model.items.len());
     (costs, rows)
@@ -150,8 +168,9 @@ fn stream_frames(key: &str, coding: bool, cx: &mut TestAppContext) -> (Vec<f64>,
 fn streaming_costs_one_small_frame_a_delta_however_long_the_reply(cx: &mut TestAppContext) {
     for (what, key, coding) in [("dm", "dm:Lead", false), ("coding", "site-launch", true), ("channel", "site-launch", false)] {
         let (costs, rows) = stream_frames(key, coding, cx);
-        // The floor of a window (its 10th percentile): a machine busy with other tests slows some frames, never all of
-        // them, so the floor is the cost of the work itself and the growth shows in it.
+        // The floor of a window (its 10th percentile) of this thread's CPU time: a machine busy with other tests took
+        // whole windows of wall time from it (1.81 ms early against 7.97 ms late at eight test threads, nothing re-laid
+        // out), and CPU time leaves that out.
         let median = |s: &[f64]| {
             let mut v = s.to_vec();
             v.sort_by(|a, b| a.partial_cmp(b).unwrap());
