@@ -840,6 +840,14 @@ impl Api {
         })
     }
 
+    /// Whether another computer is the host, so a device or friend code is a round trip to it: a window asks for one
+    /// off its own thread.
+    pub fn devices_from_host(&self) -> bool {
+        let Ok(p) = self.peers() else { return false };
+        p.with_quiet(|m| Ok(m.other_host().is_some()))
+            .unwrap_or(false)
+    }
+
     /// The computer new links and shares are made on, by its key in hex: one of this person's computers, or none.
     pub fn devices_host(&self) -> Option<String> {
         let p = self.peers().ok()?;

@@ -606,12 +606,18 @@ pub(super) fn act(api: &Arc<Api>, what: Action, cx: &mut App) {
     let done = match what {
         Action::Add | Action::AddServer => {
             let server = matches!(what, Action::AddServer);
-            accept_first(api, cx).and_then(|()| match api.devices_pair() {
-                Err(e) if e == RELAY_WAIT => {
-                    pair_when_relay(api, server, cx);
+            accept_first(api, cx).and_then(|()| match api.devices_from_host() {
+                true => {
+                    pair_on_host(api, server, cx);
                     Ok(())
+                }
+                false => match api.devices_pair() {
+                    Err(e) if e == RELAY_WAIT => {
+                        pair_when_relay(api, server, cx);
+                        Ok(())
+                    },
+                    done => done.map(|c| show_code(api, c, server, cx)),
                 },
-                done => done.map(|c| show_code(api, c, server, cx)),
             })
         }
         // The code is only drawn here and expires on its own: Cancel stops showing it.
@@ -734,6 +740,28 @@ fn show_code(api: &Arc<Api>, c: PairCode, server: bool, cx: &mut App) {
     let p = pairing(cx);
     (p.code, p.server, p.known, p.fresh) = (Some(c), server, known, None);
     p.known.extend(stored);
+}
+
+/// Another computer is the host: the code is a round trip to it (`devices_pair`), asked off the window's thread and
+/// drawn when it comes.
+fn pair_on_host(api: &Arc<Api>, server: bool, cx: &mut App) {
+    let task = cx.background_executor().spawn({
+        let api = api.clone();
+        async move { api.devices_pair() }
+    });
+    let api = api.clone();
+    cx.spawn(async move |cx| {
+        let done = task.await;
+        cx.update(|cx| {
+            match done {
+                Err(e) if e == RELAY_WAIT => pair_when_relay(&api, server, cx),
+                Ok(c) => show_code(&api, c, server, cx),
+                Err(e) => overlays::toast(Toast::error(e), cx),
+            }
+            cx.refresh_windows();
+        });
+    })
+    .detach();
 }
 
 const RELAY_TRIES: u32 = 10;

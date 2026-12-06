@@ -176,6 +176,10 @@ fn a_device_code_is_made_on_the_host_and_its_join_is_answered_from_here() {
     circle_with_host(&[&studio, &laptop]);
     let (_there, _here) = (start(&studio), start(&laptop));
     let api = api_of(&laptop);
+    assert!(
+        api.devices_from_host() && !api_of(&studio).devices_from_host(),
+        "the laptop's codes come from the studio, so its window asks off its own thread"
+    );
     let code = api.devices_pair().expect("the studio makes it");
     assert!(code.link.ends_with(&code.code) && code.qr.len() == 29);
 

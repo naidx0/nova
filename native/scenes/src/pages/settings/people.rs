@@ -355,6 +355,28 @@ fn advanced(cx: &mut App) -> Div {
     if open { col.child(relay_section(cx)) } else { col }
 }
 
+/// Make a friend code and show it. With another computer as the host the code is a round trip to it, asked off the
+/// window's thread and shown when it comes.
+fn make_code(api: std::sync::Arc<nova_data::Api>, p: Peers, cx: &mut App) {
+    let auto = state(cx).auto_accept;
+    let shown = |made: Result<Code, String>, cx: &mut App| {
+        match made {
+            Ok(c) => state(cx).code = Some(c),
+            Err(e) => fail(e, cx),
+        }
+        cx.refresh_windows();
+    };
+    if !api.devices_from_host() {
+        return shown(peers::invite_friend(&api, &p, auto), cx);
+    }
+    let task = cx.background_executor().spawn(async move { peers::invite_friend(&api, &p, auto) });
+    cx.spawn(async move |cx| {
+        let made = task.await;
+        cx.update(|cx| shown(made, cx));
+    })
+    .detach();
+}
+
 fn fail(e: impl Into<String>, cx: &mut App) {
     crate::pages::home::backend::fail(e, cx);
 }
@@ -900,13 +922,7 @@ fn share(cx: &mut App) -> Div {
     });
     let create = Button::setting("people-create-code", if code.is_some() { "New code" } else { "Create a code" }, nova_kit::controls::ButtonKind::Secondary).on_click(move |_, w, cx| {
         match (nova_data::api(cx), node(cx)) {
-            (Some(api), Some(p)) => match peers::invite_friend(&api, &p, state(cx).auto_accept) {
-                Ok(c) => {
-                    state(cx).code = Some(c);
-                    cx.refresh_windows();
-                }
-                Err(e) => fail(e, cx),
-            },
+            (Some(api), Some(p)) => make_code(api, p, cx),
             _ => fail("Peer chats did not start.", cx),
         }
         w.refresh();
