@@ -1463,7 +1463,9 @@ fn note(
         Note::Pushed { id, item } => {
             if let Some(sh) = view.shells.values_mut().find(|s| s.w.watch == Some(id)) {
                 let Ok(item) = serde_json::from_value::<ShellItem>(item) else {
-                    // The empty item that answers its ping: a sign of life, while what it holds is trusted.
+                    // The empty item that answers its ping, or a quiet feed's: its computer answers asks, and it is a
+                    // sign of life while what it holds is trusted.
+                    go(&mut sh.w, WatchEvent::Speaks);
                     if sh.w.up {
                         go(&mut sh.w, WatchEvent::Heard { at });
                     }
@@ -1485,6 +1487,7 @@ fn note(
             let (run, shown) = o.view.accept(item);
             // An empty item (the answer to its ask, or a quiet feed's) moves nothing the window reads.
             if run.is_empty() {
+                go(&mut o.w, WatchEvent::Speaks);
                 return false;
             }
             match shown {
