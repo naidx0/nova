@@ -231,6 +231,8 @@ pub const WRITE_ASKS: &[&str] = &[
     "multiedit",
     "notebookedit",
     "bash",
+    "powershell",
+    "pwsh",
 ];
 
 /// What a read only Pilot's run is told when a call that changes files is refused, in every mode.
@@ -1853,7 +1855,16 @@ mod tests {
             ("chat-child", None),
             ("own", None),
         ] {
-            for tool in ["edit", "delete", "move", "execute", "Edit", "Bash"] {
+            for tool in [
+                "edit",
+                "delete",
+                "move",
+                "execute",
+                "Edit",
+                "Bash",
+                "PowerShell",
+                "pwsh",
+            ] {
                 let want = match why {
                     Some(w) => (Decision::Deny, Some(w.to_string())),
                     None => (Decision::Allow, None),

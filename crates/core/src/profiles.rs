@@ -12,7 +12,15 @@ use std::path::Path;
 pub const MODELS: [&str; 4] = ["sonnet", "opus", "haiku", "fable"];
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 /// Tools a `*-reviewer` persona may not list.
-const WRITE_TOOLS: [&str; 5] = ["Edit", "Write", "MultiEdit", "NotebookEdit", "Bash"];
+const WRITE_TOOLS: [&str; 7] = [
+    "Edit",
+    "Write",
+    "MultiEdit",
+    "NotebookEdit",
+    "Bash",
+    "PowerShell",
+    "pwsh",
+];
 const MAX_READS: usize = 5;
 const MAX_FILE: usize = 64 * 1024;
 const MAX_FILES: usize = 200;
@@ -450,7 +458,10 @@ pub fn parse(text: &str, source: Source) -> Result<Profile, String> {
         ));
     }
     if name.ends_with("-reviewer") {
-        if let Some(t) = tools.iter().find(|t| WRITE_TOOLS.contains(&t.as_str())) {
+        if let Some(t) = tools
+            .iter()
+            .find(|t| WRITE_TOOLS.iter().any(|w| w.eq_ignore_ascii_case(t)))
+        {
             return Err(format!(
                 "a persona reviewer is read-only; remove the {t} tool"
             ));
