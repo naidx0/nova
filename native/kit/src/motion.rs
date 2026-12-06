@@ -654,6 +654,10 @@ pub fn until_next_second(elapsed_ms: u64) -> Duration {
 /// for before it gives up: one that is hidden or 0 high never gets a layout, and an unbounded wait drew forever.
 pub const LAYOUT_RETRIES: u8 = 8;
 
+/// How long a theme fade waits for a display frame before it lands: twice its own length. A window the system does not
+/// draw (minimized, covered) gets no frames, and the switch must never hold the old colours.
+pub const THEME_STALL: Duration = ease::THEME.dur.saturating_mul(2);
+
 /// A draw's wait for a layout, a frame at a time and at most [`LAYOUT_RETRIES`] frames in a row.
 #[derive(Debug, Default)]
 pub struct LayoutWait(Cell<u8>);

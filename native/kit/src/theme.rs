@@ -361,7 +361,11 @@ impl Global for Crossfade {}
 /// Which loop steps the fade: a landed fade moves it on, so a frame asked for before it ends that loop and a new switch
 /// never runs a second one beside it.
 #[derive(Default)]
-struct FadeLoop(u64);
+struct FadeLoop {
+    run: u64,
+    /// Frames the fade has stepped on, so a watch can tell one that gets none.
+    frames: u64,
+}
 
 impl Global for FadeLoop {}
 
@@ -507,26 +511,57 @@ pub fn set_mode(mode: Mode, cx: &mut App) {
 
 /// Steps a cross-fade on the display's frames of one window (the active one, else the first): 120 steps a second on a
 /// 120 Hz display, where a 16 ms timer stepped it at 60, and only that window redraws while it fades; every window
-/// redraws once as it lands. With no window to step on it lands at once.
+/// redraws once as it lands. With no window to step on, or one the system is not drawing, it lands at once; one that
+/// stops getting frames mid-fade lands after [`crate::motion::THEME_STALL`].
 fn drive(cx: &mut App) {
     let Some(win) = cx.active_window().or_else(|| cx.windows().first().copied()) else {
         land_fade(cx);
         return;
     };
-    let run = cx.default_global::<FadeLoop>().0;
+    let run = cx.default_global::<FadeLoop>().run;
     // Deferred: a switch made inside a window's own update cannot reach that window until the update ends.
     cx.defer(move |cx| {
-        if win.update(cx, |_, window, _| window.on_next_frame(move |w, cx| crossfade_frame(run, w, cx))).is_err() {
+        let drawn = win.update(cx, |_, window, _| {
+            let drawn = window.is_visible();
+            if drawn {
+                window.on_next_frame(move |w, cx| crossfade_frame(run, w, cx));
+            }
+            drawn
+        });
+        if !matches!(drawn, Ok(true)) {
             land_fade(cx);
+            return;
         }
+        let mut seen = cx.default_global::<FadeLoop>().frames;
+        cx.spawn(async move |cx| loop {
+            cx.background_executor().timer(crate::motion::THEME_STALL).await;
+            let watching = cx.update(|cx| {
+                let l = cx.default_global::<FadeLoop>();
+                let (same, frames) = (l.run == run, l.frames);
+                if !same || !fading(cx) {
+                    return false;
+                }
+                if frames == seen {
+                    land_fade(cx);
+                    return false;
+                }
+                seen = frames;
+                true
+            });
+            if !watching {
+                break;
+            }
+        })
+        .detach();
     });
 }
 
 /// One display frame of a cross-fade: the mixed theme for this frame, and the next frame asked for until it rests.
 fn crossfade_frame(run: u64, window: &mut Window, cx: &mut App) {
-    if cx.default_global::<FadeLoop>().0 != run {
+    if cx.default_global::<FadeLoop>().run != run {
         return;
     }
+    cx.default_global::<FadeLoop>().frames += 1;
     if crossfade_step(cx) {
         window.refresh();
         window.on_next_frame(move |w, cx| crossfade_frame(run, w, cx));
@@ -546,7 +581,7 @@ fn land_fade(cx: &mut App) {
 fn land(to: Theme, cx: &mut App) {
     if cx.has_global::<Crossfade>() {
         cx.remove_global::<Crossfade>();
-        cx.default_global::<FadeLoop>().0 += 1;
+        cx.default_global::<FadeLoop>().run += 1;
     }
     cx.set_global(to);
     cx.refresh_windows();
