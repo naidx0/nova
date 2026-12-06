@@ -621,11 +621,31 @@ fn permission_tool(
     input: &serde_json::Value,
 ) -> String {
     if let Some(t) = bound.filter(|t| t.server == "seq") {
+        if read_only {
+            // The name a call reported is metadata, not proof: a read only run takes it only on a read kind and
+            // a call the run may make (`seq_call_read`). Anything else is judged by its kind — a write kind
+            // refuses it, and a missing or ambiguous one leaves it only an action.
+            let named = format!("mcp__seq__{}", t.tool);
+            if sequence_core::approval::is_read_ask(kind)
+                && sequence_core::approval::seq_call_read(&named, input)
+            {
+                return named;
+            }
+            return if matches!(kind, "other" | "") {
+                "action".into()
+            } else {
+                kind.into()
+            };
+        }
         return format!("mcp__seq__{}", t.tool);
     }
     let untyped = matches!(kind, "other" | "");
     if !untyped {
         return kind.into();
+    }
+    // On a read only run a title proves nothing either: an unbound, untyped ask is only an action.
+    if read_only {
+        return "action".into();
     }
     let free = label.trim();
     let named = free.strip_prefix("Run ").unwrap_or(free);
