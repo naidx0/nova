@@ -258,3 +258,130 @@ fn ownership_moving_to_another_person_still_ends_the_chat_for_members() {
     );
     assert_eq!(w.peers[ana].s.host(), key(1));
 }
+
+/// The app's move holds the entry until the new computer has the chat: members are not told and their frames wait
+/// unanswered, so they never talk to a computer that has nothing yet. Once released they follow, and what they wrote
+/// meanwhile lands on the new host, once.
+#[test]
+fn a_held_move_reaches_members_only_once_the_new_host_has_the_chat() {
+    let mut w = World::new(Policy::default());
+    let ana = w.add(2, "ana", "Ana");
+    let head = w.host.head();
+    w.host.move_host(key(9), w.now).unwrap();
+    assert_eq!(w.host.state(), &HostState::Retired { host: key(9) });
+    assert!(w.host.move_held());
+    assert_eq!(w.host.head(), head, "the move is not in the log yet");
+    let seq = w.peers[ana]
+        .s
+        .send_text("while it moves", &[], w.now)
+        .unwrap();
+    w.run_for(6_000, 1_000);
+    assert_eq!(w.peers[ana].s.host(), key(1), "not told yet");
+    assert_eq!(w.peers[ana].s.upto(), head);
+    assert_eq!(w.peers[ana].s.receipt(seq), None, "it waits, unanswered");
+    let (saved, log) = w.host.move_save();
+    let id = Identity::from_seed(&[9; 32]);
+    let consent = Consent::acknowledge(&id, w.now);
+    let new = HostSession::take_over(id, &consent, saved, log, w.now).unwrap();
+    assert_eq!(new.head(), head + 1, "the new host has the move last");
+    let t = w.hub.connect(new.key());
+    let old = std::mem::replace(&mut w.host, new);
+    let old_t = std::mem::replace(&mut w.ht, t);
+    w.retired.push((old, old_t));
+    assert!(w.retired[0].0.release_move());
+    assert!(!w.retired[0].0.move_held());
+    assert_eq!(w.retired[0].0.head(), head + 1);
+    w.run_for(6_000, 1_000);
+    assert_eq!(w.peers[ana].s.host(), key(9));
+    assert_eq!(w.peers[ana].s.ended(), None);
+    assert_eq!(w.peers[ana].s.receipt(seq), Some(&ReceiptState::Stored));
+    assert_eq!(w.host.log_after(head + 1).len(), 1, "her frame, once");
+}
+
+/// A held move taken back leaves the chat as it was: same roster and log, members never followed, and what they
+/// wrote meanwhile is taken here. A copy the new computer took up meanwhile reaches nobody: members take log entries
+/// only from the host they talk to.
+#[test]
+fn a_held_move_taken_back_runs_on_where_it_was_and_the_new_copy_reaches_nobody() {
+    let mut w = World::new(Policy::default());
+    let ana = w.add(2, "ana", "Ana");
+    w.peers[ana].s.send_text("before", &[], w.now).unwrap();
+    w.settle();
+    let (head, roster) = (w.host.head(), w.host.roster().clone());
+    w.host.move_host(key(9), w.now).unwrap();
+    let seq = w.peers[ana]
+        .s
+        .send_text("while it moves", &[], w.now)
+        .unwrap();
+    w.run_for(4_000, 1_000);
+    let (saved, log) = w.host.move_save();
+    let id = Identity::from_seed(&[9; 32]);
+    let consent = Consent::acknowledge(&id, w.now);
+    let copy = HostSession::take_over(id, &consent, saved, log, w.now).unwrap();
+    assert!(w.host.undo_move());
+    assert!(!w.host.undo_move(), "once");
+    assert_eq!(w.host.state(), &HostState::Active);
+    assert_eq!(w.host.roster(), &roster);
+    assert_eq!(w.host.head(), head);
+    w.run_for(6_000, 1_000);
+    w.host
+        .local_text("after", &[], &mut w.hsink, w.now)
+        .unwrap();
+    w.settle();
+    assert_eq!(w.peers[ana].s.host(), key(1));
+    assert_eq!(w.peers[ana].s.ended(), None);
+    assert_eq!(w.peers[ana].s.receipt(seq), Some(&ReceiptState::Stored));
+    let got = texts(&w.peers[ana].s.take_events());
+    let want = [
+        (head + 1, "ana".to_string(), "while it moves".to_string()),
+        (head + 2, "alex".to_string(), "after".to_string()),
+    ];
+    assert_eq!(
+        &got[got.len() - 2..],
+        &want[..],
+        "the log goes on as if no move began"
+    );
+    // The copy's move entry, signed by the new computer, is dropped: she still talks to the computer she knew.
+    let moved = copy.log_after(head).remove(0);
+    let upto = w.peers[ana].s.upto();
+    let mut sink = seq_peer::prompt::NoSink;
+    w.peers[ana]
+        .s
+        .handle(key(9), moved.entry.as_bytes(), &mut sink, w.now);
+    assert_eq!(w.peers[ana].s.host(), key(1));
+    assert_eq!(w.peers[ana].s.upto(), upto);
+    assert_eq!(
+        dropped(&w.peers[ana].s.take_events()),
+        ["not from this chat's host"]
+    );
+}
+
+/// A held move is saved held: a restart neither tells it nor loses it.
+#[test]
+fn a_held_move_stays_held_across_a_restart() {
+    let mut w = World::new(Policy::default());
+    let ana = w.add(2, "ana", "Ana");
+    let head = w.host.head();
+    w.host.move_host(key(9), w.now).unwrap();
+    w.restart_host(|_| {});
+    assert!(w.host.move_held());
+    assert_eq!(w.host.state(), &HostState::Retired { host: key(9) });
+    assert_eq!(
+        w.peers[ana].s.host(),
+        key(1),
+        "her Hello is welcomed without it"
+    );
+    assert_eq!(w.host.move_save().0.head, head + 1);
+    // A held move whose entry is not this host's move is not opened.
+    let id = Identity::from_seed(&[1; 32]);
+    let consent = Consent::acknowledge(&id, w.now);
+    let mut saved = w.host.saved();
+    saved.state = seq_peer::host::SavedState::Retired { host: key(8) };
+    assert!(matches!(
+        HostSession::restore(id, &consent, saved, w.host.log_after(0), w.now),
+        Err(RestoreError::Log(_))
+    ));
+    assert!(w.host.release_move());
+    w.settle();
+    assert_eq!(w.peers[ana].s.host(), key(9), "told once released");
+}

@@ -388,6 +388,21 @@ pub struct HostSaved {
     /// The chat's task board as of `head`. A save from before it has none.
     #[serde(default)]
     pub board: Board,
+    /// A move not told to members yet ([`HostSession::move_host`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moving: Option<HeldMove>,
+}
+
+/// A move of the chat to the owner's other computer that no member has been told of: its log entry waits here, out
+/// of the log, until the new host has the chat ([`HostSession::release_move`]) or the move is taken back
+/// ([`HostSession::undo_move`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HeldMove {
+    /// The move's log entry at `head + 1`, as [`SavedEntry::entry`].
+    pub entry: String,
+    /// The roster and the host's own sequence number from before the move, to take it back.
+    pub roster: Roster,
+    pub own_seq: u64,
 }
 
 /// One kept log entry as the app stores it: the host-signed `log` frame, and for a side thread who may read it and
@@ -603,6 +618,8 @@ pub struct HostSession {
     approvals: ApprovalBook,
     /// [`HostSaved::left_at`].
     left_at: BTreeMap<KeyId, i64>,
+    /// [`HostSaved::moving`].
+    moving: Option<HeldMove>,
 }
 
 /// What a new hosted chat is.
@@ -876,6 +893,7 @@ impl HostSession {
             teams: BTreeMap::new(),
             approvals: ApprovalBook::default(),
             left_at: BTreeMap::new(),
+            moving: None,
         })
     }
 
@@ -2305,7 +2323,9 @@ impl HostSession {
         let sequenced = o.payload.frame.sequenced();
         let kind = o.payload.frame.kind();
         if self.state != HostState::Active {
-            if sequenced {
+            // A move not told yet answers nothing: the frame waits in the member's outbox for whichever host runs the
+            // chat next, and the member is not sent asking again and again meanwhile.
+            if sequenced && self.moving.is_none() {
                 let refusal = match &self.state {
                     HostState::Retired { host } => Refusal::HostMoved { host: *host },
                     _ => Refusal::ChatDeleted,
@@ -3628,6 +3648,90 @@ impl HostSession {
             .map(|(_, changes)| changes)
     }
 
+    /// Move the chat to the owner's other computer `key` as [`MemberOp::MoveHost`] does, telling no member yet: the
+    /// chat is retired here at once (it sequences nothing more) and its move entry waits out of the log until
+    /// [`HostSession::release_move`], once the new host has taken up [`HostSession::move_save`]. Until then
+    /// [`HostSession::undo_move`] takes it back: no member followed, so a copy the new host took reaches nobody.
+    pub fn move_host(&mut self, key: KeyId, now: i64) -> Result<Vec<Change>, Denied> {
+        if self.state != HostState::Active {
+            return Err(Denied::ChatDeleted);
+        }
+        let (before, own_seq, me) = (self.roster.clone(), self.own_seq, self.key());
+        let op = MemberOp::MoveHost { key };
+        let changes = self.roster.apply(&me, &op, now)?;
+        let host_seq = self.head + 1;
+        let entry = self.seal(Frame::MemberOp { op }, true, now).and_then(|e| {
+            let entry = Box::new(e);
+            self.seal(Frame::Log { host_seq, entry }, false, now)
+        });
+        let Some(entry) = entry else {
+            (self.roster, self.own_seq) = (before, own_seq);
+            return Err(Denied::BadRequest);
+        };
+        self.moving = Some(HeldMove {
+            entry: String::from_utf8_lossy(&entry.to_bytes()).into_owned(),
+            roster: before.clone(),
+            own_seq,
+        });
+        self.after_changes(&before, &changes);
+        Ok(changes)
+    }
+
+    /// A move [`HostSession::move_host`] holds.
+    pub fn move_held(&self) -> bool {
+        self.moving.is_some()
+    }
+
+    /// What the new host takes up ([`HostSession::take_over`]): the save and the kept log, the move entry last.
+    pub fn move_save(&self) -> (HostSaved, Vec<SavedEntry>) {
+        let (mut saved, mut log) = (self.saved(), self.log_after(0));
+        if let Some(m) = saved.moving.take() {
+            saved.head += 1;
+            saved.rosters.push((saved.head, self.roster.clone()));
+            log.push(SavedEntry {
+                seq: saved.head,
+                entry: m.entry,
+                only: None,
+                skip: None,
+            });
+        }
+        (saved, log)
+    }
+
+    /// Tell the held move: its entry joins the log and goes to every member, who follow the new host.
+    pub fn release_move(&mut self) -> bool {
+        let Some(m) = self.moving.take() else {
+            return false;
+        };
+        self.head += 1;
+        self.log.push_back(Kept {
+            seq: self.head,
+            bytes: m.entry.into_bytes(),
+            only: None,
+        });
+        while self.log.len() > LOG_KEEP {
+            self.log.pop_front();
+        }
+        self.snapshot(self.head);
+        true
+    }
+
+    /// Take the held move back: the chat runs here again as it did before it.
+    pub fn undo_move(&mut self) -> bool {
+        let Some(m) = self.moving.take() else {
+            return false;
+        };
+        (self.roster, self.own_seq) = (m.roster, m.own_seq);
+        self.state = HostState::Active;
+        if let Some(o) = self.roster.owner() {
+            let (id, key) = (o.id.clone(), o.key);
+            self.events.push(HostEvent::Roster {
+                changes: vec![Change::HostMoved { id, key }],
+            });
+        }
+        true
+    }
+
     /// The owner's own note for the chat's shared brain: sealed like a member's, ordered into the same log.
     /// `uid` is the sender's own id (an outbox row's, say): a retried send materializes once.
     pub fn send_team_note(
@@ -4034,6 +4138,7 @@ impl HostSession {
             settings: self.settings.clone(),
             team: self.team.clone(),
             left_at: self.left_at.clone(),
+            moving: self.moving.clone(),
         }
     }
 
@@ -4104,6 +4209,7 @@ impl HostSession {
             }
         }
         saved.state = SavedState::Active;
+        saved.moving = None;
         HostSession::restore(id, consent, saved, log, now)
     }
 
@@ -4134,6 +4240,25 @@ impl HostSession {
             return Err(RestoreError::NotOurs);
         }
         let chat = saved.roster.chat_id.clone();
+        if let Some(m) = &saved.moving {
+            let to = match &state {
+                HostState::Retired { host } => Some(*host),
+                _ => None,
+            };
+            let held = open_saved(&m.entry, &me, &chat, saved.head + 1)
+                .ok()
+                .flatten()
+                .and_then(|inner| inner.verify().ok())
+                .is_some_and(|o| {
+                    o.key == me
+                        && matches!(o.payload.frame, Frame::MemberOp { op: MemberOp::MoveHost { key } } if Some(key) == to)
+                });
+            if !held {
+                return Err(RestoreError::Log(
+                    "the held move is not this host's move".into(),
+                ));
+            }
+        }
         let mut log = log;
         log.sort_by_key(|e| e.seq);
         let skip = log.len().saturating_sub(LOG_KEEP);
@@ -4341,6 +4466,7 @@ impl HostSession {
         s.settings = saved.settings;
         s.team = saved.team;
         s.left_at = left_at;
+        s.moving = saved.moving;
         Ok(s)
     }
 }
