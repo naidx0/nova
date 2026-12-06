@@ -382,3 +382,107 @@ async fn a_read_only_runs_writes_are_refused_and_its_reads_reach_the_host() {
         );
     }
 }
+
+/// The run's `Caps::read_only` gates the merged thread tools too, not only the thread scope's own flag: a scope is
+/// fixed at launch, and a turn marked read only after that (a fresh plan turn, a run handed its code elsewhere) would
+/// otherwise keep writable thread tools. A read only run neither lists nor makes the thread writes, whatever its
+/// scope says, and its thread reads still route; a writable run's scope still lists them.
+#[tokio::test]
+async fn a_read_only_runs_thread_writes_are_refused_whatever_its_scope_says() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = sequence_core::Store::open(dir.path().join("s.db")).unwrap();
+    let thread_id = store.create_thread("t", "claude", None).unwrap();
+    // A stale scope: the run's caps say read only but the scope it launched with says writable.
+    let stale_scope = sequence_core::threadtools::Scope {
+        thread_id,
+        pilot: "claude".into(),
+        read_only: false,
+        on_its_own: false,
+    };
+    let thread = thread::ThreadServer::new(Arc::new(Mutex::new(store)), stale_scope);
+    let h = Arc::new(Hit {
+        caps: Caps {
+            read_only: true,
+            ..Caps::default()
+        },
+        seen: Default::default(),
+    });
+    let (a, b) = tokio::io::duplex(1 << 16);
+    let server = HarnessServer::new(
+        h,
+        Caller {
+            run_id: "plan-turn".into(),
+            depth: 0,
+        },
+        DEFAULT_MAX_DEPTH,
+    )
+    .with_thread(thread);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let c = C.serve(b).await.unwrap();
+    let names: Vec<String> = c
+        .list_all_tools()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|t| t.name.to_string())
+        .collect();
+    for w in [
+        "tickets_create",
+        "thread_post",
+        "thread_child",
+        "goal_set",
+        "settings_change",
+        "approval_ask",
+        "agent_spawn",
+        "agent_wait",
+    ] {
+        assert!(
+            !names.iter().any(|n| n == w),
+            "{w} listed on a read only run: {names:?}"
+        );
+    }
+    for r in ["thread_read", "whereami", "settings_read", "memory_query"] {
+        assert!(names.iter().any(|n| n == r), "{r} not listed: {names:?}");
+    }
+    // A write call is refused before either router; a read still routes to the thread server.
+    let (ok, text) = call(&c, "tickets_create", json!({"title": "t", "body": "b"})).await;
+    assert!(!ok && text.contains("only reads"), "tickets_create: {text}");
+    let (ok, text) = call(&c, "thread_read", json!({})).await;
+    assert!(ok, "a thread read still routes: {text}");
+    // Control: a run the host does not mark keeps its writable scope's tools.
+    let store = sequence_core::Store::open(dir.path().join("s2.db")).unwrap();
+    let thread_id = store.create_thread("t", "claude", None).unwrap();
+    let scope = sequence_core::threadtools::Scope {
+        thread_id,
+        pilot: "claude".into(),
+        read_only: false,
+        on_its_own: false,
+    };
+    let thread = thread::ThreadServer::new(Arc::new(Mutex::new(store)), scope);
+    let h = Arc::new(Hit {
+        caps: Caps::default(),
+        seen: Default::default(),
+    });
+    let (a, b) = tokio::io::duplex(1 << 16);
+    let server = HarnessServer::new(
+        h,
+        Caller {
+            run_id: "coding-turn".into(),
+            depth: 0,
+        },
+        DEFAULT_MAX_DEPTH,
+    )
+    .with_thread(thread);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let c = C.serve(b).await.unwrap();
+    let names: Vec<String> = c
+        .list_all_tools()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|t| t.name.to_string())
+        .collect();
+    for w in ["tickets_create", "thread_post"] {
+        assert!(names.iter().any(|n| n == w), "{w} not listed: {names:?}");
+    }
+}
