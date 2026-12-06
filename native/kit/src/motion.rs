@@ -572,8 +572,6 @@ pub const DECORATIVE_FRAME: Duration = Duration::from_millis(33);
 
 /// One frame of the spec's 60 Hz clock.
 pub const FRAME: Duration = Duration::from_millis(16);
-/// The theme crossfade steps on the spec's 16 ms frame clock (ui-motion-and-spacing, theme switch).
-pub const THEME_FRAME: Duration = FRAME;
 
 thread_local! {
     /// Views with a decorative redraw scheduled, and whether the one timer that redraws them all is set.
