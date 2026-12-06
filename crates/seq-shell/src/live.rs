@@ -11339,7 +11339,7 @@ mod tests {
         let key = |roster: &[sequence_core::teammates::Teammate]| {
             resume_config_id("codex", &spec, &[], false, &None, roster).unwrap()
         };
-        let base = key(&[mate.clone()]);
+        let base = key(std::slice::from_ref(&mate));
 
         // Unrendered fields (colour, head shape, avatar mark, model, routines, instructions) must not
         // invalidate lead warm sessions or native resume.
@@ -11382,7 +11382,7 @@ mod tests {
 
         let mut routed = mate.clone();
         routed.routing = Some("reviews pull requests".into());
-        let routed_key = key(&[routed.clone()]);
+        let routed_key = key(std::slice::from_ref(&routed));
         assert_ne!(base, routed_key, "rendered routing change");
         // While routing overrides role in `lead_note`, changing role alone does not alter the rendered line.
         routed.role = "other".into();
@@ -11397,7 +11397,11 @@ mod tests {
             key: "a".repeat(64),
             name: "workstation".into(),
         });
-        assert_ne!(base, key(&[remote.clone()]), "remote teammate excluded");
+        assert_ne!(
+            base,
+            key(std::slice::from_ref(&remote)),
+            "remote teammate excluded"
+        );
         assert_eq!(
             key(&[]),
             key(&[remote]),
