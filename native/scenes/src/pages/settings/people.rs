@@ -345,10 +345,10 @@ fn advanced(cx: &mut App) -> Div {
     let open = state(cx).advanced;
     // A disclosure, not a heading: the words say it opens and the chevron turns.
     let ink = cx.theme().text2;
-    let toggle = Button::quiet_text("people-advanced-b", if open { "Hide advanced" } else { "Show advanced" }).on_click(|_, w, cx| {
+    let toggle = Button::quiet_text("people-advanced-b", if open { "Hide advanced" } else { "Show advanced" }).on_click(|_, _, cx| {
         let s = state(cx);
         s.advanced = !s.advanced;
-        w.refresh();
+        super::state::redraw(cx);
     });
     let chevron = div().debug_selector(move || format!("people-advanced-chevron:{}", if open { "down" } else { "right" })).child(nova_kit::icons::turned(nova_kit::icons::icon("chevron-right", 12., ink), if open { 90. } else { 0. }));
     let line = div().debug_selector(|| "people-advanced".into()).flex().items_center().gap(u(sp_4)).child(toggle).child(chevron);
@@ -365,7 +365,7 @@ fn make_code(api: std::sync::Arc<nova_data::Api>, p: Peers, cx: &mut App) {
             Ok(c) => state(cx).code = Some(c),
             Err(e) => fail(e, cx),
         }
-        cx.refresh_windows();
+        super::state::redraw(cx);
     };
     if !api.devices_from_host() {
         return shown(peers::invite_friend(&api, &p, auto), cx);
@@ -941,16 +941,16 @@ fn share(cx: &mut App) -> Div {
         (s.auto_accept, s.code.clone())
     };
     let t = cx.theme().clone();
+    // Only this page shows the choice: the toggle's own notify draws it again.
     let auto = Toggle::new("people-auto", auto_accept).on_change(|on, _, cx| {
         state(cx).auto_accept = on;
-        cx.refresh_windows();
     });
-    let create = Button::setting("people-create-code", if code.is_some() { "New code" } else { "Create a code" }, nova_kit::controls::ButtonKind::Secondary).on_click(move |_, w, cx| {
+    let create = Button::setting("people-create-code", if code.is_some() { "New code" } else { "Create a code" }, nova_kit::controls::ButtonKind::Secondary).on_click(move |_, _, cx| {
         match (nova_data::api(cx), node(cx)) {
             (Some(api), Some(p)) => make_code(api, p, cx),
             _ => fail("Peer chats did not start.", cx),
         }
-        w.refresh();
+        super::state::redraw(cx);
     });
     let said = format!("people-share-words:{SHARE_WORDS}");
     let words = label(SHARE_WORDS, Role::META, t.text2).whitespace_normal().debug_selector(move || said);
@@ -1189,7 +1189,8 @@ fn stage_ws(cx: &mut App) {
 }
 
 /// People: invite by code, join by code, what waits for you, friends, teammates and the chats themselves.
-pub fn page(arg: &str, _window: &mut Window, cx: &mut App) -> Div {
+pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
+    super::state::watch(window);
     if arg == "asks" && node(cx).is_none() {
         stage_asks(cx);
     }

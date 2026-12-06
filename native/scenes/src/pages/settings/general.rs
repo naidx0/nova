@@ -564,9 +564,9 @@ pub fn updates_card(arg: &str, cx: &mut App) -> Div {
         card = card.child(line("update-back", words, div().debug_selector(|| "update-back".into()).child(go), false).flush());
     }
     let on = auto_on();
-    let auto = nova_kit::controls::Toggle::new("update-auto", on).on_change(|on, w, _| {
+    // Only this page shows the choice: the toggle's own notify draws it again.
+    let auto = nova_kit::controls::Toggle::new("update-auto", on).on_change(|on, _, _| {
         super::state::persist(AUTO_KEY, if on { "true" } else { "false" });
-        w.refresh();
     });
     card = card.child(line("update-auto", "Check automatically", div().debug_selector(|| "update-auto".into()).child(auto), note_line.is_none()).flush());
     if let Some(l) = note_line {
