@@ -165,15 +165,18 @@ impl Machine {
     /// person's (the place moved with another of the team's chats, so this one follows it whatever the host is now); to
     /// the host when this computer runs the team and is still that place (the place follows the chat). Nowhere when
     /// another person runs the team (only that machine appends to it) or it is a shared workspace (whose host keeps more
-    /// than the chain).
+    /// than the chain), and not while the chat's own team does not name its owner here: a chat moved here holds the
+    /// team it came with, naming the computer it left, until that computer hands the team's move over.
     fn team_move(&self, s: &HostSession, to: Option<KeyId>, mine: &[KeyId]) -> Option<KeyId> {
         let team = self.teams.get(s.roster().team.as_deref()?)?.team();
         if team.deleted || is_workspace_team(team) {
             return None;
         }
-        let place = team.person(&s.roster().owner()?.id)?.key;
+        let owner = s.roster().owner()?;
+        let place = team.person(&owner.id)?.key;
         if place != self.key() {
-            return mine.contains(&place).then_some(place);
+            let current = s.team_role(&owner.key).is_some();
+            return (current && mine.contains(&place)).then_some(place);
         }
         to.filter(|_| team.owner().map(|o| o.key) == Some(place))
     }

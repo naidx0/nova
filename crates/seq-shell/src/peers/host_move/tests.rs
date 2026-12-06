@@ -194,6 +194,16 @@ impl Rig {
 
     /// Bo (or Cy) joins the laptop's team "acme" with a team code and the laptop's yes, and takes its chain.
     fn enroll(&mut self, cy: bool) {
+        self.join(cy);
+        // The chain the laptop sent with its yes came before it was waited for: the next one is taken.
+        self.now += crate::peers::teams::TEAM_RESEND_MS;
+        self.until("the team is taken", |r| {
+            r.teammate(cy).team_current().is_some()
+        });
+    }
+
+    /// Bo (or Cy) redeems a code to the laptop's team "acme" and hears the laptop's yes: the chain comes next.
+    fn join(&mut self, cy: bool) {
         let now = self.now;
         let into = json!({ "into": "team", "team_id": "acme", "role": "member" });
         let made = (self.laptop)
@@ -220,11 +230,6 @@ impl Rig {
         self.now += REDEEM_RETRY_MS;
         self.until("the yes is heard", |r| {
             r.teammate(cy).expected_teams.contains_key("acme")
-        });
-        // The chain the laptop sent with its yes came before it was waited for: the next one is taken.
-        self.now += crate::peers::teams::TEAM_RESEND_MS;
-        self.until("the team is taken", |r| {
-            r.teammate(cy).team_current().is_some()
         });
     }
 
@@ -258,6 +263,22 @@ impl Rig {
 }
 
 const TEAM_CHAT: &str = "t1";
+
+fn key(p: &Peers) -> KeyId {
+    p.with_quiet(|m| Ok(m.key())).unwrap()
+}
+
+/// Chat `chat`'s state where `p` hosts it.
+fn state_of(p: &Peers, chat: &str) -> Option<HostState> {
+    p.with_quiet(|m| Ok(m.hosted(chat).map(|s| s.state().clone())))
+        .unwrap()
+}
+
+/// The computer the team "acme" held on `p` names for Alex, its owner: the team host.
+fn place(p: &Peers) -> Option<KeyId> {
+    p.with_quiet(|m| Ok((m.teams.get("acme")).and_then(|l| l.team().person("alex").map(|p| p.key))))
+        .unwrap()
+}
 
 #[test]
 fn a_chat_moves_to_the_host_and_the_friend_in_it_follows() {
@@ -906,4 +927,29 @@ fn a_copy_of_a_move_taken_back_never_replaces_the_chat_either_way() {
         .unwrap();
     r.until("the laptop logs it", |r| head(&r.laptop) > before);
     assert_eq!(r.bo.joined_session(CHAT).unwrap().host(), laptop);
+}
+
+/// Until the laptop hands the team's move over, home holds the team as the chat came with it, naming the laptop for
+/// Alex. Home moves the chat it just took nowhere, on that team or after it.
+#[test]
+fn a_team_chat_just_taken_is_never_moved_back_on_the_team_it_came_with() {
+    let mut r = Rig::new();
+    r.team();
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    let home = key(&r.home);
+    assert_eq!(
+        place(&r.home),
+        Some(key(&r.laptop)),
+        "the team it came with"
+    );
+    let stay = |r: &Rig| {
+        move_hosts(&r.home, &mut |_, method, _| {
+            panic!("home asked {method}: it moves a chat it just took")
+        })
+    };
+    stay(&r);
+    r.until("home runs the team", |r| place(&r.home) == Some(home));
+    stay(&r);
+    assert_eq!(state_of(&r.home, TEAM_CHAT), Some(HostState::Active));
 }

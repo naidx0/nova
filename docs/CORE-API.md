@@ -4552,7 +4552,8 @@ the move is told, the old computer, the team host until then, appends the team o
 and the team host move to the new host (a team chat's owner key is the one the team names); one that fails is appended
 at the next pass. A move taken back was never told, so it never moved the team: the team names the computer its chat
 runs on. A team chat whose team names its owner on another of the person's computers already goes there, whatever the
-host is now. Teammates take a chain only from a key they know, so the old computer hands the move over: while the
+host is now, but not while the chat's own team does not name its owner where it runs: a chat just moved holds the team
+it came with, which names the computer it left, until that computer hands the team's move over. Teammates take a chain only from a key they know, so the old computer hands the move over: while the
 team's owner is another of the person's computers and the old one is out of the team without having been removed
 (`Social::hands_over`), it keeps the team's people as teammates and sends them the chain it holds, the new host among
 them, and they take it from the team host they hold (the old computer) and from then on from the new one. Until the new
