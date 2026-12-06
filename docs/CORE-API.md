@@ -4495,16 +4495,22 @@ value, and an error is the words to show (a refusal's `message`, "That is not on
 is none, "Your other computers are not connected on this one yet." before the channel runs).
 
 **Moving the host** (`seq_shell::peers::host_move`). When `device_host` names another computer of the person, every group
-chat with other people this computer hosts moves there (never a link's chat, `dev-…`, nor a team chat). Two calls on this
+chat with other people this computer hosts moves there (never a link's chat, `dev-…`, nor a team chat). Three calls on this
 channel, answered by the peer node rather than `envapi` (so not in the table above): `host_move_prepare { chat }` answers
 `{ ok: true }` when the new host can take the chat (refused without the risk notice acknowledged there, or when it is a
-member of the chat), and `host_move_take { chat, part, parts, data }` carries the retired chat's save (`HostSaved`, its kept
+member of the chat), `host_move_take { chat, part, parts, data }` carries the retired chat's save (`HostSaved`, its kept
 log and its `ChatMeta` without the project folder) as JSON in `parts` pieces of at most 128 KiB, answering
 `{ ok: true, done }`; at the last piece the new host takes it up (`HostSession::take_over`: every log entry the old host
 signed is signed again by the new one, same number and time) and stores it before it answers `done: true`. A chat it
-already took answers `done: true` at once. The steps, each safe to run again: the old host checks the save fits in the parts (at most 1024) and prepare is asked
-(a refusal of either changes nothing), then, while the picked host is still that computer, the old host logs `move_host` and stores the chat retired (from here it never sequences again, so there is never a second
-active host), then the save ships until a `done`, then the old host remembers the move (`host_moves_done` in its peer
+already took answers `done: true` at once. A `done` answer names in `want` the files the owner shared in the chat that
+the new host keeps no bytes of (`HostSession::files_missing`), and `host_move_file { chat, hash, part, parts, data }`
+carries each one's bytes as base64 in the same pieces, answering `{ ok: true, done }`: at the last piece the new host
+checks them against the file's hash and keeps them (`HostSession::take_file`), and a file it does not lack answers
+`done: true` at once. The steps, each safe to run again: the old host checks the save fits in the parts (at most 1024)
+and that the owner's files it keeps come to at most 256 MiB (what a host keeps of one chat in memory), and prepare is
+asked (a refusal of any changes nothing), then, while the picked host is still that computer, the old host logs `move_host` and stores the chat retired (from here it never sequences again, so there is never a second
+active host), then the save ships until a `done`, then each file in its `want` that the old host keeps (one kept
+nowhere is gone already), then the old host remembers the move (`host_moves_done` in its peer
 state) and ships it no more. A move stopped after the retirement goes on from the shipping, even when the person picks
 another host meanwhile. The retired chat stays on the old computer: it answers late frames with `host_moved` and still
 welcomes members with its log, so one that was away takes the `host_moved` entry and follows. A member follows when the
@@ -4513,7 +4519,9 @@ key from its place in the log, with its replay marks, and resends what the old h
 with `host_moved` instead. What the owner said and shared before the move stays theirs: the old key is kept among the
 owner's `earlier` keys with the move's log entry, so a history page from the new host shows the owner's entries from
 before it and the new host counts the files they shared as its own, while an entry that key signed for a place at or
-after the move is refused as any stranger's. Files the owner shared from the old computer stay there. Not covered: a new host removed
+after the move is refused as any stranger's. Members fetch the owner's files from the new host as before; only the
+owner's files ship, since a file a member added is served only until its host restarts (an announcement alone is no
+proof after one). Not covered: a new host removed
 from the person's computers after the retirement and before it took the chat leaves the chat on neither, and a save
 of the retirement that fails to reach the disk is retired in memory only, so a crash right then brings the chat back
 active on the old host.

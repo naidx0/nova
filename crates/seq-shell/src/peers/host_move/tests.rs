@@ -303,6 +303,93 @@ fn a_chat_too_large_to_move_keeps_running_where_it_is() {
     assert!(asked.is_empty(), "home was not asked: {asked:?}");
 }
 
+/// The laptop shares a text file in the chat: its hash.
+fn share(r: &Rig, name: &str, bytes: &[u8]) -> String {
+    let shared = (r.laptop)
+        .with(|m| {
+            m.with_host(CHAT, |s, _| {
+                s.share(name, "text/plain", bytes, None, T0).is_ok()
+            })
+        })
+        .unwrap();
+    assert!(shared);
+    seq_peer::blob::file_hash(bytes)
+}
+
+/// The files `p` serves in the chat but keeps no bytes of.
+fn missing(p: &Peers) -> Vec<String> {
+    p.with_quiet(|m| Ok(m.hosted(CHAT).map(HostSession::files_missing)))
+        .unwrap()
+        .unwrap_or_default()
+}
+
+/// A file the laptop shared goes home with the chat, part by part: a move stopped while it ships goes on from there,
+/// and Bo fetches the file from home after the move.
+#[test]
+fn a_file_the_laptop_shared_goes_home_with_the_chat() {
+    let mut r = Rig::new();
+    let home = r.home.with_quiet(|m| Ok(m.key())).unwrap();
+    let bytes: Vec<u8> = (0..10 * 1024).map(|i| b'a' + (i % 26) as u8).collect();
+    let hash = share(&r, "plan.txt", &bytes);
+    r.until("Bo hears of the file", |r| {
+        (r.bo.joined_session(CHAT)).is_some_and(|s| s.saved().metas.iter().any(|m| m.hash == hash))
+    });
+    r.host_on(&r.home.clone());
+    // Home stops answering after the first part of the file.
+    let (home_peers, mut parts) = (r.home.clone(), 0);
+    move_hosts(&r.laptop, &mut |_, method, args| {
+        if method == FILE {
+            parts += 1;
+            if parts > 1 {
+                return Err(Refusal::new("offline", "That computer did not answer."));
+            }
+        }
+        answer(&home_peers, method, &args).unwrap()
+    });
+    assert_eq!(parts, 2, "the file goes in parts");
+    assert_eq!(Rig::state(&r.home), Some(HostState::Active));
+    assert_eq!(missing(&r.home), std::slice::from_ref(&hash));
+    assert_eq!(
+        r.laptop.with_quiet(|m| Ok(m.host_moves())).unwrap(),
+        vec![(CHAT.to_string(), home)],
+        "the move is not done without the file"
+    );
+    r.move_to_home();
+    assert!(missing(&r.home).is_empty());
+    assert!(r
+        .laptop
+        .with_quiet(|m| Ok(m.host_moves()))
+        .unwrap()
+        .is_empty());
+    r.until("Bo follows the chat home", |r| {
+        r.bo.joined_session(CHAT).is_some_and(|s| s.host() == home)
+    });
+    let now = r.now;
+    r.bo.with_member(CHAT, |s| s.fetch(&hash, now))
+        .unwrap()
+        .unwrap();
+    r.until("Bo has the file from home", |r| {
+        r.bo.joined_session(CHAT).and_then(|s| s.file(&hash)) == Some(&bytes[..])
+    });
+}
+
+/// A chat whose files are more than a move ships is refused before the laptop retires it, as one too large to move.
+#[test]
+fn a_chat_whose_files_are_too_large_to_move_keeps_running_where_it_is() {
+    let r = Rig::new();
+    let half = (MAX_FILES / 2 + 1) as usize;
+    share(&r, "one.txt", &vec![b'1'; half]);
+    share(&r, "two.txt", &vec![b'2'; half]);
+    r.host_on(&r.home.clone());
+    let mut asked = vec![];
+    move_hosts(&r.laptop, &mut |_, method, _| {
+        asked.push(method.to_string());
+        Ok(json!({ "ok": true }))
+    });
+    assert_eq!(Rig::state(&r.laptop), Some(HostState::Active));
+    assert!(asked.is_empty(), "home was not asked: {asked:?}");
+}
+
 #[test]
 fn a_link_chat_between_the_persons_computers_does_not_move() {
     let r = Rig::new();
