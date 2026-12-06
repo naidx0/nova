@@ -4492,6 +4492,24 @@ and waits for its answer (`{ code: "offline" }` when none comes in time). The wi
 value, and an error is the words to show (a refusal's `message`, "That is not one of your computers." for a key that
 is none, "Your other computers are not connected on this one yet." before the channel runs).
 
+**Moving the host** (`seq_shell::peers::host_move`). When `device_host` names another computer of the person, every group
+chat with other people this computer hosts moves there (never a link's chat, `dev-…`, nor a team chat). Two calls on this
+channel, answered by the peer node rather than `envapi` (so not in the table above): `host_move_prepare { chat }` answers
+`{ ok: true }` when the new host can take the chat (refused without the risk notice acknowledged there, or when it is a
+member of the chat), and `host_move_take { chat, part, parts, data }` carries the retired chat's save (`HostSaved`, its kept
+log and its `ChatMeta` without the project folder) as JSON in `parts` pieces of at most 128 KiB, answering
+`{ ok: true, done }`; at the last piece the new host takes it up (`HostSession::take_over`: every log entry the old host
+signed is signed again by the new one, same number and time) and stores it before it answers `done: true`. A chat it
+already took answers `done: true` at once. The steps, each safe to run again: prepare (a refusal changes nothing), then
+the old host logs `move_host` and stores the chat retired (from here it never sequences again, so there is never a second
+active host), then the save ships until a `done`, then the old host remembers the move (`host_moves_done` in its peer
+state) and ships it no more. A move stopped after the retirement goes on from the shipping, even when the person picks
+another host meanwhile. The retired chat stays on the old computer: it answers late frames with `host_moved` and still
+welcomes members with its log, so one that was away takes the `host_moved` entry and follows. A member follows when the
+roster's owner keeps their id and changes key (`MemberEvent::HostFollowed`, `peer://host_moved`): it talks to the new
+key from its place in the log, with its replay marks, and resends what the old host refused. An older build ends the chat
+with `host_moved` instead. Files the owner shared from the old computer stay there.
+
 **A thread on another computer.** Each of the person's threads runs in a thread of its own on the computer it runs on,
 in the folder it was started in there. A device ask (`SocialFrame::DeviceAsk`, own linked computers only) carries an
 optional `place` (`seq_peer::social::DevicePlace`): `thread`, the asking thread's portable id (`Store::sync_uid("thread",

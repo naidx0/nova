@@ -442,6 +442,8 @@ pub struct Machine {
     notify: Option<Box<dyn FnMut(PeerNotice) + Send>>,
     /// This machine's own mailbox and what waits for machines that are away (`mailbox.rs`).
     pub(crate) mail: super::mailbox::MailState,
+    /// Saves of chats moving here from another of this person's computers, part by part (`host_move.rs`).
+    pub(crate) taking: super::host_move::Taking,
 }
 
 /// What the store keeps of an open code, so the list can say it closed when the app restarted: its id (48 bits of a
@@ -718,6 +720,7 @@ impl Machine {
             notify: None,
             net_gen: 0,
             mail: Default::default(),
+            taking: Default::default(),
         };
         if let Some(store) = &m.blob_store {
             m.social.set_blob_store(store.clone());
