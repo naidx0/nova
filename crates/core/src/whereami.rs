@@ -248,16 +248,8 @@ pub fn where_you_are(store: &Store, thread: i64, ctx: &Context, siblings: bool) 
             MemberKind::Agent => format!("{} (agent)", m.name),
         })
         .collect();
-    // Sibling sessions: the other threads under the same parent (or under this thread when it is the parent).
     let others = if siblings {
-        let root = t.parent_id.unwrap_or(t.id);
-        store
-            .threads()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|o| o.id != t.id && !o.archived && (o.parent_id == Some(root) || o.id == root))
-            .map(|o| o.title)
-            .collect()
+        sibling_titles(store, &t)
     } else {
         Vec::new()
     };
@@ -275,15 +267,34 @@ pub fn where_you_are(store: &Store, thread: i64, ctx: &Context, siblings: bool) 
         others,
     };
     let rendered = render(&card);
-    // W4: the card is also the thread's worktree `.sequence/WORKSPACE.md`, refreshed when it changes. Only the full
-    // card syncs: the stable variant would strip the sibling line back out on every session start.
-    let worktree = siblings
-        .then(|| store.thread_worktree(thread).ok().flatten())
-        .flatten();
-    if let Some((dir, _)) = worktree {
-        crate::workspace_md::sync_in(std::path::Path::new(&dir), &rendered);
+    // W4: the card is also the thread's worktree `.sequence/WORKSPACE.md`, refreshed when it changes — always the
+    // full card: the agent reads the file first (the generated AGENTS.md says so), so a session start's
+    // sibling-free variant must not leave the seed card there, nor strip the sibling line back out.
+    if let Some((dir, _)) = store.thread_worktree(thread).ok().flatten() {
+        let file_card = if siblings {
+            rendered.clone()
+        } else {
+            render(&Card {
+                others: sibling_titles(store, &t),
+                ..card
+            })
+        };
+        crate::workspace_md::sync_in(std::path::Path::new(&dir), &file_card);
     }
     Some(format!("{RULES}\n\n{rendered}"))
+}
+
+/// The card's `others`: titles of the other unarchived threads under the same parent — or under `t`
+/// itself when it is the parent — in store order.
+fn sibling_titles(store: &Store, t: &crate::store::Thread) -> Vec<String> {
+    let root = t.parent_id.unwrap_or(t.id);
+    store
+        .threads()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|o| o.id != t.id && !o.archived && (o.parent_id == Some(root) || o.id == root))
+        .map(|o| o.title)
+        .collect()
 }
 
 /// `block` (as [`where_you_are`] returns it: [`RULES`], a blank line, the card) without the rules —
