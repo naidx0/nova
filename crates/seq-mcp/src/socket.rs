@@ -65,7 +65,14 @@ impl Harness for SocketHarness {
                 ..Caps::default()
             };
         };
-        let mut caps: Caps = serde_json::from_value(v.clone()).unwrap_or_default();
+        // `read_only: false` is honored only when the whole payload decodes: a reply the Caps shape
+        // rejects is a failed answer, and a failed answer is read only.
+        let Ok(mut caps) = serde_json::from_value::<Caps>(v.clone()) else {
+            return Caps {
+                read_only: true,
+                ..Caps::default()
+            };
+        };
         caps.read_only = v.get("read_only") != Some(&Value::Bool(false));
         caps
     }
