@@ -472,7 +472,7 @@ fn a_feed_quiet_for_idle_ms_is_pushed_on_the_tick_after_whenever_it_last_sent() 
     assert_eq!(q.due(due - 1, [k].into_iter()), [], "not before");
     assert_eq!(q.due(due, [k].into_iter()), [k], "pushed at {due}");
     assert_eq!(
-        q.next(),
+        q.next(due),
         Some(on_tick(due + IDLE_MS)),
         "and timed again from then"
     );
@@ -482,6 +482,8 @@ fn a_feed_quiet_for_idle_ms_is_pushed_on_the_tick_after_whenever_it_last_sent() 
         [k],
         "a clock set back holds no feed silent"
     );
+    q.sent(k, 100_000);
+    assert_eq!(q.next(50_000), Some(50_000), "nor waits for it");
 }
 
 mod live;

@@ -423,7 +423,7 @@ impl Quiet {
     }
 
     /// When a feed is due next.
-    fn next(&self) -> Option<i64> {
+    fn next(&self, _at: i64) -> Option<i64> {
         self.last.values().map(|t| on_tick(t + IDLE_MS)).min()
     }
 }
@@ -730,7 +730,7 @@ impl Hosting {
         self.threads.values().any(|f| !f.is_away())
     }
 
-    fn next_deadline(&self) -> Option<i64> {
+    fn next_deadline(&self, at: i64) -> Option<i64> {
         let changed = self.dirty.load(SeqCst);
         let runs = lock(&self.runs);
         // A change read already waits in a feed whose window had not passed.
@@ -740,7 +740,7 @@ impl Hosting {
             // A batch waiting its window is due only for a watcher of a thread whose link is up.
             .chain(runs.next_deadline().filter(|_| self.reached()))
             .chain((!self.shells.is_empty()).then_some(on_tick(self.shell_at + SHELL_EVERY_MS)))
-            .chain(self.quiet.next())
+            .chain(self.quiet.next(at))
             .min()
     }
 }
@@ -1198,7 +1198,7 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
             .flat_map(|o| o.held.iter().map(|h| h.since + HOLD_MS))
             .min();
         let waits = [
-            ("feeds", host.next_deadline()),
+            ("feeds", host.next_deadline(at)),
             ("a held end", held),
             ("a probe", view.next_probe(at)),
             (
