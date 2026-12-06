@@ -4524,8 +4524,8 @@ as before, what members wrote meanwhile lands there, and the next pass moves it 
 the person's computers. No member followed the removed computer, so a copy it took up reaches nobody: members take log
 entries only from the host they talk to. That copy refuses the chat if asked again (it runs it already), and the old
 host refuses the copy's own move the same way, so neither replaces the other. A chat with an agent turn running on the old host (a prompt's run or the owner's own turn,
-started or waiting to start) is not asked about nor retired until the turn ends, so its answer lands in the chat it
-runs in; it moves at the next pass after. The retired chat stays on the old computer: it answers late frames with `host_moved` and still
+started or waiting to start, including a prompt held only because this machine cannot run it yet) is not asked about nor retired until the turn ends, so its answer lands in the chat it
+runs in; it moves at the next pass after. A retired host never releases a held prompt or opens a run stream, so nothing starts there after the move. The retired chat stays on the old computer: it answers late frames with `host_moved` and still
 welcomes members with its log, so one that was away takes the `host_moved` entry and follows. A member follows when the
 roster's owner keeps their id and changes key (`MemberEvent::HostFollowed`, `peer://host_moved`): it talks to the new
 key from its place in the log, with its replay marks, and resends what the old host refused. An older build ends the chat

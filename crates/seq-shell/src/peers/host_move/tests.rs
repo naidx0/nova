@@ -536,6 +536,69 @@ fn a_chat_with_a_turn_running_moves_once_the_turn_ends() {
     assert_eq!(Rig::state(&r.home), Some(HostState::Active));
 }
 
+/// A prompt that waits for a folder is a turn waiting to start: while it waits the chat stays here, home is asked
+/// nothing, and even a pass that came past that check does not retire it.
+#[test]
+fn a_chat_with_a_prompt_waiting_for_a_folder_does_not_move() {
+    let mut r = Rig::new();
+    let home = r.home.with_quiet(|m| Ok(m.key())).unwrap();
+    let agents = [(
+        "claude".to_string(),
+        "Claude".to_string(),
+        "claude".to_string(),
+    )];
+    (r.laptop)
+        .with(|m| {
+            m.set_runner(true);
+            m.host_chat(CHAT, "Docs", None, &agents, Mode::Ask, None, T0)
+        })
+        .unwrap();
+    r.until("Bo sees the agent", |r| {
+        r.bo.members(CHAT).is_ok_and(|m| {
+            m.iter()
+                .any(|p| p["kind"] == "agent" && p["id"] == "claude")
+        })
+    });
+    let now = r.now;
+    r.bo.send(
+        CHAT,
+        "@claude look at the docs",
+        &["claude".into()],
+        None,
+        now,
+    )
+    .unwrap();
+    r.until("the prompt waits for a folder", |r| {
+        r.laptop
+            .with_quiet(|m| Ok(m.waiting_for_folder(CHAT).len()))
+            .unwrap()
+            == 1
+    });
+    assert!(
+        r.laptop.with_quiet(|m| Ok(m.turn_runs(CHAT))).unwrap(),
+        "a prompt waiting to start is a turn"
+    );
+    r.host_on(&r.home.clone());
+    assert!(
+        r.laptop
+            .with_quiet(|m| Ok(m.host_moves()))
+            .unwrap()
+            .is_empty(),
+        "nothing moves while the turn waits to start"
+    );
+    let mut asked = vec![];
+    move_hosts(&r.laptop, &mut |_, method, _| {
+        asked.push(method.to_string());
+        Err(Refusal::new("offline", "That computer did not answer."))
+    });
+    assert!(asked.is_empty(), "home was not asked: {asked:?}");
+    assert!(r
+        .laptop
+        .with(|m| m.host_move_retire(CHAT, home, T0))
+        .is_err());
+    assert_eq!(Rig::state(&r.laptop), Some(HostState::Active));
+}
+
 /// A retirement the store cannot keep did not happen: the chat runs here as before, in memory and in the store, home
 /// is sent nothing of it, and Bo goes on talking to the laptop.
 #[test]

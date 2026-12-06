@@ -2250,7 +2250,19 @@ impl Machine {
 
     /// A turn runs here in `chat` (or waits to start), from a prompt in the chat or the owner's own turn.
     pub(crate) fn turn_runs(&self, chat: &str) -> bool {
+        let stored = |key: &String| key.split_once('/').is_some_and(|(c, _)| c == chat);
+        let held = self
+            .hosted
+            .get(chat)
+            .is_some_and(|h| h.s.held().iter().any(|p| p.why == HoldWhy::SinkUnavailable))
+            || self.joined.get(chat).is_some_and(|j| {
+                j.s.held()
+                    .iter()
+                    .any(|(id, _)| j.s.held_why(*id) == HoldWhy::SinkUnavailable)
+            });
         self.active.keys().any(|(c, _)| c == chat)
+            || self.queued.keys().chain(self.begun.keys()).any(stored)
+            || held
     }
 
     /// Approval `id` of run `run` in `chat` waits now, and the run started from `from`'s prompt.
