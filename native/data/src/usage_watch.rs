@@ -97,12 +97,13 @@ pub enum Signal {
     Stop,
 }
 
-/// What wakes the Antigravity usage supervisor (`usage-antigravity`): an account change, a store file change, or
-/// shutdown.
+/// What wakes the Antigravity usage supervisor (`usage-antigravity`): an account change, a store file change, a
+/// dead store watcher, or shutdown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AgSignal {
     AccountsChanged,
     StoreChanged,
+    WatchFailed,
     Stop,
 }
 
@@ -261,9 +262,17 @@ pub fn antigravity_once(db: &Path, account: &str, dirs: &[PathBuf]) -> usize {
 /// What the Antigravity watcher watches: folders that exist (with everything under them), and for each wanted folder
 /// not made yet, its nearest existing parent (only that folder's own entries) with the folder it waits for.
 #[derive(Debug, Default, PartialEq)]
-struct AgWatchSet {
+pub struct AgWatchSet {
     dirs: Vec<PathBuf>,
     waiting: Vec<(PathBuf, PathBuf)>,
+}
+
+impl AgWatchSet {
+    /// Whether anything wants watching: an empty set parks quietly, but a set that wants a watcher and has none
+    /// is a failure the fallback poll covers.
+    fn wants(&self) -> bool {
+        !(self.dirs.is_empty() && self.waiting.is_empty())
+    }
 }
 
 fn antigravity_watch_set(data: &Path, home: &Path, dirs: &[PathBuf], accounts: &[String]) -> AgWatchSet {
@@ -320,31 +329,47 @@ fn is_antigravity_store_event(ev: &notify::Event) -> bool {
         })
 }
 
-fn watch_antigravity_dirs(set: &AgWatchSet, tx: mpsc::Sender<AgSignal>) -> Option<notify::RecommendedWatcher> {
+/// What one watcher result does to the Antigravity watch: an `Err` is a dead watcher the supervisor rebuilds
+/// (the fallback poll meanwhile), a rescan flag means events were lost and the watch set and stores are read
+/// again, and anything else changes the stores only when a path under a wanted folder or a store file moved.
+fn ag_signal(waiting: &[(PathBuf, PathBuf)], res: notify::Result<notify::Event>) -> Option<AgSignal> {
+    let Ok(ev) = res else {
+        return Some(AgSignal::WatchFailed);
+    };
+    if ev.need_rescan() {
+        return Some(AgSignal::StoreChanged);
+    }
+    // An entry made in a waited-on parent on the way to the folder; the parent's own events (its creation) are not.
+    let on_the_way = ev.paths.iter().any(|p| waiting.iter().any(|(parent, w)| p != parent && w.starts_with(p)));
+    (on_the_way || is_antigravity_store_event(&ev)).then_some(AgSignal::StoreChanged)
+}
+
+/// What [`watch_antigravity_dirs`] keeps alive: the OS watcher, and whether every wanted path bound to it.
+pub type AgWatcher = Option<(notify::RecommendedWatcher, bool)>;
+
+fn watch_antigravity_dirs(set: &AgWatchSet, tx: mpsc::Sender<AgSignal>) -> AgWatcher {
     use notify::{RecursiveMode, Watcher};
-    if set.dirs.is_empty() && set.waiting.is_empty() {
+    if !set.wants() {
         return None;
     }
     let waiting = set.waiting.clone();
     let mut w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-        if let Ok(ev) = res {
-            // An entry made in a waited-on parent on the way to the folder; the parent's own events (its creation) are not.
-            let on_the_way = ev.paths.iter().any(|p| waiting.iter().any(|(parent, w)| p != parent && w.starts_with(p)));
-            if on_the_way || is_antigravity_store_event(&ev) {
-                let _ = tx.send(AgSignal::StoreChanged);
-            }
+        if let Some(sig) = ag_signal(&waiting, res) {
+            let _ = tx.send(sig);
         }
     })
     .ok()?;
+    // A watch that would not bind is a failure the supervisor's poll covers until a rebuild does.
+    let mut clean = true;
     for d in &set.dirs {
-        let _ = w.watch(d, RecursiveMode::Recursive);
+        clean &= w.watch(d, RecursiveMode::Recursive).is_ok();
     }
     for (parent, _) in &set.waiting {
         if !set.dirs.iter().any(|d| parent.starts_with(d)) {
-            let _ = w.watch(parent, RecursiveMode::NonRecursive);
+            clean &= w.watch(parent, RecursiveMode::NonRecursive).is_ok();
         }
     }
-    Some(w)
+    Some((w, clean))
 }
 
 /// How long Antigravity store events gather before one read.
@@ -353,8 +378,11 @@ const STORE_SETTLE: Duration = Duration::from_millis(250);
 /// Reads Antigravity stores for every active Antigravity account on startup and whenever notified of an account
 /// change (`AgSignal::AccountsChanged`) or a watched conversation store change (`AgSignal::StoreChanged`). Parks on
 /// `signals.recv()` with no timer at idle, including when no Antigravity accounts or folders exist. A wanted folder not
-/// made yet is waited for on its nearest existing parent below `home`.
-/// `read(account)` reads one account's stores ([`antigravity_once`] in the app).
+/// made yet is waited for on its nearest existing parent below `home`. A store watcher that cannot start, binds only
+/// some of its paths, or dies (`AgSignal::WatchFailed`) polls the stores every [`FALLBACK_EVERY`] — each tick retries
+/// the watcher, then reads — until a build covers every wanted path.
+/// `read(account)` reads one account's stores ([`antigravity_once`] in the app); `watcher` builds the store watcher
+/// ([`watch_antigravity_dirs`] in the app; a test passes one that fails).
 #[allow(clippy::too_many_arguments)]
 pub fn supervise_antigravity<C: Clock>(
     data: &Path,
@@ -362,14 +390,18 @@ pub fn supervise_antigravity<C: Clock>(
     dirs: &[PathBuf],
     accounts_now: impl Fn() -> Vec<String>,
     read: impl Fn(&str) -> usize,
+    watcher: impl Fn(&AgWatchSet, mpsc::Sender<AgSignal>) -> AgWatcher,
     store_tx: mpsc::Sender<AgSignal>,
     signals: mpsc::Receiver<AgSignal>,
     clock: &C,
     mut ingested: impl FnMut(usize),
 ) {
+    // With something wanted and no watcher covering all of it, the stores poll until a build does.
+    let covered = |w: &AgWatcher, set: &AgWatchSet| !set.wants() || w.as_ref().is_some_and(|(_, clean)| *clean);
     let mut accounts = accounts_now();
     let mut watched = antigravity_watch_set(data, home, dirs, &accounts);
-    let mut store_watcher = watch_antigravity_dirs(&watched, store_tx.clone());
+    let mut store_watcher = watcher(&watched, store_tx.clone());
+    let mut failed = !covered(&store_watcher, &watched);
     if !accounts.is_empty() {
         let n: usize = accounts.iter().map(|account| read(account)).sum();
         if n > 0 {
@@ -377,8 +409,21 @@ pub fn supervise_antigravity<C: Clock>(
         }
     }
     loop {
-        let first = match clock.recv(&signals, None) {
+        let first = match clock.recv(&signals, failed.then_some(FALLBACK_EVERY)) {
             Ok(sig) => sig,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                // A poll tick: retry the watcher, then read what a dead or half-bound watcher missed.
+                watched = antigravity_watch_set(data, home, dirs, &accounts);
+                store_watcher = watcher(&watched, store_tx.clone());
+                failed = !covered(&store_watcher, &watched);
+                if !accounts.is_empty() {
+                    let n: usize = accounts.iter().map(|account| read(account)).sum();
+                    if n > 0 {
+                        ingested(n);
+                    }
+                }
+                continue;
+            }
             Err(_) => return,
         };
         if first == AgSignal::Stop {
@@ -386,6 +431,7 @@ pub fn supervise_antigravity<C: Clock>(
         }
         let mut refresh_accounts = first == AgSignal::AccountsChanged;
         let mut store_changed = first == AgSignal::StoreChanged;
+        let mut watch_failed = first == AgSignal::WatchFailed;
         // A store change waits out [`STORE_SETTLE`] so a session's run of WAL writes is one read.
         let until = store_changed.then(|| clock.now() + STORE_SETTLE);
         loop {
@@ -398,25 +444,26 @@ pub fn supervise_antigravity<C: Clock>(
                 Ok(AgSignal::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
                 Ok(AgSignal::AccountsChanged) => refresh_accounts = true,
                 Ok(AgSignal::StoreChanged) => store_changed = true,
+                Ok(AgSignal::WatchFailed) => watch_failed = true,
                 Err(mpsc::RecvTimeoutError::Timeout) => break,
             }
         }
         if refresh_accounts {
             accounts = accounts_now();
         }
-        // A folder waited for may have appeared: watch it before reading, so a store written next is heard.
+        // A folder waited for may have appeared, or the watcher may have died: watch before reading.
         let next = antigravity_watch_set(data, home, dirs, &accounts);
-        if next != watched {
+        if next != watched || watch_failed {
             watched = next;
-            store_watcher = watch_antigravity_dirs(&watched, store_tx.clone());
+            store_watcher = watcher(&watched, store_tx.clone());
+            failed = !covered(&store_watcher, &watched);
         }
-        if (refresh_accounts || store_changed) && !accounts.is_empty() {
+        if (refresh_accounts || store_changed || watch_failed) && !accounts.is_empty() {
             let n: usize = accounts.iter().map(|account| read(account)).sum();
             if n > 0 {
                 ingested(n);
             }
         }
-        let _ = &store_watcher;
     }
 }
 
@@ -468,6 +515,7 @@ pub fn start(data: PathBuf, home: PathBuf, events: std::sync::Arc<dyn seq_shell:
                 &dirs,
                 move || usage_set(&acc_data, &ag_home).into_iter().filter(|a| a.provider == "antigravity").map(|a| a.id).collect(),
                 |account| antigravity_once(&ag_db, account, &dirs),
+                watch_antigravity_dirs,
                 ag_store_tx,
                 ag_rx,
                 &RealClock,
@@ -658,7 +706,7 @@ mod tests {
                 o.fetch_add(1, Ordering::SeqCst);
                 usage_set(&d, &h).into_iter().filter(|a| a.provider == "antigravity").map(|a| a.id).collect()
             };
-            supervise_antigravity(&d, &h, &[], accounts_now, |_| 0, store_tx, ag_rx, c.as_ref(), |_| {});
+            supervise_antigravity(&d, &h, &[], accounts_now, |_| 0, watch_antigravity_dirs, store_tx, ag_rx, c.as_ref(), |_| {});
         });
         wait_for(&opens, 1);
         wait_for(&ag_opens, 1);
@@ -728,7 +776,7 @@ mod tests {
                 r.fetch_add(1, Ordering::SeqCst);
                 0
             };
-            supervise_antigravity(&d, &d, &[], || vec!["ag-1".into()], read, store_tx, sig_rx, c.as_ref(), |_| {});
+            supervise_antigravity(&d, &d, &[], || vec!["ag-1".into()], read, watch_antigravity_dirs, store_tx, sig_rx, c.as_ref(), |_| {});
         });
         wait_for(&reads, 1);
         for _ in 0..5 {
@@ -792,6 +840,97 @@ mod tests {
         assert_eq!(changes.load(Ordering::SeqCst), 1);
     }
 
+    /// The Antigravity watcher's error and rescan results used to be dropped: a dead watcher went quiet and
+    /// a rescan on a waited-on parent was filtered out by `p != parent`. Both ask for the watch set and the
+    /// stores to be read again.
+    #[test]
+    fn an_antigravity_watcher_error_or_rescan_reads_again() {
+        let waiting = vec![(PathBuf::from("/p"), PathBuf::from("/p/wanted"))];
+        assert_eq!(
+            ag_signal(&waiting, Err(notify::Error::generic("x"))),
+            Some(AgSignal::WatchFailed),
+            "a dead watcher is a rebuild, not silence"
+        );
+        let rescan = notify::Event::new(notify::EventKind::Other)
+            .set_flag(notify::event::Flag::Rescan)
+            .add_path(PathBuf::from("/p"));
+        assert_eq!(
+            ag_signal(&waiting, Ok(rescan)),
+            Some(AgSignal::StoreChanged),
+            "a rescan on the waited-on parent itself still reads"
+        );
+        // A folder appearing on the way to a waited-for store dir is a change; the parent's own events are not.
+        let made = notify::Event::new(notify::EventKind::Create(notify::event::CreateKind::Folder))
+            .add_path(PathBuf::from("/p/wanted"));
+        assert_eq!(ag_signal(&waiting, Ok(made)), Some(AgSignal::StoreChanged));
+        let own = notify::Event::new(notify::EventKind::Create(notify::event::CreateKind::Folder))
+            .add_path(PathBuf::from("/p"));
+        assert_eq!(ag_signal(&waiting, Ok(own)), None);
+    }
+
+    /// A watcher with nothing bound to it, for the failure-path tests.
+    fn bare_watcher() -> Option<(notify::RecommendedWatcher, bool)> {
+        notify::recommended_watcher(|_: notify::Result<notify::Event>| {})
+            .ok()
+            .map(|w| (w, true))
+    }
+
+    /// With no watcher able to start, the Antigravity side went quiet forever: a store written while it was
+    /// down was never read. It falls back to the same slow poll as the accounts side — every tick retries
+    /// the watcher, then reads — and the first clean build ends the poll.
+    #[test]
+    fn an_antigravity_watcher_that_cannot_start_polls_until_one_can() {
+        let dir = crate::testing::TestDir::new("usage-watch-ag-down").into_inner();
+        let (data, home) = (dir.join("data"), dir.join("home"));
+        let store = home.join(".gemini/antigravity");
+        std::fs::create_dir_all(&store).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        let clock = FakeClock::new();
+        let (builds, reads) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (sig_tx, sig_rx) = mpsc::channel();
+        let (b, r, d, h, s, c, store_tx) = (
+            builds.clone(),
+            reads.clone(),
+            data.clone(),
+            home.clone(),
+            store.clone(),
+            clock.clone(),
+            sig_tx.clone(),
+        );
+        let t = std::thread::spawn(move || {
+            let read = |_: &str| {
+                r.fetch_add(1, Ordering::SeqCst);
+                0
+            };
+            let watcher = move |_: &AgWatchSet, _: mpsc::Sender<AgSignal>| {
+                match b.fetch_add(1, Ordering::SeqCst) {
+                    0 => None,                                   // cannot start at all
+                    1 => bare_watcher().map(|(w, _)| (w, false)), // builds but binds nothing
+                    _ => bare_watcher(),
+                }
+            };
+            supervise_antigravity(&d, &h, &[s], || vec!["ag-1".into()], read, watcher, store_tx, sig_rx, c.as_ref(), |_| {});
+        });
+        wait_for(&reads, 1);
+        assert_eq!(reads.load(Ordering::SeqCst), 1, "read once at start");
+
+        // The down watcher polls: each tick retries the build and reads.
+        clock.advance(FALLBACK_EVERY);
+        wait_for(&reads, 2);
+        wait_for(&builds, 2);
+        clock.advance(FALLBACK_EVERY);
+        wait_for(&reads, 3);
+        wait_for(&builds, 3);
+
+        // The first clean build ends the poll: an hour passes with no more builds or reads.
+        clock.advance(Duration::from_secs(3600));
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(builds.load(Ordering::SeqCst), 3, "a clean watcher stops the poll");
+        assert_eq!(reads.load(Ordering::SeqCst), 3, "and parked again means no reads");
+        sig_tx.send(AgSignal::Stop).unwrap();
+        t.join().unwrap();
+    }
+
     /// Advances `clock` a minute at a time (at most an hour) until `rx` hears something; whether it did.
     fn heard_within_an_hour(clock: &FakeClock, rx: &mpsc::Receiver<()>) -> bool {
         (0..60).any(|_| {
@@ -850,7 +989,7 @@ mod tests {
                 r.fetch_add(1, Ordering::SeqCst);
                 0
             };
-            supervise_antigravity(&d, &h, &dirs, || vec!["ag-1".into()], read, store_tx, sig_rx, &RealClock, |_| {});
+            supervise_antigravity(&d, &h, &dirs, || vec!["ag-1".into()], read, watch_antigravity_dirs, store_tx, sig_rx, &RealClock, |_| {});
         });
         wait_for(&reads, 1);
         assert_eq!(reads.load(Ordering::SeqCst), 1, "read once at start");
@@ -1074,6 +1213,7 @@ mod tests {
                     if n == 0 { vec![] } else { vec!["ag-1".into()] }
                 },
                 |account| antigravity_once(&db2, account, &[]),
+                watch_antigravity_dirs,
                 store_tx,
                 sig_rx,
                 &RealClock,
@@ -1159,6 +1299,7 @@ mod tests {
                     usage_set(&acc_d, &ag_h).into_iter().filter(|a| a.provider == "antigravity").map(|a| a.id).collect()
                 },
                 |account| antigravity_once(&ag_db, account, &[]),
+                watch_antigravity_dirs,
                 ag_store_tx,
                 ag_rx,
                 &RealClock,
