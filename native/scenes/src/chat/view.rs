@@ -1645,12 +1645,11 @@ impl ThreadView {
                         self.set_pilot_state(MarkState::Working, "Working", cx);
                     }
                     TurnRest::Done => {
-                        // No kept item is a Thinking row (`Drawn::live`): the cursor still matches the list.
+                        // No kept item is a Thinking row (`Drawn::live`): the cursor still matches the list. The list
+                        // hears of it once, with the rest of the turn's end (`end_turn`).
                         self.model
                             .items
                             .retain(|i| !matches!(i, Item::Thinking { .. }));
-                        self.list.reset(self.model.items.len());
-                        self.list.scroll_to_end();
                         // #388: a turn whose last reply failed keeps the sag; a clean end settles into done.
                         let failed = self
                             .model
@@ -6856,6 +6855,81 @@ mod tests {
             cx.update(|_, cx| view.read(cx).follows_tail()),
             "back on the tail"
         );
+    }
+
+    /// A turn's end leaves a reader up the thread where they are: no yank to the tail, and the rows above the turn keep
+    /// their measured heights (the list hears one splice from the first changed row, never a reset). A reader on the
+    /// tail stays on it.
+    #[gpui::test]
+    fn a_turn_end_keeps_a_reader_up_the_thread_in_place(cx: &mut TestAppContext) {
+        let (view, cx) = thread_of(120, false, cx);
+        frame(cx);
+        frame(cx);
+        // A live turn: its thinking row, a streamed reply and the reply's split later row (merged at the end).
+        let run = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                view.update(cx, |v, cx| {
+                    let thinking = Item::Thinking {
+                        mark: Mark::Lead,
+                        state: MarkState::Thinking,
+                        label: "Thinking".into(),
+                        subs: vec![],
+                    };
+                    let task = cx.spawn(async move |_, _| ());
+                    assert!(v.turn_move(TurnGo::Start { task, thinking }, cx).is_ok());
+                    v.push(Item::message(Who::Pilot(Mark::Lead), "11:44", spans("The reply's head. ")), cx);
+                    let mut tail = Item::message(Who::Pilot(Mark::Lead), "11:44", spans("Its later paragraph."));
+                    if let Item::Message { id, .. } = &mut tail {
+                        *id = Some(i64::MIN);
+                    }
+                    v.push(tail, cx);
+                })
+            });
+            frame(cx);
+        };
+        run(cx);
+        // About 2000 px up from the tail, a scroll the list measures as it goes.
+        cx.update(|_, cx| view.update(cx, |v, _| v.list.scroll_by(px(-2000.))));
+        frame(cx);
+        let at = cx.update(|_, cx| view.read(cx).list.logical_scroll_top().item_ix);
+        let read = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let v = view.read(cx);
+                let y = v.list.bounds_for_item(at).map(|b| f32::from(b.top()));
+                (v.follows_tail(), v.list.logical_scroll_top().item_ix, y, v.model.items.len())
+            })
+        };
+        let (follows, top, y, n) = read(cx);
+        assert!(!follows && top + 20 < n, "the reader is up the thread: row {top} of {n}");
+        let y = y.expect("the reader's row is measured");
+        cx.update(|_, cx| view.update(cx, |v, cx| v.end_turn(cx)));
+        // Before any draw: the rows above the turn keep their measured heights (a reset forgets every one).
+        let (_, top, kept, len) = read(cx);
+        assert_eq!(len, n - 2, "the thinking row goes and the split reply is one message again");
+        assert_eq!(top, at, "the reader's row is still the top one");
+        assert!(kept.is_some(), "the rows above the turn's end keep their measured heights");
+        frame(cx);
+        let (follows, top, after, _) = read(cx);
+        assert!(!follows, "a reader up the thread is not taken to the tail");
+        assert_eq!(top, at);
+        let after = after.expect("the reader's row is drawn");
+        assert!((after - y).abs() <= 1.0, "the reader's row stays put: {y} to {after}");
+        // On the tail: the turn's end keeps the reader there.
+        cx.update(|_, cx| view.update(cx, |v, _| v.list.scroll_to_end()));
+        frame(cx);
+        run(cx);
+        assert!(cx.update(|_, cx| view.read(cx).follows_tail()), "the reader is on the tail");
+        cx.update(|_, cx| view.update(cx, |v, cx| v.end_turn(cx)));
+        frame(cx);
+        frame(cx);
+        let (follows, ..) = read(cx);
+        assert!(follows, "a reader on the tail stays on it");
+        let (pin, count, len) = cx.update(|_, cx| {
+            let v = view.read(cx);
+            (v.list.logical_scroll_top(), v.list.item_count(), v.model.items.len())
+        });
+        assert_eq!(count, len, "the list matches the rows");
+        assert_eq!((pin.item_ix, f32::from(pin.offset_in_item)), (len, 0.0), "pinned past the newest row");
     }
 
     /// Ticket 464: the pill does not have to be small — it is taller than a bar

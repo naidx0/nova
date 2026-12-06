@@ -1508,17 +1508,33 @@ impl ThreadView {
         }
     }
 
+    /// The list hears a turn's end once, from the row before the first that changed (`was` is the rows before it, and
+    /// a row's look can hang on the one after it): the rows above keep their measured heights and a reader up the
+    /// thread keeps their place, where a reset would forget every height and take them to the tail. A reader on the
+    /// tail stays on it.
+    fn relist(&mut self, was: &[Item], at_end: bool) {
+        let now = self.model.items.len();
+        let old = self.list.item_count();
+        let same = was.iter().zip(&self.model.items).take_while(|(a, b)| a == b).count();
+        if same < old || now > old {
+            let from = same.min(old).saturating_sub(1);
+            self.list.splice(from..old, now - from);
+        }
+        if at_end {
+            self.list.scroll_to_end();
+        }
+    }
+
     /// The turn ended: the thinking row goes, running steps stop, and the next queued message is sent.
     pub(crate) fn end_turn(&mut self, cx: &mut Context<Self>) {
+        let (at_end, was) = (self.follows_tail(), self.model.items.clone());
         if self.turn_move(TurnGo::End(TurnRest::Done), cx).is_err() {
             return;
         }
         // The streamed reply's rows are one message again (copy, quote and reactions take all of it).
-        if super::real::merge_tails(&mut self.model.items) {
-            self.list.reset(self.model.items.len());
-        }
+        super::real::merge_tails(&mut self.model.items);
         self.adopt_folder(cx);
-        let (Some(api), Some(id)) = (Self::api(cx), self.real_thread()) else { return };
+        let (Some(api), Some(id)) = (Self::api(cx), self.real_thread()) else { return self.relist(&was, at_end) };
         if let Some((_, prompt, made)) = self.name_after.take().filter(|n| n.0 == id) {
             self.name_thread(api.clone(), id, prompt, last_reply(&self.model.items), made, cx);
         }
@@ -1530,7 +1546,7 @@ impl ThreadView {
             let (dm, base) = (self.model.kind.direct(), self.base_mark());
             self.set_items(super::real::items_range(&api, id, dm, base, None, self.from, super::real::PAGE).map(|x| x.0).unwrap_or_default());
         }
-        self.list.reset(self.model.items.len());
+        self.relist(&was, at_end);
         self.reload_goal(cx);
         // The store settles the thread just after the last event: take the next queued message once it is idle.
         cx.spawn(async move |this, cx| {
