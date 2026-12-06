@@ -32,12 +32,10 @@ impl SocketHarness {
             }
         }
         {
-            let (r, mut w) = sequence_core::ipc::connect(&self.path)
+            let payload = format!("{req}\n");
+            let (r, _w) = sequence_core::ipc::connect_and_write(&self.path, payload.as_bytes())
                 .await
                 .map_err(|e| HarnessError::Failed(format!("harness unreachable: {e}")))?;
-            w.write_all(format!("{req}\n").as_bytes())
-                .await
-                .map_err(|e| HarnessError::Failed(e.to_string()))?;
             let line = sequence_core::ipc::bounded_line(
                 &mut BufReader::new(r),
                 sequence_core::ipc::REQUEST_LINE_MAX,
@@ -743,9 +741,12 @@ async fn dispatch(h: &dyn Harness, v: Value) -> Value {
 pub async fn serve_socket(path: &Path, h: Arc<dyn Harness>) -> std::io::Result<()> {
     let l = sequence_core::ipc::bind(path)?;
     loop {
-        let (r, mut w) = l.accept().await?;
+        let conn = l.accept().await?;
         let h = h.clone();
         tokio::spawn(async move {
+            let Ok((r, mut w)) = conn.authenticate().await else {
+                return;
+            };
             let Some(line) = sequence_core::ipc::bounded_line(
                 &mut BufReader::new(r),
                 sequence_core::ipc::REQUEST_LINE_MAX,
@@ -978,5 +979,68 @@ mod lifecycle_tests {
         let response = call.await.unwrap();
         assert!(response.to_string().contains("run ended"));
         assert!(harness.begin_run_call("socket-run", "").is_err());
+    }
+
+    #[tokio::test]
+    async fn serve_socket_does_not_stall_on_silent_client() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("harness.sock");
+        let approver: Approver = Arc::new(|_| async { Decision::Allow }.boxed());
+        let spawner: Spawner = Arc::new(|_| async { Err("unused".into()) }.boxed());
+        let harness: Arc<dyn Harness> = Arc::new(LocalHarness::new(
+            sequence_core::Store::memory_db().unwrap(),
+            approver,
+            spawner,
+            crate::DEFAULT_MAX_DEPTH,
+        ));
+        let serve_path = path.clone();
+        let srv = tokio::spawn(async move {
+            let _ = serve_socket(&serve_path, harness).await;
+        });
+        for _ in 0..50 {
+            #[cfg(unix)]
+            let ready = path.exists();
+            #[cfg(not(unix))]
+            let ready =
+                std::fs::read_to_string(&path).is_ok_and(|s| s.split_whitespace().count() >= 2);
+            if ready {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(path.exists(), "socket endpoint created");
+
+        // Open a silent raw connection that never sends a token or request line.
+        #[cfg(unix)]
+        let _silent = tokio::net::UnixStream::connect(&path).await.unwrap();
+        #[cfg(not(unix))]
+        let _silent = {
+            let txt = std::fs::read_to_string(&path).unwrap();
+            let port: u16 = txt.split_whitespace().next().unwrap().parse().unwrap();
+            tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .unwrap()
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+
+        let client = SocketHarness { path };
+        let caller = Caller {
+            run_id: "r1".into(),
+            depth: 0,
+        };
+        let t0 = std::time::Instant::now();
+        let decision = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            client.approve(&caller, "Bash", &json!({})),
+        )
+        .await
+        .expect("valid client timed out");
+        let elapsed = t0.elapsed();
+        assert_eq!(decision, Decision::Allow);
+        assert!(
+            elapsed < std::time::Duration::from_millis(500),
+            "silent client stalled SocketHarness RPC for {elapsed:?}"
+        );
+        srv.abort();
     }
 }

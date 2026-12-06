@@ -92,9 +92,12 @@ fn serve_seq(live: &Arc<Live>, socket: PathBuf) {
     let listener = sequence_core::ipc::bind(&socket).expect("harness socket binds");
     let live = live.clone();
     tokio::spawn(async move {
-        while let Ok((r, w)) = listener.accept().await {
+        while let Ok(conn) = listener.accept().await {
             let live = live.clone();
             tokio::spawn(async move {
+                let Ok((r, w)) = conn.authenticate().await else {
+                    return;
+                };
                 use rmcp::ServiceExt;
                 let mut br = tokio::io::BufReader::new(r);
                 let Some(line) =

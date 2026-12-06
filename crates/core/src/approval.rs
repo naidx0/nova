@@ -1473,9 +1473,12 @@ impl ApprovalHub {
         let l = crate::ipc::bind(path)?;
         let hub = self.clone();
         Ok(tokio::spawn(async move {
-            while let Ok((r, mut w)) = l.accept().await {
+            while let Ok(conn) = l.accept().await {
                 let hub = hub.clone();
                 tokio::spawn(async move {
+                    let Ok((r, mut w)) = conn.authenticate().await else {
+                        return;
+                    };
                     let mut r = tokio::io::BufReader::new(r);
                     while let Some(l) =
                         crate::ipc::bounded_line(&mut r, crate::ipc::REQUEST_LINE_MAX).await
