@@ -4,13 +4,15 @@
 //!
 //! One chat moves in four steps, each safe to run again after a crash:
 //! 1. ask: the new host says it can take the chat ([`PREPARE`]); a refusal changes nothing here.
-//! 2. retire: this computer logs `MemberOp::MoveHost` (the owner's machine key becomes the new host's) and stores the
-//!    chat retired. From here on it sequences nothing more: there is never a second active host. It still answers the
-//!    chat's members with its log and `host_moved`, so a member that was away learns where the chat went.
-//! 3. ship: the retired chat's save and log go to the new host in parts ([`TAKE`], each well under the `env` channel's
-//!    512 KiB frame). The new host takes it up (`HostSession::take_over`) and stores it before it answers; a chat it
-//!    already took answers yes again.
-//! 4. done: the move is remembered here (`host_moves_done`) and not shipped again.
+//! 2. retire: this computer logs `MemberOp::MoveHost` (the owner's machine key becomes the new host's), held from the
+//!    members (`HostSession::move_host`), and stores the chat retired; a store that fails takes the move back, so it
+//!    did not happen. From here on it sequences nothing more: there is never a second active host.
+//! 3. ship: the retired chat's save and log, the move last, go to the new host in parts ([`TAKE`], each well under the
+//!    `env` channel's 512 KiB frame). The new host takes it up (`HostSession::take_over`) and stores it before it
+//!    answers; a chat it already took answers yes again.
+//! 4. done: the move is told (members follow the new host) and remembered here (`host_moves_done`), not shipped again.
+//!    The retired chat still answers its members with its log and `host_moved`, so one that was away learns where the
+//!    chat went.
 //!
 //! A move stopped before step 2 starts again from step 1; one stopped after it goes on from step 3 (a retired chat whose
 //! new host is one of this person's computers and whose move is not done). A chat with an agent turn running here
@@ -21,7 +23,6 @@ use crate::R;
 use seq_peer::env::Refusal;
 use seq_peer::host::{HostSaved, SavedEntry};
 use seq_peer::id::KeyId;
-use seq_peer::roster::MemberOp;
 use seq_peer::{HostSession, HostState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -106,9 +107,14 @@ impl Machine {
         if self.turn_runs(chat) {
             return Err("a turn runs in that chat".into());
         }
-        self.with_host(chat, |s, _| s.local_op(MemberOp::MoveHost { key: to }, now))?
+        self.with_host(chat, |s, _| s.move_host(to, now))?
             .map_err(super::ops::refusal_text)?;
-        self.persist()
+        if let Err(e) = self.persist() {
+            // Not stored, so not done: the chat runs here as before, and no member heard of the move (held).
+            let _ = self.with_host(chat, |s, _| s.undo_move());
+            return Err(e);
+        }
+        Ok(())
     }
 
     /// Step 3: the retired chat's save in parts.
@@ -118,11 +124,8 @@ impl Machine {
             project: None,
             ..self.chat_meta(chat).cloned().unwrap_or_default()
         };
-        let bundle = Bundle {
-            saved: s.saved(),
-            log: s.log_after(0),
-            meta,
-        };
+        let (saved, log) = s.move_save();
+        let bundle = Bundle { saved, log, meta };
         let text = crate::json_to_string(&bundle).map_err(|e| e.to_string())?;
         let mut parts = vec![];
         let mut rest = text.as_str();
@@ -142,6 +145,9 @@ impl Machine {
 
     /// Step 4.
     pub(crate) fn host_move_done(&mut self, chat: &str) -> R<()> {
+        if self.with_host(chat, |s, _| s.release_move())? {
+            self.persist()?;
+        }
         let head = self.hosted(chat).map(HostSession::head).unwrap_or(0);
         let mut done = self.moves_done();
         done.insert((chat.to_string(), head));

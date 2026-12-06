@@ -4501,9 +4501,14 @@ log and its `ChatMeta` without the project folder) as JSON in `parts` pieces of 
 `{ ok: true, done }`; at the last piece the new host takes it up (`HostSession::take_over`: every log entry the old host
 signed is signed again by the new one, same number and time) and stores it before it answers `done: true`. A chat it
 already took answers `done: true` at once. The steps, each safe to run again: the old host checks the save fits in the parts (at most 1024) and prepare is asked
-(a refusal of either changes nothing), then, while the picked host is still that computer, the old host logs `move_host` and stores the chat retired (from here it never sequences again, so there is never a second
-active host), then the save ships until a `done`, then the old host remembers the move (`host_moves_done` in its peer
-state) and ships it no more. A move stopped after the retirement goes on from the shipping, even when the person picks
+(a refusal of either changes nothing), then, while the picked host is still that computer, the old host logs `move_host`
+held from the members (`HostSession::move_host`, kept as `HostSaved::moving`) and stores the chat retired (from here it
+never sequences again, so there is never a second active host; a store that fails takes the move back in memory, so a
+failed save is no retirement and nothing ships), then the save ships with the move last (`HostSession::move_save`) until
+a `done`, then the old host tells the move (`HostSession::release_move`: the entry joins its log and goes to the
+members) and remembers it (`host_moves_done` in its peer state) and ships it no more. Until the move is told, the old
+host answers no frame of the chat's and welcomes its members without the move: they keep talking to it, and what they
+write waits in their outboxes until they follow. A move stopped after the retirement goes on from the shipping, even when the person picks
 another host meanwhile. A chat with an agent turn running on the old host (a prompt's run or the owner's own turn,
 started or waiting to start) is not asked about nor retired until the turn ends, so its answer lands in the chat it
 runs in; it moves at the next pass after. The retired chat stays on the old computer: it answers late frames with `host_moved` and still
@@ -4511,9 +4516,7 @@ welcomes members with its log, so one that was away takes the `host_moved` entry
 roster's owner keeps their id and changes key (`MemberEvent::HostFollowed`, `peer://host_moved`): it talks to the new
 key from its place in the log, with its replay marks, and resends what the old host refused. An older build ends the chat
 with `host_moved` instead. Files the owner shared from the old computer stay there. Not covered: a new host removed
-from the person's computers after the retirement and before it took the chat leaves the chat on neither, and a save
-of the retirement that fails to reach the disk is retired in memory only, so a crash right then brings the chat back
-active on the old host.
+from the person's computers after the retirement and before the move was told leaves the chat on neither.
 
 **A thread on another computer.** Each of the person's threads runs in a thread of its own on the computer it runs on,
 in the folder it was started in there. A device ask (`SocialFrame::DeviceAsk`, own linked computers only) carries an

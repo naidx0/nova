@@ -368,3 +368,40 @@ fn a_chat_with_a_turn_running_moves_once_the_turn_ends() {
     r.move_to_home();
     assert_eq!(Rig::state(&r.home), Some(HostState::Active));
 }
+
+/// A retirement the store cannot keep did not happen: the chat runs here as before, in memory and in the store, home
+/// is sent nothing of it, and Bo goes on talking to the laptop.
+#[test]
+fn a_retirement_the_store_cannot_keep_leaves_the_chat_running_here() {
+    let mut r = Rig::new();
+    r.host_on(&r.home.clone());
+    let full = "CREATE TRIGGER full_i BEFORE INSERT ON chats BEGIN SELECT RAISE(FAIL, 'disk full'); END;
+                CREATE TRIGGER full_u BEFORE UPDATE ON chats BEGIN SELECT RAISE(FAIL, 'disk full'); END;";
+    r.laptop.with_quiet(|m| m.db.test_sql(full)).unwrap();
+    let home = r.home.clone();
+    let mut asked = vec![];
+    move_hosts(&r.laptop, &mut |_, method, args| {
+        asked.push(method.to_string());
+        answer(&home, method, &args).unwrap()
+    });
+    assert_eq!(asked, [PREPARE], "nothing of the chat was shipped");
+    assert_eq!(Rig::state(&r.laptop), Some(HostState::Active));
+    assert_eq!(Rig::state(&r.home), None);
+    let stored = r.laptop.with_quiet(|m| m.db.chats()).unwrap();
+    let row = stored.iter().find(|c| c.chat_id == CHAT).unwrap();
+    let saved: HostSaved = crate::json_from_str(&row.saved).unwrap();
+    assert_eq!(saved.state, seq_peer::host::SavedState::Active);
+    assert_eq!(saved.moving, None);
+    (r.laptop)
+        .with_quiet(|m| m.db.test_sql("DROP TRIGGER full_i; DROP TRIGGER full_u;"))
+        .unwrap();
+    let head = |p: &Peers| {
+        p.with_quiet(|m| Ok(m.hosted(CHAT).unwrap().head()))
+            .unwrap()
+    };
+    let before = head(&r.laptop);
+    r.bo.send(CHAT, "still here", &[], None, r.now).unwrap();
+    r.until("the laptop logs Bo's message", |r| head(&r.laptop) > before);
+    let laptop = r.laptop.with_quiet(|m| Ok(m.key())).unwrap();
+    assert_eq!(r.bo.joined_session(CHAT).unwrap().host(), laptop);
+}
