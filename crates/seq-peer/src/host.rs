@@ -3712,8 +3712,9 @@ impl HostSession {
         }
         let (before, own_seq, me) = (self.roster.clone(), self.own_seq, self.key());
         let op = MemberOp::MoveHost { key };
-        let changes = self.roster.apply(&me, &op, now)?;
         let host_seq = self.head + 1;
+        // As the entry at `host_seq`: the old key stays the owner's in the log before it.
+        let changes = self.roster.apply_at(&me, &op, now, host_seq)?;
         let entry = self.seal(Frame::MemberOp { op }, true, now).and_then(|e| {
             let entry = Box::new(e);
             self.seal(Frame::Log { host_seq, entry }, false, now)

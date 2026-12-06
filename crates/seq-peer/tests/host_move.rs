@@ -476,6 +476,31 @@ fn a_held_move_reaches_members_only_once_the_new_host_has_the_chat() {
     assert_eq!(w.host.log_after(head + 1).len(), 1, "her frame, once");
 }
 
+/// The app's held move keeps the owner's old key among their earlier keys as a logged one does, so someone who joins
+/// after it still reads what the owner said on the old computer.
+#[test]
+fn after_a_held_move_someone_who_joins_reads_what_the_owner_said_before_it() {
+    let mut w = World::new(Policy::default());
+    w.host
+        .local_text("said on the old computer", &[], &mut w.hsink, w.now)
+        .unwrap();
+    w.host.move_host(key(9), w.now).unwrap();
+    let (saved, log) = w.host.move_save();
+    let id = Identity::from_seed(&[9; 32]);
+    let consent = Consent::acknowledge(&id, w.now);
+    let new = HostSession::take_over(id, &consent, saved, log, w.now).unwrap();
+    let t = w.hub.connect(new.key());
+    let old = std::mem::replace(&mut w.host, new);
+    let old_t = std::mem::replace(&mut w.ht, t);
+    w.retired.push((old, old_t));
+    assert!(w.retired[0].0.release_move());
+    w.settle();
+    let ana = w.add(2, "ana", "Ana");
+    let ev = w.peers[ana].s.take_events();
+    assert!(dropped(&ev).is_empty(), "{:?}", dropped(&ev));
+    assert_eq!(past(&ev), ["said on the old computer"]);
+}
+
 /// A held move taken back leaves the chat as it was: same roster and log, members never followed, and what they
 /// wrote meanwhile is taken here. A copy the new computer took up meanwhile reaches nobody: members take log entries
 /// only from the host they talk to.
