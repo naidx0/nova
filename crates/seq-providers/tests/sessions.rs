@@ -1747,7 +1747,7 @@ async fn codex_late_startup_limits_read_loses_to_a_newer_update() {
     // Wire order was updated (62%) then the held read's answer (15%); the read's forward is the only work still in
     // flight once the turn ends, so a short settle sees it land.
     tokio::time::sleep(Duration::from_millis(200)).await;
-    let seen = seen.lock().unwrap();
+    let seen = seen.lock().unwrap().clone();
     let last: serde_json::Value =
         serde_json::from_str(seen.last().expect("the turn's update reached the sink")).unwrap();
     assert_eq!(
@@ -1759,7 +1759,6 @@ async fn codex_late_startup_limits_read_loses_to_a_newer_update() {
         1,
         "the stale answer was still forwarded: {seen:?}"
     );
-    drop(seen);
     s.close().await;
 }
 
