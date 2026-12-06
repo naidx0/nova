@@ -1,0 +1,54 @@
+# The host move's first computer, the owner's (`verify-nova.mjs pair move-host-1.txt move-host-2.txt move-host-3.txt`):
+# it adds the third computer's person as a friend by code and messages them, links the second computer by code, makes
+# it the host, and the chat moves there. Then the chat here says where it runs now.
+theme light
+relays $RELAY
+open settings:people
+wait people-join
+click people-join
+wait people-create-code
+click people-create-code
+note people-code-value $SHARE/friendcode
+key escape
+wait join-0-yes
+click join-0-yes
+wait friend-message-0
+click friend-message-0
+wait peer-composer
+click peer-chat-box
+type Can you look at the launch notes today?
+send
+waitfile $SHARE/joined
+wait 1000
+shot 01-chat-light
+# Link the second computer by code, as pair-host-1.txt does.
+open settings:devices
+wait devices-add
+click devices-add
+wait add-device
+click add-device
+wait pairing-code
+note pairing-code $SHARE/code
+wait device-allow-0
+click device-allow-0
+wait device-1-dot:green
+waitfile $SHARE/linked
+click devices-view-seg0
+wait map-node-1
+click map-node-1
+wait dev-detail-host
+click dev-detail-host
+note device-1-dot $SHARE/hostset
+# The pump looks for a move every 10 s; the save ships in parts after it.
+wait 25000
+shot 02-devices-after-light
+theme dark
+wait 500
+shot 03-devices-after-dark
+theme light
+open settings:people
+wait people-join
+wait 1000
+shot 04-people-after-light
+waitfile $SHARE/seen
+quit

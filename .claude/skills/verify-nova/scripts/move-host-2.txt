@@ -1,0 +1,27 @@
+# The host move's second computer, the owner's other one (move-host-1.txt): linked by code as in pair-host-2.txt, made
+# the host from the first computer, it takes the chat and hosts it from here.
+theme light
+relays $RELAY
+open settings:devices
+wait devices-add
+click devices-add
+wait pair-code-field
+click pair-code-field
+typefile $SHARE/code
+click pair-code-connect
+wait devices-preview-ok
+click devices-preview-ok
+wait device-joining
+wait device-link-0
+click device-link-0
+wait device-1-dot:green
+note device-1-dot $SHARE/linked
+waitfile $SHARE/hostset
+wait 25000
+shot 01-devices-host-light
+open settings:people
+wait people-join
+wait 1000
+shot 02-people-light
+waitfile $SHARE/seen
+quit
