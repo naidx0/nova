@@ -610,7 +610,16 @@ fn sequence_tool_name(title: &str, name: Option<&str>) -> Option<String> {
 /// only run trusts used to take the trusted name and let a write through. Otherwise a typed kind is the name, and
 /// under ACP's `other` kind — a display hint, never a tool's name — the title stays the name, while a bare ask, or
 /// a title spelled like a name a read only run trusts (the harness's, the connector ask), is only an action.
-fn permission_tool(label: &str, kind: &str, bound: Option<&sequence_core::StepTool>) -> String {
+/// `read_only` is the run's own restriction (`SessionSpec::codes_elsewhere`): the name a call reported is metadata,
+/// not proof, so a bound seq name stands only on a read kind and a call the run may make, and an unbound, untyped
+/// ask is only an action. `input` is the ask's payload (`seq_call_read` reads the `action` of a mixed tool).
+fn permission_tool(
+    label: &str,
+    kind: &str,
+    bound: Option<&sequence_core::StepTool>,
+    read_only: bool,
+    input: &serde_json::Value,
+) -> String {
     if let Some(t) = bound.filter(|t| t.server == "seq") {
         return format!("mcp__seq__{}", t.tool);
     }
@@ -1490,6 +1499,9 @@ impl AcpSession {
         let (ready_tx, ready_rx) = oneshot::channel::<Result<()>>();
         let cwd: PathBuf = proc::plain_path(&spec.cwd);
         let resume: Option<String> = spec.resume.clone();
+        // The run's own restriction, for the permission asks its agent sends: a name the call reported is metadata,
+        // not proof, so a read only run grants a seq name only on a read kind and a call it may make.
+        let read_only = spec.codes_elsewhere;
         let (auth_program, auth_account) = (spec.program.clone(), spec.account.account_id.clone());
         let mcp: Vec<McpServer> = spec.mcp_servers.iter().map(mcp_server).collect();
         let (auth_tx, auth_rx) = oneshot::channel::<Vec<AuthMethodInfo>>();
@@ -1565,7 +1577,6 @@ impl AcpSession {
                             .lock()
                             .unwrap()
                             .recall(&req.tool_call.tool_call_id.to_string());
-                        let tool = permission_tool(&label, &kind, bound.as_ref());
                         let fields = req.tool_call.fields;
                         let mut input = fields
                             .raw_input
@@ -1579,6 +1590,8 @@ impl AcpSession {
                             .map(|location| location.path.to_string_lossy().into_owned())
                             .collect();
                         input["paths"] = serde_json::json!(paths);
+                        let tool =
+                            permission_tool(&label, &kind, bound.as_ref(), read_only, &input);
                         // The title a person reads is built from what the call is for, never a raw input field
                         // passed through (an edit call whose input carries its own "title" is not named by it). A
                         // delegate names its thread and model; anything else takes the call's own title.
@@ -2497,19 +2510,31 @@ mod tests {
 
         // A title alone never proves a seq call: a title spelled like a name a read only run trusts is only an action.
         assert_eq!(
-            permission_tool("Run mcp_seq_thread_child", "other", None),
+            permission_tool("Run mcp_seq_thread_child", "other", None, false, &json!({})),
             "action"
         );
         assert_eq!(
-            permission_tool("Run mcp_seq_browser_click", "other", None),
+            permission_tool(
+                "Run mcp_seq_browser_click",
+                "other",
+                None,
+                false,
+                &json!({})
+            ),
             "action"
         );
         assert_eq!(
-            permission_tool("deploy the site", "other", None),
+            permission_tool("deploy the site", "other", None, false, &json!({})),
             "deploy the site"
         );
-        assert_eq!(permission_tool("", "other", None), "action");
-        assert_ne!(permission_tool("", "other", None), "other");
+        assert_eq!(
+            permission_tool("", "other", None, false, &json!({})),
+            "action"
+        );
+        assert_ne!(
+            permission_tool("", "other", None, false, &json!({})),
+            "other"
+        );
     }
 
     /// A read only run trusts the harness's own tools and a connector call the app stamped. An ACP title is free text,
@@ -2524,32 +2549,145 @@ mod tests {
             ("Run worktree", "execute"),
             ("show", "edit"),
         ] {
-            assert_eq!(permission_tool(title, kind, None), kind, "{title}");
+            assert_eq!(
+                permission_tool(title, kind, None, false, &json!({})),
+                kind,
+                "{title}"
+            );
         }
         for free in ["mcp__seq__anything", "connector", " connector "] {
-            assert_eq!(permission_tool(free, "other", None), "action", "{free}");
-            assert_eq!(permission_tool(free, "", None), "action", "{free}");
+            assert_eq!(
+                permission_tool(free, "other", None, false, &json!({})),
+                "action",
+                "{free}"
+            );
+            assert_eq!(
+                permission_tool(free, "", None, false, &json!({})),
+                "action",
+                "{free}"
+            );
         }
         // Without a call bound to the seq server the title stays the name: an untyped ask titled `delegate` is the
         // ordinary tool `delegate` (a read only run refuses it), and a write titled `mcp__seq__inbox` is judged by
         // its `delete` kind — the spoof the prefix trust used to let through.
-        assert_eq!(permission_tool("delegate", "other", None), "delegate");
-        assert_eq!(permission_tool("mcp__seq__inbox", "delete", None), "delete");
+        assert_eq!(
+            permission_tool("delegate", "other", None, false, &json!({})),
+            "delegate"
+        );
+        assert_eq!(
+            permission_tool("mcp__seq__inbox", "delete", None, false, &json!({})),
+            "delete"
+        );
         // A call the session bound to the seq server does name one — the name the call reported, whatever the title
         // or kind say — and a call bound anywhere else maps nothing.
         let bound = sequence_core::StepTool::new("seq", "inbox");
         assert_eq!(
-            permission_tool("delete a file", "delete", bound.as_ref()),
+            permission_tool("delete a file", "delete", bound.as_ref(), false, &json!({})),
             "mcp__seq__inbox"
         );
         assert_eq!(
-            permission_tool("inbox", "other", bound.as_ref()),
+            permission_tool("inbox", "other", bound.as_ref(), false, &json!({})),
             "mcp__seq__inbox"
         );
         let other = sequence_core::StepTool::new("other_server", "inbox");
         assert_eq!(
-            permission_tool("mcp__seq__inbox", "delete", other.as_ref()),
+            permission_tool(
+                "mcp__seq__inbox",
+                "delete",
+                other.as_ref(),
+                false,
+                &json!({})
+            ),
             "delete"
+        );
+    }
+
+    /// On a read only run the `name` a call reported is metadata, not proof: a seq-named ask keeps its name only
+    /// when the kind is a read kind and the named call is one `seq_call_read` serves. A write kind, a missing or
+    /// ambiguous one, or a name the allow-list does not serve is judged by the kind — the name grants nothing —
+    /// and an unbound, untyped ask is only an action whatever its title spells.
+    #[test]
+    fn a_read_only_runs_acp_ask_needs_a_read_kind_on_an_allowed_seq_call() {
+        let bound = sequence_core::StepTool::new("seq", "inbox");
+        let no_args = json!({});
+        // The name the call reported plus a read kind on a call the run may make: the seq name stands.
+        assert_eq!(
+            permission_tool("check the inbox", "read", bound.as_ref(), true, &no_args),
+            "mcp__seq__inbox"
+        );
+        assert_eq!(
+            permission_tool("look", "search", bound.as_ref(), true, &no_args),
+            "mcp__seq__inbox"
+        );
+        // A write kind refuses, whatever the name or title say: judged as the write it claims.
+        assert_eq!(
+            permission_tool("read the inbox", "delete", bound.as_ref(), true, &no_args),
+            "delete"
+        );
+        assert_eq!(
+            permission_tool("read the inbox", "execute", bound.as_ref(), true, &no_args),
+            "execute"
+        );
+        // A missing or ambiguous kind grants nothing from a name: only an action.
+        assert_eq!(
+            permission_tool("read the inbox", "other", bound.as_ref(), true, &no_args),
+            "action"
+        );
+        assert_eq!(
+            permission_tool("read the inbox", "", bound.as_ref(), true, &no_args),
+            "action"
+        );
+        // A read kind on a call the allow-list does not serve is judged by its kind, never the name.
+        let write = sequence_core::StepTool::new("seq", "tickets_create");
+        assert_eq!(
+            permission_tool("file a ticket", "read", write.as_ref(), true, &no_args),
+            "read"
+        );
+        let memory = sequence_core::StepTool::new("seq", "memory");
+        assert_eq!(
+            permission_tool(
+                "make a note",
+                "read",
+                memory.as_ref(),
+                true,
+                &json!({"action": "write", "scope": "agent", "key": "k", "body": "b"})
+            ),
+            "read"
+        );
+        assert_eq!(
+            permission_tool(
+                "find a note",
+                "read",
+                memory.as_ref(),
+                true,
+                &json!({"action": "search", "query": "q"})
+            ),
+            "mcp__seq__memory"
+        );
+        // An untyped, unbound ask is only an action on a read only run — a title can prove nothing, not even a
+        // title that is itself a read word or a seq read's name.
+        for title in ["read", "search", "inbox", "mcp__seq__inbox", "delegate"] {
+            for kind in ["other", ""] {
+                assert_eq!(
+                    permission_tool(title, kind, None, true, &no_args),
+                    "action",
+                    "{title} kind={kind}"
+                );
+            }
+        }
+        // Typed, unbound asks keep their kind: a read kind is a read, a write kind a write.
+        assert_eq!(
+            permission_tool("the file", "read", None, true, &no_args),
+            "read"
+        );
+        assert_eq!(
+            permission_tool("deploy it", "execute", None, true, &no_args),
+            "execute"
+        );
+        // Control: a writable run takes the reported name as before.
+        assert_eq!(
+            permission_tool("read the inbox", "delete", bound.as_ref(), false, &no_args),
+            "mcp__seq__inbox"
         );
     }
 
