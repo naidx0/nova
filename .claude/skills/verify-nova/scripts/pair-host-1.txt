@@ -1,0 +1,76 @@
+# The host run's first computer (`verify-nova.mjs pair pair-host-1.txt pair-host-2.txt`): linked by code as in
+# pair-code-1.txt, then it makes the second computer the host and asks for a new code, which the host makes.
+theme light
+relays $RELAY
+open settings:devices
+wait devices-add
+click devices-add
+wait add-device
+wait 500
+shot 01-add-light
+click add-device
+wait pairing-code
+note pairing-code $SHARE/code
+wait 1000
+shot 02-code-light
+theme dark
+wait 500
+shot 03-code-dark
+theme light
+wait device-allow-0
+wait 1000
+shot 04-asks-light
+click device-allow-0
+wait device-1-dot:green
+wait 1000
+shot 05-linked-light
+theme dark
+wait 500
+shot 06-linked-dark
+# The host follow-ups: the second computer becomes the host from here, then this computer's Show my code is made on
+# it (the code comes back over the computers' own channel), and the second computer notes the asks it holds.
+waitfile $SHARE/linked
+theme light
+click devices-view-seg0
+wait map-node-1
+click map-node-1
+wait dev-detail-host
+scroll devices-add -600
+wait 1000
+shot 07-detail-light
+click dev-detail-host
+wait 2000
+shot 08-host-there-light
+theme dark
+wait 500
+shot 09-host-there-dark
+theme light
+scroll devices-map -400
+wait 500
+click map-node-1
+wait 1000
+click devices-add
+wait add-device
+click add-device
+wait pairing-code
+note pairing-code $SHARE/hostcode
+wait 1000
+shot 10-code-from-host-light
+theme dark
+wait 500
+shot 11-code-from-host-dark
+# The host quits: the same press is refused with the line that names it, so the code above came from the host.
+waitfile $SHARE/done
+wait 8000
+theme light
+click pairing-cancel
+wait 500
+click devices-add
+wait add-device
+click add-device
+wait 4000
+shot 12-host-gone-light
+theme dark
+wait 500
+shot 13-host-gone-dark
+quit

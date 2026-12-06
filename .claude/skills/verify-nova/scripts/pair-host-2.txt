@@ -1,0 +1,40 @@
+# The second computer of the host run (pair-host-1.txt): linked by code as in pair-code-2.txt, then made the host from
+# the first computer; it stays up while the first asks it for a code, then notes it is done.
+theme light
+relays $RELAY
+open settings:devices
+wait devices-add
+click devices-add
+wait pair-code-field
+click pair-code-field
+typefile $SHARE/code
+wait 1000
+shot 01-typed-light
+click pair-code-connect
+wait devices-preview-ok
+wait 1000
+shot 02-preview-light
+theme dark
+wait 500
+shot 03-preview-dark
+theme light
+click devices-preview-ok
+wait device-joining
+wait 1000
+shot 04-joining-light
+wait device-link-0
+wait 1000
+shot 05-held-light
+click device-link-0
+wait device-1-dot:green
+note device-1-dot $SHARE/linked
+wait 1000
+shot 06-linked-light
+theme dark
+wait 500
+shot 07-linked-dark
+waitfile $SHARE/hostcode
+wait 3000
+shot 08-host-here-light
+note device-1-dot $SHARE/done
+quit
