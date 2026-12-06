@@ -563,6 +563,8 @@ fn a_reviewer_profile_listing_a_write_tool_is_a_problem() {
         ("a-reviewer", "Read, Write"),
         ("b-reviewer", "Read, Bash"),
         ("c-reviewer", "Read, Grep, Glob"),
+        ("d-reviewer", "Read, PowerShell"),
+        ("e-reviewer", "Read, pwsh"),
     ] {
         t.put(
             &format!("{file}.md"),
@@ -570,9 +572,14 @@ fn a_reviewer_profile_listing_a_write_tool_is_a_problem() {
         );
     }
     let p = profiles::load(Some(&t.0));
-    assert_eq!(p.problems.len(), 2, "{:?}", p.problems);
+    assert_eq!(p.problems.len(), 4, "{:?}", p.problems);
     assert!(p.problems.iter().all(|x| x.message.contains("read-only")));
-    assert!(names(&p).contains(&"c-reviewer") && !names(&p).contains(&"a-reviewer"));
+    assert!(
+        names(&p).contains(&"c-reviewer")
+            && !names(&p).contains(&"a-reviewer")
+            && !names(&p).contains(&"d-reviewer")
+            && !names(&p).contains(&"e-reviewer")
+    );
 }
 
 #[test]
