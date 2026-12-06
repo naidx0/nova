@@ -2123,7 +2123,7 @@ mod tests {
     struct OwnLast<'a>(
         &'a FakeGitHub,
         std::sync::Barrier,
-        std::sync::Mutex<HashMap<String, String>>,
+        sequence_core::sync::Mutex<HashMap<String, String>>,
     );
 
     impl GhApi for OwnLast<'_> {
@@ -2164,7 +2164,7 @@ mod tests {
         let own_last = OwnLast(
             &gh,
             std::sync::Barrier::new(2),
-            std::sync::Mutex::new(HashMap::new()),
+            sequence_core::sync::Mutex::new(HashMap::new()),
         );
         std::thread::scope(|s| {
             for t in ["tok_home", "tok_laptop"] {
