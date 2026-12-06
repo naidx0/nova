@@ -106,16 +106,21 @@ pub enum AgSignal {
     Stop,
 }
 
-type FileStamp = Option<(u64, std::time::SystemTime)>;
+type FileStamp = Option<(u64, std::time::SystemTime, u64)>;
 type AccountsStamp = [FileStamp; 3];
 
+/// Length, mtime and a hash of the content (a WAL reused at the same length within one mtime tick is still a change).
+/// An empty file is the same as none: a reader's open makes an empty WAL and its close removes it.
 fn file_stamp(p: &Path) -> FileStamp {
-    let m = std::fs::metadata(p).ok()?;
-    Some((m.len(), m.modified().ok()?))
+    use std::hash::{Hash, Hasher};
+    let m = std::fs::metadata(p).ok().filter(|m| m.len() > 0)?;
+    let mut h = std::hash::DefaultHasher::new();
+    std::fs::read(p).ok()?.hash(&mut h);
+    Some((m.len(), m.modified().ok()?, h.finish()))
 }
 
-/// Metadata stamp of the files that determine `usage_set`: `accounts.db`, its WAL, and `ui-settings.json`.
-/// Checked with `stat()` only so unrelated writes (such as `usage.db`) never open SQLite.
+/// Stamp of the files that determine `usage_set`: `accounts.db`, its WAL, and `ui-settings.json`.
+/// Read from the files only, so unrelated writes (such as `usage.db`) never open SQLite.
 fn accounts_stamp(data: &Path) -> AccountsStamp {
     [
         file_stamp(&data.join("accounts.db")),
