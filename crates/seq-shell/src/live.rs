@@ -4100,6 +4100,10 @@ fn resume_config_id(
     if spec.codes_elsewhere {
         permission.push_str(":codes-elsewhere");
     }
+    // The roster is in the key because a lead's brief renders `lead_note`; hashing the note itself
+    // keeps Pilot edits the brief never renders (colour, mark, model, routine) from evicting warm
+    // sessions and breaking native resume.
+    let roster_note = sequence_core::teammates::lead_note(roster);
     let identity = crate::json_to_vec(&(
         agent,
         program.to_string_lossy(),
@@ -4109,7 +4113,7 @@ fn resume_config_id(
         strict,
         connectors,
         persona,
-        roster,
+        roster_note,
     ))
     .ok()?;
     let fingerprint = sequence_core::resume::config_fingerprint(&identity);
