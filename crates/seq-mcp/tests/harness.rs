@@ -298,7 +298,8 @@ async fn the_delegate_tool_takes_no_account() {
 /// What a lead with no browser lists (`seqd brief`, the daemon's harness): every core tool, no `approve`. Polish 1.5:
 /// `thread` and `memory` take an action where four thread tools and two memory tools were. Lane C: `repo` joins the
 /// always-listed tools (read-only checkout answers: `commands` and `affected`).
-/// The browser's tools, listed together behind its one switch.
+/// The browser's tools, deferred behind `find_tools`/`use_tool` while its one switch is on (lane C1): never
+/// listed themselves, always callable through `use_tool` (or directly, as before).
 const BROWSER_TOOLS: [&str; 8] = [
     "browser_act",
     "browser_click",
@@ -905,7 +906,7 @@ async fn each_run_lists_only_the_tools_it_can_use() {
     // depth cap, never where the host does not say the run is the person's own seat: chats_tool.rs). Changed contract
     // (ticket 85): and `query_user_brain` where the host has the person's imported history (brain_tool.rs).
     let mut want: Vec<&str> = LEAD_TOOLS.into();
-    want.extend(BROWSER_TOOLS);
+    want.extend(["find_tools", "use_tool"]);
     want.extend(["chats", "computer", "corpus", "query_user_brain"]);
     want.sort();
     assert_eq!(names(&client(Arc::new(Capable(app)), 0).await).await, want);
@@ -923,23 +924,18 @@ async fn each_run_lists_only_the_tools_it_can_use() {
     want.push("worktree");
     want.sort();
     assert_eq!(names(&client(Arc::new(Capable(full)), 0).await).await, want);
+    // Lane C1: the eight browser_* tools defer behind find_tools/use_tool at every depth.
     let leaf = [
         "artifact",
-        "browser_act",
-        "browser_click",
-        "browser_evaluate",
-        "browser_navigate",
-        "browser_open",
-        "browser_read",
-        "browser_screenshot",
-        "browser_write",
         "computer",
+        "find_tools",
         "memory",
         "repo",
         "run_read",
         "run_search",
         "show",
         "teammate_memory",
+        "use_tool",
     ];
     assert_eq!(
         names(&client(Arc::new(Capable(full)), DEFAULT_MAX_DEPTH).await).await,
@@ -985,9 +981,36 @@ async fn each_run_lists_only_the_tools_it_can_use() {
             .unwrap_or_default()
     };
     assert!(
-        desc("artifact").contains("beside this chat"),
+        desc("artifact").contains("beside this chat")
+            && desc("artifact").contains("not a provider artifact"),
         "{}",
         desc("artifact")
+    );
+    // A handoff is the whole of what the recipient is told: its body field says so.
+    let handoff = tools
+        .iter()
+        .find(|t| t.name == "handoff")
+        .map(|t| serde_json::to_string(t).unwrap())
+        .unwrap_or_default();
+    assert!(handoff.contains("recipient sees only this"), "{handoff}");
+    // The screen's card says the person approves each new app and may take over.
+    let on_tools = client(Arc::new(Capable(app)), 0)
+        .await
+        .list_all_tools()
+        .await
+        .unwrap();
+    let on_desc = |n: &str| {
+        on_tools
+            .iter()
+            .find(|t| t.name == n)
+            .and_then(|t| t.description.clone())
+            .unwrap_or_default()
+    };
+    assert!(
+        on_desc("computer").contains("approves each new app")
+            && on_desc("computer").contains("take over"),
+        "{}",
+        on_desc("computer")
     );
     // W2: a run must not say "no built-in browser tools are available" and publish elsewhere: its id takes a
     // local page's path, shown in Nova's own Preview.
@@ -1138,11 +1161,17 @@ async fn browser_and_computer_are_listed_only_once_switched_on() {
     };
     on.save(&path).unwrap();
     assert_eq!(ToolSwitches::load(&path), on);
+    // Lane C1: the browser's tools defer behind the toolsearch pair once its switch is on.
     let mut want: Vec<&str> = LEAD_TOOLS.into();
-    want.extend(BROWSER_TOOLS);
+    want.extend(["find_tools", "use_tool"]);
     want.push("computer");
     want.sort();
-    assert_eq!(names(&c).await, want);
+    let got = names(&c).await;
+    assert_eq!(got, want);
+    assert!(
+        !got.iter().any(|n| BROWSER_TOOLS.contains(&n.as_str())),
+        "browser tools defer behind find/use: {got:?}"
+    );
     // Each switch on its own.
     ToolSwitches {
         browser: false,

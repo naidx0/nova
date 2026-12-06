@@ -252,6 +252,8 @@ pub struct Live {
     aliases: Mutex<HashMap<String, String>>,
     /// Who watches a thread's live run here: each gets its events stamped with their messages' uids.
     pub taps: Arc<Taps>,
+    /// Wakes the always-on keep-awake watcher on run, host, peer-presence, or preference changes.
+    pub(crate) alwayson: Arc<Notify>,
 }
 
 /// A run's live event with the uid of the stored message it is, or joins (a streamed reply's): the uid the message
@@ -818,8 +820,14 @@ impl Live {
         *self.provider_vault.lock().unwrap() = vault;
     }
 
-    fn activate_run(&self, run_id: &str, thread_id: i64) -> bool {
+    /// Wakes the always-on keep-awake watcher after a change to active runs, peers, or the keep-awake preference.
+    pub fn notify_alwayson(&self) {
+        self.alwayson.notify_one();
+    }
+
+    pub(crate) fn activate_run(&self, run_id: &str, thread_id: i64) -> bool {
         self.runs.lock().unwrap().insert(run_id.into(), thread_id);
+        self.notify_alwayson();
         let mut fences = self.fences.lock().unwrap();
         if fences.contains_key(run_id) {
             return false;
@@ -867,8 +875,9 @@ impl Live {
         fence
     }
 
-    fn clear_run_context(&self, run_id: &str) {
+    pub(crate) fn clear_run_context(&self, run_id: &str) {
         self.runs.lock().unwrap().remove(run_id);
+        self.notify_alwayson();
         self.secrets.lock().unwrap().remove(run_id);
         self.connector_runs.lock().unwrap().remove(run_id);
         self.connector_tokens.lock().unwrap().retain(
@@ -1057,6 +1066,7 @@ impl Live {
             detect,
             unattended_hold_ms: AtomicU64::new(crate::UNATTENDED_HOLD_MS),
             taps: Default::default(),
+            alwayson: Arc::new(Notify::new()),
             starts: Mutex::default(),
             sessions: Default::default(),
             aliases: Mutex::default(),
