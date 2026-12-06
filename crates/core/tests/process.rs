@@ -135,3 +135,46 @@ fn a_pipe_held_from_outside_the_finished_group_does_not_hold_the_result() {
     sequence_core::process::hide_console(&mut kill);
     let _ = kill.arg(&pid).status();
 }
+
+/// A command that is done at once returns at once: the result waits on the exit, not on a 10 ms poll. Unix only,
+/// where `true` starts in about a millisecond; the fastest of several runs keeps a busy machine from failing it.
+#[cfg(unix)]
+#[test]
+fn a_command_that_exits_at_once_returns_in_well_under_ten_ms() {
+    let fastest = (0..20)
+        .map(|_| {
+            let mut c = Command::new("true");
+            sequence_core::process::hide_console(&mut c);
+            let t = Instant::now();
+            let out = run_bounded(c, Duration::from_secs(5), 1 << 20).unwrap();
+            assert!(out.success(), "{out:?}");
+            t.elapsed()
+        })
+        .min()
+        .unwrap();
+    assert!(
+        fastest < Duration::from_millis(5),
+        "fastest run took {fastest:?}"
+    );
+}
+
+#[test]
+fn a_command_that_closes_its_pipes_and_hangs_is_still_killed_at_its_timeout() {
+    let c = py("import os, time; os.close(1); os.close(2); time.sleep(300)");
+    let t = Instant::now();
+    let out = run_bounded(c, Duration::from_millis(500), 1 << 20).unwrap();
+    assert!(out.timed_out, "{out:?}");
+    assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+}
+
+#[test]
+fn a_command_that_closes_its_pipes_before_it_exits_returns_its_status() {
+    let c = py(
+        "import os, sys, time; sys.stdout.write('hi\\n'); sys.stdout.flush(); \
+         os.close(1); os.close(2); time.sleep(0.05); sys.exit(7)",
+    );
+    let out = run_bounded(c, Duration::from_secs(5), 1 << 20).unwrap();
+    assert_eq!(out.stdout, b"hi\n");
+    assert_eq!(out.code, Some(7));
+    assert!(!out.timed_out && !out.truncated);
+}
