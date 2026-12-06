@@ -1785,11 +1785,12 @@ async fn idle_watches_stay_on_a_computer_that_answers_no_shell_probe() {
     idle_watches_stay(true).await;
 }
 
-/// The laptop's network starts again and its stops of the old network's watches do not go (each send answered offline
-/// with the link up, as iroh answers one on a connection that just closed while another lives), and the studio hears
-/// no link event: the studio feeds the old watches, though nothing moves on them. Within a while it pushes each feed
-/// that sent nothing an empty item, the laptop answers each it does not hold with its stop, and the studio serves only
-/// what the laptop holds. Control: right after the laptop watches again, the studio still serves an old watch.
+/// The laptop's network starts again and its stops of the old network's watches do not go (each answered offline with
+/// the link up, as iroh answers a frame on a connection that just closed while another lives), and the studio hears
+/// no link event: the studio feeds the old watches, though nothing moves on them. Within [`IDLE_MS`] and a tick it
+/// pushes each feed that sent nothing an empty item, the laptop answers each it does not hold with its stop, and the
+/// studio serves only what the laptop holds. Controls: a stop was refused; right after the laptop watches again, the
+/// studio still serves an old watch.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_watchers_old_network_feeds_go_with_no_link_event_and_nothing_moving() {
     let net = MemNetwork::new();
@@ -1807,29 +1808,38 @@ async fn a_watchers_old_network_feeds_go_with_no_link_event_and_nothing_moving()
     })
     .await;
 
-    let chan = seq_peer::env::CHANNEL;
     let old = served_to(&there, laptop.key);
-    // Its first sends after the restart: the end of the studio's watch it served, then each stop on `Up` and again on
-    // the studio's `PeerUp`.
-    net.refuse(laptop.key, studio.key, chan, 1 + 2 * old.len());
-    restart(&laptop);
+    // The stops a network that started again sends as its link comes back (`ack`), not those answering a push.
+    let refused = Arc::new(AtomicU64::new(0));
+    let r = refused.clone();
+    let stop = move |chan: &str, b: &[u8]| {
+        let f: Value = serde_json::from_slice(b).unwrap_or_default();
+        let hit = chan == seq_peer::env::CHANNEL && f["t"] == "unwatch" && f["ack"] == true;
+        r.fetch_add(hit as u64, SeqCst);
+        hit
+    };
+    // Its channels open again: its network starts again, as `restart` does.
+    (laptop.peers.with(|m| m.set_refuse(Arc::new(stop)))).unwrap();
     let holds = || -> BTreeSet<u64> {
         (here.ledger.lock().unwrap().held.iter())
             .filter(|(k, _)| *k == studio.key)
             .map(|(_, id)| *id)
             .collect()
     };
-    until("control: the laptop watches the studio again", || {
-        let h = holds();
-        h.len() == 2 && h.is_disjoint(&old) && net.refusing(laptop.key, studio.key, chan) == 0
-    })
+    until(
+        "control: the laptop watches the studio again, its stops refused",
+        || {
+            let h = holds();
+            h.len() == 2 && h.is_disjoint(&old) && refused.load(SeqCst) > 0
+        },
+    )
     .await;
     two_passes(&there).await;
     assert!(
         !served_to(&there, laptop.key).is_disjoint(&old),
         "control: the studio still feeds an old watch"
     );
-    let within = Duration::from_millis(2 * SHELL_EVERY_MS as u64) + WAIT;
+    let within = Duration::from_millis((IDLE_MS + TICK_MS) as u64) + WAIT;
     until_within(
         "the studio serves only what the laptop holds",
         within,
