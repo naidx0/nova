@@ -1682,14 +1682,26 @@ fn lean_tool(mut t: rmcp::model::Tool) -> rmcp::model::Tool {
     t
 }
 
-/// Lane C1: the two cards a run with a browser lists in place of its `browser_*` tools (`hidden`: their names).
-/// `find_tools` is answered from the hidden cards and `use_tool` is rewritten to the real call, both in
-/// `call_tool`; the deferred tools stay callable by name.
-fn defer_pair(hidden: &[&str]) -> Vec<rmcp::model::Tool> {
-    sequence_core::toolsearch::cards("the browser", hidden)
-        .into_iter()
-        .map(|card| serde_json::from_value(card).unwrap_or_default())
-        .collect()
+/// Lane C1: the two cards a run with a browser lists in place of its `browser_*` tools. `find_tools` is answered
+/// from the hidden cards and `use_tool` is rewritten to the real call, both in `call_tool`; the deferred tools stay
+/// callable by name. The cards are leaner than [`sequence_core::toolsearch::cards`]'s (no name preview: finding
+/// them is what `find_tools` is for).
+fn defer_pair() -> Vec<rmcp::model::Tool> {
+    let text = |d: &str| json!({"type": "string", "description": d});
+    [
+        json!({"name": sequence_core::toolsearch::FIND,
+            "description": "Find the browser's tools: describe what you need, get the matching schemas back; call one with use_tool.",
+            "annotations": {"readOnlyHint": true},
+            "inputSchema": {"type": "object", "required": ["query"],
+                "properties": {"query": text("What you want to do, in a few words")}}}),
+        json!({"name": sequence_core::toolsearch::USE,
+            "description": "Call one of the browser's tools by the name find_tools gave, with arguments that fit its input schema.",
+            "inputSchema": {"type": "object", "required": ["name"],
+                "properties": {"name": text("The tool's name"), "arguments": {"type": "object"}}}}),
+    ]
+    .into_iter()
+    .map(|card| serde_json::from_value(card).unwrap_or_default())
+    .collect()
 }
 
 fn ok_json(v: Value) -> Result<CallToolResult, McpError> {
@@ -1796,17 +1808,15 @@ impl HarnessServer {
         // Lane C1: a run that has the browser's tools lists the toolsearch pair in their place; the deferred tools
         // stay callable through `use_tool` (or directly, as before).
         if own.iter().any(|t| t.name.starts_with("browser_")) {
-            let hidden: Vec<String> = own
-                .iter()
-                .filter(|t| t.name.starts_with("browser_"))
-                .map(|t| t.name.to_string())
-                .collect();
             own.retain(|t| !t.name.starts_with("browser_"));
-            let hidden: Vec<&str> = hidden.iter().map(String::as_str).collect();
-            own.extend(defer_pair(&hidden));
+            own.extend(defer_pair());
         }
         own.into_iter()
-            .chain(thread.filter(|t| self.thread_for(&t.name).is_some()))
+            .chain(
+                thread
+                    .filter(|t| self.thread_for(&t.name).is_some())
+                    .map(lean_tool),
+            )
             .collect()
     }
 
