@@ -1039,6 +1039,10 @@ mod lifecycle_tests {
                 "{\"ok\": {\"read_only\": \"yes\"}}",
                 "a read_only that is not a bool",
             ),
+            (
+                "{\"ok\": {\"read_only\": false, \"browser\": \"yes\"}}",
+                "a Caps that fails to decode beside read_only: false",
+            ),
             ("{\"error\": \"older host\"}", "an error reply"),
         ] {
             let h = canned_host(&dir, reply).await;
