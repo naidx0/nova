@@ -5340,4 +5340,109 @@ mod tests {
         assert_eq!(arriving(vcx), 0, "no row arrives once the turn has ended");
         nova_kit::motion::set_virtual_now(None);
     }
+
+    /// A coding thread with a Pilot on the fake Claude, `rows` stored lines in it, open in its own window with every
+    /// arrival drawn at rest: its turns are group turns, which read the thread from the store when they end. The view,
+    /// and the file that lets a held stream run out.
+    fn coding_with_pilot<'a>(tag: &str, rows: usize, cx: &'a mut TestAppContext) -> (gpui::Entity<ThreadView>, &'a mut VisualTestContext, std::path::PathBuf) {
+        use nova_data::sequence_core::teammates::Draft;
+        init(cx);
+        cx.executor().allow_parking();
+        nova_kit::motion::set_rest(true);
+        cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes(tag), cx));
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let dir = std::env::temp_dir().join(format!("{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("code")).unwrap();
+        let mate = api.pilot_create(&Draft { name: "Ada".into(), agent: "claude".into(), ..Default::default() }).unwrap().id;
+        let id = {
+            let s = api.store.lock().unwrap();
+            let c = s.create_thread_as("Pricing audit", "claude", None, "chat", Some(&dir.join("code").to_string_lossy())).unwrap();
+            s.add_thread_person(c, "me", "Jordan Lee").unwrap();
+            s.add_thread_teammate(c, &mate, "me").unwrap().expect("the Pilot joins");
+            for n in 0..rows {
+                s.add_message(c, "user", "text", &format!("Earlier line {n}")).unwrap();
+            }
+            c
+        };
+        let key = crate::real::thread_key(id);
+        let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&key), cx));
+        draw(vcx);
+        draw(vcx);
+        (view, vcx, dir.join("release"))
+    }
+
+    /// Sends a turn whose reply streams a long answer (a heading per section) until `release` exists, and draws until the
+    /// reply has `tails` rows split off it.
+    fn stream_held(view: &gpui::Entity<ThreadView>, release: &std::path::Path, tails: usize, vcx: &mut VisualTestContext) {
+        let composer = view.read_with(vcx, |v, _| v.composer.clone());
+        composer.update(vcx, |c, cx| {
+            c.set_text(&format!("Audit the pricing pages\nSTREAM 4000 10 UNTIL {}", release.display()), cx);
+            c.send(cx);
+        });
+        for _ in 0..600 {
+            vcx.run_until_parked();
+            draw(vcx);
+            if view.read_with(vcx, |v, _| v.model.items.iter().filter(|i| super::super::real::split_tail(i)).count()) >= tails {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("the reply did not split: {:?}", view.read_with(vcx, |v, _| v.model.items.clone()));
+    }
+
+    /// Lets the held stream run out and draws until the turn has ended, stored rows read again.
+    fn release_and_end(view: &gpui::Entity<ThreadView>, release: &std::path::Path, vcx: &mut VisualTestContext) {
+        std::fs::write(release, "").unwrap();
+        wait(vcx, view, |v| v.turn.is_idle());
+        draw(vcx);
+        draw(vcx);
+    }
+
+    /// The top of the first section heading drawn on screen.
+    fn first_heading(vcx: &mut VisualTestContext) -> Option<f32> {
+        vcx.debug_selectors().into_iter().filter(|(s, b)| s == "md-heading" && f32::from(b.top()) >= 0.0).map(|(_, b)| f32::from(b.top())).reduce(f32::min)
+    }
+
+    /// A group turn (a coding thread with its Pilot) reads the thread from the store at its end. A reader in a later
+    /// row of its split reply stays on their line (within 1 px), the reply found again among the stored rows.
+    #[gpui::test]
+    fn a_group_turn_end_keeps_a_reader_in_its_split_reply_on_their_line(cx: &mut TestAppContext) {
+        let (view, vcx, release) = coding_with_pilot("group-end-split", 0, cx);
+        stream_held(&view, &release, 4, vcx);
+        let tail = view.read_with(vcx, |v, _| v.model.items.iter().position(super::super::real::split_tail).expect("a split row"));
+        vcx.update(|_, cx| view.update(cx, |v, _| v.list.scroll_to(gpui::ListOffset { item_ix: tail, offset_in_item: gpui::px(10.) })));
+        draw(vcx);
+        let before = first_heading(vcx).expect("control: a heading is on screen");
+        release_and_end(&view, &release, vcx);
+        assert!(!view.read_with(vcx, |v, _| v.model.items.iter().any(super::super::real::split_tail)), "the reply is one message again");
+        let after = first_heading(vcx).expect("a heading is still on screen");
+        assert!((after - before).abs() <= 1.0, "the line read stays put: {before} to {after}");
+    }
+
+    /// A group turn's end leaves a reader up the thread on their row, where they were on screen (within 1 px).
+    #[gpui::test]
+    fn a_group_turn_end_keeps_a_reader_up_the_thread(cx: &mut TestAppContext) {
+        let (view, vcx, release) = coding_with_pilot("group-end-up", 60, cx);
+        stream_held(&view, &release, 1, vcx);
+        let at = 20;
+        vcx.update(|_, cx| view.update(cx, |v, _| v.list.scroll_to(gpui::ListOffset { item_ix: at, offset_in_item: gpui::px(0.) })));
+        draw(vcx);
+        let y = |vcx: &mut VisualTestContext| vcx.update(|_, cx| view.read(cx).list.bounds_for_item(at).map(|b| f32::from(b.top())));
+        let before = y(vcx).expect("control: the reader's row is drawn");
+        release_and_end(&view, &release, vcx);
+        assert_eq!(vcx.update(|_, cx| view.read(cx).list.logical_scroll_top().item_ix), at, "the reader's row is still the top one");
+        let after = y(vcx).expect("the reader's row is drawn");
+        assert!((after - before).abs() <= 1.0, "the reader's row stays put: {before} to {after}");
+    }
+
+    /// A reader on the tail of a group turn stays on it when the turn ends.
+    #[gpui::test]
+    fn a_group_turn_end_keeps_a_reader_on_the_tail(cx: &mut TestAppContext) {
+        let (view, vcx, release) = coding_with_pilot("group-end-tail", 60, cx);
+        stream_held(&view, &release, 1, vcx);
+        assert!(view.read_with(vcx, |v, _| v.follows_tail()), "control: the reader is on the tail");
+        release_and_end(&view, &release, vcx);
+        assert!(view.read_with(vcx, |v, _| v.follows_tail()), "a reader on the tail stays on it");
+    }
 }
