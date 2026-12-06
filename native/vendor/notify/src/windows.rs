@@ -328,6 +328,13 @@ fn start_read(
     }
 }
 
+fn emit_event(event_handler: &Mutex<dyn EventHandler>, res: Result<Event>) {
+    if let Ok(mut guard) = event_handler.lock() {
+        let f: &mut dyn EventHandler = &mut *guard;
+        f.handle_event(res);
+    }
+}
+
 unsafe extern "system" fn handle_event(
     error_code: u32,
     _bytes_written: u32,
@@ -435,13 +442,6 @@ unsafe extern "system" fn handle_event(
             );
 
             let newe = Event::new(EventKind::Any).add_path(path);
-
-            fn emit_event(event_handler: &Mutex<dyn EventHandler>, res: Result<Event>) {
-                if let Ok(mut guard) = event_handler.lock() {
-                    let f: &mut dyn EventHandler = &mut *guard;
-                    f.handle_event(res);
-                }
-            }
 
             let event_handler = |res| emit_event(&request.event_handler, res);
 
