@@ -1,5 +1,8 @@
 //! A control redraws the view that drew it, never the whole window: a press or a flip beside an open chat of 2000
 //! messages builds that chat's cached column zero times. A window refresh drops every cached view in the window.
+//!
+//! Each control is focused by a first click before the count starts: GPUI itself refreshes the window when focus moves
+//! (`Window::focus`) and around a mouse click on an element with an `on_click` listener, which the kit does not own.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -38,7 +41,10 @@ impl Render for Host {
             .child(
                 div().flex_none().w(px(200.)).flex().flex_col().items_start().gap(px(16.))
                     .child(div().debug_selector(|| "the-toggle".into()).child(Toggle::new("the-toggle", false).on_change(move |_, _, _| flips.set(flips.get() + 1))))
-                    .child(div().debug_selector(|| "the-button".into()).child(Button::secondary("the-button", "Press").on_click(move |_, _, _| clicks.set(clicks.get() + 1)))),
+                    .child(div().debug_selector(|| "the-button".into()).child(Button::secondary("the-button", "Press").on_async(move |_, _, _| {
+                        clicks.set(clicks.get() + 1);
+                        async { Ok::<(), ()>(()) }
+                    }))),
             )
             .child(div().flex_1().h_full().child(self.column.clone().cached(div().size_full().style().clone())))
     }
@@ -77,24 +83,40 @@ fn a_toggle_flip_and_a_button_press_never_build_the_open_chat(cx: &mut TestAppCo
     }
     assert!(builds() >= 1, "the chat column was drawn");
 
+    let settle = |vcx: &mut VisualTestContext| {
+        for _ in 0..4 {
+            frame(vcx);
+        }
+    };
     let toggle = vcx.debug_bounds("the-toggle").expect("the toggle is drawn").center();
+    vcx.simulate_click(toggle, Modifiers::none());
+    settle(vcx);
+    assert_eq!(flips.get(), 1, "the first click focused and flipped the toggle");
+
     let b0 = builds();
     vcx.simulate_click(toggle, Modifiers::none());
-    for _ in 0..4 {
-        frame(vcx);
-    }
-    assert_eq!(flips.get(), 1, "the flip reached the page's callback");
-    let toggled = builds() - b0;
+    settle(vcx);
+    assert_eq!(flips.get(), 2, "the click reached the page's callback");
+    let clicked = builds() - b0;
+
+    let b1 = builds();
+    vcx.simulate_keystrokes("space");
+    settle(vcx);
+    assert_eq!(flips.get(), 3, "Space reached the page's callback");
+    let spaced = builds() - b1;
 
     let button = vcx.debug_bounds("the-button").expect("the button is drawn").center();
-    let b1 = builds();
     vcx.simulate_click(button, Modifiers::none());
-    for _ in 0..4 {
-        frame(vcx);
-    }
-    assert_eq!(clicks.get(), 1, "the press reached the page's callback");
-    let pressed = builds() - b1;
-    println!("REDRAW toggle_column_builds={toggled} button_column_builds={pressed}");
-    assert_eq!(toggled, 0, "a toggle flip built the 2000-message chat {toggled} times");
-    assert_eq!(pressed, 0, "a button press built the 2000-message chat {pressed} times");
+    settle(vcx);
+    assert_eq!(clicks.get(), 1, "the first click focused and pressed the button");
+    let b2 = builds();
+    vcx.simulate_keystrokes("enter");
+    settle(vcx);
+    assert_eq!(clicks.get(), 2, "Enter reached the page's callback");
+    let entered = builds() - b2;
+
+    println!("REDRAW toggle_click={clicked} toggle_space={spaced} button_enter={entered}");
+    assert_eq!(clicked, 0, "a click on a focused toggle built the 2000-message chat {clicked} times");
+    assert_eq!(spaced, 0, "Space on a focused toggle built the 2000-message chat {spaced} times");
+    assert_eq!(entered, 0, "Enter on a focused button built the 2000-message chat {entered} times");
 }
