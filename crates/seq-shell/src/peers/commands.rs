@@ -370,7 +370,7 @@ pub fn spawn_pump(live: Arc<crate::live::Live>, peers: Peers) {
                         live.thread_tools_changed(thread, before, id);
                     }
                 }
-                if name == "devices://changed" {
+                if wakes_alwayson(&name) {
                     live.notify_alwayson();
                 }
                 if let Some(payload) = on_device_event(&live, &peers, &name, &payload) {
@@ -2198,6 +2198,13 @@ fn seen_due(seen: &mut std::collections::HashMap<KeyId, i64>, key: KeyId, now: i
     due
 }
 
+/// The events that can change the always-on watcher's want(): the device list, and `peers://status` — a
+/// computer that dials at the transport layer alone never touches `devices://changed`, but the status carries
+/// the live links (`net.peers()`) that presence reads.
+fn wakes_alwayson(name: &str) -> bool {
+    name == "devices://changed" || name == "peers://status"
+}
+
 #[cfg(test)]
 mod placed_tests;
 
@@ -2963,5 +2970,18 @@ mod tests {
             Some("default"),
             "Agent default: Claude's first listed, not the Pilot's opus"
         );
+    }
+
+    /// A peer that connects at the transport layer alone — no device-list change — still wakes the always-on
+    /// watcher: its want() reads that same presence (device_list's `online` is `net.peers()`), and the links
+    /// ride on `peers://status`.
+    #[test]
+    fn a_transport_only_connect_wakes_the_alwayson_watcher() {
+        for name in ["devices://changed", "peers://status"] {
+            assert!(wakes_alwayson(name), "{name}");
+        }
+        for name in ["peers://team", "peer://message", ""] {
+            assert!(!wakes_alwayson(name), "{name}");
+        }
     }
 }
