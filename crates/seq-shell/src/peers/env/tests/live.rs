@@ -1848,6 +1848,65 @@ async fn a_watchers_old_network_feeds_go_with_no_link_event_and_nothing_moving()
     .await;
 }
 
+/// The studio restarts quietly (no link event at the laptop) and every end it sends is lost: those of the watches it
+/// served, and those answering the laptop's asks. Its empty items had kept the laptop's watches alive, so the laptop
+/// had never asked it; they count as its answers all the same, so the silence after the restart lets each watch go,
+/// and the laptop watches the studio again, shell and thread, within an ask's wait and its answer's.
+/// Controls: the studio served none of its old watches after the restart, and refused its ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_quiet_restart_whose_ends_are_all_lost_is_recovered_from_its_silence() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let _live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let lc = copy_of(&laptop, &uid);
+    let _held = here.watch_thread(lc);
+    until("the studio serves the laptop's watches", || {
+        served_to(&there, laptop.key).len() == 2
+    })
+    .await;
+    // Long enough for an empty item on each feed: the laptop has heard the studio speak the protocol.
+    let idle = Duration::from_millis((IDLE_MS + TICK_MS) as u64) + WAIT / 5;
+    tokio::time::sleep(idle).await;
+
+    let old = served_to(&there, laptop.key);
+    let refused = Arc::new(AtomicU64::new(0));
+    let r = refused.clone();
+    let end = move |chan: &str, b: &[u8]| {
+        let f: Value = serde_json::from_slice(b).unwrap_or_default();
+        let hit = chan == seq_peer::env::CHANNEL && f["t"] == "end";
+        r.fetch_add(hit as u64, SeqCst);
+        hit
+    };
+    // Its channels open again: it restarts, as `restart` does.
+    (studio.peers.with(|m| m.set_refuse(Arc::new(end)))).unwrap();
+    until(
+        "control: the studio serves none of its old watches, its ends refused",
+        || served_to(&there, laptop.key).is_disjoint(&old) && refused.load(SeqCst) > 0,
+    )
+    .await;
+    let holds = || -> BTreeSet<u64> {
+        (here.ledger.lock().unwrap().held.iter())
+            .filter(|(k, _)| *k == studio.key)
+            .map(|(_, id)| *id)
+            .collect()
+    };
+    let within = Duration::from_millis((KEEP_MS + TICK_MS + PING_MS) as u64) + WAIT;
+    until_within(
+        "the laptop watches the studio again, shell and thread",
+        within,
+        || {
+            let h = holds();
+            h.len() == 2 && h.is_disjoint(&old) && served_to(&there, laptop.key) == h
+        },
+    )
+    .await;
+}
+
 /// A second window opens the studio's thread while a finished run's end waits for the device sync: it reads the run's
 /// reply from what came live (the run's stored rows stay left out while its end is held), and the end comes once the
 /// sync brings them. Control: the end was held.

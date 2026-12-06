@@ -188,7 +188,7 @@ pub struct EnvHandle {
     seen: Arc<Mutex<Seen>>,
     #[cfg(test)]
     ledger: Arc<Mutex<Ledger>>,
-    /// Tests: this computer answers no shell watch's probe, as one of an earlier version.
+    /// Tests: this computer answers no shell watch's probe and pushes no feed an empty item, as one of an earlier version.
     #[cfg(test)]
     old: Arc<AtomicBool>,
 }
@@ -682,7 +682,11 @@ impl Hosting {
                 .filter(|(_, f)| !f.is_away())
                 .map(|(k, _)| *k),
         );
-        for (to, id) in quiet.due(at, up) {
+        let due = quiet.due(at, up);
+        // An earlier version pushes no empty item.
+        #[cfg(test)]
+        let due = if self.old { vec![] } else { due };
+        for (to, id) in due {
             send(to, id, json!({}));
         }
         for k in gone {
