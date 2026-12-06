@@ -217,6 +217,10 @@ pub mod kqueue;
 #[cfg(target_os = "windows")]
 pub mod windows;
 
+// Sequence: the ReadDirectoryChangesW completion decision, testable off Windows (see the file).
+#[doc(hidden)]
+pub mod w32_status;
+
 pub mod null;
 pub mod poll;
 

@@ -20,8 +20,7 @@ use std::slice;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ACCESS_DENIED, ERROR_OPERATION_ABORTED, ERROR_SUCCESS, HANDLE,
-    INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+    CloseHandle, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, ReadDirectoryChangesW, FILE_ACTION_ADDED, FILE_ACTION_MODIFIED,
@@ -337,34 +336,57 @@ unsafe extern "system" fn handle_event(
     let overlapped: Box<OVERLAPPED> = Box::from_raw(overlapped);
     let request: Box<ReadDirectoryRequest> = Box::from_raw(overlapped.hEvent as *mut _);
 
-    match error_code {
-        ERROR_OPERATION_ABORTED => {
+    // Sequence: upstream answered every error but ERROR_OPERATION_ABORTED with a silent unwatch, so the
+    // handler's error path never ran and a consumer's "the watcher died" arm stayed deaf. Now a buffer
+    // overflow says "rescan" and any other read error is delivered to the handler before the unwatch.
+    match crate::w32_status::completion(error_code, || request.data.dir.exists()) {
+        crate::w32_status::Completion::Abort => {
             // received when dir is unwatched or watcher is shutdown; return and let overlapped/request get drop-cleaned
             ReleaseSemaphore(request.data.complete_sem, 1, ptr::null_mut());
             return;
         }
-        ERROR_ACCESS_DENIED => {
-            // This could happen when the watched directory is deleted or trashed, first check if it's the case.
-            // If so, unwatch the directory and return, otherwise, continue to handle the event.
-            if !request.data.dir.exists() {
-                request.unwatch();
-                ReleaseSemaphore(request.data.complete_sem, 1, ptr::null_mut());
-                return;
-            }
+        crate::w32_status::Completion::Gone => {
+            // The watched directory was deleted or trashed: unwatch and return.
+            request.unwatch();
+            ReleaseSemaphore(request.data.complete_sem, 1, ptr::null_mut());
+            return;
         }
-        ERROR_SUCCESS => {
-            // Success, continue to handle the event
+        crate::w32_status::Completion::Rescan => {
+            // The change buffer overflowed: the buffer's contents cannot be trusted, so flag a rescan and
+            // re-arm the read instead of parsing it.
+            emit_event(
+                &request.event_handler,
+                Ok(Event::new(EventKind::Other)
+                    .set_flag(Flag::Rescan)
+                    .add_path(request.data.dir.clone())),
+            );
+            start_read(
+                &request.data,
+                request.event_handler.clone(),
+                request.handle,
+                request.action_tx,
+            );
+            return;
         }
-        _ => {
-            // Some unidentified error occurred, log and unwatch the directory, then return.
+        crate::w32_status::Completion::Failed(code) => {
             log::error!(
                 "unknown error in ReadDirectoryChangesW for directory {}: {}",
                 request.data.dir.display(),
-                error_code
+                code
+            );
+            emit_event(
+                &request.event_handler,
+                Err(Error::generic(&format!(
+                    "ReadDirectoryChangesW failed with code {code}"
+                ))
+                .add_path(request.data.dir.clone())),
             );
             request.unwatch();
             ReleaseSemaphore(request.data.complete_sem, 1, ptr::null_mut());
             return;
+        }
+        crate::w32_status::Completion::Events => {
+            // Success (or an access error with the directory still there), continue to handle the event
         }
     }
 

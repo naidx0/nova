@@ -136,34 +136,53 @@ fn is_accounts_file(p: &Path) -> bool {
     )
 }
 
+/// What one watcher result does to the accounts watch: an `Err` is a dead watcher (`on_dead`), a rescan
+/// flag means events were lost and the accounts files are read at once, and anything else re-stamps them
+/// so `on_change` fires only on a real change.
+fn accounts_event(
+    res: notify::Result<notify::Event>,
+    stamp_dir: &Path,
+    last: &sequence_core::sync::Mutex<AccountsStamp>,
+    on_change: &Change,
+    on_dead: &Change,
+) {
+    use notify::EventKind;
+    let Ok(ev) = res else {
+        on_dead();
+        return;
+    };
+    if ev.need_rescan() {
+        *last.lock().unwrap_or_else(|e| e.into_inner()) = accounts_stamp(stamp_dir);
+        on_change();
+        return;
+    }
+    if matches!(ev.kind, EventKind::Access(_)) {
+        return;
+    }
+    let relevant = ev.paths.is_empty() || ev.paths.iter().any(|p| is_accounts_file(p) || p == stamp_dir);
+    if !relevant {
+        return;
+    }
+    let now = accounts_stamp(stamp_dir);
+    let mut guard = last.lock().unwrap_or_else(|e| e.into_inner());
+    if *guard != now {
+        *guard = now;
+        drop(guard);
+        on_change();
+    }
+}
+
 /// Watches `data` non-recursively for changes to `accounts.db`, `accounts.db-wal`, or `ui-settings.json`.
 /// Only calls `on_change` when the stamp actually changes, avoiding SQLite opens on unrelated files or
 /// stale startup events; `on_dead` hears the watcher report an error.
 pub fn watch_accounts(data: &Path, on_change: Change, on_dead: Change) -> Option<notify::RecommendedWatcher> {
-    use notify::{EventKind, RecursiveMode, Watcher};
+    use notify::{RecursiveMode, Watcher};
     let _ = std::fs::create_dir_all(data);
     let dir = std::fs::canonicalize(data).unwrap_or_else(|_| data.to_path_buf());
     let stamp_dir = dir.clone();
     let last = sequence_core::sync::Mutex::new(accounts_stamp(&stamp_dir));
     let mut w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-        let Ok(ev) = res else {
-            on_dead();
-            return;
-        };
-        if matches!(ev.kind, EventKind::Access(_)) {
-            return;
-        }
-        let relevant = ev.paths.is_empty() || ev.paths.iter().any(|p| is_accounts_file(p) || p == &stamp_dir);
-        if !relevant {
-            return;
-        }
-        let now = accounts_stamp(&stamp_dir);
-        let mut guard = last.lock().unwrap_or_else(|e| e.into_inner());
-        if *guard != now {
-            *guard = now;
-            drop(guard);
-            on_change();
-        }
+        accounts_event(res, &stamp_dir, &last, &on_change, &on_dead);
     })
     .ok()?;
     w.watch(&dir, RecursiveMode::NonRecursive).ok()?;
@@ -723,6 +742,54 @@ mod tests {
         assert_eq!(reads.load(Ordering::SeqCst), 2, "the burst is one read");
         sig_tx.send(AgSignal::Stop).unwrap();
         t.join().unwrap();
+    }
+
+    /// The Windows read loop's answer to a completion status is a pure decision in the vendored crate
+    /// (the Win32 calls cannot run here): a buffer overflow flags a rescan, any other read error reaches
+    /// the handler as an `Err` — never a silent unwatch, which left the accounts side deaf on Windows.
+    #[test]
+    fn a_windows_read_error_reports_and_a_full_buffer_rescans() {
+        use notify::w32_status::{completion, Completion};
+        let gone = || false;
+        let here = || true;
+        assert_eq!(completion(notify::w32_status::ERROR_SUCCESS, here), Completion::Events);
+        assert_eq!(completion(notify::w32_status::ERROR_OPERATION_ABORTED, gone), Completion::Abort);
+        assert_eq!(completion(notify::w32_status::ERROR_OPERATION_ABORTED, here), Completion::Abort);
+        assert_eq!(completion(notify::w32_status::ERROR_ACCESS_DENIED, here), Completion::Events);
+        assert_eq!(completion(notify::w32_status::ERROR_ACCESS_DENIED, gone), Completion::Gone);
+        assert_eq!(completion(notify::w32_status::ERROR_NOTIFY_ENUM_DIR, here), Completion::Rescan);
+        assert_eq!(completion(notify::w32_status::ERROR_NOTIFY_ENUM_DIR, gone), Completion::Rescan);
+        assert_eq!(completion(87, here), Completion::Failed(87), "any other read error reports");
+    }
+
+    /// A rescan flag means events may have been lost: the accounts files are read at once, not filtered out
+    /// the way an unknown-path event is. An `Err` from the watcher is the dead-watcher path.
+    #[test]
+    fn a_rescan_flag_re_reads_the_accounts_files_at_once() {
+        let dir = crate::testing::TestDir::new("usage-watch-rescan").into_inner();
+        let data = dir.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let (changes, deads) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (c, d) = (changes.clone(), deads.clone());
+        let on_change: Change = Arc::new(move || {
+            c.fetch_add(1, Ordering::SeqCst);
+        });
+        let on_dead: Change = Arc::new(move || {
+            d.fetch_add(1, Ordering::SeqCst);
+        });
+        let last = sequence_core::sync::Mutex::new(accounts_stamp(&data));
+        let rescan = notify::Event::new(notify::EventKind::Other)
+            .set_flag(notify::event::Flag::Rescan)
+            .add_path(data.clone());
+        accounts_event(Ok(rescan), &data, &last, &on_change, &on_dead);
+        assert_eq!(changes.load(Ordering::SeqCst), 1, "a rescan reads now, with the stamp unmoved");
+        assert_eq!(deads.load(Ordering::SeqCst), 0);
+        accounts_event(Err(notify::Error::generic("read failed")), &data, &last, &on_change, &on_dead);
+        assert_eq!(deads.load(Ordering::SeqCst), 1, "a read error is the dead-watcher path");
+        // A quiet unrelated event still says nothing.
+        let quiet = notify::Event::new(notify::EventKind::Access(notify::event::AccessKind::Any)).add_path(data.join("other.txt"));
+        accounts_event(Ok(quiet), &data, &last, &on_change, &on_dead);
+        assert_eq!(changes.load(Ordering::SeqCst), 1);
     }
 
     /// Advances `clock` a minute at a time (at most an hour) until `rx` hears something; whether it did.
