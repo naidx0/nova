@@ -1,15 +1,16 @@
 //! The owner moves their chat to another of their own computers (the host they picked): the old host logs the move
 //! of the owner's machine key and retires, the new computer takes up what it saved, and members follow it with their
 //! place in the log, so nothing is lost and nothing is applied twice.
-use crate::common::{key, World, CHAT};
+use crate::common::{key, World, CHAT, T0};
 use seq_peer::history::{HistoryItem, Past};
 use seq_peer::host::RestoreError;
 use seq_peer::id::Identity;
 use seq_peer::member::{Ended, MemberEvent};
-use seq_peer::roster::{Access, Change, Denied, MemberOp};
+use seq_peer::roster::{invite_hash, Access, Change, Denied, MemberOp};
+use seq_peer::team::{TeamChange, TeamError, TeamLog, TeamOp, TeamRole};
 use seq_peer::transport::Route;
 use seq_peer::wire::{Frame, Payload, ReceiptState, SignedEnvelope};
-use seq_peer::{Consent, HostSession, HostState, Policy, Transport};
+use seq_peer::{ChatSpec, Consent, HostSession, HostState, Policy, Transport};
 
 fn texts(evs: &[MemberEvent]) -> Vec<(u64, String, String)> {
     evs.iter()
@@ -587,4 +588,104 @@ fn a_held_move_stays_held_across_a_restart() {
     assert!(w.host.release_move());
     w.settle();
     assert_eq!(w.peers[ana].s.host(), key(9), "told once released");
+}
+
+/// `joiner` enrolls in "acme" as a member with a code the team host `host` made.
+fn enroll(team: &mut TeamLog, host: &Identity, joiner: &Identity, id: &str, now: i64) {
+    let code = format!("code-{id}");
+    let invite = TeamOp::Invite {
+        code_hash: invite_hash(&code),
+        expires_at: now + 3_600_000,
+        role: TeamRole::Member,
+    };
+    let req = TeamLog::request(host, "acme", invite, now);
+    team.append(host, &req, now).unwrap();
+    let consent = Consent::acknowledge(joiner, now);
+    let req = TeamLog::enroll_request(joiner, &consent, "acme", id, id, &code, now).unwrap();
+    team.append(host, &req, now).unwrap();
+}
+
+#[test]
+fn a_team_chat_moves_with_its_owners_place_in_the_team_and_teammates_follow() {
+    let alex = Identity::from_seed(&[1; 32]);
+    let consent = Consent::acknowledge(&alex, T0);
+    let mut team = TeamLog::create(&alex, &consent, "acme", "Acme", "alex", "Alex", T0).unwrap();
+    enroll(&mut team, &alex, &Identity::from_seed(&[2; 32]), "ana", T0);
+    let spec = ChatSpec::new(CHAT, "Editor", "alex", "Alex").in_team(team.team());
+    let host = HostSession::open(alex.clone(), &consent, spec, Policy::default(), T0).unwrap();
+    let mut w = World::with_host(host, 4096);
+    w.host
+        .local_op(
+            MemberOp::Add {
+                member_id: "ana".into(),
+                access: None,
+            },
+            w.now,
+        )
+        .unwrap();
+    let ana = w.connect(2, "ana", "ana", Policy::default());
+    w.peers[ana].s.send_text("before", &[], w.now).unwrap();
+    w.settle();
+    // Alex's place in the team goes to his new computer first: his old one, the team host, appends the move it signed.
+    let new = Identity::from_seed(&[9; 32]);
+    let req = TeamLog::request(&alex, "acme", TeamOp::MoveHost { key: new.key() }, w.now);
+    let (_, changes) = team.append(&alex, &req, w.now).unwrap();
+    assert_eq!(
+        changes,
+        vec![TeamChange::HostMoved {
+            id: "alex".into(),
+            key: new.key()
+        }]
+    );
+    // Then the chat, and the new computer holds the team as it stands now.
+    w.move_host(9);
+    w.host.set_team(team.team().clone()).unwrap();
+    w.peers[ana].s.take_events();
+    w.settle();
+    assert_eq!(w.peers[ana].s.ended(), None, "Ana follows, never ends");
+    assert_eq!(w.peers[ana].s.host(), new.key());
+    let head = w.host.head();
+    w.peers[ana].s.send_text("after", &[], w.now).unwrap();
+    w.settle();
+    let got = texts(&w.peers[ana].s.take_events());
+    assert_eq!(
+        got,
+        vec![(head + 1, "ana".to_string(), "after".to_string())]
+    );
+    // The chain with the move verifies on every machine: the team host is the new computer.
+    let mut replica = TeamLog::from_entries(team.entries()).unwrap();
+    assert_eq!(&replica, &team);
+    assert_eq!(replica.team().owner().unwrap().key, new.key());
+    // From now on the new computer changes the team, the old one does not.
+    let rename = |by: &Identity| {
+        let op = TeamOp::Rename {
+            name: "Acme Inc".into(),
+        };
+        TeamLog::request(by, "acme", op, w.now)
+    };
+    assert_eq!(
+        team.clone().append(&alex, &rename(&new), w.now).err(),
+        Some(TeamError::NotTheHost)
+    );
+    assert_eq!(
+        team.clone().append(&new, &rename(&alex), w.now).err(),
+        Some(TeamError::Denied(Denied::NotATeamMember))
+    );
+    let (entry, _) = team.append(&new, &rename(&new), w.now).unwrap();
+    replica.accept(&entry).unwrap();
+    assert_eq!(replica.team().name, "Acme Inc");
+    // A new teammate joins through the team at the new computer, and so into the chat.
+    enroll(&mut team, &new, &Identity::from_seed(&[6; 32]), "cy", w.now);
+    w.host.set_team(team.team().clone()).unwrap();
+    w.host
+        .local_op(
+            MemberOp::Add {
+                member_id: "cy".into(),
+                access: None,
+            },
+            w.now,
+        )
+        .unwrap();
+    w.connect(6, "cy", "cy", Policy::default());
+    assert_eq!(w.host.roster().person("cy").map(|p| p.key), Some(key(6)));
 }

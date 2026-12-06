@@ -250,8 +250,8 @@ pub enum MemberOp {
         to: String,
     },
     /// The owner's chat moves to another of the owner's own computers: `key` speaks for the owner from now on, and
-    /// the computer that holds it hosts the chat. Owner only; never onto a key someone in the chat has, nor in a team
-    /// chat (its owner's key is the one the team enrolled).
+    /// the computer that holds it hosts the chat. Owner only; never onto a key someone in the chat has. A team chat's
+    /// owner key is the one the team enrolled, so the team names `key` first (`TeamOp::MoveHost`).
     MoveHost {
         key: KeyId,
     },
@@ -935,7 +935,7 @@ impl Roster {
             }
             MemberOp::MoveHost { key } => {
                 permitted(me.role, Action::Transfer)?;
-                if *key == me.key || self.team.is_some() {
+                if *key == me.key {
                     return Err(Denied::BadRequest);
                 }
                 if self.person_by_key(key).is_some() {
