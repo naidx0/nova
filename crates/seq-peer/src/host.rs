@@ -1018,7 +1018,8 @@ impl HostSession {
         let as_signed = &resolved == op;
         let before = self.roster.clone();
         let host = self.key();
-        let (changes, entry) = match self.roster.apply(&key, &resolved, now) {
+        // Logged as the next entry, or not at all (the roster goes back below).
+        let (changes, entry) = match self.roster.apply_at(&key, &resolved, now, self.head + 1) {
             Ok(changes) if matches!(resolved, MemberOp::Invite { .. }) => {
                 // Invites stay on the host: not logged, nothing for members to replay.
                 self.events.push(HostEvent::Roster {
@@ -2050,6 +2051,59 @@ impl HostSession {
 
     pub fn artifact_meta(&self, hash: &str) -> Option<&BlobMeta> {
         self.artifacts.get(hash).map(|(meta, _, _)| meta)
+    }
+
+    /// The files the owner shared in this chat whose bytes this computer keeps, oldest first (what a move ships).
+    pub fn own_files(&self) -> Vec<BlobMeta> {
+        let mut own: Vec<&(BlobMeta, u64, bool)> = (self.artifacts.values())
+            .filter(|(m, _, available)| {
+                *available && m.from == self.person && self.has_blob_bytes(&m.hash)
+            })
+            .collect();
+        own.sort_by_key(|(_, seq, _)| *seq);
+        own.into_iter().map(|(m, _, _)| m.clone()).collect()
+    }
+
+    /// The bytes of one of [`HostSession::own_files`].
+    pub fn file_bytes(&self, hash: &str) -> Option<Vec<u8>> {
+        let (m, _, available) = self.artifacts.get(hash)?;
+        if !*available || m.from != self.person {
+            return None;
+        }
+        if let Some((_, bytes)) = self.blobs.get(hash) {
+            return Some(bytes.to_vec());
+        }
+        let mut bytes = vec![];
+        let _ = self
+            .disk_blobs
+            .as_ref()?
+            .copy_to_writer(hash, &mut bytes)
+            .ok()??;
+        Some(bytes)
+    }
+
+    /// The files this chat serves whose bytes are not on this computer (in a chat moved here, the old one has them).
+    pub fn files_missing(&self) -> Vec<String> {
+        let mut missing: Vec<String> = (self.artifacts.iter())
+            .filter(|(hash, (_, _, available))| *available && !self.has_blob_bytes(hash))
+            .map(|(hash, _)| hash.clone())
+            .collect();
+        missing.sort();
+        missing
+    }
+
+    /// Keep the bytes of one of [`HostSession::files_missing`], as the computer the chat moved from sent them; bytes of
+    /// any other file are refused.
+    pub fn take_file(&mut self, bytes: &[u8]) -> Result<(), BlobError> {
+        let Some((meta, _, true)) = self.artifacts.get(&blob::file_hash(bytes)).cloned() else {
+            return Err(BlobError::WrongBlob);
+        };
+        match &self.disk_blobs {
+            Some(store) => store
+                .put_reader(meta, &mut std::io::Cursor::new(bytes))
+                .map_err(BlobError::Persistence),
+            None => self.blobs.put(meta, bytes.to_vec()),
+        }
     }
 
     /// Ask the uploader for the next chunks of `hash`.
@@ -3658,8 +3712,8 @@ impl HostSession {
         }
         let (before, own_seq, me) = (self.roster.clone(), self.own_seq, self.key());
         let op = MemberOp::MoveHost { key };
-        let changes = self.roster.apply(&me, &op, now)?;
         let host_seq = self.head + 1;
+        let changes = self.roster.apply_at(&me, &op, now, host_seq)?;
         let entry = self.seal(Frame::MemberOp { op }, true, now).and_then(|e| {
             let entry = Box::new(e);
             self.seal(Frame::Log { host_seq, entry }, false, now)
@@ -4305,13 +4359,13 @@ impl HostSession {
                 }
                 if let Frame::ArtifactMeta { meta } = &o.payload.frame {
                     if blob::validate_meta(meta).is_ok() {
+                        // The owner's own file, shared from this computer or, before a move here, from an earlier one.
+                        let owners = o.key == me
+                            || (saved.roster.person(&saved.person))
+                                .is_some_and(|p| p.spoke_with(&o.key, e.seq));
                         artifacts.insert(
                             meta.hash.clone(),
-                            (
-                                meta.clone(),
-                                e.seq,
-                                o.key == me && meta.from == saved.person,
-                            ),
+                            (meta.clone(), e.seq, owners && meta.from == saved.person),
                         );
                     }
                 }
