@@ -134,6 +134,35 @@ fn perf_chat_4000(cx: &mut TestAppContext) {
     bench(4000, cx);
 }
 
+/// A stored thread of 5,000 rows opened as the app opens it: the store's read and the build, then the first frames.
+#[gpui::test]
+fn perf_chat_open_stored_5000(cx: &mut TestAppContext) {
+    let n = 5000;
+    cx.update(|cx| {
+        nova_kit::theme::init(cx);
+        nova_kit::controls::text_area::bind_keys(cx);
+        nova_data::install(nova_data::testing::boot_temp("perf-open-stored"), cx);
+    });
+    let api = cx.update(|cx| nova_data::api(cx).unwrap());
+    let t = api.create_thread("Long".into(), "claude".into(), None, None, None).unwrap();
+    {
+        let s = api.store.lock().unwrap();
+        for i in 0..n {
+            s.add_message(t, if i % 2 == 0 { "user" } else { "agent" }, "text", &format!("Message {i}")).unwrap();
+        }
+    }
+    let key = crate::real::thread_key(t);
+    let started = Instant::now();
+    let (_view, cx): (Entity<ThreadView>, _) = cx.add_window_view(move |_, cx| ThreadView::new(data::source(cx).thread(&key), cx));
+    let built = ms(started);
+    cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+    let mut open: Vec<f64> = (0..3).map(|_| frame(cx)).collect();
+    println!("PERF open_stored rows={n} build_ms={built:.1} open_total_ms={:.1}", ms(started));
+    line("open_stored", n, &mut open, 0);
+    let mut idle: Vec<f64> = (0..20).map(|_| frame(cx)).collect();
+    line("idle_stored", n, &mut idle, 0);
+}
+
 /// Streaming is never choppy (DECISIONS: streaming must be smooth): a reply streams delta by delta
 /// through the live turn's own path. Each delta costs one frame of the same size however long the reply already is:
 /// the cost of a token late in a long reply is within a small factor of one early, in a Pilot chat's bubble, a coding

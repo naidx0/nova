@@ -43,6 +43,7 @@ pub mod remote_folders;
 mod rev1077_tests;
 mod rev1182_tests;
 mod rev1216_tests;
+mod window_tests;
 mod run_track_tests;
 mod turn_track_tests;
 mod view_cache_tests;

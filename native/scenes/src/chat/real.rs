@@ -1508,21 +1508,20 @@ pub(super) fn replies_state(states: &[String], ago: Option<String>) -> String {
     }
 }
 
-fn group_authors(api: &Api, id: i64) -> HashMap<i64, (Mark, Option<SharedString>)> {
-    let said = ui_read(api, |s| s.message_authors(id).unwrap_or_default());
+fn group_authors(api: &Api, id: i64, said: &[(i64, String)]) -> HashMap<i64, (Mark, Option<SharedString>)> {
     if said.is_empty() {
         return HashMap::new();
     }
     let mates = ui_read(api, |s| s.teammates().unwrap_or_default());
     // A handoff's thread speaks with its channel's members.
     let members = chat_of(api, ui_read(api, |s| s.handoff_thread(id).ok().flatten()).map_or(id, |h| h.parent_id));
-    said.into_iter()
+    said.iter()
         .filter_map(|(msg, author)| {
-            if let Some(t) = member_teammate(&author).and_then(|mate| mates.iter().find(|t| t.id == mate)) {
-                return Some((msg, (mark_of(t), None)));
+            if let Some(t) = member_teammate(author).and_then(|mate| mates.iter().find(|t| t.id == mate)) {
+                return Some((*msg, (mark_of(t), None)));
             }
-            let agent = members.iter().find(|m| m.id == author && m.kind == MemberKind::Agent)?.agent.clone()?;
-            Some((msg, (agent_mark(&agent), Some(agent.into()))))
+            let agent = members.iter().find(|m| m.id == *author && m.kind == MemberKind::Agent)?.agent.clone()?;
+            Some((*msg, (agent_mark(&agent), Some(agent.into()))))
         })
         .collect()
 }
@@ -1610,6 +1609,8 @@ pub struct Drawn {
     pub read: usize,
     /// The oldest drawn row's id when older rows wait before it (1057): the cursor of the page before.
     pub older: Option<i64>,
+    /// Author and product rows the read took from the store (A2's test hook).
+    pub side: usize,
 }
 
 /// The rows a thread draws at once (1057): past them the newest page is drawn under [`OLDER`], never cut silently.
@@ -1688,11 +1689,12 @@ pub fn items_range(api: &Api, id: i64, dm: bool, base: Mark, after: Option<Drawn
     if dm {
         let _ = api.thread_mark_seen(id, None);
     }
-    let authors = group_authors(api, id);
+    let said = ui_read(api, |s| s.message_authors(id).unwrap_or_default());
+    let authors = group_authors(api, id, &said);
+    let mut side = said.len();
     // A chat's people other than the viewer speak under their own names.
     let people: HashMap<i64, ChatMember> = {
         let members = chat_of(api, id);
-        let said = ui_read(api, |s| s.message_authors(id).unwrap_or_default());
         said.into_iter()
             .filter_map(|(msg, a)| members.iter().find(|m| m.id == a && m.kind == MemberKind::Person && m.id != "me").map(|m| (msg, m.clone())))
             .collect()
@@ -1717,7 +1719,9 @@ pub fn items_range(api: &Api, id: i64, dm: bool, base: Mark, after: Option<Drawn
     }
     // Products made beside rows still under the pill wait with them.
     let since = if after.is_none() && cursor.is_some() { messages.first().map_or(last, |m| m.created_at - 1) } else { last };
-    let mut products = ui_read(api, |s| s.thread_products(id).unwrap_or_default()).into_iter().filter(move |p| p.created_at > since).peekable();
+    let products = ui_read(api, |s| s.thread_products(id).unwrap_or_default());
+    side += products.len();
+    let mut products = products.into_iter().filter(move |p| p.created_at > since).peekable();
     let read = messages.len();
     // An edit's artifact is stored before its step row, and a sub-thread's report copies its artifacts up: the files this
     // thread and its sub-threads edited are known before the products.
@@ -1930,7 +1934,7 @@ pub fn items_range(api: &Api, id: i64, dm: bool, base: Mark, after: Option<Drawn
         });
     }
     let live = open || items[..body].iter().any(|i| matches!(i, Item::Thinking { .. }) || i.live_session());
-    let drawn = Drawn { last_id, last_at: last, len: items.len(), tail: items.len() - body, live, read, older: cursor };
+    let drawn = Drawn { last_id, last_at: last, len: items.len(), tail: items.len() - body, live, read, older: cursor, side };
     super::leave::settle(api, &mut items);
     Some((items, drawn))
 }
@@ -2118,7 +2122,7 @@ pub fn own_prompts(api: &Api, id: i64) -> Vec<String> {
 /// `thread://tools` brings while the thread is open (Nova MCP slice 2). A Pilot's post among them reads as its line.
 pub fn tool_rows_after(api: &Api, id: i64, items: &mut Vec<Item>, base: Mark, after: i64, upto: i64) {
     let rows = ui_read(api, |s| s.messages(id, after, (upto - after).clamp(1, 500)).unwrap_or_default());
-    let authors = group_authors(api, id);
+    let authors = group_authors(api, id, &ui_read(api, |s| s.message_authors(id).unwrap_or_default()));
     // A card's answer comes after it: the picks for these rows are among the rows after them (1056).
     let picks = ui_read(api, |s| picks_of(&s.messages(id, after, 4000).unwrap_or_default()));
     let mut b = Builder::of_thread(api, id, false, base);

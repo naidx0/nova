@@ -1,0 +1,233 @@
+//! A2: a long chat opens one page of store rows and loads earlier ones as the reader scrolls up.
+#![cfg(test)]
+use gpui::{Entity, TestAppContext, VisualTestContext};
+use nova_data::sequence_core::teammates::Draft;
+
+use super::data::{self, Item};
+use super::view::ThreadView;
+
+/// The agreed first page: the newest 150 store rows.
+const FIRST_PAGE: usize = 150;
+/// The agreed page an earlier load reads: 200 store rows.
+const EARLIER_PAGE: usize = 200;
+
+fn frames(cx: &mut VisualTestContext) {
+    for _ in 0..3 {
+        cx.update(|w, cx| {
+            w.refresh();
+            w.draw(cx).clear(cx);
+        });
+        cx.run_until_parked();
+    }
+}
+
+fn init(cx: &mut TestAppContext, name: &str) -> nova_data::Api {
+    cx.update(|cx| {
+        nova_kit::theme::init(cx);
+        nova_kit::controls::text_area::bind_keys(cx);
+        nova_data::install(nova_data::testing::boot_fakes(name), cx);
+    });
+    cx.update(|cx| nova_data::api(cx).unwrap())
+}
+
+fn rows(api: &nova_data::Api, t: i64, from: usize, to: usize) {
+    let s = api.store.lock().unwrap();
+    for i in from..to {
+        s.add_message(t, if i % 2 == 0 { "user" } else { "agent" }, "text", &format!("row-{i:05}")).unwrap();
+    }
+}
+
+fn open(key: String, cx: &mut TestAppContext) -> (Entity<ThreadView>, &mut VisualTestContext) {
+    let (view, cx) = cx.add_window_view(move |_, cx| ThreadView::new(data::source(cx).thread(&key), cx));
+    frames(cx);
+    (view, cx)
+}
+
+fn drawn(view: &Entity<ThreadView>, cx: &mut VisualTestContext) -> super::real::Drawn {
+    view.read_with(cx, |v, _| v.model.real.as_ref().and_then(|r| r.drawn)).expect("a stored read")
+}
+
+fn pill(items: &[Item]) -> bool {
+    matches!(items.first(), Some(Item::System(s)) if s.as_ref() == super::real::OLDER)
+}
+
+/// The rows drawn, by their "row-" text, oldest first.
+fn drawn_rows(items: &[Item]) -> Vec<String> {
+    items
+        .iter()
+        .filter_map(|it| {
+            let d = format!("{it:?}");
+            d.find("row-").map(|p| d[p..p + 9].to_string())
+        })
+        .collect()
+}
+
+/// A 10,000-row thread opens on one page of store rows, never the whole thread.
+#[gpui::test]
+fn a_10k_row_thread_opens_reading_one_page_of_rows(cx: &mut TestAppContext) {
+    let api = init(cx, "a2-open");
+    let t = api.create_thread("Long".into(), "claude".into(), None, None, None).unwrap();
+    rows(&api, t, 0, 10_000);
+    let (view, cx) = open(crate::real::thread_key(t), cx);
+    let d = drawn(&view, cx);
+    assert!(d.read <= FIRST_PAGE + 1, "the open read {} store rows", d.read);
+    let items = view.read_with(cx, |v, _| v.model.items.clone());
+    assert!(pill(&items), "older rows wait under the pill: {:?}", &items[..2]);
+    assert_eq!(drawn_rows(&items).last().map(String::as_str), Some("row-09999"), "the newest row is drawn");
+}
+
+/// The authors and products a read takes are the drawn page's, not the whole thread's.
+#[gpui::test]
+fn authors_and_products_are_read_for_the_page_only(cx: &mut TestAppContext) {
+    let api = init(cx, "a2-side");
+    let t = api.create_thread("Long".into(), "claude".into(), None, None, None).unwrap();
+    let pause = || std::thread::sleep(std::time::Duration::from_millis(5));
+    let add = |from: usize, to: usize| {
+        let s = api.store.lock().unwrap();
+        for i in from..to {
+            s.add_message_by(t, "agent", "text", &format!("row-{i:05}"), Some("agent:claude")).unwrap();
+        }
+    };
+    add(0, 600);
+    pause();
+    api.store.lock().unwrap().add_artifact(t, "old.md", "Old plan", "old.md", "doc", "markdown", "old").unwrap();
+    pause();
+    add(600, 950);
+    pause();
+    api.store.lock().unwrap().add_artifact(t, "new.md", "New plan", "new.md", "doc", "markdown", "new").unwrap();
+    pause();
+    add(950, 1000);
+    let (items, d) = super::real::items_drawn(&api, t, false, nova_kit::icons::Mark::Shipper, None).unwrap();
+    let got = format!("{items:?}");
+    assert!(got.contains("New plan") && !got.contains("Old plan"), "control: the page's product only: {got}");
+    assert!(d.side <= FIRST_PAGE + 1, "the read took {} author and product rows for {} drawn rows", d.side, d.read);
+}
+
+/// A DM: older talk, one turn whose 200 steps cross the first page's top edge, then newer talk.
+fn crossing_turn(api: &nova_data::Api) -> String {
+    let mate = api.teammate_save(Draft { name: "Scout".into(), agent: "claude".into(), ..Draft::default() }, None, None).unwrap();
+    let dm = api.teammate_dm(mate.id.clone(), None).unwrap()["thread_id"].as_i64().unwrap();
+    rows(api, dm, 0, 200);
+    {
+        let s = api.store.lock().unwrap();
+        s.add_message(dm, "user", "text", "row-turn0 check every file").unwrap();
+        for i in 0..200 {
+            let step = serde_json::json!({ "type": "step", "kind": "read", "label": "Read", "target": format!("step-{i:03}.md"), "status": "done", "id": format!("s{i}") });
+            s.add_message(dm, "agent", "step", &step.to_string()).unwrap();
+        }
+        s.add_message(dm, "agent", "text", "row-turn1 all read").unwrap();
+    }
+    rows(api, dm, 300, 310);
+    format!("dm:{}", mate.id)
+}
+
+/// The earlier page lands over the drawn rows with the turn that crosses the seam folded once, one Day divider, and
+/// the result the same as a full read of the wider range; the load reads its page, not the whole range.
+#[gpui::test]
+fn a_run_across_the_seam_folds_once_with_one_day_divider(cx: &mut TestAppContext) {
+    let api = init(cx, "a2-seam");
+    let key = crossing_turn(&api);
+    let (view, cx) = open(key, cx);
+    let items = view.read_with(cx, |v, _| v.model.items.clone());
+    assert!(pill(&items), "the turn's steps start above the first page: {:?}", &items[..2]);
+    view.update(cx, |v, cx| v.load_earlier(cx));
+    frames(cx);
+    let (items, from, id) = view.read_with(cx, |v, _| (v.model.items.clone(), v.from, v.model.real.as_ref().and_then(|r| r.thread_id)));
+    let d = drawn(&view, cx);
+    assert!(d.read <= EARLIER_PAGE + FIRST_PAGE, "the load read {} store rows", d.read);
+    let days = items.iter().filter(|i| matches!(i, Item::Day(_))).count();
+    assert_eq!(days, 1, "one Day divider: {:?}", items.iter().filter(|i| matches!(i, Item::Day(_))).collect::<Vec<_>>());
+    let holding = |s: &str| items.iter().filter(|i| format!("{i:?}").contains(s)).count();
+    assert_eq!((holding("step-000.md"), holding("step-199.md")), (1, 1), "the turn's steps are drawn once each");
+    let run = items.iter().position(|i| format!("{i:?}").contains("step-000.md"));
+    assert_eq!(run, items.iter().position(|i| format!("{i:?}").contains("step-199.md")), "in one fold");
+    let api = cx.update(|cx| nova_data::api(cx).unwrap());
+    let mut full = super::real::items_range(&api, id.unwrap(), true, view.read_with(cx, |v, _| v.base_mark()), None, from, super::real::PAGE).unwrap().0;
+    super::items::settle_waits(&mut full);
+    assert_eq!(format!("{items:?}"), format!("{full:?}"), "the same as a full read of the range");
+}
+
+/// A hand scroll near the top loads the earlier page by itself, and the row on top keeps its y within 1 px; a
+/// scroll the app makes there loads nothing.
+#[gpui::test]
+fn scrolling_near_the_top_loads_earlier_rows_and_keeps_the_top_row(cx: &mut TestAppContext) {
+    let api = init(cx, "a2-auto");
+    let t = api.create_thread("Long".into(), "claude".into(), None, None, None).unwrap();
+    rows(&api, t, 0, 1000);
+    let (view, cx) = open(crate::real::thread_key(t), cx);
+    let before = view.read_with(cx, |v, _| v.model.items.len());
+    view.update(cx, |v, _| v.list.scroll_to(gpui::ListOffset { item_ix: 3, offset_in_item: gpui::px(0.) }));
+    frames(cx);
+    assert_eq!(view.read_with(cx, |v, _| v.model.items.len()), before, "control: the app's own scroll loads nothing");
+    let (row, y0, at) = view.read_with(cx, |v, _| {
+        let top = v.list.logical_scroll_top().item_ix;
+        let b = v.list.bounds_for_item(top).expect("the top row is drawn");
+        (format!("{:?}", v.model.items[top]), f32::from(b.origin.y), b.center())
+    });
+    let delta = 6.;
+    cx.simulate_event(gpui::ScrollEvent {
+        position: at,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(delta))),
+        modifiers: Default::default(),
+        touch_phase: gpui::TouchPhase::Moved,
+        source: Default::default(),
+    });
+    frames(cx);
+    let items = view.read_with(cx, |v, _| v.model.items.clone());
+    assert!(items.len() > before, "the earlier page landed: {} -> {}", before, items.len());
+    assert!(drawn_rows(&items).first().is_some_and(|r| r.as_str() < "row-00850"), "{:?}", drawn_rows(&items).first());
+    let g = items.iter().position(|i| format!("{i:?}") == row).expect("the top row is still drawn");
+    let y1 = view.read_with(cx, |v, _| v.list.bounds_for_item(g)).map(|b| f32::from(b.origin.y));
+    assert!(y1.is_some_and(|y| (y - (y0 + delta)).abs() <= 1.), "the top row stays where the scroll left it: {} -> {y1:?}", y0 + delta);
+}
+
+/// A view widened by earlier loads trims back to the newest page once it rests on the tail; one up the thread keeps
+/// its rows.
+#[gpui::test]
+fn a_view_resting_on_the_tail_trims_to_the_newest_page(cx: &mut TestAppContext) {
+    let api = init(cx, "a2-trim");
+    let t = api.create_thread("Long".into(), "claude".into(), None, None, None).unwrap();
+    rows(&api, t, 0, 1000);
+    let (view, cx) = open(crate::real::thread_key(t), cx);
+    for _ in 0..2 {
+        view.update(cx, |v, cx| v.load_earlier(cx));
+        frames(cx);
+    }
+    let wide = view.read_with(cx, |v, _| drawn_rows(&v.model.items).len());
+    assert!(wide > FIRST_PAGE + EARLIER_PAGE, "control: two loads widened the view: {wide}");
+    // Up the thread: nothing is trimmed under the reader.
+    view.update(cx, |v, _| v.list.scroll_to(gpui::ListOffset { item_ix: 3, offset_in_item: gpui::px(0.) }));
+    frames(cx);
+    cx.executor().advance_clock(std::time::Duration::from_secs(31));
+    frames(cx);
+    assert_eq!(view.read_with(cx, |v, _| drawn_rows(&v.model.items).len()), wide, "a reader up the thread keeps the rows");
+    // Back on the tail and resting.
+    view.update(cx, |v, _| v.list.scroll_to_end());
+    frames(cx);
+    cx.executor().advance_clock(std::time::Duration::from_secs(31));
+    frames(cx);
+    let items = view.read_with(cx, |v, _| v.model.items.clone());
+    let kept = drawn_rows(&items);
+    assert!(kept.len() <= FIRST_PAGE, "trimmed to the newest page: {} rows", kept.len());
+    assert!(pill(&items) && kept.last().map(String::as_str) == Some("row-00999"), "the pill and the newest row: {:?}", &items[..2]);
+}
+
+/// A widened view the chat store lets go (more than its kept views) trims to the newest page.
+#[gpui::test]
+fn a_view_let_go_trims_to_the_newest_page(cx: &mut TestAppContext) {
+    let api = init(cx, "a2-let-go");
+    let t = api.create_thread("Long".into(), "claude".into(), None, None, None).unwrap();
+    rows(&api, t, 0, 1000);
+    let key = crate::real::thread_key(t);
+    let view = cx.update(|cx| super::thread(&key, cx));
+    cx.run_until_parked();
+    view.update(cx, |v, cx| v.load_earlier(cx));
+    let wide = view.read_with(cx, |v, _| drawn_rows(&v.model.items).len());
+    assert!(wide > FIRST_PAGE, "control: the load widened the view: {wide}");
+    for i in 0..super::KEPT_VIEWS {
+        let other = api.create_thread(format!("Other {i}"), "claude".into(), None, None, None).unwrap();
+        cx.update(|cx| super::thread(&crate::real::thread_key(other), cx));
+        cx.run_until_parked();
+    }
+    assert!(view.read_with(cx, |v, _| drawn_rows(&v.model.items).len()) <= FIRST_PAGE, "the view let go keeps one page");
+}
