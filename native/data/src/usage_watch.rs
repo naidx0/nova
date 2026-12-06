@@ -684,6 +684,36 @@ mod tests {
         assert_ne!(accounts_stamp(&dir), before, "new content at the same length and mtime");
     }
 
+    /// Review of #292: an active Antigravity session writes its WAL many times a second, and each write read every store
+    /// again. Store events in one short window are one read.
+    #[test]
+    fn a_burst_of_store_writes_is_read_once() {
+        let dir = crate::testing::TestDir::new("usage-watch-ag-burst").into_inner();
+        let clock = FakeClock::new();
+        let reads = Arc::new(AtomicUsize::new(0));
+        let (sig_tx, sig_rx) = mpsc::channel();
+        let (r, d, c, store_tx) = (reads.clone(), dir.clone(), clock.clone(), sig_tx.clone());
+        let t = std::thread::spawn(move || {
+            let read = |_: &str| {
+                r.fetch_add(1, Ordering::SeqCst);
+                0
+            };
+            supervise_antigravity(&d, &d, &[], || vec!["ag-1".into()], read, store_tx, sig_rx, c.as_ref(), |_| {});
+        });
+        wait_for(&reads, 1);
+        for _ in 0..5 {
+            sig_tx.send(AgSignal::StoreChanged).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(reads.load(Ordering::SeqCst), 1, "no read while the burst goes on");
+        clock.advance(Duration::from_secs(1));
+        wait_for(&reads, 2);
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(reads.load(Ordering::SeqCst), 2, "the burst is one read");
+        sig_tx.send(AgSignal::Stop).unwrap();
+        t.join().unwrap();
+    }
+
     /// Advances `clock` a minute at a time (at most an hour) until `rx` hears something; whether it did.
     fn heard_within_an_hour(clock: &FakeClock, rx: &mpsc::Receiver<()>) -> bool {
         (0..60).any(|_| {
