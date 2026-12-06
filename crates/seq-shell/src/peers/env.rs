@@ -1431,6 +1431,14 @@ fn note(
             #[cfg(test)]
             let served = served && !(host.old && host.shells.contains_key(&(from, id)));
             if served && cursor.run.is_empty() {
+                // Its ask came, so its link is up, whatever this end last heard: a feed held as away goes on.
+                if let Some(f) = host.shells.get_mut(&(from, id)).filter(|f| f.is_away()) {
+                    f.rewind();
+                    host.dirty.store(true, SeqCst);
+                }
+                if let Some(f) = host.threads.get_mut(&(from, id)).filter(|f| f.is_away()) {
+                    f.rewind();
+                }
                 let _ = ep.push(t, from, id, json!({}));
                 return false;
             }
@@ -1470,6 +1478,10 @@ fn note(
                 return false;
             };
             let (run, shown) = o.view.accept(item);
+            // An empty item (the answer to its ask, or a quiet feed's) moves nothing the window reads.
+            if run.is_empty() {
+                return false;
+            }
             match shown {
                 Shown::Events(e) => tell(o, &run, e, at),
                 Shown::Reset(e) => {
