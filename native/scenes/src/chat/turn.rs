@@ -97,6 +97,21 @@ pub(super) struct EndRows {
     /// The rows above `from` whose steps still go: `done` finishes them, so their measured heights are stale.
     going: Vec<usize>,
     fix: Option<EndFix>,
+    /// The reader's row as the turn's end leaves it (a split reply merged): the rows read again from the store find it
+    /// by its words ([`same_row`]).
+    key: Option<Item>,
+}
+
+/// Whether `a` and `b` are one row read twice: a message's speaker's words (a stored row has an id a live one lacks),
+/// else the whole row.
+fn same_row(a: &Item, b: &Item) -> bool {
+    let words = |body: &[super::data::Span]| -> String {
+        body.iter().map(|s| match s { super::data::Span::Text(t) => t.to_string(), super::data::Span::Mention { name, .. } => format!("@{name}") }).collect()
+    };
+    match (a, b) {
+        (Item::Message { body: x, .. }, Item::Message { body: y, .. }) => words(x).trim() == words(y).trim(),
+        _ => a == b,
+    }
 }
 
 /// A reader in a split reply's later row. Their line sits in the merged reply where the reply laid out up to the end of
@@ -105,8 +120,8 @@ pub(super) struct EndRows {
 pub(crate) struct EndFix {
     /// Where the list waits until then: the merged reply, at the reader's offset in their row.
     at: gpui::ListOffset,
-    /// The reply's rows up to the reader's, merged.
-    upto: Item,
+    /// The reply's words up to the end of the reader's row, laid out in the merged reply's own row.
+    upto: Vec<super::data::Span>,
     /// The reader's row, as it was drawn.
     row: (Item, super::items::ItemUi),
 }
@@ -1207,7 +1222,11 @@ impl ThreadView {
                 _ => None,
             };
             this.update(cx, |v, cx| {
+                // Where the reader is, read before the stored rows take the live ones' place.
+                let at = v.end_rows();
+                let mut same = None;
                 if let Some((api, base, (drawn, (mut items, mut now)))) = stored {
+                    let mut kept = 0;
                     let dm = v.model.kind.direct();
                     // A /btw asked live keeps its row (its question and side thread) over the stored answer's.
                     let asking: Vec<Item> = v.model.items.iter().filter(|i| matches!(i, Item::Aside { .. })).cloned().collect();
@@ -1216,6 +1235,7 @@ impl ThreadView {
                         // The list still holds what the cursor drew: nothing redrew it or took a kept item out while the
                         // rows were read (1198). Else the whole thread is read again.
                         if v.model.real.as_ref().and_then(|r| r.drawn) == Some(d) && v.model.items.len() >= d.kept() {
+                            kept = d.kept();
                             let mut all = std::mem::take(&mut v.model.items);
                             now = super::real::append_drawn(&mut all, d, (items, now));
                             items = all;
@@ -1230,13 +1250,14 @@ impl ThreadView {
                         let mut b = Builder::new(dm, first);
                         b.event(&mut items, &serde_json::json!({ "type": "error", "message": e }), nova_data::now_ms());
                     }
-                    v.set_items(items);
+                    // The rows the cursor kept are the list's own: the list hears only the rows after them change.
+                    same = Some(v.swap_items(items).max(kept));
                     // What was drawn holds while nothing was added after it.
                     if let Some(r) = v.model.real.as_mut().filter(|_| plain) {
                         r.drawn = Some(now);
                     }
                 }
-                v.end_turn(cx);
+                v.end_turn_read(at, same, cx);
             })
             .ok();
         });
@@ -1544,16 +1565,16 @@ impl ThreadView {
     pub(super) fn end_rows(&self) -> EndRows {
         let items = &self.model.items;
         let from = end_from(items);
-        let (place, fix) = self.end_place();
-        EndRows { from, place, going: (0..from).filter(|&i| super::items::working(&items[i])).collect(), fix }
+        let (place, fix, key) = self.end_place();
+        EndRows { from, place, going: (0..from).filter(|&i| super::items::working(&items[i])).collect(), fix, key }
     }
 
     /// Where the reader's top line is once the turn's end drops its thinking rows and folds a split reply's later rows
     /// into its first: the same line of the same row, its index moved up past the rows that go. A reader in a later
     /// row is left at their offset in the merged reply until the next draw measures their line ([`EndFix`]).
-    fn end_place(&self) -> (Option<gpui::ListOffset>, Option<EndFix>) {
+    fn end_place(&self) -> (Option<gpui::ListOffset>, Option<EndFix>, Option<Item>) {
         if self.follows_tail() {
-            return (None, None);
+            return (None, None, None);
         }
         let items = &self.model.items;
         let top = self.list.logical_scroll_top();
@@ -1566,29 +1587,45 @@ impl ThreadView {
                     let mut upto: Vec<Item> = items[head..=ix].iter().filter(|i| matches!(i, Item::Message { .. })).cloned().collect();
                     super::real::merge_tails(&mut upto);
                     let ui = self.item_ui_with(ix, self.docked_question(), super::items::one_voice(items));
-                    fix = upto.pop().map(|upto| (upto, (items[ix].clone(), ui)));
+                    fix = upto.pop().and_then(|i| match i { Item::Message { body, .. } => Some(body), _ => None }).map(|upto| (upto, (items[ix].clone(), ui)));
                     ix = head;
                 }
             }
             _ => {}
         }
+        // The row the reader is on once the turn ends: past a thinking row, a reply with its split rows merged in.
+        let k = (ix..items.len()).find(|&k| !matches!(items[k], Item::Thinking { .. }));
+        let key = k.map(|k| {
+            let mut row: Vec<Item> = std::iter::once(items[k].clone()).chain(items[k + 1..].iter().take_while(|i| super::real::split_tail(i)).cloned()).collect();
+            super::real::merge_tails(&mut row);
+            row.swap_remove(0)
+        });
         let at = gpui::ListOffset { item_ix: ix - items[..ix].iter().filter(|i| gone(i)).count(), offset_in_item: offset };
-        (Some(at), fix.map(|(upto, row)| EndFix { at, upto, row }))
+        (Some(at), fix.map(|(upto, row)| EndFix { at, upto, row }), key)
     }
 
     /// The list hears a turn's end once: the rows from `from` on are replaced and the row before is measured again (its
     /// look can hang on the one after it), as are the rows `done` finished. The rows above keep their measured heights,
     /// and the reader keeps their place ([`Self::end_place`]), where a reset would forget every height and the replaced
     /// rows would take a reader in them to the range's top. A reader on the tail stays on it. `fresh` is the thread read
-    /// again (the setup thread): its rows from the first that changed are not the ones a reader there was in, so that
-    /// reader goes to the end.
+    /// again ([`Self::relist_from`]). The tests' way in; the app reads the rows itself (`end_turn_read`).
+    #[cfg(test)]
     pub(super) fn relist(&mut self, rows: EndRows, fresh: Option<Vec<Item>>) {
-        let EndRows { mut from, mut place, going, mut fix } = rows;
-        if let Some(items) = fresh {
-            let same = self.swap_items(items);
+        let same = fresh.map(|items| self.swap_items(items));
+        self.relist_from(rows, same)
+    }
+
+    /// [`Self::relist`] once the rows were read again from the store, their first `same` the rows the list holds. A
+    /// reader at or past them stays on their row found again among the new rows (by its words, [`same_row`]); one whose
+    /// row is gone (a step folded into the reply) goes to the end.
+    fn relist_from(&mut self, rows: EndRows, same: Option<usize>) {
+        let EndRows { mut from, mut place, going, mut fix, key } = rows;
+        if let Some(same) = same {
             from = from.min(same);
-            if place.is_some_and(|p| p.item_ix >= same) {
-                (place, fix) = (None, None);
+            if let Some(p) = place.filter(|p| p.item_ix >= same) {
+                let found = key.and_then(|key| self.model.items.iter().skip(same).position(|i| same_row(&key, i))).map(|j| same + j);
+                place = found.map(|j| gpui::ListOffset { item_ix: j, ..p });
+                fix = fix.filter(|_| found.is_some()).map(|f| EndFix { at: gpui::ListOffset { item_ix: found.unwrap_or_default(), ..f.at }, ..f });
             }
         }
         let (now, old) = (self.model.items.len(), self.list.item_count());
@@ -1619,8 +1656,13 @@ impl ThreadView {
     pub(super) fn end_probe(&self, cx: &mut Context<Self>) -> Option<impl gpui::IntoElement> {
         use gpui::Styled;
         let fix = self.end_fix.as_ref()?;
+        // The merged reply as it is now, cut to the words up to the end of the reader's row (no "From your brain" card).
+        let mut upto = self.model.items.get(fix.at.item_ix).filter(|i| matches!(i, Item::Message { .. }))?.clone();
+        if let Item::Message { body, brain, .. } = &mut upto {
+            (*body, *brain) = (fix.upto.clone(), None);
+        }
         let ui = self.item_ui_with(fix.at.item_ix, self.docked_question(), super::items::one_voice(&self.model.items));
-        let (at, upto, (row, row_ui)) = (fix.at, fix.upto.clone(), fix.row.clone());
+        let (at, (row, row_ui)) = (fix.at, fix.row.clone());
         let (view, list) = (cx.entity(), self.list.clone());
         let probe = gpui::canvas(
             move |bounds, window, cx| {
@@ -1647,13 +1689,22 @@ impl ThreadView {
     /// The turn ended: the thinking row goes, running steps stop, and the next queued message is sent.
     pub(crate) fn end_turn(&mut self, cx: &mut Context<Self>) {
         let at = self.end_rows();
+        self.end_turn_read(at, None, cx)
+    }
+
+    /// [`Self::end_turn`] with `at` read before the turn's rows changed: `same` when the rows were already read again
+    /// from the store (a group turn's end), their first `same` the rows the list holds.
+    fn end_turn_read(&mut self, at: EndRows, same: Option<usize>, cx: &mut Context<Self>) {
         if self.turn_move(TurnGo::End(TurnRest::Done), cx).is_err() {
+            if same.is_some() {
+                self.relist_from(at, same);
+            }
             return;
         }
         // The streamed reply's rows are one message again (copy, quote and reactions take all of it).
         super::real::merge_tails(&mut self.model.items);
         self.adopt_folder(cx);
-        let (Some(api), Some(id)) = (Self::api(cx), self.real_thread()) else { return self.relist(at, None) };
+        let (Some(api), Some(id)) = (Self::api(cx), self.real_thread()) else { return self.relist_from(at, same) };
         if let Some((_, prompt, made)) = self.name_after.take().filter(|n| n.0 == id) {
             self.name_thread(api.clone(), id, prompt, last_reply(&self.model.items), made, cx);
         }
@@ -1665,7 +1716,11 @@ impl ThreadView {
             let (dm, base) = (self.model.kind.direct(), self.base_mark());
             super::real::items_range(&api, id, dm, base, None, self.from, super::real::PAGE).map(|x| x.0).unwrap_or_default()
         });
-        self.relist(at, fresh);
+        let same = match fresh {
+            Some(items) => Some(same.unwrap_or(usize::MAX).min(self.swap_items(items))),
+            None => same,
+        };
+        self.relist_from(at, same);
         self.reload_goal(cx);
         // The store settles the thread just after the last event: take the next queued message once it is idle.
         cx.spawn(async move |this, cx| {
