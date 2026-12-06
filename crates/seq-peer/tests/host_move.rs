@@ -332,7 +332,7 @@ fn a_held_move_taken_back_runs_on_where_it_was_and_the_new_copy_reaches_nobody()
     assert_eq!(w.peers[ana].s.ended(), None);
     assert_eq!(w.peers[ana].s.receipt(seq), Some(&ReceiptState::Stored));
     let got = texts(&w.peers[ana].s.take_events());
-    let want = vec![
+    let want = [
         (head + 1, "ana".to_string(), "while it moves".to_string()),
         (head + 2, "alex".to_string(), "after".to_string()),
     ];
