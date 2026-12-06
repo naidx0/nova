@@ -6864,17 +6864,25 @@ impl Harness for AppHarness {
             .await
             .unwrap_or(false)
         };
+        // A read only run (a read only Pilot's, a plan turn's or a run outside a coding thread's) is told so, and
+        // keeps no browser, screen or tool asks: a click or keystroke asks nothing and is a real mutation.
+        let read_only = self.0.hub.run_read_only(&caller.run_id)
+            || self.0.hub.run_codes_elsewhere(&caller.run_id);
         // A tool the person has not switched on can still be asked for, and a yes turns it on
         // for this run (`request_tools`), so the list stays lean until an agent needs one.
-        let (browser, computer, ask_tools) = tool_caps(
-            switches,
-            (
-                self.0.hub.run_tool_on(&caller.run_id, "browser"),
-                self.0.hub.run_tool_on(&caller.run_id, "computer"),
-            ),
-            crate::browser::chrome::ChromeDriver::available(),
-            self.0.computer.get().is_some(),
-        );
+        let (browser, computer, ask_tools) = if read_only {
+            (false, false, false)
+        } else {
+            tool_caps(
+                switches,
+                (
+                    self.0.hub.run_tool_on(&caller.run_id, "browser"),
+                    self.0.hub.run_tool_on(&caller.run_id, "computer"),
+                ),
+                crate::browser::chrome::ChromeDriver::available(),
+                self.0.computer.get().is_some(),
+            )
+        };
         // A teammate's direct message reads the workspace and nothing else (UI wave 2 slice 10).
         let dm = mapped_run_thread(&self.0.runs, &caller.run_id)
             .ok()
@@ -6901,7 +6909,7 @@ impl Harness for AppHarness {
             team,
             brain,
             corpus,
-            read_only: false,
+            read_only,
         }
     }
 

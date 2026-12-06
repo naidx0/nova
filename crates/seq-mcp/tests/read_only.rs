@@ -6,6 +6,7 @@
 use rmcp::model::CallToolRequestParams;
 use rmcp::{ClientHandler, ServiceExt};
 use seq_mcp::*;
+use sequence_core::sync::Mutex;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -21,7 +22,7 @@ impl ClientHandler for C {
 /// that reached the harness.
 struct Hit {
     caps: Caps,
-    seen: std::sync::Mutex<Vec<String>>,
+    seen: Mutex<Vec<String>>,
 }
 impl Hit {
     fn note(&self, what: String) {

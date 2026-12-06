@@ -262,11 +262,74 @@ pub fn is_read_ask(tool: &str) -> bool {
         .any(|r| r.eq_ignore_ascii_case(tool.trim()))
 }
 
-/// Whether a read only run may make this ask: a read, a call of the harness's own server, which keeps its own writes
-/// from such a run, or a connector call the app stamped as a read.
+/// The `seq` tools whose every call writes (`Caps::read_only` drops them from the listing and refuses the call);
+/// `browser_*` is refused the same way by its prefix. The tools that also read stay listed and refuse their write
+/// `action`s in [`seq_call_read`].
+pub const SEQ_ONLY_WRITES: &[&str] = &[
+    "bot_create",
+    "computer",
+    "handoff",
+    "memory_write",
+    "request_tools",
+    "thread_archive",
+];
+
+/// Whether a `seq` call is one a read only run may make: every read, the run's own output (`show`, `artifact`,
+/// `workspace`, `chats`, `query_user_brain`, `corpus`, `repo`) and delegation to a child that inherits read only
+/// (`delegate`, `await`, `thread_message`). Anything else — a shared memory write, a worktree write, a board write,
+/// a handoff, the browser or screen, a name nothing serves — is refused. `input` decides the tools that both read
+/// and write, and an action the match does not name is refused, so a tool that grows a write stays refused. The
+/// hub's `mcp__seq__` carve-out and the server's own `call_tool` share this one boundary.
+pub fn seq_call_read(tool: &str, input: &Value) -> bool {
+    let name = tool.strip_prefix("mcp__seq__").unwrap_or(tool);
+    if name.starts_with("browser_") || SEQ_ONLY_WRITES.contains(&name) {
+        return false;
+    }
+    let action = || {
+        input
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+    };
+    match name {
+        "memory" => action().eq_ignore_ascii_case("search"),
+        "teammate_memory" => action().eq_ignore_ascii_case("list"),
+        "team" => ["who", "board"].contains(&action()),
+        "thread" => ["list", "read", "message"].contains(&action()),
+        "worktree" => action() == "diff",
+        // The thread server's reads, which the merged server also serves under `mcp__seq__`.
+        other => [
+            "approve",
+            "artifact",
+            "await",
+            "chats",
+            "corpus",
+            "delegate",
+            "inbox",
+            "memory_query",
+            "memory_read",
+            "query_user_brain",
+            "repo",
+            "run_read",
+            "run_search",
+            "settings_read",
+            "show",
+            "thread_message",
+            "thread_read",
+            "threads",
+            "whereami",
+            "workspace",
+        ]
+        .contains(&other),
+    }
+}
+
+/// Whether a read only run may make this ask: a read, a `seq` call its read-only scope serves
+/// ([`seq_call_read`]; the server refuses the rest in code too, listed or not), or a connector call the app
+/// stamped as a read.
 fn read_only_allows(tool: &str, input: &Value) -> bool {
     is_read_ask(tool)
-        || tool.starts_with("mcp__seq__")
+        || (tool.starts_with("mcp__seq__") && seq_call_read(tool, input))
         || (tool == crate::connectors::APPROVAL_TOOL && input["scope"] == "read")
 }
 
@@ -1962,6 +2025,9 @@ mod tests {
             "Skill",
             REQUEST_TOOLS,
             crate::connectors::APPROVAL_TOOL,
+            // An unknown seq name fails closed: the carve-out names the reads (`seq_call_read`), it is no longer
+            // a prefix trust (this used to sit in `reads` under it).
+            "mcp__seq__memory_notes",
         ]
         .into_iter()
         .map(|t| (t, json!({})))
@@ -1978,7 +2044,7 @@ mod tests {
             "LS",
             "WebFetch",
             "WebSearch",
-            "mcp__seq__memory_notes",
+            "mcp__seq__inbox",
         ]
         .into_iter()
         .map(|t| (t, json!({})))

@@ -450,6 +450,14 @@ pub fn lists(tool: &str, depth: u32, max_depth: u32, caps: Caps) -> bool {
                 || (tool == "teammate_memory" && caps.teammate)
                 || (matches!(tool, "delegate" | "await") && depth < max_depth));
     }
+    // A read only run lists no tool whose calls are all writes; the tools that also read stay listed and refuse
+    // their write actions at the call (`seq_call_read`, asked again there).
+    if caps.read_only
+        && (tool.starts_with("browser_")
+            || sequence_core::approval::SEQ_ONLY_WRITES.contains(&tool))
+    {
+        return false;
+    }
     match tool {
         "delegate" | "await" | "thread" | "handoff" | "inbox" => depth < max_depth,
         "worktree" => caps.worktree && depth < max_depth,
@@ -2630,6 +2638,20 @@ impl ServerHandler for HarnessServer {
         {
             return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
                 "This direct message only reads the workspace or starts work with delegate: {} is not available here.",
+                request.name
+            ))])
+            .into());
+        }
+        // A read only run is refused its writes in code, listed or not (`Caps::read_only`; asked at every call like
+        // the other caps): reads, its own output and delegation are all it keeps.
+        if self.harness.caps(&self.caller).await.read_only
+            && !sequence_core::approval::seq_call_read(
+                &request.name,
+                &Value::Object(request.arguments.clone().unwrap_or_default()),
+            )
+        {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                "This run only reads, so {} did not run.",
                 request.name
             ))])
             .into());
