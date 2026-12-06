@@ -59,6 +59,11 @@ pub enum MemberEvent {
     Welcome {
         epoch: u64,
     },
+    /// The owner moved the chat to another of their computers (`MemberOp::MoveHost`): this machine talks to `host`
+    /// now, from where it was in the log.
+    HostFollowed {
+        host: KeyId,
+    },
     Receipt {
         of: u64,
         state: ReceiptState,
@@ -1859,6 +1864,7 @@ impl MemberSession {
             }
             self.upto = log_from - 1;
         }
+        let was = self.owner_id();
         // The welcome's roster is as of entry `roster_at`; a copy that already applied later entries is newer.
         if self.roster.is_none() || roster_at >= self.upto {
             self.upto = self.upto.max(roster_at);
@@ -1878,11 +1884,16 @@ impl MemberSession {
         if !self.resync {
             self.hello_at = None;
         }
-        self.check_membership(now);
+        self.check_membership(was, now);
     }
 
-    /// After any roster change: am I in, out, or pointed at a new host?
-    fn check_membership(&mut self, now: i64) {
+    fn owner_id(&self) -> Option<String> {
+        self.roster.as_ref()?.owner().map(|o| o.id.clone())
+    }
+
+    /// After any roster change from a roster whose owner was `was`: am I in, out, or pointed at a new host? The same
+    /// owner on another key moved the chat to that computer: follow it. Another owner's key ends the chat here.
+    fn check_membership(&mut self, was: Option<String>, now: i64) {
         let Some(r) = self.roster.as_ref() else {
             return;
         };
@@ -1903,7 +1914,7 @@ impl MemberSession {
             .person_by_key(&self.id.key())
             .map(|p| (p.id.clone(), p.access.history));
         let deleted = r.deleted;
-        let owner = r.owner().map(|o| o.key);
+        let owner = r.owner().map(|o| (o.key, Some(&o.id) == was.as_ref()));
         match me {
             Some((id, history)) => {
                 self.person = id;
@@ -1920,11 +1931,23 @@ impl MemberSession {
             None if self.joined => self.end(Ended::Removed),
             None => return,
         }
-        if deleted {
-            self.end(Ended::Deleted);
-        } else if let Some(o) = owner.filter(|o| *o != self.host) {
-            self.end(Ended::HostMoved { host: o });
+        match owner {
+            _ if deleted => self.end(Ended::Deleted),
+            Some((o, true)) if o != self.host => self.follow(o, now),
+            Some((o, false)) if o != self.host => self.end(Ended::HostMoved { host: o }),
+            _ => {}
         }
+    }
+
+    /// Talk to `host` from now on, from this machine's place in the log: what the old host did not take goes there.
+    fn follow(&mut self, host: KeyId, now: i64) {
+        if self.ended.is_some() {
+            return;
+        }
+        self.host = host;
+        self.early.clear();
+        self.events.push(MemberEvent::HostFollowed { host });
+        self.hello(now);
     }
 
     /// Ask for the next page of history before the floor (once at a time; again after a lost answer).
@@ -2172,12 +2195,14 @@ impl MemberSession {
                 }
             }
             ReceiptState::Refused {
-                refusal: Refusal::HostMoved { host },
+                refusal: Refusal::HostMoved { .. },
             } => {
-                let host = *host;
-                self.receipts.insert(r.of, r.state.clone());
-                self.outbox.retain(|p| p.seq != r.of);
-                self.end(Ended::HostMoved { host });
+                // The host retired before this machine had the entry saying where to: it still welcomes members and
+                // sends its log, which says whether the chat moved to the owner's other computer (followed, and the
+                // frame goes there) or to another person (the chat ends here).
+                if self.hello_at.is_none() {
+                    self.hello(now);
+                }
             }
             state => {
                 self.receipts.insert(r.of, state.clone());
@@ -2437,11 +2462,12 @@ impl MemberSession {
             }
             Frame::MemberOp { op } => {
                 let mut r = roster.clone();
+                let was = roster.owner().map(|o| o.id.clone());
                 match r.apply(&o.key, &op, now) {
                     Ok(changes) => {
                         self.roster = Some(r);
                         self.events.push(MemberEvent::Roster { changes });
-                        self.check_membership(now);
+                        self.check_membership(was, now);
                     }
                     Err(d) => {
                         // This copy and the host's disagree: ask for a fresh roster.

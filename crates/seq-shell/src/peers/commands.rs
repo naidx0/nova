@@ -236,11 +236,14 @@ pub fn spawn_pump(live: Arc<crate::live::Live>, peers: Peers) {
         }
     }
     let mut seen = std::collections::HashMap::new();
+    let mut mover = super::host_move::Mover::default();
     std::thread::Builder::new()
         .name("peer-pump".into())
         .spawn(move || loop {
             let (wake, observed) = peers.pump_wake();
             let now = now_ms();
+            // The chats this computer hosts go to the person's host when it is another computer.
+            mover.tick(&peers, now);
             let Ok((events, runs, git, answers, deadline, links)) = peers.with_pump(|m| {
                 m.pump(now)?;
                 Ok((

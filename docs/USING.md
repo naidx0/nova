@@ -123,7 +123,10 @@ for the code, and the computer or friend that uses it waits for your yes on the 
 groups the host shows. If the host is off or out of reach, your other computers say to make new links on it. A new
 workspace share is made on the host only, since a workspace stays on the computer it is on. Pick a host that stays on:
 it keeps itself awake while it is needed and turns on **Start at login**, which goes off again when it stops being the
-host unless you set it yourself. Turn the switch on for another computer to move the host.
+host unless you set it yourself. Turn the switch on for another computer to move the host. Group chats with friends
+that another of your computers hosts move to the new host too, and the friends in them follow on their own (one on an
+older version is asked to reopen the chat). Chats between your own computers, and chats in a team, stay where they
+are.
 
 Signing in to the same GitHub account (**Settings > Profile > GitHub**) links your computers too, with nothing to type.
 Each of your other computers then says once that the new one joined, with **Remove**. A computer you removed does not

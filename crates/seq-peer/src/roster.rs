@@ -4,7 +4,8 @@
 //! request in order and logs it. Members replay the same log against their copy, so every copy converges.
 //!
 //! Rules (the matrix is [`permitted`], tested cell by cell in `tests/roles_matrix.rs`):
-//! - the owner cannot be removed, demoted, or leave; ownership moves only by [`MemberOp::Transfer`];
+//! - the owner cannot be removed, demoted, or leave; ownership moves only by [`MemberOp::Transfer`], and the owner's
+//!   chat moves to another of their own computers only by [`MemberOp::MoveHost`];
 //! - the owner and admins remove members and admins (an admin may remove another
 //!   admin; before, only the owner could);
 //! - anyone removes (leaves) themselves, and anyone removes an agent they pay for;
@@ -229,6 +230,12 @@ pub enum MemberOp {
     Transfer {
         to: String,
     },
+    /// The owner's chat moves to another of the owner's own computers: `key` speaks for the owner from now on, and
+    /// the computer that holds it hosts the chat. Owner only; never onto a key someone in the chat has, nor in a team
+    /// chat (its owner's key is the one the team enrolled).
+    MoveHost {
+        key: KeyId,
+    },
     Rename {
         title: String,
     },
@@ -304,6 +311,11 @@ pub enum Change {
     OwnerTransferred {
         from: String,
         to: String,
+    },
+    /// The owner `id`'s chat moved to their computer `key` ([`MemberOp::MoveHost`]).
+    HostMoved {
+        id: String,
+        key: KeyId,
     },
     Renamed {
         title: String,
@@ -860,6 +872,28 @@ impl Roster {
                 vec![Change::OwnerTransferred {
                     from: me.id,
                     to: to.clone(),
+                }]
+            }
+            MemberOp::MoveHost { key } => {
+                permitted(me.role, Action::Transfer)?;
+                if *key == me.key || self.team.is_some() {
+                    return Err(Denied::BadRequest);
+                }
+                if self.person_by_key(key).is_some() {
+                    return Err(Denied::AlreadyMember);
+                }
+                if !self.removed.contains(key)
+                    && self.people.len() + self.removed.len() >= MAX_KEYS_EVER
+                {
+                    return Err(Denied::TooManyKeys);
+                }
+                // The old key speaks for nobody here any more: like a removed one, its marks are kept everywhere.
+                self.removed.retain(|k| k != key);
+                self.removed.push(me.key);
+                self.person_mut(&me.id).key = *key;
+                vec![Change::HostMoved {
+                    id: me.id,
+                    key: *key,
                 }]
             }
             MemberOp::Rename { title } => {

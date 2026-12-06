@@ -300,6 +300,10 @@ impl Serve for Answering<'_> {
         if let Some(done) = super::host::answer(self.peers, method, args) {
             return done;
         }
+        // A chat moving here from another of the person's computers (`host_move.rs`).
+        if let Some(r) = super::host_move::answer(self.peers, method, args) {
+            return r;
+        }
         let roots = (self.roots)(&self.store.lock().unwrap_or_else(|e| e.into_inner()));
         let here = Here {
             name: &self.name,
