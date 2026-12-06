@@ -4506,12 +4506,13 @@ already took answers `done: true` at once. A `done` answer names in `want` the f
 the new host keeps no bytes of (`HostSession::files_missing`), and `host_move_file { chat, hash, part, parts, data }`
 carries each one's bytes as base64 in the same pieces, answering `{ ok: true, done }`: at the last piece the new host
 checks them against the file's hash and keeps them (`HostSession::take_file`), and a file it does not lack answers
-`done: true` at once. The steps, each safe to run again: the old host checks the save fits in the parts (at most 1024)
-and that the owner's files it keeps come to at most 256 MiB (what a host keeps of one chat in memory), and prepare is
-asked (a refusal of any changes nothing), then, while the picked host is still that computer, the old host logs `move_host`
-held from the members (`HostSession::move_host`, kept as `HostSaved::moving`) and stores the chat retired (from here it
-never sequences again, so there is never a second active host; a store that fails takes the move back in memory, so a
-failed save is no retirement and nothing ships), then the save ships with the move last (`HostSession::move_save`) until
+`done: true` at once. The steps, each safe to run again: the old host checks the save it will ship, its move entry and
+roster snapshot included, fits in the parts (at most 1024) and that the owner's files it keeps come to at most 256 MiB
+(what a host keeps of one chat in memory), and prepare is asked (a refusal of any changes nothing), then, while the picked
+host is still that computer, the old host logs `move_host` held from the members (`HostSession::move_host`, kept as
+`HostSaved::moving`) and stores the chat retired (from here it never sequences again, so there is never a second active
+host; a save too large with its move or a store that fails takes the move back in memory, so the chat is not retired and
+nothing ships), then the save ships with the move last (`HostSession::move_save`) until
 a `done`, then each file in its `want` that the old host keeps (one kept nowhere is gone already), then the old host
 tells the move (`HostSession::release_move`: the entry joins its log and goes to the
 members) and remembers it (`host_moves_done` in its peer state) and ships it no more. Until the move is told, the old

@@ -320,6 +320,69 @@ fn a_chat_too_large_to_move_keeps_running_where_it_is() {
     assert!(asked.is_empty(), "home was not asked: {asked:?}");
 }
 
+/// A save that fits before the move but not with the move's own entry and roster never retires: the laptop keeps
+/// running the chat, and nothing ships home.
+#[test]
+fn a_save_that_would_outgrow_the_parts_with_its_move_never_retires() {
+    fn measure(r: &Rig) -> (usize, usize) {
+        r.laptop
+            .with_quiet(|m| {
+                m.host_move_parts(CHAT)
+                    .map(|parts| (parts.len(), parts.iter().map(String::len).sum::<usize>()))
+            })
+            .unwrap()
+    }
+    fn say(r: &mut Rig, text: &str) {
+        r.bo.send(CHAT, text, &[], None, r.now).unwrap();
+        r.until("the laptop logs it", |r| {
+            r.laptop
+                .with_quiet(|m| m.host_move_parts(CHAT))
+                .unwrap()
+                .concat()
+                .contains(text)
+        });
+    }
+
+    let mut r = Rig::new();
+    r.run(2);
+    let chunk = "x".repeat(PART);
+    let first = format!("f0 {chunk}");
+    let before = measure(&r).1;
+    say(&mut r, &first);
+    let len = measure(&r).1;
+    let overhead = len - before - first.len();
+    for i in 1..MAX_PARTS + 2 {
+        if measure(&r).0 == MAX_PARTS - 1 {
+            break;
+        }
+        say(&mut r, &format!("f{i} {chunk}"));
+    }
+    let (parts, len) = measure(&r);
+    assert_eq!(parts, MAX_PARTS - 1, "one part short of the limit");
+    let target = MAX_PARTS * PART - 64;
+    let last_len = target
+        .checked_sub(len + overhead)
+        .expect("the filler leaves room for one more message");
+    let last = format!("z{}", "y".repeat(last_len - 1));
+    say(&mut r, &last);
+    let (parts, len) = measure(&r);
+    assert_eq!(parts, MAX_PARTS, "the save still fits: {len} bytes");
+    assert!(
+        MAX_PARTS * PART - len < 1024,
+        "the move's own growth crosses the limit"
+    );
+    r.host_on(&r.home.clone());
+    let home = r.home.clone();
+    let mut asked = vec![];
+    move_hosts(&r.laptop, &mut |_, method, args| {
+        asked.push(method.to_string());
+        answer(&home, method, &args).expect("a move's method")
+    });
+    assert_eq!(asked, [PREPARE], "nothing of the chat was shipped");
+    assert_eq!(Rig::state(&r.laptop), Some(HostState::Active));
+    assert_eq!(Rig::state(&r.home), None);
+}
+
 /// The laptop shares a text file in the chat: its hash.
 fn share(r: &Rig, name: &str, bytes: &[u8]) -> String {
     let shared = (r.laptop)

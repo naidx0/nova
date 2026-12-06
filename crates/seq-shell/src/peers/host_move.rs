@@ -167,6 +167,11 @@ impl Machine {
         }
         self.with_host(chat, |s, _| s.move_host(to, now))?
             .map_err(super::ops::refusal_text)?;
+        if let Err(e) = self.host_move_parts(chat) {
+            // Not shipped, so not done: the move goes back before the point of no return.
+            let _ = self.with_host(chat, |s, _| s.undo_move());
+            return Err(e);
+        }
         if let Err(e) = self.persist() {
             // Not stored, so not done: the chat runs here as before, and no member heard of the move (held).
             let _ = self.with_host(chat, |s, _| s.undo_move());
