@@ -2832,16 +2832,13 @@ its wrapper (`seqd connector-run`, stdio and `--url`) keeps the list and sends t
 parameter names; at most 8, each whole with its input schema; every name when none fits), and
 `use_tool {name, arguments}`, which the wrapper turns into the `tools/call` of that tool before anything judges it. So
 the grant check, the approval question, the step and the fenced result are those of the real tool, and a search asks
-nobody. The `find_tools` card lists every tool's name. A list that comes in pages, a shorter list, and a server that
+nobody. The `find_tools` card stays O(1) bounded with a small sample of tool names (at most 8 names / 200 bytes) plus
+the remaining count instead of listing every name linearly. A list that comes in pages, a shorter list, and a server that
 has a tool of either name are shown as the server sent them; a later `tools/list` reply is judged afresh.
-Without `--search-over` the list goes whole. A run's wrappers get `--search-over 128000` (`DEFER_OVER_BYTES`, about
-32,000 tokens) unless its agent searches long MCP lists on its own (`toolsearch::searches_itself`: Claude Code), and
-a Claude run's go without. Measured with the Claude CLI 2.1.328 on Haiku 5.5 against a 48-tool,
-26,618-byte server, three tasks run twice: about 139,000 input tokens a task with the list whole and 181,000 through
-the search, which costs two more turns that each re-read 35,000 to 50,000 tokens. With Claude's own search off, a
-turn with the list whole carried 8,000 to 19,000 tokens more than one through the search, still less than two extra
-turns cost (about 201,000 a task whole, 239,000 to 295,000 searched), so only a list past about 128,000 bytes is worth
-hiding.
+Without `--search-over` the list goes whole. A run's wrappers get `--search-over 16384` (`DEFER_OVER_BYTES`, 16 KiB,
+about 4,096 tokens) unless its agent searches long MCP lists on its own (`toolsearch::searches_itself`: Claude Code),
+and a Claude run's go without. Small connectors (<= 16 KiB) stay listed directly while larger connectors (~20 KB+ /
+~5k+ tokens) defer behind `find_tools` and `use_tool`.
 A probe records what an agent is sent: `tools_bytes` stays the whole list's bytes, and `tools_tokens` is the two search
 tools' size for a list over `DEFER_OVER_BYTES` (the whole list's otherwise), what an agent without its own search is
 sent, so the Settings totals and warning count that.
