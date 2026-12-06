@@ -2489,14 +2489,14 @@ mod tests {
                 .is_none());
         }
 
+        // A title alone never proves a seq call: a title spelled like a name a read only run trusts is only an action.
         assert_eq!(
             permission_tool("Run mcp_seq_thread_child", "other"),
-            "mcp__seq__thread_child"
+            "action"
         );
-        // The browser tools are the harness's own: their CLI check is judged as the harness call, which asks itself.
         assert_eq!(
             permission_tool("Run mcp_seq_browser_click", "other"),
-            "mcp__seq__browser_click"
+            "action"
         );
         assert_eq!(
             permission_tool("deploy the site", "other"),
@@ -2524,11 +2524,11 @@ mod tests {
             assert_eq!(permission_tool(free, "other"), "action", "{free}");
             assert_eq!(permission_tool(free, ""), "action", "{free}");
         }
-        assert_eq!(permission_tool("delegate", "other"), "mcp__seq__delegate");
-        assert_eq!(
-            permission_tool("mcp__seq__inbox", "delete"),
-            "mcp__seq__inbox"
-        );
+        // Without a call bound to the seq server the title stays the name: an untyped ask titled `delegate` is the
+        // ordinary tool `delegate` (a read only run refuses it), and a write titled `mcp__seq__inbox` is judged by
+        // its `delete` kind — the spoof the prefix trust used to let through.
+        assert_eq!(permission_tool("delegate", "other"), "delegate");
+        assert_eq!(permission_tool("mcp__seq__inbox", "delete"), "delete");
     }
 
     /// An ACP agent says how full its context is with a `usage_update` (tokens in context, the window's size), and that
