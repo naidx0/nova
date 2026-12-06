@@ -977,9 +977,36 @@ async fn each_run_lists_only_the_tools_it_can_use() {
             .unwrap_or_default()
     };
     assert!(
-        desc("artifact").contains("beside this chat"),
+        desc("artifact").contains("beside this chat")
+            && desc("artifact").contains("not a provider artifact"),
         "{}",
         desc("artifact")
+    );
+    // A handoff is the whole of what the recipient is told: its body field says so.
+    let handoff = tools
+        .iter()
+        .find(|t| t.name == "handoff")
+        .map(|t| serde_json::to_string(t).unwrap())
+        .unwrap_or_default();
+    assert!(handoff.contains("recipient sees only this"), "{handoff}");
+    // The screen's card says the person approves each new app and may take over.
+    let on_tools = client(Arc::new(Capable(app)), 0)
+        .await
+        .list_all_tools()
+        .await
+        .unwrap();
+    let on_desc = |n: &str| {
+        on_tools
+            .iter()
+            .find(|t| t.name == n)
+            .and_then(|t| t.description.clone())
+            .unwrap_or_default()
+    };
+    assert!(
+        on_desc("computer").contains("approves each new app")
+            && on_desc("computer").contains("take over"),
+        "{}",
+        on_desc("computer")
     );
     // W2: a run must not say "no built-in browser tools are available" and publish elsewhere: its id takes a
     // local page's path, shown in Nova's own Preview.

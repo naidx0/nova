@@ -629,16 +629,20 @@ impl ClientHandler for C {
     }
 }
 
-/// A host with the browser tool, listed when `on`.
-struct WithBrowser(Arc<BrowserTool>, bool);
+/// A host with the browser tool, answering `caps` as given.
+struct WithBrowser(Arc<BrowserTool>, Caps);
+
+fn browser_caps() -> Caps {
+    Caps {
+        browser: true,
+        ..Caps::default()
+    }
+}
 
 #[async_trait]
 impl Harness for WithBrowser {
     async fn caps(&self, _: &Caller) -> Caps {
-        Caps {
-            browser: self.1,
-            ..Caps::default()
-        }
+        self.1
     }
     async fn approve(&self, _: &Caller, _: &str, _: &Value) -> Decision {
         Decision::Allow
@@ -684,7 +688,11 @@ async fn the_eight_browser_tools_stay_under_their_byte_cap() {
     const CAP: usize = 2_560;
     let (t, _, _) = tool(Decision::Allow);
     let (a, b) = tokio::io::duplex(1 << 16);
-    let server = HarnessServer::new(Arc::new(WithBrowser(t, true)), caller(), DEFAULT_MAX_DEPTH);
+    let server = HarnessServer::new(
+        Arc::new(WithBrowser(t, browser_caps())),
+        caller(),
+        DEFAULT_MAX_DEPTH,
+    );
     tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
     let c = C.serve(b).await.unwrap();
     let listed = c.list_all_tools().await.unwrap();
@@ -714,6 +722,13 @@ async fn the_eight_browser_tools_stay_under_their_byte_cap() {
     let mut names: Vec<&str> = found.iter().map(|t| t["name"].as_str().unwrap()).collect();
     names.sort();
     assert_eq!(names, TOOLS);
+    // The deferred cards keep their behaviour guidance: browser_open still says how to search.
+    let open = found.iter().find(|t| t["name"] == "browser_open").unwrap();
+    assert!(
+        open["description"].as_str().unwrap().contains("search URL"),
+        "{}",
+        open["description"]
+    );
     let bytes: usize = found.iter().map(|t| t.to_string().len()).sum();
     assert!(
         bytes <= CAP,
@@ -741,7 +756,7 @@ async fn the_eight_browser_tools_stay_under_their_byte_cap() {
 async fn with_the_switch_off_no_browser_tool_is_listed() {
     let (t, fake, _) = tool(Decision::Allow);
     let off = HarnessServer::new(
-        Arc::new(WithBrowser(t.clone(), false)),
+        Arc::new(WithBrowser(t.clone(), Caps::default())),
         caller(),
         DEFAULT_MAX_DEPTH,
     );
@@ -771,7 +786,11 @@ async fn with_the_switch_off_no_browser_tool_is_listed() {
             "{name} at the cap"
         );
     }
-    let with = HarnessServer::new(Arc::new(WithBrowser(t, true)), caller(), DEFAULT_MAX_DEPTH);
+    let with = HarnessServer::new(
+        Arc::new(WithBrowser(t, browser_caps())),
+        caller(),
+        DEFAULT_MAX_DEPTH,
+    );
     let names: Vec<String> = with
         .listed_tools()
         .await
@@ -799,7 +818,11 @@ async fn with_the_switch_off_no_browser_tool_is_listed() {
 async fn the_browser_tools_over_mcp_return_text_and_a_screenshot_as_an_image_block() {
     let (t, _, _) = tool(Decision::Allow);
     let (a, b) = tokio::io::duplex(1 << 16);
-    let server = HarnessServer::new(Arc::new(WithBrowser(t, true)), caller(), DEFAULT_MAX_DEPTH);
+    let server = HarnessServer::new(
+        Arc::new(WithBrowser(t, browser_caps())),
+        caller(),
+        DEFAULT_MAX_DEPTH,
+    );
     tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
     let c = C.serve(b).await.unwrap();
     let use_tool = |name: &str, arguments: serde_json::Value| {
@@ -883,6 +906,58 @@ async fn the_browser_tools_over_mcp_return_text_and_a_screenshot_as_an_image_blo
     assert!(r.is_err() || r.unwrap().is_error == Some(true));
 }
 
+/// `use_tool` stands for the deferred browser tools alone: a name that is not one of them is refused in code before
+/// the tool it names can run. On a run with no browser neither half of the pair is found, and a browser call inside a
+/// direct message is refused the way a direct one is.
+#[tokio::test]
+async fn use_tool_calls_only_the_deferred_browser_tools() {
+    let use_tool = |name: &str| {
+        CallToolRequestParams::new("use_tool").with_arguments(
+            json!({"name": name, "arguments": {}})
+                .as_object()
+                .unwrap()
+                .clone(),
+        )
+    };
+    let serve = |caps: Caps, t: Arc<BrowserTool>| async move {
+        let (a, b) = tokio::io::duplex(1 << 16);
+        let server =
+            HarnessServer::new(Arc::new(WithBrowser(t, caps)), caller(), DEFAULT_MAX_DEPTH);
+        tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+        C.serve(b).await.unwrap()
+    };
+    // No browser on the host: neither half of the pair is found.
+    let (t, _, _) = tool(Decision::Allow);
+    let c = serve(Caps::default(), t.clone()).await;
+    for p in [
+        use_tool("browser_open"),
+        CallToolRequestParams::new("find_tools")
+            .with_arguments(json!({"query": "open"}).as_object().unwrap().clone()),
+    ] {
+        let r = c.call_tool(p).await;
+        assert!(r.is_err() || r.unwrap().is_error == Some(true));
+    }
+    // A name that is not one of the browser's deferred tools is refused before that tool runs.
+    let c = serve(browser_caps(), t.clone()).await;
+    let r = c.call_tool(use_tool("memory")).await.unwrap();
+    assert_eq!(r.is_error, Some(true));
+    let text = r.content[0].as_text().unwrap().text.clone();
+    assert!(text.contains("browser"), "{text}");
+    // A direct message refuses a browser call through use_tool, as a direct one.
+    let c = serve(
+        Caps {
+            dm: true,
+            ..browser_caps()
+        },
+        t,
+    )
+    .await;
+    let r = c.call_tool(use_tool("browser_open")).await.unwrap();
+    assert_eq!(r.is_error, Some(true));
+    let text = r.content[0].as_text().unwrap().text.clone();
+    assert!(text.contains("direct message"), "{text}");
+}
+
 #[tokio::test]
 async fn a_harness_without_a_browser_refuses_and_the_socket_carries_the_call() {
     struct Plain;
@@ -927,7 +1002,7 @@ async fn a_harness_without_a_browser_refuses_and_the_socket_carries_the_call() {
     let dir = _dir.path().to_path_buf();
     let path = dir.join("h.sock");
     let (t, _, _) = tool(Decision::Allow);
-    let h: Arc<dyn Harness> = Arc::new(WithBrowser(t, true));
+    let h: Arc<dyn Harness> = Arc::new(WithBrowser(t, browser_caps()));
     let p = path.clone();
     tokio::spawn(async move { serve_socket(&p, h).await });
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;

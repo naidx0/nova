@@ -861,7 +861,7 @@ The one list of the `seq` server's tools (`seq_mcp::lists`; pinned by `crates/se
 | `delegate`, `await`, `thread`, `handoff`, `inbox` | depth below the cap |
 | `worktree` | git project and depth below the cap |
 | `request_tools` | a browser or screen is switched off and depth below the cap |
-| `find_tools`, `use_tool` | the host has a browser and its switch is on (`Caps.browser`): the eight `browser_*` tools (`browser_open`, `browser_navigate`, `browser_click`, `browser_write`, `browser_act`, `browser_screenshot`, `browser_evaluate`, `browser_read`) defer behind this pair, so they are found on a search instead of listed; `find_tools {query}` answers the matching cards (all eight names when none fits), `use_tool {name, arguments}` calls one, and a call naming a `browser_*` tool directly still answers as before |
+| `find_tools`, `use_tool` | the host has a browser and its switch is on (`Caps.browser`): the eight `browser_*` tools (`browser_open`, `browser_navigate`, `browser_click`, `browser_write`, `browser_act`, `browser_screenshot`, `browser_evaluate`, `browser_read`) defer behind this pair, so they are found on a search instead of listed; `find_tools {query}` answers the matching cards (all eight names when none fits), `use_tool {name, arguments}` calls one of them (only the deferred `browser_*` names; any other name is refused), and a call naming a `browser_*` tool directly still answers as before |
 | `computer` | the host has it |
 | `teammate_memory` | a teammate's run, a direct message included |
 | `chats`, `query_user_brain`, `corpus` | the person's own seat, depth 0 only (`query_user_brain` also needs imported history, `corpus` a `corpus.db`) |
@@ -1269,7 +1269,7 @@ by Codex". Three causes, three fixes:
   fires the event with `archived: false` (the harness `thread` message action). Idle auto-archive: once a minute the app archives every side thread (it has a parent, kind
   chat) with status `done` that has been idle for `AgentSettings.archive_idle_minutes` (default 720, 0 is off; in
   `agent-settings.json`, returned by `agent_settings_get`); a running, waiting, queued or failed thread is never touched. A run lists
-  at most 26 harness tools (`seq_mcp::TOOL_COUNT`: a lead with every capability, in a git project; polish 1.3 and 3.1, `seq_mcp::lists`). Warm sessions: a chat turn that finished keeps its CLI process for the thread's next turn when the thread, agent, account, folder and resume configuration fingerprint are unchanged; that turn sends memory plus the new request only. Idle 10 minutes closes it, at most 4 are kept (least recently used first), and Stop or closing the app closes them. Native continuation: `AgentSettings.native_resume` (absent keeps the saved choice, on by default; `false` turns it off). On, a finished turn keeps the vendor session id for the thread (`Store::record_resume`: agent, account, folder); the next turn on the same agent, account and folder starts with `resume` set and sends memory plus the new request without packed history; a failed turn drops the record (`clear_resume`).
+  at most 20 harness tools (`seq_mcp::TOOL_COUNT`: a lead with every capability, in a git project; polish 1.3 and 3.1, `seq_mcp::lists`; the eight `browser_*` defer behind `find_tools`/`use_tool`, lane C1). Warm sessions: a chat turn that finished keeps its CLI process for the thread's next turn when the thread, agent, account, folder and resume configuration fingerprint are unchanged; that turn sends memory plus the new request only. Idle 10 minutes closes it, at most 4 are kept (least recently used first), and Stop or closing the app closes them. Native continuation: `AgentSettings.native_resume` (absent keeps the saved choice, on by default; `false` turns it off). On, a finished turn keeps the vendor session id for the thread (`Store::record_resume`: agent, account, folder); the next turn on the same agent, account and folder starts with `resume` set and sends memory plus the new request without packed history; a failed turn drops the record (`clear_resume`).
 - **One short result.** A finished side thread hands its lead at most `runs::RESULT_MAX_WORDS` (150) words and
   `runs::RESULT_MAX_BYTES` (4 KiB): the `report` message stored in the lead's chat (`report_to_parent`, `Report.text`), the `await`
   result (`seq_mcp::capped`) and `agent_wait`'s `answer` (the same cap) are the first 2/3 and the last 1/3 of each cap with the middle
@@ -2840,10 +2840,14 @@ the grant check, the approval question, the step and the fenced result are those
 nobody. The `find_tools` card stays O(1) bounded with a small sample of tool names (at most 8 names / 200 bytes) plus
 the remaining count instead of listing every name linearly. A list that comes in pages, a shorter list, and a server that
 has a tool of either name are shown as the server sent them; a later `tools/list` reply is judged afresh.
-Without `--search-over` the list goes whole. A run's wrappers get `--search-over 16384` (`DEFER_OVER_BYTES`, 16 KiB,
-about 4,096 tokens) unless its agent searches long MCP lists on its own (`toolsearch::searches_itself`: Claude Code),
-and a Claude run's go without. Small connectors (<= 16 KiB) stay listed directly while larger connectors (~20 KB+ /
-~5k+ tokens) defer behind `find_tools` and `use_tool`.
+Without `--search-over` the list goes whole. A run's wrappers get `--search-over 128000` (`DEFER_OVER_BYTES`, about
+32,000 tokens) unless its agent searches long MCP lists on its own (`toolsearch::searches_itself`: Claude Code), and
+a Claude run's go without. Measured with the Claude CLI 2.1.328 on Haiku 5.5 against a 48-tool,
+26,618-byte server, three tasks run twice: about 139,000 input tokens a task with the list whole and 181,000 through
+the search, which costs two more turns that each re-read 35,000 to 50,000 tokens. With Claude's own search off, a
+turn with the list whole carried 8,000 to 19,000 tokens more than one through the search, still less than two extra
+turns cost (about 201,000 a task whole, 239,000 to 295,000 searched), so only a list past about 128,000 bytes is worth
+hiding.
 A probe records what an agent is sent: `tools_bytes` stays the whole list's bytes, and `tools_tokens` is the two search
 tools' size for a list over `DEFER_OVER_BYTES` (the whole list's otherwise), what an agent without its own search is
 sent, so the Settings totals and warning count that.

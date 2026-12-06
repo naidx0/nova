@@ -9,13 +9,14 @@ use std::collections::HashMap;
 pub const FIND: &str = "find_tools";
 /// The tool that calls a found tool by name.
 pub const USE: &str = "use_tool";
-/// A tools/list over this many bytes (16 KiB, about 4,096 tokens) is deferred, for an agent that does not search on
-/// its own. Keeps a single medium-to-large connector (~20 KB+ / ~5k+ tokens) from bloating every turn's prompt while
-/// small connectors (<= 16 KiB) stay listed directly.
-pub const DEFER_OVER_BYTES: usize = 16_384;
+/// A tools/list over this many bytes (about 32,000 tokens) is deferred, for an agent that does not search on its own.
+/// Measured Nov 19 2026 with the Claude CLI on Haiku 5.5 and a 48-tool, 26,618-byte list: a search costs two more
+/// turns, and each re-reads 35,000 to 50,000 tokens of the agent's own prompt, so a smaller list costs more hidden.
+pub const DEFER_OVER_BYTES: usize = 128_000;
 
 /// Whether `agent`'s CLI already hides a long MCP list behind its own search (Claude Code does): Nova's on top of it
-/// only adds turns (measured as above: 139,000 tokens a task with the list, 181,000 with Nova's search).
+/// only adds turns (the [`DEFER_OVER_BYTES`] measurement: 139,000 tokens a task with the list, 181,000 with Nova's
+/// search).
 pub fn searches_itself(agent: &str) -> bool {
     agent == "claude"
 }
@@ -306,8 +307,7 @@ mod tests {
         assert_eq!([name(&two[0]), name(&two[1])], [FIND, USE]);
         let says = two[0]["description"].as_str().unwrap();
         // Changed contract (perf/mcp-tool-bytes-and-deferral): find_tools keeps a bounded O(1) preview instead of
-        // listing every tool name linearly, and DEFER_OVER_BYTES moved from 128 KB to 16 KiB so the 26.6 KB tracker
-        // list is now deferred by default.
+        // listing every tool name linearly.
         assert!(
             says.contains("48 tools") && says.contains("+40 more") && says.len() <= 512,
             "bounded preview: {says}"
@@ -323,9 +323,10 @@ mod tests {
             own[0]["name"] = json!(taken);
             assert_eq!(deferred("Tracker", &own, over), None, "{taken}");
         }
-        assert!(
-            deferred("Tracker", &tools, DEFER_OVER_BYTES).is_some(),
-            "26.6 KB tracker list is over the 16 KiB deferral threshold"
+        assert_eq!(
+            deferred("Tracker", &tools, DEFER_OVER_BYTES),
+            None,
+            "under the measured size"
         );
         let list = json!({"jsonrpc": "2.0", "id": 1, "result": {"tools": tools}}).to_string();
         let off = Deferral::default().to_agent(list.clone(), "Tracker");
@@ -421,7 +422,7 @@ mod tests {
     }
 
     #[test]
-    fn a_20kb_list_is_deferred_while_a_16kb_list_is_not_and_find_description_stays_bounded() {
+    fn only_a_list_over_the_measured_size_defers_and_find_description_stays_bounded() {
         let make_tools = |count: usize, desc_pad: usize| -> Vec<Value> {
             let pad = "x".repeat(desc_pad);
             (0..count)
@@ -434,34 +435,30 @@ mod tests {
                 })
                 .collect()
         };
-        // ~20 KB (~5k tokens) connector list must be deferred under DEFER_OVER_BYTES.
+        // The measured contract: a ~20 KB (~5k tokens) connector list stays listed under DEFER_OVER_BYTES — hiding it
+        // costs more turns than carrying it (the measurement on the constant).
         let medium = make_tools(40, 420);
         let medium_bytes: usize = medium.iter().map(|t| t.to_string().len()).sum();
         assert!(
             (19_000..=22_000).contains(&medium_bytes),
             "medium list size {medium_bytes}"
         );
-        assert!(
-            deferred("BigSaaS", &medium, DEFER_OVER_BYTES).is_some(),
-            "a {medium_bytes}-byte list should be deferred (DEFER_OVER_BYTES={DEFER_OVER_BYTES})"
+        assert_eq!(
+            deferred("BigSaaS", &medium, DEFER_OVER_BYTES),
+            None,
+            "a {medium_bytes}-byte list stays listed (DEFER_OVER_BYTES={DEFER_OVER_BYTES})"
         );
 
-        // <= 16 KB list (matching the 200-tool ~15.8 KB fake-mcp case) must stay listed whole.
-        let small: Vec<Value> = (0..200)
-            .map(|i| {
-                json!({
-                    "name": format!("tool_{i}"),
-                    "description": format!("Fake tool {i}"),
-                    "inputSchema": { "type": "object" }
-                })
-            })
-            .collect();
-        let small_bytes: usize = small.iter().map(|t| t.to_string().len()).sum();
-        assert!(small_bytes <= 16_384, "small list size {small_bytes}");
-        assert_eq!(
-            deferred("SmallSaaS", &small, DEFER_OVER_BYTES),
-            None,
-            "a {small_bytes}-byte list should not be deferred"
+        // A list past the measured size defers.
+        let large = make_tools(300, 400);
+        let large_bytes: usize = large.iter().map(|t| t.to_string().len()).sum();
+        assert!(
+            large_bytes > DEFER_OVER_BYTES,
+            "large list size {large_bytes} should be over {DEFER_OVER_BYTES}"
+        );
+        assert!(
+            deferred("HugeSaaS", &large, DEFER_OVER_BYTES).is_some(),
+            "a {large_bytes}-byte list defers"
         );
 
         // find_tools description must stay O(1) bounded even for 500 or 5,000 tools.

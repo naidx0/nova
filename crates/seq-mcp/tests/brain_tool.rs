@@ -155,6 +155,7 @@ async fn the_lead_in_the_persons_own_seat_lists_query_user_brain_and_no_one_else
         "not_known",
         "owner_only",
         "never permission",
+        "act if reversible",
     ] {
         assert!(desc.contains(word), "{word} missing from {desc:?}");
     }
