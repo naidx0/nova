@@ -2564,7 +2564,9 @@ have expired, and the person makes a new one. `accept_invite` takes `project?`, 
 folder for the chat. `request_access` works for team chats this machine has heard of from their host (`team_chats`).
 `resolve_request` takes `request` as the string `access_requests` returns (or its number). Until teams travel between
 machines in both directions (plan slice 12), only the team owner's machine makes team codes and changes the team; it
-sends the chain to the team's people and each host lists its team chats to those who may see them.
+sends the chain to the team's people and each host lists its team chats to those who may see them. When the team owner
+picks another of their computers as the host, the team host moves there with their team chats (Moving the host, below):
+from then on that computer changes the team and the old one does not.
 
 | App command | args | returns |
 |---|---|---|
@@ -4500,12 +4502,13 @@ value, and an error is the words to show (a refusal's `message`, "That is not on
 is none, "Your other computers are not connected on this one yet." before the channel runs).
 
 **Moving the host** (`seq_shell::peers::host_move`). When `device_host` names another computer of the person, every group
-chat with other people this computer hosts moves there (never a link's chat, `dev-…`, nor a team chat). Two calls on this
+chat with other people this computer hosts moves there (never a link's chat, `dev-…`). Two calls on this
 channel, answered by the peer node rather than `envapi` (so not in the table above): `host_move_prepare { chat }` answers
-`{ ok: true }` when the new host can take the chat (refused without the risk notice acknowledged there, or when it is a
-member of the chat), and `host_move_take { chat, part, parts, data }` carries the retired chat's save (`HostSaved`, its kept
-log and its `ChatMeta` without the project folder) as JSON in `parts` pieces of at most 128 KiB, answering
-`{ ok: true, done }`; at the last piece the new host takes it up (`HostSession::take_over`: every log entry the old host
+`{ ok: true, team: true }` when the new host can take the chat (refused without the risk notice acknowledged there, or
+when it is a member of the chat; `team`: it takes a team chat's chain too, and a team chat goes only to a computer that
+says so), and `host_move_take { chat, part, parts, data }` carries the retired chat's save (`HostSaved`, its kept log,
+its `ChatMeta` without the project folder and, for a team chat, `team`: the team's chain) as JSON in `parts` pieces of
+at most 128 KiB, answering `{ ok: true, done }`; at the last piece the new host takes it up (`HostSession::take_over`: every log entry the old host
 signed is signed again by the new one, same number and time) and stores it before it answers `done: true`. A chat it
 already took answers `done: true` at once. The steps, each safe to run again: the old host checks the save fits in the parts (at most 1024) and prepare is asked
 (a refusal of either changes nothing), then, while the picked host is still that computer, the old host logs `move_host` and stores the chat retired (from here it never sequences again, so there is never a second
@@ -4515,7 +4518,18 @@ another host meanwhile. The retired chat stays on the old computer: it answers l
 welcomes members with its log, so one that was away takes the `host_moved` entry and follows. A member follows when the
 roster's owner keeps their id and changes key (`MemberEvent::HostFollowed`, `peer://host_moved`): it talks to the new
 key from its place in the log, with its replay marks, and resends what the old host refused. An older build ends the chat
-with `host_moved` instead. Files the owner shared from the old computer stay there. Not covered: a new host removed
+with `host_moved` instead. Files the owner shared from the old computer stay there. A team chat moves when this computer
+runs its team (the person owns it): at the retirement it first appends the team op `move_host` naming the new host, so
+the person's place in the team and the team host move there, then the chat's `move_host` (a team chat's owner key is
+the one the team names). The new host takes the chain from the save, before the chat: kept when it verifies whole, names
+the new host for the chat's owner, and is the chain it holds or ahead of it. A team chat whose team names its owner on
+another of the person's computers already goes there, whatever the host is now. Teammates take a chain only from a key
+they know, so the old computer hands the move over: while the team's owner is another of the person's computers and the
+old one is out of the team without having been removed (`Social::hands_over`), it keeps the team's people as teammates
+and sends them the chain it holds, and they take it from the team host they hold (then the new host's). From then on
+team changes are made on the new host; the old computer is out of that team. Not covered: a team chat whose team another
+person runs stays where it is (only that person's machine appends to the team, and it does not hear from this one),
+and so does a shared workspace's chat (its host keeps the workspace's invites as well as the chain); a new host removed
 from the person's computers after the retirement and before it took the chat leaves the chat on neither, and a save
 of the retirement that fails to reach the disk is retired in memory only, so a crash right then brings the chat back
 active on the old host.

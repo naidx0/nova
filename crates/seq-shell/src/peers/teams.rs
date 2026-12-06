@@ -8,10 +8,10 @@ use seq_peer::codes::Admission;
 use seq_peer::id::KeyId;
 use seq_peer::roster::{invite_hash, MemberOp};
 use seq_peer::social::TeamChatCard;
-use seq_peer::team::{team_permitted, TeamAction, TeamLog, TeamOp, TeamRole};
+use seq_peer::team::{team_permitted, Team, TeamAction, TeamLog, TeamOp, TeamRole};
 use seq_peer::workspace::FetchConfig;
 use seq_peer::ws_invite::is_workspace_team;
-use seq_peer::{MemberSession, Policy};
+use seq_peer::{HostState, MemberSession, Policy};
 use serde_json::{json, Value};
 
 /// How often a team's chain and chat lists are sent again to the people online (frames between friends are not
@@ -32,10 +32,12 @@ impl Machine {
         let mut next = None;
         for log in self.teams.values() {
             let team = log.team();
-            let mine = team.owner().map(|o| o.key) == Some(me);
+            let mine = self.sends_chain(team);
             let has_chats = self.hosted_ids().iter().any(|chat| {
-                self.hosted(chat)
-                    .is_some_and(|s| s.roster().team.as_deref() == Some(team.id.as_str()))
+                self.hosted(chat).is_some_and(|s| {
+                    s.roster().team.as_deref() == Some(team.id.as_str())
+                        && *s.state() == HostState::Active
+                })
             });
             for person in &team.people {
                 if person.key == me || !self.social.is_online(&person.key) || !(mine || has_chats) {
@@ -49,6 +51,12 @@ impl Machine {
             }
         }
         next
+    }
+
+    /// This computer sends `team`'s chain to its people: it is the team host, or it was until the owner's place moved
+    /// to another of their computers ([`seq_peer::social::Social::hands_over`]).
+    fn sends_chain(&self, team: &Team) -> bool {
+        team.owner().map(|o| o.key) == Some(self.key()) || self.social.hands_over(team)
     }
 
     /// Start a team on this machine (its owner and its team host).
@@ -203,14 +211,16 @@ impl Machine {
         self.sync_links();
     }
 
-    /// A chain arrived: kept only if it checks out whole, is run by its sender, has this machine in it, and extends
-    /// the chain this machine has (a shorter, forked or rewritten chain is refused).
+    /// A chain arrived: kept only if it checks out whole, is run by its sender (or by whoever runs the chain held here,
+    /// handing over its move to a new host), has this machine in it, and extends the chain this machine has (a
+    /// shorter, forked or rewritten chain is refused).
     pub(crate) fn on_team_chain(&mut self, from: KeyId, entries: Vec<seq_peer::team::Signed>) {
         let Ok(log) = TeamLog::from_entries(&entries) else {
             return;
         };
         let t = log.team();
-        if t.owner().map(|o| o.key) != Some(from) {
+        let held = (self.teams.get(&t.id)).and_then(|l| l.team().owner().map(|o| o.key));
+        if t.owner().map(|o| o.key) != Some(from) && held != Some(from) {
             return;
         }
         if t.person_by_key(&self.key()).is_none() {
@@ -232,6 +242,10 @@ impl Machine {
         self.social.set_team(log.team());
         self.social.forget_expected(&tid);
         self.expected_teams.remove(&tid);
+        // A host the team no longer has (its place moved) lists its chats no more.
+        let people = log.team().people.clone();
+        self.team_dir
+            .retain(|h, (t, _)| *t != tid || people.iter().any(|p| p.key == *h));
         self.teams.insert(tid.clone(), log);
         let _ = self.save_teams();
         for c in self.hosted_ids() {
@@ -291,13 +305,15 @@ impl Machine {
         let mut lists: Vec<(KeyId, String, Vec<TeamChatCard>)> = vec![];
         for log in self.teams.values() {
             let t = log.team();
-            let mine = t.owner().map(|o| o.key) == Some(me);
+            let mine = self.sends_chain(t);
             let cards: Vec<TeamChatCard> = self
                 .hosted_ids()
                 .into_iter()
                 .filter_map(|c| {
                     let s = self.hosted(&c)?;
-                    (s.roster().team.as_deref() == Some(t.id.as_str())).then(|| TeamChatCard {
+                    let listed = s.roster().team.as_deref() == Some(t.id.as_str())
+                        && *s.state() == HostState::Active;
+                    listed.then(|| TeamChatCard {
                         chat_id: c.clone(),
                         title: s.roster().title.clone(),
                     })

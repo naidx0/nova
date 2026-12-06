@@ -799,6 +799,8 @@ impl Machine {
                 self.social.add_friend(f);
             }
         }
+        // After the devices: a team whose owner's place moved from here to another of them keeps its people here.
+        self.load_devices(now)?;
         let teams: BTreeMap<String, Vec<seq_peer::team::Signed>> =
             self.db.get("teams")?.unwrap_or_default();
         for (tid, entries) in teams {
@@ -810,7 +812,6 @@ impl Machine {
                 _ => self.note_error(format!("the saved team {tid} does not verify")),
             }
         }
-        self.load_devices(now)?;
         self.load_ws();
         // A thread map or a sync place that does not read is set aside: runs and the sync go on from empty.
         let _ = super::github_link::kept::<BTreeMap<String, i64>>(self, "threads");

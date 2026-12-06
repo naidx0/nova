@@ -20,12 +20,14 @@ fn machine(net: &MemNetwork, name: &str) -> Machine {
     m
 }
 
-/// Alex's laptop and home computer (one device circle) and Bo, Alex's friend, on the in-memory network. The laptop hosts
-/// a chat Bo is in.
+/// Alex's laptop and home computer (one device circle) and Bo, Alex's friend, on the in-memory network. The laptop
+/// hosts a chat Bo is in. `cy`, when a test adds her, is someone else on the network.
 struct Rig {
+    net: MemNetwork,
     laptop: Peers,
     home: Peers,
     bo: Machine,
+    cy: Option<Machine>,
     now: i64,
 }
 
@@ -36,6 +38,8 @@ impl Rig {
             laptop: Arc::new(PeersApp::on(machine(&net, "Alex"))),
             home: Arc::new(PeersApp::on(machine(&net, "Alex"))),
             bo: machine(&net, "Bo"),
+            cy: None,
+            net,
             now: T0,
         };
         r.circle();
@@ -67,7 +71,7 @@ impl Rig {
             p.with_quiet(|m| {
                 assert!(m.social.set_circle(c.entries()));
                 m.sync_links();
-                Ok(())
+                m.save_devices()
             })
             .unwrap();
         }
@@ -115,6 +119,9 @@ impl Rig {
                 .unwrap();
             }
             self.bo.pump(now).unwrap();
+            if let Some(cy) = &mut self.cy {
+                cy.pump(now).unwrap();
+            }
         }
     }
 
@@ -152,7 +159,90 @@ impl Rig {
         p.with_quiet(|m| Ok(m.hosted(CHAT).map(|s| s.state().clone())))
             .unwrap()
     }
+
+    /// Bo (or Cy) as the team's people see them.
+    fn teammate(&self, cy: bool) -> &Machine {
+        if cy {
+            self.cy.as_ref().unwrap()
+        } else {
+            &self.bo
+        }
+    }
+
+    fn teammate_mut(&mut self, cy: bool) -> &mut Machine {
+        if cy {
+            self.cy.as_mut().unwrap()
+        } else {
+            &mut self.bo
+        }
+    }
+
+    /// Bo (or Cy) joins the laptop's team "acme" with a team code and the laptop's yes, and takes its chain.
+    fn enroll(&mut self, cy: bool) {
+        let now = self.now;
+        let into = json!({ "into": "team", "team_id": "acme", "role": "member" });
+        let made = (self.laptop)
+            .with(|m| m.create_invite("invitation", Some(into), false, None, now))
+            .unwrap();
+        let code = made["code"].as_str().unwrap().to_string();
+        let laptop = self.laptop.clone();
+        let r = self
+            .teammate_mut(cy)
+            .redeem_blocking(&code, true, now, || {
+                laptop.with_quiet(|m| m.pump(now)).unwrap()
+            })
+            .unwrap();
+        assert_eq!(r["reply"], "pending", "{r}");
+        self.run(3);
+        let key = self.teammate(cy).key().to_hex();
+        let joins = self.laptop.with_quiet(|m| Ok(m.pending_joins())).unwrap();
+        let join = joins.iter().find(|j| j["key"] == key.as_str()).unwrap();
+        let req = join["request"].as_str().unwrap().to_string();
+        let now = self.now;
+        self.laptop
+            .with(|m| m.approve_join(&req, true, now))
+            .unwrap();
+        self.now += REDEEM_RETRY_MS;
+        self.until("the yes is heard", |r| {
+            r.teammate(cy).expected_teams.contains_key("acme")
+        });
+        // The chain the laptop sent with its yes came before it was waited for: the next one is taken.
+        self.now += crate::peers::teams::TEAM_RESEND_MS;
+        self.until("the team is taken", |r| {
+            r.teammate(cy).team_current().is_some()
+        });
+    }
+
+    /// The laptop starts the team "acme" and Bo joins it; then the laptop hosts the team chat [`TEAM_CHAT`] and Bo is
+    /// in it.
+    fn team(&mut self) {
+        let now = self.now;
+        (self.laptop)
+            .with(|m| m.team_create("acme", "Acme", now))
+            .unwrap();
+        self.enroll(false);
+        let now = self.now;
+        let bo = self.bo.key().to_hex();
+        self.laptop
+            .with(|m| {
+                m.host_chat(TEAM_CHAT, "Plans", None, &[], Mode::Ask, Some("acme"), now)?;
+                m.invite_to_chat(TEAM_CHAT, &bo, now)
+            })
+            .unwrap();
+        self.until("Bo gets the invitation", |r| {
+            r.bo.invitations.iter().any(|i| i.chat_id == TEAM_CHAT)
+        });
+        self.bo
+            .accept_invite(TEAM_CHAT, true, None, self.now)
+            .unwrap();
+        self.until("Bo is welcomed", |r| {
+            r.bo.members(TEAM_CHAT)
+                .is_ok_and(|m| m.iter().any(|p| p["id"] == "bo"))
+        });
+    }
 }
+
+const TEAM_CHAT: &str = "t1";
 
 #[test]
 fn a_chat_moves_to_the_host_and_the_friend_in_it_follows() {
@@ -323,4 +413,96 @@ fn a_link_chat_between_the_persons_computers_does_not_move() {
     let due = r.laptop.with_quiet(|m| Ok(m.host_moves())).unwrap();
     assert_eq!(due.len(), 1, "only the people chat: {due:?}");
     assert_eq!(due[0].0, CHAT);
+}
+
+/// The app on `p` quits (its links drop) and starts again on the same store and key.
+fn restart(p: &Peers, net: &MemNetwork, now: i64) {
+    use seq_peer::id::KeyVault as _;
+    p.with_quiet(|m| {
+        m.shutdown();
+        let vault = MemVault::default();
+        vault.store(seq_peer::id::MACHINE_KEY_LABEL, &m.identity().secret_seed())?;
+        let db = std::mem::replace(&mut m.db, PeerDb::memory()?);
+        let net = net.clone();
+        let f: NetFactory = Box::new(move |id, _| Ok(Box::new(net.join(id.key())) as Box<dyn Net>));
+        *m = Machine::with_db(db, &vault, "Alex", f, now)?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The laptop runs the team "acme" (Bo and Cy in it; Cy is not the laptop's friend) and hosts a team chat Bo is in.
+/// Home becomes the host: the chat moves there with the team, Bo follows and keeps talking, and the laptop, even after
+/// a restart, hands the move over to the team's people, so both take the team from home from then on.
+#[test]
+fn a_team_chat_moves_with_the_team_and_the_teammates_follow() {
+    let mut r = Rig::new();
+    r.team();
+    r.cy = Some(machine(&r.net, "Cy"));
+    r.enroll(true);
+    let home = r.home.with_quiet(|m| Ok(m.key())).unwrap();
+    r.host_on(&r.home.clone());
+    let due = r.laptop.with_quiet(|m| Ok(m.host_moves())).unwrap();
+    assert!(due.contains(&(TEAM_CHAT.to_string(), home)), "{due:?}");
+    r.move_to_home();
+    restart(&r.laptop, &r.net, r.now);
+    let state = |p: &Peers| {
+        p.with_quiet(|m| Ok(m.hosted(TEAM_CHAT).map(|s| (s.state().clone(), s.head()))))
+            .unwrap()
+    };
+    let (moved, head) = state(&r.laptop).unwrap();
+    assert_eq!(moved, HostState::Retired { host: home });
+    assert_eq!(state(&r.home), Some((HostState::Active, head)));
+    r.until("Bo follows the team chat home", |r| {
+        r.bo.joined_session(TEAM_CHAT)
+            .is_some_and(|s| s.host() == home)
+    });
+    assert_eq!(r.bo.joined_session(TEAM_CHAT).unwrap().ended(), None);
+    r.bo.send(TEAM_CHAT, "after the move", &[], None, r.now)
+        .unwrap();
+    r.until("home logs Bo's message", |r| {
+        state(&r.home).is_some_and(|(_, h)| h > head)
+    });
+    // The team changes from home now, and its people take its chain from there.
+    let rename = json!({ "op": "rename", "name": "Acme Inc" });
+    let now = r.now;
+    assert!(r.laptop.with(|m| m.team_op(&rename, now)).is_err());
+    r.home.with(|m| m.team_op(&rename, now)).unwrap();
+    r.until("Bo and Cy have the team as home changed it", |r| {
+        [false, true]
+            .iter()
+            .all(|&cy| (r.teammate(cy).team_view()).is_some_and(|v| v["name"] == "Acme Inc"))
+    });
+}
+
+/// A move the chat refuses leaves the team as it was: the team never names a host its chat does not go to. Here the
+/// key is Bo's old one (he moved his own place in the team): still in the chat, nobody in the team.
+#[test]
+fn a_team_chat_move_the_chat_refuses_leaves_the_team_alone() {
+    let mut r = Rig::new();
+    r.team();
+    let (old, now) = (r.bo.key(), r.now);
+    let moved = seq_peer::team::TeamOp::MoveHost {
+        key: seq_peer::id::Identity::from_seed(&[42; 32]).key(),
+    };
+    let req = TeamLog::request(r.bo.identity(), "acme", moved, now);
+    let place = |p: &Peers| {
+        p.with_quiet(|m| Ok(m.teams["acme"].team().person("alex").map(|p| p.key)))
+            .unwrap()
+    };
+    let laptop = r.laptop.with_quiet(|m| Ok(m.key())).unwrap();
+    r.laptop
+        .with(|m| m.append_team_request("acme", &req, now))
+        .unwrap();
+    let refused = r.laptop.with(|m| m.host_move_retire(TEAM_CHAT, old, now));
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(
+        place(&r.laptop),
+        Some(laptop),
+        "the team still names the laptop"
+    );
+    let state = r
+        .laptop
+        .with_quiet(|m| Ok(m.hosted(TEAM_CHAT).map(|s| s.state().clone())));
+    assert_eq!(state.unwrap(), Some(HostState::Active));
 }

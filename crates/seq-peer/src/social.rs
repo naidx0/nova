@@ -1593,10 +1593,23 @@ impl Social {
         before != self.friends.len()
     }
 
-    /// The people of a team this person is in (from the team's chain), replacing what was known for that team.
+    /// This computer is out of `team` without having been removed, and the team's owner is another of this person's
+    /// computers: the owner's place moved from here (`TeamOp::MoveHost`). It hands the move over to the team's people,
+    /// who take a chain only from a key they know.
+    pub fn hands_over(&self, team: &Team) -> bool {
+        let me = self.key();
+        !team.deleted
+            && team.person_by_key(&me).is_none()
+            && !team.removed.contains(&me)
+            && team.owner().is_some_and(|o| self.is_device(&o.key))
+    }
+
+    /// The people of a team this person is in (from the team's chain), replacing what was known for that team; while
+    /// this computer [hands over](Social::hands_over) a move, the team's people but the person's own new computer.
     pub fn set_team(&mut self, team: &Team) {
         let me = self.key();
-        if team.deleted || team.person_by_key(&me).is_none() {
+        let moved = self.hands_over(team);
+        if team.deleted || (team.person_by_key(&me).is_none() && !moved) {
             self.leave_team(&team.id);
             return;
         }
@@ -1604,7 +1617,7 @@ impl Social {
         let people: Vec<Teammate> = team
             .people
             .iter()
-            .filter(|p| p.key != me)
+            .filter(|p| p.key != me && !(moved && self.is_device(&p.key)))
             .map(|p| Teammate {
                 key: p.key,
                 person_id: p.id.clone(),
@@ -2785,6 +2798,50 @@ mod tests {
             s.profile_of(&alex.key()).is_none(),
             "dropped when the wait ended"
         );
+    }
+
+    /// The team owner's place moved from this computer to another of the person's (`TeamOp::MoveHost`): this computer
+    /// keeps the team's people as teammates and sends them the chain, so they learn the new host's key from one they
+    /// know. Once it is out of a team any other way, it reaches none of them.
+    #[test]
+    fn the_computer_a_team_owners_place_moved_from_still_hands_the_chain_to_the_teammates() {
+        use crate::team::{TeamLog, TeamOp, TeamRole};
+        let laptop = Identity::from_seed(&[1; 32]);
+        let (bo, home) = (Identity::from_seed(&[2; 32]), Identity::from_seed(&[4; 32]));
+        let consent = crate::consent::Consent::acknowledge(&laptop, 1);
+        let mut log =
+            TeamLog::create(&laptop, &consent, "acme", "Acme", "alex", "Alex", 1).unwrap();
+        let invite = TeamOp::Invite {
+            code_hash: crate::roster::invite_hash("c"),
+            expires_at: 100,
+            role: TeamRole::Member,
+        };
+        log.append(&laptop, &TeamLog::request(&laptop, "acme", invite, 2), 2)
+            .unwrap();
+        let bc = crate::consent::Consent::acknowledge(&bo, 1);
+        let enroll = TeamLog::enroll_request(&bo, &bc, "acme", "bo", "Bo", "c", 3).unwrap();
+        log.append(&laptop, &enroll, 3).unwrap();
+        let moved = TeamOp::MoveHost { key: home.key() };
+        log.append(&laptop, &TeamLog::request(&laptop, "acme", moved, 4), 4)
+            .unwrap();
+        let sends = |s: &mut Social| {
+            let before = s.out.len();
+            s.send_team(bo.key(), log.entries());
+            s.out.len() > before
+        };
+        let mut s = Social::new(laptop.clone(), Profile::new("Alex", 1), None).unwrap();
+        assert!(s.link_device(computer(home.key(), "Home", 1)));
+        s.set_team(log.team());
+        assert!(s.hands_over(log.team()));
+        assert!(s.is_teammate(&bo.key()));
+        assert!(!s.is_teammate(&home.key()), "the person's own computer");
+        assert!(sends(&mut s), "the chain goes to Bo");
+        // Control: the same chain on a computer that is not linked to the new host is out of the team.
+        let mut out = Social::new(laptop, Profile::new("Alex", 1), None).unwrap();
+        out.set_team(log.team());
+        assert!(!out.hands_over(log.team()));
+        assert!(!out.is_teammate(&bo.key()));
+        assert!(!sends(&mut out));
     }
 
     #[test]
