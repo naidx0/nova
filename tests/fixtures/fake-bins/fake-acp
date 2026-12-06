@@ -213,7 +213,7 @@ while True:
             tools = c.tools()
             chunk(sid, " tools=" + json.dumps(tools))
             args = {"agent": "claude", "prompt": "Draw a tree in the project", "title": "tree drawing", "model": os.environ.get("FAKE_ACP_DELEGATE_MODEL", "Sonnet 5.5"), "effort": "high"}
-            update(sid, {"sessionUpdate": "tool_call", "toolCallId": "td", "title": "mcp__seq__delegate", "kind": "other", "status": "pending", "rawInput": args})
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": "td", "title": "mcp__seq__delegate", "name": "mcp__seq__delegate", "kind": "other", "status": "pending", "rawInput": args})
             out({"id": 930, "method": "session/request_permission", "params": {"sessionId": sid,
                  "toolCall": {"toolCallId": "td", "title": "mcp__seq__delegate", "kind": "other", "rawInput": args},
                  "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}, {"optionId": "reject", "name": "Deny", "kind": "reject_once"}]}})
@@ -300,7 +300,7 @@ while True:
             c = fake_mcp.Client([mcp[0]["command"]] + mcp[0].get("args", []), fake_mcp.configured_env(mcp[0].get("env")))
             chunk(sid, " tools=" + json.dumps(c.tools()))
             for cid, tool, args, kind in calls:
-                update(sid, {"sessionUpdate": "tool_call", "toolCallId": cid, "title": f"mcp__seq__{tool}", "kind": kind, "status": "pending", "rawInput": args})
+                update(sid, {"sessionUpdate": "tool_call", "toolCallId": cid, "title": f"mcp__seq__{tool}", "name": f"mcp__seq__{tool}", "kind": kind, "status": "pending", "rawInput": args})
             for k, (cid, tool, args, kind) in enumerate(calls):
                 out({"id": 900 + k, "method": "session/request_permission", "params": {"sessionId": sid,
                      "toolCall": {"toolCallId": cid, "title": f"mcp__seq__{tool}", "kind": kind},
@@ -333,7 +333,7 @@ while True:
             chunk(sid, f" tools {srv}=" + (json.dumps(listed) if c else listed))
             if not c: continue
             title = f"mcp__{srv}__{tool}"
-            update(sid, {"sessionUpdate": "tool_call", "toolCallId": "mx", "title": title, "kind": "other", "status": "pending", "rawInput": args})
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": "mx", "title": title, "name": title, "kind": "other", "status": "pending", "rawInput": args})
             out({"id": 940, "method": "session/request_permission", "params": {"sessionId": sid,
                  "toolCall": {"toolCallId": "mx", "title": title, "kind": "other", "rawInput": args},
                  "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}, {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]}})
