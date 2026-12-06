@@ -1663,6 +1663,128 @@ async fn a_watch_whose_cursor_is_lost_after_the_link_comes_back_is_watched_again
     drop(live);
 }
 
+/// The studio forgets the laptop's watches and the laptop hears no link event (iroh brings a restarted computer back on
+/// a new connection with no word when the old one was dialed from here), and the ends the studio sends are lost on the
+/// way, as a restarted app sends none: the laptop holds a thread watch nobody feeds. Heard from for [`KEEP_MS`], it asks
+/// whether its watch is still served, is told it is over and watches again, so the studio's next turn streams here.
+/// Controls: the studio served none of its old watches after the restart, and its ends were lost.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_watch_its_computer_forgot_with_no_link_event_is_watched_again() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let lw = window_of(&here);
+    let lc = copy_of(&laptop, &uid);
+    let _held = here.watch_thread(lc);
+    until("the studio serves the laptop's watch", || {
+        there.watched.load(SeqCst) == 1 && here.ledger.lock().unwrap().held.len() == 2
+    })
+    .await;
+
+    let old = served_to(&there, laptop.key);
+    assert_eq!(
+        old.len(),
+        2,
+        "control: the studio served the shell and the thread"
+    );
+    net.lose_data(studio.key, laptop.key, seq_peer::env::CHANNEL, old.len());
+    restart(&studio);
+    until(
+        "control: the studio serves none of the watches it served, and its ends were lost",
+        || {
+            served_to(&there, laptop.key).is_disjoint(&old)
+                && net.losing_data(studio.key, laptop.key, seq_peer::env::CHANNEL) == 0
+        },
+    )
+    .await;
+    let within = Duration::from_millis((KEEP_MS + PROBE_MS) as u64) + WAIT;
+    until_within(
+        "the laptop watches the studio's thread again",
+        within,
+        || there.watched.load(SeqCst) == 1,
+    )
+    .await;
+    let (tx, rx) = mpsc::channel(16);
+    let run = live.pump(t, "claude".into(), rx, |_| true, |_| {});
+    tx.send(text("After the restart.")).await.unwrap();
+    until("the studio's next turn streams here", || {
+        lw.text(lc) == "After the restart."
+    })
+    .await;
+    tx.send(end()).await.unwrap();
+    drop(tx);
+    run.await.unwrap().unwrap();
+}
+
+/// The laptop holds the studio's shell and an idle thread open, and nothing moves there, past the time each watch asks
+/// whether it is still served and the time it waits for an answer. `old`: the studio answers no shell watch's probe, as
+/// one of an earlier version does. Neither watch is let go or asked again, and the thread's status never reads off.
+async fn idle_watches_stay(old: bool) {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    studio
+        .store
+        .lock()
+        .unwrap()
+        .set_status(t, "running")
+        .unwrap();
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    there.old.store(old, SeqCst);
+    let _live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let lc = copy_of(&laptop, &uid);
+    let _held = here.watch_thread(lc);
+    until("the studio serves the laptop's watches", || {
+        served_to(&there, laptop.key).len() == 2
+            && here.live_status(lc).as_deref() == Some("running")
+    })
+    .await;
+    let held = here.ledger.lock().unwrap().held.clone();
+    let served = served_to(&there, laptop.key);
+    assert_eq!(
+        held.len(),
+        2,
+        "control: the laptop holds the shell and the thread"
+    );
+
+    let end =
+        Instant::now() + Duration::from_millis((KEEP_MS + TICK_MS + PING_MS) as u64) + WAIT / 5;
+    while Instant::now() < end {
+        assert_eq!(here.ledger.lock().unwrap().held, held, "a watch was let go");
+        assert_eq!(
+            served_to(&there, laptop.key),
+            served,
+            "a watch was asked again"
+        );
+        assert_eq!(
+            here.live_status(lc).as_deref(),
+            Some("running"),
+            "the status moved"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn idle_watches_served_stay_past_their_probes() {
+    idle_watches_stay(false).await;
+}
+
+/// A computer of an earlier version answers no shell watch's probe: the laptop does not take that silence for a watch
+/// nobody serves, so it does not let the shell go and ask again every 20 s, its statuses reading off meanwhile.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn idle_watches_stay_on_a_computer_that_answers_no_shell_probe() {
+    idle_watches_stay(true).await;
+}
+
 /// A second window opens the studio's thread while a finished run's end waits for the device sync: it reads the run's
 /// reply from what came live (the run's stored rows stay left out while its end is held), and the end comes once the
 /// sync brings them. Control: the end was held.

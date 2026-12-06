@@ -4598,7 +4598,16 @@ its `unwatch`. Back, each watch held sends its cursor (a thread's also a cursor 
 answers with an empty item `{}`); a watch still asked sends nothing (the computer watched could read the cursor before
 it has started the watch, and end it). Each watch held or asked then must show a sign of life within `PROBE_MS` (3 s:
 an item, its answer, or its `end`), else it is let go and started again, as the first frames on a link that comes back
-may be lost; the shell's statuses count as what that computer says only once its watch is heard from. A shell watch
+may be lost; the shell's statuses count as what that computer says only once its watch is heard from. Each watch held
+is timed on its own: one that hears nothing from its computer for `KEEP_MS` (15 s, rounded up to the next 5 s tick of
+the clock, so about 20 s after the last thing heard; a watched shell's reread rounds the same way, so it runs about
+every 15 s) sends a cursor of no run, which the computer watched answers with `{}` (a shell watch's too) or, serving it
+no more, with its `end` (a computer that restarted can come back on a new connection with no link event here). A
+shell's `{}` counts as a sign of life only while its statuses are trusted. With no answer in `PING_MS` (the endpoint's
+15 s `TIMEOUT`) the watch is let go and started again; a shell watch only once its computer has answered such a cursor
+since the watch started (one of an earlier version answers no shell watch's, and its silence is not taken for a watch
+nobody serves; every version answers a thread watch's). A time further ahead than it can be (the clock was set back)
+waits only as long as it can from now. A shell watch
 that starts again replaces what the one before held.
 
 ## New links on the host (`seq_shell::peers::host`)

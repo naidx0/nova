@@ -1,7 +1,7 @@
 //! One watch on another computer, walked through every order of its events up to a bound: its link goes and comes
 //! (a new session may come without the old one going), the other computer answers, refuses, times out, pushes, serves
-//! a watch it no longer has or restarts, this computer's network starts again, time passes to the next timer, a thread
-//! is opened or closed here and discarded there. [`step`] is the real one; the endpoint, the other computer and what
+//! a watch it no longer has or restarts (heard as no link event here), this computer's network starts again, time
+//! passes to the next timer, a thread is opened or closed here and discarded there. [`step`] is the real one; the endpoint, the other computer and what
 //! the callers do with the effects are a hand model of env.rs (`Viewing::start`, `back`, `down`, `unheard`,
 //! `view_started`, `note`) and seq-peer env.rs (an ack or push for a watch not served is answered by its end).
 //! Every event is followed by a pass, as the channel's loop makes one after it: `Probe`, then `Tick`.
@@ -25,9 +25,7 @@ struct World {
     link: bool,
     /// The watches the other computer serves this one (its feeds), by id.
     there: BTreeSet<u64>,
-    /// The other computer restarted, and this one has heard its link neither go nor come since.
-    bounced: bool,
-    /// Said again as the link came back (its cursors), not answered yet.
+    /// Said again as the link came back (its cursors), or asked whether it is still served, not answered yet.
     resent: Option<u64>,
     /// A stop that has not gone yet: it goes when the link comes back.
     stop: Option<u64>,
@@ -81,6 +79,8 @@ enum Break {
     Fixed,
     /// A shell's answer does not replace its view (sentence 5).
     KeepCounter,
+    /// A watch heard nothing from never asks whether it is still served (sentence 1).
+    NoKeep,
 }
 
 /// When the channel wakes for this watch next: its probe, or its retry (env.rs's waits).
@@ -89,7 +89,11 @@ fn wake(w: &World) -> Option<i64> {
         return None;
     }
     let retry = w.w.retry(w.open);
-    w.w.probe.into_iter().chain(retry).min()
+    [w.w.probe, w.w.ping, w.w.keep]
+        .into_iter()
+        .flatten()
+        .chain(retry)
+        .min()
 }
 
 fn send_stop(w: &mut World, id: u64) {
@@ -116,6 +120,9 @@ fn effects(w: &mut World, fx: Vec<Effect>) {
                 send_stop(w, id);
             }
             Effect::Resend(id) => w.resent = Some(id),
+            // A shell's answer is read as an item (`pushed`); the code takes its `{}` as `Heard` while trusted, the same
+            // here, as only a trusted shell asks.
+            Effect::Ping(id) => w.resent = Some(id),
             // A thread's live view ends on screen (`drop_live`); a shell's status is read again.
             Effect::Lost if w.kind == Kind::Thread => w.view = None,
             Effect::Lost => {}
@@ -129,6 +136,9 @@ fn go(w: &mut World, e: Event, b: Break) {
     w.w = n;
     if b == Break::KeepUp && matches!(e, Event::Ended { .. }) {
         w.w.up = before.up;
+    }
+    if b == Break::NoKeep {
+        w.w.keep = None;
     }
     effects(w, fx);
 }
@@ -184,8 +194,8 @@ fn pushed(w: &mut World, id: u64, b: Break) -> Result<(), String> {
         ));
     }
     let e = match w.kind {
-        Kind::Shell => Event::Read,
-        Kind::Thread => Event::Heard,
+        Kind::Shell => Event::Read { at: 0 },
+        Kind::Thread => Event::Heard { at: 0 },
     };
     go(w, e, b);
     Ok(())
@@ -204,6 +214,8 @@ fn ended(w: &mut World, id: u64, b: Break) {
 fn normal(mut w: World) -> World {
     w.w.retry_at = w.w.retry_at.max(0);
     w.w.probe = w.w.probe.map(|p| p.max(0));
+    w.w.ping = w.w.ping.map(|p| p.max(0));
+    w.w.keep = w.w.keep.map(|p| p.max(0));
     // A watch held or gone never reads its retry before writing it again.
     if w.w.watch.is_some() || w.w.gone {
         w.w.retry_at = 0;
@@ -271,7 +283,6 @@ fn apply(w: &World, e: &Ev, b: Break) -> Result<Option<World>, String> {
     match *e {
         Ev::Up => {
             w.link = true;
-            w.bounced = false;
             if let Some(id) = w.stop.take() {
                 w.there.remove(&id);
             }
@@ -283,7 +294,6 @@ fn apply(w: &World, e: &Ev, b: Break) -> Result<Option<World>, String> {
         }
         Ev::Down if w.link => {
             w.link = false;
-            w.bounced = false;
             w.resent = None;
             if !thread || w.open {
                 go(&mut w, Event::Down, b);
@@ -297,7 +307,7 @@ fn apply(w: &World, e: &Ev, b: Break) -> Result<Option<World>, String> {
                 w.asking = false;
                 w.fails = 0;
                 w.there.insert(id);
-                go(&mut w, Event::Answered, b);
+                go(&mut w, Event::Answered { at: 0 }, b);
                 // A shell's answer replaces its view; a thread's view runs on (its counters go with `drop_live`).
                 match w.kind {
                     Kind::Shell if b != Break::KeepCounter || w.view.is_none() => w.view = Some(id),
@@ -319,17 +329,13 @@ fn apply(w: &World, e: &Ev, b: Break) -> Result<Option<World>, String> {
                 false => ended(&mut w, id, b),
             }
         }
-        Ev::Restart => {
-            w.there.clear();
-            w.bounced = true;
-        }
+        Ev::Restart => w.there.clear(),
         Ev::Again => {
             w.asking = false;
             w.fails = 0;
             w.resent = None;
             w.stop = None;
             w.link = false;
-            w.bounced = false;
             if !thread || w.open {
                 go(&mut w, Event::Restart, b);
             }
@@ -341,6 +347,8 @@ fn apply(w: &World, e: &Ev, b: Break) -> Result<Option<World>, String> {
             Some(d) if d > 0 => {
                 w.w.retry_at -= d;
                 w.w.probe = w.w.probe.map(|p| p - d);
+                w.w.ping = w.w.ping.map(|p| p - d);
+                w.w.keep = w.w.keep.map(|p| p - d);
             }
             _ => return Ok(None),
         },
@@ -367,16 +375,18 @@ fn apply(w: &World, e: &Ev, b: Break) -> Result<Option<World>, String> {
     Ok(Some(normal(w)))
 }
 
-/// The watch left alone with its link up: answers come, what was said again is answered, time passes.
+/// The watch left alone with its link up and no link event: answers come, what was said again or asked is answered,
+/// time passes, till the watch held is fed.
 fn settle(w: &World, b: Break) -> Result<World, String> {
     let mut w = w.clone();
     for _ in 0..12 {
-        let e = if w.bounced {
-            Ev::Up
-        } else if w.asking {
+        let fed = w.w.watch.is_some_and(|id| w.there.contains(&id)) && w.w.probe.is_none();
+        let e = if w.asking {
             Ev::Answer
         } else if w.resent.is_some() {
             Ev::Reply
+        } else if fed {
+            break;
         } else if wake(&w).is_some_and(|d| d > 0) {
             Ev::Wait
         } else {
@@ -448,11 +458,13 @@ const DEPTH: usize = 24;
 fn start(kind: Kind) -> World {
     let mut w = World {
         kind,
-        w: Watched::default(),
+        w: Watched {
+            thread: kind == Kind::Thread,
+            ..Watched::default()
+        },
         asking: false,
         link: true,
         there: BTreeSet::new(),
-        bounced: false,
         resent: None,
         stop: None,
         open: true,
@@ -479,12 +491,13 @@ fn every_order_of_a_watchs_events_to_the_depth_keeps_the_five_sentences() {
     }
 }
 
-const BREAKS: [(Break, Kind, &str); 5] = [
+const BREAKS: [(Break, Kind, &str); 6] = [
     (Break::NoBack, Kind::Thread, "sentence 1"),
     (Break::KeepUp, Kind::Shell, "sentence 2"),
     (Break::FeedGone, Kind::Thread, "sentence 3"),
     (Break::Fixed, Kind::Thread, "sentence 4"),
     (Break::KeepCounter, Kind::Shell, "sentence 5"),
+    (Break::NoKeep, Kind::Thread, "sentence 1"),
 ];
 
 #[test]

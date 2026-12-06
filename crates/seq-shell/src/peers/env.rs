@@ -44,11 +44,28 @@ pub const OFF: &str = "off";
 pub const HOLD_MS: i64 = 10_000;
 /// A watch that could not start is asked again after this long (or when its computer's link comes back).
 const RETRY_MS: i64 = 15_000;
-/// While another computer watches this one's shell, the shell is read again this often even with no run moving.
+/// While another computer watches this one's shell, the shell is read again this often even with no run moving, then on
+/// the tick after ([`on_tick`]): a reread falls just after a tick, so in practice every 15 s.
 const SHELL_EVERY_MS: i64 = 10_000;
 /// After a link comes back, a watch with no sign of life (an item, its end) in this long is let go and started again:
 /// the cursor it sent may be lost (one sent on a session the other computer no longer has is).
 const PROBE_MS: i64 = 3_000;
+/// A watch held that heard nothing from its computer in this long, then on the tick after (so 15 to 20 s), asks whether
+/// it is still served, and must show a sign of life in [`PING_MS`]: that computer may have restarted with no link event
+/// here, and serve it no more.
+const KEEP_MS: i64 = 15_000;
+/// A watch that asked waits this long for its answer before it is let go: as long as a question does
+/// ([`seq_peer::env::TIMEOUT`]), so a computer stalled a few seconds, or an answer queued behind a large item on a relayed
+/// link, does not cost every idle watch the page and run snapshots a new one sends again.
+const PING_MS: i64 = seq_peer::env::TIMEOUT.as_millis() as i64;
+/// What comes round on its own (a shell read again, a watch asking whether it is still served) waits for a whole tick
+/// of the clock, the same on every computer: they come together, and each channel wakes for them once.
+const TICK_MS: i64 = 5_000;
+
+/// The first tick at or after `t`.
+fn on_tick(t: i64) -> i64 {
+    t + (TICK_MS - t.rem_euclid(TICK_MS)) % TICK_MS
+}
 /// An ask on a computer heard nothing from since its link came up is looked at again at most this long after the last
 /// look, the first after [`seq_peer::seal::INIT_RETRY`], twice as long each time nothing came.
 const LOOK_MAX: Duration = Duration::from_secs(8);
@@ -167,6 +184,9 @@ pub struct EnvHandle {
     seen: Arc<Mutex<Seen>>,
     #[cfg(test)]
     ledger: Arc<Mutex<Ledger>>,
+    /// Tests: this computer answers no shell watch's probe, as one of an earlier version.
+    #[cfg(test)]
+    old: Arc<AtomicBool>,
 }
 
 /// Tests: the watches the channel served and held as of its last pass.
@@ -336,6 +356,8 @@ pub fn spawn(store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) -> Option<E
         seen: Arc::default(),
         #[cfg(test)]
         ledger: Arc::default(),
+        #[cfg(test)]
+        old: Arc::default(),
     };
     peers.set_env(handle.clone());
     let h = handle.clone();
@@ -366,6 +388,9 @@ struct Hosting {
     /// The shell as last read, and when.
     shell: EnvShell,
     shell_at: i64,
+    /// Tests: [`EnvHandle::old`].
+    #[cfg(test)]
+    old: bool,
 }
 
 /// One other computer's shell, watched from here.
@@ -513,7 +538,7 @@ impl Hosting {
     /// Read the shell again when a run moved, or now and then while it or a thread is watched (`now`: whatever the
     /// time). A watched thread no longer here (discarded) is let go then.
     fn reread(&mut self, store: &Mutex<Store>, side: Option<&Side>, at: i64, now: bool) {
-        let due = self.dirty.swap(false, SeqCst) || at - self.shell_at >= SHELL_EVERY_MS;
+        let due = self.dirty.swap(false, SeqCst) || at >= on_tick(self.shell_at + SHELL_EVERY_MS);
         if !now && ((self.shells.is_empty() && self.threads.is_empty()) || !due) {
             return;
         }
@@ -658,7 +683,7 @@ impl Hosting {
             .chain(self.threads.values().filter_map(|f| f.next_deadline(&runs)))
             // A batch waiting its window is due only for a watcher of a thread whose link is up.
             .chain(runs.next_deadline().filter(|_| self.reached()))
-            .chain((!self.shells.is_empty()).then_some(self.shell_at + SHELL_EVERY_MS))
+            .chain((!self.shells.is_empty()).then_some(on_tick(self.shell_at + SHELL_EVERY_MS)))
             .min()
     }
 }
@@ -806,14 +831,7 @@ impl Viewing {
                 continue;
             };
             let going = o.view.going();
-            // A cursor of no run says the watch is still wanted: the computer watched answers it with an empty item,
-            // or, restarted and no longer serving it, with its end, so it is watched again.
-            let idle = StreamCursor {
-                run: String::new(),
-                upto: 0,
-                resend: false,
-            };
-            let _ = ep.ack(t, id, idle);
+            ping(ep, t, id);
             o.reshow();
             for (run, _) in going {
                 if let Some(mut c) = o.view.cursor(&run) {
@@ -841,8 +859,9 @@ impl Viewing {
         }
     }
 
-    /// Watches with no sign of life since their link came back ([`PROBE_MS`]) are let go and start again (a thread's
-    /// live view ends on screen: a new watch starts from the runs going then). Whether what the window reads changed.
+    /// Watches with no sign of life since their link came back ([`PROBE_MS`]), or since they asked whether they are
+    /// still served, are let go and start again (a thread's live view ends on screen: a new watch starts from the runs
+    /// going then). A watch heard nothing from in [`KEEP_MS`] asks. Whether what the window reads changed.
     fn unheard(&mut self, ep: &mut Endpoint, t: &mut dyn Transport, at: i64) -> bool {
         let mut changed = false;
         for sh in self.shells.values_mut() {
@@ -850,6 +869,7 @@ impl Viewing {
                 match fx {
                     WatchEffect::Unwatch(id) => ep.unwatch(t, id),
                     WatchEffect::Lost => self.restatus = true,
+                    WatchEffect::Ping(id) => ping(ep, t, id),
                     _ => {}
                 }
             }
@@ -859,6 +879,7 @@ impl Viewing {
                 match fx {
                     WatchEffect::Unwatch(id) => ep.unwatch(t, id),
                     WatchEffect::Lost => changed |= o.drop_live(),
+                    WatchEffect::Ping(id) => ping(ep, t, id),
                     _ => {}
                 }
             }
@@ -866,12 +887,22 @@ impl Viewing {
         changed
     }
 
-    /// When a watch is let go for want of a sign of life.
-    fn next_probe(&self) -> Option<i64> {
-        (self.shells.values().filter_map(|s| s.w.probe))
-            .chain(self.threads.values().filter_map(|o| o.w.probe))
-            .min()
+    /// When a watch is let go for want of a sign of life, or asks whether it is still served.
+    fn next_probe(&self, at: i64) -> Option<i64> {
+        let w = (self.shells.values().map(|s| &s.w)).chain(self.threads.values().map(|o| &o.w));
+        w.filter_map(|w| w.wake(at)).min()
     }
+}
+
+/// A cursor of no run says watch `id` is still wanted: the computer watched answers it with an empty item, or,
+/// restarted and no longer serving it, with its end, so it is watched again.
+fn ping(ep: &mut Endpoint, t: &mut dyn Transport, id: u64) {
+    let idle = StreamCursor {
+        run: String::new(),
+        upto: 0,
+        resend: false,
+    };
+    let _ = ep.ack(t, id, idle);
 }
 
 fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
@@ -978,6 +1009,10 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
                     }
                 }
             }
+        }
+        #[cfg(test)]
+        {
+            host.old = h.old.load(SeqCst);
         }
         if let Some((_, t)) = chan.as_mut() {
             let answering = Answering {
@@ -1109,7 +1144,7 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
         let waits = [
             ("feeds", host.next_deadline()),
             ("a held end", held),
-            ("a probe", view.next_probe()),
+            ("a probe", view.next_probe(at)),
             (
                 "a retry",
                 (view.shells.values())
@@ -1224,6 +1259,7 @@ fn opened(store: &Mutex<Store>, copy: i64, at: i64) -> Option<Opened> {
         after,
         w: Watched {
             retry_at: at,
+            thread: true,
             ..Watched::default()
         },
         view: ThreadView::default(),
@@ -1259,7 +1295,7 @@ fn view_started(
                     view.restatus = true;
                     return false;
                 };
-                go(&mut sh.w, WatchEvent::Answered);
+                go(&mut sh.w, WatchEvent::Answered { at });
                 // Where a watch starts replaces what an earlier one held (kept till now, so a computer away reads off):
                 // the computer watched numbers the items of each watch from the start.
                 sh.view = ShellView::default();
@@ -1277,7 +1313,7 @@ fn view_started(
     if let Some(o) = view.threads.values_mut().find(|o| o.w.watch == Some(id)) {
         match a {
             Answer::Value(v) => {
-                go(&mut o.w, WatchEvent::Answered);
+                go(&mut o.w, WatchEvent::Answered { at });
                 // A page it cannot read, or one with more after it, does not name every message a run's end needs.
                 let page = serde_json::from_value::<envapi::EnvMessages>(v);
                 view.unreadable += page.is_err() as u64;
@@ -1337,17 +1373,21 @@ fn note(
             false
         }
         Note::Ack { from, id, cursor } => {
+            // A watcher asks whether its watch is still served (its link came back, or it heard nothing for a while):
+            // it is.
+            let served =
+                host.shells.contains_key(&(from, id)) || host.threads.contains_key(&(from, id));
+            #[cfg(test)]
+            let served = served && !(host.old && host.shells.contains_key(&(from, id)));
+            if served && cursor.run.is_empty() {
+                let _ = ep.push(t, from, id, json!({}));
+                return false;
+            }
             if let Some(f) = host.shells.get_mut(&(from, id)) {
                 f.on_cursor(&cursor);
             }
             if let Some(f) = host.threads.get_mut(&(from, id)) {
-                match cursor.run.is_empty() {
-                    // A watcher whose link came back asks whether its watch is still served: it is.
-                    true => {
-                        let _ = ep.push(t, from, id, json!({}));
-                    }
-                    false => f.on_cursor(&cursor, at),
-                }
+                f.on_cursor(&cursor, at);
             }
             false
         }
@@ -1359,18 +1399,22 @@ fn note(
         Note::Pushed { id, item } => {
             if let Some(sh) = view.shells.values_mut().find(|s| s.w.watch == Some(id)) {
                 let Ok(item) = serde_json::from_value::<ShellItem>(item) else {
+                    // The empty item that answers its ping: a sign of life, while what it holds is trusted.
+                    if sh.w.up {
+                        go(&mut sh.w, WatchEvent::Heard { at });
+                    }
                     return false;
                 };
                 let folded = sh.view.accept(item) == Folded::Changed;
                 view.restatus |= folded || !sh.w.up;
-                go(&mut sh.w, WatchEvent::Read);
+                go(&mut sh.w, WatchEvent::Read { at });
                 let _ = ep.ack(t, id, sh.view.cursor());
                 return folded;
             }
             let Some(o) = view.threads.values_mut().find(|o| o.w.watch == Some(id)) else {
                 return false;
             };
-            go(&mut o.w, WatchEvent::Heard);
+            go(&mut o.w, WatchEvent::Heard { at });
             let Ok(item) = serde_json::from_value::<ThreadItem>(item) else {
                 return false;
             };

@@ -51,7 +51,7 @@ read replies and answered approvals (keyed by request, not by computer), the sto
 again, its probe, its refusals in a row, whether what it watched is gone) and `step(&Watched, Event)`, which
 `Viewing` in `peers/env.rs` calls for each shell and each open thread. The walk is
 `peers::env::watched::model::every_order_of_a_watchs_events_to_the_depth_keeps_the_five_sentences` in
-`crates/seq-shell/src/peers/env/watched/model.rs`, once for a shell and once for a thread, to depth 24 (430 and 612
+`crates/seq-shell/src/peers/env/watched/model.rs`, once for a shell and once for a thread, to depth 24 (312 and 375
 states, the same at depth 32, under a second); its controls are
 `each_sentence_breaks_in_the_walk_when_one_transition_does`. Events: the link goes, or comes (a new session may come
 without the old one going), the other computer answers, refuses or times out, pushes, answers what was said again
@@ -62,6 +62,10 @@ live again; (2) a shell's status is trusted only while its watch is current, ans
 closed here or discarded there holds no watch and no timer; (4) a refused watch waits 15 s, twice as long each time in
 a row, to 120 s, and a shell with nothing open is not asked again; (5) an item is read only against the counters of
 the watch it came on. The endpoint, the other computer and the callers' effects are a hand model of `Viewing` and
-`view_started` (env.rs) and of seq-peer's endpoint. It assumes that a computer that restarts is heard as its link
-going or coming. Left out: several watches at once, and the feeds a computer keeps for an earlier network of its
+`view_started` (env.rs) and of seq-peer's endpoint. A computer that restarts is heard as no link event here: sentence 1
+then holds only because a watch heard nothing from in `KEEP_MS` asks whether it is still served (control `NoKeep`).
+The walk reads a shell's answer to that ask as an item read (`Read`); the code reads its `{}` as `Heard`, and only while
+the shell is trusted, which is the same, as only a trusted shell asks. An ask unanswered for `PING_MS` lets the watch go
+only once its computer has answered one; the walk's other computer always answers.
+Left out: several watches at once, and the feeds a computer keeps for an earlier network of its
 watcher until it next pushes to them.
