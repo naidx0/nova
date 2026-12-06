@@ -2431,7 +2431,7 @@ mod tests {
         let from_sel: &'static str = Box::leak(from_sel.into_boxed_str());
         let before = cx.debug_bounds(from_sel).expect("the row it leaves is drawn");
         let list = cx.debug_bounds("sidebar-scroll").expect("the sidebar's rows");
-        cx.simulate_event(gpui::ScrollWheelEvent { position: list.center(), delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-80.))), ..Default::default() });
+        cx.simulate_event(gpui::ScrollEvent { position: list.center(), delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-80.))), ..Default::default() });
         frame(cx);
         frame(cx);
         let drawn = cx.debug_bounds(from_sel).expect("the row it leaves is still drawn");
