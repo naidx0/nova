@@ -1459,7 +1459,17 @@ pub mod fake {
                         (n.clone(), f)
                     })
                     .collect();
-                json!({ "id": g.id, "public": g.public, "files": files })
+                let n: u32 =
+                    g.id.strip_prefix('g')
+                        .and_then(|n| n.parse().ok())
+                        .unwrap_or(0);
+                let made = format!(
+                    "2026-01-01T{:02}:{:02}:{:02}Z",
+                    n / 3600,
+                    n / 60 % 60,
+                    n % 60
+                );
+                json!({ "id": g.id, "public": g.public, "created_at": made, "files": files })
             };
             let files_of = |b: Option<&Value>| -> BTreeMap<String, Option<String>> {
                 (b.and_then(|b| b["files"].as_object()).into_iter().flatten())
@@ -2080,6 +2090,18 @@ mod tests {
                 .count()
         };
         assert_eq!(made(), 1, "one list made at once is taken back");
+        let deleted: Vec<String> = (gh.calls.lock().unwrap().iter())
+            .filter_map(|c| c.strip_prefix("DELETE /gists/").map(String::from))
+            .collect();
+        let kept: Vec<String> = (gh.gists.lock().unwrap().iter())
+            .map(|g| g.id.clone())
+            .collect();
+        assert_eq!(kept, ["g2"], "the newer list is the one kept");
+        assert_eq!(
+            deleted,
+            ["g1"],
+            "only the older list, by the computer that made it, is taken back"
+        );
         let on: Vec<Option<String>> = toks.iter().map(|t| fetch(&gh, t).unwrap().gist).collect();
         assert!(
             on[0].is_some() && on[0] == on[1],
@@ -2087,6 +2109,68 @@ mod tests {
         );
         assert!(w.until(&gh, &[], 200, |w| w.both(0, 1)), "they link");
         assert_eq!(made(), 1, "one gist for the account");
+    }
+
+    /// GitHub with each `POST /gists` held as in [`AtOnce`], and each computer's list read handing back the gist it
+    /// made last: an order GitHub does not promise (by update, or two made in one second) seen differently by each.
+    struct OwnLast<'a>(
+        &'a FakeGitHub,
+        std::sync::Barrier,
+        std::sync::Mutex<HashMap<String, String>>,
+    );
+
+    impl GhApi for OwnLast<'_> {
+        fn call(
+            &self,
+            m: &str,
+            p: &str,
+            t: &str,
+            b: Option<&Value>,
+        ) -> Result<(u16, String), String> {
+            let r = self.0.call(m, p, t, b);
+            if m == "POST" {
+                if let Ok((_, body)) = &r {
+                    let id = serde_json::from_str::<Value>(body).unwrap()["id"]
+                        .as_str()
+                        .unwrap()
+                        .to_string();
+                    self.2.lock().unwrap().insert(t.to_string(), id);
+                }
+                self.1.wait();
+            }
+            match (m, p, &r, self.2.lock().unwrap().get(t)) {
+                ("GET", "/gists?per_page=100", Ok((200, body)), Some(mine)) => {
+                    let mut list: Vec<Value> = serde_json::from_str(body).unwrap();
+                    list.sort_by_key(|g| g["id"] == mine.as_str());
+                    Ok((200, Value::Array(list).to_string()))
+                }
+                _ => r,
+            }
+        }
+    }
+
+    /// Two lists made at once are ranked by when GitHub made them, never by where each computer's list read puts them:
+    /// were each to see its own last, both would be taken back and the account left with none.
+    #[test]
+    fn two_lists_made_at_once_keep_one_whatever_order_each_computer_reads() {
+        let gh = FakeGitHub::new(&[("tok_home", "octo"), ("tok_laptop", "octo")]);
+        let own_last = OwnLast(
+            &gh,
+            std::sync::Barrier::new(2),
+            std::sync::Mutex::new(HashMap::new()),
+        );
+        std::thread::scope(|s| {
+            for t in ["tok_home", "tok_laptop"] {
+                let api = &own_last;
+                s.spawn(move || {
+                    let _ = store(api, t, &mut Remote::default());
+                });
+            }
+        });
+        let kept: Vec<String> = (gh.gists.lock().unwrap().iter())
+            .map(|g| g.id.clone())
+            .collect();
+        assert_eq!(kept, ["g2"], "one list stays, the one GitHub made last");
     }
 
     /// A computer whose list was taken back reads the account's list again at once: its line goes there, not a round
