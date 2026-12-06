@@ -2114,6 +2114,7 @@ pub const PROVIDERS_CHANGED: &str = "accounts://changed";
 
 /// Tells every open view that the person's providers changed ([`PROVIDERS_CHANGED`]).
 pub fn providers_changed(cx: &mut gpui::App) {
+    nova_data::usage_watch::notify_accounts_changed();
     if let Some(bus) = nova_data::bus(cx) {
         bus.update(cx, |_, cx| cx.emit(nova_data::AppEvent { topic: PROVIDERS_CHANGED.into(), payload: nova_data::serde_json::Value::Null }));
     }

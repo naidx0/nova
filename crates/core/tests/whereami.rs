@@ -43,11 +43,11 @@ fn a_session_a_channel_thread_and_a_chat_each_read_their_place() {
     let side = s
         .create_thread_as("signup-form", "claude", Some(lead), "member", None)
         .unwrap();
-    let a = where_you_are(&s, chat, &ctx()).unwrap();
+    let a = where_you_are(&s, chat, &ctx(), true).unwrap();
     assert!(a.contains("- place: chat \"Plain chat\""), "{a}");
-    let l = where_you_are(&s, lead, &ctx()).unwrap();
+    let l = where_you_are(&s, lead, &ctx(), true).unwrap();
     assert!(l.contains("- place: session \"site-launch\""), "{l}");
-    let b = where_you_are(&s, side, &ctx()).unwrap();
+    let b = where_you_are(&s, side, &ctx(), true).unwrap();
     assert!(
         b.contains("- place: thread \"signup-form\" in site-launch"),
         "{b}"
@@ -127,9 +127,9 @@ fn the_stable_part_is_the_same_bytes_on_every_turn() {
     let side = s
         .create_thread("signup-form", "claude", Some(lead))
         .unwrap();
-    let first = where_you_are(&s, side, &ctx()).unwrap();
+    let first = where_you_are(&s, side, &ctx(), true).unwrap();
     s.create_thread("billing", "claude", Some(lead)).unwrap();
-    let second = where_you_are(&s, side, &ctx()).unwrap();
+    let second = where_you_are(&s, side, &ctx(), true).unwrap();
     assert_ne!(first, second, "a new sibling changes the card");
     assert!(
         first.starts_with(RULES) && second.starts_with(RULES),
@@ -142,11 +142,11 @@ fn the_stable_part_is_the_same_bytes_on_every_turn() {
         "the cacheable prefix is byte-identical"
     );
     assert_eq!(
-        where_you_are(&s, side, &ctx()),
-        where_you_are(&s, side, &ctx()),
+        where_you_are(&s, side, &ctx(), true),
+        where_you_are(&s, side, &ctx(), true),
         "same state, same bytes"
     );
-    assert!(where_you_are(&s, 999_999, &ctx()).is_none());
+    assert!(where_you_are(&s, 999_999, &ctx(), true).is_none());
 }
 
 /// One session's ledger of the block it was sent (W6): the rules and the card once, a changed card

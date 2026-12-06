@@ -28,6 +28,8 @@ dirs = "7"
 jiff = { version = "0.2.38", default-features = false, features = ["std", "tz-system", "tz-fat", "tzdb-bundle-platform", "tzdb-zoneinfo", "tzdb-concatenated"] }
 # The process-exit sweep for test temp dirs (testing::track).
 libc = "0.2"
+# Event-driven account and Antigravity store watching (patched to native/vendor/notify).
+notify = "8.2"
 
 [features]
 # Test builds: a test boot that `install` puts in the app tells GPUI's test scheduler that real threads wake it.

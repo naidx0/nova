@@ -2,7 +2,7 @@
 
 
 > Retired shell: sections that name `app/src-tauri`, `app/ui` or Tauri describe the retired shell (issue #230). They stay for the command/event JSON contract until the native app sections replace them; `seqd` keeps printing the same shapes.
-ACP `NewSessionRequest` receives a stdio `seqd mcp --socket <socket> --run <run_id> --depth <depth>` server named `seq` for delegate, await, thread, handoff, inbox, memory, artifact, show, `browser_*` and computer tools (each run lists the ones it can use; "Harness tools for every agent" below). Codex gets the same server in `thread/start` `config` (`mcp_servers.seq`), Claude through `--mcp-config` (see "Harness tools for every agent" below).
+ACP `NewSessionRequest` receives a stdio `seqd mcp --socket <socket> --run <run_id> --depth <depth>` server named `seq` for delegate, await, thread, handoff, inbox, memory, artifact, show, the browser's tools (deferred behind `find_tools`/`use_tool`) and computer (each run lists the ones it can use; "Harness tools for every agent" below). Codex gets the same server in `thread/start` `config` (`mcp_servers.seq`), Claude through `--mcp-config` (see "Harness tools for every agent" below).
 
 Sequence's own thread tools (Nova MCP slice 1): every Pilot turn's CLI config also gets a stdio server named `sequence`, `seqd mcp thread`, with env `SEQUENCE_THREAD_ID` (the turn's thread; a group member's run acts in its channel), `SEQUENCE_PILOT_ID` (`mate:<teammate>`, else the agent id), `SEQUENCE_DB` (the app's store) and `SEQUENCE_THREAD_READ_ONLY=1` for a read-only run (`connectors::thread_launch`, added next to the connectors in `Live::connector_launches`; Claude's `--mcp-config` carries the env object, Codex and ACP the server's `env`). Tools: `thread_read {cursor?}` -> `{thread_id, messages, members, handoffs, cursor}` (a message body is cut in the middle at 6 KB and marked; the page stops at ~32 KB of serialized messages, the cursor continues the rest, and a `note` field names it); `thread_post {text | card {title, body} | reaction {message_id, emoji}}` -> `{thread_id, message_id}`; `thread_child {goal}` -> `{thread_id, parent_id, depth}` (a `handoff`-kind child of the thread plus a handoff row "opened Sub-thread: <goal>"; depth past 2 refused in one line). A card of kind `form` (`sequence_core::asks`) carries `fields: [{id, label, type: "pick" | "picks" | "text" | "toggle", options?}]` (1 to 8 fields; `pick` and `picks` take 2 to 8 options; any other type, a secret one included, is refused) and is stored with them and `ask: true`; the person answers every field once through `Store::form_answer`, a `card_answer` row `{type: "card_answer", ask, answers: {<id>: string | string[] | boolean}}` (a `pick` may be their own words, `picks` only listed options), read back by `Store::form_answers_of`. Each call stores one `activity` message (`{"type":"activity","tool","text"}`: "read the thread", "posted", "posted a card", "reacted", "opened a sub-thread") under the Pilot; a refused call stores nothing. Writes need the Pilot to be an agent member of the thread when it has any. A reaction in a teammate's direct message (`app_kv` `dm.thread.<n>`, `teammates::dm_thread_key`, `Store::dm_teammate`) is refused in one line, "A direct message takes no reactions; answer in words." (686: it draws none). Logic: `sequence_core::threadtools`; server: `seq_mcp::thread`.
 
@@ -11,7 +11,7 @@ Nova MCP slice 2: the `sequence` server's env also carries `SEQUENCE_SOCKET` (th
 Nova MCP slice 3: `memory_query {query, limit?=8}` -> `{thread_id, rows: [{source, key, text}]}`: the notes this thread's turns are given (`Store::recall_as` with `memory_tags_for_thread`: global, the thread's project's, its chat's; `source` is `global`, `project` or `chat`), activity row "looked up memory". `tickets_create {title, body?}` -> `{thread_id, ticket_id}`: a `card` row `{type: "card", card: "ticket", title, body, options: [], status: "open", owner: <pilot>}` (`ticket_id` is its message id), activity row "opened a ticket". `goal_set {title, steps?: [{text, state?: waiting|running|done|failed}]}` -> `{thread_id, goal}`: the thread's goal as the app command `goal_set` sets it (the open one changes, else a new one starts), activity row "set the goal"; the open thread reads its goal again on `thread://tools`. `thread_post` still names only question, approval and answer cards. `seqd mcp http --port <p>` serves the same tools on 127.0.0.1: `POST` any path with newline JSON-RPC in the body (initialize, notifications/initialized, tools/call...), answered `200` with the server's lines, newline JSON, once every request in the body is answered. Each connection is scoped by headers `X-Sequence-Thread` and `X-Sequence-Pilot` (as the env of `seqd mcp thread`); either missing, or a thread that does not exist, is refused `400` with one line `{"error": "..."}`. No app socket over HTTP: `agent_spawn` and `agent_wait` answer that they need the app.
 
 Agents' settings tools (`sequence_core::settingstools`): `settings_read {}` -> `{main, workspace, this_workspace: {values, source} | null, keys: [{key, takes, asks_first}]}`: Main's values, the thread's workspace's values in force and where each comes from, and every `app_settings` key; activity "read the settings". `settings_change {settings: {key: value}, this_workspace?: false, timeout?}` writes the same documents `app_settings_set` writes (Main, or with `this_workspace` the thread's workspace's overrides; `null` puts a key back), checked first on a copy so a wrong key or value changes nothing. Without an asks-first key (`permission`, `sandbox`, `daily_spend_limit`, `tools_enabled`, `source_control_hosts`, `commit_writing`, `writing_instructions`, `source_control_extra_hosts`, `local_runs`, `devices_enabled`) it is applied at once -> `{changed, workspace, values}`, activity "changed theme to Dark". With one, it posts a `card` message `{"card":"question","ask":true,"options":["Approve","Deny"],"title":"Change permission to Ask first?","body":"Permission: Full autonomy to Ask first\n...","settings":{workspace, patch}}` and waits (default 120 s, at most 900) for the person's pick: only a `card_answer` by `me` counts, never one the Pilot stored (full autonomy does not answer it), and Approve applies exactly the patch the card carries; Deny or no pick in time changes nothing; a repeat call for the same change waits on the same card while it is open, so a yes given after the first call stopped waiting still applies, and once the change is made the next ask is a new card. After a change the server sends socket op `settings_changed {workspace}`; the app checks the run is one it knows and emits `settings://changed` `{kind: "settings", workspace}`, so the Settings pages reread as after their own save. `settings_change` is a write: a read-only scope neither lists nor answers it.
-Workspace contract W2: `whereami {}` -> `{card}`: the rules and the where-you-are card (workspace, place, who is here, you, mode, runs on, other sessions; at most 600 bytes of card) from the store now; a read, listed in read-only scopes too. The same block follows the tools note and the environment notice (below) in the `seq` server's instructions for a run in a thread.
+Workspace contract W2: `whereami {}` -> `{card}`: the rules and the where-you-are card (workspace, place, who is here, you, mode, runs on, other sessions; at most 600 bytes of card) from the store now; a read, listed in read-only scopes too. The same block minus the volatile `other sessions` line follows the tools note and the environment notice (below) in the `seq` server's instructions and Codex's `developerInstructions` for a run in a thread — fixed at session start so a sibling made or renamed later never changes bytes a provider prompt cache must match. The `whereami` tool and a recorded worktree's `.sequence/WORKSPACE.md` always carry the full card.
 
 ## Live agent approvals
 
@@ -852,7 +852,7 @@ agents they own (`byOwner`, seq-peer `Roster::agents_by_owner`).
 
 ### Harness tool set
 
-The one list of the `seq` server's tools (`seq_mcp::lists`; pinned by `crates/seq-mcp/tests/tool_set.rs`). 26 at most per run (`TOOL_COUNT`). Depth 0 is a lead; the depth cap is `DEFAULT_MAX_DEPTH` (2).
+The one list of the `seq` server's tools (`seq_mcp::lists`; pinned by `crates/seq-mcp/tests/tool_set.rs`). 20 at most per run (`TOOL_COUNT`). Depth 0 is a lead; the depth cap is `DEFAULT_MAX_DEPTH` (2).
 
 | Tool | Listed when |
 |---|---|
@@ -861,12 +861,12 @@ The one list of the `seq` server's tools (`seq_mcp::lists`; pinned by `crates/se
 | `delegate`, `await`, `thread`, `handoff`, `inbox` | depth below the cap |
 | `worktree` | git project and depth below the cap |
 | `request_tools` | a browser or screen is switched off and depth below the cap |
-| `browser_open`, `browser_navigate`, `browser_click`, `browser_write`, `browser_act`, `browser_screenshot`, `browser_evaluate`, `browser_read` | the host has a browser and its switch is on (all eight together, `Caps.browser`) |
+| `find_tools`, `use_tool` | the host has a browser and its switch is on (`Caps.browser`): the eight `browser_*` tools (`browser_open`, `browser_navigate`, `browser_click`, `browser_write`, `browser_act`, `browser_screenshot`, `browser_evaluate`, `browser_read`) defer behind this pair, so they are found on a search instead of listed; `find_tools {query}` answers the matching cards (all eight names when none fits), `use_tool {name, arguments}` calls one of them (only the deferred `browser_*` names; any other name is refused), and a call naming a `browser_*` tool directly still answers as before |
 | `computer` | the host has it |
 | `teammate_memory` | a teammate's run, a direct message included |
 | `chats`, `query_user_brain`, `corpus` | the person's own seat, depth 0 only (`query_user_brain` also needs imported history, `corpus` a `corpus.db`) |
 | `workspace` | a teammate's direct message (it lists only this and `teammate_memory`) |
-| `team` | an agent's turn in a chat shared with other people (a peer seat on that agent's thread of the chat), depth 0 only; never together with the person's own seat tools, so the most a run lists stays 26 |
+| `team` | an agent's turn in a chat shared with other people (a peer seat on that agent's thread of the chat), depth 0 only; never together with the person's own seat tools, so the most a run lists stays 20 |
 | `thread_read`, `memory_query`, `settings_read` | a run whose turn has a thread scope (the `sequence` server's tools merged into `seq`, ticket 1053) |
 | `thread_post`, `thread_child`, `approval_ask`, `tickets_create`, `settings_change` | a thread-scoped run that is not read-only (`SEQUENCE_THREAD_READ_ONLY`); a read-only run's call to one is refused. The standalone `sequence` server (`seqd mcp thread`) lists the same reads alone under the flag |
 
@@ -919,7 +919,7 @@ Claude reads it in the server's MCP instructions only; Codex and ACP agents, whi
 tools it can use (`seq_mcp::lists`): no run lists `approve` (live Claude asks with `--permission-prompt-tool stdio`; the
 separate `seqd mcp-approve` server is unchanged, and `seqd mcp` still answers a client that names `approve`); at the depth cap
 there are no `delegate`, `await`, thread, `handoff` or `inbox` tools; `teammate_memory` is listed only on a teammate's run;
-the `browser_*` tools and `computer` only where the host has them. `seqd mcp` asks its host with socket op `caps`
+the browser's eight tools defer behind `find_tools`/`use_tool` where the host has one (`Caps.browser`), and `computer` is listed only where the host has it. `seqd mcp` asks its host with socket op `caps`
 (`{op: "caps", caller}` -> `{ok: {browser, computer, teammate}}`, `seq_mcp::Caps`); a host that does not answer gets the lean
 list. The app answers browser by the browser's one switch, `tools_enabled.browser` in the run's workspace settings over
 Main's (`browser::enabled`: on with nothing set; a person who had kept the retired Ask each time, `{"choice": "ask"}` in
@@ -1269,7 +1269,7 @@ by Codex". Three causes, three fixes:
   fires the event with `archived: false` (the harness `thread` message action). Idle auto-archive: once a minute the app archives every side thread (it has a parent, kind
   chat) with status `done` that has been idle for `AgentSettings.archive_idle_minutes` (default 720, 0 is off; in
   `agent-settings.json`, returned by `agent_settings_get`); a running, waiting, queued or failed thread is never touched. A run lists
-  at most 26 harness tools (`seq_mcp::TOOL_COUNT`: a lead with every capability, in a git project; polish 1.3 and 3.1, `seq_mcp::lists`). Warm sessions: a chat turn that finished keeps its CLI process for the thread's next turn when the thread, agent, account, folder and resume configuration fingerprint are unchanged; that turn sends memory plus the new request only. Idle 10 minutes closes it, at most 4 are kept (least recently used first), and Stop or closing the app closes them. Native continuation: `AgentSettings.native_resume` (absent keeps the saved choice, on by default; `false` turns it off). On, a finished turn keeps the vendor session id for the thread (`Store::record_resume`: agent, account, folder); the next turn on the same agent, account and folder starts with `resume` set and sends memory plus the new request without packed history; a failed turn drops the record (`clear_resume`).
+  at most 20 harness tools (`seq_mcp::TOOL_COUNT`: a lead with every capability, in a git project; polish 1.3 and 3.1, `seq_mcp::lists`; the eight `browser_*` defer behind `find_tools`/`use_tool`, lane C1). Warm sessions: a chat turn that finished keeps its CLI process for the thread's next turn when the thread, agent, account, folder and resume configuration fingerprint are unchanged; that turn sends memory plus the new request only. Idle 10 minutes closes it, at most 4 are kept (least recently used first), and Stop or closing the app closes them. Native continuation: `AgentSettings.native_resume` (absent keeps the saved choice, on by default; `false` turns it off). On, a finished turn keeps the vendor session id for the thread (`Store::record_resume`: agent, account, folder); the next turn on the same agent, account and folder starts with `resume` set and sends memory plus the new request without packed history; a failed turn drops the record (`clear_resume`).
 - **One short result.** A finished side thread hands its lead at most `runs::RESULT_MAX_WORDS` (150) words and
   `runs::RESULT_MAX_BYTES` (4 KiB): the `report` message stored in the lead's chat (`report_to_parent`, `Report.text`), the `await`
   result (`seq_mcp::capped`) and `agent_wait`'s `answer` (the same cap) are the first 2/3 and the last 1/3 of each cap with the middle
@@ -2412,9 +2412,12 @@ code does both), `peer_fetch_timer` (it is `peer_chat_settings { fetch }`).
 { "op": "transfer", "to": "ana" }  { "op": "rename", "title": "Editor" }  { "op": "delete" }
 { "op": "move_host", "key": "<64 hex>" }   // the owner only: `key` (another of the owner's computers) speaks for the owner
 // from here on and hosts the chat; "already_member" when someone in the chat has that key, "bad_request" for the key it
-// has or in a team chat. The old key joins `removed` and the owner's `earlier` keys (`[{ "key": "<64 hex>", "until": 41 }]`,
-// one per key, `until` the move's log entry): it still speaks for the owner in the entries before `until`, on a history
-// page as live, and in none from there on. The host logs it, then retires pointing at `key`.
+// has or in a team chat. The old key joins `removed` and the owner's `earlier` keys (`[{ "key": "<64 hex>", "from": 30,
+// "until": 41 }]`, one per range a key held, `from` the move that gave it to the owner (absent: 0, their first key),
+// `until` this move's log entry, the 8 newest kept): it still speaks for the owner in the entries of its ranges, on a
+// history page as live, and in none outside them. The owner's `key_from` (absent: 0) is this move's entry: the new key
+// speaks for them from there on, never for entries before it, so a key the chat comes back to never speaks for the
+// entries another of their computers held. The host logs it, then retires pointing at `key`.
 
 // Access: { "history": true, "mode": "auto" }. `mode` (optional; "ask" | "auto" | "skip") is the chat owner's
 // choice only: in an admission (`admit`, `add_known`, a team `add`), in `set_access` (absent: keep the person's mode, so an
@@ -2834,7 +2837,8 @@ its wrapper (`seqd connector-run`, stdio and `--url`) keeps the list and sends t
 parameter names; at most 8, each whole with its input schema; every name when none fits), and
 `use_tool {name, arguments}`, which the wrapper turns into the `tools/call` of that tool before anything judges it. So
 the grant check, the approval question, the step and the fenced result are those of the real tool, and a search asks
-nobody. The `find_tools` card lists every tool's name. A list that comes in pages, a shorter list, and a server that
+nobody. The `find_tools` card stays O(1) bounded with a small sample of tool names (at most 8 names / 200 bytes) plus
+the remaining count instead of listing every name linearly. A list that comes in pages, a shorter list, and a server that
 has a tool of either name are shown as the server sent them; a later `tools/list` reply is judged afresh.
 Without `--search-over` the list goes whole. A run's wrappers get `--search-over 128000` (`DEFER_OVER_BYTES`, about
 32,000 tokens) unless its agent searches long MCP lists on its own (`toolsearch::searches_itself`: Claude Code), and
@@ -4529,9 +4533,9 @@ welcomes members with its log, so one that was away takes the `host_moved` entry
 roster's owner keeps their id and changes key (`MemberEvent::HostFollowed`, `peer://host_moved`): it talks to the new
 key from its place in the log, with its replay marks, and resends what the old host refused. An older build ends the chat
 with `host_moved` instead. What the owner said and shared before the move stays theirs: the old key is kept among the
-owner's `earlier` keys with the move's log entry, so a history page from the new host shows the owner's entries from
-before it and the new host counts the files they shared as its own, while an entry that key signed for a place at or
-after the move is refused as any stranger's. Members fetch the owner's files from the new host as before; only the
+owner's `earlier` keys with the range of log entries it held, so a history page from the new host shows the owner's
+entries from before the move and the new host counts the files they shared as its own, while an entry a key signed for
+a place outside the ranges it held is refused as any stranger's. Members fetch the owner's files from the new host as before; only the
 owner's files ship, since a file a member added is served only until its host restarts (an announcement alone is no
 proof after one). Not covered: a computer that kept a copy
 of a move taken back is never given the chat again while it holds it (the move to it is refused each pass), and a move an earlier

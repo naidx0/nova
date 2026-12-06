@@ -5,7 +5,7 @@
 //! every file git would track (ignored files are left out, as they are from any commit). Restoring first takes a
 //! checkpoint of the files as they are, so a restore can itself be undone, then writes the files back and removes the
 //! ones made since. A folder outside a git repository has no checkpoints.
-use crate::worktree::git_with;
+use crate::worktree::git_with_input;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -47,8 +47,17 @@ fn key_ok(key: &str) -> Result<(), String> {
 }
 
 fn run(dir: &Path, args: &[&str], index: Option<&Path>) -> Result<String, String> {
+    run_input(dir, args, index, None)
+}
+
+fn run_input(
+    dir: &Path,
+    args: &[&str],
+    index: Option<&Path>,
+    input: Option<&[u8]>,
+) -> Result<String, String> {
     let env: Vec<(&str, &Path)> = index.map(|i| ("GIT_INDEX_FILE", i)).into_iter().collect();
-    let out = git_with(dir, args, WAIT, &env, OUT)?;
+    let out = git_with_input(dir, args, input, WAIT, &env, OUT)?;
     if !out.success() {
         let said = String::from_utf8_lossy(if out.stderr.is_empty() {
             &out.stdout
@@ -105,19 +114,56 @@ fn plain(p: &Path) -> PathBuf {
     p.to_path_buf()
 }
 
-/// Resolve a file inside this checkout's own git folder (`rev-parse --git-path`).
-fn git_path(dir: &Path, name: &str) -> Result<PathBuf, String> {
-    let p = PathBuf::from(run(dir, &["rev-parse", "--git-path", name], None)?);
+/// A path `rev-parse --git-path` printed, against `dir`.
+fn git_path(dir: &Path, printed: &str) -> PathBuf {
+    let p = Path::new(printed);
     if p.is_absolute() {
-        Ok(plain(&p))
+        plain(p)
     } else {
-        Ok(plain(dir).components().chain(p.components()).collect())
+        plain(dir).components().chain(p.components()).collect()
     }
 }
 
-/// The index file checkpoints are built in: inside this checkout's own git folder, never the person's index.
-fn index_of(dir: &Path) -> Result<PathBuf, String> {
-    git_path(dir, "sequence-checkpoint.index")
+/// What one `rev-parse` says of a folder in a work tree.
+struct Probe {
+    /// The index file checkpoints are built in: inside this checkout's own git folder, never the person's index.
+    index: PathBuf,
+    /// The checkout's own index.
+    own_index: PathBuf,
+    /// `None` before the first commit.
+    head: Option<String>,
+}
+
+/// `None` when `dir` is not in a git work tree.
+fn probe(dir: &Path) -> Option<Probe> {
+    if !dir.is_dir() {
+        return None;
+    }
+    let args = [
+        "rev-parse",
+        "--is-inside-work-tree",
+        "--git-path",
+        "sequence-checkpoint.index",
+        "--git-path",
+        "index",
+        "--verify",
+        "--quiet",
+        "HEAD",
+    ];
+    let out = git_with_input(dir, &args, None, WAIT, &[], OUT).ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut lines = text.lines();
+    if lines.next() != Some("true") {
+        return None;
+    }
+    let (index, own_index) = (lines.next()?, lines.next()?);
+    // With no commit yet, `--verify` fails after the paths are printed.
+    let head = lines.next().filter(|h| out.success() && !h.is_empty());
+    Some(Probe {
+        index: git_path(dir, index),
+        own_index: git_path(dir, own_index),
+        head: head.map(str::to_string),
+    })
 }
 
 fn now_ms() -> u64 {
@@ -131,18 +177,19 @@ fn now_ms() -> u64 {
 /// a git repository. The person's index, HEAD and branch are not touched.
 pub fn take(dir: &Path, key: &str, label: &str) -> Result<Option<Checkpoint>, String> {
     key_ok(key)?;
-    if !is_repo(dir) {
+    let Some(Probe {
+        index,
+        own_index,
+        head,
+    }) = probe(dir)
+    else {
         return Ok(None);
-    }
-    let index = index_of(dir)?;
+    };
     let _ = std::fs::remove_file(&index);
-    let head = run(dir, &["rev-parse", "--verify", "--quiet", "HEAD"], None)
-        .ok()
-        .filter(|h| !h.is_empty());
     // Seeded from the checkout's own index, git's stat cache says which files changed, so `add -A` hashes only those
     // (290 ms to 50 ms a turn on a 3.9k-file repo); with no index of its own, HEAD's tree is the start. The tree is the
     // working tree either way.
-    let seeded = git_path(dir, "index").is_ok_and(|p| seed(&p, &index));
+    let seeded = seed(&own_index, &index);
     let built = (|| {
         if let (false, Some(h)) = (seeded, &head) {
             run(dir, &["read-tree", h], Some(&index))?;
@@ -182,23 +229,28 @@ pub fn take(dir: &Path, key: &str, label: &str) -> Result<Option<Checkpoint>, St
         args.extend(["-p", h.as_str()]);
     }
     let commit = run(dir, &args, None)?;
+    let before = refs(dir, key)?;
     // Two checkpoints in one millisecond keep their order: the later one takes the next id.
     let mut at = now_ms();
-    if let Some(last) = list(dir, key)?.first() {
+    if let Some(last) = before.first() {
         at = at.max(last.at + 1);
     }
     let id = format!("{at:013}");
-    run(
+    let name = format!("{REFS}/{key}/{id}");
+    // The new ref and the drop of the oldest in one git; should a drop fail, the new ref is still written.
+    let mut batch = format!("update {name} {commit}\n");
+    for old in before.iter().skip(KEEP - 1) {
+        batch.push_str(&format!("delete {REFS}/{key}/{}\n", old.id));
+    }
+    if run_input(
         dir,
-        &["update-ref", &format!("{REFS}/{key}/{id}"), &commit],
+        &["update-ref", "--stdin"],
         None,
-    )?;
-    for old in list(dir, key)?.into_iter().skip(KEEP) {
-        let _ = run(
-            dir,
-            &["update-ref", "-d", &format!("{REFS}/{key}/{}", old.id)],
-            None,
-        );
+        Some(batch.as_bytes()),
+    )
+    .is_err()
+    {
+        run(dir, &["update-ref", &name, &commit], None)?;
     }
     Ok(Some(Checkpoint {
         id,
@@ -214,6 +266,11 @@ pub fn list(dir: &Path, key: &str) -> Result<Vec<Checkpoint>, String> {
     if !is_repo(dir) {
         return Ok(Vec::new());
     }
+    refs(dir, key)
+}
+
+/// `key`'s checkpoints in the repository `dir` is in, newest first.
+fn refs(dir: &Path, key: &str) -> Result<Vec<Checkpoint>, String> {
     let text = run(
         dir,
         &[

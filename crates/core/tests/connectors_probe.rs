@@ -379,7 +379,8 @@ async fn a_stdio_servers_long_list_is_searched_here_and_called_by_name_as_the_re
 /// short one.
 #[tokio::test]
 async fn a_count_says_whether_the_wrapper_defers_the_list() {
-    // A fake tool's card is about 75 bytes: 3,000 of them are over DEFER_OVER_BYTES, 200 are not.
+    // A fake tool's card is about 79 bytes: 3,000 of them (~237 KB) are over DEFER_OVER_BYTES (128 KB, the measured
+    // contract), 200 (~16 KB) are not; a list in pages is never deferred.
     let cases = [
         ("3000", "1", true),
         ("6000", "2", false),

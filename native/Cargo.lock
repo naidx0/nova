@@ -5375,6 +5375,7 @@ dependencies = [
  "gpui-pre",
  "jiff",
  "libc",
+ "notify",
  "seq-accounts",
  "seq-clis",
  "seq-mcp",

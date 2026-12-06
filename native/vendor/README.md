@@ -361,6 +361,12 @@ files are kept as they are (minus the registry's `Cargo.lock`), with the change 
 (`INFINITE`) instead of 100 ms, still alertable so the completion routines fire. Every command already releases the
 semaphore except `configure`, which now does too (it waits for the loop's answer, so without the wake it would block).
 
+`src/windows.rs` + `src/w32_status.rs`: a read completion that fails used to unwatch the directory silently (the
+handler never heard an `Err`), and a buffer overflow (`ERROR_NOTIFY_ENUM_DIR`) killed the watch the same way. Now
+the completion status goes through `w32_status::completion` — a pure function so the decision is tested off Windows:
+an overflow flags a rescan event and keeps watching; any other read error is delivered to the handler before the
+unwatch, so Nova's dead-watcher fallback runs instead of going deaf.
+
 **Why.** Idle wakeups. Release app at rest on a throwaway profile, on Windows: the `notify-rs windows loop`
 thread woke 9.97 times a second, the app's largest waker after the GPU driver's own thread. Locked by
 `native/app/tests/idle_watcher.rs` (the loop's thread spends no cycles over 500 ms at rest; it fails on the

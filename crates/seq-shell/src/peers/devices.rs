@@ -869,11 +869,15 @@ impl Api {
         (self.store.lock().map_err(|e| e.to_string())?)
             .app_settings_set(None, &json!({ "device_host": value }))
             .map_err(|e| e.message)?;
-        p.with(|m| {
+        let out = p.with(|m| {
             m.set_device_host(k);
             m.emit("devices://changed", json!({}));
             Ok(())
-        })
+        });
+        if out.is_ok() {
+            p.notify_alwayson();
+        }
+        out
     }
 
     /// Host aliases from this computer's own `~/.ssh/config`, for the Add sheet's quick picks. This is a local file

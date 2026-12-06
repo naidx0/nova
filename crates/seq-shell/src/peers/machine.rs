@@ -4401,3 +4401,56 @@ mod invitations_view_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod transport_status_tests {
+    use super::*;
+    use crate::peers::net::MemNetwork;
+    use crate::peers::testing::MemVault;
+
+    const T0: i64 = 1_792_600_000_000;
+
+    /// A computer that dials at the transport layer alone — no link, no chat, no device row — still shows in
+    /// `peers://status`: the status carries `net.peers()`, which is the presence the always-on watcher's
+    /// `want()` reads. The pump wakes it on this event, not only on `devices://changed` (PR 292 re-review).
+    #[test]
+    fn a_transport_only_connect_emits_a_status_event() {
+        let net = MemNetwork::new();
+        let shared = net.clone();
+        let f: NetFactory =
+            Box::new(move |id, _| Ok(Box::new(shared.join(id.key())) as Box<dyn Net>));
+        let mut m = Machine::with_db(
+            PeerDb::memory().unwrap(),
+            &MemVault::default(),
+            "Home",
+            f,
+            T0,
+        )
+        .unwrap();
+        m.go_online().unwrap();
+        m.pump(T0).unwrap();
+        let _ = m.take_events();
+
+        let peer = Identity::from_seed(&[7; 32]).key();
+        let their = net.join(peer);
+        their.allow(m.key());
+        m.net.keep(peer);
+        m.pump(T0 + 20).unwrap();
+
+        let evs = m.take_events();
+        let status = evs.iter().find(|(n, _)| n == "peers://status");
+        assert!(
+            status.is_some(),
+            "a transport-only connect still emits the status the pump wakes on: {evs:?}"
+        );
+        assert_eq!(
+            status.unwrap().1["peers"].as_array().map(Vec::len),
+            Some(1),
+            "the dialed peer is the change"
+        );
+        assert!(
+            !evs.iter().any(|(n, _)| n == "devices://changed"),
+            "nothing but the transport moved: {evs:?}"
+        );
+    }
+}

@@ -14,7 +14,9 @@ Rollouts: like the real CLI, every turn is logged under CODEX_HOME/sessions/YYYY
 the thread's cwd, turn_context with the model from `-m`/`--model`/`-c model=`, a token_count of input 40 (20 cached),
 output 8, reasoning 2), the lines seq-usage counts. Only when CODEX_HOME is set, so no test writes into a real home.
 "change files" asks about a two-file patch and writes its added files only on a yes; "perm-delete" asks about a patch
-that removes stale.txt and removes it only on a yes."""
+that removes stale.txt and removes it only on a yes. FAKE_LIMITS_AFTER_TURN holds the account/rateLimits/read answer
+until a turn runs: a client that waits on it before its first turn never gets it, and a slow read's stale answer
+lands after the turn's own rateLimits/updated."""
 import json, os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
@@ -156,7 +158,7 @@ def rate_limits(pct):  # RateLimitSnapshot; resetsAt in epoch seconds (FAKE_RESE
     r = int(os.environ.get("FAKE_RESETS_AT", "4102444800"))
     return {"primary": {"usedPercent": pct, "windowDurationMins": 300, "resetsAt": r},
             "secondary": {"usedPercent": 41, "windowDurationMins": 10080, "resetsAt": r + 86400}}
-threads = 0; turn = None; start = {}
+threads = 0; turn = None; start = {}; held_limits = None
 for line in sys.stdin:
     if not line.strip(): continue
     m = json.loads(line); meth = m.get("method"); p = m.get("params", {}); i = m.get("id")
@@ -207,6 +209,7 @@ for line in sys.stdin:
         # The CLI's default config: no explicit route, which is OpenAI itself.
         out({"id": i, "result": {"config": {}}})
     elif meth == "account/rateLimits/read":
+        if os.environ.get("FAKE_LIMITS_AFTER_TURN"): held_limits = i; continue  # answered only once a turn starts
         out({"id": i, "result": {"rateLimits": rate_limits(15)}})
     elif meth == "account/read":
         home = os.environ.get("CODEX_HOME", "")
@@ -556,6 +559,8 @@ for line in sys.stdin:
             note("error", {"error": err, "willRetry": False, "threadId": p["threadId"], "turnId": turn})
             note("turn/completed", {"turn": {"id": turn, "status": "failed", "error": err}})
             continue
+        # A slow startup read answers only late in the turn: after its own fresher rateLimits/updated.
+        if held_limits is not None: out({"id": held_limits, "result": {"rateLimits": rate_limits(15)}}); held_limits = None
         # "hold" as a word keeps the turn open; a handoff's own frame ("the folder holds their state now") does not.
         if not re.search(r"\bhold\b", text):
             note("turn/completed", {"turn": {"id": turn, "status": "completed"}})

@@ -19,18 +19,28 @@ fn every_thread_mcp_tool_has_a_plain_phrase() {
 }
 
 /// Lane BR1: the eight browser tools each read as a sentence in the chat, never "Used browser_click"; an address the
-/// step opened rides as its target.
+/// step opened rides as its target. Changed contract (lane C1): they defer behind `find_tools`/`use_tool`, so a run
+/// lists the pair while the eight stay callable — and keep their phrases.
 #[test]
 fn every_browser_tool_has_a_plain_phrase() {
     let all = seq_mcp::Caps {
         browser: true,
         ..seq_mcp::Caps::default()
     };
-    let browser: Vec<String> = seq_mcp::served_names(0, seq_mcp::DEFAULT_MAX_DEPTH, all, None)
+    let served = seq_mcp::served_names(0, seq_mcp::DEFAULT_MAX_DEPTH, all, None);
+    for pair in ["find_tools", "use_tool"] {
+        assert!(served.iter().any(|n| n == pair), "{pair} in {served:?}");
+    }
+    assert!(
+        !served.iter().any(|n| n.starts_with("browser_")),
+        "the deferred eight are not listed: {served:?}"
+    );
+    // The deferred browser tools come from the server's own list: a new browser_* tool joins this loop on its own.
+    let browser: Vec<String> = seq_mcp::HarnessServer::all_tool_names()
         .into_iter()
         .filter(|n| n.starts_with("browser_"))
         .collect();
-    assert_eq!(browser.len(), 8, "{browser:?}");
+    assert!(!browser.is_empty(), "no deferred browser tools");
     // The catch-all a browser tool with no phrase of its own falls to; each of the eight has its own.
     let (catch_all, _) = mcp_call_phrase("seq", "browser_not_a_real_tool", &json!({}));
     assert_eq!(catch_all, "Browsed");
@@ -67,6 +77,34 @@ fn every_browser_tool_has_a_plain_phrase() {
         ),
         ("Typed on the page".into(), "maya@example.com".into())
     );
+}
+
+/// A deferred step reads as the call it stands for, never "Used use_tool": `use_tool` recurses into the phraser with
+/// the tool name and arguments it carries, so `use_tool{browser_open, {url}}` reads exactly like a direct
+/// `browser_open`, on the harness server and through a connector's deferred list alike. `find_tools` has a phrase of
+/// its own.
+#[test]
+fn a_deferred_call_reads_as_the_tool_it_stands_for() {
+    let url = json!({"url": "https://a.test/"});
+    let deferred = mcp_call_phrase(
+        "seq",
+        "use_tool",
+        &json!({"name": "browser_open", "arguments": {"url": "https://a.test/"}}),
+    );
+    assert_eq!(deferred, mcp_call_phrase("seq", "browser_open", &url));
+    assert_eq!(deferred, ("Opened".into(), "https://a.test/".into()));
+    let (label, _) = mcp_call_phrase(
+        "seqc_hub",
+        "use_tool",
+        &json!({"name": "search_issues", "arguments": {}}),
+    );
+    assert!(
+        !label.starts_with("Used use_tool") && label.contains("search_issues"),
+        "a connector's deferred call names the real tool: {label}"
+    );
+    let (find, target) = mcp_call_phrase("seq", "find_tools", &json!({"query": "click a ref"}));
+    assert!(!find.starts_with("Used "), "find_tools phrase: {find}");
+    assert_eq!(target, "click a ref");
 }
 
 /// A connector Nova gave the agent reads by the name the person gave it, before what the call is about: "Searched GitHub

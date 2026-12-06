@@ -114,6 +114,39 @@ fn every_motion_goes_through_the_kits_tokens() {
     assert!(bad.is_empty(), "BRAND 19: motion goes through the kit\n{}", bad.join("\n"));
 }
 
+/// A frame asked for in the arm that found no layout yet: `None => window.request_animation_frame()` after an anchor's
+/// rect, or a frame asked while a scroller has no height. An anchor that is hidden or 0 high never gets one, so a bare
+/// ask redraws forever; the wait goes through `motion::LayoutWait`, which gives up after a few frames.
+fn unbounded_wait(code: &str) -> Vec<String> {
+    let lines: Vec<&str> = code_lines(code).collect();
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(i, l)| {
+            l.contains("request_animation_frame()")
+                && (l.contains("None =>") || (*i > 0 && lines[i - 1].contains("size.height <=")))
+        })
+        .map(|(_, l)| l.to_string())
+        .collect()
+}
+
+/// Settings, the run line's popover, the panel and tab menus and a peer chat's jump each waited for a layout by asking
+/// for the next frame for as long as it had none, so one that never came spun the GPU. Planted cases are found first.
+#[test]
+fn no_wait_for_a_layout_asks_for_frames_forever() {
+    for (code, what) in [
+        ("match slot.rect(cx) {\n    Some(a) => open(a),\n    None => window.request_animation_frame(),\n}", "an anchor's rect"),
+        ("if scroll.bounds().size.height <= gpui::px(0.) {\n    window.request_animation_frame();\n}", "a scroller's size"),
+    ] {
+        assert!(!unbounded_wait(code).is_empty(), "the scan catches {what}");
+    }
+    assert!(unbounded_wait("None => if !LAYOUT.with(|w| w.retry(window)) { give_up() },").is_empty(), "a bounded wait is fine");
+    let all = sources();
+    assert!(all.len() > 200, "the scan reads the app: {}", all.len());
+    let bad: Vec<_> = all.iter().flat_map(|(path, code)| unbounded_wait(code).into_iter().map(move |l| format!("{path}: {l}"))).collect();
+    assert!(bad.is_empty(), "a wait for a layout is bounded (motion::LayoutWait)\n{}", bad.join("\n"));
+}
+
 /// Code lines of `code`: comments dropped.
 fn code_lines(code: &str) -> impl Iterator<Item = &str> {
     code.lines().map(str::trim).filter(|l| !l.starts_with("//"))

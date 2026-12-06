@@ -189,50 +189,83 @@ fn a_working_mark_keeps_asking_for_frames(cx: &mut TestAppContext) {
     );
 }
 
-/// A view whose only job is to tick one transition while it draws.
+/// A view whose only job is to tick one transition while it draws; it keeps the progress the last draw read.
 struct Tick {
     tr: motion::Transition,
+    read: f32,
 }
 
 impl Render for Tick {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.tr.tick(window, cx);
+        self.read = self.tr.tick(window, cx);
         div()
     }
 }
 
-/// Spec 6: under reduced motion a transition that carried movement keeps a fade of at most
-/// 120 ms. The 220 ms onboarding row must stop asking for frames by 120 ms, not run to 220.
+/// A colour fade on the 220 ms onboarding row, its length passed through `motion::fade` as every kit fade's is.
+struct Fade {
+    tw: motion::Tween,
+}
+
+impl Render for Fade {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.tw.target() < 1.0 {
+            self.tw.to(1.0, motion::fade(motion::ease::STEP.dur, cx.reduce_motion()), motion::ease::STEP.curve);
+        }
+        if self.tw.active() {
+            window.request_animation_frame();
+        }
+        div()
+    }
+}
+
+fn frames(cx: &mut VisualTestContext) -> usize {
+    cx.update(|window, cx| window.simulate_next_frame(cx))
+}
+
+/// Spec 6 and BRAND 19, read the way the kit does them. Contract fix: this test claimed a `Transition` keeps a 120 ms
+/// fade under reduced motion, but `Transition::tick` lands at once there; it passed only on the frame its first draw,
+/// with motion still on, had left pending. Under reduced motion a transition is at rest from its first frame and asks
+/// for none, and a colour fade keeps at most `REDUCED_FADE` through `motion::fade`. Controls: the reduced fade is
+/// still moving at 100 ms, and without the setting the same transition asks out to its own 220 ms.
 #[gpui::test]
-fn a_transition_keeps_only_a_120ms_fade_under_reduced_motion(cx: &mut TestAppContext) {
+fn a_transition_lands_at_once_and_a_fade_keeps_only_120ms_under_reduced_motion(cx: &mut TestAppContext) {
     cx.update(nova_kit::theme::init);
     let t0 = std::time::Instant::now();
     motion::set_virtual_now(Some(t0));
-    let (_tick, cx) = cx.add_window_view(|_, _| Tick { tr: motion::Transition::start(motion::ease::STEP) });
-    cx.update(|window, _| window.activate_window());
-    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (tick, vcx) = cx.add_window_view(|_, _| Tick { tr: motion::Transition::start(motion::ease::STEP), read: 0.0 });
+    vcx.update(|window, _| window.activate_window());
+    draw(vcx);
+    assert_eq!(tick.read_with(vcx, |t, _| t.read), 1.0, "the transition is at rest from its first frame");
+    assert_eq!(frames(vcx), 0, "and asks for no frame");
 
+    let (fade, vcx) = cx.add_window_view(|_, _| Fade { tw: motion::Tween::new(0.0) });
+    draw(vcx);
     motion::set_virtual_now(Some(t0 + Duration::from_millis(100)));
-    draw(cx);
-    assert!(cx.update(|window, cx| window.simulate_next_frame(cx)) > 0, "the fade is still moving at 100 ms");
-
+    frames(vcx);
+    draw(vcx);
+    assert!(frames(vcx) > 0, "the fade is still moving at 100 ms");
     motion::set_virtual_now(Some(t0 + Duration::from_millis(130)));
-    draw(cx);
+    draw(vcx);
+    assert_eq!(fade.read_with(vcx, |f, _| f.tw.value()), 1.0, "the fade has landed by 130 ms");
     // The frame the 100 ms check left pending fires once more; the fade must not ask again after it.
-    cx.update(|window, cx| {
-        window.simulate_next_frame(cx);
-    });
-    assert_eq!(cx.update(|window, cx| window.simulate_next_frame(cx)), 0, "the 120 ms fade is done though the row runs 220 ms");
+    frames(vcx);
+    draw(vcx);
+    assert_eq!(frames(vcx), 0, "the 120 ms fade is done though the row runs 220 ms");
 
     // Control: without the setting the same transition asks out to its own 220 ms.
-    cx.update(|_, cx| cx.set_reduce_motion(false));
-    draw(cx);
-    assert!(cx.update(|window, cx| window.simulate_next_frame(cx)) > 0, "the unreduced row still runs at 130 ms");
+    cx.update(|cx| cx.set_reduce_motion(false));
+    motion::set_virtual_now(Some(t0));
+    let (tick, vcx) = cx.add_window_view(|_, _| Tick { tr: motion::Transition::start(motion::ease::STEP), read: 0.0 });
+    motion::set_virtual_now(Some(t0 + Duration::from_millis(130)));
+    draw(vcx);
+    assert!(tick.read_with(vcx, |t, _| t.read) < 1.0, "the unreduced row is on its way at 130 ms");
+    assert!(frames(vcx) > 0, "and still asks for frames");
     motion::set_virtual_now(Some(t0 + Duration::from_millis(230)));
-    draw(cx);
-    cx.update(|window, cx| {
-        window.simulate_next_frame(cx);
-    });
-    assert_eq!(cx.update(|window, cx| window.simulate_next_frame(cx)), 0, "and rests at its own end");
+    draw(vcx);
+    frames(vcx);
+    draw(vcx);
+    assert_eq!(frames(vcx), 0, "and rests at its own end");
     motion::set_virtual_now(None);
 }
