@@ -25,6 +25,8 @@ pub struct World {
     pub ht: MemTransport,
     pub hsink: VecSink,
     pub peers: Vec<Peer>,
+    /// Hosts this chat moved away from ([`World::move_host`]): still pumped, so they answer what reaches them.
+    pub retired: Vec<(HostSession, MemTransport)>,
 }
 
 pub fn key(seed: u8) -> seq_peer::KeyId {
@@ -57,6 +59,7 @@ impl World {
             ht,
             hsink: VecSink::default(),
             peers: vec![],
+            retired: vec![],
         }
     }
 
@@ -71,6 +74,7 @@ impl World {
             ht,
             hsink: VecSink::default(),
             peers: vec![],
+            retired: vec![],
         }
     }
 
@@ -162,7 +166,9 @@ impl World {
             for p in self.peers.iter_mut() {
                 moved += p.s.pump(&mut p.t, &mut p.sink, self.now);
             }
-            let queued = self.hub.queued(&self.host.key())
+            moved += self.pump_retired();
+            let queued = self.queued_retired()
+                + self.hub.queued(&self.host.key())
                 + self
                     .peers
                     .iter()
@@ -174,7 +180,9 @@ impl World {
                 for p in self.peers.iter_mut() {
                     again += p.s.pump(&mut p.t, &mut p.sink, self.now);
                 }
-                let queued = self.hub.queued(&self.host.key())
+                again += self.pump_retired();
+                let queued = self.queued_retired()
+                    + self.hub.queued(&self.host.key())
                     + self
                         .peers
                         .iter()
@@ -186,6 +194,44 @@ impl World {
             }
         }
         panic!("the world did not settle in 500 rounds");
+    }
+
+    fn pump_retired(&mut self) -> usize {
+        let mut sink = VecSink::default();
+        (self.retired.iter_mut())
+            .map(|(h, t)| h.pump(t, &mut sink, self.now))
+            .sum()
+    }
+
+    fn queued_retired(&self) -> usize {
+        (self.retired.iter())
+            .map(|(h, _)| self.hub.queued(&h.key()))
+            .sum()
+    }
+
+    /// The owner's machine key moves to the computer of seed `seed`: the host logs the move and retires, the new
+    /// computer takes up what it saved (as the app ships it), and the old host stays on the network, retired. Nothing
+    /// settles yet.
+    pub fn move_host(&mut self, seed: u8) {
+        let id = Identity::from_seed(&[seed; 32]);
+        self.host
+            .local_op(MemberOp::MoveHost { key: id.key() }, self.now)
+            .unwrap();
+        let saved = serde_json::to_value(self.host.saved()).unwrap();
+        let log = serde_json::to_value(self.host.log_after(0)).unwrap();
+        let consent = Consent::acknowledge(&id, self.now);
+        let new = HostSession::take_over(
+            id,
+            &consent,
+            serde_json::from_value(saved).unwrap(),
+            serde_json::from_value(log).unwrap(),
+            self.now,
+        )
+        .unwrap();
+        let t = self.hub.connect(new.key());
+        let old = std::mem::replace(&mut self.host, new);
+        let old_t = std::mem::replace(&mut self.ht, t);
+        self.retired.push((old, old_t));
     }
 
     /// Advance the clock in steps, settling after each.

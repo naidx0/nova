@@ -10,6 +10,8 @@ pub mod env;
 pub mod git;
 pub mod github_friend;
 pub mod github_link;
+pub mod host;
+mod host_move;
 pub mod keyfile;
 mod leave;
 pub mod machine;

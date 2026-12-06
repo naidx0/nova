@@ -487,3 +487,52 @@ fn a_feed_quiet_for_idle_ms_is_pushed_on_the_tick_after_whenever_it_last_sent() 
 }
 
 mod live;
+
+/// The person makes the studio the host: the laptop's chat goes there over this channel, its save in several parts,
+/// and runs there; the laptop's copy is retired.
+#[test]
+fn a_hosted_chat_moves_to_the_host_over_the_channel_in_parts() {
+    use seq_peer::HostState;
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    for p in [&laptop, &studio] {
+        p.peers
+            .with_quiet(|m| {
+                m.acknowledge(now_ms())?;
+                m.set_device_host(Some(studio.key));
+                Ok(())
+            })
+            .unwrap();
+    }
+    let mode = sequence_core::approval::Mode::Ask;
+    laptop
+        .peers
+        .with(|m| {
+            m.host_chat("c1", "Docs", None, &[], mode, None, now_ms())?;
+            for i in 0..40 {
+                let text = format!("note {i} for the shared doc");
+                m.with_host("c1", |s, sink| s.local_text(&text, &[], sink, now_ms()))?
+                    .map_err(|e| format!("{e:?}"))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let parts = (laptop.peers)
+        .with_quiet(|m| m.host_move_parts("c1"))
+        .unwrap();
+    assert!(parts.len() > 1, "the save goes in parts: {}", parts.len());
+    let here = start(&laptop);
+    let _there = start(&studio);
+    crate::peers::host_move::move_hosts(&laptop.peers, &mut |to, method, args| {
+        here.call(to, method, args, WAIT)
+    });
+    let state = |p: &Pc| {
+        p.peers
+            .with_quiet(|m| Ok(m.hosted("c1").map(|s| (s.state().clone(), s.head()))))
+            .unwrap()
+    };
+    let (moved, head) = state(&laptop).unwrap();
+    assert_eq!(moved, HostState::Retired { host: studio.key });
+    assert_eq!(state(&studio), Some((HostState::Active, head)));
+}

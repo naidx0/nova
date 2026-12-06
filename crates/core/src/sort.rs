@@ -2,7 +2,7 @@
 //!
 //! Each closure passed to `slice::sort_by` or `sort_by_key` is its own type, so every call site monomorphises the whole
 //! stable sort (quicksort, drift merge, small-sort): 300 B to 1 KB a site, and sort code was half a megabyte of the
-//! app (docs/footprint.md, size cap). Behind `&dyn Fn` the comparator is one type, so a slice of `T` gets one copy.
+//! app (size cap, scripts/check-footprint.mjs). Behind `&dyn Fn` the comparator is one type, so a slice of `T` gets one copy.
 //! The order is exactly `sort_by`'s: the same stable algorithm with the same comparisons.
 use std::cmp::Ordering;
 

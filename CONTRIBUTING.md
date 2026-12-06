@@ -52,13 +52,19 @@ is, and each runs the command beside it:
 | site | Linux | `npm ci --prefix site`, `npm run build --prefix site`, then `node --test` on `site/tests` (but `browser.test.mjs`) and `site-nova/tests` |
 | fidelity | Linux | `python -m pytest tools/fidelity/tests -q` (with `tools/fidelity/requirements.txt`); about 31 of its 52 tests skip there, since they need a folder of reference renders the runner does not have |
 | formal | Linux | `TLA2TOOLS=<tla2tools.jar> node scripts/formal-check.mjs` (TLA+ and Lean) |
-| rust | Linux, in three parts | `cargo nextest run --workspace --locked` |
+| rust | Linux, in five parts | `cargo nextest run --workspace --locked --profile ci` (the `ci` profile is the default one plus a JUnit report) |
 | rust-macos | macOS | the root workspace on macOS: `cargo nextest run --workspace --locked` (on a pull request, only the crates its macOS-only changes are in and every crate above them; Linux ran every test), its `MACOS_TESTS` (the tests that need a browser or the keyring, run on macOS alone) with `SEQUENCE_TEST_OS_KEYRING=1`, then the lint job's `cargo clippy` |
 | rust-windows | Windows | the root workspace on Windows: `cargo nextest run --workspace --locked --no-run` (its tests built), then the lint job's `cargo clippy`. `windows-tests.yml` runs the tests (all but `MACOS_TESTS`) without blocking: 17 are red on the runner and being fixed |
-| macos | macOS | `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run` (builds the app and the tests), `python3 native/tools/bundle_macos_test.py`, then `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace` |
+| macos | macOS | `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run` (builds the app and the tests), `python3 native/tools/bundle_macos_test.py`, then `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace` (on a pull request whose change is all in `native/`, only the tests `node scripts/verify.mjs touched` selects for it) |
 | windows | Windows | `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run` (builds the app and the tests; runs none) |
 | native-clippy | Windows | `cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings` (the native app's lint, on its Windows code paths) |
 | secrets | Linux | gitleaks with `.gitleaks.toml` |
+
+`fast gate` gives the same verdict over the jobs that run on Linux (changes, lint, scripts, site, fidelity, formal, rust,
+secrets), in about five minutes, before the macOS and Windows jobs end; `checks` is still the one that must pass. A red
+test job names each failed test as an annotation (`gh run view <run id>` lists them, with the line that panicked) and in
+a table on the run's summary page with the command that reruns it (`scripts/ci-test-report.mjs`); its JUnit report is kept
+as an artifact for 30 days.
 
 The native jobs are the long ones. A pull request that changes nothing the native app builds or reads skips them:
 that is the `native/` folder, the crates it links, the files its sources name (icons, fixtures, the brand book) and the

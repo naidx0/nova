@@ -106,6 +106,7 @@ A script is one step a line (`#` lines are comments). The full list is the doc c
 | `coding <pilot id> <title>` | a coding thread in the world's `code/` folder with you and that Pilot, opened |
 | `open <route>` | `new`, `home`, `activity`, `automations`, `settings:<page>` (`pilots`, `tools`, `devices`, `providers`, ...), `page:memory`, `dm:<id>`, `channel:<key>`, `thread:<a>/<b>` |
 | `type <text>`, `key <keystroke>`, `send` | keys into whatever has focus (`key cmd-k`, `key escape`) |
+| `note <prefix> <file>`, `typefile <file>`, `waitfile <file>` | the value a drawn handle carries after `<prefix>:` written to a file; that file's text typed once it has some; or a wait until it has some (a paired run's code and done note, through `$SHARE`) |
 | `click`, `rightclick`, `hover`, `press`, `release`, `scroll <sel> <px>` | at the centre of the element drawn with that `debug_selector` |
 | `wait <ms>`, `wait <selector>` | a fresh frame, then a pause; or until that element is drawn (fails the script after 60 s) |
 | `theme light\|dark`, `size small\|default\|large`, `window <w> <h>` | appearance |
@@ -203,8 +204,8 @@ VERIFY_NOVA_ROOT=/private/tmp/pair node .claude/skills/verify-nova/verify-nova.m
 It starts a fake GitHub with one made-up account and the relay from `build` on 127.0.0.1, with a root made for the
 run, then two worlds: the first named as in Isolation, the second "Desk Mac" on a Mac, "Studio PC" on Windows. Each
 gets the root (`SEQUENCE_TEST_RELAY_CA`, read only with a debug profile) and runs its own script, where `$RELAY` is the
-relay's address. `relays $RELAY` sets that relay, `github fake_ana` signs in to the fake account, `folder <name>` gives
-a work folder. Exit 0 means both scripts reached `quit` and nothing left the machine:
+relay's address and `$SHARE` a folder both computers read. `relays $RELAY` sets that relay, `github fake_ana` signs in
+to the fake account, `folder <name>` gives a work folder. Exit 0 means both scripts reached `quit` and nothing left the machine:
 
 - every proxy variable points at the fake GitHub, which logs any request for another host as `OUTSIDE` in
   `evidence/github-calls.log` and refuses it;
@@ -220,6 +221,12 @@ per computer, each with its own shots. Every process the run started stops at th
   store refuses.
 - Linking by account goes through a gist the two apps poll every 30 s, so the scripts wait for it (`wait 45000`, then
   a handle), never a shorter round.
+- Linking by code (`pair-code-1.txt`, `pair-code-2.txt`) signs in to nothing: the first computer's Show my code instead
+  draws `pairing-code:<code>`, `note pairing-code $SHARE/code` keeps it, and the second's `typefile $SHARE/code` types
+  it. The second computer's Link comes on the first one's retry (30 s), inside a selector wait's 60 s, so no fixed pause is needed; the first stays up until the second notes it is linked (`waitfile`). Each computer's
+  `peers.json` (the peer store's `devices`, `device_accounts` and chats) proves the link: the other computer listed,
+  not by account. `<run>/evidence/share/` keeps the code that was used (and the second computer's done note) after the
+  run.
 - Keep `connect claude` out of a paired script: in a debug profile it reached three outside hosts (a planted control:
   the run failed on them).
 

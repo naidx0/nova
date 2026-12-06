@@ -10,7 +10,7 @@ it against the code, and fix a doc you find wrong in the same change.
 ## Layout
 
 ```
-crates/core           event protocol, runner, approvals (Ask/Auto/Skip), store, context packing
+crates/core           event protocol, runner, approvals, store, context packing
 crates/daemon         `seqd`: run, mcp-approve, mcp, accounts, usage, clis, demo
 crates/seq-providers  Session trait (prompt, steer, interrupt, respond, fork, close);
                       drivers: claude.rs (stream-json), codex.rs (app-server), acp.rs (agent-client-protocol)
@@ -18,6 +18,12 @@ crates/seq-accounts   accounts per provider, isolated config homes, thread pins,
 crates/seq-usage      usage ingest, dedupe, limits, pricing, rollups
 crates/seq-clis       detect the agent CLIs, install method, latest version, update and rollback
 crates/seq-mcp        the MCP harness server
+crates/seq-shell      the app's logic behind its windows: the Api the GPUI shell calls, its events, the runtime
+crates/seq-sync       device sync of the memory op log between a person's computers; no network code of its own
+crates/seq-http-bridge  Streamable HTTP MCP client for HTTP connectors (app process only)
+crates/seq-corpus-net the sealed corpus channel between computers: access grants, capped search, paged reads
+crates/seq-id         the optional account registry (coordination, never data); `seq-idd` serves it over HTTP
+crates/seq-idd        `seq-idd`: the account registry served over HTTP on loopback
 crates/seq-peer       peer group chats: signed envelopes, sessions, files, end-to-end sealing, transports
 crates/seq-relay      `seq-relay`: a small self-hostable relay for peer chats (stores nothing)
 crates/seq-vault      this machine's own secrets in the OS credential store; never a file, no network

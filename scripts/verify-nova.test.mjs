@@ -3,6 +3,7 @@
 // one, and a run whose evidence names this machine is caught. Shots go to a public branch.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -145,4 +146,48 @@ test("control: a paired run's helper that never listens is stopped at its timeou
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a paired run fills each script's $RELAY and $SHARE, one folder both computers read", () => {
+  const text = "relays $RELAY\nnote pairing-code $SHARE/code\ntypefile $SHARE/code\n";
+  assert.equal(vn.fillPair(text, "https://127.0.0.1:4433", "/private/tmp/p/x/evidence/share"), "relays https://127.0.0.1:4433\nnote pairing-code /private/tmp/p/x/evidence/share/code\ntypefile /private/tmp/p/x/evidence/share/code\n");
+});
+
+test("linking by code: the first computer notes its code in the file the second types it from", () => {
+  const dir = path.join(REPO, ".claude", "skills", "verify-nova", "scripts");
+  const [one, two] = ["pair-code-1.txt", "pair-code-2.txt"].map((f) => fs.readFileSync(path.join(dir, f), "utf8"));
+  const noted = one.match(/^note pairing-code (\$SHARE\/\S+)$/m)?.[1];
+  assert.ok(noted, "the first computer notes the code its Devices page shows");
+  assert.ok(two.split("\n").includes(`typefile ${noted}`), `the second types ${noted}`);
+  assert.ok(!/^(github|connect) /m.test(one + two), "no account links them and nothing reaches an outside host");
+});
+
+test("a run keeps the peer store's link rows", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vn-peers-"));
+  try {
+    const db = path.join(dir, "peers.db");
+    assert.equal(vn.peerRows(db), null, "control: no peer store, no rows");
+    const make = "import sqlite3,sys\nc=sqlite3.connect(sys.argv[1])\nc.execute('create table kv(key text primary key, value text)')\nc.execute('create table chats(chat_id text primary key, role text, saved text, meta text)')\nc.execute(\"insert into kv values('devices','[{\\\"name\\\":\\\"Desk Mac\\\"}]'),('device_accounts','{}'),('profile','{}')\")\nc.execute(\"insert into chats values('dev-1','host','{}','{}')\")\nc.commit()";
+    assert.equal(spawnSync(process.platform === "win32" ? "python" : "python3", ["-I", "-c", make, db], { windowsHide: true }).status, 0);
+    const rows = JSON.parse(vn.peerRows(db));
+    assert.deepEqual(rows.devices, [{ name: "Desk Mac" }]);
+    assert.deepEqual(rows.device_accounts, {});
+    assert.deepEqual(rows.chats, [["dev-1", "host"]]);
+    assert.ok(!("profile" in rows), "only the rows about links");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("linking by code: the first computer stays up until the second notes it is linked, with no long fixed pause", () => {
+  const dir = path.join(REPO, ".claude", "skills", "verify-nova", "scripts");
+  const [one, two] = ["pair-code-1.txt", "pair-code-2.txt"].map((f) => fs.readFileSync(path.join(dir, f), "utf8"));
+  const done = two.match(/^note device-1-dot (\$SHARE\/\S+)$/m)?.[1];
+  assert.ok(done, "the second computer notes its dot once the first is listed");
+  const lines = two.split("\n");
+  assert.ok(lines.indexOf("wait device-1-dot:green") < lines.indexOf(`note device-1-dot ${done}`), "only after the dot is green");
+  const tail = one.trim().split("\n").slice(-2);
+  assert.deepEqual(tail, [`waitfile ${done}`, "quit"], "the first quits once the second is done");
+  const long = (one + two).split("\n").filter((l) => /^wait \d+$/.test(l) && Number(l.split(" ")[1]) > 5000);
+  assert.deepEqual(long, [], "no fixed pause stands in for a handshake");
 });

@@ -6,6 +6,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::{div, AnyElement, App, AppContext, Div, Entity, Focusable, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window};
 use nova_data::peers::{self, Chat, Code, Invitation, Join, Leads, Person, Preview};
 use nova_data::seq_shell::peers::devices::DeviceJoin;
+use nova_data::seq_shell::peers::host::ON_HOST;
 use nova_data::seq_shell::peers::ws_invites::{ws_sentence, WS_SHARED_NOTICE};
 use nova_data::{AppEvent, Peers};
 use nova_kit::controls::{dialog, Button, ButtonKind, PillSize, TextField, Toggle};
@@ -143,23 +144,44 @@ fn ws_answer(id: &str, yes: Option<bool>, cx: &mut App) {
     };
     let done = match yes {
         Some(yes) => ws_reply(&api, id, yes, cx),
-        None => api.ws_decline(id.into()).map(drop),
+        None => api.ws_decline(id.into()).map(drop).map_err(gone),
     };
-    match done {
-        Err(e) => fail(e, cx),
-        Ok(_) => forget(cx),
+    // A refused answer rereads too, so the row of an invite the core no longer holds goes.
+    if let Err(e) = done {
+        fail(e, cx);
     }
+    forget(cx);
     publish_requests(cx);
 }
+
+/// What a Join or Decline says when the core no longer holds that invite open: it lapsed, was answered, or was taken
+/// back.
+pub const WS_GONE: &str = "That invite is no longer open.";
 
 /// Join or decline workspace invite `id`, wherever it is answered (People, the inbox, Home). The friend's own yes is
 /// the whole answer: on a computer that has not accepted the peer-chats notice, it accepts it too, and nothing more is
 /// asked.
 pub fn ws_reply(api: &nova_data::Api, id: &str, yes: bool, cx: &mut App) -> Result<(), String> {
     match yes {
-        true => accept_first(cx).and_then(|()| api.ws_join(id.into()).map(drop)),
-        false => api.ws_decline(id.into()).map(drop),
+        true => match accept_first(cx).and_then(|()| api.ws_join(id.into()).map_err(gone))? {
+            true => Ok(()),
+            // The core refuses a yes already given too: a second press while the join goes through stays quiet.
+            false if joining(api, id) => Ok(()),
+            false => Err(WS_GONE.into()),
+        },
+        false => api.ws_decline(id.into()).map(drop).map_err(gone),
     }
+}
+
+/// The core's word for an invite it no longer holds, as the person reads it.
+fn gone(e: String) -> String {
+    if e == "no such invite" { WS_GONE.into() } else { e }
+}
+
+/// Whether this computer already said yes to invite `id` and waits for the host's computer.
+fn joining(api: &nova_data::Api, id: &str) -> bool {
+    let v = api.ws_invites().unwrap_or_default();
+    ws_asks_in(&v).iter().any(|a| a.id == id && a.state == "joining")
 }
 
 /// A press that needs peer chats is the yes to their notice on a computer that has not given it (peer chats start,
@@ -332,6 +354,28 @@ fn advanced(cx: &mut App) -> Div {
     let line = div().debug_selector(|| "people-advanced".into()).flex().items_center().gap(u(sp_4)).child(toggle).child(chevron);
     let col = div().flex().flex_col().gap(u(sp_5)).child(line);
     if open { col.child(relay_section(cx)) } else { col }
+}
+
+/// Make a friend code and show it. With another computer as the host the code is a round trip to it, asked off the
+/// window's thread and shown when it comes.
+fn make_code(api: std::sync::Arc<nova_data::Api>, p: Peers, cx: &mut App) {
+    let auto = state(cx).auto_accept;
+    let shown = |made: Result<Code, String>, cx: &mut App| {
+        match made {
+            Ok(c) => state(cx).code = Some(c),
+            Err(e) => fail(e, cx),
+        }
+        cx.refresh_windows();
+    };
+    if !api.devices_from_host() {
+        return shown(peers::invite_friend(&api, &p, auto), cx);
+    }
+    let task = cx.background_executor().spawn(async move { peers::invite_friend(&api, &p, auto) });
+    cx.spawn(async move |cx| {
+        let made = task.await;
+        cx.update(|cx| shown(made, cx));
+    })
+    .detach();
 }
 
 fn fail(e: impl Into<String>, cx: &mut App) {
@@ -734,10 +778,34 @@ fn settle_known(p: Option<&Peers>, joins: Vec<Join>, friends: &[Person]) -> Vec<
     let (done, wait): (Vec<Join>, Vec<Join>) = joins.into_iter().partition(|j| j.chat.is_none() && !j.key.is_empty() && friends.iter().any(|f| f.key == j.key));
     if let Some(p) = p {
         for j in &done {
-            let _ = peers::answer_join(p, &j.request, true);
+            // One waiting on the host computer is a round trip there: never on a read of the page.
+            if j.request.starts_with(ON_HOST) {
+                let (p, r) = (p.clone(), j.request.clone());
+                std::thread::spawn(move || peers::answer_join(&p, &r, true));
+            } else {
+                let _ = peers::answer_join(p, &j.request, true);
+            }
         }
     }
     wait
+}
+
+/// Answer a join. One waiting on the host computer (`host:`) is a round trip there, answered off the window's thread;
+/// `done` takes the answer on the window's thread either way.
+fn answer_join_then(p: Peers, request: String, yes: bool, cx: &mut App, done: impl FnOnce(Result<(), String>, &mut App) + 'static) {
+    if !request.starts_with(ON_HOST) {
+        let r = peers::answer_join(&p, &request, yes);
+        return done(r, cx);
+    }
+    let task = cx.background_executor().spawn(async move { peers::answer_join(&p, &request, yes) });
+    cx.spawn(async move |cx| {
+        let r = task.await;
+        cx.update(|cx| {
+            done(r, cx);
+            cx.refresh_windows();
+        });
+    })
+    .detach();
 }
 
 /// An ask's age ("12m") for the right of its row, on the pills' centre line. Contract change: it
@@ -879,13 +947,7 @@ fn share(cx: &mut App) -> Div {
     });
     let create = Button::setting("people-create-code", if code.is_some() { "New code" } else { "Create a code" }, nova_kit::controls::ButtonKind::Secondary).on_click(move |_, w, cx| {
         match (nova_data::api(cx), node(cx)) {
-            (Some(api), Some(p)) => match peers::invite_friend(&api, &p, state(cx).auto_accept) {
-                Ok(c) => {
-                    state(cx).code = Some(c);
-                    cx.refresh_windows();
-                }
-                Err(e) => fail(e, cx),
-            },
+            (Some(api), Some(p)) => make_code(api, p, cx),
             _ => fail("Peer chats did not start.", cx),
         }
         w.refresh();
@@ -1011,7 +1073,15 @@ pub fn answer_request(id: &str, yes: bool, window: &mut Window, cx: &mut App) {
             }
             Ok(())
         }
-        Some(("join", r)) => peers::answer_join(&p, r, yes),
+        Some(("join", r)) => {
+            return answer_join_then(p, r.into(), yes, cx, |done, cx| {
+                if let Err(e) = done {
+                    fail(e, cx);
+                }
+                forget(cx);
+                publish_requests(cx);
+            })
+        }
         Some(("ws", invite)) => return ws_answer(invite, Some(yes), cx),
         Some(("inv", chat)) => peers::answer_invitation(&p, chat, yes).map(|_| {
             if yes {
@@ -1153,10 +1223,11 @@ pub fn page(arg: &str, _window: &mut Window, cx: &mut App) -> Div {
             let answer = |yes: bool| -> Answer {
                 let r = j.request.clone();
                 std::rc::Rc::new(move |w: &mut Window, cx: &mut App| {
-                    match node(cx).map(|p| peers::answer_join(&p, &r, yes)) {
-                        Some(Ok(_)) => forget(cx),
-                        Some(Err(e)) => fail(e, cx),
-                        None => {}
+                    if let Some(p) = node(cx) {
+                        answer_join_then(p, r.clone(), yes, cx, |done, cx| match done {
+                            Ok(()) => forget(cx),
+                            Err(e) => fail(e, cx),
+                        });
                     }
                     w.refresh();
                 })
@@ -1699,6 +1770,69 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         panic!("Bo's message never drew");
+    }
+
+    /// A Join pressed again while it goes through stays quiet. A Join the core cannot take (the invite was declined, or
+    /// lapsed while its pending row was on screen and the page had not reread it yet) says so in one sentence, never
+    /// passes as joined, and the stale row goes.
+    #[gpui::test]
+    fn a_join_on_a_lapsed_workspace_invite_says_so_and_the_row_goes(cx: &mut TestAppContext) {
+        let net = MemNetwork::new();
+        boot(cx, "ws-lapsed", &net);
+        let p = cx.update(|cx| nova_data::accept_peers(cx).unwrap());
+        let root = nova_data::testing::TestDir::new(format!("nova-people-ws-lapsed-{}", std::process::id()));
+        let mut bo = other(&net, root.path(), "Bo");
+        befriend(&p, &mut bo, cx);
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let ours: String = p.with(|m| Ok(m.key().to_hex())).unwrap();
+        for name in ["Twice", "Declined", "Lapsed"] {
+            let team = bo.m.ws_share(name, now_ms()).expect("Bo shares a workspace");
+            let role = nova_data::serde_json::from_value(nova_data::serde_json::json!("member")).unwrap();
+            bo.m.ws_invite(&team, &ours, role, now_ms()).expect("Bo invites us");
+        }
+        let received = || api.ws_invites().ok().and_then(|v| v["received"].as_array().cloned()).unwrap_or_default();
+        until(&mut bo.m, "the invites reach us", |_| received().len() == 3);
+        let id = |name: &str| received().iter().find(|i| i["name"] == name).and_then(|i| i["id"].as_str().map(String::from)).unwrap();
+        let (twice, declined, lapsed) = (id("Twice"), id("Declined"), id("Lapsed"));
+        let until_ms = received().iter().map(|i| i["expires_at"].as_i64().unwrap()).max().unwrap();
+        let toasts = |cx: &mut TestAppContext| cx.update(|cx| nova_kit::overlays::layer(cx).read(cx).toast_texts());
+
+        cx.update(|cx| ws_answer(&twice, Some(true), cx));
+        cx.update(|cx| ws_answer(&twice, Some(true), cx));
+        assert!(toasts(cx).is_empty(), "a second press on a Join going through says nothing: {:?}", toasts(cx));
+        assert_eq!(cx.update(|cx| ws_reply(&api, &twice, true, cx)), Ok(()));
+
+        assert_eq!(cx.update(|cx| ws_reply(&api, &declined, false, cx)), Ok(()));
+        assert_eq!(cx.update(|cx| ws_reply(&api, &declined, true, cx)), Err(WS_GONE.to_string()), "a declined invite is never joined quietly");
+
+        // The pending invite lapses on our clock; its row, as the page last read it, is still there to press.
+        cx.update(|cx| {
+            state(cx).read = false;
+            read(cx);
+        });
+        let row = cx.update(|cx| state(cx).ws.iter().find(|a| a.id == lapsed).map(|a| a.state.clone()));
+        assert_eq!(row.as_deref(), Some("pending"), "control: the pending row is on the page");
+        pump_ours(&p, until_ms + 1);
+        cx.update(|cx| state(cx).read = true);
+        cx.update(|cx| ws_answer(&lapsed, Some(true), cx));
+        let said = toasts(cx);
+        assert!(said.iter().any(|t| t.as_ref() == WS_GONE), "one plain sentence says why: {said:?}");
+        cx.update(read);
+        assert!(cx.update(|cx| state(cx).ws.iter().all(|a| a.id != lapsed)), "the stale row goes");
+    }
+
+    /// Decline, and Dismiss on a withdrawn row, on an invite the core no longer holds say the same plain sentence,
+    /// never the core's words.
+    #[gpui::test]
+    fn a_decline_or_dismiss_on_a_gone_workspace_invite_says_so(cx: &mut TestAppContext) {
+        let net = MemNetwork::new();
+        boot(cx, "ws-gone", &net);
+        cx.update(|cx| nova_data::accept_peers(cx).unwrap());
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        assert_eq!(cx.update(|cx| ws_reply(&api, "w1", false, cx)), Err(WS_GONE.to_string()));
+        cx.update(|cx| ws_answer("w1", None, cx));
+        let said = cx.update(|cx| nova_kit::overlays::layer(cx).read(cx).toast_texts());
+        assert_eq!(said.iter().map(|t| t.to_string()).collect::<Vec<_>>(), [WS_GONE], "Dismiss says it too");
     }
 
     /// Workspace invites a friend sent wait in Needs you. One for an answer says the whole ask with the

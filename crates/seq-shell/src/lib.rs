@@ -1,4 +1,4 @@
-//! The app's logic with no window toolkit (AGENTS.md rule 7): the Tauri shell (app/src-tauri) wraps each [`Api`]
+//! The app's logic with no window toolkit (crates/seq-guards/tests/no_tauri.rs): the Tauri shell (app/src-tauri) wraps each [`Api`]
 //! method in a command, and the GPUI shell calls it directly with typed values. Both hear the app through [`Events`].
 // The run engine's process-level tests run on Windows and Linux (as they did in the Tauri shell); on a macOS test build
 // their fixtures are unused.

@@ -2340,7 +2340,9 @@ code does both), `peer_fetch_timer` (it is `peer_chat_settings { fetch }`).
 { "chat_id": "c1", "role": "host", "link": "online", "host_key": "<64 hex>", "fingerprint": "3f2a 9c01 77de 0b4e 51aa c2f0",
   "relay": "ws://127.0.0.1:7878", "online": ["ana"], "held": 1, "needs_folder": true, "waiting_for_folder": 1 }
 // role: "host" | "member". link: "online" | "connecting" | "offline". A member's also has "rung": the `PeersStatus` rung
-// of its link to the host, null while not connected (the host reads each person's in `peer_members`). When the host has moved: "ended": { "why": "host_moved", "host": "<key>" }
+// of its link to the host, null while not connected (the host reads each person's in `peer_members`). When ownership moved
+// to another person: "ended": { "why": "host_moved", "host": "<key>" }. When the owner moved the chat to another of their
+// own computers (`move_host`), the chat does not end: `host_key` is the new computer's and `peer://host_moved` says so.
 // needs_folder: an agent of this chat runs on this machine (it bills this person) and this machine has no project
 // folder for the chat (or the folder is gone); waiting_for_folder: held prompts that start once one is picked.
 
@@ -2408,6 +2410,9 @@ code does both), `peer_fetch_timer` (it is `peer_chat_settings { fetch }`).
 { "op": "set_grant", "member_id": "bot", "grant": { "scope": "team", "team": "acme" } }   // grant null removes it back to the chat default; the billed person only (368)
 { "op": "remove", "member_id": "ana" }  { "op": "leave" }  { "op": "set_role", "member_id": "ana", "role": "admin" }
 { "op": "transfer", "to": "ana" }  { "op": "rename", "title": "Editor" }  { "op": "delete" }
+{ "op": "move_host", "key": "<64 hex>" }   // the owner only: `key` (another of the owner's computers) speaks for the owner
+// from here on and hosts the chat; "already_member" when someone in the chat has that key, "bad_request" for the key it
+// has or in a team chat. The old key joins `removed`. The host logs it, then retires pointing at `key`.
 
 // Access: { "history": true, "mode": "auto" }. `mode` (optional; "ask" | "auto" | "skip") is the chat owner's
 // choice only: in an admission (`admit`, `add_known`, a team `add`), in `set_access` (absent: keep the person's mode, so an
@@ -2417,7 +2422,7 @@ code does both), `peer_fetch_timer` (it is `peer_chat_settings { fetch }`).
 // Denied: "not_a_member" | "chat_deleted" | "forbidden" | "owner_is_permanent" | "unknown_member" | "not_a_person"
 //         | "already_member" | "bad_invite" | "invite_expired" | "invite_used" | "wrong_payer" | "bad_request"
 //         | "not_a_team_member" | "team_deleted" | "bad_attribution" (367)
-// Change (tagged "change"): invited, joined, agent_added { id, billed_to }, removed { id, by }, left, role_set, owner_transferred { from, to }, renamed, deleted,
+// Change (tagged "change"): invited, joined, agent_added { id, billed_to }, removed { id, by }, left, role_set, owner_transferred { from, to }, host_moved { id, key }, renamed, deleted,
 //         access_set { id, access, by }, defaults_set { access }, grant_set { id, grant }
 // PeerMember (person) gains "access": { "history": bool }
 
@@ -2513,6 +2518,7 @@ batch/snapshot only, when the runner's stream refused events mid-run; absent or 
 do not know the field keep the previous behaviour.  `peer://artifact` (`{ chat_id, host_seq?, meta: BlobMeta }`), `peer://blob_ready` (`{ chat_id, hash,
 path }`), `peer://blob_failed` (`{ chat_id, hash, detail }`, a local host/member transfer failure; `detail` is mapped to a short, bounded user-safe explanation), `peer://roster` (`{ chat_id, changes }`), `peer://presence`, `peer://workspace` (`{ chat_id, status:
 WorkspaceStatus }`), `peer://approval` (display only), `peer://prompt_refused`, `peer://ended` (`{ chat_id, why }`),
+`peer://host_moved` (`{ chat_id, host }`: the owner moved the chat to their computer `host`; this machine follows it there),
 `peer://missed`, `peer://history` (`{ chat_id, items: Past[] }`, older pages first arrive last; display only),
 `peer://history_denied`, `peer://notice`, `peer://board` (a task board change, `BoardOp` below), `peer://run_receipt` (a `RunReceipt` with `chat_id`, on every machine of the chat
 once the host logged it), and `peer://approval_note` (`{ chat_id, run, id, host_seq, from,
@@ -3163,7 +3169,7 @@ Auto runs reads, edits inside the run's folder and known-safe commands without a
 
 ## Skip mode and the destructive set (`sequence_core::approval`)
 
-Skip is the bypass: a run someone is at approves every classified call at once, with no question, no `Approval` event and no card — a delete, a force-push, a push to `main`, computer use, a connector's call and `request_tools`, through `request` and the harness `approve` tool alike. What still fires is the run's own hold, not the mode's question: a Pilot's `ask_before` words and a connector send whose row does not say "never ask" still ask, and what is denied stays denied (a read-only Pilot). Skip keeps no grant, no remembered push remote and no per-chat memory. Every run of the person's own is judged so, also one nobody is at, and it writes their memory and chats too. A run another machine started (a peer's, or their own paired computer's) keeps the floor below even when the host's mode is Skip, and Ask, Accept edits and Auto fail closed when nobody can be asked.
+Skip is the bypass: a run someone is at approves every classified call at once, with no question, no `Approval` event and no card — a delete, a force-push, a push to `main`, computer use, a connector's call and `request_tools`, through `request` and the harness `approve` tool alike. What still fires is the run's own hold, not the mode's question: a Pilot's `ask_before` words and a connector send whose row does not say "never ask" still ask, and what is denied stays denied (a read-only Pilot). Skip keeps no grant, no remembered push remote and no per-chat memory. Every run of the person's own is judged so, also one nobody is at, and it writes their memory and chats too. A friend's run (a peer's prompt) keeps the floor below even when the host's mode is Skip, and fails closed when nobody can be asked. The person's own linked computer's run is theirs: it runs like their own whatever mode it carries (a link is admitted on Ask, which decides nothing), with no card (`turn::peer_run_tests::a_linked_computers_prompt_runs_in_full_auto_whatever_its_mode`).
 
 Accept edits (`Mode::Edits`) runs reads and edits inside the run's folder; every command, network call, connector call and edit anywhere else asks. Its rank sits between Ask and Auto (`Mode::rank`), so a ceiling of Auto keeps it and a ceiling of Ask lowers it.
 
@@ -3174,7 +3180,7 @@ The destructive set (`Class::Destructive`: a command that deletes, destroys git 
 - **The set.** Deletes: `rm`, `rmdir`, `unlink`, `shred`, `truncate`, `dd`, `rimraf`, `mkfs*`, cmd's `del`, `erase`, `rd` (in every shell), PowerShell's `Remove-Item`, `ri`, `Clear-Content`, `clc`, `Clear-Item`, `cli`, `Clear-RecycleBin` and `ForEach-Object Delete`, `find -delete`, `rsync --delete*` and `--remove-source-files`, and SQL `DROP TABLE`, `DROP DATABASE`, `DROP SCHEMA`, `TRUNCATE TABLE`, `DELETE FROM` given to a SQL client (`psql`, `mysql`, `sqlite3`, ..). Git: `push`, `clean`, `reset --hard`, a `checkout` that discards (`--`, `.`, `-f`, a path after a commit), `restore` of the work tree, `switch --discard-changes`, `branch -d`/`-D`/`-f`, `tag -d`/`-f`, `stash drop`/`clear`, `rm` (not `rm --cached`), `reflog expire`/`delete`, `gc --prune`, `prune`, `filter-branch`, `filter-repo`, `update-ref -d`, `worktree remove`. Sends: `git push`, `gh pr merge`, `gh <thing> delete`, `gh api` with `DELETE`, `npm`/`pnpm`/`yarn`/`bun publish` and `unpublish`, `cargo publish`, `sendmail`, `mail`, `mailx`. PowerShell: `Remove-Item` and a .NET `Delete(` named anywhere, a string included.
 - **Decided and not in the set.** A redirection (`> f`, `: > f`) and `tee`, which overwrite a file as the Write tool does (Skip runs both); `mv` and `cp` onto an existing file, for the same reason; `git rm --cached`, which leaves the file; `git commit --amend`, `git rebase` and a soft or mixed `git reset`, whose commits stay in the reflog; `git checkout <one name>`, taken as a branch switch, which refuses to overwrite changes.
 - **Not judged** (what runs is not in the command): a script file (`bash x.sh`, `python x.py`, `npm run clean`, `make clean`), inline code of another language (`python -c`, `node -e`), a script piped from anything but `echo`, `printf` or a here-document (`curl .. | sh`), other tools' own deletes (`docker rm`, `kubectl delete`, `cargo clean`), a git alias from a config file. A script the check cannot read (an unclosed quote, a `case` pattern's `)`) stops when any word in it names the set.
-- **Both doors.** `ApprovalHub::request` (the stdio permission prompt) and `ApprovalHub::harness_request` (the harness `approve` tool) answer Skip with `Allow` before they classify the call, unless the run is a peer's or a paired computer's.
+- **Both doors.** `ApprovalHub::request` (the stdio permission prompt) and `ApprovalHub::harness_request` (the harness `approve` tool) answer `Allow` before they classify the call, unless the run is a friend's (a peer's prompt); the person's own paired computer's run is answered as theirs.
 - **Codex and Claude.** Every run of the person's own has Codex on `approvalPolicy: never` and Claude in `bypassPermissions` (the full auto table above), so neither asks the hub and this set does not reach them.
 
 ## Tickets (software factory slice 1, schema 26, `sequence_core::tickets`)
@@ -3689,7 +3695,7 @@ persona either. Not kept per computer: a thread on, or a New for, a linked compu
 ### Retry, timed resume and model switch (`sequence_core::turnqueue`; 113 error, 114 rate limit)
 
 `turn_next` (schema 36) keeps a thread's next-turn settings: a timed resume and a model switch. The switch is the
-person's choice ("Switch to GPT-5.6"), never automatic (AGENTS.md rule 4), and stays the thread's model until switched
+person's choice ("Switch to GPT-5.6"), never automatic (AGENTS.md "Vendor terms": no automatic rotation), and stays the thread's model until switched
 again: the shell reads `turn_next_get` before each turn and starts that agent and model when they are set.
 
 ```jsonc
@@ -4083,6 +4089,7 @@ skipped (the one beneath stands); a value sent is checked and a bad one refuses 
 | source_control_extra_hosts | a list of GitHub hosts added in Settings, Source control (lowercase host, optional `:port`); this computer only | `[]` |
 | local_runs | `true` or `false`: whether agents run on this computer (Main only, never synced). `false` refuses every turn that would start here with `settings::LOCAL_RUNS_OFF`; a chat pinned to a linked computer still runs there | `true` |
 | devices_enabled | `{ key: true or false }`, a linked computer's 64-hex machine key (Main only, never synced; a computer with no entry is on). `false` refuses every ask to that computer with `settings::device_off_line` before anything is made or sent; the link, the circle and memory sync stay | `{}` |
+| device_host | a computer's 64-hex machine key, or `null`: the one computer new links and shares are made on (Settings, Devices, a computer's "Host for new links and shares"; an agent's change asks first). It travels with the device sync, so every computer reads the same one; choosing another moves it. A host that is not one of this person's computers (removed, never linked, or a remote) counts as none. Any other computer makes a device code, an SSH link's code and a friend code on the host and answers the asks waiting there ("New links on the host"), and refuses them with `peers::devices::host_line` naming the host while the host is out of reach; a new workspace share is refused there with `peers::devices::share_line` (workspaces do not move between computers); what is shared already (a guest link into a chat, an invite into a workspace) stays where it is. The host keeps itself awake while needed (Keep awake's rule, on without the switch) and turns Start at login on when it becomes the host, off when it stops, unless it was on already or the person switched it meanwhile (app_kv `alwayson.host_login`), and linking by the person's GitHub account joins a computer new to the circle on the host | `null` |
 | worktrees_from_origin | true or false: a new worktree's branch starts from `origin`'s copy of its base, fetched first (offline: the local base); this computer only | `false` |
 | worktree_branch_prefix | what a new worktree's branch starts with: 1 to 40 letters, digits, `-`, `_`, `.`, `/`, starting with a letter or digit, no `//`, `..` or `/.` (a missing trailing `/` is added). A worktree keeps the branch it was made on, and `seq/` ones made before stay listed; this computer only | `"seq/"` |
 
@@ -4372,6 +4379,10 @@ The same chain carries the person's other state, each kind folded by its own rul
   copy's change relays the owner as it came, and an op from any other computer leaves the owner and its key as they
   were; a thread this computer owns stays its own). The owner is folded apart from the newest-wins state above, so a
   newer op that names none (a change on a copy that only guesses, an older build's) never hides an older one that does.
+  A copy whose owner's key is not a member of the circle as this computer holds it leaves the thread list
+  (`Store::drop_thread_owners`, each sync pass; `sync_thread_owner.dropped`): removing a computer takes its threads off
+  the others, and the removed computer, with no circle, lists none of theirs. The rows stay, so linking it again lists
+  them at once; `threads://synced` says the list moved.
   A computer names itself owner only of a thread made on it: one first seen here in another computer's op (a `msg` op
   or a `thread` op), or taken before thread state travelled, guesses that op's writer (`guess`) until an op names an
   owner, and a guess never goes into an op: such a copy logs its changes with no `origin`. A store from before the
@@ -4481,6 +4492,27 @@ and waits for its answer (`{ code: "offline" }` when none comes in time). The wi
 value, and an error is the words to show (a refusal's `message`, "That is not one of your computers." for a key that
 is none, "Your other computers are not connected on this one yet." before the channel runs).
 
+**Moving the host** (`seq_shell::peers::host_move`). When `device_host` names another computer of the person, every group
+chat with other people this computer hosts moves there (never a link's chat, `dev-…`, nor a team chat). Two calls on this
+channel, answered by the peer node rather than `envapi` (so not in the table above): `host_move_prepare { chat }` answers
+`{ ok: true }` when the new host can take the chat (refused without the risk notice acknowledged there, or when it is a
+member of the chat), and `host_move_take { chat, part, parts, data }` carries the retired chat's save (`HostSaved`, its kept
+log and its `ChatMeta` without the project folder) as JSON in `parts` pieces of at most 128 KiB, answering
+`{ ok: true, done }`; at the last piece the new host takes it up (`HostSession::take_over`: every log entry the old host
+signed is signed again by the new one, same number and time) and stores it before it answers `done: true`. A chat it
+already took answers `done: true` at once. The steps, each safe to run again: the old host checks the save fits in the parts (at most 1024) and prepare is asked
+(a refusal of either changes nothing), then, while the picked host is still that computer, the old host logs `move_host` and stores the chat retired (from here it never sequences again, so there is never a second
+active host), then the save ships until a `done`, then the old host remembers the move (`host_moves_done` in its peer
+state) and ships it no more. A move stopped after the retirement goes on from the shipping, even when the person picks
+another host meanwhile. The retired chat stays on the old computer: it answers late frames with `host_moved` and still
+welcomes members with its log, so one that was away takes the `host_moved` entry and follows. A member follows when the
+roster's owner keeps their id and changes key (`MemberEvent::HostFollowed`, `peer://host_moved`): it talks to the new
+key from its place in the log, with its replay marks, and resends what the old host refused. An older build ends the chat
+with `host_moved` instead. Files the owner shared from the old computer stay there. Not covered: a new host removed
+from the person's computers after the retirement and before it took the chat leaves the chat on neither, and a save
+of the retirement that fails to reach the disk is retired in memory only, so a crash right then brings the chat back
+active on the old host.
+
 **A thread on another computer.** Each of the person's threads runs in a thread of its own on the computer it runs on,
 in the folder it was started in there. A device ask (`SocialFrame::DeviceAsk`, own linked computers only) carries an
 optional `place` (`seq_peer::social::DevicePlace`): `thread`, the asking thread's portable id (`Store::sync_uid("thread",
@@ -4581,6 +4613,32 @@ own: so before its watcher, served, would ask), so a watcher that no
 longer holds the watch (its network started again and its stop was lost) answers with its `unwatch` and the feed goes,
 whether or not anything moves on it. A shell watch
 that starts again replaces what the one before held.
+
+## New links on the host (`seq_shell::peers::host`)
+
+New device and friend codes are made on the host (`device_host`), from whichever of the person's computers they are
+at. A computer that is not the host asks the host over the same `env` channel as the section above (circle only, a
+friend or teammate is refused `forbidden` before any command runs). The host answers these from its peer node, not its
+store; `host::COMMANDS` and this table are the same set (a seq-shell test reads this section). A host that by its own
+settings is not the host refuses each code with its own host line (`refused`).
+
+| Command | Arguments | Answer |
+|---|---|---|
+| `host_device_code` | `name?` | what `create_invite` answers for an invitation `{ into: "device", name }`: `{ id, code, link, kind, into, auto_accept, expires_at, uses }`, a code that lives 10 minutes and always waits for a yes. |
+| `host_friend_code` | `auto_accept?`, `expires_in_ms?`, `uses?` (1 to 255) | what `create_invite` answers for a friend code. |
+| `host_waiting` | none | `{ joins: [...] }`: the asks waiting on the host's own codes that another computer may answer, a friend's (`target` null) and a computer's on a device code (`target.into` `device`), each as `pending_joins` lists it (`pair_number` for a computer: the number the host and the new computer show) plus `code`, the id of the code it used. |
+| `host_answer` | `request`, `yes` | `{ ok: true }` once the host said yes or no (`approve_join` as its person); an ask not in `host_waiting` is refused "That ask is no longer waiting on your host computer." |
+
+**On the computer the person is at.** `devices_pair`, `devices_link_over_ssh`, `peer_device_code` and `create_invite`
+(a friend code, or an invitation into `device`) make the code on the host while this computer is not the host, and show
+the host's code. `devices_list` adds the computers waiting on the host to `waiting`, and `pending_joins` adds the
+friends' asks waiting there, each `request` under `host:` (`host::ON_HOST`); `devices_answer` and `approve_join` with
+such a request say the yes or no on the host. The asks are read from the host off the window's thread: when a list is
+read 3 s after the last read, and every second for 10 minutes after a code is made there. A change is told as
+`devices://changed`. An SSH link takes its code from the host and still runs `ssh` here; the server's pairing
+confirmation is answered only once the host's ask for that code holds the number the server prints. With no host link
+up, no channel yet, no answer in 8 s, or a host whose build does not know the command, each code is refused with
+`peers::devices::host_line`, as before, and nothing from the host is listed.
 
 ## Sequence account (`seq-idd` + `crates/seq-shell/src/account.rs`)
 

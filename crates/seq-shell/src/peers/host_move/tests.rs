@@ -1,0 +1,326 @@
+use super::*;
+use crate::peers::commands::PeersApp;
+use crate::peers::machine::NetFactory;
+use crate::peers::machine::REDEEM_RETRY_MS;
+use crate::peers::net::{MemNetwork, Net};
+use crate::peers::store::PeerDb;
+use crate::peers::testing::MemVault;
+use seq_peer::circle::Circle;
+use sequence_core::approval::Mode;
+
+const T0: i64 = 1_792_600_000_000;
+const CHAT: &str = "c1";
+
+fn machine(net: &MemNetwork, name: &str) -> Machine {
+    let net = net.clone();
+    let f: NetFactory = Box::new(move |id, _| Ok(Box::new(net.join(id.key())) as Box<dyn Net>));
+    let mut m =
+        Machine::with_db(PeerDb::memory().unwrap(), &MemVault::default(), name, f, T0).unwrap();
+    m.acknowledge(T0).unwrap();
+    m
+}
+
+/// Alex's laptop and home computer (one device circle) and Bo, Alex's friend, on the in-memory network. The laptop hosts
+/// a chat Bo is in.
+struct Rig {
+    laptop: Peers,
+    home: Peers,
+    bo: Machine,
+    now: i64,
+}
+
+impl Rig {
+    fn new() -> Rig {
+        let net = MemNetwork::new();
+        let mut r = Rig {
+            laptop: Arc::new(PeersApp::on(machine(&net, "Alex"))),
+            home: Arc::new(PeersApp::on(machine(&net, "Alex"))),
+            bo: machine(&net, "Bo"),
+            now: T0,
+        };
+        r.circle();
+        r.friends();
+        r.laptop
+            .with(|m| {
+                m.host_chat(CHAT, "Docs", None, &[], Mode::Ask, None, T0)?;
+                m.invite_to_chat(CHAT, &r.bo.key().to_hex(), T0)
+            })
+            .unwrap();
+        r.until("Bo gets the invitation", |r| !r.bo.invitations.is_empty());
+        r.bo.accept_invite(CHAT, true, None, r.now).unwrap();
+        r.until("Bo is welcomed", |r| {
+            r.bo.members(CHAT)
+                .is_ok_and(|m| m.iter().any(|p| p["id"] == "bo"))
+        });
+        r
+    }
+
+    fn circle(&mut self) {
+        let id = self
+            .laptop
+            .with_quiet(|m| Ok(m.identity().clone()))
+            .unwrap();
+        let home = self.home.with_quiet(|m| Ok(m.key())).unwrap();
+        let mut c = Circle::found(&id, "Laptop", 1);
+        c.add(&id, home, "Home", 2).unwrap();
+        for p in [&self.laptop, &self.home] {
+            p.with_quiet(|m| {
+                assert!(m.social.set_circle(c.entries()));
+                m.sync_links();
+                Ok(())
+            })
+            .unwrap();
+        }
+    }
+
+    /// The laptop and Bo become friends with a friend code and the laptop's yes.
+    fn friends(&mut self) {
+        let made = (self.laptop)
+            .with(|m| m.create_invite("friend", None, false, None, T0))
+            .unwrap();
+        let code = made["code"].as_str().unwrap().to_string();
+        let (now, laptop) = (self.now, self.laptop.clone());
+        let r = self
+            .bo
+            .redeem_blocking(&code, true, now, || {
+                laptop.with_quiet(|m| m.pump(now)).unwrap()
+            })
+            .unwrap();
+        assert_eq!(r["reply"], "pending", "{r}");
+        self.run(3);
+        let req = self.laptop.with_quiet(|m| Ok(m.pending_joins())).unwrap()[0]["request"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let now = self.now;
+        self.laptop
+            .with(|m| m.approve_join(&req, true, now))
+            .unwrap();
+        self.now += REDEEM_RETRY_MS;
+        self.until("Bo hears the yes", |r| {
+            r.bo.list_friends()["friends"].as_array().unwrap().len() == 1
+        });
+    }
+
+    fn run(&mut self, rounds: usize) {
+        for _ in 0..rounds {
+            self.now += 20;
+            let now = self.now;
+            for p in [&self.laptop, &self.home] {
+                p.with_quiet(|m| {
+                    m.pump(now)?;
+                    m.take_events();
+                    Ok(())
+                })
+                .unwrap();
+            }
+            self.bo.pump(now).unwrap();
+        }
+    }
+
+    fn until(&mut self, what: &str, done: impl Fn(&Rig) -> bool) {
+        for _ in 0..1500 {
+            if done(self) {
+                return;
+            }
+            self.run(1);
+        }
+        panic!("never happened: {what}");
+    }
+
+    /// The person makes `host` the host on both computers, as the device sync carries it.
+    fn host_on(&self, host: &Peers) {
+        let k = host.with_quiet(|m| Ok(m.key())).unwrap();
+        for p in [&self.laptop, &self.home] {
+            p.with_quiet(|m| {
+                m.set_device_host(Some(k));
+                Ok(())
+            })
+            .unwrap();
+        }
+    }
+
+    /// The laptop moves what is due, asking home straight (the `env` channel's part is its own test).
+    fn move_to_home(&self) {
+        let home = self.home.clone();
+        move_hosts(&self.laptop, &mut |_, method, args| {
+            answer(&home, method, &args).expect("a move's method")
+        });
+    }
+
+    fn state(p: &Peers) -> Option<HostState> {
+        p.with_quiet(|m| Ok(m.hosted(CHAT).map(|s| s.state().clone())))
+            .unwrap()
+    }
+}
+
+#[test]
+fn a_chat_moves_to_the_host_and_the_friend_in_it_follows() {
+    let mut r = Rig::new();
+    let home = r.home.with_quiet(|m| Ok(m.key())).unwrap();
+    let head = |p: &Peers| {
+        p.with_quiet(|m| Ok(m.hosted(CHAT).unwrap().head()))
+            .unwrap()
+    };
+    let before = head(&r.laptop);
+    r.bo.send(CHAT, "before the move", &[], None, r.now)
+        .unwrap();
+    r.until("the laptop logs Bo's message", |r| head(&r.laptop) > before);
+    assert!(
+        r.laptop
+            .with_quiet(|m| Ok(m.host_moves()))
+            .unwrap()
+            .is_empty(),
+        "no host yet: nothing moves"
+    );
+    r.host_on(&r.home.clone());
+    assert_eq!(
+        r.laptop.with_quiet(|m| Ok(m.host_moves())).unwrap(),
+        vec![(CHAT.to_string(), home)]
+    );
+    assert!(
+        r.home
+            .with_quiet(|m| Ok(m.host_moves()))
+            .unwrap()
+            .is_empty(),
+        "the host keeps its own"
+    );
+    r.move_to_home();
+    assert_eq!(
+        Rig::state(&r.laptop),
+        Some(HostState::Retired { host: home })
+    );
+    assert_eq!(Rig::state(&r.home), Some(HostState::Active));
+    assert!(
+        r.laptop
+            .with_quiet(|m| Ok(m.host_moves()))
+            .unwrap()
+            .is_empty(),
+        "a move done is not shipped again"
+    );
+    r.until("Bo follows the chat home", |r| {
+        r.bo.joined_session(CHAT).is_some_and(|s| s.host() == home)
+    });
+    assert_eq!(r.bo.joined_session(CHAT).unwrap().ended(), None);
+    let moved = head(&r.home);
+    assert_eq!(moved, head(&r.laptop), "home goes on from the move");
+    r.bo.send(CHAT, "after the move", &[], None, r.now).unwrap();
+    r.until("home logs Bo's message", |r| head(&r.home) > moved);
+    assert_eq!(head(&r.laptop), moved, "the laptop logs nothing more");
+    // Home keeps the chat across a restart: its save is its own.
+    let saved = r
+        .home
+        .with_quiet(|m| {
+            Ok((
+                m.hosted(CHAT).unwrap().saved(),
+                m.hosted(CHAT).unwrap().log_after(0),
+            ))
+        })
+        .unwrap();
+    let (id, consent) = r
+        .home
+        .with_quiet(|m| Ok((m.identity().clone(), m.consent.clone().unwrap())))
+        .unwrap();
+    HostSession::restore(id, &consent, saved.0, saved.1, r.now).expect("home restores the chat");
+}
+
+#[test]
+fn a_move_stopped_after_the_laptop_retired_goes_on_and_never_runs_two_hosts() {
+    let mut r = Rig::new();
+    let home = r.home.with_quiet(|m| Ok(m.key())).unwrap();
+    r.host_on(&r.home.clone());
+    // Home is off at the first try: nothing changes on the laptop.
+    move_hosts(&r.laptop, &mut |_, _, _| {
+        Err(Refusal::new("offline", "That computer did not answer."))
+    });
+    assert_eq!(Rig::state(&r.laptop), Some(HostState::Active));
+    // The second try stops after the laptop retired (the parts never reach home).
+    let home_peers = r.home.clone();
+    move_hosts(&r.laptop, &mut |_, method, args| {
+        if method == TAKE {
+            return Err(Refusal::new("offline", "That computer did not answer."));
+        }
+        answer(&home_peers, method, &args).unwrap()
+    });
+    assert_eq!(
+        Rig::state(&r.laptop),
+        Some(HostState::Retired { host: home })
+    );
+    assert_eq!(Rig::state(&r.home), None, "never two active hosts");
+    assert_eq!(
+        r.laptop.with_quiet(|m| Ok(m.host_moves())).unwrap(),
+        vec![(CHAT.to_string(), home)],
+        "the move goes on"
+    );
+    // Even with the host picked back to the laptop, a retired chat goes where its move said.
+    let laptop = r.laptop.clone();
+    r.host_on(&laptop);
+    assert_eq!(
+        r.laptop.with_quiet(|m| Ok(m.host_moves())).unwrap(),
+        vec![(CHAT.to_string(), home)]
+    );
+    r.move_to_home();
+    assert_eq!(Rig::state(&r.home), Some(HostState::Active));
+    // Shipped again (a lost answer): home says yes and changes nothing.
+    let parts = r.laptop.with_quiet(|m| m.host_move_parts(CHAT)).unwrap();
+    let again = answer(
+        &r.home,
+        TAKE,
+        &json!({ "chat": CHAT, "part": 0, "parts": parts.len(), "data": parts[0] }),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(again["done"], true);
+    r.until("Bo follows the chat home", |r| {
+        r.bo.joined_session(CHAT).is_some_and(|s| s.host() == home)
+    });
+}
+
+/// A chat whose save is too large to ship is refused before the laptop retires it: it keeps running there, and home
+/// was never asked to take it.
+#[test]
+fn a_chat_too_large_to_move_keeps_running_where_it_is() {
+    let mut r = Rig::new();
+    let big = "x".repeat(PART);
+    for i in 0..MAX_PARTS + 2 {
+        r.bo.send(CHAT, &format!("{i} {big}"), &[], None, r.now)
+            .unwrap();
+        r.run(2);
+    }
+    let parts = |r: &Rig| r.laptop.with_quiet(|m| m.host_move_parts(CHAT));
+    r.until("the laptop logs it all", |r| parts(r).is_err());
+    r.host_on(&r.home.clone());
+    let mut asked = vec![];
+    move_hosts(&r.laptop, &mut |_, method, _| {
+        asked.push(method.to_string());
+        Ok(json!({ "ok": true }))
+    });
+    assert_eq!(
+        Rig::state(&r.laptop),
+        Some(HostState::Active),
+        "the chat still runs on the laptop"
+    );
+    assert!(asked.is_empty(), "home was not asked: {asked:?}");
+}
+
+#[test]
+fn a_link_chat_between_the_persons_computers_does_not_move() {
+    let r = Rig::new();
+    r.host_on(&r.home.clone());
+    r.laptop
+        .with(|m| {
+            m.host_chat(
+                "dev-0123456789abcdef01234567",
+                "Home",
+                None,
+                &[],
+                Mode::Ask,
+                None,
+                T0,
+            )
+        })
+        .unwrap();
+    let due = r.laptop.with_quiet(|m| Ok(m.host_moves())).unwrap();
+    assert_eq!(due.len(), 1, "only the people chat: {due:?}");
+    assert_eq!(due[0].0, CHAT);
+}

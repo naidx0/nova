@@ -160,6 +160,14 @@ their selector in the real window, never with the OS pointer. Shipped builds hav
 
 **Dropping it.** When upstream exposes the rendered frame's debug bounds on `Window`.
 
+`Window::debug_selector_names()`, behind `test-support` too, names every selector the last frame recorded.
+
+**Why.** A paired verify-nova run links two apps by code: the script's `note` step reads the value a handle carries
+after its prefix (the pairing code, `pairing-code:<code>`) so the second run can type it, and a lookup by exact name
+cannot find a handle whose value is not known yet. Guarded by `native/app/src/script.rs`'s
+`a_code_shown_on_one_run_is_typed_on_another` (what `note` reads) and `native/scenes/src/pages/settings/where_.rs`'s
+`link_a_server_shows_the_line_to_paste_with_a_fresh_code` (the handle the code draws).
+
 ### Where each picture painted
 
 **What changes.** `src/window.rs`: `Window::painted_images()`, behind `test-support`, the bounds and corner radii of
@@ -218,8 +226,8 @@ the pointer left its control. Locked by `a_tooltip_goes_as_an_overlay_opens_over
 loop with the newer regex and paste its output).
 
 **Why.** It was gpui-pre's only use of `regex`, and it linked the whole engine (meta, Unicode tables, aho-corasick)
-into the app. Without it LTO also drops the terminal's use of `regex-automata`. See `docs/footprint.md` for the
-measured saving and the 17 MiB macOS release cap it restores. Locked by
+into the app. Without it LTO also drops the terminal's use of `regex-automata`. It restores the 17 MiB macOS
+release cap (`scripts/check-footprint.mjs`). Locked by
 `crates/seq-guards/tests/native_emoji_table.rs`.
 
 **Dropping it.** Restore the regex function and the `[dependencies.regex]` table from git history.

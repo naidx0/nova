@@ -414,6 +414,9 @@ pub(super) struct GistFile {
 #[derive(Deserialize)]
 pub(super) struct Gist {
     pub(super) id: String,
+    /// When GitHub made it: the same for every computer, wherever a list read puts the gist.
+    #[serde(default)]
+    pub(super) created_at: String,
     #[serde(default)]
     pub(super) public: bool,
     #[serde(default)]
@@ -428,13 +431,18 @@ pub(super) fn gist_id_ok(id: &str) -> bool {
 /// holds (a removal among it).
 pub const UNREADABLE: &str = "GitHub handed back a device list Nova could not read.";
 
-/// Reads the account's list: its secret gist holding [`GIST_FILE`], or an empty list when there is none yet; one that
-/// is there but does not read is [`UNREADABLE`].
-pub fn fetch(api: &dyn GhApi, token: &str) -> Result<Remote, String> {
+/// The account's lists, its secret gists holding [`GIST_FILE`], as GitHub lists them (the newest first): the first is
+/// the one every computer reads, as every version of the app has.
+fn lists(api: &dyn GhApi, token: &str) -> Result<Vec<Gist>, String> {
     let gists: Vec<Gist> = ok_json(api.call("GET", "/gists?per_page=100", token, None))?;
-    let Some(found) =
-        (gists.iter()).find(|g| !g.public && gist_id_ok(&g.id) && g.files.contains_key(GIST_FILE))
-    else {
+    let list = |g: &Gist| !g.public && gist_id_ok(&g.id) && g.files.contains_key(GIST_FILE);
+    Ok(gists.into_iter().filter(list).collect())
+}
+
+/// Reads the account's list: its secret gist holding [`GIST_FILE`] ([`lists`]), or an empty list when there is none
+/// yet; one that is there but does not read is [`UNREADABLE`].
+pub fn fetch(api: &dyn GhApi, token: &str) -> Result<Remote, String> {
+    let Some(found) = lists(api, token)?.into_iter().next() else {
         return Ok(Remote::default());
     };
     let path = format!("/gists/{}", found.id);
@@ -445,13 +453,14 @@ pub fn fetch(api: &dyn GhApi, token: &str) -> Result<Remote, String> {
         .ok_or(UNREADABLE)?
         .clean();
     Ok(Remote {
-        gist: Some(found.id.clone()),
+        gist: Some(found.id),
         board,
     })
 }
 
-/// Writes the list back: into its gist, or a new secret gist the first time.
-pub fn store(api: &dyn GhApi, token: &str, remote: &mut Remote) -> Result<(), String> {
+/// Writes the list back: into its gist, or a new secret gist the first time. `false` when another computer made a list
+/// at the same time and its list is the one read: the gist made here is taken back, and `remote` names that list.
+pub fn store(api: &dyn GhApi, token: &str, remote: &mut Remote) -> Result<bool, String> {
     let content = serde_json::to_string_pretty(&remote.board).map_err(|e| e.to_string())?;
     let files = json!({ GIST_FILE: { "content": content } });
     match &remote.gist {
@@ -465,10 +474,23 @@ pub fn store(api: &dyn GhApi, token: &str, remote: &mut Remote) -> Result<(), St
             if !gist_id_ok(&made.id) {
                 return Err("GitHub answered something Nova could not read.".into());
             }
+            // Two computers that found no list each made one. The one GitHub made first is taken back by the computer
+            // that made it, ranked by when GitHub made each (then id), never by list order, which each computer may
+            // read differently: two that see both never both take theirs back. One that sees neither keeps its own
+            // until the next read finds the newest.
+            let rank = |g: &Gist| (g.created_at.clone(), g.id.clone());
+            let newer = (lists(api, token)?.into_iter())
+                .filter(|g| g.id != made.id && rank(g) > rank(&made))
+                .max_by_key(rank);
+            if let Some(newer) = newer {
+                let _ = api.call("DELETE", &format!("/gists/{}", made.id), token, None);
+                remote.gist = Some(newer.id);
+                return Ok(false);
+            }
             remote.gist = Some(made.id);
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 /// The person removed `key` (here, or on another of their computers: the circle carries the removal to every member and
@@ -1089,7 +1111,14 @@ impl Linker {
             if asking {
                 continue;
             }
-            let hosts = asks_again || (mine.linked, &e.key) > (e.linked, &mine.key);
+            // With a host, a computer new to the circle joins on the host: the host leaves it the code and no other
+            // computer does. Two that are in the circle already link by the rule, the host too.
+            let new = !m.social.device_keys().contains(&key);
+            let hosts = asks_again
+                || match m.device_host().filter(|_| new) {
+                    Some(h) => h == me,
+                    None => (mine.linked, &e.key) > (e.linked, &mine.key),
+                };
             let left = (board.invites.iter()).any(|i| {
                 i.from == me_hex
                     && i.to == e.key
@@ -1321,7 +1350,8 @@ impl Looper {
         // lacks what another computer wrote since (a removal). A change on it waits for a read, next pass.
         self.linker.reread |= changed && !fresh;
         if let Some(token) = token.as_ref().filter(|_| changed) {
-            store(gh, token, &mut remote).ok()?;
+            // Another computer's list is the one read: this round's lines are not on it, so read it at once.
+            self.linker.reread |= !store(gh, token, &mut remote).ok()?;
         }
         self.busy = self.linker.redeem.is_some()
             || self.linker.reread
@@ -1350,6 +1380,12 @@ pub mod fake {
         pub owner: String,
         pub public: bool,
         pub files: BTreeMap<String, String>,
+    }
+
+    /// A new gist's id: past every one there is, so an id taken back is never given again.
+    fn next_id(gists: &[FakeGist]) -> String {
+        let n = (gists.iter()).filter_map(|g| g.id.strip_prefix('g')?.parse::<usize>().ok());
+        format!("g{}", n.max().unwrap_or(0) + 1)
     }
 
     #[derive(Default)]
@@ -1387,7 +1423,7 @@ pub mod fake {
         /// A public gist of `login`'s holding one file.
         pub fn put_public(&self, login: &str, file: &str, content: &str) {
             let mut gists = self.gists.lock().unwrap();
-            let id = format!("g{}", gists.len() + 1);
+            let id = next_id(&gists);
             let files = BTreeMap::from([(file.to_string(), content.to_string())]);
             gists.push(FakeGist {
                 id,
@@ -1430,7 +1466,17 @@ pub mod fake {
                         (n.clone(), f)
                     })
                     .collect();
-                json!({ "id": g.id, "public": g.public, "files": files })
+                let n: u32 =
+                    g.id.strip_prefix('g')
+                        .and_then(|n| n.parse().ok())
+                        .unwrap_or(0);
+                let made = format!(
+                    "2026-01-01T{:02}:{:02}:{:02}Z",
+                    n / 3600,
+                    n / 60 % 60,
+                    n % 60
+                );
+                json!({ "id": g.id, "public": g.public, "created_at": made, "files": files })
             };
             let files_of = |b: Option<&Value>| -> BTreeMap<String, Option<String>> {
                 (b.and_then(|b| b["files"].as_object()).into_iter().flatten())
@@ -1465,14 +1511,15 @@ pub mod fake {
                     json!({ "login": login, "id": 7, "name": self.names.get(login) }).to_string(),
                 )),
                 ("GET", p) if p.starts_with("/gists?") => {
-                    let list: Vec<Value> = (gists.iter())
+                    // Newest first, as GitHub lists them.
+                    let list: Vec<Value> = (gists.iter().rev())
                         .filter(|g| g.owner == login)
                         .map(|g| view(g, false))
                         .collect();
                     Ok((200, Value::Array(list).to_string()))
                 }
                 ("POST", "/gists") => {
-                    let id = format!("g{}", gists.len() + 1);
+                    let id = next_id(&gists);
                     let files = (files_of(body).into_iter())
                         .map(|(n, c)| (n, c.unwrap_or_default()))
                         .collect();
@@ -1995,6 +2042,227 @@ mod tests {
         );
     }
 
+    /// GitHub with each `POST /gists` held until both computers have made theirs: the writes are under way
+    /// at once, each list read after them sees both.
+    struct AtOnce<'a>(&'a FakeGitHub, std::sync::Barrier);
+
+    impl GhApi for AtOnce<'_> {
+        fn call(
+            &self,
+            m: &str,
+            p: &str,
+            t: &str,
+            b: Option<&Value>,
+        ) -> Result<(u16, String), String> {
+            let r = self.0.call(m, p, t, b);
+            if m == "POST" {
+                self.1.wait();
+            }
+            r
+        }
+    }
+
+    /// Two computers signing in to one account at once each find no list and each make one. The account keeps one:
+    /// the newest, which every computer reads (as every version of the app does); the computer that made the other
+    /// takes it back. Both end on that list, linked, and no other gist is left.
+    #[test]
+    fn two_computers_making_the_account_s_list_at_once_end_on_one_gist() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_home", "octo"), ("tok_laptop", "octo")]);
+        let mut w = World::new(
+            &net,
+            &[
+                ("Home PC", Some("tok_home")),
+                ("Rae's laptop", Some("tok_laptop")),
+            ],
+        );
+        let toks = ["tok_home", "tok_laptop"];
+        let mut read: Vec<Remote> = toks.iter().map(|t| fetch(&gh, t).unwrap()).collect();
+        assert!(read.iter().all(|r| r.gist.is_none()), "no list yet");
+        for (i, r) in read.iter_mut().enumerate() {
+            assert!(w.l[i].step(&mut w.m[i], &mut r.board, w.now).unwrap());
+        }
+        let at_once = AtOnce(&gh, std::sync::Barrier::new(2));
+        std::thread::scope(|s| {
+            for (t, r) in toks.iter().zip(read.iter_mut()) {
+                let api = &at_once;
+                s.spawn(move || {
+                    let _ = store(api, t, r);
+                });
+            }
+        });
+        let made = || {
+            (gh.gists.lock().unwrap().iter())
+                .filter(|g| g.owner == "octo")
+                .count()
+        };
+        assert_eq!(made(), 1, "one list made at once is taken back");
+        let deleted: Vec<String> = (gh.calls.lock().unwrap().iter())
+            .filter_map(|c| c.strip_prefix("DELETE /gists/").map(String::from))
+            .collect();
+        let kept: Vec<String> = (gh.gists.lock().unwrap().iter())
+            .map(|g| g.id.clone())
+            .collect();
+        assert_eq!(kept, ["g2"], "the newer list is the one kept");
+        assert_eq!(
+            deleted,
+            ["g1"],
+            "only the older list, by the computer that made it, is taken back"
+        );
+        let on: Vec<Option<String>> = toks.iter().map(|t| fetch(&gh, t).unwrap().gist).collect();
+        assert!(
+            on[0].is_some() && on[0] == on[1],
+            "both read one list: {on:?}"
+        );
+        assert!(w.until(&gh, &[], 200, |w| w.both(0, 1)), "they link");
+        assert_eq!(made(), 1, "one gist for the account");
+    }
+
+    /// GitHub with each `POST /gists` held as in [`AtOnce`], and each computer's list read handing back the gist it
+    /// made last: an order GitHub does not promise (by update, or two made in one second) seen differently by each.
+    struct OwnLast<'a>(
+        &'a FakeGitHub,
+        std::sync::Barrier,
+        sequence_core::sync::Mutex<HashMap<String, String>>,
+    );
+
+    impl GhApi for OwnLast<'_> {
+        fn call(
+            &self,
+            m: &str,
+            p: &str,
+            t: &str,
+            b: Option<&Value>,
+        ) -> Result<(u16, String), String> {
+            let r = self.0.call(m, p, t, b);
+            if m == "POST" {
+                if let Ok((_, body)) = &r {
+                    let id = serde_json::from_str::<Value>(body).unwrap()["id"]
+                        .as_str()
+                        .unwrap()
+                        .to_string();
+                    self.2.lock().unwrap().insert(t.to_string(), id);
+                }
+                self.1.wait();
+            }
+            match (m, p, &r, self.2.lock().unwrap().get(t)) {
+                ("GET", "/gists?per_page=100", Ok((200, body)), Some(mine)) => {
+                    let mut list: Vec<Value> = serde_json::from_str(body).unwrap();
+                    list.sort_by_key(|g| g["id"] == mine.as_str());
+                    Ok((200, Value::Array(list).to_string()))
+                }
+                _ => r,
+            }
+        }
+    }
+
+    /// Two lists made at once are ranked by when GitHub made them, never by where each computer's list read puts them:
+    /// were each to see its own last, both would be taken back and the account left with none.
+    #[test]
+    fn two_lists_made_at_once_keep_one_whatever_order_each_computer_reads() {
+        let gh = FakeGitHub::new(&[("tok_home", "octo"), ("tok_laptop", "octo")]);
+        let own_last = OwnLast(
+            &gh,
+            std::sync::Barrier::new(2),
+            sequence_core::sync::Mutex::new(HashMap::new()),
+        );
+        std::thread::scope(|s| {
+            for t in ["tok_home", "tok_laptop"] {
+                let api = &own_last;
+                s.spawn(move || {
+                    let _ = store(api, t, &mut Remote::default());
+                });
+            }
+        });
+        let kept: Vec<String> = (gh.gists.lock().unwrap().iter())
+            .map(|g| g.id.clone())
+            .collect();
+        assert_eq!(kept, ["g2"], "one list stays, the one GitHub made last");
+    }
+
+    /// A computer whose list was taken back reads the account's list again at once: its line goes there, not a round
+    /// later.
+    #[test]
+    fn a_computer_whose_list_was_taken_back_reads_the_list_again_at_once() {
+        /// Another computer's list made while this one's is under way.
+        struct Another<'a>(&'a FakeGitHub);
+        impl GhApi for Another<'_> {
+            fn call(
+                &self,
+                m: &str,
+                p: &str,
+                t: &str,
+                b: Option<&Value>,
+            ) -> Result<(u16, String), String> {
+                let r = self.0.call(m, p, t, b);
+                if m == "POST" {
+                    let list =
+                        json!({ "public": false, "files": { GIST_FILE: { "content": "{}" } } });
+                    self.0.call("POST", "/gists", t, Some(&list)).unwrap();
+                }
+                r
+            }
+        }
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_home", "octo")]);
+        let mut home = machine(&net, "Home PC");
+        let me = home.key().to_hex();
+        let mut lp = Looper::default();
+        let read = lp.pass(
+            &Another(&gh),
+            &|| Some("tok_home".into()),
+            &me,
+            T0,
+            |l, b, fresh| l.step_read(&mut home, b, fresh, T0),
+        );
+        assert!(read.is_some());
+        assert_eq!(
+            gh.gists_of("octo").len(),
+            1,
+            "this computer's list is taken back"
+        );
+        assert_eq!(lp.wait(), BUSY_MS, "it reads the list again at once");
+        let now = T0 + lp.wait();
+        lp.pass(&gh, &|| Some("tok_home".into()), &me, now, |l, b, fresh| {
+            l.step_read(&mut home, b, fresh, now)
+        });
+        let keys: Vec<String> = gh
+            .board_of("octo")
+            .devices
+            .into_iter()
+            .map(|e| e.key)
+            .collect();
+        assert_eq!(keys, vec![me], "its line is on the account's list");
+    }
+
+    /// GitHub's list behind the two new lists: each computer keeps its own. From the next read on both read the newest,
+    /// and they link on it.
+    #[test]
+    fn two_lists_kept_while_github_lags_come_to_the_newest() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_home", "octo"), ("tok_laptop", "octo")]);
+        let mut w = World::new(
+            &net,
+            &[
+                ("Home PC", Some("tok_home")),
+                ("Rae's laptop", Some("tok_laptop")),
+            ],
+        );
+        let toks = ["tok_home", "tok_laptop"];
+        let mut read: Vec<Remote> = toks.iter().map(|t| fetch(&gh, t).unwrap()).collect();
+        for (i, t) in toks.iter().enumerate() {
+            assert!(w.l[i].step(&mut w.m[i], &mut read[i].board, w.now).unwrap());
+            let _ = store(&gh, t, &mut read[i]);
+        }
+        assert_eq!(gh.gists_of("octo").len(), 2, "each kept its own");
+        let on: Vec<Option<String>> = toks.iter().map(|t| fetch(&gh, t).unwrap().gist).collect();
+        assert!(
+            on[0] == on[1] && on[0] == read[1].gist,
+            "both read the newest"
+        );
+        assert!(w.until(&gh, &[], 200, |w| w.both(0, 1)), "they link");
+    }
+
     /// Both directions of hosting: a computer that signs in after two others linked joins each of them, though the
     /// side that leaves the code is the one with more devices linked (not the lower key), and every pair ends linked
     /// both ways with no click. Each linked computer's row says the account linked it; one linked by a typed device
@@ -2256,6 +2524,53 @@ mod tests {
 
     /// A device code read from the account's list by a computer the account does not list (a leaked gist address)
     /// asks, and the ask waits for its person's yes: the account's list is what says yes on its own.
+    /// With a host chosen, a computer new to the account joins on the host: its first link is with the host, not with
+    /// the other computer, which would leave it a code by the rule (it hosts the first link). Once in the circle it
+    /// links with the others by the rule. Control: the
+    /// first two link by the rule, with no host yet.
+    #[test]
+    fn a_new_computer_links_on_the_host() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_a", "octo"), ("tok_b", "octo"), ("tok_c", "octo")]);
+        let mut w = World::new(
+            &net,
+            &[
+                ("Home PC", Some("tok_a")),
+                ("Rae's laptop", Some("tok_b")),
+                ("Desk", Some("tok_c")),
+            ],
+        );
+        for _ in 0..40 {
+            w.round(&gh, &[2]);
+        }
+        assert!(
+            w.linked(0, 1) && w.linked(1, 0),
+            "control: the first two link"
+        );
+        // The host is the one that did not host their link: the other one has the link it hosts and would leave the
+        // new computer a code by the rule.
+        let k1 = w.m[1].key();
+        let zero_hosts = (w.m[0].social.devices().iter()).any(|d| d.key == k1 && d.host);
+        let host = if zero_hosts { 1 } else { 0 };
+        let hk = w.m[host].key();
+        for m in &mut w.m[..2] {
+            m.set_device_host(Some(hk));
+        }
+        let mut first = vec![];
+        for _ in 0..40 {
+            w.round(&gh, &[]);
+            first = (w.m[2].social.devices().iter()).map(|d| d.key).collect();
+            if !first.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(
+            first,
+            vec![hk],
+            "the new computer's first link is not with the host"
+        );
+    }
+
     #[test]
     fn a_key_the_account_does_not_list_still_waits_for_a_yes() {
         let net = MemNetwork::new();

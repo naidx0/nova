@@ -35,12 +35,17 @@ Preconditions:
   shots per computer. In each window's Devices the other computer shows as connected and marked GitHub (shots 01 and 02).
   The first starts a coding thread with a Pilot named Ada. The second shows that thread in its sidebar (shots 03 and
   04 on the second).
+- **Linked by code (two computers).** `pair .claude/skills/verify-nova/scripts/pair-code-1.txt
+  .claude/skills/verify-nova/scripts/pair-code-2.txt --run pc-1`: exit 0. The first shows its code (shots 02 and 03)
+  and the second's ask (04), lets it in and lists the second as connected (05, 06). The second types the code (01),
+  previews "Link to ..." (02, 03), waits with the number (04), presses Link on the held row (05) and lists the first as
+  connected (06, 07). Each `peers.json` lists the other computer in `devices` and nothing in `device_accounts`.
 
 ## Gotchas
 
 - `add-device` is the Show my code instead button inside the sheet, so `wait add-device` marks the sheet's second
   step, not a separate screen.
-- `dev-pair` (by code) needs two computers: one `run` cannot prove it, and no `pair` script redeems a code yet.
+- `dev-pair` (by code) needs two computers: one `run` cannot prove it; `pair-code-1.txt` and `pair-code-2.txt` do.
 - Linking by account polls a gist every 30 s, and both computers may create one at first, so give `wait 45000` before
   waiting on `device-1-account`.
 - The work folder button opens the system's folder dialog, which the driver cannot answer; leave `dev-folder` at its

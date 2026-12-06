@@ -398,6 +398,8 @@ pub struct Machine {
     queued_dirty: bool,
     active: HashMap<(String, String), Active>,
     runner: bool,
+    /// The computer new links and shares are made on (Main's `device_host`, which the device sync carries).
+    pub(crate) host: Option<KeyId>,
     tap: Option<Tap>,
     #[cfg(test)]
     refuse: Option<Refuse>,
@@ -444,6 +446,8 @@ pub struct Machine {
     notify: Option<Box<dyn FnMut(PeerNotice) + Send>>,
     /// This machine's own mailbox and what waits for machines that are away (`mailbox.rs`).
     pub(crate) mail: super::mailbox::MailState,
+    /// Saves of chats moving here from another of this person's computers, part by part (`host_move.rs`).
+    pub(crate) taking: super::host_move::Taking,
 }
 
 /// What the store keeps of an open code, so the list can say it closed when the app restarted: its id (48 bits of a
@@ -692,6 +696,7 @@ impl Machine {
             queued_dirty: false,
             active: HashMap::new(),
             runner: false,
+            host: None,
             tap: None,
             #[cfg(test)]
             refuse: None,
@@ -721,6 +726,7 @@ impl Machine {
             notify: None,
             net_gen: 0,
             mail: Default::default(),
+            taking: Default::default(),
         };
         if let Some(store) = &m.blob_store {
             m.social.set_blob_store(store.clone());
@@ -3078,6 +3084,10 @@ impl Machine {
                         json!({ "chat_id": chat, "hash": hash, "detail": peer_blob_failure_detail(&detail) }),
                     );
                 }
+                MemberEvent::HostFollowed { host } => self.emit(
+                    "peer://host_moved",
+                    json!({ "chat_id": chat, "host": host }),
+                ),
                 MemberEvent::Ended { why } => {
                     ended = Some(why.clone());
                     self.device_chat_ended(chat);

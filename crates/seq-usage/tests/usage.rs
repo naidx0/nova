@@ -275,7 +275,7 @@ fn a_newer_version_never_borrows_an_older_price() {
     // Another version is a different model and stays unpriced. So is a named sibling: this test asserted that
     // gpt-5-codex-mini takes gpt-5-codex's price, but a "-<word>" sibling is its own model with its own price
     // (gpt-5-mini is $0.25 in, gpt-5 $1.25, review wave 5), and the vendor page (developers.openai.com/api/docs/pricing,
-    // read 2026-10-22) lists no gpt-5-codex-mini, so it must stay unpriced (AGENTS.md rule 5), not borrow a price.
+    // read 2026-10-22) lists no gpt-5-codex-mini, so it must stay unpriced (AGENTS.md "Fail closed"), not borrow a price.
     assert_eq!(
         pricing::price("gpt-5-codex-mini"),
         None,

@@ -10,7 +10,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p) => fs.readFileSync(path.join(ROOT, p), "utf8");
 
 // The docs a person reads to learn what a Pilot asks.
-export const DOCS = ["README.md", "docs/USING.md", "docs/ARCHITECTURE.md", "SECURITY.md"];
+// docs/ARCHITECTURE.md was deleted (it restated the code and had gone stale), so it is no longer one of them.
+export const DOCS = ["README.md", "docs/USING.md", "SECURITY.md"];
 
 // Each core permission word, its `Permission` variant, and the names a doc may call it by.
 export const MODES = [

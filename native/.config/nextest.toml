@@ -22,3 +22,8 @@ default-filter = 'all()'
 # No native test takes the runner to itself (Nov 24 2026): each such test made nextest drain all 10 lanes first. The
 # budget tests assert counts (page builds, list reads) or thread CPU time (`settings_fps::thread_cpu`), which a loaded
 # neighbour does not move; the perf_* benches only print. Locked by seq-guards `native_tests_never_run_alone`.
+
+# CI runs this profile: the default one (filter, overrides) and a JUnit report, target/nextest/ci/junit.xml, that
+# scripts/ci-test-report.mjs turns into annotations naming each failed test and CI keeps as an artifact.
+[profile.ci.junit]
+path = "junit.xml"

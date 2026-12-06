@@ -60,14 +60,14 @@ impl Api {
                     parent: lead,
                     agent: agent.to_string(),
                     run,
-                    prompt,
+                    prompt: prompt.clone(),
                     title: None,
                     depth: 1,
                     judge: crate::live::Judge::Mode(mode),
                     teammate: None,
                     capped: false,
                 })?;
-                self.note_session(lead, agent, tid, &task_id);
+                self.note_session(lead, agent, tid, &task_id, &prompt);
                 Ok(json!({
                     "thread_id": tid,
                     "task_id": task_id,
@@ -100,7 +100,7 @@ impl Api {
                     .as_ref()
                     .map(|d| d.name.clone())
                     .unwrap_or_else(|| t.name.clone());
-                self.note_session(lead, agent, tid, &task_id);
+                self.note_session(lead, agent, tid, &task_id, &prompt);
                 Ok(json!({
                     "thread_id": tid,
                     "task_id": task_id,
@@ -112,16 +112,11 @@ impl Api {
 
     /// The session's line in its lead (`kind = "spawned"`, the row `agent_spawn` writes for a Pilot's session),
     /// written by the person: a session they start shows in the thread it belongs to. `thread://tools` tells an
-    /// open thread to draw it.
-    fn note_session(&self, lead: i64, agent: &str, tid: i64, task_id: &str) {
+    /// open thread to draw it. Its task is the person's words, as a Pilot's row carries its task: the side thread's
+    /// title is renamed once the thread is made, at no fixed moment, so a line read from it said either name.
+    fn note_session(&self, lead: i64, agent: &str, tid: i64, task_id: &str, task: &str) {
         let id = {
             let s = self.store.lock().unwrap();
-            let task = s
-                .thread(tid)
-                .ok()
-                .flatten()
-                .map(|t| t.title)
-                .unwrap_or_default();
             let row = json!({"type": "spawned", "pilot": "", "name": agent, "agent": agent, "task": task, "thread": tid, "handle": task_id});
             s.add_message_by(lead, "assistant", "spawned", &row.to_string(), Some("me"))
         };

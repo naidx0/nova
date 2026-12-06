@@ -370,7 +370,9 @@ pub fn save(s: &nova_data::sequence_core::Store, run: &Run) -> Result<(), String
         folder: run.folder.clone(),
         at: run.at.map(|a| a.key().into()),
     };
-    s.set_kv(RUN_KEY, &serde_json::to_string(&v).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+    let saved = s.set_kv(RUN_KEY, &serde_json::to_string(&v).map_err(|e| e.to_string())?).map_err(|e| e.to_string());
+    changed(s);
+    saved
 }
 
 /// A folder's last name, as its row names it.
@@ -429,8 +431,9 @@ pub fn open(api: &nova_data::Api, providers: Vec<Found>) -> Result<(String, i64)
     };
     let id = api.teammate_dm(mate.id.clone(), None).map_err(|e| e.to_string())?["thread_id"].as_i64().ok_or(NO_THREAD)?;
     let s = api.store.lock().map_err(|_| "The store is busy.".to_string())?;
-    s.set_kv(THREAD_KEY, &id.to_string()).map_err(|e| e.to_string())?;
-    s.set_kv(MATE_KEY, &mate.id).map_err(|e| e.to_string())?;
+    let set = s.set_kv(THREAD_KEY, &id.to_string()).and_then(|_| s.set_kv(MATE_KEY, &mate.id)).map_err(|e| e.to_string());
+    changed(&s);
+    set?;
     // A run starts where none is saved: the first open, and again after "Run setup again" cleared it.
     if s.kv(RUN_KEY).ok().flatten().is_none() {
         save(&s, &load(&s, providers))?;
@@ -447,15 +450,60 @@ pub fn thread(s: &nova_data::sequence_core::Store) -> Option<i64> {
 pub fn active_on_thread(thread_id: Option<i64>, cx: &gpui::App) -> bool {
     let Some(tid) = thread_id else { return false };
     let Some(api) = nova_data::api(cx) else { return false };
-    let Ok(s) = api.store.lock() else { return false };
-    thread(&s) == Some(tid) && live(&s)
+    state(&api).is_some_and(|k| k.thread == Some(tid) && k.live)
+}
+
+/// The run's keys as last read from one writer store.
+#[derive(Clone)]
+struct Kept {
+    store: std::sync::Weak<nova_data::sequence_core::sync::Mutex<nova_data::sequence_core::Store>>,
+    /// The `Store` read, which [`changed`] knows it by: a writer holds only the `Store`.
+    at: usize,
+    thread: Option<i64>,
+    mate: Option<String>,
+    live: bool,
+}
+
+static KEPT: std::sync::Mutex<Vec<Kept>> = std::sync::Mutex::new(Vec::new());
+
+/// A write of the run's keys on `s` ([`save`], [`again`], [`open`]), under its lock: the next ask reads `s` again.
+fn changed(s: &nova_data::sequence_core::Store) {
+    let at = s as *const _ as usize;
+    KEPT.lock().unwrap_or_else(|p| p.into_inner()).retain(|k| k.at != at);
+}
+
+/// The run's keys. Every frame asks (the chat, the root's route), so they are read from the writer store once and again
+/// only after a write of them: a live run's writer holds that store for a millisecond or more per event, and the frame
+/// waited on it. Kept under the store's lock, so a write cannot fall between the read and the keeping. A `Store` swapped
+/// in place inside the same `Arc` without a write of these keys is not seen.
+fn state(api: &nova_data::Api) -> Option<Kept> {
+    let mine = std::sync::Arc::as_ptr(&api.store);
+    {
+        let mut kept = KEPT.lock().unwrap_or_else(|p| p.into_inner());
+        kept.retain(|k| k.store.strong_count() > 0);
+        if let Some(k) = kept.iter().find(|k| k.store.as_ptr() == mine) {
+            return Some(k.clone());
+        }
+    }
+    let s = api.store.lock().ok()?;
+    let k = Kept {
+        store: std::sync::Arc::downgrade(&api.store),
+        at: &*s as *const _ as usize,
+        thread: thread(&s),
+        mate: s.kv(MATE_KEY).ok().flatten(),
+        live: live(&s),
+    };
+    let mut kept = KEPT.lock().unwrap_or_else(|p| p.into_inner());
+    kept.retain(|o| o.store.as_ptr() != mine);
+    kept.push(k.clone());
+    Some(k)
 }
 
 /// True on the setup guide's chat once the guide is let go ([`retire_nova`]): a real chat from then on.
 pub fn retired_on_thread(thread_id: Option<i64>, cx: &gpui::App) -> bool {
     let Some(tid) = thread_id else { return false };
     let Some(api) = nova_data::api(cx) else { return false };
-    let ended = api.store.lock().is_ok_and(|s| thread(&s) == Some(tid) && !live(&s));
+    let ended = state(&api).is_some_and(|k| k.thread == Some(tid) && !k.live);
     ended && guide(&api).is_none()
 }
 
@@ -463,13 +511,11 @@ pub fn retired_on_thread(thread_id: Option<i64>, cx: &gpui::App) -> bool {
 pub fn active_for_route(route: &nova_shell::Route, cx: &gpui::App) -> Option<i64> {
     let nova_shell::Route::Dm(mate_id) = route else { return None };
     let api = nova_data::api(cx)?;
-    let s = api.store.lock().ok()?;
-    let saved_mate = s.kv(MATE_KEY).ok().flatten()?;
-    if saved_mate != mate_id.as_ref() {
+    let k = state(&api)?;
+    if k.mate.as_deref() != Some(mate_id.as_ref()) {
         return None;
     }
-    let tid = thread(&s)?;
-    live(&s).then_some(tid)
+    k.thread.filter(|_| k.live)
 }
 
 /// The providers offered when a test or scene stages its own; otherwise the back end's ([`providers`]).
@@ -611,7 +657,9 @@ pub fn models(provider: &str) -> Vec<(String, String)> {
 pub fn again(api: &nova_data::Api) -> Result<(), String> {
     api.first_run_set_done(false).map_err(|e| e.to_string())?;
     let s = api.store.lock().map_err(|_| "The store is busy.".to_string())?;
-    s.delete_kv(RUN_KEY).map_err(|e| e.to_string())
+    let gone = s.delete_kv(RUN_KEY).map_err(|e| e.to_string());
+    changed(&s);
+    gone
 }
 
 /// Scene 014's computer: Claude Code found and signed in, Codex found but signed out, Cursor not found.

@@ -8,7 +8,7 @@
 //
 //   native    the native app's jobs on macOS and Windows: the whole native workspace
 //   desktop   the root workspace's tests and clippy on macOS: the whole root workspace, its macOS-only part
-//   desktop-tests  the nextest filter the desktop job's test step runs (osTests on a pull request; all() otherwise)
+//   desktop-tests, native-tests  the nextest filter the macOS test step runs (osTests, nativeTests on a pull request; all() otherwise)
 //   windows-root  the root workspace's tests and clippy on Windows: the whole root workspace, its Windows-only part
 //   site      the site's build and tests: site/ and site-nova/
 //   fidelity  the fidelity scorer's tests: tools/fidelity/
@@ -30,6 +30,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildContext, nativeFilter, plan } from "./touched.mjs";
 
 /** What each answer is about: a whole workspace, or the named packages of one. The workflow contract test holds the
  *  jobs to these (the native jobs build the manifest; the desktop job tests and lints the root workspace). */
@@ -336,6 +337,15 @@ export function osTests(repo, target, hits) {
   return names.size ? [...names].sort().map((n) => `package(=${n}) | rdeps(=${n})`).join(" | ") : "all()";
 }
 
+/** The nextest filter for a pull request's native tests on macOS: when every file that reaches the app (`hits`) is under
+ *  native/, the selection `node scripts/verify.mjs touched` runs (scripts/touched.mjs nativeFilter); a root crate, a
+ *  workflow, a native manifest or lock file, or nothing to go on runs every test. Main runs every test. */
+export function nativeTests(repo, hits) {
+  if (!hits.length || hits.some((f) => !under("native", f))) return "all()";
+  const meta = JSON.parse(run("cargo", ["metadata", "--no-deps", "--format-version", "1"], repo));
+  return nativeFilter(plan(hits, buildContext(repo, { meta })).run) ?? "all()";
+}
+
 /** The `checks` verdict over the workflow's `needs` context: every job passed. A job in `skippable` (job -> the
  *  changes job's answer that decides it) may be skipped instead, and only when the changes job itself passed and that
  *  answer is "false". */
@@ -367,7 +377,8 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
     try { changed = run("git", ["diff", "--name-only", "-z", "--no-renames", base, head], repo).split("\0").filter(Boolean); } catch (e) { noDiff = `could not tell (${String(e.message).trim().split("\n")[0]})`; }
   }
   for (const [name, target] of Object.entries(TARGETS)) {
-    const macRoot = target.mac && target.manifest === "Cargo.toml";
+    // The two macOS test jobs also get the filter their test step runs.
+    const select = target.mac && target.manifest === "Cargo.toml" ? (h) => osTests(repo, target, h) : name === "native" ? (h) => nativeTests(repo, h) : null;
     let reached = true, why = `${noDiff}: the job runs`, tests = "all()";
     if (changed) {
       try {
@@ -376,7 +387,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
         const what = os ? `reach its ${os.name}-only code` : "reach it";
         if (os) hit = osOnly(repo, target, hit, { base, head });
         reached = hit.length > 0;
-        if (macRoot) tests = osTests(repo, target, hit);
+        if (select) { try { tests = select(hit); } catch { tests = "all()"; } }
         why = reached ? `${hit.length} of ${changed.length} changed files ${what}: ${hit.slice(0, 5).join(", ")}${hit.length > 5 ? ", ..." : ""}` : `none of the ${changed.length} changed files ${os ? `reaches its ${os.name}-only code` : "reaches it"}`;
       } catch (e) {
         why = `could not tell (${String(e.message).trim().split("\n")[0]}): the job runs`;
@@ -384,8 +395,8 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
     }
     console.log(`${name}=${reached} (${why})`);
     if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${reached}\n`);
-    if (macRoot) {
-      console.log(`${name}-tests=${tests} (${tests === "all()" ? "every test" : "these crates and every crate above them"})`);
+    if (select) {
+      console.log(`${name}-tests=${tests} (${tests === "all()" ? "every test" : "the tests the change reaches"})`);
       if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `${name}-tests=${tests}\n`);
     }
   }

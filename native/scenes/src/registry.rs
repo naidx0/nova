@@ -3551,6 +3551,16 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
+    // This computer's detail under the map, with "Host for new links and shares".
+    Scene {
+        id: "617mh",
+        name: "settings-devices-map-host",
+        route: || Route::SettingsPage("devices/map_here".into()),
+        width: WINDOW_W,
+        height: 1264.0,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
     Scene {
         id: "617ms",
         name: "settings-devices-map-search",

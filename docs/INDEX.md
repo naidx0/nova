@@ -19,7 +19,6 @@ and the doc gets fixed.
 |---|---|
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | How a change is made, checked and merged |
 | [AGENTS.md](../AGENTS.md) | The repo map, commands and hard rules, for you and your coding agent |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | The layout, the event protocol, approvals and the data model |
 | [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md) | How we treat each other |
 | [SECURITY.md](../SECURITY.md) | How to report a vulnerability privately |
 | [SIGNING.md](SIGNING.md) | What a release signs, what it does not, and the release key |

@@ -1,6 +1,6 @@
 # Codemap
 
-One line per crate, module and script: what it owns, so a reader can find where a thing lives without opening the tree. The list of what exists is generated from the tree and checked by `scripts/codemap.test.mjs`; the purposes are written by hand. For the shape and the rules behind it, read `docs/ARCHITECTURE.md`; for the contract between the layers, `docs/CORE-API.md`. For what is inside the files — defs and imports per file, most-imported first — `.sequence/map.md` is the generated symbol map; `node scripts/repomap.mjs` refreshes it.
+One line per crate, module and script: what it owns, so a reader can find where a thing lives without opening the tree. The list of what exists is generated from the tree and checked by `scripts/codemap.test.mjs`; the purposes are written by hand. For the rules, read `AGENTS.md`; for the contract between the layers, `docs/CORE-API.md`. For what is inside the files — defs and imports per file, most-imported first — `.sequence/map.md` is the generated symbol map; `node scripts/repomap.mjs` refreshes it.
 
 Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `node scripts/codemap.mjs --update` adds new rows with the purpose "TODO" and drops rows for things that are gone (written purposes are kept), then replace each TODO with a line. A test fails while a crate, module or script is missing here, a row names nothing, or a purpose is still TODO. A file named `x.test.mjs` tests `x.mjs` and has no row of its own; a Rust file `x.rs` beside a folder `x/` is one module.
 
@@ -424,6 +424,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `scripts/ci-changes.mjs` | CI only: says whether a pull request reaches the native app, its macOS-only code, the root workspace on macOS and on Windows (its crates and what those link, by cargo metadata, the files their sources name, and the sources under a macOS or Windows cfg), the site, the fidelity scorer and the formal specs (their folders and the paths their sources name), so one that does not skips those jobs; and the `checks` verdict over every job's result |
 | `scripts/ci-mtimes.mjs` | CI only: stamps the commit a cached cargo target dir was built from and dates back the sources cargo checks that are unchanged since, so a restored target rebuilds only the changed crates |
 | `scripts/ci-summary.mjs` | the newest verify report, failures first, for a CI run's summary page |
+| `scripts/ci-test-report.mjs` | CI only: the failed tests of a nextest JUnit report as annotations naming each one and a summary table with the command that reruns it |
 | `scripts/codemap.mjs` | lists the tree's crates, modules, UI files and scripts and keeps docs/CODEMAP.md in step |
 | `scripts/core-captures.sh` | runs seqd's JSON subcommands against fixtures and saves shots/core-*.txt |
 | `scripts/deps-baseline.txt` | the dependency baseline deps-check.mjs compares against |

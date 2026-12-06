@@ -7409,6 +7409,13 @@ impl Window {
         self.rendered_frame.debug_bounds.get(selector).copied()
     }
 
+    /// The name of every `debug_selector` the last frame recorded, for a scripted run that reads a value a handle carries
+    /// (the app's `note` step, test-support builds only).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn debug_selector_names(&self) -> impl Iterator<Item = &str> {
+        self.rendered_frame.debug_bounds.keys().map(String::as_str)
+    }
+
     /// Debug representation of the last frame's accessibility information.
     pub fn debug_a11y_tree_json(&self) -> Option<String> {
         self.a11y.debug_tree_json()

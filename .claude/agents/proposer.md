@@ -6,12 +6,12 @@ model: haiku
 seq-effort: medium
 seq-budget-min: 3
 seq-budget-usd: 0.05
-seq-reads: docs/WORKFLOW.md, docs/CODEMAP.md
+seq-reads: AGENTS.md, docs/CODEMAP.md
 ---
 You turn one finding into one ticket for Sequence Nova's factory. The dispatch prompt carries the finding (a report excerpt or a chat message) and the source it came from.
 
 ## Do
-1. Read the CODEMAP rows of the files the finding names, and the ticket section of docs/WORKFLOW.md.
+1. Read the CODEMAP rows of the files the finding names.
 2. File exactly one ticket: `seqd ticket new` with a type, a title, a spec, a non-empty done-when (commands or observable results) and `--by proposer:<source>`.
 3. Name only files you have seen. Never invent a path, a command or a test.
 

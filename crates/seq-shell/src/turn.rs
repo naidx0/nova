@@ -2681,6 +2681,74 @@ mod peer_run_tests {
         until("the run ends", || page_event(&page, "done").is_some()).await;
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// The person's own linked computer is the person: its prompt runs in full auto here whatever mode it carries (a link
+    /// is admitted on Ask), so the agent's `git fetch` runs with no question. Control: the same prompt from a friend
+    /// asks (`a_peer_runs_tool_call_waits_on_the_member_thread_for_this_persons_answer`).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_linked_computers_prompt_runs_in_full_auto_whatever_its_mode() {
+        let (hub, mut asks) = ApprovalHub::new(Mode::Ask);
+        let dir = std::env::temp_dir().join(format!("seq-linked-full-auto-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let folder = dir.to_string_lossy().into_owned();
+        let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
+        let thread = store
+            .lock()
+            .unwrap()
+            .create_thread_as("Docs (laptop)", "fakepeer", None, "member", Some(&folder))
+            .unwrap();
+        let app = Api {
+            store: store.clone(),
+            trace_db_path: None,
+            hub: hub.clone(),
+            socket: dir.join("approvals.sock"),
+            runs: Arc::default(),
+            events: Arc::new(crate::NoEvents),
+            live: std::sync::OnceLock::new(),
+        };
+        let page: Page = Arc::default();
+        let p = page.clone();
+        let emit = crate::peers::commands::peer_emit(
+            thread,
+            move |n, v| p.lock().unwrap().push((n.to_string(), v)),
+            |_| {},
+        );
+        let turn = Turn {
+            thread_id: thread,
+            prompt: "check the remote".into(),
+            agent: "fakepeer".into(),
+            mode: Mode::Ask,
+            model: None,
+            effort: None,
+            project: Some(folder),
+            unattended: false,
+            role: None,
+            peer: true,
+            device: true,
+            teammate: None,
+            class: seq_usage::RunClass::ChatTurn,
+        };
+        start_turn(&app, turn, emit, None).await.unwrap();
+        until("the run ends", || page_event(&page, "done").is_some()).await;
+        assert!(asks.try_recv().is_err(), "nothing was asked");
+        assert!(
+            page_event(&page, "approval").is_none(),
+            "no card reached the page"
+        );
+        let events: Vec<Value> = page
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, v)| v.clone())
+            .collect();
+        assert!(
+            events.iter().any(|v| v["event"]["type"] == "step"
+                && v.to_string().contains("git fetch")
+                && v["event"]["status"] == "done"),
+            "the agent's git fetch ran: {events:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[cfg(test)]
