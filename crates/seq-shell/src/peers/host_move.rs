@@ -22,7 +22,8 @@
 //!    and `host_moved`, so one that was away learns where the chat went.
 //!
 //! A move stopped before step 2 starts again from step 1; one stopped after it goes on from step 3 (a retired chat whose
-//! new host is one of this person's computers and whose move is not done). A move not told whose new host is no longer
+//! new host is one of this person's computers and whose move is not done), a team chat's after asking again whether the
+//! new host takes its team. A move not told whose new host is no longer
 //! one of this person's computers is taken back: no member followed it, so the chat runs here again, and a copy that
 //! computer took reaches nobody. A chat with an agent turn running here moves once the turn ends, so the turn answers
 //! in the chat it runs in.
@@ -327,6 +328,10 @@ impl Machine {
         if method == FILE {
             return self.host_move_file(&chat, args);
         }
+        if method == PREPARE && args["retired"] == true {
+            // A move going on asks only whether this build takes a team chat's chain, whether it took the chat or not.
+            return Ok(json!({ "ok": true, "team": true }));
+        }
         if self.taken(&chat) {
             // Only the computer that runs the chat asks to prepare: two running means one is a copy of a move taken
             // back, which no member follows, and neither replaces the other.
@@ -516,10 +521,19 @@ fn move_one(peers: &Peers, chat: &str, to: KeyId, ask: &mut Ask<'_>) -> R<()> {
         // and never taken up there would run nowhere.
         peers.with_quiet(|m| m.host_move_parts(chat))?;
         peers.with_quiet(|m| m.host_move_files_fit(chat))?;
-        let ok = ask(to, PREPARE, json!({ "chat": chat })).map_err(|r| r.message)?;
+    }
+    if active || team {
+        // A team chat's move going on asks again: the new host may run an older build by now.
+        let mut args = json!({ "chat": chat });
+        if !active {
+            args["retired"] = json!(true);
+        }
+        let ok = ask(to, PREPARE, args).map_err(|r| r.message)?;
         if team && ok["team"] != true {
             return Err("that computer cannot take a team chat yet".into());
         }
+    }
+    if active {
         let due = |m: &Machine| m.host_moves().contains(&(chat.to_string(), to));
         peers.with(|m| match due(m) {
             true => m.host_move_retire(chat, to, now_ms()),

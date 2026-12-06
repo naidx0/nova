@@ -953,3 +953,40 @@ fn a_team_chat_just_taken_is_never_moved_back_on_the_team_it_came_with() {
     stay(&r);
     assert_eq!(state_of(&r.home, TEAM_CHAT), Some(HostState::Active));
 }
+
+/// A move going on asks the new host again whether it takes a team chat's chain: a computer that runs an older build by
+/// now is shipped none of the chat, and the move goes on once it says it can.
+#[test]
+fn a_team_chat_move_going_on_asks_again_for_a_computer_that_takes_its_team() {
+    let mut r = Rig::new();
+    r.team();
+    let home = key(&r.home);
+    r.host_on(&r.home.clone());
+    let home_peers = r.home.clone();
+    move_hosts(&r.laptop, &mut |_, method, args| match method {
+        TAKE => Err(Refusal::new("offline", "That computer did not answer.")),
+        _ => answer(&home_peers, method, &args).unwrap(),
+    });
+    assert_eq!(
+        state_of(&r.laptop, TEAM_CHAT),
+        Some(HostState::Retired { host: home })
+    );
+    let mut asked = vec![];
+    move_hosts(&r.laptop, &mut |_, method, args| {
+        if args["chat"] == TEAM_CHAT {
+            asked.push(method.to_string());
+        }
+        match method {
+            // As an older build answers: it says nothing of a team.
+            PREPARE => Ok(json!({ "ok": true })),
+            _ => answer(&home_peers, method, &args).unwrap(),
+        }
+    });
+    assert_eq!(asked, [PREPARE], "nothing of the team chat was shipped");
+    assert_eq!(state_of(&r.home, TEAM_CHAT), None);
+    move_hosts(&r.laptop, &mut |_, method, args| {
+        answer(&home_peers, method, &args).unwrap()
+    });
+    assert_eq!(state_of(&r.home, TEAM_CHAT), Some(HostState::Active));
+    assert_eq!(place(&r.laptop), Some(home));
+}

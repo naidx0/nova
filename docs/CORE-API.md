@@ -4508,7 +4508,9 @@ chat with other people this computer hosts moves there (never a link's chat, `de
 on this channel, answered by the peer node rather than `envapi` (so not in the table above): `host_move_prepare { chat }`
 answers `{ ok: true, team: true }` when the new host can take the chat (refused without the risk notice acknowledged
 there, when it is a member of the chat, or when it runs the chat already; `team`: it takes a team chat's chain too, and a
-team chat goes only to a computer that says so), `host_move_take { chat, part, parts, data }` carries the retired chat's
+team chat goes only to a computer that says so; a team chat's move going on asks again with `retired: true`, answered
+`{ ok: true, team: true }` whether that computer took the chat or not, and ships nothing to one that does not say
+`team`, since it may run an older build by now), `host_move_take { chat, part, parts, data }` carries the retired chat's
 save (`HostSaved`, its kept log, its `ChatMeta` without the project folder and, for a team chat, `team`: the team's
 chain) as JSON in `parts` pieces of at most 128 KiB, answering
 `{ ok: true, done }`; at the last piece the new host takes it up (`HostSession::take_over`: every log entry the old host
