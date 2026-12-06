@@ -1239,6 +1239,7 @@ impl PeerView {
     pub fn jump_to(&mut self, host_seq: i64, window: &mut Window, cx: &mut Context<Self>) {
         self.jump = Some(host_seq);
         self.jump_slot = AnchorSlot::new();
+        self.jump_wait.reset();
         self.close_search(cx);
         // The popover's own close updates this view: it runs once this update has ended.
         window.defer(cx, |w, cx| {
@@ -3257,6 +3258,38 @@ mod tests {
                 assert_eq!(v.field.read(cx).text(cx).trim(), "", "only spaces: nothing to send");
                 assert!(v.pending.is_empty(), "and nothing was sent");
             });
+        }
+
+        /// A picked hit waits a few frames for its line's first layout. A new pick while one still waited took over the
+        /// frames the old one had spent; it gets every try of its own. The control: a pick that never lays out is dropped.
+        #[gpui::test]
+        fn a_new_jump_waits_its_own_frames(cx: &mut TestAppContext) {
+            init(cx);
+            super::stage(call_card_fixture());
+            let (view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
+            cx.run_until_parked();
+            let draw = |cx: &mut gpui::VisualTestContext| {
+                cx.update(|w, cx| {
+                    w.refresh();
+                    w.draw(cx).clear(cx)
+                })
+            };
+            let jump = |seq: i64, cx: &mut gpui::VisualTestContext| cx.update(|w, cx| view.update(cx, |v, cx| v.jump_to(seq, w, cx)));
+            let max = nova_kit::motion::LAYOUT_RETRIES as usize;
+            jump(999_991, cx);
+            for _ in 0..max - 2 {
+                draw(cx);
+            }
+            assert_eq!(view.read_with(cx, |v, _| v.jump), Some(999_991), "control: the first pick still waits");
+            jump(999_992, cx);
+            for _ in 0..max - 1 {
+                draw(cx);
+            }
+            assert_eq!(view.read_with(cx, |v, _| v.jump), Some(999_992), "the new pick still has tries left");
+            for _ in 0..3 {
+                draw(cx);
+            }
+            assert_eq!(view.read_with(cx, |v, _| v.jump), None, "control: a line never laid out drops the pick");
         }
 
         /// Guest links (Nov 24): a held prompt from a link guest says Guest beside who asked; one from someone this person
