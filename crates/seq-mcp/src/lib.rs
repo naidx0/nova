@@ -1685,7 +1685,7 @@ impl HarnessServer {
             self.thread.as_ref().map(|t| t.scope.read_only),
         );
         let (facts, card) = match self.thread.as_ref() {
-            Some(t) => (t.facts(), t.where_block()),
+            Some(t) => (t.facts(), t.where_block(false)),
             None => (None, None),
         };
         run_instructions(
@@ -2565,8 +2565,10 @@ fn environment(
     with_card: bool,
 ) -> String {
     let names = served_names(depth, DEFAULT_MAX_DEPTH, caps, thread_tools);
+    // The card here rides in the session-start channel (Codex `developerInstructions`), so the volatile
+    // sibling-title line stays out: it would change between turns and break provider prompt-cache prefixes.
     let card = with_card
-        .then(|| thread::scope_block(store, scope))
+        .then(|| thread::scope_block(store, scope, false))
         .flatten();
     run_instructions(
         depth,

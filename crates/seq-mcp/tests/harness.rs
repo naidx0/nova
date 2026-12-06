@@ -3504,19 +3504,24 @@ async fn a_thread_runs_instructions_carry_the_rules_and_the_card_and_whereami_re
         "{card}"
     );
     assert!(card.contains("- mode: asks before acting"), "{card}");
-    // The tool answers with the same card.
+    // The tool answers with the same card plus the live sibling line the session-start instructions omit.
     let (ok, v) = call(&c1, "whereami", json!({})).await;
     assert!(ok, "{v}");
-    assert!(v["card"].as_str().unwrap().ends_with(card), "{v}");
-    // A new sibling changes the card, not what is in front of it.
+    let tool_card = v["card"].as_str().unwrap();
+    assert!(tool_card.contains(card), "{v}");
+    assert!(
+        tool_card.contains("- other sessions here:"),
+        "the on-demand card still lists siblings: {v}"
+    );
+    // A new sibling no longer changes the instructions: they are fixed once the session starts, and a
+    // volatile sibling line would break provider prompt-cache prefixes on the next session.
     store
         .lock()
         .unwrap()
         .create_thread_as("billing", "claude", Some(lead), "member", None)
         .unwrap();
     let second = ins(&run(&store, side).await);
-    assert_ne!(first, second);
-    assert_eq!(&first[..stable.len()], &second[..stable.len()]);
+    assert_eq!(first, second);
     // No thread, no card.
     let bare = client(Arc::new(harness(Decision::Allow, Arc::default())), 0).await;
     assert!(!ins(&bare).contains("Where you are:"));

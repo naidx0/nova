@@ -3126,7 +3126,7 @@ impl Live {
                     store
                         .lock()
                         .ok()
-                        .and_then(|store| seq_mcp::thread::scope_block(&store, &scope))
+                        .and_then(|store| seq_mcp::thread::scope_block(&store, &scope, true))
                 }) as seq_providers::WhereBlock
             });
         }
@@ -11914,7 +11914,7 @@ first ask"
         );
         let acp_notice = seq_mcp::environment_notice(&store, &scope, caps, 0, Some(false));
         spec.instructions = Some(acp_notice.clone());
-        let block = seq_mcp::thread::scope_block(&store, &scope).unwrap();
+        let block = seq_mcp::thread::scope_block(&store, &scope, true).unwrap();
         spec.where_block = Some(std::sync::Arc::new(move || Some(block.clone())));
         let mut acp = seq_providers::open(isolated(spec)).await.unwrap();
         acp.prompt(&turn_prompt("gemini", false, Some(&role), "first ask"))

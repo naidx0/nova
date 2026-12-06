@@ -1194,12 +1194,12 @@ mod worktree_md {
         };
         let file = wt.path.join(".sequence/WORKSPACE.md");
 
-        assert!(where_you_are(&s, tid, &ctx()).is_some());
+        assert!(where_you_are(&s, tid, &ctx(), true).is_some());
         let first = workspace_md(&wt.path);
         assert!(first.contains("asks before acting"), "{first}");
         let mtime = std::fs::metadata(&file).unwrap().modified().unwrap();
         // Same card: nothing is rewritten (mtime and bytes unchanged).
-        assert!(where_you_are(&s, tid, &ctx()).is_some());
+        assert!(where_you_are(&s, tid, &ctx(), true).is_some());
         assert_eq!(workspace_md(&wt.path), first);
         assert_eq!(
             std::fs::metadata(&file).unwrap().modified().unwrap(),
@@ -1211,7 +1211,7 @@ mod worktree_md {
             mode: Some("full autonomy"),
             ..ctx()
         };
-        assert!(where_you_are(&s, tid, &other).is_some());
+        assert!(where_you_are(&s, tid, &other, true).is_some());
         let second = workspace_md(&wt.path);
         assert!(second.contains("full autonomy"), "{second}");
         assert_ne!(first, second);
