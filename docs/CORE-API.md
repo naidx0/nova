@@ -2412,9 +2412,12 @@ code does both), `peer_fetch_timer` (it is `peer_chat_settings { fetch }`).
 { "op": "transfer", "to": "ana" }  { "op": "rename", "title": "Editor" }  { "op": "delete" }
 { "op": "move_host", "key": "<64 hex>" }   // the owner only: `key` (another of the owner's computers) speaks for the owner
 // from here on and hosts the chat; "already_member" when someone in the chat has that key, "bad_request" for the key it
-// has or in a team chat. The old key joins `removed` and the owner's `earlier` keys (`[{ "key": "<64 hex>", "until": 41 }]`,
-// one per key, `until` the move's log entry): it still speaks for the owner in the entries before `until`, on a history
-// page as live, and in none from there on. The host logs it, then retires pointing at `key`.
+// has or in a team chat. The old key joins `removed` and the owner's `earlier` keys (`[{ "key": "<64 hex>", "from": 30,
+// "until": 41 }]`, one per range a key held, `from` the move that gave it to the owner (absent: 0, their first key),
+// `until` this move's log entry, the 8 newest kept): it still speaks for the owner in the entries of its ranges, on a
+// history page as live, and in none outside them. The owner's `key_from` (absent: 0) is this move's entry: the new key
+// speaks for them from there on, never for entries before it, so a key the chat comes back to never speaks for the
+// entries another of their computers held. The host logs it, then retires pointing at `key`.
 
 // Access: { "history": true, "mode": "auto" }. `mode` (optional; "ask" | "auto" | "skip") is the chat owner's
 // choice only: in an admission (`admit`, `add_known`, a team `add`), in `set_access` (absent: keep the person's mode, so an
@@ -4529,9 +4532,9 @@ welcomes members with its log, so one that was away takes the `host_moved` entry
 roster's owner keeps their id and changes key (`MemberEvent::HostFollowed`, `peer://host_moved`): it talks to the new
 key from its place in the log, with its replay marks, and resends what the old host refused. An older build ends the chat
 with `host_moved` instead. What the owner said and shared before the move stays theirs: the old key is kept among the
-owner's `earlier` keys with the move's log entry, so a history page from the new host shows the owner's entries from
-before it and the new host counts the files they shared as its own, while an entry that key signed for a place at or
-after the move is refused as any stranger's. Members fetch the owner's files from the new host as before; only the
+owner's `earlier` keys with the range of log entries it held, so a history page from the new host shows the owner's
+entries from before the move and the new host counts the files they shared as its own, while an entry a key signed for
+a place outside the ranges it held is refused as any stranger's. Members fetch the owner's files from the new host as before; only the
 owner's files ship, since a file a member added is served only until its host restarts (an announcement alone is no
 proof after one). Not covered: a computer that kept a copy
 of a move taken back is never given the chat again while it holds it (the move to it is refused each pass), and a move an earlier
