@@ -16,7 +16,7 @@ use sequence_core::sync::Mutex;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -124,7 +124,35 @@ struct Browser {
     /// A window the person is using (to sign in): never ended for sitting idle.
     visible: bool,
     tabs: Mutex<HashMap<String, Tab>>,
+    /// When the last call ended (or the browser started): idle is measured from here.
     last: Mutex<Instant>,
+    /// Calls in flight: a browser in use is never idle, however long a page takes to load.
+    busy: AtomicUsize,
+}
+
+/// One call's hold on the browser ([`ChromeDriver::tab`]): while it lives the browser is not idle, and its end is the
+/// browser's last use.
+struct InUse(Arc<Browser>);
+
+impl InUse {
+    fn new(b: Arc<Browser>) -> Self {
+        b.busy.fetch_add(1, Ordering::SeqCst);
+        InUse(b)
+    }
+}
+
+impl Drop for InUse {
+    fn drop(&mut self) {
+        *self.0.last.lock().unwrap() = Instant::now();
+        self.0.busy.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl std::ops::Deref for InUse {
+    type Target = Browser;
+    fn deref(&self) -> &Browser {
+        &self.0
+    }
 }
 
 impl Browser {
@@ -140,6 +168,7 @@ impl Browser {
             visible: true,
             tabs: Mutex::default(),
             last: Mutex::new(Instant::now()),
+            busy: AtomicUsize::new(0),
         })
     }
 
@@ -522,6 +551,7 @@ impl ChromeDriver {
             visible,
             tabs: Mutex::default(),
             last: Mutex::new(Instant::now()),
+            busy: AtomicUsize::new(0),
         });
         let (watch, idle) = (b.clone(), self.idle);
         tokio::spawn(async move {
@@ -531,7 +561,8 @@ impl ChromeDriver {
                 if watch.cdp.closed() {
                     return;
                 }
-                if !watch.visible && watch.last.lock().unwrap().elapsed() > idle {
+                let in_use = watch.busy.load(Ordering::SeqCst) > 0;
+                if !watch.visible && !in_use && watch.last.lock().unwrap().elapsed() > idle {
                     watch.shutdown().await;
                     return;
                 }
@@ -542,7 +573,7 @@ impl ChromeDriver {
 
     /// The browser (started or attached when there is none, as the setting points) and `run`'s tab; the tab is made
     /// when `create`, in the agent's own window when the browser is the person's.
-    async fn tab(&self, run: &str, create: bool) -> Result<(Arc<Browser>, Tab), String> {
+    async fn tab(&self, run: &str, create: bool) -> Result<(InUse, Tab), String> {
         if self.stopped.lock().unwrap().contains(run) {
             return Err("The person stopped the browser for this run. Do not use it again; tell them what you still need.".into());
         }
@@ -560,7 +591,7 @@ impl ChromeDriver {
                 }
             }
         };
-        *b.last.lock().unwrap() = Instant::now();
+        let b = InUse::new(b);
         let have = b.tabs.lock().unwrap().get(run).cloned();
         if let Some(t) = have {
             return Ok((b, t));
