@@ -109,11 +109,17 @@ fn a_toggle_flip_and_a_button_press_never_build_the_open_chat(cx: &mut TestAppCo
     vcx.simulate_click(button, Modifiers::none());
     settle(vcx);
     assert_eq!(clicks.get(), 1, "the first click focused and pressed the button");
+    // A pressed button takes no second press until its done pose has played out.
+    let later = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    nova_kit::motion::set_virtual_now(Some(later));
+    vcx.executor().advance_clock(std::time::Duration::from_secs(10));
+    settle(vcx);
     let b2 = builds();
     vcx.simulate_keystrokes("enter");
     settle(vcx);
     assert_eq!(clicks.get(), 2, "Enter reached the page's callback");
     let entered = builds() - b2;
+    nova_kit::motion::set_virtual_now(None);
 
     println!("REDRAW toggle_click={clicked} toggle_space={spaced} button_enter={entered}");
     assert_eq!(clicked, 0, "a click on a focused toggle built the 2000-message chat {clicked} times");
