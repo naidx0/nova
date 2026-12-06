@@ -5256,7 +5256,7 @@ mod tests {
         top
     }
 
-    /// Contract change (review of PR 290, the real-app run): a reader in the turn's reply was taken to the end when the
+    /// Contract change: a reader in the turn's reply was taken to the end when the
     /// store's read changed the rows from theirs on. The reply is found again among the new rows (row 120, the step
     /// folded into it), and the reader stays on it at their offset, not on row 121 (the next step's card).
     #[gpui::test]
@@ -5425,7 +5425,7 @@ mod tests {
         let mate = api.pilot_create(&Draft { name: "Ada".into(), agent: "claude".into(), ..Default::default() }).unwrap().id;
         let id = {
             let s = api.store.lock().unwrap();
-            let c = s.create_thread_as("Pricing audit", "claude", None, "chat", Some(&dir.join("code").to_string_lossy())).unwrap();
+            let c = s.create_thread_as("Header fix", "claude", None, "chat", Some(&dir.join("code").to_string_lossy())).unwrap();
             s.add_thread_person(c, "me", "Jordan Lee").unwrap();
             s.add_thread_teammate(c, &mate, "me").unwrap().expect("the Pilot joins");
             for n in 0..rows {
@@ -5445,7 +5445,7 @@ mod tests {
     fn stream_held(view: &gpui::Entity<ThreadView>, release: &std::path::Path, tails: usize, vcx: &mut VisualTestContext) {
         let composer = view.read_with(vcx, |v, _| v.composer.clone());
         composer.update(vcx, |c, cx| {
-            c.set_text(&format!("Audit the pricing pages\nSTREAM 4000 10 UNTIL {}", release.display()), cx);
+            c.set_text(&format!("Fix the header\nSTREAM 4000 10 UNTIL {}", release.display()), cx);
             c.send(cx);
         });
         for _ in 0..600 {
