@@ -5,7 +5,7 @@
 //! `item/fileChange/requestApproval`, the v1 `execCommandApproval` / `applyPatchApproval` and `mcpServer/elicitation/request`
 //! for a tool of Sequence's own `seq` server (asked as `mcp__seq__<tool>`, as Claude names it); any other request is
 //! declined at once with JSON-RPC error -32601 (and shown as a failed step), so Codex never waits on an answer that will not come.
-//! Rate limits: `account/rateLimits/read` (asked once at start when a `LimitSink` is set, and by
+//! Rate limits: `account/rateLimits/read` (sent at start when a `LimitSink` is set, with no wait for its answer, and by
 //! [`CodexSession::read_rate_limits`]) and the `account/rateLimits/updated` notification are handed
 //! to the sink as the JSON text `{"rateLimits": {...}}` (seq-usage `ingest_codex_live`). They are
 //! plain JSON in both builds: the checked-in schema/codex/ has no rate-limit files to generate from.
@@ -243,6 +243,7 @@ struct Turns {
 /// Calls waiting for their response, by request id. `None` once the app-server's output has ended: every waiting call
 /// fails at once instead of at its 30 s cap, and a new one fails before it is sent.
 type Pending = Arc<Mutex<Option<HashMap<u64, oneshot::Sender<std::result::Result<Value, Value>>>>>>;
+type Response = oneshot::Receiver<std::result::Result<Value, Value>>;
 
 /// How long a dead app-server's stderr may take to close before its tail is read anyway.
 const TAIL_WAIT: Duration = Duration::from_secs(1);
@@ -1040,9 +1041,15 @@ impl CodexSession {
                 ));
             }
         }
-        if s.sink.is_some() {
-            // Best effort: a signed-out or older server may refuse or not answer.
-            let _ = tokio::time::timeout(Duration::from_secs(5), s.read_rate_limits()).await;
+        if let Some(sink) = s.sink.clone() {
+            // Best effort, and never in the first turn's way: a signed-out or older server may refuse or not answer.
+            if let Ok(r) = s.send("account/rateLimits/read", json!({})).await {
+                tokio::spawn(async move {
+                    if let Ok(Ok(v)) = r.await {
+                        forward_limits(&Some(sink), &v);
+                    }
+                });
+            }
         }
         Ok(s)
     }
@@ -1076,8 +1083,8 @@ impl CodexSession {
         w.flush().await.map_err(|_| Error::Closed)
     }
 
-    /// Send a request and wait for its response (30 s cap).
-    pub async fn call(&self, method: &str, params: Value) -> Result<Value> {
+    /// Send a request; its response arrives on the returned channel.
+    async fn send(&self, method: &str, params: Value) -> Result<Response> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (w, r) = oneshot::channel();
         match self.pending.lock().unwrap().as_mut() {
@@ -1086,6 +1093,12 @@ impl CodexSession {
         };
         self.write(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
             .await?;
+        Ok(r)
+    }
+
+    /// Send a request and wait for its response (30 s cap).
+    pub async fn call(&self, method: &str, params: Value) -> Result<Value> {
+        let r = self.send(method, params).await?;
         match tokio::time::timeout(Duration::from_secs(30), r).await {
             Err(_) => Err(Error::Timeout("app-server response")),
             Ok(Err(_)) => Err(Error::Closed),
