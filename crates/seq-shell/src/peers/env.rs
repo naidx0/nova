@@ -201,6 +201,8 @@ struct Ledger {
     served: BTreeSet<(KeyId, u64)>,
     /// Each watch this computer holds on another (asked or answered): the computer watched and the id.
     held: BTreeSet<(KeyId, u64)>,
+    /// Of those, the ones whose computer has shown it answers asks ([`watched::Watched::answers`]).
+    answers: BTreeSet<(KeyId, u64)>,
     /// The last passes: when each ran, and what it left the channel waiting on.
     passes: VecDeque<String>,
 }
@@ -1195,6 +1197,15 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
                 held: (view.shells.iter())
                     .filter_map(|(k, s)| Some((*k, s.w.watch?)))
                     .chain((view.threads.values()).filter_map(|o| Some((o.owner, o.w.watch?))))
+                    .collect(),
+                answers: (view.shells.iter())
+                    .filter(|(_, s)| s.w.answers)
+                    .filter_map(|(k, s)| Some((*k, s.w.watch?)))
+                    .chain(
+                        (view.threads.values())
+                            .filter(|o| o.w.answers)
+                            .filter_map(|o| Some((o.owner, o.w.watch?))),
+                    )
                     .collect(),
             };
         }

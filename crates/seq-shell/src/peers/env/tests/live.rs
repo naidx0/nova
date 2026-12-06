@@ -1869,9 +1869,13 @@ async fn a_quiet_restart_whose_ends_are_all_lost_is_recovered_from_its_silence()
         served_to(&there, laptop.key).len() == 2
     })
     .await;
-    // Long enough for an empty item on each feed: the laptop has heard the studio speak the protocol.
-    let idle = Duration::from_millis((IDLE_MS + TICK_MS) as u64) + WAIT / 5;
-    tokio::time::sleep(idle).await;
+    let idle = Duration::from_millis((IDLE_MS + TICK_MS) as u64) + WAIT;
+    until_within(
+        "control: an empty item came on each watch, so the laptop knows the studio answers asks",
+        idle,
+        || here.ledger.lock().unwrap().answers.len() == 2,
+    )
+    .await;
 
     let old = served_to(&there, laptop.key);
     let refused = Arc::new(AtomicU64::new(0));
