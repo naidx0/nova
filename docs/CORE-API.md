@@ -2415,7 +2415,9 @@ code does both), `peer_fetch_timer` (it is `peer_chat_settings { fetch }`).
 // has. The old key joins `removed` and the owner's `earlier` keys (`[{ "key": "<64 hex>", "until": 41 }]`, one per key,
 // `until` the move's log entry): it still speaks for the owner in the entries before `until`, on a history page as live,
 // and in none from there on. The host logs it, then retires pointing at `key`. In a team chat the team's chain names
-// `key` for the owner first (the team op `move_host`).
+// `key` for the owner first (the team op `move_host`). Optional `"addr": { "relay": "https://…", "direct": ["ip:port"] }`:
+// where the computer that holds `key` said it can be reached; the roster keeps it as `host_addr` (an invalid one as
+// none), and a member follows the new host with it, since it may never have met that computer.
 
 // Access: { "history": true, "mode": "auto" }. `mode` (optional; "ask" | "auto" | "skip") is the chat owner's
 // choice only: in an admission (`admit`, `add_known`, a team `add`), in `set_access` (absent: keep the person's mode, so an
@@ -4506,7 +4508,7 @@ is none, "Your other computers are not connected on this one yet." before the ch
 **Moving the host** (`seq_shell::peers::host_move`). When `device_host` names another computer of the person, every group
 chat with other people this computer hosts moves there (never a link's chat, `dev-…`). Three calls on this channel,
 answered by the peer node rather than `envapi` (so not in the table above): `host_move_prepare { chat }` answers
-`{ ok: true, team: true }` when the new host can take the chat (refused without the risk notice acknowledged there, when
+`{ ok: true, team: true, addr }` (`addr`: where the new host can be reached now) when the new host can take the chat (refused without the risk notice acknowledged there, when
 it is a member of the chat, or when it runs the chat already; `team`: it takes a team chat's chain too, and a team chat
 goes only to a computer that says so), `host_move_take { chat, part, parts, data }` carries the retired chat's save
 (`HostSaved`, its kept log, its `ChatMeta` without the project folder and, for a team chat, `team`: the team's chain) as
@@ -4519,7 +4521,8 @@ in `want` the files the owner shared in the chat that the new host keeps no byte
 (`HostSession::take_file`), and a file it does not lack answers `done: true` at once. The steps, each safe to run again:
 the old host checks the save fits in the parts (at most 1024) and that the owner's files it keeps come to at most 256 MiB
 (what a host keeps of one chat in memory), and prepare is asked (a refusal of any changes nothing), then, while the move
-is still due to that computer, the old host logs `move_host` held from the members (`HostSession::move_host`, kept as
+is still due to that computer, the old host logs `move_host` (with the `addr` prepare answered, else the last one
+that computer gave) held from the members (`HostSession::move_host`, kept as
 `HostSaved::moving`) and stores the chat retired (from here it never sequences again, so there is never a second active
 host; a store that fails takes the move back in memory, so a failed save is no retirement and nothing ships), then the
 save ships with the move last (`HostSession::move_save`) until a `done`, then each file in its `want` that the old host
@@ -4538,8 +4541,10 @@ started or waiting to start) is not asked about nor retired until the turn ends,
 in; it moves at the next pass after. The retired chat stays on the old computer: it answers late frames with
 `host_moved` and still welcomes members with its log, so one that was away takes the `host_moved` entry and follows. A
 member follows when the roster's owner keeps their id and changes key (`MemberEvent::HostFollowed`, `peer://host_moved`):
-it talks to the new key from its place in the log, with its replay marks, and resends what the old host refused. An
-older build ends the chat with `host_moved` instead. What the owner said and shared before the move stays theirs: the old
+it talks to the new key from its place in the log, with its replay marks, and resends what the old host refused. A
+member may never have met the new host (a friend of the owner's old computer only): it dials it at the roster's
+`host_addr` (`MemberEvent::HostFollowed`'s `addr`), given back to its network each time the app starts. An older build
+ends the chat with `host_moved` instead. What the owner said and shared before the move stays theirs: the old
 key is kept among the owner's `earlier` keys with the move's log entry, so a history page from the new host shows the
 owner's entries from before it and the new host counts the files they shared as its own, while an entry that key signed
 for a place at or after the move is refused as any stranger's. Members fetch the owner's files from the new host as

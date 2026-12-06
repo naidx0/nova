@@ -19,7 +19,7 @@ use crate::read::{ReadReply, ReadWant};
 use crate::roster::{Change, MemberOp, Roster};
 use crate::stream::{Accepted, Flow, Out, PeerOutcome, StreamConfig, StreamReceiver, Streamer};
 use crate::team::Team;
-use crate::transport::{LinkEvent, Received, Route, Transport, TransportError};
+use crate::transport::{LinkEvent, PeerAddr, Received, Route, Transport, TransportError};
 use crate::wire::{
     has_unicode_tag_chars, places_shape_ok, valid_emoji, ApprovalNotice, ApprovalRecord, DocCursor,
     DocUpdate, Frame, HoldWhy, MessageKind, Opened, Payload, Presence, Receipt, ReceiptState,
@@ -60,9 +60,10 @@ pub enum MemberEvent {
         epoch: u64,
     },
     /// The owner moved the chat to another of their computers (`MemberOp::MoveHost`): this machine talks to `host`
-    /// now, from where it was in the log.
+    /// now, from where it was in the log; `addr` is where the move said it can be reached ([`Roster::host_addr`]).
     HostFollowed {
         host: KeyId,
+        addr: Option<PeerAddr>,
     },
     Receipt {
         of: u64,
@@ -1946,7 +1947,8 @@ impl MemberSession {
         }
         self.host = host;
         self.early.clear();
-        self.events.push(MemberEvent::HostFollowed { host });
+        let addr = (self.roster.as_ref()).and_then(|r| r.host_addr.clone());
+        self.events.push(MemberEvent::HostFollowed { host, addr });
         self.hello(now);
     }
 

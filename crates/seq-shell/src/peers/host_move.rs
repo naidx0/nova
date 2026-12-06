@@ -34,6 +34,7 @@ use seq_peer::host::{HostSaved, SavedEntry};
 use seq_peer::id::KeyId;
 use seq_peer::roster::MemberOp;
 use seq_peer::team::{Signed, TeamLog, TeamOp};
+use seq_peer::transport::PeerAddr;
 use seq_peer::ws_invite::is_workspace_team;
 use seq_peer::{HostSession, HostState};
 use serde::{Deserialize, Serialize};
@@ -200,11 +201,20 @@ impl Machine {
         if let Some(tid) = team {
             // The chat's move is checked before the team's, so the team never names a host the chat does not go to.
             (s.roster().clone())
-                .apply(&self.key(), &MemberOp::MoveHost { key: to }, now)
+                .apply(
+                    &self.key(),
+                    &MemberOp::MoveHost {
+                        key: to,
+                        addr: None,
+                    },
+                    now,
+                )
                 .map_err(super::ops::refusal_text)?;
             self.team_place_move(&tid, &owner.unwrap_or_default(), to, now)?;
         }
-        self.with_host(chat, |s, _| s.move_host(to, now))?
+        // Where the new host said it can be reached: members that never met it dial it there once they follow.
+        let addr = self.dev.addrs.get(&to).cloned();
+        self.with_host(chat, |s, _| s.move_host(to, addr, now))?
             .map_err(super::ops::refusal_text)?;
         if let Err(e) = self.persist() {
             // Not stored, so not done: the chat runs here as before, and no member heard of the move (held).
@@ -332,7 +342,8 @@ impl Machine {
         }
         if method == PREPARE {
             // `team`: this build takes a team chat's chain with it (an older one leaves it out and gets no team chat).
-            return Ok(json!({ "ok": true, "team": true }));
+            // `addr`: where this computer can be reached, for the chat's members to follow it here.
+            return Ok(json!({ "ok": true, "team": true, "addr": self.net.addr() }));
         }
         let Some(text) = self.taking.put(&chat, args)? else {
             return Ok(json!({ "ok": true, "done": false }));
@@ -511,6 +522,15 @@ fn move_one(peers: &Peers, chat: &str, to: KeyId, ask: &mut Ask<'_>) -> R<()> {
         let ok = ask(to, PREPARE, json!({ "chat": chat })).map_err(|r| r.message)?;
         if team && ok["team"] != true {
             return Err("that computer cannot take a team chat yet".into());
+        }
+        if let Some(a) = serde_json::from_value::<PeerAddr>(ok["addr"].clone())
+            .ok()
+            .filter(PeerAddr::valid)
+        {
+            peers.with_quiet(|m| {
+                m.learn_addr(to, a);
+                Ok(())
+            })?;
         }
         let due = |m: &Machine| m.host_moves().contains(&(chat.to_string(), to));
         peers.with(|m| match due(m) {

@@ -45,6 +45,9 @@ impl Rig {
             now: T0,
             others: vec![],
         };
+        // Bo reaches only computers he was given an address for, as on a real network: the laptop's comes with its
+        // friend code, home's only with the move.
+        r.net.by_address(r.bo.key());
         r.circle();
         r.friends();
         r.laptop
@@ -757,18 +760,45 @@ fn a_copy_of_a_move_taken_back_never_replaces_the_chat_either_way() {
 
 /// The app on `p` quits (its links drop) and starts again on the same store and key.
 fn restart(p: &Peers, net: &MemNetwork, now: i64) {
+    p.with_quiet(|m| start_again(m, net, "Alex", now)).unwrap();
+}
+
+/// The app of machine `m` quits and starts again on the same store and key.
+fn start_again(m: &mut Machine, net: &MemNetwork, name: &str, now: i64) -> R<()> {
     use seq_peer::id::KeyVault as _;
-    p.with_quiet(|m| {
-        m.shutdown();
-        let vault = MemVault::default();
-        vault.store(seq_peer::id::MACHINE_KEY_LABEL, &m.identity().secret_seed())?;
-        let db = std::mem::replace(&mut m.db, PeerDb::memory()?);
-        let net = net.clone();
-        let f: NetFactory = Box::new(move |id, _| Ok(Box::new(net.join(id.key())) as Box<dyn Net>));
-        *m = Machine::with_db(db, &vault, "Alex", f, now)?;
-        Ok(())
-    })
-    .unwrap();
+    m.shutdown();
+    let vault = MemVault::default();
+    vault.store(seq_peer::id::MACHINE_KEY_LABEL, &m.identity().secret_seed())?;
+    let db = std::mem::replace(&mut m.db, PeerDb::memory()?);
+    let net = net.clone();
+    let f: NetFactory = Box::new(move |id, _| Ok(Box::new(net.join(id.key())) as Box<dyn Net>));
+    *m = Machine::with_db(db, &vault, name, f, now)?;
+    Ok(())
+}
+
+/// Bo's app starts again after the move, with the laptop gone for good: his network has forgotten every address, and
+/// he still reaches home, which he never met, from where the move said it is.
+#[test]
+fn the_friend_still_reaches_the_new_host_after_starting_again() {
+    let mut r = Rig::new();
+    let key = |p: &Peers| p.with_quiet(|m| Ok(m.key())).unwrap();
+    let (home, laptop) = (key(&r.home), key(&r.laptop));
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    r.until("Bo follows the chat home", |r| {
+        r.bo.joined_session(CHAT).is_some_and(|s| s.host() == home)
+    });
+    r.run(10);
+    r.net.cut(laptop, r.bo.key());
+    start_again(&mut r.bo, &r.net, "Bo", r.now).unwrap();
+    let head = |p: &Peers| {
+        p.with_quiet(|m| Ok(m.hosted(CHAT).unwrap().head()))
+            .unwrap()
+    };
+    let moved = head(&r.home);
+    r.bo.send(CHAT, "after a restart", &[], None, r.now)
+        .unwrap();
+    r.until("home logs Bo's message", |r| head(&r.home) > moved);
 }
 
 /// The laptop runs the team "acme" (Bo and Cy in it; Cy is not the laptop's friend) and hosts a team chat Bo is in.
