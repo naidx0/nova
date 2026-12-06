@@ -4504,7 +4504,9 @@ already took answers `done: true` at once. The steps, each safe to run again: th
 (a refusal of either changes nothing), then, while the picked host is still that computer, the old host logs `move_host` and stores the chat retired (from here it never sequences again, so there is never a second
 active host), then the save ships until a `done`, then the old host remembers the move (`host_moves_done` in its peer
 state) and ships it no more. A move stopped after the retirement goes on from the shipping, even when the person picks
-another host meanwhile. The retired chat stays on the old computer: it answers late frames with `host_moved` and still
+another host meanwhile. A chat with an agent turn running on the old host (a prompt's run or the owner's own turn,
+started or waiting to start) is not asked about nor retired until the turn ends, so its answer lands in the chat it
+runs in; it moves at the next pass after. The retired chat stays on the old computer: it answers late frames with `host_moved` and still
 welcomes members with its log, so one that was away takes the `host_moved` entry and follows. A member follows when the
 roster's owner keeps their id and changes key (`MemberEvent::HostFollowed`, `peer://host_moved`): it talks to the new
 key from its place in the log, with its replay marks, and resends what the old host refused. An older build ends the chat

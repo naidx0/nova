@@ -324,3 +324,47 @@ fn a_link_chat_between_the_persons_computers_does_not_move() {
     assert_eq!(due.len(), 1, "only the people chat: {due:?}");
     assert_eq!(due[0].0, CHAT);
 }
+
+/// An agent turn running in the chat keeps it here until the turn ends, so its answer lands in the chat it runs in:
+/// home is not asked meanwhile, even a pass that came past that check does not retire it, and the chat moves at the
+/// first pass after.
+#[test]
+fn a_chat_with_a_turn_running_moves_once_the_turn_ends() {
+    let r = Rig::new();
+    let home = r.home.with_quiet(|m| Ok(m.key())).unwrap();
+    let agents = [(
+        "claude".to_string(),
+        "Claude".to_string(),
+        "claude".to_string(),
+    )];
+    let run = (r.laptop)
+        .with(|m| {
+            m.host_chat(CHAT, "Docs", None, &agents, Mode::Ask, None, T0)?;
+            Ok(m.own_run_started(CHAT, "claude", "t1", "tidy the docs", T0))
+        })
+        .unwrap()
+        .expect("a turn of the chat's agent");
+    r.host_on(&r.home.clone());
+    let due = |r: &Rig| r.laptop.with_quiet(|m| Ok(m.host_moves())).unwrap();
+    assert!(due(&r).is_empty(), "nothing moves while the turn runs");
+    let mut asked = vec![];
+    move_hosts(&r.laptop, &mut |_, method, _| {
+        asked.push(method.to_string());
+        Err(Refusal::new("offline", "That computer did not answer."))
+    });
+    assert!(asked.is_empty(), "home was not asked: {asked:?}");
+    assert!(r
+        .laptop
+        .with(|m| m.host_move_retire(CHAT, home, T0))
+        .is_err());
+    assert_eq!(Rig::state(&r.laptop), Some(HostState::Active));
+    r.laptop
+        .with(|m| {
+            m.run_done(CHAT, &run, T0);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(due(&r), vec![(CHAT.to_string(), home)]);
+    r.move_to_home();
+    assert_eq!(Rig::state(&r.home), Some(HostState::Active));
+}

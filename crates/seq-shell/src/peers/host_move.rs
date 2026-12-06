@@ -13,7 +13,8 @@
 //! 4. done: the move is remembered here (`host_moves_done`) and not shipped again.
 //!
 //! A move stopped before step 2 starts again from step 1; one stopped after it goes on from step 3 (a retired chat whose
-//! new host is one of this person's computers and whose move is not done).
+//! new host is one of this person's computers and whose move is not done). A chat with an agent turn running here
+//! moves once the turn ends, so the turn answers in the chat it runs in.
 use super::commands::{now_ms, Peers};
 use super::machine::{ChatMeta, Machine};
 use crate::R;
@@ -70,6 +71,8 @@ impl Machine {
             .filter_map(|c| {
                 let s = self.hosted(&c).filter(|s| s.roster().team.is_none())?;
                 let k = match s.state() {
+                    // Its answer goes into the chat here: the chat moves once the turn ends.
+                    HostState::Active if self.turn_runs(&c) => return None,
                     HostState::Active => to?,
                     HostState::Retired { host } if mine.contains(host) => *host,
                     _ => return None,
@@ -92,13 +95,16 @@ impl Machine {
     }
 
     /// Step 2: log the move of chat `chat` to computer `to` and store it retired. Nothing to do when it is retired
-    /// there already.
+    /// there already; refused while a turn runs in it.
     pub(crate) fn host_move_retire(&mut self, chat: &str, to: KeyId, now: i64) -> R<()> {
         let s = self.hosted(chat).ok_or("that chat is not hosted here")?;
         match s.state() {
             HostState::Retired { host } if *host == to => return Ok(()),
             HostState::Active => {}
             _ => return Err("that chat does not run here any more".into()),
+        }
+        if self.turn_runs(chat) {
+            return Err("a turn runs in that chat".into());
         }
         self.with_host(chat, |s, _| s.local_op(MemberOp::MoveHost { key: to }, now))?
             .map_err(super::ops::refusal_text)?;
