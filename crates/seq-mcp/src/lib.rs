@@ -1650,7 +1650,9 @@ pub fn served_names(depth: u32, max_depth: u32, caps: Caps, thread: Option<bool>
         .map(|t| t.name.to_string())
         .filter(|n| lists(n, depth, max_depth, caps))
         .collect();
-    if let Some(read_only) = thread {
+    if let Some(scope_read_only) = thread {
+        // The run's caps say read only too: a scope fixed at launch can be stale for a turn marked after it.
+        let read_only = caps.read_only || scope_read_only;
         names.extend(
             thread::ThreadServer::all_tool_names()
                 .into_iter()
@@ -1747,12 +1749,20 @@ impl HarnessServer {
         self
     }
 
+    /// The run's effective read only for the merged thread tools: the host's [`Caps`] say it, or the thread scope it
+    /// launched with does. A scope is fixed at launch, and a turn marked read only after that (a fresh plan turn's)
+    /// would otherwise keep writable thread tools.
+    fn thread_read_only(&self, caps: &Caps) -> bool {
+        caps.read_only || self.thread.as_ref().is_some_and(|t| t.scope.read_only)
+    }
+
     /// The thread server that answers `name`: one of its tools that `seq` lists no tool of its own for (by name, or by
     /// [`THREAD_DUPLICATES`]). `thread_read` is this thread's read; `seq`'s unlisted one of that name is `thread` read.
-    fn thread_for(&self, name: &str) -> Option<&thread::ThreadServer> {
+    /// `read_only` is the run's effective read only ([`Self::thread_read_only`]): it leaves the thread writes out.
+    fn thread_for(&self, name: &str, read_only: bool) -> Option<&thread::ThreadServer> {
         self.thread.as_ref().filter(|t| {
             t.tool_router.has_route(name)
-                && thread_serves(name, self.tool_router.has_route(name), t.scope.read_only)
+                && thread_serves(name, self.tool_router.has_route(name), read_only)
         })
     }
 
@@ -1770,12 +1780,13 @@ impl HarnessServer {
     pub async fn listed_tools(&self) -> Vec<rmcp::model::Tool> {
         let caps = self.harness.caps(&self.caller).await;
         let _ = self.dm.set(caps.dm);
+        let read_only = self.thread_read_only(&caps);
         let thread = self.thread.iter().flat_map(|t| t.tool_router.list_all());
         self.tool_router
             .list_all()
             .into_iter()
             .filter(|t| lists(&t.name, self.caller.depth, self.max_depth, caps))
-            .chain(thread.filter(|t| self.thread_for(&t.name).is_some()))
+            .chain(thread.filter(|t| self.thread_for(&t.name, read_only).is_some()))
             .map(|mut t| {
                 let mut schema = Value::Object((*t.input_schema).clone());
                 lean_schema(&mut schema);
@@ -2624,27 +2635,13 @@ impl ServerHandler for HarnessServer {
         request: rmcp::model::CallToolRequestParams,
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::CallToolResponse, McpError> {
-        // A thread tool keeps its own scope (a direct message's thread is read-only there).
-        if let Some(t) = self.thread_for(&request.name) {
-            let tcc = rmcp::handler::server::tool::ToolCallContext::new(t, request, context);
-            return t.tool_router.call(tcc).await;
-        }
-        let dm = self.is_dm().await;
-        if dm
-            && !matches!(
-                &*request.name,
-                "workspace" | "teammate_memory" | "delegate" | "await"
-            )
-        {
-            return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
-                "This direct message only reads the workspace or starts work with delegate: {} is not available here.",
-                request.name
-            ))])
-            .into());
-        }
-        // A read only run is refused its writes in code, listed or not (`Caps::read_only`; asked at every call like
-        // the other caps): reads, its own output and delegation are all it keeps.
-        if self.harness.caps(&self.caller).await.read_only
+        // A read only run is refused its writes in code, listed or not (`Caps::read_only`, or the thread scope the
+        // run launched with; asked at every call like the other caps): reads, its own output and delegation are all
+        // it keeps. The check runs before either router so the merged thread tools cannot bypass it.
+        let caps = self.harness.caps(&self.caller).await;
+        let _ = self.dm.set(caps.dm);
+        let read_only = self.thread_read_only(&caps);
+        if read_only
             && !sequence_core::approval::seq_call_read(
                 &request.name,
                 &Value::Object(request.arguments.clone().unwrap_or_default()),
@@ -2652,6 +2649,23 @@ impl ServerHandler for HarnessServer {
         {
             return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
                 "This run only reads, so {} did not run.",
+                request.name
+            ))])
+            .into());
+        }
+        // A thread tool keeps its own scope (a direct message's thread is read-only there).
+        if let Some(t) = self.thread_for(&request.name, read_only) {
+            let tcc = rmcp::handler::server::tool::ToolCallContext::new(t, request, context);
+            return t.tool_router.call(tcc).await;
+        }
+        if caps.dm
+            && !matches!(
+                &*request.name,
+                "workspace" | "teammate_memory" | "delegate" | "await"
+            )
+        {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                "This direct message only reads the workspace or starts work with delegate: {} is not available here.",
                 request.name
             ))])
             .into());
