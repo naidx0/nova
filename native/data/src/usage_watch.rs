@@ -250,6 +250,7 @@ fn watch_antigravity_dirs(dirs: &[PathBuf], tx: mpsc::Sender<AgSignal>) -> Optio
 #[allow(clippy::too_many_arguments)]
 pub fn supervise_antigravity<C: Clock>(
     data: &Path,
+    _home: &Path,
     dirs: &[PathBuf],
     accounts_now: impl Fn() -> Vec<String>,
     read: impl Fn(&str) -> usize,
@@ -351,9 +352,10 @@ pub fn start(data: PathBuf, home: PathBuf, events: std::sync::Arc<dyn seq_shell:
         let (ag_data, ag_home, ag_db, ag_events) = (data.clone(), home.clone(), data.join("usage.db"), events.clone());
         let _ = std::thread::Builder::new().name("usage-antigravity".into()).spawn(move || {
             let dirs = seq_usage::antigravity::roots(&ag_home, std::env::var("ANTIGRAVITY_DATA_DIR").ok().as_deref());
-            let acc_data = ag_data.clone();
+            let (acc_data, home_for_ag) = (ag_data.clone(), ag_home.clone());
             supervise_antigravity(
                 &ag_data,
+                &home_for_ag,
                 &dirs,
                 move || usage_set(&acc_data, &ag_home).into_iter().filter(|a| a.provider == "antigravity").map(|a| a.id).collect(),
                 |account| antigravity_once(&ag_db, account, &dirs),
@@ -547,7 +549,7 @@ mod tests {
                 o.fetch_add(1, Ordering::SeqCst);
                 usage_set(&d, &h).into_iter().filter(|a| a.provider == "antigravity").map(|a| a.id).collect()
             };
-            supervise_antigravity(&d, &[], accounts_now, |_| 0, store_tx, ag_rx, c.as_ref(), |_| {});
+            supervise_antigravity(&d, &h, &[], accounts_now, |_| 0, store_tx, ag_rx, c.as_ref(), |_| {});
         });
         wait_for(&opens, 1);
         wait_for(&ag_opens, 1);
@@ -568,6 +570,36 @@ mod tests {
         ag_tx.send(AgSignal::Stop).unwrap();
         t.join().unwrap();
         ag_t.join().unwrap();
+    }
+
+    /// Review of #292: the watched folders were fixed at launch, so an Antigravity folder made later (the CLI's first
+    /// run) was never read. Its nearest existing parent is watched, and the folder is read once it appears.
+    #[test]
+    fn an_antigravity_folder_made_after_launch_is_read() {
+        let dir = crate::testing::TestDir::new("usage-watch-ag-late-dir").into_inner();
+        let (data, home) = (dir.join("data"), dir.join("home"));
+        std::fs::create_dir_all(home.join(".gemini")).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        let late = home.join(".gemini/antigravity");
+        let reads = Arc::new(AtomicUsize::new(0));
+        let (sig_tx, sig_rx) = mpsc::channel();
+        let (r, d, h, dirs, store_tx) = (reads.clone(), data.clone(), home.clone(), vec![late.clone()], sig_tx.clone());
+        let t = std::thread::spawn(move || {
+            let read = |_: &str| {
+                r.fetch_add(1, Ordering::SeqCst);
+                0
+            };
+            supervise_antigravity(&d, &h, &dirs, || vec!["ag-1".into()], read, store_tx, sig_rx, &RealClock, |_| {});
+        });
+        wait_for(&reads, 1);
+        assert_eq!(reads.load(Ordering::SeqCst), 1, "read once at start");
+
+        std::fs::create_dir_all(late.join("conversations")).unwrap();
+        std::fs::write(late.join("conversations/c1.db"), b"store").unwrap();
+        wait_for(&reads, 2);
+        assert!(reads.load(Ordering::SeqCst) >= 2, "the folder made after launch is read");
+        sig_tx.send(AgSignal::Stop).unwrap();
+        t.join().unwrap();
     }
 
     /// A Claude Code transcript line with usage, as the CLI writes it under `projects/<slug>/<session>.jsonl`.
@@ -774,6 +806,7 @@ mod tests {
         let t = std::thread::spawn(move || {
             supervise_antigravity(
                 &dir2,
+                &dir2,
                 &[],
                 move || {
                     let n = seen_calls.fetch_add(1, Ordering::SeqCst);
@@ -858,6 +891,7 @@ mod tests {
             let acc_d = ag_d.clone();
             supervise_antigravity(
                 &ag_d,
+                &ag_h.clone(),
                 &[],
                 move || {
                     ag_opens_w.fetch_add(1, Ordering::SeqCst);
