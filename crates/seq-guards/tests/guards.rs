@@ -1364,3 +1364,163 @@ fn a_module_declared_with_any_visibility_is_read() {
         assert_eq!(unwrap_counts(&src).0.get("y/src/a/x.rs"), Some(&1), "{vis}");
     }
 }
+
+/// The app's own code (not `native/vendor`, not its tests): a window refresh here drops every cached view in the
+/// window (GPUI's `Window::refresh` sets `refreshing`, which no cached view survives), so the open chat and the page
+/// column build again for a change that only one control or one page made.
+const REFRESH_ROOTS: [&str; 3] = ["native/kit/src/", "native/scenes/src/", "native/shell/src/"];
+const REFRESH_BASELINE: &str = "crates/seq-guards/tests/refresh_baseline.txt";
+/// `window.refresh()` (any receiver) and `cx.refresh_windows()`.
+const REFRESH_CALLS: [&[u8]; 2] = [b".refresh()", b".refresh_windows()"];
+
+/// The window refreshes in `text` outside its test items, comments and string literals; `None` when the cut lost its
+/// place.
+fn refreshes_outside_tests(text: &str) -> Option<usize> {
+    let (product, open) = cut_test_items(&test_cfgs_as_one(text));
+    if open {
+        return None;
+    }
+    let b = product.as_bytes();
+    let (mut i, mut n) = (0, 0);
+    while i < b.len() {
+        let k = literal_len(b, i);
+        if k > 0 {
+            i += k;
+        } else if let Some(c) = REFRESH_CALLS.iter().find(|c| b[i..].starts_with(c)) {
+            n += 1;
+            i += c.len();
+        } else {
+            i += 1;
+        }
+    }
+    Some(n)
+}
+
+/// Each product file's refresh count under the roots, and the files the cut could not read.
+fn refresh_counts(
+    src: &std::collections::BTreeMap<String, String>,
+) -> (std::collections::BTreeMap<String, usize>, Vec<String>) {
+    let test = test_only_files(src);
+    let (mut counts, mut unread) = (std::collections::BTreeMap::new(), Vec::new());
+    for (path, text) in src
+        .iter()
+        .filter(|(p, _)| !test.contains(*p) && REFRESH_ROOTS.iter().any(|r| p.starts_with(r)))
+    {
+        match refreshes_outside_tests(text) {
+            Some(0) => {}
+            Some(n) => {
+                counts.insert(path.clone(), n);
+            }
+            None => unread.push(path.clone()),
+        }
+    }
+    (counts, unread)
+}
+
+fn refresh_drift(
+    counts: &std::collections::BTreeMap<String, usize>,
+    base: &std::collections::BTreeMap<String, usize>,
+) -> Vec<String> {
+    let mut paths: std::collections::BTreeSet<&String> = counts.keys().collect();
+    paths.extend(base.keys());
+    paths
+        .into_iter()
+        .filter_map(|p| {
+            let now = counts.get(p).copied().unwrap_or(0);
+            let was = base.get(p).copied().unwrap_or(0);
+            match now.cmp(&was) {
+                std::cmp::Ordering::Greater => Some(format!(
+                    "{p} has {now} window refreshes, {was} allowed: notify the entity that changed (`cx.notify()`), \
+                     so only the views that read it draw again"
+                )),
+                std::cmp::Ordering::Less if now == 0 => Some(format!(
+                    "{p} has no window refresh now: delete its line from {REFRESH_BASELINE}"
+                )),
+                std::cmp::Ordering::Less => Some(format!(
+                    "{p} has {now} window refreshes now: lower its line in {REFRESH_BASELINE} from {was} to {now}"
+                )),
+                std::cmp::Ordering::Equal => None,
+            }
+        })
+        .collect()
+}
+
+/// A window refresh redraws every view in the window, the open chat with it. The count of `.refresh()` and
+/// `.refresh_windows()` outside tests in the app's kit, scenes and shell never rises: each file's count is in
+/// `refresh_baseline.txt`, and a file that drops below its line fails too until the line is lowered.
+#[test]
+fn window_refreshes_never_rise_in_the_app() {
+    let (counts, unread) = refresh_counts(&unwrap_sources());
+    assert!(
+        unread.is_empty(),
+        "the test cut lost its place in: {unread:?}"
+    );
+    assert!(
+        !counts.is_empty(),
+        "no refresh was read under {REFRESH_ROOTS:?}"
+    );
+    let base = unwrap_baseline(
+        &std::fs::read_to_string(root().join(REFRESH_BASELINE)).expect("the baseline"),
+    );
+    let drift = refresh_drift(&counts, &base);
+    assert!(drift.is_empty(), "{}", drift.join("\n"));
+}
+
+/// The ratchet's controls on the real tree: one more `window.refresh()` or `cx.refresh_windows()` in a product file
+/// under each root, and in one that has none, is named with its new count; the same calls in a `#[cfg(test)]` item, a
+/// comment or a string, a file outside the roots, or a method merely named like one (`refresh_all()`) are not counted.
+#[test]
+fn the_refresh_ratchet_sees_a_planted_refresh_and_not_one_in_test_code() {
+    let src = unwrap_sources();
+    let (counts, _) = refresh_counts(&src);
+    let test = test_only_files(&src);
+    let product: Vec<&String> = src.keys().filter(|p| !test.contains(*p)).collect();
+    let mut targets: Vec<&String> = REFRESH_ROOTS
+        .iter()
+        .map(|r| {
+            *product
+                .iter()
+                .find(|p| p.starts_with(r))
+                .expect("a product file under each root")
+        })
+        .collect();
+    targets.push(
+        product
+            .iter()
+            .find(|p| REFRESH_ROOTS.iter().any(|r| p.starts_with(r)) && !counts.contains_key(**p))
+            .expect("a product file with no refresh"),
+    );
+    targets.sort();
+    targets.dedup();
+    for (planted, adds) in [
+        ("\nfn planted(window: &mut gpui::Window) {\n    window.refresh();\n}\n", 1),
+        ("\nfn planted(cx: &mut gpui::App) {\n    cx.refresh_windows();\n    cx.update(|cx| cx.refresh_windows());\n}\n", 2),
+    ] {
+        let mut more = src.clone();
+        for t in &targets {
+            more.get_mut(*t).expect("the file").push_str(planted);
+        }
+        let drift = refresh_drift(&refresh_counts(&more).0, &counts);
+        assert_eq!(drift.len(), targets.len(), "{drift:?}");
+        for (t, line) in targets.iter().zip(&drift) {
+            let n = counts.get(*t).copied().unwrap_or(0);
+            assert!(line.starts_with(&format!("{t} has {} ", n + adds)), "{line}");
+        }
+    }
+
+    let quiet = "\n#[cfg(test)]\nmod planted {\n    fn p(w: &mut gpui::Window) { w.refresh(); }\n}\n\
+                 // window.refresh()\nconst S: &str = \"cx.refresh_windows()\";\nfn q(s: &S) { s.refresh_all(); }\n";
+    let mut gated = src.clone();
+    for t in &targets {
+        gated.get_mut(*t).expect("the file").push_str(quiet);
+    }
+    let outside = product
+        .iter()
+        .find(|p| !REFRESH_ROOTS.iter().any(|r| p.starts_with(r)))
+        .expect("a product file outside the roots");
+    gated
+        .get_mut(*outside)
+        .expect("the file")
+        .push_str("\nfn p(w: &mut gpui::Window) { w.refresh(); }\n");
+    assert!(refresh_drift(&refresh_counts(&gated).0, &counts).is_empty());
+}
