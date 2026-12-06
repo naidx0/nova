@@ -35,7 +35,7 @@ pub const TAKE: &str = "host_move_take";
 /// Bytes of the save per part: escaped again inside the channel's frame, it stays far under its 512 KiB.
 const PART: usize = if cfg!(test) { 4 * 1024 } else { 128 * 1024 };
 /// Most parts one save may have (a chat's save is a few MiB at most).
-const MAX_PARTS: usize = if cfg!(test) { 8 } else { 1024 };
+const MAX_PARTS: usize = if cfg!(test) { 32 } else { 1024 };
 /// How often the pump looks for a move due, and how long a move that failed waits to be tried again.
 const EVERY_MS: i64 = 10_000;
 /// Where the moves this computer finished are kept: chat and the log entry of its move.
