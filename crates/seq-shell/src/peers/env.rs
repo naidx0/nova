@@ -284,9 +284,11 @@ impl crate::Api {
     }
 }
 
-/// This computer answering a call: the methods of `sequence_core::envapi` over its store, under the roots it shares.
+/// This computer answering a call: the host's commands on its peer node (`peers/host.rs`), and the methods of
+/// `sequence_core::envapi` over its store, under the roots it shares.
 struct Answering<'a> {
     store: &'a Mutex<Store>,
+    peers: &'a Peers,
     name: String,
     roots: &'a RootsOf,
     served: &'a AtomicU64,
@@ -295,6 +297,13 @@ struct Answering<'a> {
 impl Serve for Answering<'_> {
     fn call(&self, method: &str, args: &Value) -> Result<Value, Refusal> {
         self.served.fetch_add(1, SeqCst);
+        if let Some(done) = super::host::answer(self.peers, method, args) {
+            return done;
+        }
+        // A chat moving here from another of the person's computers (`host_move.rs`).
+        if let Some(r) = super::host_move::answer(self.peers, method, args) {
+            return r;
+        }
         let roots = (self.roots)(&self.store.lock().unwrap_or_else(|e| e.into_inner()));
         let here = Here {
             name: &self.name,
@@ -973,6 +982,7 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
         if let Some((_, t)) = chan.as_mut() {
             let answering = Answering {
                 store: &store,
+                peers: &peers,
                 name,
                 roots: &roots,
                 served: &h.served,

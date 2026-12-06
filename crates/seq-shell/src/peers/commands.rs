@@ -28,6 +28,8 @@ pub struct PeersApp {
     wake: Wake,
     /// How this computer asks the person's other computers (`peers/env.rs`), once that runs.
     env: std::sync::OnceLock<super::env::EnvHandle>,
+    /// The asks waiting on the host, as this computer last read them (`peers/host.rs`).
+    pub(crate) relay: super::host::Relay,
 }
 
 pub type Peers = Arc<PeersApp>;
@@ -46,6 +48,7 @@ impl PeersApp {
             why: why.into(),
             wake: Wake::new(),
             env: Default::default(),
+            relay: Default::default(),
         }
     }
 
@@ -55,6 +58,7 @@ impl PeersApp {
             why: String::new(),
             wake: Wake::new(),
             env: Default::default(),
+            relay: Default::default(),
         }
     }
 
@@ -232,11 +236,14 @@ pub fn spawn_pump(live: Arc<crate::live::Live>, peers: Peers) {
         }
     }
     let mut seen = std::collections::HashMap::new();
+    let mut mover = super::host_move::Mover::default();
     std::thread::Builder::new()
         .name("peer-pump".into())
         .spawn(move || loop {
             let (wake, observed) = peers.pump_wake();
             let now = now_ms();
+            // The chats this computer hosts go to the person's host when it is another computer.
+            mover.tick(&peers, now);
             let Ok((events, runs, git, answers, deadline, links)) = peers.with_pump(|m| {
                 m.pump(now)?;
                 Ok((
@@ -1466,6 +1473,20 @@ pub fn create_invite(
     expires_in_ms: Option<i64>,
     uses: Option<u8>,
 ) -> R<Value> {
+    // A friend or device code is made on the host, asked from here when this computer is not it.
+    let on_host = match (kind.as_str(), into.as_ref().filter(|v| !v.is_null())) {
+        ("friend", None) => Some((
+            "host_friend_code",
+            json!({ "auto_accept": auto_accept, "expires_in_ms": expires_in_ms, "uses": uses }),
+        )),
+        ("invitation", Some(v)) if v["into"] == "device" => {
+            Some(("host_device_code", json!({ "name": v["name"] })))
+        }
+        _ => None,
+    };
+    if let Some(made) = on_host.and_then(|(method, args)| super::host::make(p, method, args)) {
+        return made;
+    }
     p.with(|m| {
         // A friend or device code is a new link, made on the host; a guest link into a chat here is that chat's.
         match into
@@ -1533,12 +1554,19 @@ pub async fn redeem_invite(
     Err("the code's maker did not answer".into())
 }
 
+/// The asks waiting for this person here, and the friends' asks waiting on the host (`host::ON_HOST` ids).
 pub fn pending_joins(p: P<'_>) -> R<Vec<Value>> {
-    p.with(|m| Ok(m.pending_joins()))
+    let mut joins = p.with(|m| Ok(m.pending_joins()))?;
+    joins.extend(super::host::friend_joins(p));
+    Ok(joins)
 }
 
 /// `mode`: the permission mode the chat owner gives the person let into a chat (wave 18); a friend code takes none.
+/// An ask waiting on the host is answered there.
 pub fn approve_join(p: P<'_>, request: String, yes: bool, mode: Option<Mode>) -> R<Value> {
+    if let Some(done) = super::host::answer_on_host(p, &request, yes) {
+        return done.map(|()| json!({ "ok": true }));
+    }
     p.with(|m| {
         m.approve_join_by_person(&request, yes, mode, now_ms())
             .map(|_| json!({ "ok": true }))
@@ -1833,8 +1861,12 @@ pub fn peer_devices(p: P<'_>) -> R<Value> {
     p.with(|m| Ok(m.devices()))
 }
 
-/// A device code on this (always-on) computer: 10 minutes, always waits for this person's yes.
+/// A device code on the host (this computer when it is the host, or there is none): 10 minutes, always waits for this
+/// person's yes.
 pub fn peer_device_code(p: P<'_>, name: Option<String>) -> R<Value> {
+    if let Some(made) = super::host::make(p, "host_device_code", json!({ "name": name })) {
+        return made;
+    }
     p.with(|m| {
         m.host_refusal()?;
         m.create_invite(

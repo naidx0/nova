@@ -519,7 +519,7 @@ export function loopback(addr) {
 export function remotes(pids) {
   if (pids.length === 0) return [];
   if (WIN) {
-    const r = sh("powershell", ["-NoProfile", "-Command", `Get-NetTCPConnection -OwningProcess ${pids.join(",")} -ErrorAction SilentlyContinue | Where-Object { $_.State -ne 'Listen' } | ForEach-Object { if ($_.RemoteAddress -match ':') { "[$($_.RemoteAddress)]:$($_.RemotePort)" } else { "$($_.RemoteAddress):$($_.RemotePort)" } }`]);
+    const r = sh("powershell", ["-NoProfile", "-Command", `Get-NetTCPConnection -OwningProcess ${pids.join(",")} -ErrorAction SilentlyContinue | Where-Object { $_.State -ne 'Listen' -and $_.State -ne 'Bound' } | ForEach-Object { if ($_.RemoteAddress -match ':') { "[$($_.RemoteAddress)]:$($_.RemotePort)" } else { "$($_.RemoteAddress):$($_.RemotePort)" } }`]);
     return r.stdout.split(/\r?\n/).filter(Boolean);
   }
   const r = sh("lsof", ["-nP", "-a", "-p", pids.join(","), "-i"]);

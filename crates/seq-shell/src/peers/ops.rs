@@ -1938,7 +1938,7 @@ pub(crate) fn member_refusal_text(r: seq_peer::Refusal) -> String {
             "That is too large, or too much is waiting to send. Shorten it or try again shortly."
         }
         ChatDeleted => "This chat was deleted.",
-        HostMoved { .. } => "This chat moved to another machine. Reopen it and try again.",
+        HostMoved { .. } => "This chat moved to its new owner's computer.",
         Unsupported => "That cannot be sent in this chat.",
         Blob { .. } => "That file could not be sent. Check its size and type.",
         NoConsent => "Read and accept the shared chat notice first.",

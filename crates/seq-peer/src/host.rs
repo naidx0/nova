@@ -3586,6 +3586,8 @@ impl HostSession {
                         self.state = HostState::Retired { host: p.key };
                     }
                 }
+                // The owner's other computer hosts it from here on ([`HostSession::take_over`]).
+                Change::HostMoved { key, .. } => self.state = HostState::Retired { host: *key },
                 Change::Deleted => self.state = HostState::Deleted,
                 _ => {}
             }
@@ -4048,6 +4050,61 @@ impl HostSession {
                 skip: k.only.as_ref().map(|(_, skip)| text(skip)),
             })
             .collect()
+    }
+
+    /// Take up a chat the owner moved to this computer ([`MemberOp::MoveHost`]): `saved` and `log` are what the
+    /// retired host saved, its last entry the move to this key. Every entry the old host signed is signed again by
+    /// this one as it was (same log number, same time), so members that follow here take it unchanged and a later
+    /// restart reads one key; then the chat opens as [`HostSession::restore`] opens one, and is active here.
+    pub fn take_over(
+        id: Identity,
+        consent: &Consent,
+        mut saved: HostSaved,
+        mut log: Vec<SavedEntry>,
+        now: i64,
+    ) -> Result<HostSession, RestoreError> {
+        let me = id.key();
+        let chat = saved.roster.chat_id.clone();
+        if saved.state != (SavedState::Retired { host: me }) {
+            return Err(RestoreError::NotOurs);
+        }
+        log.sort_by_key(|e| e.seq);
+        let last = log
+            .last()
+            .filter(|e| e.seq == saved.head)
+            .ok_or_else(|| RestoreError::Log("no move to this computer".into()))?;
+        let old = SignedEnvelope::open(last.entry.as_bytes())
+            .map_err(|e| RestoreError::Log(e.to_string()))?
+            .key;
+        let moved = open_saved(&last.entry, &old, &chat, last.seq)
+            .map_err(RestoreError::Log)?
+            .and_then(|inner| inner.verify().ok())
+            .is_some_and(|o| {
+                o.key == old
+                    && matches!(o.payload.frame, Frame::MemberOp { op: MemberOp::MoveHost { key } } if key == me)
+            });
+        if !moved {
+            return Err(RestoreError::Log(
+                "its last entry is not the move here".into(),
+            ));
+        }
+        let again = |bytes: &str, seq: u64| -> Result<String, RestoreError> {
+            open_saved(bytes, &old, &chat, seq).map_err(RestoreError::Log)?;
+            let payload = SignedEnvelope::open(bytes.as_bytes())
+                .map_err(|e| RestoreError::Log(e.to_string()))?
+                .payload;
+            let sealed = SignedEnvelope::seal(&id, &payload)
+                .map_err(|e| RestoreError::Log(format!("entry {seq}: {e}")))?;
+            Ok(String::from_utf8_lossy(&sealed.to_bytes()).into_owned())
+        };
+        for e in log.iter_mut() {
+            e.entry = again(&e.entry, e.seq)?;
+            if let Some(skip) = &e.skip {
+                e.skip = Some(again(skip, e.seq)?);
+            }
+        }
+        saved.state = SavedState::Active;
+        HostSession::restore(id, consent, saved, log, now)
     }
 
     /// Host a saved chat again after a restart. Everything is checked as if it came from outside: the risk notice

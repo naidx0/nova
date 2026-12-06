@@ -461,3 +461,119 @@ fn a_holder_that_stops_after_the_window_is_noticed_and_taken_again() {
     assert!(held, "the next tick takes it again");
     assert_eq!(*os.awake.lock().unwrap(), vec![false, true]);
 }
+
+fn store() -> (tempfile::TempDir, Store) {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::open(dir.path().join("store.db")).unwrap();
+    (dir, s)
+}
+
+fn on(os: &Fake) -> Option<PathBuf> {
+    os.at_login.lock().unwrap().clone()
+}
+
+#[test]
+fn the_host_starts_at_login_and_stops_when_it_is_no_longer_the_host() {
+    let (_d, s) = store();
+    let os = Fake::default();
+    let exe = Path::new("/Apps/sequence");
+    follow_host(&os, &s, exe, true).unwrap();
+    assert_eq!(
+        on(&os).as_deref(),
+        Some(exe),
+        "becoming the host turns Start at login on"
+    );
+    // A restart, or the device sync naming the same host again, is not a new change.
+    *os.at_login.lock().unwrap() = None;
+    follow_host(&os, &s, exe, true).unwrap();
+    assert_eq!(
+        on(&os),
+        None,
+        "an entry already handled is not written again"
+    );
+    *os.at_login.lock().unwrap() = Some(exe.into());
+    follow_host(&os, &s, exe, false).unwrap();
+    assert_eq!(
+        on(&os),
+        None,
+        "no longer the host: the entry the host made goes"
+    );
+    // Control: a computer that never was the host keeps whatever the person set.
+    *os.at_login.lock().unwrap() = Some(exe.into());
+    follow_host(&os, &s, exe, false).unwrap();
+    assert_eq!(on(&os).as_deref(), Some(exe));
+}
+
+#[test]
+fn start_at_login_the_person_chose_outlives_the_host() {
+    let exe = Path::new("/Apps/sequence");
+    // On before this computer became the host: leaving host leaves it on.
+    let (_d, s) = store();
+    let os = Fake::default();
+    *os.at_login.lock().unwrap() = Some(exe.into());
+    follow_host(&os, &s, exe, true).unwrap();
+    follow_host(&os, &s, exe, false).unwrap();
+    assert_eq!(on(&os).as_deref(), Some(exe));
+    // Switched while host (off, then on again): the switch is theirs, leaving host leaves it.
+    let (_d, s) = store();
+    let os = Fake::default();
+    follow_host(&os, &s, exe, true).unwrap();
+    chose(&s).unwrap();
+    follow_host(&os, &s, exe, false).unwrap();
+    assert_eq!(on(&os).as_deref(), Some(exe));
+    // An entry naming another copy of the app is not ours to remove.
+    let (_d, s) = store();
+    let os = Fake::default();
+    follow_host(&os, &s, exe, true).unwrap();
+    *os.at_login.lock().unwrap() = Some("/Other/sequence".into());
+    follow_host(&os, &s, exe, false).unwrap();
+    assert_eq!(on(&os).as_deref(), Some(Path::new("/Other/sequence")));
+}
+
+#[test]
+fn a_refused_login_entry_is_tried_again_on_the_next_change() {
+    let (_d, s) = store();
+    let exe = Path::new("/Apps/sequence");
+    let refused = Fake {
+        fail: true,
+        ..Default::default()
+    };
+    assert_eq!(follow_host(&refused, &s, exe, true).unwrap_err(), "denied");
+    let os = Fake::default();
+    follow_host(&os, &s, exe, true).unwrap();
+    assert_eq!(on(&os).as_deref(), Some(exe), "the refusal left no mark");
+}
+
+#[test]
+fn a_test_or_debug_profile_keeps_its_login_entry_in_the_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(LOGIN_FILE);
+    let os = Throwaway(Some(file.clone()));
+    let exe = Path::new("/Apps/sequence");
+    assert_eq!(os.at_login(), Ok(None));
+    os.set_at_login(Some(exe)).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), run_value(exe));
+    assert!(names(&os.at_login().unwrap().unwrap(), exe));
+    os.set_at_login(None).unwrap();
+    os.set_at_login(None).unwrap();
+    assert_eq!(os.at_login(), Ok(None));
+    assert!(!file.exists());
+    // A test with no profile has nowhere to write: refused, never this computer's login.
+    let none = Throwaway(None);
+    assert!(none.set_at_login(Some(exe)).is_err());
+    assert_eq!(none.at_login(), Ok(None));
+}
+
+/// Any crate's test binary (cargo puts it in `deps`) is a test run, so the app's tests in other crates never write
+/// this computer's login either; the app itself never runs from `deps`.
+#[test]
+fn a_test_binary_of_any_crate_is_a_test_run() {
+    let deps = Path::new("/src/nova/native/target/debug/deps/settings_rows_kept-3f2a.exe");
+    assert!(test_binary(deps));
+    assert!(!test_binary(Path::new(
+        "/Applications/Sequence.app/Contents/MacOS/sequence"
+    )));
+    assert!(!test_binary(Path::new(
+        "C:/Program Files/Sequence/sequence.exe"
+    )));
+}
