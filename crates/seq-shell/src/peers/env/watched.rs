@@ -27,16 +27,18 @@ pub(super) struct Watched {
     pub keep: Option<i64>,
     /// It asked whether it is still served: when it is let go if nothing of it was heard.
     pub ping: Option<i64>,
-    /// Its computer answered such an ask once: only then is no answer taken for a watch nobody serves (a computer of an
-    /// earlier version answers no shell watch's ask).
+    /// Its computer answered such an ask since this watch started: only then is a shell watch's ask with no answer taken
+    /// for a watch nobody serves (a computer of an earlier version answers none).
     pub answers: bool,
+    /// A thread's watch: every version answers its ask, so its silence always counts.
+    pub thread: bool,
 }
 
 impl Watched {
     /// Its probe, its ask's answer and its next ask, as they stand at `at`: one further ahead than it can be (the clock
-    /// was set back) is due now.
+    /// was set back) waits only as long as it can from now.
     fn timers(&self, at: i64) -> [Option<i64>; 3] {
-        let due = |t: Option<i64>, most: i64| t.map(|t| if t > at + most { at } else { t });
+        let due = |t: Option<i64>, most: i64| t.map(|t| t.min(at + most));
         [
             due(self.probe, PROBE_MS),
             due(self.ping, PING_MS),
@@ -167,6 +169,7 @@ pub(super) fn step(w: &Watched, event: Event) -> (Watched, Vec<Effect>) {
             n.keep = n.watch.map(|_| keep_at(at));
         }
         Event::Ended { at } => {
+            n.answers = false;
             n.watch = None;
             n.up = false;
             n.retry_at = at;
@@ -188,7 +191,7 @@ pub(super) fn step(w: &Watched, event: Event) -> (Watched, Vec<Effect>) {
         Event::Probe { at } => {
             [n.probe, n.ping, n.keep] = n.timers(at);
             let silent = n.ping.is_some_and(|p| at >= p);
-            if silent && !n.answers {
+            if silent && !n.answers && !n.thread {
                 // Never answered: it asks again later, and holds on.
                 n.ping = None;
                 n.keep = n.watch.map(|_| keep_at(at));
@@ -197,6 +200,7 @@ pub(super) fn step(w: &Watched, event: Event) -> (Watched, Vec<Effect>) {
                 n.ping = None;
                 n.keep = None;
                 n.up = false;
+                n.answers = false;
                 if let Some(id) = n.watch.take() {
                     n.retry_at = at;
                     fx.extend([Effect::Unwatch(id), Effect::Lost]);
@@ -213,7 +217,12 @@ pub(super) fn step(w: &Watched, event: Event) -> (Watched, Vec<Effect>) {
                 fx.push(Effect::Unwatch(id));
             }
         }
-        Event::Restart => n = Watched::default(),
+        Event::Restart => {
+            n = Watched {
+                thread: n.thread,
+                ..Watched::default()
+            }
+        }
     }
     (n, fx)
 }
@@ -352,22 +361,98 @@ mod tests {
         assert_eq!(fx, [Effect::Unwatch(7), Effect::Lost]);
     }
 
-    /// The clock set back does not hold a watch back: a time to ask, or to stop waiting for its answer, further ahead
-    /// than it can be is due now.
+    /// A shell watch whose computer answered an ask, then ended it and came back as an earlier version (it answers no
+    /// shell watch's ask), is not let go for that silence: what its computer answers is learnt again for each watch. A
+    /// thread watch's ask is answered by every version, so its silence always lets it go.
+    #[test]
+    fn only_a_shell_watch_answered_since_it_started_is_let_go_for_silence() {
+        let w = step(&asked(0), Event::Answered { at: 0 }).0;
+        let k = w.keep.expect("an answered watch keeps alive");
+        let w = step(&w, Event::Probe { at: k }).0;
+        let w = step(&w, Event::Heard { at: k + 10 }).0;
+        assert!(w.answers, "control: its computer answered");
+        let w = step(&w, Event::Ended { at: k + 20 }).0;
+        let (w, fx) = step(
+            &w,
+            Event::Tick {
+                at: k + 20,
+                open: true,
+            },
+        );
+        assert_eq!(fx, [Effect::Ask]);
+        let w = step(&w, Event::Asked { id: 8 }).0;
+        let w = step(&w, Event::Answered { at: k + 30 }).0;
+        let k = w.keep.expect("answered again");
+        let (w, fx) = step(&w, Event::Probe { at: k });
+        assert_eq!(fx, [Effect::Ping(8)]);
+        let (w, fx) = step(&w, Event::Probe { at: k + PING_MS });
+        assert!(
+            fx.is_empty(),
+            "let go for an old computer's silence: {fx:?}"
+        );
+        assert_eq!(w.watch, Some(8));
+
+        let thread = Watched {
+            thread: true,
+            ..asked(0)
+        };
+        let w = step(&thread, Event::Answered { at: 0 }).0;
+        let k = w.keep.expect("an answered watch keeps alive");
+        let w = step(&w, Event::Probe { at: k }).0;
+        let (_, fx) = step(&w, Event::Probe { at: k + PING_MS });
+        assert_eq!(
+            fx,
+            [Effect::Unwatch(7), Effect::Lost],
+            "a thread's silence lets it go"
+        );
+    }
+
+    /// The clock set back does not hold a watch back, nor cut it short: a time to ask, or to stop waiting for its answer,
+    /// further ahead than it can be waits only as long as it can (from now), and a small step back lets nothing go early.
+    /// (The first version took such a time as due at once: an ask corrected back 2 s was let go with its answer
+    /// milliseconds away.)
     #[test]
     fn a_clock_set_back_leaves_no_watch_waiting_on_a_time_too_far_ahead() {
         let w = step(&asked(0), Event::Answered { at: 100_000 }).0;
         let (w, fx) = step(&w, Event::Probe { at: 50_000 });
-        assert_eq!(fx, [Effect::Ping(7)], "asks though its time is 50 s ahead");
-        let w = step(&w, Event::Heard { at: 50_010 }).0;
+        assert!(
+            fx.is_empty(),
+            "asks only when its wait from now is over: {fx:?}"
+        );
+        assert_eq!(w.wake(50_000), Some(50_000 + KEEP_MS + TICK_MS), "bounded");
+        let (w, fx) = step(
+            &w,
+            Event::Probe {
+                at: 50_000 + KEEP_MS + TICK_MS,
+            },
+        );
+        assert_eq!(fx, [Effect::Ping(7)]);
+        let w = step(&w, Event::Heard { at: 70_010 }).0;
         let k = w.keep.expect("heard, it keeps alive again");
         let (w, fx) = step(&w, Event::Probe { at: k });
         assert_eq!(fx, [Effect::Ping(7)]);
-        let (_, fx) = step(&w, Event::Probe { at: k - 60_000 });
+        let (back, fx) = step(&w, Event::Probe { at: k - 2_000 });
+        assert!(fx.is_empty(), "a step back of 2 s lets nothing go: {fx:?}");
+        assert_eq!(
+            back.ping,
+            Some(k + PING_MS - 2_000),
+            "and waits no longer than it can"
+        );
+        let (w, fx) = step(&w, Event::Probe { at: k - 60_000 });
+        assert!(
+            fx.is_empty(),
+            "a step back of 60 s lets nothing go at once: {fx:?}"
+        );
+        let (_, fx) = step(
+            &w,
+            Event::Probe {
+                at: k - 60_000 + PING_MS,
+            },
+        );
         assert_eq!(
             fx,
             [Effect::Unwatch(7), Effect::Lost],
-            "its answer is not waited for 60 s more"
+            "but its answer is waited for no longer than it can be"
         );
     }
 

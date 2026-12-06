@@ -458,7 +458,10 @@ const DEPTH: usize = 24;
 fn start(kind: Kind) -> World {
     let mut w = World {
         kind,
-        w: Watched::default(),
+        w: Watched {
+            thread: kind == Kind::Thread,
+            ..Watched::default()
+        },
         asking: false,
         link: true,
         there: BTreeSet::new(),

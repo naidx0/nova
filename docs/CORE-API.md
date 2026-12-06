@@ -4572,9 +4572,10 @@ the clock, so about 20 s after the last thing heard; a watched shell's reread ro
 every 15 s) sends a cursor of no run, which the computer watched answers with `{}` (a shell watch's too) or, serving it
 no more, with its `end` (a computer that restarted can come back on a new connection with no link event here). A
 shell's `{}` counts as a sign of life only while its statuses are trusted. With no answer in `PING_MS` (the endpoint's
-15 s `TIMEOUT`) the watch is let go and started again, but only once that computer has answered such a cursor before:
-one of an earlier version answers no shell watch's, and its silence is not taken for a watch nobody serves. A time
-further ahead than it can be (the clock was set back) is due at once. The computer
+15 s `TIMEOUT`) the watch is let go and started again; a shell watch only once its computer has answered such a cursor
+since the watch started (one of an earlier version answers no shell watch's, and its silence is not taken for a watch
+nobody serves; every version answers a thread watch's). A time further ahead than it can be (the clock was set back)
+waits only as long as it can from now. The computer
 watched pushes `{}` on each feed that sent nothing for `IDLE_MS` (10 s, then the next tick, each feed timed on its
 own: so before its watcher, served, would ask), so a watcher that no
 longer holds the watch (its network started again and its stop was lost) answers with its `unwatch` and the feed goes,
