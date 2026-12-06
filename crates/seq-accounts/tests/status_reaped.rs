@@ -1,10 +1,20 @@
 //! A status command that hangs is stopped at its cap and reaped, not left as a zombie (perf review W1).
 #![cfg(unix)]
-use seq_accounts::Accounts;
+use seq_accounts::{Accounts, STATUS_CAP};
 use std::os::unix::fs::PermissionsExt;
+use std::time::{Duration, Instant};
+
+/// The hung command's cap here: the app's kill path, without waiting out its [`STATUS_CAP`]. Long enough for the
+/// script to write its pid first.
+const CAP: Duration = Duration::from_secs(1);
 
 #[test]
 fn a_hung_status_command_is_killed_and_reaped() {
+    assert_eq!(
+        STATUS_CAP,
+        Duration::from_secs(15),
+        "a cold CLI start gets 15 s before the login-file fallback"
+    );
     let d = std::env::temp_dir().join(format!("seq-acc-hang-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
@@ -21,7 +31,13 @@ fn a_hung_status_command_is_killed_and_reaped() {
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     let accounts = Accounts::open(d.join("data"), d.join("home")).unwrap();
     let a = accounts.add("claude", "Work", None, false).unwrap();
-    let _ = accounts.status(&a.id, Some(&script));
+    let t = Instant::now();
+    let _ = accounts.status_with(&a.id, Some(&script), CAP);
+    let elapsed = t.elapsed();
+    assert!(
+        elapsed >= CAP && elapsed < STATUS_CAP,
+        "stopped at the cap, not at sleep's 30 s: {elapsed:?}"
+    );
     let pid = std::fs::read_to_string(&pidfile)
         .unwrap()
         .trim()

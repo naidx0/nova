@@ -14,6 +14,10 @@ use std::time::{Duration, Instant};
 #[cfg(unix)]
 const SPARSE: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 
+/// The hung shell's deadline here: the app's kill path, without waiting out its [`LOGIN_SHELL_TIMEOUT`].
+#[cfg(unix)]
+const DEADLINE: Duration = Duration::from_millis(300);
+
 #[cfg(unix)]
 fn fake_shell(dir: &std::path::Path, name: &str, body: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
@@ -89,23 +93,34 @@ fn login_shell_path_markers_timeout_and_failures() {
     );
 
     // A hung shell is killed at the deadline, and PATH stays exactly as it was.
+    assert_eq!(
+        LOGIN_SHELL_TIMEOUT,
+        Duration::from_secs(5),
+        "a hung profile stalls a launch 5 s at most"
+    );
     let hang = fake_shell(&dir, "hang", "sleep 30\n");
     std::env::set_var("SHELL", &hang);
     let before = std::env::var("PATH").unwrap();
     let t = Instant::now();
-    assert!(!refresh_path_from_login_shell(), "timeout: no change");
+    assert!(
+        !refresh_path_from_login_shell_with(DEADLINE),
+        "timeout: no change"
+    );
     let elapsed = t.elapsed();
     assert!(
-        elapsed >= LOGIN_SHELL_TIMEOUT && elapsed < Duration::from_secs(15),
+        elapsed >= DEADLINE && elapsed < LOGIN_SHELL_TIMEOUT,
         "killed at the deadline, not at sleep's 30 s: {elapsed:?}"
     );
     assert_eq!(std::env::var("PATH").unwrap(), before, "PATH unchanged");
     // `path_var` errors out the same way instead of waiting forever.
     std::env::set_var("PATH", SPARSE);
     let t = Instant::now();
-    assert!(Shell::default().path_var().is_err(), "a hang is an error");
     assert!(
-        t.elapsed() >= LOGIN_SHELL_TIMEOUT && t.elapsed() < Duration::from_secs(15),
+        Shell::default().path_var_with(DEADLINE).is_err(),
+        "a hang is an error"
+    );
+    assert!(
+        t.elapsed() >= DEADLINE && t.elapsed() < LOGIN_SHELL_TIMEOUT,
         "{:?}",
         t.elapsed()
     );

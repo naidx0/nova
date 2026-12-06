@@ -759,6 +759,11 @@ impl Shell {
     /// sparse set a GUI launcher hands down. Windows adds the profile folders the installers use
     /// (see [`sequence_core::detect::path_with_user_dirs`]), since the app's own PATH is from login.
     pub fn path_var(&self) -> Result<String> {
+        self.path_var_with(LOGIN_SHELL_TIMEOUT)
+    }
+
+    /// [`path_var`](Self::path_var) with the login-shell read cut off at `timeout`.
+    pub fn path_var_with(&self, timeout: Duration) -> Result<String> {
         if let Some(given) = test_profile_path() {
             return Ok(given);
         }
@@ -769,15 +774,14 @@ impl Shell {
             }
         }
         Ok(sequence_core::detect::path_with_user_dirs(
-            &self.login_path()?,
+            &self.login_path(timeout)?,
         ))
     }
 
     /// The PATH this shell prints between [`PATH_MARK_START`] and [`PATH_MARK_END`], read under
-    /// [`LOGIN_SHELL_TIMEOUT`] (T3 Code's login-shell probe): `Err` when the shell cannot start,
-    /// exits non-zero, runs past the deadline or prints no markers, so a caller's PATH stays
-    /// exactly as it was.
-    fn login_path(&self) -> Result<String> {
+    /// `timeout` (T3 Code's login-shell probe): `Err` when the shell cannot start, exits non-zero,
+    /// runs past the deadline or prints no markers, so a caller's PATH stays exactly as it was.
+    fn login_path(&self, timeout: Duration) -> Result<String> {
         let mut command = Command::new(&self.program);
         sequence_core::process::hide_console(&mut command);
         command.args(&self.args);
@@ -790,10 +794,10 @@ impl Shell {
         );
         #[cfg(not(windows))]
         command.arg(capture_command(&self.program));
-        let out = sequence_core::process::run_bounded(command, LOGIN_SHELL_TIMEOUT, 256 * 1024)?;
+        let out = sequence_core::process::run_bounded(command, timeout, 256 * 1024)?;
         if out.timed_out {
             return Err(Error::Other(format!(
-                "login shell timed out at {LOGIN_SHELL_TIMEOUT:?}; PATH is unchanged"
+                "login shell timed out at {timeout:?}; PATH is unchanged"
             )));
         }
         if !out.success() {
@@ -971,10 +975,16 @@ pub fn app_path() -> String {
 /// (no shell, a non-zero exit, a hang past [`LOGIN_SHELL_TIMEOUT`], no marker) changes nothing.
 #[cfg(not(windows))]
 pub fn refresh_path_from_login_shell() -> bool {
+    refresh_path_from_login_shell_with(LOGIN_SHELL_TIMEOUT)
+}
+
+/// [`refresh_path_from_login_shell`] with the login-shell read cut off at `timeout`.
+#[cfg(not(windows))]
+pub fn refresh_path_from_login_shell_with(timeout: Duration) -> bool {
     if test_profile_path().is_some() {
         return false;
     }
-    let Ok(shell_path) = Shell::default().login_path() else {
+    let Ok(shell_path) = Shell::default().login_path(timeout) else {
         return false;
     };
     let env = std::env::var("PATH").unwrap_or_default();

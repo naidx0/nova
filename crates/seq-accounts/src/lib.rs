@@ -1082,7 +1082,7 @@ impl Accounts {
             }
         };
         let env = env_for(&a, &self.user_home);
-        match run_status(program, args, &env) {
+        match run_status(program, args, &env, STATUS_CAP) {
             Some((true, _)) => {}
             Some((false, text)) => {
                 return Err(Error::Invalid(format!(
@@ -1606,11 +1606,21 @@ impl Accounts {
     /// Sign-in status: the CLI status command first (exit code decides; identity and plan from its
     /// output), then marker-file existence. Adds `expired` and `signing_in` from Sequence's own state.
     pub fn status(&self, id: &str, program: Option<&Path>) -> Result<SignInStatus> {
+        self.status_with(id, program, STATUS_CAP)
+    }
+
+    /// [`status`](Self::status) with the CLI's status command cut off at `cap`.
+    pub fn status_with(
+        &self,
+        id: &str,
+        program: Option<&Path>,
+        cap: Duration,
+    ) -> Result<SignInStatus> {
         let a = self.get(id)?;
         if a.kind != AccountKind::Cli {
-            return Ok(self.check(&a, program, (None, None)));
+            return Ok(self.check(&a, program, cap, (None, None)));
         }
-        let st = self.check(&a, program, self.state_row(id)?);
+        let st = self.check(&a, program, cap, self.state_row(id)?);
         match st.state {
             SignInState::SignedIn | SignInState::SignedOut => {
                 // The state is kept (Settings > Providers draws it); the expiry and a started login are cleared.
@@ -1649,7 +1659,7 @@ impl Accounts {
         program: Option<&Path>,
     ) -> Result<(Account, SignInStatus)> {
         let a = self.draft(provider.into(), label, None, import_default)?;
-        let st = self.check(&a, program, (None, None));
+        let st = self.check(&a, program, STATUS_CAP, (None, None));
         // The fresh home goes, as `remove_with_pins` takes a removed account's: a later account takes the same id. An
         // adopted home is the CLI's own and stays.
         if !a.imported && a.home.starts_with(self.data_dir.join("accounts")) {
@@ -1663,6 +1673,7 @@ impl Accounts {
         &self,
         a: &Account,
         program: Option<&Path>,
+        cap: Duration,
         (expired_since, login_started): (Option<i64>, Option<i64>),
     ) -> SignInStatus {
         let a = a.clone();
@@ -1703,7 +1714,7 @@ impl Accounts {
         let mut signed_in = None;
         let mut says_expired = false;
         if let (Some(p), Some(args)) = (program, status_args(&a.provider)) {
-            if let Some((ok, text)) = run_status(p, args, &env) {
+            if let Some((ok, text)) = run_status(p, args, &env, cap) {
                 let cmd = format!("{} {}", a.provider, args.join(" "));
                 st.method = StatusMethod::CliStatus;
                 st.detail = format!("{cmd}: {}", if ok { "signed in" } else { "not signed in" });
@@ -2065,10 +2076,15 @@ fn drain(p: Option<impl std::io::Read + Send + 'static>) -> std::sync::mpsc::Rec
 
 /// How long a CLI's own status command may take: a cold start on Windows (the CLI's runtime read through the virus
 /// scan) takes seconds, and a read cut short falls back to the login file, which some sign-ins never write.
-const STATUS_CAP: Duration = Duration::from_secs(15);
+pub const STATUS_CAP: Duration = Duration::from_secs(15);
 
-/// Run a status command with a [`STATUS_CAP`] cap: (success, stdout + stderr). `None` when it cannot be run.
-fn run_status(program: &Path, args: &[&str], env: &[(String, String)]) -> Option<(bool, String)> {
+/// Run a status command with a `cap`: (success, stdout + stderr). `None` when it cannot be run or runs past `cap`.
+fn run_status(
+    program: &Path,
+    args: &[&str],
+    env: &[(String, String)],
+    cap: Duration,
+) -> Option<(bool, String)> {
     let mut cmd = command(program, args, env);
     sequence_core::process::hide_console(&mut cmd);
     let mut child = cmd
@@ -2089,7 +2105,7 @@ fn run_status(program: &Path, args: &[&str], env: &[(String, String)]) -> Option
             ));
             return Some((s.success(), text));
         }
-        if start.elapsed() > STATUS_CAP {
+        if start.elapsed() > cap {
             let _ = child.kill();
             let _ = child.wait(); // reap it: a killed child nobody waits for stays a zombie
             return None;
