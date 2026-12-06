@@ -332,6 +332,30 @@ fn a_chat_moves_to_the_host_and_the_friend_in_it_follows() {
     HostSession::restore(id, &consent, saved.0, saved.1, r.now).expect("home restores the chat");
 }
 
+/// Nobody acknowledged the shared chats notice on home: until the person picks it as the host it refuses a chat, and
+/// once picked it takes the chat on the yes they gave on the laptop (which hosts it), with its own signed record, so
+/// the move never waits on a notice nothing shows.
+#[test]
+fn a_host_picked_without_the_notice_takes_the_chat_on_the_yes_given_where_it_ran() {
+    let r = Rig::new();
+    r.home
+        .with_quiet(|m| {
+            m.consent = None;
+            Ok(())
+        })
+        .unwrap();
+    let asked = answer(&r.home, PREPARE, &json!({ "chat": CHAT })).unwrap();
+    assert!(asked.is_err(), "not the host: {asked:?}");
+    assert!(!r.home.with_quiet(|m| Ok(m.consented())).unwrap());
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    assert_eq!(Rig::state(&r.home), Some(HostState::Active));
+    let (key, consent) = (r.home)
+        .with_quiet(|m| Ok((m.key(), m.consent.clone())))
+        .unwrap();
+    assert_eq!(consent.map(|c| c.machine), Some(key), "home's own record");
+}
+
 #[test]
 fn a_move_stopped_after_the_laptop_retired_goes_on_and_never_runs_two_hosts() {
     let mut r = Rig::new();

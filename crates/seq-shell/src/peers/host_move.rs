@@ -322,9 +322,15 @@ impl Machine {
             return Err(Refusal::new("invalid", "not a chat id"));
         }
         if self.consent.is_none() {
-            return Err(refused(
-                "This computer has not acknowledged the risk notice for shared chats.",
-            ));
+            // The person picked this computer as the host, and said yes to the notice on the computer that asks (it
+            // hosts the chat): that yes counts here too, signed as this computer's own, so the move never waits on a
+            // notice nothing on this computer shows.
+            if method != PREPARE || !self.is_host() {
+                return Err(refused(
+                    "This computer has not acknowledged the risk notice for shared chats.",
+                ));
+            }
+            self.acknowledge(now).map_err(refused)?;
         }
         if self.joined_session(&chat).is_some() {
             return Err(refused("This computer is a member of that chat."));

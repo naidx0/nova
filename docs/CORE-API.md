@@ -4508,9 +4508,11 @@ is none, "Your other computers are not connected on this one yet." before the ch
 **Moving the host** (`seq_shell::peers::host_move`). When `device_host` names another computer of the person, every group
 chat with other people this computer hosts moves there (never a link's chat, `dev-…`). Three calls on this channel,
 answered by the peer node rather than `envapi` (so not in the table above): `host_move_prepare { chat }` answers
-`{ ok: true, team: true, addr }` (`addr`: where the new host can be reached now) when the new host can take the chat (refused without the risk notice acknowledged there, when
-it is a member of the chat, or when it runs the chat already; `team`: it takes a team chat's chain too, and a team chat
-goes only to a computer that says so), `host_move_take { chat, part, parts, data }` carries the retired chat's save
+`{ ok: true, team: true, addr }` (`addr`: where the new host can be reached now) when the new host can take the chat (refused when it is a member of the chat, or when it runs the chat already, and
+without the risk notice acknowledged there unless it is the host the person picked (`device_host`): then the yes the
+person gave on the asking computer, which hosts the chat, counts there too, and it signs its own record of it
+(`Machine::acknowledge`) before it answers, so a move never waits on a notice nothing on that computer shows; `team`: it
+takes a team chat's chain too, and a team chat goes only to a computer that says so), `host_move_take { chat, part, parts, data }` carries the retired chat's save
 (`HostSaved`, its kept log, its `ChatMeta` without the project folder and, for a team chat, `team`: the team's chain) as
 JSON in `parts` pieces of at most 128 KiB, answering `{ ok: true, done }`; at the last piece the new host takes it up
 (`HostSession::take_over`: every log entry the old host signed is signed again by the new one, same number and time)
