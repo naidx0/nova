@@ -1663,6 +1663,42 @@ pub fn served_names(depth: u32, max_depth: u32, caps: Caps, thread: Option<bool>
     names
 }
 
+/// What a read only listing says of a tool that also writes (the tool stays listed: its reads serve): the read
+/// actions alone, in the description and in `action`'s schema enum — the same line `seq_call_read` draws at the call.
+fn read_only_descriptor(t: &mut rmcp::model::Tool) {
+    let (description, actions): (&str, &[&str]) = match t.name.as_ref() {
+        "memory" => (
+            "Shared memory: search {query?, scope?, limit?}: [{scope, key, body}], best first; query: 3 to 6 keywords.",
+            &["search"],
+        ),
+        "teammate_memory" => (
+            "Private teammate memory across chats and workspaces. list {scope?}: [{id, scope, text}].",
+            &["list"],
+        ),
+        "team" => (
+            "This shared chat's people, agents and task board. action who: {you, people, agents}; board: [{id, title, by, blocked_by, claim, done}].",
+            &["who", "board"],
+        ),
+        "thread" => (
+            "Your sub-agent threads. list: [{thread_id, agent, model, title, status}]; read {thread_id, limit?}: newest lines; message {thread_id, prompt}: new turn, {task_id} for await.",
+            &["list", "read", "message"],
+        ),
+        "worktree" => (
+            "A writing sub-agent's own git worktree (await gives its branch): diff: its changes.",
+            &["diff"],
+        ),
+        _ => return,
+    };
+    t.description = Some(description.into());
+    if let Some(action) = Arc::make_mut(&mut t.input_schema)
+        .get_mut("properties")
+        .and_then(|p| p.get_mut("action"))
+        .and_then(Value::as_object_mut)
+    {
+        action.insert("enum".into(), json!(actions));
+    }
+}
+
 #[derive(Clone)]
 pub struct HarnessServer {
     harness: Arc<dyn Harness>,
@@ -1792,6 +1828,10 @@ impl HarnessServer {
                 lean_schema(&mut schema);
                 if let Value::Object(m) = schema {
                     t.input_schema = Arc::new(m);
+                }
+                // A read only run's mixed tools say only the actions it may call.
+                if caps.read_only {
+                    read_only_descriptor(&mut t);
                 }
                 t
             })
