@@ -3638,6 +3638,7 @@ impl Live {
 
     /// What shaped a session (agent, account, canonical folder and the configuration fingerprint): the identity a native
     /// resume and a warm session must both match. `None` when it cannot be verified.
+    #[allow(clippy::too_many_arguments)]
     fn session_identity(
         &self,
         thread_id: i64,
