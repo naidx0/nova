@@ -7,9 +7,35 @@
 //! turns live in SQLite stores, watched for file changes (`seq_usage::antigravity`, T3 Code's reader).
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
 
 use seq_usage::LogRoot;
+
+/// Time as the watchers wait on it: the real clock in the app, a fake one in tests, so a test runs idle minutes at once.
+/// Every timed wait in this module goes through it.
+pub trait Clock: Send + Sync + 'static {
+    fn now(&self) -> Instant;
+    /// The next message on `rx`, waiting at most `limit` (`None`: until one comes or every sender is gone).
+    fn recv<T>(&self, rx: &mpsc::Receiver<T>, limit: Option<Duration>) -> Result<T, mpsc::RecvTimeoutError>;
+}
+
+pub struct RealClock;
+
+impl Clock for RealClock {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+    fn recv<T>(&self, rx: &mpsc::Receiver<T>, limit: Option<Duration>) -> Result<T, mpsc::RecvTimeoutError> {
+        match limit {
+            Some(d) => rx.recv_timeout(d),
+            None => rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected),
+        }
+    }
+}
+
+/// What a watcher calls when something it watches changed (or, for `on_dead`, when it stopped working).
+pub type Change = Arc<dyn Fn() + Send + Sync>;
 
 /// The accounts whose usage is read: the usage set (`limits_probe::usage_accounts`: accounts Nova holds
 /// whose provider is on). A CLI home no account covers is never scanned.
@@ -106,16 +132,19 @@ fn is_accounts_file(p: &Path) -> bool {
 }
 
 /// Watches `data` non-recursively for changes to `accounts.db`, `accounts.db-wal`, or `ui-settings.json`.
-/// Only calls `on_change` when the metadata stamp actually changes, avoiding SQLite opens on unrelated files or
-/// stale startup events.
-pub fn watch_accounts(data: &Path, on_change: impl Fn() + Send + 'static) -> Option<notify::RecommendedWatcher> {
+/// Only calls `on_change` when the stamp actually changes, avoiding SQLite opens on unrelated files or
+/// stale startup events; `on_dead` hears the watcher report an error.
+pub fn watch_accounts(data: &Path, on_change: Change, on_dead: Change) -> Option<notify::RecommendedWatcher> {
     use notify::{EventKind, RecursiveMode, Watcher};
     let _ = std::fs::create_dir_all(data);
     let dir = std::fs::canonicalize(data).unwrap_or_else(|_| data.to_path_buf());
     let stamp_dir = dir.clone();
     let last = sequence_core::sync::Mutex::new(accounts_stamp(&stamp_dir));
     let mut w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-        let Ok(ev) = res else { return };
+        let Ok(ev) = res else {
+            on_dead();
+            return;
+        };
         if matches!(ev.kind, EventKind::Access(_)) {
             return;
         }
@@ -134,6 +163,22 @@ pub fn watch_accounts(data: &Path, on_change: impl Fn() + Send + 'static) -> Opt
     .ok()?;
     w.watch(&dir, RecursiveMode::NonRecursive).ok()?;
     Some(w)
+}
+
+/// What [`watch_accounts_or_poll`] keeps alive: the OS watcher.
+pub struct AccountsWatch {
+    _watcher: Option<notify::RecommendedWatcher>,
+}
+
+/// Account changes in `data` reach `on_change`. `watcher` starts the OS watcher ([`watch_accounts`]; a test passes
+/// one that fails).
+pub fn watch_accounts_or_poll<C: Clock>(
+    data: &Path,
+    _clock: Arc<C>,
+    on_change: Change,
+    watcher: impl FnOnce(&Path, Change, Change) -> Option<notify::RecommendedWatcher>,
+) -> AccountsWatch {
+    AccountsWatch { _watcher: watcher(data, on_change, Arc::new(|| {})) }
 }
 
 /// Reads Antigravity's conversation stores under `dirs` into `db` once, as `account`'s; the rows added.
@@ -201,13 +246,16 @@ fn watch_antigravity_dirs(dirs: &[PathBuf], tx: mpsc::Sender<AgSignal>) -> Optio
 /// Reads Antigravity stores for every active Antigravity account on startup and whenever notified of an account
 /// change (`AgSignal::AccountsChanged`) or a watched conversation store change (`AgSignal::StoreChanged`). Parks on
 /// `signals.recv()` with no timer at idle, including when no Antigravity accounts or folders exist.
-pub fn supervise_antigravity(
+/// `read(account)` reads one account's stores ([`antigravity_once`] in the app).
+#[allow(clippy::too_many_arguments)]
+pub fn supervise_antigravity<C: Clock>(
     data: &Path,
-    db: &Path,
     dirs: &[PathBuf],
     accounts_now: impl Fn() -> Vec<String>,
+    read: impl Fn(&str) -> usize,
     store_tx: mpsc::Sender<AgSignal>,
     signals: mpsc::Receiver<AgSignal>,
+    clock: &C,
     mut ingested: impl FnMut(usize),
 ) {
     let mut accounts = accounts_now();
@@ -218,13 +266,13 @@ pub fn supervise_antigravity(
     };
     let mut store_watcher = watch_antigravity_dirs(&watched_dirs, store_tx.clone());
     if !accounts.is_empty() {
-        let n: usize = accounts.iter().map(|account| antigravity_once(db, account, dirs)).sum();
+        let n: usize = accounts.iter().map(|account| read(account)).sum();
         if n > 0 {
             ingested(n);
         }
     }
     loop {
-        let first = match signals.recv() {
+        let first = match clock.recv(&signals, None) {
             Ok(sig) => sig,
             Err(_) => return,
         };
@@ -253,7 +301,7 @@ pub fn supervise_antigravity(
             }
         }
         if (refresh_accounts || store_changed) && !accounts.is_empty() {
-            let n: usize = accounts.iter().map(|account| antigravity_once(db, account, dirs)).sum();
+            let n: usize = accounts.iter().map(|account| read(account)).sum();
             if n > 0 {
                 ingested(n);
             }
@@ -263,7 +311,7 @@ pub fn supervise_antigravity(
 }
 
 /// The signal senders and accounts-directory watcher `start` keeps alive for the process.
-type Watchers = (mpsc::Sender<Signal>, mpsc::Sender<AgSignal>, Option<notify::RecommendedWatcher>);
+type Watchers = (mpsc::Sender<Signal>, mpsc::Sender<AgSignal>, AccountsWatch);
 
 static WATCHERS: std::sync::OnceLock<sequence_core::sync::Mutex<Option<Watchers>>> = std::sync::OnceLock::new();
 
@@ -286,10 +334,11 @@ pub fn start(data: PathBuf, home: PathBuf, events: std::sync::Arc<dyn seq_shell:
     let (ag_tx, ag_rx) = mpsc::channel();
     let fs_tx = tx.clone();
     let fs_ag_tx = ag_tx.clone();
-    let watcher = watch_accounts(&data, move || {
+    let on_change: Change = Arc::new(move || {
         let _ = fs_tx.send(Signal::Refresh);
         let _ = fs_ag_tx.send(AgSignal::AccountsChanged);
     });
+    let watcher = watch_accounts_or_poll(&data, Arc::new(RealClock), on_change, watch_accounts);
     let ag_store_tx = ag_tx.clone();
     let slot = WATCHERS.get_or_init(Default::default);
     if let Some((old, old_ag, _old_watcher)) = slot.lock().unwrap_or_else(|e| e.into_inner()).replace((tx, ag_tx, watcher)) {
@@ -305,11 +354,12 @@ pub fn start(data: PathBuf, home: PathBuf, events: std::sync::Arc<dyn seq_shell:
             let acc_data = ag_data.clone();
             supervise_antigravity(
                 &ag_data,
-                &ag_db,
                 &dirs,
                 move || usage_set(&acc_data, &ag_home).into_iter().filter(|a| a.provider == "antigravity").map(|a| a.id).collect(),
+                |account| antigravity_once(&ag_db, account, &dirs),
                 ag_store_tx,
                 ag_rx,
+                &RealClock,
                 |n| ag_events.emit("usage://ingested", serde_json::json!({ "count": n })),
             );
         });
@@ -330,7 +380,7 @@ pub fn start(data: PathBuf, home: PathBuf, events: std::sync::Arc<dyn seq_shell:
             }
             r
         };
-        supervise(&db, roots_now, rx, std::sync::Arc::new(ingested));
+        supervise(&db, roots_now, rx, &RealClock, std::sync::Arc::new(ingested));
     });
 }
 
@@ -371,10 +421,11 @@ fn keys(roots: &[LogRoot]) -> Vec<(String, String, PathBuf)> {
 /// (clean-machine pass, Nov 23: the roots were read once at launch, before the first probe adopted the CLIs already
 /// signed in, so a fresh machine read no usage at all; an account added in Settings was not read until the next
 /// launch either). Parks on `signals.recv()` with no timer at idle until a refresh or stop arrives.
-pub fn supervise(
+pub fn supervise<C: Clock>(
     db: &Path,
     roots_now: impl Fn() -> Vec<LogRoot>,
     signals: mpsc::Receiver<Signal>,
+    clock: &C,
     ingested: std::sync::Arc<dyn Fn(usize) + Send + Sync>,
 ) {
     type Watching = (Vec<(String, String, PathBuf)>, mpsc::Sender<()>, std::thread::JoinHandle<()>);
@@ -397,7 +448,7 @@ pub fn supervise(
                 current = Some((next_keys, tx, t));
             }
         }
-        match signals.recv() {
+        match clock.recv(&signals, None) {
             Ok(Signal::Refresh) => {
                 while let Ok(sig) = signals.try_recv() {
                     if sig == Signal::Stop {
@@ -480,16 +531,20 @@ mod tests {
         std::fs::write(project.join("s1.jsonl"), format!("{}\n", claude_line("m1", "2026-11-20T10:00:00Z"))).unwrap();
         let (sig_tx, sig_rx) = mpsc::channel();
         let fs_tx = sig_tx.clone();
-        let _watcher = watch_accounts(&data, move || {
-            let _ = fs_tx.send(Signal::Refresh);
-        })
+        let _watcher = watch_accounts(
+            &data,
+            Arc::new(move || {
+                let _ = fs_tx.send(Signal::Refresh);
+            }),
+            Arc::new(|| {}),
+        )
         .expect("accounts watcher starts");
         let (got_tx, got_rx) = mpsc::channel::<usize>();
         let got_tx = sequence_core::sync::Mutex::new(got_tx);
         let (db, d2, h2) = (data.join("usage.db"), data.clone(), home.clone());
         let t = std::thread::spawn(move || {
             let heard = move |n: usize| got_tx.lock().unwrap().send(n).unwrap();
-            supervise(&db, || roots(&d2, &h2), sig_rx, std::sync::Arc::new(heard));
+            supervise(&db, || roots(&d2, &h2), sig_rx, &RealClock, std::sync::Arc::new(heard));
         });
         assert!(got_rx.recv_timeout(std::time::Duration::from_millis(300)).is_err(), "no account, nothing read");
         seq_accounts::Accounts::open(data.clone(), home.clone()).unwrap().add("claude", "Default", None, true).unwrap();
@@ -618,14 +673,15 @@ mod tests {
         let t = std::thread::spawn(move || {
             supervise_antigravity(
                 &dir2,
-                &db2,
                 &[],
                 move || {
                     let n = seen_calls.fetch_add(1, Ordering::SeqCst);
                     if n == 0 { vec![] } else { vec!["ag-1".into()] }
                 },
+                |account| antigravity_once(&db2, account, &[]),
                 store_tx,
                 sig_rx,
+                &RealClock,
                 |_| {},
             );
         });
@@ -664,10 +720,14 @@ mod tests {
         let (ag_tx, ag_rx) = mpsc::channel();
         let fs_tx = sig_tx.clone();
         let fs_ag_tx = ag_tx.clone();
-        let _watcher = watch_accounts(&data, move || {
-            let _ = fs_tx.send(Signal::Refresh);
-            let _ = fs_ag_tx.send(AgSignal::AccountsChanged);
-        })
+        let _watcher = watch_accounts(
+            &data,
+            Arc::new(move || {
+                let _ = fs_tx.send(Signal::Refresh);
+                let _ = fs_ag_tx.send(AgSignal::AccountsChanged);
+            }),
+            Arc::new(|| {}),
+        )
         .expect("accounts watcher starts");
 
         let opens = std::sync::Arc::new(AtomicUsize::new(0));
@@ -684,6 +744,7 @@ mod tests {
                     roots(&d2, &h2)
                 },
                 sig_rx,
+                &RealClock,
                 std::sync::Arc::new(heard),
             );
         });
@@ -696,14 +757,15 @@ mod tests {
             let acc_d = ag_d.clone();
             supervise_antigravity(
                 &ag_d,
-                &ag_db,
                 &[],
                 move || {
                     ag_opens_w.fetch_add(1, Ordering::SeqCst);
                     usage_set(&acc_d, &ag_h).into_iter().filter(|a| a.provider == "antigravity").map(|a| a.id).collect()
                 },
+                |account| antigravity_once(&ag_db, account, &[]),
                 ag_store_tx,
                 ag_rx,
+                &RealClock,
                 |_| {},
             );
         });
