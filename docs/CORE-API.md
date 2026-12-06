@@ -2340,7 +2340,9 @@ code does both), `peer_fetch_timer` (it is `peer_chat_settings { fetch }`).
 { "chat_id": "c1", "role": "host", "link": "online", "host_key": "<64 hex>", "fingerprint": "3f2a 9c01 77de 0b4e 51aa c2f0",
   "relay": "ws://127.0.0.1:7878", "online": ["ana"], "held": 1, "needs_folder": true, "waiting_for_folder": 1 }
 // role: "host" | "member". link: "online" | "connecting" | "offline". A member's also has "rung": the `PeersStatus` rung
-// of its link to the host, null while not connected (the host reads each person's in `peer_members`). When the host has moved: "ended": { "why": "host_moved", "host": "<key>" }
+// of its link to the host, null while not connected (the host reads each person's in `peer_members`). When ownership moved
+// to another person: "ended": { "why": "host_moved", "host": "<key>" }. When the owner moved the chat to another of their
+// own computers (`move_host`), the chat does not end: `host_key` is the new computer's and `peer://host_moved` says so.
 // needs_folder: an agent of this chat runs on this machine (it bills this person) and this machine has no project
 // folder for the chat (or the folder is gone); waiting_for_folder: held prompts that start once one is picked.
 
@@ -2408,6 +2410,9 @@ code does both), `peer_fetch_timer` (it is `peer_chat_settings { fetch }`).
 { "op": "set_grant", "member_id": "bot", "grant": { "scope": "team", "team": "acme" } }   // grant null removes it back to the chat default; the billed person only (368)
 { "op": "remove", "member_id": "ana" }  { "op": "leave" }  { "op": "set_role", "member_id": "ana", "role": "admin" }
 { "op": "transfer", "to": "ana" }  { "op": "rename", "title": "Editor" }  { "op": "delete" }
+{ "op": "move_host", "key": "<64 hex>" }   // the owner only: `key` (another of the owner's computers) speaks for the owner
+// from here on and hosts the chat; "already_member" when someone in the chat has that key, "bad_request" for the key it
+// has or in a team chat. The old key joins `removed`. The host logs it, then retires pointing at `key`.
 
 // Access: { "history": true, "mode": "auto" }. `mode` (optional; "ask" | "auto" | "skip") is the chat owner's
 // choice only: in an admission (`admit`, `add_known`, a team `add`), in `set_access` (absent: keep the person's mode, so an
@@ -2417,7 +2422,7 @@ code does both), `peer_fetch_timer` (it is `peer_chat_settings { fetch }`).
 // Denied: "not_a_member" | "chat_deleted" | "forbidden" | "owner_is_permanent" | "unknown_member" | "not_a_person"
 //         | "already_member" | "bad_invite" | "invite_expired" | "invite_used" | "wrong_payer" | "bad_request"
 //         | "not_a_team_member" | "team_deleted" | "bad_attribution" (367)
-// Change (tagged "change"): invited, joined, agent_added { id, billed_to }, removed { id, by }, left, role_set, owner_transferred { from, to }, renamed, deleted,
+// Change (tagged "change"): invited, joined, agent_added { id, billed_to }, removed { id, by }, left, role_set, owner_transferred { from, to }, host_moved { id, key }, renamed, deleted,
 //         access_set { id, access, by }, defaults_set { access }, grant_set { id, grant }
 // PeerMember (person) gains "access": { "history": bool }
 
@@ -2513,6 +2518,7 @@ batch/snapshot only, when the runner's stream refused events mid-run; absent or 
 do not know the field keep the previous behaviour.  `peer://artifact` (`{ chat_id, host_seq?, meta: BlobMeta }`), `peer://blob_ready` (`{ chat_id, hash,
 path }`), `peer://blob_failed` (`{ chat_id, hash, detail }`, a local host/member transfer failure; `detail` is mapped to a short, bounded user-safe explanation), `peer://roster` (`{ chat_id, changes }`), `peer://presence`, `peer://workspace` (`{ chat_id, status:
 WorkspaceStatus }`), `peer://approval` (display only), `peer://prompt_refused`, `peer://ended` (`{ chat_id, why }`),
+`peer://host_moved` (`{ chat_id, host }`: the owner moved the chat to their computer `host`; this machine follows it there),
 `peer://missed`, `peer://history` (`{ chat_id, items: Past[] }`, older pages first arrive last; display only),
 `peer://history_denied`, `peer://notice`, `peer://board` (a task board change, `BoardOp` below), `peer://run_receipt` (a `RunReceipt` with `chat_id`, on every machine of the chat
 once the host logged it), and `peer://approval_note` (`{ chat_id, run, id, host_seq, from,

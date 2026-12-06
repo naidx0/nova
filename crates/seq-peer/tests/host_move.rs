@@ -1,0 +1,260 @@
+//! The owner moves their chat to another of their own computers (the host they picked): the old host logs the move
+//! of the owner's machine key and retires, the new computer takes up what it saved, and members follow it with their
+//! place in the log, so nothing is lost and nothing is applied twice.
+use crate::common::{key, World, CHAT};
+use seq_peer::host::RestoreError;
+use seq_peer::id::Identity;
+use seq_peer::member::{Ended, MemberEvent};
+use seq_peer::roster::{Change, Denied, MemberOp};
+use seq_peer::wire::ReceiptState;
+use seq_peer::{Consent, HostSession, HostState, Policy};
+
+fn texts(evs: &[MemberEvent]) -> Vec<(u64, String, String)> {
+    evs.iter()
+        .filter_map(|e| match e {
+            MemberEvent::Message {
+                host_seq,
+                from,
+                text,
+                ..
+            } => Some((*host_seq, from.clone(), text.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn dropped(evs: &[MemberEvent]) -> Vec<String> {
+    evs.iter()
+        .filter_map(|e| match e {
+            MemberEvent::Dropped { why } => Some(why.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn moving_the_host_carries_the_chat_and_members_follow_it() {
+    let mut w = World::new(Policy::default());
+    let ana = w.add(2, "ana", "Ana");
+    let bo = w.add(3, "bo", "Bo");
+    w.peers[ana].s.send_text("before", &[], w.now).unwrap();
+    w.settle();
+    let head = w.host.head();
+    let changes = w
+        .host
+        .local_op(MemberOp::MoveHost { key: key(9) }, w.now)
+        .unwrap();
+    assert_eq!(
+        changes,
+        vec![Change::HostMoved {
+            id: "alex".into(),
+            key: key(9)
+        }]
+    );
+    assert_eq!(w.host.state(), &HostState::Retired { host: key(9) });
+    assert_eq!(w.host.head(), head + 1, "the move is one log entry");
+    // The rest of the handover, as the app ships it: the new computer takes up the retired host's save.
+    let saved = w.host.saved();
+    let log = w.host.log_after(0);
+    let id = Identity::from_seed(&[9; 32]);
+    let consent = Consent::acknowledge(&id, w.now);
+    let new = HostSession::take_over(id, &consent, saved, log, w.now).unwrap();
+    assert_eq!(new.state(), &HostState::Active);
+    assert_eq!(new.head(), head + 1);
+    assert_eq!(new.roster().owner().unwrap().key, key(9));
+    let t = w.hub.connect(new.key());
+    let old = std::mem::replace(&mut w.host, new);
+    let old_t = std::mem::replace(&mut w.ht, t);
+    w.retired.push((old, old_t));
+    for i in [ana, bo] {
+        w.peers[i].s.take_events();
+    }
+    w.settle();
+    for i in [ana, bo] {
+        assert_eq!(w.peers[i].s.ended(), None, "member {i} follows, never ends");
+        assert_eq!(
+            w.peers[i].s.host(),
+            key(9),
+            "member {i} talks to the new host"
+        );
+        assert_eq!(w.peers[i].s.upto(), head + 1);
+    }
+    let seq = w.peers[ana].s.send_text("after", &[], w.now).unwrap();
+    w.settle();
+    w.host
+        .local_text("from the new computer", &[], &mut w.hsink, w.now)
+        .unwrap();
+    w.settle();
+    let a = w.peers[ana].s.take_events();
+    let b = w.peers[bo].s.take_events();
+    assert!(dropped(&a).is_empty(), "{:?}", dropped(&a));
+    assert!(dropped(&b).is_empty(), "{:?}", dropped(&b));
+    let want = vec![
+        (head + 2, "ana".to_string(), "after".to_string()),
+        (
+            head + 3,
+            "alex".to_string(),
+            "from the new computer".to_string(),
+        ),
+    ];
+    assert_eq!(texts(&a), want, "the log goes on from the move, in order");
+    assert_eq!(texts(&b), want);
+    assert_eq!(w.peers[ana].s.receipt(seq), Some(&ReceiptState::Stored));
+    assert_eq!(w.host.acked(&key(2)), Some(w.host.head()));
+    // The new computer keeps the chat across its own restart: everything it holds is its own now.
+    let id = Identity::from_seed(&[9; 32]);
+    let consent = Consent::acknowledge(&id, w.now);
+    let again = HostSession::restore(id, &consent, w.host.saved(), w.host.log_after(0), w.now)
+        .expect("the new host restores what it saved");
+    assert_eq!(again.head(), w.host.head());
+}
+
+#[test]
+fn a_member_away_during_the_move_follows_when_it_is_back_and_its_frame_lands_once() {
+    let mut w = World::new(Policy::default());
+    let ana = w.add(2, "ana", "Ana");
+    let bo = w.add(3, "bo", "Bo");
+    w.hub.disconnect(key(2));
+    w.settle();
+    // Written while away: it waits in the outbox.
+    let seq = w.peers[ana]
+        .s
+        .send_text("written offline", &[], w.now)
+        .unwrap();
+    w.move_host(9);
+    w.settle();
+    assert_eq!(w.peers[bo].s.host(), key(9));
+    w.peers[ana].t = w.hub.connect(key(2));
+    w.run_for(6_000, 1_000);
+    assert_eq!(w.peers[ana].s.ended(), None);
+    assert_eq!(w.peers[ana].s.host(), key(9));
+    assert_eq!(w.peers[ana].s.receipt(seq), Some(&ReceiptState::Stored));
+    let b = texts(&w.peers[bo].s.take_events());
+    let offline: Vec<_> = b
+        .iter()
+        .filter(|(_, _, t)| t == "written offline")
+        .collect();
+    assert_eq!(offline.len(), 1, "taken by the new host once: {b:?}");
+    assert!(
+        offline[0].0 > w.retired[0].0.head(),
+        "logged after the move"
+    );
+}
+
+#[test]
+fn a_frame_the_retired_host_refused_goes_to_the_new_one() {
+    let mut w = World::new(Policy::default());
+    let ana = w.add(2, "ana", "Ana");
+    // The move happens before Ana's frame reaches the host: the retired host refuses it with the new key.
+    let seq = w.peers[ana]
+        .s
+        .send_text("racing the move", &[], w.now)
+        .unwrap();
+    w.host
+        .local_op(MemberOp::MoveHost { key: key(9) }, w.now)
+        .unwrap();
+    let saved = w.host.saved();
+    let log = w.host.log_after(0);
+    let id = Identity::from_seed(&[9; 32]);
+    let consent = Consent::acknowledge(&id, w.now);
+    let new = HostSession::take_over(id, &consent, saved, log, w.now).unwrap();
+    let t = w.hub.connect(new.key());
+    let old = std::mem::replace(&mut w.host, new);
+    let old_t = std::mem::replace(&mut w.ht, t);
+    w.retired.push((old, old_t));
+    w.run_for(6_000, 1_000);
+    assert_eq!(w.peers[ana].s.ended(), None);
+    assert_eq!(w.peers[ana].s.receipt(seq), Some(&ReceiptState::Stored));
+    let logged = w.host.log_after(w.retired[0].0.head());
+    assert_eq!(logged.len(), 1, "Ana's frame, once");
+}
+
+#[test]
+fn only_the_owner_moves_the_host_and_never_onto_someone_elses_key() {
+    let mut w = World::new(Policy::default());
+    let ana = w.add(2, "ana", "Ana");
+    assert_eq!(
+        w.host
+            .local_op(MemberOp::MoveHost { key: key(2) }, w.now)
+            .unwrap_err(),
+        Denied::AlreadyMember
+    );
+    assert_eq!(
+        w.host
+            .local_op(MemberOp::MoveHost { key: key(1) }, w.now)
+            .unwrap_err(),
+        Denied::BadRequest,
+        "onto the key it has already"
+    );
+    w.peers[ana]
+        .s
+        .send_op(MemberOp::MoveHost { key: key(9) }, w.now)
+        .unwrap();
+    w.settle();
+    assert_eq!(
+        w.host.state(),
+        &HostState::Active,
+        "a member cannot move it"
+    );
+    assert_eq!(w.host.roster().owner().unwrap().key, key(1));
+}
+
+#[test]
+fn a_computer_takes_up_only_a_chat_moved_to_it_and_signed_by_its_old_host() {
+    let mut w = World::new(Policy::default());
+    w.add(2, "ana", "Ana");
+    let take = |seed: u8, saved, log| {
+        let id = Identity::from_seed(&[seed; 32]);
+        let consent = Consent::acknowledge(&id, 0);
+        HostSession::take_over(id, &consent, saved, log, 0).map(|_| ())
+    };
+    // A chat still running where it is: nothing to take up.
+    assert_eq!(
+        take(9, w.host.saved(), w.host.log_after(0)),
+        Err(RestoreError::NotOurs)
+    );
+    w.host
+        .local_op(MemberOp::MoveHost { key: key(9) }, w.now)
+        .unwrap();
+    // Moved to another computer.
+    assert_eq!(
+        take(8, w.host.saved(), w.host.log_after(0)),
+        Err(RestoreError::NotOurs)
+    );
+    // An entry its old host did not sign.
+    let mut log = w.host.log_after(0);
+    let other = w.host.log_after(0).remove(0);
+    let forged = {
+        let mut f = seq_peer::wire::SignedEnvelope::open(other.entry.as_bytes())
+            .unwrap()
+            .payload;
+        f.chat = CHAT.into();
+        seq_peer::wire::SignedEnvelope::seal(&Identity::from_seed(&[7; 32]), &f)
+            .unwrap()
+            .to_bytes()
+    };
+    log[0].entry = String::from_utf8(forged).unwrap();
+    assert!(matches!(
+        take(9, w.host.saved(), log),
+        Err(RestoreError::Log(_))
+    ));
+    // The real save, whole.
+    assert_eq!(take(9, w.host.saved(), w.host.log_after(0)), Ok(()));
+}
+
+#[test]
+fn ownership_moving_to_another_person_still_ends_the_chat_for_members() {
+    let mut w = World::new(Policy::default());
+    let ana = w.add(2, "ana", "Ana");
+    let bo = w.add(3, "bo", "Bo");
+    w.host
+        .local_op(MemberOp::Transfer { to: "ana".into() }, w.now)
+        .unwrap();
+    w.settle();
+    assert_eq!(
+        w.peers[bo].s.ended(),
+        Some(&Ended::HostMoved { host: key(2) }),
+        "a new owner's computer has none of the chat: members are told"
+    );
+    assert_eq!(w.peers[ana].s.host(), key(1));
+}

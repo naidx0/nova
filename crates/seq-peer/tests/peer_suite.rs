@@ -45,6 +45,9 @@ mod guest_trust;
 #[path = "handoff.rs"]
 mod handoff;
 
+#[path = "host_move.rs"]
+mod host_move;
+
 #[path = "host_session.rs"]
 mod host_session;
 

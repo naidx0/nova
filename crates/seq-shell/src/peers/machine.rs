@@ -3064,6 +3064,10 @@ impl Machine {
                         json!({ "chat_id": chat, "hash": hash, "detail": peer_blob_failure_detail(&detail) }),
                     );
                 }
+                MemberEvent::HostFollowed { host } => self.emit(
+                    "peer://host_moved",
+                    json!({ "chat_id": chat, "host": host }),
+                ),
                 MemberEvent::Ended { why } => {
                     ended = Some(why.clone());
                     self.device_chat_ended(chat);
