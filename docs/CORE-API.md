@@ -4083,7 +4083,7 @@ skipped (the one beneath stands); a value sent is checked and a bad one refuses 
 | source_control_extra_hosts | a list of GitHub hosts added in Settings, Source control (lowercase host, optional `:port`); this computer only | `[]` |
 | local_runs | `true` or `false`: whether agents run on this computer (Main only, never synced). `false` refuses every turn that would start here with `settings::LOCAL_RUNS_OFF`; a chat pinned to a linked computer still runs there | `true` |
 | devices_enabled | `{ key: true or false }`, a linked computer's 64-hex machine key (Main only, never synced; a computer with no entry is on). `false` refuses every ask to that computer with `settings::device_off_line` before anything is made or sent; the link, the circle and memory sync stay | `{}` |
-| device_host | a computer's 64-hex machine key, or `null`: the one computer new links and shares are made on (Settings, Devices, a computer's "Host for new links and shares"; an agent's change asks first). It travels with the device sync, so every computer reads the same one; choosing another moves it. A host that is not one of this person's computers (removed, never linked, or a remote) counts as none. On any other computer a device code, an SSH link, a friend code and a new workspace share are refused with `peers::devices::host_line` naming the host; what is shared already (a guest link into a chat, an invite into a workspace) stays where it is. The host keeps itself awake while needed (Keep awake's rule, on without the switch) and turns Start at login on when it becomes the host, off when it stops, unless it was on already or the person switched it meanwhile (app_kv `alwayson.host_login`), and linking by the person's GitHub account joins a computer new to the circle on the host | `null` |
+| device_host | a computer's 64-hex machine key, or `null`: the one computer new links and shares are made on (Settings, Devices, a computer's "Host for new links and shares"; an agent's change asks first). It travels with the device sync, so every computer reads the same one; choosing another moves it. A host that is not one of this person's computers (removed, never linked, or a remote) counts as none. Any other computer makes a device code, an SSH link's code and a friend code on the host and answers the asks waiting there ("New links on the host"), and refuses them with `peers::devices::host_line` naming the host while the host is out of reach; a new workspace share is refused there with `peers::devices::share_line` (workspaces do not move between computers); what is shared already (a guest link into a chat, an invite into a workspace) stays where it is. The host keeps itself awake while needed (Keep awake's rule, on without the switch) and turns Start at login on when it becomes the host, off when it stops, unless it was on already or the person switched it meanwhile (app_kv `alwayson.host_login`), and linking by the person's GitHub account joins a computer new to the circle on the host | `null` |
 | worktrees_from_origin | true or false: a new worktree's branch starts from `origin`'s copy of its base, fetched first (offline: the local base); this computer only | `false` |
 | worktree_branch_prefix | what a new worktree's branch starts with: 1 to 40 letters, digits, `-`, `_`, `.`, `/`, starting with a letter or digit, no `//`, `..` or `/.` (a missing trailing `/` is added). A worktree keeps the branch it was made on, and `seq/` ones made before stay listed; this computer only | `"seq/"` |
 
@@ -4573,6 +4573,32 @@ it has started the watch, and end it). Each watch held or asked then must show a
 an item, its answer, or its `end`), else it is let go and started again, as the first frames on a link that comes back
 may be lost; the shell's statuses count as what that computer says only once its watch is heard from. A shell watch
 that starts again replaces what the one before held.
+
+## New links on the host (`seq_shell::peers::host`)
+
+New device and friend codes are made on the host (`device_host`), from whichever of the person's computers they are
+at. A computer that is not the host asks the host over the same `env` channel as the section above (circle only, a
+friend or teammate is refused `forbidden` before any command runs). The host answers these from its peer node, not its
+store; `host::COMMANDS` and this table are the same set (a seq-shell test reads this section). A host that by its own
+settings is not the host refuses each code with its own host line (`refused`).
+
+| Command | Arguments | Answer |
+|---|---|---|
+| `host_device_code` | `name?` | what `create_invite` answers for an invitation `{ into: "device", name }`: `{ id, code, link, kind, into, auto_accept, expires_at, uses }`, a code that lives 10 minutes and always waits for a yes. |
+| `host_friend_code` | `auto_accept?`, `expires_in_ms?`, `uses?` (1 to 255) | what `create_invite` answers for a friend code. |
+| `host_waiting` | none | `{ joins: [...] }`: the asks waiting on the host's own codes that another computer may answer, a friend's (`target` null) and a computer's on a device code (`target.into` `device`), each as `pending_joins` lists it (`pair_number` for a computer: the number the host and the new computer show) plus `code`, the id of the code it used. |
+| `host_answer` | `request`, `yes` | `{ ok: true }` once the host said yes or no (`approve_join` as its person); an ask not in `host_waiting` is refused "That ask is no longer waiting on your host computer." |
+
+**On the computer the person is at.** `devices_pair`, `devices_link_over_ssh`, `peer_device_code` and `create_invite`
+(a friend code, or an invitation into `device`) make the code on the host while this computer is not the host, and show
+the host's code. `devices_list` adds the computers waiting on the host to `waiting`, and `pending_joins` adds the
+friends' asks waiting there, each `request` under `host:` (`host::ON_HOST`); `devices_answer` and `approve_join` with
+such a request say the yes or no on the host. The asks are read from the host off the window's thread: when a list is
+read 3 s after the last read, and every second for 10 minutes after a code is made there. A change is told as
+`devices://changed`. An SSH link takes its code from the host and still runs `ssh` here; the server's pairing
+confirmation is answered only once the host's ask for that code holds the number the server prints. With no host link
+up, no channel yet, no answer in 8 s, or a host whose build does not know the command, each code is refused with
+`peers::devices::host_line`, as before, and nothing from the host is listed.
 
 ## Sequence account (`seq-idd` + `crates/seq-shell/src/account.rs`)
 

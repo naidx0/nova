@@ -488,6 +488,21 @@ pub struct PairCode {
     pub qr: Vec<Vec<bool>>,
 }
 
+/// A device code as `create_invite` made it (here, or on the host), as Add device shows it, with its id in the book.
+pub(crate) fn pair_code(v: &Value, now: i64) -> R<(String, PairCode)> {
+    let link = v["link"].as_str().unwrap_or_default().to_string();
+    let id = v["id"].as_str().unwrap_or_default().to_string();
+    Ok((
+        id,
+        PairCode {
+            code: v["code"].as_str().unwrap_or_default().into(),
+            qr: seq_peer::qr::qr(&link).ok_or("the link does not fit a QR code")?,
+            expires_at: v["expires_at"].as_i64().unwrap_or(now),
+            link,
+        },
+    ))
+}
+
 /// Where `scripts/install-node.sh` is served (its own default; `SEQ_NODE_BASE_URL` points both at a mirror).
 pub fn node_base() -> String {
     std::env::var("SEQ_NODE_BASE_URL")
@@ -779,7 +794,11 @@ impl Api {
     /// 617: this computer, then the circle's others with presence and path, and the computers waiting for a yes.
     pub fn devices_list(&self) -> R<DeviceList> {
         match self.peers() {
-            Ok(p) if p.running() => p.with(|m| Ok(m.device_list())),
+            Ok(p) if p.running() => {
+                let mut list = p.with(|m| Ok(m.device_list()))?;
+                list.waiting.extend(super::host::device_joins(&p));
+                Ok(list)
+            }
             _ => Ok(DeviceList {
                 devices: vec![DeviceRow {
                     key: String::new(),
@@ -808,9 +827,14 @@ impl Api {
         }
     }
 
-    /// 617 Add device: a code on this computer that lives 10 minutes and always waits for this person's yes.
+    /// 617 Add device: a code on the host (this computer when it is the host, or there is none) that lives 10 minutes
+    /// and always waits for this person's yes.
     pub fn devices_pair(&self) -> R<PairCode> {
-        self.peers()?.with(|m| {
+        let p = self.peers()?;
+        if let Some(made) = super::host::device_code(&p, None) {
+            return made.map(|(_, code)| code);
+        }
+        p.with(|m| {
             m.host_refusal()?;
             m.device_code(now_ms())
         })
@@ -867,27 +891,40 @@ impl Api {
     ) -> R<()> {
         validate_ssh_host(&host)?;
         let peers = self.peers()?;
-        let (book_id, pair) = peers.with(|m| {
-            m.host_refusal()?;
-            m.device_code_with_id(now_ms())
-        })?;
+        // A code made on the host: the server's ask waits there, and only that ask's number is answered here.
+        let (book_id, pair, on_host) = match super::host::device_code(&peers, None) {
+            Some(made) => made.map(|(id, pair)| (id, pair, true))?,
+            None => peers.with(|m| {
+                m.host_refusal()?;
+                (m.device_code_with_id(now_ms())).map(|(id, pair)| (id, pair, false))
+            })?,
+        };
         let command = ssh_server_line(&node_base(), &pair.code);
         crate::rt::spawn_blocking(move || {
             let mut held = None;
+            let mut asked = std::time::Instant::now();
             let number = move || {
                 if held.is_some() {
                     return held.clone();
                 }
-                let found = peers
-                    .with_quiet(|m| {
-                        Ok(m.book
-                            .pending()
-                            .iter()
-                            .find(|r| r.code == book_id)
-                            .map(|r| m.pair_number_with(&r.key)))
-                    })
-                    .ok()
-                    .flatten();
+                // The host is asked at most twice a second; the ssh loop looks every 20 ms.
+                if on_host && asked.elapsed() < std::time::Duration::from_millis(500) {
+                    return None;
+                }
+                asked = std::time::Instant::now();
+                let found = match on_host {
+                    true => super::host::pair_number(&peers, &book_id),
+                    false => peers
+                        .with_quiet(|m| {
+                            Ok(m.book
+                                .pending()
+                                .iter()
+                                .find(|r| r.code == book_id)
+                                .map(|r| m.pair_number_with(&r.key)))
+                        })
+                        .ok()
+                        .flatten(),
+                };
                 if found.is_some() {
                     held = found.clone();
                 }
@@ -899,10 +936,14 @@ impl Api {
         .map_err(crate::e)?
     }
 
-    /// Yes or no to a computer that used this computer's device code (after both screens showed one number).
+    /// Yes or no to a computer that used this computer's device code (after both screens showed one number), or the
+    /// host's, said on the host (its request under `host::ON_HOST`).
     pub fn devices_answer(&self, request: String, yes: bool) -> R<()> {
-        self.peers()?
-            .with(|m| m.approve_join(&request, yes, now_ms()))
+        let p = self.peers()?;
+        if let Some(done) = super::host::answer_on_host(&p, &request, yes) {
+            return done;
+        }
+        p.with(|m| m.approve_join(&request, yes, now_ms()))
     }
 
     /// This computer's own yes or no to a computer that said yes to its use of that one's device code, once the person
@@ -1434,6 +1475,12 @@ pub fn host_line(host: &str) -> String {
     format!("New links and shares are made on {host}, your host computer. To make them here, make this computer the host in Settings, Devices.")
 }
 
+/// What a computer that is not the host says when asked to share a workspace: the share cannot be made on the host,
+/// since workspaces stay on the computer they are on.
+pub fn share_line(host: &str) -> String {
+    format!("Workspaces do not move between your computers, so this one cannot be shared on {host}, your host computer. To share it, make this computer the host in Settings, Devices.")
+}
+
 macro_rules! remove_ssh_says {
     () => {
         "SSH links are left alone: a server it linked over SSH stays linked to it, removing a server ends only its link here, and your SSH keys and hosts never change."
@@ -1525,15 +1572,20 @@ impl Machine {
     }
 
     /// New links and shares are made on the host: on any other computer, while there is one, a device code, an SSH
-    /// link, a friend code and a new workspace share are refused with [`host_line`] naming it. What is shared already
-    /// (a guest link into a chat here, an invite into a workspace here) stays where it is.
+    /// link and a friend code are asked of the host (`peers/host.rs`) and refused with [`host_line`] naming it when it
+    /// is out of reach. What is shared already (a guest link into a chat here, an invite into a workspace here) stays
+    /// where it is.
     pub(crate) fn host_refusal(&self) -> R<()> {
-        match self.device_host().filter(|k| *k != self.key()) {
-            Some(k) => Err(host_line(
-                &self.device_shown_name(&k).unwrap_or_else(|| k.short()),
-            )),
+        match self.other_host() {
+            Some(name) => Err(host_line(&name)),
             None => Ok(()),
         }
+    }
+
+    /// The host's name, when another computer is the host.
+    pub(crate) fn other_host(&self) -> Option<String> {
+        let k = self.device_host().filter(|k| *k != self.key())?;
+        Some(self.device_shown_name(&k).unwrap_or_else(|| k.short()))
     }
 
     pub fn set_device_agents(&mut self, agents: Vec<(String, String, String)>) {
@@ -2393,17 +2445,7 @@ impl Machine {
             None,
             now,
         )?;
-        let link = v["link"].as_str().unwrap_or_default().to_string();
-        let id = v["id"].as_str().unwrap_or_default().to_string();
-        Ok((
-            id,
-            PairCode {
-                code: v["code"].as_str().unwrap_or_default().into(),
-                qr: seq_peer::qr::qr(&link).ok_or("the link does not fit a QR code")?,
-                expires_at: v["expires_at"].as_i64().unwrap_or(now),
-                link,
-            },
-        ))
+        pair_code(&v, now)
     }
 
     /// Add device (617): a device code on this computer, its link and the link's QR code.
@@ -6307,11 +6349,14 @@ mod tests {
         let line = host_line("Home PC");
         assert_eq!(refused(&t.m[1]), Some(line.clone()));
         let now = t.now;
+        // Rewritten when codes began to be made on the host from any computer: a workspace stays on its computer, so
+        // its share is still refused here, in a sentence of its own that says why.
         assert_eq!(
             t.m[1].ws_share("Docs", now).err(),
-            Some(line.clone()),
+            Some(share_line("Home PC")),
             "a share on the laptop"
         );
+        assert!(share_line("Home PC").contains("do not move between your computers"));
         assert_eq!(refused(&t.m[0]), None, "the host makes them");
         assert!(t.m[0].is_host() && !t.m[1].is_host());
         for m in &mut t.m[..2] {
