@@ -457,4 +457,25 @@ fn opened_for_test(copy: i64) -> Opened {
     }
 }
 
+/// A feed is pushed an empty item [`IDLE_MS`] after it last sent something, on the tick after, wherever that falls
+/// among the other feeds' times: so a watcher served hears from it before it asks ([`KEEP_MS`]).
+#[test]
+fn a_feed_quiet_for_idle_ms_is_pushed_on_the_tick_after_whenever_it_last_sent() {
+    let k = (KeyId([1; 32]), 1);
+    let mut q = Quiet::default();
+    q.sent(k, 10_001);
+    let due = on_tick(10_001 + IDLE_MS);
+    assert!(
+        due + TICK_MS <= on_tick(10_001 + KEEP_MS),
+        "pushed before its watcher asks"
+    );
+    assert_eq!(q.due(due - 1, [k].into_iter()), [], "not before");
+    assert_eq!(q.due(due, [k].into_iter()), [k], "pushed at {due}");
+    assert_eq!(
+        q.next(),
+        Some(on_tick(due + IDLE_MS)),
+        "and timed again from then"
+    );
+}
+
 mod live;

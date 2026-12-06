@@ -383,12 +383,42 @@ struct Hosting {
     /// The shell as last read, and when.
     shell: EnvShell,
     shell_at: i64,
-    /// The feeds that sent something since `idle_at`, when the others were last pushed an empty item ([`IDLE_MS`]).
-    fed: HashSet<(KeyId, u64)>,
-    idle_at: i64,
+    /// When the feeds sent something ([`IDLE_MS`]).
+    quiet: Quiet,
     /// Tests: [`EnvHandle::old`].
     #[cfg(test)]
     old: bool,
+}
+
+/// When each feed here last sent something: one that sent nothing in [`IDLE_MS`] (then the next tick) is pushed an
+/// empty item.
+#[derive(Default)]
+struct Quiet {
+    fed: HashSet<(KeyId, u64)>,
+    idle_at: i64,
+}
+
+impl Quiet {
+    /// Feed `k` sent something at `at`.
+    fn sent(&mut self, k: (KeyId, u64), _at: i64) {
+        self.fed.insert(k);
+    }
+
+    /// Of the feeds `up` (their watcher's link up), those due an empty item at `at`, taken as sent then.
+    fn due(&mut self, at: i64, up: impl Iterator<Item = (KeyId, u64)>) -> Vec<(KeyId, u64)> {
+        if at < on_tick(self.idle_at + IDLE_MS) {
+            return vec![];
+        }
+        let due = up.filter(|k| !self.fed.contains(k)).collect();
+        self.fed.clear();
+        self.idle_at = at;
+        due
+    }
+
+    /// When a feed is due next.
+    fn next(&self) -> Option<i64> {
+        Some(on_tick(self.idle_at + IDLE_MS))
+    }
 }
 
 /// One other computer's shell, watched from here.
@@ -611,7 +641,7 @@ impl Hosting {
             ep.end(t, to, id);
         }
         let mut gone = vec![];
-        let fed = &mut self.fed;
+        let quiet = &mut self.quiet;
         let mut send = |to, id, item: Value| {
             let sent = ep.push(t, to, id, item);
             if let Err(TransportError::Closed) = sent {
@@ -621,7 +651,7 @@ impl Hosting {
         };
         for (&(to, id), feed) in self.shells.iter_mut() {
             feed.due_with(&self.shell, at, |item| {
-                fed.insert((to, id));
+                quiet.sent((to, id), at);
                 send(to, id, serde_json::to_value(item).unwrap_or_default())
             });
         }
@@ -629,29 +659,24 @@ impl Hosting {
         runs.tick(at);
         for (&(to, id), feed) in self.threads.iter_mut() {
             feed.due_with(&runs, at, |item| {
-                fed.insert((to, id));
+                quiet.sent((to, id), at);
                 send(to, id, serde_json::to_value(item).unwrap_or_default())
             });
         }
         drop(runs);
-        if at >= on_tick(self.idle_at + IDLE_MS) {
-            let up = (self
-                .shells
+        let up = (self
+            .shells
+            .iter()
+            .filter(|(_, f)| !f.is_away())
+            .map(|(k, _)| *k))
+        .chain(
+            self.threads
                 .iter()
                 .filter(|(_, f)| !f.is_away())
-                .map(|(k, _)| *k))
-            .chain(
-                self.threads
-                    .iter()
-                    .filter(|(_, f)| !f.is_away())
-                    .map(|(k, _)| *k),
-            );
-            let idle: Vec<(KeyId, u64)> = up.filter(|k| !fed.contains(k)).collect();
-            for (to, id) in idle {
-                send(to, id, json!({}));
-            }
-            fed.clear();
-            self.idle_at = at;
+                .map(|(k, _)| *k),
+        );
+        for (to, id) in quiet.due(at, up) {
+            send(to, id, json!({}));
         }
         for k in gone {
             self.shells.remove(&k);
@@ -704,10 +729,7 @@ impl Hosting {
             // A batch waiting its window is due only for a watcher of a thread whose link is up.
             .chain(runs.next_deadline().filter(|_| self.reached()))
             .chain((!self.shells.is_empty()).then_some(on_tick(self.shell_at + SHELL_EVERY_MS)))
-            .chain(
-                (!self.shells.is_empty() || !self.threads.is_empty())
-                    .then_some(on_tick(self.idle_at + IDLE_MS)),
-            )
+            .chain(self.quiet.next())
             .min()
     }
 }
