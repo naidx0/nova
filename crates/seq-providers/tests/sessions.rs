@@ -1722,6 +1722,47 @@ async fn codex_first_turn_does_not_wait_for_the_rate_limit_read() {
     s.close().await;
 }
 
+/// The startup read answers late in the first turn, after that turn's own `account/rateLimits/updated`: the stale
+/// snapshot must not overwrite the newer one, and `start` still returns while the read is pending.
+#[tokio::test]
+async fn codex_late_startup_limits_read_loses_to_a_newer_update() {
+    use sequence_core::sync::Mutex;
+    use std::sync::Arc;
+    let (mut acct, _d) = account("codex", "CODEX_HOME");
+    acct.env.push(("FAKE_LIMITS_AFTER_TURN".into(), "1".into()));
+    let mut spec = SessionSpec::new(bin("fake-codex"), acct);
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let w = seen.clone();
+    spec.limit_sink = Some(LimitSink(Arc::new(move |l| {
+        w.lock().unwrap().push(l.to_string())
+    })));
+    let t0 = std::time::Instant::now();
+    let mut s = codex::CodexSession::start(spec).await.unwrap();
+    assert!(
+        t0.elapsed() < Duration::from_secs(1),
+        "start waited on the rate-limit read"
+    );
+    s.prompt("show limits").await.unwrap();
+    until(&mut s, is_done).await;
+    // Wire order was updated (62%) then the held read's answer (15%); the read's forward is the only work still in
+    // flight once the turn ends, so a short settle sees it land.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let seen = seen.lock().unwrap();
+    let last: serde_json::Value =
+        serde_json::from_str(seen.last().expect("the turn's update reached the sink")).unwrap();
+    assert_eq!(
+        last["rateLimits"]["primary"]["usedPercent"], 62,
+        "a late startup read overwrote a newer update: {seen:?}"
+    );
+    assert_eq!(
+        seen.len(),
+        1,
+        "the stale answer was still forwarded: {seen:?}"
+    );
+    drop(seen);
+    s.close().await;
+}
+
 /// Poll `cond` until it holds; the bound only catches an answer that never comes.
 async fn eventually(cond: impl Fn() -> bool) {
     for _ in 0..1000 {
