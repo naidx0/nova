@@ -301,10 +301,11 @@ fn watch_antigravity_dirs(set: &AgWatchSet, tx: mpsc::Sender<AgSignal>) -> Optio
     if set.dirs.is_empty() && set.waiting.is_empty() {
         return None;
     }
-    let wanted: Vec<PathBuf> = set.waiting.iter().map(|(_, w)| w.clone()).collect();
+    let waiting = set.waiting.clone();
     let mut w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         if let Ok(ev) = res {
-            let on_the_way = ev.paths.iter().any(|p| wanted.iter().any(|w| w.starts_with(p)));
+            // An entry made in a waited-on parent on the way to the folder; the parent's own events (its creation) are not.
+            let on_the_way = ev.paths.iter().any(|p| waiting.iter().any(|(parent, w)| p != parent && w.starts_with(p)));
             if on_the_way || is_antigravity_store_event(&ev) {
                 let _ = tx.send(AgSignal::StoreChanged);
             }
