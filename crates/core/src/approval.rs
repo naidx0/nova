@@ -990,7 +990,9 @@ impl ApprovalHub {
     }
     /// What a run that only reads is told when its agent asks for `tool`; `None` when the run may make the call. A read
     /// only run allows only reads ([`read_only_allows`]), so an ask it cannot name fails closed; a run outside a coding
-    /// thread refuses the write asks ([`WRITE_ASKS`]) and keeps its other tools.
+    /// thread refuses the write asks ([`WRITE_ASKS`]), the `seq` calls its read-only scope does not serve
+    /// ([`seq_call_read`], the one boundary its server enforces at the call) and an ask nothing classified
+    /// ([`UNCLASSIFIED_ASK`]), and keeps its other tools.
     fn only_reads(&self, run_id: &str, tool: &str, input: &Value) -> Option<&'static str> {
         let states = self.states.lock().unwrap();
         let st = states.get(run_id)?;
@@ -999,10 +1001,15 @@ impl ApprovalHub {
         } else if st.plan {
             PLAN_ONLY_READS
         } else if st.codes_elsewhere {
+            // An ask nothing classified ([`UNCLASSIFIED_ASK`]) and a `seq` call its read-only scope does not
+            // serve are refused like a write: the hub and the `seq` server share `seq_call_read`'s boundary.
             let writes = WRITE_ASKS
                 .iter()
                 .any(|w| w.eq_ignore_ascii_case(tool.trim()));
-            return writes.then_some(ONLY_READS);
+            return (writes
+                || tool.trim().eq_ignore_ascii_case(UNCLASSIFIED_ASK)
+                || (tool.starts_with("mcp__seq__") && !seq_call_read(tool, input)))
+            .then_some(ONLY_READS);
         } else {
             return None;
         };
