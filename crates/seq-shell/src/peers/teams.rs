@@ -209,23 +209,27 @@ impl Machine {
         self.sync_links();
     }
 
-    /// A chain arrived: kept only if it checks out whole, is run by its sender (or by whoever runs the chain held here,
-    /// handing over its move to a new host), has this machine in it, and extends the chain this machine has (a
-    /// shorter, forked or rewritten chain is refused).
+    /// A chain arrived: kept only if it checks out whole, is run by its sender (or by whoever runs the chain held here
+    /// or the host a team code came from, handing over its move to a new host), has this machine in it, and extends the
+    /// chain this machine has (a shorter, forked or rewritten chain is refused). A first chain comes from the host a
+    /// team code came from, or from whoever that host moved the team to: the code's host countersigned part of it.
     pub(crate) fn on_team_chain(&mut self, from: KeyId, entries: Vec<seq_peer::team::Signed>) {
         let Ok(log) = TeamLog::from_entries(&entries) else {
             return;
         };
         let t = log.team();
         let held = (self.teams.get(&t.id)).and_then(|l| l.team().owner().map(|o| o.key));
-        if t.owner().map(|o| o.key) != Some(from) && held != Some(from) {
+        let waited = self.expected_teams.get(&t.id).copied();
+        let ran = |k: KeyId| entries.iter().any(|e| e.key == k);
+        let hands_over = waited == Some(from) && ran(from);
+        if t.owner().map(|o| o.key) != Some(from) && held != Some(from) && !hands_over {
             return;
         }
         if t.person_by_key(&self.key()).is_none() {
             return self.on_ws_left(from, log);
         }
         let tid = t.id.clone();
-        let expected = self.expected_teams.get(&tid) == Some(&from);
+        let expected = waited.is_some_and(ran);
         match self.teams.get(&tid) {
             Some(old) => {
                 let extends = old.entries().len() <= entries.len()

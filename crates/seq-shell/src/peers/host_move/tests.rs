@@ -1085,3 +1085,27 @@ fn a_team_chat_move_is_told_with_its_team_op_in_one_write() {
         "the team names where the chat runs"
     );
 }
+
+/// Cy's code to the team was let in on the laptop, but no chain reached her before the team moved home with its chat.
+/// She takes the chain from the laptop's hand-over (the laptop ran it before the move), and later ones from home.
+#[test]
+fn a_teammate_let_in_before_the_team_moved_takes_it_after() {
+    let mut r = Rig::new();
+    r.team();
+    r.cy = Some(machine(&r.net, "Cy"));
+    r.join(true);
+    let home = key(&r.home);
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    r.until("Cy takes the team from the laptop", |r| {
+        (r.teammate(true).teams.get("acme"))
+            .is_some_and(|l| l.team().owner().map(|o| o.key) == Some(home))
+    });
+    r.until("home runs the team", |r| place(&r.home) == Some(home));
+    let rename = json!({ "op": "rename", "name": "Acme Inc" });
+    let now = r.now;
+    r.home.with(|m| m.team_op(&rename, now)).unwrap();
+    r.until("Cy has the team as home changed it", |r| {
+        (r.teammate(true).team_view()).is_some_and(|v| v["name"] == "Acme Inc")
+    });
+}

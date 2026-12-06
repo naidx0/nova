@@ -4560,7 +4560,10 @@ host is now, but not while the chat's own team does not name its owner where it 
 it came with, which names the computer it left, until that computer hands the team's move over. Teammates take a chain only from a key they know, so the old computer hands the move over: while the
 team's owner is another of the person's computers and the old one is out of the team without having been removed
 (`Social::hands_over`), it keeps the team's people as teammates and sends them the chain it holds, the new host among
-them, and they take it from the team host they hold (the old computer) and from then on from the new one. Until the new
+them, and they take it from the team host they hold (the old computer) and from then on from the new one. Someone the
+old computer let in with a team code before the move, who holds no chain yet, takes it the same way: a first chain is
+taken from the host the code came from, or from whoever that host moved the team to, when that host countersigned part
+of it. Until the new
 host has that chain, the chat runs there with the team as the save had it. From then on team changes are made on the
 new host; the old computer is out of that team. Not covered: a computer that kept a copy of a move taken back is never given the chat
 again while it holds it (the move to it is refused each pass); a move an earlier build retired, which it told at once,
