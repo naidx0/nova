@@ -1947,6 +1947,54 @@ mod tests {
         assert!(per.as_millis() < 500, "one fold took {per:?}");
     }
 
+    // A linked computer sends its whole circle (social.rs, `SocialFrame::Circle`), so most of what a circle is given
+    // it holds already. Each entry is checked once: a resend of the entries it holds costs less than checking their
+    // signatures, and loading costs what taking each entry once does. The quickest of 5 runs of each, in turn.
+    #[test]
+    fn a_circle_checks_each_entry_once_however_it_arrives() {
+        let ids: Vec<Identity> = (0..64u8).map(|n| id(100 + n)).collect();
+        let mut c = Circle::found(&ids[0], "K0", 1);
+        for (k, i) in ids.iter().enumerate().skip(1) {
+            c.add(&ids[0], i.key(), &format!("K{k}"), 2).unwrap();
+        }
+        for (k, i) in ids.iter().enumerate() {
+            assert!(c.bind(i, &format!("d{k}"), 3).unwrap());
+        }
+        let all = c.entries().to_vec();
+        assert_eq!(all.len(), MAX_ENTRIES);
+        let slow = std::time::Duration::MAX;
+        let (mut check, mut resend, mut load, mut once) = (slow, slow, slow, slow);
+        for _ in 0..5 {
+            let t = std::time::Instant::now();
+            assert!(all.iter().all(|s| s.check(DOMAIN)));
+            check = check.min(t.elapsed());
+            let mut held = c.clone();
+            let t = std::time::Instant::now();
+            assert_eq!(held.merge(&all), Ok(false));
+            resend = resend.min(t.elapsed());
+            let t = std::time::Instant::now();
+            let loaded = Circle::from_entries(&all).unwrap();
+            load = load.min(t.elapsed());
+            let t = std::time::Instant::now();
+            let mut each = Circle::from_entries(&all[..1]).unwrap();
+            assert_eq!(each.merge(&all[1..]), Ok(true));
+            once = once.min(t.elapsed());
+            assert_eq!(keys(&loaded), keys(&c));
+            assert_eq!(keys(&each), keys(&c));
+        }
+        eprintln!(
+            "128 entries: checking each {check:?}, a resend {resend:?}, a load {load:?}, taking each once {once:?}"
+        );
+        assert!(
+            resend * 2 < check,
+            "a resend checked held entries again: {resend:?}, checking each takes {check:?}"
+        );
+        assert!(
+            load * 10 < once * 14,
+            "a load checked entries more than once: {load:?}, taking each once takes {once:?}"
+        );
+    }
+
     // ---- ticket 978: the findings of the review of 950 (the reviewer's hostile950r4_tests.rs) ----
 
     // One entry that names the head and a parent nobody has (signed by anyone, here a key that was never added) takes
