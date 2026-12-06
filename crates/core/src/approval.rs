@@ -262,6 +262,12 @@ pub fn is_read_ask(tool: &str) -> bool {
         .any(|r| r.eq_ignore_ascii_case(tool.trim()))
 }
 
+/// The name an ACP permission ask takes when nothing in it classifies it — an `other` or missing kind with no
+/// bound call to name it (`seq_providers::acp`). It is no tool's name: a read only run refuses it like every
+/// name that is not a read, and a run outside a coding thread refuses it like a write ask — an ask that cannot
+/// be classified fails closed.
+pub const UNCLASSIFIED_ASK: &str = "action";
+
 /// The `seq` tools whose every call writes (`Caps::read_only` drops them from the listing and refuses the call);
 /// `browser_*` is refused the same way by its prefix. The tools that also read stay listed and refuse their write
 /// `action`s in [`seq_call_read`].
@@ -2080,11 +2086,45 @@ mod tests {
                 "chat {tool}"
             );
         }
+        // An ask nothing classified and a `seq` call the read-only scope does not serve are refused on a run
+        // outside a coding thread too — the hub and the server share `seq_call_read`'s boundary.
+        for (tool, input) in [
+            ("action", json!({})),
+            ("mcp__seq__tickets_create", json!({})),
+            ("mcp__seq__thread_post", json!({})),
+            ("mcp__seq__browser_open", json!({})),
+            ("mcp__seq__handoff", json!({})),
+            ("mcp__seq__memory", json!({"action": "write", "key": "k"})),
+            (
+                "mcp__seq__worktree",
+                json!({"action": "commit", "thread_id": 1}),
+            ),
+        ] {
+            assert_eq!(
+                hub.request_why("chat", tool, input.clone()).await,
+                (Decision::Deny, Some(ONLY_READS.to_string())),
+                "chat {tool} {input}"
+            );
+        }
         for tool in ["cmd", "mcp__github__create_issue", "Read"] {
             assert_eq!(
                 hub.request_why("chat", tool, json!({})).await,
                 (Decision::Allow, None),
                 "chat {tool}"
+            );
+        }
+        // The seq reads a run outside a coding thread may make still ask through: `seq_call_read` serves them.
+        for (tool, input) in [
+            ("mcp__seq__inbox", json!({})),
+            ("mcp__seq__show", json!({"kind": "stats"})),
+            ("mcp__seq__memory", json!({"action": "search"})),
+            ("mcp__seq__thread", json!({"action": "message"})),
+            ("mcp__seq__delegate", json!({"agent": "codex"})),
+        ] {
+            assert_eq!(
+                hub.request_why("chat", tool, input.clone()).await,
+                (Decision::Allow, None),
+                "chat {tool} {input}"
             );
         }
         assert!(asks.try_recv().is_err(), "nobody was asked");
