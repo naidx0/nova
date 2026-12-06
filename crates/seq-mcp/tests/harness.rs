@@ -3522,6 +3522,120 @@ async fn a_thread_runs_instructions_carry_the_rules_and_the_card_and_whereami_re
     assert!(!ins(&bare).contains("Where you are:"));
 }
 
+/// Session-init instructions (Claude MCP `instructions` and Codex `developerInstructions`) omit the
+/// volatile sibling list so creating or renaming an unrelated sibling thread never busts provider
+/// prompt caches; the on-demand `whereami` tool still reports live sibling sessions.
+#[tokio::test]
+async fn static_session_instructions_stay_identical_when_sibling_threads_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Mutex::new(
+        sequence_core::Store::open(dir.path().join("s.db")).unwrap(),
+    ));
+    let (lead, side) = {
+        let s = store.lock().unwrap();
+        let lead = s
+            .create_thread_as("site-launch", "claude", None, "project", None)
+            .unwrap();
+        let side = s
+            .create_thread_as("signup-form", "claude", Some(lead), "member", None)
+            .unwrap();
+        (lead, side)
+    };
+    let scope = sequence_core::threadtools::Scope {
+        thread_id: side,
+        pilot: "claude".into(),
+        read_only: false,
+        on_its_own: false,
+    };
+    let open = |store: &Arc<Mutex<sequence_core::Store>>,
+                scope: sequence_core::threadtools::Scope| {
+        let store = store.clone();
+        async move {
+            let (a, b) = tokio::io::duplex(1 << 16);
+            let server = HarnessServer::new(
+                Arc::new(harness(Decision::Allow, Arc::default())),
+                Caller {
+                    run_id: format!("cache-{}", scope.thread_id),
+                    depth: 0,
+                },
+                DEFAULT_MAX_DEPTH,
+            )
+            .with_thread(thread::ThreadServer::new(store, scope));
+            tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+            C.serve(b).await.unwrap()
+        }
+    };
+    let ins = |c: &rmcp::service::RunningService<rmcp::RoleClient, C>| {
+        c.peer_info()
+            .and_then(|i| i.instructions.clone())
+            .unwrap_or_default()
+    };
+
+    let c1 = open(&store, scope.clone()).await;
+    let first_mcp = ins(&c1);
+    let first_codex = {
+        let s = store.lock().unwrap();
+        seq_mcp::environment_text(&s, &scope, Caps::default(), 0, Some(false))
+    };
+    assert!(
+        !first_mcp.contains("- other sessions here:"),
+        "static MCP instructions must omit volatile sibling list: {first_mcp}"
+    );
+    assert!(
+        !first_codex.contains("- other sessions here:"),
+        "static developerInstructions must omit volatile sibling list: {first_codex}"
+    );
+
+    let sibling = store
+        .lock()
+        .unwrap()
+        .create_thread_as("billing", "claude", Some(lead), "member", None)
+        .unwrap();
+    let c2 = open(&store, scope.clone()).await;
+    assert_eq!(
+        first_mcp,
+        ins(&c2),
+        "creating a sibling thread must not change MCP instructions"
+    );
+    let after_create_codex = {
+        let s = store.lock().unwrap();
+        seq_mcp::environment_text(&s, &scope, Caps::default(), 0, Some(false))
+    };
+    assert_eq!(
+        first_codex, after_create_codex,
+        "creating a sibling thread must not change developerInstructions"
+    );
+
+    store
+        .lock()
+        .unwrap()
+        .rename_thread(sibling, "invoicing")
+        .unwrap();
+    let c3 = open(&store, scope.clone()).await;
+    assert_eq!(
+        first_mcp,
+        ins(&c3),
+        "renaming a sibling thread must not change MCP instructions"
+    );
+    let after_rename_codex = {
+        let s = store.lock().unwrap();
+        seq_mcp::environment_text(&s, &scope, Caps::default(), 0, Some(false))
+    };
+    assert_eq!(
+        first_codex, after_rename_codex,
+        "renaming a sibling thread must not change developerInstructions"
+    );
+
+    // On-demand `whereami` still reports live sibling titles.
+    let (ok, v) = call(&c3, "whereami", json!({})).await;
+    assert!(ok, "{v}");
+    let card = v["card"].as_str().unwrap_or_default();
+    assert!(
+        card.contains("invoicing"),
+        "whereami sees renamed sibling: {card}"
+    );
+}
+
 /// The child's identity is known before its CLI starts: the spawner sees the run id of the child's own thread and the
 /// next depth, on the first turn and on a later `thread_message` turn. A spawner that refuses leaves no thread behind.
 #[tokio::test]
