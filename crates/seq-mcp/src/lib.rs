@@ -38,6 +38,7 @@ use async_trait::async_trait;
 use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
 use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::{schemars, tool, tool_handler, tool_router, ErrorData as McpError, ServerHandler};
+use sequence_core::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1707,9 +1708,10 @@ pub struct HarnessServer {
     tool_router: ToolRouter<Self>,
     /// The thread's own tools (the former `sequence` server, ticket 1053), when this run acts in a thread.
     thread: Option<thread::ThreadServer>,
-    /// Whether this run is a teammate's direct message, once the host has said (a run's DM flag never changes): set at
-    /// the first listing, else asked at the first call, so a DM refuses its unlisted tools in code.
-    dm: Arc<tokio::sync::OnceCell<bool>>,
+    /// The restrictions the host's caps have ever carried (`dm`, `read_only`), kept by [`Self::tightened`]:
+    /// caps are asked again at every call and listing so a tightening lands at once, and a reply that drops a
+    /// restriction it once gave — a failed fetch reports none — cannot loosen the run.
+    restricted: Arc<Mutex<Caps>>,
     /// The host's [`Caps`] as first heard (the `initialize` handshake, else the first listing): the instructions name the
     /// tools that run lists, and they are sent before any listing.
     caps: Arc<tokio::sync::OnceCell<Caps>>,
@@ -1774,7 +1776,7 @@ impl HarnessServer {
             max_depth,
             tool_router: Self::tool_router(),
             thread: None,
-            dm: Arc::default(),
+            restricted: Arc::default(),
             caps: Arc::default(),
         }
     }
@@ -1802,20 +1804,28 @@ impl HarnessServer {
         })
     }
 
-    /// Whether the caller's run is a teammate's direct message (read-only): the flag the host gave at the first listing,
-    /// or asked now when the client called before it listed.
-    async fn is_dm(&self) -> bool {
-        *self
-            .dm
-            .get_or_init(|| async { self.harness.caps(&self.caller).await.dm })
-            .await
+    /// `caps` with every restriction the host has already reported kept: `dm` and `read_only` only ever tighten
+    /// a run — a refresh that drops one it once gave (a failed fetch reports none) cannot loosen it — while the
+    /// rest are grants a later reply may take back.
+    fn tightened(&self, mut caps: Caps) -> Caps {
+        let mut kept = self.restricted.lock().unwrap();
+        kept.dm |= caps.dm;
+        kept.read_only |= caps.read_only;
+        caps.dm = kept.dm;
+        caps.read_only = kept.read_only;
+        caps
+    }
+
+    /// Whether the caller's run is a teammate's direct message: the flag the host has said, kept by
+    /// [`Self::tightened`] (`call_tool` refreshes caps before it dispatches).
+    fn is_dm(&self) -> bool {
+        self.restricted.lock().unwrap().dm
     }
 
     /// The tools this run lists ([`lists`]), asking the host for its [`Caps`] at every listing: a tool switched on
     /// ([`ToolSwitches`]) while this run is open is listed the next time its client asks, with no restart.
     pub async fn listed_tools(&self) -> Vec<rmcp::model::Tool> {
-        let caps = self.harness.caps(&self.caller).await;
-        let _ = self.dm.set(caps.dm);
+        let caps = self.tightened(self.harness.caps(&self.caller).await);
         let read_only = self.thread_read_only(&caps);
         let thread = self.thread.iter().flat_map(|t| t.tool_router.list_all());
         self.tool_router
@@ -2375,7 +2385,7 @@ impl HarnessServer {
         &self,
         Parameters(a): Parameters<WorkspaceArgs>,
     ) -> Result<CallToolResult, McpError> {
-        if !self.is_dm().await {
+        if !self.is_dm() {
             return err_text("workspace is only for an AI teammate's direct message".into());
         }
         let action = a.action.trim().to_lowercase();
@@ -2653,9 +2663,8 @@ impl ServerHandler for HarnessServer {
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::InitializeResult, McpError> {
         context.peer.set_peer_info(request.clone());
-        let caps = self.harness.caps(&self.caller).await;
+        let caps = self.tightened(self.harness.caps(&self.caller).await);
         let _ = self.caps.set(caps);
-        let _ = self.dm.set(caps.dm);
         self.negotiate_initialize(&request)
     }
 
@@ -2680,8 +2689,7 @@ impl ServerHandler for HarnessServer {
         // A read only run is refused its writes in code, listed or not (`Caps::read_only`, or the thread scope the
         // run launched with; asked at every call like the other caps): reads, its own output and delegation are all
         // it keeps. The check runs before either router so the merged thread tools cannot bypass it.
-        let caps = self.harness.caps(&self.caller).await;
-        let _ = self.dm.set(caps.dm);
+        let caps = self.tightened(self.harness.caps(&self.caller).await);
         let read_only = self.thread_read_only(&caps);
         if read_only
             && !sequence_core::approval::seq_call_read(
