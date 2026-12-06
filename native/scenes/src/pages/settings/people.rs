@@ -1531,6 +1531,34 @@ mod tests {
         assert_eq!(vcx.update(|_, cx| crate::pages::chat::person_chat(&key, cx)).as_deref(), Some(chat.as_str()), "still the one chat");
     }
 
+    /// Message pressed in the People sheet for the chat already open under it changed no route, so the sheet stayed up
+    /// over the chat and the press seemed to do nothing: the sheet goes and the chat shows.
+    #[gpui::test]
+    fn message_in_the_people_sheet_shows_the_chat_open_under_it(cx: &mut TestAppContext) {
+        let net = MemNetwork::new();
+        boot(cx, "message-sheet", &net);
+        let p = cx.update(|cx| nova_data::accept_peers(cx).unwrap());
+        let root = nova_data::testing::TestDir::new(format!("nova-people-message-sheet-{}", std::process::id()));
+        let mut bo = other(&net, root.path(), "Bo");
+        befriend(&p, &mut bo, cx);
+        let key = bo.m.key().to_hex();
+
+        let (nova, vcx) = cx.add_window_view(|_, _| Nova::new(Route::NewThread, Chrome::Mac));
+        vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1400.)));
+        vcx.run_until_parked();
+        vcx.update(|w, cx| message(&key, "Bo", w, cx));
+        vcx.run_until_parked();
+        assert_eq!(nova.read_with(vcx, |v, _| v.route.clone()), Route::Dm(crate::real::person_key(&key).into()), "the chat with Bo is open");
+        vcx.update(|w, cx| nova.update(cx, |v, cx| v.go_to(Route::SettingsPage("people".into()), w, cx)));
+        vcx.run_until_parked();
+        assert_eq!(vcx.update(|_, cx| overlays::open_id(cx)).as_deref(), Some(crate::pages::modal::ID), "People opens as a sheet");
+        let pill = vcx.debug_bounds("friend-message-0").expect("the friend's Message");
+        vcx.simulate_click(pill.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        assert_eq!(nova.read_with(vcx, |v, _| v.route.clone()), Route::Dm(crate::real::person_key(&key).into()), "the chat with Bo opens");
+        assert_eq!(vcx.update(|_, cx| overlays::open_id(cx)), None, "and the sheet goes, so the chat shows");
+    }
+
     /// Messaging a friend once listed a thread named after them under Threads, beside their
     /// People row. The chat with a friend lives on that row alone: no Threads row, no Shared chats row; a group chat
     /// still lists as a thread.
