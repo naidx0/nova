@@ -268,6 +268,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
     runs-on: macos-15
+    # Eight test processes on the runner's three cores: most tests wait on a child process or a socket, not the CPU.
+    env:
+      NEXTEST_TEST_THREADS: 8
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -399,6 +402,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.native == 'true'
     runs-on: macos-15
+    # As rust-macos: eight test processes on three cores.
+    env:
+      NEXTEST_TEST_THREADS: 8
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
