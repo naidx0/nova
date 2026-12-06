@@ -79,15 +79,39 @@ impl<F: FnMut()> Drop for OnDrop<F> {
     }
 }
 
-/// The last answer's text (T56: an Auto run of turns ends when it says DONE).
-/// The first row a turn's end can change: a thinking row, a split reply's later row, a "From your brain" card (the newest
-/// reply's replaces it) or any row after the person's last line (the turn's own).
+/// The first row a turn's end replaces: a thinking row, a split reply's later row, a "From your brain" card (the newest
+/// reply's replaces it) or any row after the person's last line (the turn's own). Above it only a row whose steps still
+/// went changes (`done` finishes every step in the thread), and that row is measured again ([`EndRows::going`]).
 fn end_from(items: &[Item]) -> usize {
     let turn = items.iter().rposition(|i| matches!(i, Item::Bubble { .. } | Item::Message { who: Who::Person { .. }, .. })).map_or(0, |p| p + 1);
     let first = items.iter().position(|i| matches!(i, Item::Thinking { .. } | Item::Message { brain: Some(_), .. }) || super::real::split_tail(i));
     first.map_or(turn, |k| k.min(turn))
 }
 
+/// What a turn's end reads before it changes anything ([`ThreadView::end_rows`]).
+pub(super) struct EndRows {
+    /// [`end_from`].
+    from: usize,
+    /// Where the reader's top line is once the turn's end has run ([`ThreadView::end_place`]); None on the tail.
+    place: Option<gpui::ListOffset>,
+    /// The rows above `from` whose steps still go: `done` finishes them, so their measured heights are stale.
+    going: Vec<usize>,
+    fix: Option<EndFix>,
+}
+
+/// A reader in a split reply's later row. Their line sits in the merged reply where the reply laid out up to the end of
+/// their row puts it, less the part of their row under the line: both are laid out on the next draw, before the list
+/// ([`ThreadView::end_probe`]). No height the list may not have measured is read.
+pub(crate) struct EndFix {
+    /// Where the list waits until then: the merged reply, at the reader's offset in their row.
+    at: gpui::ListOffset,
+    /// The reply's rows up to the reader's, merged.
+    upto: Item,
+    /// The reader's row, as it was drawn.
+    row: (Item, super::items::ItemUi),
+}
+
+/// The last answer's text (T56: an Auto run of turns ends when it says DONE).
 fn last_reply(items: &[Item]) -> String {
     items
         .iter()
@@ -1516,54 +1540,57 @@ impl ThreadView {
         }
     }
 
-    /// What the list needs to hear a turn's end, read before it: the first row it can change ([`end_from`]) and where
-    /// the reader is ([`Self::end_place`]).
-    pub(super) fn end_rows(&self) -> (usize, Option<gpui::ListOffset>) {
-        (end_from(&self.model.items), self.end_place())
+    /// What the list needs to hear a turn's end, read before it changes anything ([`EndRows`]).
+    pub(super) fn end_rows(&self) -> EndRows {
+        let items = &self.model.items;
+        let from = end_from(items);
+        let (place, fix) = self.end_place();
+        EndRows { from, place, going: (0..from).filter(|&i| super::items::working(&items[i])).collect(), fix }
     }
 
     /// Where the reader's top line is once the turn's end drops its thinking rows and folds a split reply's later rows
-    /// into its first: the same line of the same row, its index moved up past the rows that go. None on the tail.
-    fn end_place(&self) -> Option<gpui::ListOffset> {
+    /// into its first: the same line of the same row, its index moved up past the rows that go. A reader in a later
+    /// row is left at their offset in the merged reply until the next draw measures their line ([`EndFix`]).
+    fn end_place(&self) -> (Option<gpui::ListOffset>, Option<EndFix>) {
         if self.follows_tail() {
-            return None;
+            return (None, None);
         }
         let items = &self.model.items;
         let top = self.list.logical_scroll_top();
         let gone = |i: &Item| matches!(i, Item::Thinking { .. }) || super::real::split_tail(i);
-        let (mut ix, mut offset) = (top.item_ix.min(items.len()), top.offset_in_item);
+        let (mut ix, mut offset, mut fix) = (top.item_ix.min(items.len()), top.offset_in_item, None);
         match items.get(ix) {
             Some(Item::Thinking { .. }) => offset = gpui::px(0.),
             Some(i) if super::real::split_tail(i) => {
                 if let Some(head) = items[..ix].iter().rposition(|i| matches!(i, Item::Message { .. }) && !gone(i)) {
-                    offset += self.rows_height(head, ix);
+                    let mut upto: Vec<Item> = items[head..=ix].iter().filter(|i| matches!(i, Item::Message { .. })).cloned().collect();
+                    super::real::merge_tails(&mut upto);
+                    let ui = self.item_ui_with(ix, self.docked_question(), super::items::one_voice(items));
+                    fix = upto.pop().map(|upto| (upto, (items[ix].clone(), ui)));
                     ix = head;
                 }
             }
             _ => {}
         }
-        Some(gpui::ListOffset { item_ix: ix - items[..ix].iter().filter(|i| gone(i)).count(), offset_in_item: offset })
-    }
-
-    /// The measured height of rows `a..b`, read off the list's scroll positions (it has no other reader for rows above
-    /// the top one).
-    fn rows_height(&self, a: usize, b: usize) -> gpui::Pixels {
-        let keep = self.list.logical_scroll_top();
-        let y = |ix| {
-            self.list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: gpui::px(0.) });
-            -self.list.scroll_px_offset_for_scrollbar().y
-        };
-        let h = y(b) - y(a);
-        self.list.scroll_to(keep);
-        h
+        let at = gpui::ListOffset { item_ix: ix - items[..ix].iter().filter(|i| gone(i)).count(), offset_in_item: offset };
+        (Some(at), fix.map(|(upto, row)| EndFix { at, upto, row }))
     }
 
     /// The list hears a turn's end once: the rows from `from` on are replaced and the row before is measured again (its
-    /// look can hang on the one after it). The rows above keep their measured heights, and the reader keeps `place`
-    /// ([`Self::end_place`]), where a reset would forget every height and the replaced rows would take a reader in them
-    /// to the range's top. A reader on the tail stays on it. `fresh` is the thread read again (the setup thread).
-    pub(super) fn relist(&mut self, (from, place): (usize, Option<gpui::ListOffset>), fresh: Option<Vec<Item>>) {
-        let from = fresh.map_or(from, |items| from.min(self.swap_items(items)));
+    /// look can hang on the one after it), as are the rows `done` finished. The rows above keep their measured heights,
+    /// and the reader keeps their place ([`Self::end_place`]), where a reset would forget every height and the replaced
+    /// rows would take a reader in them to the range's top. A reader on the tail stays on it. `fresh` is the thread read
+    /// again (the setup thread): its rows from the first that changed are not the ones a reader there was in, so that
+    /// reader goes to the end.
+    pub(super) fn relist(&mut self, rows: EndRows, fresh: Option<Vec<Item>>) {
+        let EndRows { mut from, mut place, going, mut fix } = rows;
+        if let Some(items) = fresh {
+            let same = self.swap_items(items);
+            from = from.min(same);
+            if place.is_some_and(|p| p.item_ix >= same) {
+                (place, fix) = (None, None);
+            }
+        }
         let (now, old) = (self.model.items.len(), self.list.item_count());
         let from = from.min(now).min(old);
         if from < old || now > old {
@@ -1572,10 +1599,43 @@ impl ThreadView {
                 self.list.remeasure_items(from - 1..from);
             }
         }
+        for ix in going.into_iter().filter(|&ix| ix < from) {
+            self.list.remeasure_items(ix..ix + 1);
+        }
         match place {
             Some(p) => self.list.scroll_to(p),
             None => self.list.scroll_to_end(),
         }
+        self.end_fix = fix;
+    }
+
+    /// The draw after a turn's end that left a reader in a split reply's later row ([`EndFix`]): laid out ahead of the
+    /// list, it measures where their line sits in the merged reply and puts the list there before the list is drawn.
+    /// Nothing moves when the list has moved since.
+    pub(super) fn end_probe(&self, cx: &mut Context<Self>) -> Option<impl gpui::IntoElement> {
+        use gpui::Styled;
+        let fix = self.end_fix.as_ref()?;
+        let ui = self.item_ui_with(fix.at.item_ix, self.docked_question(), super::items::one_voice(&self.model.items));
+        let (at, upto, (row, row_ui)) = (fix.at, fix.upto.clone(), fix.row.clone());
+        let (view, list) = (cx.entity(), self.list.clone());
+        let probe = gpui::canvas(
+            move |_, window, cx| {
+                view.update(cx, |v, _| v.end_fix = None);
+                let w = list.viewport_bounds().size.width;
+                if list.logical_scroll_top() != at || w <= gpui::px(0.) {
+                    return;
+                }
+                // As the list lays out its rows: its width, as tall as they are.
+                let space = gpui::size(gpui::AvailableSpace::Definite(w), gpui::AvailableSpace::MinContent);
+                let tall = |n: u64, item: &Item, ui: &super::items::ItemUi, window: &mut Window, cx: &mut App| {
+                    window.with_id(gpui::ElementId::NamedInteger("turn-end-probe".into(), n), |window| super::items::render(item, ui, &view, window, cx).layout_as_root(space, window, cx).height)
+                };
+                let y = tall(0, &upto, &ui, window, cx) - tall(1, &row, &row_ui, window, cx) + at.offset_in_item;
+                list.scroll_to(gpui::ListOffset { item_ix: at.item_ix, offset_in_item: y.max(gpui::px(0.)) });
+            },
+            |_, _, _, _| {},
+        );
+        Some(probe.absolute().w(gpui::px(0.)).h(gpui::px(0.)))
     }
 
     /// The turn ended: the thinking row goes, running steps stop, and the next queued message is sent.
@@ -4947,7 +5007,7 @@ mod tests {
         assert_eq!(coding.read_with(vcx, |v, _| v.context), said, "a coding thread keeps it");
     }
 
-    /// A 120-row thread of short posts in a window of its own, drawn twice.
+    /// A 120-row thread of short posts in a window of its own, drawn twice, with motion reduced.
     fn posts(cx: &mut TestAppContext) -> (gpui::Entity<ThreadView>, &mut VisualTestContext) {
         init(cx);
         let (view, vcx) = cx.add_window_view(|_, cx| {
@@ -4955,6 +5015,8 @@ mod tests {
             v.set_items((0..120).map(|i| Item::message(if i % 2 == 0 { Who::priya() } else { Who::me() }, "11:42", data::spans(&format!("Message {i}")))).collect());
             v
         });
+        // Rows land at once: an arrival's rise would move what a test reads.
+        vcx.update(|_, cx| cx.set_reduce_motion(true));
         draw(vcx);
         draw(vcx);
         (view, vcx)

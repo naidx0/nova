@@ -369,6 +369,8 @@ pub struct ThreadView {
     pub pending: Vec<super::add::Candidate>,
     /// A new thread's first message and the title it was made with: named by a model once its first reply ends.
     pub name_after: Option<(i64, String, String)>,
+    /// A turn's end left a reader in a split reply's later row: the next draw measures their line (`end_probe`).
+    pub(super) end_fix: Option<super::turn::EndFix>,
     /// What a new thread becomes on its first message, picked over the composer (BRAND 10).
     pub new_kind: super::add::NewKind,
     /// New > Chat channel's name field: a channel is named before it is made.
@@ -972,6 +974,7 @@ impl ThreadView {
             rows: Rows::default(),
             pending: Vec::new(),
             name_after: None,
+            end_fix: None,
             new_kind: Default::default(),
             new_channel: None,
             new_folder: None,
@@ -4090,6 +4093,7 @@ impl Render for ThreadView {
                     })
                     .child(self.switch_area.probe())
                     .child(self.wheel(cx))
+                    .children(self.end_probe(cx))
                     .child(list_el)
                     // A coding thread's queued messages: ghosts under the live work (T3 Code).
                     .children(super::ghost::ghosts(self, cx.entity(), window, cx)),
