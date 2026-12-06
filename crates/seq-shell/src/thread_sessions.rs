@@ -60,7 +60,7 @@ impl Api {
                     parent: lead,
                     agent: agent.to_string(),
                     run,
-                    prompt,
+                    prompt: prompt.clone(),
                     title: None,
                     depth: 1,
                     judge: crate::live::Judge::Mode(mode),
