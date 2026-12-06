@@ -51,6 +51,11 @@ impl Clock {
         nova_kit::motion::set_virtual_now(Some(self.t0 + Duration::from_millis(self.ms)));
         cx.executor().advance_clock(Duration::from_millis(ms));
         cx.run_until_parked();
+        // A theme crossfade steps on the display's frames (it stepped on a timer this clock moved): deliver the frame
+        // while one runs, so it lands within the jump as it did.
+        if cx.update(|_, cx| nova_kit::theme::fading(cx)) {
+            cx.update(|w, cx| w.simulate_next_frame(cx));
+        }
         cx.update(|w, cx| w.draw(cx).clear(cx));
     }
 }

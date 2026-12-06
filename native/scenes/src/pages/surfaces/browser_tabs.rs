@@ -366,6 +366,8 @@ thread_local! {
     /// A scene's tabs (how many) and whether their list opens once the chevron is drawn.
     static STAGED: RefCell<Option<(usize, bool)>> = const { RefCell::new(None) };
     static STAGED_OPEN: Cell<bool> = const { Cell::new(false) };
+    /// The wait for the anchor's first layout before the staged menu opens: a few frames, not forever.
+    static WAIT: nova_kit::motion::LayoutWait = const { nova_kit::motion::LayoutWait::new() };
 }
 
 /// A scene's pages: the thread's own server first, Lead's tab second.
@@ -743,10 +745,17 @@ fn strip(st: &Entity<PaneState>, window: &mut Window, cx: &mut App) -> Div {
         match slot.rect(cx) {
             Some(anchor) => {
                 STAGED_OPEN.with(|o| o.set(false));
+                WAIT.with(|w| w.reset());
                 let st = st.clone();
                 window.defer(cx, move |w, cx| menu(&st, anchor, w, cx));
             }
-            None => window.request_animation_frame(),
+            // An anchor never laid out (hidden, 0 high) gives up the staged menu after a few frames.
+            None => {
+                if !WAIT.with(|w| w.retry(window)) {
+                    STAGED_OPEN.with(|o| o.set(false));
+                    WAIT.with(|w| w.reset());
+                }
+            }
         }
     }
     let more_button = cut.then(|| {

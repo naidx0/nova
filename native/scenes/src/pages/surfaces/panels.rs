@@ -164,6 +164,8 @@ thread_local! {
     static SLOT: nova_kit::overlays::AnchorSlot = nova_kit::overlays::AnchorSlot::new();
     /// A scene asks the + menu open: it opens once the + has been drawn.
     static STAGED_OPEN: Cell<bool> = const { Cell::new(false) };
+    /// The wait for the anchor's first layout before the staged menu opens: a few frames, not forever.
+    static WAIT: nova_kit::motion::LayoutWait = const { nova_kit::motion::LayoutWait::new() };
 }
 
 /// A scene: the + menu opens once its button is drawn.
@@ -207,10 +209,17 @@ pub fn plus(st: &Entity<PaneState>, align: nova_kit::overlays::Align, window: &m
         match slot.rect(cx) {
             Some(anchor) => {
                 STAGED_OPEN.with(|o| o.set(false));
+                WAIT.with(|w| w.reset());
                 let st = st.clone();
                 window.defer(cx, move |w, cx| menu(&st, anchor, align, w, cx));
             }
-            None => window.request_animation_frame(),
+            // An anchor never laid out (hidden, 0 high) gives up the staged menu after a few frames.
+            None => {
+                if !WAIT.with(|w| w.retry(window)) {
+                    STAGED_OPEN.with(|o| o.set(false));
+                    WAIT.with(|w| w.reset());
+                }
+            }
         }
     }
     let st = st.clone();

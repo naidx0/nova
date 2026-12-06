@@ -319,6 +319,8 @@ thread_local! {
     static PEEK: RefCell<Option<SharedString>> = const { RefCell::new(None) };
     /// A scene asks the line's card open: it opens once the line has been drawn.
     static OPEN: Cell<bool> = const { Cell::new(false) };
+    /// The wait for the line's first layout before its card opens: a few frames, not forever.
+    static LINE_WAIT: nova_kit::motion::LayoutWait = const { nova_kit::motion::LayoutWait::new() };
     /// Where the line was drawn, for its card to hang from.
     static LINE_SLOT: nova_kit::overlays::AnchorSlot = nova_kit::overlays::AnchorSlot::new();
     static FOLDED: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
@@ -1676,10 +1678,17 @@ pub fn line(v: &ThreadView, view: &Entity<ThreadView>, gutter: f32, window: &mut
         match slot.rect(cx) {
             Some(anchor) => {
                 OPEN.with(|o| o.set(false));
+                LINE_WAIT.with(|w| w.reset());
                 let (host, at) = (view.clone(), slot.clone());
                 window.defer(cx, move |w, cx| open_pop(&host, anchor, at, w, cx));
             }
-            None => window.request_animation_frame(),
+            // A line never laid out (hidden, 0 high) gives up its card after a few frames.
+            None => {
+                if !LINE_WAIT.with(|w| w.retry(window)) {
+                    OPEN.with(|o| o.set(false));
+                    LINE_WAIT.with(|w| w.reset());
+                }
+            }
         }
     }
     let n = running(&r);
