@@ -1,7 +1,10 @@
-# Each product file's count of window refreshes (`.refresh()`, `.refresh_windows()`) outside tests in native/kit,
-# native/scenes and native/shell (crates/seq-guards/tests/guards.rs, window_refreshes_never_rise_in_the_app). A refresh
-# drops every cached view in the window; notify the entity that changed instead. A count may only fall: lower the
+# Each product file's count of window refreshes (`.refresh()`, `.refresh_windows()`) outside tests in native/app,
+# native/kit, native/scenes and native/shell (crates/seq-guards/tests/guards.rs, window_refreshes_never_rise_in_the_app).
+# A refresh drops every cached view in the window; notify the entity that changed instead. A count may only fall: lower the
 # file's line, or delete it at 0, in the same change; the guard fails until it is lowered.
+4 native/app/src/main.rs
+7 native/app/src/script.rs
+4 native/app/src/shot.rs
 1 native/kit/src/controls/search.rs
 6 native/kit/src/controls/slider.rs
 2 native/kit/src/markdown.rs

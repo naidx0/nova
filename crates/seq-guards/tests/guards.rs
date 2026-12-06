@@ -1368,7 +1368,12 @@ fn a_module_declared_with_any_visibility_is_read() {
 /// The app's own code (not `native/vendor`, not its tests): a window refresh here drops every cached view in the
 /// window (GPUI's `Window::refresh` sets `refreshing`, which no cached view survives), so the open chat and the page
 /// column build again for a change that only one control or one page made.
-const REFRESH_ROOTS: [&str; 3] = ["native/kit/src/", "native/scenes/src/", "native/shell/src/"];
+const REFRESH_ROOTS: [&str; 4] = [
+    "native/app/src/",
+    "native/kit/src/",
+    "native/scenes/src/",
+    "native/shell/src/",
+];
 const REFRESH_BASELINE: &str = "crates/seq-guards/tests/refresh_baseline.txt";
 /// `window.refresh()` (any receiver) and `cx.refresh_windows()`.
 const REFRESH_CALLS: [&[u8]; 2] = [b".refresh()", b".refresh_windows()"];

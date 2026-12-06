@@ -129,4 +129,6 @@ fn a_key_press_on_a_toggle_or_a_button_never_builds_the_open_chat(cx: &mut TestA
     println!("REDRAW toggle_mouse_click={mouse} toggle_space={toggled} button_space={pressed}");
     assert_eq!(toggled, 0, "Space on a focused toggle built the 2000-message chat {toggled} times");
     assert_eq!(pressed, 0, "Space on a focused button built the 2000-message chat {pressed} times");
+    // GPUI's own :active refresh on mouse down and up is all a click may cost; a control of ours adds none.
+    assert!(mouse <= 2, "a click on a toggle built the 2000-message chat {mouse} times");
 }
