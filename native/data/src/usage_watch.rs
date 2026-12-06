@@ -599,6 +599,47 @@ mod tests {
         ag_t.join().unwrap();
     }
 
+    /// Advances `clock` a minute at a time (at most an hour) until `rx` hears something; whether it did.
+    fn heard_within_an_hour(clock: &FakeClock, rx: &mpsc::Receiver<()>) -> bool {
+        (0..60).any(|_| {
+            clock.advance(Duration::from_secs(60));
+            rx.recv_timeout(Duration::from_millis(20)).is_ok()
+        })
+    }
+
+    /// Review of #292: when the folder watcher cannot start (or stops working) nothing refreshed and nothing said so.
+    /// A slow poll takes over then, and only then: an account seqd (or the app's own adoption) adds is still heard.
+    #[test]
+    fn account_changes_are_heard_when_the_folder_watcher_fails_or_dies() {
+        let dir = crate::testing::TestDir::new("usage-watch-fallback").into_inner();
+        let (data, home) = (dir.join("data"), dir.join("home"));
+        std::fs::create_dir_all(&data).unwrap();
+        let accounts = seq_accounts::Accounts::open(data.clone(), home.clone()).unwrap();
+        let clock = FakeClock::new();
+
+        let (tx, rx) = mpsc::channel();
+        let _failed = watch_accounts_or_poll(&data, clock.clone(), Arc::new(move || tx.send(()).unwrap()), |_, _, _| None);
+        accounts.add("claude", "Default", None, true).unwrap();
+        assert!(heard_within_an_hour(&clock, &rx), "a watcher that never started: the change is still heard");
+
+        let (tx, rx) = mpsc::channel();
+        let dead: Arc<sequence_core::sync::Mutex<Option<Change>>> = Default::default();
+        let keep = dead.clone();
+        let silent = move |d: &Path, _: Change, on_dead: Change| {
+            *keep.lock().unwrap() = Some(on_dead);
+            watch_accounts(d, Arc::new(|| {}), Arc::new(|| {}))
+        };
+        let _dying = watch_accounts_or_poll(&data, clock.clone(), Arc::new(move || tx.send(()).unwrap()), silent);
+        accounts.add("codex", "Default", None, true).unwrap();
+        assert!(!heard_within_an_hour(&clock, &rx), "a working watcher: no poll runs beside it");
+        let on_dead = dead.lock().unwrap().clone().expect("the watcher was given its on_dead");
+        on_dead();
+        on_dead();
+        assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok(), "the change missed while it died is read once");
+        accounts.add("gemini", "Default", None, true).unwrap();
+        assert!(heard_within_an_hour(&clock, &rx), "a watcher that died: later changes are heard");
+    }
+
     /// Review of #292: the watched folders were fixed at launch, so an Antigravity folder made later (the CLI's first
     /// run) was never read. Its nearest existing parent is watched, and the folder is read once it appears.
     #[test]
