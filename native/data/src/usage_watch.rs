@@ -468,6 +468,107 @@ pub fn supervise<C: Clock>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+    /// A clock that moves only when the test says so; a wait checks its channel every real millisecond.
+    struct FakeClock {
+        base: Instant,
+        ms: AtomicU64,
+    }
+
+    impl FakeClock {
+        fn new() -> Arc<Self> {
+            Arc::new(FakeClock { base: Instant::now(), ms: AtomicU64::new(0) })
+        }
+        fn advance(&self, by: Duration) {
+            self.ms.fetch_add(by.as_millis() as u64, Ordering::SeqCst);
+        }
+    }
+
+    impl Clock for FakeClock {
+        fn now(&self) -> Instant {
+            self.base + Duration::from_millis(self.ms.load(Ordering::SeqCst))
+        }
+        fn recv<T>(&self, rx: &mpsc::Receiver<T>, limit: Option<Duration>) -> Result<T, mpsc::RecvTimeoutError> {
+            let until = limit.map(|d| self.now() + d);
+            loop {
+                match rx.try_recv() {
+                    Ok(v) => return Ok(v),
+                    Err(mpsc::TryRecvError::Disconnected) => return Err(mpsc::RecvTimeoutError::Disconnected),
+                    Err(mpsc::TryRecvError::Empty) => {}
+                }
+                if until.is_some_and(|u| self.now() >= u) {
+                    return Err(mpsc::RecvTimeoutError::Timeout);
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+
+    /// Waits (real time, at most 5 s) until `n` reaches `at_least`.
+    fn wait_for(n: &AtomicUsize, at_least: usize) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while n.load(Ordering::SeqCst) < at_least && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// The done-criterion of the idle work: with nothing changing, ten minutes on the clock open accounts.db once per
+    /// watcher (at start) and never again. A periodic re-read on the clock (the old 10 s `ROOTS_EVERY`) fails this.
+    #[test]
+    fn ten_idle_minutes_open_accounts_db_only_at_start() {
+        let dir = crate::testing::TestDir::new("usage-watch-ten-min").into_inner();
+        let (data, home) = (dir.join("data"), dir.join("home"));
+        std::fs::create_dir_all(&data).unwrap();
+        seq_accounts::Accounts::open(data.clone(), home.clone()).unwrap();
+        assert!(data.join("accounts.db").exists(), "every usage_set call below opens it");
+        let clock = FakeClock::new();
+        let (tx, rx) = mpsc::channel();
+        let (ag_tx, ag_rx) = mpsc::channel();
+        let (fs_tx, fs_ag_tx) = (tx.clone(), ag_tx.clone());
+        let on_change: Change = Arc::new(move || {
+            let _ = fs_tx.send(Signal::Refresh);
+            let _ = fs_ag_tx.send(AgSignal::AccountsChanged);
+        });
+        let _watch = watch_accounts_or_poll(&data, clock.clone(), on_change, watch_accounts);
+
+        let (opens, ag_opens) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (o, d, h, c) = (opens.clone(), data.clone(), home.clone(), clock.clone());
+        let t = std::thread::spawn(move || {
+            let roots_now = || {
+                o.fetch_add(1, Ordering::SeqCst);
+                roots(&d, &h)
+            };
+            supervise(&d.join("usage.db"), roots_now, rx, c.as_ref(), Arc::new(|_| {}));
+        });
+        let (o, d, h, c, store_tx) = (ag_opens.clone(), data.clone(), home.clone(), clock.clone(), ag_tx.clone());
+        let ag_t = std::thread::spawn(move || {
+            let accounts_now = || {
+                o.fetch_add(1, Ordering::SeqCst);
+                usage_set(&d, &h).into_iter().filter(|a| a.provider == "antigravity").map(|a| a.id).collect()
+            };
+            supervise_antigravity(&d, &[], accounts_now, |_| 0, store_tx, ag_rx, c.as_ref(), |_| {});
+        });
+        wait_for(&opens, 1);
+        wait_for(&ag_opens, 1);
+
+        for _ in 0..60 {
+            clock.advance(Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(opens.load(Ordering::SeqCst), 1, "usage-watch reopened accounts.db with nothing changed");
+        assert_eq!(ag_opens.load(Ordering::SeqCst), 1, "usage-antigravity reopened accounts.db with nothing changed");
+
+        // The control: a real change is still heard, so the counters above can move.
+        seq_accounts::Accounts::open(data.clone(), home.clone()).unwrap().add("claude", "Default", None, true).unwrap();
+        wait_for(&opens, 2);
+        assert!(opens.load(Ordering::SeqCst) >= 2, "an account change reopens accounts.db");
+
+        tx.send(Signal::Stop).unwrap();
+        ag_tx.send(AgSignal::Stop).unwrap();
+        t.join().unwrap();
+        ag_t.join().unwrap();
+    }
 
     /// A Claude Code transcript line with usage, as the CLI writes it under `projects/<slug>/<session>.jsonl`.
     fn claude_line(id: &str, ts: &str) -> String {
