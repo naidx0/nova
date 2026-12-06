@@ -36,7 +36,7 @@ impl Render for Host {
             .size_full()
             .flex()
             .child(
-                div().flex_none().w(px(200.)).flex().flex_col().gap(px(16.))
+                div().flex_none().w(px(200.)).flex().flex_col().items_start().gap(px(16.))
                     .child(div().debug_selector(|| "the-toggle".into()).child(Toggle::new("the-toggle", false).on_change(move |_, _, _| flips.set(flips.get() + 1))))
                     .child(div().debug_selector(|| "the-button".into()).child(Button::secondary("the-button", "Press").on_click(move |_, _, _| clicks.set(clicks.get() + 1)))),
             )
