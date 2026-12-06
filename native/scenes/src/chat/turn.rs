@@ -5166,11 +5166,10 @@ mod tests {
         assert!((after - before).abs() <= 1.0, "the line read stays put: {before} to {after}");
     }
 
-    /// On the setup thread the store's read folds the turn's steps into its reply, so the rows from the first changed
-    /// one on are not the rows the reader was in. A reader there goes to the thread's end (the next step's card), never
-    /// to the live row's index in the new rows.
-    #[gpui::test]
-    fn a_setup_turn_end_read_again_takes_a_reader_in_the_turn_to_the_end(cx: &mut TestAppContext) {
+    /// The setup thread mid-turn (rows 120 to 122: the thinking row, a step and a long reply) with the reader `at` row
+    /// 121 or 122, `offset` px in. The turn ends and the store's read folds the step into the reply, with the next step's
+    /// card and a line under it: where the list puts the reader, and the rows' count.
+    fn setup_read_again(at: usize, offset: f32, cx: &mut TestAppContext) -> (gpui::ListOffset, usize) {
         let (view, vcx) = posts(cx);
         let reply = || Item::message(Who::Pilot(Mark::Lead), "11:44", data::spans(&(0..40).map(|p| format!("Paragraph {p} of the reply.\n\n")).collect::<String>()));
         vcx.update(|_, cx| {
@@ -5181,17 +5180,15 @@ mod tests {
             })
         });
         draw(vcx);
-        // Rows 120 to 122: the thinking row, a step and the reply. The reader is 300 px into the reply.
-        let at = gpui::ListOffset { item_ix: 122, offset_in_item: gpui::px(300.) };
+        let at = gpui::ListOffset { item_ix: at, offset_in_item: gpui::px(offset) };
         vcx.update(|_, cx| view.update(cx, |v, _| v.list.scroll_to(at)));
         draw(vcx);
-        assert_eq!(vcx.update(|_, cx| view.read(cx).list.logical_scroll_top()), at, "control: the reader is in the reply");
+        assert_eq!(vcx.update(|_, cx| view.read(cx).list.logical_scroll_top()), at, "control: the reader is placed");
         let top = vcx.update(|_, cx| {
             view.update(cx, |v, cx| {
                 let rows = v.end_rows();
                 assert!(v.turn_move(TurnGo::End(TurnRest::Done), cx).is_ok());
                 super::super::real::merge_tails(&mut v.model.items);
-                // The store's read: the step folded into the reply, then the next step's card and a line under it.
                 let mut fresh = v.model.items[..120].to_vec();
                 fresh.push(reply());
                 fresh.push(Item::message(Who::Pilot(Mark::Lead), "11:45", data::spans("Next, pick a folder to work in.")));
@@ -5200,9 +5197,25 @@ mod tests {
                 (v.list.logical_scroll_top(), v.model.items.len())
             })
         });
-        assert_eq!(top.0, gpui::ListOffset { item_ix: top.1, offset_in_item: gpui::px(0.) }, "the reader goes to the end, not to row 121 of the new rows");
         draw(vcx);
-        assert!(vcx.update(|_, cx| view.read(cx).follows_tail()), "the end is drawn");
+        top
+    }
+
+    /// Contract change (review of PR 290, the real-app run): a reader in the turn's reply was taken to the end when the
+    /// store's read changed the rows from theirs on. The reply is found again among the new rows (row 120, the step
+    /// folded into it), and the reader stays on it at their offset, not on row 121 (the next step's card).
+    #[gpui::test]
+    fn a_setup_turn_end_read_again_keeps_a_reader_on_their_reply_in_the_new_rows(cx: &mut TestAppContext) {
+        let (top, _) = setup_read_again(122, 300., cx);
+        assert_eq!(top, gpui::ListOffset { item_ix: 120, offset_in_item: gpui::px(300.) }, "the reader stays on their reply");
+    }
+
+    /// A reader on a row the store's read no longer has (the step it folded into the reply) goes to the thread's end,
+    /// never to that row's index in the new rows.
+    #[gpui::test]
+    fn a_setup_turn_end_read_again_takes_a_reader_on_a_folded_row_to_the_end(cx: &mut TestAppContext) {
+        let (top, len) = setup_read_again(121, 0., cx);
+        assert_eq!(top, gpui::ListOffset { item_ix: len, offset_in_item: gpui::px(0.) }, "the reader goes to the end");
     }
 
     /// The turn's end finishes every running step in the thread (`done`), so a coding thread's run from an earlier turn
