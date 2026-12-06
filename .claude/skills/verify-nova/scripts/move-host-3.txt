@@ -10,6 +10,7 @@ typefile $SHARE/friendcode
 click people-join-sheet-ok
 wait people-preview-ok
 click people-preview-ok
+open page:people
 wait inv-0-yes
 click inv-0-yes
 wait peer-composer
@@ -24,18 +25,24 @@ wait peer-composer
 waitfile $SHARE/code
 waitfile $SHARE/linked
 waitfile $SHARE/hostset
+wait 40000
+shot 02-after-move-light
+# Its friend's Message no longer finds the chat (the owner's key changed with the move): it is under Shared chats.
+open page:people
+wait peer-chat-0
+click peer-chat-0
 wait peer-moved
 wait 1000
-shot 02-moved-light
+shot 03-moved-light
 theme dark
 wait 500
-shot 03-moved-dark
+shot 04-moved-dark
 theme light
 click peer-chat-box
 type Sure, sending notes in a minute.
 send
 wait 5000
-shot 04-goes-on-light
+shot 05-goes-on-light
 open settings:people
 wait people-advanced-chevron:right
 note people-advanced-chevron $SHARE/seen

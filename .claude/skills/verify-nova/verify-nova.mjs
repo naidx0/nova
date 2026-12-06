@@ -577,7 +577,9 @@ async function pair(scripts, o) {
       const script = path.join(ev, `script-${i + 1}.txt`);
       fs.writeFileSync(script, fillPair(fs.readFileSync(scripts[i], "utf8"), relay.url, share));
       // The update check reads its feed from the fake GitHub too, so it stays on this machine.
-      const env = [...o.env, `COMPUTERNAME=${device}`, `SEQUENCE_GITHUB_API=${gh.url}`, `SEQUENCE_UPDATE_FEED=${gh.url}/repos/example/app/releases`, `SEQUENCE_TEST_RELAY_CA=${ca}`, ...cage, "NO_PROXY=127.0.0.1,localhost,::1", "no_proxy=127.0.0.1,localhost,::1"];
+      // The person's name is the system user's (`Api::user_name`): the owner's two computers are one made-up person,
+      // a third is someone else, so no shot shows the real one.
+      const env = [...o.env, `COMPUTERNAME=${device}`, `USERNAME=${i < 2 ? "Ana Ruiz" : "Sam Ortiz"}`, `USER=${i < 2 ? "Ana Ruiz" : "Sam Ortiz"}`, `SEQUENCE_GITHUB_API=${gh.url}`, `SEQUENCE_UPDATE_FEED=${gh.url}/repos/example/app/releases`, `SEQUENCE_TEST_RELAY_CA=${ca}`, ...cage, "NO_PROXY=127.0.0.1,localhost,::1", "no_proxy=127.0.0.1,localhost,::1"];
       const { run, ok: up } = await launch(script, { ...o, run: `${name}-${i + 1}`, env });
       run.device = device;
       writeRun(run);

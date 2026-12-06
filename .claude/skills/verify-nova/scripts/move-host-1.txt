@@ -7,9 +7,12 @@ open settings:people
 wait people-join
 click people-join
 wait people-create-code
+# A code needs the relay reached first, a few seconds after the node starts.
+wait 15000
 click people-create-code
 note people-code-value $SHARE/friendcode
 key escape
+open page:people
 wait join-0-yes
 click join-0-yes
 wait friend-message-0
@@ -37,18 +40,35 @@ click devices-view-seg0
 wait map-node-1
 click map-node-1
 wait dev-detail-host
+scroll devices-add -600
+wait 1000
 click dev-detail-host
-note device-1-dot $SHARE/hostset
+wait 2000
+shot 02-host-there-light
+open page:people
+wait people-advanced-chevron:right
+note people-advanced-chevron $SHARE/hostset
+open settings:devices
+wait devices-add
 # The pump looks for a move every 10 s; the save ships in parts after it.
 wait 25000
-shot 02-devices-after-light
+shot 03-devices-after-light
 theme dark
 wait 500
-shot 03-devices-after-dark
+shot 04-devices-after-dark
 theme light
-open settings:people
-wait people-join
+open page:people
+wait peer-chat-0
 wait 1000
-shot 04-people-after-light
+shot 05-people-after-light
+# The chat left this computer: no longer a chat with one friend here, it is listed under Shared chats.
+click peer-chat-0
+wait peer-moved
+wait 1000
+shot 06-moved-away-light
+theme dark
+wait 500
+shot 07-moved-away-dark
+theme light
 waitfile $SHARE/seen
 quit

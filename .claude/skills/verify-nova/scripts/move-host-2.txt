@@ -16,6 +16,12 @@ wait device-link-0
 click device-link-0
 wait device-1-dot:green
 note device-1-dot $SHARE/linked
+# A chat moves only to a computer whose person acknowledged the shared chats notice: Add friend's first press does.
+open page:people
+wait people-join
+click people-join
+wait people-join-sheet-ok
+key escape
 waitfile $SHARE/hostset
 wait 25000
 shot 01-devices-host-light
