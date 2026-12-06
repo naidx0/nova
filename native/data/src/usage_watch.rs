@@ -39,18 +39,31 @@ impl Clock for RealClock {
 pub type Change = Arc<dyn Fn() + Send + Sync>;
 
 /// The accounts whose usage is read: the usage set (`limits_probe::usage_accounts`: accounts Nova holds
-/// whose provider is on). A CLI home no account covers is never scanned.
-fn usage_set(data: &Path, home: &Path) -> Vec<seq_accounts::Account> {
+/// whose provider is on). A CLI home no account covers is never scanned. `None` on an open or list error —
+/// a transient failure is not an empty set, so the caller keeps what it had and retries on the next change.
+fn usage_set(data: &Path, home: &Path) -> Option<Vec<seq_accounts::Account>> {
     if !data.join("accounts.db").exists() {
-        return Vec::new();
+        return Some(Vec::new());
     }
-    let list = seq_accounts::Accounts::open(data.to_path_buf(), home.to_path_buf()).and_then(|a| a.list()).unwrap_or_default();
-    seq_shell::limits_probe::usage_accounts(data, list)
+    let list = seq_accounts::Accounts::open(data.to_path_buf(), home.to_path_buf()).and_then(|a| a.list()).ok()?;
+    Some(seq_shell::limits_probe::usage_accounts(data, list))
 }
 
-/// The folders whose logs are usage: the usage set's.
-pub fn roots(data: &Path, home: &Path) -> Vec<LogRoot> {
-    seq_shell::limits_probe::log_roots(&usage_set(data, home))
+/// The folders whose logs are usage: the usage set's; `None` when accounts.db cannot be read.
+pub fn roots(data: &Path, home: &Path) -> Option<Vec<LogRoot>> {
+    Some(seq_shell::limits_probe::log_roots(&usage_set(data, home)?))
+}
+
+/// A re-read that fails keeps the last set: an open error is transient, and folding it to empty would stop the
+/// tail (or the store reads) until a change the stopped work cannot see arrives.
+fn or_last<T: Clone>(read: Option<Vec<T>>, last: &mut Vec<T>) -> Vec<T> {
+    match read {
+        Some(v) => {
+            *last = v.clone();
+            v
+        }
+        None => last.clone(),
+    }
 }
 
 /// How long one slice of the first scan reads before the page hears what landed.
@@ -565,11 +578,17 @@ pub fn start(data: PathBuf, home: PathBuf, events: std::sync::Arc<dyn seq_shell:
         let _ = std::thread::Builder::new().name("usage-antigravity".into()).spawn(move || {
             let dirs = seq_usage::antigravity::roots(&ag_home, std::env::var("ANTIGRAVITY_DATA_DIR").ok().as_deref());
             let (acc_data, home_for_ag) = (ag_data.clone(), ag_home.clone());
+            let last_accounts = std::cell::RefCell::new(Vec::new());
             supervise_antigravity(
                 &ag_data,
                 &home_for_ag,
                 &dirs,
-                move || usage_set(&acc_data, &ag_home).into_iter().filter(|a| a.provider == "antigravity").map(|a| a.id).collect(),
+                move || {
+                    let read = usage_set(&acc_data, &ag_home).map(|set| {
+                        set.into_iter().filter(|a| a.provider == "antigravity").map(|a| a.id).collect()
+                    });
+                    or_last(read, &mut last_accounts.borrow_mut())
+                },
                 |account| antigravity_once(&ag_db, account, &dirs),
                 watch_antigravity_dirs,
                 ag_store_tx,
@@ -584,8 +603,9 @@ pub fn start(data: PathBuf, home: PathBuf, events: std::sync::Arc<dyn seq_shell:
         let claim_events = events.clone();
         let ingested = move |n: usize| events.emit("usage://ingested", serde_json::json!({ "count": n }));
         let claimed = std::cell::RefCell::new(Vec::new());
+        let last_roots = std::cell::RefCell::new(Vec::new());
         let roots_now = || {
-            let r = roots(&data, &home);
+            let r = or_last(roots(&data, &home), &mut last_roots.borrow_mut());
             if *claimed.borrow() != keys(&r) {
                 let moved = claim_default_homes(&db, &r, &seq_usage::habits::default_roots(&home));
                 if moved > 0 {
@@ -752,7 +772,7 @@ mod tests {
         let t = std::thread::spawn(move || {
             let roots_now = || {
                 o.fetch_add(1, Ordering::SeqCst);
-                roots(&d, &h)
+                roots(&d, &h).unwrap_or_default()
             };
             supervise(&d.join("usage.db"), roots_now, rx, c.as_ref(), Arc::new(|_| {}));
         });
@@ -760,7 +780,7 @@ mod tests {
         let ag_t = std::thread::spawn(move || {
             let accounts_now = || {
                 o.fetch_add(1, Ordering::SeqCst);
-                usage_set(&d, &h).into_iter().filter(|a| a.provider == "antigravity").map(|a| a.id).collect()
+                usage_set(&d, &h).unwrap_or_default().into_iter().filter(|a| a.provider == "antigravity").map(|a| a.id).collect()
             };
             supervise_antigravity(&d, &h, &[], accounts_now, |_| 0, watch_antigravity_dirs, store_tx, ag_rx, c.as_ref(), |_| {});
         });
@@ -1169,7 +1189,7 @@ mod tests {
 
         // The person added their Claude Code sign-in (its default home): that account's logs are the roots.
         seq_accounts::Accounts::open(data.clone(), home.clone()).unwrap().add("claude", "Work", None, true).unwrap();
-        let roots = roots(&data, &home);
+        let roots = roots(&data, &home).unwrap();
         assert_eq!(roots.iter().map(|r| r.dir.clone()).collect::<Vec<_>>(), [home.join(".claude/projects")]);
 
         let db = data.join("usage.db");
@@ -1221,7 +1241,7 @@ mod tests {
         let (db, d2, h2) = (data.join("usage.db"), data.clone(), home.clone());
         let t = std::thread::spawn(move || {
             let heard = move |n: usize| got_tx.lock().unwrap().send(n).unwrap();
-            supervise(&db, || roots(&d2, &h2), sig_rx, &RealClock, std::sync::Arc::new(heard));
+            supervise(&db, || roots(&d2, &h2).unwrap_or_default(), sig_rx, &RealClock, std::sync::Arc::new(heard));
         });
         assert!(got_rx.recv_timeout(std::time::Duration::from_millis(300)).is_err(), "no account, nothing read");
         seq_accounts::Accounts::open(data.clone(), home.clone()).unwrap().add("claude", "Default", None, true).unwrap();
@@ -1256,7 +1276,7 @@ mod tests {
         seq_usage::Usage::open(&db, jiff::tz::TimeZone::UTC).unwrap().scan(&defaults[0]).unwrap();
 
         let acc = seq_accounts::Accounts::open(data.clone(), home.clone()).unwrap().add("claude", "Default", None, true).unwrap();
-        let roots = roots(&data, &home);
+        let roots = roots(&data, &home).unwrap();
         std::fs::write(project.join("s3.jsonl"), format!("{}\n", line("m-s3", "s3"))).unwrap();
         assert_eq!(claim_default_homes(&db, &roots, &defaults), 2, "the two chats read before");
         assert_eq!(claim_default_homes(&db, &roots, &defaults), 0, "once");
@@ -1305,7 +1325,7 @@ mod tests {
         accounts.remove(&old.id).unwrap();
         let fresh = accounts.add("claude", "Main", None, true).unwrap();
         assert_ne!(fresh.id, old.id, "a new id: the same name would give the old one back and orphan nothing");
-        let active_roots = roots(&data, &home);
+        let active_roots = roots(&data, &home).unwrap();
         // Flip slash direction (and case on Windows) on the default root to test folder normalization.
         let mut alt = home.join(".claude").to_string_lossy().replace('\\', "/");
         if cfg!(windows) {
@@ -1420,7 +1440,7 @@ mod tests {
                 &db,
                 || {
                     opens_w.fetch_add(1, Ordering::SeqCst);
-                    roots(&d2, &h2)
+                    roots(&d2, &h2).unwrap_or_default()
                 },
                 sig_rx,
                 &RealClock,
@@ -1440,7 +1460,7 @@ mod tests {
                 &[],
                 move || {
                     ag_opens_w.fetch_add(1, Ordering::SeqCst);
-                    usage_set(&acc_d, &ag_h).into_iter().filter(|a| a.provider == "antigravity").map(|a| a.id).collect()
+                    usage_set(&acc_d, &ag_h).unwrap_or_default().into_iter().filter(|a| a.provider == "antigravity").map(|a| a.id).collect()
                 },
                 |account| antigravity_once(&ag_db, account, &[]),
                 watch_antigravity_dirs,
@@ -1482,5 +1502,36 @@ mod tests {
         ag_tx.send(AgSignal::Stop).unwrap();
         t.join().unwrap();
         ag_t.join().unwrap();
+    }
+
+    /// An accounts.db that cannot be opened (a folder where the database file was) is not an empty set: `roots`
+    /// says `None` and the caller's last set stands — the tail keeps what it watched — until a read works again.
+    #[test]
+    fn an_accounts_open_error_keeps_the_last_roots() {
+        let dir = crate::testing::TestDir::new("usage-watch-open-error").into_inner();
+        let (data, home) = (dir.join("data"), dir.join("home"));
+        std::fs::create_dir_all(&data).unwrap();
+        seq_accounts::Accounts::open(data.clone(), home.clone()).unwrap().add("claude", "Default", None, true).unwrap();
+
+        let mut last = Vec::new();
+        let read = or_last(roots(&data, &home), &mut last);
+        assert!(!read.is_empty(), "the account's roots were read");
+
+        // The injected open error: accounts.db is a folder now, not a database.
+        for f in ["accounts.db", "accounts.db-wal", "accounts.db-shm"] {
+            let p = data.join(f);
+            if p.is_file() {
+                std::fs::remove_file(&p).unwrap();
+            }
+        }
+        std::fs::create_dir(data.join("accounts.db")).unwrap();
+        assert!(roots(&data, &home).is_none(), "the read fails, not folds to empty");
+        assert_eq!(keys(&or_last(roots(&data, &home), &mut last)), keys(&read), "the last set stands");
+
+        // And a store that reads again replaces it (the rebuilt db knows only the new account).
+        std::fs::remove_dir(data.join("accounts.db")).unwrap();
+        seq_accounts::Accounts::open(data.clone(), home.clone()).unwrap().add("claude", "Work", None, false).unwrap();
+        let again = or_last(roots(&data, &home), &mut last);
+        assert_ne!(keys(&again), keys(&read), "the retry reads the new set");
     }
 }
