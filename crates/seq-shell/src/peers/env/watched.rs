@@ -407,22 +407,52 @@ mod tests {
         );
     }
 
-    /// The clock set back does not hold a watch back: a time to ask, or to stop waiting for its answer, further ahead
-    /// than it can be is due now.
+    /// The clock set back does not hold a watch back, nor cut it short: a time to ask, or to stop waiting for its answer,
+    /// further ahead than it can be waits only as long as it can (from now), and a small step back lets nothing go early.
+    /// (The first version took such a time as due at once: an ask corrected back 2 s was let go with its answer
+    /// milliseconds away.)
     #[test]
     fn a_clock_set_back_leaves_no_watch_waiting_on_a_time_too_far_ahead() {
         let w = step(&asked(0), Event::Answered { at: 100_000 }).0;
         let (w, fx) = step(&w, Event::Probe { at: 50_000 });
-        assert_eq!(fx, [Effect::Ping(7)], "asks though its time is 50 s ahead");
-        let w = step(&w, Event::Heard { at: 50_010 }).0;
+        assert!(
+            fx.is_empty(),
+            "asks only when its wait from now is over: {fx:?}"
+        );
+        assert_eq!(w.wake(50_000), Some(50_000 + KEEP_MS + TICK_MS), "bounded");
+        let (w, fx) = step(
+            &w,
+            Event::Probe {
+                at: 50_000 + KEEP_MS + TICK_MS,
+            },
+        );
+        assert_eq!(fx, [Effect::Ping(7)]);
+        let w = step(&w, Event::Heard { at: 70_010 }).0;
         let k = w.keep.expect("heard, it keeps alive again");
         let (w, fx) = step(&w, Event::Probe { at: k });
         assert_eq!(fx, [Effect::Ping(7)]);
-        let (_, fx) = step(&w, Event::Probe { at: k - 60_000 });
+        let (back, fx) = step(&w, Event::Probe { at: k - 2_000 });
+        assert!(fx.is_empty(), "a step back of 2 s lets nothing go: {fx:?}");
+        assert_eq!(
+            back.ping,
+            Some(k + PING_MS - 2_000),
+            "and waits no longer than it can"
+        );
+        let (w, fx) = step(&w, Event::Probe { at: k - 60_000 });
+        assert!(
+            fx.is_empty(),
+            "a step back of 60 s lets nothing go at once: {fx:?}"
+        );
+        let (_, fx) = step(
+            &w,
+            Event::Probe {
+                at: k - 60_000 + PING_MS,
+            },
+        );
         assert_eq!(
             fx,
             [Effect::Unwatch(7), Effect::Lost],
-            "its answer is not waited for 60 s more"
+            "but its answer is waited for no longer than it can be"
         );
     }
 
