@@ -342,6 +342,20 @@ mod tests {
         assert!(ram_bytes() >= GIB);
     }
 
+    #[test]
+    fn the_ram_read_from_the_os_sizes_the_cap_and_8_gib_stands_in_only_when_it_failed() {
+        // A 16-core, 64 GiB Windows PC sized as 8 GiB ran 4 CLIs and kept 4 warm, not 16 and 16.
+        assert_eq!(ram_or_default(Some(64 * GIB)), 64 * GIB);
+        assert_eq!(cap_for(16, ram_or_default(Some(64 * GIB))), 16);
+        assert_eq!(warm_cap_for(ram_or_default(Some(64 * GIB)), 16), 16);
+        assert_eq!(ram_or_default(None), 8 * GIB);
+        assert_eq!(
+            ram_or_default(Some(0)),
+            8 * GIB,
+            "a zero read is a failed one"
+        );
+    }
+
     #[tokio::test]
     async fn a_top_level_turn_leaves_room_for_the_levels_below() {
         let s = AgentSlots::new(4);
