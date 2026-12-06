@@ -3641,6 +3641,37 @@ async fn static_session_instructions_stay_identical_when_sibling_threads_change(
     );
 }
 
+/// The session-start card stays byte-stable for the provider's prompt cache, so it no longer names
+/// sibling sessions; a delegated helper hears them once, in its task prompt. A plain `seqd brief`
+/// helper has no thread scope whose `thread list` could find them: that lists the helper's own
+/// children, not the lead's.
+#[tokio::test]
+async fn a_delegated_helpers_task_prompt_names_its_sibling_sessions() {
+    let (h, seen, _, run_ids) = spy_harness();
+    let lead = Caller {
+        run_id: "lead-a".into(),
+        depth: 0,
+    };
+    let (_ta, _a) = child_of(&h, &lead, "Check A", &run_ids).await;
+    let n = seen.lock().unwrap().len();
+    let t = h
+        .delegate(&lead, &DelegateArgs::new("codex", "Check B"))
+        .await
+        .unwrap();
+    let done = h.await_task(&lead, &t, 20_000).await.unwrap();
+    assert_eq!(done.status, TaskStatus::Done, "{done:?}");
+    let prompt = seen.lock().unwrap()[n].clone();
+    let (sibling, task) = (prompt.find("Check A"), prompt.find("Check B"));
+    assert!(
+        matches!((sibling, task), (Some(s), Some(t)) if s < t),
+        "the task prompt names the sibling sessions before the task: {prompt}"
+    );
+    assert!(
+        prompt.contains("lead-a"),
+        "the lead's own session is named too: {prompt}"
+    );
+}
+
 /// The child's identity is known before its CLI starts: the spawner sees the run id of the child's own thread and the
 /// next depth, on the first turn and on a later `thread_message` turn. A spawner that refuses leaves no thread behind.
 #[tokio::test]

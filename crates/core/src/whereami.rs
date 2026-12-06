@@ -284,6 +284,15 @@ pub fn where_you_are(store: &Store, thread: i64, ctx: &Context, siblings: bool) 
     Some(format!("{RULES}\n\n{rendered}"))
 }
 
+/// The card's `others` for `thread`: the sibling-session titles [`where_you_are`] renders. Empty when
+/// the thread is gone.
+pub fn siblings(store: &Store, thread: i64) -> Vec<String> {
+    match store.thread(thread).ok().flatten() {
+        Some(t) => sibling_titles(store, &t),
+        None => Vec::new(),
+    }
+}
+
 /// The card's `others`: titles of the other unarchived threads under the same parent — or under `t`
 /// itself when it is the parent — in store order.
 fn sibling_titles(store: &Store, t: &crate::store::Thread) -> Vec<String> {
