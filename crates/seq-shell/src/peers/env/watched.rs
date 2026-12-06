@@ -27,8 +27,8 @@ pub(super) struct Watched {
     pub keep: Option<i64>,
     /// It asked whether it is still served: when it is let go if nothing of it was heard.
     pub ping: Option<i64>,
-    /// Its computer answered such an ask once: only then is no answer taken for a watch nobody serves (a computer of an
-    /// earlier version answers no shell watch's ask).
+    /// Its computer answered such an ask since this watch started: only then is a shell watch's ask with no answer taken
+    /// for a watch nobody serves (a computer of an earlier version answers none).
     pub answers: bool,
     /// A thread's watch: every version answers its ask, so its silence always counts.
     pub thread: bool,
@@ -169,6 +169,7 @@ pub(super) fn step(w: &Watched, event: Event) -> (Watched, Vec<Effect>) {
             n.keep = n.watch.map(|_| keep_at(at));
         }
         Event::Ended { at } => {
+            n.answers = false;
             n.watch = None;
             n.up = false;
             n.retry_at = at;
@@ -190,7 +191,7 @@ pub(super) fn step(w: &Watched, event: Event) -> (Watched, Vec<Effect>) {
         Event::Probe { at } => {
             [n.probe, n.ping, n.keep] = n.timers(at);
             let silent = n.ping.is_some_and(|p| at >= p);
-            if silent && !n.answers {
+            if silent && !n.answers && !n.thread {
                 // Never answered: it asks again later, and holds on.
                 n.ping = None;
                 n.keep = n.watch.map(|_| keep_at(at));
@@ -199,6 +200,7 @@ pub(super) fn step(w: &Watched, event: Event) -> (Watched, Vec<Effect>) {
                 n.ping = None;
                 n.keep = None;
                 n.up = false;
+                n.answers = false;
                 if let Some(id) = n.watch.take() {
                     n.retry_at = at;
                     fx.extend([Effect::Unwatch(id), Effect::Lost]);
@@ -215,7 +217,12 @@ pub(super) fn step(w: &Watched, event: Event) -> (Watched, Vec<Effect>) {
                 fx.push(Effect::Unwatch(id));
             }
         }
-        Event::Restart => n = Watched::default(),
+        Event::Restart => {
+            n = Watched {
+                thread: n.thread,
+                ..Watched::default()
+            }
+        }
     }
     (n, fx)
 }

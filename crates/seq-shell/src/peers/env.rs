@@ -1249,6 +1249,7 @@ fn opened(store: &Mutex<Store>, copy: i64, at: i64) -> Option<Opened> {
         after,
         w: Watched {
             retry_at: at,
+            thread: true,
             ..Watched::default()
         },
         view: ThreadView::default(),
