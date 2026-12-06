@@ -103,10 +103,13 @@ fn serve_seq(rec: Arc<Rec>, sock: PathBuf) {
         depth: 0,
     };
     tokio::spawn(async move {
-        while let Ok((r, w)) = listener.accept().await {
+        while let Ok(conn) = listener.accept().await {
             let rec = rec.clone();
             let caller = caller.clone();
             tokio::spawn(async move {
+                let Ok((r, w)) = conn.authenticate().await else {
+                    return;
+                };
                 use rmcp::ServiceExt;
                 let server = HarnessServer::new(rec, caller, seq_mcp::DEFAULT_MAX_DEPTH);
                 if let Ok(running) = server.serve((r, w)).await {
