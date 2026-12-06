@@ -80,6 +80,14 @@ impl<F: FnMut()> Drop for OnDrop<F> {
 }
 
 /// The last answer's text (T56: an Auto run of turns ends when it says DONE).
+/// The first row a turn's end can change: a thinking row, a split reply's later row, a "From your brain" card (the newest
+/// reply's replaces it) or any row after the person's last line (the turn's own).
+fn end_from(items: &[Item]) -> usize {
+    let turn = items.iter().rposition(|i| matches!(i, Item::Bubble { .. } | Item::Message { who: Who::Person { .. }, .. })).map_or(0, |p| p + 1);
+    let first = items.iter().position(|i| matches!(i, Item::Thinking { .. } | Item::Message { brain: Some(_), .. }) || super::real::split_tail(i));
+    first.map_or(turn, |k| k.min(turn))
+}
+
 fn last_reply(items: &[Item]) -> String {
     items
         .iter()
@@ -1508,33 +1516,71 @@ impl ThreadView {
         }
     }
 
-    /// The list hears a turn's end once, from the row before the first that changed (`was` is the rows before it, and
-    /// a row's look can hang on the one after it): the rows above keep their measured heights and a reader up the
-    /// thread keeps their place, where a reset would forget every height and take them to the tail. A reader on the
-    /// tail stays on it.
-    fn relist(&mut self, was: &[Item], at_end: bool) {
-        let now = self.model.items.len();
-        let old = self.list.item_count();
-        let same = was.iter().zip(&self.model.items).take_while(|(a, b)| a == b).count();
-        if same < old || now > old {
-            let from = same.min(old).saturating_sub(1);
-            self.list.splice(from..old, now - from);
+    /// Where the reader's top line is once the turn's end drops its thinking rows and folds a split reply's later rows
+    /// into its first: the same line of the same row, its index moved up past the rows that go. None on the tail.
+    fn end_place(&self) -> Option<gpui::ListOffset> {
+        if self.follows_tail() {
+            return None;
         }
-        if at_end {
-            self.list.scroll_to_end();
+        let items = &self.model.items;
+        let top = self.list.logical_scroll_top();
+        let gone = |i: &Item| matches!(i, Item::Thinking { .. }) || super::real::split_tail(i);
+        let (mut ix, mut offset) = (top.item_ix.min(items.len()), top.offset_in_item);
+        match items.get(ix) {
+            Some(Item::Thinking { .. }) => offset = gpui::px(0.),
+            Some(i) if super::real::split_tail(i) => {
+                if let Some(head) = items[..ix].iter().rposition(|i| matches!(i, Item::Message { .. }) && !gone(i)) {
+                    offset += self.rows_height(head, ix);
+                    ix = head;
+                }
+            }
+            _ => {}
+        }
+        Some(gpui::ListOffset { item_ix: ix - items[..ix].iter().filter(|i| gone(i)).count(), offset_in_item: offset })
+    }
+
+    /// The measured height of rows `a..b`, read off the list's scroll positions (it has no other reader for rows above
+    /// the top one).
+    fn rows_height(&self, a: usize, b: usize) -> gpui::Pixels {
+        let keep = self.list.logical_scroll_top();
+        let y = |ix| {
+            self.list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: gpui::px(0.) });
+            -self.list.scroll_px_offset_for_scrollbar().y
+        };
+        let h = y(b) - y(a);
+        self.list.scroll_to(keep);
+        h
+    }
+
+    /// The list hears a turn's end once: the rows from `from` on are replaced and the row before is measured again (its
+    /// look can hang on the one after it). The rows above keep their measured heights, and the reader keeps `place`
+    /// ([`Self::end_place`]), where a reset would forget every height and the replaced rows would take a reader in them
+    /// to the range's top. A reader on the tail stays on it.
+    fn relist(&mut self, from: usize, place: Option<gpui::ListOffset>) {
+        let (now, old) = (self.model.items.len(), self.list.item_count());
+        let from = from.min(now).min(old);
+        if from < old || now > old {
+            self.list.splice(from..old, now - from);
+            if from > 0 {
+                self.list.remeasure_items(from - 1..from);
+            }
+        }
+        match place {
+            Some(p) => self.list.scroll_to(p),
+            None => self.list.scroll_to_end(),
         }
     }
 
     /// The turn ended: the thinking row goes, running steps stop, and the next queued message is sent.
     pub(crate) fn end_turn(&mut self, cx: &mut Context<Self>) {
-        let (at_end, was) = (self.follows_tail(), self.model.items.clone());
+        let (place, from) = (self.end_place(), end_from(&self.model.items));
         if self.turn_move(TurnGo::End(TurnRest::Done), cx).is_err() {
             return;
         }
         // The streamed reply's rows are one message again (copy, quote and reactions take all of it).
         super::real::merge_tails(&mut self.model.items);
         self.adopt_folder(cx);
-        let (Some(api), Some(id)) = (Self::api(cx), self.real_thread()) else { return self.relist(&was, at_end) };
+        let (Some(api), Some(id)) = (Self::api(cx), self.real_thread()) else { return self.relist(from, place) };
         if let Some((_, prompt, made)) = self.name_after.take().filter(|n| n.0 == id) {
             self.name_thread(api.clone(), id, prompt, last_reply(&self.model.items), made, cx);
         }
@@ -1546,7 +1592,7 @@ impl ThreadView {
             let (dm, base) = (self.model.kind.direct(), self.base_mark());
             self.set_items(super::real::items_range(&api, id, dm, base, None, self.from, super::real::PAGE).map(|x| x.0).unwrap_or_default());
         }
-        self.relist(&was, at_end);
+        self.relist(from, place);
         self.reload_goal(cx);
         // The store settles the thread just after the last event: take the next queued message once it is idle.
         cx.spawn(async move |this, cx| {
