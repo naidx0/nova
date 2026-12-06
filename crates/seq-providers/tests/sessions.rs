@@ -1673,6 +1673,8 @@ async fn codex_rate_limit_rpc_and_notification_write_server_snapshots() {
         "acc_codex",
     )));
     let mut s = codex::CodexSession::start(spec).await.unwrap();
+    // Changed contract: start sends the read and does not wait for it, so its answer lands a moment later.
+    eventually(|| pct(WindowKind::FiveHour).is_some()).await;
     assert_eq!(
         pct(WindowKind::FiveHour),
         Some((15.0, Source::Server)),
@@ -1694,6 +1696,41 @@ async fn codex_rate_limit_rpc_and_notification_write_server_snapshots() {
     let r = s.read_rate_limits().await.unwrap();
     assert_eq!(r["rateLimits"]["primary"]["usedPercent"], 15);
     s.close().await;
+}
+
+/// The first turn never waits on `account/rateLimits/read`: the fake answers it only once a turn starts, and the
+/// limits still reach the sink when that answer comes.
+#[tokio::test]
+async fn codex_first_turn_does_not_wait_for_the_rate_limit_read() {
+    use sequence_core::sync::Mutex;
+    use std::sync::Arc;
+    let (mut acct, _d) = account("codex", "CODEX_HOME");
+    acct.env.push(("FAKE_LIMITS_AFTER_TURN".into(), "1".into()));
+    let mut spec = SessionSpec::new(bin("fake-codex"), acct);
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let w = seen.clone();
+    spec.limit_sink = Some(LimitSink(Arc::new(move |l| {
+        w.lock().unwrap().push(l.to_string())
+    })));
+    let mut s = codex::CodexSession::start(spec).await.unwrap();
+    s.prompt("hello").await.unwrap();
+    until(&mut s, is_done).await;
+    // A start that waited on the read gave up on it before this turn, and its late answer reached nobody.
+    eventually(|| !seen.lock().unwrap().is_empty()).await;
+    let v: serde_json::Value = serde_json::from_str(&seen.lock().unwrap()[0]).unwrap();
+    assert_eq!(v["rateLimits"]["primary"]["usedPercent"], 15);
+    s.close().await;
+}
+
+/// Poll `cond` until it holds; the bound only catches an answer that never comes.
+async fn eventually(cond: impl Fn() -> bool) {
+    for _ in 0..1000 {
+        if cond() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("condition never held within 10 s");
 }
 
 /// Real liveness: opens the pid, reads the exit code, closes the handle (a dead process can stay
