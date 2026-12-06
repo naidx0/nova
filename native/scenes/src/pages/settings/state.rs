@@ -940,6 +940,35 @@ impl Recorder {
     }
 }
 
+thread_local! {
+    /// The views that drew a settings page since [`redraw`] last reached them.
+    static DRAWN_IN: std::cell::RefCell<Vec<gpui::EntityId>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Notes the view drawing a settings page, so [`redraw`] reaches it. Called while the page draws.
+pub fn watch(window: &Window) {
+    let v = window.current_view();
+    DRAWN_IN.with(|d| {
+        let mut d = d.borrow_mut();
+        if !d.contains(&v) {
+            d.push(v);
+        }
+    });
+}
+
+/// Draws the settings pages again after a change only they show (a fold, a form, a field's error): it notifies the
+/// views that drew one, so the open chat and every other cached view keep their frame (a window refresh drops them
+/// all). A view notes itself again as it draws; with none noted yet, every window draws.
+pub fn redraw(cx: &mut App) {
+    let views = DRAWN_IN.with(|d| std::mem::take(&mut *d.borrow_mut()));
+    if views.is_empty() {
+        return cx.refresh_windows();
+    }
+    for v in views {
+        cx.notify(v);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

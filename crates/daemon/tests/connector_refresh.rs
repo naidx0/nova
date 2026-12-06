@@ -163,7 +163,10 @@ fn hub(path: &Path) {
     std::thread::spawn(move || {
         rt.block_on(async move {
             use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
-            while let Ok((r, mut w)) = l.accept().await {
+            while let Ok(conn) = l.accept().await {
+                let Ok((r, mut w)) = conn.authenticate().await else {
+                    continue;
+                };
                 let mut line = String::new();
                 let _ = tokio::io::BufReader::new(r).read_line(&mut line).await;
                 // #1205: the wrapper's grant is the app's stored row, asked here (not what these tests are about).
