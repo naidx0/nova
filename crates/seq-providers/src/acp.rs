@@ -604,22 +604,35 @@ fn sequence_tool_name(title: &str, name: Option<&str>) -> Option<String> {
     None
 }
 
-/// The tool an ACP permission ask is judged and labeled as. ACP's `other` kind is a display hint, never the name of a
-/// tool: Sequence's own MCP call is recognized from its title, any other title stays the name, and a totally bare ask
-/// is only an action.
+/// The tool an ACP permission ask is judged and labeled as. Sequence's own MCP call is recognized from its title: under
+/// any kind when the title names the harness server, else only untyped, since a bare word may be a command. Otherwise
+/// a typed kind is the name. ACP's `other` kind is a display hint, never the name of a tool: the title stays the name,
+/// and a bare ask, or a title spelled like a name a read only run trusts (the harness's, the connector ask), is only an
+/// action, since a title is free text.
 fn permission_tool(label: &str, kind: &str) -> String {
+    let untyped = matches!(kind, "other" | "");
     if let Some(t) = sequence_tool_name(label, None) {
-        return format!("mcp__seq__{t}");
-    }
-    match kind {
-        "other" | "" => {
-            if label.trim().is_empty() || label == "tool call" {
-                "action".into()
-            } else {
-                label.into()
-            }
+        let titled = label.strip_prefix("Run ").unwrap_or(label);
+        if untyped
+            || ["mcp__seq__", "mcp_seq_", "seq_"]
+                .iter()
+                .any(|p| titled.starts_with(p))
+        {
+            return format!("mcp__seq__{t}");
         }
-        _ => kind.into(),
+    }
+    if !untyped {
+        return kind.into();
+    }
+    let free = label.trim();
+    if free.is_empty()
+        || label == "tool call"
+        || free == sequence_core::connectors::APPROVAL_TOOL
+        || free.starts_with("mcp__seq__")
+    {
+        "action".into()
+    } else {
+        label.into()
     }
 }
 

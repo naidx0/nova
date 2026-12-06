@@ -144,29 +144,15 @@ pub fn policy_for(spec: &SessionSpec) -> (&'static str, &'static str) {
     ("never", sandbox)
 }
 
-/// Tool names that write, in the setup lists' Claude spelling and Codex's own: the shell (a command can write anywhere)
-/// and the edit tools. Codex cannot let edits through and keep commands out, so a list that names either runs with the
-/// run's own sandbox.
-const WRITES: &[&str] = &[
-    "bash",
-    "shell",
-    "exec",
-    "local_shell",
-    "powershell",
-    "pwsh",
-    "write",
-    "edit",
-    "multiedit",
-    "notebookedit",
-    "apply_patch",
-];
-
-/// A non-empty setup list that names no tool that writes: Codex then runs in its read-only sandbox.
+/// A non-empty setup list that names no tool that writes (the hub's [`sequence_core::approval::WRITE_ASKS`]: the shell,
+/// whose command can write anywhere, and the edit tools): Codex then runs in its read-only sandbox. Codex cannot let
+/// edits through and keep commands out, so a list that names either runs with the run's own sandbox.
 fn read_only_list(tools: &[String]) -> bool {
+    use sequence_core::approval::WRITE_ASKS;
     !tools.is_empty()
         && !tools
             .iter()
-            .any(|t| WRITES.contains(&t.trim().to_ascii_lowercase().as_str()))
+            .any(|t| WRITE_ASKS.iter().any(|w| w.eq_ignore_ascii_case(t.trim())))
 }
 
 /// Codex's built-in multi-agent switches (current name first, then the older one). Unknown keys under `features` are

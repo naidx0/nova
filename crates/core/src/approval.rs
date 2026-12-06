@@ -214,14 +214,14 @@ pub const ONLY_READS: &str =
     "This chat only reads, so it did not run: hand the change to a coding thread with the \
 delegate tool.";
 
-/// What a Leave this plan turn is told when its agent asks to change files or run a command ([`WRITE_ASKS`]).
+/// What a Leave this plan turn is told when its agent asks for anything but a read ([`READ_ASKS`]).
 pub const PLAN_ONLY_READS: &str =
     "This is the plan, which only reads, so it did not run: the build starts once the \
 person says yes. Write the plan.";
 
-/// The asks that change files or run a command, case aside: an ACP agent's permission kinds and Claude's tool names. A
-/// run that only reads is refused them by the hub ([`ApprovalHub::request_why`]). Claude and Codex never send them under
-/// their own read-only settings; an ACP agent has no such setting and asks.
+/// The asks that change files or run a command, case aside: an ACP agent's permission kinds, Claude's tool names and
+/// Codex's. A run outside a coding thread is refused them by the hub ([`ApprovalHub::request_why`]), and a setup list
+/// naming one runs Codex outside its read-only sandbox (`seq_providers::codex`): one list for both.
 pub const WRITE_ASKS: &[&str] = &[
     "edit",
     "delete",
@@ -233,9 +233,44 @@ pub const WRITE_ASKS: &[&str] = &[
     "bash",
     "powershell",
     "pwsh",
+    "shell",
+    "exec",
+    "local_shell",
+    "apply_patch",
 ];
 
-/// What a read only Pilot's run is told when a call that changes files is refused, in every mode.
+/// The asks that only read, case aside: ACP's read kinds and the agents' read tools. A read only run (a read only Pilot,
+/// a plan turn) is allowed these and refused every other ask, an unknown one included ([`ApprovalHub::request_why`]),
+/// and a persona reviewer lists only these (`profiles::parse`).
+pub const READ_ASKS: &[&str] = &[
+    "read",
+    "search",
+    "fetch",
+    "think",
+    "grep",
+    "glob",
+    "ls",
+    "notebookread",
+    "webfetch",
+    "websearch",
+];
+
+/// Whether `tool` is a read ([`READ_ASKS`]), case aside.
+pub fn is_read_ask(tool: &str) -> bool {
+    READ_ASKS
+        .iter()
+        .any(|r| r.eq_ignore_ascii_case(tool.trim()))
+}
+
+/// Whether a read only run may make this ask: a read, a call of the harness's own server, which keeps its own writes
+/// from such a run, or a connector call the app stamped as a read.
+fn read_only_allows(tool: &str, input: &Value) -> bool {
+    is_read_ask(tool)
+        || tool.starts_with("mcp__seq__")
+        || (tool == crate::connectors::APPROVAL_TOOL && input["scope"] == "read")
+}
+
+/// What a read only Pilot's run is told when an ask that is not a read ([`READ_ASKS`]) is refused, in every mode.
 pub const READ_ONLY_PILOT: &str =
     "This Pilot is read only, so it did not run: it may read, search and run the \
 project's checks, never change files. Say what should change instead.";
@@ -884,19 +919,25 @@ impl ApprovalHub {
             .get(run_id)
             .is_some_and(|st| st.plan || st.pilot.as_ref().is_some_and(|e| e.0))
     }
-    /// What a run that only reads is told when its agent asks to write ([`WRITE_ASKS`]); `None` for a run that writes.
-    fn only_reads(&self, run_id: &str) -> Option<&'static str> {
+    /// What a run that only reads is told when its agent asks for `tool`; `None` when the run may make the call. A read
+    /// only run allows only reads ([`read_only_allows`]), so an ask it cannot name fails closed; a run outside a coding
+    /// thread refuses the write asks ([`WRITE_ASKS`]) and keeps its other tools.
+    fn only_reads(&self, run_id: &str, tool: &str, input: &Value) -> Option<&'static str> {
         let states = self.states.lock().unwrap();
         let st = states.get(run_id)?;
-        if st.pilot.as_ref().is_some_and(|e| e.0) {
-            Some(READ_ONLY_PILOT)
+        let why = if st.pilot.as_ref().is_some_and(|e| e.0) {
+            READ_ONLY_PILOT
         } else if st.plan {
-            Some(PLAN_ONLY_READS)
+            PLAN_ONLY_READS
         } else if st.codes_elsewhere {
-            Some(ONLY_READS)
+            let writes = WRITE_ASKS
+                .iter()
+                .any(|w| w.eq_ignore_ascii_case(tool.trim()));
+            return writes.then_some(ONLY_READS);
         } else {
-            None
-        }
+            return None;
+        };
+        (!read_only_allows(tool, input)).then_some(why)
     }
     /// The run runs as setup `setup` (a profile or teammate), whose `tools` its CLI is told at spawn
     /// ([`run_setup_tools`](Self::run_setup_tools)): the agent's own permission, which the hub does not check again. `None`
@@ -1109,12 +1150,8 @@ impl ApprovalHub {
         }
         let question = VENDOR_ASKS.contains(&tool) || tool == PLAN_EXIT;
         // A run that only reads stays read only on an agent its provider cannot start so (an ACP agent asks instead).
-        if !question
-            && WRITE_ASKS
-                .iter()
-                .any(|w| w.eq_ignore_ascii_case(tool.trim()))
-        {
-            if let Some(why) = self.only_reads(run_id) {
+        if !question {
+            if let Some(why) = self.only_reads(run_id, tool, &input) {
                 return (Decision::Deny, Some(why.into()));
             }
         }
