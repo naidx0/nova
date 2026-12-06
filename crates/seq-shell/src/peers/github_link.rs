@@ -414,6 +414,9 @@ pub(super) struct GistFile {
 #[derive(Deserialize)]
 pub(super) struct Gist {
     pub(super) id: String,
+    /// When GitHub made it: the same for every computer, wherever a list read puts the gist.
+    #[serde(default)]
+    pub(super) created_at: String,
     #[serde(default)]
     pub(super) public: bool,
     #[serde(default)]
@@ -471,13 +474,17 @@ pub fn store(api: &dyn GhApi, token: &str, remote: &mut Remote) -> Result<bool, 
             if !gist_id_ok(&made.id) {
                 return Err("GitHub answered something Nova could not read.".into());
             }
-            // Two computers that found no list each made one. Only one that sees its own listed after another's takes
-            // its own back, so of two that see both, one keeps its list; one that sees neither keeps it until the next
-            // read finds the first.
-            let ids: Vec<String> = lists(api, token)?.into_iter().map(|g| g.id).collect();
-            if ids.iter().skip(1).any(|id| *id == made.id) {
+            // Two computers that found no list each made one. The one GitHub made first is taken back by the computer
+            // that made it, ranked by when GitHub made each (then id), never by list order, which each computer may
+            // read differently: two that see both never both take theirs back. One that sees neither keeps its own
+            // until the next read finds the newest.
+            let rank = |g: &Gist| (g.created_at.clone(), g.id.clone());
+            let newer = (lists(api, token)?.into_iter())
+                .filter(|g| g.id != made.id && rank(g) > rank(&made))
+                .max_by_key(rank);
+            if let Some(newer) = newer {
                 let _ = api.call("DELETE", &format!("/gists/{}", made.id), token, None);
-                remote.gist = ids.into_iter().next();
+                remote.gist = Some(newer.id);
                 return Ok(false);
             }
             remote.gist = Some(made.id);
