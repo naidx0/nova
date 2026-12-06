@@ -467,10 +467,20 @@ impl Store {
 
     /// The author (a member id) of each message of a thread that names one, oldest first.
     pub fn message_authors(&self, thread_id: i64) -> rusqlite::Result<Vec<(i64, String)>> {
+        self.message_authors_in(thread_id, i64::MIN, i64::MAX)
+    }
+
+    /// [`Self::message_authors`] of the messages `from..=to` only: the page of the thread a chat draws.
+    pub fn message_authors_in(
+        &self,
+        thread_id: i64,
+        from: i64,
+        to: i64,
+    ) -> rusqlite::Result<Vec<(i64, String)>> {
         let mut s = self.conn.prepare_cached(
-            "SELECT id,author FROM messages WHERE thread_id=?1 AND author IS NOT NULL ORDER BY id",
+            "SELECT id,author FROM messages WHERE thread_id=?1 AND id>=?2 AND id<=?3 AND author IS NOT NULL ORDER BY id",
         )?;
-        let r = s.query_map(params![thread_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let r = s.query_map(params![thread_id, from, to], |r| Ok((r.get(0)?, r.get(1)?)))?;
         r.collect()
     }
 
@@ -519,10 +529,20 @@ impl Store {
     /// A thread's work products as its chat shows them, oldest first: one row per version, so the reply that made a
     /// page again carries its chip too (the chat shows a product once per reply).
     pub fn thread_products(&self, thread_id: i64) -> rusqlite::Result<Vec<Product>> {
+        self.thread_products_in(thread_id, i64::MIN, i64::MAX)
+    }
+
+    /// [`Self::thread_products`] made after `after` and up to `until` (ms): the ones a page of the thread draws.
+    pub fn thread_products_in(
+        &self,
+        thread_id: i64,
+        after: i64,
+        until: i64,
+    ) -> rusqlite::Result<Vec<Product>> {
         let mut s = self.conn.prepare_cached(
-            "SELECT key,title,path,kind,created_at FROM artifacts WHERE thread_id=?1 ORDER BY created_at,id",
+            "SELECT key,title,path,kind,created_at FROM artifacts WHERE thread_id=?1 AND created_at>?2 AND created_at<=?3 ORDER BY created_at,id",
         )?;
-        let r = s.query_map(params![thread_id], |r| {
+        let r = s.query_map(params![thread_id, after, until], |r| {
             Ok(Product {
                 key: r.get(0)?,
                 title: r.get(1)?,
