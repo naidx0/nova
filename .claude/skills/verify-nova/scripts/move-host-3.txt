@@ -26,11 +26,13 @@ waitfile $SHARE/code
 waitfile $SHARE/linked
 waitfile $SHARE/hostset
 wait 40000
+wait peer-moved
+wait 1000
 shot 02-after-move-light
-# Its friend's Message no longer finds the chat (the owner's key changed with the move): it is under Shared chats.
+# The owner's row still finds the chat (by the key they had before the move too).
 open page:people
-wait peer-chat-0
-click peer-chat-0
+wait friend-message-0
+click friend-message-0
 wait peer-moved
 wait 1000
 shot 03-moved-light
@@ -41,8 +43,18 @@ theme light
 click peer-chat-box
 type Sure, sending notes in a minute.
 send
-wait 5000
+# Sent, not Sending: the new host logged it.
+wait peer-sent
+wait 1000
 shot 05-goes-on-light
+open settings:people
+wait people-advanced-chevron:right
+note people-advanced-chevron $SHARE/sent
+click friend-message-0
+wait peer-composer
+waitfile $SHARE/replied
+wait 5000
+shot 06-answer-light
 open settings:people
 wait people-advanced-chevron:right
 note people-advanced-chevron $SHARE/seen

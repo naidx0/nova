@@ -58,11 +58,17 @@ wait 500
 shot 04-devices-after-dark
 theme light
 open page:people
-wait peer-chat-0
+wait friend-message-0
 wait 1000
 shot 05-people-after-light
-# The chat left this computer: no longer a chat with one friend here, it is listed under Shared chats.
-click peer-chat-0
+theme dark
+wait 500
+shot 05-people-after-dark
+theme light
+wait 500
+# The chat left this computer and is still the one with the friend: Message on them opens it, the owner's message is
+# this person's own, and it says where it runs now.
+click friend-message-0
 wait peer-moved
 wait 1000
 shot 06-moved-away-light

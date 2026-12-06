@@ -16,18 +16,33 @@ wait device-link-0
 click device-link-0
 wait device-1-dot:green
 note device-1-dot $SHARE/linked
-# A chat moves only to a computer whose person acknowledged the shared chats notice: Add friend's first press does.
-open page:people
-wait people-join
-click people-join
-wait people-join-sheet-ok
-key escape
+# Nobody acknowledges the shared chats notice here: picking this computer as the host carries the yes given on the
+# first one, so the chat still moves.
 waitfile $SHARE/hostset
 wait 25000
 shot 01-devices-host-light
 open settings:people
-wait people-join
+wait peer-chat-0
 wait 1000
 shot 02-people-light
+# The friend writes after the move: it lands here, and the answer from here reaches them.
+waitfile $SHARE/sent
+wait peer-chat-0
+click peer-chat-0
+wait peer-composer
+wait 3000
+shot 03-chat-here-light
+click peer-chat-box
+type Thanks, got them.
+send
+wait 3000
+shot 04-answered-light
+theme dark
+wait 500
+shot 05-answered-dark
+theme light
+open settings:people
+wait people-advanced-chevron:right
+note people-advanced-chevron $SHARE/replied
 waitfile $SHARE/seen
 quit
