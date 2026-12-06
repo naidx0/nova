@@ -1,6 +1,6 @@
 //! `run_bounded`: a timeout and an output cap, and the whole process tree ends with the command. The commands are
 //! Python so the same tests run on Windows (job object) and Unix (process group).
-use sequence_core::process::run_bounded;
+use sequence_core::process::{run_bounded, run_bounded_input};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -165,6 +165,25 @@ fn a_command_that_closes_its_pipes_and_hangs_is_still_killed_at_its_timeout() {
     let out = run_bounded(c, Duration::from_millis(500), 1 << 20).unwrap();
     assert!(out.timed_out, "{out:?}");
     assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+}
+
+/// The deadline holds while a large input is still being written: a command that never reads stdin would block the
+/// write, so it runs on its own thread and the command is still killed at its timeout.
+#[test]
+fn a_command_that_never_reads_its_stdin_is_still_killed_at_its_timeout() {
+    let c = py("import os, time; print(os.getpid(), flush=True); time.sleep(300)");
+    let input = vec![b'x'; 8 << 20];
+    let t = Instant::now();
+    let out = run_bounded_input(c, Some(&input), Duration::from_secs(2), 1 << 20).unwrap();
+    assert!(out.timed_out, "{out:?}");
+    assert!(
+        t.elapsed() < Duration::from_secs(6),
+        "the deadline, not the write, decides when this returns: {:?}",
+        t.elapsed()
+    );
+    std::thread::sleep(Duration::from_millis(200));
+    let pid = String::from_utf8(out.stdout).unwrap();
+    assert!(!alive(pid.trim()), "the command survived its timeout");
 }
 
 #[test]

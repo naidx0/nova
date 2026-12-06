@@ -386,6 +386,34 @@ fn spawns_in(log: &Path, dir: &Path) -> usize {
         .count()
 }
 
+/// The batch that writes the new ref also drops the oldest, so a failure aborts it whole (here a stale lock on the
+/// ref being dropped, as a crashed git leaves behind); the new ref is still written on its own.
+#[test]
+fn a_failed_ref_batch_still_writes_the_new_checkpoint() {
+    let t = repo("fallback");
+    let d = &t.0;
+    plant_checkpoints(d, "1", KEEP);
+    let oldest = checkpoint::list(d, "1").unwrap().last().unwrap().id.clone();
+    let lock = d.join(format!(".git/refs/sequence/checkpoints/1/{oldest}.lock"));
+    std::fs::write(&lock, "").unwrap();
+    let cp = checkpoint::take(d, "1", "turn").unwrap().unwrap();
+    let _ = std::fs::remove_file(&lock);
+    assert_eq!(
+        git(
+            d,
+            &[
+                "rev-parse",
+                &format!("refs/sequence/checkpoints/1/{}", cp.id)
+            ],
+        ),
+        cp.commit,
+        "the new checkpoint ref points at its commit"
+    );
+    let all = checkpoint::list(d, "1").unwrap();
+    assert_eq!(all[0], cp, "the new checkpoint is listed");
+    assert_eq!(all.len(), KEEP + 1, "the batch failed before its drop ran");
+}
+
 #[test]
 fn a_checkpoint_runs_six_git_processes_even_when_it_drops_the_oldest() {
     let t = repo("spawns");
