@@ -2412,7 +2412,8 @@ code does both), `peer_fetch_timer` (it is `peer_chat_settings { fetch }`).
 { "op": "transfer", "to": "ana" }  { "op": "rename", "title": "Editor" }  { "op": "delete" }
 { "op": "move_host", "key": "<64 hex>" }   // the owner only: `key` (another of the owner's computers) speaks for the owner
 // from here on and hosts the chat; "already_member" when someone in the chat has that key, "bad_request" for the key it
-// has or in a team chat. The old key joins `removed`. The host logs it, then retires pointing at `key`.
+// has. The old key joins `removed`. The host logs it, then retires pointing at `key`. In a team chat the team's chain
+// names `key` for the owner first (the team op `move_host`).
 
 // Access: { "history": true, "mode": "auto" }. `mode` (optional; "ask" | "auto" | "skip") is the chat owner's
 // choice only: in an admission (`admit`, `add_known`, a team `add`), in `set_access` (absent: keep the person's mode, so an
@@ -2431,9 +2432,15 @@ code does both), `peer_fetch_timer` (it is `peer_chat_settings { fetch }`).
   "people": [ { "id": "alex", "name": "Alex", "key": "<64 hex>", "role": "owner", "enrolled_at": 1792600000000 } ] }
 // TeamOp (tagged "op"): create { name, owner_id, owner_name } (first entry only) | invite { code_hash, expires_at, role }
 //   | enroll { id, name, code } | remove { member_id } | leave | set_role { member_id, role } | transfer { to }
-//   | rename { name } | set_defaults { defaults: { history } } | delete
+//   | move_host { key } | rename { name } | set_defaults { defaults: { history } } | delete
+// move_host: the signer's place moves to `key`, another of their own computers (the host they picked): `key` is them in
+//   the team from then on, with their role, and the old key is nobody (it does not join `removed`). When the owner moves,
+//   the team host moves with them: the entries after it are countersigned by `key`, and one the old key countersigns is
+//   refused (`not_the_host`), as is a request it signs (`not_a_team_member`). "already_member" when someone in the team
+//   has `key`, "bad_request" for the signer's own key or one removed from the team. A chain without it verifies as
+//   before; an older build refuses a chain with it and keeps the one it had.
 // TeamChange (tagged "change"): created, invited { by, role }, enrolled { id, role }, removed { id, by }, left, role_set,
-//   owner_transferred, renamed, defaults_set, deleted
+//   owner_transferred, host_moved { id, key }, renamed, defaults_set, deleted
 // Signed: { "key": "<64 hex>", "sig": "<128 hex>", "body": "<json>" }; an entry body is { team, index, prev, at, request: Signed }
 
 // HeldPrompt
