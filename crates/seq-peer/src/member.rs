@@ -2010,7 +2010,7 @@ impl MemberSession {
             if !self
                 .roster
                 .as_ref()
-                .is_some_and(|r| signer_is_author(r, &o))
+                .is_some_and(|r| signer_is_author(r, &o, it.host_seq))
             {
                 self.events.push(MemberEvent::Dropped {
                     why: format!(
@@ -2059,7 +2059,7 @@ impl MemberSession {
                         MessageKind::Places { repo, files },
                     ) => {
                         let person_ok = self.roster.as_ref().is_some_and(|r| {
-                            r.person_by_key(&o.key).map(|p| p.id.as_str())
+                            r.person_at(&o.key, host_seq).map(|p| p.id.as_str())
                                 == Some(env.from.as_str())
                         });
                         if person_ok && places_shape_ok(&repo, &files, &text, &mentions) {
@@ -2299,7 +2299,7 @@ impl MemberSession {
             });
             return;
         };
-        let author = signer_is_author(roster, &o);
+        let author = signer_is_author(roster, &o, host_seq);
         let sent = o.payload.sent_at;
         match o.payload.frame {
             Frame::Chat {
@@ -2463,7 +2463,7 @@ impl MemberSession {
             Frame::MemberOp { op } => {
                 let mut r = roster.clone();
                 let was = roster.owner().map(|o| o.id.clone());
-                match r.apply(&o.key, &op, now) {
+                match r.apply_at(&o.key, &op, now, host_seq) {
                     Ok(changes) => {
                         self.roster = Some(r);
                         self.events.push(MemberEvent::Roster { changes });
@@ -2902,13 +2902,14 @@ impl MemberSession {
     }
 }
 
-/// Whether an entry's signer speaks, in `roster`, for whoever the entry names as its author: a person for themselves and
-/// the agents that bill them, a file's sharer for themselves. Live and on a history page alike.
-fn signer_is_author(roster: &Roster, o: &Opened) -> bool {
+/// Whether an entry's signer spoke, in `roster`, for whoever log entry `host_seq` names as its author: a person for
+/// themselves and the agents that bill them, a file's sharer for themselves (with a key they had before a move, for the
+/// entries before it). Live and on a history page alike.
+fn signer_is_author(roster: &Roster, o: &Opened, host_seq: u64) -> bool {
     match &o.payload.frame {
-        Frame::Chat { env, .. } => roster.speaks_for(&o.key, &env.from),
+        Frame::Chat { env, .. } => roster.spoke_for(&o.key, &env.from, host_seq),
         Frame::ArtifactMeta { meta } => roster
-            .person_by_key(&o.key)
+            .person_at(&o.key, host_seq)
             .is_some_and(|p| p.id == meta.from),
         _ => false,
     }

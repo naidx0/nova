@@ -5,21 +5,30 @@
 //! chat. One whose team another person runs, or a shared workspace's, stays.
 //!
 //! One chat moves in four steps, each safe to run again after a crash:
-//! 1. ask: the new host says it can take the chat ([`PREPARE`]); a refusal changes nothing here.
-//! 2. retire: this computer logs `MemberOp::MoveHost` (the owner's machine key becomes the new host's) and stores the
-//!    chat retired; for a team chat it first appends `TeamOp::MoveHost` to the team's chain. From here on it sequences
-//!    nothing more: there is never a second active host. It still answers the chat's members with its log and
-//!    `host_moved`, so a member that was away learns where the chat went.
-//! 3. ship: the retired chat's save and log (and a team chat's chain) go to the new host in parts ([`TAKE`], each well
-//!    under the `env` channel's 512 KiB frame). The new host takes it up (`HostSession::take_over`) and stores it
-//!    before it answers; a chat it already took answers yes again.
-//! 4. done: the move is remembered here (`host_moves_done`) and not shipped again.
+//! 1. ask: the save and the files the owner shared fit what a move ships, and the new host says it can take the chat
+//!    ([`PREPARE`]); a refusal changes nothing here.
+//! 2. retire: this computer logs `MemberOp::MoveHost` (the owner's machine key becomes the new host's), held from the
+//!    members (`HostSession::move_host`), and stores the chat retired; for a team chat it first appends
+//!    `TeamOp::MoveHost` to the team's chain. A store that fails takes the move back, so it did not happen. From here
+//!    on it sequences nothing more: there is never a second active host.
+//! 3. ship: the retired chat's save and log, the move last (and a team chat's chain), go to the new host in parts
+//!    ([`TAKE`], each well under the `env` channel's 512 KiB frame). The new host takes it up
+//!    (`HostSession::take_over`) and stores it before it answers; a chat it already took answers yes again, with the
+//!    files the owner shared that it lacks: each goes the same way ([`FILE`]), since the old computer may be off for
+//!    good once the chat runs on the new one.
+//! 4. done: the move is told (members follow the new host) and remembered here (`host_moves_done`), not shipped again.
+//!    The retired chat still answers its members with its log and `host_moved`, so one that was away learns where the
+//!    chat went.
 //!
 //! A move stopped before step 2 starts again from step 1; one stopped after it goes on from step 3 (a retired chat whose
-//! new host is one of this person's computers and whose move is not done).
+//! new host is one of this person's computers and whose move is not done). A move not told whose new host is no longer
+//! one of this person's computers is taken back: no member followed it, so the chat runs here again, and a copy that
+//! computer took reaches nobody. A chat with an agent turn running here moves once the turn ends, so the turn answers
+//! in the chat it runs in.
 use super::commands::{now_ms, Peers};
 use super::machine::{ChatMeta, Machine};
 use crate::R;
+use base64::Engine as _;
 use seq_peer::env::Refusal;
 use seq_peer::host::{HostSaved, SavedEntry};
 use seq_peer::id::KeyId;
@@ -37,6 +46,15 @@ use std::sync::Arc;
 pub const PREPARE: &str = "host_move_prepare";
 /// One part of a retired chat's save (`{ chat, part, parts, data }`); the last one makes the new host take it up.
 pub const TAKE: &str = "host_move_take";
+/// One part of a file the owner shared in a moved chat that the new host lacks (`{ chat, hash, part, parts, data }`,
+/// its bytes in base64); the last one makes the new host keep it.
+pub const FILE: &str = "host_move_file";
+/// Most bytes of files one move ships: what a host keeps of one chat's files in memory, so they fit there.
+const MAX_FILES: u64 = if cfg!(test) {
+    64 * 1024
+} else {
+    seq_peer::host::BLOB_CACHE
+};
 /// Bytes of the save per part: escaped again inside the channel's frame, it stays far under its 512 KiB.
 const PART: usize = if cfg!(test) { 4 * 1024 } else { 128 * 1024 };
 /// Most parts one save may have (a chat's save is a few MiB at most).
@@ -57,9 +75,50 @@ struct Bundle {
     team: Option<Vec<Signed>>,
 }
 
-/// Parts of saves on their way here, by chat.
+/// Parts of saves on their way here, by chat (and of files, by chat and hash).
 #[derive(Default)]
 pub(crate) struct Taking(HashMap<String, Vec<Option<String>>>);
+
+impl Taking {
+    /// Keep part `part` of `parts` (in `args`) under `key`: the whole text once every part is here.
+    fn put(&mut self, key: &str, args: &Value) -> Result<Option<String>, Refusal> {
+        let (part, parts) = (args["part"].as_u64(), args["parts"].as_u64());
+        let (Some(part), Some(parts), Some(data)) = (part, parts, args["data"].as_str()) else {
+            return Err(Refusal::new("invalid", "not a part of a chat"));
+        };
+        let (part, parts) = (part as usize, parts as usize);
+        if parts == 0 || parts > MAX_PARTS || part >= parts {
+            return Err(Refusal::new("invalid", "not a part of a chat"));
+        }
+        let got = self.0.entry(key.to_string()).or_default();
+        if got.len() != parts {
+            *got = vec![None; parts];
+        }
+        got[part] = Some(data.to_string());
+        if got.iter().any(Option::is_none) {
+            return Ok(None);
+        }
+        Ok(self
+            .0
+            .remove(key)
+            .map(|got| got.into_iter().flatten().collect()))
+    }
+}
+
+/// `text` in pieces of at most [`PART`] bytes, cut on character boundaries.
+fn split(text: &str) -> Vec<String> {
+    let mut parts = vec![];
+    let mut rest = text;
+    while !rest.is_empty() {
+        let mut cut = rest.len().min(PART);
+        while !rest.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        parts.push(rest[..cut].to_string());
+        rest = &rest[cut..];
+    }
+    parts
+}
 
 fn refused(why: impl Into<String>) -> Refusal {
     Refusal::new("refused", why)
@@ -68,20 +127,25 @@ fn refused(why: impl Into<String>) -> Refusal {
 impl Machine {
     /// The chats this computer hosts that go to another computer of this person's: an active one when the host is
     /// another computer (a team chat as [`Machine::team_move`] says), and one retired to a computer of this person's
-    /// whose move is not done. A link's chat stays.
+    /// whose move is not done. A move not told to a computer that is no longer the person's comes back here (this
+    /// computer's key). A link's chat stays.
     pub(crate) fn host_moves(&self) -> Vec<(String, KeyId)> {
-        let to = self.device_host().filter(|k| *k != self.key());
+        let me = self.key();
+        let to = self.device_host().filter(|k| *k != me);
         let mine = self.social.device_keys();
         let due: Vec<(String, KeyId, u64)> = (self.hosted_ids().into_iter())
             .filter(|c| !c.starts_with("dev-"))
             .filter_map(|c| {
                 let s = self.hosted(&c)?;
                 let k = match s.state() {
+                    // Its answer goes into the chat here: the chat moves once the turn ends.
+                    HostState::Active if self.turn_runs(&c) => return None,
                     HostState::Active if s.roster().team.is_some() => {
                         self.team_move(s, to, &mine)?
                     }
                     HostState::Active => to?,
                     HostState::Retired { host } if mine.contains(host) => *host,
+                    HostState::Retired { .. } if s.move_held() => me,
                     _ => return None,
                 };
                 Some((c, k, s.head()))
@@ -118,13 +182,16 @@ impl Machine {
     }
 
     /// Step 2: log the move of chat `chat` to computer `to` and store it retired. Nothing to do when it is retired
-    /// there already.
+    /// there already; refused while a turn runs in it.
     pub(crate) fn host_move_retire(&mut self, chat: &str, to: KeyId, now: i64) -> R<()> {
         let s = self.hosted(chat).ok_or("that chat is not hosted here")?;
         match s.state() {
             HostState::Retired { host } if *host == to => return Ok(()),
             HostState::Active => {}
             _ => return Err("that chat does not run here any more".into()),
+        }
+        if self.turn_runs(chat) {
+            return Err("a turn runs in that chat".into());
         }
         let (team, owner) = (
             s.roster().team.clone(),
@@ -137,9 +204,14 @@ impl Machine {
                 .map_err(super::ops::refusal_text)?;
             self.team_place_move(&tid, &owner.unwrap_or_default(), to, now)?;
         }
-        self.with_host(chat, |s, _| s.local_op(MemberOp::MoveHost { key: to }, now))?
+        self.with_host(chat, |s, _| s.move_host(to, now))?
             .map_err(super::ops::refusal_text)?;
-        self.persist()
+        if let Err(e) = self.persist() {
+            // Not stored, so not done: the chat runs here as before, and no member heard of the move (held).
+            let _ = self.with_host(chat, |s, _| s.undo_move());
+            return Err(e);
+        }
+        Ok(())
     }
 
     /// A team chat's owner `person` moves to `to` in team `tid` before the chat does (a team chat's owner key is the
@@ -168,35 +240,64 @@ impl Machine {
         let team = (s.roster().team.as_ref())
             .and_then(|t| self.teams.get(t))
             .map(|l| l.entries().to_vec());
+        let (saved, log) = s.move_save();
         let bundle = Bundle {
-            saved: s.saved(),
-            log: s.log_after(0),
+            saved,
+            log,
             meta,
             team,
         };
         let text = crate::json_to_string(&bundle).map_err(|e| e.to_string())?;
-        let mut parts = vec![];
-        let mut rest = text.as_str();
-        while !rest.is_empty() {
-            let mut cut = rest.len().min(PART);
-            while !rest.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            parts.push(rest[..cut].to_string());
-            rest = &rest[cut..];
-        }
+        let parts = split(&text);
         if parts.len() > MAX_PARTS {
             return Err("that chat is too large to move".into());
         }
         Ok(parts)
     }
 
-    /// Step 4.
-    pub(crate) fn host_move_done(&mut self, chat: &str) -> R<()> {
+    /// Step 1's other check: the files the owner shared in chat `chat` that this computer keeps fit what a move ships.
+    pub(crate) fn host_move_files_fit(&self, chat: &str) -> R<()> {
+        let s = self.hosted(chat).ok_or("that chat is not hosted here")?;
+        let bytes: u64 = s.own_files().iter().map(|m| m.size).sum();
+        if bytes > MAX_FILES {
+            return Err("that chat's files are too large to move".into());
+        }
+        Ok(())
+    }
+
+    /// Step 3's files: file `hash` of chat `chat` in base64 parts, or none when this computer does not keep it.
+    pub(crate) fn host_move_file_parts(&self, chat: &str, hash: &str) -> R<Option<Vec<String>>> {
+        let s = self.hosted(chat).ok_or("that chat is not hosted here")?;
+        let Some(bytes) = s.file_bytes(hash) else {
+            return Ok(None);
+        };
+        let parts = split(&base64::engine::general_purpose::STANDARD.encode(bytes));
+        if parts.len() > MAX_PARTS {
+            return Err("that file is too large to move".into());
+        }
+        Ok(Some(parts))
+    }
+
+    /// Step 4. Not to a computer that is no longer the person's: that move is taken back instead.
+    pub(crate) fn host_move_done(&mut self, chat: &str, to: KeyId) -> R<()> {
+        if !self.social.device_keys().contains(&to) {
+            return Err("that computer is no longer one of yours".into());
+        }
+        if self.with_host(chat, |s, _| s.release_move())? {
+            self.persist()?;
+        }
         let head = self.hosted(chat).map(HostSession::head).unwrap_or(0);
         let mut done = self.moves_done();
         done.insert((chat.to_string(), head));
         self.db.write(|t| t.put(DONE, &done))
+    }
+
+    /// The move of chat `chat`, not told yet, is taken back: the chat runs here again.
+    pub(crate) fn host_move_back(&mut self, chat: &str) -> R<()> {
+        if self.with_host(chat, |s, _| s.undo_move())? {
+            self.persist()?;
+        }
+        Ok(())
     }
 
     /// The new host's side of a move: [`PREPARE`] and [`TAKE`].
@@ -218,36 +319,57 @@ impl Machine {
         if self.joined_session(&chat).is_some() {
             return Err(refused("This computer is a member of that chat."));
         }
+        if method == FILE {
+            return self.host_move_file(&chat, args);
+        }
         if self.taken(&chat) {
-            return Ok(json!({ "ok": true, "done": true }));
+            // Only the computer that runs the chat asks to prepare: two running means one is a copy of a move taken
+            // back, which no member follows, and neither replaces the other.
+            if method == PREPARE {
+                return Err(refused("This computer runs that chat already."));
+            }
+            return Ok(self.took(&chat));
         }
         if method == PREPARE {
             // `team`: this build takes a team chat's chain with it (an older one leaves it out and gets no team chat).
             return Ok(json!({ "ok": true, "team": true }));
         }
-        let (part, parts) = (args["part"].as_u64(), args["parts"].as_u64());
-        let (Some(part), Some(parts), Some(data)) = (part, parts, args["data"].as_str()) else {
-            return Err(Refusal::new("invalid", "not a part of a chat"));
-        };
-        let (part, parts) = (part as usize, parts as usize);
-        if parts == 0 || parts > MAX_PARTS || part >= parts {
-            return Err(Refusal::new("invalid", "not a part of a chat"));
-        }
-        let got = self.taking.0.entry(chat.clone()).or_default();
-        if got.len() != parts {
-            *got = vec![None; parts];
-        }
-        got[part] = Some(data.to_string());
-        if got.iter().any(Option::is_none) {
+        let Some(text) = self.taking.put(&chat, args)? else {
             return Ok(json!({ "ok": true, "done": false }));
+        };
+        self.take_up(&chat, &text, now).map_err(refused)?;
+        Ok(self.took(&chat))
+    }
+
+    /// A chat taken here: done, with the files the owner shared in it that this computer still lacks.
+    fn took(&self, chat: &str) -> Value {
+        let want = (self.hosted(chat))
+            .map(HostSession::files_missing)
+            .unwrap_or_default();
+        json!({ "ok": true, "done": true, "want": want })
+    }
+
+    /// One part of file `hash` of a chat taken here; at the last one this computer keeps it. A file it does not lack
+    /// answers done at once.
+    fn host_move_file(&mut self, chat: &str, args: &Value) -> Result<Value, Refusal> {
+        if !self.taken(chat) {
+            return Err(refused("That chat has not moved here."));
         }
-        let text: String = (self.taking.0.remove(&chat).unwrap_or_default())
-            .into_iter()
-            .flatten()
-            .collect();
-        self.take_up(&chat, &text, now)
-            .map_err(refused)
-            .map(|()| json!({ "ok": true, "done": true }))
+        let hash = args["hash"].as_str().unwrap_or_default();
+        let lacks =
+            (self.hosted(chat)).is_some_and(|s| s.files_missing().iter().any(|h| h == hash));
+        if !lacks {
+            return Ok(json!({ "ok": true, "done": true }));
+        }
+        let Some(data) = self.taking.put(&format!("{chat}/{hash}"), args)? else {
+            return Ok(json!({ "ok": true, "done": false }));
+        };
+        let bytes = (base64::engine::general_purpose::STANDARD.decode(data))
+            .map_err(|_| Refusal::new("invalid", "not a file"))?;
+        (self.with_host(chat, |s, _| s.take_file(&bytes)))
+            .map_err(refused)?
+            .map_err(|e| refused(e.detail()))?;
+        Ok(json!({ "ok": true, "done": true }))
     }
 
     /// This computer hosts chat `chat` with the owner's key its own: a move here already happened.
@@ -371,6 +493,9 @@ pub(crate) fn move_hosts(peers: &Peers, ask: &mut Ask<'_>) {
 }
 
 fn move_one(peers: &Peers, chat: &str, to: KeyId, ask: &mut Ask<'_>) -> R<()> {
+    if peers.with_quiet(|m| Ok(m.key() == to))? {
+        return peers.with(|m| m.host_move_back(chat));
+    }
     let (active, team) = peers.with_quiet(|m| {
         let s = m.hosted(chat);
         Ok((
@@ -382,6 +507,7 @@ fn move_one(peers: &Peers, chat: &str, to: KeyId, ask: &mut Ask<'_>) -> R<()> {
         // Everything that can refuse the move is asked before the retire, the point of no return: a chat retired here
         // and never taken up there would run nowhere.
         peers.with_quiet(|m| m.host_move_parts(chat))?;
+        peers.with_quiet(|m| m.host_move_files_fit(chat))?;
         let ok = ask(to, PREPARE, json!({ "chat": chat })).map_err(|r| r.message)?;
         if team && ok["team"] != true {
             return Err("that computer cannot take a team chat yet".into());
@@ -396,17 +522,42 @@ fn move_one(peers: &Peers, chat: &str, to: KeyId, ask: &mut Ask<'_>) -> R<()> {
     let n = parts.len();
     for (i, data) in parts.into_iter().enumerate() {
         let args = json!({ "chat": chat, "part": i, "parts": n, "data": data });
-        if ask(to, TAKE, args).map_err(|r| r.message)?["done"] == true {
-            // Taken up and stored there (a chat taken before says so at its first part).
-            return peers.with(|m| m.host_move_done(chat));
+        let took = ask(to, TAKE, args).map_err(|r| r.message)?;
+        if took["done"] == true {
+            // Taken up and stored there (a chat taken before says so at its first part); then the files it lacks.
+            ship_files(peers, chat, to, &took["want"], ask)?;
+            return peers.with(|m| m.host_move_done(chat, to));
         }
     }
     Err("the new host did not take every part".into())
 }
 
+/// Ship each file the new host lacks (`want`, from its answer) that this computer keeps, part by part. One kept
+/// nowhere is gone already: it is left out.
+fn ship_files(peers: &Peers, chat: &str, to: KeyId, want: &Value, ask: &mut Ask<'_>) -> R<()> {
+    for hash in (want.as_array().into_iter().flatten()).filter_map(Value::as_str) {
+        let Some(parts) = peers.with_quiet(|m| m.host_move_file_parts(chat, hash))? else {
+            continue;
+        };
+        let n = parts.len();
+        let mut done = false;
+        for (i, data) in parts.into_iter().enumerate() {
+            let args = json!({ "chat": chat, "hash": hash, "part": i, "parts": n, "data": data });
+            if ask(to, FILE, args).map_err(|r| r.message)?["done"] == true {
+                done = true;
+                break;
+            }
+        }
+        if !done {
+            return Err("the new host did not take every part of a file".into());
+        }
+    }
+    Ok(())
+}
+
 /// The answering side's entry for the `env` channel: `None` for a method that is not a move's.
 pub(crate) fn answer(peers: &Peers, method: &str, args: &Value) -> Option<Result<Value, Refusal>> {
-    if method != PREPARE && method != TAKE {
+    if ![PREPARE, TAKE, FILE].contains(&method) {
         return None;
     }
     let r = peers.with(|m| Ok(m.host_move_answer(method, args, now_ms())));

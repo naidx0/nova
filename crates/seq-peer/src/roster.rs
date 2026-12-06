@@ -87,6 +87,25 @@ pub struct Person {
     pub joined_at: i64,
     #[serde(default)]
     pub access: Access,
+    /// Keys that spoke for this person before their chat moved to another of their computers ([`MemberOp::MoveHost`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<EarlierKey>,
+}
+
+/// A machine key that spoke for a person until their chat moved to another of their computers: it speaks for them in
+/// the log entries before `until` (the move's own entry), so their history from before the move still shows, and in
+/// none from there on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EarlierKey {
+    pub key: KeyId,
+    pub until: u64,
+}
+
+impl Person {
+    /// Whether `key` spoke for this person in log entry `host_seq`.
+    pub fn spoke_with(&self, key: &KeyId, host_seq: u64) -> bool {
+        self.key == *key || (self.earlier.iter()).any(|e| e.key == *key && host_seq < e.until)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -455,6 +474,7 @@ impl Roster {
                 role: Role::Owner,
                 joined_at: now,
                 access: Access::default(),
+                earlier: vec![],
             }],
             agents: vec![],
             epoch: 0,
@@ -668,6 +688,45 @@ impl Roster {
             return false;
         };
         p.id == member_id || self.may_run_here(member_id, &p.id)
+    }
+
+    /// The person `key` spoke for in log entry `host_seq`: one it was the key of before a move, for the entries before
+    /// it, else the one it is the key of now.
+    pub fn person_at(&self, key: &KeyId, host_seq: u64) -> Option<&Person> {
+        (self.people.iter())
+            .find(|p| p.key != *key && p.spoke_with(key, host_seq))
+            .or_else(|| self.person_by_key(key))
+    }
+
+    /// [`Roster::speaks_for`] in log entry `host_seq` ([`Roster::person_at`]).
+    pub fn spoke_for(&self, key: &KeyId, member_id: &str, host_seq: u64) -> bool {
+        let Some(p) = self.person_at(key, host_seq) else {
+            return false;
+        };
+        p.id == member_id || self.may_run_here(member_id, &p.id)
+    }
+
+    /// [`Roster::apply`] as log entry `host_seq`: a move keeps the key it lets go among the person's earlier keys, for
+    /// the entries before this one (one entry per key, so a person moving back and forth keeps a bounded list).
+    pub fn apply_at(
+        &mut self,
+        actor: &KeyId,
+        op: &MemberOp,
+        now: i64,
+        host_seq: u64,
+    ) -> Result<Vec<Change>, Denied> {
+        let changes = self.apply(actor, op, now)?;
+        for c in &changes {
+            if let Change::HostMoved { id, .. } = c {
+                let p = self.person_mut(id);
+                p.earlier.retain(|e| e.key != *actor);
+                p.earlier.push(EarlierKey {
+                    key: *actor,
+                    until: host_seq,
+                });
+            }
+        }
+        Ok(changes)
     }
 
     pub fn open_invites(&self) -> usize {
@@ -961,6 +1020,7 @@ impl Roster {
             role: Role::Member,
             joined_at: now,
             access,
+            earlier: vec![],
         });
     }
 
@@ -1210,6 +1270,33 @@ mod tests {
         let back: Roster = crate::json_from_str(&j).unwrap();
         assert_eq!(back.open_invites(), 0);
         assert_eq!(r.open_invites(), 1);
+    }
+
+    /// A key the owner's chat moved away from speaks for them in the entries before its move only; moving back and forth
+    /// keeps one earlier entry per key.
+    #[test]
+    fn a_moved_key_speaks_for_its_owner_only_before_the_move() {
+        let (a, b) = (made_up(1), made_up(2));
+        let mut r = Roster::new("c1", "Editor", "alex", "Alex", a, 1);
+        let to = |key| MemberOp::MoveHost { key };
+        r.apply_at(&a, &to(b), 2, 5).unwrap();
+        assert!(r.spoke_for(&a, "alex", 4) && !r.spoke_for(&a, "alex", 5));
+        assert!(r.spoke_for(&b, "alex", 6));
+        assert!(r.person_at(&a, 6).is_none() && !r.speaks_for(&a, "alex"));
+        r.apply_at(&b, &to(a), 3, 9).unwrap();
+        r.apply_at(&a, &to(b), 4, 12).unwrap();
+        let owner = r.owner().unwrap();
+        assert_eq!(owner.key, b);
+        assert_eq!(
+            owner.earlier,
+            [
+                EarlierKey { key: b, until: 9 },
+                EarlierKey { key: a, until: 12 }
+            ]
+        );
+        assert!(r.spoke_for(&a, "alex", 11) && !r.spoke_for(&a, "alex", 12));
+        let back: Roster = crate::json_from_str(&crate::json_to_string(&r).unwrap()).unwrap();
+        assert_eq!(back, r);
     }
 
     fn made_up(n: u16) -> KeyId {

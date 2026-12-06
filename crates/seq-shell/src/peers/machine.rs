@@ -2249,6 +2249,11 @@ impl Machine {
             .map(|a| a.root_run.as_str())
     }
 
+    /// A turn runs here in `chat` (or waits to start), from a prompt in the chat or the owner's own turn.
+    pub(crate) fn turn_runs(&self, chat: &str) -> bool {
+        self.active.keys().any(|(c, _)| c == chat)
+    }
+
     /// Approval `id` of run `run` in `chat` waits now, and the run started from `from`'s prompt.
     pub(crate) fn active_approval(&self, chat: &str, run: &str, from: &KeyId, id: &str) -> bool {
         self.active
