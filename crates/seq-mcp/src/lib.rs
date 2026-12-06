@@ -1645,19 +1645,23 @@ fn thread_serves(name: &str, seq_has: bool, read_only: bool) -> bool {
 /// environment notice ([`run_instructions`]) both read, so the notice never names a tool the run lacks.
 pub fn served_names(depth: u32, max_depth: u32, caps: Caps, thread: Option<bool>) -> Vec<String> {
     let own = HarnessServer::tool_router();
+    // The launch scope's read only restricts the run's own tools too — the one effective restriction
+    // `call_tool` enforces (`thread_read_only`), whatever of caps or scope says it.
+    let caps = Caps {
+        read_only: caps.read_only || thread.unwrap_or(false),
+        ..caps
+    };
     let mut names: Vec<String> = own
         .list_all()
         .into_iter()
         .map(|t| t.name.to_string())
         .filter(|n| lists(n, depth, max_depth, caps))
         .collect();
-    if let Some(scope_read_only) = thread {
-        // The run's caps say read only too: a scope fixed at launch can be stale for a turn marked after it.
-        let read_only = caps.read_only || scope_read_only;
+    if thread.is_some() {
         names.extend(
             thread::ThreadServer::all_tool_names()
                 .into_iter()
-                .filter(|n| thread_serves(n, own.has_route(n), read_only)),
+                .filter(|n| thread_serves(n, own.has_route(n), caps.read_only)),
         );
     }
     names.sort();
@@ -1665,38 +1669,46 @@ pub fn served_names(depth: u32, max_depth: u32, caps: Caps, thread: Option<bool>
 }
 
 /// What a read only listing says of a tool that also writes (the tool stays listed: its reads serve): the read
-/// actions alone, in the description and in `action`'s schema enum — the same line `seq_call_read` draws at the call.
+/// actions alone, in the description, in `action`'s schema enum and in the properties `keeps` names — the same
+/// line `seq_call_read` draws at the call.
 fn read_only_descriptor(t: &mut rmcp::model::Tool) {
-    let (description, actions): (&str, &[&str]) = match t.name.as_ref() {
+    let (description, actions, keeps): (&str, &[&str], &[&str]) = match t.name.as_ref() {
         "memory" => (
             "Shared memory: search {query?, scope?, limit?}: [{scope, key, body}], best first; query: 3 to 6 keywords.",
             &["search"],
+            &["action", "query", "scope", "limit"],
         ),
         "teammate_memory" => (
             "Private teammate memory across chats and workspaces. list {scope?}: [{id, scope, text}].",
             &["list"],
+            &["action", "scope"],
         ),
         "team" => (
             "This shared chat's people, agents and task board. action who: {you, people, agents}; board: [{id, title, by, blocked_by, claim, done}].",
             &["who", "board"],
+            &["action"],
         ),
         "thread" => (
             "Your sub-agent threads. list: [{thread_id, agent, model, title, status}]; read {thread_id, limit?}: newest lines; message {thread_id, prompt}: new turn, {task_id} for await.",
             &["list", "read", "message"],
+            &["action", "thread_id", "prompt", "limit"],
         ),
         "worktree" => (
             "A writing sub-agent's own git worktree (await gives its branch): diff: its changes.",
             &["diff"],
+            &["action", "thread_id"],
         ),
         _ => return,
     };
     t.description = Some(description.into());
-    if let Some(action) = Arc::make_mut(&mut t.input_schema)
+    if let Some(props) = Arc::make_mut(&mut t.input_schema)
         .get_mut("properties")
-        .and_then(|p| p.get_mut("action"))
         .and_then(Value::as_object_mut)
     {
-        action.insert("enum".into(), json!(actions));
+        props.retain(|name, _| keeps.contains(&name.as_str()));
+        if let Some(action) = props.get_mut("action").and_then(Value::as_object_mut) {
+            action.insert("enum".into(), json!(actions));
+        }
     }
 }
 
@@ -1826,7 +1838,10 @@ impl HarnessServer {
     /// ([`ToolSwitches`]) while this run is open is listed the next time its client asks, with no restart.
     pub async fn listed_tools(&self) -> Vec<rmcp::model::Tool> {
         let caps = self.tightened(self.harness.caps(&self.caller).await);
+        // The one effective read only the dispatch enforces (`call_tool`): the caps', or the launch scope's.
+        // The listing draws the same line for this server's own tools and the mixed ones' descriptors.
         let read_only = self.thread_read_only(&caps);
+        let caps = Caps { read_only, ..caps };
         let thread = self.thread.iter().flat_map(|t| t.tool_router.list_all());
         self.tool_router
             .list_all()
@@ -1840,7 +1855,7 @@ impl HarnessServer {
                     t.input_schema = Arc::new(m);
                 }
                 // A read only run's mixed tools say only the actions it may call.
-                if caps.read_only {
+                if read_only {
                     read_only_descriptor(&mut t);
                 }
                 t
