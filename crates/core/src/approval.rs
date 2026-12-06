@@ -1891,6 +1891,106 @@ mod tests {
         assert!(asks.try_recv().is_err(), "nobody was asked");
     }
 
+    /// A read only Pilot's run and a plan turn allow only reads and refuse everything else, so an ask the hub cannot
+    /// name fails closed: an ACP title that is a shell under any name, a bare action, a mode switch, an MCP server's
+    /// tool, a connector call that is not a read. Reads still run: ACP's read kinds, the read tools, the harness's own
+    /// tools and a connector's read. Controls: the person's own run runs every call, a run outside a coding thread
+    /// refuses only the write asks (Codex's spellings too), and a friend's run still asks.
+    #[tokio::test]
+    async fn a_read_only_run_allows_only_reads_and_refuses_anything_else() {
+        let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
+        for run in ["pilot", "plan", "chat", "own", "friend"] {
+            hub.set_run_mode(run, Mode::Skip);
+        }
+        hub.set_run_pilot("pilot", true, &[]);
+        hub.set_run_plan("plan");
+        hub.set_run_codes_elsewhere("chat");
+        hub.set_run_peer("friend", Mode::Skip);
+        let connector = |scope: &str| json!({"connector": "c1", "tool": "x", "scope": scope});
+        let mut not_reads: Vec<(&str, Value)> = [
+            "pwsh -NoProfile -c Remove-Item x",
+            "powershell.exe",
+            "pwsh.exe",
+            r"C:\Program Files\PowerShell\7\pwsh.exe",
+            "cmd",
+            "sh",
+            "zsh",
+            "wt",
+            "mcp__github__create_issue",
+            "action",
+            "switchmode",
+            "other",
+            "Skill",
+            REQUEST_TOOLS,
+            crate::connectors::APPROVAL_TOOL,
+        ]
+        .into_iter()
+        .map(|t| (t, json!({})))
+        .collect();
+        not_reads.push((crate::connectors::APPROVAL_TOOL, connector("send")));
+        let mut reads: Vec<(&str, Value)> = [
+            "read",
+            "search",
+            "fetch",
+            "think",
+            "Read",
+            "GREP",
+            "Glob",
+            "LS",
+            "WebFetch",
+            "WebSearch",
+            "mcp__seq__memory_notes",
+        ]
+        .into_iter()
+        .map(|t| (t, json!({})))
+        .collect();
+        reads.push((crate::connectors::APPROVAL_TOOL, connector("read")));
+        for (run, why) in [("pilot", READ_ONLY_PILOT), ("plan", PLAN_ONLY_READS)] {
+            for (tool, input) in &not_reads {
+                assert_eq!(
+                    hub.request_why(run, tool, input.clone()).await,
+                    (Decision::Deny, Some(why.to_string())),
+                    "{run} {tool} {input}"
+                );
+            }
+            for (tool, input) in &reads {
+                assert_eq!(
+                    hub.request_why(run, tool, input.clone()).await,
+                    (Decision::Allow, None),
+                    "{run} {tool} {input}"
+                );
+            }
+        }
+        for (tool, input) in not_reads.iter().chain(&reads) {
+            assert_eq!(
+                hub.request_why("own", tool, input.clone()).await,
+                (Decision::Allow, None),
+                "own {tool}"
+            );
+        }
+        for tool in ["apply_patch", "shell", "exec", "local_shell", "Bash"] {
+            assert_eq!(
+                hub.request_why("chat", tool, json!({})).await,
+                (Decision::Deny, Some(ONLY_READS.to_string())),
+                "chat {tool}"
+            );
+        }
+        for tool in ["cmd", "mcp__github__create_issue", "Read"] {
+            assert_eq!(
+                hub.request_why("chat", tool, json!({})).await,
+                (Decision::Allow, None),
+                "chat {tool}"
+            );
+        }
+        assert!(asks.try_recv().is_err(), "nobody was asked");
+        let h = hub.clone();
+        let t = tokio::spawn(async move { h.request_why("friend", "cmd", json!({})).await });
+        let ask = asks.recv().await.expect("a friend's run asks");
+        assert_eq!(ask.run_id, "friend");
+        hub.respond(&ask.id, Decision::Allow);
+        assert_eq!(t.await.unwrap().0, Decision::Allow);
+    }
+
     /// Full auto (Dec 4): every call of the person's own runs runs at once, whatever the mode, the seat (attended, a
     /// routine, a bot, their own paired computer) or what the call does; only computer use stays with a run the person
     /// is at (`computer_use_is_only_for_a_run_the_person_is_at`). A friend's run asks the person for each call,

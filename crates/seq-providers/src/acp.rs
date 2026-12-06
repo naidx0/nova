@@ -2493,6 +2493,31 @@ mod tests {
         assert_ne!(permission_tool("", "other"), "other");
     }
 
+    /// A read only run trusts the harness's own tools and a connector call the app stamped. An ACP title is free text,
+    /// so a bare word never takes one of those names: a typed kind wins over a title that is a harness tool's bare name,
+    /// and a title spelled like the harness or the connector ask with no harness tool behind it is only an action.
+    /// Controls: an untyped ask titled with a harness tool keeps its name, and so does a typed one whose title names the
+    /// harness server (`two_calls_pending_at_once_answered_in_reverse` keeps the call's Sequence identity over its kind).
+    #[test]
+    fn an_acp_title_never_takes_a_name_a_read_only_run_trusts() {
+        for (title, kind) in [
+            ("delegate", "execute"),
+            ("Run worktree", "execute"),
+            ("show", "edit"),
+        ] {
+            assert_eq!(permission_tool(title, kind), kind, "{title}");
+        }
+        for free in ["mcp__seq__anything", "connector", " connector "] {
+            assert_eq!(permission_tool(free, "other"), "action", "{free}");
+            assert_eq!(permission_tool(free, ""), "action", "{free}");
+        }
+        assert_eq!(permission_tool("delegate", "other"), "mcp__seq__delegate");
+        assert_eq!(
+            permission_tool("mcp__seq__inbox", "delete"),
+            "mcp__seq__inbox"
+        );
+    }
+
     /// An ACP agent says how full its context is with a `usage_update` (tokens in context, the window's size), and that
     /// is all it says: no token totals for the turn, and a cost that is the whole session's so far, not this turn's.
     /// So the event carries the context alone. A size of 0 stays 0, which the store and the view take as no figure.

@@ -1361,6 +1361,27 @@ mod tests {
         );
     }
 
+    /// Codex and the approval hub judge writes by one list: a setup list naming any write the hub refuses a run that
+    /// only reads, in any case, runs Codex outside its read-only sandbox. Control: a list of reads stays in it.
+    #[test]
+    fn codex_and_the_hub_share_one_write_list() {
+        let policy = |tools: &[&str]| {
+            let mut spec = crate::SessionSpec::new("codex", crate::AccountEnv::default());
+            spec.setup_tools = Some(tools.iter().map(|t| t.to_string()).collect());
+            super::policy_for(&spec).1
+        };
+        for w in sequence_core::approval::WRITE_ASKS {
+            for spelled in [w.to_string(), w.to_ascii_uppercase()] {
+                assert_eq!(
+                    policy(&["Read", &spelled]),
+                    "danger-full-access",
+                    "{spelled}"
+                );
+            }
+        }
+        assert_eq!(policy(&["Read", "Grep", "Glob"]), "read-only");
+    }
+
     /// Rewritten (the app has no plan mode switch): a
     /// turn's start carries the person's words and no collaboration mode, so Codex never plans unasked. Was
     /// the_plan_switch_runs_codex_in_its_plan_collaboration_mode.
