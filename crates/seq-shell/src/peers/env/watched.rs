@@ -30,6 +30,8 @@ pub(super) struct Watched {
     /// Its computer answered such an ask once: only then is no answer taken for a watch nobody serves (a computer of an
     /// earlier version answers no shell watch's ask).
     pub answers: bool,
+    /// A thread's watch: every version answers its ask, so its silence always counts.
+    pub thread: bool,
 }
 
 impl Watched {
@@ -350,6 +352,52 @@ mod tests {
         assert_eq!(still.watch, Some(7));
         let (_, fx) = step(&w, Event::Probe { at: k + PING_MS });
         assert_eq!(fx, [Effect::Unwatch(7), Effect::Lost]);
+    }
+
+    /// A shell watch whose computer answered an ask, then ended it and came back as an earlier version (it answers no
+    /// shell watch's ask), is not let go for that silence: what its computer answers is learnt again for each watch. A
+    /// thread watch's ask is answered by every version, so its silence always lets it go.
+    #[test]
+    fn only_a_shell_watch_answered_since_it_started_is_let_go_for_silence() {
+        let w = step(&asked(0), Event::Answered { at: 0 }).0;
+        let k = w.keep.expect("an answered watch keeps alive");
+        let w = step(&w, Event::Probe { at: k }).0;
+        let w = step(&w, Event::Heard { at: k + 10 }).0;
+        assert!(w.answers, "control: its computer answered");
+        let w = step(&w, Event::Ended { at: k + 20 }).0;
+        let (w, fx) = step(
+            &w,
+            Event::Tick {
+                at: k + 20,
+                open: true,
+            },
+        );
+        assert_eq!(fx, [Effect::Ask]);
+        let w = step(&w, Event::Asked { id: 8 }).0;
+        let w = step(&w, Event::Answered { at: k + 30 }).0;
+        let k = w.keep.expect("answered again");
+        let (w, fx) = step(&w, Event::Probe { at: k });
+        assert_eq!(fx, [Effect::Ping(8)]);
+        let (w, fx) = step(&w, Event::Probe { at: k + PING_MS });
+        assert!(
+            fx.is_empty(),
+            "let go for an old computer's silence: {fx:?}"
+        );
+        assert_eq!(w.watch, Some(8));
+
+        let thread = Watched {
+            thread: true,
+            ..asked(0)
+        };
+        let w = step(&thread, Event::Answered { at: 0 }).0;
+        let k = w.keep.expect("an answered watch keeps alive");
+        let w = step(&w, Event::Probe { at: k }).0;
+        let (_, fx) = step(&w, Event::Probe { at: k + PING_MS });
+        assert_eq!(
+            fx,
+            [Effect::Unwatch(7), Effect::Lost],
+            "a thread's silence lets it go"
+        );
     }
 
     /// The clock set back does not hold a watch back: a time to ask, or to stop waiting for its answer, further ahead
