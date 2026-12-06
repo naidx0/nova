@@ -521,7 +521,7 @@ pub fn sidebar(api: &Api) -> SidebarModel {
             // People row (its unread count too), never again as a thread named after them.
             chats
                 .into_iter()
-                .filter(|(c, unread, _)| match nova_data::peers::dm_partner(&p, c).filter(|k| friends.iter().any(|f| &f.key == k)) {
+                .filter(|(c, unread, _)| match nova_data::peers::dm_partner(&p, c).into_iter().find(|k| friends.iter().any(|f| &f.key == k)) {
                     Some(k) => {
                         friend_unread.insert(k, *unread);
                         false
@@ -1568,7 +1568,7 @@ mod tests {
     /// words as plain words, and an online link is no work, so its line never shimmers.
     #[test]
     fn a_peer_chats_row_says_its_newest_words_and_never_shimmers_for_its_link() {
-        let chat = |link: &str| nova_data::peers::Chat { chat_id: "c1".into(), title: "planning".into(), role: "host".into(), link: link.into() };
+        let chat = |link: &str| nova_data::peers::Chat { chat_id: "c1".into(), title: "planning".into(), role: "host".into(), link: link.into(), moved_to: String::new() };
         let row = peer_row(chat("online"), Some(2), Some("**we can** brainstorm".into()));
         assert_eq!((row.line.as_deref(), row.live, row.unread, row.name.as_ref()), (Some("we can brainstorm"), false, Some(2), "planning"));
         assert_eq!(peer_row(chat("offline"), None, None).line, None, "nothing said: no line (the row says No messages yet)");

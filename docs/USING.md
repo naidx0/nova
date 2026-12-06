@@ -127,8 +127,8 @@ host unless you set it yourself. Turn the switch on for another computer to move
 that another of your computers hosts move to the new host too, and the friends in them follow on their own, even to a
 computer of yours they never met (one on an older version is asked to reopen the chat). The new host asks for no
 second yes to the shared chats notice: the one you gave on the computer the chats come from counts there too. Each
-friend's chat says once that you moved it, and the chat on the computer it left says which of your computers it runs
-on now. Chats between your own computers stay where they are, and so do chats in a team someone else runs.
+friend's chat says once that you moved it and stays on your row in their People, and the chat on the computer it left
+(and its row under **Shared chats**) says which of your computers it runs on now. Chats between your own computers stay where they are, and so do chats in a team someone else runs.
 
 Signing in to the same GitHub account (**Settings > Profile > GitHub**) links your computers too, with nothing to type.
 Each of your other computers then says once that the new one joined, with **Remove**. A computer you removed does not

@@ -7,6 +7,7 @@ use gpui::{div, AnyElement, App, AppContext, Div, Entity, Focusable, Interactive
 use nova_data::peers::{self, Chat, Code, Invitation, Join, Leads, Person, Preview};
 use nova_data::seq_shell::peers::devices::DeviceJoin;
 use nova_data::seq_shell::peers::host::ON_HOST;
+use nova_data::seq_shell::peers::views;
 use nova_data::seq_shell::peers::ws_invites::{ws_sentence, WS_SHARED_NOTICE};
 use nova_data::{AppEvent, Peers};
 use nova_kit::controls::{dialog, Button, ButtonKind, PillSize, TextField, Toggle};
@@ -692,10 +693,20 @@ fn notice(cx: &App) -> Div {
     div().px(u(sp_7)).py(u(sp_6)).child(text)
 }
 
+/// What a chat row says under its title: where it runs, for a chat moved from here to another of this person's
+/// computers (named as `devices`, key and name, names them), else its host link state.
+fn chat_sub(c: &Chat, devices: &[(String, String)]) -> String {
+    if !c.moved_to.is_empty() {
+        let name = devices.iter().find(|(k, _)| *k == c.moved_to).map(|(_, n)| views::isolate(&views::clean_name(n, "Unnamed", 32)));
+        return format!("Runs on {}", name.as_deref().unwrap_or("another computer"));
+    }
+    if c.role == "host" { format!("Hosted here, {}", c.link) } else { c.link.clone() }
+}
+
 /// A chat row: its title, host link state, chevron into the thread.
-fn chat_row(i: usize, c: &Chat, cx: &App) -> AnyElement {
+fn chat_row(i: usize, c: &Chat, devices: &[(String, String)], cx: &App) -> AnyElement {
     let key = crate::chat::peer::key_of(&c.chat_id);
-    let sub = if c.role == "host" { format!("Hosted here, {}", c.link) } else { c.link.clone() };
+    let sub = chat_sub(c, devices);
     div()
         .debug_selector(move || format!("peer-chat-{i}"))
         .child(
@@ -1206,7 +1217,7 @@ pub fn page(arg: &str, _window: &mut Window, cx: &mut App) -> Div {
     let p = node(cx);
     // A chat that is only you and a friend is theirs: their row's Message opens it, so it is not a shared chat here.
     let chats: Vec<Chat> = match &p {
-        Some(p) => chats.into_iter().filter(|c| peers::dm_partner(p, c).is_none_or(|k| !friends.iter().any(|f| f.key == k))).collect(),
+        Some(p) => chats.into_iter().filter(|c| !peers::dm_partner(p, c).iter().any(|k| friends.iter().any(|f| &f.key == k))).collect(),
         None => chats,
     };
     let mut page = div().flex().flex_col().gap(u(sp_8));
@@ -1298,8 +1309,12 @@ pub fn page(arg: &str, _window: &mut Window, cx: &mut App) -> Div {
         return page;
     }
     let mut chats_sec = open_section("Shared chats", None, cx);
+    let devices: Vec<(String, String)> = match chats.iter().any(|c| !c.moved_to.is_empty()) {
+        true => nova_data::api(cx).and_then(|a| a.devices_list().ok()).map(|l| l.devices.into_iter().map(|d| (d.key, d.name)).collect()).unwrap_or_default(),
+        false => vec![],
+    };
     for (i, c) in chats.iter().enumerate() {
-        chats_sec = chats_sec.child(chat_row(i, c, cx));
+        chats_sec = chats_sec.child(chat_row(i, c, &devices, cx));
     }
     page.child(chats_sec)
 }
@@ -1324,6 +1339,17 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::time::Duration;
+
+    /// A chat that moved from here to another of this person's computers names where it runs, not this computer's link.
+    #[test]
+    fn a_moved_chat_row_says_where_it_runs() {
+        let chat = |role: &str, moved_to: &str| Chat { chat_id: "c1".into(), title: "Launch".into(), role: role.into(), link: "online".into(), moved_to: moved_to.into() };
+        let devices = [("aa11".to_string(), "Studio PC".to_string())];
+        assert_eq!(chat_sub(&chat("host", "aa11"), &devices), "Runs on Studio PC");
+        assert_eq!(chat_sub(&chat("host", "ff99"), &devices), "Runs on another computer", "a computer not listed here");
+        assert_eq!(chat_sub(&chat("host", ""), &devices), "Hosted here, online");
+        assert_eq!(chat_sub(&chat("member", ""), &devices), "online");
+    }
 
     const T0: i64 = 1_792_600_000_000;
 
