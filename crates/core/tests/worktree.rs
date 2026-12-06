@@ -1194,12 +1194,12 @@ mod worktree_md {
         };
         let file = wt.path.join(".sequence/WORKSPACE.md");
 
-        assert!(where_you_are(&s, tid, &ctx()).is_some());
+        assert!(where_you_are(&s, tid, &ctx(), true).is_some());
         let first = workspace_md(&wt.path);
         assert!(first.contains("asks before acting"), "{first}");
         let mtime = std::fs::metadata(&file).unwrap().modified().unwrap();
         // Same card: nothing is rewritten (mtime and bytes unchanged).
-        assert!(where_you_are(&s, tid, &ctx()).is_some());
+        assert!(where_you_are(&s, tid, &ctx(), true).is_some());
         assert_eq!(workspace_md(&wt.path), first);
         assert_eq!(
             std::fs::metadata(&file).unwrap().modified().unwrap(),
@@ -1211,10 +1211,48 @@ mod worktree_md {
             mode: Some("full autonomy"),
             ..ctx()
         };
-        assert!(where_you_are(&s, tid, &other).is_some());
+        assert!(where_you_are(&s, tid, &other, true).is_some());
         let second = workspace_md(&wt.path);
         assert!(second.contains("full autonomy"), "{second}");
         assert_ne!(first, second);
+        worktree::discard(&wt, true).unwrap();
+    }
+
+    /// A session start asks for the sibling-free card (its bytes must stay stable for the provider's
+    /// prompt cache), but the worktree's `.sequence/WORKSPACE.md` still gets the full card: the agent
+    /// reads the file first — the generated AGENTS.md says so — and the seed card has no mode and no
+    /// sibling line.
+    #[test]
+    fn a_session_start_still_writes_the_full_card_to_the_worktree_file() {
+        let t = Tmp::new("w4-start");
+        let work = repo(&t);
+        let data = data(&t);
+        let s = Store::memory_db().unwrap();
+        let lead = s.create_thread("site-launch", "claude", None).unwrap();
+        let tid = s
+            .create_thread("signup-form", "claude", Some(lead))
+            .unwrap();
+        let wt = worktree::create(&data, &work, &tid.to_string(), None).unwrap();
+        let dir = wt.path.to_string_lossy().into_owned();
+        let from = work.to_string_lossy().into_owned();
+        s.set_thread_worktree(tid, Some((&dir, &from))).unwrap();
+        let ctx = || Context {
+            me: "Iris",
+            mode: Some("asks before acting"),
+            runs_on: Some("this computer"),
+        };
+
+        let returned = where_you_are(&s, tid, &ctx(), false).unwrap();
+        assert!(
+            !returned.contains("- other sessions here:"),
+            "the provider's copy stays sibling-free: {returned}"
+        );
+        let on_disk = workspace_md(&wt.path);
+        assert!(on_disk.contains("asks before acting"), "{on_disk}");
+        assert!(
+            on_disk.contains("- other sessions here:") && on_disk.contains("site-launch"),
+            "the file carries the full card: {on_disk}"
+        );
         worktree::discard(&wt, true).unwrap();
     }
 

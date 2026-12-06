@@ -380,12 +380,12 @@ fn token_field(id: &str, cx: &mut App) -> Entity<TextField> {
 
 fn open_token_field(id: &str, cx: &mut App) {
     token_field(id, cx);
-    cx.refresh_windows();
+    super::state::redraw(cx);
 }
 
 fn close_token_field(id: &str, cx: &mut App) {
     cx.default_global::<TokenForm>().0.remove(id);
-    cx.refresh_windows();
+    super::state::redraw(cx);
 }
 
 /// Try again on a row whose server did not answer (`sel` its handle): asks connector `id` now, whatever its last
@@ -608,7 +608,7 @@ fn advanced(id: &'static str, cx: &App) -> Div {
             if !a.remove(id) {
                 a.insert(id.to_string());
             }
-            cx.refresh_windows();
+            super::state::redraw(cx);
         });
     under().child(div().debug_selector(move || format!("connector-{id}-advanced")).child(b))
 }
@@ -1123,6 +1123,7 @@ fn stacked(col: Div, parts: Vec<Div>, cx: &App) -> Div {
 }
 
 pub fn page(window: &mut Window, cx: &mut App) -> Div {
+    super::state::watch(window);
     agents_now(window, cx);
     note_front(window);
     stage_picker(window, cx);
@@ -1527,13 +1528,13 @@ pub fn customise(which: &str, window: &mut Window, cx: &mut App) -> Div {
     let set: SetScope = Rc::new(move |s, on, _, cx| {
         let g = cx.default_global::<SampleGrants>().0.entry(key.to_string()).or_insert_with(read_only);
         if on { g.insert(s) } else { g.remove(&s) };
-        cx.refresh_windows();
+        super::state::redraw(cx);
     });
     let never_on = cx.default_global::<SampleNeverAsk>().0.contains(key);
     let never: NeverAsk = Rc::new(move |on, _, cx| {
         let s = &mut cx.default_global::<SampleNeverAsk>().0;
         if on { s.insert(key.to_string()) } else { s.remove(key) };
-        cx.refresh_windows();
+        super::state::redraw(cx);
     });
     let i = TOOLS.iter().position(|x| x.brand == tool.brand).unwrap_or(0);
     let off: OnDisconnect = Rc::new(move |w, cx| {

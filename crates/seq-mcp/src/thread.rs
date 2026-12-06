@@ -153,8 +153,9 @@ pub struct GoalStepArg {
 }
 
 /// The workspace contract's block for the run `scope` names ([`ThreadServer::where_block`]), for a host that starts the
-/// agent itself and tells it in its own channel (Codex, ACP).
-pub fn scope_block(store: &Store, scope: &Scope) -> Option<String> {
+/// agent itself and tells it in its own channel (Codex, ACP). `siblings` is [`sequence_core::whereami::where_you_are`]'s:
+/// false for the channel a session is given once, true for one that can answer again.
+pub fn scope_block(store: &Store, scope: &Scope, siblings: bool) -> Option<String> {
     let mode = if scope.read_only {
         "read only"
     } else if scope.on_its_own {
@@ -167,7 +168,7 @@ pub fn scope_block(store: &Store, scope: &Scope) -> Option<String> {
         mode: Some(mode),
         runs_on: Some("this computer"),
     };
-    sequence_core::whereami::where_you_are(store, scope.thread_id, &ctx)
+    sequence_core::whereami::where_you_are(store, scope.thread_id, &ctx, siblings)
 }
 
 /// The server: one store, one scope, and the app's harness when the CLI was started by the app.
@@ -208,10 +209,10 @@ impl ThreadServer {
     }
 
     /// The workspace contract's block for this run: the rules, then the where-you-are card, from the store's state now.
-    /// `None` when the thread is gone.
-    pub fn where_block(&self) -> Option<String> {
+    /// `siblings` is [`scope_block`]'s. `None` when the thread is gone.
+    pub fn where_block(&self, siblings: bool) -> Option<String> {
         let store = self.store.lock().ok()?;
-        scope_block(&store, &self.scope)
+        scope_block(&store, &self.scope, siblings)
     }
 
     /// What the environment notice says about this run ([`sequence_core::whereami::facts`]). `None` when the thread is gone.
@@ -293,7 +294,7 @@ impl ThreadServer {
         description = "Where you are: workspace, place, who is here, your mode, other sessions in this thread. Returns {card}."
     )]
     async fn whereami(&self) -> Result<CallToolResult, McpError> {
-        answer(match self.where_block() {
+        answer(match self.where_block(true) {
             Some(card) => Ok(json!({ "card": card })),
             None => Err("This thread is not in the store.".to_string()),
         })

@@ -92,23 +92,84 @@ fn group_gone(leader: &u32) -> bool {
     }
 }
 
+/// What [`run_bounded`]'s helper threads report: a pipe reached its end (`over` when it hit `max_out`), or the command
+/// exited.
+enum Seen {
+    Pipe { over: bool },
+    Exit,
+}
+
+/// A thread that blocks until the command exits and then says so, leaving it to be reaped by `try_wait`. `None` where
+/// it cannot wait that way, and the caller checks every [`TICK`] instead.
+fn exit_waiter(
+    child: &dyn process_wrap::std::ChildWrapper,
+    tx: std::sync::mpsc::Sender<Seen>,
+) -> Option<std::thread::JoinHandle<()>> {
+    #[cfg(unix)]
+    {
+        let pid = child.id() as libc::id_t;
+        Some(std::thread::spawn(move || {
+            loop {
+                // SAFETY: waitid writes only into the local siginfo; WNOWAIT leaves the child unreaped, so its pid
+                // stays its own until `try_wait`, which runs only after this send.
+                let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+                let r = unsafe {
+                    libc::waitid(libc::P_PID, pid, &mut info, libc::WEXITED | libc::WNOWAIT)
+                };
+                if r == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
+                    break;
+                }
+            }
+            let _ = tx.send(Seen::Exit);
+        }))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::System::Threading::{WaitForSingleObject, INFINITE};
+        let handle = child.process_handle()?.try_clone_to_owned().ok()?;
+        Some(std::thread::spawn(move || {
+            // SAFETY: the handle is this thread's own duplicate, open until it returns.
+            let _ = unsafe { WaitForSingleObject(HANDLE(handle.as_raw_handle()), INFINITE) };
+            let _ = tx.send(Seen::Exit);
+        }))
+    }
+}
+
+/// How often [`run_bounded`] looks again while it cannot be told: the command exited but its group still holds a pipe.
+const TICK: std::time::Duration = std::time::Duration::from_millis(10);
+
 /// Run a command with no stdin, stopping it (and everything it started) at `timeout` or once either output stream
 /// reaches `max_out` bytes. `Command::output` waits for ever on a hung command and keeps all of a huge output.
 /// Once the command and its whole group have exited, a pipe still held from outside it is read for [`GONE_DRAIN`].
 pub fn run_bounded(
+    command: std::process::Command,
+    timeout: std::time::Duration,
+    max_out: usize,
+) -> std::io::Result<BoundedOutput> {
+    run_bounded_input(command, None, timeout, max_out)
+}
+
+/// [`run_bounded`], with `input` (when given) written to the command's stdin, which is then closed.
+pub fn run_bounded_input(
     mut command: std::process::Command,
+    input: Option<&[u8]>,
     timeout: std::time::Duration,
     max_out: usize,
 ) -> std::io::Result<BoundedOutput> {
     use crate::sync::Mutex;
     use process_wrap::std::CommandWrap;
-    use std::io::Read;
+    use std::io::{Read, Write};
     use std::process::Stdio;
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
     hide_console(&mut command);
     command
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut wrap = CommandWrap::from(command);
@@ -122,7 +183,14 @@ pub fn run_bounded(
         wrap.wrap(process_wrap::std::JobObject);
     }
     let mut child = wrap.spawn()?;
-    let over = Arc::new(AtomicBool::new(false));
+    if let (Some(bytes), Some(mut stdin)) = (input, child.stdin().take()) {
+        // On its own thread: a command that never reads would block the write, and the deadline must still hold.
+        let bytes = bytes.to_vec();
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(&bytes);
+        });
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
     let mut readers = vec![];
     let mut sinks = vec![];
     let pipes: [Option<Box<dyn Read + Send>>; 2] = [
@@ -132,33 +200,34 @@ pub fn run_bounded(
     for pipe in pipes {
         let sink = Arc::new(Mutex::new(Vec::new()));
         sinks.push(sink.clone());
-        let over = over.clone();
+        let tx = tx.clone();
         readers.push(std::thread::spawn(move || {
-            let Some(mut p) = pipe else { return };
-            let mut chunk = [0u8; 16 * 1024];
-            loop {
-                match p.read(&mut chunk) {
-                    Ok(0) | Err(_) => return,
-                    Ok(n) => {
-                        let mut s = sink.lock().unwrap_or_else(|e| e.into_inner());
-                        let room = max_out.saturating_sub(s.len());
-                        s.extend_from_slice(&chunk[..n.min(room)]);
-                        if n > room {
-                            over.store(true, Ordering::SeqCst);
-                            return;
-                        }
+            let mut over = false;
+            if let Some(mut p) = pipe {
+                let mut chunk = [0u8; 16 * 1024];
+                while let Ok(n @ 1..) = p.read(&mut chunk) {
+                    let mut s = sink.lock().unwrap_or_else(|e| e.into_inner());
+                    let room = max_out.saturating_sub(s.len());
+                    s.extend_from_slice(&chunk[..n.min(room)]);
+                    if n > room {
+                        over = true;
+                        break;
                     }
                 }
             }
+            let _ = tx.send(Seen::Pipe { over });
         }));
     }
+    let mut waiter = exit_waiter(child.as_ref(), tx.clone());
+    let mut poll = waiter.is_none();
+    let mut open = readers.len();
     let start = std::time::Instant::now();
     let mut out = BoundedOutput::default();
     let mut exited = false;
     let group = child.id();
     let mut gone_at: Option<std::time::Instant> = None;
     loop {
-        if !exited {
+        if !exited && poll {
             if let Some(status) = child.try_wait()? {
                 out.code = status.code();
                 exited = true;
@@ -166,7 +235,7 @@ pub fn run_bounded(
         }
         // Descendants can keep a pipe open after the direct child exits. The deadline
         // applies until both readers finish, not just until the parent exits.
-        if exited && readers.iter().all(|r| r.is_finished()) {
+        if exited && open == 0 {
             break;
         }
         // Once nothing of the command's process group is left, whatever still holds a pipe is not
@@ -179,18 +248,38 @@ pub fn run_bounded(
                 break;
             }
         }
-        if over.load(Ordering::SeqCst) {
-            out.truncated = true;
-        }
         if out.truncated || start.elapsed() >= timeout {
             out.timed_out = !out.truncated;
             let _ = child.start_kill();
             if !exited {
+                // The waiter's waitid must not outlive the pid it names, so it ends before the reap.
+                if let Some(w) = waiter.take() {
+                    let _ = w.join();
+                }
                 let _ = child.wait();
             }
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        let mut wait = timeout.saturating_sub(start.elapsed());
+        if let Some(drained) = gone_at {
+            wait = wait.min(GONE_DRAIN.saturating_sub(drained.elapsed()));
+        } else if exited || poll {
+            wait = wait.min(TICK);
+        }
+        match rx.recv_timeout(wait) {
+            Ok(Seen::Pipe { over }) => {
+                open -= 1;
+                out.truncated |= over;
+            }
+            Ok(Seen::Exit) => match child.try_wait()? {
+                Some(status) => {
+                    out.code = status.code();
+                    exited = true;
+                }
+                None => poll = true,
+            },
+            Err(_) => {}
+        }
     }
     for r in readers {
         // A descendant that escaped the process group may still hold a pipe. Do not
@@ -199,7 +288,9 @@ pub fn run_bounded(
             let _ = r.join();
         }
     }
-    out.truncated |= over.load(Ordering::SeqCst);
+    out.truncated |= rx
+        .try_iter()
+        .any(|s| matches!(s, Seen::Pipe { over: true }));
     let take =
         |s: &Arc<Mutex<Vec<u8>>>| std::mem::take(&mut *s.lock().unwrap_or_else(|e| e.into_inner()));
     out.stdout = take(&sinks[0]);

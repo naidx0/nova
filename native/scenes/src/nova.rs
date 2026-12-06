@@ -447,6 +447,21 @@ fn glide_fill(a: Row, b: Row, tr: Transition, window: &mut Window, cx: &gpui::Ap
     nova_kit::motion::morph::fill(row_shape(a), row_shape(b), tr, fill, window, cx).debug_selector(|| "sb-glide".into())
 }
 
+/// The travelling highlight `fill`, laid out on the sidebar's unscrolled rows, placed where the rows are drawn: moved by
+/// their scroll and cut to the band the scroller shows, so it never rides over the pinned head or the footer.
+fn glide_on_rows(fill: gpui::Div, rows: Option<nova_shell::sidebar::RowsView>) -> gpui::AnyElement {
+    let Some(v) = rows else { return fill.into_any_element() };
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .top(nova_kit::u(v.top))
+        .bottom(nova_kit::u(v.bottom))
+        .overflow_hidden()
+        .child(div().absolute().left_0().size_full().top(nova_kit::u(-v.top - v.scrolled)).child(fill))
+        .into_any_element()
+}
+
 /// The highlight over row `r`: its fill's own shape, a two-line row's in from its pitch as the row draws it.
 fn row_shape(r: Row) -> nova_kit::motion::morph::Shape {
     let y = if r.h >= nova_shell::sidebar::row::h() { nova_shell::sidebar::row::FILL_Y } else { 0.0 };
@@ -1366,7 +1381,7 @@ impl Render for Nova {
             self.glide = None;
         }
         let (side, stage) = nova_kit::motion::still("sidebar", self.sidebar_key(history_can, cx), make, window, cx);
-        let glide = self.glide.filter(|g| g.2.active()).map(|(a, b, tr)| glide_fill(a, b, tr, window, cx));
+        let glide = self.glide.filter(|g| g.2.active()).map(|(a, b, tr)| glide_on_rows(glide_fill(a, b, tr, window, cx), nova_shell::sidebar::rows_view()));
         let side = div().size_full().child(side).child(stage.layer()).children(glide);
         if std::mem::replace(&mut self.was_onboarding, self.onboarding.is_some()) && self.onboarding.is_none() {
             // The sky plates are onboarding's alone: let them go with it (Speed lane audit, 6 to 14 MB).
@@ -2383,6 +2398,52 @@ mod tests {
         motion::set_virtual_now(Some(t0 + Duration::from_millis(190)));
         assert_eq!(cx.update(|_, cx| nova.read(cx).sidebar_route().into_owned()), Route::NewThread, "landed, the sidebar selects the row");
         assert!(!cx.update(|_, cx| nova.read(cx).fill_lifted()), "landed, the row's own fill is back");
+        motion::set_virtual_now(None);
+    }
+
+    /// The selection's highlight rode the sidebar's unscrolled layout: with the rows scrolled, it glided from where the
+    /// row it left would stand unscrolled, a scroll's height away from the row as drawn. It starts on the row as the
+    /// sidebar draws it, scrolled; the control is that the rows did scroll.
+    #[gpui::test]
+    fn the_glide_starts_on_the_row_as_drawn_when_the_sidebar_is_scrolled(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            nova_kit::theme::init(cx);
+            nova_kit::controls::text_area::bind_keys(cx);
+        });
+        let (nova, cx) = cx.add_window_view(|_, _| Nova::new(Route::Home, Chrome::Mac));
+        cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(420.)));
+        frame(cx);
+        let chans: Vec<(String, Route)> = cx.update(|_, cx| nova.read(cx).model.sections.iter().flat_map(|s| &s.channels).map(|c| (format!("ch-{}-label", c.key), c.route())).collect());
+        assert!(chans.len() >= 2, "two channels to glide between: {}", chans.len());
+        let ((from_sel, from), (_, to)) = (chans[chans.len() - 2].clone(), chans[chans.len() - 1].clone());
+        let go = |r: Route, cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                nova.update(cx, |v, cx| {
+                    v.route = r;
+                    cx.notify();
+                })
+            });
+            frame(cx);
+        };
+        go(from, cx);
+        motion::run_out();
+        frame(cx);
+        let from_sel: &'static str = Box::leak(from_sel.into_boxed_str());
+        let before = cx.debug_bounds(from_sel).expect("the row it leaves is drawn");
+        let list = cx.debug_bounds("sidebar-scroll").expect("the sidebar's rows");
+        cx.simulate_event(gpui::ScrollEvent { position: list.center(), delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-80.))), ..Default::default() });
+        frame(cx);
+        frame(cx);
+        let drawn = cx.debug_bounds(from_sel).expect("the row it leaves is still drawn");
+        let scrolled = f32::from(before.center().y - drawn.center().y);
+        assert!(scrolled > 20.0, "control: the rows scrolled up: {scrolled}");
+        let t0 = Instant::now();
+        motion::set_virtual_now(Some(t0));
+        go(to, cx);
+        assert!(cx.update(|_, cx| nova.read(cx).glide.is_some()), "control: the route change glides");
+        let glide = cx.debug_bounds("sb-glide").expect("the highlight travels");
+        let mid = drawn.center().y;
+        assert!(glide.top() <= mid && glide.bottom() >= mid, "it starts on the row as drawn: {glide:?} over {drawn:?}, scrolled {scrolled}");
         motion::set_virtual_now(None);
     }
 

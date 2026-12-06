@@ -536,3 +536,39 @@ fn shortcuts_name_an_action_as_the_sidebar_does(cx: &mut gpui::TestAppContext) {
     assert!(drawn.iter().any(|s| s.starts_with("shortcut-0-says:")), "control: the rows are read");
     assert!(bad.is_empty(), "{bad:?}");
 }
+
+/// The rail's wait for its first layout asks a few frames and then rests. A rail whose draws never saw its size for
+/// all those frames, and that is laid out in a draw nothing follows, kept no fold fade, because only a later draw reads
+/// its size. The draw that lays it out asks for one more frame, so the fade comes with no other redraw.
+#[gpui::test]
+fn a_rail_laid_out_after_its_wait_is_spent_still_gets_its_fade(cx: &mut gpui::TestAppContext) {
+    let (w, h) = (WINDOW_MIN_W, 480.);
+    let mut vcx = sheet_at("general", w, h, cx);
+    // A fresh handle before a draw: that draw reads a rail never laid out, as one 0 high does. The frame the draw
+    // before asked for is delivered first, so a draw only adds what it asks for itself.
+    let unlaid = |vcx: &mut gpui::VisualTestContext| {
+        vcx.update(|w, cx| {
+            w.simulate_next_frame(cx);
+            cx.set_global(NavScroll(gpui::ScrollHandle::new()));
+            w.refresh();
+            w.draw(cx).clear(cx);
+        })
+    };
+    for _ in 0..nova_kit::motion::LAYOUT_RETRIES {
+        unlaid(&mut vcx);
+    }
+    unlaid(&mut vcx);
+    let rail = vcx.update(|_, cx| nav_scroll(cx).bounds());
+    assert!(rail.size.height > gpui::px(0.), "control: the last draw laid the rail out: {rail:?}");
+    // The frames asked for, delivered as the display does, until none is asked (at most 40).
+    for _ in 0..40 {
+        if vcx.update(|w, cx| w.simulate_next_frame(cx)) == 0 {
+            break;
+        }
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+    }
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("settings-nav-fade-bottom").is_some(), "{w}x{h}: rows below, so the rail's foot fades");
+    vcx.update(|w, _| w.remove_window());
+    vcx.run_until_parked();
+}
