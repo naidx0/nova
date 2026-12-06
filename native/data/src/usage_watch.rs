@@ -7,6 +7,7 @@
 //! turns live in SQLite stores, watched for file changes (`seq_usage::antigravity`, T3 Code's reader).
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
@@ -194,62 +195,117 @@ pub fn watch_accounts(data: &Path, on_change: Change, on_dead: Change) -> Option
 /// files, never a database open unless they changed.
 const FALLBACK_EVERY: Duration = Duration::from_secs(15);
 
-/// The fallback poll's stop, once one runs: the poll ends when it is dropped.
-type PollSlot = sequence_core::sync::Mutex<Option<mpsc::Sender<()>>>;
+/// The fallback poll's stop, once one runs: a generation and its sender. The poll clears its own entry when it
+/// ends so a later failure can start a new one; dropping the slot ends a live poll.
+type PollSlot = sequence_core::sync::Mutex<Option<(u64, mpsc::Sender<()>)>>;
 
-/// What [`watch_accounts_or_poll`] keeps alive: the OS watcher, and the fallback poll once one runs.
+/// Where the live accounts watcher is kept so a rebuilt one stays alive.
+type WatcherSlot = sequence_core::sync::Mutex<Option<notify::RecommendedWatcher>>;
+
+/// A rebuild of the accounts watcher: keeps a built watcher in the slot, reports whether one started.
+type Rebuild = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// Each poll's own number, so an ending poll clears only its own entry.
+static POLL_GEN: AtomicU64 = AtomicU64::new(1);
+
+/// What [`watch_accounts_or_poll`] keeps alive: the OS watcher (rebuilt in place), its death body, and the
+/// fallback poll once one runs.
 pub struct AccountsWatch {
-    _watcher: Option<notify::RecommendedWatcher>,
+    _watcher: Arc<WatcherSlot>,
+    _dead: Arc<sequence_core::sync::Mutex<Option<Change>>>,
     _poll: Arc<PollSlot>,
 }
 
-/// Starts the fallback poll in `slot` unless one runs: checks the account files every [`FALLBACK_EVERY`] until `slot`
-/// is dropped, calling `on_change` when they changed. Says so once.
-fn start_poll<C: Clock>(data: &Path, clock: Arc<C>, on_change: Change, slot: &PollSlot, why: &str) -> bool {
+/// Starts the fallback poll in `slot` unless one runs: retries `rebuild` each tick and, while it keeps failing,
+/// checks the account files every [`FALLBACK_EVERY`], calling `on_change` when they changed. A rebuild that holds
+/// ends the poll; dropping `slot` ends it too. Says so once.
+fn start_poll<C: Clock>(data: &Path, clock: Arc<C>, on_change: Change, rebuild: Rebuild, slot: &Arc<PollSlot>, why: &str) -> bool {
     let mut g = slot.lock().unwrap_or_else(|e| e.into_inner());
     if g.is_some() {
         return false;
     }
     eprintln!("Account changes are checked every {} seconds: the folder watcher {why}.", FALLBACK_EVERY.as_secs());
+    let gen = POLL_GEN.fetch_add(1, Ordering::SeqCst);
     let (tx, rx) = mpsc::channel::<()>();
     let (data, mut last) = (data.to_path_buf(), accounts_stamp(data));
-    let _ = std::thread::Builder::new().name("usage-accounts-poll".into()).spawn(move || {
+    let slot = Arc::downgrade(slot);
+    let spawned = std::thread::Builder::new().name("usage-accounts-poll".into()).spawn(move || {
         while let Err(mpsc::RecvTimeoutError::Timeout) = clock.recv(&rx, Some(FALLBACK_EVERY)) {
+            // A watcher that will not rebuild keeps the poll; one that builds takes back over.
+            if rebuild() {
+                break;
+            }
             let now = accounts_stamp(&data);
             if now != last {
                 last = now;
                 on_change();
             }
         }
+        if let Some(slot) = slot.upgrade() {
+            let mut g = slot.lock().unwrap_or_else(|e| e.into_inner());
+            if g.as_ref().is_some_and(|(n, _)| *n == gen) {
+                *g = None;
+            }
+        }
     });
-    *g = Some(tx);
+    if spawned.is_err() {
+        return false;
+    }
+    *g = Some((gen, tx));
     true
 }
 
 /// Account changes in `data` reach `on_change`: from the OS watcher `watcher` builds ([`watch_accounts`]; a test
-/// passes one that fails) or, only when it cannot start or reports an error, from a slow poll.
+/// passes one that fails) or, only while it cannot run, from a slow poll. A watcher's error first tries a rebuild
+/// at once; while rebuilds fail the poll checks the files every [`FALLBACK_EVERY`] and retries the build on each
+/// tick, and a rebuild that holds ends the poll.
 pub fn watch_accounts_or_poll<C: Clock>(
     data: &Path,
     clock: Arc<C>,
     on_change: Change,
-    watcher: impl FnOnce(&Path, Change, Change) -> Option<notify::RecommendedWatcher>,
+    watcher: impl Fn(&Path, Change, Change) -> Option<notify::RecommendedWatcher> + Send + Sync + 'static,
 ) -> AccountsWatch {
     let poll: Arc<PollSlot> = Default::default();
+    let slot: Arc<WatcherSlot> = Default::default();
+    // A built watcher reports its death through this handle; what it calls is filled in below, since the
+    // rebuild a dead watcher triggers refers to it first. The handle is weak on the cell: the cell holds the
+    // body, the body holds the rebuild, the rebuild holds the handle — a strong handle back would be a cycle.
+    let dead: Arc<sequence_core::sync::Mutex<Option<Change>>> = Default::default();
     let on_dead: Change = {
-        let (data, clock, on_change, poll) = (data.to_path_buf(), clock.clone(), on_change.clone(), Arc::downgrade(&poll));
+        let dead = Arc::downgrade(&dead);
         Arc::new(move || {
-            let Some(poll) = poll.upgrade() else { return };
-            // What changed between the last event and the error is read once, then the poll goes on.
-            if start_poll(&data, clock.clone(), on_change.clone(), &poll, "stopped") {
-                on_change();
+            let Some(dead) = dead.upgrade() else { return };
+            let f = dead.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if let Some(f) = f {
+                f();
             }
         })
     };
-    let w = watcher(data, on_change.clone(), on_dead);
-    if w.is_none() {
-        start_poll(data, clock, on_change, &poll, "did not start");
+    let rebuild: Rebuild = {
+        let (data, on_change, on_dead, slot) = (data.to_path_buf(), on_change.clone(), on_dead, slot.clone());
+        Arc::new(move || match watcher(&data, on_change.clone(), on_dead.clone()) {
+            Some(w) => {
+                *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(w);
+                true
+            }
+            None => false,
+        })
+    };
+    *dead.lock().unwrap_or_else(|e| e.into_inner()) = Some({
+        let (data, clock, on_change, rebuild) = (data.to_path_buf(), clock.clone(), on_change.clone(), rebuild.clone());
+        let poll = Arc::downgrade(&poll);
+        Arc::new(move || {
+            let Some(poll) = poll.upgrade() else { return };
+            // A rebuild that holds is done; one that fails polls. Either way the gap since the last event is read once.
+            if rebuild() || start_poll(&data, clock.clone(), on_change.clone(), rebuild.clone(), &poll, "stopped") {
+                on_change();
+            }
+        })
+    });
+    if !rebuild() {
+        start_poll(data, clock, on_change, rebuild, &poll, "did not start");
     }
-    AccountsWatch { _watcher: w, _poll: poll }
+    AccountsWatch { _watcher: slot, _dead: dead, _poll: poll }
 }
 
 /// Reads Antigravity's conversation stores under `dirs` into `db` once, as `account`'s; the rows added.
@@ -957,9 +1013,17 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let dead: Arc<sequence_core::sync::Mutex<Option<Change>>> = Default::default();
         let keep = dead.clone();
-        let silent = move |d: &Path, _: Change, on_dead: Change| {
-            *keep.lock().unwrap() = Some(on_dead);
-            watch_accounts(d, Arc::new(|| {}), Arc::new(|| {}))
+        let first = Arc::new(AtomicUsize::new(0));
+        let n = first.clone();
+        // The first watcher is quiet so the death can be fired by hand; a rebuilt one gets the real callbacks —
+        // a successful rebuild stands the poll down, so only a live watcher can hear what comes after.
+        let silent = move |d: &Path, on_change: Change, on_dead: Change| {
+            *keep.lock().unwrap() = Some(on_dead.clone());
+            if n.fetch_add(1, Ordering::SeqCst) == 0 {
+                watch_accounts(d, Arc::new(|| {}), Arc::new(|| {}))
+            } else {
+                watch_accounts(d, on_change, on_dead)
+            }
         };
         let _dying = watch_accounts_or_poll(&data, clock.clone(), Arc::new(move || tx.send(()).unwrap()), silent);
         accounts.add("codex", "Default", None, true).unwrap();
@@ -970,6 +1034,86 @@ mod tests {
         assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok(), "the change missed while it died is read once");
         accounts.add("gemini", "Default", None, true).unwrap();
         assert!(heard_within_an_hour(&clock, &rx), "a watcher that died: later changes are heard");
+    }
+
+    /// The fallback poll used to be one-way: once an Err started it, PollSlot stayed set and the watcher was never
+    /// built again. Now a death rebuilds at once, and a rebuild that fails polls at the slow tick and retries each
+    /// tick — the first rebuild that holds stands the poll back down.
+    #[test]
+    fn a_dead_accounts_watcher_is_rebuilt_and_the_poll_stands_down() {
+        let dir = crate::testing::TestDir::new("usage-watch-rebuild").into_inner();
+        let (data, home) = (dir.join("data"), dir.join("home"));
+        std::fs::create_dir_all(&data).unwrap();
+        let accounts = seq_accounts::Accounts::open(data.clone(), home.clone()).unwrap();
+        let clock = FakeClock::new();
+
+        let (tx, rx) = mpsc::channel();
+        let (builds, dead) = (Arc::new(AtomicUsize::new(0)), Arc::new(sequence_core::sync::Mutex::new(None::<Change>)));
+        let (b, d) = (builds.clone(), dead.clone());
+        // A factory whose first rebuild fails and whose next one holds: `watch_accounts` here answers Some on
+        // every call but the one marked to fail (a bound watcher is not needed for the poll accounting).
+        let factory = move |_: &Path, _: Change, on_dead: Change| {
+            *d.lock().unwrap() = Some(on_dead);
+            match b.fetch_add(1, Ordering::SeqCst) {
+                1 => None, // the rebuild attempted on the death itself fails
+                _ => notify::recommended_watcher(|_: notify::Result<notify::Event>| {}).ok(),
+            }
+        };
+        let _watch = watch_accounts_or_poll(&data, clock.clone(), Arc::new(move || tx.send(()).unwrap()), factory);
+        assert_eq!(builds.load(Ordering::SeqCst), 1, "the watcher built at start");
+
+        // Death: the rebuild fails, so the poll covers it — and the gap is read once.
+        let on_dead = dead.lock().unwrap().clone().expect("the watcher was given its on_dead");
+        on_dead();
+        assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok(), "the death is read once");
+        assert_eq!(builds.load(Ordering::SeqCst), 2, "the death tried a rebuild");
+
+        // The first poll tick retries the build; this one holds and the poll ends. A tick's deadline is set
+        // when the poll thread enters its wait, so an advance that lands first only moves it further out:
+        // advance until a tick has run.
+        for _ in 0..60 {
+            if builds.load(Ordering::SeqCst) >= 3 {
+                break;
+            }
+            clock.advance(FALLBACK_EVERY);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(builds.load(Ordering::SeqCst) >= 3, "a poll tick retried the build");
+
+        // A change after that is heard by nobody: the poll stood down and the placeholder watcher binds nothing
+        // (a live poll would tick on each advance and report the stamp change).
+        accounts.add("claude", "Default", None, true).unwrap();
+        assert!(!heard_within_an_hour(&clock, &rx), "a rebuilt watcher stands the poll down");
+        assert_eq!(builds.load(Ordering::SeqCst), 3, "and no further builds happen at idle");
+    }
+
+    /// A watcher that never builds: the poll reads the account files each tick and keeps retrying the build —
+    /// it neither stops early nor gives up on the watcher.
+    #[test]
+    fn an_accounts_watcher_that_stays_down_polls_and_keeps_retrying() {
+        let dir = crate::testing::TestDir::new("usage-watch-persistent").into_inner();
+        let (data, home) = (dir.join("data"), dir.join("home"));
+        std::fs::create_dir_all(&data).unwrap();
+        let accounts = seq_accounts::Accounts::open(data.clone(), home.clone()).unwrap();
+        let clock = FakeClock::new();
+
+        let (tx, rx) = mpsc::channel();
+        let builds = Arc::new(AtomicUsize::new(0));
+        let b = builds.clone();
+        let factory = move |_: &Path, _: Change, _: Change| -> Option<notify::RecommendedWatcher> {
+            b.fetch_add(1, Ordering::SeqCst);
+            None
+        };
+        let _watch = watch_accounts_or_poll(&data, clock.clone(), Arc::new(move || tx.send(()).unwrap()), factory);
+        assert_eq!(builds.load(Ordering::SeqCst), 1, "the build was attempted at start");
+
+        accounts.add("claude", "Default", None, true).unwrap();
+        assert!(heard_within_an_hour(&clock, &rx), "the poll reads the change a dead watcher missed");
+        assert!(builds.load(Ordering::SeqCst) >= 2, "the poll tick retried the build");
+
+        accounts.add("codex", "Default", None, true).unwrap();
+        assert!(heard_within_an_hour(&clock, &rx), "later changes keep landing while the watcher is down");
+        assert!(builds.load(Ordering::SeqCst) >= 3, "every tick retries the build");
     }
 
     /// The watched folders were fixed at launch, so an Antigravity folder made later (the CLI's first
