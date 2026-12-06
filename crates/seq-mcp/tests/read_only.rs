@@ -246,6 +246,14 @@ async fn a_read_only_run_lists_only_reads_and_delegation() {
     for t in ["delegate", "thread", "memory", "worktree", "team", "show"] {
         assert!(names.iter().any(|n| n == t), "{t} not listed");
     }
+    // The deferred browser pair goes with them: a read only run neither lists nor calls `find_tools` or `use_tool`
+    // (the caps turn `browser` off on such a run, and the gate draws the same line whatever the caps say).
+    for t in ["find_tools", "use_tool"] {
+        assert!(!lists(t, 0, DEFAULT_MAX_DEPTH, ro), "{t} listed");
+        assert!(!names.iter().any(|n| n == t), "{t} listed");
+        let (ok, text) = call(&c, t, json!({ "query": "x", "name": "browser_click" })).await;
+        assert!(!ok && text.contains("only reads"), "{t}: {text}");
+    }
 }
 
 /// A read only run's write calls never reach the host (each answered with the read-only refusal), its reads and its
