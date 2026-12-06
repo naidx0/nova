@@ -11308,6 +11308,98 @@ mod tests {
         assert_ne!(base, id(&spec, &[], &Some(mate)), "persona");
     }
 
+    /// Lead turns hash only the roster fields `lead_note` actually renders into the lead prompt:
+    /// editing visual or schedule fields on a Pilot keeps lead `resume_config_id` identical so warm
+    /// sessions and native resume stay valid, while changing rendered fields updates the key.
+    #[test]
+    fn lead_resume_key_ignores_unrendered_pilot_fields_and_tracks_rendered_ones() {
+        let spec = SessionSpec::new(
+            fake_bin("fake-codex"),
+            AccountEnv {
+                provider: "codex".into(),
+                account_id: "acc".into(),
+                config_dir: scratch("lead-roster-key"),
+                ..AccountEnv::default()
+            },
+        );
+        let mate: sequence_core::teammates::Teammate = serde_json::from_value(json!({
+            "id": "juniper",
+            "name": "Juniper",
+            "role": "design",
+            "color": "#0A84FF",
+            "head": "square",
+            "agent": "codex"
+        }))
+        .unwrap();
+        let key = |roster: &[sequence_core::teammates::Teammate]| {
+            resume_config_id("codex", &spec, &[], false, &None, roster).unwrap()
+        };
+        let base = key(&[mate.clone()]);
+
+        // Unrendered fields (colour, head shape, avatar mark, model, routines, instructions) must not
+        // invalidate lead warm sessions or native resume.
+        let mut unrendered = mate.clone();
+        unrendered.color = "#FF3B30".into();
+        unrendered.head = sequence_core::teammates::Head::Hexagon;
+        unrendered.job = "craft interfaces".into();
+        unrendered.model = Some("gpt-6.1-sol".into());
+        unrendered.effort = Some("high".into());
+        unrendered.created_at += 1_000;
+        unrendered.pilot.mark = Some(sequence_core::pilots::Mark {
+            family: "star".into(),
+            lines: 3,
+            angle: 45,
+            seed: 7,
+            colour: Some(2),
+        });
+        unrendered.pilot.instructions = Some("be concise".into());
+        unrendered.routine = Some(sequence_core::teammates::Routine {
+            every_minutes: Some(30),
+            prompt: "check inbox".into(),
+            enabled: true,
+            ..Default::default()
+        });
+        assert_eq!(
+            base,
+            key(&[unrendered]),
+            "unrendered Pilot edits must keep lead resume_config_id identical"
+        );
+
+        // Rendered fields (`name`, `role` when `routing` is unset, `routing`, local vs remote device)
+        // change what `lead_note` renders and must change `resume_config_id`.
+        let mut renamed = mate.clone();
+        renamed.name = "Cedar".into();
+        assert_ne!(base, key(&[renamed]), "rendered name change");
+
+        let mut rerole = mate.clone();
+        rerole.role = "security".into();
+        assert_ne!(base, key(&[rerole]), "rendered role change");
+
+        let mut routed = mate.clone();
+        routed.routing = Some("reviews pull requests".into());
+        let routed_key = key(&[routed.clone()]);
+        assert_ne!(base, routed_key, "rendered routing change");
+        // While routing overrides role in `lead_note`, changing role alone does not alter the rendered line.
+        routed.role = "other".into();
+        assert_eq!(
+            routed_key,
+            key(&[routed]),
+            "unrendered role edit while routing is set"
+        );
+
+        let mut remote = mate.clone();
+        remote.device = Some(sequence_core::teammates::Device {
+            key: "a".repeat(64),
+            name: "workstation".into(),
+        });
+        assert_ne!(base, key(&[remote.clone()]), "remote teammate excluded");
+        assert_eq!(
+            key(&[]),
+            key(&[remote]),
+            "remote-only roster renders identically to an empty roster"
+        );
+    }
+
     /// A Claude run's scratch folder is inside bounds for Auto. The app tells the hub which
     /// folder that is for every Claude run it starts (a chat turn, a side thread), keyed by the folder the CLI works in; a
     /// run of another agent has none (its CLI keeps no scratch folder of Sequence's knowing), so it asks as before.
