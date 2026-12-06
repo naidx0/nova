@@ -650,7 +650,7 @@ fn settings_nav(current: &str, window: &mut Window, cx: &mut App) -> Div {
         RAIL_WAIT.with(|w| w.reset());
         false
     };
-    let laid = scroll.clone();
+    let (laid, owner) = (scroll.clone(), window.current_view());
     let clear = gpui::Hsla { a: 0.0, ..t.bg };
     let top = div().w_full().h(u(nova_kit::overlays::FADE_H)).bg(gpui::linear_gradient(180., gpui::linear_color_stop(t.bg, 0.), gpui::linear_color_stop(clear, 1.)));
     // As far below the last row's centre as the first label's centre sits below the top; the rows are placed absolutely,
@@ -668,7 +668,7 @@ fn settings_nav(current: &str, window: &mut Window, cx: &mut App) -> Div {
             d.child(gpui::canvas(
                 move |_, window, _| {
                     if laid.bounds().size.height > gpui::px(0.) {
-                        window.on_next_frame(|window, _| window.refresh());
+                        window.on_next_frame(move |_, cx| cx.notify(owner));
                     }
                 },
                 |_, _, _, _| {},
