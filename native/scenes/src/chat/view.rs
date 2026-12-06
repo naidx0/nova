@@ -6939,7 +6939,7 @@ mod tests {
         assert_eq!((pin.item_ix, f32::from(pin.offset_in_item)), (len, 0.0), "pinned past the newest row");
     }
 
-    /// Review of #290: a reader in the middle of the turn's own long reply stays on the line they read when the turn
+    /// A reader in the middle of the turn's own long reply stays on the line they read when the turn
     /// ends. The thinking row above them goes and the reply's split later row folds in, yet the reply keeps its place
     /// on screen and the reader keeps their offset in it (within 1 px), where the list once took them to the row
     /// before the turn at offset 0.
@@ -6989,7 +6989,7 @@ mod tests {
         assert!((after - y).abs() <= 1.0, "the reply stays put on screen: {y} to {after}");
     }
 
-    /// Review of #290: on the setup thread a turn's end reads the thread again (the next step's card comes with it). The
+    /// On the setup thread a turn's end reads the thread again (the next step's card comes with it). The
     /// list hears that once, from the first row that changed: a reader up the thread keeps their row, its measured
     /// height and its place on screen, where a reset forgot every height and sent them to the tail.
     #[gpui::test]
