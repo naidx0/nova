@@ -165,20 +165,66 @@ pub fn watch_accounts(data: &Path, on_change: Change, on_dead: Change) -> Option
     Some(w)
 }
 
-/// What [`watch_accounts_or_poll`] keeps alive: the OS watcher.
+/// How often account files are checked when the folder watcher cannot run: a `stat` (and a small read) of three
+/// files, never a database open unless they changed.
+const FALLBACK_EVERY: Duration = Duration::from_secs(15);
+
+/// The fallback poll's stop, once one runs: the poll ends when it is dropped.
+type PollSlot = sequence_core::sync::Mutex<Option<mpsc::Sender<()>>>;
+
+/// What [`watch_accounts_or_poll`] keeps alive: the OS watcher, and the fallback poll once one runs.
 pub struct AccountsWatch {
     _watcher: Option<notify::RecommendedWatcher>,
+    _poll: Arc<PollSlot>,
 }
 
-/// Account changes in `data` reach `on_change`. `watcher` starts the OS watcher ([`watch_accounts`]; a test passes
-/// one that fails).
+/// Starts the fallback poll in `slot` unless one runs: checks the account files every [`FALLBACK_EVERY`] until `slot`
+/// is dropped, calling `on_change` when they changed. Says so once.
+fn start_poll<C: Clock>(data: &Path, clock: Arc<C>, on_change: Change, slot: &PollSlot, why: &str) -> bool {
+    let mut g = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if g.is_some() {
+        return false;
+    }
+    eprintln!("Account changes are checked every {} seconds: the folder watcher {why}.", FALLBACK_EVERY.as_secs());
+    let (tx, rx) = mpsc::channel::<()>();
+    let (data, mut last) = (data.to_path_buf(), accounts_stamp(data));
+    let _ = std::thread::Builder::new().name("usage-accounts-poll".into()).spawn(move || {
+        while let Err(mpsc::RecvTimeoutError::Timeout) = clock.recv(&rx, Some(FALLBACK_EVERY)) {
+            let now = accounts_stamp(&data);
+            if now != last {
+                last = now;
+                on_change();
+            }
+        }
+    });
+    *g = Some(tx);
+    true
+}
+
+/// Account changes in `data` reach `on_change`: from the OS watcher `watcher` builds ([`watch_accounts`]; a test
+/// passes one that fails) or, only when it cannot start or reports an error, from a slow poll.
 pub fn watch_accounts_or_poll<C: Clock>(
     data: &Path,
-    _clock: Arc<C>,
+    clock: Arc<C>,
     on_change: Change,
     watcher: impl FnOnce(&Path, Change, Change) -> Option<notify::RecommendedWatcher>,
 ) -> AccountsWatch {
-    AccountsWatch { _watcher: watcher(data, on_change, Arc::new(|| {})) }
+    let poll: Arc<PollSlot> = Default::default();
+    let on_dead: Change = {
+        let (data, clock, on_change, poll) = (data.to_path_buf(), clock.clone(), on_change.clone(), Arc::downgrade(&poll));
+        Arc::new(move || {
+            let Some(poll) = poll.upgrade() else { return };
+            // What changed between the last event and the error is read once, then the poll goes on.
+            if start_poll(&data, clock.clone(), on_change.clone(), &poll, "stopped") {
+                on_change();
+            }
+        })
+    };
+    let w = watcher(data, on_change.clone(), on_dead);
+    if w.is_none() {
+        start_poll(data, clock, on_change, &poll, "did not start");
+    }
+    AccountsWatch { _watcher: w, _poll: poll }
 }
 
 /// Reads Antigravity's conversation stores under `dirs` into `db` once, as `account`'s; the rows added.

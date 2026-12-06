@@ -172,9 +172,6 @@ pub fn install(booted: Booted, cx: &mut App) {
     let weak = bus.downgrade();
     let pump = cx.spawn(async move |cx| {
         while let Ok((topic, payload)) = events.recv().await {
-            if topic == "accounts://changed" {
-                usage_watch::notify_accounts_changed();
-            }
             if weak.update(cx, |_, cx| cx.emit(AppEvent { topic, payload })).is_err() {
                 break;
             }
