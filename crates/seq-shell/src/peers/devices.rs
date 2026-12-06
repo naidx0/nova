@@ -1475,6 +1475,12 @@ pub fn host_line(host: &str) -> String {
     format!("New links and shares are made on {host}, your host computer. To make them here, make this computer the host in Settings, Devices.")
 }
 
+/// What a computer that is not the host says when asked to share a workspace: the share cannot be made on the host,
+/// since workspaces stay on the computer they are on.
+pub fn share_line(host: &str) -> String {
+    format!("Workspaces do not move between your computers, so this one cannot be shared on {host}, your host computer. To share it, make this computer the host in Settings, Devices.")
+}
+
 macro_rules! remove_ssh_says {
     () => {
         "SSH links are left alone: a server it linked over SSH stays linked to it, removing a server ends only its link here, and your SSH keys and hosts never change."
@@ -1570,12 +1576,16 @@ impl Machine {
     /// is out of reach. What is shared already (a guest link into a chat here, an invite into a workspace here) stays
     /// where it is.
     pub(crate) fn host_refusal(&self) -> R<()> {
-        match self.device_host().filter(|k| *k != self.key()) {
-            Some(k) => Err(host_line(
-                &self.device_shown_name(&k).unwrap_or_else(|| k.short()),
-            )),
+        match self.other_host() {
+            Some(name) => Err(host_line(&name)),
             None => Ok(()),
         }
+    }
+
+    /// The host's name, when another computer is the host.
+    pub(crate) fn other_host(&self) -> Option<String> {
+        let k = self.device_host().filter(|k| *k != self.key())?;
+        Some(self.device_shown_name(&k).unwrap_or_else(|| k.short()))
     }
 
     pub fn set_device_agents(&mut self, agents: Vec<(String, String, String)>) {
@@ -6339,11 +6349,14 @@ mod tests {
         let line = host_line("Home PC");
         assert_eq!(refused(&t.m[1]), Some(line.clone()));
         let now = t.now;
+        // Rewritten when codes began to be made on the host from any computer: a workspace stays on its computer, so
+        // its share is still refused here, in a sentence of its own that says why.
         assert_eq!(
             t.m[1].ws_share("Docs", now).err(),
-            Some(line.clone()),
+            Some(share_line("Home PC")),
             "a share on the laptop"
         );
+        assert!(share_line("Home PC").contains("do not move between your computers"));
         assert_eq!(refused(&t.m[0]), None, "the host makes them");
         assert!(t.m[0].is_host() && !t.m[1].is_host());
         for m in &mut t.m[..2] {
