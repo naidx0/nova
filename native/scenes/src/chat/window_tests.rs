@@ -21,7 +21,7 @@ fn frames(cx: &mut VisualTestContext) {
     }
 }
 
-fn init(cx: &mut TestAppContext, name: &str) -> nova_data::Api {
+fn init(cx: &mut TestAppContext, name: &str) -> std::sync::Arc<nova_data::Api> {
     cx.update(|cx| {
         nova_kit::theme::init(cx);
         nova_kit::controls::text_area::bind_keys(cx);
@@ -141,7 +141,6 @@ fn a_run_across_the_seam_folds_once_with_one_day_divider(cx: &mut TestAppContext
     assert_eq!((holding("step-000.md"), holding("step-199.md")), (1, 1), "the turn's steps are drawn once each");
     let run = items.iter().position(|i| format!("{i:?}").contains("step-000.md"));
     assert_eq!(run, items.iter().position(|i| format!("{i:?}").contains("step-199.md")), "in one fold");
-    let api = cx.update(|cx| nova_data::api(cx).unwrap());
     let mut full = super::real::items_range(&api, id.unwrap(), true, view.read_with(cx, |v, _| v.base_mark()), None, from, super::real::PAGE).unwrap().0;
     super::items::settle_waits(&mut full);
     assert_eq!(format!("{items:?}"), format!("{full:?}"), "the same as a full read of the range");
