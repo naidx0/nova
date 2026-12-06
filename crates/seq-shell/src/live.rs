@@ -125,7 +125,9 @@ pub(crate) const OPEN_STOPPED: &str = "sequence: stopped while queued for an age
 #[derive(Clone, Copy)]
 enum Opening<'a> {
     Run,
-    Chat,
+    /// A chat turn's open: the id of the Pilot the turn is for (named directly, or the DM's) when it
+    /// is one, so the session's identity keys on the same Pilot the brief is for.
+    Chat(Option<&'a str>),
     Member(&'a str),
 }
 
@@ -2781,14 +2783,16 @@ impl Live {
         extra: Vec<String>,
         project: Option<PathBuf>,
     ) -> Result<OpenedSession, String> {
-        let how = Opening::Chat;
+        let how = Opening::Chat(None);
         self.open_with(
             agent, program, thread_id, run_id, 0, extra, project, how, None,
         )
         .await
     }
 
-    /// [`Live::open_chat`], with the run's stop receiver racing the machine-wide slot wait.
+    /// [`Live::open_chat`], with the run's stop receiver racing the machine-wide slot wait. `pilot`
+    /// is the turn's own Pilot (named directly, or the thread's DM), the same one
+    /// [`crate::teammates::turn_brief`] writes its `<sequence>` lines for.
     #[allow(clippy::too_many_arguments)]
     pub async fn open_chat_stoppable(
         self: &Arc<Self>,
@@ -2798,9 +2802,10 @@ impl Live {
         run_id: &str,
         extra: Vec<String>,
         project: Option<PathBuf>,
+        pilot: Option<&str>,
         stop: &mut oneshot::Receiver<()>,
     ) -> Result<OpenedSession, String> {
-        let how = Opening::Chat;
+        let how = Opening::Chat(pilot);
         self.open_with(
             agent,
             program,
@@ -2832,10 +2837,10 @@ impl Live {
         if !self.hub.has_policy(run_id) {
             return Err(sequence_core::refusal::Refusal::Unseated.message());
         }
-        let (chat, mate) = match how {
-            Opening::Chat => (true, None),
-            Opening::Member(mate) => (false, Some(mate)),
-            Opening::Run => (false, None),
+        let (chat, mate, pilot) = match how {
+            Opening::Chat(pilot) => (true, None, pilot),
+            Opening::Member(mate) => (false, Some(mate), Some(mate)),
+            Opening::Run => (false, None, None),
         };
         // Establish cleanup ownership before any fallible project, resume, connector or private
         // config work. If setup fails, a fresh run is synchronously revoked by Drop; failover
@@ -2929,7 +2934,15 @@ impl Live {
         if self.hub.run_read_only(run_id) {
             spec.codes_elsewhere = true;
         }
-        let shaped = self.session_identity(thread_id, agent, &account_id, &spec, &launches, strict);
+        let shaped = self.session_identity(
+            thread_id,
+            agent,
+            &account_id,
+            &spec,
+            &launches,
+            strict,
+            pilot,
+        );
         let resume = shaped
             .clone()
             .filter(|_| mate.is_none() && self.native_resume_on());
@@ -3126,7 +3139,7 @@ impl Live {
                     store
                         .lock()
                         .ok()
-                        .and_then(|store| seq_mcp::thread::scope_block(&store, &scope))
+                        .and_then(|store| seq_mcp::thread::scope_block(&store, &scope, true))
                 }) as seq_providers::WhereBlock
             });
         }
@@ -3625,6 +3638,7 @@ impl Live {
 
     /// What shaped a session (agent, account, canonical folder and the configuration fingerprint): the identity a native
     /// resume and a warm session must both match. `None` when it cannot be verified.
+    #[allow(clippy::too_many_arguments)]
     fn session_identity(
         &self,
         thread_id: i64,
@@ -3633,9 +3647,22 @@ impl Live {
         spec: &SessionSpec,
         launches: &[sequence_core::connectors::Launch],
         strict: bool,
+        pilot: Option<&str>,
     ) -> Option<ResumeContext> {
         let s = self.store.lock().unwrap();
-        let persona = s.thread_teammate(thread_id);
+        // The same Pilot the turn's brief is for: named directly, a member run's or the thread's DM
+        // marker, else the side-thread `teammate` marker. Only a lead's turn is `None` and keys on
+        // the roster note its brief renders; a Pilot's turn keys on the persona, so an edit the
+        // persona renders (its instructions) always changes the key.
+        let persona = pilot
+            .and_then(|id| s.teammate(id).ok().flatten())
+            .or_else(|| s.thread_teammate(thread_id))
+            .or_else(|| {
+                s.dm_teammate(thread_id)
+                    .ok()
+                    .flatten()
+                    .and_then(|id| s.teammate(&id).ok().flatten())
+            });
         let roster = if persona.is_none() {
             s.teammates().ok()?
         } else {
@@ -4100,6 +4127,10 @@ fn resume_config_id(
     if spec.codes_elsewhere {
         permission.push_str(":codes-elsewhere");
     }
+    // The roster is in the key because a lead's brief renders `lead_note`; hashing the note itself
+    // keeps Pilot edits the brief never renders (colour, mark, model, routine) from evicting warm
+    // sessions and breaking native resume.
+    let roster_note = sequence_core::teammates::lead_note(roster);
     let identity = crate::json_to_vec(&(
         agent,
         program.to_string_lossy(),
@@ -4109,7 +4140,7 @@ fn resume_config_id(
         strict,
         connectors,
         persona,
-        roster,
+        roster_note,
     ))
     .ok()?;
     let fingerprint = sequence_core::resume::config_fingerprint(&identity);
@@ -11170,7 +11201,8 @@ mod tests {
     }
 
     /// A session opened before a harness tools change is never resumed with its stale tool list: the fingerprint is
-    /// not the pre-contract fingerprint of the same launch shape.
+    /// not the pre-contract fingerprint of the same launch shape. The roster rides in it as the note the lead's brief
+    /// renders ([`sequence_core::teammates::lead_note`]), not the raw rows.
     #[test]
     fn resume_identity_changes_with_the_harness_contract() {
         let spec = SessionSpec::new(
@@ -11199,7 +11231,7 @@ mod tests {
             false,
             Vec::<(&String, &String, Vec<&String>)>::new(),
             &persona,
-            &roster,
+            sequence_core::teammates::lead_note(&roster),
         ))
         .unwrap();
         let suffix = format!(":harness-v{}", seq_mcp::HARNESS_CONTRACT_VERSION);
@@ -11306,6 +11338,185 @@ mod tests {
             "another turn's run id is the same connector"
         );
         assert_ne!(base, id(&spec, &[], &Some(mate)), "persona");
+    }
+
+    /// Lead turns hash only the roster fields `lead_note` actually renders into the lead prompt:
+    /// editing visual or schedule fields on a Pilot keeps lead `resume_config_id` identical so warm
+    /// sessions and native resume stay valid, while changing rendered fields updates the key.
+    #[test]
+    fn lead_resume_key_ignores_unrendered_pilot_fields_and_tracks_rendered_ones() {
+        let spec = SessionSpec::new(
+            fake_bin("fake-codex"),
+            AccountEnv {
+                provider: "codex".into(),
+                account_id: "acc".into(),
+                config_dir: scratch("lead-roster-key"),
+                ..AccountEnv::default()
+            },
+        );
+        let mate: sequence_core::teammates::Teammate = serde_json::from_value(json!({
+            "id": "juniper",
+            "name": "Juniper",
+            "role": "design",
+            "color": "#0A84FF",
+            "head": "square",
+            "agent": "codex"
+        }))
+        .unwrap();
+        let key = |roster: &[sequence_core::teammates::Teammate]| {
+            resume_config_id("codex", &spec, &[], false, &None, roster).unwrap()
+        };
+        let base = key(std::slice::from_ref(&mate));
+
+        // Unrendered fields (colour, head shape, avatar mark, model, routines, instructions) must not
+        // invalidate lead warm sessions or native resume.
+        let mut unrendered = mate.clone();
+        unrendered.color = "#FF3B30".into();
+        unrendered.head = sequence_core::teammates::Head::Hexagon;
+        unrendered.job = "craft interfaces".into();
+        unrendered.model = Some("gpt-6.1-sol".into());
+        unrendered.effort = Some("high".into());
+        unrendered.created_at += 1_000;
+        unrendered.pilot.mark = Some(sequence_core::pilots::Mark {
+            family: "star".into(),
+            lines: 3,
+            angle: 45,
+            seed: 7,
+            colour: Some(2),
+        });
+        unrendered.pilot.instructions = Some("be concise".into());
+        unrendered.routine = Some(sequence_core::teammates::Routine {
+            every_minutes: Some(30),
+            prompt: "check inbox".into(),
+            enabled: true,
+            ..Default::default()
+        });
+        assert_eq!(
+            base,
+            key(&[unrendered]),
+            "unrendered Pilot edits must keep lead resume_config_id identical"
+        );
+
+        // Rendered fields (`name`, `role` when `routing` is unset, `routing`, local vs remote device)
+        // change what `lead_note` renders and must change `resume_config_id`.
+        let mut renamed = mate.clone();
+        renamed.name = "Cedar".into();
+        assert_ne!(base, key(&[renamed]), "rendered name change");
+
+        let mut rerole = mate.clone();
+        rerole.role = "security".into();
+        assert_ne!(base, key(&[rerole]), "rendered role change");
+
+        let mut routed = mate.clone();
+        routed.routing = Some("reviews pull requests".into());
+        let routed_key = key(std::slice::from_ref(&routed));
+        assert_ne!(base, routed_key, "rendered routing change");
+        // While routing overrides role in `lead_note`, changing role alone does not alter the rendered line.
+        routed.role = "other".into();
+        assert_eq!(
+            routed_key,
+            key(&[routed]),
+            "unrendered role edit while routing is set"
+        );
+
+        let mut remote = mate.clone();
+        remote.device = Some(sequence_core::teammates::Device {
+            key: "a".repeat(64),
+            name: "workstation".into(),
+        });
+        assert_ne!(
+            base,
+            key(std::slice::from_ref(&remote)),
+            "remote teammate excluded"
+        );
+        assert_eq!(
+            key(&[]),
+            key(&[remote]),
+            "remote-only roster renders identically to an empty roster"
+        );
+    }
+
+    /// A Pilot DM's warm session must be keyed on the same Pilot its brief is: a DM marks its thread
+    /// with `dm.thread.<n>`, not the side-thread `teammate` marker, so without it `session_identity`
+    /// treats the turn as a lead and an edit only the persona renders — the Pilot's instructions —
+    /// leaves the key identical. The warm session then keeps the stale persona until
+    /// `PERSONA_RESEND_EVERY` forces a resend, seven turns late.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_dm_turns_warm_session_drops_when_its_pilots_persona_changes() {
+        let dir = scratch("warm-dm-persona");
+        let codex = fake_bin("fake-codex");
+        let app = live_app(&dir, vec![("codex", codex.clone())]);
+        let live = &app.live;
+        let dm = {
+            let s = live.store.lock().unwrap();
+            let mate: sequence_core::teammates::Teammate = serde_json::from_value(json!({
+                "id": "juniper", "name": "Juniper", "agent": "codex"
+            }))
+            .unwrap();
+            s.put_teammate(&mate).unwrap();
+            crate::dm::open(&s, &mate, None).unwrap()
+        };
+        let first = chat_turn(live, dm, "codex", &codex, "ask 1", vec![]).await;
+        assert_eq!(first.outcome, fo::Outcome::Finished, "{}", first.text);
+        let second = chat_turn(live, dm, "codex", &codex, "ask 2", vec![]).await;
+        assert!(second.warm, "control: the DM's second turn stays warm");
+        {
+            let s = live.store.lock().unwrap();
+            let mut mate = s.teammate("juniper").unwrap().unwrap();
+            mate.pilot.instructions = Some("answer in one word".into());
+            s.put_teammate(&mate).unwrap();
+        }
+        let third = chat_turn(live, dm, "codex", &codex, "ask 3", vec![]).await;
+        assert!(
+            !third.warm,
+            "the edited persona must not be served by the session holding the old one"
+        );
+        live.close_sessions();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A Pilot named directly in a plain chat has no marker of any kind: `session_identity` keys its
+    /// turn on the Pilot the turn is for (the `pilot` `open_chat_stoppable` is handed), so an
+    /// instructions edit changes that turn's key while a lead turn's roster-note key stays put.
+    #[test]
+    fn a_named_pilot_turns_resume_key_tracks_its_persona() {
+        let dir = scratch("named-pilot-key");
+        let app = live_app(&dir, vec![]);
+        let live = &app.live;
+        let chat = {
+            let s = live.store.lock().unwrap();
+            let mate: sequence_core::teammates::Teammate = serde_json::from_value(json!({
+                "id": "juniper", "name": "Juniper", "role": "design", "agent": "codex"
+            }))
+            .unwrap();
+            s.put_teammate(&mate).unwrap();
+            s.create_thread("chat", "codex", None).unwrap()
+        };
+        let spec = SessionSpec::new(
+            fake_bin("fake-codex"),
+            AccountEnv {
+                provider: "codex".into(),
+                account_id: "acc".into(),
+                config_dir: dir.join("home"),
+                ..AccountEnv::default()
+            },
+        );
+        let key = |pilot: Option<&str>| {
+            live.session_identity(chat, "codex", "acc", &spec, &[], false, pilot)
+                .unwrap()
+                .config_id
+        };
+        let (pilot_key, lead_key) = (key(Some("juniper")), key(None));
+        assert_ne!(pilot_key, lead_key, "a Pilot's turn is not the lead's");
+        {
+            let s = live.store.lock().unwrap();
+            let mut mate = s.teammate("juniper").unwrap().unwrap();
+            mate.pilot.instructions = Some("answer in one word".into());
+            s.put_teammate(&mate).unwrap();
+        }
+        assert_ne!(pilot_key, key(Some("juniper")), "the persona's key");
+        assert_eq!(lead_key, key(None), "lead_note never rendered instructions");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A Claude run's scratch folder is inside bounds for Auto. The app tells the hub which
@@ -11817,7 +12028,7 @@ first ask"
         );
         let acp_notice = seq_mcp::environment_notice(&store, &scope, caps, 0, Some(false));
         spec.instructions = Some(acp_notice.clone());
-        let block = seq_mcp::thread::scope_block(&store, &scope).unwrap();
+        let block = seq_mcp::thread::scope_block(&store, &scope, true).unwrap();
         spec.where_block = Some(std::sync::Arc::new(move || Some(block.clone())));
         let mut acp = seq_providers::open(isolated(spec)).await.unwrap();
         acp.prompt(&turn_prompt("gemini", false, Some(&role), "first ask"))
