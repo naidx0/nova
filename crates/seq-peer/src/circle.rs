@@ -165,8 +165,16 @@ fn hash(s: &Signed) -> String {
     sha256_hex(&[b"seq-peer/v1/circle-hash\n", &s.key.0, s.body.as_bytes()])
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Signatures `open` checked on this thread (tests count them).
+    static CHECKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The entry `s` signs, when it verifies and is well formed.
 fn open(s: &Signed) -> Option<Entry> {
+    #[cfg(test)]
+    CHECKED.with(|n| n.set(n.get() + 1));
     if s.body.len() > MAX_BODY || !s.check(DOMAIN) {
         return None;
     }
@@ -1961,8 +1969,8 @@ mod tests {
     }
 
     // A linked computer sends its whole circle (social.rs, `SocialFrame::Circle`), so most of what a circle is given
-    // it holds already. Each entry is checked once: a resend of the entries it holds costs less than checking their
-    // signatures, and loading costs what taking each entry once does. The quickest of 5 runs of each, in turn.
+    // it holds already. Each entry's signature is checked once: a resend of held entries checks none, and a load checks
+    // each entry once. Counted, not timed, so a busy machine cannot make it pass or fail.
     #[test]
     fn a_circle_checks_each_entry_once_however_it_arrives() {
         let ids: Vec<Identity> = (0..64u8).map(|n| id(100 + n)).collect();
@@ -1975,37 +1983,24 @@ mod tests {
         }
         let all = c.entries().to_vec();
         assert_eq!(all.len(), MAX_ENTRIES);
-        let slow = std::time::Duration::MAX;
-        let (mut check, mut resend, mut load, mut once) = (slow, slow, slow, slow);
-        for _ in 0..5 {
-            let t = std::time::Instant::now();
-            assert!(all.iter().all(|s| s.check(DOMAIN)));
-            check = check.min(t.elapsed());
-            let mut held = c.clone();
-            let t = std::time::Instant::now();
-            assert_eq!(held.merge(&all), Ok(false));
-            resend = resend.min(t.elapsed());
-            let t = std::time::Instant::now();
-            let loaded = Circle::from_entries(&all).unwrap();
-            load = load.min(t.elapsed());
-            let t = std::time::Instant::now();
-            let mut each = Circle::from_entries(&all[..1]).unwrap();
-            assert_eq!(each.merge(&all[1..]), Ok(true));
-            once = once.min(t.elapsed());
-            assert_eq!(keys(&loaded), keys(&c));
-            assert_eq!(keys(&each), keys(&c));
-        }
-        eprintln!(
-            "128 entries: checking each {check:?}, a resend {resend:?}, a load {load:?}, taking each once {once:?}"
+        let checked = || CHECKED.with(|n| n.get());
+        let mut held = c.clone();
+        let before = checked();
+        assert_eq!(held.merge(&all), Ok(false));
+        assert_eq!(checked() - before, 0, "a resend checked held entries again");
+        let before = checked();
+        let loaded = Circle::from_entries(&all).unwrap();
+        assert_eq!(
+            checked() - before,
+            all.len(),
+            "a load checks each entry once"
         );
-        assert!(
-            resend * 2 < check,
-            "a resend checked held entries again: {resend:?}, checking each takes {check:?}"
-        );
-        assert!(
-            load * 10 < once * 14,
-            "a load checked entries more than once: {load:?}, taking each once takes {once:?}"
-        );
+        assert_eq!(keys(&loaded), keys(&c));
+        // Control: an entry the circle lacks is checked.
+        let mut one = Circle::from_entries(&all[..1]).unwrap();
+        let before = checked();
+        assert_eq!(one.merge(&all[1..2]), Ok(true));
+        assert_eq!(checked() - before, 1, "a new entry is checked");
     }
 
     // ---- ticket 978: the findings of the review of 950 (the reviewer's hostile950r4_tests.rs) ----
