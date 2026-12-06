@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui::{div, px, Context, Entity, IntoElement, Modifiers, ParentElement, Render, Styled, TestAppContext, VisualTestContext, Window};
+use gpui::{div, px, AppContext, Context, Entity, InteractiveElement, IntoElement, Modifiers, ParentElement, Render, Styled, TestAppContext, VisualTestContext, Window};
 use nova_kit::controls::{Button, Toggle};
 use nova_scenes::chat::data::{dm, t, Item, Who};
 use nova_scenes::chat::ThreadView;
