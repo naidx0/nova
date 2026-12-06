@@ -65,7 +65,10 @@ fn hub_row(path: &Path, row: Option<&str>) -> (Asked, Reports, Arc<Mutex<String>
     std::thread::spawn(move || {
         let (rt, l) = l;
         rt.block_on(async move {
-            while let Ok((r, mut w)) = l.accept().await {
+            while let Ok(conn) = l.accept().await {
+                let Ok((r, mut w)) = conn.authenticate().await else {
+                    continue;
+                };
                 let mut line = String::new();
                 let _ = tokio::io::BufReader::new(r).read_line(&mut line).await;
                 let v: Value = serde_json::from_str(&line).unwrap_or_default();
