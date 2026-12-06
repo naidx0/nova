@@ -422,9 +422,16 @@ impl Quiet {
         due
     }
 
-    /// When a feed is due next.
-    fn next(&self, _at: i64) -> Option<i64> {
-        self.last.values().map(|t| on_tick(t + IDLE_MS)).min()
+    /// When a feed is due next, as [`Quiet::due`] reads the times at `at`.
+    fn next(&self, at: i64) -> Option<i64> {
+        let next = |t: i64| {
+            if t > at + TICK_MS {
+                at
+            } else {
+                on_tick(t + IDLE_MS)
+            }
+        };
+        self.last.values().map(|t| next(*t)).min()
     }
 }
 
