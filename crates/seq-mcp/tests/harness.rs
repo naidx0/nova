@@ -946,7 +946,7 @@ async fn each_run_lists_only_the_tools_it_can_use() {
         leaf
     );
     // Across the socket `seqd mcp` uses: the host's capabilities arrive; a host that does not answer `caps` (a dead
-    // socket here) gets the lean list, never every tool.
+    // socket here) fails closed — the run reads as read only, so the all-write tools leave the lean list too.
     let _dir = tempfile::Builder::new()
         .prefix("seqmcp-caps-")
         .tempdir()
@@ -959,7 +959,9 @@ async fn each_run_lists_only_the_tools_it_can_use() {
     let dead = SocketHarness {
         path: dir.join("missing.sock"),
     };
-    assert_eq!(names(&client(Arc::new(dead), 0).await).await, LEAD_TOOLS);
+    let mut lean: Vec<&str> = LEAD_TOOLS.into();
+    lean.retain(|n| !["bot_create", "handoff"].contains(n));
+    assert_eq!(names(&client(Arc::new(dead), 0).await).await, lean);
     // The count Settings shows is the most a run lists.
     assert_eq!(want.len() as u32, TOOL_COUNT);
     // Changed contract (polish 1.2): the instructions are the tools note, once; when to use artifact and show is in
