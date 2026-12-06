@@ -57,8 +57,8 @@ fn click_keeps(view: &Entity<ThreadView>, cx: &mut VisualTestContext) -> (String
     (row, y0, y1, f, g)
 }
 
-/// T1/T2/T6/T7: a direct thread of 8,500 rows (pages 4000/4000/500, all one day): the pill draws, each click prepends
-/// the page before, the Day divider sits under the pill, the old first row keeps its screen y, and the pill goes.
+/// T1/T2/T6/T7: a direct thread of a first page, an earlier page and 50 rows (all one day; 4000/4000/500 before A2
+/// paged 150 and 200): the pill draws, each click prepends the page before, the Day divider sits under the pill, the old first row keeps its screen y, and the pill goes.
 #[gpui::test]
 fn rev1216_direct_thread_load_earlier_keeps_the_top_row_and_the_pill_goes(cx: &mut TestAppContext) {
     cx.update(|cx| {
@@ -69,7 +69,8 @@ fn rev1216_direct_thread_load_earlier_keeps_the_top_row_and_the_pill_goes(cx: &m
     let api = cx.update(|cx| nova_data::api(cx).unwrap());
     let mate = api.teammate_save(Draft { name: "Scout".into(), agent: "claude".into(), ..Draft::default() }, None, None).unwrap();
     let dm = api.teammate_dm(mate.id.clone(), None).unwrap()["thread_id"].as_i64().unwrap();
-    rows(&api, dm, 8500, |i| if i % 2 == 0 { "user" } else { "agent" });
+    let (page, earlier) = (super::real::PAGE as usize, super::real::EARLIER as usize);
+    rows(&api, dm, page + earlier + 50, |i| if i % 2 == 0 { "user" } else { "agent" });
     let key = format!("dm:{}", mate.id);
     let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&key), cx));
     frames(cx);
@@ -81,7 +82,7 @@ fn rev1216_direct_thread_load_earlier_keeps_the_top_row_and_the_pill_goes(cx: &m
     let top = view.read_with(cx, |v, _| v.list.logical_scroll_top());
     eprintln!("REV1216 dm click1: row={row} f={f} g={g} y0={y0} y1={y1:?} top={top:?} len={} first={:?}", items.len(), &items[..3]);
     assert!(pill(&items) && matches!(items[1], Item::Day(_)), "still a pill and a Day under it: {:?}", &items[..3]);
-    assert!(format!("{:?}", items[2]).contains("row-00500"), "exactly the page before: {:?}", &items[..3]);
+    assert!(format!("{:?}", items[2]).contains("row-00050"), "exactly the page before: {:?}", &items[..3]);
     let (row2, y0b, y1b, f2, g2) = click_keeps(&view, cx);
     let items = view.read_with(cx, |v, _| v.model.items.clone());
     eprintln!("REV1216 dm click2: row={row2} f={f2} g={g2} y0={y0b} y1={y1b:?} len={}", items.len());
@@ -93,7 +94,7 @@ fn rev1216_direct_thread_load_earlier_keeps_the_top_row_and_the_pill_goes(cx: &m
 }
 
 /// T8b: the answer's "From your brain" card (attached on open from the stored recall, as `thread_model` does) survives
-/// "Load earlier", and in a channel thread the old first row keeps its screen y.
+/// "Load earlier", and in a channel thread the old first row keeps its screen y. A page and 100 rows (4100 before A2).
 #[gpui::test]
 fn rev1216_load_earlier_keeps_the_brain_card(cx: &mut TestAppContext) {
     cx.update(|cx| {
@@ -103,7 +104,7 @@ fn rev1216_load_earlier_keeps_the_brain_card(cx: &mut TestAppContext) {
     });
     let api = cx.update(|cx| nova_data::api(cx).unwrap());
     let t = api.create_thread("Long".into(), "claude".into(), None, None, None).unwrap();
-    rows(&api, t, 4100, |i| if i % 2 == 0 { "user" } else { "agent" });
+    rows(&api, t, super::real::PAGE as usize + 100, |i| if i % 2 == 0 { "user" } else { "agent" });
     {
         // The last turn read a note from memory: the answer carries "From your brain".
         let s = api.store.lock().unwrap();
@@ -118,7 +119,7 @@ fn rev1216_load_earlier_keeps_the_brain_card(cx: &mut TestAppContext) {
     assert!(view.read_with(cx, |v, _| has(v)), "control: the card is on the answer");
     let (row, y0, y1, f, g) = click_keeps(&view, cx);
     eprintln!("REV1216 channel click: row={row} f={f} g={g} y0={y0} y1={y1:?}");
-    assert!(view.read_with(cx, |v, _| !pill(&v.model.items)), "4100 rows: one click loads all");
+    assert!(view.read_with(cx, |v, _| !pill(&v.model.items)), "a page and 100 rows: one click loads all");
     assert!(view.read_with(cx, |v, _| has(v)), "the brain card is gone after Load earlier");
     assert!(y1.is_some_and(|y| (y - y0).abs() <= 1.), "the row on top stays in place ({row}): {y0} -> {y1:?}");
 }
