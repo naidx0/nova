@@ -194,6 +194,8 @@ async fn a_teammates_dm_lists_the_workspace_read_and_its_own_memory() {
         "show",
         "browser_open",
         "browser_read",
+        "find_tools",
+        "use_tool",
         "computer",
         "worktree",
         "thread",

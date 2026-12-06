@@ -833,12 +833,8 @@ async fn the_browser_tools_over_mcp_return_text_and_a_screenshot_as_an_image_blo
     );
     let r = c
         .call_tool(
-            CallToolRequestParams::new("find_tools").with_arguments(
-                json!({"query": "weather in Paris"})
-                    .as_object()
-                    .unwrap()
-                    .clone(),
-            ),
+            CallToolRequestParams::new("find_tools")
+                .with_arguments(json!({"query": "qxj vtzz"}).as_object().unwrap().clone()),
         )
         .await
         .unwrap();

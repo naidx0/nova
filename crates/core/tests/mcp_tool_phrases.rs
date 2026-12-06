@@ -19,18 +19,32 @@ fn every_thread_mcp_tool_has_a_plain_phrase() {
 }
 
 /// Lane BR1: the eight browser tools each read as a sentence in the chat, never "Used browser_click"; an address the
-/// step opened rides as its target.
+/// step opened rides as its target. Changed contract (lane C1): they defer behind `find_tools`/`use_tool`, so a run
+/// lists the pair while the eight stay callable — and keep their phrases.
 #[test]
 fn every_browser_tool_has_a_plain_phrase() {
     let all = seq_mcp::Caps {
         browser: true,
         ..seq_mcp::Caps::default()
     };
-    let browser: Vec<String> = seq_mcp::served_names(0, seq_mcp::DEFAULT_MAX_DEPTH, all, None)
-        .into_iter()
-        .filter(|n| n.starts_with("browser_"))
-        .collect();
-    assert_eq!(browser.len(), 8, "{browser:?}");
+    let served = seq_mcp::served_names(0, seq_mcp::DEFAULT_MAX_DEPTH, all, None);
+    for pair in ["find_tools", "use_tool"] {
+        assert!(served.iter().any(|n| n == pair), "{pair} in {served:?}");
+    }
+    assert!(
+        !served.iter().any(|n| n.starts_with("browser_")),
+        "the deferred eight are not listed: {served:?}"
+    );
+    let browser = [
+        "browser_act",
+        "browser_click",
+        "browser_evaluate",
+        "browser_navigate",
+        "browser_open",
+        "browser_read",
+        "browser_screenshot",
+        "browser_write",
+    ];
     // The catch-all a browser tool with no phrase of its own falls to; each of the eight has its own.
     let (catch_all, _) = mcp_call_phrase("seq", "browser_not_a_real_tool", &json!({}));
     assert_eq!(catch_all, "Browsed");

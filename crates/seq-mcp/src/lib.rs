@@ -32,7 +32,7 @@
 //! tests and the demo use [`LocalHarness`] directly.
 /// The harness contract sessions are built with. Bump it when the served tools, their routing or their instructions
 /// change in a way an already-open vendor session cannot pick up; stored native resumes and warm sessions then open fresh.
-pub const HARNESS_CONTRACT_VERSION: u32 = 1;
+pub const HARNESS_CONTRACT_VERSION: u32 = 2;
 
 use async_trait::async_trait;
 use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
@@ -449,7 +449,10 @@ pub fn lists(tool: &str, depth: u32, max_depth: u32, caps: Caps) -> bool {
         "delegate" | "await" | "thread" | "handoff" | "inbox" => depth < max_depth,
         "worktree" => caps.worktree && depth < max_depth,
         "teammate_memory" => caps.teammate,
+        // Lane C1: the browser's tools go to a run that has one (the deferred set `served_names` swaps for the
+        // toolsearch pair; they stay callable by name), as do the pair themselves.
         t if t.starts_with("browser_") => caps.browser,
+        sequence_core::toolsearch::FIND | sequence_core::toolsearch::USE => caps.browser,
         "computer" => caps.computer,
         "request_tools" => caps.ask_tools && depth < max_depth,
         "chats" => caps.chats && depth == 0,
@@ -1642,6 +1645,13 @@ pub fn served_names(depth: u32, max_depth: u32, caps: Caps, thread: Option<bool>
                 .filter(|n| thread_serves(n, own.has_route(n), read_only)),
         );
     }
+    // Lane C1: a run that has the browser's tools lists the toolsearch pair instead; the deferred tools stay
+    // callable through it (or directly, as before).
+    if names.iter().any(|n| n.starts_with("browser_")) {
+        names.retain(|n| !n.starts_with("browser_"));
+        names.push(sequence_core::toolsearch::FIND.into());
+        names.push(sequence_core::toolsearch::USE.into());
+    }
     names.sort();
     names
 }
@@ -1660,6 +1670,26 @@ pub struct HarnessServer {
     /// The host's [`Caps`] as first heard (the `initialize` handshake, else the first listing): the instructions name the
     /// tools that run lists, and they are sent before any listing.
     caps: Arc<tokio::sync::OnceCell<Caps>>,
+}
+
+/// A tool's card as `tools/list` serves it: the schema through the same [`lean_schema`] transform the model reads.
+fn lean_tool(mut t: rmcp::model::Tool) -> rmcp::model::Tool {
+    let mut schema = Value::Object((*t.input_schema).clone());
+    lean_schema(&mut schema);
+    if let Value::Object(m) = schema {
+        t.input_schema = Arc::new(m);
+    }
+    t
+}
+
+/// Lane C1: the two cards a run with a browser lists in place of its `browser_*` tools (`hidden`: their names).
+/// `find_tools` is answered from the hidden cards and `use_tool` is rewritten to the real call, both in
+/// `call_tool`; the deferred tools stay callable by name.
+fn defer_pair(hidden: &[&str]) -> Vec<rmcp::model::Tool> {
+    sequence_core::toolsearch::cards("the browser", hidden)
+        .into_iter()
+        .map(|card| serde_json::from_value(card).unwrap_or_default())
+        .collect()
 }
 
 fn ok_json(v: Value) -> Result<CallToolResult, McpError> {
@@ -1756,19 +1786,27 @@ impl HarnessServer {
         let caps = self.harness.caps(&self.caller).await;
         let _ = self.dm.set(caps.dm);
         let thread = self.thread.iter().flat_map(|t| t.tool_router.list_all());
-        self.tool_router
+        let mut own: Vec<rmcp::model::Tool> = self
+            .tool_router
             .list_all()
             .into_iter()
             .filter(|t| lists(&t.name, self.caller.depth, self.max_depth, caps))
+            .map(lean_tool)
+            .collect();
+        // Lane C1: a run that has the browser's tools lists the toolsearch pair in their place; the deferred tools
+        // stay callable through `use_tool` (or directly, as before).
+        if own.iter().any(|t| t.name.starts_with("browser_")) {
+            let hidden: Vec<String> = own
+                .iter()
+                .filter(|t| t.name.starts_with("browser_"))
+                .map(|t| t.name.to_string())
+                .collect();
+            own.retain(|t| !t.name.starts_with("browser_"));
+            let hidden: Vec<&str> = hidden.iter().map(String::as_str).collect();
+            own.extend(defer_pair(&hidden));
+        }
+        own.into_iter()
             .chain(thread.filter(|t| self.thread_for(&t.name).is_some()))
-            .map(|mut t| {
-                let mut schema = Value::Object((*t.input_schema).clone());
-                lean_schema(&mut schema);
-                if let Value::Object(m) = schema {
-                    t.input_schema = Arc::new(m);
-                }
-                t
-            })
             .collect()
     }
 
@@ -2602,9 +2640,26 @@ impl ServerHandler for HarnessServer {
     /// reaches the host. Every other run is dispatched as the router always did (unlisted tools still answer there).
     async fn call_tool(
         &self,
-        request: rmcp::model::CallToolRequestParams,
+        mut request: rmcp::model::CallToolRequestParams,
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::CallToolResponse, McpError> {
+        // Lane C1: while the host has a browser its tools defer behind the toolsearch pair. `use_tool` becomes the
+        // call it names, then every check below (thread routing, the dm refusal, the tool's own gate) judges it
+        // exactly as if the agent had called the tool directly.
+        if request.name == sequence_core::toolsearch::USE {
+            let mut params =
+                json!({"name": &*request.name, "arguments": request.arguments.clone()});
+            if self.harness.caps(&self.caller).await.browser
+                && sequence_core::toolsearch::real_call(&mut params)
+            {
+                request.name = params["name"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string()
+                    .into();
+                request.arguments = params["arguments"].as_object().cloned();
+            }
+        }
         // A thread tool keeps its own scope (a direct message's thread is read-only there).
         if let Some(t) = self.thread_for(&request.name) {
             let tcc = rmcp::handler::server::tool::ToolCallContext::new(t, request, context);
@@ -2622,6 +2677,30 @@ impl ServerHandler for HarnessServer {
                 request.name
             ))])
             .into());
+        }
+        // Lane C1: `find_tools` is answered here from the deferred browser cards, never routed.
+        if request.name == sequence_core::toolsearch::FIND
+            && self.harness.caps(&self.caller).await.browser
+        {
+            let query = request
+                .arguments
+                .as_ref()
+                .and_then(|a| a.get("query"))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let cards: Vec<Value> = self
+                .tool_router
+                .list_all()
+                .into_iter()
+                .filter(|t| t.name.starts_with("browser_"))
+                .map(|t| serde_json::to_value(lean_tool(t)).unwrap_or_default())
+                .collect();
+            let found = sequence_core::toolsearch::find(&cards, query);
+            let text = found
+                .pointer("/content/0/text")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            return Ok(CallToolResult::success(vec![ContentBlock::text(text)]).into());
         }
         let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         self.tool_router.call(tcc).await
@@ -3053,7 +3132,8 @@ fn create_claude_mcp_config_file_windows(
 /// The most tools the harness server lists for one agent: a lead with every capability, in a git project (Settings >
 /// Connectors adds them to each agent's total). A child at the depth cap, a run without a browser or screen and any run that is not a
 /// teammate's list fewer ([`lists`]).
-pub const TOOL_COUNT: u32 = 26;
+/// Changed contract (lane C1): the eight browser_* tools defer behind `find_tools`/`use_tool`, 26 to 20.
+pub const TOOL_COUNT: u32 = 20;
 
 /// Claude `--permission-prompt-tool` value for the harness server's old approval route. Unlisted since polish 1.3:
 /// live Claude uses `--permission-prompt-tool stdio`, and the separate `seqd mcp-approve` server keeps its own.

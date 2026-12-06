@@ -2,7 +2,7 @@
 
 
 > Retired shell: sections that name `app/src-tauri`, `app/ui` or Tauri describe the retired shell (issue #230). They stay for the command/event JSON contract until the native app sections replace them; `seqd` keeps printing the same shapes.
-ACP `NewSessionRequest` receives a stdio `seqd mcp --socket <socket> --run <run_id> --depth <depth>` server named `seq` for delegate, await, thread, handoff, inbox, memory, artifact, show, `browser_*` and computer tools (each run lists the ones it can use; "Harness tools for every agent" below). Codex gets the same server in `thread/start` `config` (`mcp_servers.seq`), Claude through `--mcp-config` (see "Harness tools for every agent" below).
+ACP `NewSessionRequest` receives a stdio `seqd mcp --socket <socket> --run <run_id> --depth <depth>` server named `seq` for delegate, await, thread, handoff, inbox, memory, artifact, show, the browser's tools (deferred behind `find_tools`/`use_tool`) and computer (each run lists the ones it can use; "Harness tools for every agent" below). Codex gets the same server in `thread/start` `config` (`mcp_servers.seq`), Claude through `--mcp-config` (see "Harness tools for every agent" below).
 
 Sequence's own thread tools (Nova MCP slice 1): every Pilot turn's CLI config also gets a stdio server named `sequence`, `seqd mcp thread`, with env `SEQUENCE_THREAD_ID` (the turn's thread; a group member's run acts in its channel), `SEQUENCE_PILOT_ID` (`mate:<teammate>`, else the agent id), `SEQUENCE_DB` (the app's store) and `SEQUENCE_THREAD_READ_ONLY=1` for a read-only run (`connectors::thread_launch`, added next to the connectors in `Live::connector_launches`; Claude's `--mcp-config` carries the env object, Codex and ACP the server's `env`). Tools: `thread_read {cursor?}` -> `{thread_id, messages, members, handoffs, cursor}` (a message body is cut in the middle at 6 KB and marked; the page stops at ~32 KB of serialized messages, the cursor continues the rest, and a `note` field names it); `thread_post {text | card {title, body} | reaction {message_id, emoji}}` -> `{thread_id, message_id}`; `thread_child {goal}` -> `{thread_id, parent_id, depth}` (a `handoff`-kind child of the thread plus a handoff row "opened Sub-thread: <goal>"; depth past 2 refused in one line). A card of kind `form` (`sequence_core::asks`) carries `fields: [{id, label, type: "pick" | "picks" | "text" | "toggle", options?}]` (1 to 8 fields; `pick` and `picks` take 2 to 8 options; any other type, a secret one included, is refused) and is stored with them and `ask: true`; the person answers every field once through `Store::form_answer`, a `card_answer` row `{type: "card_answer", ask, answers: {<id>: string | string[] | boolean}}` (a `pick` may be their own words, `picks` only listed options), read back by `Store::form_answers_of`. Each call stores one `activity` message (`{"type":"activity","tool","text"}`: "read the thread", "posted", "posted a card", "reacted", "opened a sub-thread") under the Pilot; a refused call stores nothing. Writes need the Pilot to be an agent member of the thread when it has any. A reaction in a teammate's direct message (`app_kv` `dm.thread.<n>`, `teammates::dm_thread_key`, `Store::dm_teammate`) is refused in one line, "A direct message takes no reactions; answer in words." (686: it draws none). Logic: `sequence_core::threadtools`; server: `seq_mcp::thread`.
 
@@ -852,7 +852,7 @@ agents they own (`byOwner`, seq-peer `Roster::agents_by_owner`).
 
 ### Harness tool set
 
-The one list of the `seq` server's tools (`seq_mcp::lists`; pinned by `crates/seq-mcp/tests/tool_set.rs`). 26 at most per run (`TOOL_COUNT`). Depth 0 is a lead; the depth cap is `DEFAULT_MAX_DEPTH` (2).
+The one list of the `seq` server's tools (`seq_mcp::lists`; pinned by `crates/seq-mcp/tests/tool_set.rs`). 20 at most per run (`TOOL_COUNT`). Depth 0 is a lead; the depth cap is `DEFAULT_MAX_DEPTH` (2).
 
 | Tool | Listed when |
 |---|---|
@@ -861,12 +861,12 @@ The one list of the `seq` server's tools (`seq_mcp::lists`; pinned by `crates/se
 | `delegate`, `await`, `thread`, `handoff`, `inbox` | depth below the cap |
 | `worktree` | git project and depth below the cap |
 | `request_tools` | a browser or screen is switched off and depth below the cap |
-| `browser_open`, `browser_navigate`, `browser_click`, `browser_write`, `browser_act`, `browser_screenshot`, `browser_evaluate`, `browser_read` | the host has a browser and its switch is on (all eight together, `Caps.browser`) |
+| `find_tools`, `use_tool` | the host has a browser and its switch is on (`Caps.browser`): the eight `browser_*` tools (`browser_open`, `browser_navigate`, `browser_click`, `browser_write`, `browser_act`, `browser_screenshot`, `browser_evaluate`, `browser_read`) defer behind this pair, so they are found on a search instead of listed; `find_tools {query}` answers the matching cards (all eight names when none fits), `use_tool {name, arguments}` calls one, and a call naming a `browser_*` tool directly still answers as before |
 | `computer` | the host has it |
 | `teammate_memory` | a teammate's run, a direct message included |
 | `chats`, `query_user_brain`, `corpus` | the person's own seat, depth 0 only (`query_user_brain` also needs imported history, `corpus` a `corpus.db`) |
 | `workspace` | a teammate's direct message (it lists only this and `teammate_memory`) |
-| `team` | an agent's turn in a chat shared with other people (a peer seat on that agent's thread of the chat), depth 0 only; never together with the person's own seat tools, so the most a run lists stays 26 |
+| `team` | an agent's turn in a chat shared with other people (a peer seat on that agent's thread of the chat), depth 0 only; never together with the person's own seat tools, so the most a run lists stays 20 |
 | `thread_read`, `memory_query`, `settings_read` | a run whose turn has a thread scope (the `sequence` server's tools merged into `seq`, ticket 1053) |
 | `thread_post`, `thread_child`, `approval_ask`, `tickets_create`, `settings_change` | a thread-scoped run that is not read-only (`SEQUENCE_THREAD_READ_ONLY`); a read-only run's call to one is refused. The standalone `sequence` server (`seqd mcp thread`) lists the same reads alone under the flag |
 
@@ -919,7 +919,7 @@ Claude reads it in the server's MCP instructions only; Codex and ACP agents, whi
 tools it can use (`seq_mcp::lists`): no run lists `approve` (live Claude asks with `--permission-prompt-tool stdio`; the
 separate `seqd mcp-approve` server is unchanged, and `seqd mcp` still answers a client that names `approve`); at the depth cap
 there are no `delegate`, `await`, thread, `handoff` or `inbox` tools; `teammate_memory` is listed only on a teammate's run;
-the `browser_*` tools and `computer` only where the host has them. `seqd mcp` asks its host with socket op `caps`
+the browser's eight tools defer behind `find_tools`/`use_tool` where the host has one (`Caps.browser`), and `computer` is listed only where the host has it. `seqd mcp` asks its host with socket op `caps`
 (`{op: "caps", caller}` -> `{ok: {browser, computer, teammate}}`, `seq_mcp::Caps`); a host that does not answer gets the lean
 list. The app answers browser by the browser's one switch, `tools_enabled.browser` in the run's workspace settings over
 Main's (`browser::enabled`: on with nothing set; a person who had kept the retired Ask each time, `{"choice": "ask"}` in
