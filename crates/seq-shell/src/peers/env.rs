@@ -29,7 +29,7 @@ use sequence_core::store::ThreadStatus;
 use sequence_core::sync::Mutex;
 use sequence_core::{AgentEvent, Store};
 use serde_json::{json, Value};
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, OnceLock};
@@ -54,9 +54,9 @@ const PROBE_MS: i64 = 3_000;
 /// it is still served, and must show a sign of life in [`PING_MS`]: that computer may have restarted with no link event
 /// here, and serve it no more.
 const KEEP_MS: i64 = 15_000;
-/// A feed that sent nothing in this long (then the next tick) pushes an empty item: a watcher that no longer holds its
-/// watch (its network started again, its stop lost, with no link event there) answers with its stop. Shorter than
-/// [`KEEP_MS`], so a watcher served hears from it before it asks.
+/// A feed that sent nothing in this long (then the next tick: each feed timed on its own) pushes an empty item: a
+/// watcher that no longer holds its watch (its network started again, its stop lost, with no link event there) answers
+/// with its stop. A tick shorter than [`KEEP_MS`], so a watcher served hears from it before it asks.
 const IDLE_MS: i64 = 10_000;
 /// A watch that asked waits this long for its answer before it is let go: as long as a question does
 /// ([`seq_peer::env::TIMEOUT`]), so a computer stalled a few seconds, or an answer queued behind a large item on a relayed
@@ -394,30 +394,37 @@ struct Hosting {
 /// empty item.
 #[derive(Default)]
 struct Quiet {
-    fed: HashSet<(KeyId, u64)>,
-    idle_at: i64,
+    last: HashMap<(KeyId, u64), i64>,
 }
 
 impl Quiet {
     /// Feed `k` sent something at `at`.
-    fn sent(&mut self, k: (KeyId, u64), _at: i64) {
-        self.fed.insert(k);
+    fn sent(&mut self, k: (KeyId, u64), at: i64) {
+        self.last.insert(k, at);
     }
 
-    /// Of the feeds `up` (their watcher's link up), those due an empty item at `at`, taken as sent then.
+    /// Of the feeds `up` (their watcher's link up), those due an empty item at `at`, taken as sent then. A feed first
+    /// seen counts from now; one gone, or whose watcher is away, is forgotten. A time later than now by more than a tick
+    /// (the clock was set back) is due.
     fn due(&mut self, at: i64, up: impl Iterator<Item = (KeyId, u64)>) -> Vec<(KeyId, u64)> {
-        if at < on_tick(self.idle_at + IDLE_MS) {
-            return vec![];
+        let mut last = HashMap::new();
+        let mut due = vec![];
+        for k in up {
+            let t = self.last.get(&k).copied().unwrap_or(at);
+            if at >= on_tick(t + IDLE_MS) || t > at + TICK_MS {
+                due.push(k);
+                last.insert(k, at);
+            } else {
+                last.insert(k, t);
+            }
         }
-        let due = up.filter(|k| !self.fed.contains(k)).collect();
-        self.fed.clear();
-        self.idle_at = at;
+        self.last = last;
         due
     }
 
     /// When a feed is due next.
     fn next(&self) -> Option<i64> {
-        Some(on_tick(self.idle_at + IDLE_MS))
+        self.last.values().map(|t| on_tick(t + IDLE_MS)).min()
     }
 }
 

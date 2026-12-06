@@ -4575,7 +4575,8 @@ shell's `{}` counts as a sign of life only while its statuses are trusted. With 
 15 s `TIMEOUT`) the watch is let go and started again, but only once that computer has answered such a cursor before:
 one of an earlier version answers no shell watch's, and its silence is not taken for a watch nobody serves. A time
 further ahead than it can be (the clock was set back) is due at once. The computer
-watched pushes `{}` on each feed that sent nothing in `IDLE_MS` (10 s, then the next tick), so a watcher that no
+watched pushes `{}` on each feed that sent nothing for `IDLE_MS` (10 s, then the next tick, each feed timed on its
+own: so before its watcher, served, would ask), so a watcher that no
 longer holds the watch (its network started again and its stop was lost) answers with its `unwatch` and the feed goes,
 whether or not anything moves on it. A shell watch
 that starts again replaces what the one before held.
