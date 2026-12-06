@@ -7,6 +7,8 @@
 //! written, nothing is sent (fail closed) and the status says why.
 use super::blob_store::{AppBlobStore, DiskBlobError};
 use super::commands::now_ms;
+#[cfg(test)]
+use super::net::Refuse;
 use super::net::{Chan, CodeOpen, Net, RedeemPoll, Tap, Tapped};
 use super::sanitize::{Hide, Stream};
 use super::store::PeerDb;
@@ -399,6 +401,8 @@ pub struct Machine {
     /// The computer new links and shares are made on (Main's `device_host`, which the device sync carries).
     pub(crate) host: Option<KeyId>,
     tap: Option<Tap>,
+    #[cfg(test)]
+    refuse: Option<Refuse>,
     addr: Option<PeerAddr>,
     status_sent: Option<Value>,
     store_error: Option<String>,
@@ -694,6 +698,8 @@ impl Machine {
             runner: false,
             host: None,
             tap: None,
+            #[cfg(test)]
+            refuse: None,
             addr: None,
             status_sent: None,
             store_error: None,
@@ -975,6 +981,8 @@ impl Machine {
                 inner: sealed,
                 name: name.into(),
                 tap: tap.clone(),
+                #[cfg(test)]
+                refuse: self.refuse.clone(),
             }),
             None => Box::new(sealed),
         })
@@ -984,6 +992,15 @@ impl Machine {
     /// reopened so they are recorded too.
     pub fn set_tap(&mut self, tap: Tap) -> R<()> {
         self.tap = Some(tap);
+        self.reopen_channels()
+    }
+
+    /// Tests: the frames `refuse` picks are answered offline, as iroh answers a frame on a connection that just closed
+    /// while another lives. Channels opened before are reopened, as [`Machine::set_tap`] does.
+    #[cfg(test)]
+    pub fn set_refuse(&mut self, refuse: Refuse) -> R<()> {
+        self.refuse = Some(refuse);
+        self.tap.get_or_insert_with(Arc::default);
         self.reopen_channels()
     }
 

@@ -128,11 +128,17 @@ impl Transport for Chan {
 /// Plaintext frames a machine sent, recorded above the sealing layer (tests: what a peer would read).
 pub type Tap = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
 
+/// Tests: the plaintext frames a machine's channel answers offline instead of sending, by channel name and frame.
+#[cfg(test)]
+pub type Refuse = Arc<dyn Fn(&str, &[u8]) -> bool + Send + Sync>;
+
 /// A transport that records what goes out through it (above sealing), for tests.
 pub struct Tapped<T: Transport> {
     pub inner: T,
     pub name: String,
     pub tap: Tap,
+    #[cfg(test)]
+    pub refuse: Option<Refuse>,
 }
 
 impl<T: Transport> Transport for Tapped<T> {
@@ -142,6 +148,10 @@ impl<T: Transport> Transport for Tapped<T> {
     fn send(&mut self, to: &Route, bytes: Vec<u8>) -> Result<(), TransportError> {
         if let Ok(mut t) = self.tap.lock() {
             t.push((self.name.clone(), bytes.clone()));
+        }
+        #[cfg(test)]
+        if self.refuse.as_ref().is_some_and(|r| r(&self.name, &bytes)) {
+            return Err(TransportError::Offline);
         }
         self.inner.send(to, bytes)
     }

@@ -4607,7 +4607,11 @@ shell's `{}` counts as a sign of life only while its statuses are trusted. With 
 15 s `TIMEOUT`) the watch is let go and started again; a shell watch only once its computer has answered such a cursor
 since the watch started (one of an earlier version answers no shell watch's, and its silence is not taken for a watch
 nobody serves; every version answers a thread watch's). A time further ahead than it can be (the clock was set back)
-waits only as long as it can from now. A shell watch
+waits only as long as it can from now. The computer
+watched pushes `{}` on each feed that sent nothing for `IDLE_MS` (10 s, then the next tick, each feed timed on its
+own: so before its watcher, served, would ask), so a watcher that no
+longer holds the watch (its network started again and its stop was lost) answers with its `unwatch` and the feed goes,
+whether or not anything moves on it. A shell watch
 that starts again replaces what the one before held.
 
 ## New links on the host (`seq_shell::peers::host`)

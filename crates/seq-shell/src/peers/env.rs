@@ -54,6 +54,10 @@ const PROBE_MS: i64 = 3_000;
 /// it is still served, and must show a sign of life in [`PING_MS`]: that computer may have restarted with no link event
 /// here, and serve it no more.
 const KEEP_MS: i64 = 15_000;
+/// A feed that sent nothing in this long (then the next tick: each feed timed on its own) pushes an empty item: a
+/// watcher that no longer holds its watch (its network started again, its stop lost, with no link event there) answers
+/// with its stop. A tick shorter than [`KEEP_MS`], so a watcher served hears from it before it asks.
+const IDLE_MS: i64 = 10_000;
 /// A watch that asked waits this long for its answer before it is let go: as long as a question does
 /// ([`seq_peer::env::TIMEOUT`]), so a computer stalled a few seconds, or an answer queued behind a large item on a relayed
 /// link, does not cost every idle watch the page and run snapshots a new one sends again.
@@ -184,7 +188,7 @@ pub struct EnvHandle {
     seen: Arc<Mutex<Seen>>,
     #[cfg(test)]
     ledger: Arc<Mutex<Ledger>>,
-    /// Tests: this computer answers no shell watch's probe, as one of an earlier version.
+    /// Tests: this computer answers no shell watch's probe and pushes no feed an empty item, as one of an earlier version.
     #[cfg(test)]
     old: Arc<AtomicBool>,
 }
@@ -197,6 +201,8 @@ struct Ledger {
     served: BTreeSet<(KeyId, u64)>,
     /// Each watch this computer holds on another (asked or answered): the computer watched and the id.
     held: BTreeSet<(KeyId, u64)>,
+    /// Of those, the ones whose computer has shown it answers asks ([`watched::Watched::answers`]).
+    answers: BTreeSet<(KeyId, u64)>,
     /// The last passes: when each ran, and what it left the channel waiting on.
     passes: VecDeque<String>,
 }
@@ -388,9 +394,56 @@ struct Hosting {
     /// The shell as last read, and when.
     shell: EnvShell,
     shell_at: i64,
+    /// When the feeds sent something ([`IDLE_MS`]).
+    quiet: Quiet,
     /// Tests: [`EnvHandle::old`].
     #[cfg(test)]
     old: bool,
+}
+
+/// When each feed here last sent something: one that sent nothing in [`IDLE_MS`] (then the next tick) is pushed an
+/// empty item.
+#[derive(Default)]
+struct Quiet {
+    last: HashMap<(KeyId, u64), i64>,
+}
+
+impl Quiet {
+    /// Feed `k` sent something at `at`.
+    fn sent(&mut self, k: (KeyId, u64), at: i64) {
+        self.last.insert(k, at);
+    }
+
+    /// Of the feeds `up` (their watcher's link up), those due an empty item at `at`, taken as sent then. A feed first
+    /// seen counts from now; one gone, or whose watcher is away, is forgotten. A time later than now by more than a tick
+    /// (the clock was set back) is due.
+    fn due(&mut self, at: i64, up: impl Iterator<Item = (KeyId, u64)>) -> Vec<(KeyId, u64)> {
+        let mut last = HashMap::new();
+        let mut due = vec![];
+        for k in up {
+            let t = self.last.get(&k).copied().unwrap_or(at);
+            if at >= on_tick(t + IDLE_MS) || t > at + TICK_MS {
+                due.push(k);
+                last.insert(k, at);
+            } else {
+                last.insert(k, t);
+            }
+        }
+        self.last = last;
+        due
+    }
+
+    /// When a feed is due next, as [`Quiet::due`] reads the times at `at`.
+    fn next(&self, at: i64) -> Option<i64> {
+        let next = |t: i64| {
+            if t > at + TICK_MS {
+                at
+            } else {
+                on_tick(t + IDLE_MS)
+            }
+        };
+        self.last.values().map(|t| next(*t)).min()
+    }
 }
 
 /// One other computer's shell, watched from here.
@@ -613,6 +666,7 @@ impl Hosting {
             ep.end(t, to, id);
         }
         let mut gone = vec![];
+        let quiet = &mut self.quiet;
         let mut send = |to, id, item: Value| {
             let sent = ep.push(t, to, id, item);
             if let Err(TransportError::Closed) = sent {
@@ -622,6 +676,7 @@ impl Hosting {
         };
         for (&(to, id), feed) in self.shells.iter_mut() {
             feed.due_with(&self.shell, at, |item| {
+                quiet.sent((to, id), at);
                 send(to, id, serde_json::to_value(item).unwrap_or_default())
             });
         }
@@ -629,10 +684,29 @@ impl Hosting {
         runs.tick(at);
         for (&(to, id), feed) in self.threads.iter_mut() {
             feed.due_with(&runs, at, |item| {
+                quiet.sent((to, id), at);
                 send(to, id, serde_json::to_value(item).unwrap_or_default())
             });
         }
         drop(runs);
+        let up = (self
+            .shells
+            .iter()
+            .filter(|(_, f)| !f.is_away())
+            .map(|(k, _)| *k))
+        .chain(
+            self.threads
+                .iter()
+                .filter(|(_, f)| !f.is_away())
+                .map(|(k, _)| *k),
+        );
+        let due = quiet.due(at, up);
+        // An earlier version pushes no empty item.
+        #[cfg(test)]
+        let due = if self.old { vec![] } else { due };
+        for (to, id) in due {
+            send(to, id, json!({}));
+        }
         for k in gone {
             self.shells.remove(&k);
             self.threads.remove(&k);
@@ -674,7 +748,7 @@ impl Hosting {
         self.threads.values().any(|f| !f.is_away())
     }
 
-    fn next_deadline(&self) -> Option<i64> {
+    fn next_deadline(&self, at: i64) -> Option<i64> {
         let changed = self.dirty.load(SeqCst);
         let runs = lock(&self.runs);
         // A change read already waits in a feed whose window had not passed.
@@ -684,6 +758,7 @@ impl Hosting {
             // A batch waiting its window is due only for a watcher of a thread whose link is up.
             .chain(runs.next_deadline().filter(|_| self.reached()))
             .chain((!self.shells.is_empty()).then_some(on_tick(self.shell_at + SHELL_EVERY_MS)))
+            .chain(self.quiet.next(at))
             .min()
     }
 }
@@ -1133,6 +1208,15 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
                     .filter_map(|(k, s)| Some((*k, s.w.watch?)))
                     .chain((view.threads.values()).filter_map(|o| Some((o.owner, o.w.watch?))))
                     .collect(),
+                answers: (view.shells.iter())
+                    .filter(|(_, s)| s.w.answers)
+                    .filter_map(|(k, s)| Some((*k, s.w.watch?)))
+                    .chain(
+                        (view.threads.values())
+                            .filter(|o| o.w.answers)
+                            .filter_map(|o| Some((o.owner, o.w.watch?))),
+                    )
+                    .collect(),
             };
         }
         h.passes.fetch_add(1, SeqCst);
@@ -1142,7 +1226,7 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
             .flat_map(|o| o.held.iter().map(|h| h.since + HOLD_MS))
             .min();
         let waits = [
-            ("feeds", host.next_deadline()),
+            ("feeds", host.next_deadline(at)),
             ("a held end", held),
             ("a probe", view.next_probe(at)),
             (
@@ -1380,6 +1464,14 @@ fn note(
             #[cfg(test)]
             let served = served && !(host.old && host.shells.contains_key(&(from, id)));
             if served && cursor.run.is_empty() {
+                // Its ask came, so its link is up, whatever this end last heard: a feed held as away goes on.
+                if let Some(f) = host.shells.get_mut(&(from, id)).filter(|f| f.is_away()) {
+                    f.rewind();
+                    host.dirty.store(true, SeqCst);
+                }
+                if let Some(f) = host.threads.get_mut(&(from, id)).filter(|f| f.is_away()) {
+                    f.rewind();
+                }
                 let _ = ep.push(t, from, id, json!({}));
                 return false;
             }
@@ -1399,7 +1491,9 @@ fn note(
         Note::Pushed { id, item } => {
             if let Some(sh) = view.shells.values_mut().find(|s| s.w.watch == Some(id)) {
                 let Ok(item) = serde_json::from_value::<ShellItem>(item) else {
-                    // The empty item that answers its ping: a sign of life, while what it holds is trusted.
+                    // The empty item that answers its ping, or a quiet feed's: its computer answers asks, and it is a
+                    // sign of life while what it holds is trusted.
+                    go(&mut sh.w, WatchEvent::Speaks);
                     if sh.w.up {
                         go(&mut sh.w, WatchEvent::Heard { at });
                     }
@@ -1419,6 +1513,11 @@ fn note(
                 return false;
             };
             let (run, shown) = o.view.accept(item);
+            // An empty item (the answer to its ask, or a quiet feed's) moves nothing the window reads.
+            if run.is_empty() {
+                go(&mut o.w, WatchEvent::Speaks);
+                return false;
+            }
             match shown {
                 Shown::Events(e) => tell(o, &run, e, at),
                 Shown::Reset(e) => {

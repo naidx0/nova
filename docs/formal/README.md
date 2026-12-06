@@ -67,5 +67,5 @@ then holds only because a watch heard nothing from in `KEEP_MS` asks whether it 
 The walk reads a shell's answer to that ask as an item read (`Read`); the code reads its `{}` as `Heard`, and only while
 the shell is trusted, which is the same, as only a trusted shell asks. An ask unanswered for `PING_MS` lets the watch go
 only once its computer has answered one; the walk's other computer always answers.
-Left out: several watches at once, and the feeds a computer keeps for an earlier network of its
-watcher until it next pushes to them.
+Left out: several watches at once, and the computer watched's side (its feeds of an earlier network of its watcher go
+within `IDLE_MS`, by the live test `a_watchers_old_network_feeds_go_with_no_link_event_and_nothing_moving`).

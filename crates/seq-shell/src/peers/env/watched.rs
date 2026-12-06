@@ -82,6 +82,8 @@ pub(super) enum Event {
     Refused { at: i64, gone: bool },
     /// Something came on it at `at`, read or not: a sign of life (a thread's push, before it is read).
     Heard { at: i64 },
+    /// An empty item came on it: its computer answers asks (a quiet feed's, as one whose asks are answered pushes).
+    Speaks,
     /// An item came on it at `at` and was read: what its view says holds now (a shell's push).
     Read { at: i64 },
     /// The computer watched ended it (restarted, or let it go): its view holds no more, and it is asked again at once.
@@ -125,6 +127,7 @@ pub(super) fn step(w: &Watched, event: Event) -> (Watched, Vec<Effect>) {
             | Event::Answered { .. }
             | Event::Heard { .. }
             | Event::Read { .. }
+            | Event::Speaks
             | Event::Probe { .. }
     ) {
         n.keep = None;
@@ -168,6 +171,7 @@ pub(super) fn step(w: &Watched, event: Event) -> (Watched, Vec<Effect>) {
             n.ping = None;
             n.keep = n.watch.map(|_| keep_at(at));
         }
+        Event::Speaks => n.answers |= n.watch.is_some(),
         Event::Ended { at } => {
             n.answers = false;
             n.watch = None;
