@@ -822,6 +822,8 @@ pub struct PeerView {
     /// A search hit picked: the line (its host seq) the history scrolls to once it is drawn, and its probe.
     pub jump: Option<i64>,
     jump_slot: AnchorSlot,
+    /// The wait for the picked line's first layout: a few frames, then the jump is dropped.
+    jump_wait: nova_kit::motion::LayoutWait,
     /// The history's scroll, so a picked hit can be brought into view.
     scroll: gpui::ScrollHandle,
     /// Hashes `peer_fetch` said are on their way (`peer://blob_ready` clears them): the chip reads fetching.
@@ -984,7 +986,7 @@ impl PeerView {
             TextAreaEvent::Escape => this.close_search(cx),
             _ => this.run_search(cx),
         });
-        let mut v = PeerView { chat_id: chat_id.into(), title: chat_id.into(), status: Status::default(), members: vec![], entries: vec![], held: vec![], pending: vec![], approvals: vec![], refusals: vec![], note_fields: HashMap::new(), presence: HashMap::new(), runs: vec![], notices: HashMap::new(), away: HashMap::new(), thread_with: vec![], search_open: false, search, hits: None, jump: None, jump_slot: AnchorSlot::new(), scroll: gpui::ScrollHandle::new(), fetching: HashSet::new(), files_at: HashMap::new(), menu_anchors: HashMap::new(), invited: vec![], sample_people: None, add_slot: super::invite::slot_for(chat_id), pending_reacts: vec![], reacting: None, picker_out: None, _opened: overlays::on_open(cx, Self::overlay_opened), recent_reactions: super::turn::recent_reactions(cx), track: TrackOpenState::default(), field, _box_sub: box_sub, box_live: false, _follow: sub, _search_sub: search_sub };
+        let mut v = PeerView { chat_id: chat_id.into(), title: chat_id.into(), status: Status::default(), members: vec![], entries: vec![], held: vec![], pending: vec![], approvals: vec![], refusals: vec![], note_fields: HashMap::new(), presence: HashMap::new(), runs: vec![], notices: HashMap::new(), away: HashMap::new(), thread_with: vec![], search_open: false, search, hits: None, jump: None, jump_slot: AnchorSlot::new(), jump_wait: Default::default(), scroll: gpui::ScrollHandle::new(), fetching: HashSet::new(), files_at: HashMap::new(), menu_anchors: HashMap::new(), invited: vec![], sample_people: None, add_slot: super::invite::slot_for(chat_id), pending_reacts: vec![], reacting: None, picker_out: None, _opened: overlays::on_open(cx, Self::overlay_opened), recent_reactions: super::turn::recent_reactions(cx), track: TrackOpenState::default(), field, _box_sub: box_sub, box_live: false, _follow: sub, _search_sub: search_sub };
         if let Some(s) = STAGED.with(|st| st.borrow_mut().take()) {
             v.title = s.title.into();
             v.status = Status { role: s.role.into(), title: s.title.into(), link: s.link.into(), ..Default::default() };
@@ -1936,8 +1938,15 @@ impl Render for PeerView {
                     let y = (off.y - (row.top() - view.top()) + u(sp_6)).min(gpui::px(0.)).max(-max.y);
                     self.scroll.set_offset(gpui::point(off.x, y));
                     self.jump = None;
+                    self.jump_wait.reset();
                 }
-                None => window.request_animation_frame(),
+                // A line never laid out (filtered away, 0 high) drops the jump after a few frames.
+                None => {
+                    if !self.jump_wait.retry(window) {
+                        self.jump = None;
+                        self.jump_wait.reset();
+                    }
+                }
             }
         }
         let link = link_label(&self.status.role, &self.status.link, self.host_name(), &self.status.ended);
