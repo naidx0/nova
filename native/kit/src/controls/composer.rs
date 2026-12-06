@@ -519,7 +519,7 @@ pub struct Composer {
     /// The height the box last aimed for, and its move to a new one: it grows on a spring that a wrap mid-move retargets
     /// at the speed it has, at once under reduced motion.
     drawn_h: f32,
-    /// Whether the box was drawn folded: a fold or an opening glides on the size spring.
+    /// Whether the box was drawn folded: a fold or an opening is at once, so the thread's room under it is never short.
     drawn_folded: bool,
     grow: Option<motion::Sprung>,
     /// The overage of a send refused for length; it follows the draft until the draft fits.
@@ -2368,14 +2368,14 @@ impl Render for Composer {
         let chips = self.chips(&this, cx);
         // The box moves to a new height on a spring with a slight overshoot: it grows up as the words wrap, with a
         // little bounce as a chat starts, and a wrap mid-move carries on at the speed it has. It folds and opens with
-        // the reader on the size spring, and moves at once under reduced motion.
+        // the reader at once, as the thread's room under it does, and moves at once under reduced motion.
         let target = if grown { self.height(cx) } else { PILL_H };
         let refolded = std::mem::replace(&mut self.drawn_folded, self.folded) != self.folded;
-        if cx.reduce_motion() || self.drawn_h < 0.0 {
+        if cx.reduce_motion() || refolded || self.drawn_h < 0.0 {
             self.grow = None;
         } else if (target - self.drawn_h).abs() > 0.5 {
             let mut h = self.grow.unwrap_or_else(|| motion::Sprung::new(self.drawn_h).resting_within(0.25));
-            h.to(target, if refolded { motion::spring::SIZE } else { motion::spring::GROW });
+            h.to(target, motion::spring::GROW);
             self.grow = Some(h);
         }
         self.drawn_h = target;
@@ -4163,7 +4163,7 @@ mod tests {
 
     /// A double-layered chat box as Reason Machines draws it, the same everywhere, minimized to its one line when the
     /// reader scrolls up: every box is two layers at
-    /// rest, its words over the row of the plus, the model and send; folded it is the one-line pill of the words and
+    /// rest, its words over the row of the plus, the model and send; folded it is at once the one-line pill of the words and
     /// send, and focus or typing opens it again.
     /// Contract change (Reason Machines' and Grok's boxes are much thinner): as Reason's, the box rests as the one row
     /// and becomes the two layers only when its words need the room.
@@ -4190,12 +4190,8 @@ mod tests {
         assert!((f32::from(plus.center().y) - f32::from(send.center().y)).abs() < 0.5, "the plus and send share the row");
         composer.update(cx, |c, cx| c.set_folded(true, cx));
         settle_draw(cx);
-        // Contract change: the fold glides on the size spring (`a_fold_and_an_opening_glide_...`), so the pill is read
-        // once it lands.
-        motion::skip_ahead(motion::spring::SIZE.settle * 2);
-        settle_draw(cx);
         let folded = b(cx, "cmp-box");
-        assert_eq!(f32::from(folded.size.height), PILL_H, "folded: the one-line pill");
+        assert_eq!(f32::from(folded.size.height), PILL_H, "folded at once: the one-line pill");
         assert!(cx.debug_bounds("cmp-text").is_some() && cx.debug_bounds("cmp-send").is_some(), "its words and send");
         assert!(cx.debug_bounds("cmp-model").is_none(), "no model in the folded pill");
         cx.update(|w, cx| {
@@ -4301,11 +4297,12 @@ mod tests {
         motion::set_virtual_now(None);
     }
 
-    /// Contract change (scrolling up the thread snapped the box): a box folding to its one-line pill as the reader goes
-    /// up the thread, and opening again on the way back, glides between the two heights on the size spring instead of
-    /// cutting; under reduced motion it is the new height at once.
+    /// The thread sizes its room under the box from `height` (the box's final height), so a fold to the one-line pill
+    /// as the reader goes up the thread, and the opening on the way back, are at once: a box gliding between the two
+    /// left the thread's last row jumping and the shrinking box over rows. Every frame of an open or a fold draws the
+    /// box at the height the thread makes room for.
     #[gpui::test]
-    fn a_fold_and_an_opening_glide_and_are_at_once_under_reduced_motion(cx: &mut gpui::TestAppContext) {
+    fn a_fold_and_an_opening_draw_the_box_at_the_room_the_thread_makes(cx: &mut gpui::TestAppContext) {
         let (composer, cx) = model_box(cx);
         let t0 = std::time::Instant::now();
         motion::set_virtual_now(Some(t0));
@@ -4314,27 +4311,17 @@ mod tests {
         box_h_at(cx, t0, 0);
         box_h_at(cx, t0, 1000);
         let open = box_h_at(cx, t0, 2000);
-        assert_eq!(open, composer.read_with(cx, |c, cx| c.height(cx)), "control: it stands at its full height");
         assert!(open > PILL_H + 40.0, "control: three lines stand open: {open}");
-        composer.update(cx, |c, cx| c.set_folded(true, cx));
-        let start = box_h_at(cx, t0, 2000);
-        assert!((start - open).abs() < 0.5, "the fold starts from where the box stood: {start} {open}");
-        let mid = box_h_at(cx, t0, 2060);
-        assert!(mid < open - 1.0 && mid > PILL_H + 1.0, "on its way down: {mid}");
-        let settle = motion::spring::SIZE.settle.as_millis() as u64;
-        assert_eq!(box_h_at(cx, t0, 2000 + settle + 20), PILL_H, "it rests as the one-line pill");
-        motion::set_virtual_now(Some(t0 + std::time::Duration::from_millis(3000)));
-        composer.update(cx, |c, cx| c.set_folded(false, cx));
-        let back = box_h_at(cx, t0, 3000);
-        assert!((back - PILL_H).abs() < 0.5, "opening starts from the pill: {back}");
-        let rising = box_h_at(cx, t0, 3060);
-        assert!(rising > PILL_H + 1.0 && rising < open - 1.0, "on its way up: {rising}");
-        let rest = box_h_at(cx, t0, 3000 + settle + 20);
-        assert!((rest - open).abs() < 0.5, "and rests open: {rest} {open}");
-        cx.update(|_, cx| cx.set_reduce_motion(true));
-        composer.update(cx, |c, cx| c.set_folded(true, cx));
-        assert_eq!(box_h_at(cx, t0, 4000), PILL_H, "less motion: folded at once");
-        cx.update(|_, cx| cx.set_reduce_motion(false));
+        let room = |cx: &mut gpui::VisualTestContext| composer.read_with(cx, |c, cx| c.height(cx));
+        for (start, fold) in [(2000, true), (3000, false), (4000, true)] {
+            composer.update(cx, |c, cx| c.set_folded(fold, cx));
+            for ms in [0, 16, 60, 120, 240, 400, 800] {
+                let drawn = box_h_at(cx, t0, start + ms);
+                let want = room(cx);
+                assert!((drawn - want).abs() < 0.5, "folded {fold}, {ms} ms in: the box is drawn {drawn} high, the thread makes room for {want}");
+            }
+        }
+        assert_eq!(box_h_at(cx, t0, 5000), PILL_H, "it rests as the one-line pill");
         motion::set_virtual_now(None);
     }
 
