@@ -125,8 +125,9 @@ workspace share is made on the host only, since a workspace stays on the compute
 it keeps itself awake while it is needed and turns on **Start at login**, which goes off again when it stops being the
 host unless you set it yourself. Turn the switch on for another computer to move the host. Group chats with friends
 that another of your computers hosts move to the new host too, and the friends in them follow on their own (one on an
-older version is asked to reopen the chat). Chats between your own computers, and chats in a team, stay where they
-are.
+older version is asked to reopen the chat). Each friend's chat says once that you moved it, and the chat on the
+computer it left says which of your computers it runs on now. Chats between your own computers, and chats in a team,
+stay where they are.
 
 Signing in to the same GitHub account (**Settings > Profile > GitHub**) links your computers too, with nothing to type.
 Each of your other computers then says once that the new one joined, with **Remove**. A computer you removed does not

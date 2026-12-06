@@ -978,14 +978,16 @@ fn share(cx: &mut App) -> Div {
             overlays::toast(Toast::done("Copied"), cx);
         });
         let until = nova_data::local_time(c.expires_at).map(|(.., h, m)| crate::pages::home::platform::clock(h, m)).unwrap_or_default();
-        col = col.child(
+        // The handle carries the code too, so a scripted run can read it (`note`).
+        let drawn = format!("people-code-value:{}", c.code);
+        col = col.child(div().debug_selector(move || drawn).child(
             row("people-code", c.code).flush()
                 .role(Role::BODY)
                 .sub(format!("Works once, until {until} tomorrow"))
                 .right(div().debug_selector(|| "people-code-link".into()).child(mono(c.link, 12., t.text2)))
                 .right(copy)
                 .last(true),
-        );
+        ));
     }
     col
 }

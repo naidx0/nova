@@ -687,6 +687,10 @@ pub struct Status {
     pub waiting_for_folder: i64,
     /// Why the chat ended here ("host_moved", "deleted"); empty while it runs.
     pub ended: String,
+    /// The key of the computer that hosts the chat now (`host_key`): a member's changes when the owner moves it.
+    pub host_key: String,
+    /// Where a chat that ended with "host_moved" went: that computer's key.
+    pub moved_to: String,
 }
 
 fn status_of(s: &Value) -> Status {
@@ -699,6 +703,8 @@ fn status_of(s: &Value) -> Status {
         needs_folder: s["needs_folder"].as_bool().unwrap_or(false),
         waiting_for_folder: s["waiting_for_folder"].as_i64().unwrap_or(0),
         ended: s["ended"]["why"].as_str().unwrap_or_default().into(),
+        host_key: s["host_key"].as_str().unwrap_or_default().into(),
+        moved_to: s["ended"]["host"].as_str().filter(|_| s["ended"]["why"] == "host_moved").unwrap_or_default().into(),
     }
 }
 
@@ -1070,11 +1076,24 @@ fn seen_key(chat_id: &str) -> String {
 pub const UNREAD_CAP: i64 = 100;
 
 /// The person has read a peer chat up to history item `upto` (1236), kept in the app's store; it never moves back.
-/// True when the mark moved. The only write here, so the only use of the writer.
+/// True when the mark moved.
 pub fn mark_seen(app: &Api, chat_id: &str, upto: i64) -> bool {
     let Ok(s) = app.store.lock() else { return false };
     let was = s.kv(&seen_key(chat_id)).ok().flatten().and_then(|v| v.parse::<i64>().ok());
     was.is_none_or(|w| upto > w) && s.set_kv(&seen_key(chat_id), &upto.to_string()).is_ok()
+}
+
+/// The chat's host is `host_key` as this machine reads it now, kept in the app's store: true once when it changed
+/// since the last read (the owner moved the chat to another of their computers, `peer://host_moved`), so the chat says
+/// so once. The first read only keeps it.
+pub fn host_changed(app: &Api, chat_id: &str, host_key: &str) -> bool {
+    let Ok(s) = app.store.lock() else { return false };
+    let key = format!("peer.{chat_id}.host");
+    let was = s.kv(&key).ok().flatten();
+    if host_key.is_empty() || was.as_deref() == Some(host_key) {
+        return false;
+    }
+    s.set_kv(&key, host_key).is_ok() && was.is_some()
 }
 
 /// Messages others wrote in a peer chat past the person's last read ([`mark_seen`]), up to [`UNREAD_CAP`], read on
@@ -1372,5 +1391,8 @@ mod tests {
         assert_eq!((s.role.as_str(), s.link.as_str(), s.held, s.needs_folder), ("host", "online", 2, true));
         assert_eq!(s.online, vec!["ana".to_string()]);
         assert!(status_of(&json!({ "ended": { "why": "host_moved" } })).ended == "host_moved");
+        let moved = status_of(&json!({ "role": "host", "host_key": "aa", "ended": { "why": "host_moved", "host": "bb" } }));
+        assert_eq!((moved.host_key.as_str(), moved.moved_to.as_str()), ("aa", "bb"), "the chat went to computer bb");
+        assert_eq!(status_of(&json!({ "ended": { "why": "deleted", "host": "bb" } })).moved_to, "", "only a move names where");
     }
 }

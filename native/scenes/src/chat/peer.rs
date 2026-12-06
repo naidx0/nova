@@ -66,6 +66,19 @@ pub fn link_label(role: &str, link: &str, host_name: &str, ended: &str) -> Share
     }
 }
 
+/// What the chat says once the owner moved it to another of their computers (`peer://host_moved`). On the computer it
+/// moved away from (it ended here with "host_moved" for a computer in `devices`, this person's computers as key and
+/// name): where it runs now, named as Devices names it. On a member's, once the host it talks to changed (`changed`):
+/// that the owner moved it and it goes on. `None` otherwise, a chat that went to another person included.
+pub fn moved_line(status: &Status, devices: &[(String, String)], owner: &str, changed: bool) -> Option<String> {
+    if status.ended == "host_moved" {
+        let (_, name) = devices.iter().find(|(k, _)| !k.is_empty() && *k == status.moved_to)?;
+        return Some(format!("This chat now runs on {}. Open it there to keep going.", views::isolate(&shown_name(name))));
+    }
+    let owner = if owner.is_empty() { "The owner".to_string() } else { views::isolate(&shown_name(owner)) };
+    (changed && status.ended.is_empty() && status.role == "member").then(|| format!("{owner} moved this chat to another of their computers. It goes on as before."))
+}
+
 /// The pills under `target`'s line (its host log entry): each emoji on it with how many put it there, this
 /// person's own marked and the mark of each agent holding it — the signed log's `reaction` entries folded in
 /// order; an emoji nobody holds is gone.
@@ -401,6 +414,10 @@ pub struct Staged {
     pub pending: Vec<Pending>,
     /// The host's own messages waiting for computers that are away (`PeerView::away`).
     pub away: HashMap<i64, Vec<(String, &'static str, String)>>,
+    /// Why the chat ended here, as `Status::ended` reads.
+    pub ended: &'static str,
+    /// The line a moved chat says ([`moved_line`]).
+    pub moved: Option<String>,
 }
 
 /// One caption for a `peer://prompt_refused` card: who called which agent, and that it did not run.
@@ -801,6 +818,8 @@ pub struct PeerView {
     pub approvals: Vec<PeerApproval>,
     /// Recent `peer://prompt_refused` cards for this chat (agent id, from member id); cap 5, newest last, never persisted.
     pub refusals: Vec<(String, String)>,
+    /// The chat moved to another computer of the owner's ([`moved_line`]): said in a card until the chat is closed.
+    pub moved: Option<String>,
     /// One note composer per waiting approval, keyed by approval id.
     note_fields: HashMap<String, Entity<TextField>>,
     /// member id -> (presence state, what they are doing), from `peer://presence`.
@@ -984,10 +1003,10 @@ impl PeerView {
             TextAreaEvent::Escape => this.close_search(cx),
             _ => this.run_search(cx),
         });
-        let mut v = PeerView { chat_id: chat_id.into(), title: chat_id.into(), status: Status::default(), members: vec![], entries: vec![], held: vec![], pending: vec![], approvals: vec![], refusals: vec![], note_fields: HashMap::new(), presence: HashMap::new(), runs: vec![], notices: HashMap::new(), away: HashMap::new(), thread_with: vec![], search_open: false, search, hits: None, jump: None, jump_slot: AnchorSlot::new(), scroll: gpui::ScrollHandle::new(), fetching: HashSet::new(), files_at: HashMap::new(), menu_anchors: HashMap::new(), invited: vec![], sample_people: None, add_slot: super::invite::slot_for(chat_id), pending_reacts: vec![], reacting: None, picker_out: None, _opened: overlays::on_open(cx, Self::overlay_opened), recent_reactions: super::turn::recent_reactions(cx), track: TrackOpenState::default(), field, _box_sub: box_sub, box_live: false, _follow: sub, _search_sub: search_sub };
+        let mut v = PeerView { chat_id: chat_id.into(), title: chat_id.into(), status: Status::default(), members: vec![], entries: vec![], held: vec![], pending: vec![], approvals: vec![], refusals: vec![], moved: None, note_fields: HashMap::new(), presence: HashMap::new(), runs: vec![], notices: HashMap::new(), away: HashMap::new(), thread_with: vec![], search_open: false, search, hits: None, jump: None, jump_slot: AnchorSlot::new(), scroll: gpui::ScrollHandle::new(), fetching: HashSet::new(), files_at: HashMap::new(), menu_anchors: HashMap::new(), invited: vec![], sample_people: None, add_slot: super::invite::slot_for(chat_id), pending_reacts: vec![], reacting: None, picker_out: None, _opened: overlays::on_open(cx, Self::overlay_opened), recent_reactions: super::turn::recent_reactions(cx), track: TrackOpenState::default(), field, _box_sub: box_sub, box_live: false, _follow: sub, _search_sub: search_sub };
         if let Some(s) = STAGED.with(|st| st.borrow_mut().take()) {
             v.title = s.title.into();
-            v.status = Status { role: s.role.into(), title: s.title.into(), link: s.link.into(), ..Default::default() };
+            v.status = Status { role: s.role.into(), title: s.title.into(), link: s.link.into(), ended: s.ended.into(), ..Default::default() };
             v.members = s.members;
             v.entries = s.entries;
             v.runs = s.runs;
@@ -997,6 +1016,7 @@ impl PeerView {
             v.approvals = s.approvals;
             v.pending = s.pending;
             v.away = s.away;
+            v.moved = s.moved;
             v.sample_people = Some(s.people);
         } else {
             v.refresh(cx);
@@ -1132,7 +1152,12 @@ impl PeerView {
     /// The line shows only when something is wrong (the chat ended, the host is away): "Hosted here" over every line
     /// said nothing new, and who is in the chat is the People button's.
     fn shows_link(&self) -> bool {
-        !self.status.ended.is_empty() || (self.status.role != "host" && self.status.link != "online")
+        (!self.status.ended.is_empty() && !self.moved_away()) || (self.status.role != "host" && self.status.link != "online")
+    }
+
+    /// This computer moved the chat to another of the person's: it runs there now, so nothing here reads as ended.
+    fn moved_away(&self) -> bool {
+        self.status.ended == "host_moved" && self.moved.is_some()
     }
 
     /// The node, or why there is none.
@@ -1183,6 +1208,17 @@ impl PeerView {
             self.status = s;
         }
         self.members = peers::member_rows(&p, &self.chat_id);
+        if let Some(api) = nova_data::api(cx) {
+            let changed = peers::host_changed(&api, &self.chat_id, &self.status.host_key);
+            let devices: Vec<(String, String)> = if self.status.ended == "host_moved" {
+                api.devices_list().map(|l| l.devices.into_iter().map(|d| (d.key, d.name)).collect()).unwrap_or_default()
+            } else {
+                vec![]
+            };
+            if let Some(line) = moved_line(&self.status, &devices, self.host_name(), changed) {
+                self.moved = Some(line);
+            }
+        }
         self.name_the_box(cx);
         self.invited = peers::invited(&p, &self.chat_id);
         self.entries = peers::entries(&p, &self.chat_id, 500);
@@ -1941,7 +1977,7 @@ impl Render for PeerView {
             }
         }
         let link = link_label(&self.status.role, &self.status.link, self.host_name(), &self.status.ended);
-        let ended = !self.status.ended.is_empty();
+        let ended = !self.status.ended.is_empty() && !self.moved_away();
 
         let mut list = div()
             .flex()
@@ -2415,6 +2451,19 @@ impl Render for PeerView {
             );
         }
 
+        // The chat moved to another of the owner's computers: one caption, the refusal card's style.
+        let moved_card = self.moved.clone().map(|line| {
+            div()
+                .debug_selector(|| "peer-moved".into())
+                .w_full()
+                .max_w(u(CHAT_COLUMN))
+                .p(u(sp_6))
+                .rounded(u(nova_kit::units::radius::CARD))
+                .border(nova_kit::units::hair(0.5))
+                .border_color(t.border_card)
+                .child(label(line, Role::CAPTION, t.text2))
+        });
+
         // The side thread the composer writes to, while people are picked.
         let thread_bar = (!self.thread_with.is_empty()).then(|| {
             let names: Vec<String> = self.thread_with.iter().map(|w| self.name_of(w).to_string()).collect();
@@ -2495,9 +2544,10 @@ impl Render for PeerView {
                     .px(u(sp_8))
                     .pt(u(sp_1))
                     .pb(u(sp_8))
+                    .children(moved_card)
                     .children((!self.refusals.is_empty()).then_some(refusal_cards))
                     .children(thread_bar)
-                    .child(composer),
+                    .when(!self.moved_away(), |d| d.child(composer)),
             )
     }
 }
@@ -2686,6 +2736,28 @@ pub fn prompt_refused_fixture() -> Staged {
         m.name = "Codex".into();
     }
     s.refusals = vec![("codex".into(), "ana".into())];
+    s
+}
+
+/// Scene `peer-moved-away`: the group chat on the computer the person moved it away from, which now runs on their
+/// other computer.
+pub fn moved_away_fixture() -> Staged {
+    let mut s = group_fixture();
+    s.ended = "host_moved";
+    let status = Status { role: "host".into(), ended: "host_moved".into(), moved_to: "bb22".into(), ..Default::default() };
+    s.moved = moved_line(&status, &[("aa11".into(), "Desk PC".into()), ("bb22".into(), "Studio PC".into())], "", false);
+    s
+}
+
+/// Scene `peer-host-moved`: the same chat on a friend's computer, once the owner moved it: it goes on.
+pub fn host_moved_fixture() -> Staged {
+    let mut s = group_fixture();
+    s.role = "member";
+    for m in s.members.iter_mut().filter(|m| m.kind == "person") {
+        m.me = m.id == "priya";
+    }
+    let status = Status { role: "member".into(), ..Default::default() };
+    s.moved = moved_line(&status, &[], "Jordan Lee", true);
     s
 }
 
@@ -2980,6 +3052,25 @@ mod tests {
         assert_eq!(link_label("member", "offline", "Ana", ""), "Host offline: messages wait");
         assert_eq!(link_label("member", "online", "Ana", "host_moved"), "The host moved; this chat ended here.");
         assert_eq!(link_label("host", "online", "", "deleted"), "This chat was deleted.");
+    }
+
+    /// A chat the owner moved to another of their computers says so once, by the computer's name where it left, and
+    /// as the owner's move on a member's; a chat that went to another person, or did not move, says nothing.
+    #[test]
+    fn a_moved_chat_names_where_it_runs_now() {
+        let devices = [(String::new(), "Here".to_string()), ("aa11".into(), "Studio PC".into())];
+        let away = Status { role: "host".into(), ended: "host_moved".into(), moved_to: "aa11".into(), ..Default::default() };
+        assert_eq!(moved_line(&away, &devices, "", false).as_deref(), Some("This chat now runs on Studio PC. Open it there to keep going."));
+        let other_person = Status { moved_to: "ff99".into(), ..away.clone() };
+        assert_eq!(moved_line(&other_person, &devices, "", false), None, "not one of this person's computers: it ended");
+        let unnamed = Status { moved_to: String::new(), ..away.clone() };
+        assert_eq!(moved_line(&unnamed, &devices, "", false), None, "this computer's own row has no key to match");
+        let member = Status { role: "member".into(), ..Default::default() };
+        assert_eq!(moved_line(&member, &[], "Jordan Lee", true).as_deref(), Some("Jordan Lee moved this chat to another of their computers. It goes on as before."));
+        assert_eq!(moved_line(&member, &[], "", true).as_deref(), Some("The owner moved this chat to another of their computers. It goes on as before."));
+        assert_eq!(moved_line(&member, &[], "Jordan Lee", false), None, "the host did not change");
+        let host = Status { role: "host".into(), ..Default::default() };
+        assert_eq!(moved_line(&host, &[], "Jordan Lee", true), None, "the computer it moved to hosts it: nothing to say");
     }
 
     #[test]
@@ -3862,6 +3953,31 @@ mod tests {
                 v.refresh(cx);
                 assert_eq!(v.refusals.len(), 2, "a refresh does not drop a refusal; nothing is stored");
             });
+        }
+
+        /// Where the chat moved away from: one card says where it runs now, nothing reads as ended, and no box asks for
+        /// words this computer can no longer send. On a friend's it is the same card over the box, and the chat goes on.
+        #[gpui::test]
+        fn a_moved_chat_says_where_it_runs_in_one_card(cx: &mut TestAppContext) {
+            init(cx);
+            super::stage(moved_away_fixture());
+            let (_view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("peer-moved").is_some(), "the moved card");
+            assert!(cx.debug_bounds("peer-ended").is_none() && cx.debug_bounds("peer-link").is_none(), "nothing says ended");
+            assert!(cx.debug_bounds("peer-composer").is_none(), "no box where the chat cannot go on");
+        }
+
+        #[gpui::test]
+        fn a_friends_chat_says_the_owner_moved_it_and_goes_on(cx: &mut TestAppContext) {
+            init(cx);
+            super::stage(host_moved_fixture());
+            let (_view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
+            cx.run_until_parked();
+            let card = cx.debug_bounds("peer-moved").expect("the moved card");
+            let composer = cx.debug_bounds("peer-composer").expect("the box stays");
+            assert!(f32::from(card.bottom()) <= f32::from(composer.top()) + 1., "the card sits above the box: {card:?} {composer:?}");
+            assert!(cx.debug_bounds("peer-ended").is_none(), "it did not end");
         }
 
         /// Rewritten (one box on every chat surface): the room's box is the kit's chat box itself, no

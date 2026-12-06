@@ -879,3 +879,18 @@ fn the_boot_starts_computer_use_on_windows_and_macos() {
     assert_eq!(booted.api.computer_pause(false).unwrap()["paused"], false);
     assert!(!start_computer(&booted, seq_shell::computer::start), "started once");
 }
+
+/// A member's chat says once that its host moved: the first read keeps the host, the same host again says nothing, a
+/// new one says so once, and that new one read again is no news.
+#[test]
+fn a_chats_new_host_is_news_once() {
+    let booted = boot_temp("host-changed");
+    let api = &booted.api;
+    assert!(!peers::host_changed(api, "c1", "aa"), "the first read only keeps it");
+    assert!(!peers::host_changed(api, "c1", "aa"), "the same host");
+    assert!(!peers::host_changed(api, "c2", "bb"), "another chat keeps its own");
+    assert!(peers::host_changed(api, "c1", "bb"), "the owner moved it");
+    assert!(!peers::host_changed(api, "c1", "bb"), "said once");
+    assert!(!peers::host_changed(api, "c1", ""), "no host read (the node is down) is no move");
+    assert!(!peers::host_changed(api, "c1", "bb"), "and does not forget the host");
+}
