@@ -188,29 +188,55 @@ pub fn antigravity_once(db: &Path, account: &str, dirs: &[PathBuf]) -> usize {
         .unwrap_or(0)
 }
 
-fn existing_antigravity_dirs(data: &Path, dirs: &[PathBuf], accounts: &[String]) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let mut push = |p: PathBuf| {
-        let p = std::fs::canonicalize(&p).unwrap_or(p);
-        if p.is_dir() && !out.contains(&p) {
-            out.push(p);
+/// What the Antigravity watcher watches: folders that exist (with everything under them), and for each wanted folder
+/// not made yet, its nearest existing parent (only that folder's own entries) with the folder it waits for.
+#[derive(Debug, Default, PartialEq)]
+struct AgWatchSet {
+    dirs: Vec<PathBuf>,
+    waiting: Vec<(PathBuf, PathBuf)>,
+}
+
+fn antigravity_watch_set(data: &Path, home: &Path, dirs: &[PathBuf], accounts: &[String]) -> AgWatchSet {
+    let mut set = AgWatchSet::default();
+    if accounts.is_empty() {
+        return set;
+    }
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let home = canon(home);
+    let mut want = |p: &Path, wait: bool| {
+        if p.is_dir() {
+            let p = canon(p);
+            if !set.dirs.contains(&p) {
+                set.dirs.push(p);
+            }
+            return;
+        }
+        let Some(parent) = p.ancestors().skip(1).find(|a| a.is_dir()) else { return };
+        let parent_c = canon(parent);
+        // The home folder or above would wake the app on every write anywhere under it (FSEvents filters in-process).
+        if !wait || home.starts_with(&parent_c) {
+            return;
+        }
+        let w = (parent_c.clone(), parent_c.join(p.strip_prefix(parent).unwrap_or(p)));
+        if !set.waiting.contains(&w) {
+            set.waiting.push(w);
         }
     };
     for d in dirs {
-        push(d.clone());
+        want(d, true);
     }
     for account_id in accounts {
         if account_id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')) {
             let profile = data.join("accounts").join(account_id);
             if profile.is_dir() {
-                push(profile.clone());
+                want(&profile, false);
                 for d in seq_usage::antigravity::profile_roots(&profile) {
-                    push(d);
+                    want(&d, false);
                 }
             }
         }
     }
-    out
+    set
 }
 
 fn is_antigravity_store_event(ev: &notify::Event) -> bool {
@@ -224,33 +250,41 @@ fn is_antigravity_store_event(ev: &notify::Event) -> bool {
         })
 }
 
-fn watch_antigravity_dirs(dirs: &[PathBuf], tx: mpsc::Sender<AgSignal>) -> Option<notify::RecommendedWatcher> {
+fn watch_antigravity_dirs(set: &AgWatchSet, tx: mpsc::Sender<AgSignal>) -> Option<notify::RecommendedWatcher> {
     use notify::{RecursiveMode, Watcher};
-    if dirs.is_empty() {
+    if set.dirs.is_empty() && set.waiting.is_empty() {
         return None;
     }
+    let wanted: Vec<PathBuf> = set.waiting.iter().map(|(_, w)| w.clone()).collect();
     let mut w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         if let Ok(ev) = res {
-            if is_antigravity_store_event(&ev) {
+            let on_the_way = ev.paths.iter().any(|p| wanted.iter().any(|w| w.starts_with(p)));
+            if on_the_way || is_antigravity_store_event(&ev) {
                 let _ = tx.send(AgSignal::StoreChanged);
             }
         }
     })
     .ok()?;
-    for d in dirs {
+    for d in &set.dirs {
         let _ = w.watch(d, RecursiveMode::Recursive);
+    }
+    for (parent, _) in &set.waiting {
+        if !set.dirs.iter().any(|d| parent.starts_with(d)) {
+            let _ = w.watch(parent, RecursiveMode::NonRecursive);
+        }
     }
     Some(w)
 }
 
 /// Reads Antigravity stores for every active Antigravity account on startup and whenever notified of an account
 /// change (`AgSignal::AccountsChanged`) or a watched conversation store change (`AgSignal::StoreChanged`). Parks on
-/// `signals.recv()` with no timer at idle, including when no Antigravity accounts or folders exist.
+/// `signals.recv()` with no timer at idle, including when no Antigravity accounts or folders exist. A wanted folder not
+/// made yet is waited for on its nearest existing parent below `home`.
 /// `read(account)` reads one account's stores ([`antigravity_once`] in the app).
 #[allow(clippy::too_many_arguments)]
 pub fn supervise_antigravity<C: Clock>(
     data: &Path,
-    _home: &Path,
+    home: &Path,
     dirs: &[PathBuf],
     accounts_now: impl Fn() -> Vec<String>,
     read: impl Fn(&str) -> usize,
@@ -260,12 +294,8 @@ pub fn supervise_antigravity<C: Clock>(
     mut ingested: impl FnMut(usize),
 ) {
     let mut accounts = accounts_now();
-    let mut watched_dirs = if accounts.is_empty() {
-        Vec::new()
-    } else {
-        existing_antigravity_dirs(data, dirs, &accounts)
-    };
-    let mut store_watcher = watch_antigravity_dirs(&watched_dirs, store_tx.clone());
+    let mut watched = antigravity_watch_set(data, home, dirs, &accounts);
+    let mut store_watcher = watch_antigravity_dirs(&watched, store_tx.clone());
     if !accounts.is_empty() {
         let n: usize = accounts.iter().map(|account| read(account)).sum();
         if n > 0 {
@@ -291,15 +321,12 @@ pub fn supervise_antigravity<C: Clock>(
         }
         if refresh_accounts {
             accounts = accounts_now();
-            let next_dirs = if accounts.is_empty() {
-                Vec::new()
-            } else {
-                existing_antigravity_dirs(data, dirs, &accounts)
-            };
-            if next_dirs != watched_dirs {
-                watched_dirs = next_dirs;
-                store_watcher = watch_antigravity_dirs(&watched_dirs, store_tx.clone());
-            }
+        }
+        // A folder waited for may have appeared: watch it before reading, so a store written next is heard.
+        let next = antigravity_watch_set(data, home, dirs, &accounts);
+        if next != watched {
+            watched = next;
+            store_watcher = watch_antigravity_dirs(&watched, store_tx.clone());
         }
         if (refresh_accounts || store_changed) && !accounts.is_empty() {
             let n: usize = accounts.iter().map(|account| read(account)).sum();
