@@ -328,6 +328,9 @@ fn watch_antigravity_dirs(set: &AgWatchSet, tx: mpsc::Sender<AgSignal>) -> Optio
     Some(w)
 }
 
+/// How long Antigravity store events gather before one read.
+const STORE_SETTLE: Duration = Duration::from_millis(250);
+
 /// Reads Antigravity stores for every active Antigravity account on startup and whenever notified of an account
 /// change (`AgSignal::AccountsChanged`) or a watched conversation store change (`AgSignal::StoreChanged`). Parks on
 /// `signals.recv()` with no timer at idle, including when no Antigravity accounts or folders exist. A wanted folder not
@@ -364,11 +367,19 @@ pub fn supervise_antigravity<C: Clock>(
         }
         let mut refresh_accounts = first == AgSignal::AccountsChanged;
         let mut store_changed = first == AgSignal::StoreChanged;
-        while let Ok(sig) = signals.try_recv() {
+        // A store change waits out [`STORE_SETTLE`] so a session's run of WAL writes is one read.
+        let until = store_changed.then(|| clock.now() + STORE_SETTLE);
+        loop {
+            let left = until.map(|u| u.saturating_duration_since(clock.now())).filter(|d| !d.is_zero());
+            let sig = match left {
+                Some(d) => clock.recv(&signals, Some(d)),
+                None => signals.try_recv().map_err(|_| mpsc::RecvTimeoutError::Timeout),
+            };
             match sig {
-                AgSignal::Stop => return,
-                AgSignal::AccountsChanged => refresh_accounts = true,
-                AgSignal::StoreChanged => store_changed = true,
+                Ok(AgSignal::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                Ok(AgSignal::AccountsChanged) => refresh_accounts = true,
+                Ok(AgSignal::StoreChanged) => store_changed = true,
+                Err(mpsc::RecvTimeoutError::Timeout) => break,
             }
         }
         if refresh_accounts {
