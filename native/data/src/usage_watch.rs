@@ -646,6 +646,39 @@ mod tests {
         ag_t.join().unwrap();
     }
 
+    /// The watchers' own reads must not look like a change: a reader opening accounts.db makes an empty WAL and closing
+    /// it removes it. Before, the watcher stamped that and refreshed again, reopening in a loop (3 to 13 opens at idle).
+    #[test]
+    fn reading_accounts_db_does_not_change_its_stamp() {
+        let dir = crate::testing::TestDir::new("usage-watch-own-read").into_inner();
+        let (data, home) = (dir.join("data"), dir.join("home"));
+        std::fs::create_dir_all(&data).unwrap();
+        seq_accounts::Accounts::open(data.clone(), home.clone()).unwrap();
+        let at_rest = accounts_stamp(&data);
+        let reader = seq_accounts::Accounts::open(data.clone(), home.clone()).unwrap();
+        reader.list().unwrap();
+        assert_eq!(accounts_stamp(&data), at_rest, "a reader holding accounts.db");
+        drop(reader);
+        assert_eq!(accounts_stamp(&data), at_rest, "after it closed");
+    }
+
+    /// Review of #292: a WAL reused at the same length within one mtime tick is a real change the (length, mtime) stamp
+    /// dropped. The stamp reads the content too.
+    #[test]
+    fn a_same_length_same_mtime_rewrite_changes_the_stamp() {
+        let dir = crate::testing::TestDir::new("usage-watch-same-len").into_inner();
+        let wal = dir.join("accounts.db-wal");
+        let tick = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let write = |body: &[u8]| {
+            std::fs::write(&wal, body).unwrap();
+            std::fs::File::options().write(true).open(&wal).unwrap().set_modified(tick).unwrap();
+        };
+        write(b"frame-one");
+        let before = accounts_stamp(&dir);
+        write(b"frame-two");
+        assert_ne!(accounts_stamp(&dir), before, "new content at the same length and mtime");
+    }
+
     /// Advances `clock` a minute at a time (at most an hour) until `rx` hears something; whether it did.
     fn heard_within_an_hour(clock: &FakeClock, rx: &mpsc::Receiver<()>) -> bool {
         (0..60).any(|_| {
