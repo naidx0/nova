@@ -6982,6 +6982,63 @@ mod tests {
         assert!((after - y).abs() <= 1.0, "the reply stays put on screen: {y} to {after}");
     }
 
+    /// Review of #290: on the setup thread a turn's end reads the thread again (the next step's card comes with it). The
+    /// list hears that once, from the first row that changed: a reader up the thread keeps their row, its measured
+    /// height and its place on screen, where a reset forgot every height and sent them to the tail.
+    #[gpui::test]
+    fn a_setup_turn_end_read_again_keeps_a_reader_up_the_thread(cx: &mut TestAppContext) {
+        let (view, cx) = thread_of(120, false, cx);
+        frame(cx);
+        frame(cx);
+        cx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                let thinking = Item::Thinking { mark: Mark::Lead, state: MarkState::Thinking, label: "Thinking".into(), subs: vec![] };
+                let task = cx.spawn(async move |_, _| ());
+                assert!(v.turn_move(TurnGo::Start { task, thinking }, cx).is_ok());
+                v.push(Item::message(Who::Pilot(Mark::Lead), "11:44", spans("Claude Code is set up.")), cx);
+            })
+        });
+        frame(cx);
+        cx.update(|_, cx| view.update(cx, |v, _| v.list.scroll_by(px(-2000.))));
+        frame(cx);
+        let at = cx.update(|_, cx| view.read(cx).list.logical_scroll_top());
+        let read = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let v = view.read(cx);
+                let top = v.list.logical_scroll_top();
+                (v.follows_tail(), top.item_ix, f32::from(top.offset_in_item), v.list.bounds_for_item(at.item_ix).map(|b| f32::from(b.top())))
+            })
+        };
+        let (follows, _, _, y) = read(cx);
+        assert!(!follows && at.item_ix + 20 < 120, "the reader is up the thread: row {}", at.item_ix);
+        let y = y.expect("the reader's row is measured");
+        // What `end_turn` does on the setup thread, with the store's read standing in: the turn ends, then the thread
+        // is read again with the next step's card under the reply. The heights are read in the same update, before the
+        // window draws again.
+        let kept = cx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                let rows = v.end_rows();
+                assert!(v.turn_move(TurnGo::End(TurnRest::Done), cx).is_ok());
+                super::super::real::merge_tails(&mut v.model.items);
+                let mut fresh = v.model.items.clone();
+                fresh.push(Item::message(Who::Pilot(Mark::Lead), "11:45", spans("Next, pick a folder to work in.")));
+                v.relist(rows, Some(fresh));
+                v.list.bounds_for_item(at.item_ix)
+            })
+        });
+        let (_, top, offset, _) = read(cx);
+        assert_eq!((top, offset), (at.item_ix, f32::from(at.offset_in_item)), "the reader's row is still the top one");
+        assert!(kept.is_some(), "the rows above the turn keep their measured heights (no reset)");
+        frame(cx);
+        let (follows, top, _, after) = read(cx);
+        assert!(!follows, "a reader up the thread is not sent to the tail");
+        assert_eq!(top, at.item_ix);
+        let after = after.expect("the reader's row is drawn");
+        assert!((after - y).abs() <= 1.0, "the reader's row stays put: {y} to {after}");
+        let (count, len) = cx.update(|_, cx| (view.read(cx).list.item_count(), view.read(cx).model.items.len()));
+        assert_eq!((count, len), (122, 122), "the list matches the rows read again, the card among them");
+    }
+
     /// Ticket 464: the pill does not have to be small — it is taller than a bar
     /// button, and it counts the messages that landed below (a system row is not one). Caught up,
     /// the count goes with it.

@@ -1516,6 +1516,12 @@ impl ThreadView {
         }
     }
 
+    /// What the list needs to hear a turn's end, read before it: the first row it can change ([`end_from`]) and where
+    /// the reader is ([`Self::end_place`]).
+    pub(super) fn end_rows(&self) -> (usize, Option<gpui::ListOffset>) {
+        (end_from(&self.model.items), self.end_place())
+    }
+
     /// Where the reader's top line is once the turn's end drops its thinking rows and folds a split reply's later rows
     /// into its first: the same line of the same row, its index moved up past the rows that go. None on the tail.
     fn end_place(&self) -> Option<gpui::ListOffset> {
@@ -1555,8 +1561,11 @@ impl ThreadView {
     /// The list hears a turn's end once: the rows from `from` on are replaced and the row before is measured again (its
     /// look can hang on the one after it). The rows above keep their measured heights, and the reader keeps `place`
     /// ([`Self::end_place`]), where a reset would forget every height and the replaced rows would take a reader in them
-    /// to the range's top. A reader on the tail stays on it.
-    fn relist(&mut self, from: usize, place: Option<gpui::ListOffset>) {
+    /// to the range's top. A reader on the tail stays on it. `fresh` is the thread read again (the setup thread).
+    pub(super) fn relist(&mut self, (from, place): (usize, Option<gpui::ListOffset>), fresh: Option<Vec<Item>>) {
+        if let Some(items) = fresh {
+            self.set_items(items);
+        }
         let (now, old) = (self.model.items.len(), self.list.item_count());
         let from = from.min(now).min(old);
         if from < old || now > old {
@@ -1573,14 +1582,14 @@ impl ThreadView {
 
     /// The turn ended: the thinking row goes, running steps stop, and the next queued message is sent.
     pub(crate) fn end_turn(&mut self, cx: &mut Context<Self>) {
-        let (place, from) = (self.end_place(), end_from(&self.model.items));
+        let at = self.end_rows();
         if self.turn_move(TurnGo::End(TurnRest::Done), cx).is_err() {
             return;
         }
         // The streamed reply's rows are one message again (copy, quote and reactions take all of it).
         super::real::merge_tails(&mut self.model.items);
         self.adopt_folder(cx);
-        let (Some(api), Some(id)) = (Self::api(cx), self.real_thread()) else { return self.relist(from, place) };
+        let (Some(api), Some(id)) = (Self::api(cx), self.real_thread()) else { return self.relist(at, None) };
         if let Some((_, prompt, made)) = self.name_after.take().filter(|n| n.0 == id) {
             self.name_thread(api.clone(), id, prompt, last_reply(&self.model.items), made, cx);
         }
@@ -1588,11 +1597,11 @@ impl ThreadView {
         super::real::attach_brain(&mut self.model.items, super::real::brain_of(&api, id));
         // The setup thread (T44): the picked agent's setup is brought, then the next step's card.
         let data = nova_data::data_dir(cx).unwrap_or_else(std::env::temp_dir);
-        if crate::pages::settings::setup::after_turn(&api, id, &crate::pages::settings::setup::home(cx), &data, crate::pages::settings::setup::folder(cx).as_deref()) {
+        let fresh = crate::pages::settings::setup::after_turn(&api, id, &crate::pages::settings::setup::home(cx), &data, crate::pages::settings::setup::folder(cx).as_deref()).then(|| {
             let (dm, base) = (self.model.kind.direct(), self.base_mark());
-            self.set_items(super::real::items_range(&api, id, dm, base, None, self.from, super::real::PAGE).map(|x| x.0).unwrap_or_default());
-        }
-        self.relist(from, place);
+            super::real::items_range(&api, id, dm, base, None, self.from, super::real::PAGE).map(|x| x.0).unwrap_or_default()
+        });
+        self.relist(at, fresh);
         self.reload_goal(cx);
         // The store settles the thread just after the last event: take the next queued message once it is idle.
         cx.spawn(async move |this, cx| {
