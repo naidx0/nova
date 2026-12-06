@@ -1194,6 +1194,7 @@ impl ThreadView {
             r.drawn = None;
         }
         self.rows.entering.clear();
+        self.end_fix = None;
         self.new_below = false;
         self.new_count = 0;
         self.scrolled_up = false;
@@ -1201,6 +1202,11 @@ impl ThreadView {
         self.run_held.clear();
         self.pages.clear();
         same
+    }
+
+    /// The rows from `from` on were replaced: none of them is still arriving.
+    pub(super) fn settle_arrivals(&mut self, from: usize) {
+        self.rows.entering.retain(|e| e.0 < from);
     }
 
     /// Item `ix` leaves the list outside [`Self::set_items`]. When the view's cursor keeps it, the cursor no longer

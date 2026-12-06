@@ -1593,6 +1593,8 @@ impl ThreadView {
         }
         let (now, old) = (self.model.items.len(), self.list.item_count());
         let from = from.min(now).min(old);
+        // A row still arriving from `from` on is not the row there now (the merged reply would fade in again).
+        self.settle_arrivals(from);
         if from < old || now > old {
             self.list.splice(from..old, now - from);
             if from > 0 {
@@ -1606,11 +1608,13 @@ impl ThreadView {
             Some(p) => self.list.scroll_to(p),
             None => self.list.scroll_to_end(),
         }
-        self.end_fix = fix;
+        // A second turn end before the draw leaves the reader where the first put them: its measure still stands.
+        let kept = self.end_fix.take().filter(|f| place == Some(f.at));
+        self.end_fix = fix.or(kept);
     }
 
     /// The draw after a turn's end that left a reader in a split reply's later row ([`EndFix`]): laid out ahead of the
-    /// list, it measures where their line sits in the merged reply and puts the list there before the list is drawn.
+    /// list and as wide (no height, in the list's column), it measures where their line sits in the merged reply and puts the list there before the list is drawn.
     /// Nothing moves when the list has moved since.
     pub(super) fn end_probe(&self, cx: &mut Context<Self>) -> Option<impl gpui::IntoElement> {
         use gpui::Styled;
@@ -1619,9 +1623,11 @@ impl ThreadView {
         let (at, upto, (row, row_ui)) = (fix.at, fix.upto.clone(), fix.row.clone());
         let (view, list) = (cx.entity(), self.list.clone());
         let probe = gpui::canvas(
-            move |_, window, cx| {
+            move |bounds, window, cx| {
                 view.update(cx, |v, _| v.end_fix = None);
-                let w = list.viewport_bounds().size.width;
+                // The probe is as wide as the list this draw, so a resize since the turn's end is measured at the new
+                // width.
+                let w = bounds.size.width;
                 if list.logical_scroll_top() != at || w <= gpui::px(0.) {
                     return;
                 }
@@ -1635,7 +1641,7 @@ impl ThreadView {
             },
             |_, _, _, _| {},
         );
-        Some(probe.absolute().w(gpui::px(0.)).h(gpui::px(0.)))
+        Some(probe.w_full().h(gpui::px(0.)))
     }
 
     /// The turn ended: the thinking row goes, running steps stop, and the next queued message is sent.
@@ -2233,9 +2239,15 @@ impl ThreadView {
                 }
                 if let (Some(api), Some(id)) = (Self::api(cx), self.real_thread()) {
                     if let Some(item) = super::real::receipt_item(&api, id) {
-                        // The receipt sums the whole log: the one under an older turn is replaced.
-                        self.model.items.retain(|i| !matches!(i, Item::Receipt(_)));
-                        self.list.reset(self.model.items.len());
+                        // The receipt sums the whole log: the one under an older turn goes. The list hears only that
+                        // row leave, so the reader keeps their place (and a turn end's pending measure, `end_probe`).
+                        while let Some(ix) = self.model.items.iter().rposition(|i| matches!(i, Item::Receipt(_))) {
+                            self.model.items.remove(ix);
+                            self.list.splice(ix..ix + 1, 0);
+                            if let Some(f) = self.end_fix.as_mut().filter(|f| f.at.item_ix > ix) {
+                                f.at.item_ix -= 1;
+                            }
+                        }
                         self.push(item, cx);
                     }
                 }
