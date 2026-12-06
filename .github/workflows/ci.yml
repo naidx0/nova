@@ -268,9 +268,6 @@ jobs:
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
     runs-on: macos-15
-    # Eight test processes on the runner's three cores: most tests wait on a child process or a socket, not the CPU.
-    env:
-      NEXTEST_TEST_THREADS: 8
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -303,9 +300,13 @@ jobs:
       # The root tests on macOS: the code under a macOS cfg, and the macOS branch of a cfg!, run nowhere else. A pull
       # request runs the crates its macOS-only changes are in and every crate above them (Linux ran the whole suite);
       # main runs every test. The MACOS_TESTS ones apart, with the real keyring.
+      # Eight test processes on the runner's three cores: most tests wait on a child process or a socket, not the CPU
+      # (about 520-670 s at three, 423 s at eight). The browser and keyring step below keeps one per core: it starts a
+      # real browser per test, and at eight it was slower (66 s against 48 s) and an attach timed out.
       - name: cargo test
         env:
           TESTS: ${{ needs.changes.outputs.desktop-tests || 'all()' }}
+          NEXTEST_TEST_THREADS: 8
         run: cargo nextest run --workspace --locked --profile ci --no-fail-fast -E "($TESTS) & not ($MACOS_TESTS)"
       - name: name the failed tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -402,7 +403,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.native == 'true'
     runs-on: macos-15
-    # As rust-macos: eight test processes on three cores.
+    # Eight test processes on three cores, as rust-macos's main test step (347 s at three, 317 s at eight).
     env:
       NEXTEST_TEST_THREADS: 8
     timeout-minutes: 35
