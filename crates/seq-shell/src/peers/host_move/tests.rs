@@ -534,8 +534,9 @@ fn restart(p: &Peers, net: &MemNetwork, now: i64) {
 }
 
 /// The laptop runs the team "acme" (Bo and Cy in it; Cy is not the laptop's friend) and hosts a team chat Bo is in.
-/// Home becomes the host: the chat moves there with the team, Bo follows and keeps talking, and the laptop, even after
-/// a restart, hands the move over to the team's people, so both take the team from home from then on.
+/// Home becomes the host: the chat moves there with the team's chain, Bo follows and keeps talking, and the laptop, even
+/// after a restart, hands the team's move over to home and the team's people, so all take the team from home from then
+/// on.
 #[test]
 fn a_team_chat_moves_with_the_team_and_the_teammates_follow() {
     let mut r = Rig::new();
@@ -564,6 +565,9 @@ fn a_team_chat_moves_with_the_team_and_the_teammates_follow() {
         .unwrap();
     r.until("home logs Bo's message", |r| {
         state(&r.home).is_some_and(|(_, h)| h > head)
+    });
+    r.until("home runs the team", |r| {
+        (r.home.with_quiet(|m| Ok(m.team_view())).unwrap()).is_some_and(|v| v["me"] == "owner")
     });
     // The team changes from home now, and its people take its chain from there.
     let rename = json!({ "op": "rename", "name": "Acme Inc" });
@@ -607,6 +611,63 @@ fn a_team_chat_move_the_chat_refuses_leaves_the_team_alone() {
         .laptop
         .with_quiet(|m| Ok(m.hosted(TEAM_CHAT).map(|s| s.state().clone())));
     assert_eq!(state.unwrap(), Some(HostState::Active));
+}
+
+/// Home took the team chat up but its answer never came, and the person removed home from their computers: the laptop
+/// takes the move back. The team never named home, so it stays where its chat runs: the laptop changes it, Bo takes
+/// the change from there, and Bo's chat goes on there.
+#[test]
+fn a_team_chat_move_taken_back_leaves_the_team_where_the_chat_runs() {
+    let mut r = Rig::new();
+    r.team();
+    let laptop = r.laptop.with_quiet(|m| Ok(m.key())).unwrap();
+    let home = r.home.with_quiet(|m| Ok(m.key())).unwrap();
+    r.host_on(&r.home.clone());
+    let home_peers = r.home.clone();
+    move_hosts(
+        &r.laptop,
+        &mut |_, method, args| match answer(&home_peers, method, &args).unwrap() {
+            Ok(v) if v["done"] == true => {
+                Err(Refusal::new("offline", "That computer did not answer."))
+            }
+            a => a,
+        },
+    );
+    let state = |p: &Peers| {
+        p.with_quiet(|m| Ok(m.hosted(TEAM_CHAT).map(|s| s.state().clone())))
+            .unwrap()
+    };
+    let place = |p: &Peers| {
+        p.with_quiet(|m| Ok(m.teams["acme"].team().person("alex").map(|p| p.key)))
+            .unwrap()
+    };
+    assert_eq!(state(&r.laptop), Some(HostState::Retired { host: home }));
+    assert_eq!(state(&r.home), Some(HostState::Active), "home took it up");
+    assert_eq!(place(&r.laptop), Some(laptop), "a held move moves no team");
+    let now = r.now;
+    (r.laptop)
+        .with(|m| m.unlink(&home.to_hex(), now).map(|_| ()))
+        .unwrap();
+    move_hosts(&r.laptop, &mut |_, method, _| {
+        panic!("{method} asked of a computer that is no longer the person's")
+    });
+    assert_eq!(state(&r.laptop), Some(HostState::Active));
+    assert_eq!(place(&r.laptop), Some(laptop));
+    let rename = json!({ "op": "rename", "name": "Acme Inc" });
+    let now = r.now;
+    r.laptop.with(|m| m.team_op(&rename, now)).unwrap();
+    r.until("Bo has the team as the laptop changed it", |r| {
+        r.bo.team_view().is_some_and(|v| v["name"] == "Acme Inc")
+    });
+    let head = |p: &Peers| {
+        p.with_quiet(|m| Ok(m.hosted(TEAM_CHAT).unwrap().head()))
+            .unwrap()
+    };
+    let before = head(&r.laptop);
+    r.bo.send(TEAM_CHAT, "after", &[], None, r.now).unwrap();
+    r.until("the laptop logs it", |r| head(&r.laptop) > before);
+    let bo = r.bo.joined_session(TEAM_CHAT).unwrap();
+    assert_eq!((bo.host(), bo.ended()), (laptop, None));
 }
 
 /// An agent turn running in the chat keeps it here until the turn ends, so its answer lands in the chat it runs in:

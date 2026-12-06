@@ -474,8 +474,10 @@ fn a_team_chat_moves_with_its_owners_place_in_the_team_and_teammates_follow() {
     let ana = w.connect(2, "ana", "ana", Policy::default());
     w.peers[ana].s.send_text("before", &[], w.now).unwrap();
     w.settle();
-    // Alex's place in the team goes to his new computer first: his old one, the team host, appends the move it signed.
+    // The chat goes to Alex's new computer, then his place in the team: his old one, the team host until then, appends
+    // the move it signed.
     let new = Identity::from_seed(&[9; 32]);
+    w.move_host(9);
     let req = TeamLog::request(&alex, "acme", TeamOp::MoveHost { key: new.key() }, w.now);
     let (_, changes) = team.append(&alex, &req, w.now).unwrap();
     assert_eq!(
@@ -485,8 +487,7 @@ fn a_team_chat_moves_with_its_owners_place_in_the_team_and_teammates_follow() {
             key: new.key()
         }]
     );
-    // Then the chat, and the new computer holds the team as it stands now.
-    w.move_host(9);
+    // The new computer holds the team as it stands now.
     w.host.set_team(team.team().clone()).unwrap();
     w.peers[ana].s.take_events();
     w.settle();

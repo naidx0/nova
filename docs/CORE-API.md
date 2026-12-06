@@ -4544,20 +4544,26 @@ owner's `earlier` keys with the move's log entry, so a history page from the new
 before it and the new host counts the files they shared as its own, while an entry that key signed for a place at or
 after the move is refused as any stranger's. Members fetch the owner's files from the new host as before; only the
 owner's files ship, since a file a member added is served only until its host restarts (an announcement alone is no
-proof after one). A team chat moves when this computer runs its team (the person owns it): at the retirement it first
-appends the team op `move_host` naming the new host, so the person's place in the team and the team host move there,
-then the chat's `move_host` (a team chat's owner key is the one the team names). The new host takes the chain from the
-save, before the chat: kept when it verifies whole, names the new host for the chat's owner, and is the chain it holds
-or ahead of it. A team chat whose team names its owner on another of the person's computers already goes there,
-whatever the host is now. Teammates take a chain only from a key they know, so the old computer hands the move over:
-while the team's owner is another of the person's computers and the old one is out of the team without having been
-removed (`Social::hands_over`), it keeps the team's people as teammates and sends them the chain it holds, and they take
-it from the team host they hold (then the new host's). From then on team changes are made on the new host; the old
-computer is out of that team. Not covered: a computer that kept a copy of a move taken back is never given the chat
+proof after one). A team chat moves when this computer runs its team (the person owns it). The retirement first checks
+that the team would take the team op `move_host` naming the new host (a refusal changes nothing), and the save carries
+the team's chain as it stands. The new host takes the chain before the chat: kept when it verifies whole, names the
+chat's owner at the new host or at another of the person's computers, and is the chain it holds or ahead of it. Once
+the move is told, the old computer, the team host until then, appends the team op, so the person's place in the team
+and the team host move to the new host (a team chat's owner key is the one the team names); one that fails is appended
+at the next pass. A move taken back was never told, so it never moved the team: the team names the computer its chat
+runs on. A team chat whose team names its owner on another of the person's computers already goes there, whatever the
+host is now. Teammates take a chain only from a key they know, so the old computer hands the move over: while the
+team's owner is another of the person's computers and the old one is out of the team without having been removed
+(`Social::hands_over`), it keeps the team's people as teammates and sends them the chain it holds, the new host among
+them, and they take it from the team host they hold (the old computer) and from then on from the new one. Until the new
+host has that chain, the chat runs there with the team as the save had it. From then on team changes are made on the
+new host; the old computer is out of that team. Not covered: a computer that kept a copy of a move taken back is never given the chat
 again while it holds it (the move to it is refused each pass); a move an earlier build retired, which it told at once,
 whose new host is removed before it took the chat still leaves the chat on neither; a team chat whose team another
 person runs stays where it is (only that person's machine appends to the team, and it does not hear from this one), and
-so does a shared workspace's chat (its host keeps the workspace's invites as well as the chain).
+so does a shared workspace's chat (its host keeps the workspace's invites as well as the chain); a team chat's move told
+but stopped before its team op, whose new host is then removed or whose team op the team refuses by then, leaves the
+team host on the old computer while the chat runs on the new one (a refused op is tried again each pass).
 
 **A thread on another computer.** Each of the person's threads runs in a thread of its own on the computer it runs on,
 in the folder it was started in there. A device ask (`SocialFrame::DeviceAsk`, own linked computers only) carries an
