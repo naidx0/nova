@@ -15,7 +15,7 @@ use process_wrap::tokio::ChildWrapper;
 use sequence_core::sync::Mutex;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -693,8 +693,11 @@ impl CodexSession {
         let turn: Arc<Mutex<Turns>> = Arc::default();
         // The files a patch touches, by item id, from its `item/started`: the approval question names them.
         let patches: Arc<Mutex<Patches>> = Arc::default();
+        // Set once the reader forwards a live `account/rateLimits/updated`: the startup read it may still be waiting
+        // on asked earlier, so its answer is older and must not overwrite the notification.
+        let limits_updated = Arc::new(AtomicBool::new(false));
         {
-            let (tx, pending, approvals, turn, patches, stdin, tail) = (
+            let (tx, pending, approvals, turn, patches, stdin, tail, limits_updated) = (
                 tx.clone(),
                 pending.clone(),
                 approvals.clone(),
@@ -702,6 +705,7 @@ impl CodexSession {
                 patches.clone(),
                 stdin.clone(),
                 tail.clone(),
+                limits_updated.clone(),
             );
             let sink = spec.limit_sink.clone();
             let harness_injected = spec.mcp_servers.iter().any(|m| m.name == HARNESS_SERVER);
@@ -886,6 +890,7 @@ impl CodexSession {
                         }
                         _ => {
                             if method == Some("account/rateLimits/updated") {
+                                limits_updated.store(true, Ordering::Relaxed);
                                 forward_limits(&sink, &v["params"]);
                                 continue;
                             }
@@ -1045,8 +1050,10 @@ impl CodexSession {
             // Best effort, and never in the first turn's way: a signed-out or older server may refuse or not answer.
             if let Ok(r) = s.send("account/rateLimits/read", json!({})).await {
                 tokio::spawn(async move {
-                    if let Ok(Ok(v)) = r.await {
-                        forward_limits(&Some(sink), &v);
+                    if let Ok(Ok(Ok(v))) = tokio::time::timeout(Duration::from_secs(30), r).await {
+                        if !limits_updated.load(Ordering::Relaxed) {
+                            forward_limits(&Some(sink), &v);
+                        }
                     }
                 });
             }
