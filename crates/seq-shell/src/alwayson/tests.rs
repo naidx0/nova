@@ -563,3 +563,17 @@ fn a_test_or_debug_profile_keeps_its_login_entry_in_the_profile() {
     assert!(none.set_at_login(Some(exe)).is_err());
     assert_eq!(none.at_login(), Ok(None));
 }
+
+/// Any crate's test binary (cargo puts it in `deps`) is a test run, so the app's tests in other crates never write
+/// this computer's login either; the app itself never runs from `deps`.
+#[test]
+fn a_test_binary_of_any_crate_is_a_test_run() {
+    let deps = Path::new("/src/nova/native/target/debug/deps/settings_rows_kept-3f2a.exe");
+    assert!(test_binary(deps));
+    assert!(!test_binary(Path::new(
+        "/Applications/Sequence.app/Contents/MacOS/sequence"
+    )));
+    assert!(!test_binary(Path::new(
+        "C:/Program Files/Sequence/sequence.exe"
+    )));
+}

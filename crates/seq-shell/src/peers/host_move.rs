@@ -35,7 +35,7 @@ pub const TAKE: &str = "host_move_take";
 /// Bytes of the save per part: escaped again inside the channel's frame, it stays far under its 512 KiB.
 const PART: usize = if cfg!(test) { 4 * 1024 } else { 128 * 1024 };
 /// Most parts one save may have (a chat's save is a few MiB at most).
-const MAX_PARTS: usize = 1024;
+const MAX_PARTS: usize = if cfg!(test) { 8 } else { 1024 };
 /// How often the pump looks for a move due, and how long a move that failed waits to be tried again.
 const EVERY_MS: i64 = 10_000;
 /// Where the moves this computer finished are kept: chat and the log entry of its move.
@@ -278,8 +278,14 @@ fn move_one(peers: &Peers, chat: &str, to: KeyId, ask: &mut Ask<'_>) -> R<()> {
             .is_some_and(|s| *s.state() == HostState::Active))
     })?;
     if active {
+        // Everything that can refuse the move is asked before the retire, the point of no return: a chat retired here
+        // and never taken up there would run nowhere.
+        peers.with_quiet(|m| m.host_move_parts(chat))?;
         ask(to, PREPARE, json!({ "chat": chat })).map_err(|r| r.message)?;
-        peers.with(|m| m.host_move_retire(chat, to, now_ms()))?;
+        peers.with(|m| match m.device_host() == Some(to) {
+            true => m.host_move_retire(chat, to, now_ms()),
+            false => Err("the host changed while it was asked".into()),
+        })?;
     }
     let parts = peers.with_quiet(|m| m.host_move_parts(chat))?;
     let n = parts.len();

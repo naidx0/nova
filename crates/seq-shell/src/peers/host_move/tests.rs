@@ -276,6 +276,33 @@ fn a_move_stopped_after_the_laptop_retired_goes_on_and_never_runs_two_hosts() {
     });
 }
 
+/// A chat whose save is too large to ship is refused before the laptop retires it: it keeps running there, and home
+/// was never asked to take it.
+#[test]
+fn a_chat_too_large_to_move_keeps_running_where_it_is() {
+    let mut r = Rig::new();
+    let big = "x".repeat(PART);
+    for i in 0..MAX_PARTS + 2 {
+        r.bo.send(CHAT, &format!("{i} {big}"), &[], None, r.now)
+            .unwrap();
+        r.run(2);
+    }
+    let parts = |r: &Rig| r.laptop.with_quiet(|m| m.host_move_parts(CHAT));
+    r.until("the laptop logs it all", |r| parts(r).is_err());
+    r.host_on(&r.home.clone());
+    let mut asked = vec![];
+    move_hosts(&r.laptop, &mut |_, method, _| {
+        asked.push(method.to_string());
+        Ok(json!({ "ok": true }))
+    });
+    assert_eq!(
+        Rig::state(&r.laptop),
+        Some(HostState::Active),
+        "the chat still runs on the laptop"
+    );
+    assert!(asked.is_empty(), "home was not asked: {asked:?}");
+}
+
 #[test]
 fn a_link_chat_between_the_persons_computers_does_not_move() {
     let r = Rig::new();

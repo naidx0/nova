@@ -146,9 +146,18 @@ pub fn system() -> Box<dyn Os> {
     let profile = std::env::var_os("SEQUENCE_DEBUG_PROFILE").filter(|v| !v.is_empty());
     match profile {
         Some(p) => Box::new(Throwaway(Some(PathBuf::from(p).join(LOGIN_FILE)))),
-        None if cfg!(test) => Box::new(Throwaway(None)),
+        None if cfg!(test) || std::env::current_exe().is_ok_and(|exe| test_binary(&exe)) => {
+            Box::new(Throwaway(None))
+        }
         None => Box::new(Platform),
     }
+}
+
+/// A test binary of any crate: cargo builds it into a `deps` folder, where the app never runs from.
+fn test_binary(exe: &Path) -> bool {
+    exe.parent()
+        .and_then(Path::file_name)
+        .is_some_and(|d| d == "deps")
 }
 
 /// The file a debug profile keeps its Start at login entry in.
