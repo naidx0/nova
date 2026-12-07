@@ -3013,6 +3013,7 @@ impl Store {
                 crate::turnqueue::access_key(*g),
                 crate::turnqueue::next_mode_key(*g),
                 crate::turnqueue::effort_key(*g),
+                crate::turnqueue::next_origin_key(*g),
                 crate::team::child_cap_key(*g),
                 crate::team::profile_cap_key(*g),
                 crate::agent_commands::thread_commands_key(*g),
@@ -3026,10 +3027,12 @@ impl Store {
                 .query_map([g], |r| r.get(0))?
                 .collect::<Result<_>>()?;
             for q in queued {
-                tx.execute(
-                    "DELETE FROM app_kv WHERE key=?1",
-                    [crate::turnqueue::queue_mode_key(q)],
-                )?;
+                for key in [
+                    crate::turnqueue::queue_mode_key(q),
+                    crate::turnqueue::queue_origin_key(q),
+                ] {
+                    tx.execute("DELETE FROM app_kv WHERE key=?1", [key])?;
+                }
             }
             // The seats' records set aside on the thread, and a Pilot's DM or routine home that was this thread.
             tx.execute(
@@ -7833,6 +7836,7 @@ mod tests {
                 crate::groupchat::summary_key(t),
                 crate::turnqueue::access_key(t),
                 crate::turnqueue::next_mode_key(t),
+                crate::turnqueue::next_origin_key(t),
                 crate::turnqueue::effort_key(t),
                 crate::team::child_cap_key(t),
                 crate::team::profile_cap_key(t),
@@ -7891,7 +7895,7 @@ mod tests {
         let gone = s.create_thread("gone", "claude", None).unwrap();
         let kept = s.create_thread("kept", "claude", None).unwrap();
         let theirs = s
-            .queue_add_in(kept, "wake", None, Some(Mode::Skip))
+            .queue_add_in(kept, "wake", None, Some(Mode::Skip), None)
             .unwrap();
         assert_eq!(
             theirs.id, gone,
@@ -7900,7 +7904,11 @@ mod tests {
         let side = s.create_thread("side", "claude", Some(gone)).unwrap();
         let own: Vec<i64> = [(gone, "a"), (gone, "b"), (side, "c")]
             .into_iter()
-            .map(|(t, text)| s.queue_add_in(t, text, None, Some(Mode::Ask)).unwrap().id)
+            .map(|(t, text)| {
+                s.queue_add_in(t, text, None, Some(Mode::Ask), None)
+                    .unwrap()
+                    .id
+            })
             .collect();
         s.discard_thread(gone).unwrap();
         for id in &own {
@@ -7926,6 +7934,56 @@ mod tests {
             s.take_next_mode(kept),
             None,
             "the new queue item has no mode nobody chose"
+        );
+    }
+
+    /// A queued turn sent for a run keeps that run's origin to the turn its queue head starts, once; a person's message
+    /// that is given a removed row's id keeps none of it.
+    #[test]
+    fn a_queued_turns_origin_goes_to_the_turn_it_starts_and_never_to_a_reused_id() {
+        use crate::approval::{Mode, Origin};
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "claude", None).unwrap();
+        let friend = Origin {
+            friend: true,
+            root: Some("/tmp/friend".into()),
+            ..Origin::default()
+        };
+        let wake = s
+            .queue_add_in(
+                t,
+                "wake",
+                Some("Sub-threads"),
+                Some(Mode::Skip),
+                Some(&friend),
+            )
+            .unwrap();
+        assert_eq!(
+            s.take_next_origin(t),
+            None,
+            "nothing is taken before its turn"
+        );
+        assert_eq!(s.queue_take_next(t).unwrap().unwrap().id, wake.id);
+        assert_eq!(s.take_next_origin(t), Some(friend.clone()));
+        assert_eq!(s.take_next_origin(t), None, "taken once");
+        let gone = s
+            .queue_add_in(t, "wake", Some("Sub-threads"), None, Some(&friend))
+            .unwrap();
+        assert!(s.queue_remove(gone.id).unwrap());
+        let mine = s.queue_add_as(t, "mine", None).unwrap();
+        assert_eq!(mine.id, gone.id, "the removed row's id is given out again");
+        s.queue_take_next(t).unwrap().unwrap();
+        assert_eq!(
+            s.take_next_origin(t),
+            None,
+            "the person's message is nobody else's"
+        );
+        s.set_kv(&crate::turnqueue::next_origin_key(t), "not an origin")
+            .unwrap();
+        assert_eq!(
+            s.take_next_origin(t),
+            Some(Origin::unknown()),
+            "an origin that does not read back is held to the floor"
         );
     }
 

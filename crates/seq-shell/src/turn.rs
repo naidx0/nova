@@ -738,6 +738,10 @@ pub async fn start_turn_with_run_id(
     start_turn_inner(app, t, emit, on_end, Some(run_id), None).await
 }
 
+/// Why a friend's lead's wake turn whose folder is not known does not run.
+pub const FRIEND_FOLDER_UNKNOWN: &str =
+    "A friend's thread could not go on: its folder is not known.";
+
 /// Why a friend's prompt in a thread pinned to one of the person's linked computers does not run.
 pub const FRIEND_STAYS_HERE: &str =
     "This thread runs on another of its owner's computers, which takes no friend's messages.";
@@ -765,6 +769,31 @@ pub async fn start_turn_inner(
         teammate,
         class,
     } = t;
+    // A turn the app starts on a run's behalf (a lead's wake, started at once, sent held or from a closed chat's queue)
+    // keeps that run ([`sequence_core::approval::Origin`]): a friend's is a friend's run in the friend's folder, never the
+    // owner's held seat. A wake that lost its origin is held to the floor. The person's own typed turn never takes it.
+    let origin = (who.is_some() || unattended)
+        .then(|| {
+            let s = app.store.lock().unwrap_or_else(|e| e.into_inner());
+            s.take_next_origin(thread_id).or_else(|| {
+                (who == Some(live::LEAD_WAKE_WHO)).then(sequence_core::approval::Origin::unknown)
+            })
+        })
+        .flatten();
+    let (peer, device, unattended, project) = match &origin {
+        Some(o) if o.friend => {
+            let Some(root) = &o.root else {
+                return Err(FRIEND_FOLDER_UNKNOWN.into());
+            };
+            (
+                true,
+                false,
+                false,
+                Some(root.to_string_lossy().into_owned()),
+            )
+        }
+        _ => (peer, device, unattended, project),
+    };
     // Any turn but a team-checks fix turn starts the run of fix turns again (check_fix.rs).
     if who != Some(crate::check_fix::WHO) {
         let s = app.store.lock().unwrap();
@@ -982,6 +1011,9 @@ pub async fn start_turn_inner(
         }
     } else {
         app.hub.set_run_mode(&run_id, mode);
+    }
+    if let Some(o) = &origin {
+        app.hub.keep_origin(&run_id, o);
     }
     live::apply_guardrails(&app.hub, &app.store.lock().unwrap(), &run_id);
     // A teammate's direct turn is held to its setup too.
@@ -1623,8 +1655,12 @@ pub async fn start_turn_inner(
                     let _ = lv2.store.lock().unwrap().set_status(thread_id, "failed");
                 }
                 // A turn the usage limit ended (failover and the in-turn pause had their say first)
-                // runs again by itself at the reset the limit named (114; `resume_at` is epoch ms).
-                if let seq_providers::failover::Outcome::Limit(message) = &final_outcome {
+                // runs again by itself at the reset the limit named (114; `resume_at` is epoch ms). A friend's does
+                // not: the resume is the owner's own held turn, so the friend sends it again.
+                let friend = peer && !device;
+                if let (seq_providers::failover::Outcome::Limit(message), false) =
+                    (&final_outcome, friend)
+                {
                     if let Some(at) = sequence_core::failover::reset_at(message)
                         .map(|s| s * 1_000)
                         .filter(|ms| *ms > routines::now_ms())

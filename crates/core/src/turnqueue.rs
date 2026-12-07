@@ -119,24 +119,53 @@ impl Store {
             params![thread_id, text, last + 1, now(), who],
         )?;
         let id = self.conn.last_insert_rowid();
+        // A removed row's id is given out again: what it was queued for is not this one's.
+        self.delete_kv(&queue_origin_key(id))?;
         self.changed(Change::Queue { thread_id });
         self.queue_item(id)
     }
 
     /// [`Self::queue_add_as`] for a turn that runs in `mode` whoever sends it (a lead's wake turn,
     /// queued behind the person's turn, keeps the mode the lead delegated in, not the mode the queue is sent with).
+    /// With `origin`, the turn also keeps the run it is sent for ([`crate::approval::Origin`]), as
+    /// [`Self::set_next_origin`] keeps it for a turn that starts at once.
     pub fn queue_add_in(
         &self,
         thread_id: i64,
         text: &str,
         who: Option<&str>,
         mode: Option<crate::approval::Mode>,
+        origin: Option<&crate::approval::Origin>,
     ) -> Result<QueueItem, ApiError> {
         let item = self.queue_add_as(thread_id, text, who)?;
         if let Some(m) = mode.and_then(|m| serde_json::to_string(&m).ok()) {
             self.set_kv(&queue_mode_key(item.id), &m)?;
         }
+        if let Some(o) = origin.and_then(|o| serde_json::to_string(o).ok()) {
+            self.set_kv(&queue_origin_key(item.id), &o)?;
+        }
         Ok(item)
+    }
+
+    /// The next turn the app starts on `thread_id` keeps the run `origin` describes ([`Self::take_next_origin`]).
+    pub fn set_next_origin(
+        &self,
+        thread_id: i64,
+        origin: &crate::approval::Origin,
+    ) -> Result<(), ApiError> {
+        if let Ok(o) = serde_json::to_string(origin) {
+            self.set_kv(&next_origin_key(thread_id), &o)?;
+        }
+        Ok(())
+    }
+
+    /// The run the app's next turn on `thread_id` is started for ([`Self::queue_add_in`], [`Self::set_next_origin`]),
+    /// once. One that does not read back is [`crate::approval::Origin::unknown`]: never wider than it was.
+    pub fn take_next_origin(&self, thread_id: i64) -> Option<crate::approval::Origin> {
+        let k = next_origin_key(thread_id);
+        let v = self.kv(&k).ok().flatten()?;
+        let _ = self.delete_kv(&k);
+        Some(serde_json::from_str(&v).unwrap_or_else(|_| crate::approval::Origin::unknown()))
     }
 
     /// The next turn of `thread_id` runs in `mode`, whatever it is started with ([`Self::take_next_mode`]).
@@ -259,6 +288,11 @@ impl Store {
             self.set_kv(&next_mode_key(thread_id), &m)?;
             self.delete_kv(&k)?;
         }
+        let k = queue_origin_key(head.id);
+        if let Some(o) = self.kv(&k)? {
+            self.set_kv(&next_origin_key(thread_id), &o)?;
+            self.delete_kv(&k)?;
+        }
         self.changed(Change::Queue { thread_id });
         Ok(Some(head))
     }
@@ -266,6 +300,14 @@ impl Store {
 
 pub(crate) fn queue_mode_key(id: i64) -> String {
     format!("queue.mode.{id}")
+}
+
+pub(crate) fn queue_origin_key(id: i64) -> String {
+    format!("queue.origin.{id}")
+}
+
+pub(crate) fn next_origin_key(thread_id: i64) -> String {
+    format!("turn.origin_next.{thread_id}")
 }
 
 pub(crate) fn access_key(thread_id: i64) -> String {

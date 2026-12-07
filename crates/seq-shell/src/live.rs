@@ -2952,8 +2952,9 @@ impl Live {
             let pilot = mate.is_some() || s.thread_teammate(thread_id).is_some();
             if sequence_core::groupchat::routes_code(&s, thread_id, pilot) {
                 self.hub.set_run_codes_elsewhere(run_id);
-                spec.codes_elsewhere = true;
             }
+            // A turn started for a run outside a coding thread (its wake) keeps to it too.
+            spec.codes_elsewhere |= self.hub.run_codes_elsewhere(run_id);
         }
         // A Leave this plan turn reads until the person's yes, and so do the children it delegates to.
         if self
@@ -4394,11 +4395,13 @@ impl fo::Host for LiveHost {
         if open.is_empty() {
             return None;
         }
-        // The wake runs as this turn did: a Full access lead is never asked again there.
-        let (live, lead, mode) = (
+        // The wake runs as this turn did: a Full access lead is never asked again there, and a friend's lead stays a
+        // friend's, in its folder, as a lead that only read still only reads.
+        let (live, lead, mode, origin) = (
             self.live.clone(),
             self.thread_id,
             self.live.hub.run_mode(&self.run_id),
+            self.live.hub.origin(&self.run_id),
         );
         crate::rt::spawn(async move {
             let ids: Vec<String> = open.iter().map(|(id, _)| id.clone()).collect();
@@ -4411,7 +4414,7 @@ impl fo::Host for LiveHost {
             }
             let text = sequence_core::runs::continuation(&done);
             if !text.is_empty() {
-                live.send_turn_as(lead, text, LEAD_WAKE_WHO.into(), Some(mode));
+                live.send_turn_as(lead, text, LEAD_WAKE_WHO.into(), Some(mode), Some(origin));
             }
         });
         None

@@ -534,7 +534,11 @@ impl Api {
     /// questions wait up to the hold and computer use is refused. An open chat calls it for such a queue head. `queued`
     /// or `started`; `None` with no live app.
     pub fn send_held(&self, thread_id: i64, text: String, who: String) -> Option<&'static str> {
-        Some(self.live.get()?.send_turn_as(thread_id, text, who, None))
+        Some(
+            self.live
+                .get()?
+                .send_turn_as(thread_id, text, who, None, None),
+        )
     }
 
     /// The turn ended (`last_reply` is its answer): what to send now. The queue's head first; else, after an Auto send,

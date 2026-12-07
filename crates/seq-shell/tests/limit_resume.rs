@@ -324,3 +324,65 @@ async fn a_queued_app_turn_is_refused_computer_use_and_the_persons_own_is_not() 
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A friend's prompt (a peer's run, every call of which asks the owner) that a usage limit ends is not resumed by itself:
+/// the resume starts as the owner's own unattended turn, which would run the friend's ask on full auto.
+#[tokio::test]
+async fn a_friends_limited_turn_is_never_resumed_as_the_owners() {
+    let dir = std::env::temp_dir().join(format!("seq-limit-friend-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let project = dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let claude = fake_with_env(&dir, &[("FAKE_LIMIT", "1".into())]);
+    let (_live, api) = boot(&dir, claude);
+    let t = project_thread(&api, &project);
+    let turn = seq_shell::Turn {
+        thread_id: t,
+        prompt: "say hi".into(),
+        agent: "claude".into(),
+        mode: Mode::Skip,
+        model: None,
+        effort: None,
+        project: Some(project.to_string_lossy().into_owned()),
+        unattended: false,
+        role: None,
+        peer: true,
+        device: false,
+        teammate: None,
+        class: seq_usage::RunClass::ChatTurn,
+    };
+    seq_shell::start_turn(&api, turn, quiet(), None)
+        .await
+        .unwrap();
+    wait_idle(&api, t).await;
+    // The settle writes the outcome after it would have written `resume_at`.
+    for _ in 0..600 {
+        if !api
+            .store
+            .lock()
+            .unwrap()
+            .turn_outcomes(t)
+            .unwrap()
+            .is_empty()
+        {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(
+        !api.store
+            .lock()
+            .unwrap()
+            .turn_outcomes(t)
+            .unwrap()
+            .is_empty(),
+        "the friend's turn settled"
+    );
+    assert_eq!(
+        api.turn_next_get(t).unwrap().resume_at,
+        None,
+        "a friend's limited turn was set to resume as the owner's"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
