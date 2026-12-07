@@ -3,8 +3,8 @@ amends ".config/hk/Config.pkl"
 
 // Git hooks. A hook, not a line in AGENTS.md: agents skip steps.
 // pre-commit checks the staged Rust files' format. pre-push takes about a second: it keeps only what GitHub cannot take
-// back once the commits are public (their authorship, a key or a real name in them). Builds, lints and tests run on
-// GitHub, where the `checks` job of ci.yml blocks the merge; `node scripts/verify.mjs push` still runs them by hand.
+// back once the commits are public (their authorship, a key or a real name in them), plus an advisory read for the lint
+// traps CI would fail (no cargo, never blocks). Builds, lints and tests run on GitHub, where the `checks` job of ci.yml blocks the merge; `node scripts/verify.mjs push` still runs them by hand.
 
 local rustfmt = new Step {
   glob = List("**/*.rs")
@@ -32,6 +32,17 @@ local public = new Step {
   shell = "sh -o errexit -c"
 }
 
+// Advisory: the Rust lines the pushed commits add that clippy or -D warnings fail in CI and a read can see (8
+// parameters, `&[x.clone()]`, a closure that only forwards, a lock guard across .await, a deprecated gpui name, a
+// #[cfg(test)] above a source scan's cut; scripts/lint-traps.mjs). No cargo. It prints and exits 0, so the push goes on
+// (`|| true` keeps that when node is missing or the scanner throws):
+// a heuristic that blocked on a false positive would cost more than the CI round trip it saves. `--strict` exits 1.
+local traps = new Step {
+  check = "node scripts/lint-traps.mjs --push || true"
+  shell = "sh -o errexit -c"
+  output_summary = "combined"
+}
+
 hooks {
   ["pre-commit"] {
     // Check only, never stash: hk's stash is `git stash` (the stack every worktree shares) and a fix without it would
@@ -44,6 +55,7 @@ hooks {
     steps {
       ["authorship"] = authorship
       ["public"] = public
+      ["traps"] = traps
     }
   }
 }
