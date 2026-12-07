@@ -12803,6 +12803,39 @@ mod tests {
         assert!(p.home.remote_access(&laptop).2.is_empty());
     }
 
+    /// A queued device-mode retry that `retry_device_modes` can never place (here a message id the frame refuses)
+    /// stays past due after every pass: its deadline must not be named, or the pump wakes for nothing until the ask
+    /// ends (review round 2 SHOULD-1). The deadline mirrors the placement's own guards.
+    #[test]
+    fn device_next_deadline_skips_a_mode_retry_that_cannot_be_placed() {
+        let net = MemNetwork::new();
+        let mut p = asked(&net, None);
+        let now = p.now;
+        let held_end = p.laptop.dev.held[0].at + seq_peer::codes::DEVICE_TTL_MS;
+        let chat = p.chat();
+        p.laptop.dev.device_asks.push(DeviceAskRecord {
+            id: "not a frame id".into(),
+            run: "r1".into(),
+            recipient_key: p.home.key().to_hex(),
+            recipient_name: "Home PC".into(),
+            project: None,
+            chat_id: chat,
+            sequence: 1,
+            thread_id: None,
+            task_id: None,
+            created_at: now - 10_000,
+            status: DeviceAskStatus::Queued,
+            note: None,
+            mode: Mode::Ask,
+            last_mode_at: now - 10_000,
+            model: None,
+            effort: None,
+            place: Default::default(),
+        });
+        p.laptop.retry_device_modes(now);
+        assert_eq!(p.laptop.device_next_deadline(now), Some(held_end));
+    }
+
     /// The pump's device deadline covers what only a later pass ends: a held pairing confirm, an asked
     /// pairing's wait, a parted computer's grace, a queued device-mode retry and a terminal receipt still
     /// owed. Before `device_next_deadline` none of these woke the pump (review MUST5).
