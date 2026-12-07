@@ -121,3 +121,12 @@ fn infer_list_follows_rows_unwrapped_by_a_wider_window(cx: &mut TestAppContext) 
     assert_eq!(first_row_gap(&state, cx), Some(0.), "the first frame at the new width");
 }
 
+
+/// Rows that wrap at the list's width: a short list is as tall as its rows drawn at that width, so the first row
+/// starts at its top. The height pass measured them unwrapped (max content), the list came out shorter than its rows,
+/// and the first row was cut under the top.
+#[gpui::test]
+fn infer_list_sizes_wrapped_rows_at_their_width(cx: &mut TestAppContext) {
+    let (state, _, cx) = infer_list(vec![0.; 3], true, 400., cx);
+    assert_eq!(first_row_gap(&state, cx), Some(0.), "three 200 px rows in an 800 px column");
+}

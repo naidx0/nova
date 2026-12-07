@@ -247,10 +247,13 @@ own. Locked by `native/app/tests/nested_pump.rs` (`window_display_change`).
 ### An Infer list lays its rows out once a frame
 
 **What changes.** `src/elements/list.rs`: in `ListSizingBehavior::Infer`, `request_layout` skips its `layout_items` pass
-when the rows measured last frame overflow the height the list had then, so the layout had clamped it (`infer_width`
-keeps the widest row of the last pass it ran). The list stays clamped either way, and `prepaint` lays the visible rows
-out as before. A list exactly as tall as its rows is not clamped and still measures (`>=` there broke a short thread's
-click in `chat::web_search_step_tests`).
+when the rows measured last frame, in the same window size and text size, overflow the height the list had then, so the
+layout had clamped it. Rows waiting to be measured again (`remeasure`, `remeasure_items`) count only by their measured
+part (`measured_height`), never by their old height kept as a hint. When the pass runs, it measures the rows at the
+width they were drawn at last frame, not unwrapped (max content), so a frame that skips it and one that runs it size the
+list alike; a new window size still measures at max content and asks for the next frame. A skipped frame whose rows
+come out shorter than the list (they changed with nothing invalidated, or the list's width changed) asks for the next
+frame too. `infer_width` keeps the widest row of the last pass. Locked by `native/kit/tests/infer_list.rs`.
 
 **Why.** Plan A1: the chat's list is Infer (a short thread reads from the top, a long one fills the body), so every
 frame built each visible row twice, once to size the list and once to paint it, and a streaming reply paid that per
