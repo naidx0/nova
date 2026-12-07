@@ -12865,7 +12865,11 @@ mod tests {
         p.laptop.dev.parted.push((p.home.key(), now + 7_000));
         assert_eq!(p.laptop.device_next_deadline(now), Some(now + 7_000));
 
-        // A queued device-mode retry to an online computer refires every DEVICE_MODE_RETRY_MS.
+        // A queued device-mode retry to an online computer refires every DEVICE_MODE_RETRY_MS. The ask goes to a
+        // linked computer, as every real one does (`device_ask_placed` refuses an unlinked one): until the laptop's
+        // own yes, home is not linked here, and a retry no pass can place names no deadline.
+        let home = p.home.key().to_hex();
+        p.laptop.confirm_pairing(&home, true, now).unwrap();
         let chat = p.chat();
         p.laptop.dev.device_asks.push(DeviceAskRecord {
             id: "m1".into(),
