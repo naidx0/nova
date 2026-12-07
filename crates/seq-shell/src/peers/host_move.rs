@@ -816,7 +816,7 @@ impl Machine {
             return Err("a team chat comes with its team's chain".into());
         }
         if let Some(current) = self.hosted(chat) {
-            if !current.takeover_continues(&from, &b.log) {
+            if !current.takeover_continues(&from, &b.saved.roster, &b.log) {
                 return Err("the incoming chat does not continue the copy here".into());
             }
         }

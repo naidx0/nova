@@ -3827,8 +3827,10 @@ impl HostSession {
 
     /// Whether an incoming move from `from` continues this copy: every overlapping entry is the same signed inner
     /// entry at the same number, with only `from`'s own move here allowed to differ at the current head. Current
-    /// entries the caller has trimmed do not block it. With no overlap, only a copy retired to `from` may move back.
-    pub fn takeover_continues(&self, from: &KeyId, log: &[SavedEntry]) -> bool {
+    /// entries the caller has trimmed do not block it. With no overlap, only a retired copy may move back, and only
+    /// from the computer it moved to or when the incoming owner (`roster`) took that key at this copy's own move: an
+    /// older fork that ran past the kept log never passed through it.
+    pub fn takeover_continues(&self, from: &KeyId, roster: &Roster, log: &[SavedEntry]) -> bool {
         let me = self.key();
         let chat = &self.roster.chat_id;
         let mut incoming = BTreeMap::new();
@@ -3842,7 +3844,16 @@ impl HostSession {
             return false;
         };
         if !self.log.iter().any(|k| k.seq >= first) {
-            return matches!(&self.state, HostState::Retired { host } if host == from);
+            let HostState::Retired { host } = &self.state else {
+                return false;
+            };
+            // This copy's move: the held one is not in the log yet.
+            let at = self.head + u64::from(self.moving.is_some());
+            return host == from
+                || roster.owner().is_some_and(|o| {
+                    (o.key == *host && o.key_from == at)
+                        || o.earlier.iter().any(|e| e.key == *host && e.from == at)
+                });
         }
         self.log.iter().filter(|k| k.seq >= first).all(|k| {
             let Some(next) = incoming.get(&k.seq) else {

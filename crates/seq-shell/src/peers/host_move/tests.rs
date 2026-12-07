@@ -2310,6 +2310,104 @@ fn a_take_back_without_a_record_drops_the_copy_of_an_earlier_host_that_never_mov
     assert_eq!(Rig::state(&r.laptop), Some(HostState::Active));
 }
 
+/// The desk's chat moving `to`, as the bundle the move ships (the test-only part cap is smaller than a full kept log).
+fn bundle_to(p: &Peers, to: KeyId) -> String {
+    p.with(|m| {
+        m.with_host(CHAT, |s, _| s.move_host(to, None, T0))?
+            .map_err(|e| format!("{e:?}"))?;
+        let (saved, log) = m.hosted(CHAT).unwrap().move_save();
+        crate::json_to_string(&Bundle {
+            saved,
+            log,
+            meta: ChatMeta::default(),
+            team: None,
+        })
+        .map_err(|e| e.to_string())
+    })
+    .unwrap()
+}
+
+/// The chat went laptop, home, desk, and ran on the desk until its kept log no longer reaches the laptop's retired
+/// copy. The laptop's copy names home, not the desk, yet the desk's move back to the laptop is taken.
+#[test]
+fn a_chat_moved_through_a_third_computer_comes_back_after_its_log_is_trimmed() {
+    let mut r = Rig::new();
+    let desk = r.third();
+    let (laptop, home, desk_key) = (key(&r.laptop), key(&r.home), key(&desk));
+    r.host_on(&r.home);
+    r.move_to_home();
+    let moved = head_of(&r.laptop).unwrap();
+    assert_eq!(
+        Rig::state(&r.laptop),
+        Some(HostState::Retired { host: home })
+    );
+    r.host_on(&desk);
+    let desk_peers = desk.clone();
+    move_hosts(&r.home, &mut |_, method, args| {
+        answer(&desk_peers, home, method, &args).unwrap()
+    });
+    assert_eq!(
+        Rig::state(&r.home),
+        Some(HostState::Retired { host: desk_key })
+    );
+    for i in 0..seq_peer::host::LOG_KEEP {
+        say(&desk, &format!("line {i}"));
+    }
+    let first = desk
+        .with_quiet(|m| Ok(m.hosted(CHAT).unwrap().log_after(0).first().unwrap().seq))
+        .unwrap();
+    assert!(first > moved, "no overlap: first {first}, laptop {moved}");
+    r.host_on(&r.laptop);
+    let text = bundle_to(&desk, laptop);
+    r.laptop
+        .with(|m| m.take_up(desk_key, CHAT, &text, T0))
+        .unwrap();
+    assert_eq!(Rig::state(&r.laptop), Some(HostState::Active));
+    assert_eq!(
+        head_of(&r.laptop),
+        Some(moved + 2 + seq_peer::host::LOG_KEEP as u64)
+    );
+}
+
+/// The desk's older fork runs on until its kept log no longer reaches the laptop's retired copy. It still never
+/// replaces that copy: if it did, the laptop would ask home, the live host, to drop its chat without a seq, and the
+/// messages only home and the laptop hold would be gone.
+#[test]
+fn an_older_fork_past_the_kept_log_never_replaces_the_retired_copy() {
+    let mut r = Rig::new();
+    let desk = r.third();
+    let (laptop, home, desk_key) = (key(&r.laptop), key(&r.home), key(&desk));
+    let fork_at = fork_setup(&mut r, &desk);
+    let live_texts = said(&r.home);
+    r.circle();
+    // Past the laptop's head as well: the fork starts two entries behind it.
+    for i in 0..seq_peer::host::LOG_KEEP + 2 {
+        say(&desk, &format!("fork {i}"));
+    }
+    let first = desk
+        .with_quiet(|m| Ok(m.hosted(CHAT).unwrap().log_after(0).first().unwrap().seq))
+        .unwrap();
+    assert!(
+        first > fork_at + 3,
+        "no overlap: first {first}, laptop {}",
+        fork_at + 3
+    );
+    r.host_on(&r.laptop);
+    let text = bundle_to(&desk, laptop);
+    let took = r.laptop.with(|m| m.take_up(desk_key, CHAT, &text, T0));
+    assert!(took.is_err(), "the older fork was taken up");
+    assert_eq!(
+        Rig::state(&r.laptop),
+        Some(HostState::Retired { host: home })
+    );
+    assert_eq!(said(&r.laptop), live_texts);
+    // A laptop running the fork would now ask home to drop its chat (`move_one`, which the test-only part cap stops
+    // before it asks): home must still hold it.
+    assert_eq!(Rig::state(&r.home), Some(HostState::Active));
+    assert_eq!(head_of(&r.home), Some(fork_at + 3));
+    assert_eq!(said(&r.home), live_texts, "home lost its newer messages");
+}
+
 /// Bo runs the team "crew"; Alex's laptop is in it and hosts a team chat Bo is in. Home becomes the host: the chat
 /// cannot go there while the team names the laptop for Alex, and only Bo's machine changes the team. The laptop asks
 /// it to move Alex's place to home and the chat says on whom it waits; once Bo's chain comes back with the move, the
