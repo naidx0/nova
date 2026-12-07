@@ -1039,6 +1039,19 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
+    // The same group chat while its move to the person's other computer waits on the team owner's computer.
+    Scene {
+        id: "peer-move-waiting",
+        name: "peer-move-waiting",
+        route: || {
+            crate::chat::peer::stage(crate::chat::peer::move_waiting_fixture());
+            Route::Channel("peer:c2".into())
+        },
+        width: WINDOW_W,
+        height: WINDOW_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
     // The same chat on a friend's computer once the owner moved it (`peer://host_moved`): it goes on.
     Scene {
         id: "peer-host-moved",
