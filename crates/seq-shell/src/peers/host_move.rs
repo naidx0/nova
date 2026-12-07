@@ -2,7 +2,9 @@
 //! with other people that this computer hosts move there, so shared work keeps running on the computer that stays on.
 //! A link's chat between the person's own computers (`dev-…`) never moves. A team chat moves when this computer runs
 //! its team: the team's chain goes with the chat, and once the move is told the person's place in the team (and with it
-//! the team host) follows. One whose team another person runs, or a shared workspace's, stays.
+//! the team host) follows. One whose team another person runs moves once that person's machine, the team host, has
+//! moved the person's place there at this computer's request ([`PlaceAsk`]); a shared workspace's stays. A team this
+//! computer runs with no team chat here goes to the host on its own ([`TEAM`]).
 //!
 //! One chat moves in four steps, each safe to run again after a crash:
 //! 1. ask: the save and the files the owner shared fit what a move ships, and the new host says it can take the chat
@@ -67,6 +69,20 @@ const MAX_TAKING_CHATS: usize = 4;
 const EVERY_MS: i64 = 10_000;
 /// Where the moves this computer finished are kept: chat and the log entry of its move.
 const DONE: &str = "host_moves_done";
+
+/// Where this computer keeps its requests to move the person's place in teams other people run, by team.
+pub(crate) const ASKS: &str = "team_place_asks";
+/// Longest wait between two requests to a team host that does not take one.
+const ASK_MAX_MS: i64 = 5 * 60_000;
+
+/// A request to the host of a team another person runs to move this person's place to their computer `to`
+/// (`TeamOp::MoveHost`), kept until the team names `to`; sent again, less often each time, while it does not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct PlaceAsk {
+    pub(crate) to: KeyId,
+    pub(crate) tries: u32,
+    pub(crate) next_at: i64,
+}
 
 /// What the new host takes up: the retired chat's save, its kept log and what the app keeps about it (never the
 /// project folder, which is a path on this computer), and for a team chat the team's chain.
@@ -175,11 +191,12 @@ impl Machine {
     }
 
     /// Where an active team chat goes: to the computer the team now names its owner with, when that is another of this
-    /// person's (the place moved with another of the team's chats, so this one follows it whatever the host is now); to
-    /// the host when this computer runs the team and is still that place (the place follows the chat). Nowhere when
-    /// another person runs the team (only that machine appends to it) or it is a shared workspace (whose host keeps more
-    /// than the chain), and not while the chat's own team does not name its owner here: a chat moved here holds the
-    /// team it came with, naming the computer it left, until that computer hands the team's move over.
+    /// person's (the place moved with another of the team's chats, or the team host moved it, so this one follows it
+    /// whatever the host is now); to the host when this computer runs the team and is still that place (the place
+    /// follows the chat), or when another person runs the team and has not been asked yet to move the place there
+    /// (only that machine appends to the team: [`Machine::ask_place`]). Nowhere for a shared workspace (whose host keeps
+    /// more than the chain), and not while the chat's own team does not name its owner here: a chat moved here holds
+    /// the team it came with, naming the computer it left, until that computer hands the team's move over.
     fn team_move(&self, s: &HostSession, to: Option<KeyId>, mine: &[KeyId]) -> Option<KeyId> {
         let team = self.teams.get(s.roster().team.as_deref()?)?.team();
         if team.deleted || is_workspace_team(team) {
@@ -191,7 +208,114 @@ impl Machine {
             let current = s.team_role(&owner.key).is_some();
             return (current && mine.contains(&place)).then_some(place);
         }
-        to.filter(|_| team.owner().map(|o| o.key) == Some(place))
+        if team.owner().map(|o| o.key) == Some(place) {
+            return to;
+        }
+        to.filter(|k| self.place_asks.get(&team.id).is_none_or(|a| a.to != *k))
+    }
+
+    /// Team `tid` of active chat `chat` when another person runs it and it names this computer for the chat's owner:
+    /// only that person's machine moves the owner's place.
+    fn place_held_here(&self, chat: &str) -> Option<String> {
+        let s = self
+            .hosted(chat)
+            .filter(|s| *s.state() == HostState::Active)?;
+        let tid = s.roster().team.clone()?;
+        let team = self.teams.get(&tid)?.team();
+        let me = self.key();
+        let here = team
+            .person(&s.roster().owner()?.id)
+            .is_some_and(|p| p.key == me);
+        let other = team.owner().is_some_and(|o| o.key != me);
+        (here && other && !team.deleted && !is_workspace_team(team)).then_some(tid)
+    }
+
+    /// Chat `chat`'s team is run by another person and names this computer for the chat's owner: the team host moves
+    /// the owner's place to `to` before the chat can go there. The request is kept ([`Machine::place_asks_tick`] sends
+    /// it); `false` for any other chat.
+    pub(crate) fn ask_place(&mut self, chat: &str, to: KeyId) -> R<bool> {
+        let Some(tid) = self.place_held_here(chat) else {
+            return Ok(false);
+        };
+        if self.place_asks.get(&tid).is_some_and(|a| a.to == to) {
+            return Ok(true);
+        }
+        let mut asks = self.place_asks.clone();
+        let ask = PlaceAsk {
+            to,
+            tries: 0,
+            next_at: 0,
+        };
+        asks.insert(tid, ask);
+        self.db.write(|t| t.put(ASKS, &asks))?;
+        self.place_asks = asks;
+        Ok(true)
+    }
+
+    /// The host of team `tid` while its request to move the place to `to` stands: `to` is still the host and one of
+    /// this person's computers, and an active chat of the team here still waits on it.
+    fn place_ask_host(&self, tid: &str, to: KeyId) -> Option<KeyId> {
+        let mine = self.device_host() == Some(to) && self.social.device_keys().contains(&to);
+        let waits =
+            (self.hosted_ids().iter()).any(|c| self.place_held_here(c).as_deref() == Some(tid));
+        let host = self.teams.get(tid)?.team().owner()?.key;
+        (mine && waits).then_some(host)
+    }
+
+    /// When a request is due next to a team host that is online (a host coming online wakes the pump anyway).
+    pub(crate) fn place_asks_deadline(&self) -> Option<i64> {
+        (self.place_asks.iter())
+            .filter(|(tid, a)| {
+                self.place_ask_host(tid, a.to)
+                    .is_some_and(|h| self.social.is_online(&h))
+            })
+            .map(|(_, a)| a.next_at)
+            .min()
+    }
+
+    /// Send each request that is due to its team host, signed now (a host takes a request only while it is recent),
+    /// and forget the ones that no longer stand: the team names `to` now (the chat moves), or the host or the chat
+    /// changed. Each wait is twice the one before, up to [`ASK_MAX_MS`].
+    pub(crate) fn place_asks_tick(&mut self, now: i64) {
+        if self.place_asks.is_empty() {
+            return;
+        }
+        let mut asks = self.place_asks.clone();
+        let mut sends = vec![];
+        asks.retain(|tid, a| {
+            let Some(host) = self.place_ask_host(tid, a.to) else {
+                return false;
+            };
+            if now >= a.next_at && self.social.is_online(&host) {
+                let op = TeamOp::MoveHost { key: a.to };
+                sends.push((host, TeamLog::request(&self.id, tid, op, now)));
+                a.next_at = now + (EVERY_MS << a.tries.min(5)).min(ASK_MAX_MS);
+                a.tries += 1;
+            }
+            true
+        });
+        if asks == self.place_asks {
+            return;
+        }
+        if let Err(e) = self.db.write(|t| t.put(ASKS, &asks)) {
+            self.note_error(e);
+            return;
+        }
+        self.place_asks = asks;
+        for (host, req) in sends {
+            self.social.send_team_request(host, &req);
+        }
+    }
+
+    /// What active chat `chat` waits on to move to the host: `{ on }`, the name of the person whose machine runs its
+    /// team and has not moved this person's place yet; null when it waits on nothing.
+    pub(crate) fn move_waiting(&self, chat: &str) -> Value {
+        let ask = self.place_held_here(chat).and_then(|tid| {
+            let a = self.place_asks.get(&tid)?;
+            let host = self.teams.get(&tid)?.team().owner()?;
+            (self.device_host() == Some(a.to)).then(|| json!({ "on": host.name }))
+        });
+        ask.unwrap_or(Value::Null)
     }
 
     fn moves_done(&self) -> BTreeSet<(String, u64)> {
@@ -612,10 +736,20 @@ fn move_one(peers: &Peers, chat: &str, to: KeyId, ask: &mut Ask<'_>) -> R<()> {
     }
     if active {
         let due = |m: &Machine| m.host_moves().contains(&(chat.to_string(), to));
-        peers.with(|m| match due(m) {
-            true => m.host_move_retire(chat, to, now_ms()),
-            false => Err("the host changed while it was asked".into()),
+        let asked = peers.with(|m| {
+            if !due(m) {
+                return Err("the host changed while it was asked".into());
+            }
+            if m.ask_place(chat, to)? {
+                return Ok(true);
+            }
+            m.host_move_retire(chat, to, now_ms()).map(|()| false)
         })?;
+        if asked {
+            // The team host, another person's machine, moves this person's place first: the chat moves once the team
+            // names `to`.
+            return Ok(());
+        }
     }
     let parts = peers.with_quiet(|m| m.host_move_parts(chat))?;
     let n = parts.len();

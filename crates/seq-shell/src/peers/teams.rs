@@ -28,6 +28,18 @@ fn handing_over(team: &Team, now: i64) -> bool {
         .is_some_and(|at| now < at.saturating_add(HAND_OVER_MS))
 }
 
+/// The computers people's places moved from (`TeamOp::MoveHost`) less than [`HAND_OVER_MS`] ago, while those people are
+/// still in the team: its host sends them the chain, so a computer that asked for its move hears it was made.
+fn moved_from(team: &Team, now: i64) -> impl Iterator<Item = KeyId> + '_ {
+    (team.moved.iter())
+        .filter(move |(k, id, at)| {
+            now < at.saturating_add(HAND_OVER_MS)
+                && team.person_by_key(k).is_none()
+                && team.person(id).is_some()
+        })
+        .map(|(k, ..)| *k)
+}
+
 fn team_send_due(last: Option<i64>, now: i64) -> bool {
     last.is_none_or(|at| now.saturating_sub(at) >= TEAM_RESEND_MS)
 }
@@ -59,8 +71,12 @@ impl Machine {
                 );
                 next = Some(next.map_or(at, |old: i64| old.min(at)));
             }
-            if team.owner().map(|o| o.key) == Some(me) && handing_over(team, now) {
-                for k in self.social.device_keys() {
+            if team.owner().map(|o| o.key) == Some(me) {
+                let devices = match handing_over(team, now) {
+                    true => self.social.device_keys(),
+                    false => vec![],
+                };
+                for k in devices.into_iter().chain(moved_from(team, now)) {
                     if self.social.is_online(&k) {
                         let sent = self.team_sent.get(&(k, team.id.clone())).copied();
                         let at = team_send_deadline(sent, now);
@@ -69,7 +85,10 @@ impl Machine {
                 }
             }
         }
-        next
+        match (next, self.place_asks_deadline()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     /// This computer sends `team`'s chain to its people: it is the team host, or it was until the owner's place moved
@@ -261,9 +280,16 @@ impl Machine {
         if t.owner().map(|o| o.key) != Some(from) && held != Some(from) && !hands_over {
             return;
         }
-        // The computer the owner's place moved from follows the team while it hands the move over.
+        // The computer the owner's place moved from follows the team while it hands the move over; the computer the team
+        // host moved a person's place from, to another of their computers, takes the chain that moved it, so its chat
+        // follows the place there.
+        let me = self.key();
         let follows = self.social.hands_over(t) && self.teams.contains_key(&t.id);
-        if t.person_by_key(&self.key()).is_none() && !follows {
+        let moved = self.teams.contains_key(&t.id)
+            && (t.moved.iter()).any(|(k, id, _)| {
+                *k == me && t.person(id).is_some_and(|p| self.social.is_device(&p.key))
+            });
+        if t.person_by_key(&me).is_none() && !follows && !moved {
             return self.on_ws_left(from, log);
         }
         let tid = t.id.clone();
@@ -377,6 +403,7 @@ impl Machine {
         }
         let me = self.key();
         self.end_hand_overs(now);
+        self.place_asks_tick(now);
         let mut sends: Vec<(KeyId, String, Vec<seq_peer::team::Signed>)> = vec![];
         let mut lists: Vec<(KeyId, String, Vec<TeamChatCard>)> = vec![];
         for log in self.teams.values() {
@@ -414,8 +441,12 @@ impl Machine {
                     self.team_sent.insert(k, now);
                 }
             }
-            if t.owner().map(|o| o.key) == Some(me) && handing_over(t, now) {
-                for k in self.social.device_keys() {
+            if t.owner().map(|o| o.key) == Some(me) {
+                let devices = match handing_over(t, now) {
+                    true => self.social.device_keys(),
+                    false => vec![],
+                };
+                for k in devices.into_iter().chain(moved_from(t, now)) {
                     let at = (k, t.id.clone());
                     if self.social.is_online(&k)
                         && team_send_due(self.team_sent.get(&at).copied(), now)

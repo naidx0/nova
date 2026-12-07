@@ -1631,6 +1631,23 @@ impl Social {
                 team_id: team.id.clone(),
             })
             .collect();
+        // The team host still reaches a computer someone's place moved from: it asked for the move and waits for the
+        // chain that made it.
+        let host = team.owner().is_some_and(|o| o.key == me);
+        let left = (team.moved.iter())
+            .filter(|(k, ..)| {
+                host && *k != me && !self.is_device(k) && team.person_by_key(k).is_none()
+            })
+            .filter_map(|(k, id, _)| {
+                let p = team.person(id)?;
+                Some(Teammate {
+                    key: *k,
+                    person_id: p.id.clone(),
+                    name: p.name.clone(),
+                    team_id: team.id.clone(),
+                })
+            });
+        let people = people.into_iter().chain(left).collect();
         self.teams.insert(team.id.clone(), people);
         for k in before {
             if !self.may_see(&k) {
@@ -2934,6 +2951,54 @@ mod tests {
         assert!(!out.hands_over(log.team()));
         assert!(!out.is_teammate(&bo.key()));
         assert!(!sends(&mut out));
+    }
+
+    /// Alex's laptop asked Bo, the team host, to move Alex's place in Bo's team to home (`TeamOp::MoveHost`). Bo still
+    /// counts the laptop a teammate, so the laptop's retried request reaches him and his chain reaches the laptop; nobody
+    /// else in the team does, and Bo neither once Alex is out of the team.
+    #[test]
+    fn the_team_host_still_reaches_the_computer_a_persons_place_moved_from() {
+        use crate::team::{TeamLog, TeamOp, TeamRole};
+        let bo = Identity::from_seed(&[2; 32]);
+        let (laptop, home) = (Identity::from_seed(&[1; 32]), Identity::from_seed(&[4; 32]));
+        let cy = Identity::from_seed(&[3; 32]);
+        let ack = |id: &Identity| crate::consent::Consent::acknowledge(id, 1);
+        let mut log = TeamLog::create(&bo, &ack(&bo), "acme", "Acme", "bo", "Bo", 1).unwrap();
+        for (at, (who, id, code)) in [(&laptop, "alex", "c1"), (&cy, "cy", "c2")]
+            .into_iter()
+            .enumerate()
+        {
+            let at = 2 + 2 * at as i64;
+            let invite = TeamOp::Invite {
+                code_hash: crate::roster::invite_hash(code),
+                expires_at: 100,
+                role: TeamRole::Member,
+            };
+            log.append(&bo, &TeamLog::request(&bo, "acme", invite, at), at)
+                .unwrap();
+            let enroll = TeamLog::enroll_request(who, &ack(who), "acme", id, id, code, at + 1);
+            log.append(&bo, &enroll.unwrap(), at + 1).unwrap();
+        }
+        let moved = TeamOp::MoveHost { key: home.key() };
+        log.append(&bo, &TeamLog::request(&laptop, "acme", moved, 7), 7)
+            .unwrap();
+        let mut s_bo = Social::new(bo.clone(), Profile::new("Bo", 1), None).unwrap();
+        s_bo.set_team(log.team());
+        assert!(s_bo.is_teammate(&home.key()));
+        assert!(
+            s_bo.is_teammate(&laptop.key()),
+            "the computer Alex's place left"
+        );
+        let mut s_cy = Social::new(cy, Profile::new("Cy", 1), None).unwrap();
+        s_cy.set_team(log.team());
+        assert!(!s_cy.is_teammate(&laptop.key()), "only the team host");
+        let remove = TeamOp::Remove {
+            member_id: "alex".into(),
+        };
+        log.append(&bo, &TeamLog::request(&bo, "acme", remove, 8), 8)
+            .unwrap();
+        s_bo.set_team(log.team());
+        assert!(!s_bo.is_teammate(&laptop.key()), "Alex is out of the team");
     }
 
     #[test]

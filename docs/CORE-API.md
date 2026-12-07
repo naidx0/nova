@@ -2356,11 +2356,14 @@ code does both), `peer_fetch_timer` (it is `peer_chat_settings { fetch }`).
 ```jsonc
 // PeerStatus
 { "chat_id": "c1", "role": "host", "link": "online", "host_key": "<64 hex>", "fingerprint": "3f2a 9c01 77de 0b4e 51aa c2f0",
-  "relay": "ws://127.0.0.1:7878", "online": ["ana"], "held": 1, "needs_folder": true, "waiting_for_folder": 1 }
+  "relay": "ws://127.0.0.1:7878", "online": ["ana"], "held": 1, "move_waiting": null, "needs_folder": true,
+  "waiting_for_folder": 1 }
 // role: "host" | "member". link: "online" | "connecting" | "offline". A member's also has "rung": the `PeersStatus` rung
 // of its link to the host, null while not connected (the host reads each person's in `peer_members`). When ownership moved
 // to another person: "ended": { "why": "host_moved", "host": "<key>" }. When the owner moved the chat to another of their
 // own computers (`move_host`), the chat does not end: `host_key` is the new computer's and `peer://host_moved` says so.
+// move_waiting (host only): null, or { "on": "<name>" } while the chat waits to move to the host the person picked
+// until the machine of the person named, who runs the chat's team, moves this person's place in the team there.
 // needs_folder: an agent of this chat runs on this machine (it bills this person) and this machine has no project
 // folder for the chat (or the folder is gone); waiting_for_folder: held prompts that start once one is picked.
 
@@ -4611,11 +4614,27 @@ host has that chain, the chat runs there with the team as the save had it. From 
 new host. The hand-over lasts 30 days from the move (`teams::HAND_OVER_MS`, `Team::host_moved_at` by the chain's clock):
 meanwhile the new host also sends the chain to the person's other computers, and the old one takes it and follows the
 team (someone the new host removes is no teammate of the old computer's either); then the old computer lets the team
-go, unless a chat of that team still runs there or holds an unfinished move (and even if the new host was later removed). Not covered: a computer that kept a copy of a move taken back is never given the chat
+go, unless a chat of that team still runs there or holds an unfinished move (and even if the new host was later removed). A
+team chat whose team another person runs moves once that person's machine, the team host, has moved the person's place
+in the team: only it appends to the chain. Once the new host said it takes the chat (prepare, as above), this computer
+keeps a request (`host_move::PlaceAsk`, `team_place_asks` in its peer state, so it outlives a restart) and sends the
+team host the team op `move_host` naming the new host (`SocialFrame::TeamRequest`, signed by this computer's key as any
+teammate's change), signed again each time it goes (a team host takes a request only while it is recent): at once, then
+10 s later, then twice as long each time up to 5 minutes, and only while the team host is online. The team host appends it
+and still counts the computer the place left a teammate (`Team::moved`, `Social::set_team`), sending it the chain for 30
+days from the move, so a chain lost on the way or missed while this computer was down comes again. This computer takes
+that chain (the chain moved its own place to another of the person's computers, and it holds the team) and stores it,
+and the chat then moves as a team chat whose team names its owner on another of the person's computers (the save
+carries that chain, and the new host takes it and the team host as a teammate). A team host that refuses or never
+answers leaves the chat running here, and the request goes on. The request is dropped once the team names the new host,
+the person picks another host (that one is asked for next), or no chat of the team runs here. Meanwhile the chat's
+`PeerStatus` says on whom it waits (`move_waiting`). The team names the new host from the team host's append until the
+chat moves; the chat moves at the next pass after this computer has the chain, a restart in between included. Not
+covered: a computer that kept a copy of a move taken back is never given the chat
 again while it holds it (the move to it is refused each pass); a move an earlier build retired, which it told at once,
-whose new host is removed before it took the chat still leaves the chat on neither; a team chat whose team another
-person runs stays where it is (only that person's machine appends to the team, and it does not hear from this one), and
-so does a shared workspace's chat (its host keeps the workspace's invites as well as the chain); a teammate that stays out
+whose new host is removed before it took the chat still leaves the chat on neither; a shared workspace's chat stays where
+it is (its host keeps the workspace's invites as well as the chain); a new host that said it takes a team chat and then
+refuses it once the team host moved the place there leaves the team naming it until it takes the chat; a teammate that stays out
 of reach for the whole 30-day hand-over keeps the old chain until a new team code from the new host brings it the current
 one.
 

@@ -424,6 +424,9 @@ pub struct Machine {
     pub(crate) team_dir: HashMap<KeyId, (String, Vec<seq_peer::social::TeamChatCard>)>,
     /// When a team's chain and chat list last went to each teammate.
     pub(crate) team_sent: HashMap<(KeyId, String), i64>,
+    /// Requests to the hosts of teams other people run to move this person's place to the host it picked, by team
+    /// (`peers/host_move.rs`).
+    pub(crate) place_asks: BTreeMap<String, super::host_move::PlaceAsk>,
     /// Workspace invites sent and received (`peers/ws_invites.rs`), when each owed frame last went, and which of
     /// the friends owed one were online at the last tick.
     pub(crate) ws: super::ws_invites::WsBook,
@@ -718,6 +721,7 @@ impl Machine {
             expected_teams: HashMap::new(),
             team_dir: HashMap::new(),
             team_sent: HashMap::new(),
+            place_asks: BTreeMap::new(),
             ws: Default::default(),
             ws_sent: HashMap::new(),
             ws_online: HashSet::new(),
@@ -832,6 +836,12 @@ impl Machine {
                 _ => self.note_error(format!("the saved team {tid} does not verify")),
             }
         }
+        self.place_asks = self
+            .db
+            .get(super::host_move::ASKS)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
         self.load_ws();
         // A thread map or a sync place that does not read is set aside: runs and the sync go on from empty.
         let _ = super::github_link::kept::<BTreeMap<String, i64>>(self, "threads");

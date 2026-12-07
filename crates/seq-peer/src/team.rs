@@ -216,6 +216,10 @@ pub struct Team {
     /// chain's clock (rebuilt by replaying the chain; not part of the shown state).
     #[serde(skip)]
     pub host_moved_at: Option<i64>,
+    /// The keys people's places moved from ([`TeamOp::MoveHost`]), each with its person's id and when, by the chain's
+    /// clock (rebuilt by replaying the chain; not part of the shown state).
+    #[serde(skip)]
+    pub moved: Vec<(KeyId, String, i64)>,
 }
 
 /// A request to change the team. The actor is always the person whose machine key signed it.
@@ -381,6 +385,7 @@ impl Team {
             bots: vec![],
             invites: vec![],
             host_moved_at: None,
+            moved: vec![],
         }
     }
 
@@ -519,6 +524,7 @@ impl Team {
                 if me.role == TeamRole::Owner {
                     self.host_moved_at = Some(now);
                 }
+                self.moved.push((me.key, me.id.clone(), now));
                 vec![TeamChange::HostMoved {
                     id: me.id,
                     key: *key,
