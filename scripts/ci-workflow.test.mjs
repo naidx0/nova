@@ -186,6 +186,7 @@ test("shots: the workflow that runs a pull request's code only reads; the one jo
   assert.match(render.concurrency.group, /github\.event\.pull_request\.number/, "a new render replaces the one under way, per pull request");
   assert.equal(shots.concurrency, undefined, "an edit that renders nothing must not cancel a render");
   const runs = render.steps.map((s) => s.run ?? "").join("\n");
+  assert.match(runs, /node scripts\/ci-mtimes\.mjs cap native\/target 20(?:\s|$)/, "shots caps the restored target before compiling shot variants");
   // A debug build's scene render overflows the 1 MiB main-thread stack the Windows linker gives: both builds reserve 8.
   assert.equal(runs.split("cargo rustc --locked --manifest-path native/Cargo.toml -p sequence --bin sequence --features shot -- -C link-arg=/STACK:8388608").length - 1, 2, "the after and the before, built alike");
   assert.ok(runs.indexOf("render head") < runs.indexOf("git checkout --quiet --force --detach HEAD^1") && runs.indexOf("HEAD^1") < runs.indexOf("render base"), "the after from the merge commit, then the before from its first parent");
@@ -361,6 +362,18 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.ok(mainLint > winSteps.findIndex((st) => st.id === "build") && mainLint < winSteps.findIndex((st) => /actions\/cache\/save@/.test(st.uses ?? "")), "windows: main lints after the build and before the save");
   assert.equal(winSteps[mainLint].if, "github.ref == 'refs/heads/main' && steps.build.outcome == 'success'", "windows: only main lints, so its saved target carries clippy's build");
   for (const j of ["windows", "native-clippy"]) assert.ok(job(j).steps.some((st) => /dtolnay\/rust-toolchain@/.test(st.uses ?? "") && /clippy/.test(st.with?.components ?? "")), `${j}: the toolchain has clippy`);
+  for (const j of ["windows", "native-clippy", "windows-tests"]) {
+    const steps = job(j).steps;
+    const cap = steps.findIndex((st) => /node scripts\/ci-mtimes\.mjs cap native\/target 20(?:\s|$)/.test(st.run ?? ""));
+    const dates = steps.findIndex((st) => /node scripts\/ci-mtimes\.mjs restore native\/target/.test(st.run ?? ""));
+    assert.ok(cap >= 0 && dates > cap, `${j}: an oversized target goes cold before dep-info can backdate its sources`);
+  }
+  // The failing cache restored about 5.21 GB compressed into a 25 GB dynamic dev drive. Its own log gives the real
+  // extracted size and free space; main's post-build measurement is before the save, including native clippy.
+  assert.ok(job("windows").steps.some((st) => /Get-PSDrive -Name C,D,E/.test(st.run ?? "")));
+  const saved = winSteps.findIndex((st) => /actions\/cache\/save@/.test(st.uses ?? ""));
+  const measured = winSteps.findIndex((st) => /du -sh native\/target/.test(st.run ?? ""));
+  assert.ok(measured > mainLint && measured < saved, "windows: the final target size is logged after clippy and before save");
   // Every job stops at 15 minutes instead of dragging; no debuginfo (most of the link time and of the cache); a run that fails still leaves its
   // build in the cache, so the next run does not start cold.
   assert.equal(doc.env.CARGO_INCREMENTAL, "0");
@@ -626,4 +639,26 @@ test("no workflow step loses an exit code through a pipe: a step that pipes runs
   assert.notEqual(runSite({ files: [] }).status, 0, "no test file matched");
   assert.notEqual(runSite({ files: ["browser.test.mjs"] }).status, 0, "only the file left out by name");
   assert.notEqual(runSite({ nova: false }).status, 0, "site-nova's pattern matched nothing");
+});
+
+test("every Windows Dev Drive is big enough for a restored target dir plus a full rebuild of it", () => {
+  // The native target restored from main is 20.6 GB on disk, and a rebuild after a Cargo.lock or RUSTFLAGS change ends at
+  // 25.2 GB (E: 27.3 GB used, measured on #333). A 25 GB drive filled up there ("rustc-LLVM ERROR: IO failure on output
+  // stream: no space on device", #330 and #331). The VHDX is dynamic and the runner's D: has about 150 GB, so room costs
+  // nothing: 40 GB is the 27.3 GB peak plus 30% and some growth of the cached target.
+  const MIN_GB = 40;
+  const gb = (size) => { const m = /^(\d+)\s*GB$/i.exec(String(size)); return m ? Number(m[1]) : NaN; };
+  const small = (doc) => Object.entries(doc.jobs ?? {}).flatMap(([j, job]) => (job.steps ?? [])
+    .filter((st) => String(st.uses ?? "").startsWith("samypr100/setup-dev-drive@") && !(gb(st.with?.["drive-size"]) >= MIN_GB))
+    .map((st) => `${j}: drive-size ${st.with?.["drive-size"]}`));
+  const found = all.flatMap(({ f, p }) => {
+    const doc = load(p);
+    return Object.values(doc.jobs ?? {}).flatMap((job) => (job.steps ?? []).filter((st) => String(st.uses ?? "").startsWith("samypr100/setup-dev-drive@")).map(() => f));
+  });
+  assert.ok(found.length >= 6, `control: the Dev Drive steps are found by their action (${found.length})`);
+  for (const { f, p } of all) assert.deepEqual(small(load(p)), [], `${f}: every Dev Drive has at least ${MIN_GB} GB`);
+  const planted = { jobs: { j: { steps: [{ uses: "samypr100/setup-dev-drive@abc", with: { "drive-size": "25GB" } }] } } };
+  assert.deepEqual(small(planted), ["j: drive-size 25GB"], "control: a 25 GB Dev Drive is caught");
+  assert.deepEqual(small({ jobs: { j: { steps: [{ uses: "samypr100/setup-dev-drive@abc", with: {} }] } } }), ["j: drive-size undefined"], "control: the 2 GB default is caught");
+  assert.deepEqual(small({ jobs: { j: { steps: [{ uses: "samypr100/setup-dev-drive@abc", with: { "drive-size": `${MIN_GB}GB` } }] } } }), [], "control: the minimum passes");
 });

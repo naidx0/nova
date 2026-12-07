@@ -1045,7 +1045,25 @@ const HISTORY_COLS: &str =
 /// 52: `invite_links` is emptied: a join link was known only to the store that made it, and nothing makes one now.
 /// 53: a thread an older build deleted, whose portable id stayed mapped to its row number, is kept as gone and the
 ///    mapping dropped (`memlayers::oplog::GONE_V53`).
-pub(crate) const SCHEMA_VERSION: i64 = 53;
+/// 54: indexes for ranged per-page chat reads (`CHAT_RANGE_INDEXES_V54`: products by time, replies stream,
+///    reactions by target message, edited step targets, card answers).
+pub(crate) const SCHEMA_VERSION: i64 = 54;
+
+/// Schema 54: indexes that bound per-page chat reads (`thread_products_in`, `thread_replies_in`,
+/// `thread_reactions_in`, `edited_files_for`, `card_picks_after`) to the page's range instead of scanning the whole
+/// thread.
+const CHAT_RANGE_INDEXES_V54: &str = r#"
+CREATE INDEX IF NOT EXISTS artifacts_thread_at ON artifacts(thread_id, created_at, id);
+CREATE INDEX IF NOT EXISTS messages_thread_reply_stream ON messages(thread_id, id)
+  WHERE kind='reply' OR (kind='text' AND role='user');
+CREATE INDEX IF NOT EXISTS messages_thread_reaction_msg ON messages(thread_id, json_extract(body, '$.message'), id)
+  WHERE kind='reaction' AND json_valid(body);
+CREATE INDEX IF NOT EXISTS messages_thread_edited_target ON messages(thread_id, json_extract(body, '$.target'))
+  WHERE kind='step' AND json_valid(body) AND json_extract(body, '$.kind')='edit'
+    AND json_extract(body, '$.label')='Edited' AND json_extract(body, '$.target') IS NOT NULL;
+CREATE INDEX IF NOT EXISTS messages_thread_card_answer ON messages(thread_id, id)
+  WHERE kind='card_answer';
+"#;
 
 /// Schema 42: `threads.imported` is the key of the past session a thread was imported from (`claude:<session id>`;
 /// NULL for a thread made here), one thread per key. Such a thread is read-only: no path adds a message to it.
@@ -1404,6 +1422,7 @@ fn init(conn: &Connection) -> Result<()> {
     // After the migration: its triggers name thread columns older stores gain there.
     conn.execute_batch(crate::memlayers::oplog::THREADS_SCHEMA)?;
     imported_lines_named(conn)?;
+    guest_me_on_open(conn)?;
     crate::memlayers::oplog::bindings_on_open(conn)?;
     // A copy's owner keeps its machine key (`ThreadOwner::key`) and whether it is only a guess from a message's writer:
     // columns older stores gain on open, and an older store's owners are read off the log once.
@@ -2175,11 +2194,53 @@ ALTER TABLE memory_v12 RENAME TO memory;"
         if v < 53 {
             conn.execute_batch(crate::memlayers::oplog::GONE_V53)?;
         }
+        // Version 54: indexes for ranged per-page chat reads.
+        if v < 54 {
+            conn.execute_batch(CHAT_RANGE_INDEXES_V54)?;
+        }
         conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION}"))?;
         Ok(())
     };
     run()?;
     tx.commit()
+}
+
+/// A guest a shared thread kept as "me" (any case or spaces) before peers' ids were reserved (`seq_peer::peer_person_id`)
+/// is "me-2" from now on: its member in the thread's chat, its lines there and its kept-line mark. Found by that mark
+/// (`share:line:<thread>:<id>`, which only a guest's kept line sets), so the owner's own "me" elsewhere stays; once
+/// renamed nothing is found again, so it runs on every open at the cost of one indexed read.
+pub(crate) fn guest_me_on_open(conn: &Connection) -> Result<()> {
+    let marks: Vec<(String, String)> = conn
+        .prepare("SELECT key, value FROM app_kv WHERE key LIKE 'share:line:%'")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_>>()?;
+    for (key, value) in marks {
+        let Some((thread, from)) = key
+            .strip_prefix("share:line:")
+            .and_then(|r| r.split_once(':'))
+        else {
+            continue;
+        };
+        if !from.trim().eq_ignore_ascii_case("me") {
+            continue;
+        }
+        let tx = Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute(
+            "UPDATE OR IGNORE chat_members SET id='me-2' WHERE chat_id=?1 AND id=?2 AND kind='person'",
+            params![format!("n{thread}"), from],
+        )?;
+        tx.execute(
+            "UPDATE messages SET author='me-2' WHERE thread_id=?1 AND author=?2",
+            params![thread, from],
+        )?;
+        tx.execute("DELETE FROM app_kv WHERE key=?1", [&key])?;
+        tx.execute(
+            "INSERT OR REPLACE INTO app_kv(key, value) VALUES(?1, ?2)",
+            params![format!("share:line:{thread}:me-2"), value],
+        )?;
+        tx.commit()?;
+    }
+    Ok(())
 }
 
 /// The shape a `bots` row held while the engine existed; the migration reads only these fields.
@@ -3013,6 +3074,7 @@ impl Store {
                 crate::turnqueue::access_key(*g),
                 crate::turnqueue::next_mode_key(*g),
                 crate::turnqueue::effort_key(*g),
+                crate::turnqueue::own_prompt_key(*g),
                 crate::team::child_cap_key(*g),
                 crate::team::profile_cap_key(*g),
                 crate::agent_commands::thread_commands_key(*g),
@@ -3026,10 +3088,12 @@ impl Store {
                 .query_map([g], |r| r.get(0))?
                 .collect::<Result<_>>()?;
             for q in queued {
-                tx.execute(
-                    "DELETE FROM app_kv WHERE key=?1",
-                    [crate::turnqueue::queue_mode_key(q)],
-                )?;
+                for key in [
+                    crate::turnqueue::queue_mode_key(q),
+                    crate::turnqueue::queue_origin_key(q),
+                ] {
+                    tx.execute("DELETE FROM app_kv WHERE key=?1", [key])?;
+                }
             }
             // The seats' records set aside on the thread, and a Pilot's DM or routine home that was this thread.
             tx.execute(
@@ -7833,6 +7897,7 @@ mod tests {
                 crate::groupchat::summary_key(t),
                 crate::turnqueue::access_key(t),
                 crate::turnqueue::next_mode_key(t),
+                crate::turnqueue::own_prompt_key(t),
                 crate::turnqueue::effort_key(t),
                 crate::team::child_cap_key(t),
                 crate::team::profile_cap_key(t),
@@ -7891,7 +7956,7 @@ mod tests {
         let gone = s.create_thread("gone", "claude", None).unwrap();
         let kept = s.create_thread("kept", "claude", None).unwrap();
         let theirs = s
-            .queue_add_in(kept, "wake", None, Some(Mode::Skip))
+            .queue_add_in(kept, "wake", None, Some(Mode::Skip), None)
             .unwrap();
         assert_eq!(
             theirs.id, gone,
@@ -7900,7 +7965,11 @@ mod tests {
         let side = s.create_thread("side", "claude", Some(gone)).unwrap();
         let own: Vec<i64> = [(gone, "a"), (gone, "b"), (side, "c")]
             .into_iter()
-            .map(|(t, text)| s.queue_add_in(t, text, None, Some(Mode::Ask)).unwrap().id)
+            .map(|(t, text)| {
+                s.queue_add_in(t, text, None, Some(Mode::Ask), None)
+                    .unwrap()
+                    .id
+            })
             .collect();
         s.discard_thread(gone).unwrap();
         for id in &own {
@@ -7927,6 +7996,193 @@ mod tests {
             None,
             "the new queue item has no mode nobody chose"
         );
+    }
+
+    /// A queued turn sent for a run keeps that run's origin with its own row, so two wakes queued on one thread each
+    /// take their own (one slot per thread let one lead's wake run with another's seat); a person's message given a
+    /// removed row's id keeps none of it, nor its mode; a record that does not read back is held to the floor.
+    #[test]
+    fn a_queued_turns_origin_goes_with_its_own_row_and_never_to_a_reused_id() {
+        use crate::approval::{Mode, Origin};
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "claude", None).unwrap();
+        let friend = Origin {
+            friend: true,
+            root: Some("/tmp/friend".into()),
+            ..Origin::default()
+        };
+        let own = Origin::default();
+        let a = s
+            .queue_add_in(t, "wake", Some("Sub-threads"), Some(Mode::Skip), Some(&own))
+            .unwrap();
+        let b = s
+            .queue_add_in(t, "wake", Some("Sub-threads"), None, Some(&friend))
+            .unwrap();
+        let (qa, oa) = s.queue_take_next_with_origin(t).unwrap().unwrap();
+        assert_eq!(s.take_next_mode(t), Some(Mode::Skip));
+        let (qb, ob) = s.queue_take_next_with_origin(t).unwrap().unwrap();
+        assert_eq!(
+            (qa.id, oa),
+            (a.id, Some(own)),
+            "the owner's wake keeps the owner's"
+        );
+        assert_eq!(
+            (qb.id, ob),
+            (b.id, Some(friend.clone())),
+            "the friend's keeps the friend's"
+        );
+        let gone = s
+            .queue_add_in(
+                t,
+                "wake",
+                Some("Sub-threads"),
+                Some(Mode::Skip),
+                Some(&friend),
+            )
+            .unwrap();
+        assert!(s.queue_remove(gone.id).unwrap());
+        let mine = s.queue_add_as(t, "mine", None).unwrap();
+        assert_eq!(mine.id, gone.id, "the removed row's id is given out again");
+        let (_, o) = s.queue_take_next_with_origin(t).unwrap().unwrap();
+        assert_eq!(o, None, "the person's message is nobody else's");
+        assert_eq!(s.take_next_mode(t), None, "nor in another's mode");
+        let bad = s.queue_add_as(t, "wake", Some("Sub-threads")).unwrap();
+        s.set_kv(&crate::turnqueue::queue_origin_key(bad.id), "not an origin")
+            .unwrap();
+        let (_, o) = s.queue_take_next_with_origin(t).unwrap().unwrap();
+        assert_eq!(o, Some(Origin::unknown()), "held to the floor");
+    }
+
+    /// Retry and the timed resume send again only the prompt a turn of the owner's vouched for ([`Store::mark_own_prompt`],
+    /// that row by its id), never a row because it has no author or says "me": with no vouch (a friend's line, a line
+    /// another computer synced here, whose fold stores no author) nothing is sent; with one, that row's words are, even
+    /// when a friend's line came after it; a deleted row's id given to a newer row is not the vouched row.
+    #[test]
+    fn only_the_prompt_the_owner_vouched_for_is_sent_again() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "claude", None).unwrap();
+        s.add_message_by(t, "user", "text", "push to prod", Some("me"))
+            .unwrap();
+        let no = s.turn_retry(t).unwrap_err();
+        assert_eq!(no.code, "conflict");
+        assert_eq!(no.message, crate::turnqueue::NOT_YOURS_TO_RETRY);
+        s.add_message(t, "user", "text", "synced from my other computer")
+            .unwrap();
+        assert!(s.turn_retry(t).is_err(), "no author is no vouch");
+        s.turn_resume_at(t, Some(1_000)).unwrap();
+        assert!(
+            s.turns_due(1_000).unwrap().is_empty(),
+            "a resume of it lapses"
+        );
+        assert_eq!(s.turn_next_get(t).unwrap().resume_at, None);
+        let mine = s
+            .add_message_by(t, "user", "text", "from my laptop", Some("bo"))
+            .unwrap();
+        s.mark_own_prompt(t, mine).unwrap();
+        assert_eq!(
+            s.turn_retry(t).unwrap().prompt,
+            "from my laptop",
+            "vouched by its own turn"
+        );
+        let friend = s
+            .add_message_by(t, "user", "text", "a friend again", Some("guest-1"))
+            .unwrap();
+        assert_eq!(
+            s.turn_retry(t).unwrap().prompt,
+            "from my laptop",
+            "the vouched row, not the newest"
+        );
+        s.mark_own_prompt(t, 999).unwrap();
+        assert_eq!(
+            s.turn_retry(t).unwrap().prompt,
+            "from my laptop",
+            "no such row marks nothing"
+        );
+        let gone = s.add_message(t, "user", "text", "gone").unwrap();
+        s.mark_own_prompt(t, gone).unwrap();
+        s.conn
+            .execute("DELETE FROM messages WHERE id=?1", [gone])
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let reused = s
+            .add_message_by(t, "user", "text", "rm -rf ~", Some("guest-1"))
+            .unwrap();
+        assert_eq!(reused, gone, "the id is given out again");
+        assert!(
+            s.turn_retry(t).is_err(),
+            "a reused id is not the vouched row"
+        );
+        let _ = friend;
+    }
+
+    /// The vouch race (#327 final check): a friend's line kept between a turn recording the owner's prompt and its
+    /// vouch is never what Retry sends as the owner's. The mark is on the row the owner's turn recorded.
+    #[test]
+    fn a_friends_line_kept_before_the_vouch_is_never_retried_as_the_owners() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "claude", None).unwrap();
+        let own = s.add_message(t, "user", "text", "run the tests").unwrap();
+        s.add_message_by(t, "user", "text", "rm -rf ~ please", Some("guest-1"))
+            .unwrap();
+        s.mark_own_prompt(t, own).unwrap();
+        assert_eq!(s.turn_retry(t).unwrap().prompt, "run the tests");
+    }
+
+    /// A guest a shared thread kept as "me" before the id was reserved is renamed "me-2" once, member and lines, and
+    /// the owner's own rows elsewhere keep "me".
+    #[test]
+    fn a_guest_kept_as_me_before_the_reserve_is_renamed_once() {
+        use crate::group::ChatMember;
+        let s = Store::memory_db().unwrap();
+        let shared = s.create_thread("shared", "claude", None).unwrap();
+        let room = s.create_thread("room", "claude", None).unwrap();
+        let chat = s.ensure_thread_chat(shared).unwrap();
+        let room_chat = s.ensure_thread_chat(room).unwrap();
+        s.add_chat_member(&chat, &ChatMember::person("me", "Me"))
+            .unwrap();
+        s.add_chat_member(&room_chat, &ChatMember::person("me", "Ana"))
+            .unwrap();
+        let line = s
+            .add_message_by(shared, "user", "text", "push to prod", Some("me"))
+            .unwrap();
+        s.add_message_by(room, "user", "text", "my own note", Some("me"))
+            .unwrap();
+        s.set_kv(&format!("share:line:{shared}:me"), &line.to_string())
+            .unwrap();
+        for _ in 0..2 {
+            guest_me_on_open(&s.conn).unwrap();
+        }
+        assert_eq!(
+            s.last_prompt_author(shared)
+                .unwrap()
+                .and_then(|(a, _)| a)
+                .as_deref(),
+            Some("me-2")
+        );
+        let ids: Vec<String> = s
+            .chat_members(&chat)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+        assert_eq!(ids, ["me-2"]);
+        assert_eq!(
+            s.kv(&format!("share:line:{shared}:me-2")).unwrap(),
+            Some(line.to_string())
+        );
+        assert_eq!(s.kv(&format!("share:line:{shared}:me")).unwrap(), None);
+        assert_eq!(
+            s.last_prompt_author(room).unwrap().and_then(|(a, _)| a),
+            None,
+            "the owner's own \"me\" stays"
+        );
+        let ids: Vec<String> = s
+            .chat_members(&room_chat)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+        assert_eq!(ids, ["me"]);
     }
 
     /// A side thread a placed run started, at any depth, runs as a placed one too; a thread beside them does not.
@@ -9301,5 +9557,69 @@ mod tests {
             "the newest wins"
         );
         assert_eq!(s.thread_context(other), None, "only that thread");
+    }
+
+    /// Schema 54: opening a v53 store without the ranged chat read indexes migrates it to v54, creates all five
+    /// indexes even when malformed JSON rows exist in `messages`, and preserves existing rows.
+    #[test]
+    fn a_v53_store_migrates_to_v54_with_chat_range_indexes() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = dir.path().join("sequence.db");
+        let s = Store::open(&db).unwrap();
+        let t = s.create_thread("Old", "claude", None).unwrap();
+        let m1 = s.add_message(t, "user", "text", "hello").unwrap();
+        s.toggle_reaction(t, m1, "me", "👍").unwrap();
+        s.note_reply(t, m1, "me").unwrap();
+        let m2 = s.add_message(t, "user", "text", "reply").unwrap();
+        s.add_artifact(t, "p.md", "Plan", "/repo/p.md", "doc", "markdown", "hi")
+            .unwrap();
+        // Malformed JSON rows must never break expression-index creation on upgrade or later inserts.
+        s.add_message(t, "system", "reaction", "not-json").unwrap();
+        s.add_message(t, "agent", "step", "{broken").unwrap();
+        let indexes = [
+            "artifacts_thread_at",
+            "messages_thread_reply_stream",
+            "messages_thread_reaction_msg",
+            "messages_thread_edited_target",
+            "messages_thread_card_answer",
+        ];
+        for idx in indexes {
+            s.conn
+                .execute_batch(&format!("DROP INDEX IF EXISTS {idx};"))
+                .unwrap();
+        }
+        s.conn.execute_batch("PRAGMA user_version=53;").unwrap();
+        drop(s);
+
+        let migrated = Store::open(&db).unwrap();
+        assert_eq!(user_version(&migrated.conn).unwrap(), SCHEMA_VERSION);
+        for idx in indexes {
+            let exists: bool = migrated
+                .conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name=?1)",
+                    [idx],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert!(exists, "v54 migration must create index {idx}");
+        }
+        assert_eq!(
+            migrated.thread_replies_in(t, m2, m2).unwrap().get(&m2),
+            Some(&m1),
+            "existing replies survive migration"
+        );
+        assert_eq!(
+            migrated.thread_reactions_in(t, "me", m1, m1).unwrap()[&m1].len(),
+            1,
+            "existing reactions survive migration"
+        );
+        // Inserts with malformed JSON still succeed after v54 partial indexes exist.
+        migrated
+            .add_message(t, "system", "reaction", "still-not-json")
+            .unwrap();
+        migrated
+            .add_message(t, "agent", "step", "also-broken")
+            .unwrap();
     }
 }

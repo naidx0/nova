@@ -343,8 +343,8 @@ fn read_only_allows(tool: &str, input: &Value) -> bool {
 
 /// What a read only Pilot's run is told when an ask that is not a read ([`READ_ASKS`]) is refused, in every mode.
 pub const READ_ONLY_PILOT: &str =
-    "This Pilot is read only, so it did not run: it may read, search and run the \
-project's checks, never change files. Say what should change instead.";
+    "This Pilot is read only, so it did not run: no shell, no edits. It can read, search, show, \
+make artifacts and delegate read-only children. Say what should change.";
 
 /// The tools an agent CLI asks the person a question with (`asks::VENDOR_ASK_TOOLS`): only the person answers them.
 pub const VENDOR_ASKS: &[&str] = &crate::asks::VENDOR_ASK_TOOLS;
@@ -436,6 +436,39 @@ impl Whose {
         match self {
             Whose::Yours => "your run",
             Whose::Friend => "a friend's run",
+        }
+    }
+}
+
+/// What a turn the app starts on a run's behalf (a lead's wake turn) keeps of that run, so it is never judged wider than
+/// the run was ([`ApprovalHub::origin`], [`ApprovalHub::keep_origin`]): a friend's stays a friend's, in its own folder,
+/// and a run that only read still only reads. A run the hub never seated is [`Origin::unknown`]. It keeps only limits:
+/// what loosens a run (its Pilot's full autonomy, the tools the person turned on for it, a bot's chat scope) is not
+/// carried, so the turn is never wider than its run, at most narrower.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Origin {
+    /// A friend's prompt started it ([`Seat::Peer`]): the turn is a friend's run too.
+    pub friend: bool,
+    /// A read only Pilot's or a plan turn's ([`ApprovalHub::run_read_only`]).
+    pub read_only: bool,
+    /// Not a coding thread's ([`ApprovalHub::run_codes_elsewhere`]).
+    pub codes_elsewhere: bool,
+    /// Its Pilot's `ask_before` words.
+    pub ask_before: Vec<String>,
+    /// Its setup and the tools that setup allows.
+    pub setup_tools: Option<(String, Vec<String>)>,
+    /// Its folder ([`ApprovalHub::run_root`]).
+    pub root: Option<std::path::PathBuf>,
+}
+
+impl Origin {
+    /// A run nobody can vouch for, held to the floor: a friend's that only reads.
+    pub fn unknown() -> Self {
+        Origin {
+            friend: true,
+            read_only: true,
+            codes_elsewhere: true,
+            ..Origin::default()
         }
     }
 }
@@ -790,6 +823,35 @@ impl ApprovalHub {
         }
         if let Some(t) = setup {
             st.setup_tools = Some(t);
+        }
+    }
+    /// What a turn started on `run_id`'s behalf keeps of it ([`Origin`]); [`Origin::unknown`] for a run never seated.
+    pub fn origin(&self, run_id: &str) -> Origin {
+        let states = self.states.lock().unwrap();
+        let Some((st, p)) = states.get(run_id).and_then(|st| st.policy.map(|p| (st, p))) else {
+            return Origin::unknown();
+        };
+        let (pilot_read_only, ask_before) = st.pilot.clone().unwrap_or_default();
+        Origin {
+            friend: p.seat == Seat::Peer,
+            read_only: st.plan || pilot_read_only,
+            codes_elsewhere: st.codes_elsewhere,
+            ask_before,
+            setup_tools: st.setup_tools.clone(),
+            root: st.root.clone(),
+        }
+    }
+    /// Hold `run_id` to the limits of the run it was started for ([`origin`](Self::origin)): they only add to its own.
+    /// Its seat is its starter's to give (a friend's origin starts it as a peer run).
+    pub fn keep_origin(&self, run_id: &str, o: &Origin) {
+        if o.read_only || !o.ask_before.is_empty() {
+            self.set_run_pilot(run_id, o.read_only, &o.ask_before);
+        }
+        if o.codes_elsewhere {
+            self.set_run_codes_elsewhere(run_id);
+        }
+        if let Some((setup, tools)) = &o.setup_tools {
+            self.set_run_setup_tools(run_id, setup, Some(tools.clone()));
         }
     }
     /// The question `run_id` is waiting on the person for, if any.
@@ -1643,6 +1705,38 @@ pub use mcp::{
 mod tests {
     use super::*;
 
+    /// What a turn started on a run's behalf keeps of it: a friend's seat and folder, a Pilot's read only and its
+    /// words, a setup's tools and a run outside a coding thread; a run never seated is held to the floor.
+    #[test]
+    fn a_runs_origin_keeps_its_seat_and_limits_and_an_unseated_one_is_the_floor() {
+        let (hub, _rx) = ApprovalHub::new(Mode::Skip);
+        assert_eq!(hub.origin("nobody"), Origin::unknown());
+        assert!(Origin::unknown().friend && Origin::unknown().read_only);
+        hub.set_run_peer("friend", Mode::Skip);
+        hub.set_run_root("friend", "/tmp/f".into());
+        let o = hub.origin("friend");
+        assert!(o.friend && !o.read_only);
+        assert_eq!(o.root, Some("/tmp/f".into()));
+        hub.set_run_mode("mine", Mode::Skip);
+        hub.set_run_pilot("mine", true, &["push".into()]);
+        hub.set_run_codes_elsewhere("mine");
+        hub.set_run_setup_tools("mine", "Reviewer", Some(vec!["Read".into()]));
+        let o = hub.origin("mine");
+        assert!(!o.friend && o.read_only && o.codes_elsewhere);
+        hub.set_run_held_with_mode("wake", 1_000, Mode::Skip);
+        assert!(!hub.run_read_only("wake"));
+        hub.keep_origin("wake", &o);
+        assert!(hub.run_read_only("wake") && hub.run_codes_elsewhere("wake"));
+        assert_eq!(hub.run_setup_tools("wake"), Some(vec!["Read".to_string()]));
+        assert_eq!(hub.origin("wake").ask_before, vec!["push".to_string()]);
+        hub.set_run_plan("plan");
+        hub.set_run_mode("plan", Mode::Skip);
+        assert!(
+            hub.origin("plan").read_only,
+            "a plan turn's wake only reads"
+        );
+    }
+
     /// The agent's own question (Claude's AskUserQuestion): it reaches the person in every run, so the hub's question
     /// mechanics are tested with it.
     const Q: &str = "AskUserQuestion";
@@ -2009,6 +2103,37 @@ mod tests {
             );
         }
         assert!(asks.try_recv().is_err(), "nobody was asked");
+    }
+
+    /// What a read only Pilot is told when refused must be what its run does: a project check is a shell command, and
+    /// the hub refuses every shell by tool name, so the text promises no check and no shell and names what is allowed
+    /// (a read, its own `show` and `artifact`, a read only child through `delegate`). Each name it lists is allowed.
+    #[tokio::test]
+    async fn the_read_only_pilots_refusal_promises_no_shell_and_names_what_it_may_do() {
+        let (hub, _asks) = ApprovalHub::new(Mode::Skip);
+        hub.set_run_mode("pilot", Mode::Skip);
+        hub.set_run_pilot("pilot", true, &[]);
+        for command in ["cargo test", "npm test", "node scripts/verify.mjs touched"] {
+            for tool in ["Bash", "PowerShell"] {
+                assert_eq!(
+                    hub.request_why("pilot", tool, json!({ "command": command }))
+                        .await,
+                    (Decision::Deny, Some(READ_ONLY_PILOT.to_string())),
+                    "{tool} {command}"
+                );
+            }
+        }
+        let said = READ_ONLY_PILOT.to_lowercase();
+        for promise in ["check", "test", "run the", "run a"] {
+            assert!(!said.contains(promise), "promises `{promise}`: {said}");
+        }
+        assert!(said.contains("no shell"), "{said}");
+        assert!(is_read_ask("read") && is_read_ask("search"));
+        for name in ["show", "artifact", "delegate"] {
+            assert!(said.contains(name), "does not name `{name}`: {said}");
+            assert!(seq_call_read(name, &json!({})), "{name} is not allowed");
+        }
+        assert!(said.contains("read-only children"), "{said}");
     }
 
     /// A read only Pilot's run and a plan turn allow only reads and refuse everything else, so an ask the hub cannot

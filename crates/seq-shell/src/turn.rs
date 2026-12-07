@@ -467,7 +467,7 @@ pub fn record_turn(
     agent: &str,
     prompt: &str,
 ) -> sequence_core::store::Result<()> {
-    record_turn_inner(s, thread_id, agent, prompt, None, None)
+    record_turn_inner(s, thread_id, agent, prompt, None, None).map(|_| ())
 }
 
 pub fn record_turn_for_run(
@@ -477,10 +477,11 @@ pub fn record_turn_for_run(
     prompt: &str,
     run_id: &str,
 ) -> sequence_core::store::Result<()> {
-    record_turn_inner(s, thread_id, agent, prompt, Some(run_id), None)
+    record_turn_inner(s, thread_id, agent, prompt, Some(run_id), None).map(|_| ())
 }
 
-/// `record_turn_for_run` that stamps `who` on the stored prompt (J1: a session prompt keeps who asked).
+/// `record_turn_for_run` that stamps `who` on the stored prompt (J1: a session prompt keeps who asked). The stored
+/// prompt's message id.
 pub fn record_turn_by(
     s: &Store,
     thread_id: i64,
@@ -488,7 +489,7 @@ pub fn record_turn_by(
     prompt: &str,
     run_id: &str,
     who: Option<&str>,
-) -> sequence_core::store::Result<()> {
+) -> sequence_core::store::Result<i64> {
     record_turn_inner(s, thread_id, agent, prompt, Some(run_id), who)
 }
 
@@ -499,9 +500,9 @@ pub fn record_turn_inner(
     prompt: &str,
     run_id: Option<&str>,
     who: Option<&str>,
-) -> sequence_core::store::Result<()> {
+) -> sequence_core::store::Result<i64> {
     let lead = s.thread(thread_id)?.map(|t| t.agent);
-    match (run_id, who) {
+    let id = match (run_id, who) {
         (Some(run_id), who @ Some(_)) => {
             s.add_run_message_by(run_id, thread_id, "user", "text", prompt, who)
         }
@@ -515,7 +516,7 @@ pub fn record_turn_inner(
         let who = serde_json::json!({ "type": "who", "agent": agent }).to_string();
         s.add_message(thread_id, "agent", "who", &who)?;
     }
-    Ok(())
+    Ok(id)
 }
 
 /// One agent turn in a thread: the UI's (`run_agent`, its events to the page's Channel) or a peer prompt's (its
@@ -664,7 +665,7 @@ pub async fn start_turn(
     emit: Emit,
     on_end: Option<Box<dyn FnOnce(Option<seq_providers::failover::Outcome>) + Send>>,
 ) -> R<()> {
-    start_turn_inner(app, t, emit, on_end, None, None).await
+    start_turn_inner(app, t, emit, on_end, None, None, None).await
 }
 
 /// `start_turn` that stamps `who` on the stored prompt message (J1: a session prompt keeps who asked).
@@ -675,7 +676,19 @@ pub async fn start_turn_by(
     emit: Emit,
     on_end: Option<Box<dyn FnOnce(Option<seq_providers::failover::Outcome>) + Send>>,
 ) -> R<()> {
-    start_turn_inner(app, t, emit, on_end, None, Some(who)).await
+    start_turn_inner(app, t, emit, on_end, None, Some(who), None).await
+}
+
+/// [`start_turn_by`] for a turn the app sends on a run's behalf (a lead's wake): it keeps `origin`, that run's seat and
+/// limits ([`sequence_core::approval::Origin`]), carried with the turn itself.
+pub async fn start_turn_from(
+    app: &Api,
+    t: Turn,
+    who: &str,
+    emit: Emit,
+    origin: Option<sequence_core::approval::Origin>,
+) -> R<()> {
+    start_turn_inner(app, t, emit, None, None, Some(who), origin).await
 }
 
 pub async fn finalize_open_failure(
@@ -735,8 +748,12 @@ pub async fn start_turn_with_run_id(
     on_end: Option<Box<dyn FnOnce(Option<seq_providers::failover::Outcome>) + Send>>,
     run_id: String,
 ) -> R<()> {
-    start_turn_inner(app, t, emit, on_end, Some(run_id), None).await
+    start_turn_inner(app, t, emit, on_end, Some(run_id), None, None).await
 }
+
+/// Why a friend's lead's wake turn whose folder is not known does not run.
+pub const FRIEND_FOLDER_UNKNOWN: &str =
+    "A friend's thread could not go on: its folder is not known.";
 
 /// Why a friend's prompt in a thread pinned to one of the person's linked computers does not run.
 pub const FRIEND_STAYS_HERE: &str =
@@ -749,6 +766,7 @@ pub async fn start_turn_inner(
     on_end: Option<Box<dyn FnOnce(Option<seq_providers::failover::Outcome>) + Send>>,
     supplied_run_id: Option<String>,
     who: Option<&str>,
+    origin: Option<sequence_core::approval::Origin>,
 ) -> R<()> {
     let Turn {
         thread_id,
@@ -765,6 +783,26 @@ pub async fn start_turn_inner(
         teammate,
         class,
     } = t;
+    // A turn the app sends on a run's behalf (a lead's wake) keeps that run ([`sequence_core::approval::Origin`]), carried
+    // with the turn: a friend's is a friend's run in the friend's folder, never the owner's held seat. A wake with no
+    // record of its run is held to the floor.
+    let origin = origin.or_else(|| {
+        (who == Some(live::LEAD_WAKE_WHO)).then(sequence_core::approval::Origin::unknown)
+    });
+    let (peer, device, unattended, project) = match &origin {
+        Some(o) if o.friend => {
+            let Some(root) = &o.root else {
+                return Err(FRIEND_FOLDER_UNKNOWN.into());
+            };
+            (
+                true,
+                false,
+                false,
+                Some(root.to_string_lossy().into_owned()),
+            )
+        }
+        _ => (peer, device, unattended, project),
+    };
     // Any turn but a team-checks fix turn starts the run of fix turns again (check_fix.rs).
     if who != Some(crate::check_fix::WHO) {
         let s = app.store.lock().unwrap();
@@ -983,6 +1021,9 @@ pub async fn start_turn_inner(
     } else {
         app.hub.set_run_mode(&run_id, mode);
     }
+    if let Some(o) = &origin {
+        app.hub.keep_origin(&run_id, o);
+    }
     live::apply_guardrails(&app.hub, &app.store.lock().unwrap(), &run_id);
     // A teammate's direct turn is held to its setup too.
     // A reply typed in a teammate's side thread is its teammate's turn too.
@@ -1172,18 +1213,26 @@ pub async fn start_turn_inner(
                 .to_string_lossy()
                 .replace('\\', "/")
         });
-        match &mate {
-            Some(t) => teammates::record_direct_turn_for_run(&s, thread_id, t, &prompt, &run_id)
+        let prompt_id = match &mate {
+            Some(t) => teammates::record_direct_turn_by(&s, thread_id, t, &prompt, &run_id, who)
                 .map_err(e)?,
             None => match who
                 .filter(|_| peer)
                 .and_then(|w| crate::peers::commands::take_kept_line(&s, thread_id, w))
             {
-                Some(line) => s
-                    .associate_run_message(&run_id, thread_id, line)
-                    .map_err(e)?,
+                Some(line) => {
+                    s.associate_run_message(&run_id, thread_id, line)
+                        .map_err(e)?;
+                    line
+                }
                 None => record_turn_by(&s, thread_id, &agent, &prompt, &run_id, who).map_err(e)?,
             },
+        };
+        // The owner's own turn vouches for the prompt it recorded (that row, by its id), so Retry and the timed resume
+        // may send it again on their seat; a friend's never does.
+        if !(peer && !device) {
+            s.mark_own_prompt(thread_id, prompt_id)
+                .map_err(|x| x.message)?;
         }
         // The seat's session holds the thread up to this message once it has it: when its CLI opened, or when a handed
         // prompt lands.
@@ -1623,8 +1672,12 @@ pub async fn start_turn_inner(
                     let _ = lv2.store.lock().unwrap().set_status(thread_id, "failed");
                 }
                 // A turn the usage limit ended (failover and the in-turn pause had their say first)
-                // runs again by itself at the reset the limit named (114; `resume_at` is epoch ms).
-                if let seq_providers::failover::Outcome::Limit(message) = &final_outcome {
+                // runs again by itself at the reset the limit named (114; `resume_at` is epoch ms). A friend's does
+                // not: the resume is the owner's own held turn, so the friend sends it again.
+                let friend = peer && !device;
+                if let (seq_providers::failover::Outcome::Limit(message), false) =
+                    (&final_outcome, friend)
+                {
                     if let Some(at) = sequence_core::failover::reset_at(message)
                         .map(|s| s * 1_000)
                         .filter(|ms| *ms > routines::now_ms())
@@ -2554,6 +2607,50 @@ mod peer_run_tests {
         assert_eq!(take_kept_line(&s, t, "ana"), None, "not Ana's");
         assert_eq!(take_kept_line(&s, t, "bo"), Some(line));
         assert_eq!(take_kept_line(&s, t, "bo"), None, "once");
+    }
+
+    /// A peer's person id is never stored as "me" (the store's word for this computer's own person), whatever case or
+    /// spaces it came with: a received line from "Me " is kept as "me-2", its member is "me-2", the friend's turn on it
+    /// takes it, and the memory pass never files it as the owner's words.
+    #[test]
+    fn a_peer_line_from_me_is_kept_as_me_2_and_never_the_owners() {
+        use crate::peers::commands::{keep_shared_line, take_kept_line};
+        let s = Store::memory_db().unwrap();
+        let t = s
+            .create_thread_as("Signup", "claude", None, "chat", None)
+            .unwrap();
+        let chat = s.ensure_thread_chat(t).unwrap();
+        keep_shared_line(&s, &chat, 1, " Me ", "Me", "I prefer tabs everywhere").unwrap();
+        assert_eq!(
+            s.last_prompt_author(t)
+                .unwrap()
+                .and_then(|(a, _)| a)
+                .as_deref(),
+            Some("me-2")
+        );
+        let members: Vec<String> = s
+            .chat_members(&chat)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+        assert!(
+            members.contains(&"me-2".to_string())
+                && !members.iter().any(|m| m.trim().eq_ignore_ascii_case("me")),
+            "{members:?}"
+        );
+        assert!(
+            take_kept_line(&s, t, &seq_peer::peer_person_id(" Me ")).is_some(),
+            "the friend's turn takes its line"
+        );
+        let ask = s
+            .mem_facts_ask(t)
+            .unwrap()
+            .expect("the memory pass reads the line");
+        assert!(
+            ask.lines.iter().all(|l| l.who != "me"),
+            "filed as the owner's"
+        );
     }
 
     async fn until(what: &str, mut done: impl FnMut() -> bool) {

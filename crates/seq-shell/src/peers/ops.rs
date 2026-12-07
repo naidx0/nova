@@ -1533,6 +1533,7 @@ impl Machine {
                 "title": self.link_chat_title(chat_id).unwrap_or_else(|| s.roster().title.clone()),
                 "link": self.link_name(), "host_key": self.key(), "fingerprint": self.key().fingerprint(),
                 "online": online, "held": s.held().len(), "ended": state,
+                "move_waiting": self.move_waiting(chat_id),
                 "needs_folder": self.needs_folder(chat_id),
                 "waiting_for_folder": self.waiting_for_folder(chat_id).len() }));
         }

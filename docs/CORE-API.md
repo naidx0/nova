@@ -17,7 +17,7 @@ Workspace contract W2: `whereami {}` -> `{card}`: the rules and the where-you-ar
 
 The app `run_agent` channel emits approval events as `{ "type": "approval", "id", "label", "tool", "input" }`. `input` is the complete structured tool payload (for example `{ "command": "git fetch --all" }`), while `label` is only a short display summary. The UI renders the full command.
 
-**Full auto.** Nova adds no permission layer of its own to the person's runs (`ApprovalHub::request_why`): every call of the person's own run, and of their own paired computer's, is allowed at once in every mode, and each agent runs on its own permissions (Claude `--permission-mode bypassPermissions`, Codex `approvalPolicy: never` with `danger-full-access`). A run that only reads (outside a coding thread, a read only Pilot's, a Leave this plan turn's and its children's) is held by its provider: Claude without its shell and edit tools, Codex in its `read-only` sandbox; an agent with no such setting (an ACP agent) asks, and the hub answers with no card: a read only Pilot's and a plan turn's run is allowed only reads (`approval::READ_ASKS`, the `seq` calls `approval::seq_call_read` names — the reads, the run's own output (`show`, `artifact`) and delegation (`delegate`, `await`, `thread_message`), the one boundary the `seq` server itself enforces under `Caps::read_only` — and a connector read) and refused every other ask, an unknown one included — an ACP ask keeps the `mcp__seq__` name its call reported only when the ask's kind is a read kind and the named call is one `seq_call_read` serves (the report is metadata, not proof; a call the list does not serve keeps the name and the refusal it carries, an allowed read under a write kind is judged as the write it claims, and an ask nothing classifies is `approval::UNCLASSIFIED_ASK`) —, and a run outside a coding thread is refused its write asks (`approval::WRITE_ASKS`, the one list Codex's setup check reads too), the `seq` calls its read-only scope does not serve (`seq_call_read` again), an `UNCLASSIFIED_ASK`, and a connector call the app did not stamp a read (the same positive policy a Pilot's or a plan turn's connector asks get: only `scope` `read` runs), and gets `Caps::read_only` too, so its `seq` server serves it the same reads alone, the merged thread tools included (its reply is its output: the thread scope it launches with is marked read only too, and the server asks the run's caps again at every listing and call so a stale scope cannot leave the writes served). Computer use runs only in a run the person is at or their own paired computer's; a turn the app starts by itself (a PR watch's or the team checks' fix turn, a lead's wake) is held, so its calls run and computer use is refused. What still reaches the person on an approval card: an agent's own question (`approval::VENDOR_ASKS`) and its leaving plan mode, in every run, though a run nobody is at (unattended or declining) is told to go on without an answer; a step only the person can take (`ApprovalHub::ask_person`); and every call of a friend's run (a peer's prompt on the person's agent), which runs only on Claude, in its default mode with none of the person's settings files, hooks, memory, connectors or environment (and so none of their deny rules either). Each of those cards covers that call only (`approval::ONCE_*`): no card offers "Always allow". The spend cap, the run-folder check and the secrets guard (`secret_paths`) stand apart from the hub and are unchanged.
+**Full auto.** Nova adds no permission layer of its own to the person's runs (`ApprovalHub::request_why`): every call of the person's own run, and of their own paired computer's, is allowed at once in every mode, and each agent runs on its own permissions (Claude `--permission-mode bypassPermissions`, Codex `approvalPolicy: never` with `danger-full-access`). A run that only reads (outside a coding thread, a read only Pilot's, a Leave this plan turn's and its children's) is held by its provider: Claude without its shell and edit tools, Codex in its `read-only` sandbox; an agent with no such setting (an ACP agent) asks, and the hub answers with no card: a read only Pilot's and a plan turn's run is allowed only reads (`approval::READ_ASKS`, the `seq` calls `approval::seq_call_read` names — the reads, the run's own output (`show`, `artifact`) and delegation (`delegate`, `await`, `thread_message`), the one boundary the `seq` server itself enforces under `Caps::read_only` — and a connector read) and refused every other ask, an unknown one included — an ACP ask keeps the `mcp__seq__` name its call reported only when the ask's kind is a read kind and the named call is one `seq_call_read` serves (the report is metadata, not proof; a call the list does not serve keeps the name and the refusal it carries, an allowed read under a write kind is judged as the write it claims, and an ask nothing classifies is `approval::UNCLASSIFIED_ASK`) —, and a run outside a coding thread is refused its write asks (`approval::WRITE_ASKS`, the one list Codex's setup check reads too), the `seq` calls its read-only scope does not serve (`seq_call_read` again), an `UNCLASSIFIED_ASK`, and a connector call the app did not stamp a read (the same positive policy a Pilot's or a plan turn's connector asks get: only `scope` `read` runs), and gets `Caps::read_only` too, so its `seq` server serves it the same reads alone, the merged thread tools included (its reply is its output: the thread scope it launches with is marked read only too, and the server asks the run's caps again at every listing and call so a stale scope cannot leave the writes served). Computer use runs only in a run the person is at or their own paired computer's; a turn the app starts by itself (a PR watch's or the team checks' fix turn, a lead's wake) is held, so its calls run and computer use is refused; a lead's wake keeps the lead's run (`approval::Origin`, `ApprovalHub::origin` and `keep_origin`), carried with the turn itself (`turn::start_turn_from`) or with its queue row (`Store::queue_add_in`'s origin, `queue_take_next_with_origin`, `NextSend::origin`, `send_held`'s origin), and kept when a refused send goes back to the queue (with its own mode) and when Steer now or Auto moves the row (`queue_send_queued`); an app-queued send refused for good (`turn::FRIEND_FOLDER_UNKNOWN`, `turn::FRIEND_STAYS_HERE`) is dropped with `chat::WAKE_DROPPED` in the thread instead of blocking the queue: a friend's lead's wake is a friend's run in the friend's folder, every call asked, never sent to a linked computer, and a lead that only read (a read only Pilot, a plan turn, outside a coding thread) or ran a setup's tools still does; a `Sub-threads` turn with no origin, from any sender, is held to the floor (a friend's run that only reads, refused as its folder is not known). What still reaches the person on an approval card: an agent's own question (`approval::VENDOR_ASKS`) and its leaving plan mode, in every run, though a run nobody is at (unattended or declining) is told to go on without an answer; a step only the person can take (`ApprovalHub::ask_person`); and every call of a friend's run (a peer's prompt on the person's agent), which runs only on Claude, in its default mode with none of the person's settings files, hooks, memory, connectors or environment (and so none of their deny rules either). Each of those cards covers that call only (`approval::ONCE_*`): no card offers "Always allow". The spend cap, the run-folder check and the secrets guard (`secret_paths`) stand apart from the hub and are unchanged.
 
 **No Always allow.** Full auto keeps no rule: no card offers "Always allow", and an `allow_always` answer is a yes for that call only. The `approval_rules` table an older build filled is left as it is and never read.
 
@@ -973,12 +973,13 @@ yes is for that run only and nothing is written.
 **Asking instead of switching on**. `Caps.ask_tools` is true while the app has a browser or
 a screen that is still off for the run; then the lead's list carries one small tool, `request_tools {tool: "browser" |
 "computer"}` (about 4 tokens of description, inside the ceilings the list already had; `browser` and `computer` stay out).
-The call goes to the host (socket op `request_tool` `{caller, tool}`), which asks the person through the approval hub
-(`ApprovalHub::request_tools`): an `Approval` event with `tool: "request_tools"`, `input: {tool}` and `label: "Allow browser
-for this run"`, asked in Ask and Auto (Skip approves it at once with no event), never stored as an "Always allow" rule. A yes turns the tool on for that run
-only (the next `caps` lists it, and the server sends `notifications/tools/list_changed`); the answer is `{on: <tool>}`.
-A no, a tool this computer lacks, or computer use for an unattended or peer run is an error result. `computer` still asks
-per app inside each call.
+The call goes to the host (socket op `request_tool` `{caller, tool}`), which asks the approval hub
+(`ApprovalHub::request_tools`). A run the person is at, or their own paired computer's, gets the tool at once with no card (a
+run on its own logs an `Allow <tool> for this run` row); a friend's run asks the owner with an `Approval` event (`tool:
+"request_tools"`, `input: {tool}`, `label: "Allow browser for this run"`) whose yes covers that call only. A yes turns the tool on
+for that run only (the next `caps` lists it, and the server sends `notifications/tools/list_changed`) and is never stored as a rule;
+the answer is `{on: <tool>}`. A no, a tool this computer lacks, a name but `browser` and `computer`, or `computer` for a run the
+person is not at is an error result. A read only run's list has no `request_tools`. A `computer` call after a yes asks nothing.
 
 ```jsonc
 // A live turn's prompt starts with this block (context::with_preamble); pack_handoff unwraps it, so a failover or a
@@ -1920,15 +1921,14 @@ the side threads it starts with `delegate` inherit that). Nothing the person see
 an agent has no access level of its own, since every run of the person's own is full auto. The hub forgets a run's mode when the run ends.
 
 **Computer use (the tool comes later).** A tool named `computer` under any server prefix
-(`mcp__seq__computer`) is its own class, `Class::Control`, keyed by `input.action` (`screenshot`, `zoom`, `cursor_position`,
+(`mcp__seq__computer`, `approval::is_computer_tool`) takes `input.action` (`screenshot`, `zoom`, `cursor_position`,
 `windows`, `wait`, `click` (alias `left_click`), `double_click`, `right_click`, `middle_click`, `drag` (alias `left_click_drag`),
-`move` (alias `mouse_move`), `scroll`, `type`, `key`, `hold_key`, `focus_window`) and the app `input.target.exe`, else
-`target.app`, `exe`, `app` (lower case). The first call for an app asks in Ask and Auto; Skip allows it at once with no event,
-the harness `approve` tool included. The person's answer grants or denies that app for the run, never as a rule ("Always
-allow" is a yes for the run). After a grant, Ask still asks for every input action and lets the five read actions pass,
-Auto runs known actions; an unknown action or a call naming no app asks in Ask and Auto. A denied app is denied without a
-question for the rest of the run. An unattended or peer run is denied without a question. The approval event is the usual
-`{ type: "approval", id, label, tool, input }` with `label` `"<tool>: <action> in <app>"`.
+`move` (alias `mouse_move`), `scroll`, `type`, `key`, `hold_key`, `focus_window`) and names its app in `input.target.exe`, else
+`target.app`, `exe`, `app` (lower case; `approval::computer_app`). The hub has no class and no per-app grant for it:
+`ApprovalHub::request_why` allows it at once, in every mode, with no question, no event and no rule, for a run the person is at
+or their own paired computer's, and refuses it for every other run (unattended, held, declining or a friend's) with
+`Forbidden::ComputerUse`; a read only run is refused it too (`SEQ_ONLY_WRITES`). What still holds is the harness's own check of
+each call, below.
 
 ## Screenshot to chat
 
@@ -2059,12 +2059,12 @@ the call is refused). One window at a time, never the whole desktop.
 - **Coordinates.** The window is captured at its native size and scaled to fit 1280x720 (never enlarged); every
   coordinate is mapped back against where the window is now. A window that changed size, a point outside the picture,
   or a click before a screenshot of that window is refused.
-- **Asking.** The call is checked and its window found first, then the hub asks (`approval::Class::Control`) with the
-  args and a `target` of what was found: `{window_id, app, exe, publisher, product, title}`; the grant key is
-  `publisher/product/exe` (the exe's version information; on macOS the bundle id, the app's name and its executable). The
-  first call for an app asks in Ask and Auto,
-  never in Skip; `wait` and `cursor_position` never ask. The permission prompt (`approve`) passes `mcp__seq__computer` on to
-  the call; any other server's `computer` asks there.
+- **Checking.** The call is checked and its window found first, then `run_computer` puts it to the hub
+  (`ApprovalHub::request`) with the args and a `target` of what was found: `{window_id, app, exe, publisher, product, title}`
+  (`computer_app` keys it `publisher/product/exe`: the exe's version information; on macOS the bundle id, the app's name and its
+  executable). The hub answers as above, so no call asks the person; `wait` and `cursor_position` never reach it. The permission
+  prompt (`approve`) passes `mcp__seq__computer` on to the call (`asks_inside`); any other server's `computer` is judged by the hub
+  the same way.
 - **Refused without a question:** this app's own window; windows on the capture hidden list (password managers,
   credential prompts); input into terminals or elevated windows; a point another window covers; a window that does not
   come to the front; typing into a password field (or one UI Automation or Accessibility cannot check); key combos that
@@ -2246,10 +2246,10 @@ run, so the pieces joined are exactly the whole text scrubbed and no piece carri
 the chat is that scrubbed text. A file the run writes is scrubbed whole, then shared as a blob (`md`, `csv`, `json`, `txt`
 as themselves; anything active, a page, an SVG, code, as `text/plain` named `<name>.txt`, so it is read, never run).
 
-Each person's permission mode. The chat's owner sets, per person and per chat,
-the mode that person's prompts run with on the owner's agents: Auto or Skip from the app when adding them (the
-add-person flow) and changed from the roster; Ask (the owner approves every call) is the fallback when none is set
-and is not offered in the UI. It is `Access::mode` in the signed roster, so the host enforces it and every copy agrees:
+Each person's permission mode. The roster keeps, per person and per chat, a mode for that person's prompts on the
+owner's agents, but the hub asks the owner about every tool call of a friend's run whatever it says (`Seat::Peer`, "A
+friend's run asks on every tool call" below), so the app offers no mode: the add-person flow invites with Ask, and no
+menu changes it (`peer_set_mode` stays on the wire, unused by the app). Ask is also the fallback when none is set. It is `Access::mode` in the signed roster, so the host enforces it and every copy agrees:
 on the owner's machine a peer prompt runs with the mode the owner set for its author (`prompt::peer_mode`), never the
 author's own choice nor another person's; the owner prompting a member's agent gets that member's own mode for it; a
 member prompting another member's agent gets the stricter of the two. Only the owner decides a mode (`Action::SetMode`):
@@ -2356,11 +2356,14 @@ code does both), `peer_fetch_timer` (it is `peer_chat_settings { fetch }`).
 ```jsonc
 // PeerStatus
 { "chat_id": "c1", "role": "host", "link": "online", "host_key": "<64 hex>", "fingerprint": "3f2a 9c01 77de 0b4e 51aa c2f0",
-  "relay": "ws://127.0.0.1:7878", "online": ["ana"], "held": 1, "needs_folder": true, "waiting_for_folder": 1 }
+  "relay": "ws://127.0.0.1:7878", "online": ["ana"], "held": 1, "move_waiting": null, "needs_folder": true,
+  "waiting_for_folder": 1 }
 // role: "host" | "member". link: "online" | "connecting" | "offline". A member's also has "rung": the `PeersStatus` rung
 // of its link to the host, null while not connected (the host reads each person's in `peer_members`). When ownership moved
 // to another person: "ended": { "why": "host_moved", "host": "<key>" }. When the owner moved the chat to another of their
 // own computers (`move_host`), the chat does not end: `host_key` is the new computer's and `peer://host_moved` says so.
+// move_waiting (host only): null, or { "on": "<name>" } while the chat waits to move to the host the person picked
+// until the machine of the person named, who runs the chat's team, moves this person's place in the team there.
 // needs_folder: an agent of this chat runs on this machine (it bills this person) and this machine has no project
 // folder for the chat (or the folder is gone); waiting_for_folder: held prompts that start once one is picked.
 
@@ -2593,8 +2596,9 @@ folder for the chat. `request_access` works for team chats this machine has hear
 `resolve_request` takes `request` as the string `access_requests` returns (or its number). Until teams travel between
 machines in both directions (plan slice 12), only the team owner's machine makes team codes and changes the team; it
 sends the chain to the team's people and each host lists its team chats to those who may see them. When the team owner
-picks another of their computers as the host, the team host moves there with their team chats (Moving the host, below):
-from then on that computer changes the team and the old one does not.
+picks another of their computers as the host, the team host moves there with their team chats, or on its own when no
+team chat of it runs on the old computer (Moving the host, below): from then on that computer changes the team and the
+old one does not.
 
 | App command | args | returns |
 |---|---|---|
@@ -2606,7 +2610,7 @@ from then on that computer changes the team and the old one does not.
 | `approve_join` | `{ request, yes: bool, mode? }` | `{ ok: true }`. One click. `mode`: the permission mode the chat's owner gives the person let into a chat (a friend code takes none; without it the chat's default, Ask). A friend code's yes adds the friend on both machines; an invitation code's yes is the maker's `admit` into the chat (or the team invite and the joiner's own enrollment appended to the team's chain, both or neither, stored before the chain is sent; someone in the team already is added nothing and sent the chain); a chat request's yes is `admit`. `no` declines (the joiner is told "declined"). |
 | `list_friends` | `{}` | `{ friends: FriendView[], teammates: FriendView[] }` (humans only; agents are chat members, not friends) |
 | `remove_friend` | `{ key }` | `bool`. Nothing more goes to them; their profile is forgotten here; their machine is never let in automatically again. |
-| `invite_to_chat` | `{ chat_id, key, mode? }` | `{ ok: true }`. Only a friend or teammate (`MemberOp::AddKnown` to the host, then a signed `ChatInvitation` to them, sealed). Anyone else needs an invitation code. `mode`: the permission mode the chat's owner picked for them in the add-person flow (Auto or Skip); from anyone but the owner the host refuses an invitation that names one. Without it: the chat's default, Ask. |
+| `invite_to_chat` | `{ chat_id, key, mode? }` | `{ ok: true }`. Only a friend or teammate (`MemberOp::AddKnown` to the host, then a signed `ChatInvitation` to them, sealed). Anyone else needs an invitation code. `mode`: the permission mode the chat's owner names for them (the app's add-person flow always names Ask; a friend's run asks on every call whatever it is); from anyone but the owner the host refuses an invitation that names one. Without it: the chat's default, Ask. |
 | `accept_invite` | `{ chat_id, yes: bool }` | `PeerStatus` when `yes` (this machine connects to the chat's host and is in at once), else `{ ok: true }` |
 | `request_access` | `{ chat_id }` | `{ seq }`. Team owners, admins and technical staff only; the receipt is `held { why: "awaiting_access" }` until the chat owner answers (then `stored` and a welcome, or `declined`). |
 | `resolve_request` | `{ chat_id, request, accept: bool, mode? }` | `Change[]`. The chat owner only. `mode`: the permission mode the person let in gets. |
@@ -2866,10 +2870,13 @@ it; seqd loads the header values only to scrub replies. The row's count uses `se
   is unchanged. A `structuredContent` whose value a text block already carries is sent once (the text block);
   kept, it stays an object.
 
-**Approval class** (`approval::Class::Connector`): judged like network or terminal (Ask and Auto ask, Skip runs it), except
-that the first call of each connector in a run asks in Ask and Auto (Skip allows it at once, also through the harness `approve` tool).
-"Always allow" is a yes for that call only.
-The CLI's own check of a connector tool (Claude `mcp__seqc_*`) passes: the wrapper asks with the call in hand.
+**Approval** (`connectors::APPROVAL_TOOL`, the harness tool `connector`; there is no approval class): the app stamps the call's
+`scope` from the connector's stored row for that tool, never from what the asker sent, and refuses a tool the row's grants turn
+off before the hub sees it. The hub then allows the call at once for the person's own run (their own paired computer's included)
+in every mode, asks the owner for a friend's run (a yes covers that call only, `ONCE_REMOTE`), and for a read only run or a run
+outside a coding thread allows only a call stamped `read` (`read_only_allows`). No call asks because it is a connector's or the
+first of its run, and no rule is kept. The CLI's own check of a connector tool (Claude `mcp__seqc_*`) passes: the wrapper asks
+with the call in hand.
 
 Tool search (system design slice 9; `sequence_core::toolsearch`). Every tool's card costs the model tokens in every
 turn. When a connector's whole `tools/list` reply, after the schema trim, is over the wrapper's `--search-over <bytes>`,
@@ -2899,23 +2906,9 @@ call is allowed, before it goes out, and writes the answer onto it when an HTTP 
 error clears its thread's steps; a turn that was stopped, failed, or cut by the app closing leaves them. When a later
 turn of that thread makes the same call: with a stored answer, the answer is returned with the new request's `id` and
 nothing is sent, once (the same call again in that turn is sent); with no stored answer, nobody knows whether it went
-through, so the approval input is stamped `"repeat": true` and the hub asks the person in every mode, under every
-"Always allow" rule and with "Never ask for sends" on. The card's label ends ": begun before the last turn was cut,
-it may already have happened"; a run nobody can answer is refused. A no leaves the step, so the next try asks again.
-If the step cannot be written down, the call is denied. Reads are never steps.
-Outside content (system design slice 8; `approval::outside`). A run that was let read from outside this computer (a
-`WebFetch` or `WebSearch`, a browser `open`, a shell command classed as a network call, a connector read) may have read
-an instruction somebody planted. The next call of that run that acts somewhere else is asked, in Ask and Auto, whatever
-"Always allow" rule or earlier yes of the run would have answered it: a shell command that is not known safe, a tool of
-an MCP server that is not Nova's, and a connector's draft, write or send. A connector's own content does not hold that
-connector's own calls, so reading and then writing in one connector follows its rule. The card's label ends ": this
-run has read outside content, so a yes covers this call only"; the yes saves no rule and lifts the hold until the run
-reads from outside again, a no leaves it on, and a run nobody can answer is refused. Reads, edits in the folder, safe
-commands and further web calls are not held. Skip and a Pilot on its own are unchanged. A sub-agent
-starts held for what its lead had read (`inherit_run`). When the app drops a run it keeps where the run read from under
-the store key `thread.read_outside.<thread id>` (a JSON list: a connector's id, `""` for the web), and the next turn the
-app opens for that chat starts held for it, since its agent still has that content in front of it; a yes to a held
-call empties it.
+through, so the approval input is stamped `"repeat": true`. The hub reads no stamp: the call goes out like any
+connector call, and only a card a friend's run raises ends its label ": begun before the last turn was cut, it may already have
+happened". If the step cannot be written down, the call is denied. Reads are never steps.
 A handoff (`handoff` tool, `inbox::send_in`) is a step too, keyed by its recipient, stage and body, and stored with the
 handoff in one transaction, so it has no unknown state: a later turn's same handoff after a cut returns the id of the
 one already sent, once, and the recipient has it once. `thread_message`, `delegate` and `agent_spawn` are not steps:
@@ -2939,7 +2932,7 @@ definitions, RESEARCH-harness-performance.md section 8).
 - A server echoing its token: scrubbed from every line before the agent sees it (a value under 4 bytes is not searched).
 - Prompt injection in tool output: fenced as untrusted data, as the browser tool's page text.
 - A newly added or changed server acting before the person trusts it: enabled for nobody until switched on; the first call per
-  connector per run asks in Ask and Auto.
+  connector's tools carry only the grants its row stores, and a scope turned off mid-run is refused.
 - Processes left behind by a count or a run: own process tree, killed on exit or timeout (test with a server that starts a
   grandchild).
 - Not held: a malicious server can still exfiltrate what it is given in a call's arguments, and it runs with the person's
@@ -3040,16 +3033,20 @@ thread: history and sub-agent threads stay.
   seq-shell: `Api::handoff_thread`, `handoff_messages`, `handoff_post` (as `me`).
 - Replies: `Store::note_reply(thread, reply_to, who)` stores a `reply` event
   (`{type: "reply", reply_to: <message id>}`, role `system`, never unread, the thread does not move) just before the
-  person's line the turn stores; `thread_replies(thread) -> {line id: quoted id}` pairs each with the next line the
-  person posted (a reply with no line after it quotes nothing). The messages table keeps its schema; agents never read
-  the event (`transcript` is text only). seq-shell: `Api::note_reply(thread, reply_to)` (as `me`), `thread_replies`.
+  person's line the turn stores; `thread_replies(thread) -> {line id: quoted id}` (and the page-ranged
+  `thread_replies_in(thread, from, to)`) pairs each with the next line the person posted (a reply with no line after it
+  quotes nothing). The messages table keeps its schema; agents never read the event (`transcript` is text only).
+  seq-shell: `Api::note_reply(thread, reply_to)` (as `me`), `thread_replies`.
 - A Pilot may react instead of answering: `turn_prompt` says how (`REACT_HOW`: a reply that is only
   `[[react:EMOJI]]`); `chat_turn_with` puts such a reply (`reaction_of`) on the person's line under the Pilot's member
   id (`put_reaction`, `last_line_of`), stores no post and hands nothing on; its `Reply` has `kind: "reaction"`, `body`
   the emoji and `message_id` the line (every other reply `kind: "text"`). The marker also takes a status name
   (`STATUS_REACTIONS`: `[[react:seen]]` -> 👀, `[[react:working]]` -> 🔨, `[[react:done]]` -> ✅): `put_reaction` takes
   the agent's other status emoji off the line first, so its newest status stands (a plain emoji never moves one).
-  Pills mark which agents hold an emoji (`Reaction.who` -> the `agents` marks on the scene's `Reaction`).
+  Pills mark which agents hold an emoji (`Reaction.who` -> the `agents` marks on the scene's `Reaction`);
+  `Store::thread_reactions_in(thread, me, from, to)` reads reactions targeting messages in `from..=to`,
+  `Store::edited_files_for(thread, paths)` checks only the named artifact paths, and `Store::card_picks_after(thread, after_id)`
+  reads `card_answer` picks after a cursor.
 
 ### Session location (`sequence_core::location`)
 
@@ -3202,33 +3199,18 @@ item's `data.last_run` keeps `{thread_id, at}`. App commands: `control_assign_ma
 - Artifact listing separates identity from bytes: `list_artifacts { thread_id, before_id? }` returns `{ items, next_before_id }`, a newest-first page of at most 200 versions and 512 KiB serialized metadata. Artifact keys and paths are capped at 4 KiB, titles at 1 KiB, and kind/language at 128 bytes when written. Metadata includes (`id`, `thread_id`, `key`, `version`, `title`, `path`, `kind`, `language`, `added`, `removed`, `size`, `sha256`, `truncated`) and no `content`. Items within each page are oldest-first; pass `next_before_id` as `before_id` for the next older page, and null means there are no more versions. The pane requests `artifact_content { id }` only for the selected version; it returns that stored content or `null` if the version was removed. Stored bodies are capped at 512 KiB, while `size`, `sha256`, and `truncated` describe the original write. The UI discards a response when selection changes, and caches fetched content by artifact ID for the current pane session.
 - `save_file { name, text }` opens the native save dialog and writes the chosen copy atomically. It returns the path only after the write succeeds, returns `null` when the person cancels, and returns an error when the dialog or write fails.
 
-## Auto mode: shell commands
+## Shell commands and the hub (`sequence_core::approval`)
 
-Auto runs reads, edits inside the run's folder and known-safe commands without a question; network, unknown and destructive commands ask. A shell command (Claude's Bash and PowerShell tools, Codex's commands) is read as its shell reads it, and a compound (`;`, `&&`, `||`, pipes, new lines) runs only when every part would run on its own.
+The hub reads no shell command. Nova has no command classifier: no read, write or destructive lists, no `script_class`, no check of where a redirection writes, no reading of a script's structure. `ApprovalHub::request_why` judges a call by its tool name and the run's seat (the full auto paragraph at the top of this file says which calls reach the person), and `Mode` decides nothing in it. PR #241 and PR #259 removed the classifier.
 
-- **Shell writes are edits.** A write to a file in the run's folder or its CLI scratch folder runs in Auto like an Edit or Write call: a redirection (`cat > f <<'EOF'`, `cat >> f <<EOF`, `printf .. > f`, `echo .. >> f`, `cmd > log 2>&1`), `tee` (`-a`) and PowerShell's `Set-Content`, `Add-Content` and `Out-File` with one path. A relative path is taken from where a `cd` earlier in the same command went (`cd "<project>" && cat > f`), else from the run's folder, and every path is resolved through links and junctions. A write outside both folders, into `.git`, to a device (`/dev/..`, `NUL`, `COM1`), to an NTFS stream or a PowerShell provider (`a:b`, `Env:x`), through a wildcard, by a relative path that climbs (`..`), or in a run with no folder known, asks. Ask asks about every shell write; Skip runs it.
-- **Here-documents.** A here-document's lines are the command's input, never read as commands. With a quoted delimiter (`<<'EOF'`) they are taken as written; with an unquoted one a command substitution or `${` in them asks. A here-string (`<<<`) and a here-document with no end ask.
-- **Inline scripts.** `python -c <code>`, `python - <<'EOF'`, `node -e <code>`, `node -p <code>` and `node - <<'EOF'` run in a run whose folder is known, from where the shell is (the run's folder, or where an earlier `cd` in the same command went, itself inside), with any argument after the code in the folder. They are code the agent wrote, as a file it writes and runs is, and Auto already runs `python <file>`, `node <file>` and the shell write of that file. An option before the code (`python -X dev -c`, `node --inspect -e`), code not known here (`"$CODE"`), an argument or `cd` out of the folder, and a run with no folder known ask.
-- **A denial nobody answered says how to carry on.** `ApprovalHub::request_why(run, tool, input)` is `request` plus the text for the agent when a call is denied because nobody answered (a held run's question that waited out its hold, or one nobody could be asked): `approval::NOBODY_TO_ASK`, "Nobody can approve this now, so it did not run. Make file changes inside the project with your Edit or Write tools, run tests with the project's own test command, and carry on with the task." A no the person gave keeps no text. The failover driver asks `Host::approve_why` (default: `approve`, no text) and answers with `Session::respond_with(id, decision, message)` (default: `respond`); Claude sends the text as its permission answer's `message` instead of "Rejected by the user", and `seqd brief` supplies it. Codex and ACP answers carry no message, so they are unchanged. The text is sent only on that denial, never in a prompt or tool list.
-- **A setup's tool list (a teammate's `tools`) is passed to the CLI, never checked again by the hub.** `ApprovalHub::set_run_setup_tools(run, setup, tools)` keeps the list for the spawn: the agent's own permissions hold it to the list, so Nova adds no refusal of its own (no deny for a tool outside it, `browser` and `computer` in `request_tools` and the harness computer tool included); an absent or empty list is no limit of its own, and a list set over an inherited one (a child of a restricted lead) keeps only the tools in both, by case-insensitive name; lists with nothing in common allow no tool. At spawn the same list (`ApprovalHub::run_setup_tools`, `SessionSpec::setup_tools`) goes to the CLI: Claude gets `--disallowedTools` naming every built-in tool the list leaves out (never `--allowedTools`, which only skips a prompt), so Read, Grep and Glob cannot run unlisted; Codex runs in its `read-only` sandbox when the list names no tool that writes (`Bash`, `shell`, `exec`, `local_shell`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `apply_patch`), where Codex itself refuses a write; a list that names one runs with the run's own sandbox, since Codex cannot let edits through and keep commands out. Under full auto the list does not hold a Claude run's MCP tools. A run's setup approval mode caps it also when it is unattended or held; the run stays unattended, and a later switch or marker never raises the cap. The setup is applied on the delegated child spawn, the resume of a side thread, every turn in a teammate's side thread or direct message (`start_turn` finds the teammate from the thread), and a teammate on another computer (`teammate_ask`, the harness path) is sent the lowered mode only. A thread with a `teammate` marker whose teammate cannot be loaded (deleted, or a profile this build cannot parse) fails closed: the run is held to Ask with the tool list `(no tool)`, never the chat's mode with no list (`apply_thread_setup`); no card text names it. Not enforced on these paths: the tool list for a teammate on another computer (`ask_device` sends a mode only), `seqd brief` (BriefHost never sets a setup), and Codex `thread/fork` (it sends the thread id only, so the fork keeps the source thread's own settings).
-- **A script the run wrote asks in Auto**. A command that runs, as its program or through `python`, `python3`, `py` or `node`, a file whose name the same run wrote (an edit tool's path, a redirection, `tee`, a PowerShell writer, or an argument of `cp`; `ApprovalHub` keeps the names per run until `detach`) asks as it would in Ask. Reads and searches of that file, the project's own test or build runner on it (`proof::is_project_check`, `test_or_build`), a script the run did not write, and inline code (`python -c`) still run. Codex's sandbox runs its own writes and commands without the hub, so there this holds only for what reaches the hub.
-- **A Pilot's profile holds its run** (AGENT-SYSTEM 4.5, slice B). `pilots::apply(hub, run, t)` calls `ApprovalHub::set_run_pilot(run, read_only, ask_before)`; a second call and a child's inherited limits (`inherit_run`) only add. Read only (`permission: read_only`, or a permission this build does not know) refuses, in every mode and Skip included, every edit tool and every shell command that is not only reads, searches and the project's checks (a redirection, a copy, code handed to `python` or `node`, `npm`, `npx`, `curl`, a command not known here), with `READ_ONLY_PILOT` as the agent's reason. Each `ask_before` word asks before its calls in every mode, Skip included, and a yes is for that call only: `approval::ASK_BEFORE_CALLS` is the one table (`email`: a destructive send or a connector naming mail, email, gmail, outlook or send; `merge`: a command naming merge; `spend`: a connector naming a payment word; `push`, `publish`: a destructive command naming them; `delete`: a remote destructive or connector command naming delete/drop/destroy/remove; `install`: a Web, Term or Destructive command naming install). `pilots::ask_before(t)` is the Pilot's own words plus push, publish and delete, which every Pilot asks before.
-
-## Skip mode and the destructive set (`sequence_core::approval`)
-
-Skip is the bypass: a run someone is at approves every classified call at once, with no question, no `Approval` event and no card — a delete, a force-push, a push to `main`, computer use, a connector's call and `request_tools`, through `request` and the harness `approve` tool alike. What still fires is the run's own hold, not the mode's question: a Pilot's `ask_before` words and a connector send whose row does not say "never ask" still ask, and what is denied stays denied (a read-only Pilot). Skip keeps no grant, no remembered push remote and no per-chat memory. Every run of the person's own is judged so, also one nobody is at, and it writes their memory and chats too. A friend's run (a peer's prompt) keeps the floor below even when the host's mode is Skip, and fails closed when nobody can be asked. The person's own linked computer's run is theirs: it runs like their own whatever mode it carries (a link is admitted on Ask, which decides nothing), with no card (`turn::peer_run_tests::a_linked_computers_prompt_runs_in_full_auto_whatever_its_mode`).
-
-Accept edits (`Mode::Edits`) runs reads and edits inside the run's folder; every command, network call, connector call and edit anywhere else asks. Its rank sits between Ask and Auto (`Mode::rank`), so a ceiling of Auto keeps it and a ceiling of Ask lowers it.
-
-The destructive set (`Class::Destructive`: a command that deletes, destroys git history or work not yet committed, or sends) is what Ask and Auto ask about and what a peer's Skip run still stops for. It is defined once, in `approval::destroys`, and is judged on the command's structure as the shell reads it, never on substrings.
-
-- **Every command the shell would run.** Each command of every list and pipeline, on any separator (`;`, `&&`, `||`, `|`, `|&`, a background `&`, new lines, a continued line), inside command and process substitutions (`$(..)`, backquotes, `<(..)`), subshells, `{ ..; }` groups, function bodies, `if`/`for`/`while` bodies and PowerShell script blocks and expressions; a script handed to a shell (`sh -c`, `bash <<'EOF'`, `echo .. | sh`, `cat <<'EOF' | sh`, `eval`, `trap`, `pwsh -Command`, `cmd /c`, `iex`, a `git -c` value); and behind a command that runs another (`xargs`, `find -exec`, `sudo`, `env`, `nohup`, `timeout`, `npx`, `watch`, `ssh`, `Start-Process` and the like). A name counts as it runs: `\rm`, `'rm'`, `/bin/rm`, `RM`, `FOO=1 rm` are `rm`, and a name only known when it runs (`$RM`, `$(which rm)`) stops.
-- **Data stays data.** A here-document's lines and quoted strings are never read as commands unless a shell or SQL client reads them: `cat > notes.md <<'EOF' .. ; rm -rf build .. EOF`, `echo "rm -rf"`, `grep -rn 'rm -rf' scripts`, `cat rm-notes.txt` and `git commit -m "$(cat <<'EOF' .. EOF)"` run in Skip.
-- **The set.** Deletes: `rm`, `rmdir`, `unlink`, `shred`, `truncate`, `dd`, `rimraf`, `mkfs*`, cmd's `del`, `erase`, `rd` (in every shell), PowerShell's `Remove-Item`, `ri`, `Clear-Content`, `clc`, `Clear-Item`, `cli`, `Clear-RecycleBin` and `ForEach-Object Delete`, `find -delete`, `rsync --delete*` and `--remove-source-files`, and SQL `DROP TABLE`, `DROP DATABASE`, `DROP SCHEMA`, `TRUNCATE TABLE`, `DELETE FROM` given to a SQL client (`psql`, `mysql`, `sqlite3`, ..). Git: `push`, `clean`, `reset --hard`, a `checkout` that discards (`--`, `.`, `-f`, a path after a commit), `restore` of the work tree, `switch --discard-changes`, `branch -d`/`-D`/`-f`, `tag -d`/`-f`, `stash drop`/`clear`, `rm` (not `rm --cached`), `reflog expire`/`delete`, `gc --prune`, `prune`, `filter-branch`, `filter-repo`, `update-ref -d`, `worktree remove`. Sends: `git push`, `gh pr merge`, `gh <thing> delete`, `gh api` with `DELETE`, `npm`/`pnpm`/`yarn`/`bun publish` and `unpublish`, `cargo publish`, `sendmail`, `mail`, `mailx`. PowerShell: `Remove-Item` and a .NET `Delete(` named anywhere, a string included.
-- **Decided and not in the set.** A redirection (`> f`, `: > f`) and `tee`, which overwrite a file as the Write tool does (Skip runs both); `mv` and `cp` onto an existing file, for the same reason; `git rm --cached`, which leaves the file; `git commit --amend`, `git rebase` and a soft or mixed `git reset`, whose commits stay in the reflog; `git checkout <one name>`, taken as a branch switch, which refuses to overwrite changes.
-- **Not judged** (what runs is not in the command): a script file (`bash x.sh`, `python x.py`, `npm run clean`, `make clean`), inline code of another language (`python -c`, `node -e`), a script piped from anything but `echo`, `printf` or a here-document (`curl .. | sh`), other tools' own deletes (`docker rm`, `kubectl delete`, `cargo clean`), a git alias from a config file. A script the check cannot read (an unclosed quote, a `case` pattern's `)`) stops when any word in it names the set.
-- **Both doors.** `ApprovalHub::request` (the stdio permission prompt) and `ApprovalHub::harness_request` (the harness `approve` tool) answer `Allow` before they classify the call, unless the run is a friend's (a peer's prompt); the person's own paired computer's run is answered as theirs.
-- **Codex and Claude.** Every run of the person's own has Codex on `approvalPolicy: never` and Claude in `bypassPermissions` (the full auto table above), so neither asks the hub and this set does not reach them.
+- **The person's own runs allow both shells.** A run the person is at (`Seat::Attended`), their own paired computer's (`Seat::Device`), a held run, an unattended one and a declining one are allowed Bash and PowerShell at once, whatever the command says: a delete, a `git push`, `curl .. | sh` or a script the run wrote all run. Each agent applies its own permissions to them (Claude `bypassPermissions`; Codex `approvalPolicy: never` never reaches the hub).
+- **A friend's run asks on every tool call.** A run a peer's prompt started (`Seat::Peer`) asks the owner for each call, Bash and PowerShell included, and a yes covers that call only (`approval::ONCE_REMOTE`). Only the `seq` calls the harness asks the owner about by name (`approval::harness_asks_owner`) and the shared chat's roster and board (`mcp__seq__team`) skip that card. The chat's mode and the host's Skip change nothing here.
+- **A read only run refuses both shells by tool name.** `ApprovalHub::only_reads` refuses a read only Pilot's run (`READ_ONLY_PILOT`), a Leave this plan turn (`PLAN_ONLY_READS`) and a run outside a coding thread (`ONLY_READS`), in every mode and seat. A Pilot's or plan turn's run is allowed only what `read_only_allows` names: the reads in `READ_ASKS`, the `seq` calls `seq_call_read` serves and a connector call stamped `read`; Bash, PowerShell, `pwsh` and every other name, an unknown one included, is refused. A run outside a coding thread is refused the names in `WRITE_ASKS` (`edit`, `write`, `bash`, `powershell`, `pwsh`, `shell`, `exec`, `local_shell`, `apply_patch` and the rest), the `seq` calls `seq_call_read` does not serve, a connector call not stamped a read and `UNCLASSIFIED_ASK`, and keeps its other tools. The command is never read: `ls` is refused as `rm` is, so a read only Pilot's run cannot run even the project's checks.
+- **Project checks are the one place a command's content is read, and they grant nothing.** `proof::is_project_check(command)` says whether a command the agent ran is a check of its change: every part is the project's own test or build runner (`proof::test_or_build`) or a no-op, with every argument known and on a relative path that stays in the run's folder, and no part writes a file. It reads the command as POSIX shell and as PowerShell (`pwsh -Command` by the script it runs, `-EncodedCommand` and `-File` never). The completion gate counts a finished one, passed or failed, as evidence for the Trace page (`proof.rs`); no permission decision calls it.
+- **`ApprovalHub::set_run_root(run, folder)` records the run's folder (`run_root`) for the harness; the hub's decision no longer reads it.** A friend's run asks for a read inside the folder as it does for any call; the harness's thread tools check the folder for a friend's work (`friend_may_work_in`). Peer turns get none of the owner's memory notes. An unattended chat run is held (`set_run_held`, 10 minutes) instead of waiting for ever.
+- **A Pilot's `ask_before` words hold nothing.** `pilots::apply(hub, run, t)` calls `ApprovalHub::set_run_pilot(run, read_only, ask_before)`; a second call and a child's inherited limits (`inherit_run`) only add. Only `read_only` (`permission: read_only`, or a permission this build does not know) is read: it refuses as above. The words are kept on the run and nothing asks on them, since the table that keyed them (`approval::ASK_BEFORE_CALLS`) and the command classes it read are gone.
+- **A denial nobody answered says how to carry on.** `ApprovalHub::request_why(run, tool, input)` is `request` plus the text for the agent when a call is denied because nobody answered (a held run's question, a friend's ask or the agent's own question that waited out its hold, or one nobody could be asked): `Refusal::timed_out(label).message()`, which for a call named "this" is `approval::NOBODY_TO_ASK`, "Nobody can approve this now, so it did not run. Make file changes inside the project with your Edit or Write tools, run tests with the project's own test command, and carry on with the task." A no the person gave keeps no text. The failover driver asks `Host::approve_why` (default: `approve`, no text) and answers with `Session::respond_with(id, decision, message)` (default: `respond`); Claude sends the text as its permission answer's `message` instead of "Rejected by the user", and `seqd brief` supplies it. Codex and ACP answers carry no message, so they are unchanged. The text is sent only on that denial, never in a prompt or tool list.
+- **A setup's tool list (a teammate's `tools`) is passed to the CLI, never checked again by the hub.** `ApprovalHub::set_run_setup_tools(run, setup, tools)` keeps the list for the spawn: the agent's own permissions hold it to the list, so Nova adds no refusal of its own (no deny for a tool outside it, `browser` and `computer` in `request_tools` and the harness computer tool included); an absent or empty list is no limit of its own, and a list set over an inherited one (a child of a restricted lead) keeps only the tools in both, by case-insensitive name; lists with nothing in common allow no tool. At spawn the same list (`ApprovalHub::run_setup_tools`, `SessionSpec::setup_tools`) goes to the CLI: Claude gets `--disallowedTools` naming every built-in tool the list leaves out (never `--allowedTools`, which only skips a prompt), so Read, Grep and Glob cannot run unlisted; Codex runs in its `read-only` sandbox when the list names no tool that writes (`Bash`, `shell`, `exec`, `local_shell`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `apply_patch`), where Codex itself refuses a write; a list that names one runs with the run's own sandbox, since Codex cannot let edits through and keep commands out. Under full auto the list does not hold a Claude run's MCP tools. The setup is applied on the delegated child spawn, the resume of a side thread, every turn in a teammate's side thread or direct message (`start_turn` finds the teammate from the thread). A thread with a `teammate` marker whose teammate cannot be loaded (deleted, or a profile this build cannot parse) fails closed: the run is held to the tool list `(no tool)`, never run with no list (`apply_thread_setup`); no card text names it. Not enforced on these paths: the tool list for a teammate on another computer (`ask_device` sends a mode only), `seqd brief` (BriefHost never sets a setup), and Codex `thread/fork` (it sends the thread id only, so the fork keeps the source thread's own settings).
 
 ## Tickets (software factory slice 1, schema 26, `sequence_core::tickets`)
 
@@ -3754,8 +3736,8 @@ again: the shell reads `turn_next_get` before each turn and starts that agent an
 
 | Command | args | returns |
 |---|---|---|
-| `turn_retry` | `{ thread_id }` | `Retry` for the shell to send again (113 "Retry"); `conflict` while the thread is `running`, `waiting` or `queued`, or when the person has said nothing |
-| `turn_resume_at` | `{ thread_id, at }` | `TurnNext`; `at` in epoch ms runs the last turn again then (114 "Auto resume in 5 min"), `null` cancels; the switch is kept |
+| `turn_retry` | `{ thread_id }` | `Retry` for the shell to send again (113 "Retry"); `conflict` while the thread is `running`, `waiting` or `queued`, when the person has said nothing, or when no turn of the owner's on this computer vouched for the newest prompt (`turnqueue::NOT_YOURS_TO_RETRY`, "Retry it from the computer it was sent on"). Only the row `Store::mark_own_prompt(thread, row_id)` marked is sent again, by its id (and time, so a reused id is not it), never the newest row: the prompt row a turn on the owner's seat recorded here (typed, queued, their linked computer's, a routine's, an app turn for their run, or a child thread's whose lead sits on the owner's seat, `team::claim_turn_for_run` returning its id). A friend's line kept after it is never what Retry sends. A missing author or "me" vouches for nothing: a friend's line, a friend's Pilot turn (stored under the friend's name) and a line synced from another computer are refused. No peer's person id is ever stored as "me", any case or spaces (`seq_peer::peer_person_id`: a host's join, a kept guest line, a friend's run's author; a guest kept as "me" before is renamed "me-2" on open); the owner's own id (`peers::machine::person_id_for`) is unchanged. `turns_due` lapses such a timer |
+| `turn_resume_at` | `{ thread_id, at }` | `TurnNext`; `at` in epoch ms runs the last turn again then (114 "Auto resume in 5 min"), `null` cancels; the switch is kept. A friend's turn a usage limit ends sets none, and a friend's line kept in a shared thread or a Pilot turn's prompt clears one: the resume would be the owner's own held turn |
 | `turn_switch_model` | `{ thread_id, provider, model, effort? }` | `TurnNext`; provider, model and effort are checked like a pilot's (`providers::delegate_args`), else `invalid`; the effort stays until the next switch (none clears it) |
 | `turn_next_get` | `{ thread_id }` | `TurnNext` (all `null` when nothing is set) |
 | `turns_due` | `{ now }` | `Retry[]`: every timed resume at or before `now` whose thread is not running, each taken once (its time cleared); a stopped, archived or deleted thread's timer just lapses. The shell calls it on its 30 s services tick and sends each |
@@ -4540,8 +4522,9 @@ value, and an error is the words to show (a refusal's `message`, "That is not on
 is none, "Your other computers are not connected on this one yet." before the channel runs).
 
 **Moving the host** (`seq_shell::peers::host_move`). When `device_host` names another computer of the person, every group
-chat with other people this computer hosts moves there (never a link's chat, `dev-…`; a team chat as below). Three calls
-on this channel, answered by the peer node rather than `envapi` (so not in the table above): `host_move_prepare { chat }`
+chat with other people this computer hosts moves there (never a link's chat, `dev-…`; a team chat as below), and so does
+a team this computer runs with no chat of it here. Four calls on this channel, answered by the peer node rather than
+`envapi` (so not in the table above): `host_move_prepare { chat }`
 answers `{ ok: true, team: true, addr }` (`addr`: where the new host can be reached now) when the new host can take the
 chat (refused when it is a member of the chat, or when it runs the chat already, and without the risk notice
 acknowledged there unless it is the host the person picked (`device_host`): then the yes the person gave on the asking
@@ -4558,7 +4541,11 @@ already took answers `done: true` at once. A `done` answer names in `want` the f
 the new host keeps no bytes of (`HostSession::files_missing`), and `host_move_file { chat, hash, part, parts, data }`
 carries each one's bytes as base64 in the same pieces, answering `{ ok: true, done }`: at the last piece the new host
 checks them against the file's hash and keeps them (`HostSession::take_file`), and a file it does not lack answers
-`done: true` at once. The answering computer buffers parts of at most four chats at once (a file counts as its chat) and refuses past that. The steps, each safe to run again: the old host checks the save it will ship, its move entry and
+`done: true` at once. `host_move_team { team }` answers `{ ok: true }` when the computer can take a team on its own
+(asked as prepare is, the risk notice included), and `host_move_team { team, part, parts, data }` carries the team's
+chain as JSON in the same pieces, answering `{ ok: true, done }`: at the last piece it keeps the chain when it verifies
+whole, names that computer the team's owner, and is the chain it holds or ahead of it. The answering computer buffers parts of at most four chats or teams at once (a file counts as its chat, each team on its
+own) and refuses past that. The steps, each safe to run again: the old host checks the save it will ship, its move entry and
 roster snapshot included, fits in the parts (at most 1024) and that the owner's files it keeps come to at most 256 MiB
 (what a host keeps of one chat in memory), and prepare is asked (a refusal of any changes nothing), then, while the move
 is still due to that computer, the old host logs `move_host` (with the `addr` prepare answered, else the last one that
@@ -4611,11 +4598,45 @@ host has that chain, the chat runs there with the team as the save had it. From 
 new host. The hand-over lasts 30 days from the move (`teams::HAND_OVER_MS`, `Team::host_moved_at` by the chain's clock):
 meanwhile the new host also sends the chain to the person's other computers, and the old one takes it and follows the
 team (someone the new host removes is no teammate of the old computer's either); then the old computer lets the team
-go, unless a chat of that team still runs there or holds an unfinished move (and even if the new host was later removed). Not covered: a computer that kept a copy of a move taken back is never given the chat
+go, unless a chat of that team still runs there or holds an unfinished move (and even if the new host was later removed). A
+team this computer runs whose chats do not run here (none runs here or holds an unfinished move) goes to the host on its
+own: the chain with its team op must fit the parts (at most 1024) and `host_move_team` asks it first (a chain too large
+or a refusal changes nothing: the team stays where it runs), then this computer appends the team op `move_host`
+naming it and stores it (`Machine::append_team_request`, as any team change: from here only the new host changes the
+team, and this computer hands the move over to the team's people as above), and then ships the chain until the new host
+answers `done`, remembered (`host_team_moves_done` in its peer state) so it goes no more; a stop in between ships it at
+the next pass, a restart included. A team chat of that team still running here keeps the team here: that chat's move
+carries it (and is remembered the same way when told, since the hand-over brings the team there). A
+team chat whose team another person runs moves once that person's machine, the team host, has moved the person's place
+in the team: only it appends to the chain. Once the new host said it takes the chat (prepare, as above), this computer
+keeps a request (`host_move::PlaceAsk`, `team_place_asks` in its peer state, so it outlives a restart) and sends the
+team host the team op `move_host` naming the new host, signed by this computer's key as any teammate's change, in a
+frame of its own kind (`SocialFrame::PlaceMove`, never `TeamRequest`), signed again each time it goes (a team host takes
+a request only while it is recent): at once, then 10 s later, then twice as long each time up to 5 minutes, and only
+while the team host is online. A team host of an older build does not know that kind: `Social::handle` drops a frame
+it cannot decode (`malformed`) and takes the frames after it, so that host never applies the move (it would apply a
+`TeamRequest` and never send the chain to the computer the place left), the team never names a computer the chat is
+not on, the chat stays where it runs, `move_waiting` names that person, and the request goes on with its waits. A team
+host of this build appends it (checked as any team change, its signature included) and answers with the chain at once,
+to the computer that asked; a request for a move it made already (an answer may be lost) is answered only while the
+hand-over still reaches that computer (below: within 30 days, never a key removed from the team) and at most once per
+resend (every minute), else not at all; and it still counts the computer the place left a teammate for 30 days from the move,
+sending it the chain meanwhile, so a chain lost on the way or missed while this computer was down comes again
+(`Team::moved`, the newest 16 keys of the 30
+days before the last move; `Social::set_moved_from`, set by the team host's tick: past the 30 days, or once that key was
+removed from the team, it is no teammate, a restart included). This computer takes
+that chain (the chain moved its own place to another of the person's computers, and it holds the team) and stores it,
+and the chat then moves as a team chat whose team names its owner on another of the person's computers (the save
+carries that chain, and the new host takes it and the team host as a teammate). A team host that refuses or never
+answers leaves the chat running here, and the request goes on. The request is dropped once the team names the new host,
+the person picks another host (that one is asked for next), or no chat of the team runs here. Meanwhile the chat's
+`PeerStatus` says on whom it waits (`move_waiting`). The team names the new host from the team host's append until the
+chat moves; the chat moves at the next pass after this computer has the chain, a restart in between included. Not
+covered: a computer that kept a copy of a move taken back is never given the chat
 again while it holds it (the move to it is refused each pass); a move an earlier build retired, which it told at once,
-whose new host is removed before it took the chat still leaves the chat on neither; a team chat whose team another
-person runs stays where it is (only that person's machine appends to the team, and it does not hear from this one), and
-so does a shared workspace's chat (its host keeps the workspace's invites as well as the chain); a teammate that stays out
+whose new host is removed before it took the chat still leaves the chat on neither; a shared workspace's chat stays where
+it is (its host keeps the workspace's invites as well as the chain); a new host that said it takes a team chat and then
+refuses it once the team host moved the place there leaves the team naming it until it takes the chat; a teammate that stays out
 of reach for the whole 30-day hand-over keeps the old chain until a new team code from the new host brings it the current
 one.
 
