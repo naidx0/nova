@@ -1794,7 +1794,9 @@ fn a_team_place_move_the_team_host_refuses_leaves_the_chat_and_is_asked_again() 
         "kept across a restart"
     );
     assert_eq!(move_waiting(&r.laptop), json!({ "on": "Bo" }));
-    r.now = second;
+    // Started again, the laptop asks once Bo's machine says again, with its next chain, that it takes the move: the
+    // next after the last it sent on its clock twenty minutes ahead.
+    r.now = second + 20 * 60_000 + crate::peers::teams::TEAM_RESEND_MS;
     r.until("Bo's machine takes the request", |r| {
         bo_place(r) == Some(home)
     });
@@ -2001,11 +2003,7 @@ fn a_team_host_of_an_older_build_is_never_asked_to_move_a_place() {
     let mut r = Rig::new();
     r.bo_team();
     let (laptop, bo) = (key(&r.laptop), r.bo.key());
-    let heard = |r: &Rig| {
-        (r.laptop)
-            .with_quiet(|m| Ok(m.place_hosts.contains(&bo)))
-            .unwrap()
-    };
+    let heard = |r: &Rig| (r.laptop).with_quiet(|m| Ok(m.may_ask(&bo))).unwrap();
     assert!(heard(&r), "this build's host says it takes one");
     r.net.lose(bo, laptop, "social", usize::MAX);
     let entries = r.bo.teams["crew"].entries().to_vec();
@@ -2030,4 +2028,90 @@ fn a_team_host_of_an_older_build_is_never_asked_to_move_a_place() {
     assert_eq!(bo_place(&r), Some(laptop));
     assert_eq!(state_of(&r.laptop, TEAM_CHAT), Some(HostState::Active));
     assert_eq!(move_waiting(&r.laptop), json!({ "on": "Bo" }));
+}
+
+/// Pumps past several waits between requests, then what the laptop's request to Bo's team host came to: how many times
+/// it went.
+fn asks_after_a_while(r: &mut Rig) -> Option<u32> {
+    for _ in 0..4 {
+        r.now += ASK_MAX_MS;
+        r.run(3);
+    }
+    place_ask(&r.laptop).map(|(tries, _)| tries)
+}
+
+/// Bo's machine said it takes a place move, then the laptop's app started again. Until Bo's machine says so again
+/// (it may run an older build by now, whose chains say nothing; here none reaches the laptop), the laptop does not ask.
+#[test]
+fn a_yes_heard_before_a_restart_is_not_trusted_until_the_host_says_it_again() {
+    let mut r = Rig::new();
+    r.bo_team();
+    let (laptop, bo) = (key(&r.laptop), r.bo.key());
+    r.net.lose(bo, laptop, "social", usize::MAX);
+    restart(&r.laptop, &r.net, r.now);
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    assert_eq!(asks_after_a_while(&mut r), Some(0), "never asked");
+    assert_eq!(bo_place(&r), Some(laptop));
+    assert_eq!(move_waiting(&r.laptop), json!({ "on": "Bo" }));
+}
+
+/// Bo's team changed, and his newest chain says nothing of a place move; a frame with an older chain that says yes
+/// (from before, delayed or played again) changes nothing: the laptop never asks.
+#[test]
+fn an_older_chain_saying_yes_after_a_newer_one_saying_nothing_is_not_trusted() {
+    let mut r = Rig::new();
+    r.bo_team();
+    let (laptop, bo) = (key(&r.laptop), r.bo.key());
+    let older = r.bo.teams["crew"].entries().to_vec();
+    let rename = json!({ "op": "rename", "name": "Crew Inc" });
+    let now = r.now;
+    r.bo.team_op(&rename, now).unwrap();
+    r.until("the laptop holds the renamed team", |r| {
+        (r.laptop
+            .with_quiet(|m| Ok(m.teams["crew"].entries().len()))
+            .unwrap())
+            > older.len()
+    });
+    r.net.lose(bo, laptop, "social", usize::MAX);
+    let newer = r.bo.teams["crew"].entries().to_vec();
+    (r.laptop)
+        .with_quiet(|m| {
+            m.on_team_chain(bo, newer, false);
+            m.on_team_chain(bo, older, true);
+            Ok(())
+        })
+        .unwrap();
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    assert_eq!(asks_after_a_while(&mut r), Some(0), "never asked");
+    assert_eq!(bo_place(&r), Some(laptop));
+}
+
+/// Bo's machine said yes, then its link to the laptop dropped and came back: what it said before counts no more, and
+/// the laptop does not ask while nothing new reaches it. Bo's next chain says yes again, and the laptop asks: the
+/// place moves and the chat goes home.
+#[test]
+fn a_yes_counts_only_on_the_link_it_came_on_and_a_new_one_lets_the_ask_go() {
+    let mut r = Rig::new();
+    r.bo_team();
+    let (laptop, home, bo) = (key(&r.laptop), key(&r.home), r.bo.key());
+    r.net.cut(laptop, bo);
+    r.run(3);
+    r.net.lose(bo, laptop, "social", usize::MAX);
+    assert!(r.net.mend(laptop, bo));
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    assert_eq!(asks_after_a_while(&mut r), Some(0), "never asked");
+    assert_eq!(bo_place(&r), Some(laptop));
+    r.net.lose(bo, laptop, "social", 0);
+    r.now += crate::peers::teams::TEAM_RESEND_MS;
+    r.until("Bo's machine takes the request", |r| {
+        bo_place(r) == Some(home)
+    });
+    r.until("the laptop takes the chain that moved it", |r| {
+        crew_place(&r.laptop) == Some(home)
+    });
+    r.move_to_home();
+    assert_eq!(state_of(&r.home, TEAM_CHAT), Some(HostState::Active));
 }

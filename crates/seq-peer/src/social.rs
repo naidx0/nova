@@ -1023,13 +1023,13 @@ impl Social {
     }
 
     fn went_down(&mut self, k: KeyId) {
-        if self.is_device(&k) {
+        if self.is_device(&k) || self.is_teammate(&k) {
             let n = self.downs.entry(k).or_default();
             *n = n.wrapping_add(1);
         }
     }
 
-    /// How many times a linked computer's link has gone down here (0 for any other key).
+    /// How many times a linked computer's or a teammate's link has gone down here (0 for any other key).
     pub fn downs(&self, key: &KeyId) -> u32 {
         self.downs.get(key).copied().unwrap_or(0)
     }

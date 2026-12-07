@@ -427,9 +427,9 @@ pub struct Machine {
     /// Requests to the hosts of teams other people run to move this person's place to the host it picked, by team
     /// (`peers/host_move.rs`).
     pub(crate) place_asks: BTreeMap<String, super::host_move::PlaceAsk>,
-    /// Team hosts whose chain said they take a teammate's place move (`SocialFrame::Team`'s `place_moves`), as last
-    /// heard from each.
-    pub(crate) place_hosts: HashSet<KeyId>,
+    /// Team hosts whose chain said they take a teammate's place move (`SocialFrame::Team`'s `place_moves`), each with
+    /// the count of its link's downs when it said so: a yes counts only on the link it came on, in this run.
+    pub(crate) place_hosts: HashMap<KeyId, u32>,
     /// Workspace invites sent and received (`peers/ws_invites.rs`), when each owed frame last went, and which of
     /// the friends owed one were online at the last tick.
     pub(crate) ws: super::ws_invites::WsBook,
@@ -725,7 +725,7 @@ impl Machine {
             team_dir: HashMap::new(),
             team_sent: HashMap::new(),
             place_asks: BTreeMap::new(),
-            place_hosts: HashSet::new(),
+            place_hosts: HashMap::new(),
             ws: Default::default(),
             ws_sent: HashMap::new(),
             ws_online: HashSet::new(),
@@ -843,10 +843,6 @@ impl Machine {
         self.place_asks = self
             .db
             .get(super::host_move::ASKS)
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-        self.place_hosts = (self.db.get(super::host_move::PLACE_HOSTS))
             .ok()
             .flatten()
             .unwrap_or_default();

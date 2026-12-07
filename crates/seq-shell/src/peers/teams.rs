@@ -280,23 +280,6 @@ impl Machine {
             return;
         };
         let t = log.team();
-        // What the team's host said of itself: whether this computer may ask it to move this person's place. Kept, so
-        // a restart need not wait for its next chain.
-        if t.owner().is_some_and(|o| o.key == from) {
-            let changed = match place_moves {
-                true => self.place_hosts.insert(from),
-                false => self.place_hosts.remove(&from),
-            };
-            let hosts = &self.place_hosts;
-            if changed {
-                if let Err(e) = self
-                    .db
-                    .write(|w| w.put(super::host_move::PLACE_HOSTS, hosts))
-                {
-                    self.note_error(e);
-                }
-            }
-        }
         let held = (self.teams.get(&t.id)).and_then(|l| l.team().owner().map(|o| o.key));
         let waited = self.expected_teams.get(&t.id).copied();
         let ran = |k: KeyId| entries.iter().any(|e| e.key == k);
@@ -318,16 +301,28 @@ impl Machine {
         }
         let tid = t.id.clone();
         let expected = waited.is_some_and(ran);
-        match self.teams.get(&tid) {
-            Some(old) => {
-                let extends = old.entries().len() <= entries.len()
-                    && old.entries() == &entries[..old.entries().len()];
-                if !extends || old.entries().len() == entries.len() {
+        let host = t.owner().is_some_and(|o| o.key == from);
+        // `Some(longer)`: the chain held here or ahead of it, and ahead of it.
+        let current = (self.teams.get(&tid)).map(|old| {
+            let n = old.entries().len();
+            (n <= entries.len() && old.entries() == &entries[..n]).then_some(n < entries.len())
+        });
+        match current {
+            Some(Some(longer)) => {
+                if host {
+                    self.heard_place_moves(from, place_moves);
+                }
+                if !longer {
                     return;
                 }
             }
+            Some(None) => return,
             None if !expected => return,
-            None => {}
+            None => {
+                if host {
+                    self.heard_place_moves(from, place_moves);
+                }
+            }
         }
         self.social.set_team(log.team());
         self.social.forget_expected(&tid);
@@ -347,6 +342,15 @@ impl Machine {
         self.feed_team(&tid);
         self.sync_links();
         self.emit("peers://team", json!({ "team_id": tid }));
+    }
+
+    /// What team host `from` said of itself with a chain this computer holds or takes (never an older or forked one): whether
+    /// this computer may ask it to move this person's place, on the link it came on.
+    fn heard_place_moves(&mut self, from: KeyId, place_moves: bool) {
+        match place_moves {
+            true => self.place_hosts.insert(from, self.social.downs(&from)),
+            false => self.place_hosts.remove(&from),
+        };
     }
 
     /// Every session this machine runs gets the chain: a bot granted to the team resolves calls

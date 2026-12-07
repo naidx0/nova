@@ -78,8 +78,6 @@ const TEAM_DONE: &str = "host_team_moves_done";
 
 /// Where this computer keeps its requests to move the person's place in teams other people run, by team.
 pub(crate) const ASKS: &str = "team_place_asks";
-/// Where this computer keeps the team hosts that said they take a place move ([`Machine::place_hosts`]).
-pub(crate) const PLACE_HOSTS: &str = "team_place_hosts";
 /// Longest wait between two requests to a team host that does not take one.
 const ASK_MAX_MS: i64 = 5 * 60_000;
 
@@ -287,7 +285,7 @@ impl Machine {
     /// A team host this computer may ask now: online, and its chain said it takes a place move (an older build would
     /// apply it and never tell this computer, leaving the team on a computer its chat does not run on).
     fn may_ask(&self, host: &KeyId) -> bool {
-        self.social.is_online(host) && self.place_hosts.contains(host)
+        self.social.is_online(host) && self.place_hosts.get(host) == Some(&self.social.downs(host))
     }
 
     /// When a request is due next to a team host this computer may ask (a host coming online, or its chain, wakes the
