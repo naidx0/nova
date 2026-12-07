@@ -231,7 +231,7 @@ fn a_view_let_go_trims_to_the_newest_page(cx: &mut TestAppContext) {
     assert!(view.read_with(cx, |v, _| drawn_rows(&v.model.items).len()) <= FIRST_PAGE, "the view let go keeps one page");
 }
 
-// ---- Review of PR 304 (adapted from the reviewer's throwaway tests) ----
+// ---- Loads while a turn runs, at a seam, and what the view holds across them ----
 
 fn full_read(api: &nova_data::Api, view: &Entity<ThreadView>, cx: &mut VisualTestContext) -> Vec<Item> {
     let (from, id, dm, base) = view.read_with(cx, |v, _| (v.from, v.model.real.as_ref().and_then(|r| r.thread_id).unwrap(), v.model.kind == super::data::Kind::Dm, v.base_mark()));
