@@ -303,12 +303,27 @@ fn a_placed_folder_swapped_while_its_run_waits_for_a_slot_never_starts() {
 }
 
 /// A placed run a usage limit ended starts again by itself at the reset (`resume_due`), not through the runner's door:
-/// that start is vetted too, so a folder swapped meanwhile starts nothing.
+/// that start is vetted too, so a folder swapped meanwhile starts nothing. The run is the person's own, from their linked
+/// computer (the Device seat): a friend's limited run sets no resume, as the resume is the owner's own held turn
+/// (`limit_resume::a_friends_limited_turn_is_never_resumed_as_the_owners`).
 #[test]
 fn a_placed_run_resumed_after_a_usage_limit_is_vetted_again() {
     let h = host(&[("FAKE_LIMIT", "1")]);
-    h.start(ask("r1", &h.site, true));
-    let t = h.thread();
+    let asker = seq_peer::id::Identity::from_seed(&[2; 32]).key();
+    let chat = (h.peers.with(|m| {
+        m.social.link_device(seq_peer::social::DeviceLink {
+            key: asker,
+            name: "Laptop".into(),
+            since: now_ms(),
+            host: false,
+            kind: Default::default(),
+            expires_at: None,
+        });
+        Ok(m.device_chat(&asker))
+    }))
+    .unwrap();
+    h.start(in_chat(&chat, ask("r1", &h.site, true)));
+    let t = h.thread_in(&chat);
     until("the limited run started", || h.spawned_in().len() == 1);
     h.settled(t);
     until("the reset is kept", || {
