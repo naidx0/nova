@@ -600,17 +600,18 @@ pub fn claim_turn(
     thread: i64,
     prompt: &str,
 ) -> Result<crate::store::Thread, String> {
-    claim_turn_inner(store, lead, thread, prompt, None)
+    claim_turn_inner(store, lead, thread, prompt, None).map(|(t, _)| t)
 }
 
-/// Like [`claim_turn`], also tying the newly stored prompt to the actual run atomically.
+/// Like [`claim_turn`], also tying the newly stored prompt to the actual run atomically. The thread, and the stored
+/// prompt's message id.
 pub fn claim_turn_for_run(
     store: &Store,
     lead: i64,
     thread: i64,
     prompt: &str,
     run_id: &str,
-) -> Result<crate::store::Thread, String> {
+) -> Result<(crate::store::Thread, i64), String> {
     claim_turn_inner(store, lead, thread, prompt, Some(run_id))
 }
 
@@ -620,14 +621,14 @@ fn claim_turn_inner(
     thread: i64,
     prompt: &str,
     run_id: Option<&str>,
-) -> Result<crate::store::Thread, String> {
+) -> Result<(crate::store::Thread, i64), String> {
     let t = owned(store, lead, thread)?;
     if ThreadStatus::parse(&t.status).is_some_and(ThreadStatus::is_working) {
         return Err(format!(
             "thread {thread} is still working. await it, then message it."
         ));
     }
-    match run_id {
+    let id = match run_id {
         Some(run_id) => store.add_run_message(run_id, thread, "user", "text", prompt),
         None => store.add_message(thread, "user", "text", prompt),
     }
@@ -639,7 +640,7 @@ fn claim_turn_inner(
     store
         .set_status(thread, "queued")
         .map_err(|e| e.to_string())?;
-    Ok(t)
+    Ok((t, id))
 }
 
 /// Where a coding task handed off to a coding thread works ([`handoff_folder`]).
