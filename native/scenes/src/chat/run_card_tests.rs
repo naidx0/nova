@@ -388,7 +388,7 @@ fn a_threads_panel_choice_is_kept(cx: &mut TestAppContext) {
 }
 
 /// Display frames served as the platform serves them: each runs the frame callbacks, and the test app draws the window
-/// when they, or anything else, made it dirty. Returns the frames asked for.
+/// when they, or anything else (a wake), made it dirty. Returns the frames asked for.
 fn display_frames(vcx: &mut VisualTestContext, n: usize) -> usize {
     let mut asked = 0;
     for _ in 0..n {
@@ -398,12 +398,15 @@ fn display_frames(vcx: &mut VisualTestContext, n: usize) -> usize {
     asked
 }
 
-/// A3d: an open Browser panel whose browser sends nothing new draws nothing. The picture asked for every display frame
-/// to poll its source, so an idle panel redrew at the display's rate (60 to 120 a second) as long as it was open.
+/// A3d: an open Browser panel whose browser sends nothing new draws nothing, and draws once for each frame it sends, on
+/// the next display frame. The picture asked for every display frame to poll its source, so an idle panel redrew at the
+/// display's rate (60 to 120 a second) as long as it was open.
 #[gpui::test]
-fn an_idle_browser_panel_draws_nothing(cx: &mut TestAppContext) {
+fn an_idle_browser_panel_draws_nothing_and_once_per_frame_that_lands(cx: &mut TestAppContext) {
+    use crate::pages::surfaces::stream::{staged_repaint, woken};
     let vcx = scene(cx, "ob-browser");
     let (asks, _) = crate::pages::surfaces::stream::staged_counters().expect("the scene feeds a fake browser");
+    let repaint = staged_repaint().expect("the fake's repaint");
     assert!(at(vcx, "browser-stream-picture").is_some(), "control: the picture is drawn");
     assert!(vcx.update(|w, cx| crate::pages::surfaces::frame::shown_pane(w).and_then(|st| st.read(cx).stream.as_ref().and_then(|s| s.frame_size()))).is_some(), "control: a frame is on screen");
     // The rest of the scene settles first (its tabs and marks land), so what is left is the picture's own.
@@ -414,10 +417,52 @@ fn an_idle_browser_panel_draws_nothing(cx: &mut TestAppContext) {
     let renders = asks.get() - a0;
     eprintln!("A3d idle: {N} display frames, {renders} picture renders, {asked} frames asked for");
     assert_eq!((renders, asked), (0, 0), "idle over {N} display frames, the picture renders {renders} times and asks for {asked} frames");
+    for k in 1..=3 {
+        let (a0, w0) = (asks.get(), woken());
+        repaint.frame();
+        display_frames(vcx, 1);
+        assert_eq!((asks.get() - a0, woken() - w0), (1, 1), "frame {k} lands: the picture draws on the next display frame, once");
+        let a0 = asks.get();
+        let asked = display_frames(vcx, N);
+        assert_eq!((asks.get() - a0, asked), (0, 0), "then nothing until the next frame lands");
+    }
+    // Hidden behind another panel, a frame that lands draws nothing; shown again, the panel draws the newest.
+    click(vcx, "hdr-panels");
+    click(vcx, "panels-changes");
+    let a0 = asks.get();
+    repaint.frame();
+    display_frames(vcx, N);
+    assert_eq!(asks.get(), a0, "hidden, a frame that lands draws nothing");
+    click(vcx, "hdr-panels");
+    click(vcx, "panels-browser");
+    assert!(asks.get() > a0, "shown again, it draws and asks for the newest");
+}
+
+/// A stream replaced (another browser attached in its place) stops its wakes: the old source sees its picture gone, and
+/// its wakes draw nothing.
+#[gpui::test]
+fn a_replaced_stream_lets_its_source_go(cx: &mut TestAppContext) {
+    use crate::pages::surfaces::stream::{attach, staged_repaint, woken, Fake};
+    let vcx = scene(cx, "ob-browser");
+    let old = staged_repaint().expect("the fake's repaint");
+    let wake = old.wake().expect("the picture drew, so it gave its source a wake");
+    assert!(!wake.closed(), "control: open, the picture listens");
+    let (next, (asks, _)) = Fake::stream();
+    vcx.update(|w, cx| {
+        let st = crate::pages::surfaces::frame::shown_pane(w).expect("the pane");
+        attach(&st, next, w, cx);
+    });
+    settle(vcx);
+    assert!(asks.get() > 0, "control: the new stream draws");
+    assert!(wake.closed(), "the old stream's picture is gone and its source can stop sending");
+    let w0 = woken();
+    old.frame();
+    display_frames(vcx, 3);
+    assert_eq!(woken(), w0, "the old source's wakes reach nothing");
 }
 
 /// The Pilot's side pane holds the live browser: the Browser panel draws a stream of frames, asking its
-/// source once a frame while it shows and for none while it is hidden behind another panel or the pane is shut.
+/// source each time it draws while it shows and for none while it is hidden behind another panel or the pane is shut.
 #[gpui::test]
 fn a_hidden_browser_panel_asks_for_no_frames(cx: &mut TestAppContext) {
     use crate::pages::surfaces::panels::Panel;
