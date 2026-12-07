@@ -2219,7 +2219,7 @@ mod tests {
             ("mcp__seq__chats", json!({})),
             ("mcp__seq__query_user_brain", json!({})),
             ("mcp__seq__corpus", json!({})),
-            ("mcp__seq__repo", json!({})),
+            ("mcp__seq__repo", json!({"action": "commands"})),
             ("mcp__seq__approve", json!({})),
             ("mcp__seq__whereami", json!({})),
             ("mcp__seq__settings_read", json!({})),
