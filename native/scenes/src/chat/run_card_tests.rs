@@ -358,6 +358,10 @@ fn the_plus_opens_a_panel_beside_the_chat_and_shuts_it(cx: &mut TestAppContext) 
     click(vcx, "hdr-panels");
     click(vcx, "panels-code");
     assert_eq!(shows(vcx), None, "a pick of the one showing shuts it");
+    // Contract change (B1 fluid motion): closing slides the pane out on the drawer token, where it was cut in one
+    // frame; the slide runs out before the shut page is read.
+    nova_kit::motion::run_out();
+    frames(vcx, 1);
     assert!(at(vcx, "pane-tabs").is_none(), "and the chat has its width back");
 }
 
@@ -487,6 +491,10 @@ fn a_hidden_browser_panel_asks_for_no_frames(cx: &mut TestAppContext) {
     click(vcx, "hdr-panels");
     click(vcx, "panels-browser");
     assert_eq!(shows(vcx), None, "the pane is shut");
+    // Contract change (B1 fluid motion): closing slides the pane out on the drawer token, where it was cut in one
+    // frame; the slide runs out before the shut page is read.
+    nova_kit::motion::run_out();
+    frames(vcx, 1);
     let n = asks.get();
     frames(vcx, 3);
     assert_eq!(asks.get(), n, "shut, it asks for none");

@@ -69,6 +69,11 @@ thread_local! {
     static PANE_SHUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The pane is sliding in ([`slide_in`]): its Preview waits for it to settle ([`pane_sliding`]).
     static SLIDING_IN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The pane each window drew open on its last frame: shut on this one, it slides out ([`slide_out`]).
+    static DRAWN_OPEN: std::cell::RefCell<std::collections::HashMap<gpui::AnyWindowHandle, gpui::EntityId>> = std::cell::RefCell::new(Default::default());
+    /// Each window's shut pane sliding out to the right edge, and its width as it was open, the chat widening on
+    /// [`DRAWN_W`] behind it. Another pane on that window (another thread) ends it; another window never sees it.
+    static SLIDING_OUT: std::cell::RefCell<std::collections::HashMap<gpui::AnyWindowHandle, (gpui::EntityId, f32)>> = std::cell::RefCell::new(Default::default());
     static PAGE_REDRAWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -117,16 +122,67 @@ fn slide_in(window: &Window, cx: &App) {
     }
     let (page_w, _) = page_span(window);
     let target = chat_w(window, cx);
-    let mut tw = Tween::new(page_w.max(target));
+    // Opened again while it slides out: it turns back from where it is.
+    let from = match SLIDING_OUT.with_borrow_mut(|m| m.remove(&window.window_handle())) {
+        Some(_) => DRAWN_W.with(|d| d.borrow().map(|tw| tw.value())).unwrap_or(page_w),
+        None => page_w,
+    };
+    let mut tw = Tween::new(from.max(target));
     tw.to(target, ease::DRAWER.dur, ease::DRAWER.curve);
     DRAWN_W.with(|d| *d.borrow_mut() = Some(tw));
     SLIDING_IN.with(|s| s.set(true));
 }
 
-/// The pane is sliding in. Its Preview shows the pane's ground until it settles: a web view made on the slide's first
-/// frame stalled it, so a coding thread's first page arrived with no motion and jumped.
-pub fn pane_sliding() -> bool {
-    SLIDING_IN.with(|s| s.get())
+/// The pane `st` drawn shut this frame: if this window drew it open last frame, it starts sliding out to the right edge on
+/// the drawer token, the chat column easing to the page's width behind it. The pane's width while it slides; `None`
+/// once it is out (or at once under reduced motion, in a scene at rest, or where the pane covered the chat).
+fn slide_out(st: &Entity<PaneState>, window: &mut Window, cx: &App) -> Option<f32> {
+    use nova_kit::motion::{self, ease, Tween};
+    let win = window.window_handle();
+    let was_open = DRAWN_OPEN.with_borrow_mut(|m| m.remove(&win)) == Some(st.entity_id());
+    if was_open {
+        let (page_w, _) = page_span(window);
+        let w = DRAWN_W.with(|d| d.borrow().map(|tw| tw.value()));
+        match w.filter(|w| *w > 0.5 && *w < page_w - 0.5) {
+            Some(w) if !cx.reduce_motion() && !motion::resting() => {
+                let mut tw = Tween::new(w);
+                tw.to(page_w, ease::DRAWER.dur, ease::DRAWER.curve);
+                DRAWN_W.with(|d| *d.borrow_mut() = Some(tw));
+                SLIDING_IN.with(|s| s.set(false));
+                SLIDING_OUT.with_borrow_mut(|m| m.insert(win, (st.entity_id(), page_w - w)));
+            }
+            _ => {
+                SLIDING_OUT.with_borrow_mut(|m| m.remove(&win));
+            }
+        }
+    }
+    let (of, pane_w) = SLIDING_OUT.with_borrow(|m| m.get(&win).copied())?;
+    if of == st.entity_id() && DRAWN_W.with(|d| d.borrow().is_some_and(|tw| tw.active())) {
+        window.request_animation_frame();
+        return Some(pane_w);
+    }
+    // Out, or another thread's pane on this window: the chat's width starts afresh at its split the next time the pane
+    // opens.
+    SLIDING_OUT.with_borrow_mut(|m| m.remove(&win));
+    DRAWN_W.with(|d| *d.borrow_mut() = None);
+    None
+}
+
+/// Pane `st` drawn `open` this frame: open, it is this window's open pane; shut after it was drawn open, its width as it
+/// slides out ([`slide_out`]).
+fn pane_leaving(st: &Entity<PaneState>, open: bool, window: &mut Window, cx: &App) -> Option<f32> {
+    if open {
+        DRAWN_OPEN.with_borrow_mut(|m| m.insert(window.window_handle(), st.entity_id()));
+        return None;
+    }
+    slide_out(st, window, cx)
+}
+
+/// The pane `st` is sliding in or out. Its Preview shows the pane's ground meanwhile: a web view made on the slide's
+/// first frame stalled it, so a coding thread's first page arrived with no motion and jumped; one shown as the pane left
+/// was moved by every frame of the slide.
+pub fn pane_sliding(st: &Entity<PaneState>, window: &Window) -> bool {
+    SLIDING_IN.with(|s| s.get()) || SLIDING_OUT.with_borrow(|m| m.get(&window.window_handle()).is_some_and(|(of, _)| *of == st.entity_id()))
 }
 
 /// The chat column's width to draw now: `target` at once while dragging, on first draw, on a resize and under reduced
@@ -336,6 +392,20 @@ fn split(chat: gpui::Div, pane: gpui::Div, window: &mut Window, cx: &mut App) ->
         .child(divider)
 }
 
+/// The pane sliding out ([`slide_out`]): the chat column at its eased width and the pane beside it at the width it had
+/// open, so the pane moves off the page's right edge (clipped there) instead of squeezing its content.
+fn sliding_out(chat: gpui::Div, pane: gpui::Div, pane_w: f32) -> gpui::Div {
+    let w = DRAWN_W.with(|d| d.borrow().map(|tw| tw.value())).unwrap_or_default();
+    div()
+        .size_full()
+        .relative()
+        .flex()
+        .flex_row()
+        .overflow_hidden()
+        .child(chat.flex_none().w(u(w)).overflow_hidden().debug_selector(|| "pane-chat".into()))
+        .child(pane.flex_none().w(u(pane_w)))
+}
+
 /// "signup-form" reads "Signup form" in the header.
 pub fn title_of(thread: &str) -> String {
     let s = thread.replace('-', " ");
@@ -464,15 +534,19 @@ pub fn coding(channel: &str, thread: &str, st: &Entity<PaneState>, ws: &dyn Work
     if !open {
         PANE_SHUT.with(|p| p.set(true));
     }
+    // Shut this frame after it was drawn open: it slides out at its own width while the chat widens behind it.
+    let leaving = pane_leaving(st, open, window, cx);
     let key = match &real {
         Some((_, _, id, _)) if !sample => Some(crate::real::thread_key(*id)),
         _ if sample && thread != channel => Some(thread.to_string()),
         _ => None,
     }
     .filter(|k| crate::chat::pilot_dm(k, cx).is_none());
-    let body = if open {
+    let body = if open || leaving.is_some() {
         // Before the pane is built, so it knows it is sliding in.
-        slide_in(window, cx);
+        if open {
+            slide_in(window, cx);
+        }
         let pane = pane(st, ws, window, cx);
         // Where the thread runs (computer, channel, branch, state) reads under the chat box,
         // not in a bar over the chat.
@@ -511,7 +585,10 @@ pub fn coding(channel: &str, thread: &str, st: &Entity<PaneState>, ws: &dyn Work
                     // The + with them, as with the pane shut: in the pane's own header it took its tabs' room.
                     .child(super::panels::plus(st, nova_kit::overlays::Align::End, window, cx))
             }));
-        split(chat, side, window, cx).into_any_element()
+        match leaving {
+            Some(pane_w) => sliding_out(chat, side, pane_w).into_any_element(),
+            None => split(chat, side, window, cx).into_any_element(),
+        }
     } else if (real.is_some() && !sample) || (sample && real.is_none() && thread != channel) {
         // Minimised, the thread gets the whole body back, as on its own page (T88: it kept the 429 column); the sample
         // thread too, so what is reviewed is what runs and its column is the coding thread's 800.
@@ -1068,7 +1145,9 @@ fn pane(st: &Entity<PaneState>, ws: &dyn Workspace, window: &mut Window, cx: &mu
         let s = st.read(cx);
         (s.tab, s.preview, s.remote_desktop)
     };
-    // A webview lives only while the surface that opened it is shown.
+    let settling = pane_sliding(st, window);
+    // A webview lives only while the surface that opened it is shown; the Preview's waits on the ground while the pane
+    // slides in or out.
     #[cfg(feature = "webview")]
     {
         let file = st.read(cx).file.clone();
@@ -1080,7 +1159,7 @@ fn pane(st: &Entity<PaneState>, ws: &dyn Workspace, window: &mut Window, cx: &mu
                 super::data::Kind::Page if !st.read(cx).page_source => Some(format!("page:{file}")),
                 _ => None,
             },
-            Tab::Preview if preview_of != PreviewOf::Tool => Some("preview".to_string()),
+            Tab::Preview if preview_of != PreviewOf::Tool && !settling => Some("preview".to_string()),
             Tab::Remote => browser_url.as_ref().map(|u| format!("url:{u}")),
             _ => None,
         };
@@ -1091,7 +1170,7 @@ fn pane(st: &Entity<PaneState>, ws: &dyn Workspace, window: &mut Window, cx: &mu
         Tab::Changes => code::changes(st, ws, window, cx),
         Tab::Preview => match preview_of {
             PreviewOf::Tool => preview::tool(st, window, cx),
-            _ if pane_sliding() => div().debug_selector(|| "preview-settling".into()).size_full().into_any_element(),
+            _ if settling => div().debug_selector(|| "preview-settling".into()).size_full().into_any_element(),
             _ => preview::web(st, window, cx),
         },
         Tab::Files => files::view(st, ws, window, cx),
@@ -1222,6 +1301,124 @@ mod tests {
         }
         nova_kit::motion::set_virtual_now(None);
         assert!(vcx.debug_bounds("preview-settling").is_none(), "the Preview once the pane is in place");
+    }
+
+    /// Closing thread X's pane and opening thread Y within the slide drew X's pane sliding out over Y, and a second
+    /// window drew it too: the slide was one for the whole program. It belongs to the window and the pane that left.
+    #[gpui::test]
+    fn a_pane_sliding_out_belongs_to_its_window_and_pane(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext as _;
+        struct Host {
+            st: Entity<PaneState>,
+            leaving: Option<f32>,
+        }
+        impl gpui::Render for Host {
+            fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+                let open = self.st.read(cx).open;
+                if open {
+                    // The chat column beside the open pane, as the split draws it.
+                    drawn_w(400.0, window, cx);
+                }
+                self.leaving = pane_leaving(&self.st, open, window, cx);
+                div().size_full()
+            }
+        }
+        cx.update(nova_kit::theme::init);
+        let t0 = std::time::Instant::now();
+        nova_kit::motion::set_virtual_now(Some(t0));
+        let x = cx.new(|_| PaneState::with(None, true));
+        let y = cx.new(|_| {
+            let mut s = PaneState::with(None, true);
+            s.open = false;
+            s
+        });
+        let (host, vcx) = cx.add_window_view(|_, _| Host { st: x.clone(), leaving: None });
+        vcx.update(|_, cx| cx.set_reduce_motion(false));
+        vcx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(900.)));
+        let draw = |vcx: &mut gpui::VisualTestContext| {
+            vcx.update(|w, cx| {
+                w.refresh();
+                w.draw(cx).clear(cx);
+            });
+        };
+        draw(vcx);
+        assert_eq!(host.read_with(vcx, |h, _| h.leaving), None, "control: open, nothing leaves");
+        vcx.update(|_, cx| x.update(cx, |s, _| s.open = false));
+        draw(vcx);
+        assert!(host.read_with(vcx, |h, _| h.leaving).is_some(), "control: thread X's pane shut, it slides out");
+
+        // A second window, its pane shut all along, has no pane leaving.
+        let other = vcx.update(|_, cx| cx.open_window(gpui::WindowOptions::default(), |_, cx| cx.new(|_| Host { st: y.clone(), leaving: None })).unwrap());
+        let in_other = vcx.update(|_, cx| {
+            cx.update_window(other.into(), |_, w, cx| {
+                w.refresh();
+                w.draw(cx).clear(cx);
+            })
+            .unwrap();
+            other.update(cx, |h, _, _| h.leaving).unwrap()
+        });
+        assert_eq!(in_other, None, "another window draws no pane sliding out");
+
+        // Thread Y, its pane shut, on this window within the slide: X's pane does not slide out over it.
+        host.update(vcx, |h, cx| {
+            h.st = y.clone();
+            cx.notify();
+        });
+        draw(vcx);
+        assert_eq!(host.read_with(vcx, |h, _| h.leaving), None, "thread Y draws no pane of thread X sliding out");
+        nova_kit::motion::set_virtual_now(None);
+    }
+
+    /// The pane sliding out drew its Preview again on every frame of the slide, showing the native web view and moving
+    /// it with the pane. It slides out on its ground, as it slides in.
+    #[gpui::test]
+    fn the_preview_slides_out_on_its_ground(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            nova_kit::theme::init(cx);
+            nova_kit::controls::text_area::bind_keys(cx);
+        });
+        let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::Thread("site-launch".into(), "signup-form".into()), nova_shell::Chrome::Mac));
+        vcx.update(|_, cx| cx.set_reduce_motion(false));
+        vcx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(900.)));
+        let draw = |vcx: &mut gpui::VisualTestContext| {
+            vcx.run_until_parked();
+            vcx.update(|w, cx| {
+                w.refresh();
+                w.draw(cx).clear(cx);
+            });
+        };
+        let t0 = std::time::Instant::now();
+        nova_kit::motion::set_virtual_now(Some(t0));
+        for _ in 0..3 {
+            draw(vcx);
+        }
+        let st = vcx.update(|w, _| SHOWN.with_borrow(|m| m.get(&w.window_handle()).and_then(|s| s.upgrade()))).expect("the coding thread's pane");
+        vcx.update(|_, cx| st.update(cx, |s, cx| {
+            s.show(super::super::Open::Preview(PreviewOf::Desktop));
+            s.open = true;
+            cx.notify();
+        }));
+        let t1 = t0 + std::time::Duration::from_secs(2);
+        nova_kit::motion::set_virtual_now(Some(t1));
+        for _ in 0..3 {
+            draw(vcx);
+        }
+        assert!(vcx.debug_bounds("preview-settling").is_none(), "control: in place, the Preview itself");
+        vcx.update(|_, cx| st.update(cx, |s, cx| {
+            s.open = false;
+            cx.notify();
+        }));
+        draw(vcx);
+        nova_kit::motion::set_virtual_now(Some(t1 + nova_kit::motion::ease::DRAWER.dur / 2));
+        draw(vcx);
+        assert!(vcx.debug_bounds("pane-chat").is_some(), "control: half way, the pane is sliding out");
+        assert!(vcx.debug_bounds("preview-settling").is_some(), "it slides out on its ground, the Preview not drawn again as it goes");
+        nova_kit::motion::set_virtual_now(Some(t1 + std::time::Duration::from_secs(2)));
+        for _ in 0..3 {
+            draw(vcx);
+        }
+        nova_kit::motion::set_virtual_now(None);
+        assert!(vcx.debug_bounds("pane-chat").is_none(), "out, nothing of it is left");
     }
 
     #[test]

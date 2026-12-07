@@ -327,29 +327,27 @@ pub fn shimmer_text(text: impl Into<SharedString>, role: Role, base: Hsla, brigh
     shimmer_swept(text, role, base, bright, running, None, window, cx)
 }
 
-/// [`shimmer_text`] whose first `word` letters are sweeping in, `p` of the way
-/// ([`crate::motion::present::relabel`]): each letter's ink comes up on [`crate::motion::present::sweep_alpha`] under
-/// the shimmer. `None`: the text whole.
+/// [`shimmer_text`] whose first `word` letters are sweeping in on `sweep`
+/// ([`crate::motion::present::relabeled`]): each letter's ink comes up on [`crate::motion::present::sweep_alpha`] under
+/// the shimmer. `None`: the text whole. Inside a cached view's stage the sweep draws on the stage with the shimmer, so
+/// its frames redraw the words alone and not the view around them.
 #[allow(clippy::too_many_arguments)]
-pub fn shimmer_swept(text: impl Into<SharedString>, role: Role, base: Hsla, bright: Hsla, running: bool, sweep: Option<(f32, usize)>, window: &mut Window, cx: &App) -> Div {
+pub fn shimmer_swept(text: impl Into<SharedString>, role: Role, base: Hsla, bright: Hsla, running: bool, sweep: Option<(motion::Transition, usize)>, window: &mut Window, cx: &App) -> Div {
     let text: SharedString = text.into();
     let d = styled(role, base);
-    if let Some((p, word)) = sweep.filter(|_| !cx.reduce_motion()) {
-        let since = motion::now().saturating_duration_since(*SHIMMER_EPOCH);
-        let n = text.chars().count();
-        let runs: Vec<_> = text
-            .char_indices()
-            .enumerate()
-            .map(|(i, (at, ch))| {
-                let w = if running { shimmer_at(i, n, since) } else { 0.0 };
-                let mut c = mix(base, bright, w);
-                if i < word {
-                    c.a *= motion::present::sweep_alpha(i, word, p);
-                }
-                (at..at + ch.len_utf8(), HighlightStyle { color: Some(c), ..Default::default() })
-            })
-            .collect();
-        return d.child(StyledText::new(text).with_highlights(runs));
+    if let Some((tr, word)) = sweep.filter(|_| !cx.reduce_motion()) {
+        if motion::staging() {
+            let stand_in = styled(role, gpui::transparent_black()).child(StyledText::new(text.clone()));
+            return motion::stand_in(stand_in, move |size, window, _| {
+                let d = styled(role, base);
+                let d = match size {
+                    Some(s) => d.w(s.width).h(s.height),
+                    None => d,
+                };
+                swept(d, text.clone(), base, bright, running, tr, word, window).into_any_element()
+            });
+        }
+        return swept(d, text, base, bright, running, tr, word, window);
     }
     if !running || cx.reduce_motion() {
         return d.child(text);
@@ -368,6 +366,36 @@ pub fn shimmer_swept(text: impl Into<SharedString>, role: Role, base: Hsla, brig
         });
     }
     shimmering(d, text, base, bright)
+}
+
+/// The words with their first `word` letters `tr`'s way in, under the shimmer while `running`; asks for the next frame
+/// of the view drawing them while the sweep moves, none once it rests.
+#[allow(clippy::too_many_arguments)]
+fn swept(d: Div, text: SharedString, base: Hsla, bright: Hsla, running: bool, tr: motion::Transition, word: usize, window: &mut Window) -> Div {
+    if tr.active() {
+        window.request_animation_frame();
+    }
+    let p = tr.progress().clamp(0.0, 1.0);
+    let since = motion::now().saturating_duration_since(*SHIMMER_EPOCH);
+    let n = text.chars().count();
+    let runs: Vec<_> = text
+        .char_indices()
+        .enumerate()
+        .map(|(i, (at, ch))| {
+            let w = if running { shimmer_at(i, n, since) } else { 0.0 };
+            let mut c = mix(base, bright, w);
+            if i < word {
+                c.a *= motion::present::sweep_alpha(i, word, p);
+            }
+            (at..at + ch.len_utf8(), HighlightStyle { color: Some(c), ..Default::default() })
+        })
+        .collect();
+    let d = d.child(StyledText::new(text).with_highlights(runs));
+    if running {
+        d.child(motion::fluid_probe())
+    } else {
+        d
+    }
 }
 
 fn shimmering(d: Div, text: SharedString, base: Hsla, bright: Hsla) -> Div {

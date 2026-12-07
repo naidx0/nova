@@ -593,6 +593,13 @@ fn minimising_the_preview_restores_the_chat_width(cx: &mut TestAppContext) {
     });
     view.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
+    // Contract change (B1 fluid motion): closing slides the pane out on the drawer token, where it was cut in one
+    // frame; the slide runs out before the shut page is read.
+    nova_kit::motion::run_out();
+    cx.update(|w, cx| {
+        w.refresh();
+        w.draw(cx).clear(cx);
+    });
     assert!(cx.debug_bounds("pane-tabs").is_none(), "minimised");
     // Framed by its pane, the thread is a coding thread (BRAND 9, 10) and stays one minimised: it gets the coding
     // column back, never the pane's narrow one (a coding thread's column is 800 since Nov 24).

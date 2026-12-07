@@ -70,6 +70,7 @@ mod coding_thread_work_tests;
 mod context_panel_tests;
 mod message_files_tests;
 mod live_run_fold_tests;
+mod fluid_motion_tests;
 mod live_run_stage_tests;
 mod steady_run_tests;
 mod turn_ids_tests;
