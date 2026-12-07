@@ -2408,6 +2408,34 @@ fn an_older_fork_past_the_kept_log_never_replaces_the_retired_copy() {
     assert_eq!(said(&r.home), live_texts, "home lost its newer messages");
 }
 
+/// Home, holding no copy, takes up the desk's older fork and moves it to the laptop with its log in another order. The
+/// laptop's retired copy is still compared from the incoming log's oldest entry, so the fork is refused.
+#[test]
+fn an_older_fork_in_another_order_never_replaces_the_retired_copy() {
+    let mut r = Rig::new();
+    let desk = r.third();
+    let (laptop, home, desk_key) = (key(&r.laptop), key(&r.home), key(&desk));
+    let fork_at = fork_setup(&mut r, &desk);
+    let live_texts = said(&r.laptop);
+    r.circle();
+    r.home.with(|m| m.forget_chat(CHAT)).unwrap();
+    let text = bundle_to(&desk, home);
+    r.home
+        .with(|m| m.take_up(desk_key, CHAT, &text, T0))
+        .unwrap();
+    assert_eq!(head_of(&r.home), Some(fork_at + 2));
+    let mut b: Bundle = crate::json_from_str(&bundle_to(&r.home, laptop)).unwrap();
+    b.log.reverse();
+    let text = crate::json_to_string(&b).unwrap();
+    let took = r.laptop.with(|m| m.take_up(home, CHAT, &text, T0));
+    assert!(took.is_err(), "the older fork was taken up");
+    assert_eq!(
+        Rig::state(&r.laptop),
+        Some(HostState::Retired { host: home })
+    );
+    assert_eq!(said(&r.laptop), live_texts);
+}
+
 /// Bo runs the team "crew"; Alex's laptop is in it and hosts a team chat Bo is in. Home becomes the host: the chat
 /// cannot go there while the team names the laptop for Alex, and only Bo's machine changes the team. The laptop asks
 /// it to move Alex's place to home and the chat says on whom it waits; once Bo's chain comes back with the move, the

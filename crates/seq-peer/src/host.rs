@@ -3840,7 +3840,8 @@ impl HostSession {
             };
             incoming.insert(e.seq, inner);
         }
-        let Some(first) = log.first().map(|e| e.seq) else {
+        // The oldest incoming entry, in whatever order the save lists them.
+        let Some(first) = log.iter().map(|e| e.seq).min() else {
             return false;
         };
         if !self.log.iter().any(|k| k.seq >= first) {
