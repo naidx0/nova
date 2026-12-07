@@ -537,7 +537,7 @@ impl Api {
     /// and stops the running turn; Auto puts it first and lets the Pilot go on after it; Queue leaves it.
     pub fn queue_send_queued(&self, thread_id: i64, id: i64, verb: SendVerb) -> C<()> {
         {
-            let s = self.store.lock().unwrap();
+            let s = self.store.lock().unwrap_or_else(|e| e.into_inner());
             let mut ids: Vec<i64> = s.queue_list(thread_id)?.iter().map(|q| q.id).collect();
             if !ids.contains(&id) {
                 return Err(ApiError::conflict("That message was sent or removed."));
@@ -584,7 +584,7 @@ impl Api {
         let taken = self
             .store
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .queue_take_next_with_origin(thread_id)?;
         if let Some((q, origin)) = taken {
             return Ok(Some(NextSend {
