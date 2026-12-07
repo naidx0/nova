@@ -1872,7 +1872,14 @@ impl Store {
                 params![chat, topic, text, at],
             )
             .map_err(db)?;
-        Ok(self.conn.last_insert_rowid())
+        let id = self.conn.last_insert_rowid();
+        // A writer in another process (the seqd harness) cannot reach the app's pump notify: leave a
+        // sentinel next to the store that the pump's file watcher wakes on. Best-effort — the pump also
+        // checks the outbox on a bounded timer while it is non-empty.
+        if let Some(db) = self.db_path() {
+            let _ = std::fs::write(format!("{db}.team-outbox"), b"");
+        }
+        Ok(id)
     }
 
     /// The notes `chat` still owes, oldest first: `(id, topic, text)`.
