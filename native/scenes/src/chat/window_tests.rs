@@ -345,15 +345,15 @@ fn the_top_row_stays_put_when_it_is_a_runs_fragment(cx: &mut TestAppContext) {
         }
         s.add_message(t, "agent", "text", "ANCHOR-REPLY all read").unwrap();
     }
-    rows(&api, t, 300, 310);
+    // Enough newer rows that the page overflows the window: a page that fits stands on the composer once it grows.
+    rows(&api, t, 300, 340);
     let (view, cx) = open(crate::real::thread_key(t), cx);
     view.update(cx, |v, _| v.list.scroll_to(gpui::ListOffset { item_ix: 0, offset_in_item: gpui::px(0.) }));
     frames(cx);
+    // Where the reply's row is painted (a list resting on its end names no item bounds).
     let at = |view: &Entity<ThreadView>, cx: &mut VisualTestContext| {
-        view.read_with(cx, |v, _| {
-            let g = v.model.items.iter().position(|i| format!("{i:?}").contains("ANCHOR-REPLY"))?;
-            Some(f32::from(v.list.bounds_for_item(g)?.origin.y))
-        })
+        let g = view.read_with(cx, |v, _| v.model.items.iter().position(|i| format!("{i:?}").contains("ANCHOR-REPLY")))?;
+        cx.debug_bounds(Box::leak(format!("msg-row-{g}").into_boxed_str())).map(|b| f32::from(b.origin.y))
     };
     let before = at(&view, cx).expect("drawn before");
     view.update(cx, |v, cx| v.load_earlier(cx));
@@ -406,7 +406,8 @@ fn a_load_during_a_turn_with_no_seam_keeps_the_live_rows(cx: &mut TestAppContext
 #[gpui::test]
 fn a_page_with_no_line_the_person_sent_still_loads_earlier(cx: &mut TestAppContext) {
     let api = init(cx, "a2-noseam");
-    let t = long_run(&api, 400, true);
+    // The newest page is the run's later steps and its answer; the page before reaches the person's line.
+    let t = long_run(&api, 300, true);
     let (view, cx) = open(crate::real::thread_key(t), cx);
     let before = view.read_with(cx, |v, _| v.model.items.len());
     view.update(cx, |v, cx| v.load_earlier(cx));
@@ -414,7 +415,7 @@ fn a_page_with_no_line_the_person_sent_still_loads_earlier(cx: &mut TestAppConte
     let items = view.read_with(cx, |v, _| v.model.items.clone());
     assert!(view.read_with(cx, |v, _| v.from).is_some() && items.len() > before, "the load widened the view");
     let holding = |s: &str| items.iter().filter(|i| format!("{i:?}").contains(s)).count();
-    assert_eq!((holding("step-000.md"), holding("step-399.md")), (1, 1), "the run's steps are drawn once each");
+    assert_eq!((holding("step-000.md"), holding("step-299.md")), (1, 1), "the run's steps are drawn once each");
     let full = full_read(&api, &view, cx);
     assert_eq!(format!("{items:?}"), format!("{full:?}"), "the same as a full read of the range");
 }
