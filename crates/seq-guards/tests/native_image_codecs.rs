@@ -9,7 +9,10 @@ use std::path::{Path, PathBuf};
 // Nov 21 2026: `bmp` is Windows-only (the clipboard's CF_DIB read lives in gpui-pre-windows), so the
 // Windows tables must keep it and the shared and macOS tables must not carry it: its decoder tables
 // cost the macOS binary a slice of the 17 MiB cap for a path that can never run there.
-const KEPT_IMAGE_FEATURES: [&str; 4] = ["gif", "png", "rayon", "webp"];
+const KEPT_IMAGE_FEATURES: [&str; 2] = ["png", "rayon"];
+// Dec 7 2026: gif and webp are decoded by macOS ImageIO there (vendor/gpui-pre src/system_image.rs), so only
+// tables that reach Windows carry the `image` decoders: about 0.28 MB of the macOS app was image-webp and gif.
+const SYSTEM_DECODED_ON_MACOS: [&str; 2] = ["gif", "webp"];
 const DROPPED_IMAGE_FEATURES: [&str; 10] = [
     "avif", "dds", "exr", "ff", "hdr", "ico", "jpeg", "pnm", "qoi", "tiff",
 ];
@@ -60,8 +63,9 @@ fn dependency_features(manifest: &str, table: &str) -> Option<Vec<String>> {
 
 /// `bmp` is `Some(true)` on full Windows tables, `Some(false)` on full non-Windows tables, and
 /// `None` on gpui-pre's additive cfg(windows) table (that one only adds `bmp`; the base table
-/// supplies the shared set).
-fn check_image_features(manifest_path: &Path, table: &str, bmp: Option<bool>) {
+/// supplies the shared set). `gif_webp` says whether the table must carry gif and webp (it reaches
+/// Windows) or must not (it reaches macOS, where ImageIO decodes them).
+fn check_image_features(manifest_path: &Path, table: &str, bmp: Option<bool>, gif_webp: bool) {
     let manifest = std::fs::read_to_string(manifest_path)
         .unwrap_or_else(|e| panic!("cannot read {}: {e}", manifest_path.display()));
     let features = dependency_features(&manifest, table).unwrap_or_else(|| {
@@ -76,6 +80,18 @@ fn check_image_features(manifest_path: &Path, table: &str, bmp: Option<bool>) {
                 features.iter().any(|f| f == kept),
                 "RULE image-codecs: {} must keep image feature {kept} (gpui-pre uses the decoder). \
                  FIX: restore it in the vendored manifest. READ: native/vendor/README.md",
+                manifest_path.display()
+            );
+        }
+    }
+    if bmp.is_some() {
+        for f in SYSTEM_DECODED_ON_MACOS {
+            assert_eq!(
+                gif_webp,
+                features.iter().any(|g| g == f),
+                "RULE image-codecs: {} carries the wrong {f} setting for {table}: Windows keeps the \
+                 `image` decoder, macOS decodes {f} with ImageIO and must not link it. \
+                 FIX: match the target tables in the vendored manifests. READ: native/vendor/README.md",
                 manifest_path.display()
             );
         }
@@ -157,16 +173,30 @@ fn gpui_pre_image_codecs_stay_trimmed_to_the_used_set() {
         &root.join("native/vendor/gpui-pre/Cargo.toml"),
         "[dependencies.image]",
         Some(false),
+        false,
     );
     check_image_features(
         &root.join("native/vendor/gpui-pre/Cargo.toml"),
         "[target.'cfg(windows)'.dependencies.image]",
         None,
+        false,
+    );
+    let gpui_pre = std::fs::read_to_string(root.join("native/vendor/gpui-pre/Cargo.toml")).unwrap();
+    let off_macos = dependency_features(
+        &gpui_pre,
+        "[target.'cfg(not(target_os = \"macos\"))'.dependencies.image]",
+    )
+    .unwrap_or_default();
+    assert_eq!(
+        off_macos, SYSTEM_DECODED_ON_MACOS,
+        "RULE image-codecs: gpui-pre's cfg(not(target_os = \"macos\")) image table carries exactly gif and webp, \
+         the decoders gpui-pre uses where no system decoder takes them. READ: native/vendor/README.md"
     );
     check_image_features(
         &root.join("native/vendor/gpui-pre-windows/Cargo.toml"),
         "[target.'cfg(target_os = \"windows\")'.dependencies.image]",
         Some(true),
+        true,
     );
     // Ticket 1059: on macOS the Metal renderer and the AppKit platform re-enabled every codec
     // (16.38 MiB app against the then 15 MiB budget; the cap is now 17 MiB, see AGENTS.md); both are vendored and patched like the two above.
@@ -189,6 +219,7 @@ fn gpui_pre_image_codecs_stay_trimmed_to_the_used_set() {
             &root.join(format!("native/vendor/{krate}/Cargo.toml")),
             table,
             Some(false),
+            false,
         );
     }
 

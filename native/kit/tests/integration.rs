@@ -57,6 +57,8 @@ mod inter_weights;
 mod item_row;
 #[path = "key_ring_position.rs"]
 mod key_ring_position;
+#[path = "metal_shaders.rs"]
+mod metal_shaders;
 #[path = "no_shadow_ring.rs"]
 mod no_shadow_ring;
 #[path = "quiet_text.rs"]

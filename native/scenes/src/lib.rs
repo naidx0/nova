@@ -9,6 +9,7 @@ pub mod fixtures;
 mod nova;
 pub mod pages;
 pub mod people;
+pub mod pictures;
 pub mod project;
 pub mod real;
 #[cfg(any(test, feature = "catalog"))]
