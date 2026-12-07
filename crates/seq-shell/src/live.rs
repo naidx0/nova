@@ -3715,11 +3715,14 @@ impl Live {
         let teammate = mate
             .map(str::to_string)
             .or_else(|| s.thread_teammate(thread_id).map(|t| t.id));
-        let strict = s
-            .kv(sequence_core::connectors::STRICT_KEY)
-            .ok()
-            .flatten()
-            .is_some_and(|v| v == "1");
+        // Strict loads only the servers Nova dispatches (`configure_connectors`): a user-configured
+        // write-capable MCP server cannot run a read only run's writes under bypassPermissions either.
+        // The flag shapes the session identity, so a read only turn never warms a writable one.
+        let strict = read_only
+            || s.kv(sequence_core::connectors::STRICT_KEY)
+                .ok()
+                .flatten()
+                .is_some_and(|v| v == "1");
         let seqd = self.seqd.to_string_lossy();
         let socket = self.socket.to_string_lossy();
         let workspace = s.thread_workspace(thread_id).ok().flatten();
@@ -15322,6 +15325,69 @@ first ask"
                 }
                 other => panic!("{run}: {other:?}"),
             }
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A read only Claude run launches with `--strict-mcp-config`: the `--mcp-config` Nova writes (the seq
+    /// harness and the connectors it wraps, whose calls the hub judges) is all the session loads, so a
+    /// user-configured write-capable MCP server cannot run under bypassPermissions. A plan turn's and a run
+    /// outside a coding thread's launch gets the same; a writable run's is unchanged.
+    #[tokio::test]
+    async fn a_read_only_runs_claude_launches_with_strict_mcp_config() {
+        let dir = scratch("ro-strict");
+        let args_file = dir.join("argv");
+        let claude = fake_with_env(
+            &dir,
+            "fake-claude",
+            &[("FAKE_ARG_CAPTURE", args_file.to_string_lossy().into_owned())],
+        );
+        let app = live_app(&dir, vec![("claude", claude.clone())]);
+        let live = &app.live;
+        let thread = live
+            .store
+            .lock()
+            .unwrap()
+            .create_thread("t", "claude", None)
+            .unwrap();
+        live.hub.set_run_mode("ro-plan", Mode::Auto);
+        live.hub.set_run_mode("ro-chat", Mode::Auto);
+        live.hub.set_run_mode("own", Mode::Auto);
+        live.hub.set_run_plan("ro-plan");
+        live.hub.set_run_codes_elsewhere("ro-chat");
+        let argv = |run: &str| {
+            for _ in 0..100 {
+                if let Ok(s) = std::fs::read_to_string(&args_file) {
+                    return s;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            panic!("{run}: fake-claude wrote no argv");
+        };
+        for run in ["ro-plan", "ro-chat", "own"] {
+            let _ = std::fs::remove_file(&args_file);
+            let mut opened = live
+                .open_in_with_resume("claude", claude.clone(), thread, run, 0, vec![], None)
+                .await
+                .unwrap_or_else(|e| panic!("{run}: {e}"));
+            opened
+                .session
+                .prompt("hi")
+                .await
+                .unwrap_or_else(|e| panic!("{run}: {e}"));
+            let args = argv(run);
+            if run == "own" {
+                assert!(
+                    !args.lines().any(|l| l == "--strict-mcp-config"),
+                    "{run}: {args}"
+                );
+            } else {
+                assert!(
+                    args.lines().any(|l| l == "--strict-mcp-config"),
+                    "{run}: {args}"
+                );
+            }
+            drop(opened);
         }
         let _ = std::fs::remove_dir_all(dir);
     }
