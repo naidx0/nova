@@ -791,3 +791,140 @@ fn a_held_move_stays_held_across_a_restart() {
     w.settle();
     assert_eq!(w.peers[ana].s.host(), key(9), "told once released");
 }
+
+/// Only the owner's files ship with the move: a friend's files are on the friend's computer. Once the friend follows,
+/// the new host pulls every one of them again, past the few it pulls at once, and checks each as any upload, so the
+/// rest of the chat still gets them.
+#[test]
+fn a_friends_files_are_served_by_the_new_host_once_they_follow() {
+    let mut w = World::new(Policy::default());
+    let ana = w.add(2, "ana", "Ana");
+    let bo = w.add(3, "bo", "Bo");
+    let mut files = vec![];
+    for i in 0..=seq_peer::host::MAX_UPLOADS_PER_MEMBER {
+        let bytes = format!("ana's notes {i} from before the move").into_bytes();
+        w.peers[ana]
+            .s
+            .share(&format!("notes-{i}.txt"), "text/plain", &bytes, None, w.now)
+            .unwrap();
+        w.settle();
+        files.push((seq_peer::blob::file_hash(&bytes), bytes));
+    }
+    for (hash, _) in &files {
+        assert!(w.host.blob(hash).is_some(), "the old host took it");
+    }
+    w.move_host(9);
+    w.run_for(6_000, 50);
+    assert_eq!(w.peers[ana].s.host(), key(9));
+    assert_eq!(w.peers[bo].s.host(), key(9));
+    for (i, (hash, bytes)) in files.iter().enumerate() {
+        w.peers[bo].s.fetch(hash, w.now).unwrap();
+        w.run_for(5_000, 50);
+        assert_eq!(
+            w.peers[bo].s.file(hash),
+            Some(&bytes[..]),
+            "Bo gets Ana's file {i} from the new host"
+        );
+    }
+}
+
+/// The new host takes a member's file only from a key that spoke for its announcement in the log, and only bytes
+/// that match it: not from another member, not from a new key given the same member id, not a forged chunk.
+#[test]
+fn the_new_host_takes_a_members_file_only_from_its_announcer_and_only_its_bytes() {
+    use seq_peer::blob::{self, BlobChunk};
+    let mut w = World::new(Policy::default());
+    let ana = w.add(2, "ana", "Ana");
+    let bo = w.add(3, "bo", "Bo");
+    let bytes = b"ana's own file".to_vec();
+    let hash = blob::file_hash(&bytes);
+    w.peers[ana]
+        .s
+        .share("ana.txt", "text/plain", &bytes, None, w.now)
+        .unwrap();
+    w.settle();
+    // Ana is away when the chat moves, so the new host has no bytes of her file.
+    w.hub.disconnect(key(2));
+    w.move_host(9);
+    w.run_for(6_000, 50);
+    assert!(w.host.blob(&hash).is_none());
+    let (_, chunks) = blob::chunk("ana.txt", "text/plain", &bytes, "ana", None).unwrap();
+    let push = |w: &mut World, who: usize, seed: u8, chunks: &[BlobChunk]| {
+        let id = Identity::from_seed(&[seed; 32]);
+        for chunk in chunks {
+            let p = Payload {
+                chat: CHAT.into(),
+                seq: 0,
+                sent_at: w.now,
+                frame: Frame::BlobChunk {
+                    chunk: chunk.clone(),
+                },
+            };
+            w.peers[who]
+                .s
+                .raw_control(SignedEnvelope::seal(&id, &p).unwrap().to_bytes());
+        }
+        w.run_for(1_000, 50);
+    };
+
+    push(&mut w, bo, 3, &chunks);
+    assert!(w.host.blob(&hash).is_none(), "Bo did not announce it");
+
+    // Ana leaves; a new key joins as the same member id. It never spoke for the announcement.
+    w.host
+        .local_op(
+            MemberOp::Remove {
+                member_id: "ana".into(),
+            },
+            w.now,
+        )
+        .unwrap();
+    w.settle();
+    let eve = w.add(4, "ana", "Ana");
+    w.run_for(1_000, 50);
+    push(&mut w, eve, 4, &chunks);
+    assert!(
+        w.host.blob(&hash).is_none(),
+        "a key that did not announce the file is never asked for it"
+    );
+
+    // Bo's own file, answered with other bytes after the host restarts: refused, and never served.
+    let mine = b"bo's real file".to_vec();
+    let mine_hash = blob::file_hash(&mine);
+    w.peers[bo]
+        .s
+        .share("bo.txt", "text/plain", &mine, None, w.now)
+        .unwrap();
+    w.settle();
+    w.peers[bo].s.cancel_share(&mine_hash, w.now);
+    let id9 = Identity::from_seed(&[9; 32]);
+    let saved = w.host.saved();
+    let log = w.host.log_after(0);
+    w.hub.disconnect(key(9));
+    w.host = HostSession::restore(
+        id9.clone(),
+        &Consent::acknowledge(&id9, T0),
+        saved,
+        log,
+        w.now,
+    )
+    .unwrap();
+    w.ht = w.hub.connect(key(9));
+    w.reconnect(bo);
+    let (_, mut forged) =
+        blob::chunk("bo.txt", "text/plain", b"other bytes!!!", "bo", None).unwrap();
+    for c in &mut forged {
+        c.hash = mine_hash.clone();
+    }
+    push(&mut w, bo, 3, &forged);
+    assert!(
+        w.host.blob(&mine_hash).is_none(),
+        "bytes off the hash are refused"
+    );
+    assert!(
+        w.host.take_events().iter().any(
+            |e| matches!(e, seq_peer::HostEvent::BlobFailed { hash: h, .. } if *h == mine_hash)
+        ),
+        "the host says the pull failed"
+    );
+}

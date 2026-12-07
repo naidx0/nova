@@ -508,3 +508,41 @@ fn a_signed_chunk_that_lies_about_its_bytes_stops_the_pull() {
         "a bad chunk never assembles a file"
     );
 }
+
+/// After a restart the host pulls every file a member shared, past the few it pulls at once, and a file the member no
+/// longer has fails once instead of holding a slot or being asked for again and again.
+#[test]
+fn after_a_host_restart_every_file_a_member_shared_is_pulled_again() {
+    let mut w = World::new(Policy::default());
+    let ana = w.add(2, "ana", "Ana");
+    let bo = w.add(3, "bo", "Bo");
+    let mut files = vec![];
+    for i in 0..(seq_peer::host::MAX_UPLOADS_PER_MEMBER + 2) {
+        let data = png(1_000 + i * 37);
+        w.peers[ana]
+            .s
+            .share(&format!("shot-{i}.png"), "image/png", &data, None, w.now)
+            .unwrap();
+        w.run_for(1_000, 50);
+        files.push((blob::file_hash(&data), data));
+    }
+    // Ana withdraws her first file: she can no longer give it.
+    let (gone, _) = files.remove(0);
+    assert!(w.peers[ana].s.cancel_share(&gone, w.now));
+    w.restart_host(|_| {});
+    w.run_for(40_000, 100);
+    let failed = (w.host.take_events().iter())
+        .filter(|e| matches!(e, HostEvent::BlobFailed { hash, .. } if *hash == gone))
+        .count();
+    assert_eq!(failed, 1, "the file Ana no longer has is asked for once");
+    assert!(w.host.blob(&gone).is_none());
+    for (i, (hash, data)) in files.iter().enumerate() {
+        w.peers[bo].s.fetch(hash, w.now).unwrap();
+        w.run_for(5_000, 50);
+        assert_eq!(
+            w.peers[bo].s.file(hash),
+            Some(&data[..]),
+            "Bo gets Ana's file {i} after the restart"
+        );
+    }
+}

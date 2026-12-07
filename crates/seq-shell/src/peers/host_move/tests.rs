@@ -1617,3 +1617,43 @@ fn the_friend_still_reaches_the_new_host_after_starting_again() {
         .unwrap();
     r.until("home logs Bo's message", |r| head(&r.home) > moved);
 }
+
+/// Bo shared files before the move. Only the owner's files ship with it, so home has no bytes of Bo's files until Bo
+/// follows; then home pulls every one from Bo again, past the few it pulls at once, and the chat can open them.
+#[test]
+fn a_friends_files_open_from_the_new_host_once_the_friend_follows() {
+    let mut r = Rig::new();
+    let has = |p: &Peers, hash: &str| {
+        p.with_quiet(|m| {
+            Ok(m.hosted(CHAT)
+                .and_then(|s| s.blob(hash))
+                .map(|(_, b)| b.to_vec()))
+        })
+        .unwrap()
+    };
+    let mut files = vec![];
+    for i in 0..=seq_peer::host::MAX_UPLOADS_PER_MEMBER {
+        let bytes = format!("bo's notes {i} from before the move").into_bytes();
+        let hash = seq_peer::blob::file_hash(&bytes);
+        let now = r.now;
+        r.bo.with_member(CHAT, |s| {
+            s.share(&format!("notes-{i}.txt"), "text/plain", &bytes, None, now)
+        })
+        .unwrap()
+        .unwrap();
+        r.until("the laptop has Bo's file", |r| {
+            has(&r.laptop, &hash).is_some()
+        });
+        files.push((hash, bytes));
+    }
+    let home = r.home.with_quiet(|m| Ok(m.key())).unwrap();
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    r.until("Bo follows the chat home", |r| {
+        r.bo.joined_session(CHAT).is_some_and(|s| s.host() == home)
+    });
+    for (hash, bytes) in files {
+        r.until("home has Bo's file", |r| has(&r.home, &hash).is_some());
+        assert_eq!(has(&r.home, &hash), Some(bytes));
+    }
+}
