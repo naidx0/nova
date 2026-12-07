@@ -154,6 +154,12 @@ if os.environ.get("FAKE_SPAWN_LOG"):
     with open(os.environ["FAKE_SPAWN_LOG"], "a", encoding="utf-8") as f: f.write(json.dumps({"pid": os.getpid(), "argv": a, "env": _env}) + "\n")
 def out(o): o["jsonrpc"] = "2.0"; sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
 def note(method, params): out({"method": method, "params": params})
+def seq_cfg(config):
+    """The `seq` server's thread/start entry: the dotted `mcp_servers.seq` key, or the whole `mcp_servers`
+    table a strict (read only) launch sends instead."""
+    cfg = (config or {}).get("mcp_servers.seq")
+    if cfg is None: cfg = ((config or {}).get("mcp_servers") or {}).get("seq")
+    return cfg
 def rate_limits(pct):  # RateLimitSnapshot; resetsAt in epoch seconds (FAKE_RESETS_AT, default far future)
     r = int(os.environ.get("FAKE_RESETS_AT", "4102444800"))
     return {"primary": {"usedPercent": pct, "windowDurationMins": 300, "resetsAt": r},
@@ -267,7 +273,7 @@ for line in sys.stdin:
             else:
                 note("item/agentMessage/delta", {"delta": " could not save notes.md: this workspace is read-only"})
         if "publish" in text:
-            cfg = (start.get("config") or {}).get("mcp_servers.seq")
+            cfg = seq_cfg(start.get("config"))
             if not cfg: note("item/agentMessage/delta", {"delta": " the artifact tool isn't available here"})
             else:
                 import fake_mcp
@@ -297,7 +303,7 @@ for line in sys.stdin:
                 note("item/started", {"item": {"type": "mcpToolCall", "id": "mcp_e", "server": "seq", "tool": tool, "status": "failed", "arguments": args}})
                 note("item/agentMessage/delta", {"delta": f" {tool}=declined"}); continue
             note("item/agentMessage/delta", {"delta": f" {tool}=" + r["result"]["action"]})
-            cfg = (start.get("config") or {}).get("mcp_servers.seq")
+            cfg = seq_cfg(start.get("config"))
             if r["result"]["action"] == "accept" and cfg and tool == "chats":
                 import fake_mcp
                 try:  # the app's tests do not build the sidecar: the call is then only asked, not run
@@ -312,7 +318,7 @@ for line in sys.stdin:
             # A declined call never runs; each item completes under its own id, and the text says
             # " conform <k> <tool>: accept|decline" then " result <k>: <the tool's text>".
             calls = [("cf_a", "inbox", {}), ("cf_b", "memory", {"action": "write", "scope": "project", "key": "conform", "body": "two-call"})]
-            cfg = (start.get("config") or {}).get("mcp_servers.seq")
+            cfg = seq_cfg(start.get("config"))
             import fake_mcp
             c = fake_mcp.Client([cfg["command"]] + cfg.get("args", []), fake_mcp.configured_env(cfg.get("env")))
             note("item/agentMessage/delta", {"delta": " tools=" + json.dumps(c.tools())})
@@ -374,7 +380,7 @@ for line in sys.stdin:
         if "tree drawing" in text:
             # A Pilot's DM ask to start a coding sub-thread: list the harness tools exactly as this session got them,
             # ask about delegate as Codex asks about an MCP call, then run it and await the child.
-            cfg = (start.get("config") or {}).get("mcp_servers.seq")
+            cfg = seq_cfg(start.get("config"))
             import fake_mcp
             c = fake_mcp.Client([cfg["command"]] + cfg.get("args", []), fake_mcp.configured_env(cfg.get("env")))
             note("item/agentMessage/delta", {"delta": " tools=" + json.dumps(c.tools())})
@@ -399,7 +405,7 @@ for line in sys.stdin:
                 note("item/agentMessage/delta", {"delta": " delegate declined"})
             c.close()
         if "ten luna" in text:
-            cfg = (start.get("config") or {}).get("mcp_servers.seq")
+            cfg = seq_cfg(start.get("config"))
             native_off = (start.get("config") or {}).get("features.multi_agent") is False
             if not cfg or not native_off:
                 # Codex's own sub-agent tool: ten tasks run out of sight, no thread of Sequence's (wave 7).

@@ -217,6 +217,10 @@ pub struct Live {
     pub runs: Mutex<HashMap<String, i64>>,
     /// The unique run currently using each side thread, for approval-aware `await` status.
     child_runs: Mutex<HashMap<i64, String>>,
+    /// The run each side thread was started for (`spawn_side_at`'s `Judge::Inherit`): outlives the child's run
+    /// state and its `child_runs` entry, so a read only run still names the side threads its own run made after
+    /// they finish; a thread made before it, or in another process, has none and a read only run is refused it.
+    thread_starts: Mutex<HashMap<i64, String>>,
     /// Threads whose turn is a Leave this plan: it only reads, so its agent starts without its shell and edit tools
     /// (Codex in its read-only sandbox). The provider refuses a write, not the hub (`leave::spawn_run`).
     pub(crate) plan_turns: Mutex<std::collections::HashSet<i64>>,
@@ -1056,6 +1060,7 @@ impl Live {
             fences: Mutex::default(),
             runs: Mutex::default(),
             child_runs: Mutex::default(),
+            thread_starts: Mutex::default(),
             plan_turns: Mutex::default(),
             children: Default::default(),
             turn_spawns: Default::default(),
@@ -1764,7 +1769,13 @@ impl Live {
         live.child_runs.lock().unwrap().insert(tid, run_id.clone());
         match judge {
             // A side thread is judged like the run that started it (an unattended lead stays unattended).
-            Judge::Inherit(from) => live.hub.inherit_run(&from, &run_id),
+            Judge::Inherit(from) => {
+                live.hub.inherit_run(&from, &run_id);
+                live.thread_starts
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(tid, from);
+            }
             // The person who asked it, in their mode for this chat.
             Judge::Mode(m) => live.hub.set_run_mode(&run_id, m),
             // A routine: nobody is there now, so it is judged unattended in its pilot's mode, and what that
@@ -3715,11 +3726,14 @@ impl Live {
         let teammate = mate
             .map(str::to_string)
             .or_else(|| s.thread_teammate(thread_id).map(|t| t.id));
-        let strict = s
-            .kv(sequence_core::connectors::STRICT_KEY)
-            .ok()
-            .flatten()
-            .is_some_and(|v| v == "1");
+        // Strict loads only the servers Nova dispatches (`configure_connectors`): a user-configured
+        // write-capable MCP server cannot run a read only run's writes under bypassPermissions either.
+        // The flag shapes the session identity, so a read only turn never warms a writable one.
+        let strict = read_only
+            || s.kv(sequence_core::connectors::STRICT_KEY)
+                .ok()
+                .flatten()
+                .is_some_and(|v| v == "1");
         let seqd = self.seqd.to_string_lossy();
         let socket = self.socket.to_string_lossy();
         let workspace = s.thread_workspace(thread_id).ok().flatten();
@@ -7370,6 +7384,12 @@ impl Harness for AppHarness {
         if friend && placed.is_some() {
             return Err(HarnessError::Failed(FRIEND_COMPUTER_REFUSED.into()));
         }
+        // A read only run hands its hold to nothing: the device ask carries an approval mode, not the
+        // restriction, so a delegation placed on a linked computer is refused rather than run writable there.
+        // A run outside a coding thread still places its coding child — handing coding off is what it is for.
+        if placed.is_some() && live.hub.run_read_only(&caller.run_id) {
+            return Err(HarnessError::Failed(READ_ONLY_COMPUTER_REFUSED.into()));
+        }
         // Coding goes to coding threads: a handoff from a run that is not one works in the folder it names, the lead's,
         // or the newest coding thread's, else the person picks; and on the model it names, the person's default for
         // that agent, else the person picks. Each pick is one question card, asked once.
@@ -7633,7 +7653,9 @@ impl Harness for AppHarness {
                 )
             }
         };
-        // Polish 3.1 (D2): a writing child works in its own worktree; a reader shares the lead's folder.
+        // Polish 3.1 (D2): a writing child works in its own worktree; a reader shares the lead's folder. The
+        // restriction is the child's own — a read only caller's child inherits read only — not the `readonly`
+        // field the caller wrote, so a read only run's delegation never makes a branch or a worktree.
         live.spawn_side_at(
             SideSpawn {
                 parent,
@@ -7646,7 +7668,7 @@ impl Harness for AppHarness {
                 teammate: mate,
                 capped: true,
             },
-            !task.readonly,
+            !task.readonly && !live.hub.run_read_only(&caller.run_id),
             folder,
         )
         .map(|(_, task_id)| task_id)
@@ -7836,6 +7858,22 @@ impl Harness for AppHarness {
             let s = live.store.lock().unwrap();
             let t =
                 sequence_core::team::owned(&s, parent, thread_id).map_err(HarnessError::NoTeam)?;
+            // A read only run continues only the side threads its own run started: the lead's tree is
+            // shared by every turn the lead takes, and a later read only turn must not unarchive and
+            // re-queue a thread an earlier run made. A thread no run claims is not its own (fail closed).
+            if live.hub.run_read_only(&caller.run_id)
+                && live
+                    .thread_starts
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(&thread_id)
+                    .map(String::as_str)
+                    != Some(caller.run_id.as_str())
+            {
+                return Err(HarnessError::NoTeam(format!(
+                    "thread {thread_id} is not one of this run's side threads."
+                )));
+            }
             if matches!(
                 ThreadStatus::parse(&t.status),
                 Some(ThreadStatus::Running | ThreadStatus::Queued)
@@ -7944,15 +7982,17 @@ impl Harness for AppHarness {
         let tx = live.register_task(&task_id, thread_id, &t.agent, run.label.as_deref());
         // A new turn asked for: it lifts the thread's own earlier stop, and a Stop from now on holds while it queues.
         live.children.queue(thread_id, parent);
-        // A writer keeps working in its own worktree (made again when a merge removed it).
-        let isolate = live
-            .store
-            .lock()
-            .unwrap()
-            .thread_worktree(thread_id)
-            .ok()
-            .flatten()
-            .is_some();
+        // A writer keeps working in its own worktree (made again when a merge removed it). A read only
+        // caller's turn inherits read only (`inherit_run` above): it makes no worktree and keeps none.
+        let isolate = !live.hub.run_read_only(&run_id)
+            && live
+                .store
+                .lock()
+                .unwrap()
+                .thread_worktree(thread_id)
+                .ok()
+                .flatten()
+                .is_some();
         live.clone().run_child(ChildTurn {
             tid: thread_id,
             parent,
@@ -8796,6 +8836,10 @@ const FRIEND_FOLDER_REFUSED: &str =
 
 /// Why a friend's run may not hand work to a Pilot on a linked computer: that computer would take it as the person's own.
 const FRIEND_COMPUTER_REFUSED: &str = "A friend's run hands no work to another computer.";
+
+/// Why a read only run may not hand work to a Pilot on a linked computer: the device ask carries an approval
+/// mode, not the read-only hold, so it would run writable there.
+const READ_ONLY_COMPUTER_REFUSED: &str = "A read only run hands no work to another computer.";
 
 /// A Pilot's side thread is named by that Pilot's task: when an open thread already has its
 /// `title` (two Pilots asked for "Open items"), the Pilot's name leads it, so the two read apart in Threads.
@@ -15251,6 +15295,212 @@ first ask"
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// A read only run hands no work to a linked computer: the device ask carries an approval mode, not the
+    /// read-only hold, so a plan turn's and a read only Pilot's `delegate` to a teammate that resolves to a
+    /// linked computer is refused before it leaves this one. Controls: the same task from a run that may write
+    /// reaches the link (its own "not running" refusal), and a run outside a coding thread still places its
+    /// coding child there — handing coding off is what it is for.
+    #[tokio::test]
+    async fn a_read_only_run_is_refused_a_linked_computer() {
+        let dir = scratch("ro-device");
+        let app = live_app(&dir, vec![("claude", dir.join("no-such-claude"))]);
+        let live = &app.live;
+        let chat = {
+            let s = live.store.lock().unwrap();
+            let home: sequence_core::teammates::Teammate = serde_json::from_value(
+                json!({ "id": "home", "name": "Home", "agent": "claude", "device": { "key": "k-studio", "name": "Studio Mac" } }),
+            )
+            .unwrap();
+            s.put_teammate(&home).unwrap();
+            s.create_thread_as("shared", "claude", None, "chat", None)
+                .unwrap()
+        };
+        let task = DelegateArgs {
+            teammate: Some("home".into()),
+            ..DelegateArgs::new("", "list the keys")
+        };
+        let call = |run: &str| {
+            live.runs.lock().unwrap().insert(run.into(), chat);
+            let caller = Caller {
+                run_id: run.into(),
+                depth: 0,
+            };
+            let (h, t) = (AppHarness(live.clone()), task.clone());
+            async move { h.delegate(&caller, &t).await }
+        };
+        for run in ["ro-plan", "ro-pilot", "own", "ro-chat"] {
+            live.hub.set_run_mode(run, Mode::Auto);
+        }
+        live.hub.set_run_plan("ro-plan");
+        live.hub.set_run_pilot("ro-pilot", true, &[]);
+        live.hub.set_run_codes_elsewhere("ro-chat");
+        for run in ["ro-plan", "ro-pilot"] {
+            match tokio::time::timeout(std::time::Duration::from_secs(10), call(run))
+                .await
+                .expect("a refusal asks nobody")
+            {
+                Err(HarnessError::Failed(why)) => {
+                    assert_eq!(why, READ_ONLY_COMPUTER_REFUSED, "{run}")
+                }
+                other => panic!("{run}: {other:?}"),
+            }
+        }
+        // The runs that may hand work off reach the link itself: it, not the read-only hold, answers.
+        for run in ["own", "ro-chat"] {
+            match tokio::time::timeout(std::time::Duration::from_secs(10), call(run))
+                .await
+                .expect("the link answers at once")
+            {
+                Err(HarnessError::Failed(why)) => {
+                    assert_eq!(why, "Peer chats are not running on this computer.", "{run}")
+                }
+                other => panic!("{run}: {other:?}"),
+            }
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A read only Claude run launches with `--strict-mcp-config`: the `--mcp-config` Nova writes (the seq
+    /// harness and the connectors it wraps, whose calls the hub judges) is all the session loads, so a
+    /// user-configured write-capable MCP server cannot run under bypassPermissions. A plan turn's and a run
+    /// outside a coding thread's launch gets the same; a writable run's is unchanged.
+    #[tokio::test]
+    async fn a_read_only_runs_claude_launches_with_strict_mcp_config() {
+        let dir = scratch("ro-strict");
+        let args_file = dir.join("argv");
+        let claude = fake_with_env(
+            &dir,
+            "fake-claude",
+            &[("FAKE_ARG_CAPTURE", args_file.to_string_lossy().into_owned())],
+        );
+        let app = live_app(&dir, vec![("claude", claude.clone())]);
+        let live = &app.live;
+        let thread = live
+            .store
+            .lock()
+            .unwrap()
+            .create_thread("t", "claude", None)
+            .unwrap();
+        live.hub.set_run_mode("ro-plan", Mode::Auto);
+        live.hub.set_run_mode("ro-chat", Mode::Auto);
+        live.hub.set_run_mode("own", Mode::Auto);
+        live.hub.set_run_plan("ro-plan");
+        live.hub.set_run_codes_elsewhere("ro-chat");
+        let argv = |run: &str| {
+            for _ in 0..100 {
+                if let Ok(s) = std::fs::read_to_string(&args_file) {
+                    return s;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            panic!("{run}: fake-claude wrote no argv");
+        };
+        for run in ["ro-plan", "ro-chat", "own"] {
+            let _ = std::fs::remove_file(&args_file);
+            let mut opened = live
+                .open_in_with_resume("claude", claude.clone(), thread, run, 0, vec![], None)
+                .await
+                .unwrap_or_else(|e| panic!("{run}: {e}"));
+            opened
+                .session
+                .prompt("hi")
+                .await
+                .unwrap_or_else(|e| panic!("{run}: {e}"));
+            let args = argv(run);
+            if run == "own" {
+                assert!(
+                    !args.lines().any(|l| l == "--strict-mcp-config"),
+                    "{run}: {args}"
+                );
+            } else {
+                assert!(
+                    args.lines().any(|l| l == "--strict-mcp-config"),
+                    "{run}: {args}"
+                );
+            }
+            drop(opened);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A read only lead's `delegate` gets no worktree: the placement took the self-asserted `readonly` field,
+    /// so a child that did not ask for one got a branch and a checkout it must not touch. It now derives from
+    /// the caller's effective restriction — a plan turn's or a read only Pilot's child inherits read only and
+    /// shares the lead's folder — and the exception stands: a run outside a coding thread hands coding off,
+    /// so its child writes and gets a worktree.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_read_only_leads_delegate_gets_no_worktree() {
+        let dir = scratch("wt-ro");
+        let project = wt_project(&dir);
+        let folder = project.to_string_lossy().into_owned();
+        let app = live_app(&dir, vec![("codex", fake_bin("fake-codex"))]);
+        let live = &app.live;
+        let lead = live
+            .store
+            .lock()
+            .unwrap()
+            .create_thread_as("lead", "codex", None, "chat", Some(&folder))
+            .unwrap();
+        for run in ["ro-lead", "ro-chat"] {
+            live.runs.lock().unwrap().insert(run.into(), lead);
+            live.hub.set_run_mode(run, Mode::Auto);
+        }
+        live.hub.set_run_plan("ro-lead");
+        live.hub.set_run_codes_elsewhere("ro-chat");
+        let h = AppHarness(live.clone());
+        let at = |run: &str| Caller {
+            run_id: run.into(),
+            depth: 0,
+        };
+        // A plan turn's child inherits read only: it works in the lead's folder, no branch or worktree is made.
+        let id = h
+            .delegate(&at("ro-lead"), &DelegateArgs::new("codex", "save notes"))
+            .await
+            .unwrap();
+        let tid = sequence_core::team::task_thread(&id).unwrap();
+        let r = h.await_task(&at("ro-lead"), &id, 60_000).await.unwrap();
+        assert_eq!(r.status, TaskStatus::Done, "{r:?}");
+        assert!(
+            live.store
+                .lock()
+                .unwrap()
+                .thread_worktree(tid)
+                .unwrap()
+                .is_none(),
+            "a read only child got a worktree"
+        );
+        assert!(
+            r.result.contains("read-only"),
+            "the child did not inherit the read only hold: {}",
+            r.result
+        );
+        // The exception: a run outside a coding thread hands coding off — its child may write, so it keeps
+        // the worktree and the checkout it was made from stays clean.
+        // Folder and model are named: a handoff with either unanswered asks the person on a card, and there
+        // is nobody to answer one here.
+        let to_project = DelegateArgs {
+            folder: Some(folder.clone()),
+            model: Some("gpt-6-luna".into()),
+            ..DelegateArgs::new("codex", "save notes")
+        };
+        let id = h.delegate(&at("ro-chat"), &to_project).await.unwrap();
+        let tid = sequence_core::team::task_thread(&id).unwrap();
+        let r = h.await_task(&at("ro-chat"), &id, 60_000).await.unwrap();
+        assert_eq!(r.status, TaskStatus::Done, "{r:?}");
+        let (work, _) = live
+            .store
+            .lock()
+            .unwrap()
+            .thread_worktree(tid)
+            .unwrap()
+            .expect("a coding child's worktree");
+        assert!(
+            PathBuf::from(work).join("notes.md").exists(),
+            "the coding child did not write in its worktree"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// Browser and computer stay out of a run's tool list until the person switches them on or
     /// says yes to the run's `request_tools`. Which tools a run lists is a pure rule over the Settings switches, what the
     /// person allowed this run, and what this computer has; a run may ask while something it has is still off.
@@ -15294,6 +15544,53 @@ first ask"
             (false, false, true)
         );
         assert_eq!(rule(none, (true, false), true, false), (true, false, false));
+    }
+    /// A read only run's `thread_message` continues only the side threads its own run started: ownership
+    /// is the run that made the thread, not the lead's whole tree, so a later read only turn of the same
+    /// lead cannot unarchive and re-queue an earlier run's finished child. The run that made it may.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_read_only_run_may_message_only_its_own_side_threads() {
+        let dir = scratch("ro-thread-own");
+        let app = live_app(&dir, vec![("codex", fake_bin("fake-codex"))]);
+        let live = &app.live;
+        let lead = live
+            .store
+            .lock()
+            .unwrap()
+            .create_thread("lead", "codex", None)
+            .unwrap();
+        // Two read only turns of the same lead; r1 spawns the side thread, r2 comes later.
+        for run in ["r1", "r2"] {
+            live.runs.lock().unwrap().insert(run.into(), lead);
+            live.hub.set_run_mode(run, Mode::Auto);
+            live.hub.set_run_plan(run);
+        }
+        let h = AppHarness(live.clone());
+        let at = |run: &str| Caller {
+            run_id: run.into(),
+            depth: 0,
+        };
+        let id = h
+            .delegate(&at("r1"), &DelegateArgs::new("codex", "save notes"))
+            .await
+            .unwrap();
+        let tid = sequence_core::team::task_thread(&id).unwrap();
+        let r = h.await_task(&at("r1"), &id, 60_000).await.unwrap();
+        assert_eq!(r.status, TaskStatus::Done, "{r:?}");
+        // r2 may not take over r1's finished child.
+        match h.thread_message(&at("r2"), tid, "go").await {
+            Err(e) => assert!(
+                e.to_string().contains("this run's"),
+                "expected a run-ownership refusal, got {e}"
+            ),
+            Ok(again) => panic!("a later read only turn messaged r1's finished child: {again}"),
+        }
+        // r1 may continue its own.
+        let again = h.thread_message(&at("r1"), tid, "go").await.unwrap();
+        assert_eq!(sequence_core::team::task_thread(&again), Some(tid));
+        let r = h.await_task(&at("r1"), &again, 60_000).await.unwrap();
+        assert_eq!(r.status, TaskStatus::Done, "{r:?}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// `request_tools` in the app (`request_tool_in`): a tool this computer lacks is refused without a question; a yes (Skip

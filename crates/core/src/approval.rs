@@ -303,6 +303,9 @@ pub fn seq_call_read(tool: &str, input: &Value) -> bool {
         "team" => ["who", "board"].contains(&action()),
         "thread" => ["list", "read", "message"].contains(&action()),
         "worktree" => action() == "diff",
+        // `commands` is a file read; `affected` runs the checkout's own scripts/touched.mjs, code the
+        // run's question may have changed — too much trust for a read only run.
+        "repo" => action() == "commands",
         // The thread server's reads, which the merged server also serves under `mcp__seq__`.
         other => [
             "approve",
@@ -315,7 +318,6 @@ pub fn seq_call_read(tool: &str, input: &Value) -> bool {
             "memory_query",
             "memory_read",
             "query_user_brain",
-            "repo",
             "run_read",
             "run_search",
             "settings_read",
@@ -1003,13 +1005,16 @@ impl ApprovalHub {
         } else if st.codes_elsewhere {
             // An ask nothing classified ([`UNCLASSIFIED_ASK`]) and a `seq` call its read-only scope does not
             // serve are refused like a write: the hub and the `seq` server share `seq_call_read`'s boundary.
+            // A connector ask gets the same positive read policy as a read only Pilot's or a plan turn's:
+            // only a call the app stamped a read runs ([`read_only_allows`]).
             let writes = WRITE_ASKS
                 .iter()
                 .any(|w| w.eq_ignore_ascii_case(tool.trim()));
             return (writes
                 || tool.trim().eq_ignore_ascii_case(UNCLASSIFIED_ASK)
-                || (tool.starts_with("mcp__seq__") && !seq_call_read(tool, input)))
-            .then_some(ONLY_READS);
+                || (tool.starts_with("mcp__seq__") && !seq_call_read(tool, input))
+                || (tool == crate::connectors::APPROVAL_TOOL && input["scope"] != "read"))
+                .then_some(ONLY_READS);
         } else {
             return None;
         };
@@ -2120,6 +2125,26 @@ mod tests {
                 "chat {tool}"
             );
         }
+        // A connector ask gets the same positive read policy as a Pilot's or a plan turn's: only a call the
+        // app stamped a read runs — a write stamp, and no stamp, are refused like a write.
+        for input in [
+            connector("send"),
+            connector("write"),
+            json!({"connector": "c1", "tool": "x"}),
+        ] {
+            assert_eq!(
+                hub.request_why("chat", crate::connectors::APPROVAL_TOOL, input.clone())
+                    .await,
+                (Decision::Deny, Some(ONLY_READS.to_string())),
+                "chat connector {input}"
+            );
+        }
+        assert_eq!(
+            hub.request_why("chat", crate::connectors::APPROVAL_TOOL, connector("read"))
+                .await,
+            (Decision::Allow, None),
+            "chat connector read"
+        );
         // The seq reads a run outside a coding thread may make still ask through: `seq_call_read` serves them.
         for (tool, input) in [
             ("mcp__seq__inbox", json!({})),
@@ -2219,7 +2244,7 @@ mod tests {
             ("mcp__seq__chats", json!({})),
             ("mcp__seq__query_user_brain", json!({})),
             ("mcp__seq__corpus", json!({})),
-            ("mcp__seq__repo", json!({})),
+            ("mcp__seq__repo", json!({"action": "commands"})),
             ("mcp__seq__approve", json!({})),
             ("mcp__seq__whereami", json!({})),
             ("mcp__seq__settings_read", json!({})),
@@ -2244,6 +2269,25 @@ mod tests {
             );
         }
         assert!(asks.try_recv().is_err(), "nobody was asked");
+    }
+
+    /// `repo affected` runs the checkout's own `scripts/touched.mjs` — code the run's question may have
+    /// changed — so a read only run keeps `repo commands` (a file read) and is refused `affected` and every
+    /// other action, named or missing. The tool stays listed for the one read it serves.
+    #[test]
+    fn a_read_only_runs_repo_call_keeps_commands_and_refuses_affected() {
+        assert!(seq_call_read(
+            "mcp__seq__repo",
+            &json!({"action": "commands"})
+        ));
+        for input in [
+            json!({"action": "affected"}),
+            json!({"action": "affected", "paths": ["src/x.rs"]}),
+            json!({"action": "bogus"}),
+            json!({}),
+        ] {
+            assert!(!seq_call_read("mcp__seq__repo", &input), "{input}");
+        }
     }
 
     /// Full auto (Dec 4): every call of the person's own runs runs at once, whatever the mode, the seat (attended, a
