@@ -611,8 +611,9 @@ fn sequence_tool_name(title: &str, name: Option<&str>) -> Option<String> {
 /// under ACP's `other` kind — a display hint, never a tool's name — the title stays the name, while a bare ask, or
 /// a title spelled like a name a read only run trusts (the harness's, the connector ask), is only an action.
 /// `read_only` is the run's own restriction (`SessionSpec::codes_elsewhere`): the name a call reported is metadata,
-/// not proof, so a bound seq name stands only on a read kind and a call the run may make — a bound call it may not
-/// make keeps its seq name, refused by the allow-list whatever the kind claims — and an unbound or untyped ask is
+/// not proof, so the allow-list judges it first — a bound call the run may make keeps its seq name unless the kind
+/// claims a write (`other` or no kind claims nothing); a bound call it may not make keeps its seq name and the
+/// refusal it carries, whatever the kind claims — and an unbound, untyped ask is
 /// [`sequence_core::approval::UNCLASSIFIED_ASK`]. `input` is the ask's payload (`seq_call_read` reads the `action`
 /// of a mixed tool).
 fn permission_tool(
@@ -624,22 +625,22 @@ fn permission_tool(
 ) -> String {
     if let Some(t) = bound.filter(|t| t.server == "seq") {
         if read_only {
-            // The name a call reported is metadata, not proof: a read only run takes it only on a read kind and
-            // a call the run may make (`seq_call_read`). A call the allow-list does not serve keeps its name —
-            // refused outright, never reclassified by the ask's kind. An allowed read under a write kind is
-            // judged as the write it claims; a missing or ambiguous kind is unclassifiable.
+            // The name a call reported is metadata, not proof: the allow-list judges it first
+            // (`seq_call_read`). A call it does not serve keeps its name — refused outright, never
+            // reclassified by the ask's kind. One it serves keeps the name too, unless the kind
+            // claims a write — judged as the write it claims.
             let named = format!("mcp__seq__{}", t.tool);
             if !sequence_core::approval::seq_call_read(&named, input) {
                 return named;
             }
-            if sequence_core::approval::is_read_ask(kind) {
+            // A call the allow-list serves keeps the name it reported: a read kind confirms it, and
+            // `other` or no kind claims nothing against it (`other` is a display hint, never a tool's
+            // name — a Pilot DM's delegate ask comes this way). Only a kind that claims a write is
+            // judged as the write it claims.
+            if sequence_core::approval::is_read_ask(kind) || matches!(kind, "other" | "") {
                 return named;
             }
-            return if matches!(kind, "other" | "") {
-                sequence_core::approval::UNCLASSIFIED_ASK.into()
-            } else {
-                kind.into()
-            };
+            return kind.into();
         }
         return format!("mcp__seq__{}", t.tool);
     }
