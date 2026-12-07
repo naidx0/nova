@@ -265,6 +265,8 @@ fn thumb(shot: &Shot, window: &mut Window, cx: &App) -> Option<Arc<RenderImage>>
             c.push_back(entry);
             return out;
         }
+        #[cfg(test)]
+        THUMB_DECODES.with(|d| d.set(d.get() + 1));
         let r = small(shot, root.as_deref()).map(render);
         c.push_back((k, r.clone()));
         while c.len() > KEEP_THUMBS {
@@ -370,6 +372,17 @@ fn render(img: image::DynamicImage) -> Arc<RenderImage> {
         p.0.swap(0, 2);
     }
     Arc::new(RenderImage::new(vec![image::Frame::new(rgba)]))
+}
+
+#[cfg(test)]
+thread_local! {
+    static THUMB_DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many step shots have been cut down to their small copy (tests).
+#[cfg(test)]
+pub(crate) fn thumb_decodes() -> usize {
+    THUMB_DECODES.with(std::cell::Cell::get)
 }
 
 #[cfg(test)]

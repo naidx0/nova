@@ -327,6 +327,32 @@ fn each_runs_browser_is_a_tab_marked_with_its_agent(cx: &mut TestAppContext) {
     wait(cx, &host, "the first run's close", |p| tabs(p) == [("t1-claude-2".to_string(), "https://b.example/".to_string())]);
 }
 
+/// Review 307: a Pilot that browses while the Browser panel is not drawn lets each replaced screenshot go at once;
+/// nothing holds the old pictures until the panel draws again.
+#[gpui::test]
+fn replaced_browser_shots_are_let_go_with_the_panel_hidden(cx: &mut TestAppContext) {
+    let api = boot(cx, "surfaces-browser-hidden");
+    let id = api.create_thread("Check the site".into(), "claude".into(), None, None, None).unwrap();
+    let (host, cx) = open(cx, real_route(id, &Open::Changes));
+    let mut seen: Vec<std::sync::Weak<gpui::RenderImage>> = Vec::new();
+    for n in 0..5 {
+        let url = format!("https://example.com/{n}");
+        let step = json!({"type": "widget", "kind": "browser", "data": {"action": "screenshot", "url": url, "title": "", "run": "t1-claude-1", "src": format!("data:image/png;base64,{PNG_4X2}")}});
+        api.events.emit("thread://event", json!({ "thread_id": id, "event": step }));
+        let fresh = |p: &PaneState| {
+            let f = p.browser_tabs.list.first().and_then(|t| t.frame.as_ref());
+            f.filter(|f| f.url == url).and_then(|f| f.image.as_ref()).is_some_and(|i| seen.iter().all(|w| w.as_ptr() != std::sync::Arc::as_ptr(i)))
+        };
+        wait(cx, &host, "the step's decoded screenshot", fresh);
+        let img = pane(cx, &host).read_with(cx, |p, _| p.browser_tabs.list[0].frame.as_ref().and_then(|f| f.image.clone()).unwrap());
+        seen.push(std::sync::Arc::downgrade(&img));
+    }
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("browser-frame").is_none(), "control: the Browser panel is not drawn");
+    let held = seen[..seen.len() - 1].iter().filter(|w| w.upgrade().is_some()).count();
+    assert_eq!(held, 0, "{held} replaced screenshots still held with the panel hidden");
+}
+
 /// A Page with every block kind core accepts.
 fn every_block_page() -> nova_data::serde_json::Value {
     json!({"title": "Launch report", "type": "Report", "updated": "Nov 20", "blocks": [

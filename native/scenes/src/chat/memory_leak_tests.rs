@@ -192,7 +192,9 @@ fn open_full_drops_atlas_entry_after_close_animation(cx: &mut TestAppContext) {
     assert!(!still_in_atlas, "open_full image remained in the GPU sprite atlas after close fade-out finished");
 }
 
-/// `bot_cards::frame_card` must not accumulate every past PNG frame in GPUI's asset cache / sprite atlas.
+/// `bot_cards::frame_card` must not accumulate every past PNG frame in GPUI's asset cache / sprite atlas, holds one
+/// decoded frame, and decodes a new frame off the UI thread: the card keeps the previous frame until the new one is
+/// ready, then the previous one leaves the atlas.
 #[gpui::test]
 fn bot_card_frame_drops_old_frames_from_asset_cache_and_atlas(cx: &mut TestAppContext) {
     cx.update(nova_kit::theme::init);
@@ -213,19 +215,32 @@ fn bot_card_frame_drops_old_frames_from_asset_cache_and_atlas(cx: &mut TestAppCo
         at: "9:41".into(),
         caption: "Working".into(),
     };
+    let draw = |vcx: &mut gpui::VisualTestContext| vcx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx)
+    });
+    let in_atlas = |vcx: &mut gpui::VisualTestContext, r: &Arc<RenderImage>| vcx.update(|window, _| window.has_image_atlas_entry(r));
     let (host, vcx) = cx.add_window_view(|_, _| Host { frame: make_frame(png0.clone()) });
-    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    draw(vcx);
     vcx.run_until_parked();
-    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    draw(vcx);
+    let mut prev = super::bot_cards::shown_frame().expect("control: the first frame is drawn");
+    assert!(in_atlas(vcx, &prev), "control: the first frame is in the atlas");
     // Feed 6 newer distinct PNG frames.
     for k in 1..7u8 {
         let png_k = tiny_png(10 + k);
-        vcx.update(|window, cx| {
-            host.update(cx, |h, _| h.frame = make_frame(png_k));
-            window.draw(cx).clear(cx);
-        });
+        vcx.update(|_, cx| host.update(cx, |h, _| h.frame = make_frame(png_k)));
+        draw(vcx);
+        let now = super::bot_cards::shown_frame();
+        assert!(now.as_ref().is_some_and(|n| Arc::ptr_eq(n, &prev)), "frame {k}: the card keeps the previous frame while the new one decodes off the UI thread");
         vcx.run_until_parked();
-        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        draw(vcx);
+        let now = super::bot_cards::shown_frame().expect("the new frame is drawn");
+        assert!(!Arc::ptr_eq(&now, &prev), "frame {k}: the decoded frame replaces the previous one");
+        assert!(in_atlas(vcx, &now), "frame {k}: control: the new frame is in the atlas");
+        assert!(!in_atlas(vcx, &prev), "frame {k}: the previous frame left the atlas");
+        assert!(super::bot_cards::frames_held() <= 1, "frame {k}: one decoded frame held, not {}", super::bot_cards::frames_held());
+        prev = now;
     }
     // Old PNG must not remain cached in GPUI's App asset cache (which Image::from_bytes leaks into forever).
     let gpui_img0 = Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png0));
@@ -233,13 +248,13 @@ fn bot_card_frame_drops_old_frames_from_asset_cache_and_atlas(cx: &mut TestAppCo
     assert!(leaked_asset.is_none(), "bot_cards::frame_card leaked old PNG into GPUI Image asset cache");
 }
 
-/// Evicting `ThreadView`s past `KEPT_VIEWS` must remove their subscriptions and anchor entries from global maps.
-#[gpui::test]
-fn evicted_thread_views_clean_up_splits_and_anchors(cx: &mut TestAppContext) {
+/// Opens 16 store chats in turn, past `KEPT_VIEWS`, and reads the four maps keyed by `ThreadView`: (splits, buttons,
+/// triggers, links).
+fn sixteen_chats_in_turn(cx: &mut TestAppContext, tag: &str) -> [usize; 4] {
     cx.update(|cx| {
         nova_kit::theme::init(cx);
         nova_kit::controls::text_area::bind_keys(cx);
-        nova_data::install(nova_data::testing::boot_temp("mem-evict-globals"), cx);
+        nova_data::install(nova_data::testing::boot_temp(tag), cx);
     });
     cx.executor().allow_parking();
     let api = cx.update(|cx| nova_data::api(cx).unwrap());
@@ -276,20 +291,36 @@ fn evicted_thread_views_clean_up_splits_and_anchors(cx: &mut TestAppContext) {
     // Render one final time on the last key after evictions have run.
     vcx.update(|window, cx| window.draw(cx).clear(cx));
     vcx.run_until_parked();
+    vcx.update(|_, cx| [crate::pages::factory::split::subs_len(cx), super::more::buttons_len(cx), super::dm::triggers_len(cx), super::items::link_views_len()])
+}
 
-    let (splits, buttons, triggers, links) = vcx.update(|_, cx| {
-        (
-            crate::pages::factory::split::subs_len(cx),
-            super::more::buttons_len(cx),
-            super::dm::triggers_len(cx),
-            super::items::link_views_len(),
-        )
-    });
+/// Evicting `ThreadView`s past `KEPT_VIEWS` removes their entries from each global map keyed by view; one test per map,
+/// so each cleanup is red on its own. Each map holds the open chat's entry (the positive control).
+fn evicted_views_leave(map: usize, name: &str, cx: &mut TestAppContext) {
+    let n = sixteen_chats_in_turn(cx, &format!("mem-evict-{name}"))[map];
     let cap = super::KEPT_VIEWS + 1;
-    assert!(splits <= cap, "Splits.subs leaked evicted ThreadViews: {splits} > {cap}");
-    assert!(buttons <= cap, "more::Buttons leaked evicted ThreadViews: {buttons} > {cap}");
-    assert!(triggers <= cap, "dm::Triggers leaked evicted ThreadViews: {triggers} > {cap}");
-    assert!(links <= cap, "items::LINK_VIEWS leaked evicted ThreadViews: {links} > {cap}");
+    assert!(n >= 1, "control: {name} holds the open chat");
+    assert!(n <= cap, "{name} leaked evicted ThreadViews: {n} > {cap}");
+}
+
+#[gpui::test]
+fn evicted_thread_views_leave_splits(cx: &mut TestAppContext) {
+    evicted_views_leave(0, "Splits.subs", cx);
+}
+
+#[gpui::test]
+fn evicted_thread_views_leave_more_buttons(cx: &mut TestAppContext) {
+    evicted_views_leave(1, "more::Buttons", cx);
+}
+
+#[gpui::test]
+fn evicted_thread_views_leave_dm_triggers(cx: &mut TestAppContext) {
+    evicted_views_leave(2, "dm::Triggers", cx);
+}
+
+#[gpui::test]
+fn evicted_thread_views_leave_link_views(cx: &mut TestAppContext) {
+    evicted_views_leave(3, "items::LINK_VIEWS", cx);
 }
 
 /// Turning a 3D model replaces its cached `RenderImage` and must drop the previous frame from the GPU sprite atlas.
@@ -380,4 +411,73 @@ fn browser_tabs_drops_replaced_screenshot_from_atlas(cx: &mut TestAppContext) {
     });
     let still_in_atlas = vcx.update(|window, _| window.has_image_atlas_entry(&img1));
     assert!(!still_in_atlas, "replaced browser tab screenshot stayed in the GPU sprite atlas");
+}
+
+/// Redraws every view, then runs what the frame asked for after it (a cache's sweep).
+fn redraw(vcx: &mut gpui::VisualTestContext) {
+    vcx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+    });
+}
+
+/// Review 307: a Doc page with 12 images draws each from one decode; drawing it again decodes none (an image cache
+/// never evicts what the frame draws).
+#[gpui::test]
+fn a_doc_page_with_twelve_images_decodes_each_once(cx: &mut TestAppContext) {
+    use nova_data::serde_json::{json, Value};
+    cx.update(nova_kit::theme::init);
+    let dir = temp_dir("doc-twelve");
+    let blocks: Vec<Value> = (0..12u8)
+        .map(|i| {
+            let name = format!("d{i:02}.png");
+            std::fs::write(dir.join(&name), tiny_png(i + 60)).unwrap();
+            json!({"kind": "image", "data": {"path": name, "caption": ""}})
+        })
+        .collect();
+    struct Host(Value, crate::pages::surfaces::doc::Ctx);
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+            div().size_full().child(crate::pages::surfaces::doc::view("twelve", &self.0, &self.1, cx))
+        }
+    }
+    let ctx = crate::pages::surfaces::doc::Ctx { folder: Some(dir.clone()), ..Default::default() };
+    let (_, vcx) = cx.add_window_view(|_, _| Host(json!({"title": "Shots", "blocks": blocks}), ctx));
+    vcx.update(|window, cx| window.simulate_next_frame(cx));
+    let first = crate::pages::surfaces::files::decodes();
+    assert_eq!(first, 12, "control: each image decodes on the first draw");
+    redraw(vcx);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(crate::pages::surfaces::files::decodes() - first, 0, "the second draw of the same page decoded images again");
+}
+
+/// Review 307: an expanded 20-step computer run draws 20 step shots; drawing it again decodes none.
+#[gpui::test]
+fn twenty_step_shots_on_screen_decode_each_once(cx: &mut TestAppContext) {
+    cx.update(nova_kit::theme::init);
+    let steps: Vec<super::data::Step> = (0..20u8)
+        .map(|i| super::data::Step {
+            glyph: "cursor",
+            text: format!("Step {i}").into(),
+            meta: None,
+            running: false,
+            failed: false,
+            opens: None,
+            call: Some(super::data::Call { drove: Some(super::data::Drove::Computer), shot: Some(super::data::Shot::Image(tiny_png(i + 100).into())), ..Default::default() }),
+        })
+        .collect();
+    struct Host(Vec<super::data::Step>);
+    impl Render for Host {
+        fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+            let shots: Vec<_> = self.0.iter().enumerate().filter_map(|(k, s)| super::shots::thumb_under(0, k, s, window, cx)).collect();
+            div().size_full().flex().flex_col().children(shots)
+        }
+    }
+    let (_, vcx) = cx.add_window_view(|_, _| Host(steps));
+    vcx.update(|window, cx| window.simulate_next_frame(cx));
+    let first = super::shots::thumb_decodes();
+    assert_eq!(first, 20, "control: each shot decodes on the first draw");
+    redraw(vcx);
+    assert_eq!(super::shots::thumb_decodes() - first, 0, "the second draw of the same run decoded its shots again");
 }

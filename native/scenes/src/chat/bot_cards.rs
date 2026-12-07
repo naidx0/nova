@@ -434,10 +434,29 @@ fn decode_frame(png: &[u8]) -> Option<Arc<RenderImage>> {
     })
 }
 
+/// The computer frame the card draws now, and how many decoded frames are held (tests).
+#[cfg(test)]
+pub(crate) fn shown_frame() -> Option<Arc<RenderImage>> {
+    SHOWN.with(|s| s.borrow().clone())
+}
+
+#[cfg(test)]
+pub(crate) fn frames_held() -> usize {
+    FRAMES.with(|f| f.borrow().iter().filter(|(_, i)| i.is_some()).count())
+}
+
+#[cfg(test)]
+thread_local! {
+    static SHOWN: RefCell<Option<Arc<RenderImage>>> = const { RefCell::new(None) };
+}
+
 fn frame_card(f: &Frame, open: bool, cx: &App) -> Div {
     let t = cx.theme().clone();
     let pill = pill_tag(if f.working { "Working" } else { "Idle" }, None, cx);
-    let screen: AnyElement = match f.png.as_deref().and_then(decode_frame) {
+    let decoded = f.png.as_deref().and_then(decode_frame);
+    #[cfg(test)]
+    SHOWN.with(|s| *s.borrow_mut() = decoded.clone());
+    let screen: AnyElement = match decoded {
         Some(r) => gpui::img(ImageSource::Render(r)).size_full().into_any_element(),
         None => placeholder(cx).into_any_element(),
     };

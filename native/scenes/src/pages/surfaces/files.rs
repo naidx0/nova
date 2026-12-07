@@ -850,6 +850,17 @@ pub(crate) fn decoded_cache_len() -> usize {
     DECODED_CACHE.with(|c| c.borrow().len())
 }
 
+#[cfg(test)]
+thread_local! {
+    static DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many images [`decoded`] has read from disk (tests).
+#[cfg(test)]
+pub(crate) fn decodes() -> usize {
+    DECODES.with(std::cell::Cell::get)
+}
+
 /// Drops any evicted decoded images from `window`'s GPU sprite atlas.
 pub(crate) fn flush_evicted(window: &mut Window) {
     let gone = DECODED_EVICTED.with(|e| std::mem::take(&mut *e.borrow_mut()));
@@ -878,6 +889,8 @@ pub(super) fn decoded(path: &std::path::Path) -> Option<Arc<RenderImage>> {
             c.push_back(entry);
             return out;
         }
+        #[cfg(test)]
+        DECODES.with(|d| d.set(d.get() + 1));
         let img = image::open(path).ok().map(|i| {
             let mut rgba = i.to_rgba8();
             // GPUI's RenderImage is BGRA.

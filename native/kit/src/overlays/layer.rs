@@ -769,6 +769,128 @@ mod tests {
         motion::set_virtual_now(Some(t0 + Duration::from_millis(ms)));
     }
 
+    fn tally() -> std::rc::Rc<std::cell::Cell<usize>> {
+        std::rc::Rc::default()
+    }
+
+    /// An overlay whose `on_gone` counts its calls.
+    fn counted(id: &'static str, sheet: bool, n: &std::rc::Rc<std::cell::Cell<usize>>) -> Overlay {
+        let n = n.clone();
+        let body = |_: &mut Window, _: &mut gpui::App| div().w(u(120.)).h(u(60.)).into_any_element();
+        let o = if sheet { Overlay::sheet(id, 40., 400., body) } else { Overlay::popover(id, Rect::new(40., 40., 20., 20.), Placement::new(Side::Bottom, Align::Start), body) };
+        o.on_gone(move |_, _| n.set(n.get() + 1))
+    }
+
+    /// `on_gone` runs exactly once whichever way an overlay leaves: at once when it was never shown, after its fade,
+    /// when another closing overlay replaces its ghost, and when the same overlay opens again mid-fade.
+    #[gpui::test]
+    fn on_gone_runs_once_however_the_overlay_leaves(cx: &mut TestAppContext) {
+        cx.update(crate::theme::init);
+        let (_root, cx) = cx.add_window_view(|_, _| Root);
+        let t0 = Instant::now();
+        at(t0, 0);
+        // Never shown (closed before it was placed): gone at once.
+        let quick = tally();
+        cx.update(|window, cx| open(counted("quick", false, &quick), window, cx));
+        cx.update(close);
+        assert_eq!(quick.get(), 1, "a popover closed before it showed is gone at once");
+        frame(cx);
+        frame(cx);
+        assert_eq!(quick.get(), 1, "and only once");
+        // Shown: gone after its fade, not before.
+        let faded = tally();
+        cx.update(|window, cx| open(counted("faded", false, &faded), window, cx));
+        frame(cx);
+        frame(cx);
+        at(t0, 200);
+        cx.update(close);
+        at(t0, 240);
+        frame(cx);
+        assert_eq!(faded.get(), 0, "not gone while it still fades");
+        at(t0, 310);
+        frame(cx);
+        frame(cx);
+        assert_eq!(faded.get(), 1, "gone once its fade ends, once");
+        // Its ghost replaced by another closing overlay.
+        let (a, b) = (tally(), tally());
+        cx.update(|window, cx| open(counted("a", false, &a), window, cx));
+        frame(cx);
+        frame(cx);
+        at(t0, 600);
+        cx.update(close);
+        cx.update(|window, cx| open(counted("b", false, &b), window, cx));
+        frame(cx);
+        frame(cx);
+        cx.update(close);
+        assert_eq!(a.get(), 1, "a ghost replaced by the next one is gone");
+        at(t0, 1000);
+        frame(cx);
+        frame(cx);
+        assert_eq!((a.get(), b.get()), (1, 1), "each once");
+        // The same overlay opened again while its ghost fades.
+        let (first, again) = (tally(), tally());
+        cx.update(|window, cx| open(counted("same", false, &first), window, cx));
+        frame(cx);
+        frame(cx);
+        at(t0, 1400);
+        cx.update(close);
+        cx.update(|window, cx| open(counted("same", false, &again), window, cx));
+        assert_eq!(first.get(), 1, "the first opening is gone when the same overlay turns back in");
+        frame(cx);
+        cx.update(close);
+        at(t0, 2000);
+        frame(cx);
+        frame(cx);
+        assert_eq!((first.get(), again.get()), (1, 1), "each once");
+    }
+
+    /// A ghost dropped by `settle` (a scene coming to rest) still runs its `on_gone`.
+    #[gpui::test]
+    fn on_gone_runs_when_settle_drops_the_ghost(cx: &mut TestAppContext) {
+        cx.update(crate::theme::init);
+        let (_root, cx) = cx.add_window_view(|_, _| Root);
+        let t0 = Instant::now();
+        at(t0, 0);
+        let gone = tally();
+        cx.update(|window, cx| open(counted("s", true, &gone), window, cx));
+        frame(cx);
+        frame(cx);
+        at(t0, 600);
+        cx.update(close);
+        assert!(cx.update(|_, cx| layer(cx).read(cx).closing.is_some()), "control: it fades");
+        cx.update(|_, cx| super::super::settle(cx));
+        frame(cx);
+        frame(cx);
+        assert_eq!(gone.get(), 1, "settle dropped the ghost: it is gone, once");
+    }
+
+    /// A menu opened while a sheet fades out does not hold the sheet's ghost: it is gone when its fade ends, with the
+    /// menu still open.
+    #[gpui::test]
+    fn on_gone_runs_when_a_menu_opens_during_the_fade(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::theme::init(cx);
+            cx.set_reduce_motion(false);
+        });
+        let (_root, cx) = cx.add_window_view(|_, _| Root);
+        let t0 = Instant::now();
+        at(t0, 0);
+        let (sheet, menu) = (tally(), tally());
+        cx.update(|window, cx| open(counted("sheet", true, &sheet), window, cx));
+        frame(cx);
+        frame(cx);
+        at(t0, 600);
+        cx.update(close);
+        assert!(cx.update(|_, cx| layer(cx).read(cx).closing.is_some()), "control: the sheet fades");
+        cx.update(|window, cx| open(counted("menu", false, &menu), window, cx));
+        frame(cx);
+        at(t0, 3000);
+        frame(cx);
+        frame(cx);
+        assert!(cx.update(|_, cx| layer(cx).read(cx).open_id()).is_some_and(|id| id == "menu"), "control: the menu is still open");
+        assert_eq!((sheet.get(), menu.get()), (1, 0), "the sheet is gone once its fade ended, the menu is not");
+    }
+
     /// A popover fades out over 100 ms where it was (under a catcher), then is gone; scenes at rest drop it at once.
     /// Contract change (so the menu's pop up shows its motion): menus close on `MENU_OUT`'s
     /// 100 ms (was `POP_OUT`'s 80).
