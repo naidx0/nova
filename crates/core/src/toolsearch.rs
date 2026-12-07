@@ -15,7 +15,8 @@ pub const USE: &str = "use_tool";
 pub const DEFER_OVER_BYTES: usize = 128_000;
 
 /// Whether `agent`'s CLI already hides a long MCP list behind its own search (Claude Code does): Nova's on top of it
-/// only adds turns (measured as above: 139,000 tokens a task with the list, 181,000 with Nova's search).
+/// only adds turns (the [`DEFER_OVER_BYTES`] measurement: 139,000 tokens a task with the list, 181,000 with Nova's
+/// search).
 pub fn searches_itself(agent: &str) -> bool {
     agent == "claude"
 }
@@ -37,13 +38,37 @@ pub fn deferred(connector: &str, tools: &[Value], over: usize) -> Option<Vec<Val
     Some(cards(connector, &names))
 }
 
+/// Most tool names included in [`FIND`]'s description preview, and the byte cap on that preview, so the card stays
+/// O(1) even on a connector with hundreds or thousands of tools.
+const CARD_SAMPLE_MAX: usize = 8;
+const CARD_SAMPLE_BYTES: usize = 200;
+
+fn name_preview(names: &[&str]) -> String {
+    let mut shown = Vec::new();
+    let mut used = 0usize;
+    for &n in names.iter().take(CARD_SAMPLE_MAX) {
+        let sep = if shown.is_empty() { 0 } else { 2 };
+        if used + sep + n.len() > CARD_SAMPLE_BYTES {
+            break;
+        }
+        used += sep + n.len();
+        shown.push(n);
+    }
+    let more = names.len().saturating_sub(shown.len());
+    match (shown.is_empty(), more) {
+        (true, _) => String::new(),
+        (false, 0) => format!(" Tools: {}.", shown.join(", ")),
+        (false, m) => format!(" Sample: {} (+{m} more).", shown.join(", ")),
+    }
+}
+
 /// The two tools' cards for a connector whose tools have these names: what an agent is sent for a deferred list.
 pub fn cards(connector: &str, names: &[&str]) -> Vec<Value> {
+    let preview = name_preview(names);
     let find = format!(
-        "{connector} has {} tools, too many to list in full. Say what you want to do and get the tools that fit, each \
-         with its description and input schema; then call one with {USE}. Every name: {}",
+        "{connector} has {} tools, too many to list in full. Describe what you need to get matching schemas, then \
+         call one with {USE}.{preview}",
         names.len(),
-        names.join(", ")
     );
     let call = format!(
         "Call one of {connector}'s tools by the name {FIND} gave, with arguments that fit its input schema."
@@ -281,9 +306,11 @@ mod tests {
         assert!(before > over && after * 8 < before, "{before} {after}");
         assert_eq!([name(&two[0]), name(&two[1])], [FIND, USE]);
         let says = two[0]["description"].as_str().unwrap();
+        // Changed contract (perf/mcp-tool-bytes-and-deferral): find_tools keeps a bounded O(1) preview instead of
+        // listing every tool name linearly.
         assert!(
-            tools.iter().all(|t| says.contains(name(t))),
-            "every name is in the card"
+            says.contains("48 tools") && says.contains("+40 more") && says.len() <= 512,
+            "bounded preview: {says}"
         );
         assert_eq!(
             deferred("Tracker", &tools[..6], over),
@@ -392,5 +419,81 @@ mod tests {
             assert!(!real_call(&mut other));
             assert_eq!(other, was);
         }
+    }
+
+    #[test]
+    fn only_a_list_over_the_measured_size_defers_and_find_description_stays_bounded() {
+        let make_tools = |count: usize, desc_pad: usize| -> Vec<Value> {
+            let pad = "x".repeat(desc_pad);
+            (0..count)
+                .map(|i| {
+                    json!({
+                        "name": format!("connector_action_{i}"),
+                        "description": format!("Action {i} {pad}"),
+                        "inputSchema": { "type": "object" }
+                    })
+                })
+                .collect()
+        };
+        // The measured contract: a ~20 KB (~5k tokens) connector list stays listed under DEFER_OVER_BYTES — hiding it
+        // costs more turns than carrying it (the measurement on the constant).
+        let medium = make_tools(40, 420);
+        let medium_bytes: usize = medium.iter().map(|t| t.to_string().len()).sum();
+        assert!(
+            (19_000..=22_000).contains(&medium_bytes),
+            "medium list size {medium_bytes}"
+        );
+        assert_eq!(
+            deferred("BigSaaS", &medium, DEFER_OVER_BYTES),
+            None,
+            "a {medium_bytes}-byte list stays listed (DEFER_OVER_BYTES={DEFER_OVER_BYTES})"
+        );
+
+        // A list past the measured size defers.
+        let large = make_tools(300, 400);
+        let large_bytes: usize = large.iter().map(|t| t.to_string().len()).sum();
+        assert!(
+            large_bytes > DEFER_OVER_BYTES,
+            "large list size {large_bytes} should be over {DEFER_OVER_BYTES}"
+        );
+        assert!(
+            deferred("HugeSaaS", &large, DEFER_OVER_BYTES).is_some(),
+            "a {large_bytes}-byte list defers"
+        );
+
+        // find_tools description must stay O(1) bounded even for 500 or 5,000 tools.
+        let names_500: Vec<String> = (0..500).map(|i| format!("service_endpoint_{i}")).collect();
+        let refs_500: Vec<&str> = names_500.iter().map(String::as_str).collect();
+        let desc_500 = cards("Mega", &refs_500)[0]["description"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(
+            desc_500.len() <= 512,
+            "find_tools description grew to {} bytes for 500 tools: {desc_500}",
+            desc_500.len()
+        );
+        assert!(
+            desc_500.contains("500 tools"),
+            "missing tool count: {desc_500}"
+        );
+
+        let names_5000: Vec<String> = (0..5000).map(|i| format!("service_endpoint_{i}")).collect();
+        let refs_5000: Vec<&str> = names_5000.iter().map(String::as_str).collect();
+        let desc_5000 = cards("Mega", &refs_5000)[0]["description"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(
+            desc_5000.len() <= 512,
+            "find_tools description grew to {} bytes for 5000 tools: {desc_5000}",
+            desc_5000.len()
+        );
+        assert!(
+            desc_5000.len().abs_diff(desc_500.len()) <= 16,
+            "description should be O(1), not linear: 500={} B, 5000={} B",
+            desc_500.len(),
+            desc_5000.len()
+        );
     }
 }

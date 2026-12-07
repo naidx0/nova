@@ -19,7 +19,7 @@ use nova_kit::controls::{
     AreaStyle, Composer, ComposerConfig, ComposerEvent, TextArea, TextAreaEvent,
 };
 use nova_kit::icons::Mark;
-use nova_kit::motion::{self, ease, Glide, Transition, Tween};
+use nova_kit::motion::{self, ease, present, Glide, Transition, Tween};
 use nova_kit::units::radius;
 use nova_kit::{u, ActiveTheme, MarkState};
 
@@ -140,6 +140,11 @@ pub const SETUP_GUTTER: f32 = nova_kit::units::sp_12;
 /// Beside its open pane a thread stands the kit's 24 in from each side (16 elsewhere), so its words do not run up to
 /// the divider; the rows carry 16 of it themselves.
 pub const BESIDE_GUTTER: f32 = nova_kit::units::sp_12;
+/// The row a card's key names ([`items::card_key`]: `<row>:<what>`).
+fn card_row(key: &str) -> Option<usize> {
+    key.split(':').next()?.parse().ok()
+}
+
 /// The store a thread's draft is kept in: the person's data only (scenes and fixtures keep none), and never the demo.
 fn draft_api(key: &str, cx: &App) -> Option<std::sync::Arc<nova_data::Api>> {
     (key != super::demo::VIEW_KEY)
@@ -150,6 +155,15 @@ fn draft_api(key: &str, cx: &App) -> Option<std::sync::Arc<nova_data::Api>> {
 /// How long the typing pauses before the composer's text is kept as the thread's draft (1242): one write per pause,
 /// not one per keystroke.
 pub const DRAFT_PAUSE: Duration = Duration::from_millis(400);
+
+/// How long a widened chat rests on its tail before it goes back to its newest page of rows (A2).
+pub const TRIM_AFTER: Duration = Duration::from_secs(30);
+
+/// Said when a search result picked while a turn runs can only open once the turn ends.
+pub const OPENS_AFTER_TURN: &str = "This result opens when the turn ends.";
+
+/// A hand scroll that leaves fewer items than this above the top of the view loads the page before (A2).
+const EARLY_AT: usize = 10;
 /// The person's own seat, as the back end names it (`role_in`: the owner where no member row says otherwise).
 pub const ME: &str = "me";
 
@@ -369,6 +383,8 @@ pub struct ThreadView {
     pub pending: Vec<super::add::Candidate>,
     /// A new thread's first message and the title it was made with: named by a model once its first reply ends.
     pub name_after: Option<(i64, String, String)>,
+    /// A turn's end left a reader in a split reply's later row: the next draw measures their line (`end_probe`).
+    pub(super) end_fix: Option<super::turn::EndFix>,
     /// What a new thread becomes on its first message, picked over the composer (BRAND 10).
     pub new_kind: super::add::NewKind,
     /// New > Chat channel's name field: a channel is named before it is made.
@@ -430,8 +446,20 @@ pub struct ThreadView {
     /// newest page again. `None`: the newest page.
     pub from: Option<i64>,
     /// After "Load earlier" (1057): the stored id of the row that was first on screen, the y it had, and the frames left
-    /// to put it back there once the list has measured it.
-    keep_top: Option<(i64, gpui::Pixels, u8)>,
+    /// to put it back there once the list has measured it; with `true`, the y of its bottom edge (a run that grew over
+    /// it, whose words end where they did).
+    keep_top: Option<(i64, gpui::Pixels, u8, bool)>,
+    /// The reader scrolled the list by hand since the last frame (A2): near the top, that loads the page before.
+    moved: std::rc::Rc<std::cell::Cell<bool>>,
+    /// A widened view resting on its tail: the wait before it trims to its newest page ([`TRIM_AFTER`]).
+    trim_wait: Option<Task<()>>,
+    /// A load asked for while a turn runs that only a whole read would fit: it lands at the turn's end if the reader is
+    /// still near the top.
+    earlier_wait: bool,
+    /// A stored search result picked while a turn runs that only a whole read could reach: it opens at the turn's end.
+    pub(crate) reveal_wait: Option<i64>,
+    /// The last search of rows not drawn yet: its query, the oldest drawn row then, and what it found.
+    pub(crate) search_rows: std::cell::RefCell<Option<(String, i64, Vec<super::search::Result>)>>,
     /// Cards the person toggled or closed (gone for them; the stored event stays), by card key (`items::card_key`): a
     /// code card in the set is folded to one line, an error card in the set has its raw detail pinned open (ux-08).
     pub folded_cards: std::collections::HashSet<SharedString>,
@@ -748,6 +776,11 @@ impl ThreadView {
         let search =
             cx.new(|cx| TextArea::new("Search this channel", AreaStyle::line(15., 20.), cx));
         let list = ListState::new(model.items.len(), ListAlignment::Bottom, px(600.));
+        let moved = std::rc::Rc::new(std::cell::Cell::new(false));
+        list.set_scroll_handler({
+            let moved = moved.clone();
+            move |_, _, _| moved.set(true)
+        });
         // Escape in the composer (the focus a hover leaves on) clears an open preview.
         let esc_sub = composer.read(cx).area.clone();
         let mut subs = vec![
@@ -972,6 +1005,7 @@ impl ThreadView {
             rows: Rows::default(),
             pending: Vec::new(),
             name_after: None,
+            end_fix: None,
             new_kind: Default::default(),
             new_channel: None,
             new_folder: None,
@@ -1001,6 +1035,11 @@ impl ThreadView {
             coding_rows: HashMap::new(),
             from: None,
             keep_top: None,
+            moved,
+            trim_wait: None,
+            earlier_wait: false,
+            reveal_wait: None,
+            search_rows: Default::default(),
             folded_cards: Default::default(),
             closed_cards: Default::default(),
             card_scrolls: Default::default(),
@@ -1105,47 +1144,50 @@ impl ThreadView {
 
     /// "Load earlier" (1057): the page before the loaded range is drawn over it, and the row on top stays on top.
     pub fn load_earlier(&mut self, cx: &mut Context<Self>) {
-        let (Some(api), Some(id)) = (
-            nova_data::api(cx),
-            self.model.real.as_ref().and_then(|r| r.thread_id),
-        ) else {
-            return;
+        self.load_once(None, cx);
+    }
+
+    /// [`Self::load_earlier`]; whether a page landed. A running turn's rows are never read over: where only a whole
+    /// read would fit, the load waits for the turn's end (`earlier_wait`).
+    /// With `to`, every row from that one on lands in the same read (a search result).
+    fn load_once(&mut self, to: Option<i64>, cx: &mut Context<Self>) -> bool {
+        let (Some(api), Some(id)) = (nova_data::api(cx), self.model.real.as_ref().and_then(|r| r.thread_id)) else {
+            return false;
         };
-        let Some(from) = super::real::earlier(&api, id, self.from, super::real::PAGE) else {
-            return;
+        let (dm, base) = (self.model.kind == Kind::Dm, self.base_mark());
+        let drawn = self.model.real.as_ref().and_then(|r| r.drawn);
+        // The oldest drawn row: a turn's end keeps the cursor, and the range "Load earlier" widened keeps its start.
+        let Some(first) = drawn.and_then(|d| d.older).or(self.from).or_else(|| super::real::thread_page(&api, id, None, super::real::PAGE).ok()?.1) else {
+            return false;
         };
-        let page = super::real::PAGE;
-        let Some((items, drawn)) = super::real::items_range(
-            &api,
-            id,
-            self.model.kind == Kind::Dm,
-            self.base_mark(),
-            None,
-            Some(from),
-            page,
-        ) else {
-            return;
-        };
-        let mut items = items;
-        // As opening a thread and a turn's end do: the answer keeps its "From your brain" card (T51).
-        let busy = api
-            .ui_store()
-            .lock()
-            .ok()
-            .and_then(|s| s.thread(id).ok().flatten())
-            .is_some_and(|t| crate::real::busy(&t));
-        if !busy {
-            super::real::attach_brain(&mut items, super::real::brain_of(&api, id));
-        }
         // The first stored row on screen and its y: the pill and a Day divider differ in height from the rows that land
         // where they were, so an item count from the end does not keep it in place.
         let top = self.list.logical_scroll_top();
-        let kept = (top.item_ix..self.model.items.len()).find_map(|i| {
-            Some((
-                row_id(&self.model.items[i])?,
-                self.list.bounds_for_item(i)?.origin.y,
-            ))
-        });
+        let kept = (top.item_ix..self.model.items.len()).find_map(|i| Some((row_id(&self.model.items[i])?, self.list.bounds_for_item(i)?)));
+        if let Some((cut, added, from, read)) = super::real::prepend(&api, id, dm, base, &mut self.model.items, first, drawn, to) {
+            self.list.splice(0..cut, added);
+            self.shift_rows(cut, added);
+            self.from = Some(from);
+            // The cursor's items moved by what landed; a running turn's rows after them are still not its own.
+            if let Some(r) = self.model.real.as_mut() {
+                r.drawn = r.drawn.map(|d| super::real::Drawn { len: d.len + added - cut, older: read.older, read: read.read, side: read.side, ..d });
+            }
+            self.keep(kept, gpui::ListOffset { item_ix: (top.item_ix + added).saturating_sub(cut), offset_in_item: top.offset_in_item });
+            cx.notify();
+            return true;
+        }
+        if self.running() {
+            self.earlier_wait = true;
+            return false;
+        }
+        let Some((mut items, drawn, from)) = super::real::widen(&api, id, dm, base, first, to) else {
+            return false;
+        };
+        // As opening a thread and a turn's end do: the answer keeps its "From your brain" card (T51).
+        let busy = api.ui_store().lock().ok().and_then(|s| s.thread(id).ok().flatten()).is_some_and(|t| crate::real::busy(&t));
+        if !busy {
+            super::real::attach_brain(&mut items, super::real::brain_of(&api, id));
+        }
         let below = self.model.items.len().saturating_sub(top.item_ix);
         let ix = items.len().saturating_sub(below);
         self.from = Some(from);
@@ -1153,44 +1195,169 @@ impl ThreadView {
         if let Some(r) = self.model.real.as_mut() {
             r.drawn = Some(drawn);
         }
-        match kept.and_then(|(k, y)| {
-            Some((
-                k,
-                y,
-                self.model.items.iter().position(|i| row_id(i) == Some(k))?,
-            ))
-        }) {
-            Some((k, y, g)) => {
-                self.list.scroll_to(gpui::ListOffset {
-                    item_ix: g,
-                    offset_in_item: px(0.),
-                });
-                self.keep_top = Some((k, y, 4));
+        self.keep(kept, gpui::ListOffset { item_ix: ix, offset_in_item: top.offset_in_item });
+        cx.notify();
+        true
+    }
+
+    /// The item that holds stored row `k`: its own, or the one a later fold drew it into (the run it belongs to).
+    fn item_of_row(&self, k: i64) -> Option<usize> {
+        let items = &self.model.items;
+        items.iter().position(|i| row_id(i) == Some(k)).or_else(|| items.iter().enumerate().filter_map(|(i, it)| Some((i, row_id(it)?))).take_while(|(_, r)| *r <= k).last().map(|(i, _)| i))
+    }
+
+    /// After rows landed over the drawn ones: the row that was first on screen goes back to the y it had (1057), else
+    /// the list stands at `fallback`.
+    fn keep(&mut self, kept: Option<(i64, gpui::Bounds<gpui::Pixels>)>, fallback: gpui::ListOffset) {
+        match kept.and_then(|(k, b)| Some((k, b, self.item_of_row(k)?))) {
+            Some((k, b, g)) => {
+                // A page that fit the window was on its tail: the rows that land over it must not pull it to the end.
+                self.list.pause_following_tail();
+                self.list.scroll_to(gpui::ListOffset { item_ix: g, offset_in_item: px(0.) });
+                // The row itself keeps its top; a run it was the tail of, now whole, keeps its bottom (its words).
+                self.keep_top = row_id(&self.model.items[g]).map(|now| if now == k { (now, b.origin.y, 4, false) } else { (now, b.bottom(), 4, true) });
             }
-            None => self.list.scroll_to(gpui::ListOffset {
-                item_ix: ix,
-                offset_in_item: top.offset_in_item,
-            }),
+            None => self.list.scroll_to(fallback),
+        }
+    }
+
+    /// Items `0..cut` gave way to `added` others (A2's earlier page, its trim): what the view holds by item moves with
+    /// its item, and what it held on the items that went goes.
+    fn shift_rows(&mut self, cut: usize, added: usize) {
+        let at = |i: usize| (i >= cut).then(|| i - cut + added);
+        let set = |s: &mut std::collections::HashSet<usize>| *s = std::mem::take(s).into_iter().filter_map(at).collect();
+        set(&mut self.opened);
+        set(&mut self.trace_open);
+        set(&mut self.rail_open);
+        set(&mut self.reports_open);
+        let pair = |s: &mut std::collections::HashSet<(usize, usize)>| *s = std::mem::take(s).into_iter().filter_map(|(i, j)| Some((at(i)?, j))).collect();
+        pair(&mut self.cmd_open);
+        pair(&mut self.fold_open);
+        self.run_held = std::mem::take(&mut self.run_held).into_iter().filter_map(|(i, v)| Some((at(i)?, v))).collect();
+        self.pages = std::mem::take(&mut self.pages).into_iter().filter_map(|(i, v)| Some((at(i)?, v))).collect();
+        self.answers = std::mem::take(&mut self.answers).into_iter().filter_map(|(i, v)| Some((at(i)?, v))).collect();
+        self.form_said = std::mem::take(&mut self.form_said).into_iter().filter_map(|(i, v)| Some((at(i)?, v))).collect();
+        let slot = |s: Option<(u8, usize)>| s.and_then(|(k, i)| Some((k, at(i)?)));
+        (self.hover_at, self.peek_at, self.last_at) = (slot(self.hover_at), slot(self.peek_at), slot(self.last_at));
+        (self.reacting, self.active_session) = (self.reacting.and_then(at), self.active_session.and_then(at));
+        self.switch_live = self.switch_live.and_then(|(i, m)| Some((at(i)?, m)));
+        self.switch_pop = self.switch_pop.and_then(at);
+        self.switch_anchors.borrow_mut().clear();
+        {
+            let mut anchors = self.anchors.borrow_mut();
+            *anchors = std::mem::take(&mut *anchors).into_iter().filter_map(|((k, i), b)| Some(((k, at(i)?), b))).collect();
+        }
+        let (dock, over) = self.dock_over.get();
+        self.dock_over.set(at(dock).map_or((0, 0.0), |d| (d, over)));
+        if let Some(c) = self.closing.as_mut() {
+            c.cards = c.cards.map(slot);
+            c.reacting = c.reacting.and_then(at);
+            // A minimap strip counts prompts, not items: the prompts that landed renumber it.
+            c.minimap = None;
+        }
+        self.minimap_hover = None;
+        if let Some(f) = self.end_fix.as_mut() {
+            match at(f.at.item_ix) {
+                Some(i) => f.at.item_ix = i,
+                None => self.end_fix = None,
+            }
+        }
+        if let Some(b) = self.live.as_mut() {
+            b.shift(cut, added);
+        }
+        self.rows.entering.clear();
+    }
+
+    /// Nothing the reader has open over the rows (a hover card, a preview, a picker, a menu, an edit, search): a trim
+    /// would pull the rows from under it.
+    fn nothing_open(&self) -> bool {
+        self.hover_at.is_none() && !self.hover_pop && self.peek_at.is_none() && self.reacting.is_none() && self.minimap_hover.is_none() && self.switch_pop.is_none() && self.editing.is_none() && !self.search_open && !self.settings_open
+    }
+
+    /// A widened view back to its newest page of rows (A2): the rows before the first message the person sent among
+    /// them go under the pill. It rests on its tail ([`TRIM_AFTER`]) or the chat store let it go.
+    pub(crate) fn trim_to_page(&mut self, cx: &mut Context<Self>) {
+        self.trim_wait = None;
+        let (Some(api), Some(id)) = (nova_data::api(cx), self.model.real.as_ref().and_then(|r| r.thread_id)) else {
+            return;
+        };
+        if self.from.is_none() || !self.at_rest() || !self.nothing_open() {
+            return;
+        }
+        let Some((cut, head, first)) = super::real::trim_at(&api, id, self.model.kind == Kind::Dm, &self.model.items) else {
+            return;
+        };
+        let added = head.len();
+        self.model.items.splice(0..cut, head);
+        self.list.splice(0..cut, added);
+        self.shift_rows(cut, added);
+        self.from = None;
+        if let Some(r) = self.model.real.as_mut() {
+            r.drawn = r.drawn.map(|d| super::real::Drawn { len: d.len + added - cut, older: Some(first), ..d });
         }
         cx.notify();
     }
 
+    /// A search result in view: the list scrolls to its item; a stored row not drawn yet has the pages up to it loaded
+    /// first.
+    pub fn reveal(&mut self, r: &super::search::Result, cx: &mut Context<Self>) {
+        match r.row {
+            Some(row) => self.reveal_row(row, cx),
+            None => {
+                if let Some(ix) = r.item {
+                    self.list.scroll_to_reveal_item(ix);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Stored row `row` on screen: the rows from it to the drawn ones land in one read first. A running turn that only
+    /// a whole read could load under keeps it for its end, and a toast says so.
+    fn reveal_row(&mut self, row: i64, cx: &mut Context<Self>) {
+        let drawn = |v: &Self| v.model.items.iter().any(|i| row_id(i).is_some_and(|k| k <= row));
+        if !drawn(self) && !self.load_once(Some(row), cx) && self.earlier_wait {
+            self.earlier_wait = false;
+            self.reveal_wait = Some(row);
+            nova_kit::overlays::toast(nova_kit::overlays::Toast::info(OPENS_AFTER_TURN), cx);
+            return;
+        }
+        if let Some(ix) = self.item_of_row(row) {
+            // The result is the place now, not the row that was on top.
+            self.keep_top = None;
+            self.list.scroll_to_reveal_item(ix);
+        }
+    }
+
     /// Replaces the items (scene staging) and resets the list.
     pub fn set_items(&mut self, items: Vec<Item>) {
+        self.swap_items(items);
+        self.list.reset(self.model.items.len());
+    }
+
+    /// Replaces the items, leaving the list to its caller: how many leading rows are the same as before.
+    pub(super) fn swap_items(&mut self, mut items: Vec<Item>) -> usize {
+        items::settle_waits(&mut items);
+        let same = self.model.items.iter().zip(&items).take_while(|(a, b)| a == b).count();
         self.model.items = items;
-        items::settle_waits(&mut self.model.items);
         // Items from anywhere but a turn's stored read: the next turn's end reads the whole thread again (1056).
         if let Some(r) = self.model.real.as_mut() {
             r.drawn = None;
         }
-        self.list.reset(self.model.items.len());
         self.rows.entering.clear();
+        self.end_fix = None;
         self.new_below = false;
         self.new_count = 0;
         self.scrolled_up = false;
         self.opened.clear();
         self.run_held.clear();
         self.pages.clear();
+        same
+    }
+
+    /// The rows from `from` on were replaced: none of them is still arriving.
+    pub(super) fn settle_arrivals(&mut self, from: usize) {
+        self.rows.entering.retain(|e| e.0 < from);
     }
 
     /// Item `ix` leaves the list outside [`Self::set_items`]. When the view's cursor keeps it, the cursor no longer
@@ -1264,6 +1431,31 @@ impl ThreadView {
     /// The chat box takes the keyboard again on the next draw, as when the thread first opened.
     pub(crate) fn focus_again(&mut self) {
         self.autofocused = false;
+    }
+
+    /// A pill's press: the thread glides down to its newest line on `ease::JUMP` and follows its tail once it lands. A long
+    /// way is cut to the last screen first, so the glide never shows more than a screen going by; under reduced motion it
+    /// lands at once.
+    pub(crate) fn jump_to_end(&mut self, cx: &mut Context<Self>) {
+        self.new_below = false;
+        self.new_count = 0;
+        self.scrolled_up = false;
+        self.rows.glide = Glide::default();
+        let off = f32::from(self.list.scroll_px_offset_for_scrollbar().y).abs();
+        let max = f32::from(self.list.max_offset_for_scrollbar().y);
+        let screen = f32::from(self.list.viewport_bounds().size.height);
+        let left = max - off;
+        if cx.reduce_motion() || motion::resting() || left <= 1.0 || screen <= 0.0 {
+            self.rows.jumping = false;
+            self.list.scroll_to_end();
+        } else {
+            if left > screen {
+                self.list.set_offset_from_scrollbar(gpui::point(px(0.), -px(max - screen)));
+            }
+            self.rows.glide.push_on(left.min(screen), ease::JUMP, false);
+            self.rows.jumping = true;
+        }
+        cx.notify();
     }
 
     pub(crate) fn follows_tail(&self) -> bool {
@@ -1645,12 +1837,11 @@ impl ThreadView {
                         self.set_pilot_state(MarkState::Working, "Working", cx);
                     }
                     TurnRest::Done => {
-                        // No kept item is a Thinking row (`Drawn::live`): the cursor still matches the list.
+                        // No kept item is a Thinking row (`Drawn::live`): the cursor still matches the list. The list
+                        // hears of it once, with the rest of the turn's end (`end_turn`).
                         self.model
                             .items
                             .retain(|i| !matches!(i, Item::Thinking { .. }));
-                        self.list.reset(self.model.items.len());
-                        self.list.scroll_to_end();
                         // #388: a turn whose last reply failed keeps the sag; a clean end settles into done.
                         let failed = self
                             .model
@@ -2282,18 +2473,31 @@ impl ThreadView {
     /// Toggles a card's chevron state: folds a code card to one line or opens it again; pins an error card's raw
     /// detail open or shut (ux-08).
     pub fn toggle_card(&mut self, key: SharedString, cx: &mut Context<Self>) {
+        let ix = card_row(&key);
         if !self.folded_cards.remove(&key) {
             self.folded_cards.insert(key);
         }
-        self.list.remeasure();
+        self.changed_in_place(ix);
         cx.notify();
     }
 
     /// Closes an error or code card for this person (the thread's stored event stays).
     pub fn close_card(&mut self, key: SharedString, cx: &mut Context<Self>) {
+        let ix = card_row(&key);
         self.closed_cards.insert(key);
-        self.list.remeasure();
+        self.changed_in_place(ix);
         cx.notify();
+    }
+
+    /// Row `ix` changed where it stands (a fold, a card, a command shown whole): the list measures that row again and the
+    /// reader stays where they were, part way down it included. A splice told the list the row was new, which put the
+    /// reader back at its top; measuring every row again cost the whole thread. `None`: a row it cannot name.
+    fn changed_in_place(&self, ix: Option<usize>) {
+        match ix {
+            Some(ix) if ix < self.list.item_count() => self.list.remeasure_items(ix..ix + 1),
+            Some(_) => {}
+            None => self.list.remeasure(),
+        }
     }
 
     /// Opens or folds a report back's details.
@@ -2301,9 +2505,7 @@ impl ThreadView {
         if !self.reports_open.remove(&ix) {
             self.reports_open.insert(ix);
         }
-        if ix < self.model.items.len() {
-            self.list.splice(ix..ix + 1, 1);
-        }
+        self.changed_in_place(Some(ix));
         cx.notify();
     }
 
@@ -2318,7 +2520,7 @@ impl ThreadView {
             if let Some(Item::Message { work: Some(super::data::Work { collapsed, .. }), .. }) = self.model.items.get(ix) {
                 let open = items::run_open(*collapsed, self.run_held.get(&ix).copied(), true, self.run_going(ix));
                 self.run_held.insert(ix, !open);
-                self.list.splice(ix..ix + 1, 1);
+                self.changed_in_place(Some(ix));
                 cx.notify();
                 return;
             }
@@ -2332,7 +2534,7 @@ impl ThreadView {
         ) = self.model.items.get_mut(ix)
         {
             *collapsed = !*collapsed;
-            self.list.splice(ix..ix + 1, 1);
+            self.changed_in_place(Some(ix));
             cx.notify();
         }
     }
@@ -2344,7 +2546,8 @@ impl ThreadView {
     }
 
     /// The waiting approval card the person is looking at, and its tag: the newest, nearest the composer (PR 1261:
-    /// never an older Ship card above it).
+    /// never an older Ship card above it). It reads the whole thread: a send declines only the newest of two waiting
+    /// cards, so an older one can sit above the person's line.
     fn shown_approval(&self) -> Option<(usize, SharedString)> {
         let ask = nova_data::sequence_core::threadtools::ASK_TAG;
         self.model.items.iter().enumerate().rev().find_map(|(ix, i)| match i {
@@ -2447,7 +2650,7 @@ impl ThreadView {
         if !self.opened.remove(&ix) {
             self.opened.insert(ix);
         }
-        self.list.splice(ix..ix + 1, 1);
+        self.changed_in_place(Some(ix));
         cx.notify();
     }
 
@@ -2514,10 +2717,10 @@ impl ThreadView {
     }
 
     /// The open question the person is asked now (approvals and walk-away cards keep their pills in the timeline): the
-    /// newest unanswered one, the paged one when a turn asked several.
+    /// newest unanswered one of the last turn (a send answers the docked one), the paged one when a turn asked several.
     pub(crate) fn open_question(&self) -> Option<usize> {
         let open = |i: usize| matches!(&self.model.items[i], Item::PilotLine { question: Some(q), .. } if q.picked.is_none() && !items::is_approval(q) && !super::leave::is_card(q));
-        let last = (0..self.model.items.len()).rev().find(|&i| open(i))?;
+        let last = items::last_turn(&self.model.items).map(|(i, _)| i).find(|&i| open(i))?;
         Some(
             items::questions(&self.model.items, last)
                 .and_then(|r| self.shown_question(&r))
@@ -2577,7 +2780,7 @@ impl ThreadView {
         if !self.cmd_open.remove(&(ix, k)) {
             self.cmd_open.insert((ix, k));
         }
-        self.list.remeasure();
+        self.changed_in_place(Some(ix));
         cx.notify();
     }
 
@@ -2589,7 +2792,7 @@ impl ThreadView {
         } else {
             self.fold_open.remove(&(ix, from));
         }
-        self.list.splice(ix..ix + 1, 1);
+        self.changed_in_place(Some(ix));
         cx.notify();
     }
 
@@ -2597,7 +2800,7 @@ impl ThreadView {
         if !self.rail_open.remove(&ix) {
             self.rail_open.insert(ix);
         }
-        self.list.remeasure();
+        self.changed_in_place(Some(ix));
         cx.notify();
     }
 
@@ -3399,6 +3602,14 @@ impl ThreadView {
 #[cfg(test)]
 thread_local! {
     static RENDERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Each row the list built since the last take, by index, as often as it built it.
+    static ROW_BUILDS: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The rows the list built since the last call, in build order.
+#[cfg(test)]
+pub(crate) fn take_row_builds() -> Vec<usize> {
+    ROW_BUILDS.with(|b| std::mem::take(&mut *b.borrow_mut()))
 }
 
 /// The "Load earlier" pill over a long thread's drawn rows (1057): small, centred, on a hairline.
@@ -3598,7 +3809,8 @@ impl Render for ThreadView {
         let docked = self.docked_question();
         self.sync_box_ask(docked, cx);
         let approval_open = self.approval_open();
-        let solo = items::one_voice(&self.model.items);
+        // Only a coding thread or one drawn as turns reads `solo` (a lean reply's name line).
+        let solo = (self.coding || self.turns) && items::one_voice(&self.model.items);
         let first_run_live = crate::pages::foundations::first_run::active_on_thread(self.real_thread(), cx);
         // The run ended with this chat open: the guide is let go, and its chat is a real chat from here.
         if self.setup && !first_run_live && crate::pages::foundations::first_run::retired_on_thread(self.real_thread(), cx) {
@@ -3625,9 +3837,12 @@ impl Render for ThreadView {
         }
         if more {
             window.request_animation_frame();
+        } else if std::mem::take(&mut self.rows.jumping) {
+            // The jump landed: exactly on the tail, following it from here.
+            self.list.scroll_to_end();
         }
         // "Load earlier": once the list has measured the kept row, it goes back to the y it had (1057).
-        if let Some((k, y, left)) = self.keep_top.take() {
+        if let Some((k, y, left, bottom)) = self.keep_top.take() {
             let at = self
                 .model
                 .items
@@ -3635,13 +3850,40 @@ impl Render for ThreadView {
                 .position(|i| row_id(i) == Some(k))
                 .and_then(|g| self.list.bounds_for_item(g));
             match at {
-                Some(b) => self.list.scroll_by(b.origin.y - y),
+                Some(b) => self.list.scroll_by(if bottom { b.bottom() } else { b.origin.y } - y),
                 None if left > 0 => {
-                    self.keep_top = Some((k, y, left - 1));
+                    self.keep_top = Some((k, y, left - 1, bottom));
                     window.request_animation_frame();
                 }
                 None => {}
             }
+        }
+        // A reader who scrolled near the top by hand gets the page before, drawn over the rows they read (A2).
+        let older = matches!(self.model.items.first(), Some(Item::System(s)) if s.as_ref() == super::real::OLDER);
+        let near_top = self.list.logical_scroll_top().item_ix < EARLY_AT;
+        let waited = self.earlier_wait && !self.running();
+        if waited {
+            self.earlier_wait = false;
+        }
+        let idle = !self.running();
+        if let Some(row) = self.reveal_wait.take_if(|_| idle) {
+            cx.defer_in(window, move |v, _, cx| {
+                v.reveal_row(row, cx);
+                cx.notify();
+            });
+        }
+        if (self.moved.take() || waited) && older && near_top {
+            cx.defer_in(window, |v, _, cx| v.load_earlier(cx));
+        }
+        // A widened view resting on its tail goes back to its newest page; leaving the tail, a turn or anything open
+        // over the rows cancels the wait.
+        if self.from.is_none() || !self.follows_tail() || !self.at_rest() || !self.nothing_open() {
+            self.trim_wait = None;
+        } else if self.trim_wait.is_none() {
+            self.trim_wait = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(TRIM_AFTER).await;
+                this.update(cx, |v, cx| v.trim_to_page(cx)).ok();
+            }));
         }
         self.rows.entering.retain(|(_, tr, _)| tr.active());
         // Back on the tail (scrolled down, a send, the pill's own jump): its reason is gone.
@@ -3663,11 +3905,12 @@ impl Render for ThreadView {
             }
             window.request_animation_frame();
         }
-        self.scrolled_up = self.forced.scroll_end || {
+        // A pill's jump on its way down is already back on the tail: the box opens and the pills go as it starts.
+        self.scrolled_up = !self.rows.jumping && (self.forced.scroll_end || {
             let off = f32::from(self.list.scroll_px_offset_for_scrollbar().y).abs();
             let max = f32::from(self.list.max_offset_for_scrollbar().y);
             max - off > SCROLL_END_SLACK && !self.follows_tail()
-        };
+        });
         // Scrolling up minimizes the chat box to its one-line pill: going
         // up the thread folds the box to its pill and coming back to the end opens it; focus and typing open it too.
         if self.scrolled_up != self.box_up {
@@ -3676,6 +3919,8 @@ impl Render for ThreadView {
             self.composer.update(cx, |c, cx| c.set_folded(up, cx));
         }
         let list_el = list(self.list.clone(), move |ix, window, cx| {
+            #[cfg(test)]
+            ROW_BUILDS.with(|b| b.borrow_mut().push(ix));
             let Some(view) = view.upgrade() else {
                 return div().into_any_element();
             };
@@ -4084,6 +4329,7 @@ impl Render for ThreadView {
                     })
                     .child(self.switch_area.probe())
                     .child(self.wheel(cx))
+                    .children(self.end_probe(cx))
                     .child(list_el)
                     // A coding thread's queued messages: ghosts under the live work (T3 Code).
                     .children(super::ghost::ghosts(self, cx.entity(), window, cx)),
@@ -4162,73 +4408,53 @@ impl Render for ThreadView {
                     .child(nova_kit::label(words, nova_kit::Role::QUESTION, t.text1).text_center()),
             );
         }
-        // New content below a reader who is up the thread: the "New messages" pill over the composer,
-        // in on the `arrive` spring (spec 4.6). Its jump lands them on the tail and it is gone.
-        if self.scrolled_up && !self.new_below && !empty {
-            let jump = cx.entity().downgrade();
-            root = root.child(
-                div()
-                    .debug_selector(|| "scroll-to-end".into())
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .bottom(u(inset + nova_kit::units::sp_4))
-                    .flex()
-                    .justify_center()
-                    .child(scroll_end_pill(
-                        move |_, _, cx| {
-                            jump.update(cx, |v, cx| {
-                                v.scrolled_up = false;
-                                v.list.scroll_to_end();
-                                cx.notify();
-                            })
-                            .ok();
-                        },
-                        window,
-                        cx,
-                    )),
-            );
+        // The pills over the composer: the quiet Scroll to end for a reader up the thread, the "New messages" pill when
+        // new content lands below them (spec 4.6). Each rises in as it fades in and drops back as it fades out
+        // ([`present::PILL`]); one taking the other's place swaps at once, never both. A press glides the thread to its
+        // newest line ([`Self::jump_to_end`]) as the pill goes.
+        let reduce = cx.reduce_motion() || motion::resting();
+        let jumping = self.rows.jumping;
+        let want_end = self.scrolled_up && !self.new_below && !empty && !jumping;
+        let want_new = self.new_below && !empty && !jumping;
+        // Going, the pill keeps the words it showed: the count is already nothing once pressed or caught up.
+        if want_new {
+            self.rows.new_words = self.new_count;
         }
-        if self.new_below && !empty {
-            let tr = *self
-                .rows
-                .tail
-                .get_or_insert_with(|| Transition::spring(motion::spring::ARRIVE));
-            let p = tr.tick(window, cx);
+        let end_pose = pill_pose(&mut self.rows.end_pill, want_end, want_new, reduce, window);
+        let new_pose = pill_pose(&mut self.rows.new_pill, want_new, want_end, reduce, window);
+        let pill_at = |sel: &'static str, pose: present::Presence, pill: AnyElement| {
+            div()
+                .debug_selector(move || sel.into())
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(u(inset + nova_kit::units::sp_4))
+                .flex()
+                .justify_center()
+                .child(div().relative().top(u(pose.dy)).opacity(pose.alpha).child(pill))
+        };
+        if let Some(pose) = end_pose {
             let jump = cx.entity().downgrade();
-            let count = self.new_count;
-            root = root.child(
-                div()
-                    .debug_selector(|| "new-messages".into())
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .bottom(u(inset + nova_kit::units::sp_4))
-                    .flex()
-                    .justify_center()
-                    .child(
-                        div()
-                            .relative()
-                            .top(u(tr.offset(RISE, cx)))
-                            .opacity(p.clamp(0.0, 1.0))
-                            .child(new_messages_pill(
-                                count,
-                                move |_, _, cx| {
-                                    jump.update(cx, |v, cx| {
-                                        v.new_below = false;
-                                        v.new_count = 0;
-                                        v.list.scroll_to_end();
-                                        cx.notify();
-                                    })
-                                    .ok();
-                                },
-                                window,
-                                cx,
-                            )),
-                    ),
+            let pill = scroll_end_pill(
+                move |_, _, cx| {
+                    jump.update(cx, |v, cx| v.jump_to_end(cx)).ok();
+                },
+                window,
+                cx,
             );
-        } else {
-            self.rows.tail = None;
+            root = root.child(pill_at("scroll-to-end", pose, pill.into_any_element()));
+        }
+        if let Some(pose) = new_pose {
+            let jump = cx.entity().downgrade();
+            let pill = new_messages_pill(
+                self.rows.new_words,
+                move |_, _, cx| {
+                    jump.update(cx, |v, cx| v.jump_to_end(cx)).ok();
+                },
+                window,
+                cx,
+            );
+            root = root.child(pill_at("new-messages", pose, pill.into_any_element()));
         }
         // Hover popovers draw once, above the list, at the bounds the item recorded when it painted.
         if let Some(el) = self.popovers(cx.entity(), cx) {
@@ -4446,8 +4672,13 @@ struct Rows {
     empty: Option<Transition>,
     /// The goal tray's visible height.
     tray: Option<Tween>,
-    /// The "New messages" pill's arrival (the `arrive` spring, spec 4.6).
-    tail: Option<Transition>,
+    /// The Scroll to end and New messages pills coming in and going ([`present::PILL`]); `None` until first drawn.
+    end_pill: Option<present::Appear>,
+    new_pill: Option<present::Appear>,
+    /// The count the New messages pill reads: the last it showed while wanted, kept as it fades out.
+    new_words: usize,
+    /// A pill's jump is gliding the thread down ([`ThreadView::jump_to_end`]): it follows the tail once it lands.
+    jumping: bool,
     /// A model-ask card Start or Cancel took away, fading out where it stood as a closed popover does.
     leaving: Option<(Item, ItemUi, gpui::Bounds<gpui::Pixels>, Transition)>,
     /// Where the model-ask card was last painted (its index and bounds): the list cannot say once it follows its tail.
@@ -4469,8 +4700,8 @@ impl Rows {
     }
 }
 
-/// How far (CSS px) a new message-class row rises into place (spec 4.6).
-const RISE: f32 = 8.0;
+/// How far (CSS px) a new message-class row rises into place (spec 4.6), as the pills over the chat box do.
+const RISE: f32 = present::ARRIVE_RISE;
 /// The person's own send rises less (spec 4.6: optimistic).
 const SENT_RISE: f32 = 4.0;
 /// The soft edge where the list meets the header once lines scroll up under it.
@@ -4526,6 +4757,29 @@ pub const SCROLL_END_SLACK: f32 = 160.0;
 /// The quiet pill's height and side inset: a step under the New messages pill (36 and 16), so the filled one reads first.
 const SCROLL_PILL_H: f32 = 32.0;
 const SCROLL_PILL_X: f32 = 14.0;
+
+/// A pill's pose this frame on [`present::PILL`]: coming in while `want`, cut at once when the `other` pill takes its
+/// place, else going; `None` once it has gone. Asks for frames only while it moves.
+fn pill_pose(slot: &mut Option<present::Appear>, want: bool, other: bool, reduce: bool, window: &mut Window) -> Option<present::Presence> {
+    let a = slot.get_or_insert_with(|| present::Appear::hidden(present::PILL));
+    if want {
+        if !a.is_shown() {
+            a.show(reduce);
+        }
+    } else if other {
+        if !a.gone() {
+            *a = present::Appear::hidden(present::PILL);
+        }
+    } else if a.is_shown() {
+        a.hide(reduce);
+    }
+    // Faded out, nothing of it shows: its drop's spring runs on unseen and asks for no frame.
+    if a.gone() {
+        return None;
+    }
+    a.tick(window);
+    Some(a.presence())
+}
 
 /// The quiet pill over the composer for a reader up the thread with nothing new below (T3 Code's ScrollToEndButton,
 /// MIT, T3 Tools Inc.): the composer's surface and hairline, secondary words, a down chevron. The ink pill stays the
@@ -4635,6 +4889,16 @@ impl ThreadView {
             move |_, hitbox, window, _| {
                 let view = view.clone();
                 window.on_mouse_event(move |ev: &ScrollEvent, phase, window, cx| {
+                    // Any scroll of the reader's own during a pill's jump, a trackpad's included, stands: the jump and
+                    // the rest of its glide stop, so it neither lands them on the tail nor carries a notch on down.
+                    if phase == DispatchPhase::Capture && hitbox.should_handle_scroll(window) {
+                        view.update(cx, |v, _| {
+                            if std::mem::take(&mut v.rows.jumping) {
+                                v.rows.glide = Glide::default();
+                            }
+                        })
+                        .ok();
+                    }
                     let ScrollDelta::Lines(l) = ev.delta else {
                         return;
                     };
@@ -4655,6 +4919,7 @@ impl ThreadView {
                     // The list's own step: 20 px a line.
                     view.update(cx, |v, cx| {
                         v.rows.glide.push(-l.y * 20.0, reduce);
+                        v.moved.set(true);
                         cx.notify();
                     })
                     .ok();
@@ -5842,6 +6107,43 @@ mod tests {
         motion::set_virtual_now(Some(t0 + Duration::from_millis(ms)));
     }
 
+    /// A pill over the chat box going away fades on TOAST_OUT (100 ms) while its drop rides the POP_OUT spring (about
+    /// 235 ms): it asked for frames until the spring settled, with nothing of it on screen. Faded out, it asks for none.
+    #[gpui::test]
+    fn a_pill_faded_out_asks_for_no_frame(cx: &mut TestAppContext) {
+        struct Pill(Option<present::Appear>, bool);
+        impl Render for Pill {
+            fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let pose = pill_pose(&mut self.0, self.1, false, false, window);
+                div().size_full().children(pose.map(|p| div().debug_selector(|| "pill".into()).size(u(10.)).opacity(p.alpha)))
+            }
+        }
+        cx.update(nova_kit::theme::init);
+        let t0 = std::time::Instant::now();
+        at(t0, 0);
+        let (view, cx) = cx.add_window_view(|_, _| Pill(Some(present::Appear::shown(present::PILL)), true));
+        let asked = |cx: &mut VisualTestContext| cx.update(|w, cx| w.simulate_next_frame(cx));
+        frame(cx);
+        assert_eq!(asked(cx), 0, "control: in place, it asks for no frame");
+        view.update(cx, |p, cx| {
+            p.1 = false;
+            cx.notify();
+        });
+        frame(cx);
+        at(t0, 40);
+        frame(cx);
+        assert!(cx.debug_bounds("pill").is_some(), "control: part way out it is drawn");
+        assert!(asked(cx) > 0, "control: fading, it asks for frames");
+        at(t0, ease::TOAST_OUT.dur.as_millis() as u64 + 10);
+        frame(cx);
+        assert!(cx.debug_bounds("pill").is_none(), "faded out, it is not drawn");
+        // The frame the last moving draw asked for, delivered; then this draw's own ask is read.
+        asked(cx);
+        frame(cx);
+        assert_eq!(asked(cx), 0, "and asks for no frame while its drop's spring runs on unseen");
+        motion::set_virtual_now(None);
+    }
+
     /// A frame the platform delivers for a view that asked for one (`request_animation_frame` notifies it).
     fn tick(view: &Entity<ThreadView>, cx: &mut VisualTestContext) {
         cx.update(|_, cx| view.update(cx, |_, cx| cx.notify()));
@@ -6659,6 +6961,10 @@ mod tests {
         cx.simulate_mouse_move(pill.center(), None, gpui::Modifiers::none());
         cx.simulate_click(pill.center(), gpui::Modifiers::none());
         frame(cx);
+        // Contract change (B1 fluid motion): the pill fades out on the kit's motion and its jump glides down on
+        // ease::JUMP, where both were cut in one frame; the motion runs out before what it leaves is read.
+        nova_kit::motion::run_out();
+        frame(cx);
         frame(cx);
         assert!(view.read_with(cx, |v, _| v.follows_tail()), "the pill lands the reader on the tail");
         assert!(cx.debug_bounds("scroll-to-end-pill").is_none(), "and goes");
@@ -6818,6 +7124,10 @@ mod tests {
         // A scroll back to the tail dismisses it.
         cx.update(|_, cx| view.update(cx, |v, _| v.list.scroll_to_end()));
         frame(cx);
+        // Contract change (B1 fluid motion): the pill fades out on the kit's motion and its jump glides down on
+        // ease::JUMP, where both were cut in one frame; the motion runs out before what it leaves is read.
+        nova_kit::motion::run_out();
+        frame(cx);
         assert!(
             cx.debug_bounds("new-messages").is_none(),
             "caught up: it dismisses itself"
@@ -6847,6 +7157,10 @@ mod tests {
             .center();
         cx.simulate_click(at, gpui::Modifiers::none());
         frame(cx);
+        // Contract change (B1 fluid motion): the pill fades out on the kit's motion and its jump glides down on
+        // ease::JUMP, where both were cut in one frame; the motion runs out before what it leaves is read.
+        nova_kit::motion::run_out();
+        frame(cx);
         frame(cx);
         assert!(
             cx.debug_bounds("new-messages").is_none(),
@@ -6856,6 +7170,188 @@ mod tests {
             cx.update(|_, cx| view.read(cx).follows_tail()),
             "back on the tail"
         );
+    }
+
+    /// A turn's end leaves a reader up the thread where they are: no yank to the tail, and the rows above the turn keep
+    /// their measured heights (the list hears one splice from the first changed row, never a reset). A reader on the
+    /// tail stays on it.
+    #[gpui::test]
+    fn a_turn_end_keeps_a_reader_up_the_thread_in_place(cx: &mut TestAppContext) {
+        let (view, cx) = thread_of(120, false, cx);
+        frame(cx);
+        frame(cx);
+        // A live turn: its thinking row, a streamed reply and the reply's split later row (merged at the end).
+        let run = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                view.update(cx, |v, cx| {
+                    let thinking = Item::Thinking {
+                        mark: Mark::Lead,
+                        state: MarkState::Thinking,
+                        label: "Thinking".into(),
+                        subs: vec![],
+                    };
+                    let task = cx.spawn(async move |_, _| ());
+                    assert!(v.turn_move(TurnGo::Start { task, thinking }, cx).is_ok());
+                    v.push(Item::message(Who::Pilot(Mark::Lead), "11:44", spans("The reply's head. ")), cx);
+                    let mut tail = Item::message(Who::Pilot(Mark::Lead), "11:44", spans("Its later paragraph."));
+                    if let Item::Message { id, .. } = &mut tail {
+                        *id = Some(i64::MIN);
+                    }
+                    v.push(tail, cx);
+                })
+            });
+            frame(cx);
+        };
+        run(cx);
+        // About 2000 px up from the tail, a scroll the list measures as it goes.
+        cx.update(|_, cx| view.update(cx, |v, _| v.list.scroll_by(px(-2000.))));
+        frame(cx);
+        let at = cx.update(|_, cx| view.read(cx).list.logical_scroll_top().item_ix);
+        let read = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let v = view.read(cx);
+                let y = v.list.bounds_for_item(at).map(|b| f32::from(b.top()));
+                (v.follows_tail(), v.list.logical_scroll_top().item_ix, y, v.model.items.len())
+            })
+        };
+        let (follows, top, y, n) = read(cx);
+        assert!(!follows && top + 20 < n, "the reader is up the thread: row {top} of {n}");
+        let y = y.expect("the reader's row is measured");
+        cx.update(|_, cx| view.update(cx, |v, cx| v.end_turn(cx)));
+        // Before any draw: the rows above the turn keep their measured heights (a reset forgets every one).
+        let (_, top, kept, len) = read(cx);
+        assert_eq!(len, n - 2, "the thinking row goes and the split reply is one message again");
+        assert_eq!(top, at, "the reader's row is still the top one");
+        assert!(kept.is_some(), "the rows above the turn's end keep their measured heights");
+        frame(cx);
+        let (follows, top, after, _) = read(cx);
+        assert!(!follows, "a reader up the thread is not taken to the tail");
+        assert_eq!(top, at);
+        let after = after.expect("the reader's row is drawn");
+        assert!((after - y).abs() <= 1.0, "the reader's row stays put: {y} to {after}");
+        // On the tail: the turn's end keeps the reader there.
+        cx.update(|_, cx| view.update(cx, |v, _| v.list.scroll_to_end()));
+        frame(cx);
+        run(cx);
+        assert!(cx.update(|_, cx| view.read(cx).follows_tail()), "the reader is on the tail");
+        cx.update(|_, cx| view.update(cx, |v, cx| v.end_turn(cx)));
+        frame(cx);
+        frame(cx);
+        let (follows, ..) = read(cx);
+        assert!(follows, "a reader on the tail stays on it");
+        let (pin, count, len) = cx.update(|_, cx| {
+            let v = view.read(cx);
+            (v.list.logical_scroll_top(), v.list.item_count(), v.model.items.len())
+        });
+        assert_eq!(count, len, "the list matches the rows");
+        assert_eq!((pin.item_ix, f32::from(pin.offset_in_item)), (len, 0.0), "pinned past the newest row");
+    }
+
+    /// A reader in the middle of the turn's own long reply stays on the line they read when the turn
+    /// ends. The thinking row above them goes and the reply's split later row folds in, yet the reply keeps its place
+    /// on screen and the reader keeps their offset in it (within 1 px), where the list once took them to the row
+    /// before the turn at offset 0.
+    #[gpui::test]
+    fn a_turn_end_keeps_a_reader_mid_reply_on_their_line(cx: &mut TestAppContext) {
+        let (view, cx) = thread_of(120, false, cx);
+        frame(cx);
+        frame(cx);
+        let head: String = (0..40).map(|i| format!("Paragraph {i} of the reply's head.\n\n")).collect();
+        cx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                let thinking = Item::Thinking { mark: Mark::Lead, state: MarkState::Thinking, label: "Thinking".into(), subs: vec![] };
+                let task = cx.spawn(async move |_, _| ());
+                assert!(v.turn_move(TurnGo::Start { task, thinking }, cx).is_ok());
+                v.push(Item::message(Who::Pilot(Mark::Lead), "11:44", spans(&head)), cx);
+                let mut tail = Item::message(Who::Pilot(Mark::Lead), "11:44", spans("Its later paragraph."));
+                if let Item::Message { id, .. } = &mut tail {
+                    *id = Some(i64::MIN);
+                }
+                v.push(tail, cx);
+            })
+        });
+        frame(cx);
+        // Rows 0 to 119 are the thread, 120 the thinking row, 121 the reply's head and 122 its later row.
+        let reply = 121;
+        cx.update(|_, cx| view.update(cx, |v, _| v.list.scroll_to(gpui::ListOffset { item_ix: reply, offset_in_item: px(300.) })));
+        frame(cx);
+        let read = |ix: usize, cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let v = view.read(cx);
+                let top = v.list.logical_scroll_top();
+                (top.item_ix, f32::from(top.offset_in_item), v.list.bounds_for_item(ix).map(|b| f32::from(b.top())))
+            })
+        };
+        let (top, offset, y) = read(reply, cx);
+        assert_eq!((top, offset), (reply, 300.0), "the reader is 300 px into the reply");
+        let y = y.expect("the reply is drawn");
+        cx.update(|_, cx| view.update(cx, |v, cx| v.end_turn(cx)));
+        frame(cx);
+        frame(cx);
+        // The thinking row above the reply is gone, so the reply is row 120 now.
+        let (top, offset, after) = read(reply - 1, cx);
+        assert!(matches!(cx.update(|_, cx| view.read(cx).model.items[reply - 1].clone()), Item::Message { .. }), "row 120 is the reply");
+        assert_eq!(top, reply - 1, "the reply is still the top row");
+        assert!((offset - 300.0).abs() <= 1.0, "the reader keeps their offset in the reply: 300 to {offset}");
+        let after = after.expect("the reply is drawn");
+        assert!((after - y).abs() <= 1.0, "the reply stays put on screen: {y} to {after}");
+    }
+
+    /// On the setup thread a turn's end reads the thread again (the next step's card comes with it). The
+    /// list hears that once, from the first row that changed: a reader up the thread keeps their row, its measured
+    /// height and its place on screen, where a reset forgot every height and sent them to the tail.
+    #[gpui::test]
+    fn a_setup_turn_end_read_again_keeps_a_reader_up_the_thread(cx: &mut TestAppContext) {
+        let (view, cx) = thread_of(120, false, cx);
+        frame(cx);
+        frame(cx);
+        cx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                let thinking = Item::Thinking { mark: Mark::Lead, state: MarkState::Thinking, label: "Thinking".into(), subs: vec![] };
+                let task = cx.spawn(async move |_, _| ());
+                assert!(v.turn_move(TurnGo::Start { task, thinking }, cx).is_ok());
+                v.push(Item::message(Who::Pilot(Mark::Lead), "11:44", spans("Claude Code is set up.")), cx);
+            })
+        });
+        frame(cx);
+        cx.update(|_, cx| view.update(cx, |v, _| v.list.scroll_by(px(-2000.))));
+        frame(cx);
+        let at = cx.update(|_, cx| view.read(cx).list.logical_scroll_top());
+        let read = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let v = view.read(cx);
+                let top = v.list.logical_scroll_top();
+                (v.follows_tail(), top.item_ix, f32::from(top.offset_in_item), v.list.bounds_for_item(at.item_ix).map(|b| f32::from(b.top())))
+            })
+        };
+        let (follows, _, _, y) = read(cx);
+        assert!(!follows && at.item_ix + 20 < 120, "the reader is up the thread: row {}", at.item_ix);
+        let y = y.expect("the reader's row is measured");
+        // What `end_turn` does on the setup thread, with the store's read standing in: the turn ends, then the thread
+        // is read again with the next step's card under the reply. The heights are read in the same update, before the
+        // window draws again.
+        let kept = cx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                let rows = v.end_rows();
+                assert!(v.turn_move(TurnGo::End(TurnRest::Done), cx).is_ok());
+                super::super::real::merge_tails(&mut v.model.items);
+                let mut fresh = v.model.items.clone();
+                fresh.push(Item::message(Who::Pilot(Mark::Lead), "11:45", spans("Next, pick a folder to work in.")));
+                v.relist(rows, Some(fresh));
+                v.list.bounds_for_item(at.item_ix)
+            })
+        });
+        let (_, top, offset, _) = read(cx);
+        assert_eq!((top, offset), (at.item_ix, f32::from(at.offset_in_item)), "the reader's row is still the top one");
+        assert!(kept.is_some(), "the rows above the turn keep their measured heights (no reset)");
+        frame(cx);
+        let (follows, top, _, after) = read(cx);
+        assert!(!follows, "a reader up the thread is not sent to the tail");
+        assert_eq!(top, at.item_ix);
+        let after = after.expect("the reader's row is drawn");
+        assert!((after - y).abs() <= 1.0, "the reader's row stays put: {y} to {after}");
+        let (count, len) = cx.update(|_, cx| (view.read(cx).list.item_count(), view.read(cx).model.items.len()));
+        assert_eq!((count, len), (122, 122), "the list matches the rows read again, the card among them");
     }
 
     /// Ticket 464: the pill does not have to be small — it is taller than a bar
@@ -6902,6 +7398,10 @@ mod tests {
             "two messages below, the system row is not one"
         );
         cx.update(|_, cx| view.update(cx, |v, _| v.list.scroll_to_end()));
+        frame(cx);
+        // Contract change (B1 fluid motion): the pill fades out on the kit's motion and its jump glides down on
+        // ease::JUMP, where both were cut in one frame; the motion runs out before what it leaves is read.
+        nova_kit::motion::run_out();
         frame(cx);
         assert!(
             cx.debug_bounds("new-messages").is_none(),

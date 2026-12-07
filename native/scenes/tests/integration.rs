@@ -85,6 +85,8 @@ mod settings_fps;
 mod team_file;
 #[path = "text_size_safe.rs"]
 mod text_size_safe;
+#[path = "targeted_redraws.rs"]
+mod targeted_redraws;
 #[path = "toggle_speed.rs"]
 mod toggle_speed;
 #[path = "pilot_agent.rs"]

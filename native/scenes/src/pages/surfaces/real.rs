@@ -304,14 +304,19 @@ pub fn heard(st: &mut PaneState, ev: &AppEvent, cx: &mut Context<PaneState>) {
         if src.is_some() {
             f.image = r.browser.as_ref().and_then(|prev| prev.image.clone());
         }
-        r.browser = Some(f.clone());
+        let old_browser = r.browser.replace(f.clone()).and_then(|prev| prev.image);
+        if let Some(old) = old_browser.filter(|o| f.image.as_ref().is_none_or(|n| !Arc::ptr_eq(n, o))) {
+            cx.drop_image(old, None);
+        }
         r.browser_running = true;
         // The run's own tab follows it; its first page opens one, marked with who opened it.
         if src.is_some() {
             f.image = st.browser_tabs.list.iter().find(|t| t.run.as_deref() == Some(run.as_str())).and_then(|t| t.frame.as_ref()?.image.clone());
         }
         let who = st.real.as_ref().map(|r| (r.api.clone(), r.thread_id));
-        st.browser_tabs.step(&run, || who.map_or(nova_kit::icons::Mark::Lead, |(api, id)| opener(&api, id)), f, seq);
+        if let Some(old) = st.browser_tabs.step(&run, || who.map_or(nova_kit::icons::Mark::Lead, |(api, id)| opener(&api, id)), f, seq) {
+            cx.drop_image(old, None);
+        }
         st.tabs_moved();
         cx.notify();
         if let Some(src) = src {
@@ -319,11 +324,17 @@ pub fn heard(st: &mut PaneState, ev: &AppEvent, cx: &mut Context<PaneState>) {
             cx.spawn(async move |this, cx| {
                 let image = decode.await;
                 let _ = this.update(cx, |st, cx| {
-                    let mut moved = st.browser_tabs.shot(&run, seq, image.clone());
+                    let (mut moved, old) = st.browser_tabs.shot(&run, seq, image.clone());
+                    if let Some(old) = old {
+                        cx.drop_image(old, None);
+                    }
                     if let Some(r) = st.real.as_mut() {
                         if r.browser_seq == seq {
                             if let Some(frame) = r.browser.as_mut() {
-                                frame.image = image;
+                                let old = std::mem::replace(&mut frame.image, image.clone());
+                                if let Some(old) = old.filter(|o| image.as_ref().is_none_or(|n| !Arc::ptr_eq(n, o))) {
+                                    cx.drop_image(old, None);
+                                }
                                 moved = true;
                             }
                         }

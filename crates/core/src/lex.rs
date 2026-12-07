@@ -18,11 +18,11 @@ pub(crate) struct Word {
     pub(crate) text: String,
     pub(crate) quoted: bool,
     pub(crate) dynamic: bool,
-    /// How much of `text` was read before its last expansion: what follows is known (the delete check takes a command's
-    /// name from it when a folder separator follows, as in `$HOME/bin/rm`, [`run_name`]).
+    /// How much of `text` was read before its last expansion: what follows is known (a command's name
+    /// before a folder separator, as in `$HOME/bin/rm`).
     pub(crate) dyn_at: usize,
     /// A PowerShell escape (`` `x ``) went into it: the surface text is a different script than the one read, so
-    /// [`script_class`] keeps it asking, as [`shell_parts`] did.
+    /// [`crate::proof::is_project_check`] refuses it.
     pub(crate) escaped: bool,
 }
 
@@ -35,7 +35,7 @@ impl Word {
 }
 
 /// What the word after a redirection operator is: a file read from, a file written to, or a descriptor copied; and, read
-/// for the delete check only ([`commands`]), a here-string (`<<< text`), the command's input.
+/// for the follow mode only, a here-string (`<<< text`), the command's input.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Target {
     In,
@@ -45,9 +45,8 @@ pub(crate) enum Target {
 }
 
 /// One command of a script as [`shell_parts`] reads it: its words, the files its redirections write (`> f`, `>> f`,
-/// `2> f`, `&> f`), which [`script_class`] judges, and the files they read (`< f`; bash's `< /dev/tcp/host/port` opens a
-/// connection), which keep an "Always allow" rule exact ([`rule_prefix`]). Read for the delete check ([`commands`]), also
-/// what it reads on its input when that is written in the script (a here-document's lines, a here-string), and whether
+/// `2> f`, `&> f`), which [`crate::proof::is_project_check`] refuses, and the files they read (`< f`; bash's
+/// `< /dev/tcp/host/port` opens a connection). The follow mode also reads what it reads on its input when that is written in the script (a here-document's lines, a here-string), and whether
 /// its input is the output of the command before it (`a | b`).
 #[derive(Debug, Default)]
 pub(crate) struct Part {
@@ -56,13 +55,12 @@ pub(crate) struct Part {
     pub(crate) reads: Vec<Word>,
     pub(crate) input: Option<String>,
     /// `input` is a here-string (`<<< text`), not a here-document's lines: what the command runs on it is not read
-    /// here the way a quoted document's is, so [`script_class`] keeps it asking.
+    /// here the way a quoted document's is, so [`crate::proof::is_project_check`] refuses it.
     pub(crate) here_string: bool,
     /// `input` is a here-string with an expansion in it: its text is not what the command reads.
     pub(crate) input_unknown: bool,
     pub(crate) piped: bool,
-    /// A `&` ended it, so the command runs outside the run's watch: [`script_class`] keeps it asking, as [`shell_parts`]
-    /// did.
+    /// A `&` ended it, so the command runs outside the run's watch: [`crate::proof::is_project_check`] refuses it.
     pub(crate) background: bool,
 }
 
@@ -77,20 +75,20 @@ pub(crate) struct HereDoc {
     pub(crate) part: usize,
 }
 
-/// A script as [`commands`] reads it: its commands, and the scripts inside them (command and process substitutions,
+/// A script as the follow mode reads it: its commands, and the scripts inside them (command and process substitutions,
 /// subshells, groups, script blocks, an unquoted here-document's substitutions), read the same way.
 #[derive(Debug, Default)]
 pub(crate) struct Script {
     pub(crate) parts: Vec<Part>,
     /// How a script inside another was opened: a bare `(` whose commands just run where they are read (a subshell),
-    /// which [`script_class`] judges in place; anything else stands for a value or a side channel it keeps asking about.
+    /// whose commands are read in place; anything else stands for a value or a side channel.
     pub(crate) nest: Nest,
 }
 
 /// What a [`Script::inner`] script is inside the one that holds it.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Nest {
-    /// The script [`commands`] was given.
+    /// The script the follow mode was given.
     #[default]
     Top,
     /// A subshell's `( .. )`.
@@ -100,8 +98,8 @@ pub(crate) enum Nest {
     Other,
 }
 
-/// How [`commands`] reads a script inside the one it was given: how deep in scripts inside scripts it is, and where it
-/// notes that one went deeper than [`MAX_DEPTH`], so the caller can tell that cause apart ([`Unread`]).
+/// How the follow mode reads a script inside the one it was given: how deep in scripts inside scripts it is, and where it
+/// notes that one went deeper than [`MAX_DEPTH`].
 #[derive(Clone, Copy)]
 pub(crate) struct Follow<'a> {
     pub(crate) depth: usize,
@@ -125,7 +123,7 @@ pub(crate) struct Lex<'a> {
     pub(crate) shell: Shell,
     /// Here-documents opened on the line being read: their lines follow it ([`here_bodies`]).
     pub(crate) docs: Vec<HereDoc>,
-    /// Read for the delete check ([`commands`]), at this depth of nesting: what [`shell_parts`] stops at is followed.
+    /// Read in the follow mode, at this depth of nesting: what [`shell_parts`] stops at is followed.
     pub(crate) follow: Option<Follow<'a>>,
 }
 
@@ -237,8 +235,8 @@ impl Lex<'_> {
                 part.input = Some(w.text);
                 Some(())
             }
-            // Follow mode: a file read (`< f`) is kept, for the credential check ([`command_reads_secret`]), and a
-            // file written is kept, for the write check ([`script_class`]).
+            // Follow mode: a file read (`< f`) is kept, for the credential check, and a
+            // file written is kept, for the write check.
             Some(Target::In) if self.follow.is_some() => {
                 self.parts.last_mut()?.reads.push(w);
                 Some(())
@@ -291,11 +289,11 @@ pub(crate) fn shell_parts(cmd: &str, shell: Shell) -> Option<Vec<Part>> {
     read_script(&c, shell, None).map(|s| s.parts)
 }
 
-/// Deepest nesting the delete check reads (a substitution in a substitution, `sh -c` in `sh -c`); a script nested
-/// deeper stops in every mode ([`destroys`]).
+/// Deepest nesting the follow mode reads (a substitution in a substitution, `sh -c` in `sh -c`); a script nested
+/// deeper is not read.
 pub(crate) const MAX_DEPTH: usize = 16;
 
-/// The lexer behind [`shell_parts`] (`follow` is `None`) and [`commands`] (`follow` is the depth of nesting).
+/// The lexer behind [`shell_parts`] (`follow` is `None`) and the follow mode (`follow` is the depth of nesting).
 pub(crate) fn read_script(c: &[char], shell: Shell, follow: Option<Follow<'_>>) -> Option<Script> {
     read_from(c, 0, shell, follow, None).map(|(s, _)| s)
 }
@@ -385,7 +383,7 @@ pub(crate) fn read_from(
                 }
             }
             // Follow mode: PowerShell's block comment, `<#` to `#>`: the surface text is a different script than the
-            // one read (the delete check still follows it), so the word it stands on asks as an escape does.
+            // one read (the follow mode still reads it), so the word it stands on asks as an escape does.
             '<' if ps && fol && at(i) == Some('#') => {
                 lx.end_word()?;
                 lx.word().escaped = true;
@@ -625,7 +623,7 @@ pub(crate) fn read_from(
     if !lx.docs.is_empty() {
         return None;
     }
-    // PowerShell's `--%` passes the rest of the line on unparsed (the delete check judges the command it belongs to).
+    // PowerShell's `--%` passes the rest of the line on unparsed (the command it belongs to is judged whole).
     if ps
         && !fol
         && lx

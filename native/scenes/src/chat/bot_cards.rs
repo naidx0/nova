@@ -9,9 +9,10 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{div, prelude::FluentBuilder, relative, AnyElement, App, Div, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window};
+use gpui::{div, prelude::FluentBuilder, relative, AnyElement, App, Div, ImageSource, InteractiveElement, IntoElement, ParentElement, RenderImage, SharedString, StatefulInteractiveElement, Styled, Window};
 use nova_kit::controls::{dot, pill_tag, Button, PillSize};
 use nova_kit::typeface::{clip_line, label, Role};
 use nova_kit::units::{hair, radius, sp_2, sp_3, sp_4, sp_6, sp_8};
@@ -282,17 +283,20 @@ const LINE_H: f32 = 6.;
 const CHROME_DOT: f32 = 5.;
 
 /// The four cards in two rows of two, as wide as the caller lets them; `None` when there is nothing to draw.
-pub fn grid(slug: &str, name: &str, data: &Cards, redraw: Redraw, cx: &App) -> Option<AnyElement> {
-    cells(slug, name, data, redraw, false, cx)
+pub fn grid(slug: &str, name: &str, data: &Cards, redraw: Redraw, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    cells(slug, name, data, redraw, false, window, cx)
 }
 
 /// The same four parts as open rows (open rows with hairlines, not cards), one under another, each
 /// flush with the page and closed by a hairline: the Pilot's settings page. The DM keeps [`grid`]'s cards.
-pub fn open_list(slug: &str, name: &str, data: &Cards, redraw: Redraw, cx: &App) -> Option<AnyElement> {
-    cells(slug, name, data, redraw, true, cx)
+pub fn open_list(slug: &str, name: &str, data: &Cards, redraw: Redraw, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    cells(slug, name, data, redraw, true, window, cx)
 }
 
-fn cells(slug: &str, name: &str, data: &Cards, redraw: Redraw, open: bool, cx: &App) -> Option<AnyElement> {
+fn cells(slug: &str, name: &str, data: &Cards, redraw: Redraw, open: bool, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    if data.frame.as_ref().and_then(|f| f.png.as_ref()).is_none() {
+        forget_screen(slug, window, cx);
+    }
     if data.is_empty() {
         return None;
     }
@@ -301,7 +305,7 @@ fn cells(slug: &str, name: &str, data: &Cards, redraw: Redraw, open: bool, cx: &
         cells.push(morning_card(m, open, cx).into_any_element());
     }
     if let Some(f) = &data.frame {
-        cells.push(frame_card(f, open, cx).into_any_element());
+        cells.push(frame_card(slug, f, open, window, cx).into_any_element());
     }
     if let Some(t) = data.teach {
         cells.push(teach_card(slug, name, t, redraw.clone(), open, cx).into_any_element());
@@ -379,11 +383,93 @@ fn morning_card(m: &Morning, open: bool, cx: &App) -> Div {
         .child(rows)
 }
 
-fn frame_card(f: &Frame, open: bool, cx: &App) -> Div {
+/// A Pilot's screen as its card draws it: the decoded frame and its PNG's hash, and the hash being decoded.
+#[derive(Default)]
+struct Screen {
+    shown: Option<(u64, Option<Arc<RenderImage>>)>,
+    decoding: Option<u64>,
+    /// The views that draw the card: a decoded frame redraws these, not the window.
+    viewers: Vec<gpui::EntityId>,
+}
+
+/// A card with no screen any more lets its decoded frame go, from memory and every window's atlas.
+fn forget_screen(slug: &str, window: &mut Window, cx: &mut App) {
+    if let Some(Some(old)) = SCREENS.with_borrow_mut(|m| m.remove(slug)).and_then(|s| s.shown).map(|(_, r)| r) {
+        cx.drop_image(old, Some(window));
+    }
+}
+
+thread_local! {
+    static SCREENS: RefCell<HashMap<String, Screen>> = RefCell::new(HashMap::new());
+}
+
+fn png_key(png: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    png.hash(&mut h);
+    h.finish()
+}
+
+fn decode_png(png: &[u8]) -> Option<Arc<RenderImage>> {
+    let mut rgba = image::load_from_memory(png).ok()?.to_rgba8();
+    // GPUI's RenderImage is BGRA.
+    for p in rgba.pixels_mut() {
+        p.0.swap(0, 2);
+    }
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(rgba)])))
+}
+
+/// `slug`'s screen to draw for `png`: a new PNG decodes off the UI thread, as the browser panel's frames do, while the
+/// card keeps the frame before; once decoded it replaces that frame, which leaves the GPU, and the views that draw the
+/// card draw again.
+fn screen(slug: &str, png: &[u8], window: &Window, cx: &App) -> Option<Arc<RenderImage>> {
+    let key = png_key(png);
+    let viewer = window.current_view();
+    SCREENS.with_borrow_mut(|m| {
+        let s = m.entry(slug.to_string()).or_default();
+        if !s.viewers.contains(&viewer) {
+            s.viewers.push(viewer);
+        }
+        let shown = s.shown.as_ref().and_then(|(_, r)| r.clone());
+        if s.shown.as_ref().is_some_and(|(k, _)| *k == key) {
+            // Back on the frame it shows: a decode still under way for another one lands nowhere.
+            s.decoding = None;
+            return shown;
+        }
+        if s.decoding == Some(key) {
+            return shown;
+        }
+        s.decoding = Some(key);
+        let (bytes, slug) = (png.to_vec(), slug.to_string());
+        let decode = cx.background_executor().spawn(async move { decode_png(&bytes) });
+        cx.spawn(async move |cx| {
+            let image = decode.await;
+            cx.update(|cx| {
+                let landed = SCREENS.with_borrow_mut(|m| {
+                    let s = m.get_mut(&slug).filter(|s| s.decoding == Some(key))?;
+                    s.decoding = None;
+                    let old = s.shown.replace((key, image)).and_then(|(_, r)| r);
+                    Some((old, std::mem::take(&mut s.viewers)))
+                });
+                let Some((old, viewers)) = landed else { return };
+                if let Some(old) = old {
+                    cx.drop_image(old, None);
+                }
+                for v in viewers {
+                    cx.notify(v);
+                }
+            });
+        })
+        .detach();
+        shown
+    })
+}
+
+fn frame_card(slug: &str, f: &Frame, open: bool, window: &Window, cx: &App) -> Div {
     let t = cx.theme().clone();
     let pill = pill_tag(if f.working { "Working" } else { "Idle" }, None, cx);
-    let screen: AnyElement = match &f.png {
-        Some(png) => gpui::img(std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png.clone()))).size_full().into_any_element(),
+    let screen: AnyElement = match f.png.as_deref().and_then(|png| screen(slug, png, window, cx)) {
+        Some(r) => gpui::img(ImageSource::Render(r)).size_full().into_any_element(),
         None => placeholder(cx).into_any_element(),
     };
     card("bot-card-computer", open, cx)
@@ -535,6 +621,17 @@ fn meetings_card(slug: &str, ms: &[Meeting], redraw: Redraw, flat: bool, cx: &Ap
 /// The cards' title over the grid, for a page that has room for one.
 pub fn title(name: &str) -> String {
     format!("What {name} does")
+}
+
+/// The computer frame `slug`'s card draws now, and how many decoded frames all cards hold.
+#[cfg(test)]
+pub(crate) fn shown_frame(slug: &str) -> Option<Arc<RenderImage>> {
+    SCREENS.with_borrow(|m| m.get(slug).and_then(|s| s.shown.as_ref()).and_then(|(_, r)| r.clone()))
+}
+
+#[cfg(test)]
+pub(crate) fn frames_held() -> usize {
+    SCREENS.with_borrow(|m| m.values().filter(|s| s.shown.as_ref().is_some_and(|(_, r)| r.is_some())).count())
 }
 
 #[cfg(test)]

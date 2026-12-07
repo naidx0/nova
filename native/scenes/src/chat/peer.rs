@@ -66,6 +66,19 @@ pub fn link_label(role: &str, link: &str, host_name: &str, ended: &str) -> Share
     }
 }
 
+/// What the chat says once the owner moved it to another of their computers (`peer://host_moved`). On the computer it
+/// moved away from (it ended here with "host_moved" for a computer in `devices`, this person's computers as key and
+/// name): where it runs now, named as Devices names it. On a member's, once the host it talks to changed (`changed`):
+/// that the owner moved it and it goes on. `None` otherwise, a chat that went to another person included.
+pub fn moved_line(status: &Status, devices: &[(String, String)], owner: &str, changed: bool) -> Option<String> {
+    if status.ended == "host_moved" {
+        let (_, name) = devices.iter().find(|(k, _)| !k.is_empty() && *k == status.moved_to)?;
+        return Some(format!("This chat now runs on {}. Open it there to keep going.", views::isolate(&shown_name(name))));
+    }
+    let owner = if owner.is_empty() { "The owner".to_string() } else { views::isolate(&shown_name(owner)) };
+    (changed && status.ended.is_empty() && status.role == "member").then(|| format!("{owner} moved this chat to another of their computers. It goes on as before."))
+}
+
 /// The pills under `target`'s line (its host log entry): each emoji on it with how many put it there, this
 /// person's own marked and the mark of each agent holding it — the signed log's `reaction` entries folded in
 /// order; an emoji nobody holds is gone.
@@ -104,14 +117,10 @@ pub fn pills_for(entries: &[Entry], target: i64, me: &str, members: &[Member]) -
         .collect()
 }
 
-/// A person's prompt mode as a quiet mark: the access menu's own icon for it, with ask the fallback.
-pub(super) fn mode_icon(mode: &str) -> &'static str {
-    use nova_data::sequence_core::approval::Mode;
-    crate::pages::foundations::composer::access_icon(match mode {
-        "auto" => Mode::Auto,
-        "skip" => Mode::Skip,
-        _ => Mode::Ask,
-    })
+/// A person's mark: Ask's shield, whatever mode the roster keeps, because every tool call of their runs asks the owner
+/// (`Seat::Peer` in crates/core/src/approval.rs).
+pub(super) fn person_icon() -> &'static str {
+    crate::pages::foundations::composer::access_icon(nova_data::sequence_core::approval::Mode::Ask)
 }
 
 /// What a message's kind reads as beside its author ("" for plain channel talk, and for a prompt: its highlighted
@@ -401,11 +410,23 @@ pub struct Staged {
     pub pending: Vec<Pending>,
     /// The host's own messages waiting for computers that are away (`PeerView::away`).
     pub away: HashMap<i64, Vec<(String, &'static str, String)>>,
+    /// Why the chat ended here, as `Status::ended` reads.
+    pub ended: &'static str,
+    /// The line a moved chat says ([`moved_line`]).
+    pub moved: Option<String>,
+    /// Whose computer a move to the person's picked host waits on, as `Status::move_waiting` reads.
+    pub move_waiting: &'static str,
 }
 
 /// One caption for a `peer://prompt_refused` card: who called which agent, and that it did not run.
 pub fn refusal_line(agent_name: &str, from_name: &str) -> String {
     format!("{} called {}, but it did not run.", views::isolate(&shown_name(from_name)), views::isolate(&shown_name(agent_name)))
+}
+
+/// The top line while the chat waits to move to the person's picked host: the team's owner has to move their place in
+/// the team first, so this computer keeps the chat until then and has to stay on.
+pub fn move_waiting_line(owner: &str) -> String {
+    format!("Waiting for {}'s computer to move this chat. Keep this computer on until then.", views::isolate(&shown_name(owner)))
 }
 
 /// A name another machine sent, as the card shows it: `views::clean_name` at 32 graphemes (838).
@@ -514,6 +535,7 @@ fn open_people(view: Entity<PeerView>, chat: String, window: &mut Window, cx: &m
         content: std::rc::Rc::new(content),
         on_key: None,
         on_close: Some(std::rc::Rc::new(on_close)),
+        on_gone: None,
         restore: None,
         on_text: None,
         follow: None,
@@ -582,6 +604,7 @@ fn open_search_panel(view: Entity<PeerView>, chat: String, window: &mut Window, 
         content: std::rc::Rc::new(content),
         on_key: None,
         on_close: Some(std::rc::Rc::new(on_close)),
+        on_gone: None,
         restore: None,
         on_text: None,
         follow: None,
@@ -801,6 +824,8 @@ pub struct PeerView {
     pub approvals: Vec<PeerApproval>,
     /// Recent `peer://prompt_refused` cards for this chat (agent id, from member id); cap 5, newest last, never persisted.
     pub refusals: Vec<(String, String)>,
+    /// The chat moved to another computer of the owner's ([`moved_line`]): said in a card until the chat is closed.
+    pub moved: Option<String>,
     /// One note composer per waiting approval, keyed by approval id.
     note_fields: HashMap<String, Entity<TextField>>,
     /// member id -> (presence state, what they are doing), from `peer://presence`.
@@ -822,6 +847,8 @@ pub struct PeerView {
     /// A search hit picked: the line (its host seq) the history scrolls to once it is drawn, and its probe.
     pub jump: Option<i64>,
     jump_slot: AnchorSlot,
+    /// The wait for the picked line's first layout: a few frames, then the jump is dropped.
+    jump_wait: nova_kit::motion::LayoutWait,
     /// The history's scroll, so a picked hit can be brought into view.
     scroll: gpui::ScrollHandle,
     /// Hashes `peer_fetch` said are on their way (`peer://blob_ready` clears them): the chip reads fetching.
@@ -984,10 +1011,10 @@ impl PeerView {
             TextAreaEvent::Escape => this.close_search(cx),
             _ => this.run_search(cx),
         });
-        let mut v = PeerView { chat_id: chat_id.into(), title: chat_id.into(), status: Status::default(), members: vec![], entries: vec![], held: vec![], pending: vec![], approvals: vec![], refusals: vec![], note_fields: HashMap::new(), presence: HashMap::new(), runs: vec![], notices: HashMap::new(), away: HashMap::new(), thread_with: vec![], search_open: false, search, hits: None, jump: None, jump_slot: AnchorSlot::new(), scroll: gpui::ScrollHandle::new(), fetching: HashSet::new(), files_at: HashMap::new(), menu_anchors: HashMap::new(), invited: vec![], sample_people: None, add_slot: super::invite::slot_for(chat_id), pending_reacts: vec![], reacting: None, picker_out: None, _opened: overlays::on_open(cx, Self::overlay_opened), recent_reactions: super::turn::recent_reactions(cx), track: TrackOpenState::default(), field, _box_sub: box_sub, box_live: false, _follow: sub, _search_sub: search_sub };
+        let mut v = PeerView { chat_id: chat_id.into(), title: chat_id.into(), status: Status::default(), members: vec![], entries: vec![], held: vec![], pending: vec![], approvals: vec![], refusals: vec![], moved: None, note_fields: HashMap::new(), presence: HashMap::new(), runs: vec![], notices: HashMap::new(), away: HashMap::new(), thread_with: vec![], search_open: false, search, hits: None, jump: None, jump_slot: AnchorSlot::new(), jump_wait: Default::default(), scroll: gpui::ScrollHandle::new(), fetching: HashSet::new(), files_at: HashMap::new(), menu_anchors: HashMap::new(), invited: vec![], sample_people: None, add_slot: super::invite::slot_for(chat_id), pending_reacts: vec![], reacting: None, picker_out: None, _opened: overlays::on_open(cx, Self::overlay_opened), recent_reactions: super::turn::recent_reactions(cx), track: TrackOpenState::default(), field, _box_sub: box_sub, box_live: false, _follow: sub, _search_sub: search_sub };
         if let Some(s) = STAGED.with(|st| st.borrow_mut().take()) {
             v.title = s.title.into();
-            v.status = Status { role: s.role.into(), title: s.title.into(), link: s.link.into(), ..Default::default() };
+            v.status = Status { role: s.role.into(), title: s.title.into(), link: s.link.into(), ended: s.ended.into(), move_waiting: s.move_waiting.into(), ..Default::default() };
             v.members = s.members;
             v.entries = s.entries;
             v.runs = s.runs;
@@ -997,6 +1024,7 @@ impl PeerView {
             v.approvals = s.approvals;
             v.pending = s.pending;
             v.away = s.away;
+            v.moved = s.moved;
             v.sample_people = Some(s.people);
         } else {
             v.refresh(cx);
@@ -1132,7 +1160,17 @@ impl PeerView {
     /// The line shows only when something is wrong (the chat ended, the host is away): "Hosted here" over every line
     /// said nothing new, and who is in the chat is the People button's.
     fn shows_link(&self) -> bool {
-        !self.status.ended.is_empty() || (self.status.role != "host" && self.status.link != "online")
+        (!self.status.ended.is_empty() && !self.moved_away()) || (self.status.role != "host" && self.status.link != "online") || self.move_waits()
+    }
+
+    /// The chat waits here to move to the host the person picked, on the computer of whoever runs its team.
+    fn move_waits(&self) -> bool {
+        self.status.ended.is_empty() && !self.status.move_waiting.is_empty()
+    }
+
+    /// This computer moved the chat to another of the person's: it runs there now, so nothing here reads as ended.
+    fn moved_away(&self) -> bool {
+        self.status.ended == "host_moved" && self.moved.is_some()
     }
 
     /// The node, or why there is none.
@@ -1183,6 +1221,17 @@ impl PeerView {
             self.status = s;
         }
         self.members = peers::member_rows(&p, &self.chat_id);
+        if let Some(api) = nova_data::api(cx) {
+            let changed = peers::host_changed(&api, &self.chat_id, &self.status.host_key);
+            let devices: Vec<(String, String)> = if self.status.ended == "host_moved" {
+                api.devices_list().map(|l| l.devices.into_iter().map(|d| (d.key, d.name)).collect()).unwrap_or_default()
+            } else {
+                vec![]
+            };
+            if let Some(line) = moved_line(&self.status, &devices, self.host_name(), changed) {
+                self.moved = Some(line);
+            }
+        }
         self.name_the_box(cx);
         self.invited = peers::invited(&p, &self.chat_id);
         self.entries = peers::entries(&p, &self.chat_id, 500);
@@ -1237,6 +1286,7 @@ impl PeerView {
     pub fn jump_to(&mut self, host_seq: i64, window: &mut Window, cx: &mut Context<Self>) {
         self.jump = Some(host_seq);
         self.jump_slot = AnchorSlot::new();
+        self.jump_wait.reset();
         self.close_search(cx);
         // The popover's own close updates this view: it runs once this update has ended.
         window.defer(cx, |w, cx| {
@@ -1530,33 +1580,16 @@ impl PeerView {
         cx.notify();
     }
 
-    /// The roster menu of one person on the owner's machine (`peerperm`'s ModeMenu): their prompt mode —
-    /// Auto or Skip, Ask stays the unset fallback and is never offered — then the roster op the wire takes.
+    /// The roster menu of one person on the owner's machine: the roster op the wire takes. No mode: every tool call of
+    /// their runs asks the owner whatever the roster keeps.
     pub fn member_entries(&self, m: &Member, v: &Entity<PeerView>) -> Vec<MenuEntry> {
         let mut entries = Vec::new();
-        for (mode, word, icon) in [("auto", "Auto", "shield-check"), ("skip", "Skip", "zap")] {
-            let (v, mid) = (v.clone(), m.id.clone());
-            entries.push(MenuEntry::Item(
-                MenuItem::new(format!("mode-{mode}"), Lead::Icon(if m.mode == mode { "check" } else { icon }), word).on_select(move |_, cx| v.update(cx, |v, cx| v.set_mode(&mid, mode, cx))),
-            ));
-        }
         // The owner is permanent; this machine's own person never removes themselves here.
         if !m.me && m.role != "owner" {
             let (v, mid, name) = (v.clone(), m.id.clone(), m.name.clone());
-            entries.push(MenuEntry::Divider);
             entries.push(MenuEntry::Item(MenuItem::new("remove", Lead::Icon("trash"), format!("Remove {name}")).on_select(move |_, cx| v.update(cx, |v, cx| v.remove_member(&mid, cx)))));
         }
         entries
-    }
-
-    /// The owner's mode pick for a person (`peer_set_mode`): their next prompt runs with it.
-    pub fn set_mode(&mut self, member: &str, mode: &str, cx: &mut Context<Self>) {
-        let Some(p) = Self::node(cx) else { return };
-        match peers::set_mode(&p, &self.chat_id, member, mode) {
-            Ok(()) => self.refresh(cx),
-            Err(e) => nova_kit::overlays::toast(nova_kit::overlays::Toast::error(nova_data::plain_error(&e).0), cx),
-        }
-        cx.notify();
     }
 
     /// The owner's roster op on a person (`peer_member_op` `remove`): every machine's roster answers.
@@ -1792,13 +1825,13 @@ impl PeerView {
         col
     }
 
-    /// A person's prompt mode as one quiet mark after their name in the People list (the app's `peerperm` ModeIcon,
-    /// moved off the strip the chat drew on top); on the owner's machine it opens the person's menu.
+    /// One quiet mark after a person's name in the People list: Ask's shield ([`person_icon`]); on the owner's machine it
+    /// opens the person's menu.
     fn mode_mark(&mut self, i: usize, m: &Member, t: &nova_kit::Theme, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         if m.kind != "person" || m.mode.is_empty() {
             return None;
         }
-        let mark = nova_kit::icons::icon(mode_icon(&m.mode), 12., if m.mode_set { t.text2 } else { t.text3 });
+        let mark = nova_kit::icons::icon(person_icon(), 12., t.text3);
         if self.status.role != "host" {
             return Some(mark.into_any_element());
         }
@@ -1863,7 +1896,7 @@ impl PeerView {
     fn file_chip(&self, i: usize, name: &str, size: i64, hash: &str, grid: bool, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let (glyph, word) = super::products::kind_of(name).unwrap_or(("file", "File"));
         let meta = if self.fetching.contains(hash) { "Fetching".into() } else { nova_kit::controls::attachment::meta(word, u64::try_from(size).ok()) };
-        let a = nova_kit::controls::Attachment { glyph, name: name.to_string().into(), meta, thumb: self.file_thumb(name, hash), grid };
+        let a = nova_kit::controls::Attachment { glyph, name: name.to_string().into(), meta, thumb: self.file_thumb(name, hash, nova_kit::frame_cache::Drawer::new(window, cx)), grid };
         let fill = super::items::dm_ink(cx.theme()).pilot;
         let (v, fhash) = (cx.entity().clone(), hash.to_string());
         nova_kit::controls::attachment(format!("peer-file-chip-{i}"), &a, fill, window, cx)
@@ -1875,8 +1908,8 @@ impl PeerView {
     }
 
     /// A shared image's picture once its blob is on this machine.
-    fn file_thumb(&self, name: &str, hash: &str) -> Option<std::sync::Arc<gpui::RenderImage>> {
-        (super::products::kind_of(name).map(|k| k.1) == Some("Image")).then(|| self.files_at.get(hash)).flatten().and_then(|p| super::shots::file_thumb(p))
+    fn file_thumb(&self, name: &str, hash: &str, by: nova_kit::frame_cache::Drawer) -> Option<std::sync::Arc<gpui::RenderImage>> {
+        (super::products::kind_of(name).map(|k| k.1) == Some("Image")).then(|| self.files_at.get(hash)).flatten().and_then(|p| super::shots::file_thumb(p, by))
     }
 
     /// The files under message `i` (entries `ks`): the kit's arrangement, images on their own row over the cards.
@@ -1885,8 +1918,9 @@ impl PeerView {
             Entry::Artifact { name, size, hash, .. } => Some((k, name.as_str(), *size, hash.as_str())),
             _ => None,
         }).collect();
-        let grid = arts.iter().filter(|a| self.file_thumb(a.1, a.3).is_some()).count() > 1;
-        let items = arts.into_iter().map(|(k, name, size, hash)| (self.file_thumb(name, hash).is_some(), self.file_chip(k, name, size, hash, grid, window, cx))).collect();
+        let by = nova_kit::frame_cache::Drawer::new(window, cx);
+        let grid = arts.iter().filter(|a| self.file_thumb(a.1, a.3, by).is_some()).count() > 1;
+        let items = arts.into_iter().map(|(k, name, size, hash)| (self.file_thumb(name, hash, by).is_some(), self.file_chip(k, name, size, hash, grid, window, cx))).collect();
         nova_kit::controls::attachment::arrange(format!("peer-files-{i}"), items).debug_selector(move || format!("peer-files-{i}")).mt(u(sp_2))
     }
     /// An overlay opens: an open reaction picker closes first, fading out on the menus' close curve.
@@ -1936,12 +1970,19 @@ impl Render for PeerView {
                     let y = (off.y - (row.top() - view.top()) + u(sp_6)).min(gpui::px(0.)).max(-max.y);
                     self.scroll.set_offset(gpui::point(off.x, y));
                     self.jump = None;
+                    self.jump_wait.reset();
                 }
-                None => window.request_animation_frame(),
+                // A line never laid out (filtered away, 0 high) drops the jump after a few frames.
+                None => {
+                    if !self.jump_wait.retry(window) {
+                        self.jump = None;
+                        self.jump_wait.reset();
+                    }
+                }
             }
         }
         let link = link_label(&self.status.role, &self.status.link, self.host_name(), &self.status.ended);
-        let ended = !self.status.ended.is_empty();
+        let ended = !self.status.ended.is_empty() && !self.moved_away();
 
         let mut list = div()
             .flex()
@@ -2415,6 +2456,19 @@ impl Render for PeerView {
             );
         }
 
+        // The chat moved to another of the owner's computers: one caption, the refusal card's style.
+        let moved_card = self.moved.clone().map(|line| {
+            div()
+                .debug_selector(|| "peer-moved".into())
+                .w_full()
+                .max_w(u(CHAT_COLUMN))
+                .p(u(sp_6))
+                .rounded(u(nova_kit::units::radius::CARD))
+                .border(nova_kit::units::hair(0.5))
+                .border_color(t.border_card)
+                .child(label(line, Role::CAPTION, t.text2))
+        });
+
         // The side thread the composer writes to, while people are picked.
         let thread_bar = (!self.thread_with.is_empty()).then(|| {
             let names: Vec<String> = self.thread_with.iter().map(|w| self.name_of(w).to_string()).collect();
@@ -2481,7 +2535,11 @@ impl Render for PeerView {
                         .pb(u(sp_2))
                         .flex()
                         .justify_center()
-                        .child(label(link, Role::META, t.text3).debug_selector(|| "peer-link".into())),
+                        .child(if self.move_waits() {
+                            label(move_waiting_line(&self.status.move_waiting), Role::META, t.warn).debug_selector(|| "peer-move-waiting".into())
+                        } else {
+                            label(link, Role::META, t.text3).debug_selector(|| "peer-link".into())
+                        }),
                 )
             })
             .child(div().id("peer-scroll").flex_1().min_h(u(0.)).px(u(sp_8)).overflow_y_scroll().track_scroll(&self.scroll).child(column))
@@ -2495,9 +2553,10 @@ impl Render for PeerView {
                     .px(u(sp_8))
                     .pt(u(sp_1))
                     .pb(u(sp_8))
+                    .children(moved_card)
                     .children((!self.refusals.is_empty()).then_some(refusal_cards))
                     .children(thread_bar)
-                    .child(composer),
+                    .when(!self.moved_away(), |d| d.child(composer)),
             )
     }
 }
@@ -2686,6 +2745,36 @@ pub fn prompt_refused_fixture() -> Staged {
         m.name = "Codex".into();
     }
     s.refusals = vec![("codex".into(), "ana".into())];
+    s
+}
+
+/// Scene `peer-moved-away`: the group chat on the computer the person moved it away from, which now runs on their
+/// other computer.
+pub fn moved_away_fixture() -> Staged {
+    let mut s = group_fixture();
+    s.ended = "host_moved";
+    let status = Status { role: "host".into(), ended: "host_moved".into(), moved_to: "bb22".into(), ..Default::default() };
+    s.moved = moved_line(&status, &[("aa11".into(), "Desk PC".into()), ("bb22".into(), "Studio PC".into())], "", false);
+    s
+}
+
+/// Scene `peer-move-waiting`: the group chat on the computer it runs on, while its move to the person's other computer
+/// waits on the computer of Bo, who runs the chat's team.
+pub fn move_waiting_fixture() -> Staged {
+    let mut s = group_fixture();
+    s.move_waiting = "Bo Lindqvist";
+    s
+}
+
+/// Scene `peer-host-moved`: the same chat on a friend's computer, once the owner moved it: it goes on.
+pub fn host_moved_fixture() -> Staged {
+    let mut s = group_fixture();
+    s.role = "member";
+    for m in s.members.iter_mut().filter(|m| m.kind == "person") {
+        m.me = m.id == "priya";
+    }
+    let status = Status { role: "member".into(), ..Default::default() };
+    s.moved = moved_line(&status, &[], "Jordan Lee", true);
     s
 }
 
@@ -2982,6 +3071,25 @@ mod tests {
         assert_eq!(link_label("host", "online", "", "deleted"), "This chat was deleted.");
     }
 
+    /// A chat the owner moved to another of their computers says so once, by the computer's name where it left, and
+    /// as the owner's move on a member's; a chat that went to another person, or did not move, says nothing.
+    #[test]
+    fn a_moved_chat_names_where_it_runs_now() {
+        let devices = [(String::new(), "Here".to_string()), ("aa11".into(), "Studio PC".into())];
+        let away = Status { role: "host".into(), ended: "host_moved".into(), moved_to: "aa11".into(), ..Default::default() };
+        assert_eq!(moved_line(&away, &devices, "", false).as_deref(), Some("This chat now runs on Studio PC. Open it there to keep going."));
+        let other_person = Status { moved_to: "ff99".into(), ..away.clone() };
+        assert_eq!(moved_line(&other_person, &devices, "", false), None, "not one of this person's computers: it ended");
+        let unnamed = Status { moved_to: String::new(), ..away.clone() };
+        assert_eq!(moved_line(&unnamed, &devices, "", false), None, "this computer's own row has no key to match");
+        let member = Status { role: "member".into(), ..Default::default() };
+        assert_eq!(moved_line(&member, &[], "Jordan Lee", true).as_deref(), Some("Jordan Lee moved this chat to another of their computers. It goes on as before."));
+        assert_eq!(moved_line(&member, &[], "", true).as_deref(), Some("The owner moved this chat to another of their computers. It goes on as before."));
+        assert_eq!(moved_line(&member, &[], "Jordan Lee", false), None, "the host did not change");
+        let host = Status { role: "host".into(), ..Default::default() };
+        assert_eq!(moved_line(&host, &[], "Jordan Lee", true), None, "the computer it moved to hosts it: nothing to say");
+    }
+
     #[test]
     fn reactions_fold_in_log_order_into_their_targets_pills() {
         let m = |hs: i64, text: &str| Entry::Message { host_seq: hs, from: "bo".into(), text: text.into(), msg: "channel".into(), at: 0 };
@@ -3248,6 +3356,38 @@ mod tests {
                 assert_eq!(v.field.read(cx).text(cx).trim(), "", "only spaces: nothing to send");
                 assert!(v.pending.is_empty(), "and nothing was sent");
             });
+        }
+
+        /// A picked hit waits a few frames for its line's first layout. A new pick while one still waited took over the
+        /// frames the old one had spent; it gets every try of its own. The control: a pick that never lays out is dropped.
+        #[gpui::test]
+        fn a_new_jump_waits_its_own_frames(cx: &mut TestAppContext) {
+            init(cx);
+            super::stage(call_card_fixture());
+            let (view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
+            cx.run_until_parked();
+            let draw = |cx: &mut gpui::VisualTestContext| {
+                cx.update(|w, cx| {
+                    w.refresh();
+                    w.draw(cx).clear(cx)
+                })
+            };
+            let jump = |seq: i64, cx: &mut gpui::VisualTestContext| cx.update(|w, cx| view.update(cx, |v, cx| v.jump_to(seq, w, cx)));
+            let max = nova_kit::motion::LAYOUT_RETRIES as usize;
+            jump(999_991, cx);
+            for _ in 0..max - 2 {
+                draw(cx);
+            }
+            assert_eq!(view.read_with(cx, |v, _| v.jump), Some(999_991), "control: the first pick still waits");
+            jump(999_992, cx);
+            for _ in 0..max - 1 {
+                draw(cx);
+            }
+            assert_eq!(view.read_with(cx, |v, _| v.jump), Some(999_992), "the new pick still has tries left");
+            for _ in 0..3 {
+                draw(cx);
+            }
+            assert_eq!(view.read_with(cx, |v, _| v.jump), None, "control: a line never laid out drops the pick");
         }
 
         /// Guest links (Nov 24): a held prompt from a link guest says Guest beside who asked; one from someone this person
@@ -3864,6 +4004,53 @@ mod tests {
             });
         }
 
+        /// Where the chat moved away from: one card says where it runs now, nothing reads as ended, and no box asks for
+        /// words this computer can no longer send. On a friend's it is the same card over the box, and the chat goes on.
+        #[gpui::test]
+        fn a_moved_chat_says_where_it_runs_in_one_card(cx: &mut TestAppContext) {
+            init(cx);
+            super::stage(moved_away_fixture());
+            let (_view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("peer-moved").is_some(), "the moved card");
+            assert!(cx.debug_bounds("peer-ended").is_none() && cx.debug_bounds("peer-link").is_none(), "nothing says ended");
+            assert!(cx.debug_bounds("peer-composer").is_none(), "no box where the chat cannot go on");
+        }
+
+        /// A team chat whose team someone else runs waits for that person's computer before it can move: the top line
+        /// names them, so the person keeps this computer on. Nothing shows while no move waits.
+        #[gpui::test]
+        fn a_waiting_move_names_whose_computer_it_waits_on(cx: &mut TestAppContext) {
+            init(cx);
+            super::stage(move_waiting_fixture());
+            let (_view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("peer-move-waiting").is_some(), "the waiting line");
+            assert!(cx.debug_bounds("peer-composer").is_some(), "the chat still runs here");
+            assert!(move_waiting_line("Bo Lindqvist").contains("Bo Lindqvist's computer"), "{}", move_waiting_line("Bo Lindqvist"));
+        }
+
+        #[gpui::test]
+        fn no_waiting_move_shows_no_line(cx: &mut TestAppContext) {
+            init(cx);
+            super::stage(group_fixture());
+            let (_view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("peer-move-waiting").is_none() && cx.debug_bounds("peer-link").is_none(), "nothing waits");
+        }
+
+        #[gpui::test]
+        fn a_friends_chat_says_the_owner_moved_it_and_goes_on(cx: &mut TestAppContext) {
+            init(cx);
+            super::stage(host_moved_fixture());
+            let (_view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
+            cx.run_until_parked();
+            let card = cx.debug_bounds("peer-moved").expect("the moved card");
+            let composer = cx.debug_bounds("peer-composer").expect("the box stays");
+            assert!(f32::from(card.bottom()) <= f32::from(composer.top()) + 1., "the card sits above the box: {card:?} {composer:?}");
+            assert!(cx.debug_bounds("peer-ended").is_none(), "it did not end");
+        }
+
         /// Rewritten (one box on every chat surface): the room's box is the kit's chat box itself, no
         /// longer a hand-built copy of its look (was: one `ButtonKind::Send` circle built here, a bare 28 px "+").
         /// 459's card layout fixes stay: the box stands one foot over the floor and the link line clears the roster.
@@ -4446,11 +4633,11 @@ mod tests {
             });
         }
 
-        /// "Member modes and roster operations" (#214): the chat owner's mode mark on a person opens the
-        /// app's one menu (Auto or Skip, like `peerperm`'s ModeMenu — Ask stays the unset fallback) plus the
-        /// roster op the wire supports, and each lands on both machines' rosters.
+        /// "Member modes and roster operations" (#214). Contract change: a friend's run asks the owner on every tool
+        /// call whatever mode the roster keeps (`Seat::Peer`), so the owner's mark on a person opens a menu with no
+        /// mode, only the roster op the wire supports, and it lands on both machines' rosters.
         #[gpui::test]
-        fn the_owner_sets_a_members_mode_and_removes_them(cx: &mut TestAppContext) {
+        fn the_owner_removes_a_member_and_is_offered_no_mode(cx: &mut TestAppContext) {
             init(cx);
             cx.executor().allow_parking();
             let net = MemNetwork::new();
@@ -4471,7 +4658,7 @@ mod tests {
 
             let (view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
             wait_view(cx, &view, |v| v.members.iter().any(|m| m.id == "bo"));
-            // The person's own menu: their prompt mode (Ask while unset) then the roster's one op.
+            // The person's own menu: the roster's one op, no mode.
             let words = view.read_with(cx, |v, _| {
                 let bo = v.members.iter().find(|m| m.id == "bo").unwrap();
                 assert_eq!((bo.mode.as_str(), bo.mode_set), ("ask", false), "unset mode is the ask fallback");
@@ -4483,12 +4670,7 @@ mod tests {
                     })
                     .collect::<Vec<_>>()
             });
-            assert_eq!(words, vec!["Auto", "Skip", "Remove Bo"]);
-            view.update(cx, |v, cx| v.set_mode("bo", "auto", cx));
-            wait_rm("Bo's mode lands on both rosters", &pa, &mut rm, |pa, rm| {
-                pa.with(|m| m.members("c2")).is_ok_and(|ms| ms.iter().any(|p| p["id"] == "bo" && p["mode"] == "auto"))
-                    && rm.members("c2").is_ok_and(|ms| ms.iter().any(|p| p["id"] == "bo" && p["mode"] == "auto"))
-            });
+            assert_eq!(words, vec!["Remove Bo"]);
             view.update(cx, |v, cx| v.remove_member("bo", cx));
             wait_rm("Bo is out on both machines", &pa, &mut rm, |pa, rm| {
                 pa.with(|m| m.members("c2")).is_ok_and(|ms| !ms.iter().any(|p| p["id"] == "bo"))

@@ -43,9 +43,11 @@ pub mod remote_folders;
 mod rev1077_tests;
 mod rev1182_tests;
 mod rev1216_tests;
+mod window_tests;
 mod run_track_tests;
 mod turn_track_tests;
 mod view_cache_tests;
+mod memory_leak_tests;
 mod sub_thread_rows_tests;
 mod thread_panel_fit_tests;
 mod session_layout_tests;
@@ -68,6 +70,7 @@ mod coding_thread_work_tests;
 mod context_panel_tests;
 mod message_files_tests;
 mod live_run_fold_tests;
+mod fluid_motion_tests;
 mod live_run_stage_tests;
 mod steady_run_tests;
 mod turn_ids_tests;
@@ -507,6 +510,14 @@ pub fn thread(key: &str, cx: &mut App) -> Entity<ThreadView> {
         data::source(cx).thread(key)
     };
     let view = cx.new(|cx| ThreadView::new(model, cx));
+    let id = view.entity_id();
+    cx.observe_release(&view, move |_, cx| {
+        crate::pages::factory::split::forget(id, cx);
+        more::forget(id, cx);
+        dm::forget(id, cx);
+        items::forget_link_view(id);
+    })
+    .detach();
     if let Some(m) = STAGED.with(|s| s.get()) {
         if moment_key(m) == key {
             apply(m, &view, cx);
@@ -563,6 +574,12 @@ fn trim(cx: &mut App) {
         s.resting.retain(|_, w| w.upgrade().is_some());
         s.resting.insert(k.clone(), v.downgrade());
         crate::pages::chat::forget_opened(k);
+        // Only a reader left on the tail: one up the thread comes back to where they were.
+        v.update(cx, |v, cx| {
+            if v.follows_tail() {
+                v.trim_to_page(cx);
+            }
+        });
         over -= 1;
     }
 }
@@ -1593,13 +1610,17 @@ fn open_members(
             entries.push(MenuEntry::Divider);
             for (i, m) in people.into_iter().enumerate() {
                 let lead = Lead::Avatar(crate::chat::add::initials(&m.name).into(), crate::people::fill(crate::people::member_key(&m)));
-                let hint: SharedString = match m.role.as_str() {
-                    "owner" => "Owner".into(),
-                    "admin" => "Admin".into(),
-                    _ => share::MODES.iter().find(|(md, ..)| share::mode_word(*md) == if m.mode.is_empty() { "ask" } else { m.mode.as_str() }).map_or("Ask", |x| x.1).into(),
+                // A person's stored mode changes nothing (every call of their runs asks this person), so only a role shows.
+                let hint = match m.role.as_str() {
+                    "owner" => Some("Owner"),
+                    "admin" => Some("Admin"),
+                    _ => None,
                 };
                 let menu = share::person_entries(thread, &m, owner, admin);
-                let mut item = MenuItem::new(format!("share-person-{i}"), lead, m.name.clone()).hint(hint);
+                let mut item = MenuItem::new(format!("share-person-{i}"), lead, m.name.clone());
+                if let Some(h) = hint {
+                    item = item.hint(h);
+                }
                 if !menu.is_empty() {
                     item = item.on_select(move |window, cx| {
                         let menu = share::person_entries(thread, &m, owner, admin);
@@ -2113,6 +2134,7 @@ pub const PROVIDERS_CHANGED: &str = "accounts://changed";
 
 /// Tells every open view that the person's providers changed ([`PROVIDERS_CHANGED`]).
 pub fn providers_changed(cx: &mut gpui::App) {
+    nova_data::usage_watch::notify_accounts_changed();
     if let Some(bus) = nova_data::bus(cx) {
         bus.update(cx, |_, cx| cx.emit(nova_data::AppEvent { topic: PROVIDERS_CHANGED.into(), payload: nova_data::serde_json::Value::Null }));
     }
@@ -2847,7 +2869,7 @@ fn dm_hero(
                     }
                     w.refresh();
                 });
-            bot_cards::grid(&slug, &model.name, &data, redraw, cx)
+            bot_cards::grid(&slug, &model.name, &data, redraw, window, cx)
         })
         .flatten();
     let hero = div()

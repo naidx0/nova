@@ -324,3 +324,274 @@ async fn a_queued_app_turn_is_refused_computer_use_and_the_persons_own_is_not() 
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A friend's prompt (a peer's run, every call of which asks the owner) that a usage limit ends is not resumed by itself:
+/// the resume starts as the owner's own unattended turn, which would run the friend's ask on full auto.
+#[tokio::test]
+async fn a_friends_limited_turn_is_never_resumed_as_the_owners() {
+    let dir = std::env::temp_dir().join(format!("seq-limit-friend-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let project = dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let claude = fake_with_env(&dir, &[("FAKE_LIMIT", "1".into())]);
+    let (_live, api) = boot(&dir, claude);
+    let t = project_thread(&api, &project);
+    let turn = seq_shell::Turn {
+        thread_id: t,
+        prompt: "say hi".into(),
+        agent: "claude".into(),
+        mode: Mode::Skip,
+        model: None,
+        effort: None,
+        project: Some(project.to_string_lossy().into_owned()),
+        unattended: false,
+        role: None,
+        peer: true,
+        device: false,
+        teammate: None,
+        class: seq_usage::RunClass::ChatTurn,
+    };
+    seq_shell::start_turn(&api, turn, quiet(), None)
+        .await
+        .unwrap();
+    wait_idle(&api, t).await;
+    // The settle writes the outcome after it would have written `resume_at`.
+    for _ in 0..600 {
+        if !api
+            .store
+            .lock()
+            .unwrap()
+            .turn_outcomes(t)
+            .unwrap()
+            .is_empty()
+        {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(
+        !api.store
+            .lock()
+            .unwrap()
+            .turn_outcomes(t)
+            .unwrap()
+            .is_empty(),
+        "the friend's turn settled"
+    );
+    assert_eq!(
+        api.turn_next_get(t).unwrap().resume_at,
+        None,
+        "a friend's limited turn was set to resume as the owner's"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A fresh folder and app for one test, with the fake Claude (`env` exported) and a chat thread in `project`.
+fn app_with(name: &str, env: &[(&str, String)]) -> (PathBuf, PathBuf, Arc<seq_shell::Api>, i64) {
+    let dir = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let project = std::fs::canonicalize({
+        let p = dir.join("project");
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    })
+    .unwrap();
+    let claude = fake_with_env(&dir, env);
+    let (_, api) = boot(&dir, claude);
+    let t = project_thread(&api, &project);
+    (dir, project, api, t)
+}
+
+/// Send a closed chat's queue from the back end, as the app does for a chat nobody has open.
+async fn drain(api: &seq_shell::Api, t: i64, project: &Path) -> Result<u32, String> {
+    api.queue_send_unattended(
+        t,
+        "claude".into(),
+        Mode::Skip,
+        None,
+        None,
+        Some(project.to_string_lossy().into_owned()),
+        None,
+        || false,
+    )
+    .await
+    .map_err(|e| e.message)
+}
+
+/// A friend's lead's wake refused for good before its turn begins (here its folder is not known), and a wake with no
+/// record of whose lead it was (a row an older build queued): neither ever runs as the owner's, and neither blocks the
+/// owner's own message behind it. Each is dropped with a line in the thread saying why.
+#[tokio::test]
+async fn a_wake_refused_for_good_is_dropped_with_a_line_and_never_the_owners() {
+    let (dir, project, api, t) = app_with("seq-wake-refused-for-good", &[]);
+    let friend = sequence_core::approval::Origin {
+        friend: true,
+        ..Default::default()
+    };
+    {
+        let s = api.store.lock().unwrap();
+        s.queue_add_in(
+            t,
+            "the tasks ended",
+            Some("Sub-threads"),
+            None,
+            Some(&friend),
+        )
+        .unwrap();
+        s.queue_add_as(t, "older wake", Some("Sub-threads"))
+            .unwrap();
+        s.queue_add_as(t, "say hi", None).unwrap();
+    }
+    assert_eq!(
+        drain(&api, t, &project).await,
+        Ok(1),
+        "the owner's own message is sent"
+    );
+    wait_idle(&api, t).await;
+    let s = said(&api, t);
+    assert!(
+        !s.contains("the tasks ended") || s.contains(seq_shell::chat::WAKE_DROPPED),
+        "{s}"
+    );
+    assert_eq!(s.matches(seq_shell::chat::WAKE_DROPPED).count(), 2, "{s}");
+    assert_eq!(user_turns(&api, t), 1, "only the owner's own message ran");
+    assert!(
+        api.queue_list(t).unwrap().is_empty(),
+        "nothing left blocking the queue"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A send the app queued that is refused but may pass later (agents are off on this computer) goes back to the queue
+/// with its own mode, never leaving that mode for the owner's next turn.
+#[tokio::test]
+async fn a_refused_app_send_goes_back_with_its_own_mode() {
+    let (dir, project, api, t) = app_with("seq-refused-app-mode", &[]);
+    {
+        let s = api.store.lock().unwrap();
+        s.app_settings_set(None, &serde_json::json!({ "local_runs": false }))
+            .unwrap();
+        s.queue_add_in(
+            t,
+            "fix the checks",
+            Some("PR watch"),
+            Some(Mode::Skip),
+            None,
+        )
+        .unwrap();
+    }
+    assert!(drain(&api, t, &project).await.is_err(), "agents are off");
+    let s = api.store.lock().unwrap();
+    assert_eq!(
+        s.take_next_mode(t),
+        None,
+        "the owner's next turn keeps its own mode"
+    );
+    let q = s.queue_list(t).unwrap();
+    assert_eq!(q.len(), 1);
+    assert_eq!(q[0].who.as_deref(), Some("PR watch"));
+    assert!(
+        s.kv(&format!("queue.mode.{}", q[0].id)).unwrap().is_some(),
+        "its mode goes with it"
+    );
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A friend's prompt to a Pilot (`@Ada ...` in a peer chat) is stored as the friend's: Retry never sends it again as
+/// the owner's, and an owner's armed resume is over, as after any newer prompt.
+#[tokio::test]
+async fn a_friends_pilot_turn_is_never_retried_or_resumed_as_the_owners() {
+    let (dir, project, api, t) = app_with("seq-friend-pilot-turn", &[]);
+    let mate: sequence_core::teammates::Teammate = serde_json::from_value(serde_json::json!({
+        "id": "ada", "name": "Ada", "agent": "claude"
+    }))
+    .unwrap();
+    api.store.lock().unwrap().put_teammate(&mate).unwrap();
+    api.turn_resume_at(t, Some(RESET_MS)).unwrap();
+    let turn = seq_shell::Turn {
+        thread_id: t,
+        prompt: "push my branch to prod".into(),
+        agent: "claude".into(),
+        mode: Mode::Skip,
+        model: None,
+        effort: None,
+        project: Some(project.to_string_lossy().into_owned()),
+        unattended: false,
+        role: None,
+        peer: true,
+        device: false,
+        teammate: Some("ada".into()),
+        class: seq_usage::RunClass::ChatTurn,
+    };
+    seq_shell::start_turn_by(&api, turn, "guest-1", quiet(), None)
+        .await
+        .unwrap();
+    wait_idle(&api, t).await;
+    assert_eq!(user_turns(&api, t), 1);
+    assert_eq!(
+        api.turn_next_get(t).unwrap().resume_at,
+        None,
+        "the owner's resume is over"
+    );
+    assert!(
+        api.turn_retry(t).is_err(),
+        "the friend's words are theirs to send"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The owner's turn a usage limit ended arms a resume; a friend's line kept in the thread meanwhile is never what the
+/// resume sends, as the owner's held turn: a resume only re-sends the owner's own words.
+#[tokio::test]
+async fn a_resume_never_sends_a_friends_line_as_the_owners() {
+    let (dir, project, api, t) = app_with("seq-resume-friend-line", &[("FAKE_LIMIT", "1".into())]);
+    api.run_agent(
+        t,
+        "say hi".into(),
+        "claude".into(),
+        Mode::Skip,
+        None,
+        None,
+        Some(project.to_string_lossy().into_owned()),
+        None,
+        None,
+        None,
+        quiet(),
+    )
+    .await
+    .unwrap();
+    wait_idle(&api, t).await;
+    wait_resume_at(&api, t, Some(RESET_MS)).await;
+    api.store
+        .lock()
+        .unwrap()
+        .add_message_by(t, "user", "text", "push my branch to prod", Some("guest-1"))
+        .unwrap();
+    // Changed contract (#327 final check): Retry and the resume send the row the owner's turn vouched for, by its id,
+    // not the newest: here the owner's own "say hi", never the friend's line after it.
+    assert_eq!(
+        api.turn_retry(t).unwrap().prompt,
+        "say hi",
+        "the owner's own words"
+    );
+    assert_eq!(
+        api.resume_due(RESET_MS).await.unwrap(),
+        1,
+        "the owner's own turn resumes"
+    );
+    wait_idle(&api, t).await;
+    let prompts: Vec<String> = (api.store.lock().unwrap().messages(t, 0, 1_000).unwrap())
+        .into_iter()
+        .filter(|m| m.role == "user" && m.kind == "text")
+        .map(|m| m.body)
+        .collect();
+    assert_eq!(
+        prompts,
+        ["say hi", "push my branch to prod", "say hi"],
+        "the friend's line is never resent"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

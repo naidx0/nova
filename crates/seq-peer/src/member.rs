@@ -19,7 +19,7 @@ use crate::read::{ReadReply, ReadWant};
 use crate::roster::{Change, MemberOp, Roster};
 use crate::stream::{Accepted, Flow, Out, PeerOutcome, StreamConfig, StreamReceiver, Streamer};
 use crate::team::Team;
-use crate::transport::{LinkEvent, Received, Route, Transport, TransportError};
+use crate::transport::{LinkEvent, PeerAddr, Received, Route, Transport, TransportError};
 use crate::wire::{
     has_unicode_tag_chars, places_shape_ok, valid_emoji, ApprovalNotice, ApprovalRecord, DocCursor,
     DocUpdate, Frame, HoldWhy, MessageKind, Opened, Payload, Presence, Receipt, ReceiptState,
@@ -60,9 +60,10 @@ pub enum MemberEvent {
         epoch: u64,
     },
     /// The owner moved the chat to another of their computers (`MemberOp::MoveHost`): this machine talks to `host`
-    /// now, from where it was in the log.
+    /// now, from where it was in the log; `addr` is where the move said it can be reached ([`Roster::host_addr`]).
     HostFollowed {
         host: KeyId,
+        addr: Option<PeerAddr>,
     },
     Receipt {
         of: u64,
@@ -1636,15 +1637,23 @@ impl MemberSession {
         // then) ones whose meta says they are theirs and whose bytes the store still has. Content-address knowledge
         // alone — a blob of another chat on this machine — is not authorization.
         let staged = self.uploads.contains_key(&want.hash);
-        let mine_on_disk = self
-            .metas
-            .get(&want.hash)
-            .is_some_and(|m| m.from == self.person)
+        let mine = (self.metas.get(&want.hash)).is_some_and(|m| m.from == self.person);
+        let mine_on_disk = mine
             && self
                 .disk_blobs
                 .as_ref()
                 .is_some_and(|s| s.contains(&want.hash).unwrap_or(false));
         if !staged && !mine_on_disk {
+            if mine {
+                // A file of this person's that is gone from here: say so, so the host frees the place it holds for
+                // it at once instead of asking five times.
+                self.push_control(
+                    Frame::BlobCancel {
+                        hash: want.hash.clone(),
+                    },
+                    now,
+                );
+            }
             return;
         }
         let picked: Vec<BlobChunk> = want
@@ -1946,7 +1955,8 @@ impl MemberSession {
         }
         self.host = host;
         self.early.clear();
-        self.events.push(MemberEvent::HostFollowed { host });
+        let addr = (self.roster.as_ref()).and_then(|r| r.host_addr.clone());
+        self.events.push(MemberEvent::HostFollowed { host, addr });
         self.hello(now);
     }
 
@@ -2010,7 +2020,7 @@ impl MemberSession {
             if !self
                 .roster
                 .as_ref()
-                .is_some_and(|r| signer_is_author(r, &o))
+                .is_some_and(|r| signer_is_author(r, &o, it.host_seq))
             {
                 self.events.push(MemberEvent::Dropped {
                     why: format!(
@@ -2059,7 +2069,7 @@ impl MemberSession {
                         MessageKind::Places { repo, files },
                     ) => {
                         let person_ok = self.roster.as_ref().is_some_and(|r| {
-                            r.person_by_key(&o.key).map(|p| p.id.as_str())
+                            r.person_at(&o.key, host_seq).map(|p| p.id.as_str())
                                 == Some(env.from.as_str())
                         });
                         if person_ok && places_shape_ok(&repo, &files, &text, &mentions) {
@@ -2299,7 +2309,7 @@ impl MemberSession {
             });
             return;
         };
-        let author = signer_is_author(roster, &o);
+        let author = signer_is_author(roster, &o, host_seq);
         let sent = o.payload.sent_at;
         match o.payload.frame {
             Frame::Chat {
@@ -2463,7 +2473,7 @@ impl MemberSession {
             Frame::MemberOp { op } => {
                 let mut r = roster.clone();
                 let was = roster.owner().map(|o| o.id.clone());
-                match r.apply(&o.key, &op, now) {
+                match r.apply_at(&o.key, &op, now, host_seq) {
                     Ok(changes) => {
                         self.roster = Some(r);
                         self.events.push(MemberEvent::Roster { changes });
@@ -2902,13 +2912,14 @@ impl MemberSession {
     }
 }
 
-/// Whether an entry's signer speaks, in `roster`, for whoever the entry names as its author: a person for themselves and
-/// the agents that bill them, a file's sharer for themselves. Live and on a history page alike.
-fn signer_is_author(roster: &Roster, o: &Opened) -> bool {
+/// Whether an entry's signer spoke, in `roster`, for whoever log entry `host_seq` names as its author: a person for
+/// themselves and the agents that bill them, a file's sharer for themselves (with a key they had before a move, for the
+/// entries before it). Live and on a history page alike.
+fn signer_is_author(roster: &Roster, o: &Opened, host_seq: u64) -> bool {
     match &o.payload.frame {
-        Frame::Chat { env, .. } => roster.speaks_for(&o.key, &env.from),
+        Frame::Chat { env, .. } => roster.spoke_for(&o.key, &env.from, host_seq),
         Frame::ArtifactMeta { meta } => roster
-            .person_by_key(&o.key)
+            .person_at(&o.key, host_seq)
             .is_some_and(|p| p.id == meta.from),
         _ => false,
     }

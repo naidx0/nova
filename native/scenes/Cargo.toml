@@ -86,6 +86,8 @@ seq-vault = { path = "../../crates/seq-vault", features = ["testing"] }
 nova-scenes = { path = ".", features = ["catalog"] }
 gpui = { workspace = true, features = ["test-support"] }
 nova-data = { workspace = true, features = ["test-support"] }
+# The sidebar's name field hook (memory_leak_tests).
+nova-shell = { workspace = true, features = ["test-support"] }
 # The pages' peer tests redeem in one call (`Machine::redeem_blocking`, test-only since 841).
 seq-shell = { path = "../../crates/seq-shell", features = ["testing"] }
 # Old stores for the upgrade tests (tests/old_stores.rs), at the version the core links.

@@ -100,9 +100,12 @@ fn serve_seq(live: &Arc<Live>, socket: PathBuf) {
     let listener = sequence_core::ipc::bind(&socket).expect("harness socket binds");
     let live = live.clone();
     tokio::spawn(async move {
-        while let Ok((r, w)) = listener.accept().await {
+        while let Ok(conn) = listener.accept().await {
             let live = live.clone();
             tokio::spawn(async move {
+                let Ok((r, w)) = conn.authenticate().await else {
+                    return;
+                };
                 use rmcp::ServiceExt;
                 let mut br = tokio::io::BufReader::new(r);
                 let Some(line) =
@@ -408,6 +411,89 @@ async fn a_read_only_pilot_on_an_acp_agent_is_refused_its_edit_and_delete_with_n
         let answer = if wrote { "allow" } else { "reject" };
         assert!(said.contains(&format!(" edit={answer}")), "{id}: {said}");
         assert!(said.contains(&format!(" delete={answer}")), "{id}: {said}");
+        assert!(asks.try_recv().is_err(), "{id}: nobody was asked");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A read only run grants a seq ask's reported name only with a read kind on a call it may make: the same `inbox`
+/// read is allowed bound to the server with a read kind, refused bound under a write kind, and refused on a title
+/// alone — the agent's report is metadata, not proof. Only the allowed ask really calls the tool. Control: a plain
+/// Pilot's same asks all run (full auto).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_read_only_run_takes_a_seq_ask_only_from_a_bound_name_and_a_read_kind() {
+    let dir = scratch("seq-acp-read-only-seq-ask");
+    std::fs::create_dir_all(dir.join("home")).unwrap();
+    let detected = vec![DetectedCli {
+        kind: "gemini".into(),
+        name: "gemini".into(),
+        path: fake(&dir, "fake-acp", &[]),
+    }];
+    let (_live, api, mut asks) = boot(&dir, detected);
+    {
+        let s = api.store.lock().unwrap();
+        for id in ["scout", "ada"] {
+            let t: sequence_core::teammates::Teammate =
+                serde_json::from_value(json!({ "id": id, "name": id, "agent": "gemini" })).unwrap();
+            s.put_teammate(&t).unwrap();
+        }
+        s.pilot_set("scout", &json!({ "permission": "read_only" }))
+            .unwrap();
+    }
+    for (id, reads) in [("scout", 1), ("ada", 3)] {
+        let project = canonical(&dir.join(format!("{id}-project")));
+        let t = api
+            .store
+            .lock()
+            .unwrap()
+            .create_thread_as(id, "gemini", None, "chat", Some(&project.to_string_lossy()))
+            .unwrap();
+        seq_shell::start_turn(
+            &api,
+            seq_shell::Turn {
+                thread_id: t,
+                prompt: "perm-seq".into(),
+                agent: "gemini".into(),
+                mode: Mode::Skip,
+                model: None,
+                effort: None,
+                project: Some(project.to_string_lossy().into_owned()),
+                unattended: false,
+                role: None,
+                peer: false,
+                device: false,
+                teammate: Some(id.into()),
+                class: seq_usage::RunClass::ChatTurn,
+            },
+            quiet(),
+            None,
+        )
+        .await
+        .unwrap();
+        wait_idle(&api, t).await;
+        let said: String = api
+            .store
+            .lock()
+            .unwrap()
+            .messages(t, 0, 200)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.body)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (read, title, del) = if reads == 1 {
+            ("allow", "reject", "reject")
+        } else {
+            ("allow", "allow", "allow")
+        };
+        assert!(said.contains(&format!(" seqread={read}")), "{id}: {said}");
+        assert!(said.contains(&format!(" seqtitle={title}")), "{id}: {said}");
+        assert!(said.contains(&format!(" seqdel={del}")), "{id}: {said}");
+        assert_eq!(
+            said.matches(" inbox=").count(),
+            reads,
+            "{id}: only the allowed asks may call: {said}"
+        );
         assert!(asks.try_recv().is_err(), "{id}: nobody was asked");
     }
     let _ = std::fs::remove_dir_all(&dir);

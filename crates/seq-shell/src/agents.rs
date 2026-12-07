@@ -48,6 +48,9 @@ impl Api {
         // `ui` (the rail width) is kept when the client sends none, and clamped on the way in.
         let settings = settings.keep_ui(&router::load(&settings_path()));
         router::save(&settings_path(), &settings)?;
+        if let Some(live) = self.live.get() {
+            live.idle_archive_wake.notify_one();
+        }
         Ok(view(settings, true))
     }
 }

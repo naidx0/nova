@@ -227,6 +227,12 @@ per computer, each with its own shots. Every process the run started stops at th
   `peers.json` (the peer store's `devices`, `device_accounts` and chats) proves the link: the other computer listed,
   not by account. `<run>/evidence/share/` keeps the code that was used (and the second computer's done note) after the
   run.
+- A third script (`pair a.txt b.txt c.txt`) runs a third computer on the same relay and fake GitHub, named "Home PC"
+  on Windows, "Home Mac" on a Mac: someone else's, for what needs a friend too. `move-host-1.txt`, `move-host-2.txt` and
+  `move-host-3.txt` move a chat with a friend from the owner's first computer to their second: the friend added by
+  code (`note people-code-value`), the second computer linked by code and made the host (it never acknowledges the
+  notice itself), the chat's notice shot on the friend's and the first computer, then a message each way after the
+  move: the friend's reaches Sent and the second computer's answer reaches the friend.
 - Keep `connect claude` out of a paired script: in a debug profile it reached three outside hosts (a planted control:
   the run failed on them).
 

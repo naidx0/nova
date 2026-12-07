@@ -1,0 +1,61 @@
+# The host move's third computer, a friend's (move-host-1.txt): added as a friend by the owner's code, in the owner's
+# chat, it follows the chat to the owner's other computer and says so once in the chat; the chat goes on.
+theme light
+relays $RELAY
+open settings:people
+wait people-join
+click people-join
+wait people-join-sheet-ok
+typefile $SHARE/friendcode
+click people-join-sheet-ok
+wait people-preview-ok
+click people-preview-ok
+open page:people
+wait inv-0-yes
+click inv-0-yes
+wait peer-composer
+wait 3000
+shot 01-joined-light
+open settings:people
+wait people-advanced-chevron:right
+note people-advanced-chevron $SHARE/joined
+click friend-message-0
+wait peer-composer
+# The owner links their other computer and makes it the host: each wait below is one of its steps.
+waitfile $SHARE/code
+waitfile $SHARE/linked
+waitfile $SHARE/hostset
+wait 40000
+wait peer-moved
+wait 1000
+shot 02-after-move-light
+# The owner's row still finds the chat (by the key they had before the move too).
+open page:people
+wait friend-message-0
+click friend-message-0
+wait peer-moved
+wait 1000
+shot 03-moved-light
+theme dark
+wait 500
+shot 04-moved-dark
+theme light
+click peer-chat-box
+type Sure, sending notes in a minute.
+send
+# Sent, not Sending: the new host logged it.
+wait peer-sent
+wait 1000
+shot 05-goes-on-light
+open settings:people
+wait people-advanced-chevron:right
+note people-advanced-chevron $SHARE/sent
+click friend-message-0
+wait peer-composer
+waitfile $SHARE/replied
+wait 5000
+shot 06-answer-light
+open settings:people
+wait people-advanced-chevron:right
+note people-advanced-chevron $SHARE/seen
+quit

@@ -484,6 +484,7 @@ Four speeds: press (80 to 100 ms), fast (120 to 150), base (160 to 200) and slow
 | `REVEAL` | 140 | EaseOut | A page's content fading in over its skeleton. |
 | `STEP` | 220 | Soft | A first-run step sliding to the next. |
 | `WHEEL` | 140 | EaseOut | One notch of the wheel, scrolled smoothly. |
+| `JUMP` | 240 | InOut | A thread scrolling to its newest line from a pill. |
 | `THEME` | 260 | EaseOut | Light, dark or system: every colour cross-fades. |
 | `PRESS` | 100 | EaseOut | Pointer-down feedback. |
 

@@ -869,11 +869,15 @@ impl Api {
         (self.store.lock().map_err(|e| e.to_string())?)
             .app_settings_set(None, &json!({ "device_host": value }))
             .map_err(|e| e.message)?;
-        p.with(|m| {
+        let out = p.with(|m| {
             m.set_device_host(k);
             m.emit("devices://changed", json!({}));
             Ok(())
-        })
+        });
+        if out.is_ok() {
+            p.notify_alwayson();
+        }
+        out
     }
 
     /// Host aliases from this computer's own `~/.ssh/config`, for the Add sheet's quick picks. This is a local file
@@ -1154,7 +1158,8 @@ impl Api {
         let mut out = std::collections::BTreeMap::new();
         // A copy of another computer's thread is that computer's, named as Devices lists it.
         let owned: Vec<(i64, String)> = {
-            let s = self.store.lock().unwrap();
+            let ui = self.ui_store();
+            let s = ui.lock().unwrap();
             (threads.iter())
                 .filter_map(|t| Some((t.id, s.thread_owner(t.id).ok()??.device)))
                 .collect()
@@ -1164,7 +1169,8 @@ impl Api {
                 out.insert(id, c);
             }
         }
-        let s = self.store.lock().unwrap();
+        let ui = self.ui_store();
+        let s = ui.lock().unwrap();
         for t in &threads {
             if out.contains_key(&t.id) {
                 continue;
@@ -3233,6 +3239,53 @@ impl Machine {
         self.dev.device_asks.sort_by_key(|a| a.created_at);
         self.prune_device_asks();
         Ok(json!({ "chat_id": chat, "run": run, "seq": seq, "id": message_id, "status": "queued" }))
+    }
+
+    /// The earliest device-layer deadline `now` (Unix ms) still needs a pump pass for: a held pairing confirm's end,
+    /// an asked pairing's end, a parted computer's grace end, a rejoin ask's code life, a queued device-mode retry,
+    /// and a terminal receipt still owed its retry. `None` when nothing device-side is pending.
+    pub(crate) fn device_next_deadline(&self, now: i64) -> Option<i64> {
+        let mut next = None;
+        let mut add = |at: i64| {
+            next = Some(next.map_or(at, |old: i64| old.min(at)));
+        };
+        for h in &self.dev.held {
+            if h.live(now) {
+                add(h.at + seq_peer::codes::DEVICE_TTL_MS);
+            }
+        }
+        for (_, until, _) in &self.dev.asked {
+            if now < *until {
+                add(*until);
+            }
+        }
+        for (_, until) in &self.dev.parted {
+            if now < *until {
+                add(*until);
+            }
+        }
+        if let Some(at) = super::github_link::rejoin_deadline(self, now) {
+            add(at);
+        }
+        let online: Vec<KeyId> = self.net.peers().into_iter().map(|p| p.key).collect();
+        for a in &self.dev.device_asks {
+            // The same guards as `retry_device_modes` and the placement: one it can never place stays past due.
+            if a.status == DeviceAskStatus::Queued
+                && KeyId::from_hex(&a.recipient_key).is_some_and(|k| {
+                    online.contains(&k) && self.social.device_ask_sendable(&k, &a.id)
+                })
+            {
+                add(a.last_mode_at + DEVICE_MODE_RETRY_MS);
+            }
+        }
+        let instant = std::time::Instant::now();
+        for r in self.dev.runs.values() {
+            if let DeviceRunPhase::Terminal { retry_at, .. } = &r.phase {
+                let left = retry_at.saturating_duration_since(instant).as_millis() as i64;
+                add(now.saturating_add(left));
+            }
+        }
+        next
     }
 
     pub(crate) fn retry_device_modes(&mut self, now: i64) {
@@ -12753,5 +12806,127 @@ mod tests {
         );
         assert!(!p.eh.iter().any(|(n, _)| n == "peer://read_want"));
         assert!(p.home.remote_access(&laptop).2.is_empty());
+    }
+
+    /// A queued device-mode retry that `retry_device_modes` can never place (here a message id the frame refuses)
+    /// stays past due after every pass: its deadline must not be named, or the pump wakes for nothing until the ask
+    /// ends (review round 2 SHOULD-1). The deadline mirrors the placement's own guards.
+    #[test]
+    fn device_next_deadline_skips_a_mode_retry_that_cannot_be_placed() {
+        let net = MemNetwork::new();
+        let mut p = asked(&net, None);
+        let now = p.now;
+        let held_end = p.laptop.dev.held[0].at + seq_peer::codes::DEVICE_TTL_MS;
+        let chat = p.chat();
+        p.laptop.dev.device_asks.push(DeviceAskRecord {
+            id: "not a frame id".into(),
+            run: "r1".into(),
+            recipient_key: p.home.key().to_hex(),
+            recipient_name: "Home PC".into(),
+            project: None,
+            chat_id: chat,
+            sequence: 1,
+            thread_id: None,
+            task_id: None,
+            created_at: now - 10_000,
+            status: DeviceAskStatus::Queued,
+            note: None,
+            mode: Mode::Ask,
+            last_mode_at: now - 10_000,
+            model: None,
+            effort: None,
+            place: Default::default(),
+        });
+        p.laptop.retry_device_modes(now);
+        assert_eq!(p.laptop.device_next_deadline(now), Some(held_end));
+    }
+
+    /// The pump's device deadline covers what only a later pass ends: a held pairing confirm, an asked
+    /// pairing's wait, a parted computer's grace, a queued device-mode retry and a terminal receipt still
+    /// owed. Before `device_next_deadline` none of these woke the pump (review MUST5).
+    #[test]
+    fn device_next_deadline_covers_held_asked_parted_mode_retry_and_terminal() {
+        let net = MemNetwork::new();
+        let mut p = asked(&net, None);
+        let now = p.now;
+
+        // The laptop's held pairing confirm ends at its device code's life.
+        assert!(
+            !p.laptop.dev.held.is_empty(),
+            "asked() holds the laptop's yes"
+        );
+        let held_end = p.laptop.dev.held[0].at + seq_peer::codes::DEVICE_TTL_MS;
+        assert_eq!(p.laptop.device_next_deadline(now), Some(held_end));
+
+        // Home's yes still waits on the laptop's own: the asked entry's `until` is the deadline.
+        assert!(
+            !p.home.dev.asked.is_empty(),
+            "home waits on the laptop's yes"
+        );
+        let asked_end = p.home.dev.asked.iter().map(|(_, u, _)| *u).min().unwrap();
+        assert_eq!(p.home.device_next_deadline(now), Some(asked_end));
+
+        // A parted computer stays reachable until its grace ends.
+        p.laptop.dev.parted.push((p.home.key(), now + 7_000));
+        assert_eq!(p.laptop.device_next_deadline(now), Some(now + 7_000));
+
+        // A queued device-mode retry to an online computer refires every DEVICE_MODE_RETRY_MS. The ask goes to a
+        // linked computer, as every real one does (`device_ask_placed` refuses an unlinked one): until the laptop's
+        // own yes, home is not linked here, and a retry no pass can place names no deadline.
+        let home = p.home.key().to_hex();
+        p.laptop.confirm_pairing(&home, true, now).unwrap();
+        assert!(p.laptop.social.device_ask_sendable(&p.home.key(), "m1"));
+        let chat = p.chat();
+        p.laptop.dev.device_asks.push(DeviceAskRecord {
+            id: "m1".into(),
+            run: "r1".into(),
+            recipient_key: p.home.key().to_hex(),
+            recipient_name: "Home PC".into(),
+            project: None,
+            chat_id: chat.clone(),
+            sequence: 1,
+            thread_id: None,
+            task_id: None,
+            created_at: now,
+            status: DeviceAskStatus::Queued,
+            note: None,
+            mode: Mode::Ask,
+            last_mode_at: now,
+            model: None,
+            effort: None,
+            place: Default::default(),
+        });
+        assert_eq!(
+            p.laptop.device_next_deadline(now),
+            Some(now + DEVICE_MODE_RETRY_MS)
+        );
+
+        // A terminal receipt still owed wakes at its retry instant.
+        p.laptop.dev.runs.insert(
+            (chat, "r1".into()),
+            DeviceRun {
+                key: p.home.key(),
+                message_id: "m1".into(),
+                thread: None,
+                task: None,
+                text: String::new(),
+                phase: DeviceRunPhase::Terminal {
+                    outcome: PeerOutcome {
+                        kind: PeerOutcomeKind::Finished,
+                        reason: None,
+                    },
+                    text: String::new(),
+                    authoritative: true,
+                    retry_at: std::time::Instant::now() + std::time::Duration::from_millis(500),
+                    retry_count: 0,
+                },
+                questions: Vec::new(),
+            },
+        );
+        let d = p.laptop.device_next_deadline(now).unwrap();
+        assert!(
+            d > now && d <= now + 600,
+            "the terminal retry deadline is ~now+500ms, got {d}"
+        );
     }
 }

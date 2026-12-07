@@ -518,6 +518,19 @@ fn commands_are_known_by_their_program_and_subcommand() {
         ("git status", None),
         ("echo tests passed", None),
         ("rg test src", None),
+        // A wrapper's inner command is the check; a runner named as a value is not.
+        ("npx jest", Some(Need::Tests)),
+        ("npm exec jest", Some(Need::Tests)),
+        ("pnpm dlx jest", Some(Need::Tests)),
+        ("bundle exec rspec", Some(Need::Tests)),
+        ("uv run pytest", Some(Need::Tests)),
+        ("env FOO=1 npm test", Some(Need::Tests)),
+        ("timeout 30 cargo test", Some(Need::Tests)),
+        ("coverage run -m pytest", Some(Need::Tests)),
+        ("command npm test", Some(Need::Tests)),
+        ("npx eslint src", Some(Need::Lint)),
+        ("npx -p jest", None),
+        ("uv run", None),
     ] {
         assert_eq!(need_of(cmd), need, "{cmd}");
     }
@@ -527,8 +540,82 @@ fn commands_are_known_by_their_program_and_subcommand() {
         is_test_path("app/ui/tests/flows/unit.test.mjs")
             && is_test_path("crates/core/src/proof/tests.rs")
             && is_test_path("pkg/a_test.go")
+            && is_test_path("tests/Unit.Tests.ps1")
+            && is_test_path("qa/specs/login.test.ps1")
     );
     assert!(!is_test_path("src/attest.rs") && !is_test_path("src/contest/a.rs"));
+}
+
+/// The PowerShell forms of the same commands read as the POSIX ones do: the `&` call operator and the script
+/// blocks and subexpressions it takes, `pwsh`/`powershell`'s `-Command` and `-File` (`-EncodedCommand` is unknown,
+/// so the command is not a check), `.cmd`/`.bat`/`.ps1` invocations, and the runner and cmdlet names an agent on
+/// Windows types. A quoted separator never splits a command in two.
+#[test]
+fn powershell_commands_are_known_the_same_way() {
+    for (cmd, need) in [
+        ("dotnet test", Some(Need::Tests)),
+        ("dotnet build", Some(Need::Build)),
+        ("cargo nextest run", Some(Need::Tests)),
+        ("cargo nextest run -p sequence-core", Some(Need::Tests)),
+        ("Invoke-Pester", Some(Need::Tests)),
+        ("Invoke-Pester -Output Detailed", Some(Need::Tests)),
+        ("Set-Location app; npm test", Some(Need::Tests)),
+        ("& dotnet test", Some(Need::Tests)),
+        ("& \"dotnet\" test", Some(Need::Tests)),
+        ("& { npm test }", Some(Need::Tests)),
+        ("& (npm test)", Some(Need::Tests)),
+        ("pwsh -Command \"dotnet test\"", Some(Need::Tests)),
+        ("pwsh -NoProfile -Command Invoke-Pester", Some(Need::Tests)),
+        (
+            "powershell -NoProfile -Command \"cargo test\"",
+            Some(Need::Tests),
+        ),
+        ("powershell -c \"npm test\"", Some(Need::Tests)),
+        ("pwsh -File run.Tests.ps1", Some(Need::Tests)),
+        ("pwsh run.Tests.ps1", Some(Need::Tests)),
+        ("pwsh tests/x.ps1", Some(Need::Tests)),
+        ("npm.cmd test", Some(Need::Tests)),
+        ("npm.bat test", Some(Need::Tests)),
+        ("bash -c \"cargo test\"", Some(Need::Tests)),
+        ("npm test | Select-String passed", Some(Need::Tests)),
+        // Reads and writes of files, not checks.
+        ("Get-ChildItem src", None),
+        ("Get-Content Cargo.toml", None),
+        ("Select-String test src/x.rs", None),
+        ("Test-Path x.ps1", None),
+        ("Set-Content out.txt x", None),
+        ("Remove-Item -Recurse build", None),
+        ("Move-Item a b", None),
+        ("New-Item f.txt", None),
+        ("rm -Recurse build", None),
+        ("run.Tests.ps1", None),
+        ("x.ps1", None),
+        ("cmd /c npm test", None),
+        // An encoded command is not known here: it is no check Nova can see.
+        ("pwsh -EncodedCommand <base64>", None),
+        ("powershell -e <base64>", None),
+        ("pwsh -Command -", None),
+        ("pwsh -Command", None),
+        // A separator inside quotes is not a separator.
+        ("Write-Output \"a; cargo test\"", None),
+        ("Write-Output \"a | npm test\"", None),
+        ("git commit -m \"x; npm test\"", None),
+        ("git commit -m \"x | npm test\"", None),
+        // A name that is only a value prints; it does not run.
+        ("Write-Output \"npm test\"", None),
+        ("\"npm test\"", None),
+        ("Write-Output Invoke-Pester", None),
+        ("Write-Output \"Invoke-Pester\"", None),
+        ("Write-Output pytest", None),
+        ("echo Invoke-Pester", None),
+        ("git commit -m pytest", None),
+        // A script neither shell reads is no check, however plainly a runner is named in it.
+        ("npm test \"unterminated", None),
+        ("npm test $(unclosed", None),
+        ("npm test `\n-Report foo", None),
+    ] {
+        assert_eq!(need_of(cmd), need, "{cmd}");
+    }
 }
 
 #[test]
@@ -1144,5 +1231,72 @@ fn a_check_is_the_projects_own_test_or_build_runner() {
         "FOO=1 npm test",
     ] {
         assert!(!is_project_check(c), "{c}");
+    }
+}
+
+/// The same on Windows: the runners an agent there types — `dotnet test`, `cargo nextest run`, Pester's
+/// `Invoke-Pester`, a `pwsh -Command` script — count the same way; an encoded command is never a check
+/// (it is not read here) and a script file is not the project's own runner.
+#[test]
+fn a_windows_check_is_the_projects_own_test_or_build_runner() {
+    for c in [
+        "dotnet test",
+        "dotnet build",
+        "dotnet test --filter Name",
+        "cargo nextest run",
+        "cargo nextest run -p sequence-core",
+        "Invoke-Pester",
+        "Invoke-Pester -Output Detailed",
+        "pwsh -Command \"cargo test\"",
+        "pwsh -NoProfile -Command Invoke-Pester",
+        "powershell -NoProfile -Command \"npm test\"",
+        "powershell -c \"dotnet test\"",
+        "& dotnet test",
+        "& { cargo test }",
+        "npm.cmd test",
+    ] {
+        assert!(is_project_check(c), "{c}");
+    }
+    for c in [
+        "pwsh -EncodedCommand <base64>",
+        "powershell -e <base64>",
+        "pwsh -Command -",
+        "pwsh -Command \"Remove-Item -Recurse src\"",
+        "run.Tests.ps1",
+        "x.ps1",
+        "cmd /c npm test",
+        "Invoke-Pester ../other",
+        "dotnet test ../lib/x.csproj",
+        "cargo nextest run --config-file ../x.toml",
+        "pwsh -Command \"npm test --prefix ../other\"",
+    ] {
+        assert!(!is_project_check(c), "{c}");
+    }
+}
+
+/// A check is runners and no-ops only: one part that writes, deletes or runs anything else keeps the whole
+/// command from proving the tree — `npm test; rm -rf x` tests, then destroys what it tested.
+#[test]
+fn a_project_check_has_no_part_that_writes_or_runs_anything_else() {
+    for c in [
+        "npm test; rm -rf x",
+        "npm test && rm -rf x",
+        "Invoke-Pester; Remove-Item x",
+        "dotnet test --logger x > out",
+        "npm test | Out-File x",
+        "npm test; pwsh -Command \"Get-Date\"",
+        "tail -5; npm test",
+    ] {
+        assert!(!is_project_check(c), "{c}");
+    }
+    for c in [
+        "npm test",
+        "cd x && npm test",
+        "Invoke-Pester",
+        "dotnet test",
+        "cargo test -p sequence-core 2>&1 | tail -30",
+        "Set-Location app; npm test 2>&1 | Out-String",
+    ] {
+        assert!(is_project_check(c), "{c}");
     }
 }

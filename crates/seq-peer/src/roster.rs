@@ -24,6 +24,7 @@
 //! ([`crate::team::chat_permitted`]) are logged by the host as `OnBehalf` entries, which only the chat owner's key
 //! may sign.
 use crate::id::{sha256_hex, KeyId};
+use crate::transport::PeerAddr;
 use crate::wire::CallAttribution;
 use sequence_core::approval::Mode;
 use sequence_core::group::{
@@ -87,6 +88,41 @@ pub struct Person {
     pub joined_at: i64,
     #[serde(default)]
     pub access: Access,
+    /// Keys that spoke for this person before their chat moved to another of their computers ([`MemberOp::MoveHost`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<EarlierKey>,
+    /// The log entry from which `key` speaks for this person: the move that gave it to them (0 before any move).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub key_from: u64,
+}
+
+/// A machine key that spoke for a person until their chat moved to another of their computers: it speaks for them in
+/// the log entries from `from` (the move that gave it to them, 0 for their first key) and before `until` (the move's
+/// own entry), so their history from before the move still shows, and in none outside that range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EarlierKey {
+    pub key: KeyId,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub from: u64,
+    pub until: u64,
+}
+
+/// Ranges of earlier keys a person keeps ([`Roster::apply_at`]).
+const EARLIER_KEPT: usize = 8;
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+impl Person {
+    /// Whether `key` spoke for this person in log entry `host_seq`.
+    pub fn spoke_with(&self, key: &KeyId, host_seq: u64) -> bool {
+        (self.key == *key && host_seq >= self.key_from)
+            || self
+                .earlier
+                .iter()
+                .any(|e| e.key == *key && e.from <= host_seq && host_seq < e.until)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,6 +173,9 @@ pub struct Roster {
     /// What a new person may see unless the one adding them says otherwise (from the team's defaults).
     #[serde(default)]
     pub defaults: Access,
+    /// Where the computer the chat last moved to ([`MemberOp::MoveHost`]) said it can be reached then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_addr: Option<PeerAddr>,
     /// Hashes of open invite secrets. Never sent to members.
     #[serde(skip)]
     invites: Vec<Invite>,
@@ -231,10 +270,14 @@ pub enum MemberOp {
         to: String,
     },
     /// The owner's chat moves to another of the owner's own computers: `key` speaks for the owner from now on, and
-    /// the computer that holds it hosts the chat. Owner only; never onto a key someone in the chat has, nor in a team
-    /// chat (its owner's key is the one the team enrolled).
+    /// the computer that holds it hosts the chat. Owner only; never onto a key someone in the chat has. A team chat's
+    /// owner key is the one the team enrolled, so the team names `key` first (`TeamOp::MoveHost`).
     MoveHost {
         key: KeyId,
+        /// Where the computer that holds `key` said it can be reached when the chat moved: members that never met it
+        /// dial it there ([`Roster::host_addr`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        addr: Option<PeerAddr>,
     },
     Rename {
         title: String,
@@ -455,6 +498,8 @@ impl Roster {
                 role: Role::Owner,
                 joined_at: now,
                 access: Access::default(),
+                earlier: vec![],
+                key_from: 0,
             }],
             agents: vec![],
             epoch: 0,
@@ -462,6 +507,7 @@ impl Roster {
             removed: vec![],
             team: None,
             defaults: Access::default(),
+            host_addr: None,
             invites: vec![],
         }
     }
@@ -670,6 +716,51 @@ impl Roster {
         p.id == member_id || self.may_run_here(member_id, &p.id)
     }
 
+    /// The person `key` spoke for in log entry `host_seq`: one it was the key of for a range of entries before a move,
+    /// else the one it is the key of now, from the move that gave it to them.
+    pub fn person_at(&self, key: &KeyId, host_seq: u64) -> Option<&Person> {
+        (self.people.iter())
+            .find(|p| p.key != *key && p.spoke_with(key, host_seq))
+            .or_else(|| (self.person_by_key(key)).filter(|p| host_seq >= p.key_from))
+    }
+
+    /// [`Roster::speaks_for`] in log entry `host_seq` ([`Roster::person_at`]).
+    pub fn spoke_for(&self, key: &KeyId, member_id: &str, host_seq: u64) -> bool {
+        let Some(p) = self.person_at(key, host_seq) else {
+            return false;
+        };
+        p.id == member_id || self.may_run_here(member_id, &p.id)
+    }
+
+    /// [`Roster::apply`] as log entry `host_seq`: a move keeps the range of entries the key it lets go held, so a key
+    /// the chat came back to never speaks for the entries another of the person's computers held. The 8 newest ranges
+    /// are kept: an entry older than those reads as a stranger's, never as the person's.
+    pub fn apply_at(
+        &mut self,
+        actor: &KeyId,
+        op: &MemberOp,
+        now: i64,
+        host_seq: u64,
+    ) -> Result<Vec<Change>, Denied> {
+        let changes = self.apply(actor, op, now)?;
+        for c in &changes {
+            if let Change::HostMoved { id, .. } = c {
+                let p = self.person_mut(id);
+                p.earlier.push(EarlierKey {
+                    key: *actor,
+                    from: p.key_from,
+                    until: host_seq,
+                });
+                p.earlier.sort_by_key(|e| (e.from, e.until));
+                if p.earlier.len() > EARLIER_KEPT {
+                    p.earlier.remove(0);
+                }
+                p.key_from = host_seq;
+            }
+        }
+        Ok(changes)
+    }
+
     pub fn open_invites(&self) -> usize {
         self.invites.iter().filter(|i| !i.used).count()
     }
@@ -874,9 +965,9 @@ impl Roster {
                     to: to.clone(),
                 }]
             }
-            MemberOp::MoveHost { key } => {
+            MemberOp::MoveHost { key, addr } => {
                 permitted(me.role, Action::Transfer)?;
-                if *key == me.key || self.team.is_some() {
+                if *key == me.key {
                     return Err(Denied::BadRequest);
                 }
                 if self.person_by_key(key).is_some() {
@@ -891,6 +982,7 @@ impl Roster {
                 self.removed.retain(|k| k != key);
                 self.removed.push(me.key);
                 self.person_mut(&me.id).key = *key;
+                self.host_addr = addr.clone().filter(PeerAddr::valid);
                 vec![Change::HostMoved {
                     id: me.id,
                     key: *key,
@@ -961,6 +1053,8 @@ impl Roster {
             role: Role::Member,
             joined_at: now,
             access,
+            earlier: vec![],
+            key_from: 0,
         });
     }
 
@@ -1210,6 +1304,68 @@ mod tests {
         let back: Roster = crate::json_from_str(&j).unwrap();
         assert_eq!(back.open_invites(), 0);
         assert_eq!(r.open_invites(), 1);
+    }
+
+    /// A key the owner's chat moved away from speaks for them in the entries it held only: after moves to b at 5, back
+    /// to a at 9 and to b at 12, a speaks for entries 4 and 10 but not 8, which b held, and b not for 3.
+    #[test]
+    fn a_moved_key_speaks_for_its_owner_only_before_the_move() {
+        let (a, b) = (made_up(1), made_up(2));
+        let mut r = Roster::new("c1", "Editor", "alex", "Alex", a, 1);
+        let to = |key| MemberOp::MoveHost { key, addr: None };
+        r.apply_at(&a, &to(b), 2, 5).unwrap();
+        assert!(r.spoke_for(&a, "alex", 4) && !r.spoke_for(&a, "alex", 5));
+        assert!(r.spoke_for(&b, "alex", 6));
+        assert!(r.person_at(&a, 6).is_none() && !r.speaks_for(&a, "alex"));
+        r.apply_at(&b, &to(a), 3, 9).unwrap();
+        r.apply_at(&a, &to(b), 4, 12).unwrap();
+        let owner = r.owner().unwrap();
+        assert_eq!(owner.key, b);
+        assert_eq!(
+            owner.earlier,
+            [
+                EarlierKey {
+                    key: a,
+                    from: 0,
+                    until: 5
+                },
+                EarlierKey {
+                    key: b,
+                    from: 5,
+                    until: 9
+                },
+                EarlierKey {
+                    key: a,
+                    from: 9,
+                    until: 12
+                }
+            ]
+        );
+        assert!(r.spoke_for(&a, "alex", 4));
+        assert!(!r.spoke_for(&a, "alex", 8));
+        assert!(r.spoke_for(&a, "alex", 10));
+        assert!(!r.spoke_for(&b, "alex", 3));
+        assert!(!r.spoke_for(&a, "alex", 12));
+        let back: Roster = crate::json_from_str(&crate::json_to_string(&r).unwrap()).unwrap();
+        assert_eq!(back, r);
+    }
+
+    /// A roster saved before ranges (no `from`, no `key_from`) reads as it did: each key from entry 0.
+    #[test]
+    fn a_roster_saved_before_ranges_reads_as_before() {
+        let (a, b) = (made_up(1), made_up(2));
+        let mut r = Roster::new("c1", "Editor", "alex", "Alex", a, 1);
+        r.apply_at(&a, &MemberOp::MoveHost { key: b, addr: None }, 2, 5)
+            .unwrap();
+        let j = crate::json_to_string(&r).unwrap();
+        assert!(
+            j.contains(r#""key_from":5"#) && !j.contains(r#""from":"#),
+            "{j}"
+        );
+        let old: Roster = crate::json_from_str(&j.replace(r#","key_from":5"#, "")).unwrap();
+        let owner = old.owner().unwrap();
+        assert!(owner.spoke_with(&a, 4) && !owner.spoke_with(&a, 5));
+        assert!(owner.spoke_with(&b, 3) && !r.owner().unwrap().spoke_with(&b, 3));
     }
 
     fn made_up(n: u16) -> KeyId {

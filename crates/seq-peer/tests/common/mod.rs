@@ -215,7 +215,13 @@ impl World {
     pub fn move_host(&mut self, seed: u8) {
         let id = Identity::from_seed(&[seed; 32]);
         self.host
-            .local_op(MemberOp::MoveHost { key: id.key() }, self.now)
+            .local_op(
+                MemberOp::MoveHost {
+                    key: id.key(),
+                    addr: None,
+                },
+                self.now,
+            )
             .unwrap();
         let saved = serde_json::to_value(self.host.saved()).unwrap();
         let log = serde_json::to_value(self.host.log_after(0)).unwrap();

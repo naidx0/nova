@@ -156,10 +156,22 @@ impl Clis {
     /// Whether [`tick`](Self::tick) checks at `now`: no check yet, or the last one is
     /// [`CHECK_EVERY_MS`] old (a deferred pass leaves it unset, so it comes round again).
     pub fn due(&self, now: i64) -> Result<bool> {
-        let last = self
+        Ok(self.next_due_ms(now)? == 0)
+    }
+
+    /// Milliseconds until [`tick`](Self::tick) is due (`0` when due now).
+    pub fn next_due_ms(&self, now: i64) -> Result<i64> {
+        let Some(last) = self
             .setting("job:last_check")?
-            .and_then(|v| v.parse::<i64>().ok());
-        Ok(!last.is_some_and(|last| (0..CHECK_EVERY_MS).contains(&(now - last))))
+            .and_then(|v| v.parse::<i64>().ok())
+        else {
+            return Ok(0);
+        };
+        let elapsed = now - last;
+        if !(0..CHECK_EVERY_MS).contains(&elapsed) {
+            return Ok(0);
+        }
+        Ok(CHECK_EVERY_MS - elapsed)
     }
 
     /// One pass of the background job. Runs when it never ran or the last pass was 6 h ago; a pass

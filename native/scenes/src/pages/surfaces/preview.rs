@@ -122,11 +122,12 @@ fn sample_pen() -> Vec<Vec<(f32, f32)>> {
 }
 
 /// Where a Page in this pane finds its files: the thread's folder.
-fn doc_ctx(st: &Entity<PaneState>, cx: &App) -> super::doc::Ctx {
+fn doc_ctx(st: &Entity<PaneState>, window: &mut Window, cx: &mut App) -> super::doc::Ctx {
     super::doc::Ctx {
         folder: st.read(cx).real.as_ref().and_then(|r| r.folder.clone()),
         st: Some(st.clone()),
         chat: None,
+        drawer: Some(nova_kit::frame_cache::Drawer::new(window, cx)),
     }
 }
 
@@ -172,21 +173,23 @@ pub fn web(st: &Entity<PaneState>, window: &mut Window, cx: &mut App) -> AnyElem
             st.update(cx, |s, _| s.pen = Some(sample_pen()));
         }
         let title = page["title"].as_str().unwrap_or_default().to_string();
+        let doc = super::doc::view(
+            "sample",
+            &page,
+            &super::doc::Ctx {
+                folder: Some(sample_folder()),
+                st: Some(st.clone()),
+                chat: None,
+                drawer: Some(nova_kit::frame_cache::Drawer::new(window, cx)),
+            },
+            cx,
+        );
         return div()
             .size_full()
             .flex()
             .flex_col()
             .child(sub_toolbar("layout", title, Some(pen_tools(st, cx)), cx))
-            .child(div().flex_1().min_h(px(0.)).child(super::doc::view(
-                "sample",
-                &page,
-                &super::doc::Ctx {
-                    folder: Some(sample_folder()),
-                    st: Some(st.clone()),
-                    chat: None,
-                },
-                cx,
-            )))
+            .child(div().flex_1().min_h(px(0.)).child(doc))
             .into_any_element();
     }
     let mobile = st.read(cx).preview == PreviewOf::Mobile;
@@ -298,7 +301,10 @@ fn real(st: &Entity<PaneState>, window: &mut Window, cx: &mut App) -> AnyElement
     let stage: AnyElement = match (failure_line(&page), &page) {
         (Some(line), _) => failed(line, None, cx),
         // A Page is drawn natively, with no web view.
-        (None, Page::Doc(title, v)) => super::doc::view(title, v, &doc_ctx(st, cx), cx),
+        (None, Page::Doc(title, v)) => {
+            let ctx = doc_ctx(st, window, cx);
+            super::doc::view(title, v, &ctx, cx)
+        }
         // The web view is a native child that takes every press over it: it stands clear of the divider's grab strip
         // (the page was hard to move). `preview-web` is its place, the same whether the
         // view opened or said why it could not (a test window hosts none).
@@ -717,7 +723,10 @@ fn live(st: &Entity<PaneState>, page: Page, window: &mut Window, cx: &mut App) -
         Page::Failed(_, why) => {
             return failed(format!("Could not open the preview: {why}"), None, cx)
         }
-        Page::Doc(title, v) => return super::doc::view(&title, &v, &doc_ctx(st, cx), cx),
+        Page::Doc(title, v) => {
+            let ctx = doc_ctx(st, window, cx);
+            return super::doc::view(&title, &v, &ctx, cx);
+        }
     };
     match super::web::slot(st, "preview", cx) {
         Some(slot) if slot.borrow().source == source => {

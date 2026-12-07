@@ -31,7 +31,7 @@ use crate::stream::{
     Accepted, Flow, Out, PeerOutcome, StreamConfig, StreamCursor, StreamReceiver, Streamer,
 };
 use crate::team::{chat_permitted, Team, TeamRole};
-use crate::transport::{LinkEvent, Received, Route, Transport, TransportError};
+use crate::transport::{LinkEvent, PeerAddr, Received, Route, Transport, TransportError};
 use crate::wire::{
     has_unicode_tag_chars, places_shape_ok, valid_emoji, ApprovalNotice, ApprovalRecord,
     CallAttribution, DocCursor, DocUpdate, Frame, HoldWhy, MessageKind, Opened, Payload,
@@ -388,6 +388,25 @@ pub struct HostSaved {
     /// The chat's task board as of `head`. A save from before it has none.
     #[serde(default)]
     pub board: Board,
+    /// A move not told to members yet ([`HostSession::move_host`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moving: Option<HeldMove>,
+    /// The members' files whose bytes this chat had checked: after a restart, bytes still held under one of these
+    /// hashes serve again without a pull. A save from before it has none (every file is pulled again).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checked: Vec<String>,
+}
+
+/// A move of the chat to the owner's other computer that no member has been told of: its log entry waits here, out
+/// of the log, until the new host has the chat ([`HostSession::release_move`]) or the move is taken back
+/// ([`HostSession::undo_move`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HeldMove {
+    /// The move's log entry at `head + 1`, as [`SavedEntry::entry`].
+    pub entry: String,
+    /// The roster and the host's own sequence number from before the move, to take it back.
+    pub roster: Roster,
+    pub own_seq: u64,
 }
 
 /// One kept log entry as the app stores it: the host-signed `log` frame, and for a side thread who may read it and
@@ -547,6 +566,9 @@ struct Upload {
     asked_at: i64,
     started_at: i64,
     unanswered: u8,
+    /// A file this host had checked before (restored after a restart or a move): it gives way to new files, and when
+    /// it gives up the member keeps its copy.
+    again: bool,
     _reservation: blob::BlobReservation,
 }
 
@@ -590,8 +612,14 @@ pub struct HostSession {
     blobs: BlobStore,
     disk_blobs: Option<Arc<dyn blob::BlobPersistence>>,
     in_flight_budget: blob::InFlightBlobBudget,
-    artifacts: HashMap<String, (BlobMeta, u64, bool)>,
+    /// Each file announced in the chat: its meta, its log entry, whether this host checked its bytes, and the key
+    /// that signed the announcement (the only one asked for the bytes again).
+    artifacts: HashMap<String, (BlobMeta, u64, bool, KeyId)>,
     uploads: HashMap<String, Upload>,
+    /// Files a pull from this key failed for: not asked of it again until it says Hello again.
+    pull_failed: BTreeSet<(KeyId, String)>,
+    /// Members' files this chat had checked when it was saved ([`HostSaved::checked`]), until the first pull again.
+    checked: BTreeSet<String>,
     quota: Quota,
     /// Permission mode, model and effort per agent of this machine, as the owner set them.
     settings: BTreeMap<String, RunSettings>,
@@ -603,6 +631,8 @@ pub struct HostSession {
     approvals: ApprovalBook,
     /// [`HostSaved::left_at`].
     left_at: BTreeMap<KeyId, i64>,
+    /// [`HostSaved::moving`].
+    moving: Option<HeldMove>,
 }
 
 /// What a new hosted chat is.
@@ -651,6 +681,12 @@ impl From<ConsentError> for OpenError {
     }
 }
 
+/// The member id a joiner gets: the one it asked for, else one from its name.
+/// "me" is the store's word for a computer's own person: a joiner never gets it.
+fn join_id(person_id: Option<String>, name: &str, key: &KeyId) -> String {
+    crate::peer_person_id(&person_id.unwrap_or_else(|| default_id(name, key)))
+}
+
 fn default_id(name: &str, key: &KeyId) -> String {
     let mut s: String = name
         .trim()
@@ -696,9 +732,9 @@ impl HostSession {
         Ok(())
     }
 
-    fn remember_artifact(&mut self, meta: BlobMeta, host_seq: u64, available: bool) {
+    fn remember_artifact(&mut self, meta: BlobMeta, host_seq: u64, available: bool, by: KeyId) {
         self.artifacts
-            .insert(meta.hash.clone(), (meta, host_seq, available));
+            .insert(meta.hash.clone(), (meta, host_seq, available, by));
         while self.artifacts.len() > MAX_AUTHORIZED_ARTIFACTS {
             let oldest = self
                 .artifacts
@@ -707,6 +743,7 @@ impl HostSession {
                 .map(|(hash, _)| hash.clone());
             if let Some(oldest) = oldest {
                 self.artifacts.remove(&oldest);
+                self.pull_failed.retain(|(_, hash)| *hash != oldest);
             } else {
                 break;
             }
@@ -714,7 +751,7 @@ impl HostSession {
     }
 
     fn may_serve_artifact(&self, key: &KeyId, hash: &str) -> bool {
-        let Some((_, seq, available)) = self.artifacts.get(hash) else {
+        let Some((_, seq, available, _)) = self.artifacts.get(hash) else {
             return false;
         };
         if !available || !self.has_blob_bytes(hash) {
@@ -739,7 +776,7 @@ impl HostSession {
             || (self
                 .artifacts
                 .get(hash)
-                .is_some_and(|(_, _, available)| *available)
+                .is_some_and(|(_, _, available, _)| *available)
                 && self.has_blob_bytes(hash))
     }
 
@@ -752,7 +789,7 @@ impl HostSession {
     }
 
     fn mark_artifact_available(&mut self, hash: &str) {
-        if let Some((_, _, available)) = self.artifacts.get_mut(hash) {
+        if let Some((_, _, available, _)) = self.artifacts.get_mut(hash) {
             *available = true;
         }
     }
@@ -870,12 +907,15 @@ impl HostSession {
             in_flight_budget: blob::InFlightBlobBudget::default(),
             artifacts: HashMap::new(),
             uploads: HashMap::new(),
+            pull_failed: BTreeSet::new(),
+            checked: BTreeSet::new(),
             quota: Quota::default(),
             settings: BTreeMap::new(),
             team: spec.team,
             teams: BTreeMap::new(),
             approvals: ApprovalBook::default(),
             left_at: BTreeMap::new(),
+            moving: None,
         })
     }
 
@@ -1000,7 +1040,8 @@ impl HostSession {
         let as_signed = &resolved == op;
         let before = self.roster.clone();
         let host = self.key();
-        let (changes, entry) = match self.roster.apply(&key, &resolved, now) {
+        // Logged as the next entry, or not at all (the roster goes back below).
+        let (changes, entry) = match self.roster.apply_at(&key, &resolved, now, self.head + 1) {
             Ok(changes) if matches!(resolved, MemberOp::Invite { .. }) => {
                 // Invites stay on the host: not logged, nothing for members to replay.
                 self.events.push(HostEvent::Roster {
@@ -1474,13 +1515,17 @@ impl HostSession {
             .map(|(h, _)| h.clone())
             .collect();
         for hash in expired {
-            if let Some(u) = self.uploads.remove(&hash) {
-                self.send_frame(u.from, Frame::BlobCancel { hash: hash.clone() }, now);
+            let ended = self.uploads.remove(&hash).map(|u| (u.from, u.again));
+            if let Some((from, false)) = ended {
+                self.send_frame(from, Frame::BlobCancel { hash: hash.clone() }, now);
             }
             self.events.push(HostEvent::BlobFailed {
-                hash,
+                hash: hash.clone(),
                 detail: "The incoming file transfer exceeded 30 minutes and expired. Ask the sender to try again.".into(),
             });
+            if let Some((from, _)) = ended {
+                self.pull_ended(from, &hash, true, now);
+            }
         }
         let stale: Vec<String> = self
             .uploads
@@ -1496,13 +1541,18 @@ impl HostSession {
                 false
             };
             if exhausted {
-                if let Some(u) = self.uploads.remove(&h) {
-                    self.send_frame(u.from, Frame::BlobCancel { hash: h.clone() }, now);
+                // A pull of a file this host had before tells the member nothing: its copy may be the only one.
+                let ended = self.uploads.remove(&h).map(|u| (u.from, u.again));
+                if let Some((from, false)) = ended {
+                    self.send_frame(from, Frame::BlobCancel { hash: h.clone() }, now);
                 }
                 self.events.push(HostEvent::BlobFailed {
-                    hash: h,
+                    hash: h.clone(),
                     detail: "The uploader did not return this file after five requests. Ask them to retry the transfer.".into(),
                 });
+                if let Some((from, _)) = ended {
+                    self.pull_ended(from, &h, true, now);
+                }
             } else {
                 self.ask(&h, now);
             }
@@ -1517,12 +1567,14 @@ impl HostSession {
                     p.online = false;
                 }
                 self.direct.clear();
+                self.pull_failed.clear();
             }
             LinkEvent::PeerDown(k) => {
                 if let Some(p) = self.peers.get_mut(&k) {
                     p.online = false;
                 }
                 self.direct.remove(&k);
+                self.pull_failed.retain(|(p, _)| *p != k);
             }
         }
     }
@@ -1581,6 +1633,7 @@ impl HostSession {
             board: lacks.then(|| self.board.clone()),
         };
         self.send_frame(to, f, now);
+        self.pull_failed.retain(|(k, _)| *k != to);
         self.reverify_from(to, now);
         if base > upto {
             self.docs_wanted(to);
@@ -1596,25 +1649,41 @@ impl HostSession {
     }
 
     /// Files this member announced whose bytes this host has not verified in this session (restored from the log
-    /// after a restart): pull them from the member again and check them chunk by chunk and whole before serving them.
+    /// after a restart or a move here): pull them from the member again and check them chunk by chunk and whole before
+    /// serving them. Only from a key that signed the announcement for this person, and not one a pull from it already
+    /// failed for since its Hello.
     fn reverify_from(&mut self, to: KeyId, now: i64) {
-        let Some(person) = self.roster.person_by_key(&to).map(|p| p.id.clone()) else {
+        // Files this chat checked before it was saved: bytes still held under their hash are that proof again. Only
+        // those: a member who knows a hash cached here for another chat is not given that chat's file.
+        for hash in std::mem::take(&mut self.checked) {
+            if self.has_blob_bytes(&hash) {
+                self.mark_artifact_available(&hash);
+            }
+        }
+        let Some(person) = self.roster.person_by_key(&to) else {
             return;
         };
-        let mut pending: Vec<(u64, BlobMeta)> = self
+        let mut pending: Vec<(u64, String)> = self
             .artifacts
             .iter()
-            .filter(|(hash, (meta, _, available))| {
-                !*available && meta.from == person && !self.uploads.contains_key(*hash)
+            .filter(|(hash, (meta, seq, available, by))| {
+                !*available
+                    && meta.from == person.id
+                    && person.spoke_with(by, *seq)
+                    && !self.uploads.contains_key(*hash)
+                    && !self.pull_failed.contains(&(to, hash.to_string()))
             })
-            .map(|(_, (meta, seq, _))| (*seq, meta.clone()))
+            .map(|(hash, (_, seq, _, _))| (*seq, hash.clone()))
             .collect();
-        pending.sort_by_key(|(seq, _)| *seq);
-        for (_, meta) in pending {
+        pending.sort_unstable();
+        for (_, hash) in pending {
             if self.uploads.values().filter(|u| u.from == to).count() >= MAX_UPLOADS_PER_MEMBER {
                 break;
             }
-            let Ok(reservation) = self.in_flight_budget.reserve(meta.size) else {
+            let Some(meta) = self.artifacts.get(&hash).map(|a| a.0.clone()) else {
+                continue;
+            };
+            let Ok(reservation) = self.in_flight_budget.reserve_background(meta.size) else {
                 break;
             };
             let Ok(a) = Assembler::new(meta.clone()) else {
@@ -1629,6 +1698,7 @@ impl HostSession {
                     asked_at: now,
                     started_at: now,
                     unanswered: 0,
+                    again: true,
                     _reservation: reservation,
                 },
             );
@@ -1637,13 +1707,44 @@ impl HostSession {
     }
 
     /// The sender withdrew a file this host was pulling from it: stop and free what was held for it.
-    fn on_blob_cancel(&mut self, key: KeyId, hash: &str) {
+    fn on_blob_cancel(&mut self, key: KeyId, hash: &str, now: i64) {
         if self.uploads.get(hash).is_some_and(|u| u.from == key) {
             self.uploads.remove(hash);
             self.events.push(HostEvent::BlobFailed {
                 hash: hash.into(),
                 detail: "The sender cancelled the file transfer.".into(),
             });
+            self.pull_ended(key, hash, true, now);
+        }
+    }
+
+    /// `key` announces a new file with all its places taken: its newest pull of a file this host had before gives its
+    /// place up (the member keeps the file) and waits its turn.
+    fn make_room(&mut self, key: KeyId) {
+        if self.uploads.values().filter(|u| u.from == key).count() < MAX_UPLOADS_PER_MEMBER {
+            return;
+        }
+        let newest = (self.uploads.iter())
+            .filter(|(_, u)| u.from == key && u.again)
+            .max_by_key(|(hash, u)| (u.started_at, (*hash).clone()))
+            .map(|(hash, _)| hash.clone());
+        if let Some(hash) = newest {
+            self.uploads.remove(&hash);
+        }
+    }
+
+    /// A pull from `from` ended. One that failed is not asked of it again until its next Hello, and the pulls the
+    /// per-member and in-flight limits held back go on, so every file a member shared comes back, a few at a time.
+    fn pull_ended(&mut self, from: KeyId, hash: &str, failed: bool, now: i64) {
+        if failed && self.artifacts.get(hash).is_some_and(|a| !a.2) {
+            self.pull_failed.insert((from, hash.to_string()));
+        }
+        let online: Vec<KeyId> = (self.peers.iter())
+            .filter(|(_, p)| p.online)
+            .map(|(k, _)| *k)
+            .collect();
+        for key in online {
+            self.reverify_from(key, now);
         }
     }
 
@@ -1834,13 +1935,14 @@ impl HostSession {
                         frame,
                     };
                     let Ok(e) = SignedEnvelope::seal(&self.id, &p) else {
-                        flow.sent(&out, now);
+                        flow.refused(&out, &run.s, now);
                         continue;
                     };
                     match t.send(&Route::Peer(*k), e.to_bytes()) {
                         Ok(()) => flow.sent(&out, now),
                         Err(TransportError::Full | TransportError::Offline) => break,
-                        Err(_) => flow.sent(&out, now),
+                        Err(TransportError::TooLarge) => flow.refused(&out, &run.s, now),
+                        Err(TransportError::Closed) => flow.sent(&out, now),
                     }
                 }
             }
@@ -1878,6 +1980,9 @@ impl HostSession {
     /// members' cards can show it working. Refused like an event is (roster, run cap): the refused side cannot be
     /// told through the path that refused.
     pub fn agent_started(&mut self, run: &str, agent: &str) -> Result<(), Refusal> {
+        if self.state != HostState::Active {
+            return Err(Refusal::ChatDeleted);
+        }
         if !self.roster.may_run_here(agent, &self.person) {
             if let Some(r) = self.runs.get_mut(run) {
                 r.s.mark_broke();
@@ -2021,7 +2126,7 @@ impl HostSession {
             .seal(Frame::ArtifactMeta { meta }, true, now)
             .ok_or(BlobError::BadMeta("too large"))?;
         let seq = self.append(e, now).ok_or(BlobError::BadMeta("too large"))?;
-        self.remember_artifact(stored_meta, seq, true);
+        self.remember_artifact(stored_meta, seq, true, self.id.key());
         Ok(seq)
     }
 
@@ -2031,7 +2136,60 @@ impl HostSession {
     }
 
     pub fn artifact_meta(&self, hash: &str) -> Option<&BlobMeta> {
-        self.artifacts.get(hash).map(|(meta, _, _)| meta)
+        self.artifacts.get(hash).map(|(meta, _, _, _)| meta)
+    }
+
+    /// The files the owner shared in this chat whose bytes this computer keeps, oldest first (what a move ships).
+    pub fn own_files(&self) -> Vec<BlobMeta> {
+        let mut own: Vec<&(BlobMeta, u64, bool, KeyId)> = (self.artifacts.values())
+            .filter(|(m, _, available, _)| {
+                *available && m.from == self.person && self.has_blob_bytes(&m.hash)
+            })
+            .collect();
+        own.sort_by_key(|(_, seq, _, _)| *seq);
+        own.into_iter().map(|(m, _, _, _)| m.clone()).collect()
+    }
+
+    /// The bytes of one of [`HostSession::own_files`].
+    pub fn file_bytes(&self, hash: &str) -> Option<Vec<u8>> {
+        let (m, _, available, _) = self.artifacts.get(hash)?;
+        if !*available || m.from != self.person {
+            return None;
+        }
+        if let Some((_, bytes)) = self.blobs.get(hash) {
+            return Some(bytes.to_vec());
+        }
+        let mut bytes = vec![];
+        let _ = self
+            .disk_blobs
+            .as_ref()?
+            .copy_to_writer(hash, &mut bytes)
+            .ok()??;
+        Some(bytes)
+    }
+
+    /// The files this chat serves whose bytes are not on this computer (in a chat moved here, the old one has them).
+    pub fn files_missing(&self) -> Vec<String> {
+        let mut missing: Vec<String> = (self.artifacts.iter())
+            .filter(|(hash, (_, _, available, _))| *available && !self.has_blob_bytes(hash))
+            .map(|(hash, _)| hash.clone())
+            .collect();
+        missing.sort();
+        missing
+    }
+
+    /// Keep the bytes of one of [`HostSession::files_missing`], as the computer the chat moved from sent them; bytes of
+    /// any other file are refused.
+    pub fn take_file(&mut self, bytes: &[u8]) -> Result<(), BlobError> {
+        let Some((meta, _, true, _)) = self.artifacts.get(&blob::file_hash(bytes)).cloned() else {
+            return Err(BlobError::WrongBlob);
+        };
+        match &self.disk_blobs {
+            Some(store) => store
+                .put_reader(meta, &mut std::io::Cursor::new(bytes))
+                .map_err(BlobError::Persistence),
+            None => self.blobs.put(meta, bytes.to_vec()),
+        }
     }
 
     /// Ask the uploader for the next chunks of `hash`.
@@ -2092,20 +2250,22 @@ impl HostSession {
                     } else {
                         u.a.finish().and_then(|b| self.blobs.put(meta.clone(), b))
                     };
+                    let failed = persisted.is_err();
                     match persisted {
                         Ok(()) => {
                             self.mark_artifact_available(&meta.hash);
                             self.events.push(HostEvent::BlobReady {
-                                hash: meta.hash,
+                                hash: meta.hash.clone(),
                                 name: meta.name,
                                 from: meta.from,
                             })
                         }
                         Err(e) => self.events.push(HostEvent::BlobFailed {
-                            hash: meta.hash,
+                            hash: meta.hash.clone(),
                             detail: e.detail(),
                         }),
                     }
+                    self.pull_ended(key, &meta.hash, failed, now);
                 } else if u.asked.is_empty() {
                     let h = chunk.hash.clone();
                     self.ask(&h, now);
@@ -2115,9 +2275,10 @@ impl HostSession {
                 // A signed chunk that does not match its own announcement: stop taking this upload.
                 self.uploads.remove(&chunk.hash);
                 self.events.push(HostEvent::BlobFailed {
-                    hash: chunk.hash,
+                    hash: chunk.hash.clone(),
                     detail: e.detail(),
                 });
+                self.pull_ended(key, &chunk.hash, true, now);
             }
         }
     }
@@ -2305,7 +2466,9 @@ impl HostSession {
         let sequenced = o.payload.frame.sequenced();
         let kind = o.payload.frame.kind();
         if self.state != HostState::Active {
-            if sequenced {
+            // A move not told yet answers nothing: the frame waits in the member's outbox for whichever host runs the
+            // chat next, and the member is not sent asking again and again meanwhile.
+            if sequenced && self.moving.is_none() {
                 let refusal = match &self.state {
                     HostState::Retired { host } => Refusal::HostMoved { host: *host },
                     _ => Refusal::ChatDeleted,
@@ -2458,7 +2621,7 @@ impl HostSession {
             }
         }
         if let Some(code) = invite {
-            let mut id = person_id.unwrap_or_else(|| default_id(name, &key));
+            let mut id = join_id(person_id, name, &key);
             if self.roster.is_member_id(&id) {
                 id = format!("{id}-{}", key.short());
             }
@@ -2527,7 +2690,7 @@ impl HostSession {
         match self.policy.for_unknown() {
             Inbound::Refuse => self.send_receipt(key, refuse(Refusal::NotAMember), now),
             _ => {
-                let id = person_id.unwrap_or_else(|| default_id(name, &key));
+                let id = join_id(person_id, name, &key);
                 self.hold_join(key, name, id, false, now);
             }
         }
@@ -2784,6 +2947,9 @@ impl HostSession {
                 // chat-local announcement already authorized by its log can reuse cached bytes.
                 let already_verified = self.verified_chat_blob(&meta.hash);
                 let have = self.has_chat_blob(&meta.hash);
+                if !have {
+                    self.make_room(key);
+                }
                 if !have
                     && self.uploads.values().filter(|u| u.from == key).count()
                         >= MAX_UPLOADS_PER_MEMBER
@@ -2814,7 +2980,7 @@ impl HostSession {
                     return refuse(Refusal::TooLarge);
                 };
                 self.events.push(HostEvent::Artifact { meta: meta.clone() });
-                self.remember_artifact(meta.clone(), h, already_verified);
+                self.remember_artifact(meta.clone(), h, already_verified, key);
                 if let Some((a, reservation)) = pending {
                     self.uploads.insert(
                         meta.hash.clone(),
@@ -2825,6 +2991,7 @@ impl HostSession {
                             asked_at: now,
                             started_at: now,
                             unanswered: 0,
+                            again: false,
                             _reservation: reservation,
                         },
                     );
@@ -3058,7 +3225,7 @@ impl HostSession {
                         .push(dropped("a read reply that does not check out"));
                 }
             }
-            Frame::BlobCancel { hash } => self.on_blob_cancel(key, hash),
+            Frame::BlobCancel { hash } => self.on_blob_cancel(key, hash, now),
             Frame::HistoryWant { before } => self.serve_history(key, *before, now),
             Frame::HoldRefused { host_seq } => self.on_hold_refused(key, &person, *host_seq, now),
             other => {
@@ -3480,6 +3647,9 @@ impl HostSession {
         sink: &mut dyn PromptSink,
         now: i64,
     ) -> Result<(), String> {
+        if self.state != HostState::Active {
+            return Err("that chat does not run here any more".into());
+        }
         let i = self
             .held
             .iter()
@@ -3626,6 +3796,96 @@ impl HostSession {
         let key = self.key();
         self.member_op(key, &op, None, now)
             .map(|(_, changes)| changes)
+    }
+
+    /// Move the chat to the owner's other computer `key` as [`MemberOp::MoveHost`] does, telling no member yet: the
+    /// chat is retired here at once (it sequences nothing more) and its move entry waits out of the log until
+    /// [`HostSession::release_move`], once the new host has taken up [`HostSession::move_save`]. Until then
+    /// [`HostSession::undo_move`] takes it back: no member followed, so a copy the new host took reaches nobody.
+    pub fn move_host(
+        &mut self,
+        key: KeyId,
+        addr: Option<PeerAddr>,
+        now: i64,
+    ) -> Result<Vec<Change>, Denied> {
+        if self.state != HostState::Active {
+            return Err(Denied::ChatDeleted);
+        }
+        let (before, own_seq, me) = (self.roster.clone(), self.own_seq, self.key());
+        let op = MemberOp::MoveHost { key, addr };
+        let host_seq = self.head + 1;
+        // As the entry at `host_seq`: the old key stays the owner's in the log before it.
+        let changes = self.roster.apply_at(&me, &op, now, host_seq)?;
+        let entry = self.seal(Frame::MemberOp { op }, true, now).and_then(|e| {
+            let entry = Box::new(e);
+            self.seal(Frame::Log { host_seq, entry }, false, now)
+        });
+        let Some(entry) = entry else {
+            (self.roster, self.own_seq) = (before, own_seq);
+            return Err(Denied::BadRequest);
+        };
+        self.moving = Some(HeldMove {
+            entry: String::from_utf8_lossy(&entry.to_bytes()).into_owned(),
+            roster: before.clone(),
+            own_seq,
+        });
+        self.after_changes(&before, &changes);
+        Ok(changes)
+    }
+
+    /// A move [`HostSession::move_host`] holds.
+    pub fn move_held(&self) -> bool {
+        self.moving.is_some()
+    }
+
+    /// What the new host takes up ([`HostSession::take_over`]): the save and the kept log, the move entry last.
+    pub fn move_save(&self) -> (HostSaved, Vec<SavedEntry>) {
+        let (mut saved, mut log) = (self.saved(), self.log_after(0));
+        if let Some(m) = saved.moving.take() {
+            saved.head += 1;
+            saved.rosters.push((saved.head, self.roster.clone()));
+            log.push(SavedEntry {
+                seq: saved.head,
+                entry: m.entry,
+                only: None,
+                skip: None,
+            });
+        }
+        (saved, log)
+    }
+
+    /// Tell the held move: its entry joins the log and goes to every member, who follow the new host.
+    pub fn release_move(&mut self) -> bool {
+        let Some(m) = self.moving.take() else {
+            return false;
+        };
+        self.head += 1;
+        self.log.push_back(Kept {
+            seq: self.head,
+            bytes: m.entry.into_bytes(),
+            only: None,
+        });
+        while self.log.len() > LOG_KEEP {
+            self.log.pop_front();
+        }
+        self.snapshot(self.head);
+        true
+    }
+
+    /// Take the held move back: the chat runs here again as it did before it.
+    pub fn undo_move(&mut self) -> bool {
+        let Some(m) = self.moving.take() else {
+            return false;
+        };
+        (self.roster, self.own_seq) = (m.roster, m.own_seq);
+        self.state = HostState::Active;
+        if let Some(o) = self.roster.owner() {
+            let (id, key) = (o.id.clone(), o.key);
+            self.events.push(HostEvent::Roster {
+                changes: vec![Change::HostMoved { id, key }],
+            });
+        }
+        true
     }
 
     /// The owner's own note for the chat's shared brain: sealed like a member's, ordered into the same log.
@@ -4034,6 +4294,15 @@ impl HostSession {
             settings: self.settings.clone(),
             team: self.team.clone(),
             left_at: self.left_at.clone(),
+            moving: self.moving.clone(),
+            checked: (self.artifacts.iter())
+                .filter(|(_, (meta, _, available, _))| *available && meta.from != self.person)
+                .map(|(hash, _)| hash)
+                .chain(&self.checked)
+                .cloned()
+                .collect::<BTreeSet<String>>()
+                .into_iter()
+                .collect(),
         }
     }
 
@@ -4081,7 +4350,7 @@ impl HostSession {
             .and_then(|inner| inner.verify().ok())
             .is_some_and(|o| {
                 o.key == old
-                    && matches!(o.payload.frame, Frame::MemberOp { op: MemberOp::MoveHost { key } } if key == me)
+                    && matches!(o.payload.frame, Frame::MemberOp { op: MemberOp::MoveHost { key, .. } } if key == me)
             });
         if !moved {
             return Err(RestoreError::Log(
@@ -4104,6 +4373,7 @@ impl HostSession {
             }
         }
         saved.state = SavedState::Active;
+        saved.moving = None;
         HostSession::restore(id, consent, saved, log, now)
     }
 
@@ -4134,6 +4404,25 @@ impl HostSession {
             return Err(RestoreError::NotOurs);
         }
         let chat = saved.roster.chat_id.clone();
+        if let Some(m) = &saved.moving {
+            let to = match &state {
+                HostState::Retired { host } => Some(*host),
+                _ => None,
+            };
+            let held = open_saved(&m.entry, &me, &chat, saved.head + 1)
+                .ok()
+                .flatten()
+                .and_then(|inner| inner.verify().ok())
+                .is_some_and(|o| {
+                    o.key == me
+                        && matches!(o.payload.frame, Frame::MemberOp { op: MemberOp::MoveHost { key, .. } } if Some(key) == to)
+                });
+            if !held {
+                return Err(RestoreError::Log(
+                    "the held move is not this host's move".into(),
+                ));
+            }
+        }
         let mut log = log;
         log.sort_by_key(|e| e.seq);
         let skip = log.len().saturating_sub(LOG_KEEP);
@@ -4180,12 +4469,17 @@ impl HostSession {
                 }
                 if let Frame::ArtifactMeta { meta } = &o.payload.frame {
                     if blob::validate_meta(meta).is_ok() {
+                        // The owner's own file, shared from this computer or, before a move here, from an earlier one.
+                        let owners = o.key == me
+                            || (saved.roster.person(&saved.person))
+                                .is_some_and(|p| p.spoke_with(&o.key, e.seq));
                         artifacts.insert(
                             meta.hash.clone(),
                             (
                                 meta.clone(),
                                 e.seq,
-                                o.key == me && meta.from == saved.person,
+                                owners && meta.from == saved.person,
+                                o.key,
                             ),
                         );
                     }
@@ -4301,6 +4595,7 @@ impl HostSession {
         s.own_seq = own_seq;
         s.log = kept;
         s.artifacts = artifacts;
+        s.checked = saved.checked.into_iter().collect();
         while s.artifacts.len() > MAX_AUTHORIZED_ARTIFACTS {
             let oldest = s
                 .artifacts
@@ -4341,6 +4636,7 @@ impl HostSession {
         s.settings = saved.settings;
         s.team = saved.team;
         s.left_at = left_at;
+        s.moving = saved.moving;
         Ok(s)
     }
 }
@@ -4601,7 +4897,7 @@ mod pump_deadline_tests {
             .seal(Frame::ArtifactMeta { meta: meta.clone() }, true, 2)
             .unwrap();
         let host_seq = host.append(entry, 2).unwrap();
-        host.remember_artifact(meta.clone(), host_seq, false);
+        host.remember_artifact(meta.clone(), host_seq, false, member.key());
         let reservation = host.in_flight_budget.reserve(meta.size).unwrap();
         host.uploads.insert(
             hash.clone(),
@@ -4612,6 +4908,7 @@ mod pump_deadline_tests {
                 asked_at: 2,
                 started_at: 2,
                 unanswered: 0,
+                again: false,
                 _reservation: reservation,
             },
         );
@@ -4727,7 +5024,7 @@ mod pump_deadline_tests {
         let hash = meta.hash.clone();
         let store = Arc::new(Mutex::new(MockBlobStore::new(1024)));
         store.lock().unwrap().put(meta.clone(), bytes).unwrap();
-        host.remember_artifact(meta.clone(), 4, false);
+        host.remember_artifact(meta.clone(), 4, false, key);
         host.set_blob_store(store.clone());
         let peer = PeerState {
             joined_at: 5,
@@ -4743,13 +5040,13 @@ mod pump_deadline_tests {
             !host.may_serve_artifact(&key, &hash),
             "a no-history member joined later"
         );
-        host.remember_artifact(meta.clone(), 7, true);
+        host.remember_artifact(meta.clone(), 7, true, key);
         assert!(
             host.may_serve_artifact(&key, &hash),
             "a new artifact has reached this peer"
         );
         let still_verified = host.verified_chat_blob(&hash);
-        host.remember_artifact(meta, 8, still_verified);
+        host.remember_artifact(meta, 8, still_verified, key);
         assert!(
             host.may_serve_artifact(&key, &hash),
             "a duplicate announcement preserves verified bytes"
@@ -4778,7 +5075,8 @@ mod pump_deadline_tests {
             1,
         )
         .unwrap();
-        host.artifacts.insert(hash.clone(), (meta, 1, true));
+        host.artifacts
+            .insert(hash.clone(), (meta, 1, true, host.id.key()));
         host.set_blob_store(Arc::new(UnavailableBlobStore));
 
         assert!(!host.verified_chat_blob(&hash));
@@ -4806,11 +5104,36 @@ mod pump_deadline_tests {
                 first = meta.hash.clone();
             }
             last = meta.hash.clone();
-            host.remember_artifact(meta, i as u64 + 1, true);
+            host.remember_artifact(meta, i as u64 + 1, true, host.id.key());
         }
         assert_eq!(host.artifacts.len(), MAX_AUTHORIZED_ARTIFACTS);
         assert!(!host.artifacts.contains_key(&first));
         assert!(host.artifacts.contains_key(&last));
+    }
+
+    #[test]
+    fn a_failed_pull_is_forgotten_with_the_file() {
+        let id = Identity::from_seed(&[9; 32]);
+        let consent = Consent::acknowledge(&id, 1);
+        let mut host = HostSession::open(
+            id,
+            &consent,
+            ChatSpec::new("chat", "Chat", "ana", "Ana"),
+            Policy::default(),
+            1,
+        )
+        .unwrap();
+        let member = Identity::from_seed(&[2; 32]).key();
+        let first = blob::metadata("x.txt", "text/plain", b"first", "ana", None).unwrap();
+        host.remember_artifact(first.clone(), 1, false, member);
+        host.pull_failed.insert((member, first.hash.clone()));
+        for i in 0..MAX_AUTHORIZED_ARTIFACTS {
+            let meta =
+                blob::metadata("x.txt", "text/plain", &i.to_le_bytes(), "ana", None).unwrap();
+            host.remember_artifact(meta, i as u64 + 2, true, member);
+        }
+        assert!(!host.artifacts.contains_key(&first.hash));
+        assert!(host.pull_failed.is_empty(), "{:?}", host.pull_failed);
     }
 }
 
@@ -5059,5 +5382,24 @@ mod read_tests {
             before + 2,
             "an invalid want goes nowhere"
         );
+    }
+}
+
+#[cfg(test)]
+mod reserved_id_tests {
+    /// A joiner never gets the id "me", whatever it asks for or its name makes.
+    #[test]
+    fn a_joiner_is_never_me() {
+        let key = crate::id::Identity::from_seed(&[7; 32]).key();
+        for asked in ["me", "Me", " me ", "ME"] {
+            assert!(
+                !super::join_id(Some(asked.into()), "Ada", &key)
+                    .trim()
+                    .eq_ignore_ascii_case("me"),
+                "{asked:?}"
+            );
+        }
+        assert_ne!(super::join_id(None, "Me", &key), "me");
+        assert_eq!(super::join_id(Some("ada".into()), "Ada", &key), "ada");
     }
 }

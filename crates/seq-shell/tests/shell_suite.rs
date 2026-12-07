@@ -18,6 +18,9 @@ mod default_model_runs;
 #[path = "control_run_mate_session.rs"]
 mod control_run_mate_session;
 
+#[path = "cross_device_bench.rs"]
+mod cross_device_bench;
+
 #[path = "gates_plain_folder.rs"]
 mod gates_plain_folder;
 

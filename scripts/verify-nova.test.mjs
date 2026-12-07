@@ -117,6 +117,11 @@ test("a paired run's second computer has its own made-up name", () => {
   assert.ok(!vn.realNames().includes(vn.SECOND_NAME));
 });
 
+test("a trio's third computer has a made-up name of its own", () => {
+  assert.equal(new Set([vn.DEVICE_NAME, vn.SECOND_NAME, vn.THIRD_NAME]).size, 3);
+  assert.ok(!vn.realNames().includes(vn.THIRD_NAME));
+});
+
 test("a paired run counts only loopback as this machine", () => {
   for (const here of ["127.0.0.1:443", "127.8.9.10", "[::1]:52011", "::1", "localhost:80"]) assert.ok(vn.loopback(here), here);
   for (const far of ["10.0.0.5:443", "192.168.1.20:53", "[2001:db8::1]:443", "relay.example.com:443", "127.0.0.1.example.com:443", "*:7842"]) {

@@ -107,6 +107,8 @@ pub fn person_id_for(name: &str) -> String {
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
     let s: String = s.trim_matches('-').chars().take(40).collect();
+    // The owner's own id: unchanged for existing chats. A peer's id is reserved where it is stored
+    // (`seq_peer::peer_person_id`).
     if s.is_empty() {
         "me".into()
     } else {
@@ -378,6 +380,8 @@ pub struct Machine {
     hosted: BTreeMap<String, Hosted>,
     joined: BTreeMap<String, Joined>,
     pub(crate) teams: BTreeMap<String, TeamLog>,
+    /// The chains changed since they were stored: the next store keeps them, in one write with the chats.
+    pub(crate) teams_dirty: bool,
     pub(crate) invitations: Vec<ChatInvitation>,
     /// The owner's override of a person's tier here (`set_tier`, Nov 24): it wins over trusted and guest in every chat.
     pub(crate) tiers: BTreeMap<KeyId, seq_peer::Inbound>,
@@ -403,6 +407,10 @@ pub struct Machine {
     tap: Option<Tap>,
     #[cfg(test)]
     refuse: Option<Refuse>,
+    /// Tests: this machine acts as a team host of an older build, which drops a place move's frame kind
+    /// (`SocialFrame::PlaceMove`) it does not know.
+    #[cfg(test)]
+    pub(crate) drops_place_moves: bool,
     addr: Option<PeerAddr>,
     status_sent: Option<Value>,
     store_error: Option<String>,
@@ -422,6 +430,9 @@ pub struct Machine {
     pub(crate) team_dir: HashMap<KeyId, (String, Vec<seq_peer::social::TeamChatCard>)>,
     /// When a team's chain and chat list last went to each teammate.
     pub(crate) team_sent: HashMap<(KeyId, String), i64>,
+    /// Requests to the hosts of teams other people run to move this person's place to the host it picked, by team
+    /// (`peers/host_move.rs`).
+    pub(crate) place_asks: BTreeMap<String, super::host_move::PlaceAsk>,
     /// Workspace invites sent and received (`peers/ws_invites.rs`), when each owed frame last went, and which of
     /// the friends owed one were online at the last tick.
     pub(crate) ws: super::ws_invites::WsBook,
@@ -551,6 +562,7 @@ impl Machine {
         add(self.ws_next_deadline(now));
         add(self.restarted.iter().map(|c| c.expires_at).min());
         add(self.mail.next_deadline(now));
+        add(self.device_next_deadline(now));
         for h in self.hosted.values() {
             add(h.s.next_deadline(now));
             if h.meta.project.is_some() {
@@ -683,6 +695,7 @@ impl Machine {
             hosted: BTreeMap::new(),
             joined: BTreeMap::new(),
             teams: BTreeMap::new(),
+            teams_dirty: false,
             invitations: vec![],
             tiers: BTreeMap::new(),
             allowed: HashSet::new(),
@@ -700,6 +713,8 @@ impl Machine {
             tap: None,
             #[cfg(test)]
             refuse: None,
+            #[cfg(test)]
+            drops_place_moves: false,
             addr: None,
             status_sent: None,
             store_error: None,
@@ -714,6 +729,7 @@ impl Machine {
             expected_teams: HashMap::new(),
             team_dir: HashMap::new(),
             team_sent: HashMap::new(),
+            place_asks: BTreeMap::new(),
             ws: Default::default(),
             ws_sent: HashMap::new(),
             ws_online: HashSet::new(),
@@ -757,9 +773,25 @@ impl Machine {
         self.kept.clear();
         self.addr = None;
         self.restore_addrs();
+        self.restore_host_addrs();
         self.reopen_channels()?;
         self.sync_links();
         Ok(())
+    }
+
+    /// The network has just started and knows no one: each joined chat's host that a move named an address for goes
+    /// back in (a computer this one may never have met, so no other address of it is kept).
+    fn restore_host_addrs(&self) {
+        for j in self.joined.values() {
+            let (host, roster) = (j.s.host(), j.s.roster());
+            let moved_here = roster.is_some_and(|r| r.owner().is_some_and(|o| o.key == host));
+            if let Some(a) = roster
+                .and_then(|r| r.host_addr.clone())
+                .filter(|_| moved_here)
+            {
+                self.net.add_addr(host, a);
+            }
+        }
     }
 
     /// Whether the network runs (it starts when the person first uses peer chats).
@@ -799,6 +831,8 @@ impl Machine {
                 self.social.add_friend(f);
             }
         }
+        // After the devices: a team whose owner's place moved from here to another of them keeps its people here.
+        self.load_devices(now)?;
         let teams: BTreeMap<String, Vec<seq_peer::team::Signed>> =
             self.db.get("teams")?.unwrap_or_default();
         for (tid, entries) in teams {
@@ -810,7 +844,12 @@ impl Machine {
                 _ => self.note_error(format!("the saved team {tid} does not verify")),
             }
         }
-        self.load_devices(now)?;
+        self.place_asks = self
+            .db
+            .get(super::host_move::ASKS)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
         self.load_ws();
         // A thread map or a sync place that does not read is set aside: runs and the sync go on from empty.
         let _ = super::github_link::kept::<BTreeMap<String, i64>>(self, "threads");
@@ -2248,6 +2287,23 @@ impl Machine {
             .map(|a| a.root_run.as_str())
     }
 
+    /// A turn runs here in `chat` (or waits to start), from a prompt in the chat or the owner's own turn.
+    pub(crate) fn turn_runs(&self, chat: &str) -> bool {
+        let stored = |key: &String| key.split_once('/').is_some_and(|(c, _)| c == chat);
+        let held = self
+            .hosted
+            .get(chat)
+            .is_some_and(|h| h.s.held().iter().any(|p| p.why == HoldWhy::SinkUnavailable))
+            || self.joined.get(chat).is_some_and(|j| {
+                j.s.held()
+                    .iter()
+                    .any(|(id, _)| j.s.held_why(*id) == HoldWhy::SinkUnavailable)
+            });
+        self.active.keys().any(|(c, _)| c == chat)
+            || self.queued.keys().chain(self.begun.keys()).any(stored)
+            || held
+    }
+
     /// Approval `id` of run `run` in `chat` waits now, and the run started from `from`'s prompt.
     pub(crate) fn active_approval(&self, chat: &str, run: &str, from: &KeyId, id: &str) -> bool {
         self.active
@@ -2851,6 +2907,7 @@ impl Machine {
         let mut history: Vec<(u64, String)> = vec![];
         let mut ended = None;
         let mut declined = false;
+        let mut followed = false;
         for ev in evs {
             match ev {
                 MemberEvent::Welcome { epoch } => {
@@ -3084,10 +3141,17 @@ impl Machine {
                         json!({ "chat_id": chat, "hash": hash, "detail": peer_blob_failure_detail(&detail) }),
                     );
                 }
-                MemberEvent::HostFollowed { host } => self.emit(
-                    "peer://host_moved",
-                    json!({ "chat_id": chat, "host": host }),
-                ),
+                MemberEvent::HostFollowed { host, addr } => {
+                    // The new host may be a computer this one never met: the move says where it is.
+                    if let Some(a) = addr.filter(PeerAddr::valid) {
+                        self.net.add_addr(host, a);
+                    }
+                    followed = true;
+                    self.emit(
+                        "peer://host_moved",
+                        json!({ "chat_id": chat, "host": host }),
+                    )
+                }
                 MemberEvent::Ended { why } => {
                     ended = Some(why.clone());
                     self.device_chat_ended(chat);
@@ -3119,7 +3183,8 @@ impl Machine {
             let _ = self.forget_chat(chat);
             return;
         }
-        if let Some(Ended::Removed | Ended::Deleted) = ended {
+        // A chat that ended lets its host go; one that followed its owner keeps the new host instead of the old.
+        if followed || matches!(ended, Some(Ended::Removed | Ended::Deleted)) {
             self.sync_links();
         }
     }
@@ -3162,11 +3227,21 @@ impl Machine {
                 SocialEvent::TeamRequest { from, request } => {
                     self.on_team_request(from, request, now)
                 }
+                SocialEvent::PlaceMove { from, request } => {
+                    #[cfg(test)]
+                    if self.drops_place_moves {
+                        continue;
+                    }
+                    self.on_place_move(from, request, now)
+                }
                 SocialEvent::TeamChats {
                     from,
                     team_id,
                     chats,
                 } => self.on_team_chats(from, team_id, chats),
+                SocialEvent::TeamHeld {
+                    key, team_id, len, ..
+                } => self.on_team_held(key, team_id, len),
                 SocialEvent::Circle => {
                     if let Err(e) = self.save_devices() {
                         self.note_error(e);
@@ -3527,10 +3602,12 @@ impl Machine {
             });
         }
         let asks_dirty = self.device_asks_dirty();
-        if changes.is_empty() && !asks_dirty && !self.queued_dirty {
+        if changes.is_empty() && !asks_dirty && !self.queued_dirty && !self.teams_dirty {
             self.clean();
             return Ok(());
         }
+        let teams: Option<BTreeMap<&String, &[seq_peer::team::Signed]>> = (self.teams_dirty)
+            .then(|| (self.teams.iter()).map(|(k, l)| (k, l.entries())).collect());
         let asks = self.device_asks_snapshot();
         let (queued, begun, queued_dirty) = (&self.queued, &self.begun, self.queued_dirty);
         let placed = &self.placed;
@@ -3548,8 +3625,12 @@ impl Machine {
             if asks_dirty {
                 t.put("device_asks", &asks)?;
             }
+            if let Some(teams) = &teams {
+                t.put("teams", teams)?;
+            }
             Ok(())
         })?;
+        self.teams_dirty = false;
         for c in changes {
             if let Some(h) = self.hosted.get_mut(&c.chat) {
                 h.saved = c.saved;
@@ -4394,5 +4475,75 @@ mod invitations_view_tests {
             json!(host.fingerprint()),
             "the host's, as before"
         );
+    }
+}
+
+#[cfg(test)]
+mod transport_status_tests {
+    use super::*;
+    use crate::peers::net::MemNetwork;
+    use crate::peers::testing::MemVault;
+
+    const T0: i64 = 1_792_600_000_000;
+
+    /// A computer that dials at the transport layer alone — no link, no chat, no device row — still shows in
+    /// `peers://status`: the status carries `net.peers()`, which is the presence the always-on watcher's
+    /// `want()` reads. The pump wakes it on this event, not only on `devices://changed` (PR 292 re-review).
+    #[test]
+    fn a_transport_only_connect_emits_a_status_event() {
+        let net = MemNetwork::new();
+        let shared = net.clone();
+        let f: NetFactory =
+            Box::new(move |id, _| Ok(Box::new(shared.join(id.key())) as Box<dyn Net>));
+        let mut m = Machine::with_db(
+            PeerDb::memory().unwrap(),
+            &MemVault::default(),
+            "Home",
+            f,
+            T0,
+        )
+        .unwrap();
+        m.go_online().unwrap();
+        m.pump(T0).unwrap();
+        let _ = m.take_events();
+
+        let peer = Identity::from_seed(&[7; 32]).key();
+        let their = net.join(peer);
+        their.allow(m.key());
+        m.net.keep(peer);
+        m.pump(T0 + 20).unwrap();
+
+        let evs = m.take_events();
+        let status = evs.iter().find(|(n, _)| n == "peers://status");
+        assert!(
+            status.is_some(),
+            "a transport-only connect still emits the status the pump wakes on: {evs:?}"
+        );
+        assert_eq!(
+            status.unwrap().1["peers"].as_array().map(Vec::len),
+            Some(1),
+            "the dialed peer is the change"
+        );
+        assert!(
+            !evs.iter().any(|(n, _)| n == "devices://changed"),
+            "nothing but the transport moved: {evs:?}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod reserved_id_tests {
+    /// The owner's own person id is computed from their name when none is stored yet: it stays what it always was
+    /// ("me" for a name that makes none), so existing chats keep it. Only a peer's id is reserved
+    /// (`seq_peer::peer_person_id`).
+    #[test]
+    fn the_owners_own_id_never_changes_and_a_peers_is_never_me() {
+        assert_eq!(super::person_id_for(""), "me");
+        assert_eq!(super::person_id_for("Me"), "me");
+        assert_eq!(super::person_id_for("Ada"), "ada");
+        for id in ["me", "Me", " me ", "ME"] {
+            assert_eq!(seq_peer::peer_person_id(id), "me-2", "{id:?}");
+        }
+        assert_eq!(seq_peer::peer_person_id("ada"), "ada");
     }
 }

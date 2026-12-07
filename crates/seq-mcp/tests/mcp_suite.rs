@@ -27,6 +27,12 @@ mod plugin_manifest;
 #[path = "plugins.rs"]
 mod plugins;
 
+#[path = "read_cap.rs"]
+mod read_cap;
+
+#[path = "read_only.rs"]
+mod read_only;
+
 #[path = "settings_tool.rs"]
 mod settings_tool;
 

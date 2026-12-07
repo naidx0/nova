@@ -87,6 +87,11 @@ pub const AUTO_CONTINUE: &str =
     "Continue on your own with the next step. When the work is done, end your reply with DONE.";
 pub const AUTO_DONE: &str = "DONE";
 
+/// The thread's line for an app-queued message refused for good (a friend's lead's wake whose folder is not known, or a
+/// wake with no record of whose lead it was): it is dropped, never sent as the owner's, and never blocks the queue.
+pub const WAKE_DROPPED: &str =
+    "The results of the threads a lead started could not be sent: whose lead it was is not known here, so they were dropped rather than sent as yours.";
+
 /// What a message sent while a turn runs does (T56): Steer interrupts the turn with it, Queue sends it after the turn
 /// (the default), Auto sends it after the turn and lets the Pilot go on by itself, at most [`AUTO_TURNS`] turns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -109,6 +114,9 @@ pub struct NextSend {
     /// Who queued it ([`sequence_core::turnqueue::QueueItem::who`]): `None` for the person's own message. One the app
     /// queued is sent held ([`Api::send_held`]), never as the person's.
     pub who: Option<String>,
+    /// The run an app-queued message was sent for ([`sequence_core::approval::Origin`], a lead's wake): its turn keeps
+    /// that run's seat and limits.
+    pub origin: Option<sequence_core::approval::Origin>,
 }
 
 fn auto_key(thread_id: i64) -> String {
@@ -529,24 +537,67 @@ impl Api {
         Ok(item)
     }
 
+    /// A queued message's Steer now or Auto pill (T56) on row `id`, which stays the row it is: who queued it and the run
+    /// it was sent for go with it, so a lead's wake is never sent again as the person's own message. Steer puts it first
+    /// and stops the running turn; Auto puts it first and lets the Pilot go on after it; Queue leaves it.
+    pub fn queue_send_queued(&self, thread_id: i64, id: i64, verb: SendVerb) -> C<()> {
+        {
+            let s = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            let mut ids: Vec<i64> = s.queue_list(thread_id)?.iter().map(|q| q.id).collect();
+            if !ids.contains(&id) {
+                return Err(ApiError::conflict("That message was sent or removed."));
+            }
+            if verb == SendVerb::Queue {
+                return Ok(());
+            }
+            ids.retain(|i| *i != id);
+            ids.insert(0, id);
+            s.queue_reorder(thread_id, &ids)?;
+            if verb == SendVerb::Auto {
+                s.set_kv(&auto_key(thread_id), &(AUTO_TURNS - 1).to_string())
+                    .map_err(|e| ApiError::invalid(e.to_string()))?;
+            }
+        }
+        if verb == SendVerb::Steer {
+            self.runs.stop_thread(thread_id);
+        }
+        Ok(())
+    }
+
     /// Send `text`, a message `who` queued (a part of the app, not the person: [`NextSend::who`]), as a held turn on the
     /// thread's agent and folder, as the app's own fix and wake turns start (`Live::send_turn_as`): its calls run,
     /// questions wait up to the hold and computer use is refused. An open chat calls it for such a queue head. `queued`
     /// or `started`; `None` with no live app.
-    pub fn send_held(&self, thread_id: i64, text: String, who: String) -> Option<&'static str> {
-        Some(self.live.get()?.send_turn_as(thread_id, text, who, None))
+    pub fn send_held(
+        &self,
+        thread_id: i64,
+        text: String,
+        who: String,
+        origin: Option<sequence_core::approval::Origin>,
+    ) -> Option<&'static str> {
+        Some(
+            self.live
+                .get()?
+                .send_turn_as(thread_id, text, who, None, origin),
+        )
     }
 
     /// The turn ended (`last_reply` is its answer): what to send now. The queue's head first; else, after an Auto send,
     /// the continue prompt while turns are left and the reply did not end with [`AUTO_DONE`]. `None` while the thread
     /// still runs, and when there is nothing to send.
     pub fn queue_after_turn(&self, thread_id: i64, last_reply: &str) -> C<Option<NextSend>> {
-        if let Some(q) = self.queue_take_next(thread_id)? {
+        let taken = self
+            .store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .queue_take_next_with_origin(thread_id)?;
+        if let Some((q, origin)) = taken {
             return Ok(Some(NextSend {
                 text: q.text,
                 auto: false,
                 turn: 0,
                 who: q.who,
+                origin,
             }));
         }
         let s = self.store.lock().unwrap();
@@ -574,6 +625,7 @@ impl Api {
             auto: true,
             turn: AUTO_TURNS - left,
             who: None,
+            origin: None,
         }))
     }
 
@@ -666,8 +718,11 @@ impl Api {
             };
             // Nobody reads this turn's events as they come; its rows are stored, as every turn's are.
             let quiet: crate::Emit = Arc::new(|_| false);
+            // A message the app queued goes as who queued it, for the run it was sent for: a friend's lead's wake stays
+            // a friend's.
+            let sent_for = next.who.clone().map(|w| (w, next.origin.clone()));
             let ran = self
-                .run_agent(
+                .run_agent_as(
                     thread_id,
                     next.text.clone(),
                     agent.clone(),
@@ -679,10 +734,14 @@ impl Api {
                     None,
                     teammate.clone(),
                     quiet,
+                    false,
+                    sent_for,
                 )
                 .await;
             if let Err(why) = ran {
-                self.unsent(thread_id, &next, before);
+                if self.unsent(thread_id, &next, before, &why) {
+                    continue;
+                }
                 return Err(ApiError::invalid(why));
             }
             sent += 1;
@@ -703,20 +762,41 @@ impl Api {
     }
 
     /// A send that failed (gap 5). Refused before its turn began, it stored nothing: the message goes back to the head
-    /// of the queue, as it was. Once its prompt is stored, the thread shows the failure under it. An Auto run stops.
-    fn unsent(&self, thread_id: i64, next: &NextSend, before: i64) {
+    /// of the queue, as it was, with its mode. Once its prompt is stored, the thread shows the failure under it. An Auto
+    /// run stops. An app-queued message refused for good (a friend's lead's wake whose folder is not known, one for a
+    /// thread on a linked computer, or a wake with no record of whose lead it was) can never pass: it is dropped with
+    /// [`WAKE_DROPPED`] in the thread, so it never blocks the owner's messages behind it. `true` when it was dropped.
+    fn unsent(&self, thread_id: i64, next: &NextSend, before: i64, why: &str) -> bool {
         if next.auto {
             let _ = self.auto_stop(thread_id);
-            return;
+            return false;
         }
-        let s = self.store.lock().unwrap();
+        let s = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        // The mode the row was queued in, moved to the thread's next turn when it was taken: back with the row, never
+        // left for the owner's next turn.
+        let mode = s.take_next_mode(thread_id);
         let stored = s.messages(thread_id, before, 1_000).map_or(true, |m| {
             m.iter().any(|m| m.id > before && m.role == "user")
         });
         if stored {
-            return;
+            return false;
         }
-        if let Ok(item) = s.queue_add(thread_id, &next.text) {
+        let for_good = [
+            crate::turn::FRIEND_FOLDER_UNKNOWN,
+            crate::turn::FRIEND_STAYS_HERE,
+        ]
+        .contains(&why);
+        if next.who.is_some() && for_good {
+            let _ = s.add_message(thread_id, "system", "system", WAKE_DROPPED);
+            return true;
+        }
+        // Back as what it was: an app-queued message keeps who queued it and the run it was sent for, never becoming
+        // the owner's own message that the next send runs on the owner's seat.
+        let item = match &next.who {
+            Some(w) => s.queue_add_in(thread_id, &next.text, Some(w), mode, next.origin.as_ref()),
+            None => s.queue_add_in(thread_id, &next.text, None, mode, None),
+        };
+        if let Ok(item) = item {
             let mut ids: Vec<i64> = s
                 .queue_list(thread_id)
                 .map(|l| l.iter().map(|q| q.id).filter(|i| *i != item.id).collect())
@@ -724,6 +804,7 @@ impl Api {
             ids.insert(0, item.id);
             let _ = s.queue_reorder(thread_id, &ids);
         }
+        false
     }
 
     /// Ends an Auto run of turns (the person's Stop): no more continue prompts.
@@ -754,7 +835,13 @@ impl Api {
     }
 
     pub fn turn_resume_at(&self, thread_id: i64, at: Option<i64>) -> C<TurnNext> {
-        self.store.lock().unwrap().turn_resume_at(thread_id, at)
+        let out = self.store.lock().unwrap().turn_resume_at(thread_id, at)?;
+        if at.is_some() {
+            if let Some(live) = self.live.get() {
+                live.resume_wake.notify_one();
+            }
+        }
+        Ok(out)
     }
 
     pub fn turn_switch_model(
@@ -817,6 +904,7 @@ impl Api {
                     None,
                     quiet,
                     true,
+                    None,
                 )
                 .await
                 .is_err()

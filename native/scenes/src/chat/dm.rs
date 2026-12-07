@@ -719,6 +719,12 @@ pub(crate) fn trigger(id: gpui::EntityId, cx: &mut App) -> overlays::AnchorSlot 
     cx.default_global::<Triggers>().0.entry(id).or_default().clone()
 }
 
+pub(crate) fn forget(id: gpui::EntityId, cx: &mut App) {
+    if cx.has_global::<Triggers>() {
+        cx.global_mut::<Triggers>().0.remove(&id);
+    }
+}
+
 /// The card stands over the face that opened it (the live line sits at the thread's foot, on the chat box), left edges
 /// together, and moves to stay inside the window.
 pub const STATUS_PLACE: Placement = Placement::new(Side::Top, Align::Start).gap(4.0);
@@ -934,6 +940,11 @@ fn panel(view: &Entity<ThreadView>, window: &mut Window, cx: &mut App) -> AnyEle
     });
     let now = now_card(&items, window, cx);
     div().debug_selector(|| "dm-panel".into()).relative().w(u(WIDTH)).p(u(12.)).flex().flex_col().gap(u(12.)).children(head).children(now).into_any_element()
+}
+
+#[cfg(test)]
+pub(crate) fn triggers_len(cx: &App) -> usize {
+    cx.try_global::<Triggers>().map_or(0, |t| t.0.len())
 }
 
 #[cfg(test)]

@@ -78,6 +78,7 @@ fn all() -> Caps {
         team: false,
         brain: true,
         corpus: true,
+        read_only: false,
     }
 }
 
@@ -121,6 +122,8 @@ async fn the_tool_names_per_depth_are_pinned() {
     asking.sort();
     check(ask, 0, &asking).await;
 
+    // Changed contract (lane C1): a run with a browser lists the toolsearch pair instead of the eight browser_*
+    // tools, which stay callable through `use_tool`.
     check(
         all(),
         0,
@@ -128,18 +131,11 @@ async fn the_tool_names_per_depth_are_pinned() {
             "artifact",
             "await",
             "bot_create",
-            "browser_act",
-            "browser_click",
-            "browser_evaluate",
-            "browser_navigate",
-            "browser_open",
-            "browser_read",
-            "browser_screenshot",
-            "browser_write",
             "chats",
             "computer",
             "corpus",
             "delegate",
+            "find_tools",
             "handoff",
             "inbox",
             "memory",
@@ -150,6 +146,7 @@ async fn the_tool_names_per_depth_are_pinned() {
             "show",
             "teammate_memory",
             "thread",
+            "use_tool",
             "worktree",
         ],
     )
@@ -160,16 +157,9 @@ async fn the_tool_names_per_depth_are_pinned() {
         &[
             "artifact",
             "await",
-            "browser_act",
-            "browser_click",
-            "browser_evaluate",
-            "browser_navigate",
-            "browser_open",
-            "browser_read",
-            "browser_screenshot",
-            "browser_write",
             "computer",
             "delegate",
+            "find_tools",
             "handoff",
             "inbox",
             "memory",
@@ -179,6 +169,7 @@ async fn the_tool_names_per_depth_are_pinned() {
             "show",
             "teammate_memory",
             "thread",
+            "use_tool",
             "worktree",
         ],
     )
@@ -188,21 +179,15 @@ async fn the_tool_names_per_depth_are_pinned() {
         DEFAULT_MAX_DEPTH,
         &[
             "artifact",
-            "browser_act",
-            "browser_click",
-            "browser_evaluate",
-            "browser_navigate",
-            "browser_open",
-            "browser_read",
-            "browser_screenshot",
-            "browser_write",
             "computer",
+            "find_tools",
             "memory",
             "repo",
             "run_read",
             "run_search",
             "show",
             "teammate_memory",
+            "use_tool",
         ],
     )
     .await;
@@ -262,6 +247,8 @@ async fn seq_serves_the_former_sequence_tools_exactly_once() {
         "settings_change",
         "delegate",
         "await",
+        "find_tools",
+        "use_tool",
     ] {
         assert_eq!(once(n), 1, "{n} once in {names:?}");
     }
@@ -548,10 +535,11 @@ async fn unknown_action_is_refused() {
 
 /// `repo` joined the always-listed tools: the pin moves 18 to 19, counted by
 /// `the_harness_tool_count_is_the_most_a_run_lists` in src/lib.rs. Changed contract (lane BR1): the one `browser`
-/// tool became eight `browser_*` tools, 19 to 26.
+/// tool became eight `browser_*` tools, 19 to 26. Changed contract (lane C1): the eight `browser_*` tools defer
+/// behind `find_tools` and `use_tool`, 26 to 20.
 #[test]
 fn tool_count_pin_updated() {
-    assert_eq!(seq_mcp::TOOL_COUNT, 26);
+    assert_eq!(seq_mcp::TOOL_COUNT, 20);
 }
 
 /// The tool's cost on every `tools/list` (lane C budget: under 500 B of schema).
@@ -574,4 +562,32 @@ async fn repo_tool_schema_stays_under_500b() {
     let t = tools.iter().find(|t| &*t.name == "repo").unwrap();
     let n = serde_json::to_string(t).unwrap().len();
     assert!(n < 500, "repo's tools/list entry is {n} B");
+}
+
+/// Lane C1c: `thread` read and `memory` search spend one result budget per call and name the `offset` that pages to
+/// what was left out, so both schemas take it. A changed schema reopens stored sessions: the contract moves 2 to 3.
+#[tokio::test]
+async fn the_paged_reads_take_an_offset() {
+    let (a, b) = tokio::io::duplex(1 << 16);
+    let server = HarnessServer::new(
+        Arc::new(Host(all())),
+        Caller {
+            run_id: "paged-reads".into(),
+            depth: 0,
+        },
+        DEFAULT_MAX_DEPTH,
+    );
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let c = C.serve(b).await.unwrap();
+    let tools = c.list_all_tools().await.unwrap();
+    for name in ["thread", "memory"] {
+        let t = tools.iter().find(|t| &*t.name == name).unwrap();
+        let props = t.input_schema.get("properties").and_then(Value::as_object);
+        assert!(
+            props.is_some_and(|p| p.contains_key("offset")),
+            "{name} takes an offset: {:?}",
+            t.input_schema
+        );
+    }
+    assert_eq!(HARNESS_CONTRACT_VERSION, 3);
 }

@@ -18,7 +18,7 @@ use crate::blob::BlobPersistence;
 use crate::circle::{Circle, CircleError, Mark};
 use crate::devblob::{DevBlob, DevBlobs, DevOut, DeviceBlob};
 use crate::id::{sha256_hex, Identity, KeyId};
-use crate::team::{Signed, Team};
+use crate::team::{Signed, Team, MAX_MOVED};
 use crate::transport::{LinkEvent, PeerAddr, Received, Route, Transport, TransportError};
 use crate::ws_invite::{WsAnswer, WsClosed, WsInvite, WS_SKEW_MS};
 use base64::Engine as _;
@@ -325,6 +325,22 @@ pub enum SocialFrame {
     TeamRequest {
         request: Signed,
     },
+    /// A teammate's answer to a chain: how many of team `team_id`'s entries it holds now, so the team's host knows who
+    /// has caught up with a move of the host (`len` counts entries; a teammate holds only an honest chain's start).
+    TeamHeld {
+        team_id: String,
+        len: u64,
+        /// From one of the person's own computers only: the teammate whose answer it passes on.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        of: Option<KeyId>,
+    },
+    /// A teammate's computer asks the team owner's machine to move that person's place to another of their computers
+    /// (a signed `TeamOp::MoveHost`), as its own kind: an older build does not know it and drops it (`Social::handle`
+    /// refuses a kind it cannot decode), where it would apply a [`SocialFrame::TeamRequest`] and never send the chain
+    /// back to the computer the place left. The team host answers with the chain.
+    PlaceMove {
+        request: Signed,
+    },
     /// The other computer removed the device link (17d), signed by its machine key, for this one key only.
     Unlink {
         unlink: Signed,
@@ -582,6 +598,19 @@ pub enum SocialEvent {
         from: KeyId,
         request: Signed,
     },
+    /// Teammate `key` holds `len` entries of team `team_id`'s chain: said by `key` itself, or passed on by `from`, one
+    /// of the person's own computers.
+    TeamHeld {
+        from: KeyId,
+        key: KeyId,
+        team_id: String,
+        len: u64,
+    },
+    /// A teammate's computer asks to move its own place in a team ([`SocialFrame::PlaceMove`]).
+    PlaceMove {
+        from: KeyId,
+        request: Signed,
+    },
     /// The other computer removed the device link: it is gone here too.
     Unlinked {
         key: KeyId,
@@ -674,6 +703,9 @@ pub struct Social {
     addr: Option<PeerAddr>,
     friends: Vec<Friend>,
     teams: HashMap<String, Vec<Teammate>>,
+    /// Per team this computer hosts, the computers people's places moved from that it still reaches
+    /// ([`Social::set_moved_from`]).
+    moved_from: HashMap<String, Vec<Teammate>>,
     seen: HashMap<KeyId, Seen>,
     online: HashSet<KeyId>,
     out: VecDeque<(KeyId, Vec<u8>)>,
@@ -736,6 +768,7 @@ impl Social {
             addr: None,
             friends: vec![],
             teams: HashMap::new(),
+            moved_from: HashMap::new(),
             seen: HashMap::new(),
             online: HashSet::new(),
             out: VecDeque::new(),
@@ -802,6 +835,25 @@ impl Social {
         self.queue(to, &frame);
     }
 
+    /// Tell a teammate how many entries of team `team_id`'s chain this machine holds, or (`of`) pass on to another of
+    /// the person's computers what teammate `of` said it holds.
+    pub fn send_team_held(&mut self, to: KeyId, team_id: &str, len: u64, of: Option<KeyId>) {
+        let frame = SocialFrame::TeamHeld {
+            team_id: team_id.into(),
+            len,
+            of,
+        };
+        self.queue(to, &frame);
+    }
+
+    /// A request to move this computer's place in a team, to the team owner's machine ([`SocialFrame::PlaceMove`]).
+    pub fn send_place_move(&mut self, to: KeyId, request: &Signed) {
+        let frame = SocialFrame::PlaceMove {
+            request: request.clone(),
+        };
+        self.queue(to, &frame);
+    }
+
     /// List the team chats this machine hosts to a teammate who may see them.
     pub fn send_team_chats(&mut self, to: KeyId, team_id: &str, chats: &[TeamChatCard]) {
         let frame = SocialFrame::TeamChats {
@@ -809,6 +861,11 @@ impl Social {
             chats: chats.iter().take(MAX_TEAM_CHATS).cloned().collect(),
         };
         self.queue(to, &frame);
+    }
+
+    /// How many frames wait here to go to `key`.
+    pub fn pending_for(&self, key: &KeyId) -> usize {
+        self.out.iter().filter(|(to, _)| to == key).count()
     }
 
     pub fn is_online(&self, key: &KeyId) -> bool {
@@ -1035,7 +1092,9 @@ impl Social {
     }
 
     pub fn teammates(&self) -> Vec<&Teammate> {
-        let mut v: Vec<&Teammate> = self.teams.values().flatten().collect();
+        let mut v: Vec<&Teammate> = (self.teams.values().flatten())
+            .chain(self.moved_from.values().flatten())
+            .collect();
         v.sort_by(|a, b| a.name.cmp(&b.name));
         v.dedup_by(|a, b| a.key == b.key);
         v
@@ -1491,6 +1550,12 @@ impl Social {
         self.device_ask_placed(to, message_id, mode, model, effort, &DevicePlace::default())
     }
 
+    /// Whether [`Social::device_ask_placed`] takes an ask for `to` with `message_id`: a linked computer that is not a
+    /// remote, and an id the frame allows.
+    pub fn device_ask_sendable(&self, to: &KeyId, message_id: &str) -> bool {
+        self.is_device(to) && !self.is_remote(to) && device_id_ok(message_id)
+    }
+
     /// [`Social::device_ask_with`] with where the prompt runs there ([`DevicePlace`]).
     pub fn device_ask_placed(
         &mut self,
@@ -1501,7 +1566,7 @@ impl Social {
         effort: Option<&str>,
         place: &DevicePlace,
     ) -> bool {
-        if !self.is_device(&to) || self.is_remote(&to) || !device_id_ok(message_id) {
+        if !self.device_ask_sendable(&to, message_id) {
             return false;
         }
         let f = SocialFrame::DeviceAsk {
@@ -1548,7 +1613,9 @@ impl Social {
     }
 
     pub fn is_teammate(&self, key: &KeyId) -> bool {
-        self.teams.values().flatten().any(|t| &t.key == key)
+        (self.teams.values().flatten())
+            .chain(self.moved_from.values().flatten())
+            .any(|t| &t.key == key)
     }
 
     /// May `key` see this person's profile? Friends, teammates and linked computers only; a remote is sent nothing
@@ -1593,10 +1660,23 @@ impl Social {
         before != self.friends.len()
     }
 
-    /// The people of a team this person is in (from the team's chain), replacing what was known for that team.
+    /// This computer is out of `team` without having been removed, and the team's owner is another of this person's
+    /// computers: the owner's place moved from here (`TeamOp::MoveHost`). It hands the move over to the team's people,
+    /// who take a chain only from a key they know.
+    pub fn hands_over(&self, team: &Team) -> bool {
+        let me = self.key();
+        !team.deleted
+            && team.person_by_key(&me).is_none()
+            && !team.removed.contains(&me)
+            && team.owner().is_some_and(|o| self.is_device(&o.key))
+    }
+
+    /// The people of a team this person is in (from the team's chain), replacing what was known for that team; while
+    /// this computer [hands over](Social::hands_over) a move, the team's people but the person's own new computer.
     pub fn set_team(&mut self, team: &Team) {
         let me = self.key();
-        if team.deleted || team.person_by_key(&me).is_none() {
+        let moved = self.hands_over(team);
+        if team.deleted || (team.person_by_key(&me).is_none() && !moved) {
             self.leave_team(&team.id);
             return;
         }
@@ -1604,7 +1684,7 @@ impl Social {
         let people: Vec<Teammate> = team
             .people
             .iter()
-            .filter(|p| p.key != me)
+            .filter(|p| p.key != me && !(moved && self.is_device(&p.key)))
             .map(|p| Teammate {
                 key: p.key,
                 person_id: p.id.clone(),
@@ -1629,12 +1709,32 @@ impl Social {
         }
     }
 
+    /// The computers people's places in team `team_id` moved from that this computer, the team's host, still reaches:
+    /// one asked for its move and waits for the chain that made it. The app gives those of the hand-over only
+    /// (`TeamOp::MoveHost`); this person's own computers and keys of no team here are left out.
+    pub fn set_moved_from(&mut self, team_id: &str, people: Vec<Teammate>) {
+        let me = self.key();
+        let people: Vec<Teammate> = (people.into_iter())
+            .filter(|t| t.key != me && !self.is_device(&t.key) && t.team_id == team_id)
+            .take(MAX_MOVED)
+            .collect();
+        if self.moved_from.get(team_id).is_some_and(|l| *l == people) {
+            return;
+        }
+        let before = self.moved_from.remove(team_id).unwrap_or_default();
+        if !people.is_empty() && self.teams.contains_key(team_id) {
+            self.moved_from.insert(team_id.into(), people);
+        }
+        for t in before {
+            if !self.may_see(&t.key) {
+                self.forget(&t.key);
+            }
+        }
+    }
+
     pub fn leave_team(&mut self, team_id: &str) {
-        let gone: Vec<KeyId> = self
-            .teams
-            .remove(team_id)
-            .unwrap_or_default()
-            .into_iter()
+        let gone: Vec<KeyId> = (self.teams.remove(team_id).unwrap_or_default().into_iter())
+            .chain(self.moved_from.remove(team_id).unwrap_or_default())
             .map(|t| t.key)
             .collect();
         for k in gone {
@@ -1880,6 +1980,33 @@ impl Social {
                     return;
                 }
                 self.events.push(SocialEvent::TeamRequest { from, request });
+            }
+            SocialFrame::TeamHeld { team_id, len, of } => {
+                // The person's own computers say what they hold too (the new host of a move is in its team) and pass
+                // on what a teammate said; a teammate speaks only for itself.
+                let sayer = match of {
+                    Some(_) => self.is_device(&from),
+                    None => self.is_teammate(&from) || self.is_device(&from),
+                };
+                if !sayer || team_id.is_empty() || team_id.len() > 64 {
+                    self.events.push(drop("bad team answer"));
+                    return;
+                }
+                let key = of.unwrap_or(from);
+                self.events.push(SocialEvent::TeamHeld {
+                    from,
+                    key,
+                    team_id,
+                    len,
+                });
+            }
+            SocialFrame::PlaceMove { request } => {
+                // Only a teammate, and only for itself, as a team request.
+                if !self.is_teammate(&from) || request.key != from {
+                    self.events.push(drop("bad place move"));
+                    return;
+                }
+                self.events.push(SocialEvent::PlaceMove { from, request });
             }
             SocialFrame::TeamChats { team_id, chats } => {
                 let ok = !team_id.is_empty()
@@ -2726,6 +2853,191 @@ mod tests {
         assert!(matches!(s.take_events()[..], [SocialEvent::Dropped { .. }]));
     }
 
+    /// A teammate answers a chain with how much of it it holds; the team's host hears that only from a teammate, and
+    /// only for a team named plainly. What one teammate holds is passed on only by one of the person's own computers.
+    #[test]
+    fn a_teammate_says_how_much_of_the_chain_it_holds_and_only_a_teammate_is_heard() {
+        let alex = Identity::from_seed(&[1; 32]);
+        let bo = Identity::from_seed(&[2; 32]);
+        let eve = Identity::from_seed(&[9; 32]);
+        let ack = |id: &Identity| crate::Consent::acknowledge(id, 1);
+        let mut log =
+            crate::team::TeamLog::create(&alex, &ack(&alex), "acme", "Acme", "alex", "Alex", 1)
+                .unwrap();
+        let inv = crate::team::TeamLog::request(
+            &alex,
+            "acme",
+            crate::team::TeamOp::Invite {
+                code_hash: crate::roster::invite_hash("c1"),
+                expires_at: 100,
+                role: crate::team::TeamRole::Member,
+            },
+            2,
+        );
+        log.append(&alex, &inv, 2).unwrap();
+        let enroll = crate::team::TeamLog::request(
+            &bo,
+            "acme",
+            crate::team::TeamOp::Enroll {
+                id: "bo".into(),
+                name: "Bo".into(),
+                code: "c1".into(),
+            },
+            3,
+        );
+        log.append(&alex, &enroll, 3).unwrap();
+        let mut s_bo =
+            Social::new(Identity::from_seed(&[2; 32]), Profile::new("Bo", 1), None).unwrap();
+        s_bo.set_team(log.team());
+        s_bo.send_team_held(alex.key(), "acme", 3, None);
+        let sent = s_bo
+            .out
+            .pop_back()
+            .map(|(_, b)| b)
+            .expect("an answer goes out");
+        let frame: SocialFrame = crate::json_from_slice(&sent).unwrap();
+        assert!(
+            matches!(&frame, SocialFrame::TeamHeld { team_id, len, of: None } if team_id == "acme" && *len == 3),
+            "{frame:?}"
+        );
+
+        let mut s_alex = Social::new(alex, Profile::new("Alex", 1), None).unwrap();
+        s_alex.set_team(log.team());
+        s_alex.handle(bo.key(), &sent, 4);
+        assert!(
+            matches!(&s_alex.take_events()[..], [SocialEvent::TeamHeld { from, key, team_id, len }]
+                if *from == bo.key() && *key == bo.key() && team_id == "acme" && *len == 3)
+        );
+        s_alex.handle(eve.key(), &sent, 5);
+        assert!(matches!(
+            s_alex.take_events()[..],
+            [SocialEvent::Dropped { .. }]
+        ));
+        let unnamed = crate::json_to_vec(&SocialFrame::TeamHeld {
+            team_id: String::new(),
+            len: 1,
+            of: None,
+        })
+        .unwrap();
+        s_alex.handle(bo.key(), &unnamed, 6);
+        assert!(matches!(
+            s_alex.take_events()[..],
+            [SocialEvent::Dropped { .. }]
+        ));
+
+        // Alex's other computer passes on what Bo holds; Bo cannot speak for anyone else.
+        let relayed = crate::json_to_vec(&SocialFrame::TeamHeld {
+            team_id: "acme".into(),
+            len: 3,
+            of: Some(bo.key()),
+        })
+        .unwrap();
+        s_alex.handle(bo.key(), &relayed, 7);
+        assert!(matches!(
+            s_alex.take_events()[..],
+            [SocialEvent::Dropped { .. }]
+        ));
+        let home = Identity::from_seed(&[4; 32]);
+        assert!(s_alex.link_device(computer(home.key(), "Home", 1)));
+        s_alex.handle(home.key(), &relayed, 8);
+        assert!(
+            matches!(&s_alex.take_events()[..], [SocialEvent::TeamHeld { from, key, len: 3, .. }]
+                if *from == home.key() && *key == bo.key())
+        );
+        s_alex.handle(home.key(), &sent, 9);
+        assert!(
+            matches!(&s_alex.take_events()[..], [SocialEvent::TeamHeld { from, key, .. }]
+                if *from == home.key() && *key == home.key()),
+            "the person's own computer says what it holds"
+        );
+    }
+
+    /// The team moved from the laptop to the studio, and the studio appends an entry of its own to that chain: the
+    /// chain verifies whole, names the studio as owner, and carries the laptop's entries, as a fork by a former host
+    /// would (one the team has since moved on from). A teammate or a pending enrollee that does not know the studio
+    /// drops it, or it would refuse the honest chain after; the same bytes from the host the teammate holds go through.
+    #[test]
+    fn a_former_owner_computers_forked_chain_is_refused_by_a_teammate_that_does_not_know_it() {
+        let laptop = Identity::from_seed(&[1; 32]);
+        let studio = Identity::from_seed(&[5; 32]);
+        let bo = Identity::from_seed(&[2; 32]);
+        let carol = Identity::from_seed(&[3; 32]);
+        let ack = |id: &Identity| crate::Consent::acknowledge(id, 1);
+        let mut log =
+            crate::team::TeamLog::create(&laptop, &ack(&laptop), "acme", "Acme", "alex", "Alex", 1)
+                .unwrap();
+        let inv = crate::team::TeamLog::request(
+            &laptop,
+            "acme",
+            crate::team::TeamOp::Invite {
+                code_hash: crate::roster::invite_hash("c1"),
+                expires_at: 100,
+                role: crate::team::TeamRole::Member,
+            },
+            2,
+        );
+        log.append(&laptop, &inv, 2).unwrap();
+        let enroll = crate::team::TeamLog::request(
+            &bo,
+            "acme",
+            crate::team::TeamOp::Enroll {
+                id: "bo".into(),
+                name: "Bo".into(),
+                code: "c1".into(),
+            },
+            3,
+        );
+        log.append(&laptop, &enroll, 3).unwrap();
+        let before = log.team().clone();
+        let mv = crate::team::TeamLog::request(
+            &laptop,
+            "acme",
+            crate::team::TeamOp::MoveHost { key: studio.key() },
+            4,
+        );
+        log.append(&laptop, &mv, 4).unwrap();
+        let fork = crate::team::TeamLog::request(
+            &studio,
+            "acme",
+            crate::team::TeamOp::Rename {
+                name: "Forked".into(),
+            },
+            5,
+        );
+        log.append(&studio, &fork, 5).unwrap();
+        assert_eq!(log.team().owner().map(|o| o.key), Some(studio.key()));
+        let forked = crate::json_to_vec(&SocialFrame::Team {
+            entries: log.entries().to_vec(),
+        })
+        .unwrap();
+        let dropped = |s: &mut Social| matches!(s.take_events()[..], [SocialEvent::Dropped { .. }]);
+
+        // Bo holds the team from the laptop and has never known the studio.
+        let mut s_bo = Social::new(bo, Profile::new("Bo", 1), None).unwrap();
+        s_bo.set_team(&before);
+        s_bo.handle(studio.key(), &forked, 6);
+        assert!(
+            dropped(&mut s_bo),
+            "a teammate drops a chain from a key it does not know"
+        );
+
+        // Carol's team code came from the laptop: the studio is no host she waits on.
+        let mut s_carol = Social::new(carol, Profile::new("Carol", 1), None).unwrap();
+        s_carol.expect_team("acme", laptop.key());
+        s_carol.handle(studio.key(), &forked, 6);
+        assert!(
+            dropped(&mut s_carol),
+            "an enrollee drops a chain from a key it does not know"
+        );
+
+        // Control: the same bytes from the host Bo holds reach him.
+        s_bo.handle(laptop.key(), &forked, 6);
+        assert!(
+            matches!(&s_bo.take_events()[..], [SocialEvent::Team { from, .. }] if *from == laptop.key()),
+            "the host a teammate holds still hands a chain on"
+        );
+    }
+
     /// A code's maker connects on its yes a moment before this machine hears the yes: what it sends meanwhile is kept
     /// while it is awaited and taken once it is a friend; a maker no longer awaited and not a friend has it dropped,
     /// and a stranger's frame is dropped as always.
@@ -2785,6 +3097,175 @@ mod tests {
             s.profile_of(&alex.key()).is_none(),
             "dropped when the wait ended"
         );
+    }
+
+    /// The team owner's place moved from this computer to another of the person's (`TeamOp::MoveHost`): this computer
+    /// keeps the team's people as teammates and sends them the chain, so they learn the new host's key from one they
+    /// know. Once it is out of a team any other way, it reaches none of them.
+    #[test]
+    fn the_computer_a_team_owners_place_moved_from_still_hands_the_chain_to_the_teammates() {
+        use crate::team::{TeamLog, TeamOp, TeamRole};
+        let laptop = Identity::from_seed(&[1; 32]);
+        let (bo, home) = (Identity::from_seed(&[2; 32]), Identity::from_seed(&[4; 32]));
+        let consent = crate::consent::Consent::acknowledge(&laptop, 1);
+        let mut log =
+            TeamLog::create(&laptop, &consent, "acme", "Acme", "alex", "Alex", 1).unwrap();
+        let invite = TeamOp::Invite {
+            code_hash: crate::roster::invite_hash("c"),
+            expires_at: 100,
+            role: TeamRole::Member,
+        };
+        log.append(&laptop, &TeamLog::request(&laptop, "acme", invite, 2), 2)
+            .unwrap();
+        let bc = crate::consent::Consent::acknowledge(&bo, 1);
+        let enroll = TeamLog::enroll_request(&bo, &bc, "acme", "bo", "Bo", "c", 3).unwrap();
+        log.append(&laptop, &enroll, 3).unwrap();
+        let moved = TeamOp::MoveHost { key: home.key() };
+        log.append(&laptop, &TeamLog::request(&laptop, "acme", moved, 4), 4)
+            .unwrap();
+        let sends = |s: &mut Social| {
+            let before = s.out.len();
+            s.send_team(bo.key(), log.entries());
+            s.out.len() > before
+        };
+        let mut s = Social::new(laptop.clone(), Profile::new("Alex", 1), None).unwrap();
+        assert!(s.link_device(computer(home.key(), "Home", 1)));
+        s.set_team(log.team());
+        assert!(s.hands_over(log.team()));
+        assert!(s.is_teammate(&bo.key()));
+        assert!(!s.is_teammate(&home.key()), "the person's own computer");
+        assert!(sends(&mut s), "the chain goes to Bo");
+        // Control: the same chain on a computer that is not linked to the new host is out of the team.
+        let mut out = Social::new(laptop, Profile::new("Alex", 1), None).unwrap();
+        out.set_team(log.team());
+        assert!(!out.hands_over(log.team()));
+        assert!(!out.is_teammate(&bo.key()));
+        assert!(!sends(&mut out));
+    }
+
+    /// Alex's laptop asked Bo, the team host, to move Alex's place in Bo's team to home (`TeamOp::MoveHost`). The chain
+    /// alone makes the laptop nobody's teammate: Bo counts it one only while the app says so (for the hand-over), so the
+    /// laptop's retried request reaches him and his chain reaches the laptop, and not once the app stops or the team
+    /// is gone.
+    #[test]
+    fn the_team_host_reaches_the_computer_a_place_left_only_while_the_app_says_so() {
+        use crate::team::{TeamLog, TeamOp, TeamRole};
+        let bo = Identity::from_seed(&[2; 32]);
+        let (laptop, home) = (Identity::from_seed(&[1; 32]), Identity::from_seed(&[4; 32]));
+        let ack = |id: &Identity| crate::consent::Consent::acknowledge(id, 1);
+        let mut log = TeamLog::create(&bo, &ack(&bo), "acme", "Acme", "bo", "Bo", 1).unwrap();
+        let invite = TeamOp::Invite {
+            code_hash: crate::roster::invite_hash("c1"),
+            expires_at: 100,
+            role: TeamRole::Member,
+        };
+        log.append(&bo, &TeamLog::request(&bo, "acme", invite, 2), 2)
+            .unwrap();
+        let enroll =
+            TeamLog::enroll_request(&laptop, &ack(&laptop), "acme", "alex", "Alex", "c1", 3);
+        log.append(&bo, &enroll.unwrap(), 3).unwrap();
+        let moved = TeamOp::MoveHost { key: home.key() };
+        log.append(&bo, &TeamLog::request(&laptop, "acme", moved, 7), 7)
+            .unwrap();
+        let left = |team_id: &str| Teammate {
+            key: laptop.key(),
+            person_id: "alex".into(),
+            name: "Alex".into(),
+            team_id: team_id.into(),
+        };
+        let mut s_bo = Social::new(bo.clone(), Profile::new("Bo", 1), None).unwrap();
+        s_bo.set_team(log.team());
+        assert!(s_bo.is_teammate(&home.key()));
+        assert!(!s_bo.is_teammate(&laptop.key()), "not from the chain alone");
+        s_bo.set_moved_from("other", vec![left("other")]);
+        assert!(!s_bo.is_teammate(&laptop.key()), "no team of Bo's");
+        s_bo.set_moved_from("acme", vec![left("acme")]);
+        assert!(
+            s_bo.is_teammate(&laptop.key()),
+            "the computer Alex's place left"
+        );
+        s_bo.set_moved_from("acme", vec![]);
+        assert!(!s_bo.is_teammate(&laptop.key()), "the hand-over is over");
+        s_bo.set_moved_from("acme", vec![left("acme")]);
+        s_bo.leave_team("acme");
+        assert!(!s_bo.is_teammate(&laptop.key()), "the team is gone");
+    }
+
+    /// A frame of a kind this build does not know (a newer build's) is dropped as malformed, nothing of it is taken,
+    /// and the next frame from the same computer still goes through: an older build ignores a newer build's frames.
+    #[test]
+    fn a_frame_of_a_kind_this_build_does_not_know_is_dropped_and_the_next_still_goes() {
+        let (bo, alex) = (Identity::from_seed(&[2; 32]), Identity::from_seed(&[1; 32]));
+        let mut s = Social::new(bo, Profile::new("Bo", 1), None).unwrap();
+        s.add_friend(Friend {
+            key: alex.key(),
+            person_id: "alex".into(),
+            name: "Alex".into(),
+            since: 1,
+            addr: None,
+        });
+        s.take_events();
+        let unknown =
+            serde_json::json!({ "kind": "from_a_newer_build", "request": { "key": "00" } });
+        s.handle(alex.key(), &serde_json::to_vec(&unknown).unwrap(), 5);
+        assert!(matches!(
+            &s.take_events()[..],
+            [SocialEvent::Dropped {
+                why: "malformed",
+                ..
+            }]
+        ));
+        let profile = SocialFrame::Profile {
+            profile: Profile::new("Alex", 4).sign(&alex),
+        };
+        s.handle(alex.key(), &crate::json_to_vec(&profile).unwrap(), 6);
+        assert_eq!(
+            s.profile_of(&alex.key()).map(|p| p.name.as_str()),
+            Some("Alex")
+        );
+    }
+
+    /// A request to move a teammate's place travels as its own frame kind, so an older team host drops it instead of
+    /// applying a move it would never answer. Taken only from a teammate, and only for itself.
+    #[test]
+    fn a_place_move_is_its_own_frame_and_comes_only_from_the_teammate_it_moves() {
+        use crate::team::{TeamLog, TeamOp, TeamRole};
+        let bo = Identity::from_seed(&[2; 32]);
+        let (laptop, home) = (Identity::from_seed(&[1; 32]), Identity::from_seed(&[4; 32]));
+        let ack = |id: &Identity| crate::consent::Consent::acknowledge(id, 1);
+        let mut log = TeamLog::create(&bo, &ack(&bo), "acme", "Acme", "bo", "Bo", 1).unwrap();
+        let invite = TeamOp::Invite {
+            code_hash: crate::roster::invite_hash("c1"),
+            expires_at: 100,
+            role: TeamRole::Member,
+        };
+        log.append(&bo, &TeamLog::request(&bo, "acme", invite, 2), 2)
+            .unwrap();
+        let enroll =
+            TeamLog::enroll_request(&laptop, &ack(&laptop), "acme", "alex", "Alex", "c1", 3);
+        log.append(&bo, &enroll.unwrap(), 3).unwrap();
+        let req = TeamLog::request(&laptop, "acme", TeamOp::MoveHost { key: home.key() }, 4);
+        let mut s_laptop = Social::new(laptop.clone(), Profile::new("Alex", 1), None).unwrap();
+        s_laptop.set_team(log.team());
+        s_laptop.send_place_move(bo.key(), &req);
+        let (_, bytes) = s_laptop.out.back().cloned().unwrap();
+        let sent: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(sent["kind"], "place_move");
+        let mut s_bo = Social::new(bo.clone(), Profile::new("Bo", 1), None).unwrap();
+        s_bo.set_team(log.team());
+        s_bo.handle(laptop.key(), &bytes, 5);
+        assert!(matches!(
+            &s_bo.take_events()[..],
+            [SocialEvent::PlaceMove { from, request }] if *from == laptop.key() && *request == req
+        ));
+        // Signed by someone else than the computer that sends it: dropped.
+        let other = TeamLog::request(&home, "acme", TeamOp::MoveHost { key: home.key() }, 4);
+        let forged = crate::json_to_vec(&SocialFrame::PlaceMove { request: other }).unwrap();
+        s_bo.handle(laptop.key(), &forged, 6);
+        assert!(matches!(
+            &s_bo.take_events()[..],
+            [SocialEvent::Dropped { .. }]
+        ));
     }
 
     #[test]

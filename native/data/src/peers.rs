@@ -433,6 +433,8 @@ pub struct Chat {
     pub role: String,
     /// The link's state as the app words it ("Hosted here", "online", "connecting", "offline").
     pub link: String,
+    /// The computer the chat moved to from here (`peer_status`'s `ended.host` for "host_moved"); empty otherwise.
+    pub moved_to: String,
 }
 
 /// Every chat the peer store knows (`PeerDb::chats`, which survives a restart): hosted and joined alike, each with
@@ -450,8 +452,8 @@ fn chat_rows(db: &PeerDb, p: &Peers) -> Vec<Chat> {
         .unwrap_or_default()
         .into_iter()
         .map(|r| {
-            let (title, link) = commands::peer_status(p, r.chat_id.clone())
-                .map(|s| (s["title"].as_str().map(String::from), s["link"].as_str().map(String::from)))
+            let (title, link, moved_to) = commands::peer_status(p, r.chat_id.clone())
+                .map(|s| (s["title"].as_str().map(String::from), s["link"].as_str().map(String::from), status_of(&s).moved_to))
                 .unwrap_or_default();
             let meta: Value = crate::json_from_str(&r.meta).unwrap_or_default();
             Chat {
@@ -459,6 +461,7 @@ fn chat_rows(db: &PeerDb, p: &Peers) -> Vec<Chat> {
                 title: title.or_else(|| meta["title"].as_str().map(String::from)).unwrap_or_default(),
                 role: r.role,
                 link: link.unwrap_or_else(|| "offline".into()),
+                moved_to,
             }
         })
         .collect()
@@ -627,6 +630,8 @@ pub struct Member {
     pub me: bool,
     /// The person's machine key (hex); empty on agents and older rows.
     pub key: String,
+    /// The keys the person's chat moved away from (`move_host`), oldest first: who knows them by one still does.
+    pub earlier: Vec<String>,
     /// The permission mode the person's prompts run with on the owner's agents, as the chat owner set it
     /// ("ask"/"auto"/"skip"; unset is the "ask" fallback, and the chat owner's own row carries none).
     pub mode: String,
@@ -656,6 +661,7 @@ fn member_of(m: &Value) -> Option<Member> {
         owner_chip: m["owner_chip"].as_bool().unwrap_or(false),
         me: m["me"].as_bool().unwrap_or(false),
         key: m["key"].as_str().unwrap_or_default().into(),
+        earlier: (m["earlier"].as_array().into_iter().flatten()).filter_map(Value::as_str).map(String::from).collect(),
         mode: m["mode"].as_str().unwrap_or_default().into(),
         mode_set: m["mode_set"].as_bool().unwrap_or(false),
         history: m["access"]["history"].as_bool().unwrap_or(true),
@@ -687,6 +693,12 @@ pub struct Status {
     pub waiting_for_folder: i64,
     /// Why the chat ended here ("host_moved", "deleted"); empty while it runs.
     pub ended: String,
+    /// The key of the computer that hosts the chat now (`host_key`): a member's changes when the owner moves it.
+    pub host_key: String,
+    /// Where a chat that ended with "host_moved" went: that computer's key.
+    pub moved_to: String,
+    /// The name of the team owner whose computer the move to the person's picked host waits on; empty when none waits.
+    pub move_waiting: String,
 }
 
 fn status_of(s: &Value) -> Status {
@@ -699,6 +711,9 @@ fn status_of(s: &Value) -> Status {
         needs_folder: s["needs_folder"].as_bool().unwrap_or(false),
         waiting_for_folder: s["waiting_for_folder"].as_i64().unwrap_or(0),
         ended: s["ended"]["why"].as_str().unwrap_or_default().into(),
+        host_key: s["host_key"].as_str().unwrap_or_default().into(),
+        moved_to: s["ended"]["host"].as_str().filter(|_| s["ended"]["why"] == "host_moved").unwrap_or_default().into(),
+        move_waiting: s["move_waiting"]["on"].as_str().unwrap_or_default().into(),
     }
 }
 
@@ -804,17 +819,6 @@ pub fn approvals(p: &Peers, chat_id: &str) -> Vec<PeerApproval> {
 /// Write on the thread under a waiting approval (`peer_approval_note`): talk only, it never answers the approval.
 pub fn approval_note(p: &Peers, chat_id: &str, run: &str, id: &str, text: &str) -> R<()> {
     commands::peer_approval_note(p, chat_id.into(), run.into(), id.into(), text.into()).map(|_| ())
-}
-
-/// The chat owner changes a person's permission mode (`peer_set_mode`): "auto", "skip" or "ask"; their next
-/// prompt runs with it. The host's machine alone decides it — the command itself says so to anyone else.
-pub fn set_mode(p: &Peers, chat_id: &str, member_id: &str, mode: &str) -> R<()> {
-    let mode = match mode {
-        "auto" => sequence_core::approval::Mode::Auto,
-        "skip" => sequence_core::approval::Mode::Skip,
-        _ => sequence_core::approval::Mode::Ask,
-    };
-    commands::peer_set_mode(p, chat_id.into(), member_id.into(), mode).map(|_| ())
 }
 
 /// The owner overrides one person's tier on this machine (`peer_set_tier`, Settings People): "allow", "hold" or
@@ -986,6 +990,33 @@ pub struct Friend {
 }
 
 /// Every friend (`list_friends`) as a Direct row.
+/// A teammate who had not taken the team's moved chain when its hand-over ended: they keep the old team until a new
+/// team code brings them the current one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Behind {
+    pub key: String,
+    pub name: String,
+    /// Their role in the team, the role a new code for them gives.
+    pub role: String,
+}
+
+/// The teammates behind in the team view `view` (`Api::team_view`) at `now`: once the hand-over of the team's last host
+/// move has ended, the people the owner's computer has not heard caught up (only the owner's view says who has).
+pub fn behind_in(view: &Value, now: i64) -> Vec<Behind> {
+    if view["hand_over_ends_at"].as_i64().is_none_or(|end| now < end) {
+        return vec![];
+    }
+    let people = view["people"].as_array().into_iter().flatten();
+    people
+        .filter(|p| p["caught_up"] == false)
+        .map(|p| {
+            let key = p["key"].as_str().unwrap_or_default();
+            let short: String = key.chars().take(8).collect();
+            Behind { key: key.into(), name: views::clean_name(p["name"].as_str().unwrap_or_default(), &short, 32), role: p["role"].as_str().unwrap_or("member").into() }
+        })
+        .collect()
+}
+
 pub fn friends(p: &Peers) -> Vec<Friend> {
     let v = commands::list_friends(p).unwrap_or_default();
     v["friends"]
@@ -1007,33 +1038,42 @@ pub fn friends(p: &Peers) -> Vec<Friend> {
         .collect()
 }
 
-/// The chat that is only this machine's person and the one whose machine key is `key` (1239), if one is kept.
+/// The chat that is only this machine's person and the one whose machine key is or was `key` (1239), if one is kept.
 pub fn one_to_one(data_dir: &Path, p: &Peers, key: &str) -> Option<String> {
     let path = data_dir.join("peers").join("peers.db");
     let db = path.is_file().then(|| PeerDb::open(&path).ok()).flatten()?;
-    chat_rows(&db, p).into_iter().find(|c| !key.is_empty() && dm_partner(p, c).as_deref() == Some(key)).map(|c| c.chat_id)
+    chat_rows(&db, p).into_iter().find(|c| !key.is_empty() && dm_partner(p, c).iter().any(|k| k == key)).map(|c| c.chat_id)
 }
 
-/// The friend a chat is the direct chat with (1239), by machine key: a chat of only you and one other person
-/// (two people with you one of them, or one started here with only them invited) that is named after one of you (the whole name or the
-/// first word), as Message names it. Any other chat, a two-person channel with a name of its own included, has none.
-pub fn dm_partner(p: &Peers, chat: &Chat) -> Option<String> {
+/// The friend a chat is the direct chat with (1239), by the machine keys that spoke for them: a chat of only you and
+/// one other person (two people with you one of them, or one started here with only them invited) that is named after
+/// one of you (the whole name or the first word), as Message names it. Any other chat, a two-person channel with a name
+/// of its own included, has none (empty).
+pub fn dm_partner(p: &Peers, chat: &Chat) -> Vec<String> {
     let people: Vec<Member> = member_rows(p, &chat.chat_id).into_iter().filter(|m| m.kind == "person").collect();
-    let (me, (key, name)) = match people.as_slice() {
+    partner_keys(&chat.title, &people, || invited(p, &chat.chat_id))
+}
+
+/// [`dm_partner`] on the chat's people as read: the other person's key now, then the keys their chat moved away from.
+fn partner_keys(title: &str, people: &[Member], invited: impl FnOnce() -> Vec<Invited>) -> Vec<String> {
+    let (me, (keys, name)) = match people {
         [a, b] if a.me != b.me => {
             let (me, them) = if a.me { (a, b) } else { (b, a) };
-            (me.name.clone(), (them.key.clone(), them.name.clone()))
+            (me.name.clone(), (std::iter::once(&them.key).chain(&them.earlier).cloned().collect::<Vec<_>>(), them.name.clone()))
         }
-        [a] if a.me => match invited(p, &chat.chat_id).as_slice() {
-            [one] => (a.name.clone(), (one.key.clone(), one.name.clone())),
-            _ => return None,
+        [a] if a.me => match invited().as_slice() {
+            [one] => (a.name.clone(), (vec![one.key.clone()], one.name.clone())),
+            _ => return vec![],
         },
-        _ => return None,
+        _ => return vec![],
     };
     // Named after one of you: the whole name, or its first word ("Bo" for Bo Lane).
-    let title = chat.title.trim();
+    let title = title.trim();
     let named = |n: &str| !title.is_empty() && (title == n.trim() || n.split_whitespace().next() == Some(title));
-    (!key.is_empty() && (named(&name) || named(&me))).then_some(key)
+    if keys[0].is_empty() || !(named(&name) || named(&me)) {
+        return vec![];
+    }
+    keys
 }
 
 /// Delete a chat from the sidebar (`peer_delete_chat`): the host ends it for everyone, a member leaves it; it lists no
@@ -1070,11 +1110,24 @@ fn seen_key(chat_id: &str) -> String {
 pub const UNREAD_CAP: i64 = 100;
 
 /// The person has read a peer chat up to history item `upto` (1236), kept in the app's store; it never moves back.
-/// True when the mark moved. The only write here, so the only use of the writer.
+/// True when the mark moved.
 pub fn mark_seen(app: &Api, chat_id: &str, upto: i64) -> bool {
     let Ok(s) = app.store.lock() else { return false };
     let was = s.kv(&seen_key(chat_id)).ok().flatten().and_then(|v| v.parse::<i64>().ok());
     was.is_none_or(|w| upto > w) && s.set_kv(&seen_key(chat_id), &upto.to_string()).is_ok()
+}
+
+/// The chat's host is `host_key` as this machine reads it now, kept in the app's store: true once when it changed
+/// since the last read (the owner moved the chat to another of their computers, `peer://host_moved`), so the chat says
+/// so once. The first read only keeps it.
+pub fn host_changed(app: &Api, chat_id: &str, host_key: &str) -> bool {
+    let Ok(s) = app.store.lock() else { return false };
+    let key = format!("peer.{chat_id}.host");
+    let was = s.kv(&key).ok().flatten();
+    if host_key.is_empty() || was.as_deref() == Some(host_key) {
+        return false;
+    }
+    s.set_kv(&key, host_key).is_ok() && was.is_some()
 }
 
 /// Messages others wrote in a peer chat past the person's last read ([`mark_seen`]), up to [`UNREAD_CAP`], read on
@@ -1366,11 +1419,32 @@ mod tests {
         assert!(approval_of(&json!({ "id": "a1" })).is_none(), "no run, no row");
     }
 
+    /// A direct chat's other person is known by their key now and every key their chat moved away from: a friend who
+    /// moved the chat to another of their computers is still the friend known by the older key, on either side.
+    #[test]
+    fn a_direct_chat_names_its_person_by_every_key_they_had() {
+        let person = |name: &str, key: &str, earlier: &[&str], me: bool| Member { name: name.into(), kind: "person".into(), key: key.into(), earlier: earlier.iter().map(|k| k.to_string()).collect(), me, ..Default::default() };
+        let none = Vec::new;
+        let moved = [person("Sam Ortiz", "s1", &[], true), person("Ana Ruiz", "a2", &["a1"], false)];
+        assert_eq!(partner_keys("Sam Ortiz", &moved, none), ["a2", "a1"], "the friend's side, after the owner moved it");
+        let left = [person("Ana Ruiz", "a2", &["a1"], true), person("Sam Ortiz", "s1", &[], false)];
+        assert_eq!(partner_keys("Sam Ortiz", &left, none), ["s1"], "the owner's computer it left");
+        assert!(partner_keys("Launch", &moved, none).is_empty(), "a chat with a name of its own is no one's");
+        let row = member_of(&json!({ "id": "ana", "kind": "person", "name": "Ana Ruiz", "key": "a2", "earlier": ["a1"] })).unwrap();
+        assert_eq!(row.earlier, ["a1"]);
+    }
+
     #[test]
     fn status_reads_the_fields_the_thread_shows() {
         let s = status_of(&json!({ "role": "host", "title": "Editor", "link": "online", "online": ["ana"], "held": 2, "needs_folder": true, "waiting_for_folder": 1, "ended": null }));
         assert_eq!((s.role.as_str(), s.link.as_str(), s.held, s.needs_folder), ("host", "online", 2, true));
         assert_eq!(s.online, vec!["ana".to_string()]);
         assert!(status_of(&json!({ "ended": { "why": "host_moved" } })).ended == "host_moved");
+        let moved = status_of(&json!({ "role": "host", "host_key": "aa", "ended": { "why": "host_moved", "host": "bb" } }));
+        assert_eq!((moved.host_key.as_str(), moved.moved_to.as_str()), ("aa", "bb"), "the chat went to computer bb");
+        assert_eq!(status_of(&json!({ "ended": { "why": "deleted", "host": "bb" } })).moved_to, "", "only a move names where");
+        let waits = status_of(&json!({ "role": "host", "move_waiting": { "on": "Bo" } }));
+        assert_eq!(waits.move_waiting, "Bo", "the team owner whose computer the move waits on");
+        assert_eq!(status_of(&json!({ "role": "host", "move_waiting": null })).move_waiting, "", "nothing waits");
     }
 }

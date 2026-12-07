@@ -4,7 +4,7 @@
 // builders, through `cargo run -p seq-mcp --example preamble_bytes`). Prints one JSON table; tokens are bytes / 4.
 //
 // Usage: node scripts/harness-bytes.mjs [--seqd PATH] [--out FILE]
-//   Without --seqd it builds the debug seqd first (`node scripts/sidecar.mjs debug`, honouring CARGO_TARGET_DIR).
+//   Without --seqd it builds the debug seqd first (`cargo build -p sequence-daemon`, honouring CARGO_TARGET_DIR).
 //
 // `seqd mcp` reaches its host over the harness socket. This script is that host: it answers `caps` the way the app
 // (a browser, computer use) or the daemon (`seqd brief`: neither) would, and refuses every other op, so a measurement
@@ -20,18 +20,20 @@ import { targetDir } from "./sidecar-lib.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-/** The client kinds Nova runs: the app's lead in a 1:1 chat, a side thread at the depth cap, an AI teammate's own
- * turn, and `seqd brief` (the daemon's harness: no browser, no screen). Lean by default (the owner's rule): the app
- * lists `browser` and `computer` only once the person switched them on (`seq_mcp::ToolSwitches`), so the app kinds
- * carry neither, and `lead_tools_on` / `child_tools_on` are the same runs with both switched on. `preamble` names the
- * kind whose turn preamble applies (the switch changes no preamble). */
+/** Every kind states `read_only: false`: the daemon fails closed (`SocketHarness::caps`), so a host that leaves it out
+ * measures a read-only run, which lists no thread writes and no browser. A tool listed by both servers is an error.
+ * The client kinds Nova runs: the app's lead in a 1:1 chat, a side thread at the depth cap, an AI teammate's own
+ * turn, and `seqd brief` (the daemon's harness: no browser, no screen). App runs model real defaults: browser is ON by
+ * default (`crates/seq-shell/src/browser/mod.rs`) and computer use is OFF by default (`ToolSwitches`); `lead_tools_on`
+ * / `child_tools_on` are the same runs with computer use switched on too. `preamble` names the kind whose turn preamble
+ * applies (the switch changes no preamble). */
 export const KINDS = [
-  { kind: "lead", run: "lead-run", depth: 0, caps: { browser: false, computer: false, teammate: false } },
-  { kind: "child_max_depth", run: "child-run", depth: 2, caps: { browser: false, computer: false, teammate: false } },
-  { kind: "teammate", run: "mate-run", depth: 0, caps: { browser: false, computer: false, teammate: true } },
-  { kind: "seqd_brief", run: "brief-run", depth: 0, caps: { browser: false, computer: false, teammate: false } },
-  { kind: "lead_tools_on", preamble: "lead", run: "lead-on-run", depth: 0, caps: { browser: true, computer: true, teammate: false } },
-  { kind: "child_tools_on", preamble: "child_max_depth", run: "child-on-run", depth: 2, caps: { browser: true, computer: true, teammate: false } },
+  { kind: "lead", run: "lead-run", depth: 0, caps: { browser: true, computer: false, teammate: false, read_only: false } },
+  { kind: "child_max_depth", run: "child-run", depth: 2, caps: { browser: true, computer: false, teammate: false, read_only: false } },
+  { kind: "teammate", run: "mate-run", depth: 0, caps: { browser: true, computer: false, teammate: true, read_only: false } },
+  { kind: "seqd_brief", run: "brief-run", depth: 0, caps: { browser: false, computer: false, teammate: false, read_only: false } },
+  { kind: "lead_tools_on", preamble: "lead", run: "lead-on-run", depth: 0, caps: { browser: true, computer: true, teammate: false, read_only: false } },
+  { kind: "child_tools_on", preamble: "child_max_depth", run: "child-on-run", depth: 2, caps: { browser: true, computer: true, teammate: false, read_only: false } },
 ];
 
 export const bytes = (s) => Buffer.byteLength(s ?? "", "utf8");
@@ -168,6 +170,9 @@ export async function listServer(argv, { timeoutMs = 20_000, env = process.env }
 
 /** One kind's row: what its tool list and instructions weigh, and the preamble per vendor turn. */
 export function row(listed, preamble) {
+  const names = listed.tools.map((t) => t.name);
+  const twice = names.filter((n, i) => names.indexOf(n) !== i);
+  if (twice.length) throw new Error(`tools listed twice: ${[...new Set(twice)].join(", ")}`);
   const per_tool = Object.fromEntries(listed.tools.map((t) => [t.name, bytes(JSON.stringify(t))]));
   const tools_bytes = bytes(JSON.stringify(listed.tools));
   const instructions_bytes = bytes(listed.instructions);
@@ -200,7 +205,7 @@ async function main(argv) {
     else if (argv[i] === "--commit") commit = argv[++i];
   }
   if (!seqd) {
-    sh(process.execPath, [join(root, "scripts", "sidecar.mjs"), "debug"]);
+    sh("cargo", ["build", "-p", "sequence-daemon"]);
     seqd = join(targetDir(root), "debug", process.platform === "win32" ? "seqd.exe" : "seqd");
   }
   const preamble = JSON.parse(sh("cargo", ["run", "-q", "-p", "seq-mcp", "--example", "preamble_bytes"]).trim().split("\n").pop());

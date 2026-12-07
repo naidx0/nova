@@ -1730,7 +1730,7 @@ fn doc_chip_in(id: String, chip: &DocChip, view: &Entity<ThreadView>, grid: bool
     let ring_id = gpui::ElementId::Name(id.clone().into());
     // Every chat draws a file as the kit's one attachment card, its kind on the line under the
     // name; an image on disk is its thumbnail.
-    let a = nova_kit::controls::Attachment { glyph: chip.glyph, name: chip_words(chip).concat().into(), meta: chip.kind.clone(), thumb: chip_thumb(chip), grid };
+    let a = nova_kit::controls::Attachment { glyph: chip.glyph, name: chip_words(chip).concat().into(), meta: chip.kind.clone(), thumb: chip_thumb(chip, nova_kit::frame_cache::Drawer::new(window, cx)), grid };
     nova_kit::controls::attachment(id, &a, dm_ink(&t).pilot, window, cx)
         // Hover shows the doc's preview, a click puts the doc side by side.
         .on_click(move |_, window, cx| {
@@ -1767,9 +1767,9 @@ fn doc_chip_in(id: String, chip: &DocChip, view: &Entity<ThreadView>, grid: bool
 
 /// An image chip's picture when its file is on disk at an absolute path: the card draws it as a thumbnail. A path
 /// relative to the thread's folder keeps the file card (the folder is the view's, not read while it draws).
-fn chip_thumb(chip: &DocChip) -> Option<std::sync::Arc<gpui::RenderImage>> {
+fn chip_thumb(chip: &DocChip, by: nova_kit::frame_cache::Drawer) -> Option<std::sync::Arc<gpui::RenderImage>> {
     let p = std::path::Path::new(chip.open.strip_prefix("file/")?);
-    (chip.kind.as_ref() == "Image" && p.is_absolute()).then(|| super::shots::file_thumb(p)).flatten()
+    (chip.kind.as_ref() == "Image" && p.is_absolute()).then(|| super::shots::file_thumb(p, by)).flatten()
 }
 
 /// The chip says each thing once: a doc's name line is its name alone, cut to [`DOC_NAME_MAX`]; its kind sits on the
@@ -2608,6 +2608,12 @@ thread_local! {
     static LINK_VIEWS: std::cell::RefCell<std::collections::HashMap<u64, gpui::WeakEntity<ThreadView>>> = Default::default();
 }
 
+pub(crate) fn forget_link_view(id: gpui::EntityId) {
+    LINK_VIEWS.with(|m| {
+        m.borrow_mut().remove(&id.as_u64());
+    });
+}
+
 /// The file an answer names in code, so a preview or a file can be clicked: a path or
 /// a file name with a known extension, `src/lib.rs`, `README.md`, `/Users/me/site/notes.md`. Never a command, an
 /// identifier (`ui.coding`), a version (`1.2.3`), a glob or a web address; a page keeps its chip
@@ -3143,12 +3149,41 @@ pub(crate) fn rate_limit_shelf(ix: usize, r: &RateLimit, view: &Entity<ThreadVie
     super::notice("clock", line, "rate-limit-line", actions, cx).debug_selector(|| "rate-limit".into()).into_any_element()
 }
 
-/// The newest message's rate limit that still waits for an answer, with its item: the shelf on the chat box.
+/// The newest message's rate limit that still waits for an answer, with its item: the shelf on the chat box. It can
+/// sit above the person's line (a send refused before it was stored still posts it), so it reads the whole thread.
 pub fn waiting_limit(items: &[Item]) -> Option<(usize, &RateLimit)> {
     items.iter().enumerate().rev().find_map(|(i, it)| match it {
         Item::Message { rate_limit: Some(r), .. } => Some((i, r)),
         _ => None,
     })
+}
+
+/// The thread's last turn, newest row first: the rows after the person's own newest send. The question dock's scan
+/// reads these, not the whole thread.
+pub fn last_turn(items: &[Item]) -> impl Iterator<Item = (usize, &Item)> {
+    let me = Who::me().name();
+    items.iter().enumerate().rev().take_while(move |(_, i)| {
+        touched();
+        !matches!(i, Item::Bubble { .. }) && !matches!(i, Item::Message { who: Who::Person { name, .. }, .. } if *name == me)
+    })
+}
+
+#[cfg(test)]
+thread_local! {
+    static TOUCHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts one row a per-frame tail scan read (tests only).
+#[inline(always)]
+pub(crate) fn touched() {
+    #[cfg(test)]
+    TOUCHED.with(|t| t.set(t.get() + 1));
+}
+
+/// The rows the tail scans read since the last call.
+#[cfg(test)]
+pub(crate) fn take_touched() -> usize {
+    TOUCHED.with(|t| t.replace(0))
 }
 
 /// A message that carries a rate limit and nothing else: its limit is the shelf on the chat box, so the thread draws
@@ -3671,13 +3706,14 @@ fn staged_line(
     // A stage change streams in rather than snapping: a new first word (Thinking to
     // Working) sweeps in letter by letter on the kit's motion under the shimmer; under reduced motion it swaps.
     let stage = words.split_whitespace().next().unwrap_or_default().to_string();
-    let sweep = (live && sweeps).then(|| nova_kit::motion::present::relabel(&id, &stage, window, cx)).flatten();
+    // The sweep asks for its frames where it draws: on the cached view's stage, so they redraw the words alone.
+    let sweep = (live && sweeps).then(|| nova_kit::motion::present::relabeled(&id, &stage, cx)).flatten();
     // Zero-size marks name the stage and the sweep for tests, so no named box crosses the line's words.
     let says = format!("{id}-says-{stage}");
     let swept = sweep.is_some().then(|| format!("{id}-sweep"));
     let marks = [Some(says), swept].into_iter().flatten().map(|sel| div().absolute().size_0().debug_selector(move || sel));
     let words = match live {
-        true => nova_kit::controls::shimmer_swept(words, WORK_ROLE, t.text3, t.text1, true, sweep.map(|p| (p, stage.chars().count())), window, cx),
+        true => nova_kit::controls::shimmer_swept(words, WORK_ROLE, t.text3, t.text1, true, sweep.map(|tr| (tr, stage.chars().count())), window, cx),
         false => label(words, WORK_ROLE, mix(t.text3, t.text2, h)),
     };
     // The kit's label never shrinks on its own, so long words ran past the row and the window: they sit in a box that
@@ -3839,7 +3875,7 @@ pub fn work_row(
         gpui::ElementId::Name(sel.clone().into()),
         !collapsed,
         turn_live,
-        |window, cx| drop_rows(work_steps(ix, steps, coding, track, window, cx), &t).into_any_element(),
+        |window, cx| drop_rows(work_steps(ix, steps, coding, turn_live, track, window, cx), &t).into_any_element(),
         window,
         cx,
     )
@@ -3851,7 +3887,7 @@ pub fn work_row(
 
 /// An open run's rows: each step with the screenshot it took under it, and steps in a row that drove the
 /// computer or the browser as one "Used the computer, 3 steps" row that opens on them.
-fn work_steps(ix: usize, steps: &[Step], coding: bool, track: &Track, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+fn work_steps(ix: usize, steps: &[Step], coding: bool, live: bool, track: &Track, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let mut out = Vec::new();
     let all = pieces(steps, coding);
     let mut p = 0;
@@ -3880,7 +3916,7 @@ fn work_steps(ix: usize, steps: &[Step], coding: bool, track: &Track, window: &m
                     super::data::Drove::Computer => "monitor",
                     super::data::Drove::Browser => super::shots::BROWSER_GLYPH,
                 };
-                (fold_row(ix, r.start, "fold", glyph, words, &steps[r.clone()], open, track, window, cx), open.then_some(r))
+                (fold_row(ix, r.start, "fold", glyph, words, &steps[r.clone()], open, track, window, cx), Some(("fold", open, r)))
             }
             // As T3 Code draws it: a coding run's tool steps in a row are one group row, "Ran 2
             // commands", closed until pressed. Only a press opens or closes it: a group that stood open while one of its
@@ -3889,17 +3925,32 @@ fn work_steps(ix: usize, steps: &[Step], coding: bool, track: &Track, window: &m
             Piece::Group(r) => {
                 let open = (track.is)(TrackOpen::Fold(ix, r.start), cx);
                 let group = &steps[r.clone()];
-                (fold_row(ix, r.start, "group", group_glyph(group), group_words(group), group, open, track, window, cx), open.then_some(r))
+                (fold_row(ix, r.start, "group", group_glyph(group), group_words(group), group, open, track, window, cx), Some(("group", open, r)))
             }
         };
-        let Some(r) = r else {
+        let Some((kind, open, r)) = r else {
             out.push(head);
             continue;
         };
-        // A group's call repeated in the same words anywhere in it is one row with its count, where it first stood.
-        let rows: Vec<AnyElement> = merged(steps, r).into_iter().map(|(k, s)| shot_step(ix, k, &s, coding, track, window, cx)).collect();
+        // Its rows fold open and shut under it on the kit's motion, as the run's own steps do, never all at once; the
+        // box stays drawn while shut (no height, no rows built) so the next press moves from where it rests. While the
+        // turn streams an open group takes each new row at once, as the run's steps do.
+        let sel = format!("step-{kind}-rows-{ix}-{}", r.start);
         let t = cx.theme().clone();
-        out.push(div().flex().flex_col().min_w(px(0.)).child(head).child(drop_rows(rows, &t)).into_any_element());
+        let rows = nova_kit::motion::present::fold_live(
+            gpui::ElementId::Name(sel.clone().into()),
+            open,
+            live,
+            |window, cx| {
+                // A group's call repeated in the same words anywhere in it is one row with its count, where it first stood.
+                let rows: Vec<AnyElement> = merged(steps, r).into_iter().map(|(k, s)| shot_step(ix, k, &s, coding, track, window, cx)).collect();
+                drop_rows(rows, &t).into_any_element()
+            },
+            window,
+            cx,
+        )
+        .debug_selector(move || sel);
+        out.push(div().flex().flex_col().min_w(px(0.)).child(head).child(rows).into_any_element());
     }
     out
 }
@@ -5773,11 +5824,12 @@ fn product_files(products: &[DocChip], skip: &[usize], ui: &ItemUi, view: &Entit
         return None;
     }
     let ix = ui.ix;
-    let grid = shown.iter().filter(|(_, c)| chip_thumb(c).is_some()).count() > 1;
+    let by = nova_kit::frame_cache::Drawer::new(window, cx);
+    let grid = shown.iter().filter(|(_, c)| chip_thumb(c, by).is_some()).count() > 1;
     let items = shown
         .into_iter()
         .map(|(i, c)| {
-            let image = chip_thumb(c).is_some();
+            let image = chip_thumb(c, by).is_some();
             let el = div()
                 .relative()
                 .child(doc_chip_in(format!("made-{ix}-{i}"), c, view, grid, window, cx))
@@ -8392,6 +8444,11 @@ pub fn hero_mark(m: Mark, state: nova_kit::MarkState, window: &mut Window, cx: &
 
 pub fn label_row(text: impl Into<SharedString>, role: Role, color: Hsla) -> Div {
     styled(role, color).child(text.into())
+}
+
+#[cfg(test)]
+pub(crate) fn link_views_len() -> usize {
+    LINK_VIEWS.with(|m| m.borrow().len())
 }
 
 #[cfg(test)]

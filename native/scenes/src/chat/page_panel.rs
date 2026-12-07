@@ -328,6 +328,7 @@ pub fn pane(
         folder: panel.folder.clone(),
         st: None,
         chat: None,
+        drawer: Some(nova_kit::frame_cache::Drawer::new(window, cx)),
     };
     let inner = match panel.html.clone() {
         Some(html) if panel.source => div()

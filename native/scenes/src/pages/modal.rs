@@ -67,7 +67,7 @@ fn overlay_with(width: Option<f32>, scroll: bool, deep: bool, body: impl Fn(&mut
             .child(div().debug_selector(|| ID.into()).relative().top(u(overlays::presented().dy)).occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(card))
             .into_any_element()
     });
-    Overlay { id: ID.into(), kind: Kind::Free, content, on_key: None, on_close: None, restore: None, on_text: None, follow: None, size: None }
+    Overlay { id: ID.into(), kind: Kind::Free, content, on_key: None, on_close: None, on_gone: None, restore: None, on_text: None, follow: None, size: None }
 }
 
 /// Whether the card is open.

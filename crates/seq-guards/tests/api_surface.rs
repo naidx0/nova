@@ -37,7 +37,6 @@ const UNCALLED: &[&str] = &[
     "doc_comments",
     "doc_create",
     "doc_edit",
-    "team_invite",
     "team_remove",
     "team_set_role",
     "sheet_create",

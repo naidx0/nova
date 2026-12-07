@@ -431,6 +431,12 @@ for line in turns:
     _da = _re.search(r"DONEAFTER (\d+)", _re.sub(r"<history>.*?</history>", "", text, flags=_re.S))
     if _da:
         open(os.path.join(os.path.realpath(os.getcwd()), ".fake-auto"), "w").write(f"0 {_da.group(1)}")
+    # FAKE_TOOL_FIRST=1: the "TOOL" lines (below) run before the answer, as a coding run calls a tool and then answers.
+    _tools = _re.findall(r"^TOOL (\w+) (\{.*\})\r?$", fake_shot.ask(text) if fake_shot.on() else _re.sub(r"<history>.*?</history>", "", text, flags=_re.S), _re.M)
+    _tools_first = bool(os.environ.get("FAKE_TOOL_FIRST")) and bool(_tools)
+    for k, (name, raw) in enumerate(_tools if _tools_first else []):
+        out({"type": "assistant", "message": {"id": f"msg_{n}x{k}", "content": [{"type": "tool_use", "id": f"tu_tool_{n}_{k}", "name": name, "input": json.loads(raw)}]}})
+        out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": f"tu_tool_{n}_{k}", "content": "ok"}]}})
     if "Name this chat in 2 to 6 words" in text:
         # Like a cheap model naming a chat (app naming.rs): the request's words that say what the work is, never a greeting.
         import re
@@ -816,7 +822,7 @@ for line in turns:
         c.close()
     # "TOOL <name> <json input>" lines (completion gate, slice A): the agent uses that tool (Edit, Bash) the way the CLI
     # reports it, its tool_use then a tool_result that succeeded. Nothing is run or written.
-    for k, (name, raw) in enumerate(_re.findall(r"^TOOL (\w+) (\{.*\})\r?$", new, _re.M)):
+    for k, (name, raw) in enumerate([] if _tools_first else _re.findall(r"^TOOL (\w+) (\{.*\})\r?$", new, _re.M)):
         tu = f"tu_tool_{n}_{k}"
         out({"type": "assistant", "message": {"id": f"msg_{n}x{k}", "content": [{"type": "tool_use", "id": tu, "name": name, "input": json.loads(raw)}]}})
         out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tu, "content": "ok"}]}})

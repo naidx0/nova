@@ -94,7 +94,7 @@ fn bench(n: usize, cx: &mut TestAppContext) {
     }
     line("scroll", n, &mut scroll, 0);
 
-    // Theme switch through its crossfade.
+    // Theme switch through its crossfade, a display frame every 16 ms (it steps on the display's frames).
     cx.update(|window, cx| {
         use crate::pages::foundations::settings::{choose_theme, ThemeChoice};
         let to = if cx.theme().mode == nova_kit::Mode::Dark { ThemeChoice::Light } else { ThemeChoice::Dark };
@@ -105,6 +105,7 @@ fn bench(n: usize, cx: &mut TestAppContext) {
         at(t0, t);
         cx.executor().advance_clock(Duration::from_millis(16));
         cx.run_until_parked();
+        cx.update(|window, cx| window.simulate_next_frame(cx));
         fade.push(frame(cx));
     }
     line("theme_switch", n, &mut fade, 0);
@@ -132,6 +133,35 @@ fn perf_chat_800(cx: &mut TestAppContext) {
 #[gpui::test]
 fn perf_chat_4000(cx: &mut TestAppContext) {
     bench(4000, cx);
+}
+
+/// A stored thread of 5,000 rows opened as the app opens it: the store's read and the build, then the first frames.
+#[gpui::test]
+fn perf_chat_open_stored_5000(cx: &mut TestAppContext) {
+    let n = 5000;
+    cx.update(|cx| {
+        nova_kit::theme::init(cx);
+        nova_kit::controls::text_area::bind_keys(cx);
+        nova_data::install(nova_data::testing::boot_temp("perf-open-stored"), cx);
+    });
+    let api = cx.update(|cx| nova_data::api(cx).unwrap());
+    let t = api.create_thread("Long".into(), "claude".into(), None, None, None).unwrap();
+    {
+        let s = api.store.lock().unwrap();
+        for i in 0..n {
+            s.add_message(t, if i % 2 == 0 { "user" } else { "agent" }, "text", &format!("Message {i}")).unwrap();
+        }
+    }
+    let key = crate::real::thread_key(t);
+    let started = Instant::now();
+    let (_view, cx): (Entity<ThreadView>, _) = cx.add_window_view(move |_, cx| ThreadView::new(data::source(cx).thread(&key), cx));
+    let built = ms(started);
+    cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+    let mut open: Vec<f64> = (0..3).map(|_| frame(cx)).collect();
+    println!("PERF open_stored rows={n} build_ms={built:.1} open_total_ms={:.1}", ms(started));
+    line("open_stored", n, &mut open, 0);
+    let mut idle: Vec<f64> = (0..20).map(|_| frame(cx)).collect();
+    line("idle_stored", n, &mut idle, 0);
 }
 
 /// Streaming is never choppy (DECISIONS: streaming must be smooth): a reply streams delta by delta
@@ -178,7 +208,10 @@ fn streaming_costs_one_small_frame_a_delta_however_long_the_reply(cx: &mut TestA
         };
         let (early, late) = (median(&costs[50..150]), median(&costs[500..600]));
         let worst = costs.iter().cloned().fold(0.0, f64::max);
-        println!("PERF stream {what} rows={rows} deltas={} early_floor_ms={early:.2} late_floor_ms={late:.2} worst_ms={worst:.2}", costs.len());
+        let mut sorted = costs.clone();
+        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let p95 = sorted[sorted.len() * 95 / 100];
+        println!("PERF stream {what} rows={rows} deltas={} early_floor_ms={early:.2} late_floor_ms={late:.2} p95_ms={p95:.2} worst_ms={worst:.2}", costs.len());
         assert!(late <= early * 3.0 + 2.0, "{what}: a late delta costs {late:.2} ms against {early:.2} ms early: the reply re-lays out whole");
     }
 }
@@ -240,4 +273,133 @@ fn a_live_runs_new_rows_cost_one_frame_each(cx: &mut TestAppContext) {
     println!("PERF live_run_growth frames_asked_per_row={per_row:?}");
     assert!(per_row.iter().all(|n| *n <= 2), "each new row of a live run asks for at most two more frames: {per_row:?}");
     motion::set_virtual_now(None);
+}
+
+/// A 2,000-row thread whose newest turn is a reply streaming in, drawn on its tail.
+fn long_stream(coding: bool, cx: &mut TestAppContext) -> (Entity<ThreadView>, &mut VisualTestContext) {
+    cx.update(|cx| {
+        nova_kit::theme::init(cx);
+        nova_kit::controls::text_area::bind_keys(cx);
+    });
+    let (view, cx): (Entity<ThreadView>, _) = cx.add_window_view(move |_, cx| {
+        let mut v = ThreadView::new(data::source(cx).thread("site-launch"), cx);
+        v.coding = coding;
+        let mut items = rows(2000);
+        items.push(Item::bubble("explain the parser"));
+        v.set_items(items);
+        v
+    });
+    cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+    for i in 0..3 {
+        cx.update(|_, cx| view.update(cx, |v, cx| v.bench_text(&format!("word{i} "), cx)));
+        frame(cx);
+    }
+    (view, cx)
+}
+
+/// A streaming frame builds each drawn row once: the list's height pass (Infer) laid the visible rows out, then its
+/// paint pass laid them out again, so every row on screen was built twice a frame while a reply streamed.
+#[gpui::test]
+fn a_streaming_frame_builds_each_drawn_row_once(cx: &mut TestAppContext) {
+    let (view, cx) = long_stream(false, cx);
+    for i in 0..5 {
+        cx.update(|_, cx| view.update(cx, |v, cx| v.bench_text(&format!("more{i} "), cx)));
+        super::view::take_row_builds();
+        frame(cx);
+        let built = super::view::take_row_builds();
+        let last = view.read_with(cx, |v, _| v.model.items.len() - 1);
+        assert!(built.contains(&last), "control: the streaming reply is built this frame: {built:?}");
+        let mut twice: Vec<usize> = built.iter().copied().filter(|ix| built.iter().filter(|b| *b == ix).count() > 1).collect();
+        twice.sort_unstable();
+        twice.dedup();
+        assert!(twice.is_empty(), "rows built more than once in one streaming frame: {twice:?} of {built:?}");
+    }
+}
+
+/// The list's height still follows a short thread's rows when a frame skips its height pass (council 102w and 104r):
+/// while a reply streams into a short thread, every frame either keeps the first post exactly where it started or, once
+/// the talk overflows, keeps the newest row on the foot. A list sized by last frame's rows ran a frame behind them and
+/// pushed the talk up by the newest line.
+#[gpui::test]
+fn a_short_thread_growing_by_a_stream_stays_top_aligned(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        nova_kit::theme::init(cx);
+        nova_kit::controls::text_area::bind_keys(cx);
+    });
+    let (view, cx): (Entity<ThreadView>, _) = cx.add_window_view(move |_, cx| {
+        let mut v = ThreadView::new(data::source(cx).thread("site-launch"), cx);
+        v.set_items(vec![Item::message(Who::priya(), "11:42", spans("Message 0")), Item::message(Who::me(), "11:42", spans("Message 1"))]);
+        v
+    });
+    cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+    for _ in 0..3 {
+        frame(cx);
+    }
+    let rows = cx.debug_bounds("thread-rows").expect("the thread's body");
+    let top = f32::from(cx.debug_bounds("msg-mark-0").expect("the first post's face").top() - rows.top());
+    assert!(top <= 64.0, "control: a short thread starts at the top: {top} px under the body's top");
+    let (mut top_frames, mut foot_frames) = (0, 0);
+    for i in 0..120 {
+        cx.update(|_, cx| view.update(cx, |v, cx| v.bench_text(&format!("A line of the reply, word {i}.\n\n"), cx)));
+        frame(cx);
+        let rows = cx.debug_bounds("thread-rows").expect("the thread's body");
+        let last = view.read_with(cx, |v, _| v.model.items.len() - 1);
+        let newest = cx.debug_bounds(Box::leak(format!("msg-row-{last}").into_boxed_str())).expect("the streaming reply is drawn");
+        let at_top = cx.debug_bounds("msg-mark-0").is_some_and(|f| (f32::from(f.top() - rows.top()) - top).abs() <= 0.5);
+        let on_foot = f32::from(rows.bottom() - newest.bottom()) <= 48.0;
+        // The list is as tall as its rows: the newest is drawn whole, not cut by a list a line short.
+        let list = view.read_with(cx, |v, _| v.list.viewport_bounds());
+        let whole = newest.bottom() <= list.bottom() + gpui::px(0.5);
+        assert!((at_top && whole) || on_foot, "delta {i}: the talk neither starts at the top whole nor ends on the foot: newest {newest:?} in the list {list:?} in {rows:?}");
+        top_frames += usize::from(at_top && !on_foot);
+        foot_frames += usize::from(on_foot && !at_top);
+    }
+    assert!(top_frames > 0 && foot_frames > 0, "control: the reply grew from a short thread into a long one ({top_frames} short frames, {foot_frames} long)");
+}
+
+/// The docked question's per-frame scan reads the thread's last turn, back to the person's newest send, not the whole
+/// thread: a send answers the docked question, so nothing it looks for lies above it.
+/// Contract change (review S1 and S2; this asked the same of the approval and rate-limit scans): an older approval and
+/// the resume shelf can wait above the person's line, so those two still read back to the thread's start
+/// (`an_older_approval_and_a_rate_limit_stay_open_above_the_persons_line`).
+#[gpui::test]
+fn the_tail_scans_read_only_the_last_turn(cx: &mut TestAppContext) {
+    let (view, cx) = long_stream(true, cx);
+    view.read_with(cx, |v, _| {
+        let items = &v.model.items;
+        let turn = items.len() - items.iter().rposition(|i| matches!(i, Item::Bubble { .. })).unwrap();
+        super::items::take_touched();
+        assert_eq!(v.docked_question(), None);
+        let q = super::items::take_touched();
+        assert!(q <= turn, "a {}-row thread whose last turn is {turn} rows: the question read {q}", items.len());
+    });
+}
+
+/// A waiting approval and a waiting rate limit stay shown above the person's newer line (review S1 and S2): a send
+/// declines only the newest of two waiting approvals, and a send refused before it was stored (local runs off, no
+/// project) still posts the person's line; the older card and the resume shelf, with its only Cancel, keep waiting.
+#[gpui::test]
+fn an_older_approval_and_a_rate_limit_stay_open_above_the_persons_line(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        nova_kit::theme::init(cx);
+        nova_kit::controls::text_area::bind_keys(cx);
+    });
+    let (view, cx): (Entity<ThreadView>, _) = cx.add_window_view(move |_, cx| ThreadView::new(data::source(cx).thread("site-launch"), cx));
+    let approval = Item::PilotLine {
+        mark: nova_kit::icons::Mark::Lead,
+        text: "".into(),
+        citations: vec![],
+        question: Some(data::Question { title: "Run npm test?".into(), options: vec![("Allow".into(), false), ("Deny".into(), false)], other: "ap1".into(), detail: "npm test".into(), picked: None }),
+        id: None,
+        reactions: vec![],
+    };
+    let mut limited = Item::message(Who::Pilot(nova_kit::icons::Mark::Lead), "11:42", vec![]);
+    if let Item::Message { rate_limit, .. } = &mut limited {
+        *rate_limit = Some(data::RateLimit { title: "Lead hit its usage limit".into(), body: "Resets at 12:00.".into(), resume: "Resume when it resets".into(), switch_to: "".into() });
+    }
+    view.update(cx, |v, _| v.set_items(vec![Item::bubble("check the build"), approval, limited, Item::bubble("and the docs")]));
+    view.read_with(cx, |v, _| {
+        assert!(v.approval_open(), "the older approval still waits above the person's line");
+        assert_eq!(super::items::waiting_limit(&v.model.items).map(|(ix, _)| ix), Some(2), "the resume shelf still waits above the person's line");
+    });
 }

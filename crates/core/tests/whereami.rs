@@ -43,11 +43,11 @@ fn a_session_a_channel_thread_and_a_chat_each_read_their_place() {
     let side = s
         .create_thread_as("signup-form", "claude", Some(lead), "member", None)
         .unwrap();
-    let a = where_you_are(&s, chat, &ctx()).unwrap();
+    let a = where_you_are(&s, chat, &ctx(), true).unwrap();
     assert!(a.contains("- place: chat \"Plain chat\""), "{a}");
-    let l = where_you_are(&s, lead, &ctx()).unwrap();
+    let l = where_you_are(&s, lead, &ctx(), true).unwrap();
     assert!(l.contains("- place: session \"site-launch\""), "{l}");
-    let b = where_you_are(&s, side, &ctx()).unwrap();
+    let b = where_you_are(&s, side, &ctx(), true).unwrap();
     assert!(
         b.contains("- place: thread \"signup-form\" in site-launch"),
         "{b}"
@@ -76,6 +76,7 @@ fn the_tool_guide_makes_novas_page_and_connector_cards_explicit() {
         role: "a Pilot",
         folder: Some("/work/codeforge".into()),
         codes_elsewhere: false,
+        read_only_pilot: false,
     };
     let tools = vec!["artifact".to_string(), "show".to_string()];
     let block = tools_block(&facts, &tools);
@@ -127,9 +128,9 @@ fn the_stable_part_is_the_same_bytes_on_every_turn() {
     let side = s
         .create_thread("signup-form", "claude", Some(lead))
         .unwrap();
-    let first = where_you_are(&s, side, &ctx()).unwrap();
+    let first = where_you_are(&s, side, &ctx(), true).unwrap();
     s.create_thread("billing", "claude", Some(lead)).unwrap();
-    let second = where_you_are(&s, side, &ctx()).unwrap();
+    let second = where_you_are(&s, side, &ctx(), true).unwrap();
     assert_ne!(first, second, "a new sibling changes the card");
     assert!(
         first.starts_with(RULES) && second.starts_with(RULES),
@@ -142,11 +143,11 @@ fn the_stable_part_is_the_same_bytes_on_every_turn() {
         "the cacheable prefix is byte-identical"
     );
     assert_eq!(
-        where_you_are(&s, side, &ctx()),
-        where_you_are(&s, side, &ctx()),
+        where_you_are(&s, side, &ctx(), true),
+        where_you_are(&s, side, &ctx(), true),
         "same state, same bytes"
     );
-    assert!(where_you_are(&s, 999_999, &ctx()).is_none());
+    assert!(where_you_are(&s, 999_999, &ctx(), true).is_none());
 }
 
 /// One session's ledger of the block it was sent (W6): the rules and the card once, a changed card
@@ -261,6 +262,7 @@ fn a_pilots_pages_keep_novas_look_unless_another_was_asked_for() {
         role: "a Pilot",
         folder: None,
         codes_elsewhere: false,
+        read_only_pilot: false,
     };
     let block = tools_block(&facts, &["artifact".to_string()]);
     assert!(
@@ -337,5 +339,50 @@ fn a_pilot_that_hands_code_off_answers_without_narrating_the_handoff() {
     assert!(
         !said(&work),
         "control: a coding thread does the work and says nothing of a handoff: {work}"
+    );
+}
+
+/// A read-only Pilot's children are read-only (a Pilot's limits only add down its tree), so telling it to hand each
+/// code change to a coding thread with `delegate` sends it into a refusal every time. Its notice says it reads and
+/// names what should change instead; a plain non-coding chat keeps the hand-off line, since its coding child may write.
+#[test]
+fn a_read_only_pilot_is_not_told_to_hand_code_off_but_a_plain_chat_still_is() {
+    use sequence_core::pilots::Permission;
+    let s = store();
+    let tools: Vec<String> = Vec::new();
+    let mut notices = Vec::new();
+    for (id, permission) in [
+        ("scout", Some(Permission::ReadOnly)),
+        ("lead", Some(Permission::FullAutonomy)),
+    ] {
+        let mut mate: sequence_core::teammates::Teammate =
+            serde_json::from_value(serde_json::json!({"id": id, "name": id, "agent": "claude"}))
+                .unwrap();
+        mate.pilot.permission = permission;
+        s.put_teammate(&mate).unwrap();
+        let chat = s
+            .create_thread_as(id, "claude", None, "chat", Some("/work/site"))
+            .unwrap();
+        s.set_kv(&sequence_core::teammates::dm_thread_key(chat), id)
+            .unwrap();
+        let facts = sequence_core::whereami::facts(&s, chat, &format!("mate:{id}")).unwrap();
+        assert!(facts.codes_elsewhere, "{id} is in its own chat");
+        notices.push(tools_block(&facts, &tools));
+    }
+    let (read_only, plain) = (&notices[0], &notices[1]);
+    assert!(
+        !read_only.contains("delegate")
+            && !read_only.contains("coding thread")
+            && !read_only.contains(sequence_core::whereami::CODES_ELSEWHERE_LINE),
+        "a read-only Pilot has no hand-off line: {read_only}"
+    );
+    assert!(
+        read_only.contains(sequence_core::whereami::READ_ONLY_PILOT_LINE)
+            && sequence_core::whereami::READ_ONLY_PILOT_LINE.contains("say what should change"),
+        "{read_only}"
+    );
+    assert!(
+        plain.contains(sequence_core::whereami::CODES_ELSEWHERE_LINE),
+        "control: a Pilot whose coding child may write keeps the hand-off: {plain}"
     );
 }

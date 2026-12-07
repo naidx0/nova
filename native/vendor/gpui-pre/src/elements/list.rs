@@ -73,6 +73,14 @@ struct StateInner {
     measuring_behavior: ListMeasuringBehavior,
     item_measurement_ready: Option<Box<dyn Fn(usize, &App) -> bool>>,
     follow_state: FollowState,
+    /// The widest row the last Infer height pass laid out, kept for a frame that skips that pass.
+    infer_width: Pixels,
+    /// The window's size and rem size at the last Infer height pass: a change re-measures every row.
+    infer_window: Option<(Size<Pixels>, Pixels)>,
+    /// This frame kept the list at last frame's height instead of measuring its rows.
+    infer_skipped: bool,
+    /// This frame sized the list in a new window size, before its rows were measured at their width.
+    infer_settle: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -294,6 +302,8 @@ struct ListItemSummary {
     rendered_count: usize,
     unrendered_count: usize,
     height: Pixels,
+    /// The height of the rows measured at their last layout, without the hints of rows waiting to be measured again.
+    measured_height: Pixels,
     has_focus_handles: bool,
     has_unknown_height: bool,
 }
@@ -325,6 +335,10 @@ impl ListState {
             measuring_behavior: ListMeasuringBehavior::default(),
             item_measurement_ready: None,
             follow_state: FollowState::default(),
+            infer_width: px(0.),
+            infer_window: None,
+            infer_skipped: false,
+            infer_settle: false,
         })));
         state.splice(0..0, item_count);
         state
@@ -1492,15 +1506,34 @@ impl Element for List {
                         window.rem_size(),
                     );
 
-                    let layout_response = state.layout_items(
-                        None,
-                        available_height,
-                        &padding,
-                        &mut self.render_item,
-                        window,
-                        cx,
-                    );
-                    let max_element_width = layout_response.max_item_width;
+                    // The rows measured last frame overflow the height the list had, so the layout clamped it: it
+                    // stays clamped whatever this frame's rows measure, and prepaint lays the visible rows out once,
+                    // not twice. Only heights measured in the same window count: a row waiting to be measured again
+                    // keeps its old height only as a hint, and a new window size or text size changes every row. A
+                    // list as tall as its rows (a short thread) still measures here and follows them.
+                    let window_now = (window.viewport_size(), window.rem_size());
+                    let same_window = state.infer_window == Some(window_now);
+                    let fills = state.last_layout_bounds.is_some()
+                        && same_window
+                        && state.items.summary().measured_height > available_height;
+                    state.infer_window = Some(window_now);
+                    // A frame in a new window size guesses its rows' heights; the next one measures them.
+                    state.infer_settle = !fills && !same_window;
+                    state.infer_skipped = fills;
+                    if !fills {
+                        // The rows are measured at the width they are drawn at, so a frame that skips this pass and
+                        // one that runs it size the list alike. A new window has no such width yet: max content.
+                        let layout_response = state.layout_items(
+                            state.last_layout_bounds.filter(|_| same_window).map(|b| b.size.width),
+                            available_height,
+                            &padding,
+                            &mut self.render_item,
+                            window,
+                            cx,
+                        );
+                        state.infer_width = layout_response.max_item_width;
+                    }
+                    let max_element_width = state.infer_width;
 
                     let summary = state.items.summary();
                     let total_height = summary.height;
@@ -1594,6 +1627,12 @@ impl Element for List {
             }
         };
 
+        // Kept at last frame's height, the rows came out shorter than the list (they changed with nothing
+        // invalidated, or the list's width changed): the next frame measures them and sizes the list to them.
+        let shorter = state.items.summary().height < bounds.size.height - padding.top - padding.bottom;
+        if (std::mem::take(&mut state.infer_skipped) && shorter) || std::mem::take(&mut state.infer_settle) {
+            window.request_animation_frame();
+        }
         state.last_layout_bounds = Some(bounds);
         state.last_padding = Some(padding);
         ListPrepaintState { hitbox, layout }
@@ -1675,6 +1714,7 @@ impl sum_tree::Item for ListItem {
                 } else {
                     px(0.)
                 },
+                measured_height: px(0.),
                 has_focus_handles: focus_handle.is_some(),
                 has_unknown_height: size_hint.is_none(),
             },
@@ -1685,6 +1725,7 @@ impl sum_tree::Item for ListItem {
                 rendered_count: 1,
                 unrendered_count: 0,
                 height: size.height,
+                measured_height: size.height,
                 has_focus_handles: focus_handle.is_some(),
                 has_unknown_height: false,
             },
@@ -1702,6 +1743,7 @@ impl sum_tree::ContextLessSummary for ListItemSummary {
         self.rendered_count += summary.rendered_count;
         self.unrendered_count += summary.unrendered_count;
         self.height += summary.height;
+        self.measured_height += summary.measured_height;
         self.has_focus_handles |= summary.has_focus_handles;
         self.has_unknown_height |= summary.has_unknown_height;
     }

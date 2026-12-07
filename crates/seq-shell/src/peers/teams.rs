@@ -7,16 +7,59 @@ use super::views;
 use seq_peer::codes::Admission;
 use seq_peer::id::KeyId;
 use seq_peer::roster::{invite_hash, MemberOp};
-use seq_peer::social::TeamChatCard;
-use seq_peer::team::{team_permitted, TeamAction, TeamLog, TeamOp, TeamRole};
+use seq_peer::social::{TeamChatCard, Teammate};
+use seq_peer::team::{team_permitted, Team, TeamAction, TeamLog, TeamOp, TeamRole};
 use seq_peer::workspace::FetchConfig;
 use seq_peer::ws_invite::is_workspace_team;
-use seq_peer::{MemberSession, Policy};
+use seq_peer::{HostState, MemberSession, Policy};
 use serde_json::{json, Value};
 
 /// How often a team's chain and chat lists are sent again to the people online (frames between friends are not
 /// acknowledged, so a lost one is simply sent again).
 pub const TEAM_RESEND_MS: i64 = 60_000;
+
+/// How long the computer a team's owner moved from hands the move over to the team's people ([`Machine::sends_chain`]);
+/// meanwhile the new host sends the chain to the person's other computers too, so that one follows the team.
+pub const HAND_OVER_MS: i64 = seq_peer::team::HAND_OVER_MS;
+
+/// The team host moved to another of the owner's computers less than [`HAND_OVER_MS`] ago.
+fn handing_over(team: &Team, now: i64) -> bool {
+    team.host_moved_at
+        .is_some_and(|at| now < at.saturating_add(HAND_OVER_MS))
+}
+
+/// Where this machine keeps how many entries of each team's chain each teammate said it holds.
+const HELD: &str = "team_held";
+
+/// The entries a teammate must hold to take the team from its host: through the last one another key appended (the
+/// move that made this computer the host), since a teammate takes a chain only from a key it already knows.
+fn caught_up_len(log: &TeamLog) -> u64 {
+    let host = log.team().owner().map(|o| o.key);
+    (log.entries().iter())
+        .rposition(|e| Some(e.key) != host)
+        .map_or(0, |i| i as u64 + 1)
+}
+
+/// Whether `key` holds `log`'s team as far as its last host move, by what each teammate said it holds (`held`). The
+/// new host counts too: the computer the owner moved from hands it the chain like anyone else.
+fn caught_up(held: &[(KeyId, String, u64)], log: &TeamLog, key: &KeyId) -> bool {
+    let need = caught_up_len(log);
+    need == 0 || (held.iter()).any(|(k, t, n)| k == key && *t == log.team().id && *n >= need)
+}
+
+/// The computers people's places moved from (`TeamOp::MoveHost`) less than [`HAND_OVER_MS`] ago, while those people are
+/// still in the team and the key was never removed from it: its host reaches them and sends them the chain, so a
+/// computer that asked for its move hears it was made.
+fn moved_from(team: &Team, now: i64) -> impl Iterator<Item = KeyId> + '_ {
+    (team.moved.iter())
+        .filter(move |(k, id, at)| {
+            now < at.saturating_add(HAND_OVER_MS)
+                && team.person_by_key(k).is_none()
+                && !team.removed.contains(k)
+                && team.person(id).is_some()
+        })
+        .map(|(k, ..)| *k)
+}
 
 fn team_send_due(last: Option<i64>, now: i64) -> bool {
     last.is_none_or(|at| now.saturating_sub(at) >= TEAM_RESEND_MS)
@@ -32,10 +75,12 @@ impl Machine {
         let mut next = None;
         for log in self.teams.values() {
             let team = log.team();
-            let mine = team.owner().map(|o| o.key) == Some(me);
+            let mine = self.sends_chain(team);
             let has_chats = self.hosted_ids().iter().any(|chat| {
-                self.hosted(chat)
-                    .is_some_and(|s| s.roster().team.as_deref() == Some(team.id.as_str()))
+                self.hosted(chat).is_some_and(|s| {
+                    s.roster().team.as_deref() == Some(team.id.as_str())
+                        && *s.state() == HostState::Active
+                })
             });
             for person in &team.people {
                 if person.key == me || !self.social.is_online(&person.key) || !(mine || has_chats) {
@@ -47,8 +92,30 @@ impl Machine {
                 );
                 next = Some(next.map_or(at, |old: i64| old.min(at)));
             }
+            if team.owner().map(|o| o.key) == Some(me) {
+                let devices = match handing_over(team, now) {
+                    true => self.social.device_keys(),
+                    false => vec![],
+                };
+                for k in devices.into_iter().chain(moved_from(team, now)) {
+                    if self.social.is_online(&k) {
+                        let sent = self.team_sent.get(&(k, team.id.clone())).copied();
+                        let at = team_send_deadline(sent, now);
+                        next = Some(next.map_or(at, |old: i64| old.min(at)));
+                    }
+                }
+            }
         }
-        next
+        match (next, self.place_asks_deadline()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// This computer sends `team`'s chain to its people: it is the team host, or it was until the owner's place moved
+    /// to another of their computers ([`seq_peer::social::Social::hands_over`]).
+    fn sends_chain(&self, team: &Team) -> bool {
+        team.owner().map(|o| o.key) == Some(self.key()) || self.social.hands_over(team)
     }
 
     /// Start a team on this machine (its owner and its team host).
@@ -74,13 +141,11 @@ impl Machine {
         Ok(self.team_current().unwrap_or(Value::Null))
     }
 
+    /// Store the chains in one write with every chat change waiting: a team op made with a chat's move is never stored
+    /// without it.
     pub(crate) fn save_teams(&mut self) -> R<()> {
-        let all: std::collections::BTreeMap<String, Vec<seq_peer::team::Signed>> = self
-            .teams
-            .iter()
-            .map(|(k, l)| (k.clone(), l.entries().to_vec()))
-            .collect();
-        self.save("teams", &all)
+        self.teams_dirty = true;
+        self.persist()
     }
 
     /// The teams the Team page shows: every team but a shared workspace's.
@@ -99,19 +164,65 @@ impl Machine {
     }
 
     /// [`Machine::team_current`] with its people, for the team screen: each one's key (how the UI names them in a
-    /// change), name and role.
+    /// change), name and role; on the owner's computer also whether each has caught up with the team's last host move,
+    /// and when that move's hand-over ends at the latest.
     pub fn team_view(&self) -> Option<Value> {
         let me = self.key();
+        let held = self.team_held();
         self.page_teams().find_map(|l| {
             let t = l.team();
             let role = t.role_of(&me)?;
+            let owner = t.owner().map(|o| o.key) == Some(me);
             let people: Vec<Value> = t
                 .people
                 .iter()
-                .map(|p| json!({ "key": p.key.to_hex(), "name": p.name, "role": p.role }))
+                .map(|p| {
+                    let mut v = json!({ "key": p.key.to_hex(), "name": p.name, "role": p.role });
+                    if owner {
+                        v["caught_up"] = json!(p.key == me || caught_up(&held, l, &p.key));
+                    }
+                    v
+                })
                 .collect();
-            Some(json!({ "id": t.id, "name": t.name, "me": role, "people": people }))
+            let ends = t.host_moved_at.map(|at| at.saturating_add(HAND_OVER_MS));
+            Some(
+                json!({ "id": t.id, "name": t.name, "me": role, "people": people,
+                "hand_over_ends_at": ends }),
+            )
         })
+    }
+
+    /// How many entries of each team's chain each teammate said it holds ([`HELD`]).
+    fn team_held(&self) -> Vec<(KeyId, String, u64)> {
+        self.db.get(HELD).ok().flatten().unwrap_or_default()
+    }
+
+    /// Teammate `from` holds `len` entries of team `team_id`'s chain (it said so, or the new host of a move passed it
+    /// on): kept when it is more than before, for the teams and people this machine still holds.
+    pub(crate) fn on_team_held(&mut self, from: KeyId, team_id: String, len: u64) {
+        let Some(log) = self.teams.get(&team_id) else {
+            return;
+        };
+        if log.team().person_by_key(&from).is_none() {
+            return;
+        }
+        let len = len.min(log.entries().len() as u64);
+        let mut held = self.team_held();
+        match held
+            .iter_mut()
+            .find(|(k, t, _)| *k == from && *t == team_id)
+        {
+            Some((_, _, n)) if *n >= len => return,
+            Some((_, _, n)) => *n = len,
+            None => held.push((from, team_id, len)),
+        }
+        let teams = &self.teams;
+        held.retain(|(k, t, _)| {
+            (teams.get(t)).is_some_and(|l| l.team().person_by_key(k).is_some())
+        });
+        if let Err(e) = self.db.write(|t| t.put(HELD, &held)) {
+            self.note_error(e);
+        }
     }
 
     /// The team's chats this person may see: every one for owners, admins and technical staff (from each host's
@@ -162,7 +273,8 @@ impl Machine {
 
     /// A team code was approved (or auto-accepted) here: the invite for its secret and the joiner's own signed
     /// enrollment go into the chain, in that order (until then the chain has no invite, so nobody enrolls
-    /// themselves).
+    /// themselves), together or not at all. Someone in the team already (a teammate who missed a move's hand-over) is
+    /// added nothing and sent the chain.
     pub(crate) fn enroll(&mut self, a: Admission, now: i64) -> R<()> {
         let Some(seq_peer::codes::Target::Team { team_id, role, .. }) = a.target.clone() else {
             return Err("not a team code".into());
@@ -173,7 +285,15 @@ impl Machine {
             .ok_or("the team code's secret is gone")?;
         let enroll = a.enroll.clone().ok_or("no enrollment in the card")?;
         let id = self.id.clone();
-        let log = self.teams.get_mut(&team_id).ok_or("no such team here")?;
+        let mut log = self
+            .teams
+            .get(&team_id)
+            .cloned()
+            .ok_or("no such team here")?;
+        if log.team().person_by_key(&a.key).is_some() {
+            self.team_changed(&team_id);
+            return Ok(());
+        }
         let invite = TeamLog::request(
             &id,
             &team_id,
@@ -188,9 +308,16 @@ impl Machine {
             .map_err(|e| format!("{e:?}"))?;
         log.append(&id, &enroll, now)
             .map_err(|e| format!("{e:?}"))?;
+        // Stored before this run acts on it: a save that fails puts the chain in memory back as it was.
         let team = log.team().clone();
+        let was = self.teams.insert(team_id.clone(), log);
+        if let Err(e) = self.save_teams() {
+            if let Some(w) = was {
+                self.teams.insert(team_id, w);
+            }
+            return Err(e);
+        }
         self.social.set_team(&team);
-        self.save_teams()?;
         self.team_changed(&team_id);
         self.sync_links();
         Ok(())
@@ -203,21 +330,50 @@ impl Machine {
         self.sync_links();
     }
 
-    /// A chain arrived: kept only if it checks out whole, is run by its sender, has this machine in it, and extends
-    /// the chain this machine has (a shorter, forked or rewritten chain is refused).
+    /// A chain arrived: kept only if it checks out whole, is run by its sender (or by whoever runs the chain held here
+    /// or the host a team code came from, handing over its move to a new host), has this machine in it, and extends the
+    /// chain this machine has (a shorter, forked or rewritten chain is refused). A first chain comes from the host a
+    /// team code came from, and the code's host signed part of it; the social layer hands on a chain from the host it
+    /// moved the team to only when that is a key this machine already knows.
     pub(crate) fn on_team_chain(&mut self, from: KeyId, entries: Vec<seq_peer::team::Signed>) {
         let Ok(log) = TeamLog::from_entries(&entries) else {
             return;
         };
+        let tid = log.team().id.clone();
+        self.take_team_chain(from, log, entries);
+        // The answer says how much of the chain this machine holds now: its host learns who caught up with a move.
+        let me = self.key();
+        let held = (self.teams.get(&tid))
+            .filter(|l| l.team().person_by_key(&me).is_some())
+            .map(|l| l.entries().len() as u64);
+        if let Some(len) = held {
+            self.social.send_team_held(from, &tid, len, None);
+        }
+    }
+
+    fn take_team_chain(&mut self, from: KeyId, log: TeamLog, entries: Vec<seq_peer::team::Signed>) {
         let t = log.team();
-        if t.owner().map(|o| o.key) != Some(from) {
+        let held = (self.teams.get(&t.id)).and_then(|l| l.team().owner().map(|o| o.key));
+        let waited = self.expected_teams.get(&t.id).copied();
+        let ran = |k: KeyId| entries.iter().any(|e| e.key == k);
+        let hands_over = waited == Some(from) && ran(from);
+        if t.owner().map(|o| o.key) != Some(from) && held != Some(from) && !hands_over {
             return;
         }
-        if t.person_by_key(&self.key()).is_none() {
+        // The computer the owner's place moved from follows the team while it hands the move over; the computer the team
+        // host moved a person's place from, to another of their computers, takes the chain that moved it, so its chat
+        // follows the place there.
+        let me = self.key();
+        let follows = self.social.hands_over(t) && self.teams.contains_key(&t.id);
+        let moved = self.teams.contains_key(&t.id)
+            && (t.moved.iter()).any(|(k, id, _)| {
+                *k == me && t.person(id).is_some_and(|p| self.social.is_device(&p.key))
+            });
+        if t.person_by_key(&me).is_none() && !follows && !moved {
             return self.on_ws_left(from, log);
         }
         let tid = t.id.clone();
-        let expected = self.expected_teams.get(&tid) == Some(&from);
+        let expected = waited.is_some_and(ran);
         match self.teams.get(&tid) {
             Some(old) => {
                 let extends = old.entries().len() <= entries.len()
@@ -232,6 +388,10 @@ impl Machine {
         self.social.set_team(log.team());
         self.social.forget_expected(&tid);
         self.expected_teams.remove(&tid);
+        // A host the team no longer has (its place moved) lists its chats no more.
+        let people = log.team().people.clone();
+        self.team_dir
+            .retain(|h, (t, _)| *t != tid || people.iter().any(|p| p.key == *h));
         self.teams.insert(tid.clone(), log);
         let _ = self.save_teams();
         for c in self.hosted_ids() {
@@ -284,20 +444,101 @@ impl Machine {
         self.feed_team(team_id);
     }
 
+    /// The hand-overs this computer is done with: a team the owner's place moved from here goes once every teammate
+    /// said it holds the moved chain, or [`HAND_OVER_MS`] after the move at the latest, unless a chat of it still runs
+    /// here or holds an unfinished move.
+    fn end_hand_overs(&mut self, now: i64) {
+        let me = self.key();
+        let runs = |m: &Machine, tid: &str| {
+            m.hosted_ids().iter().any(|c| {
+                m.hosted(c).is_some_and(|s| {
+                    s.roster().team.as_deref() == Some(tid)
+                        && (*s.state() == HostState::Active || s.move_held())
+                })
+            })
+        };
+        let moved: Vec<&TeamLog> = (self.teams.values())
+            .filter(|l| l.team().host_moved_at.is_some() && l.team().person_by_key(&me).is_none())
+            .collect();
+        let held = match moved.is_empty() {
+            true => vec![],
+            false => self.team_held(),
+        };
+        let over: Vec<String> = moved
+            .into_iter()
+            .filter(|l| {
+                let all = (l.team().people.iter()).all(|p| caught_up(&held, l, &p.key));
+                !handing_over(l.team(), now) || all
+            })
+            .map(TeamLog::team)
+            .filter(|t| !runs(self, &t.id))
+            .map(|t| t.id.clone())
+            .collect();
+        if over.is_empty() {
+            return;
+        }
+        for tid in &over {
+            self.teams.remove(tid);
+            self.social.leave_team(tid);
+            self.emit("peers://team", json!({ "team_id": tid }));
+        }
+        if let Err(e) = self.save_teams() {
+            self.note_error(e);
+        }
+        self.sync_links();
+    }
+
+    /// The computers this machine, as a team's host, still reaches though people's places moved from them: those of the
+    /// hand-over ([`moved_from`]), none for a team it does not host.
+    fn sync_moved_from(&mut self, now: i64) {
+        let me = self.key();
+        let sets: Vec<(String, Vec<Teammate>)> = (self.teams.values().map(TeamLog::team))
+            .map(|t| {
+                let host = t.owner().is_some_and(|o| o.key == me);
+                let left = (moved_from(t, now).filter(|_| host))
+                    .filter_map(|k| {
+                        let (_, id, _) = t.moved.iter().rev().find(|(m, ..)| *m == k)?;
+                        let p = t.person(id)?;
+                        Some(Teammate {
+                            key: k,
+                            person_id: p.id.clone(),
+                            name: p.name.clone(),
+                            team_id: t.id.clone(),
+                        })
+                    })
+                    .collect();
+                (t.id.clone(), left)
+            })
+            .collect();
+        for (tid, left) in sets {
+            self.social.set_moved_from(&tid, left);
+        }
+    }
+
     /// Send the chains this machine runs and its team chat lists to the teammates online (now and then again).
     pub(crate) fn team_tick(&mut self, now: i64) {
+        if self.teams_dirty {
+            return;
+        }
         let me = self.key();
+        self.end_hand_overs(now);
+        self.sync_moved_from(now);
+        self.place_asks_tick(now);
         let mut sends: Vec<(KeyId, String, Vec<seq_peer::team::Signed>)> = vec![];
+        // The computer the owner moved from hears no teammate that took the moved chain: the new host tells it.
+        let mut relays: Vec<(KeyId, String)> = vec![];
         let mut lists: Vec<(KeyId, String, Vec<TeamChatCard>)> = vec![];
         for log in self.teams.values() {
             let t = log.team();
-            let mine = t.owner().map(|o| o.key) == Some(me);
+            let mine = self.sends_chain(t);
             let cards: Vec<TeamChatCard> = self
                 .hosted_ids()
                 .into_iter()
                 .filter_map(|c| {
                     let s = self.hosted(&c)?;
-                    (s.roster().team.as_deref() == Some(t.id.as_str())).then(|| TeamChatCard {
+                    let listed = s.roster().team.as_deref() == Some(t.id.as_str())
+                        && *s.state() == HostState::Active;
+                    listed.then(|| TeamChatCard {
                         chat_id: c.clone(),
                         title: s.roster().title.clone(),
                     })
@@ -322,9 +563,34 @@ impl Machine {
                     self.team_sent.insert(k, now);
                 }
             }
+            if t.owner().map(|o| o.key) == Some(me) {
+                let devices = match handing_over(t, now) {
+                    true => self.social.device_keys(),
+                    false => vec![],
+                };
+                for k in devices.into_iter().chain(moved_from(t, now)) {
+                    let at = (k, t.id.clone());
+                    if self.social.is_online(&k)
+                        && team_send_due(self.team_sent.get(&at).copied(), now)
+                    {
+                        sends.push((k, t.id.clone(), log.entries().to_vec()));
+                        relays.push((k, t.id.clone()));
+                        self.team_sent.insert(at, now);
+                    }
+                }
+            }
         }
         for (k, _, entries) in sends {
             self.social.send_team(k, &entries);
+        }
+        let held = match relays.is_empty() {
+            true => vec![],
+            false => self.team_held(),
+        };
+        for (k, tid) in relays {
+            for (of, _, len) in held.iter().filter(|(_, t, _)| *t == tid) {
+                self.social.send_team_held(k, &tid, *len, Some(*of));
+            }
         }
         for (k, tid, cards) in lists {
             self.social.send_team_chats(k, &tid, &cards);
@@ -422,6 +688,47 @@ impl Machine {
                 self.emit("peers://team", json!({ "team_id": tid }));
                 return;
             }
+        }
+    }
+
+    /// A teammate's computer asks this machine, its team's host, to move that person's place to another of their
+    /// computers (`SocialFrame::PlaceMove`): appended when the chain allows it, as any team change, and answered with
+    /// the chain at once. A move made already (its answer may have been lost) is answered only while that computer is
+    /// one the hand-over still reaches ([`moved_from`]) and a resend to it is due; the hand-over sends it again later.
+    pub(crate) fn on_place_move(&mut self, from: KeyId, req: seq_peer::team::Signed, now: i64) {
+        let Some(r) = seq_peer::team::TeamRequest::open(&req) else {
+            return;
+        };
+        let TeamOp::MoveHost { key } = r.op else {
+            return;
+        };
+        let me = self.key();
+        let Some(t) = (self.teams.get(&r.team).map(TeamLog::team))
+            .filter(|t| t.owner().is_some_and(|o| o.key == me))
+        else {
+            return;
+        };
+        let made = (t.moved.iter())
+            .any(|(k, id, _)| *k == from && t.person(id).is_some_and(|p| p.key == key));
+        if made {
+            let reached = moved_from(t, now).any(|k| k == from);
+            let due = team_send_due(self.team_sent.get(&(from, r.team.clone())).copied(), now);
+            if !reached || !due {
+                return;
+            }
+        } else {
+            if t.person_by_key(&from).is_none()
+                || self.append_team_request(&r.team, &req, now).is_err()
+            {
+                return;
+            }
+            self.emit("peers://team", json!({ "team_id": r.team }));
+        }
+        // The computer the place left is still reached for the hand-over, so the answer goes.
+        self.sync_moved_from(now);
+        if let Some(entries) = self.teams.get(&r.team).map(|l| l.entries().to_vec()) {
+            self.social.send_team(from, &entries);
+            self.team_sent.insert((from, r.team), now);
         }
     }
 
@@ -555,6 +862,48 @@ mod tests {
         );
         assert!(!team_send_due(last_sent, 2 * TEAM_RESEND_MS - 1));
         assert!(team_send_due(last_sent, 2 * TEAM_RESEND_MS));
+    }
+
+    /// The team host reaches a computer a person's place moved from only during the hand-over, and never once that key
+    /// was removed from the team (here after it enrolled again as someone else).
+    #[test]
+    fn a_computer_a_place_left_counts_only_for_the_hand_over_and_never_once_removed() {
+        use seq_peer::team::Signed;
+        use seq_peer::Identity;
+        let bo = Identity::from_seed(&[2; 32]);
+        let (laptop, home) = (Identity::from_seed(&[1; 32]), Identity::from_seed(&[4; 32]));
+        let ack = |id: &Identity| seq_peer::Consent::acknowledge(id, 1);
+        let mut log = TeamLog::create(&bo, &ack(&bo), "acme", "Acme", "bo", "Bo", 1).unwrap();
+        let enroll = |log: &mut TeamLog, who: &Identity, id: &str, code: &str, at: i64| {
+            let invite = TeamOp::Invite {
+                code_hash: invite_hash(code),
+                expires_at: at + 100,
+                role: TeamRole::Member,
+            };
+            log.append(&bo, &TeamLog::request(&bo, "acme", invite, at), at)
+                .unwrap();
+            let e: Signed =
+                TeamLog::enroll_request(who, &ack(who), "acme", id, id, code, at).unwrap();
+            log.append(&bo, &e, at).unwrap();
+        };
+        enroll(&mut log, &laptop, "alex", "c1", 2);
+        let mv = TeamOp::MoveHost { key: home.key() };
+        log.append(&bo, &TeamLog::request(&laptop, "acme", mv, 10), 10)
+            .unwrap();
+        let left = |log: &TeamLog, now| moved_from(log.team(), now).collect::<Vec<_>>();
+        assert_eq!(left(&log, 11), vec![laptop.key()]);
+        assert!(
+            left(&log, 10 + HAND_OVER_MS).is_empty(),
+            "the hand-over is over"
+        );
+        enroll(&mut log, &laptop, "zed", "c2", 12);
+        let rm = TeamOp::Remove {
+            member_id: "zed".into(),
+        };
+        log.append(&bo, &TeamLog::request(&bo, "acme", rm, 13), 13)
+            .unwrap();
+        assert!(log.team().removed.contains(&laptop.key()));
+        assert!(left(&log, 14).is_empty(), "a removed key never counts");
     }
 
     #[test]

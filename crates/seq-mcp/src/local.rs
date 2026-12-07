@@ -1179,13 +1179,20 @@ impl Harness for Arc<LocalHarness> {
             .unwrap()
             .insert(task_id.clone(), run_id.clone());
         run_cleanup.armed = false;
+        // The session-start card stays byte-stable for the provider's prompt cache, so it no longer
+        // names sibling sessions; the helper hears them once, in its task prompt.
+        let siblings = sequence_core::whereami::siblings(&self.store.lock().unwrap(), thread);
+        let prompt = match siblings.is_empty() {
+            true => prompt.into(),
+            false => format!("Other sessions here: {}.\n\n{prompt}", siblings.join(", ")),
+        };
         self.run_turn(
             Turn {
                 thread,
                 lead,
                 task_id: task_id.clone(),
                 spawn,
-                prompt: prompt.into(),
+                prompt,
                 title,
                 label: run.label,
                 permit,
@@ -1210,11 +1217,27 @@ impl Harness for Arc<LocalHarness> {
         thread_id: i64,
         limit: u32,
     ) -> Result<TeamTranscript, HarnessError> {
+        self.thread_read_page(caller, thread_id, limit, 0).await
+    }
+
+    async fn thread_read_page(
+        &self,
+        caller: &Caller,
+        thread_id: i64,
+        limit: u32,
+        offset: u32,
+    ) -> Result<TeamTranscript, HarnessError> {
         let lead = self
             .known_thread_of(&caller.run_id)
             .ok_or_else(|| HarnessError::NoTeam("you have started no sub-agents".into()))?;
-        team::read(&self.store.lock().unwrap(), lead, thread_id, limit as usize)
-            .map_err(HarnessError::NoTeam)
+        team::read_page(
+            &self.store.lock().unwrap(),
+            lead,
+            thread_id,
+            limit as usize,
+            offset as usize,
+        )
+        .map_err(HarnessError::NoTeam)
     }
 
     async fn thread_archive(

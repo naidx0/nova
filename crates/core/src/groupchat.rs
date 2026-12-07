@@ -467,10 +467,46 @@ impl Store {
 
     /// The author (a member id) of each message of a thread that names one, oldest first.
     pub fn message_authors(&self, thread_id: i64) -> rusqlite::Result<Vec<(i64, String)>> {
+        self.message_authors_in(thread_id, i64::MIN, i64::MAX)
+    }
+
+    /// A thread's text messages before message `before`, newest first, as their words (an agent's stored event read
+    /// for its text): (id, role, text, created_at), the first `limit` that `keep` takes. A chat's search over the
+    /// rows it has not drawn yet: `keep` matches every word of the query, folded as the chat folds it.
+    pub fn thread_texts_where(
+        &self,
+        thread_id: i64,
+        before: i64,
+        limit: usize,
+        mut keep: impl FnMut(&str) -> bool,
+    ) -> rusqlite::Result<Vec<(i64, String, String, i64)>> {
         let mut s = self.conn.prepare_cached(
-            "SELECT id,author FROM messages WHERE thread_id=?1 AND author IS NOT NULL ORDER BY id",
+            "SELECT id,role,CASE WHEN role='agent' AND json_valid(body) THEN COALESCE(json_extract(body,'$.delta'),body) \
+             ELSE body END,created_at FROM messages WHERE thread_id=?1 AND id<?2 AND kind='text' ORDER BY id DESC",
         )?;
-        let r = s.query_map(params![thread_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let mut rows = s.query(params![thread_id, before])?;
+        let mut out = Vec::new();
+        while out.len() < limit {
+            let Some(r) = rows.next()? else { break };
+            let text: String = r.get(2)?;
+            if keep(&text) {
+                out.push((r.get(0)?, r.get(1)?, text, r.get(3)?));
+            }
+        }
+        Ok(out)
+    }
+
+    /// [`Self::message_authors`] of the messages `from..=to` only: the page of the thread a chat draws.
+    pub fn message_authors_in(
+        &self,
+        thread_id: i64,
+        from: i64,
+        to: i64,
+    ) -> rusqlite::Result<Vec<(i64, String)>> {
+        let mut s = self.conn.prepare_cached(
+            "SELECT id,author FROM messages WHERE thread_id=?1 AND id>=?2 AND id<=?3 AND author IS NOT NULL ORDER BY id",
+        )?;
+        let r = s.query_map(params![thread_id, from, to], |r| Ok((r.get(0)?, r.get(1)?)))?;
         r.collect()
     }
 
@@ -516,13 +552,58 @@ impl Store {
         r.collect()
     }
 
+    /// Subset of `paths` that `thread_id` or its sub-threads edited ("Edited" steps): point lookups against
+    /// `messages_thread_edited_target` so a page checks only its own artifact paths instead of scanning the thread.
+    pub fn edited_files_for(
+        &self,
+        thread_id: i64,
+        paths: &[String],
+    ) -> rusqlite::Result<Vec<String>> {
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut own = self.conn.prepare_cached(
+            "SELECT 1 FROM messages \
+             WHERE thread_id=?1 AND kind='step' AND json_valid(body) \
+             AND json_extract(body,'$.kind')='edit' AND json_extract(body,'$.label')='Edited' \
+             AND json_extract(body,'$.target') IS NOT NULL AND json_extract(body,'$.target')=?2 LIMIT 1",
+        )?;
+        let mut sub = self.conn.prepare_cached(
+            "SELECT 1 FROM threads t JOIN messages m ON m.thread_id=t.id \
+             WHERE t.parent_id=?1 AND m.kind='step' AND json_valid(m.body) \
+             AND json_extract(m.body,'$.kind')='edit' AND json_extract(m.body,'$.label')='Edited' \
+             AND json_extract(m.body,'$.target') IS NOT NULL AND json_extract(m.body,'$.target')=?2 LIMIT 1",
+        )?;
+        let mut seen = std::collections::HashSet::with_capacity(paths.len());
+        let mut out = Vec::new();
+        for path in paths {
+            if path.is_empty() || !seen.insert(path.as_str()) {
+                continue;
+            }
+            if own.exists(params![thread_id, path])? || sub.exists(params![thread_id, path])? {
+                out.push(path.clone());
+            }
+        }
+        Ok(out)
+    }
+
     /// A thread's work products as its chat shows them, oldest first: one row per version, so the reply that made a
     /// page again carries its chip too (the chat shows a product once per reply).
     pub fn thread_products(&self, thread_id: i64) -> rusqlite::Result<Vec<Product>> {
+        self.thread_products_in(thread_id, i64::MIN, i64::MAX)
+    }
+
+    /// [`Self::thread_products`] made after `after` and up to `until` (ms): the ones a page of the thread draws.
+    pub fn thread_products_in(
+        &self,
+        thread_id: i64,
+        after: i64,
+        until: i64,
+    ) -> rusqlite::Result<Vec<Product>> {
         let mut s = self.conn.prepare_cached(
-            "SELECT key,title,path,kind,created_at FROM artifacts WHERE thread_id=?1 ORDER BY created_at,id",
+            "SELECT key,title,path,kind,created_at FROM artifacts WHERE thread_id=?1 AND created_at>?2 AND created_at<=?3 ORDER BY created_at,id",
         )?;
-        let r = s.query_map(params![thread_id], |r| {
+        let r = s.query_map(params![thread_id, after, until], |r| {
             Ok(Product {
                 key: r.get(0)?,
                 title: r.get(1)?,
@@ -627,7 +708,7 @@ impl Store {
         emoji: &str,
     ) -> rusqlite::Result<bool> {
         let on = !self
-            .thread_reactions(thread_id, who)?
+            .thread_reactions_in(thread_id, who, message_id, message_id)?
             .get(&message_id)
             .is_some_and(|rs| rs.iter().any(|r| r.emoji == emoji && r.mine));
         let body = serde_json::json!({ "type": "reaction", "message": message_id, "emoji": emoji, "on": on }).to_string();
@@ -649,7 +730,7 @@ impl Store {
         emoji: &str,
     ) -> rusqlite::Result<()> {
         let rs = self
-            .thread_reactions(thread_id, who)?
+            .thread_reactions_in(thread_id, who, message_id, message_id)?
             .remove(&message_id)
             .unwrap_or_default();
         let held = |e: &str| rs.iter().any(|r| r.emoji == e && r.mine);
@@ -711,10 +792,28 @@ impl Store {
         thread_id: i64,
         me: &str,
     ) -> rusqlite::Result<std::collections::BTreeMap<i64, Vec<Reaction>>> {
+        self.thread_reactions_in(thread_id, me, i64::MIN, i64::MAX)
+    }
+
+    /// [`Self::thread_reactions`] targeting messages with ids in `from..=to` only: uses `messages_thread_reaction_msg`
+    /// so a late reaction targeting a message on an earlier page is still found while reactions to other pages are skipped.
+    pub fn thread_reactions_in(
+        &self,
+        thread_id: i64,
+        me: &str,
+        from: i64,
+        to: i64,
+    ) -> rusqlite::Result<std::collections::BTreeMap<i64, Vec<Reaction>>> {
+        if from > to {
+            return Ok(Default::default());
+        }
         let mut s = self.conn.prepare_cached(
-            "SELECT author,body FROM messages WHERE thread_id=?1 AND kind='reaction' ORDER BY id",
+            "SELECT author,body FROM messages \
+             WHERE thread_id=?1 AND kind='reaction' AND json_valid(body) \
+             AND json_extract(body,'$.message')>=?2 AND json_extract(body,'$.message')<=?3 \
+             ORDER BY json_extract(body,'$.message'),id",
         )?;
-        let rows = s.query_map(params![thread_id], |r| {
+        let rows = s.query_map(params![thread_id, from, to], |r| {
             Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?))
         })?;
         let mut out: std::collections::BTreeMap<i64, Vec<Reaction>> = Default::default();
@@ -804,18 +903,54 @@ impl Store {
         &self,
         thread_id: i64,
     ) -> rusqlite::Result<std::collections::BTreeMap<i64, i64>> {
+        self.thread_replies_in(thread_id, i64::MIN, i64::MAX)
+    }
+
+    /// [`Self::thread_replies`] for lines with ids in `from..=to` only: checks the single newest reply/user-text event
+    /// before `from` (in case the `reply` event sits just before the page edge) and scans only `from..=to`.
+    pub fn thread_replies_in(
+        &self,
+        thread_id: i64,
+        from: i64,
+        to: i64,
+    ) -> rusqlite::Result<std::collections::BTreeMap<i64, i64>> {
+        use rusqlite::OptionalExtension;
+        if from > to {
+            return Ok(std::collections::BTreeMap::new());
+        }
+        let mut pending = if from > i64::MIN {
+            let mut prev = self.conn.prepare_cached(
+                "SELECT kind,body FROM messages \
+                 WHERE thread_id=?1 AND id<?2 AND (kind='reply' OR (kind='text' AND role='user')) \
+                 ORDER BY id DESC LIMIT 1",
+            )?;
+            prev.query_row(params![thread_id, from], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })
+            .optional()?
+            .and_then(|(kind, body)| {
+                (kind == "reply").then(|| {
+                    let v: serde_json::Value = crate::json_from_str(&body).unwrap_or_default();
+                    v["reply_to"].as_i64()
+                })
+            })
+            .flatten()
+        } else {
+            None
+        };
         let mut s = self.conn.prepare_cached(
-            "SELECT id,kind,body FROM messages WHERE thread_id=?1 AND (kind='reply' OR (kind='text' AND role='user'))
+            "SELECT id,kind,body FROM messages \
+             WHERE thread_id=?1 AND id>=?2 AND id<=?3 AND (kind='reply' OR (kind='text' AND role='user')) \
              ORDER BY id",
         )?;
-        let rows = s.query_map(params![thread_id], |r| {
+        let rows = s.query_map(params![thread_id, from, to], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
             ))
         })?;
-        let (mut out, mut pending) = (std::collections::BTreeMap::new(), None);
+        let mut out = std::collections::BTreeMap::new();
         for row in rows {
             let (id, kind, body) = row?;
             if kind == "reply" {
@@ -1204,7 +1339,11 @@ pub fn reply_call(s: &Store, thread_id: i64, from: &str) -> rusqlite::Result<Opt
     let Some(line) = s.last_line_of(thread_id, from)? else {
         return Ok(None);
     };
-    let Some(reply_to) = s.thread_replies(thread_id)?.get(&line).copied() else {
+    let Some(reply_to) = s
+        .thread_replies_in(thread_id, line, line)?
+        .get(&line)
+        .copied()
+    else {
         return Ok(None);
     };
     message_author(s, thread_id, reply_to)
@@ -5292,6 +5431,341 @@ Signup form shipped; copy review open."
         assert!(
             s.app_settings_set(None, &with_level).is_err(),
             "Settings keeps no level with its default"
+        );
+    }
+
+    /// Build a thread with `total` messages, plus replies, reactions, products and edited files
+    /// spread across the thread, returning `(thread_id, page_lo, page_hi, page_since, page_until)`.
+    fn build_large_chat_thread(s: &Store, total: usize) -> (i64, i64, i64, i64, i64) {
+        let t = s.create_thread("Large", "claude", None).unwrap();
+        let sub = s.create_thread("Sub", "claude", Some(t)).unwrap();
+        let edit_step = |path: &str| {
+            serde_json::json!({
+                "type": "step", "kind": "edit", "label": "Edited",
+                "target": path, "status": "done"
+            })
+            .to_string()
+        };
+        s.add_message(sub, "agent", "step", &edit_step("/repo/sub_edited.rs"))
+            .unwrap();
+        let mut ids = Vec::with_capacity(total);
+        for i in 0..total {
+            let id = match i % 10 {
+                0 => s
+                    .add_message_by(t, "user", "text", &format!("row-{i:05}"), Some("me"))
+                    .unwrap(),
+                1 => s
+                    .add_message_by(
+                        t,
+                        "agent",
+                        "step",
+                        &edit_step(&format!("/repo/file-{i:05}.rs")),
+                        Some("agent:claude"),
+                    )
+                    .unwrap(),
+                2 if !ids.is_empty() => {
+                    let target = ids[ids.len() - 1];
+                    s.note_reply(t, target, "me").unwrap();
+                    s.add_message_by(t, "user", "text", &format!("reply-{i:05}"), Some("me"))
+                        .unwrap()
+                }
+                _ => s
+                    .add_message_by(
+                        t,
+                        "agent",
+                        "text",
+                        &format!("row-{i:05}"),
+                        Some("agent:claude"),
+                    )
+                    .unwrap(),
+            };
+            ids.push(id);
+            if i % 10 == 4 {
+                s.toggle_reaction(t, id, "me", "👍").unwrap();
+            }
+            if i % 10 == 5 {
+                let ts = 1_700_000_000_000i64 + (i as i64) * 1000;
+                s.conn
+                    .execute(
+                        "INSERT INTO artifacts(thread_id,key,version,title,path,kind,language,content,created_at) \
+                         VALUES(?1,?2,1,?3,?4,'doc','markdown','body',?5)",
+                        params![t, format!("doc-{i:05}.md"), format!("Doc {i}"), format!("/repo/doc-{i:05}.md"), ts],
+                    )
+                    .unwrap();
+            }
+        }
+        let all = s.messages_before(t, i64::MAX, 150).unwrap();
+        let lo = all.first().unwrap().id;
+        let hi = all.last().unwrap().id;
+        let since = 1_700_000_000_000i64 + ((total.saturating_sub(150)) as i64) * 1000;
+        (t, lo, hi, since, i64::MAX)
+    }
+
+    #[test]
+    fn thread_products_in_stays_bounded_on_5k_rows() {
+        let mut s_small = Store::memory_db().unwrap();
+        let (t_s, lo_s, hi_s, since_s, until_s) = build_large_chat_thread(&s_small, 500);
+        let mut s_large = Store::memory_db().unwrap();
+        let (t_l, lo_l, hi_l, since_l, until_l) = build_large_chat_thread(&s_large, 5_000);
+
+        let measure = |s: &mut Store,
+                       label: &str,
+                       t: i64,
+                       lo: i64,
+                       hi: i64,
+                       since: i64,
+                       until: i64| {
+            let st_authors = s.count_steps().unwrap();
+            let a = s.message_authors_in(t, lo, hi).unwrap();
+            let authors_steps = st_authors.get();
+            drop(st_authors);
+
+            let st_prod = s.count_steps().unwrap();
+            let p = s.thread_products_in(t, since, until).unwrap();
+            let prod_steps = st_prod.get();
+            drop(st_prod);
+
+            let st_edit = s.count_steps().unwrap();
+            let e = s.edited_files(t).unwrap();
+            let edit_steps = st_edit.get();
+            drop(st_edit);
+
+            let st_rep = s.count_steps().unwrap();
+            let r = s.thread_replies(t).unwrap();
+            let rep_steps = st_rep.get();
+            drop(st_rep);
+
+            let st_rx = s.count_steps().unwrap();
+            let rx = s.thread_reactions(t, "me").unwrap();
+            let rx_steps = st_rx.get();
+            drop(st_rx);
+
+            eprintln!(
+                "PROBE {label}: authors=({} rows, {} steps) products=({} rows, {} steps) edited=({} rows, {} steps) replies=({} rows, {} steps) reactions=({} rows, {} steps)",
+                a.len(),
+                authors_steps,
+                p.len(),
+                prod_steps,
+                e.len(),
+                edit_steps,
+                r.len(),
+                rep_steps,
+                rx.len(),
+                rx_steps
+            );
+            prod_steps
+        };
+
+        let prod_small = measure(&mut s_small, "500", t_s, lo_s, hi_s, since_s, until_s);
+        let prod_large = measure(&mut s_large, "5000", t_l, lo_l, hi_l, since_l, until_l);
+        assert!(
+            prod_large <= prod_small * 2 + 200,
+            "thread_products_in scaled linearly with thread size: 500-row={prod_small} steps vs 5000-row={prod_large} steps (missing index on artifacts(thread_id, created_at, id))"
+        );
+    }
+
+    #[test]
+    fn ranged_chat_queries_match_whole_thread_and_stay_bounded_on_5k_rows() {
+        let mut s_small = Store::memory_db().unwrap();
+        let (t_s, lo_s, hi_s, since_s, until_s) = build_large_chat_thread(&s_small, 500);
+        let mut s_large = Store::memory_db().unwrap();
+        let (t_l, lo_l, hi_l, since_l, until_l) = build_large_chat_thread(&s_large, 5_000);
+
+        // Verify EXPLAIN QUERY PLAN uses the v54 indexes with no temp B-tree sort.
+        let plan = |s: &Store, sql: &str| -> String {
+            let mut st = s
+                .conn
+                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                .unwrap();
+            st.query_map([], |r| r.get::<_, String>(3))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+                .join(" | ")
+        };
+        let p_prod = plan(
+            &s_large,
+            "SELECT key,title,path,kind,created_at FROM artifacts WHERE thread_id=1 AND created_at>0 AND created_at<=10 ORDER BY created_at,id",
+        );
+        assert!(
+            p_prod.contains("artifacts_thread_at") && !p_prod.contains("TEMP B-TREE"),
+            "thread_products_in plan: {p_prod}"
+        );
+        let p_rep = plan(
+            &s_large,
+            "SELECT id,kind,body FROM messages WHERE thread_id=1 AND id>=10 AND id<=20 AND (kind='reply' OR (kind='text' AND role='user')) ORDER BY id",
+        );
+        assert!(
+            p_rep.contains("messages_thread_reply_stream") && !p_rep.contains("TEMP B-TREE"),
+            "thread_replies_in plan: {p_rep}"
+        );
+        let p_rx = plan(
+            &s_large,
+            "SELECT author,body FROM messages WHERE thread_id=1 AND kind='reaction' AND json_valid(body) AND json_extract(body,'$.message')>=10 AND json_extract(body,'$.message')<=20 ORDER BY json_extract(body,'$.message'),id",
+        );
+        assert!(
+            p_rx.contains("messages_thread_reaction_msg") && !p_rx.contains("TEMP B-TREE"),
+            "thread_reactions_in plan: {p_rx}"
+        );
+        let p_edit = plan(
+            &s_large,
+            "SELECT 1 FROM messages WHERE thread_id=1 AND kind='step' AND json_valid(body) AND json_extract(body,'$.kind')='edit' AND json_extract(body,'$.label')='Edited' AND json_extract(body,'$.target') IS NOT NULL AND json_extract(body,'$.target')='/a.rs' LIMIT 1",
+        );
+        assert!(
+            p_edit.contains("messages_thread_edited_target"),
+            "edited_files_for plan: {p_edit}"
+        );
+        let p_card = plan(
+            &s_large,
+            "SELECT body FROM messages WHERE thread_id=1 AND id>10 AND kind='card_answer' ORDER BY id",
+        );
+        assert!(
+            p_card.contains("messages_thread_card_answer"),
+            "card_picks_after plan: {p_card}"
+        );
+
+        // Compare ranged steps on 500 vs 5,000 rows for every per-page query.
+        let paths = vec![
+            "/repo/file-00011.rs".to_string(),
+            "/repo/sub_edited.rs".to_string(),
+            "/repo/never_edited.md".to_string(),
+        ];
+        let measure_ranged = |s: &mut Store,
+                              label: &str,
+                              t: i64,
+                              lo: i64,
+                              hi: i64,
+                              since: i64,
+                              until: i64| {
+            let st_a = s.count_steps().unwrap();
+            let a = s.message_authors_in(t, lo, hi).unwrap();
+            let a_steps = st_a.get();
+            drop(st_a);
+
+            let st_p = s.count_steps().unwrap();
+            let p = s.thread_products_in(t, since, until).unwrap();
+            let p_steps = st_p.get();
+            drop(st_p);
+
+            let st_e = s.count_steps().unwrap();
+            let e = s.edited_files_for(t, &paths).unwrap();
+            let e_steps = st_e.get();
+            drop(st_e);
+
+            let st_r = s.count_steps().unwrap();
+            let r = s.thread_replies_in(t, lo, hi).unwrap();
+            let r_steps = st_r.get();
+            drop(st_r);
+
+            let st_rx = s.count_steps().unwrap();
+            let rx = s.thread_reactions_in(t, "me", lo, hi).unwrap();
+            let rx_steps = st_rx.get();
+            drop(st_rx);
+
+            let st_c = s.count_steps().unwrap();
+            let _c = s.card_picks_after(t, lo).unwrap();
+            let c_steps = st_c.get();
+            drop(st_c);
+
+            eprintln!(
+                    "PROBE_RANGED {label}: authors=({} rows, {a_steps} steps) products=({} rows, {p_steps} steps) edited=({} rows, {e_steps} steps) replies=({} rows, {r_steps} steps) reactions=({} rows, {rx_steps} steps) card_picks=({c_steps} steps)",
+                    a.len(),
+                    p.len(),
+                    e.len(),
+                    r.len(),
+                    rx.len(),
+                );
+            (a_steps, p_steps, e_steps, r_steps, rx_steps, c_steps)
+        };
+
+        let small = measure_ranged(&mut s_small, "500", t_s, lo_s, hi_s, since_s, until_s);
+        let large = measure_ranged(&mut s_large, "5000", t_l, lo_l, hi_l, since_l, until_l);
+        assert!(
+            large.1 <= small.1 * 2 + 200,
+            "products_in: {small:?} vs {large:?}"
+        );
+        assert!(
+            large.2 <= small.2 * 2 + 200,
+            "edited_files_for: {small:?} vs {large:?}"
+        );
+        assert!(
+            large.3 <= small.3 * 2 + 200,
+            "thread_replies_in: {small:?} vs {large:?}"
+        );
+        assert!(
+            large.4 <= small.4 * 2 + 200,
+            "thread_reactions_in: {small:?} vs {large:?}"
+        );
+        assert!(
+            large.5 <= small.5 * 2 + 200,
+            "card_picks_after: {small:?} vs {large:?}"
+        );
+
+        // Exact parity against whole-thread methods on the 5,000-row thread.
+        let full_replies: std::collections::BTreeMap<i64, i64> = s_large
+            .thread_replies(t_l)
+            .unwrap()
+            .into_iter()
+            .filter(|(k, _)| *k >= lo_l && *k <= hi_l)
+            .collect();
+        assert_eq!(
+            s_large.thread_replies_in(t_l, lo_l, hi_l).unwrap(),
+            full_replies
+        );
+
+        let full_reactions: std::collections::BTreeMap<i64, Vec<Reaction>> = s_large
+            .thread_reactions(t_l, "me")
+            .unwrap()
+            .into_iter()
+            .filter(|(k, _)| *k >= lo_l && *k <= hi_l)
+            .collect();
+        assert_eq!(
+            s_large.thread_reactions_in(t_l, "me", lo_l, hi_l).unwrap(),
+            full_reactions
+        );
+
+        let full_edited: std::collections::HashSet<String> =
+            s_large.edited_files(t_l).unwrap().into_iter().collect();
+        let expected_edited: Vec<String> = paths
+            .iter()
+            .filter(|p| full_edited.contains(p.as_str()))
+            .cloned()
+            .collect();
+        assert_eq!(
+            s_large.edited_files_for(t_l, &paths).unwrap(),
+            expected_edited
+        );
+        assert_eq!(
+            expected_edited,
+            ["/repo/file-00011.rs", "/repo/sub_edited.rs"]
+        );
+        assert!(s_large.edited_files_for(t_l, &[]).unwrap().is_empty());
+
+        // Boundary reply test: reply event at `from - 1` right before user text at `from`.
+        let b_target = s_large
+            .add_message(t_l, "agent", "text", "quote-me")
+            .unwrap();
+        s_large.note_reply(t_l, b_target, "me").unwrap();
+        let b_line = s_large
+            .add_message(t_l, "user", "text", "answering")
+            .unwrap();
+        assert_eq!(
+            s_large
+                .thread_replies_in(t_l, b_line, b_line)
+                .unwrap()
+                .get(&b_line),
+            Some(&b_target),
+            "reply event sitting just before `from` still pairs with `from`"
+        );
+        // Late reaction test: reaction appended after `b_line` targeting early message `b_target`.
+        s_large.toggle_reaction(t_l, b_target, "me", "🚀").unwrap();
+        assert_eq!(
+            s_large
+                .thread_reactions_in(t_l, "me", b_target, b_target)
+                .unwrap()[&b_target][0]
+                .emoji,
+            "🚀",
+            "late reaction targeting an earlier message is found when reading that message's range"
         );
     }
 }

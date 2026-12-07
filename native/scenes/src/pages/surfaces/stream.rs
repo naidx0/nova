@@ -1,8 +1,10 @@
 //! The Browser panel's live picture (the Pilot's side pane holds Pages and the live browser): a stream of
 //! frames drawn as one image, replaced as each frame lands, and the person's clicks and keys sent back through a sink.
 //! The picture is a staged loop (`motion::stand_in`): the page lays out its box, the panel's whole body as a browser's
-//! page fills its window, and each frame redraws the picture alone, never the page. It asks its source for a frame only while it is drawn, once a frame; hidden (another panel,
-//! the pane shut, another page) it asks nothing, so the browser behind it can stop sending. A browser's screencast plugs
+//! page fills its window, and each frame that lands redraws the picture alone, never the page. The source wakes the
+//! picture as a frame lands ([`Wake`]) and the picture asks it for the frame then, and never otherwise: an open panel
+//! whose browser sends nothing draws nothing (A3d: it asked every display frame, 60 to 120 redraws a second). Hidden
+//! (another panel, the pane shut, another page) a wake draws nothing and it asks nothing. A browser's screencast plugs
 //! in through [`attach`]; scenes and tests feed [`Fake`].
 
 use std::cell::{Cell, RefCell};
@@ -10,7 +12,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder;
-use gpui::{canvas, div, img, px, AnyElement, App, Bounds, Div, Entity, ImageSource, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ObjectFit, ParentElement, Pixels, RenderImage, SharedString, Size, Styled, StyledImage, Window};
+use gpui::{canvas, div, img, px, AnyElement, App, Bounds, Div, Entity, EntityId, ImageSource, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ObjectFit, ParentElement, Pixels, RenderImage, SharedString, Size, Styled, StyledImage, Task, Window};
+use nova_data::async_channel;
 use nova_kit::controls::Button;
 use nova_kit::icons::icon;
 use nova_kit::typeface::label;
@@ -22,12 +25,31 @@ use super::{tokens, PaneState, Tab};
 
 /// Where the frames come from: a browser's screencast, or [`Fake`].
 pub trait FrameSource {
+    /// Told once, before the first ask: call it each time a frame lands, from any thread. The picture draws on a wake
+    /// and asks for the frame then; it never asks otherwise.
+    fn wake_with(&mut self, wake: Wake);
     /// The newest frame when one landed since the last ask, else `None` (the picture on screen stays). Asked once each
     /// time the picture draws, and never while it is hidden.
     fn next_frame(&mut self) -> Option<Arc<RenderImage>>;
     /// The panel's viewport in device pixels, told before the first ask at that size and whenever it changes: a browser
     /// lays its page out at that size, so its frames fill the panel. A source that cannot is drawn stretched into it.
     fn viewport(&mut self, _w: u32, _h: u32) {}
+}
+
+/// A source's call that a frame landed. Wakes before the picture takes the last are kept as one.
+#[derive(Clone)]
+pub struct Wake(async_channel::Sender<()>);
+
+impl Wake {
+    /// A frame landed: the picture draws on the next display frame and asks for it.
+    pub fn frame(&self) {
+        let _ = self.0.try_send(());
+    }
+
+    /// The picture is gone (the pane shut for good, another stream attached): the source can stop sending.
+    pub fn closed(&self) -> bool {
+        self.0.is_closed()
+    }
 }
 
 /// What the person did on the picture (at a point in the frame's own pixels) or on its toolbar.
@@ -55,11 +77,15 @@ pub struct Stream {
     drawn: Rc<Cell<Bounds<Pixels>>>,
     /// The viewport last told to the source, in device pixels.
     viewport: (u32, u32),
+    /// The view the picture last drew in, which a wake notifies.
+    view: Rc<Cell<Option<EntityId>>>,
+    /// Waits for the source's wakes; dropped with the stream, which ends it.
+    waking: Option<Task<()>>,
 }
 
 impl Stream {
     pub fn new(source: impl FrameSource + 'static, sink: impl Fn(Input, &mut App) + 'static) -> Self {
-        Self { source: Box::new(source), sink: Rc::new(sink), frame: None, drawn: Default::default(), viewport: (0, 0) }
+        Self { source: Box::new(source), sink: Rc::new(sink), frame: None, drawn: Default::default(), viewport: (0, 0), view: Default::default(), waking: None }
     }
 
     /// The frame on screen's size in its own pixels, `None` before the first.
@@ -205,13 +231,27 @@ fn toolbar(sink: &InputSink, address: Option<SharedString>, cx: &App) -> Div {
         )
 }
 
-/// The picture, once a frame: the viewport told to the source when it changed, the source's newest frame (the one it
-/// replaces leaves the window's atlas) stretched across it, and the next frame asked for. A frame of another size lays
-/// the panel out again.
+/// The picture, drawn when its source wakes it (or the panel draws): the viewport told to the source when it changed,
+/// the source's newest frame (the one it replaces leaves the window's atlas) stretched across it. A frame of another size
+/// lays the panel out again. No frame is asked for: the next draw is the source's next wake.
 fn draw(st: &Entity<PaneState>, size: Option<Size<Pixels>>, window: &mut Window, cx: &mut App) -> AnyElement {
     let scale = window.scale_factor();
     let (frame, replaced) = st.update(cx, |s, cx| {
         let Some(stream) = s.stream.as_mut() else { return (None, None) };
+        stream.view.set(Some(window.current_view()));
+        if stream.waking.is_none() {
+            let (tx, rx) = async_channel::bounded(1);
+            stream.source.wake_with(Wake(tx));
+            let view = stream.view.clone();
+            stream.waking = Some(cx.spawn(async move |_, cx| {
+                while rx.recv().await.is_ok() {
+                    if let Some(id) = view.get() {
+                        cx.update(|cx| cx.notify(id));
+                        WOKEN.with(|w| w.set(w.get() + 1));
+                    }
+                }
+            }));
+        }
         // The viewport: the stand-in's box, else where the picture last painted.
         let room = size.unwrap_or(stream.drawn.get().size);
         let want = ((f32::from(room.width) * scale).round() as u32, (f32::from(room.height) * scale).round() as u32);
@@ -229,7 +269,6 @@ fn draw(st: &Entity<PaneState>, size: Option<Size<Pixels>>, window: &mut Window,
     if let Some(old) = replaced {
         let _ = window.drop_image(old);
     }
-    window.request_animation_frame();
     let Some(frame) = frame else { return div().into_any_element() };
     let image = img(ImageSource::Render(frame)).object_fit(ObjectFit::Fill);
     match size {
@@ -239,10 +278,16 @@ fn draw(st: &Entity<PaneState>, size: Option<Size<Pixels>>, window: &mut Window,
 }
 
 /// A stand-in browser for scenes and tests: the sample browser's page, loaded, with a ring where the last press landed;
-/// a reload shows its skeleton under a progress line for a moment first. It counts every ask.
+/// a reload shows its skeleton under a progress line for a moment first. Like a screencast it sends a frame only when
+/// its page changed (a press, a reload's every step, a new viewport, a [`Repaint`]) and wakes the picture for it. It
+/// counts every ask.
 pub struct Fake {
     asks: Rc<Cell<usize>>,
     pressed: Rc<RefCell<Vec<Input>>>,
+    wake: Rc<RefCell<Option<Wake>>>,
+    repaints: Rc<Cell<usize>>,
+    /// What the last frame sent showed: its size, its ring, its load step and the repaints then.
+    sent: Option<Shown>,
     /// The viewport it lays its page out at, in pixels.
     size: (u32, u32),
     /// The ask the load under way began at; `None` with the page loaded (it opens loaded).
@@ -263,17 +308,58 @@ const LOAD_ASKS: usize = 30;
 /// A fake's counters: how many times it was asked for a frame, and what reached its sink.
 pub type Counters = (Rc<Cell<usize>>, Rc<RefCell<Vec<Input>>>);
 
+/// What a fake's frame showed: its size, its ring, its load step and the repaints then.
+type Shown = ((u32, u32), Option<(f32, f32)>, Option<usize>, usize);
+
+/// A fake's page changing on its own (a page's script repainting it): a new frame lands and wakes the picture.
+#[derive(Clone)]
+pub struct Repaint(Rc<Cell<usize>>, Rc<RefCell<Option<Wake>>>);
+
+impl Repaint {
+    /// The page repainted: the fake's next frame is new, and the picture is woken for it.
+    pub fn frame(&self) {
+        self.0.set(self.0.get() + 1);
+        if let Some(w) = self.1.borrow().as_ref() {
+            w.frame();
+        }
+    }
+
+    /// The wake the picture gave the fake, `None` before it first drew.
+    pub fn wake(&self) -> Option<Wake> {
+        self.1.borrow().clone()
+    }
+}
+
 impl Fake {
     /// The fake's stream: its frames, its sink keeping what the person did.
     pub fn stream() -> (Stream, Counters) {
+        let (stream, counters, _) = Self::with_repaint();
+        (stream, counters)
+    }
+
+    /// [`Self::stream`], and its page's own repaint.
+    pub fn with_repaint() -> (Stream, Counters, Repaint) {
         let (asks, pressed) = (Rc::new(Cell::new(0)), Rc::new(RefCell::new(Vec::new())));
-        let fake = Self { asks: asks.clone(), pressed: pressed.clone(), size: (FAKE_W, FAKE_H), loading: None, reloads: 0, page: None };
-        let into = pressed.clone();
-        (Stream::new(fake, move |i, _| into.borrow_mut().push(i)), (asks, pressed))
+        let (wake, repaints) = (Rc::new(RefCell::new(None::<Wake>)), Rc::new(Cell::new(0)));
+        let fake = Self { asks: asks.clone(), pressed: pressed.clone(), wake: wake.clone(), repaints: repaints.clone(), sent: None, size: (FAKE_W, FAKE_H), loading: None, reloads: 0, page: None };
+        let (into, woke) = (pressed.clone(), wake.clone());
+        let sink = move |i: Input, _: &mut App| {
+            // A press draws its ring and a reload starts its load: either changes the page, so a frame lands.
+            let lands = matches!(i, Input::Click { .. } | Input::Reload);
+            into.borrow_mut().push(i);
+            if let Some(w) = woke.borrow().as_ref().filter(|_| lands) {
+                w.frame();
+            }
+        };
+        (Stream::new(fake, sink), (asks, pressed), Repaint(repaints, wake))
     }
 }
 
 impl FrameSource for Fake {
+    fn wake_with(&mut self, wake: Wake) {
+        *self.wake.borrow_mut() = Some(wake);
+    }
+
     fn next_frame(&mut self) -> Option<Arc<RenderImage>> {
         let n = self.asks.get();
         self.asks.set(n + 1);
@@ -290,6 +376,15 @@ impl FrameSource for Fake {
             self.loading = Some(n);
         }
         self.loading = self.loading.filter(|from| n - from < LOAD_ASKS);
+        let shown = (self.size, ring, self.loading.map(|from| n - from), self.repaints.get());
+        if self.sent == Some(shown) {
+            return None;
+        }
+        self.sent = Some(shown);
+        // A load sends its steps one a frame, each waking the picture for the next.
+        if let (Some(_), Some(w)) = (self.loading, self.wake.borrow().as_ref()) {
+            w.frame();
+        }
         let mut px = match self.loading {
             Some(from) => skeleton(n - from, self.size),
             None => {
@@ -348,10 +443,13 @@ fn skeleton(step: usize, size: (u32, u32)) -> Vec<u8> {
 fn demo_page(size: (u32, u32)) -> Vec<u8> {
     let (w, h) = size;
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures").join("frames").join("staging-signup.png");
-    let shot = super::files::decoded(&path);
-    let shot = shot.as_ref().and_then(|r| {
-        let (sw, sh) = natural(r);
-        image::ImageBuffer::<image::Rgba<u8>, &[u8]>::from_raw(sw as u32, sh as u32, r.as_bytes(0)?)
+    // Read once for the stream, which keeps the page it makes: BGRA, as a frame is.
+    let shot = image::open(&path).ok().map(|i| {
+        let mut b = i.to_rgba8();
+        for p in b.pixels_mut() {
+            p.0.swap(0, 2);
+        }
+        b
     });
     let ground = shot.as_ref().map_or([255; 4], |s| s.get_pixel(0, 0).0);
     let mut px = ground.repeat((w * h) as usize);
@@ -386,13 +484,20 @@ thread_local! {
     /// A scene's fake browser, for the pane its route opens.
     static STAGED: RefCell<Option<(String, Stream)>> = const { RefCell::new(None) };
     /// The last staged fake's counters, for a test.
-    static LAST: RefCell<Option<Counters>> = const { RefCell::new(None) };
+    static LAST: RefCell<Option<(Counters, Repaint)>> = const { RefCell::new(None) };
+    /// Notifies the wakes gave a picture, on this thread (tests count them).
+    static WOKEN: Cell<usize> = const { Cell::new(0) };
+}
+
+/// How many times a source's wake has notified its picture so far on this thread.
+pub fn woken() -> usize {
+    WOKEN.with(Cell::get)
 }
 
 /// A scene: the pane `route` opens shows the Browser panel with a fake stream.
 pub fn stage_fake(route: &nova_shell::Route) {
-    let (stream, counters) = Fake::stream();
-    LAST.with(|l| *l.borrow_mut() = Some(counters));
+    let (stream, counters, repaint) = Fake::with_repaint();
+    LAST.with(|l| *l.borrow_mut() = Some((counters, repaint)));
     STAGED.with(|s| *s.borrow_mut() = Some((format!("{route:?}"), stream)));
 }
 
@@ -423,7 +528,12 @@ pub(super) fn take_staged(route: &str, s: &mut PaneState) {
 
 /// The last staged fake's counters, for a test.
 pub fn staged_counters() -> Option<Counters> {
-    LAST.with(|l| l.borrow().clone())
+    LAST.with(|l| l.borrow().as_ref().map(|(c, _)| c.clone()))
+}
+
+/// The last staged fake's own repaint, for a test.
+pub fn staged_repaint() -> Option<Repaint> {
+    LAST.with(|l| l.borrow().as_ref().map(|(_, r)| r.clone()))
 }
 
 #[cfg(test)]
@@ -437,16 +547,52 @@ mod tests {
         assert_eq!(to_frame(gpui::point(gpui::px(90.), gpui::px(200.)), drawn, (960., 600.)), None, "off the picture");
     }
 
+    /// Rewritten for A3d: the fake drew a new frame on every ask, as the picture polled it every display frame. Now it
+    /// sends a frame only when its page changed, as a screencast does, and the picture asks only when woken.
     #[test]
-    fn the_fake_counts_each_ask_and_draws_a_new_frame() {
-        let (mut stream, (asks, _)) = Fake::stream();
-        let (a, b) = (stream.source.next_frame().expect("a frame"), stream.source.next_frame().expect("another"));
-        assert_eq!(asks.get(), 2);
-        assert_ne!(a.id, b.id, "each ask is a new frame");
+    fn the_fake_counts_each_ask_and_sends_a_frame_only_when_its_page_changed() {
+        let (mut stream, (asks, _), repaint) = Fake::with_repaint();
+        let a = stream.source.next_frame().expect("the first ask gets the page");
         assert_eq!(natural(&a), (FAKE_W as f32, FAKE_H as f32));
+        assert!(stream.source.next_frame().is_none(), "nothing changed: no frame, the picture keeps its own");
+        repaint.frame();
+        let b = stream.source.next_frame().expect("a repaint sends a frame");
+        assert_ne!(a.id, b.id, "a new frame");
+        assert_eq!(asks.get(), 3);
         stream.source.viewport(400, 900);
         let c = stream.source.next_frame().expect("a frame at the viewport");
         assert_eq!(natural(&c), (400., 900.), "told a viewport, it lays its page out at that size");
+    }
+
+    /// The fake wakes the picture for each frame it sends: a repaint, a press, every step of a reload's load; a key or
+    /// back draws nothing new, so it wakes nothing.
+    #[test]
+    fn the_fake_wakes_the_picture_for_each_frame_it_sends() {
+        let (mut stream, _, repaint) = Fake::with_repaint();
+        let (tx, rx) = async_channel::bounded(1);
+        stream.source.wake_with(Wake(tx));
+        let woke = || rx.try_recv().is_ok();
+        stream.source.next_frame().expect("the page");
+        assert!(!woke(), "control: nothing sent, no wake");
+        repaint.frame();
+        assert!(woke(), "a repaint wakes");
+        stream.source.next_frame().expect("the repaint");
+        let sink = stream.sink.clone();
+        gpui::TestAppContext::single().update(|cx| {
+            sink(Input::Back, cx);
+            assert!(!woke(), "back draws nothing new here");
+            sink(Input::Click { x: 10., y: 10. }, cx);
+            assert!(woke(), "a press draws its ring");
+            sink(Input::Reload, cx);
+        });
+        let mut steps = 0;
+        while woke() {
+            stream.source.next_frame().expect("each wake has its frame");
+            steps += 1;
+            assert!(steps <= LOAD_ASKS + 1, "a load ends");
+        }
+        assert_eq!(steps, LOAD_ASKS + 1, "a reload sends its {LOAD_ASKS} steps and then the page, each with a wake");
+        assert!(stream.source.next_frame().is_none(), "then nothing");
     }
 
     /// The large text sweep at the smallest window: a panel narrower than the page's margins still gets its page.

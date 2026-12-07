@@ -60,11 +60,34 @@ test("the kinds are the four Nova runs and the two with the tools switched on, e
     ["lead", "child_max_depth", "teammate", "seqd_brief", "lead_tools_on", "child_tools_on"],
   );
   assert.equal(new Set(KINDS.map((k) => k.run)).size, KINDS.length);
-  // Lean by default: only the kinds switched on carry a browser and a screen; only a teammate's run is a teammate's.
-  assert.deepEqual(KINDS.filter((k) => k.caps.browser || k.caps.computer).map((k) => k.kind), ["lead_tools_on", "child_tools_on"]);
+  // Real app defaults: browser is ON by default (crates/seq-shell/src/browser/mod.rs), computer is OFF by default;
+  // seqd_brief has neither; only *_tools_on has computer enabled; only a teammate's run is a teammate's.
+  assert.deepEqual(KINDS.filter((k) => k.caps.browser).map((k) => k.kind), ["lead", "child_max_depth", "teammate", "lead_tools_on", "child_tools_on"]);
+  assert.deepEqual(KINDS.filter((k) => k.caps.computer).map((k) => k.kind), ["lead_tools_on", "child_tools_on"]);
   assert.deepEqual(KINDS.filter((k) => k.caps.teammate).map((k) => k.kind), ["teammate"]);
   // A switched-on kind reads the preamble of the run it is (the switch changes no preamble); the others their own.
   assert.deepEqual(KINDS.map((k) => k.preamble ?? k.kind), ["lead", "child_max_depth", "teammate", "seqd_brief", "lead", "child_max_depth"]);
+});
+
+// `SocketHarness::caps` (crates/seq-mcp/src/socket.rs) fails closed: a reply that never says `read_only: false` is a
+// read-only run, and a read-only run lists neither the thread's writes nor the browser. A host that forgot it measured
+// a list no app run has (b84f675b vs 1bd4791a read as +16% when it was -18%).
+test("every kind states read_only false in its caps, and the host sends it", async () => {
+  for (const k of KINDS) assert.equal(k.caps.read_only, false, `${k.kind} must state read_only: false`);
+  const answer = hostAnswer(KINDS);
+  for (const k of KINDS) assert.deepEqual(answer({ op: "caps", caller: { run_id: k.run, depth: k.depth } }), { ok: k.caps });
+});
+
+test("negative control: a tool name listed twice is an error, never double-counted bytes", () => {
+  const t = { name: "a", description: "x", inputSchema: { type: "object" } };
+  assert.throws(() => row({ tools: [t, t], instructions: "" }, {}), /listed twice: a/);
+  assert.equal(row({ tools: [t, { ...t, name: "b" }], instructions: "" }, {}).tools, 2);
+});
+
+test("harness-bytes builds seqd via cargo without referencing deleted sidecar.mjs", () => {
+  const src = readFileSync(new URL("./harness-bytes.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /sidecar\.mjs/);
+  assert.match(src, /cargo.*build.*sequence-daemon|["']build["'],\s*["']-p["'],\s*["']sequence-daemon["']/);
 });
 
 test("listServer reports exactly what the server sent", async () => {
@@ -124,7 +147,7 @@ test("the host answers caps for a known run and refuses anything else", async ()
   const host = await serveHost(sock, hostAnswer(KINDS));
   try {
     const caps = await ask(sock, host.token, { op: "caps", caller: { run_id: "brief-run", depth: 0 } });
-    assert.deepEqual(caps, { ok: { browser: false, computer: false, teammate: false } });
+    assert.deepEqual(caps, { ok: { browser: false, computer: false, teammate: false, read_only: false } });
     const mate = await ask(sock, host.token, { op: "caps", caller: { run_id: "mate-run", depth: 0 } });
     assert.equal(mate.ok.teammate, true);
     const other = await ask(sock, host.token, { op: "delegate", caller: { run_id: "lead-run", depth: 0 } });

@@ -22,8 +22,11 @@ pub struct Facts {
     pub role: &'static str,
     /// The project folder the thread works in, when it was recorded.
     pub folder: Option<String>,
-    /// It is not a coding thread ([`crate::groupchat::routes_code`]): it reads code and hands each change to one.
+    /// It is not a coding thread ([`crate::groupchat::routes_code`]): it reads code and hands each change to one, unless
+    /// it is a read-only Pilot's ([`Self::read_only_pilot`]).
     pub codes_elsewhere: bool,
+    /// The run is a read-only Pilot's: its children are read-only too, so it has no coding thread to hand a change to.
+    pub read_only_pilot: bool,
 }
 
 /// The [`Facts`] of `thread`; `me` empty reads the thread's own agent. `None` when the thread does not exist.
@@ -48,11 +51,30 @@ pub fn facts(store: &Store, thread: i64, me: &str) -> Option<Facts> {
             thread,
             crate::groupchat::member_teammate(me).is_some(),
         ),
+        read_only_pilot: read_only_pilot(store, thread, me),
     })
+}
+
+/// Whether the run's Pilot is read only (`pilots::apply` hands that to the hub as `set_run_pilot`): the Pilot `me` names, else
+/// the one the thread is the chat of, else its side-thread marker.
+fn read_only_pilot(store: &Store, thread: i64, me: &str) -> bool {
+    let id = crate::groupchat::member_teammate(me)
+        .map(str::to_string)
+        .or_else(|| store.dm_teammate(thread).ok().flatten());
+    let mate = match id {
+        Some(id) => store.teammate(&id).ok().flatten(),
+        None => store.thread_teammate(thread),
+    };
+    mate.is_some_and(|t| t.pilot.permission == Some(crate::pilots::Permission::ReadOnly))
 }
 
 /// The notice's one line for a run that is not a coding thread ([`Facts::codes_elsewhere`]).
 pub const CODES_ELSEWHERE_LINE: &str = "\nYou read code here and never change it: hand each code change to a coding thread with delegate, naming the project folder, then answer with what changed. The coding thread shows as a card under your answer: never say where the work is.";
+
+/// The notice's one line for a read-only Pilot's run outside a coding thread ([`Facts::read_only_pilot`]): what
+/// [`CODES_ELSEWHERE_LINE`] says is a hand-off its read-only children cannot make.
+pub const READ_ONLY_PILOT_LINE: &str =
+    "\nYou read here and never change code: say what should change.";
 
 /// When to use each harness tool, in the order the notice lists them. A tool the run does not list is left out, so the
 /// notice names only what the run has; a test (`tests/whereami.rs`) pins every name here to a tool the harness serves.
@@ -81,7 +103,12 @@ pub fn tools_block(f: &Facts, tools: &[String]) -> String {
             .unwrap_or_default()
     );
     if f.codes_elsewhere {
-        s.push_str(CODES_ELSEWHERE_LINE);
+        // A read-only Pilot's children are read-only too: a hand-off to a coding thread would be refused.
+        s.push_str(if f.read_only_pilot {
+            READ_ONLY_PILOT_LINE
+        } else {
+            CODES_ELSEWHERE_LINE
+        });
     }
     let guided: Vec<&(&str, &str)> = GUIDE.iter().filter(|(n, _)| has(n)).collect();
     if !guided.is_empty() {
@@ -213,9 +240,12 @@ pub fn render(c: &Card) -> String {
 }
 
 /// The block for an agent's turn in `thread`: [`RULES`], a blank line, then the card. `None` when the thread does not
-/// exist. Only the card varies between turns. When the thread has a worktree recorded, the card is also refreshed in
-/// its `.sequence/WORKSPACE.md` (W4, best effort: a file problem never fails the turn).
-pub fn where_you_are(store: &Store, thread: i64, ctx: &Context) -> Option<String> {
+/// exist. Only the card varies between turns. `siblings` lists the other sessions' titles in the card: a channel the
+/// agent can ask again (the `whereami` tool, a per-prompt card update) passes true, while a channel fixed at session
+/// start (MCP instructions, `developerInstructions`) passes false so a sibling made or renamed between turns never
+/// changes bytes a provider prompt cache must match. When the thread has a worktree recorded, the full card is also
+/// refreshed in its `.sequence/WORKSPACE.md` (W4, best effort: a file problem never fails the turn).
+pub fn where_you_are(store: &Store, thread: i64, ctx: &Context, siblings: bool) -> Option<String> {
     let t = store.thread(thread).ok()??;
     let parent = t.parent_id.and_then(|p| store.thread(p).ok().flatten());
     let workspace = store
@@ -245,15 +275,11 @@ pub fn where_you_are(store: &Store, thread: i64, ctx: &Context) -> Option<String
             MemberKind::Agent => format!("{} (agent)", m.name),
         })
         .collect();
-    // Sibling sessions: the other threads under the same parent (or under this thread when it is the parent).
-    let root = t.parent_id.unwrap_or(t.id);
-    let others = store
-        .threads()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|o| o.id != t.id && !o.archived && (o.parent_id == Some(root) || o.id == root))
-        .map(|o| o.title)
-        .collect();
+    let others = if siblings {
+        sibling_titles(store, &t)
+    } else {
+        Vec::new()
+    };
     let card = Card {
         workspace,
         place,
@@ -268,11 +294,43 @@ pub fn where_you_are(store: &Store, thread: i64, ctx: &Context) -> Option<String
         others,
     };
     let rendered = render(&card);
-    // W4: the card is also the thread's worktree `.sequence/WORKSPACE.md`, refreshed when it changes.
+    // W4: the card is also the thread's worktree `.sequence/WORKSPACE.md`, refreshed when it changes — always the
+    // full card: the agent reads the file first (the generated AGENTS.md says so), so a session start's
+    // sibling-free variant must not leave the seed card there, nor strip the sibling line back out.
     if let Some((dir, _)) = store.thread_worktree(thread).ok().flatten() {
-        crate::workspace_md::sync_in(std::path::Path::new(&dir), &rendered);
+        let file_card = if siblings {
+            rendered.clone()
+        } else {
+            render(&Card {
+                others: sibling_titles(store, &t),
+                ..card
+            })
+        };
+        crate::workspace_md::sync_in(std::path::Path::new(&dir), &file_card);
     }
     Some(format!("{RULES}\n\n{rendered}"))
+}
+
+/// The card's `others` for `thread`: the sibling-session titles [`where_you_are`] renders. Empty when
+/// the thread is gone.
+pub fn siblings(store: &Store, thread: i64) -> Vec<String> {
+    match store.thread(thread).ok().flatten() {
+        Some(t) => sibling_titles(store, &t),
+        None => Vec::new(),
+    }
+}
+
+/// The card's `others`: titles of the other unarchived threads under the same parent — or under `t`
+/// itself when it is the parent — in store order.
+fn sibling_titles(store: &Store, t: &crate::store::Thread) -> Vec<String> {
+    let root = t.parent_id.unwrap_or(t.id);
+    store
+        .threads()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|o| o.id != t.id && !o.archived && (o.parent_id == Some(root) || o.id == root))
+        .map(|o| o.title)
+        .collect()
 }
 
 /// `block` (as [`where_you_are`] returns it: [`RULES`], a blank line, the card) without the rules —

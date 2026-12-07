@@ -563,6 +563,8 @@ fn a_reviewer_profile_listing_a_write_tool_is_a_problem() {
         ("a-reviewer", "Read, Write"),
         ("b-reviewer", "Read, Bash"),
         ("c-reviewer", "Read, Grep, Glob"),
+        ("d-reviewer", "Read, PowerShell"),
+        ("e-reviewer", "Read, pwsh"),
     ] {
         t.put(
             &format!("{file}.md"),
@@ -570,9 +572,54 @@ fn a_reviewer_profile_listing_a_write_tool_is_a_problem() {
         );
     }
     let p = profiles::load(Some(&t.0));
-    assert_eq!(p.problems.len(), 2, "{:?}", p.problems);
+    assert_eq!(p.problems.len(), 4, "{:?}", p.problems);
     assert!(p.problems.iter().all(|x| x.message.contains("read-only")));
-    assert!(names(&p).contains(&"c-reviewer") && !names(&p).contains(&"a-reviewer"));
+    assert!(
+        names(&p).contains(&"c-reviewer")
+            && !names(&p).contains(&"a-reviewer")
+            && !names(&p).contains(&"d-reviewer")
+            && !names(&p).contains(&"e-reviewer")
+    );
+}
+
+/// A persona reviewer lists only read tools, in any case: a tool that is not a read (a shell under another name, a
+/// sub-agent, an MCP server's tool, a write tool in other case) is a problem, and so is a reviewer with no tools key,
+/// which would otherwise get every tool. Controls: the read tools in any case load.
+#[test]
+fn a_reviewer_profile_lists_only_read_tools() {
+    let t = Tmp::new();
+    let bad = [
+        ("a-reviewer", "Read, BASH"),
+        ("b-reviewer", "Read, Powershell"),
+        ("c-reviewer", "Read, KillShell"),
+        ("d-reviewer", "Read, Task"),
+        ("e-reviewer", "Read, mcp__github__create_issue"),
+        ("f-reviewer", "Read, cmd"),
+    ];
+    for (file, tools) in bad {
+        t.put(
+            &format!("{file}.md"),
+            &good(file).replace("tools: Read, Grep", &format!("tools: {tools}")),
+        );
+    }
+    t.put(
+        "g-reviewer.md",
+        &good("g-reviewer").replace("tools: Read, Grep\n", ""),
+    );
+    t.put(
+        "h-reviewer.md",
+        &good("h-reviewer").replace(
+            "tools: Read, Grep",
+            "tools: read, GREP, Glob, LS, WebFetch, WebSearch",
+        ),
+    );
+    let p = profiles::load(Some(&t.0));
+    assert_eq!(p.problems.len(), bad.len() + 1, "{:?}", p.problems);
+    let loaded: Vec<&str> = names(&p)
+        .into_iter()
+        .filter(|n| n.len() == "a-reviewer".len() && n.ends_with("-reviewer"))
+        .collect();
+    assert_eq!(loaded, ["h-reviewer"]);
 }
 
 #[test]

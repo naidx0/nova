@@ -180,7 +180,10 @@ impl Api {
                     }
                 }
             }
-            sequence_core::scheduler::ClaimOutcome::Queued(run) => Ok(run),
+            sequence_core::scheduler::ClaimOutcome::Queued(run) => {
+                live.automations_wake.notify_one();
+                Ok(run)
+            }
             sequence_core::scheduler::ClaimOutcome::Skipped(run) => Err(run.note),
             sequence_core::scheduler::ClaimOutcome::AlreadyClaimed => {
                 Err("That manual request was already claimed".into())
@@ -279,6 +282,13 @@ impl Api {
                 "thread://archived",
                 crate::archived_event(thread_id, archived, source),
             );
+            // A restored thread can be swept again once it idles out: the archive loop may be parked
+            // with no deadline, so the restore has to reach it.
+            if !archived {
+                if let Some(live) = self.live.get() {
+                    live.idle_archive_wake.notify_one();
+                }
+            }
         }
         Ok(changed)
     }
@@ -326,7 +336,7 @@ impl Api {
     pub fn thread_marks(
         &self,
     ) -> R<std::collections::HashMap<i64, sequence_core::store::ThreadMark>> {
-        self.store.lock().unwrap().thread_marks().map_err(e)
+        self.ui_store().lock().unwrap().thread_marks().map_err(e)
     }
 
     /// Rename a thread in the store (the sidebar's Rename), so the Overview and the next start read the new name.
@@ -370,7 +380,7 @@ impl Api {
 
     /// The projects the person added, oldest first.
     pub fn projects_list(&self) -> R<Vec<sequence_core::store::ProjectRow>> {
-        self.store.lock().unwrap().projects().map_err(e)
+        self.ui_store().lock().unwrap().projects().map_err(e)
     }
 
     /// Add a project (a folder that exists) and return the list. The same id is kept once.
@@ -488,7 +498,7 @@ impl Api {
     }
 
     pub fn chats_list(&self) -> R<Vec<sequence_core::store::Chat>> {
-        self.store.lock().unwrap().chats().map_err(e)
+        self.ui_store().lock().unwrap().chats().map_err(e)
     }
 
     pub fn chat_create(&self, id: String, title: String) -> R<()> {
@@ -512,7 +522,11 @@ impl Api {
     }
 
     pub fn chat_members(&self, chat_id: String) -> R<Vec<sequence_core::group::ChatMember>> {
-        self.store.lock().unwrap().chat_members(&chat_id).map_err(e)
+        self.ui_store()
+            .lock()
+            .unwrap()
+            .chat_members(&chat_id)
+            .map_err(e)
     }
 
     /// `{ agent member id, Attribution }` for each agent in the chat: who pays for its usage.
@@ -1308,10 +1322,17 @@ impl Api {
         // queued here, sealed and couriered by the chat's host, materialized on every machine.
         if scope == "team" {
             if let Some(chat) = thread.and_then(|t| s.mem_team_chat(t)) {
-                return s
+                let res = s
                     .mem_team_queue(&chat, key, body, seq_accounts::now_ms())
                     .map(|_| ())
                     .map_err(e);
+                drop(s);
+                if res.is_ok() {
+                    if let Ok(p) = self.peers() {
+                        p.wake().notify();
+                    }
+                }
+                return res;
             }
         }
         let place = Place {
@@ -1429,13 +1450,15 @@ impl Api {
     ) -> R<()> {
         self.run_agent_as(
             thread_id, prompt, agent, mode, model, effort, project, unattended, role, teammate,
-            emit, false,
+            emit, false, None,
         )
         .await
     }
 
     /// [`Api::run_agent`]; `resumed` (the timed resume of a turn a usage limit ended) goes on with the run it continues,
-    /// a placed one too.
+    /// a placed one too. `sent_for`: a message the app queued, who queued it and the run it was sent for
+    /// ([`sequence_core::approval::Origin`]): its turn keeps that run's seat, and a friend's never goes to a linked
+    /// computer, which takes what it is sent as the owner's own.
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn run_agent_as(
         &self,
@@ -1451,10 +1474,23 @@ impl Api {
         teammate: Option<String>,
         emit: Emit,
         resumed: bool,
+        sent_for: Option<(String, Option<sequence_core::approval::Origin>)>,
     ) -> R<()> {
+        let (who, origin) = match sent_for {
+            Some((w, o)) => (Some(w), o),
+            None => (None, None),
+        };
+        let origin = origin.or_else(|| {
+            (who.as_deref() == Some(crate::live::LEAD_WAKE_WHO))
+                .then(sequence_core::approval::Origin::unknown)
+        });
+        let friend = origin.as_ref().is_some_and(|o| o.friend);
         // Run here (T75): a thread routed to a linked computer runs its turn there, through that computer's
         // pilot; a pin whose Pilot row was deleted refuses plainly (665), never a quiet local turn.
         match self.run_route(thread_id) {
+            crate::peers::devices::RunRoute::Device(_) if friend => {
+                return Err(crate::turn::FRIEND_STAYS_HERE.into());
+            }
             crate::peers::devices::RunRoute::Device(t) => {
                 let live = self
                     .live
@@ -1506,6 +1542,9 @@ impl Api {
                     None => None,
                 }
             };
+            if let (Some(_), true) = (&placed, friend) {
+                return Err(crate::turn::FRIEND_STAYS_HERE.into());
+            }
             if let Some(t) = placed {
                 let live = self
                     .live
@@ -1539,7 +1578,10 @@ impl Api {
             teammate,
             class: seq_usage::RunClass::ChatTurn,
         };
-        start_turn(self, turn, emit, None).await
+        match who {
+            Some(w) => crate::turn::start_turn_from(self, turn, &w, emit, origin).await,
+            None => start_turn(self, turn, emit, None).await,
+        }
     }
 
     /// "Switch now" on a paused thread's status row: continue on the agent the notice named, through the normal switch.

@@ -20,8 +20,9 @@ sh scripts/setup-dev.sh        # macOS and Linux; Windows: scripts/setup-windows
 
 It makes a project-local Python venv for the script tests, builds `seqd` once and installs the git hooks (`hk.pkl`):
 before a commit, the staged Rust's format; before a push, about a second: the commits' authorship and no key or real
-name in them, in every ref the push carries (it needs git 2.36 or newer, and refuses on an older one). The builds and
-tests run on GitHub (below), not in the hook. A clone set up before the push hook carried its refs must install it
+name in them, in every ref the push carries (it needs git 2.36 or newer, and refuses on an older one), and an advisory
+list of the lint traps CI's clippy would fail in the pushed Rust (`scripts/lint-traps.mjs`; it never blocks). The
+builds and tests run on GitHub (below), not in the hook. A clone set up before the push hook carried its refs must install it
 again: `sh scripts/setup-dev.sh`, or `cp scripts/hooks/pre-push "$(git rev-parse --git-common-dir)/hooks/pre-push"`.
 Build and run commands are in `README.md`. You need Rust through rustup (stable, 1.90 or newer), Node 20 or newer and
 Python 3.10 or newer. On Windows the setup script installs them; keep the checkout out of OneDrive, whose sync locks
@@ -106,7 +107,7 @@ requests: `.github/workflows/linux-app.yml` builds it, runs its tests with no di
 run by hand from the Actions tab. The jobs above that run on a Linux runner (changes, lint, scripts, rust, secrets)
 check code every platform uses.
 
-Before you push, run `node scripts/verify.mjs touched`: it runs only the checks and tests your diff reaches (the rules are in `scripts/touched.mjs`), one at a time, and writes a report with the reason for every skip. It is not a second CI; push and let the pull request's jobs gate. `cargo install cargo-nextest` once if you have not. While you
+Before you push, run `node scripts/verify.mjs touched`: it runs only the checks and tests your diff reaches (the rules are in `scripts/touched.mjs`), one at a time, and writes a report with the reason for every skip. On macOS it skips clippy (CI runs it; `--clippy` forces it). It is not a second CI; push and let the pull request's jobs gate. `cargo install cargo-nextest` once if you have not. While you
 work, one package or one test is quicker: `cargo nextest run -p <package> <test name>`, or `node --test
 scripts/verify.test.mjs` for one script. Native code under `native/` is formatted by hand; never run `cargo fmt` there.
 

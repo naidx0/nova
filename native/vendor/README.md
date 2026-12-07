@@ -265,6 +265,25 @@ own. Locked by `native/app/tests/nested_pump.rs` (`window_display_change`).
 
 **Dropping it.** With the Windows patch above.
 
+### An Infer list lays its rows out once a frame
+
+**What changes.** `src/elements/list.rs`: in `ListSizingBehavior::Infer`, `request_layout` skips its `layout_items` pass
+when the rows measured last frame, in the same window size and text size, overflow the height the list had then, so the
+layout had clamped it. Rows waiting to be measured again (`remeasure`, `remeasure_items`) count only by their measured
+part (`measured_height`), never by their old height kept as a hint. When the pass runs, it measures the rows at the
+width they were drawn at last frame, not unwrapped (max content), so a frame that skips it and one that runs it size the
+list alike; a new window size still measures at max content and asks for the next frame. A skipped frame whose rows
+come out shorter than the list (they changed with nothing invalidated, or the list's width changed) asks for the next
+frame too. `infer_width` keeps the widest row of the last pass. Locked by `native/kit/tests/infer_list.rs`.
+
+**Why.** Plan A1: the chat's list is Infer (a short thread reads from the top, a long one fills the body), so every
+frame built each visible row twice, once to size the list and once to paint it, and a streaming reply paid that per
+token. A short thread still runs both passes, so its height follows its rows. Locked by
+`native/scenes/src/chat/perf_tests.rs` (`a_streaming_frame_builds_each_drawn_row_once`) and the chat view's short and
+long thread tests.
+
+**Dropping it.** When upstream's Infer list stops laying out in `request_layout`, or the chat leaves Infer.
+
 ## gpui-pre-scheduler 0.3.11 (patched)
 
 Upstream: `gpui-pre-scheduler` 0.3.11 on crates.io, Zed's `scheduler` at zed@f816e1f (Apache-2.0,
@@ -396,6 +415,12 @@ files are kept as they are (minus the registry's `Cargo.lock`), with the change 
 **What changes.** `src/windows.rs`: the `ReadDirectoryChangesW` loop waits on its wakeup semaphore with no timeout
 (`INFINITE`) instead of 100 ms, still alertable so the completion routines fire. Every command already releases the
 semaphore except `configure`, which now does too (it waits for the loop's answer, so without the wake it would block).
+
+`src/windows.rs` + `src/w32_status.rs`: a read completion that fails used to unwatch the directory silently (the
+handler never heard an `Err`), and a buffer overflow (`ERROR_NOTIFY_ENUM_DIR`) killed the watch the same way. Now
+the completion status goes through `w32_status::completion` — a pure function so the decision is tested off Windows:
+an overflow flags a rescan event and keeps watching; any other read error is delivered to the handler before the
+unwatch, so Nova's dead-watcher fallback runs instead of going deaf.
 
 **Why.** Idle wakeups. Release app at rest on a throwaway profile, on Windows: the `notify-rs windows loop`
 thread woke 9.97 times a second, the app's largest waker after the GPU driver's own thread. Locked by

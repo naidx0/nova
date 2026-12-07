@@ -629,6 +629,20 @@ pub(crate) fn end_ask(m: &mut Machine, newer: impl Fn(&str, &str) -> bool, now: 
     }
 }
 
+/// When the ask `end_ask` waits on ends by the code's life alone, in Unix ms (`None` while no ask waits or the
+/// state is not `Asked`). The pump's deadline read cannot run `kept` (it may write), so it reads the raw value:
+/// one that does not parse simply gives no deadline, and `end_ask` still ends it on the next pass for any reason.
+/// `None` too once that life has passed at `now`: only a held yes keeps such an ask, and the hold's own end is its
+/// deadline; a past one here would wake the pump with nothing to do.
+pub(crate) fn rejoin_deadline(m: &Machine, now: i64) -> Option<i64> {
+    if m.rejoin() != Some(Rejoin::Asked) {
+        return None;
+    }
+    let ask: Option<(String, String, i64)> = m.db.get(ASKED).ok().flatten();
+    ask.map(|(_, _, at)| at + seq_peer::codes::DEVICE_TTL_MS)
+        .filter(|end| *end > now)
+}
+
 /// Where a computer asking to link again keeps the code it asked on (the hex key of the computer that left it, the code,
 /// and when it asked by its own clock): its ask is held there until that computer leaves it a newer code or the code's
 /// life has passed.
@@ -4786,5 +4800,59 @@ mod tests {
             line.relay, None,
             "a relay that is not https is dropped as it is read"
         );
+    }
+
+    /// An ask to link again that waits ends at its code's life even with no list read: the pump's
+    /// deadline names that instant so `end_ask` runs on time (review MUST5).
+    #[test]
+    fn a_rejoin_ask_ends_at_its_code_life_on_the_pump_deadline() {
+        let net = MemNetwork::new();
+        let mut m = machine(&net, "Rae");
+        m.set_rejoin(crate::peers::devices::Rejoin::Asked).unwrap();
+        m.save(ASKED, &("aa".to_string(), "code-1".to_string(), T0))
+            .unwrap();
+        assert_eq!(
+            rejoin_deadline(&m, T0),
+            Some(T0 + seq_peer::codes::DEVICE_TTL_MS)
+        );
+        // While the code lives the ask still waits.
+        end_ask(
+            &mut m,
+            |_, _| false,
+            T0 + seq_peer::codes::DEVICE_TTL_MS - 1,
+        )
+        .unwrap();
+        assert_eq!(m.rejoin(), Some(crate::peers::devices::Rejoin::Asked));
+        // At the code's life the ask is over, with no list read.
+        end_ask(&mut m, |_, _| false, T0 + seq_peer::codes::DEVICE_TTL_MS).unwrap();
+        assert_eq!(m.rejoin(), Some(crate::peers::devices::Rejoin::Out));
+    }
+
+    /// A yes held from the computer asked keeps the ask waiting past its code's life. The pump's deadline must not
+    /// name that passed life then: a deadline in the past made the pump wait 1 ms and spin for up to the hold's ten
+    /// minutes (review round 2 MUST-B). The held yes's own end is the next deadline.
+    #[test]
+    fn a_rejoin_ask_kept_by_a_held_yes_names_no_past_deadline() {
+        let net = MemNetwork::new();
+        let host = machine(&net, "Host").key();
+        let mut m = machine(&net, "Rae");
+        m.set_rejoin(crate::peers::devices::Rejoin::Asked).unwrap();
+        m.save(ASKED, &(host.to_hex(), "code-1".to_string(), T0))
+            .unwrap();
+        let held_at = T0 + 9 * 60_000;
+        m.hold_link(host, "Host", true, held_at).unwrap();
+        let now = T0 + 11 * 60_000;
+        end_ask(&mut m, |_, _| false, now).unwrap();
+        assert_eq!(
+            m.rejoin(),
+            Some(crate::peers::devices::Rejoin::Asked),
+            "the held yes keeps the ask"
+        );
+        let next = m.device_next_deadline(now);
+        assert!(
+            next.is_some_and(|at| at > now),
+            "the next deadline is after now, got {next:?} at {now}"
+        );
+        assert_eq!(next, Some(held_at + seq_peer::codes::DEVICE_TTL_MS));
     }
 }

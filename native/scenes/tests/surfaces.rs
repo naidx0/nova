@@ -49,6 +49,13 @@ fn pane_tabs_switch_the_surface_and_close_hides_the_pane(cx: &mut TestAppContext
     assert!(cx.debug_bounds("terminal").is_some());
     assert!(cx.debug_bounds("md-read").is_none());
     click(cx, "pane-close");
+    // Contract change (B1 fluid motion): closing slides the pane out on the drawer token, where it was cut in one
+    // frame; the slide runs out before the shut page is read.
+    nova_kit::motion::run_out();
+    cx.update(|w, cx| {
+        w.refresh();
+        w.draw(cx).clear(cx);
+    });
     assert!(cx.debug_bounds("pane-tabs").is_none(), "closing the pane removes its tabs");
     assert!(cx.debug_bounds("terminal").is_none());
 }

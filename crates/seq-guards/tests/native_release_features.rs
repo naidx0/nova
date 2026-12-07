@@ -306,3 +306,111 @@ fn the_catalog_cfg_probe_counts_only_a_real_attribute() {
     ));
     assert!(!catalog_cfg("#[cfg(feature = \"terminal\")]"));
 }
+
+/// Nothing the shipped binaries run installs a logger or a tracing subscriber, so every `log` and `tracing` callsite
+/// in their dependencies goes nowhere, and their release builds compile all of them out (`release_max_level_off`,
+/// native/app/Cargo.toml and crates/daemon/Cargo.toml; 6,496 B of seqd code, which put it one 16 KiB page smaller on
+/// disk, Dec 7 2026). Dev and test builds keep every level. A source line that installs one makes the feature wrong,
+/// so the scan below fails with it.
+#[test]
+fn the_shipped_builds_compile_dependency_logging_out() {
+    let (app, root) = (native(), native().join(".."));
+    let shipped: [(&Path, &str); 2] = [(&app, "sequence"), (&root, "sequence-daemon")];
+    for (ws, package) in shipped {
+        for krate in ["log", "tracing"] {
+            let t = tree_with(
+                ws,
+                "normal,build,features",
+                &["--target", "all", "-p", package, "-i", krate],
+            );
+            let needle = format!(" {krate} feature \"");
+            let on: Vec<&str> = t
+                .lines()
+                .filter_map(|l| l.split_once(&needle).map(|(_, rest)| rest))
+                .filter_map(|rest| rest.split('"').next())
+                .collect();
+            assert!(
+                !on.is_empty(),
+                "{package}: no {krate} feature found; the probe is broken:\n{t}"
+            );
+            assert!(
+                on.contains(&"release_max_level_off"),
+                "RULE release-footprint: {package} resolves {krate} without `release_max_level_off`, so its \
+                 dependencies' logging (which nothing reads) ships. FIX: the {krate} line in its Cargo.toml.\n{t}"
+            );
+        }
+    }
+    let mut files = Vec::new();
+    for dir in [
+        "crates",
+        "native/app",
+        "native/kit",
+        "native/shell",
+        "native/scenes",
+        "native/surfaces",
+        "native/data",
+        "native/vendor",
+    ] {
+        rust_sources(&root.join(dir), &mut files);
+    }
+    assert!(
+        files.len() > 100,
+        "found {} Rust files; the walk is broken",
+        files.len()
+    );
+    for f in files {
+        let src = std::fs::read_to_string(&f).unwrap_or_default();
+        assert!(
+            installs_logger(&src).is_none(),
+            "RULE release-footprint: {} installs a logger or tracing subscriber ({:?}), but release builds compile \
+             every log and tracing callsite out. FIX: drop `release_max_level_off` from native/app/Cargo.toml and \
+             crates/daemon/Cargo.toml in the same change.",
+            f.display(),
+            installs_logger(&src)
+        );
+    }
+}
+
+fn rust_sources(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for p in rd.filter_map(|e| e.ok()).map(|e| e.path()) {
+        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if p.is_dir() && name != "target" && name != "node_modules" {
+            rust_sources(&p, out);
+        } else if name.ends_with(".rs") && name != "native_release_features.rs" {
+            out.push(p);
+        }
+    }
+}
+
+/// The first call in `src` that installs a `log` logger or a `tracing` subscriber.
+fn installs_logger(src: &str) -> Option<&'static str> {
+    [
+        "set_logger(",
+        "set_boxed_logger(",
+        "set_global_default(",
+        "tracing_subscriber",
+        "env_logger",
+    ]
+    .into_iter()
+    .find(|call| src.contains(call))
+}
+
+#[test]
+fn the_logger_scan_finds_a_planted_install() {
+    assert_eq!(
+        installs_logger("fn main() { log::set_boxed_logger(Box::new(L)).ok(); }"),
+        Some("set_boxed_logger(")
+    );
+    assert_eq!(
+        installs_logger("tracing::subscriber::set_global_default(s)?;"),
+        Some("set_global_default(")
+    );
+    assert_eq!(
+        installs_logger("tracing_subscriber::fmt::init();"),
+        Some("tracing_subscriber")
+    );
+    assert_eq!(installs_logger("fn main() { log::error!(\"x\"); }"), None);
+}

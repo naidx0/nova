@@ -104,6 +104,13 @@ fn pane_close_closes_the_pane(cx: &mut TestAppContext) {
     assert_eq!(g.center(), w.center(), "the wrapper hugs the button: a click on the debug selector hits the glyph");
     cx.simulate_click(g.center(), Modifiers::none());
     cx.run_until_parked();
+    // Contract change (B1 fluid motion): closing slides the pane out on the drawer token, where it was cut in one
+    // frame; the slide runs out before the shut page is read.
+    nova_kit::motion::run_out();
+    cx.update(|w, cx| {
+        w.refresh();
+        w.draw(cx).clear(cx);
+    });
     assert!(cx.debug_bounds("pane-tabs").is_none(), "closing the pane removes its tabs");
 }
 

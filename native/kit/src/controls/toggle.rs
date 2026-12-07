@@ -123,14 +123,14 @@ impl RenderOnce for Toggle {
                     f(now_on, window, cx);
                 }
                 cx.stop_propagation();
-                window.refresh();
             })
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            // The held state's notify redraws the view that drew this toggle (`use_keyed_state` observes it for that
+            // view), so a press never refreshes the window: that would drop every cached view in it, the open chat too.
+            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                 down.update(cx, |h, cx| {
                     h.m.press(cx.reduce_motion());
                     cx.notify();
                 });
-                window.refresh();
             })
             .on_mouse_up(MouseButton::Left, move |_, window, cx| {
                 let now_on = up.update(cx, |h, cx| {
@@ -141,14 +141,12 @@ impl RenderOnce for Toggle {
                 if let Some(f) = &on_change {
                     f(now_on, window, cx);
                 }
-                window.refresh();
             })
-            .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
+            .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
                 out.update(cx, |h, cx| {
                     h.m.cancel_press(cx.reduce_motion());
                     cx.notify();
                 });
-                window.refresh();
             })
             .child(
                 div()

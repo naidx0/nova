@@ -34,7 +34,12 @@ pub struct Result {
     pub meta: SharedString,
     /// The thread item it points at, for scrolling to it.
     pub item: Option<usize>,
+    /// The stored row it points at when that row is not drawn yet (A2): picking it loads the pages up to it.
+    pub row: Option<i64>,
 }
+
+/// How many matches among the rows not drawn yet a search lists.
+const OLDER_HITS: usize = 50;
 
 // The empty panel hangs this far under the field.
 const EMPTY_TOP: f32 = 120.;
@@ -69,25 +74,71 @@ pub fn scoped_results(items: &[Item], query: &str) -> Vec<Result> {
                     Who::Person { initials, fill, .. } => Hit::Person(initials.clone(), *fill),
                     Who::Pilot(m) => Hit::Pilot(*m),
                 };
-                out.push(Result { face, title: text.into(), meta: format!("{}, {time}", who.name()).into(), item: Some(i) });
+                out.push(Result { face, title: text.into(), meta: format!("{}, {time}", who.name()).into(), item: Some(i), row: None });
             }
             if let Some(b) = brain.as_ref().filter(|b| hit(&b.quote)) {
                 let m = match who {
                     Who::Pilot(m) => *m,
                     _ => Mark::Lead,
                 };
-                out.push(Result { face: Hit::Pilot(m), title: b.quote.clone(), meta: format!("{}, {}", m.name(), b.date).into(), item: Some(i) });
+                out.push(Result { face: Hit::Pilot(m), title: b.quote.clone(), meta: format!("{}, {}", m.name(), b.date).into(), item: Some(i), row: None });
             }
             if let Some(c) = chip.as_ref() {
                 for section in &c.sections {
                     if hit(section) && !docs.iter().any(|r: &Result| r.title == *section) {
-                        docs.push(Result { face: Hit::Doc, title: section.clone(), meta: format!("{}, {}", c.name, c.kind).into(), item: Some(i) });
+                        docs.push(Result { face: Hit::Doc, title: section.clone(), meta: format!("{}, {}", c.name, c.kind).into(), item: Some(i), row: None });
                     }
                 }
             }
         }
     }
     out.extend(docs);
+    out
+}
+
+/// Matches of `query` in the thread view `v` shows: its drawn items, then its stored text rows older than them (A2),
+/// read once per query.
+pub fn thread_results(v: &ThreadView, query: &str, cx: &App) -> Vec<Result> {
+    let mut out = scoped_results(&v.model.items, query);
+    let real = v.model.real.as_ref();
+    let (Some(id), Some(api)) = (real.and_then(|r| r.thread_id), nova_data::api(cx)) else {
+        return out;
+    };
+    // The oldest drawn row, as a load finds it: with no cursor, the newest page's.
+    let Some(first) = real.and_then(|r| r.drawn).and_then(|d| d.older).or(v.from).or_else(|| super::real::thread_page(&api, id, None, super::real::PAGE).ok()?.1) else {
+        return out;
+    };
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return out;
+    }
+    if let Some((k, f, hits)) = v.search_rows.borrow().as_ref() {
+        if *k == q && *f == first {
+            out.extend(hits.iter().cloned());
+            return out;
+        }
+    }
+    // Every word of the query, folded as the drawn items are, before the limit; a row the view draws is found there.
+    let drawn: std::collections::HashSet<i64> = v.model.items.iter().filter_map(|i| match i {
+        Item::Message { id, .. } | Item::Bubble { id, .. } => *id,
+        _ => None,
+    }).collect();
+    let words: Vec<&str> = q.split_whitespace().collect();
+    let rows = super::real::ui_read(&api, |s| s.thread_texts_where(id, first, OLDER_HITS, |t| { let l = t.to_lowercase(); words.iter().all(|w| l.contains(w)) }).unwrap_or_default());
+    let (me, mark, now) = (Who::me(), v.base_mark(), nova_data::now_ms());
+    let hits: Vec<Result> = rows
+        .into_iter()
+        .filter(|r| !drawn.contains(&r.0))
+        .map(|(row, role, text, at)| {
+            let (face, name) = match (&me, role.as_str()) {
+                (Who::Person { initials, fill, name }, "user") => (Hit::Person(initials.clone(), *fill), name.clone()),
+                _ => (Hit::Pilot(mark), mark.name().into()),
+            };
+            Result { face, title: text.into(), meta: format!("{name}, {}", super::real::day_label(at, now)).into(), item: None, row: Some(row) }
+        })
+        .collect();
+    *v.search_rows.borrow_mut() = Some((q, first, hits.clone()));
+    out.extend(hits);
     out
 }
 
@@ -138,7 +189,7 @@ pub fn scoped(v: &ThreadView, view: Entity<ThreadView>, window: &mut Window, cx:
         }
     }
     let query = v.search.read(cx).text().to_string();
-    let results = scoped_results(&v.model.items, &query);
+    let results = thread_results(v, &query, cx);
     let hl = v.search_hl.min(results.len().saturating_sub(1));
     let close = view.clone();
     let mut list = div().flex().flex_col().p(u(6.)).pt(u(sp_3));
@@ -146,7 +197,7 @@ pub fn scoped(v: &ThreadView, view: Entity<ThreadView>, window: &mut Window, cx:
         let id = gpui::ElementId::Name(format!("scoped-{i}").into());
         let hs = hover_state(id.clone(), window, cx);
         let h = if i == hl { 1.0 } else { hover_mix(&hs, window, cx) };
-        let (pick, item) = (view.clone(), r.item);
+        let (pick, hit) = (view.clone(), r.clone());
         list = list.child(
             div()
                 .id(id)
@@ -161,10 +212,7 @@ pub fn scoped(v: &ThreadView, view: Entity<ThreadView>, window: &mut Window, cx:
                 .on_hover(fade_listener(hs))
                 .on_click(move |_, _, cx| pick.update(cx, |v, cx| {
                     v.search_open = false;
-                    if let Some(ix) = item {
-                        v.list.scroll_to_reveal_item(ix);
-                    }
-                    cx.notify();
+                    v.reveal(&hit, cx);
                 }))
                 .child(div().w(u(20.)).flex().justify_center().child(face(&r.face, 16., mix(t.raised, t.hover, h), &t)))
                 .child(
@@ -233,7 +281,7 @@ pub fn scoped(v: &ThreadView, view: Entity<ThreadView>, window: &mut Window, cx:
         );
     let (up, down, enter) = (view.clone(), view.clone(), view.clone());
     let count = results.len();
-    let targets: Vec<Option<usize>> = results.iter().map(|r| r.item).collect();
+    let targets = results.clone();
     div()
         .absolute()
         .left(-u(nova_kit::units::sidebar_w() + 1.))
@@ -253,10 +301,10 @@ pub fn scoped(v: &ThreadView, view: Entity<ThreadView>, window: &mut Window, cx:
             cx.notify();
         }))
         .capture_action(move |_: &text_area::Submit, _, cx| enter.update(cx, |v, cx| {
-            if let Some(Some(ix)) = targets.get(v.search_hl) {
-                v.list.scroll_to_reveal_item(*ix);
-            }
             v.search_open = false;
+            if let Some(r) = targets.get(v.search_hl) {
+                v.reveal(r, cx);
+            }
             cx.stop_propagation();
             cx.notify();
         }))

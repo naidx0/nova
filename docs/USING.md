@@ -124,9 +124,11 @@ groups the host shows. If the host is off or out of reach, your other computers 
 workspace share is made on the host only, since a workspace stays on the computer it is on. Pick a host that stays on:
 it keeps itself awake while it is needed and turns on **Start at login**, which goes off again when it stops being the
 host unless you set it yourself. Turn the switch on for another computer to move the host. Group chats with friends
-that another of your computers hosts move to the new host too, and the friends in them follow on their own (one on an
-older version is asked to reopen the chat). Chats between your own computers, and chats in a team, stay where they
-are.
+that another of your computers hosts move to the new host too, and the friends in them follow on their own, even to a
+computer of yours they never met (one on an older version is asked to reopen the chat). The new host asks for no
+second yes to the shared chats notice: the one you gave on the computer the chats come from counts there too. Each
+friend's chat says once that you moved it and stays on your row in their People, and the chat on the computer it left
+(and its row under **Shared chats**) says which of your computers it runs on now. Chats between your own computers stay where they are, and so do chats in a team someone else runs.
 
 Signing in to the same GitHub account (**Settings > Profile > GitHub**) links your computers too, with nothing to type.
 Each of your other computers then says once that the new one joined, with **Remove**. A computer you removed does not
@@ -143,11 +145,8 @@ sidebar and choose the workspace's name, or **Invite people** to open Team with 
 let in can use your agents. Then **Add friend**, or **Create a code** for a friend to type. Requests wait under
 **Needs you**.
 
-When you **Add people** to a chat, you choose what their prompts may do on your agents:
-
-- **Ask** (the default for people you add): each of their prompts waits for your yes on every change.
-- **Auto**: Auto asks before it deletes, pushes, publishes, sends email, goes online, runs a command it does not know, calls a connector, edits outside the folder or uses your screen.
-- **Skip**: everything runs, except what always stays denied for a run from another computer.
+When you **Add people** to a chat, Nova asks you for each tool call of their prompts, a read and a shell command
+included, and a yes covers that one call. There is no mode to pick for them. Nova does not read the command to decide.
 
 **Copy guest link** lets one person in for 24 hours, and their prompts wait for your OK.
 

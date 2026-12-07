@@ -55,7 +55,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/agent_commands.rs` | an agent's own slash commands and mode as it reported them (ACP), cleaned and kept per agent and folder and per thread under `agentmenu.`, and whether a message is one of its commands |
 | `crates/core/src/agent_slots.rs` | the app-wide cap on running agent CLIs, sized from cores and RAM: slots held per CLI, a depth reserve so every tree finishes, waiting turns, and the warm-pool size |
 | `crates/core/src/applink.rs` | in-app addresses a generated card may point at (`sequence://settings/<page>`, `sequence://setting/<key>`): parsed and checked, opened only when the person presses one |
-| `crates/core/src/approval.rs` | permission modes (Ask, Auto, Skip), the approval hub and the shell reader that judges commands; its folder `approval/` holds the parts split out of it |
+| `crates/core/src/approval.rs` | permission modes (Ask, Auto, Skip), the approval hub (a call judged by tool name and the run's seat, never by its command) and the read only refusals; its folder `approval/` holds the parts split out of it |
 | `crates/core/src/artifacts.rs` | artifacts agents produce (file writes, HTML): versions per key and line diffs |
 | `crates/core/src/asks.rs` | a form card: its fields (pick, picks, text, toggle; no secret field) and the person's answers, checked before either is stored; the approval question a card shows (`ApprovalRequest`, `label_for`) and the paths an edit names |
 | `crates/core/src/brain/` | the personal brain: Claude Code transcripts and memory files imported into brain.db with author tags and redaction, and the rule-based `query_user_brain` answer |
@@ -85,7 +85,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/failover.rs` | cross-agent failover policy when an agent runs out of plan usage |
 | `crates/core/src/fakeguard.rs` | refuses a run with fake agent CLIs on PATH (or SEQ_FAKES) that would use the person's own data folder or chat store |
 | `crates/core/src/fsx.rs` | bounded reads of files that may be hostile (FIFOs, devices, huge files) |
-| `crates/core/src/gate_suggest.rs` | the checks a project already has (package.json scripts, cargo, go, pytest, make), read from its files and never run, for Settings > Checks |
+| `crates/core/src/gate_suggest.rs` | the checks a project already has (package.json scripts, cargo with or without nextest, go, pytest, make, dotnet, Pester), read from its files and never run, for Settings > Checks |
 | `crates/core/src/gatehook.rs` | git pre-push and post-merge hooks that run a project's gates, and the spool back to the store |
 | `crates/core/src/ghenv.rs` | which environment variable supplies a GitHub host's token (its name only, never the value), after T3 Code |
 | `crates/core/src/goals.rs` | a thread's goal (title, steps with owners and states, pause and stop); the agent's plan stands in without one |
@@ -422,7 +422,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `scripts/ci-apt.sh` | CI only: installs the Ubuntu packages a job names: the list and a download each tried twice under a limit (the second download keeps what the first fetched), then an offline install once; every call as root under timeout with a kill after the grace, and one sentence per phase saying what each try did |
 | `scripts/ci-caches.mjs` | CI only: after each CI run of main, deletes main's older cached target dirs and rust-cache registries so each family keeps one entry and the repository stays under GitHub's 10 GB cache cap |
 | `scripts/ci-changes.mjs` | CI only: says whether a pull request reaches the native app, its macOS-only code, the root workspace on macOS and on Windows (its crates and what those link, by cargo metadata, the files their sources name, and the sources under a macOS or Windows cfg), the site, the fidelity scorer and the formal specs (their folders and the paths their sources name), so one that does not skips those jobs; and the `checks` verdict over every job's result |
-| `scripts/ci-mtimes.mjs` | CI only: stamps the commit a cached cargo target dir was built from and dates back the sources cargo checks that are unchanged since, so a restored target rebuilds only the changed crates |
+| `scripts/ci-mtimes.mjs` | CI only: stamps the commit a cached cargo target dir was built from and dates back unchanged sources; also removes disabled incremental output and resets a target over its byte cap so it rebuilds cold |
 | `scripts/ci-summary.mjs` | the newest verify report, failures first, for a CI run's summary page |
 | `scripts/ci-test-report.mjs` | CI only: the failed tests of a nextest JUnit report as annotations naming each one and a summary table with the command that reruns it |
 | `scripts/codemap.mjs` | lists the tree's crates, modules, UI files and scripts and keeps docs/CODEMAP.md in step |
@@ -445,6 +445,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `scripts/install-local.sh` | installs this Mac's own build from dist-release/ through install.sh, fails naming any other app with the id app.sequence.next that Spotlight finds, and prints the installed binary's build commit |
 | `scripts/keychain-probe.mjs` | macOS: runs a cargo test command with the Keychain's entry points intercepted (answered, never reached) and fails on any call, naming the test; `--self-test` proves a call is caught |
 | `scripts/known-reds.txt` | tests main already fails, which the CI judge (factory-flow.py --judge) accepts |
+| `scripts/lint-traps.mjs` | the advisory pre-push step: reads the Rust lines a diff adds for what CI's clippy and -D warnings fail (8 parameters, `&[x.clone()]`, a forwarding closure, a lock guard across .await, ScrollWheelEvent, an item after the tests module, `x % 3 == 0` on an unsigned, a type over clippy's complexity score, a #[cfg(test)] above a source scan's cut); no cargo; `--strict` exits 1 |
 | `scripts/make-icon.py` | copies approved Sequence Pilot into Tauri icons, Solid optical faces, and site favicons (needs Pillow and cairosvg) |
 | `scripts/measure-footprint.ps1` | measures the Windows release: binary sizes and idle and in-chat working sets |
 | `scripts/measure-relay.ps1` | measures seq-relay memory: idle, two clients, after forwarding frames |

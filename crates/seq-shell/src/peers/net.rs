@@ -274,6 +274,9 @@ struct Node {
     gen: u64,
     /// Rung for what arrives here only (a frame for one of its channels, its own link changes), as iroh's node rings.
     wake: Wake,
+    /// Tests ([`MemNetwork::by_address`]): the machines this one was given an address for since it started; it dials
+    /// only those, as an iroh node with no lookup service does. `None`: it reaches anyone.
+    known: Option<HashSet<KeyId>>,
 }
 
 #[derive(Default)]
@@ -336,6 +339,11 @@ impl World {
         }
         if let Some(n) = self.nodes.get_mut(&a) {
             n.stats.dials += 1;
+            if n.known.as_ref().is_some_and(|k| !k.contains(&b)) {
+                n.stats.dial_failures += 1;
+                n.last_error = Some("no address for the other machine".into());
+                return false;
+            }
         }
         let ok = self
             .nodes
@@ -395,11 +403,23 @@ impl MemNetwork {
         n.gen += 1;
         n.channels.clear();
         n.redeems.clear();
+        // A machine that starts again has forgotten every address it was given.
+        if let Some(k) = n.known.as_mut() {
+            k.clear();
+        }
         let gen = n.gen;
         MemNet {
             net: self.clone(),
             key,
             gen,
+        }
+    }
+
+    /// Tests: the machine `key` dials only machines it was given an address for ([`Net::add_addr`]) since it started,
+    /// as a real node does; a machine that dials it is reached either way.
+    pub fn by_address(&self, key: KeyId) {
+        if let Some(n) = self.lock().nodes.get_mut(&key) {
+            n.known.get_or_insert_with(HashSet::new);
         }
     }
 
@@ -800,7 +820,13 @@ impl Net for MemNet {
             .is_some_and(|n| n.allowed.contains(k))
     }
 
-    fn add_addr(&self, _k: KeyId, _a: PeerAddr) {}
+    fn add_addr(&self, k: KeyId, _a: PeerAddr) {
+        if let Some(known) =
+            (self.net.lock().nodes.get_mut(&self.key)).and_then(|n| n.known.as_mut())
+        {
+            known.insert(k);
+        }
+    }
 
     fn keep(&self, k: KeyId) {
         let mut w = self.net.lock();
@@ -1009,6 +1035,39 @@ mod tests {
         let _at = alex.channel("c1").unwrap();
         bo.tick();
         assert!(frames(&mut *bt).contains(&Received::Link(LinkEvent::PeerUp(key(1)))));
+    }
+
+    /// A machine on addresses dials only one it was given an address for since it started; it is reached either way.
+    #[test]
+    fn a_machine_on_addresses_dials_only_where_it_was_told() {
+        let net = MemNetwork::new();
+        let alex = net.join(key(1));
+        alex.allow(key(2));
+        let bo = net.join(key(2));
+        bo.allow(key(1));
+        net.by_address(key(2));
+        let mut bt = bo.channel("c1").unwrap();
+        bo.keep(key(1));
+        assert!(!frames(&mut *bt).contains(&Received::Link(LinkEvent::PeerUp(key(1)))));
+        assert!(bo.last_error().unwrap().contains("no address"));
+        bo.add_addr(key(1), PeerAddr::default());
+        bo.tick();
+        assert!(frames(&mut *bt).contains(&Received::Link(LinkEvent::PeerUp(key(1)))));
+        drop((bt, bo));
+        let bo = net.join(key(2));
+        bo.allow(key(1));
+        let mut bt = bo.channel("c1").unwrap();
+        bo.keep(key(1));
+        assert!(
+            !frames(&mut *bt).contains(&Received::Link(LinkEvent::PeerUp(key(1)))),
+            "started again: forgotten"
+        );
+        let _at = alex.channel("c1").unwrap();
+        alex.keep(key(2));
+        assert!(
+            frames(&mut *bt).contains(&Received::Link(LinkEvent::PeerUp(key(1)))),
+            "dialed, it is reached"
+        );
     }
 
     #[test]

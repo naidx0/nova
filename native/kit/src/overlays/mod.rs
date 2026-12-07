@@ -61,6 +61,8 @@ pub struct Overlay {
     pub content: Content,
     pub on_key: Option<KeyHandler>,
     pub on_close: Option<OnClose>,
+    /// Runs once the overlay is no longer drawn (after any close fade-out finishes), to release GPU resources.
+    pub on_gone: Option<OnClose>,
     /// Where focus goes when it closes; `None` = whatever had focus when it opened.
     pub restore: Option<FocusHandle>,
     /// Gets typed text (key presses, IME commits, Unicode input) while it is open.
@@ -80,10 +82,10 @@ impl Overlay {
         placement: Placement,
         content: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
     ) -> Self {
-        Self { id: id.into(), kind: Kind::Popover { anchor, placement }, content: Rc::new(content), on_key: None, on_close: None, restore: None, on_text: None, follow: None, size: None }
+        Self { id: id.into(), kind: Kind::Popover { anchor, placement }, content: Rc::new(content), on_key: None, on_close: None, on_gone: None, restore: None, on_text: None, follow: None, size: None }
     }
     pub fn sheet(id: impl Into<SharedString>, top: f32, width: f32, content: impl Fn(&mut Window, &mut App) -> AnyElement + 'static) -> Self {
-        Self { id: id.into(), kind: Kind::Sheet { top, width }, content: Rc::new(content), on_key: None, on_close: None, restore: None, on_text: None, follow: None, size: None }
+        Self { id: id.into(), kind: Kind::Sheet { top, width }, content: Rc::new(content), on_key: None, on_close: None, on_gone: None, restore: None, on_text: None, follow: None, size: None }
     }
     pub fn on_key(mut self, f: impl Fn(&KeyDownEvent, &mut Window, &mut App) -> bool + 'static) -> Self {
         self.on_key = Some(Rc::new(f));
@@ -91,6 +93,10 @@ impl Overlay {
     }
     pub fn on_close(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_close = Some(Rc::new(f));
+        self
+    }
+    pub fn on_gone(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_gone = Some(Rc::new(f));
         self
     }
     /// Typed text goes to `f` (a query field inside the overlay); its key handler leaves printable
@@ -209,27 +215,34 @@ fn push(l: Entity<OverlayLayer>, overlay: Overlay, window: &mut Window, cx: &mut
     cx.set_global(Opened);
     let now = window.focused(cx);
     let restore = overlay.restore.clone().or_else(|| now.clone());
-    l.update(cx, |l, cx| {
-        l.set_open(overlay, restore, cx.reduce_motion());
+    let gone = l.update(cx, |l, cx| {
+        let gone = l.set_open(overlay, restore, cx.reduce_motion());
         l.focus_after = Some(now);
         cx.notify();
+        gone
     });
+    if let Some(f) = gone {
+        f(window, cx);
+    }
 }
 
 /// Closes the top popover or sheet (if any), runs its close handler and returns focus; a modal under a popover is
 /// then on top again.
 pub fn close(window: &mut Window, cx: &mut App) {
     let l = layer(cx);
-    let Some((on_close, restore)) = l.update(cx, |l, cx| {
+    let Some(closed) = l.update(cx, |l, cx| {
         cx.notify();
         l.take_open(cx.reduce_motion())
     }) else {
         return;
     };
-    if let Some(f) = on_close {
+    if let Some(f) = closed.on_close {
         f(window, cx);
     }
-    if let Some(h) = restore {
+    if let Some(f) = closed.on_gone {
+        f(window, cx);
+    }
+    if let Some(h) = closed.restore {
         window.focus(&h, cx);
     }
 }

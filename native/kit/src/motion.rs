@@ -209,6 +209,9 @@ pub mod ease {
     pub const STEP: Ease = Ease::ms(220, Curve::Soft);
     /// A wheel notch scrolls smoothly over about this long.
     pub const WHEEL: Ease = Ease::ms(140, Curve::EaseOut);
+    /// A thread scrolling down to its newest line from the Scroll to end or New messages pill: a travel between two
+    /// places on screen (`in-out`), at most a screen of it shown ([`Glide::push_on`]).
+    pub const JUMP: Ease = Ease::ms(240, Curve::InOut);
     /// Light, dark or system: the whole window's colours cross-fade (a hard switch read as choppy).
     pub const THEME: Ease = Ease::ms(260, Curve::EaseOut);
     /// Spec `press` tier: pointer-down feedback, the only motion allowed under pointer-down.
@@ -449,8 +452,12 @@ pub struct Glide {
 impl Glide {
     /// A notch (or a fraction of one) of `px`, positive down the page.
     pub fn push(&mut self, px: f32, reduce: bool) {
+        self.push_on(px, ease::WHEEL, reduce);
+    }
+    /// `px` more to scroll on easing row `e` (a jump to the newest line on [`ease::JUMP`]); at once under reduced motion.
+    pub fn push_on(&mut self, px: f32, e: Ease, reduce: bool) {
         let mut pos = self.pos.unwrap_or_else(|| Tween::new(0.0));
-        pos.to(pos.target() + px, dur(ease::WHEEL.dur, reduce || resting()), ease::WHEEL.curve);
+        pos.to(pos.target() + px, dur(e.dur, reduce || resting()), e.curve);
         self.pos = Some(pos);
     }
     /// The distance to scroll on this frame, and whether more frames follow.
@@ -572,8 +579,6 @@ pub const DECORATIVE_FRAME: Duration = Duration::from_millis(33);
 
 /// One frame of the spec's 60 Hz clock.
 pub const FRAME: Duration = Duration::from_millis(16);
-/// The theme crossfade steps on the spec's 16 ms frame clock (ui-motion-and-spacing, theme switch).
-pub const THEME_FRAME: Duration = FRAME;
 
 thread_local! {
     /// Views with a decorative redraw scheduled, and whether the one timer that redraws them all is set.
@@ -650,6 +655,39 @@ const SECOND_LATE: Duration = Duration::from_millis(20);
 /// motion, a little after the second turns ([`SECOND_LATE`]).
 pub fn until_next_second(elapsed_ms: u64) -> Duration {
     Duration::from_millis(1000 - elapsed_ms % 1000) + SECOND_LATE
+}
+
+/// How many display frames in a row a draw that waits on a layout (an anchor's first bounds, a scroller's height) may ask
+/// for before it gives up: one that is hidden or 0 high never gets a layout, and an unbounded wait drew forever.
+pub const LAYOUT_RETRIES: u8 = 8;
+
+/// How long a theme fade waits for a display frame before it lands: twice its own length. A window the system does not
+/// draw (minimized, covered) gets no frames, and the switch must never hold the old colours.
+pub const THEME_STALL: Duration = ease::THEME.dur.saturating_mul(2);
+
+/// A draw's wait for a layout, a frame at a time and at most [`LAYOUT_RETRIES`] frames in a row.
+#[derive(Debug, Default)]
+pub struct LayoutWait(Cell<u8>);
+
+impl LayoutWait {
+    pub const fn new() -> Self {
+        Self(Cell::new(0))
+    }
+    /// Asks for the next frame while tries are left and says so; false once they are spent, and the caller drops
+    /// what it waited to do.
+    pub fn retry(&self, window: &mut Window) -> bool {
+        let n = self.0.get();
+        if n >= LAYOUT_RETRIES {
+            return false;
+        }
+        self.0.set(n + 1);
+        window.request_animation_frame();
+        true
+    }
+    /// The layout came: the next wait starts with every try.
+    pub fn reset(&self) {
+        self.0.set(0);
+    }
 }
 
 /// [`decorative_frame_in`] for a loop that reads as fluid only when it moves on every display frame: the shimmer's

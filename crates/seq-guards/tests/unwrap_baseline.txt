@@ -7,7 +7,7 @@
 8 crates/seq-shell/src/browser/cdp.rs
 22 crates/seq-shell/src/browser/chrome.rs
 7 crates/seq-shell/src/browser/page.rs
-57 crates/seq-shell/src/chat.rs
+56 crates/seq-shell/src/chat.rs
 2 crates/seq-shell/src/check_fix.rs
 1 crates/seq-shell/src/cli_job.rs
 74 crates/seq-shell/src/commands.rs
@@ -61,7 +61,6 @@
 2 native/app/src/place.rs
 4 native/data/src/boot.rs
 5 native/data/src/lib.rs
-1 native/data/src/usage_watch.rs
 11 native/kit/build.rs
 1 native/kit/src/controls/text_area.rs
 1 native/kit/src/controls/text_field.rs

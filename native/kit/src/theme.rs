@@ -2,7 +2,7 @@
 //! (`docs/brand/concepts/good-company/tokens.json`, adopted as the UI source of truth Nov 19 2026).
 //! Alpha borders and a few unlisted fills keep the steps the kit's contrast-floor tests measure.
 
-use gpui::{hsla, rgb, App, BoxShadow, Global, Hsla};
+use gpui::{hsla, rgb, App, BoxShadow, Global, Hsla, Window};
 
 use crate::units::u;
 
@@ -358,6 +358,17 @@ struct Crossfade {
 
 impl Global for Crossfade {}
 
+/// Which loop steps the fade: a landed fade moves it on, so a frame asked for before it ends that loop and a new switch
+/// never runs a second one beside it.
+#[derive(Default)]
+struct FadeLoop {
+    run: u64,
+    /// Frames the fade has stepped on, so a watch can tell one that gets none.
+    frames: u64,
+}
+
+impl Global for FadeLoop {}
+
 impl Theme {
     /// The theme `k` of the way from `a` to `b` (0 is `a`, 1 is `b`), each colour mixed in RGB; the mode is `b`'s.
     pub fn mix(a: &Theme, b: &Theme, k: f32) -> Theme {
@@ -494,15 +505,73 @@ pub fn set_mode(mode: Mode, cx: &mut App) {
     cx.set_global(Theme { mode, ..start });
     cx.refresh_windows();
     if !running {
+        drive(cx);
+    }
+}
+
+/// Steps a cross-fade on the display's frames of one window (the active one, else the first): 120 steps a second on a
+/// 120 Hz display, where a 16 ms timer stepped it at 60, and only that window redraws while it fades; every window
+/// redraws once as it lands. With no window to step on, or one the system is not drawing, it lands at once; one that
+/// stops getting frames mid-fade lands after [`crate::motion::THEME_STALL`].
+fn drive(cx: &mut App) {
+    let Some(win) = cx.active_window().or_else(|| cx.windows().first().copied()) else {
+        land_fade(cx);
+        return;
+    };
+    let run = cx.default_global::<FadeLoop>().run;
+    // Deferred: a switch made inside a window's own update cannot reach that window until the update ends.
+    cx.defer(move |cx| {
+        let drawn = win.update(cx, |_, window, _| {
+            let drawn = window.is_visible();
+            if drawn {
+                window.on_next_frame(move |w, cx| crossfade_frame(run, w, cx));
+            }
+            drawn
+        });
+        if !matches!(drawn, Ok(true)) {
+            land_fade(cx);
+            return;
+        }
+        let mut seen = cx.default_global::<FadeLoop>().frames;
         cx.spawn(async move |cx| loop {
-            cx.background_executor()
-                .timer(crate::motion::THEME_FRAME)
-                .await;
-            if !cx.update(crossfade_step) {
+            cx.background_executor().timer(crate::motion::THEME_STALL).await;
+            let watching = cx.update(|cx| {
+                let l = cx.default_global::<FadeLoop>();
+                let (same, frames) = (l.run == run, l.frames);
+                if !same || !fading(cx) {
+                    return false;
+                }
+                if frames == seen {
+                    land_fade(cx);
+                    return false;
+                }
+                seen = frames;
+                true
+            });
+            if !watching {
                 break;
             }
         })
         .detach();
+    });
+}
+
+/// One display frame of a cross-fade: the mixed theme for this frame, and the next frame asked for until it rests.
+fn crossfade_frame(run: u64, window: &mut Window, cx: &mut App) {
+    if cx.default_global::<FadeLoop>().run != run {
+        return;
+    }
+    cx.default_global::<FadeLoop>().frames += 1;
+    if crossfade_step(cx) {
+        window.refresh();
+        window.on_next_frame(move |w, cx| crossfade_frame(run, w, cx));
+    }
+}
+
+/// Ends a fade in flight on its new theme.
+fn land_fade(cx: &mut App) {
+    if let Some(to) = cx.try_global::<Crossfade>().map(|f| f.to.clone()) {
+        land(to, cx);
     }
 }
 
@@ -510,6 +579,7 @@ pub fn set_mode(mode: Mode, cx: &mut App) {
 fn land(to: Theme, cx: &mut App) {
     if cx.has_global::<Crossfade>() {
         cx.remove_global::<Crossfade>();
+        cx.default_global::<FadeLoop>().run += 1;
     }
     cx.set_global(to);
     cx.refresh_windows();
@@ -532,23 +602,19 @@ pub fn open_in(mode: Mode, cx: &mut App) {
     land(to, cx);
 }
 
-/// One frame of a cross-fade: sets the mixed theme and redraws; false once it rests (the new theme set).
+/// One frame of a cross-fade: sets the mixed theme; false once it rests (the new theme set).
 fn crossfade_step(cx: &mut App) -> bool {
     let Some(f) = cx.try_global::<Crossfade>() else {
         return false;
     };
-    let (active, k) = (f.t.active(), f.t.progress());
-    let next = if active {
-        Theme::mix(&f.from, &f.to, k)
-    } else {
-        f.to.clone()
-    };
-    if !active {
-        cx.remove_global::<Crossfade>();
+    if !f.t.active() {
+        // It rests: the one way a fade ends, which redraws every window on the new theme.
+        land_fade(cx);
+        return false;
     }
+    let next = Theme::mix(&f.from, &f.to, f.t.progress());
     cx.set_global(next);
-    cx.refresh_windows();
-    active
+    true
 }
 
 /// Sets the person's text size: the UI type scales by it ([`crate::typeface::TextSize`]) and every window redraws.
@@ -921,43 +987,141 @@ mod tests {
 
     /// The theme switch was choppy. The colours cross-fade over the kit's motion; the
     /// mode is the new one at once; under reduced motion the switch is instant.
+    /// Contract change (120 Hz): the fade stepped on a 16 ms timer, so a 120 Hz display drew it at 60 and every window,
+    /// the inactive ones too, redrew on each step. It steps on the display's frames of one window: a timer's tick alone
+    /// moves nothing, each delivered frame moves it, and once it lands no frame is asked for.
     #[gpui::test]
     fn a_theme_switch_cross_fades_and_is_instant_under_reduced_motion(cx: &mut TestAppContext) {
         cx.update(init);
+        let (_probe, cx) = cx.add_window_view(|_, _| Probe);
         let (light, dark) = (Theme::light().bg, Theme::dark().bg);
         let t0 = std::time::Instant::now();
         crate::motion::set_virtual_now(Some(t0));
-        cx.update(|cx| set_mode(Mode::Dark, cx));
+        cx.update(|_, cx| set_mode(Mode::Dark, cx));
+        cx.run_until_parked();
         assert_eq!(
-            cx.update(|cx| (cx.theme().mode, cx.theme().bg)),
+            cx.update(|_, cx| (cx.theme().mode, cx.theme().bg)),
             (Mode::Dark, light),
             "the colours start where they were"
         );
-        let at = |ms: u64, cx: &mut TestAppContext| {
-            crate::motion::set_virtual_now(Some(t0 + Duration::from_millis(ms)));
-            cx.executor().advance_clock(Duration::from_millis(20));
-            cx.run_until_parked();
-            cx.update(|cx| cx.theme().bg)
-        };
-        let mid = at(crate::motion::ease::THEME.dur.as_millis() as u64 / 3, cx);
+        let third = crate::motion::ease::THEME.dur.as_millis() as u64 / 3;
+        crate::motion::set_virtual_now(Some(t0 + Duration::from_millis(third)));
+        cx.executor().advance_clock(Duration::from_millis(50));
+        cx.run_until_parked();
+        assert_eq!(cx.update(|_, cx| cx.theme().bg), light, "a timer's tick alone moves nothing: it waits for the display");
+        let frame = |cx: &mut VisualTestContext| cx.update(|w, cx| w.simulate_next_frame(cx));
+        assert!(frame(cx) > 0, "the fade asked the display for its next frame");
+        let mid = cx.update(|_, cx| cx.theme().bg);
         assert!(
             mid.l < light.l && mid.l > dark.l,
             "on the way: {mid:?} between {light:?} and {dark:?}"
         );
-        assert_eq!(at(1000, cx), dark, "it rests on the new theme");
+        crate::motion::set_virtual_now(Some(t0 + Duration::from_millis(1000)));
+        let mut delivered = 0;
+        while frame(cx) > 0 {
+            delivered += 1;
+            assert!(delivered < 5, "the fade lands on the first frame past its end");
+        }
+        assert_eq!(cx.update(|_, cx| cx.theme().bg), dark, "it rests on the new theme");
         assert!(
-            !cx.update(|cx| cx.has_global::<Crossfade>()),
+            !cx.update(|_, cx| cx.has_global::<Crossfade>()),
             "and stops asking for frames"
         );
-        cx.update(|cx| {
+        cx.update(|_, cx| {
             cx.set_reduce_motion(true);
             set_mode(Mode::Light, cx);
         });
         assert_eq!(
-            cx.update(|cx| cx.theme().bg),
+            cx.update(|_, cx| cx.theme().bg),
             light,
             "reduced motion: at once"
         );
+        assert_eq!(frame(cx), 0, "reduced motion asks for no frame");
+        crate::motion::set_virtual_now(None);
+    }
+
+    /// Reduced motion turned on mid-fade lands the switch at once, but the fade's next frame was already asked for; a
+    /// switch after that started a second loop beside it, and both stepped the fade on every frame. A landed fade leaves
+    /// no loop behind, so the new fade steps on one: one frame asked for per frame.
+    #[gpui::test]
+    fn a_fade_landed_by_reduced_motion_leaves_one_loop_for_the_next(cx: &mut TestAppContext) {
+        cx.update(init);
+        let (_probe, cx) = cx.add_window_view(|_, _| Probe);
+        let t0 = std::time::Instant::now();
+        crate::motion::set_virtual_now(Some(t0));
+        let frame = |cx: &mut VisualTestContext| cx.update(|w, cx| w.simulate_next_frame(cx));
+        cx.update(|_, cx| set_mode(Mode::Dark, cx));
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            cx.set_reduce_motion(true);
+            set_mode(Mode::Light, cx);
+            cx.set_reduce_motion(false);
+            set_mode(Mode::Dark, cx);
+        });
+        cx.run_until_parked();
+        assert!(fading_in(cx), "control: the new switch fades");
+        frame(cx);
+        let third = crate::motion::ease::THEME.dur.as_millis() as u64 / 3;
+        crate::motion::set_virtual_now(Some(t0 + Duration::from_millis(third)));
+        assert_eq!(frame(cx), 1, "one loop steps the fade");
+        crate::motion::set_virtual_now(Some(t0 + Duration::from_millis(1000)));
+        let mut delivered = 0;
+        while frame(cx) > 0 {
+            delivered += 1;
+            assert!(delivered < 5, "the fade lands on the first frame past its end");
+        }
+        assert_eq!(cx.update(|_, cx| cx.theme().bg), Theme::dark().bg, "it rests on dark");
+        crate::motion::set_virtual_now(None);
+    }
+
+    /// The fade steps only on frames the display delivers, and a window the system does not draw (minimized, fully
+    /// covered, a script's unfocused window) gets none: a switch there held the old colours with no end. A fade that
+    /// gets no frame lands once it has waited twice its own length. The control: it still fades for its own length.
+    #[gpui::test]
+    fn a_fade_that_gets_no_frame_lands_within_its_bound(cx: &mut TestAppContext) {
+        cx.update(init);
+        let (_probe, cx) = cx.add_window_view(|_, _| Probe);
+        crate::motion::set_virtual_now(Some(std::time::Instant::now()));
+        cx.update(|_, cx| set_mode(Mode::Dark, cx));
+        cx.run_until_parked();
+        cx.executor().advance_clock(crate::motion::ease::THEME.dur);
+        cx.run_until_parked();
+        assert!(fading_in(cx), "control: no frame yet, and it is still inside its own length");
+        cx.executor().advance_clock(crate::motion::ease::THEME.dur * 2);
+        cx.run_until_parked();
+        assert_eq!(cx.update(|_, cx| cx.theme().bg), Theme::dark().bg, "it lands on dark with no frame delivered");
+        assert!(!fading_in(cx), "nothing left fading");
+        crate::motion::set_virtual_now(None);
+    }
+
+    /// A switch on a window the system is not drawing lands at once: no frame will come to step it.
+    #[gpui::test]
+    fn a_switch_on_a_window_not_drawn_lands_at_once(cx: &mut TestAppContext) {
+        cx.update(init);
+        let (_probe, cx) = cx.add_window_view(|_, _| Probe);
+        crate::motion::set_virtual_now(Some(std::time::Instant::now()));
+        cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+        cx.update(|_, cx| set_mode(Mode::Dark, cx));
+        cx.run_until_parked();
+        assert_eq!(cx.update(|_, cx| cx.theme().bg), Theme::dark().bg, "dark at once");
+        assert!(!fading_in(cx), "nothing left fading");
+        assert_eq!(cx.update(|w, cx| w.simulate_next_frame(cx)), 0, "and no frame asked for");
+        crate::motion::set_virtual_now(None);
+    }
+
+    fn fading_in(cx: &mut VisualTestContext) -> bool {
+        cx.update(|_, cx| fading(cx))
+    }
+
+    /// With no window open there is no display to step on: the switch lands at once instead of holding a fade forever.
+    #[gpui::test]
+    fn a_switch_with_no_window_lands_at_once(cx: &mut TestAppContext) {
+        cx.update(init);
+        crate::motion::set_virtual_now(Some(std::time::Instant::now()));
+        cx.update(|cx| set_mode(Mode::Dark, cx));
+        cx.run_until_parked();
+        assert_eq!(cx.update(|cx| cx.theme().bg), Theme::dark().bg, "dark at once");
+        assert!(!cx.update(|cx| fading(cx)), "nothing left fading");
         crate::motion::set_virtual_now(None);
     }
 
