@@ -357,9 +357,11 @@ fn a_short_thread_growing_by_a_stream_stays_top_aligned(cx: &mut TestAppContext)
     assert!(top_frames > 0 && foot_frames > 0, "control: the reply grew from a short thread into a long one ({top_frames} short frames, {foot_frames} long)");
 }
 
-/// The per-frame tail scans (the docked question, a waiting approval, the rate-limit shelf) read the thread's last
-/// turn, back to the person's newest send, not the whole thread: a send answers the docked question, declines a
-/// waiting approval and supersedes a scheduled resume, so nothing they look for lies above it.
+/// The docked question's per-frame scan reads the thread's last turn, back to the person's newest send, not the whole
+/// thread: a send answers the docked question, so nothing it looks for lies above it.
+/// Contract change (review S1 and S2; this asked the same of the approval and rate-limit scans): an older approval and
+/// the resume shelf can wait above the person's line, so those two still read back to the thread's start
+/// (`an_older_approval_and_a_rate_limit_stay_open_above_the_persons_line`).
 #[gpui::test]
 fn the_tail_scans_read_only_the_last_turn(cx: &mut TestAppContext) {
     let (view, cx) = long_stream(true, cx);
@@ -369,11 +371,7 @@ fn the_tail_scans_read_only_the_last_turn(cx: &mut TestAppContext) {
         super::items::take_touched();
         assert_eq!(v.docked_question(), None);
         let q = super::items::take_touched();
-        assert!(!v.approval_open());
-        let a = super::items::take_touched();
-        assert!(super::items::waiting_limit(items).is_none());
-        let l = super::items::take_touched();
-        assert!(q <= turn && a <= turn && l <= turn, "a {}-row thread whose last turn is {turn} rows: the question read {q}, the approval {a}, the shelf {l}", items.len());
+        assert!(q <= turn, "a {}-row thread whose last turn is {turn} rows: the question read {q}", items.len());
     });
 }
 
