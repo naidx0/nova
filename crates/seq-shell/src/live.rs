@@ -6177,12 +6177,10 @@ impl Live {
         ONCE.get_or_init(|| {
             let live = self.clone();
             let path = std::env::var_os("PATH").unwrap_or_default();
+            let (_stop_tx, stop_rx) = watch::channel(false);
             crate::rt::spawn(async move {
-                let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
-                loop {
-                    every.tick().await;
-                    live.pr_poll_pass(path.clone()).await;
-                }
+                let _keep = _stop_tx;
+                Self::run_pr_poll_loop(live, path, Arc::new(AtomicU64::new(0)), stop_rx).await;
             });
         });
     }
@@ -6313,20 +6311,63 @@ impl Live {
         self.thread_tools_changed(tid, first - 1, last);
     }
 
+    /// Poll open pull-request threads on a timer.
+    pub(crate) async fn run_pr_poll_loop(
+        live: Arc<Live>,
+        path: std::ffi::OsString,
+        passes: Arc<AtomicU64>,
+        mut stop: watch::Receiver<bool>,
+    ) {
+        let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
+        loop {
+            tokio::select! {
+                _ = every.tick() => {
+                    passes.fetch_add(1, Ordering::SeqCst);
+                    live.pr_poll_pass(path.clone()).await;
+                }
+                changed = stop.changed() => {
+                    if changed.is_err() || *stop.borrow() {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
     /// The app's events-plugin feed poll, once per process (started by `services::start`): the
     /// same minute's cadence as the pull-request poll — a feed of inbound events, not a webhook.
     pub fn start_events_poll(self: &Arc<Self>) {
         static ONCE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
         ONCE.get_or_init(|| {
             let live = self.clone();
+            let (_stop_tx, stop_rx) = watch::channel(false);
             crate::rt::spawn(async move {
-                let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
-                loop {
-                    every.tick().await;
-                    live.events_poll_pass().await;
-                }
+                let _keep = _stop_tx;
+                Self::run_events_poll_loop(live, Arc::new(AtomicU64::new(0)), stop_rx).await;
             });
         });
+    }
+
+    /// Poll registered events-plugin feeds on a timer.
+    pub(crate) async fn run_events_poll_loop(
+        live: Arc<Live>,
+        passes: Arc<AtomicU64>,
+        mut stop: watch::Receiver<bool>,
+    ) {
+        let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
+        loop {
+            tokio::select! {
+                _ = every.tick() => {
+                    passes.fetch_add(1, Ordering::SeqCst);
+                    live.events_poll_pass().await;
+                }
+                changed = stop.changed() => {
+                    if changed.is_err() || *stop.borrow() {
+                        return;
+                    }
+                }
+            }
+        }
     }
 
     /// One action on side thread `tid`'s worktree, for its lead's `worktree` tool and the app's commands: `diff` (the

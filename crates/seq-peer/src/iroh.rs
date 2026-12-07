@@ -424,6 +424,8 @@ struct Shared {
     gateway: Mutex<Option<Box<dyn Gateway>>>,
     mapper: Mutex<Option<Mapper>>,
     wake: Wake,
+    #[cfg(test)]
+    ticks: AtomicU64,
 }
 
 impl std::fmt::Debug for Shared {
@@ -755,6 +757,8 @@ impl IrohNode {
             gateway: Mutex::new(gateway),
             mapper: Mutex::new(None),
             wake: Wake::new(),
+            #[cfg(test)]
+            ticks: AtomicU64::new(0),
         });
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let mut seed = id.secret_seed();
@@ -781,6 +785,11 @@ impl IrohNode {
     /// A shared notification for channel frames, link events, endpoint status and rendezvous calls.
     pub fn wake(&self) -> Wake {
         self.shared.wake.clone()
+    }
+
+    #[cfg(test)]
+    pub fn ticks(&self) -> u64 {
+        self.shared.ticks.load(Ordering::SeqCst)
     }
 
     pub fn key(&self) -> KeyId {
@@ -1711,6 +1720,8 @@ async fn run(
                 }
             },
             _ = tick.tick() => {
+                #[cfg(test)]
+                shared.ticks.fetch_add(1, Ordering::SeqCst);
                 let next_addr = main_addr(&ep, &shared);
                 let (mut changed, moved) = {
                     let mut addr = lock(&shared.my_addr);
@@ -2354,5 +2365,33 @@ mod tests {
         node.restrict("sync", [member, friend]);
         node.shared.deliver(friend, &encode("sync", b"joined"));
         assert_eq!(frames(&mut sync).len(), 1);
+    }
+
+    /// An idle endpoint with no kept peers and port mapping off must not wake on a periodic tick.
+    #[test]
+    fn idle_iroh_node_with_no_kept_peers_makes_zero_periodic_ticks() {
+        let id = Identity::from_seed(&[42; 32]);
+        let node = IrohNode::start(
+            &id,
+            IrohOptions {
+                relays: Relays::Off,
+                bind: Some("127.0.0.1:0".parse().unwrap()),
+                port_mapping: false,
+                ..IrohOptions::default()
+            },
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while node.status() != LinkStatus::Online && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(node.status(), LinkStatus::Online);
+        let before = node.ticks();
+        std::thread::sleep(Duration::from_millis(2500));
+        assert_eq!(
+            node.ticks() - before,
+            0,
+            "idle iroh endpoint with no kept peers must make zero periodic ticks"
+        );
     }
 }

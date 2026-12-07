@@ -53,6 +53,11 @@ fn tick_once(
     .map_err(|e| e.to_string())
 }
 
+/// How long `cli_job` sleeps before looking again.
+fn next_sleep_ms(_clis: &Clis, _now: i64) -> u64 {
+    60_000
+}
+
 pub fn start(
     events: Arc<dyn Events>,
     store: Arc<Mutex<sequence_core::Store>>,
@@ -72,7 +77,8 @@ pub fn start(
                 crate::flows::READS.forget(crate::flows::invalidated_by(event.name()));
                 let _ = events.send(event.name(), &event);
             });
-            std::thread::sleep(Duration::from_secs(60));
+            let wait = next_sleep_ms(&clis, seq_clis::now_ms());
+            std::thread::sleep(Duration::from_millis(wait));
         }
     });
 }
@@ -165,5 +171,19 @@ mod tests {
         let due = t + seq_clis::CHECK_EVERY_MS;
         assert!(tick_once(&clis, scan, &FakeHttp, &Idle, due, |_| {}).unwrap());
         assert_eq!(scans.get(), 2, "six hours on it scans again");
+    }
+
+    /// After a completed check, the CLI update thread sleeps until the next check is due rather than waking every 60 s.
+    #[test]
+    fn cli_job_sleeps_until_next_check_after_completed_pass() {
+        let clis = Clis::memory().unwrap();
+        let t = 1_800_000_000_000;
+        let scan = || vec![install("claude", "2.1.300")];
+        assert!(tick_once(&clis, scan, &FakeHttp, &Idle, t, |_| {}).unwrap());
+        let wait = next_sleep_ms(&clis, t + 1_000);
+        assert!(
+            wait >= (seq_clis::CHECK_EVERY_MS - 60_000) as u64,
+            "expected sleep near 6 h after a completed pass, got {wait} ms"
+        );
     }
 }

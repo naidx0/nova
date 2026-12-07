@@ -200,11 +200,40 @@ pub fn start_with(
     }
 }
 
+/// Time as the peer pump waits on it: real wall time in the app, a fake clock in tests.
+pub(crate) trait PumpClock: Send + Sync + 'static {
+    fn now_ms(&self) -> i64;
+    fn wait(&self, wake: &Wake, observed: u64, limit: Option<Duration>) -> bool;
+}
+
+struct RealPumpClock;
+
+impl PumpClock for RealPumpClock {
+    fn now_ms(&self) -> i64 {
+        now_ms()
+    }
+    fn wait(&self, wake: &Wake, observed: u64, limit: Option<Duration>) -> bool {
+        wake.wait(observed, limit)
+    }
+}
+
 /// Pump on transport or command notifications, bounded by the machine's next timer.
 pub fn spawn_pump(live: Arc<crate::live::Live>, peers: Peers) {
+    let passes = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let _ = spawn_pump_with(live, peers, Arc::new(RealPumpClock), passes, stop);
+}
+
+fn spawn_pump_with(
+    live: Arc<crate::live::Live>,
+    peers: Peers,
+    clock: Arc<dyn PumpClock>,
+    passes: Arc<std::sync::atomic::AtomicU64>,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+) -> Option<std::thread::JoinHandle<()>> {
     peers.attach_alwayson(live.alwayson.clone());
     if !peers.running() {
-        return;
+        return None;
     }
     // Delivered person-to-person chat messages notify through the same store the notification center reads; a
     // store that cannot be reached means no row is written (fail closed), never a stuck pump.
@@ -256,8 +285,11 @@ pub fn spawn_pump(live: Arc<crate::live::Live>, peers: Peers) {
     std::thread::Builder::new()
         .name("peer-pump".into())
         .spawn(move || loop {
+            if stop.load(std::sync::atomic::Ordering::SeqCst) {
+                return;
+            }
             let (wake, observed) = peers.pump_wake();
-            let now = now_ms();
+            let now = clock.now_ms();
             // The chats this computer hosts go to the person's host when it is another computer.
             mover.tick(&peers, now);
             let Ok((events, runs, git, answers, deadline, links)) = peers.with_pump(|m| {
@@ -271,7 +303,8 @@ pub fn spawn_pump(live: Arc<crate::live::Live>, peers: Peers) {
                     m.net.peers(),
                 ))
             }) else {
-                wake.wait(observed, Some(Duration::from_secs(2)));
+                passes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                clock.wait(&wake, observed, Some(Duration::from_secs(2)));
                 continue;
             };
             // A live peer link is contact too: the person whose contact card carries its key is seen now.
@@ -461,15 +494,20 @@ pub fn spawn_pump(live: Arc<crate::live::Live>, peers: Peers) {
                     });
                 });
             }
+            passes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if stop.load(std::sync::atomic::Ordering::SeqCst) {
+                return;
+            }
             let fallback = Duration::from_secs(2);
             let timeout = deadline
                 .map(|at| {
-                    Duration::from_millis(at.saturating_sub(now_ms()).max(1) as u64).min(fallback)
+                    Duration::from_millis(at.saturating_sub(clock.now_ms()).max(1) as u64)
+                        .min(fallback)
                 })
                 .unwrap_or(fallback);
-            wake.wait(observed, Some(timeout));
+            clock.wait(&wake, observed, Some(timeout));
         })
-        .ok();
+        .ok()
 }
 
 /// What a linked computer's events mean here (17d): a run asked of it shows in its side thread and ends it; a new link
@@ -2983,5 +3021,119 @@ mod tests {
         for name in ["peers://team", "peer://message", ""] {
             assert!(!wakes_alwayson(name), "{name}");
         }
+    }
+
+    struct FakePumpClock {
+        ms: std::sync::atomic::AtomicI64,
+    }
+
+    impl FakePumpClock {
+        fn new(start_ms: i64) -> Arc<Self> {
+            Arc::new(Self {
+                ms: std::sync::atomic::AtomicI64::new(start_ms),
+            })
+        }
+        fn advance(&self, ms: i64) {
+            self.ms.fetch_add(ms, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    impl PumpClock for FakePumpClock {
+        fn now_ms(&self) -> i64 {
+            self.ms.load(std::sync::atomic::Ordering::SeqCst)
+        }
+        fn wait(&self, wake: &Wake, observed: u64, limit: Option<Duration>) -> bool {
+            let until = limit.map(|d| self.now_ms().saturating_add(d.as_millis() as i64));
+            loop {
+                if wake.generation() != observed {
+                    return true;
+                }
+                if until.is_some_and(|u| self.now_ms() >= u) {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+
+    fn wait_passes(passes: &std::sync::atomic::AtomicU64, want: u64) {
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while passes.load(std::sync::atomic::Ordering::SeqCst) < want
+            && std::time::Instant::now() < end
+        {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// Ten idle minutes with no peers and nothing pending must produce zero pump passes; a real event wakes at once.
+    #[test]
+    fn ten_idle_minutes_with_no_peers_produce_zero_pump_passes() {
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Mutex::new(sequence_core::Store::memory_db().unwrap()));
+        let live = crate::live::Live::new_in(
+            store,
+            sequence_core::approval::ApprovalHub::new(Mode::Auto).0,
+            Default::default(),
+            std::path::PathBuf::new(),
+            std::path::PathBuf::new(),
+            Arc::new(crate::NoEvents),
+            dir.path().to_path_buf(),
+            dir.path().to_path_buf(),
+            Box::new(Vec::new),
+        );
+        let net = super::super::net::MemNetwork::new();
+        let vault = crate::peers::testing::MemVault::default();
+        let peers_dir = dir.path().join("peers");
+        let n = net.clone();
+        let peers = Arc::new(start_with(
+            &peers_dir,
+            &vault,
+            Box::new(move |id, _| Ok(Box::new(n.join(id.key())))),
+            "Idle",
+            None,
+        ));
+        peers.with_quiet(|m| m.go_online()).unwrap();
+
+        let clock = FakePumpClock::new(1_700_000_000_000);
+        let passes = Arc::new(AtomicU64::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let handle = spawn_pump_with(
+            live,
+            peers.clone(),
+            clock.clone(),
+            passes.clone(),
+            stop.clone(),
+        )
+        .unwrap();
+
+        wait_passes(&passes, 1);
+        // Let the wake bridge's initial startup notify settle into at most one pass.
+        std::thread::sleep(Duration::from_millis(20));
+        let at_start = passes.load(SeqCst);
+
+        // Advance ten fake minutes in 2-second steps: any periodic fallback fires repeatedly.
+        for _ in 0..300 {
+            clock.advance(2_000);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let idle_passes = passes.load(SeqCst) - at_start;
+        assert_eq!(
+            idle_passes, 0,
+            "ten idle minutes with no peers must produce zero pump passes"
+        );
+
+        // Control: a real command event still wakes the pump immediately.
+        let before_event = passes.load(SeqCst);
+        let _ = peers.with(|_| Ok(()));
+        wait_passes(&passes, before_event + 1);
+        assert!(
+            passes.load(SeqCst) > before_event,
+            "a real event must wake the idle peer pump at once"
+        );
+
+        stop.store(true, SeqCst);
+        peers.wake().notify();
+        handle.join().unwrap();
     }
 }

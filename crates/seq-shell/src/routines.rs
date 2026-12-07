@@ -320,16 +320,40 @@ pub fn start_automations(live: Arc<Live>, lock_path: &Path) {
         .events
         .send("automation://scheduler", serde_json::json!({"active":true}));
     crate::gitwatch::start(live.clone(), lock_path.with_file_name("git-triggers.json"));
+    let (_stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     crate::rt::spawn(async move {
-        tick_automations(&live);
-        let mut every = tokio::time::interval(std::time::Duration::from_secs(30));
-        every.tick().await;
-        loop {
-            tokio::select! {
-                _ = every.tick() => tick_automations(&live),
+        let _keep = _stop_tx;
+        run_automations_loop(
+            live,
+            Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            stop_rx,
+        )
+        .await;
+    });
+}
+
+pub(crate) async fn run_automations_loop(
+    live: Arc<Live>,
+    passes: Arc<std::sync::atomic::AtomicU64>,
+    mut stop: tokio::sync::watch::Receiver<bool>,
+) {
+    tick_automations(&live);
+    passes.fetch_add(1, Ordering::SeqCst);
+    let mut every = tokio::time::interval(std::time::Duration::from_secs(30));
+    every.tick().await;
+    loop {
+        tokio::select! {
+            _ = every.tick() => {
+                passes.fetch_add(1, Ordering::SeqCst);
+                tick_automations(&live);
+            }
+            changed = stop.changed() => {
+                if changed.is_err() || *stop.borrow() {
+                    return;
+                }
             }
         }
-    });
+    }
 }
 
 pub fn scheduler_error(live: &Live, error: String) {
@@ -1085,44 +1109,104 @@ fn resume_approved(live: &Arc<Live>) {
 
 /// Start the scheduler on the app's runtime.
 pub fn start(live: Arc<Live>) {
-    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (tx, rx) = mpsc::unbounded_channel();
     if EVENTS.set(tx).is_err() {
         return;
     }
     hold_questions(&live);
     resume_approved(&live);
+    let (_stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     crate::rt::spawn(async move {
-        // The window and its listeners first, so the first run shows in the rail.
-        tokio::time::sleep(std::time::Duration::from_secs(20)).await;
-        tick(&live, Some("app_start"));
-        let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
-        every.tick().await;
-        loop {
-            tokio::select! {
-                _ = every.tick() => tick(&live, None),
-                Some(ev) = rx.recv() => tick(&live, Some(&ev)),
+        let _keep = _stop_tx;
+        run_teammates_loop(
+            live,
+            rx,
+            Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            stop_rx,
+        )
+        .await;
+    });
+}
+
+pub(crate) async fn run_teammates_loop(
+    live: Arc<Live>,
+    mut rx: mpsc::UnboundedReceiver<String>,
+    passes: Arc<std::sync::atomic::AtomicU64>,
+    mut stop: tokio::sync::watch::Receiver<bool>,
+) {
+    // The window and its listeners first, so the first run shows in the rail.
+    tokio::select! {
+        _ = tokio::time::sleep(std::time::Duration::from_secs(20)) => {}
+        changed = stop.changed() => {
+            if changed.is_err() || *stop.borrow() {
+                return;
             }
         }
-    });
+    }
+    tick(&live, Some("app_start"));
+    passes.fetch_add(1, Ordering::SeqCst);
+    let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
+    every.tick().await;
+    loop {
+        tokio::select! {
+            _ = every.tick() => {
+                passes.fetch_add(1, Ordering::SeqCst);
+                tick(&live, None);
+            }
+            Some(ev) = rx.recv() => {
+                passes.fetch_add(1, Ordering::SeqCst);
+                tick(&live, Some(&ev));
+            }
+            changed = stop.changed() => {
+                if changed.is_err() || *stop.borrow() {
+                    return;
+                }
+            }
+        }
+    }
 }
 
 /// Finished sub-agent threads archive themselves once idle for the saved minutes (Settings, Agents; 0 is off). Checked once a
 /// minute; the UI hears `thread://archived` for each.
 pub fn start_idle_archive(live: Arc<Live>) {
+    let (_stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     crate::rt::spawn(async move {
-        let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
-        loop {
-            every.tick().await;
-            let minutes =
-                sequence_core::router::load(&crate::agents::settings_path()).archive_idle_minutes;
-            for id in idle_sweep(&live.store, minutes) {
-                let _ = live.events.send(
-                    "thread://archived",
-                    crate::archived_event(id, true, sequence_core::store::ArchiveSource::Sweep),
-                );
+        let _keep = _stop_tx;
+        run_idle_archive_loop(
+            live,
+            Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            stop_rx,
+        )
+        .await;
+    });
+}
+
+pub(crate) async fn run_idle_archive_loop(
+    live: Arc<Live>,
+    passes: Arc<std::sync::atomic::AtomicU64>,
+    mut stop: tokio::sync::watch::Receiver<bool>,
+) {
+    let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
+    loop {
+        tokio::select! {
+            _ = every.tick() => {
+                passes.fetch_add(1, Ordering::SeqCst);
+                let minutes =
+                    sequence_core::router::load(&crate::agents::settings_path()).archive_idle_minutes;
+                for id in idle_sweep(&live.store, minutes) {
+                    let _ = live.events.send(
+                        "thread://archived",
+                        crate::archived_event(id, true, sequence_core::store::ArchiveSource::Sweep),
+                    );
+                }
+            }
+            changed = stop.changed() => {
+                if changed.is_err() || *stop.borrow() {
+                    return;
+                }
             }
         }
-    });
+    }
 }
 
 /// One idle-archive pass: the threads it archived. Off (`minutes == 0`) never takes the store lock, so the minute
