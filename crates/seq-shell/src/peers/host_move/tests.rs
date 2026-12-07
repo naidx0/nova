@@ -2309,6 +2309,8 @@ fn a_move_back_continues_when_the_new_host_has_trimmed_the_log() {
                 log,
                 meta: ChatMeta::default(),
                 team: None,
+                ws_invites: Vec::new(),
+                codes: Vec::new(),
             })
             .map_err(|e| e.to_string())
         })
@@ -2409,6 +2411,8 @@ fn bundle_to(p: &Peers, to: KeyId) -> String {
             log,
             meta: ChatMeta::default(),
             team: None,
+            ws_invites: Vec::new(),
+            codes: Vec::new(),
         })
         .map_err(|e| e.to_string())
     })
@@ -3494,7 +3498,7 @@ fn an_older_build_without_workspace_support_gets_no_shared_workspace_or_chat() {
             // Older build: knows `team`, not `workspace`.
             PREPARE => Ok(json!({ "ok": true, "team": true })),
             TEAM => Ok(json!({ "ok": true })),
-            _ => answer(&r.home, method, &args).unwrap(),
+            _ => answer(&r.home, key(&r.laptop), method, &args).unwrap(),
         }
     });
     assert_eq!(methods, [PREPARE], "nothing of the workspace chat shipped");
@@ -3554,7 +3558,7 @@ fn an_older_build_without_workspace_support_gets_no_workspace_only_move() {
             assert!(args.get("data").is_none(), "no parts sent to older build");
             return Ok(json!({ "ok": true }));
         }
-        answer(&r.home, method, &args).unwrap()
+        answer(&r.home, key(&r.laptop), method, &args).unwrap()
     });
     assert_eq!(team_calls, 1);
     assert_eq!(ws_owner(&r.laptop, &tid), Some(laptop));
@@ -3586,15 +3590,17 @@ fn a_moved_workspace_chat_taken_back_never_sends_staged_invites_or_codes() {
     let (laptop, home) = (key(&r.laptop), key(&r.home));
     r.host_on(&r.home.clone());
     // Home takes the chat up (staging invites and codes) but its `done` answer is lost.
-    move_hosts(
-        &r.laptop,
-        &mut |_, method, args| match answer(&home_peers, method, &args).unwrap() {
-            Ok(v) if v["done"] == true => {
-                Err(Refusal::new("offline", "That computer did not answer."))
-            }
-            a => a,
-        },
-    );
+    move_hosts(&r.laptop, &mut |_, method, args| match answer(
+        &home_peers,
+        key(&r.laptop),
+        method,
+        &args,
+    )
+    .unwrap()
+    {
+        Ok(v) if v["done"] == true => Err(Refusal::new("offline", "That computer did not answer.")),
+        a => a,
+    });
     assert_eq!(state_of(&r.home, TEAM_CHAT), Some(HostState::Active));
     // Home does NOT own the workspace yet, so it sent no invite and opened no team code.
     let open_team_codes = |p: &Peers| {
@@ -3737,7 +3743,7 @@ fn a_plain_teams_open_join_code_survives_a_failed_first_ship() {
         if method == TEAM && args.get("data").is_some() {
             return Err(Refusal::new("offline", "lost"));
         }
-        answer(&home_peers, method, &args).unwrap()
+        answer(&home_peers, key(&r.laptop), method, &args).unwrap()
     });
     assert!(
         !open_team_code_ids(&r.laptop).contains(&code_id),
@@ -3771,15 +3777,19 @@ fn a_revoked_code_staged_by_a_taken_back_move_never_reopens_on_a_later_move() {
     let home_peers = r.home.clone();
     r.host_on(&r.home.clone());
     // Home takes the chat (staging the code), then its done answer is lost and the laptop takes the move back.
-    move_hosts(
-        &r.laptop,
-        &mut |_, method, args| match answer(&home_peers, method, &args).unwrap() {
-            Ok(v) if v["done"] == true && args["chat"] == TEAM_CHAT => {
-                Err(Refusal::new("offline", "lost"))
-            }
-            a => a,
-        },
-    );
+    move_hosts(&r.laptop, &mut |_, method, args| match answer(
+        &home_peers,
+        key(&r.laptop),
+        method,
+        &args,
+    )
+    .unwrap()
+    {
+        Ok(v) if v["done"] == true && args["chat"] == TEAM_CHAT => {
+            Err(Refusal::new("offline", "lost"))
+        }
+        a => a,
+    });
     r.laptop.with(|m| m.host_move_back(TEAM_CHAT)).unwrap();
     assert_eq!(state_of(&r.laptop, TEAM_CHAT), Some(HostState::Active));
     // Home forgets its taken-back copy so a later move succeeds, and the person revokes the code on the laptop.
@@ -3823,7 +3833,7 @@ fn a_code_redeemed_on_the_old_host_during_ship_never_reopens_on_the_new_host() {
     let mut dan = machine(&r.net, "Dan");
     let mut redeemed = None;
     move_hosts(&r.laptop, &mut |_, method, args| {
-        let a = answer(&home_peers, method, &args).unwrap();
+        let a = answer(&home_peers, key(&r.laptop), method, &args).unwrap();
         if method == TAKE
             && args["chat"] == TEAM_CHAT
             && redeemed.is_none()
@@ -3877,7 +3887,7 @@ fn a_plain_team_chat_move_to_an_older_build_sends_no_join_code_secrets() {
                 take_payload.push_str(d);
             }
         }
-        answer(&home_peers, method, &args).unwrap()
+        answer(&home_peers, key(&r.laptop), method, &args).unwrap()
     });
     assert!(
         !take_payload.is_empty(),
