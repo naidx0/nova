@@ -28,6 +28,25 @@ fn handing_over(team: &Team, now: i64) -> bool {
         .is_some_and(|at| now < at.saturating_add(HAND_OVER_MS))
 }
 
+/// Where this machine keeps how many entries of each team's chain each teammate said it holds.
+const HELD: &str = "team_held";
+
+/// The entries a teammate must hold to take the team from its host: through the last one another key appended (the
+/// move that made this computer the host), since a teammate takes a chain only from a key it already knows.
+fn caught_up_len(log: &TeamLog) -> u64 {
+    let host = log.team().owner().map(|o| o.key);
+    (log.entries().iter())
+        .rposition(|e| Some(e.key) != host)
+        .map_or(0, |i| i as u64 + 1)
+}
+
+/// Whether `key` holds `log`'s team as far as its last host move, by what each teammate said it holds (`held`). The
+/// new host counts too: the computer the owner moved from hands it the chain like anyone else.
+fn caught_up(held: &[(KeyId, String, u64)], log: &TeamLog, key: &KeyId) -> bool {
+    let need = caught_up_len(log);
+    need == 0 || (held.iter()).any(|(k, t, n)| k == key && *t == log.team().id && *n >= need)
+}
+
 fn team_send_due(last: Option<i64>, now: i64) -> bool {
     last.is_none_or(|at| now.saturating_sub(at) >= TEAM_RESEND_MS)
 }
@@ -124,19 +143,65 @@ impl Machine {
     }
 
     /// [`Machine::team_current`] with its people, for the team screen: each one's key (how the UI names them in a
-    /// change), name and role.
+    /// change), name and role; on the owner's computer also whether each has caught up with the team's last host move,
+    /// and when that move's hand-over ends at the latest.
     pub fn team_view(&self) -> Option<Value> {
         let me = self.key();
+        let held = self.team_held();
         self.page_teams().find_map(|l| {
             let t = l.team();
             let role = t.role_of(&me)?;
+            let owner = t.owner().map(|o| o.key) == Some(me);
             let people: Vec<Value> = t
                 .people
                 .iter()
-                .map(|p| json!({ "key": p.key.to_hex(), "name": p.name, "role": p.role }))
+                .map(|p| {
+                    let mut v = json!({ "key": p.key.to_hex(), "name": p.name, "role": p.role });
+                    if owner {
+                        v["caught_up"] = json!(p.key == me || caught_up(&held, l, &p.key));
+                    }
+                    v
+                })
                 .collect();
-            Some(json!({ "id": t.id, "name": t.name, "me": role, "people": people }))
+            let ends = t.host_moved_at.map(|at| at.saturating_add(HAND_OVER_MS));
+            Some(
+                json!({ "id": t.id, "name": t.name, "me": role, "people": people,
+                "hand_over_ends_at": ends }),
+            )
         })
+    }
+
+    /// How many entries of each team's chain each teammate said it holds ([`HELD`]).
+    fn team_held(&self) -> Vec<(KeyId, String, u64)> {
+        self.db.get(HELD).ok().flatten().unwrap_or_default()
+    }
+
+    /// Teammate `from` holds `len` entries of team `team_id`'s chain (it said so, or the new host of a move passed it
+    /// on): kept when it is more than before, for the teams and people this machine still holds.
+    pub(crate) fn on_team_held(&mut self, from: KeyId, team_id: String, len: u64) {
+        let Some(log) = self.teams.get(&team_id) else {
+            return;
+        };
+        if log.team().person_by_key(&from).is_none() {
+            return;
+        }
+        let len = len.min(log.entries().len() as u64);
+        let mut held = self.team_held();
+        match held
+            .iter_mut()
+            .find(|(k, t, _)| *k == from && *t == team_id)
+        {
+            Some((_, _, n)) if *n >= len => return,
+            Some((_, _, n)) => *n = len,
+            None => held.push((from, team_id, len)),
+        }
+        let teams = &self.teams;
+        held.retain(|(k, t, _)| {
+            (teams.get(t)).is_some_and(|l| l.team().person_by_key(k).is_some())
+        });
+        if let Err(e) = self.db.write(|t| t.put(HELD, &held)) {
+            self.note_error(e);
+        }
     }
 
     /// The team's chats this person may see: every one for owners, admins and technical staff (from each host's
@@ -253,6 +318,19 @@ impl Machine {
         let Ok(log) = TeamLog::from_entries(&entries) else {
             return;
         };
+        let tid = log.team().id.clone();
+        self.take_team_chain(from, log, entries);
+        // The answer says how much of the chain this machine holds now: its host learns who caught up with a move.
+        let me = self.key();
+        let held = (self.teams.get(&tid))
+            .filter(|l| l.team().person_by_key(&me).is_some())
+            .map(|l| l.entries().len() as u64);
+        if let Some(len) = held {
+            self.social.send_team_held(from, &tid, len, None);
+        }
+    }
+
+    fn take_team_chain(&mut self, from: KeyId, log: TeamLog, entries: Vec<seq_peer::team::Signed>) {
         let t = log.team();
         let held = (self.teams.get(&t.id)).and_then(|l| l.team().owner().map(|o| o.key));
         let waited = self.expected_teams.get(&t.id).copied();
@@ -338,8 +416,9 @@ impl Machine {
         self.feed_team(team_id);
     }
 
-    /// The hand-overs this computer is done with: a team the owner's place moved from here goes [`HAND_OVER_MS`] after
-    /// the move, unless a chat of it still runs here or holds an unfinished move.
+    /// The hand-overs this computer is done with: a team the owner's place moved from here goes once every teammate
+    /// said it holds the moved chain, or [`HAND_OVER_MS`] after the move at the latest, unless a chat of it still runs
+    /// here or holds an unfinished move.
     fn end_hand_overs(&mut self, now: i64) {
         let me = self.key();
         let runs = |m: &Machine, tid: &str| {
@@ -350,10 +429,21 @@ impl Machine {
                 })
             })
         };
-        let over: Vec<String> = (self.teams.values())
+        let moved: Vec<&TeamLog> = (self.teams.values())
+            .filter(|l| l.team().host_moved_at.is_some() && l.team().person_by_key(&me).is_none())
+            .collect();
+        let held = match moved.is_empty() {
+            true => vec![],
+            false => self.team_held(),
+        };
+        let over: Vec<String> = moved
+            .into_iter()
+            .filter(|l| {
+                let all = (l.team().people.iter()).all(|p| caught_up(&held, l, &p.key));
+                !handing_over(l.team(), now) || all
+            })
             .map(TeamLog::team)
-            .filter(|t| t.host_moved_at.is_some() && !handing_over(t, now))
-            .filter(|t| t.person_by_key(&me).is_none() && !runs(self, &t.id))
+            .filter(|t| !runs(self, &t.id))
             .map(|t| t.id.clone())
             .collect();
         if over.is_empty() {
@@ -378,6 +468,8 @@ impl Machine {
         let me = self.key();
         self.end_hand_overs(now);
         let mut sends: Vec<(KeyId, String, Vec<seq_peer::team::Signed>)> = vec![];
+        // The computer the owner moved from hears no teammate that took the moved chain: the new host tells it.
+        let mut relays: Vec<(KeyId, String)> = vec![];
         let mut lists: Vec<(KeyId, String, Vec<TeamChatCard>)> = vec![];
         for log in self.teams.values() {
             let t = log.team();
@@ -421,6 +513,7 @@ impl Machine {
                         && team_send_due(self.team_sent.get(&at).copied(), now)
                     {
                         sends.push((k, t.id.clone(), log.entries().to_vec()));
+                        relays.push((k, t.id.clone()));
                         self.team_sent.insert(at, now);
                     }
                 }
@@ -428,6 +521,15 @@ impl Machine {
         }
         for (k, _, entries) in sends {
             self.social.send_team(k, &entries);
+        }
+        let held = match relays.is_empty() {
+            true => vec![],
+            false => self.team_held(),
+        };
+        for (k, tid) in relays {
+            for (of, _, len) in held.iter().filter(|(_, t, _)| *t == tid) {
+                self.social.send_team_held(k, &tid, *len, Some(*of));
+            }
         }
         for (k, tid, cards) in lists {
             self.social.send_team_chats(k, &tid, &cards);

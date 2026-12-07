@@ -4608,16 +4608,24 @@ old computer let in with a team code before the move, who holds no chain yet, ta
 taken from the host the code came from when that host signed part of it (the old computer, handing the move over), and
 from the new host only when it is already a key the joiner knows (a friend). Until the new
 host has that chain, the chat runs there with the team as the save had it. From then on team changes are made on the
-new host. The hand-over lasts 30 days from the move (`teams::HAND_OVER_MS`, `Team::host_moved_at` by the chain's clock):
-meanwhile the new host also sends the chain to the person's other computers, and the old one takes it and follows the
-team (someone the new host removes is no teammate of the old computer's either); then the old computer lets the team
-go, unless a chat of that team still runs there or holds an unfinished move (and even if the new host was later removed). Not covered: a computer that kept a copy of a move taken back is never given the chat
+new host. Whoever takes a team's chain answers its sender with how much of the chain it holds now
+(`SocialFrame::TeamHeld { team_id, len }`, from a teammate or one of the person's own computers; each computer keeps the
+most each one said, `team_held` in its peer state). A teammate holding the chain through the last entry another key
+appended (the move) has caught up: it takes the chain from the new host from then on. The hand-over lasts until the
+new host and every person in the team have caught up, and 30 days from the move at the most (`teams::HAND_OVER_MS`,
+`Team::host_moved_at` by the chain's clock): meanwhile the new host also sends the chain to the person's other
+computers, with what each teammate said it holds (`TeamHeld` with `of`, the teammate's key, taken only from one of the
+person's own computers: a teammate that took the moved chain no longer reaches the old one), and the old one takes it and
+follows the team (someone the new host removes is no teammate of the old computer's either); then the old computer lets
+the team go, unless a chat of that team still runs there or holds an unfinished move (and even if the new host was later
+removed). The team view (`Api::team_view`: `{ id, name, me, people: [{ key, name, role }], hand_over_ends_at }`) gives
+`hand_over_ends_at`, the 30 days' end (null for a team that never moved), and on the owner's computer each person's
+`caught_up`; the team screen tells the owner about a teammate still behind once that end has passed, who catches up with
+a new team code. Not covered: a computer that kept a copy of a move taken back is never given the chat
 again while it holds it (the move to it is refused each pass); a move an earlier build retired, which it told at once,
 whose new host is removed before it took the chat still leaves the chat on neither; a team chat whose team another
 person runs stays where it is (only that person's machine appends to the team, and it does not hear from this one), and
-so does a shared workspace's chat (its host keeps the workspace's invites as well as the chain); a teammate that stays out
-of reach for the whole 30-day hand-over keeps the old chain until a new team code from the new host brings it the current
-one.
+so does a shared workspace's chat (its host keeps the workspace's invites as well as the chain).
 
 **A thread on another computer.** Each of the person's threads runs in a thread of its own on the computer it runs on,
 in the folder it was started in there. A device ask (`SocialFrame::DeviceAsk`, own linked computers only) carries an
