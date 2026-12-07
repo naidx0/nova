@@ -2308,6 +2308,27 @@ thread_local! {
     static FILL_LIFTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Where the rows' scroller stands, as the sidebar last drew it: the band it shows (CSS px in from the sidebar's top and
+/// bottom: under the pinned head, over the footer) and how far its rows are scrolled now. The root draws the
+/// selection's travelling highlight in the same place, so it rides the rows as they are drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RowsView {
+    pub top: f32,
+    pub bottom: f32,
+    pub scrolled: f32,
+}
+
+thread_local! {
+    static ROWS: RefCell<Option<(gpui::ScrollHandle, f32, f32)>> = const { RefCell::new(None) };
+}
+
+/// The rows' scroller as the sidebar last drew it, its scroll read live; `None` before the sidebar is first drawn.
+pub fn rows_view() -> Option<RowsView> {
+    ROWS.with(|r| {
+        r.borrow().as_ref().map(|(handle, top, bottom)| RowsView { top: *top, bottom: *bottom, scrolled: (-f32::from(handle.offset().y)).max(0.0) / nova_kit::zoom() })
+    })
+}
+
 /// Set by the root around a sidebar build while the selection's highlight travels.
 pub fn set_fill_lifted(on: bool) {
     FILL_LIFTED.with(|c| c.set(on));
@@ -3627,6 +3648,7 @@ pub fn sidebar(model: &SidebarModel, route: &Route, collapsed: &[bool], chrome: 
     };
     let foot_line = page_h - foot_h + scrolled;
     let list_end = rows.iter().filter(|(top, h)| *top < foot_line && top + h > foot_line).map(|(top, _)| *top).fold(content_h, f32::min);
+    ROWS.with(|r| *r.borrow_mut() = Some((scroll_handle.clone(), head_h, foot_h)));
     let scroll = div()
         .id("sidebar-scroll")
         .debug_selector(|| "sidebar-scroll".into())

@@ -431,6 +431,8 @@ pub(crate) fn with_pane_in<R>(pane: Option<nova_kit::motion::Transition>, f: imp
 thread_local! {
     /// The widest the page being drawn lets its column grow ([`cap_of`]).
     static COLUMN_CAP: std::cell::Cell<f32> = const { std::cell::Cell::new(ui::COLUMN_MAX) };
+    /// The wait for the rail's first layout, so its fold fades know its size: a few frames, not forever.
+    static RAIL_WAIT: nova_kit::motion::LayoutWait = const { nova_kit::motion::LayoutWait::new() };
 }
 
 /// BRAND 18: a page of plain rows holds the 736 column; the table and master-detail pages keep 880 for their columns.
@@ -640,9 +642,15 @@ fn settings_nav(current: &str, window: &mut Window, cx: &mut App) -> Div {
     // The last row was cut by the sheet's edge with no cue, so the rail scrolls under the kit's fold
     // fade, at its foot while rows are below and at its top once scrolled. Its size is known after its first layout.
     let (at, max) = (-f32::from(scroll.offset().y), f32::from(scroll.max_offset().y));
-    if scroll.bounds().size.height <= gpui::px(0.) {
-        window.request_animation_frame();
-    }
+    // A rail never laid out (hidden, 0 high) stops asking after a few frames; the draw that lays it out after that
+    // asks for one more, so its fades read its size.
+    let spent = if scroll.bounds().size.height <= gpui::px(0.) {
+        !RAIL_WAIT.with(|w| w.retry(window))
+    } else {
+        RAIL_WAIT.with(|w| w.reset());
+        false
+    };
+    let (laid, owner) = (scroll.clone(), window.current_view());
     let clear = gpui::Hsla { a: 0.0, ..t.bg };
     let top = div().w_full().h(u(nova_kit::overlays::FADE_H)).bg(gpui::linear_gradient(180., gpui::linear_color_stop(t.bg, 0.), gpui::linear_color_stop(clear, 1.)));
     // As far below the last row's centre as the first label's centre sits below the top; the rows are placed absolutely,
@@ -656,6 +664,17 @@ fn settings_nav(current: &str, window: &mut Window, cx: &mut App) -> Div {
         .border_color(t.hairline)
         .debug_selector(|| "settings-nav".into())
         .child(div().id("settings-nav").size_full().track_scroll(&scroll).overflow_y_scroll().child(nav.h(u(c + 32.))))
+        .when(spent, |d| {
+            d.child(gpui::canvas(
+                move |_, window, _| {
+                    if laid.bounds().size.height > gpui::px(0.) {
+                        window.on_next_frame(move |_, cx| cx.notify(owner));
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute())
+        })
         .when(at > 0.5, |d| d.child(top.debug_selector(|| "settings-nav-fade-top".into()).absolute().top_0().left_0()))
         // The foot fades only while a row is cut there, not over the air under the last one.
         .when(at < max - (32. - NAV_ROW / 2.) - 0.5, |d| d.child(nova_kit::overlays::fold_fade(t.bg).debug_selector(|| "settings-nav-fade-bottom".into()).absolute().left_0().bottom_0()))

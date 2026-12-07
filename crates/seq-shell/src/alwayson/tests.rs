@@ -577,3 +577,152 @@ fn a_test_binary_of_any_crate_is_a_test_run() {
         "C:/Program Files/Sequence/sequence.exe"
     )));
 }
+
+#[tokio::test(start_paused = true)]
+async fn idle_loop_does_not_poll_every_5s_and_reacts_immediately_to_run_and_host_changes() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let os = Arc::new(Fake::default());
+    let holder = Arc::new(Mutex::new(None));
+    let notify = Arc::new(tokio::sync::Notify::new());
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+
+    let checks = Arc::new(AtomicUsize::new(0));
+    let run_active = Arc::new(AtomicBool::new(false));
+    let host_flag = Arc::new(AtomicBool::new(false));
+    let link_online = Arc::new(AtomicBool::new(false));
+    let host_seen = Arc::new(Mutex::new(Vec::<bool>::new()));
+
+    let (os2, h2, n2) = (os.clone(), holder.clone(), notify.clone());
+    let (c2, r2, hf2, lo2, hs2) = (
+        checks.clone(),
+        run_active.clone(),
+        host_flag.clone(),
+        link_online.clone(),
+        host_seen.clone(),
+    );
+    let task = tokio::spawn(async move {
+        drive(
+            move || {
+                c2.fetch_add(1, Ordering::SeqCst);
+                let host = hf2.load(Ordering::SeqCst);
+                let link = lo2.load(Ordering::SeqCst);
+                let run = r2.load(Ordering::SeqCst);
+                (needed(true, host, link, run), Some(host))
+            },
+            move |now| {
+                hs2.lock().unwrap().push(now);
+                Ok(())
+            },
+            &*os2,
+            &h2,
+            n2,
+            stop_rx,
+        )
+        .await;
+    });
+
+    // Let the initial startup pass run.
+    tokio::task::yield_now().await;
+    assert_eq!(checks.load(Ordering::SeqCst), 1, "one initial check");
+    assert_eq!(*os.awake.lock().unwrap(), Vec::<bool>::new());
+
+    // Advance 60 seconds while completely idle: an event-driven loop wakes 0 times.
+    tokio::time::advance(Duration::from_secs(60)).await;
+    tokio::task::yield_now().await;
+    assert_eq!(
+        checks.load(Ordering::SeqCst),
+        1,
+        "idle keep-awake loop must not poll on a 5s timer"
+    );
+
+    // A live run starts: keep-awake engages immediately without advancing time.
+    run_active.store(true, Ordering::SeqCst);
+    notify.notify_one();
+    tokio::task::yield_now().await;
+    assert_eq!(*os.awake.lock().unwrap(), vec![true]);
+
+    // The live run ends: keep-awake releases immediately without advancing time.
+    run_active.store(false, Ordering::SeqCst);
+    notify.notify_one();
+    tokio::task::yield_now().await;
+    assert_eq!(*os.awake.lock().unwrap(), vec![true, false]);
+
+    // Peer hosting turns on and a linked computer connects: engages immediately.
+    host_flag.store(true, Ordering::SeqCst);
+    link_online.store(true, Ordering::SeqCst);
+    notify.notify_one();
+    tokio::task::yield_now().await;
+    assert_eq!(*host_seen.lock().unwrap(), vec![false, true]);
+    assert_eq!(*os.awake.lock().unwrap(), vec![true, false, true]);
+
+    // Clean shutdown releases the hold and exits the task.
+    let _ = stop_tx.send(true);
+    task.await.unwrap();
+    assert_eq!(*os.awake.lock().unwrap(), vec![true, false, true, false]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn live_run_and_keep_awake_preference_wake_the_loop_without_polling() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let dir = tempfile::tempdir().unwrap();
+    let api = crate::tests::file_api(dir.path());
+    let live = crate::live::Live::new_in(
+        api.store.clone(),
+        api.hub.clone(),
+        api.runs.clone(),
+        api.socket.clone(),
+        PathBuf::new(),
+        api.events.clone(),
+        dir.path().to_path_buf(),
+        dir.path().to_path_buf(),
+        Box::new(Vec::new),
+    );
+    let _ = api.live.set(live.clone());
+
+    let os = Arc::new(Fake::default());
+    let holder = Arc::new(Mutex::new(None));
+    let checks = Arc::new(AtomicUsize::new(0));
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+
+    let (os2, h2, live2, c2) = (os.clone(), holder.clone(), live.clone(), checks.clone());
+    let task = tokio::spawn(async move {
+        let notify = live2.alwayson.clone();
+        drive(
+            move || {
+                c2.fetch_add(1, Ordering::SeqCst);
+                want(&live2)
+            },
+            |_| Ok(()),
+            &*os2,
+            &h2,
+            notify,
+            stop_rx,
+        )
+        .await;
+    });
+
+    tokio::task::yield_now().await;
+    assert_eq!(checks.load(Ordering::SeqCst), 1);
+
+    // 60 seconds idle: zero extra evaluations.
+    tokio::time::advance(Duration::from_secs(60)).await;
+    tokio::task::yield_now().await;
+    assert_eq!(checks.load(Ordering::SeqCst), 1);
+
+    // Enabling keep-awake + starting a live run engages immediately.
+    api.keep_awake_set(true).unwrap();
+    tokio::task::yield_now().await;
+    assert_eq!(*os.awake.lock().unwrap(), Vec::<bool>::new());
+
+    assert!(live.activate_run("run-awake-1", 1));
+    tokio::task::yield_now().await;
+    assert_eq!(*os.awake.lock().unwrap(), vec![true]);
+
+    // Clearing the run releases keep-awake immediately.
+    live.clear_run_context("run-awake-1");
+    tokio::task::yield_now().await;
+    assert_eq!(*os.awake.lock().unwrap(), vec![true, false]);
+
+    let _ = stop_tx.send(true);
+    task.await.unwrap();
+}

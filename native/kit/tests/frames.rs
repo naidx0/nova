@@ -111,3 +111,57 @@ fn loops_on_screen_tick_about_thirty_times_a_second(cx: &mut TestAppContext) {
     let n = requests_over_an_idle_second(true, cx);
     assert!((20..=31).contains(&n), "a visible spinner and pilot redraw by timer, about 30 a second: {n}");
 }
+
+/// A draw that waits on a layout that never comes (an anchor with no height, a hidden scroller); it counts the frames it
+/// asked for.
+struct Waits {
+    wait: motion::LayoutWait,
+    bare: bool,
+    asked: usize,
+}
+
+impl Render for Waits {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        if self.bare {
+            window.request_animation_frame();
+            self.asked += 1;
+        } else if self.wait.retry(window) {
+            self.asked += 1;
+        }
+        div()
+    }
+}
+
+/// A wait for an anchor's first bounds asked for a frame every frame while the anchor had none: one hidden or 0 high
+/// kept the GPU drawing forever. The wait asks for at most `LAYOUT_RETRIES` frames in a row and then rests; a layout
+/// that comes gives the next wait all its tries. The control: a bare frame request is still asking after 40 frames.
+#[gpui::test]
+fn a_wait_for_a_layout_asks_a_few_frames_then_rests(cx: &mut TestAppContext) {
+    cx.update(nova_kit::theme::init);
+    // Draws and delivers frames until none is asked for (at most 40); whether the last one asked for another.
+    let run = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, _| window.refresh());
+        let mut more = 0;
+        for _ in 0..40 {
+            more = cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.simulate_next_frame(cx)
+            });
+            if more == 0 {
+                break;
+            }
+        }
+        more
+    };
+    let (bare, bcx) = cx.add_window_view(|_, _| Waits { wait: motion::LayoutWait::default(), bare: true, asked: 0 });
+    assert!(run(bcx) > 0 && bare.read_with(bcx, |w, _| w.asked) >= 40, "control: a bare wait never stops asking");
+    let (view, vcx) = cx.add_window_view(|_, _| Waits { wait: motion::LayoutWait::default(), bare: false, asked: 0 });
+    assert_eq!(run(vcx), 0, "a bounded wait comes to rest");
+    let max = motion::LAYOUT_RETRIES as usize;
+    assert_eq!(view.read_with(vcx, |w, _| w.asked), max, "after asking {max} frames");
+    assert_eq!(run(vcx), 0, "spent, a redraw asks for nothing more");
+    assert_eq!(view.read_with(vcx, |w, _| w.asked), max, "not one frame more");
+    view.update(vcx, |w, _| w.wait.reset());
+    run(vcx);
+    assert_eq!(view.read_with(vcx, |w, _| w.asked), 2 * max, "a layout that came gives the next wait every try");
+}

@@ -165,12 +165,13 @@ struct Held {
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
-fn poke(h: &Entity<Held>, f: impl FnOnce(&mut ButtonMotion), w: &mut Window, cx: &mut App) {
+/// The held state's notify redraws the view that drew this button (`use_keyed_state` observes it for that view); a
+/// window refresh would drop every cached view in the window, the open chat too.
+fn poke(h: &Entity<Held>, f: impl FnOnce(&mut ButtonMotion), cx: &mut App) {
     h.update(cx, |hd, cx| {
         f(&mut hd.m);
         cx.notify();
     });
-    w.refresh();
 }
 
 #[derive(IntoElement)]
@@ -608,7 +609,6 @@ impl RenderOnce for Button {
                     })
                     .detach();
                 }
-                w.refresh();
             });
             Some(handler)
         } else {
@@ -637,17 +637,17 @@ impl RenderOnce for Button {
                     .on_hover(fade_listener(hs))
                     .tab_index(0)
                     .track_focus(&focus)
-                    .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         let reduce = cx.reduce_motion();
-                        poke(&down, move |m| m.press(reduce), w, cx)
+                        poke(&down, move |m| m.press(reduce), cx)
                     })
-                    .on_mouse_up(MouseButton::Left, move |_, w, cx| {
+                    .on_mouse_up(MouseButton::Left, move |_, _, cx| {
                         let reduce = cx.reduce_motion();
-                        poke(&up, move |m| m.release(reduce), w, cx)
+                        poke(&up, move |m| m.release(reduce), cx)
                     })
-                    .on_mouse_up_out(MouseButton::Left, move |_, w, cx| {
+                    .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
                         let reduce = cx.reduce_motion();
-                        poke(&up_out, move |m| m.release(reduce), w, cx)
+                        poke(&up_out, move |m| m.release(reduce), cx)
                     })
             })
             .when(self.disabled, |d| d.opacity(0.4))

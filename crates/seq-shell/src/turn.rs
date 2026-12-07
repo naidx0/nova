@@ -1278,7 +1278,16 @@ pub async fn start_turn_inner(
             let (ktx, mut krx) = oneshot::channel();
             app.runs.register(&run_id, thread_id, ktx);
             let opened = match lv
-                .open_chat_stoppable(&agent, prog, thread_id, &run_id, extra, folder, &mut krx)
+                .open_chat_stoppable(
+                    &agent,
+                    prog,
+                    thread_id,
+                    &run_id,
+                    extra,
+                    folder,
+                    mate.as_ref().map(|t| t.id.as_str()),
+                    &mut krx,
+                )
                 .await
             {
                 Ok(opened) => opened,

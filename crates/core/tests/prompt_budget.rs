@@ -380,10 +380,13 @@ async fn pilot_connectors() -> Overhead {
 /// Changed contract: the one `browser` tool is eight `browser_*` tools under a 2,560-byte cap of
 /// their own (seq-mcp `the_eight_browser_tools_stay_under_their_byte_cap`), so the run with the browser on is measured
 /// again at 19,410 B; the other two do not list the browser and are unchanged.
+/// Changed contract (lane C1): the eight defer behind `find_tools`/`use_tool` and the slimmer descriptions (10,385 B
+/// of tools/list for a lead with the browser on) remeasured all three: plain_chat 9,994, pilot_dm_20 8,019,
+/// pilot_all_connectors 16,148.
 const MEASURED: [(&str, usize); 3] = [
-    ("plain_chat", 11_146),
-    ("pilot_dm_20", 8_298),
-    ("pilot_all_connectors", 19_410),
+    ("plain_chat", 9_994),
+    ("pilot_dm_20", 8_019),
+    ("pilot_all_connectors", 16_148),
 ];
 
 fn check(o: &Overhead, measured: usize) {
