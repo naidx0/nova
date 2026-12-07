@@ -403,14 +403,26 @@ impl Machine {
         let people = log.team().people.clone();
         self.team_dir
             .retain(|h, (t, _)| *t != tid || people.iter().any(|p| p.key == *h));
-        self.teams.insert(tid.clone(), log);
-        let _ = self.save_teams();
-        if self
+        let was_owner = self
             .teams
             .get(&tid)
             .and_then(|l| l.team().owner())
-            .is_some_and(|o| o.key == me)
+            .is_some_and(|o| o.key == me);
+        self.teams.insert(tid.clone(), log);
+        let _ = self.save_teams();
+        if let Some(team) = self
+            .teams
+            .get(&tid)
+            .map(TeamLog::team)
+            .filter(|t| t.owner().is_some_and(|o| o.key == me))
+            .cloned()
         {
+            if !was_owner
+                && is_workspace_team(&team)
+                && !self.ws_moved_in.iter().any(|(t, _)| t == &tid)
+            {
+                self.ws_moved_in.push((tid.clone(), team.name.clone()));
+            }
             self.activate_moved_team_state(&tid, now);
         }
         for c in self.hosted_ids() {

@@ -970,27 +970,27 @@ impl Machine {
         }
     }
 
-    /// Stage open workspace invites carried with a move onto this computer; activated once this computer owns
+    /// Stage open workspace invites carried with a move onto this computer, replacing any earlier staged invites for
+    /// `team_id` (so a taken-back move's withdrawn invites cannot activate later); activated once this computer owns
     /// `team_id` (`ws_activate_staged`).
     pub(crate) fn ws_stage_moved(&mut self, team_id: &str, invites: Vec<MovedWsInvite>, now: i64) {
-        if self.ws.unread || invites.is_empty() {
+        if self.ws.unread {
             return;
         }
-        let mut changed = false;
+        let before = self.ws.staged.clone();
+        self.ws.staged.retain(|s| s.team != team_id);
         for m in invites.into_iter().take(MAX_SENT) {
             let expires_at = m.expires_at.min(now.saturating_add(WS_INVITE_TTL_MS));
             if expires_at <= now || !matches!(m.role, TeamRole::Member | TeamRole::Admin) {
                 continue;
             }
-            if let Some(existing) = self
+            if !self
                 .ws
                 .staged
-                .iter_mut()
-                .find(|s| s.team == team_id && s.to == m.to)
+                .iter()
+                .any(|s| s.team == team_id && s.to == m.to)
+                && self.ws.staged.len() < MAX_SENT
             {
-                existing.role = m.role;
-                existing.expires_at = expires_at;
-            } else if self.ws.staged.len() < MAX_SENT {
                 self.ws.staged.push(PendingMoveInvite {
                     team: team_id.into(),
                     to: m.to,
@@ -998,9 +998,8 @@ impl Machine {
                     expires_at,
                 });
             }
-            changed = true;
         }
-        if changed {
+        if self.ws.staged != before {
             if let Err(e) = self.save_ws() {
                 self.note_error(e);
             }
@@ -1197,49 +1196,50 @@ pub fn ws_sentence(state: &str, friend: &str, workspace: &str, role: &str) -> St
 }
 
 /// The shared workspaces this machine is in, read from the team chains it holds ([`Machine::ws_held`]): the only
-/// input the store's joined rows follow, so nothing else can hand it entries that drop a row.
+/// input the store's joined rows follow, so nothing else can hand it entries that drop a row. `moved_in` names only
+/// workspaces whose host move just landed here, so a hosted workspace deleted in Settings is never recreated.
 pub(super) struct WsHeld {
     me: String,
     rows: Vec<Value>,
+    moved_in: Vec<(String, String)>,
 }
 
 impl Machine {
-    pub(super) fn ws_held(&self) -> WsHeld {
+    pub(super) fn ws_held(&mut self) -> WsHeld {
         WsHeld {
             me: self.key().to_hex(),
             rows: self.ws_workspaces(),
+            moved_in: std::mem::take(&mut self.ws_moved_in),
         }
     }
 }
 
 impl WsHeld {
-    /// Make the store's joined rows follow these chains.
+    /// Make the store's joined rows follow these chains, and create hosted rows for moves that just landed here.
     pub(super) fn reconcile(&self, s: &Store) -> R<()> {
         ws_reconcile(s, self)
     }
 }
 
-/// The shared workspaces this machine hosts or joined made local rows of the store: hosted ones get a local row if
-/// they moved here from another of this person's computers (leaving existing rows untouched), joined ones follow the
-/// host's name and are dropped when this machine is out.
+/// The shared workspaces this machine joined (the held ones it does not host) made local rows of the store, renamed
+/// when the host renames them, and the rows of ones it is no longer in dropped. Hosted rows are created only for
+/// shared workspaces whose move just landed here (`held.moved_in`), never recreating a workspace the host deleted.
 fn ws_reconcile(s: &Store, held: &WsHeld) -> R<()> {
-    let me = held.me.as_str();
-    let mut joined = vec![];
-    for w in &held.rows {
-        let (Some(team), Some(name)) = (w["team"].as_str(), w["name"].as_str()) else {
-            continue;
-        };
-        if w["host"].as_str() == Some(me) {
-            s.hosted_workspace(team, name).map_err(|e| e.to_string())?;
-        } else {
-            s.joined_workspace(team, name).map_err(|e| e.to_string())?;
-            joined.push(team);
-        }
+    for (team, name) in &held.moved_in {
+        s.hosted_workspace(team, name).map_err(|e| e.to_string())?;
     }
-    let held = s.workspaces(None).map_err(|e| e.to_string())?;
-    for w in held.iter().filter(|w| w.joined) {
+    let me = held.me.as_str();
+    let joined: Vec<(&str, &str)> = (held.rows.iter())
+        .filter(|w| w["host"].as_str() != Some(me))
+        .filter_map(|w| Some((w["team"].as_str()?, w["name"].as_str()?)))
+        .collect();
+    for (team, name) in &joined {
+        s.joined_workspace(team, name).map_err(|e| e.to_string())?;
+    }
+    let stored = s.workspaces(None).map_err(|e| e.to_string())?;
+    for w in stored.iter().filter(|w| w.joined) {
         let team = w.team.as_deref().unwrap_or_default();
-        if !joined.contains(&team) {
+        if !joined.iter().any(|(t, _)| *t == team) {
             s.drop_joined_workspace(team).map_err(|e| e.to_string())?;
         }
     }
@@ -1623,6 +1623,7 @@ mod tests {
         WsHeld {
             me: me.to_hex(),
             rows: rows.into(),
+            moved_in: vec![],
         }
     }
 
@@ -1672,13 +1673,20 @@ mod tests {
                 .is_some_and(|w| w.team.is_some()),
             "the shared one stays"
         );
-        // A shared workspace moved onto this computer (hosted here, no prior local row) gets its own hosted row.
+        // A shared workspace moved onto this computer (hosted here, landed via move) gets its own hosted row.
         let moved = json!({
             "team": "ws-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
             "name": "Moved Studio",
             "host": me.to_hex(),
         });
-        ws_reconcile(&s, &held(&me, [mine, moved])).unwrap();
+        let arrived = WsHeld {
+            moved_in: vec![(
+                "ws-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(),
+                "Moved Studio".into(),
+            )],
+            ..held(&me, [mine, moved])
+        };
+        ws_reconcile(&s, &arrived).unwrap();
         let hosted_moved = s
             .workspaces(None)
             .unwrap()
@@ -1687,6 +1695,33 @@ mod tests {
             .expect("hosted row created for moved workspace");
         assert!(!hosted_moved.joined);
         assert_eq!(hosted_moved.name, "Moved Studio");
+    }
+
+    /// Deleting a shared workspace this computer hosts stays deleted across subsequent team reconciles: `ws_reconcile`
+    /// only creates a hosted row when a workspace move just landed here.
+    #[test]
+    fn a_deleted_hosted_workspace_stays_deleted_on_reconcile() {
+        let me = who(2).key();
+        let s = Store::memory_db().unwrap();
+        s.create_workspace("Other", "me").unwrap();
+        let main = s.create_workspace("Studio", "me").unwrap().id;
+        s.share_workspace(&main, "ws-cccccccccccccccccccccccccccccccc")
+            .unwrap();
+        s.delete_workspace(&main, "me").unwrap();
+        let mine = json!({
+            "team": "ws-cccccccccccccccccccccccccccccccc",
+            "name": "Studio",
+            "host": me.to_hex(),
+        });
+        ws_reconcile(&s, &held(&me, [mine])).unwrap();
+        let back: Vec<_> = s
+            .workspaces(None)
+            .unwrap()
+            .into_iter()
+            .filter(|w| w.team.as_deref() == Some("ws-cccccccccccccccccccccccccccccccc"))
+            .map(|w| w.name)
+            .collect();
+        assert!(back.is_empty(), "deleted workspace came back: {back:?}");
     }
 
     /// Every state has its own sentence, each names the friend where it is about them, and none says it was sent,

@@ -443,6 +443,9 @@ pub struct Machine {
     /// `host_move_team` finishes shipping.
     pub(crate) staged_codes: HashMap<String, Vec<super::host_move::MovedCode>>,
     pub(crate) handing_over_codes: HashMap<String, Vec<super::host_move::MovedCode>>,
+    /// Shared workspaces whose host move just landed on this computer (`(team_id, name)`), drained once by `ws_held`
+    /// so `ws_reconcile` creates a local hosted row only on arrival and never recreates a deleted workspace.
+    pub(crate) ws_moved_in: Vec<(String, String)>,
     /// Requests for access this machine sent, by chat: the frame's number, for its answer.
     pub(crate) access_asked: HashMap<String, u64>,
     /// An agent's board change or handoff (chat, frame number) that waits for the host's answer.
@@ -740,6 +743,7 @@ impl Machine {
             ws_online: HashSet::new(),
             staged_codes: HashMap::new(),
             handing_over_codes: HashMap::new(),
+            ws_moved_in: vec![],
             access_asked: HashMap::new(),
             waits: HashMap::new(),
             online: false,

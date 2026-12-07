@@ -4536,9 +4536,9 @@ workspace chat's move going on asks again with `retired: true`, answered `{ ok: 
 whether that computer took the chat or not, and ships nothing to one that does not advertise the required capability,
 since it may run an older build by now), `host_move_take { chat, part, parts, data }` carries the retired chat's
 save (`HostSaved`, its kept log, its `ChatMeta` without the project folder and, for a team or shared-workspace chat,
-`team`: the team's chain, `ws_invites`: open unexpired workspace invites `{ to, role, expires_at }`, and `codes`: open
-unexpired `Target::Team` join codes `{ code, role, auto_accept, created_at, expires_at }`, kept in memory only) as JSON
-in `parts` pieces of at most 128 KiB, answering
+`team`: the team's chain; when the target advertised `workspace: true`, also `ws_invites`: open unexpired workspace
+invites `{ to, role, expires_at }`, and `codes`: open unexpired `Target::Team` join codes `{ code, role, auto_accept,
+created_at, expires_at }`, kept in memory only) as JSON in `parts` pieces of at most 128 KiB, answering
 `{ ok: true, done }`; at the last piece the new host takes it up (`HostSession::take_over`: every log entry the old host
 signed is signed again by the new one, same number and time) and stores it before it answers `done: true`. A chat it
 already took answers `done: true` at once. A `done` answer names in `want` the files the owner shared in the chat that
@@ -4546,8 +4546,8 @@ the new host keeps no bytes of (`HostSession::files_missing`), and `host_move_fi
 carries each one's bytes as base64 in the same pieces, answering `{ ok: true, done }`: at the last piece the new host
 checks them against the file's hash and keeps them (`HostSession::take_file`), and a file it does not lack answers
 `done: true` at once. `host_move_team { team }` answers `{ ok: true, workspace: true }` when the computer can take a team
-or shared workspace on its own (asked as prepare is, the risk notice included; a shared workspace goes only to a computer
-that says `workspace: true`, checked again on resume), and `host_move_team { team, part, parts, data }` carries either
+or shared workspace on its own (asked on every try, including retries, the risk notice included; a shared workspace goes
+only to a computer that says `workspace: true`), and `host_move_team { team, part, parts, data }` carries either
 the team's chain (`Vec<Signed>`, for older builds or teams with no invites/codes) or `{ entries, ws_invites, codes }` as
 JSON in the same pieces, answering `{ ok: true, done }`: at the last piece it keeps the chain when it verifies whole,
 names that computer the team's owner, and is the chain it holds or ahead of it. The answering computer buffers parts of at most four chats or teams at once (a file counts as its chat, each team on its
@@ -4665,11 +4665,13 @@ invitees are never left waiting on a computer that can no longer admit them, clo
 codes (snapshotting both while `host_move_team` finishes shipping), declines pending join requests on the old host
 (returning `Declined` instead of hanging), and keeps the workspace chain during hand-over while any `parting` removal
 chain is still owed (`WsBook::has_parting`). The new host stages received `ws_invites` (persisted in `WsBook`) and open
-`codes` (in memory only) and activates them only once the chain names it as owner (so a move taken back never sends an
-invite or opens a code): open join codes reopen with the same rendezvous key and secret (`CodeBook::import_team_code`) so
-codes and links already handed out keep working even while the old computer sleeps, friends of the new host (`ws_peer`)
-receive a fresh `WsInvite` preserving role and capped expiry, and `ws_reconcile` ensures a local hosted row exists in the
-store (`Store::hosted_workspace`). Not
+`codes` (in memory only) — replacing any earlier staged state for that team so a taken-back move's revoked codes or
+withdrawn invites never activate later — and activates them only once the chain names it as owner (so a move taken back
+never sends an invite or opens a code): open join codes whose hash is not already on the team's chain reopen with the
+same rendezvous key and secret (`CodeBook::import_team_code`) so codes and links already handed out keep working even
+while the old computer sleeps, friends of the new host (`ws_peer`) receive a fresh `WsInvite` preserving role and capped
+expiry, and when a shared workspace move lands here as owner `ws_reconcile` creates a local hosted row once
+(`Store::hosted_workspace`, never recreating a workspace deleted in Settings). Not
 covered: a computer that kept a copy of a move taken back is never given the chat
 again while it holds it (the move to it is refused each pass); a move an earlier build retired, which it told at once,
 whose new host is removed before it took the chat still leaves the chat on neither; a new host that said it takes a team chat and then

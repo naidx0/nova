@@ -2850,3 +2850,193 @@ fn a_workspace_chat_move_activates_staged_invites_and_codes_once_the_chain_moves
         .unwrap();
     assert_eq!(joined["reply"], "accepted", "{joined}");
 }
+
+fn open_team_code_ids(p: &Peers) -> Vec<String> {
+    p.with_quiet(|m| {
+        Ok(m.list_invites()
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["state"]["state"] == "open" && c["target"]["into"] == "team")
+            .map(|c| c["id"].as_str().unwrap().to_string())
+            .collect())
+    })
+    .unwrap()
+}
+
+/// A plain team moving on its own whose first shipping attempt fails still delivers its open join codes on retry.
+#[test]
+fn a_plain_teams_open_join_code_survives_a_failed_first_ship() {
+    let mut r = Rig::new();
+    r.now = now_ms();
+    let now = r.now;
+    r.laptop
+        .with(|m| m.team_create("acme", "Acme", now))
+        .unwrap();
+    r.enroll(false);
+    let now = r.now;
+    let into = json!({ "into": "team", "team_id": "acme", "role": "member" });
+    let made = r
+        .laptop
+        .with(|m| m.create_invite("invitation", Some(into), true, None, now))
+        .unwrap();
+    let code_id = made["id"].as_str().unwrap().to_string();
+    let home = key(&r.home);
+    let home_peers = r.home.clone();
+    r.host_on(&r.home.clone());
+    // First try: MoveHost is appended and the code is closed on the laptop, then the parts fail to ship.
+    move_hosts(&r.laptop, &mut |_, method, args| {
+        if method == TEAM && args.get("data").is_some() {
+            return Err(Refusal::new("offline", "lost"));
+        }
+        answer(&home_peers, method, &args).unwrap()
+    });
+    assert!(
+        !open_team_code_ids(&r.laptop).contains(&code_id),
+        "closed on the laptop"
+    );
+    r.move_to_home();
+    r.until("home runs acme", |r| {
+        ws_owner(&r.home, "acme") == Some(home)
+    });
+    assert!(
+        open_team_code_ids(&r.home).contains(&code_id),
+        "the join code handed out before the move must still open on home after retry"
+    );
+}
+
+/// A join code staged by a move that was taken back and then revoked on the old host never opens on a later move.
+#[test]
+fn a_revoked_code_staged_by_a_taken_back_move_never_reopens_on_a_later_move() {
+    let mut r = Rig::new();
+    r.now = now_ms();
+    let tid = r.shared_workspace();
+    r.workspace_chat(&tid);
+    let now = r.now;
+    let into = json!({ "into": "team", "team_id": tid, "role": "member" });
+    let made = r
+        .laptop
+        .with(|m| m.create_invite("invitation", Some(into), true, None, now))
+        .unwrap();
+    let code_id = made["id"].as_str().unwrap().to_string();
+    let home = key(&r.home);
+    let home_peers = r.home.clone();
+    r.host_on(&r.home.clone());
+    // Home takes the chat (staging the code), then its done answer is lost and the laptop takes the move back.
+    move_hosts(
+        &r.laptop,
+        &mut |_, method, args| match answer(&home_peers, method, &args).unwrap() {
+            Ok(v) if v["done"] == true && args["chat"] == TEAM_CHAT => {
+                Err(Refusal::new("offline", "lost"))
+            }
+            a => a,
+        },
+    );
+    r.laptop.with(|m| m.host_move_back(TEAM_CHAT)).unwrap();
+    assert_eq!(state_of(&r.laptop, TEAM_CHAT), Some(HostState::Active));
+    // Home forgets its taken-back copy so a later move succeeds, and the person revokes the code on the laptop.
+    r.home.with(|m| m.forget_chat(TEAM_CHAT)).unwrap();
+    let now = r.now;
+    assert!(r
+        .laptop
+        .with(|m| Ok(m.revoke_invite(&code_id, now)))
+        .unwrap());
+    assert!(!open_team_code_ids(&r.laptop).contains(&code_id));
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    r.until("home owns the shared workspace", |r| {
+        ws_owner(&r.home, &tid) == Some(home)
+    });
+    assert!(
+        !open_team_code_ids(&r.home).contains(&code_id),
+        "a code revoked after a taken-back move must not open on home"
+    );
+}
+
+/// A single-use join code redeemed on the old host after `TAKE` staged it but before `host_move_done` never reopens on
+/// the new host.
+#[test]
+fn a_code_redeemed_on_the_old_host_during_ship_never_reopens_on_the_new_host() {
+    let mut r = Rig::new();
+    r.now = now_ms();
+    let tid = r.shared_workspace();
+    r.workspace_chat(&tid);
+    let now = r.now;
+    let into = json!({ "into": "team", "team_id": tid, "role": "member" });
+    let made = r
+        .laptop
+        .with(|m| m.create_invite("invitation", Some(into), true, None, now))
+        .unwrap();
+    let code = made["code"].as_str().unwrap().to_string();
+    let code_id = made["id"].as_str().unwrap().to_string();
+    let home = key(&r.home);
+    r.host_on(&r.home.clone());
+    let (home_peers, laptop_peers) = (r.home.clone(), r.laptop.clone());
+    let mut dan = machine(&r.net, "Dan");
+    let mut redeemed = None;
+    move_hosts(&r.laptop, &mut |_, method, args| {
+        let a = answer(&home_peers, method, &args).unwrap();
+        if method == TAKE
+            && args["chat"] == TEAM_CHAT
+            && redeemed.is_none()
+            && a.as_ref().is_ok_and(|v| v["done"] == true)
+        {
+            let reply = dan
+                .redeem_blocking(&code, true, now, || {
+                    laptop_peers.with_quiet(|m| m.pump(now)).unwrap()
+                })
+                .unwrap();
+            redeemed = Some(reply);
+        }
+        a
+    });
+    assert_eq!(redeemed.unwrap()["reply"], "accepted");
+    assert!(!open_team_code_ids(&r.laptop).contains(&code_id));
+    r.until("home owns the shared workspace", |r| {
+        ws_owner(&r.home, &tid) == Some(home)
+    });
+    assert!(
+        !open_team_code_ids(&r.home).contains(&code_id),
+        "a code already redeemed on the laptop must not reopen on home"
+    );
+}
+
+/// A plain team chat moving to an older build (advertises `team: true` without `workspace: true`) ships no join code
+/// secrets in `Bundle.codes`.
+#[test]
+fn a_plain_team_chat_move_to_an_older_build_sends_no_join_code_secrets() {
+    let mut r = Rig::new();
+    r.now = now_ms();
+    r.team();
+    let now = r.now;
+    let into = json!({ "into": "team", "team_id": "acme", "role": "member" });
+    let code = r
+        .laptop
+        .with(|m| m.create_invite("invitation", Some(into), true, None, now))
+        .unwrap()["code"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let home_peers = r.home.clone();
+    r.host_on(&r.home.clone());
+    let mut take_payload = String::new();
+    move_hosts(&r.laptop, &mut |_, method, args| {
+        if method == PREPARE && args["chat"] == TEAM_CHAT {
+            return Ok(json!({ "ok": true, "team": true }));
+        }
+        if method == TAKE && args["chat"] == TEAM_CHAT {
+            if let Some(d) = args["data"].as_str() {
+                take_payload.push_str(d);
+            }
+        }
+        answer(&home_peers, method, &args).unwrap()
+    });
+    assert!(
+        !take_payload.is_empty(),
+        "plain team chat still moved to older build"
+    );
+    assert!(
+        !take_payload.contains(&code),
+        "code secret must not be sent to a build that does not advertise workspace: true"
+    );
+}
