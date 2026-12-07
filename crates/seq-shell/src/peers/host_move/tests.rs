@@ -171,6 +171,37 @@ impl Rig {
     }
 }
 
+/// Parts buffered for a move are bounded by chat, not by key: a file of a chat already moving is part of that chat,
+/// a fifth chat is refused, and finishing a chat frees its place.
+#[test]
+fn taking_parts_of_too_many_chats_is_refused() {
+    let mut taking = Taking::default();
+    let part = |part| json!({ "part": part, "parts": 2, "data": "x" });
+    for c in 0..4 {
+        assert_eq!(taking.put(&format!("c{c}"), &part(0)).unwrap(), None);
+    }
+    assert_eq!(
+        taking.put("c0/a-file-hash", &part(0)).unwrap(),
+        None,
+        "a file of a chat already moving is not another chat"
+    );
+    assert!(
+        taking.put("c4", &part(0)).is_err(),
+        "a fifth chat moving here is refused"
+    );
+    assert_eq!(
+        taking
+            .put("c3", &json!({ "part": 1, "parts": 2, "data": "y" }))
+            .unwrap(),
+        Some("xy".to_string())
+    );
+    assert_eq!(
+        taking.put("c4", &part(0)).unwrap(),
+        None,
+        "a finished chat frees its place"
+    );
+}
+
 #[test]
 fn a_chat_moves_to_the_host_and_the_friend_in_it_follows() {
     let mut r = Rig::new();
