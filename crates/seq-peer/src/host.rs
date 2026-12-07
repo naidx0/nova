@@ -671,12 +671,7 @@ impl From<ConsentError> for OpenError {
 /// The member id a joiner gets: the one it asked for, else one from its name.
 /// "me" is the store's word for a computer's own person: a joiner never gets it.
 fn join_id(person_id: Option<String>, name: &str, key: &KeyId) -> String {
-    let id = person_id.unwrap_or_else(|| default_id(name, key));
-    if id == "me" {
-        "me-2".into()
-    } else {
-        id
-    }
+    crate::peer_person_id(&person_id.unwrap_or_else(|| default_id(name, key)))
 }
 
 fn default_id(name: &str, key: &KeyId) -> String {
@@ -5271,7 +5266,14 @@ mod reserved_id_tests {
     #[test]
     fn a_joiner_is_never_me() {
         let key = crate::id::Identity::from_seed(&[7; 32]).key();
-        assert_ne!(super::join_id(Some("me".into()), "Ada", &key), "me");
+        for asked in ["me", "Me", " me ", "ME"] {
+            assert!(
+                !super::join_id(Some(asked.into()), "Ada", &key)
+                    .trim()
+                    .eq_ignore_ascii_case("me"),
+                "{asked:?}"
+            );
+        }
         assert_ne!(super::join_id(None, "Me", &key), "me");
         assert_eq!(super::join_id(Some("ada".into()), "Ada", &key), "ada");
     }

@@ -2609,6 +2609,50 @@ mod peer_run_tests {
         assert_eq!(take_kept_line(&s, t, "bo"), None, "once");
     }
 
+    /// A peer's person id is never stored as "me" (the store's word for this computer's own person), whatever case or
+    /// spaces it came with: a received line from "Me " is kept as "me-2", its member is "me-2", the friend's turn on it
+    /// takes it, and the memory pass never files it as the owner's words.
+    #[test]
+    fn a_peer_line_from_me_is_kept_as_me_2_and_never_the_owners() {
+        use crate::peers::commands::{keep_shared_line, take_kept_line};
+        let s = Store::memory_db().unwrap();
+        let t = s
+            .create_thread_as("Signup", "claude", None, "chat", None)
+            .unwrap();
+        let chat = s.ensure_thread_chat(t).unwrap();
+        keep_shared_line(&s, &chat, 1, " Me ", "Me", "I prefer tabs everywhere").unwrap();
+        assert_eq!(
+            s.last_prompt_author(t)
+                .unwrap()
+                .and_then(|(a, _)| a)
+                .as_deref(),
+            Some("me-2")
+        );
+        let members: Vec<String> = s
+            .chat_members(&chat)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+        assert!(
+            members.contains(&"me-2".to_string())
+                && !members.iter().any(|m| m.trim().eq_ignore_ascii_case("me")),
+            "{members:?}"
+        );
+        assert!(
+            take_kept_line(&s, t, &seq_peer::peer_person_id(" Me ")).is_some(),
+            "the friend's turn takes its line"
+        );
+        let ask = s
+            .mem_facts_ask(t)
+            .unwrap()
+            .expect("the memory pass reads the line");
+        assert!(
+            ask.lines.iter().all(|l| l.who != "me"),
+            "filed as the owner's"
+        );
+    }
+
     async fn until(what: &str, mut done: impl FnMut() -> bool) {
         let t = Instant::now();
         while !done() {

@@ -107,9 +107,10 @@ pub fn person_id_for(name: &str) -> String {
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
     let s: String = s.trim_matches('-').chars().take(40).collect();
-    // "me" is the store's word for this computer's own person: no person id is ever it.
-    if s.is_empty() || s == "me" {
-        "me-2".into()
+    // The owner's own id: unchanged for existing chats. A peer's id is reserved where it is stored
+    // (`seq_peer::peer_person_id`).
+    if s.is_empty() {
+        "me".into()
     } else {
         s
     }
@@ -4506,12 +4507,17 @@ mod transport_status_tests {
 
 #[cfg(test)]
 mod reserved_id_tests {
-    /// No person here is ever "me": the store reads that author as the computer's own person.
+    /// The owner's own person id is computed from their name when none is stored yet: it stays what it always was
+    /// ("me" for a name that makes none), so existing chats keep it. Only a peer's id is reserved
+    /// (`seq_peer::peer_person_id`).
     #[test]
-    fn no_person_id_is_me() {
-        for name in ["Me", "me", "", "!!!", " ME "] {
-            assert_ne!(super::person_id_for(name), "me", "{name:?}");
-        }
+    fn the_owners_own_id_never_changes_and_a_peers_is_never_me() {
+        assert_eq!(super::person_id_for(""), "me");
+        assert_eq!(super::person_id_for("Me"), "me");
         assert_eq!(super::person_id_for("Ada"), "ada");
+        for id in ["me", "Me", " me ", "ME"] {
+            assert_eq!(seq_peer::peer_person_id(id), "me-2", "{id:?}");
+        }
+        assert_eq!(seq_peer::peer_person_id("ada"), "ada");
     }
 }

@@ -1404,6 +1404,7 @@ fn init(conn: &Connection) -> Result<()> {
     // After the migration: its triggers name thread columns older stores gain there.
     conn.execute_batch(crate::memlayers::oplog::THREADS_SCHEMA)?;
     imported_lines_named(conn)?;
+    guest_me_on_open(conn)?;
     crate::memlayers::oplog::bindings_on_open(conn)?;
     // A copy's owner keeps its machine key (`ThreadOwner::key`) and whether it is only a guess from a message's writer:
     // columns older stores gain on open, and an older store's owners are read off the log once.
@@ -2180,6 +2181,44 @@ ALTER TABLE memory_v12 RENAME TO memory;"
     };
     run()?;
     tx.commit()
+}
+
+/// A guest a shared thread kept as "me" (any case or spaces) before peers' ids were reserved (`seq_peer::peer_person_id`)
+/// is "me-2" from now on: its member in the thread's chat, its lines there and its kept-line mark. Found by that mark
+/// (`share:line:<thread>:<id>`, which only a guest's kept line sets), so the owner's own "me" elsewhere stays; once
+/// renamed nothing is found again, so it runs on every open at the cost of one indexed read.
+pub(crate) fn guest_me_on_open(conn: &Connection) -> Result<()> {
+    let marks: Vec<(String, String)> = conn
+        .prepare("SELECT key, value FROM app_kv WHERE key LIKE 'share:line:%'")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_>>()?;
+    for (key, value) in marks {
+        let Some((thread, from)) = key
+            .strip_prefix("share:line:")
+            .and_then(|r| r.split_once(':'))
+        else {
+            continue;
+        };
+        if !from.trim().eq_ignore_ascii_case("me") {
+            continue;
+        }
+        let tx = Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute(
+            "UPDATE OR IGNORE chat_members SET id='me-2' WHERE chat_id=?1 AND id=?2 AND kind='person'",
+            params![format!("n{thread}"), from],
+        )?;
+        tx.execute(
+            "UPDATE messages SET author='me-2' WHERE thread_id=?1 AND author=?2",
+            params![thread, from],
+        )?;
+        tx.execute("DELETE FROM app_kv WHERE key=?1", [&key])?;
+        tx.execute(
+            "INSERT OR REPLACE INTO app_kv(key, value) VALUES(?1, ?2)",
+            params![format!("share:line:{thread}:me-2"), value],
+        )?;
+        tx.commit()?;
+    }
+    Ok(())
 }
 
 /// The shape a `bots` row held while the engine existed; the migration reads only these fields.
@@ -8065,6 +8104,63 @@ mod tests {
             .unwrap();
         s.mark_own_prompt(t, own).unwrap();
         assert_eq!(s.turn_retry(t).unwrap().prompt, "run the tests");
+    }
+
+    /// A guest a shared thread kept as "me" before the id was reserved is renamed "me-2" once, member and lines, and
+    /// the owner's own rows elsewhere keep "me".
+    #[test]
+    fn a_guest_kept_as_me_before_the_reserve_is_renamed_once() {
+        use crate::group::ChatMember;
+        let s = Store::memory_db().unwrap();
+        let shared = s.create_thread("shared", "claude", None).unwrap();
+        let room = s.create_thread("room", "claude", None).unwrap();
+        let chat = s.ensure_thread_chat(shared).unwrap();
+        let room_chat = s.ensure_thread_chat(room).unwrap();
+        s.add_chat_member(&chat, &ChatMember::person("me", "Me"))
+            .unwrap();
+        s.add_chat_member(&room_chat, &ChatMember::person("me", "Ana"))
+            .unwrap();
+        let line = s
+            .add_message_by(shared, "user", "text", "push to prod", Some("me"))
+            .unwrap();
+        s.add_message_by(room, "user", "text", "my own note", Some("me"))
+            .unwrap();
+        s.set_kv(&format!("share:line:{shared}:me"), &line.to_string())
+            .unwrap();
+        for _ in 0..2 {
+            guest_me_on_open(&s.conn).unwrap();
+        }
+        assert_eq!(
+            s.last_prompt_author(shared)
+                .unwrap()
+                .and_then(|(a, _)| a)
+                .as_deref(),
+            Some("me-2")
+        );
+        let ids: Vec<String> = s
+            .chat_members(&chat)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+        assert_eq!(ids, ["me-2"]);
+        assert_eq!(
+            s.kv(&format!("share:line:{shared}:me-2")).unwrap(),
+            Some(line.to_string())
+        );
+        assert_eq!(s.kv(&format!("share:line:{shared}:me")).unwrap(), None);
+        assert_eq!(
+            s.last_prompt_author(room).unwrap().and_then(|(a, _)| a),
+            None,
+            "the owner's own \"me\" stays"
+        );
+        let ids: Vec<String> = s
+            .chat_members(&room_chat)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+        assert_eq!(ids, ["me"]);
     }
 
     /// A side thread a placed run started, at any depth, runs as a placed one too; a thread beside them does not.
