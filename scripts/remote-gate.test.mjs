@@ -26,7 +26,8 @@ test("a gate with native changes splits: the native tests stay on the Mac, every
   assert.equal(remotePlan(["crates/core/src/a.rs", "native/scenes/src/x.rs"]), "split");
   assert.equal(remotePlan(["native\\kit\\src\\y.rs"]), "split");
   assert.equal(remotePlan(["crates/core/src/a.rs", "scripts/verify.mjs", "docs/x.md"]), "whole");
-  const here = wantCheck("native"), there = wantCheck("no-native");
+  // The runner is Linux (WSL): clippy runs there; the Mac leaves it to CI, so pin the platform of each side.
+  const here = wantCheck("native", { platform: "darwin" }), there = wantCheck("no-native", { platform: "linux" });
   for (const c of ["fmt", "clippy", "guards", "rust tests", "script tests", "native tests"]) assert.notEqual(here(c), there(c), `${c} runs on exactly one machine`);
   assert.ok(here("native tests") && !there("native tests"));
   assert.match(remoteScript({ cfg, repo: "/r/.git", head: "a1", base: "b2", checks: "no-native" }), /gate="node scripts\/verify\.mjs touched --base b2 --checks no-native"/);
