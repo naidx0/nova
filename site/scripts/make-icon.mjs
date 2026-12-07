@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Draws the Nova app icon, the one picture the apps, the site and the brand book share: four rounded seats with an
 // open four-point star between them, washed with the book's own sky (backgrounds/blend.js, its stops pulled in so
-// the whole run from sky to peach fits the mark), on a plain paper tile in light and a night tile in dark.
+// the whole run from sky to peach fits the mark), floating full-bleed with no outer border tile.
 //
 //   SEQ_CHROME=/path/to/chrome node scripts/make-icon.mjs
 //
@@ -30,10 +30,10 @@ const WASH = {
   night: { span: 1.05, t0: 0.3, streak: 0.1, fine: 0.03,
     stops: [[0, '#3f93e0'], [0.16, '#2a73b3'], [0.34, '#1d5c94'], [0.48, '#14304a'], [0.56, '#2a1f1c'], [0.68, '#6b4231'], [0.84, '#b98062'], [1, '#e0a283']] },
 };
-/** The tile's ground, and the faint edge that keeps a seat where its wash meets the ground's own tone. */
+/** The faint edge that keeps a seat crisp against both light and dark surfaces. */
 const LOOK = {
-  day: { ground: '#ffffff', edge: 'rgba(20,20,20,0.08)', rim: 'rgba(20,20,20,0.06)' },
-  night: { ground: '#121212', edge: 'rgba(255,255,255,0.12)', rim: 'rgba(255,255,255,0.07)' },
+  day: { edge: 'rgba(20,20,20,0.08)' },
+  night: { edge: 'rgba(255,255,255,0.12)' },
 };
 
 /** One seat (the top left) in a 256 box: outer corner 30, the big inner corner 62, `gap` between seats. */
@@ -48,25 +48,23 @@ function seats(gap) {
 }
 
 /**
- * The icon in a `size` box. The tile is `plate` wide at `inset` (the macOS grid: 824 of 1024 at 100), the seats
- * `k` of it. Small sizes take a bigger mark and wider gaps, so the star still opens at 16 px.
+ * The icon in a `size` box. The four seats fill the whole `plate` at `inset` (the macOS grid: 824 of 1024 at 100,
+ * full-bleed elsewhere) with a transparent exterior and open center star. Small sizes widen the gap so the star
+ * stays crisp at 16 px.
  */
-function icon(mode, jpg, { size = 512, inset = 0, plate = size, k = 0.555, gap = 12 } = {}) {
-  const { ground, edge, rim } = LOOK[mode];
-  const rx = plate * 0.2246;
+function icon(mode, jpg, { size = 512, inset = 0, plate = size, k = 1, gap = 12 } = {}) {
+  const { edge } = LOOK[mode];
   const s = (plate * k) / 192;
   const off = inset + (plate - 256 * s) / 2;
   const id = `n${mode[0]}`;
   const body = `<defs><clipPath id="${id}">${seats(gap)}</clipPath></defs>`
-    + `<rect x="${inset}" y="${inset}" width="${plate}" height="${plate}" rx="${rx}" fill="${ground}"/>`
-    + `<rect x="${inset + 0.5}" y="${inset + 0.5}" width="${plate - 1}" height="${plate - 1}" rx="${rx - 0.5}" fill="none" stroke="${rim}"/>`
     + `<g transform="translate(${off} ${off}) scale(${s})">`
     + `<image href="data:image/jpeg;base64,${jpg}" x="32" y="32" width="192" height="192" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id})"/>`
     + `<g fill="none" stroke="${edge}" stroke-width="${1.5 / Math.max(s, 1)}">${seats(gap)}</g></g>`;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" role="img" aria-label="Nova"><title>Nova</title>${body}</svg>\n`;
 }
 
-const SMALL = (size) => ({ size, k: 0.7, gap: 22 }); // full-bleed, the optical cut for 16 and 32 (at 1x and 2x)
+const SMALL = (size) => ({ size, k: 1, gap: 18 }); // full-bleed optical cut for 16 and 32 (at 1x and 2x)
 const MACOS = (size) => ({ size, inset: (size * 100) / 1024, plate: (size * 824) / 1024 });
 
 const browser = await chromium.launch({ executablePath: CHROME, headless: true });

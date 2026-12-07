@@ -44,25 +44,29 @@ class Bundle(unittest.TestCase):
                     frames[kind] = icns[i + 8 : i + n]
                     im = Image.open(io.BytesIO(frames[kind]))
                     sizes[kind] = im.size[0]
-                    top = im.convert("RGBA").getpixel((im.size[0] // 2, 1))[3]
+                    rgba = im.convert("RGBA")
+                    top = rgba.getpixel((im.size[0] // 4, 1))[3]
                     if im.size[0] >= 128:
-                        self.assertEqual(top, 0, f"{kind}: 128+ sit on the macOS grid with a clear margin above the plate")
+                        self.assertEqual(top, 0, f"{kind}: 128+ sit on the macOS grid with a clear margin above the seats")
                     else:
-                        self.assertGreater(top, 0, f"{kind}: 16/32/64 are full-bleed optical tiles")
+                        self.assertGreater(top, 0, f"{kind}: 16/32/64 are full-bleed optical seats")
                 i += n
             want = {"ic11": 32, "ic12": 64, "ic07": 128, "ic08": 256, "ic13": 256, "ic09": 512, "ic14": 512, "ic10": 1024}
             self.assertEqual(sizes, want, "16 to 512 at 1x and 2x")
-            # The seats icon (site/scripts/make-icon.mjs), not the n it replaced: a plain paper tile, the four seats
-            # washed with the sky, sky at the top left and peach at the bottom right, and the star between them open
-            # to the paper. The n's tile was a sky gradient with an ink stem at (374, 583).
-            big = Image.open(io.BytesIO(frames["ic10"])).convert("RGB")
+            # The full-bleed floating seats icon (site/scripts/make-icon.mjs): four rounded seats filling the 824/1024
+            # macOS plate with no outer white tile, sky at top left, peach at bottom right, and an open transparent star
+            # in the middle.
+            big_rgba = Image.open(io.BytesIO(frames["ic10"])).convert("RGBA")
+            big = big_rgba.convert("RGB")
             mean = lambda pts: [sum(c) / len(c) for c in zip(*[big.getpixel(p) for p in pts])]
-            self.assertGreater(min(mean([(x, 160) for x in range(400, 624)])), 245, "the tile is plain paper above the seats")
-            r, g, b = mean([(x, y) for x in range(310, 350) for y in range(310, 350)])
+            self.assertEqual(big_rgba.getpixel((512, 50))[3], 0, "the macOS outer margin is transparent")
+            self.assertEqual(big_rgba.getpixel((512, 512))[3], 0, "the star between the seats is open and transparent")
+            r, g, b = mean([(x, y) for x in range(240, 320) for y in range(240, 320)])
             self.assertGreater(b, r + 60, f"the top-left seat is sky: mean rgb {r:.0f},{g:.0f},{b:.0f}")
-            r, g, b = mean([(x, y) for x in range(680, 720) for y in range(680, 720)])
+            self.assertEqual(big_rgba.getpixel((280, 280))[3], 255, "the top-left seat is opaque")
+            r, g, b = mean([(x, y) for x in range(700, 780) for y in range(700, 780)])
             self.assertGreater(r, b + 40, f"the bottom-right seat is peach: mean rgb {r:.0f},{g:.0f},{b:.0f}")
-            self.assertGreater(min(big.getpixel((512, 512))), 245, "the star between the seats is open to the paper")
+            self.assertEqual(big_rgba.getpixel((740, 740))[3], 255, "the bottom-right seat is opaque")
 
 
     def test_the_bundle_carries_seqd_beside_the_app(self):
