@@ -247,8 +247,10 @@ own. Locked by `native/app/tests/nested_pump.rs` (`window_display_change`).
 ### An Infer list lays its rows out once a frame
 
 **What changes.** `src/elements/list.rs`: in `ListSizingBehavior::Infer`, `request_layout` skips its `layout_items` pass
-when the rows measured last frame already fill the height the list had then (`infer_width` keeps the widest row of the
-last pass it ran). The list is that tall either way, and `prepaint` lays the visible rows out as before.
+when the rows measured last frame overflow the height the list had then, so the layout had clamped it (`infer_width`
+keeps the widest row of the last pass it ran). The list stays clamped either way, and `prepaint` lays the visible rows
+out as before. A list exactly as tall as its rows is not clamped and still measures (`>=` there broke a short thread's
+click in `chat::web_search_step_tests`).
 
 **Why.** Plan A1: the chat's list is Infer (a short thread reads from the top, a long one fills the body), so every
 frame built each visible row twice, once to size the list and once to paint it, and a streaming reply paid that per

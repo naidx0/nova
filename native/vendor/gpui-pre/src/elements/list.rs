@@ -1495,10 +1495,11 @@ impl Element for List {
                         window.rem_size(),
                     );
 
-                    // The rows measured last frame already fill the height the list had: it stays that tall
-                    // whatever this frame's rows measure, so prepaint lays the visible rows out once instead of twice.
+                    // The rows measured last frame overflow the height the list had, so the layout clamped it: it
+                    // stays clamped whatever this frame's rows measure, and prepaint lays the visible rows out once,
+                    // not twice. A list as tall as its rows (a short thread) still measures here and follows them.
                     let fills = state.last_layout_bounds.is_some()
-                        && state.items.summary().height >= available_height;
+                        && state.items.summary().height > available_height;
                     if !fills {
                         let layout_response = state.layout_items(
                             None,
