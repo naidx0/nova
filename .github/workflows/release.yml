@@ -39,6 +39,16 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: native -> target
+      # Shipped binaries carry the build paths of panics and locations: the runner's checkout, its cargo registry and its
+      # toolchain. Remap them to nova, cargo and rust (smaller binaries, no build-machine user name). Set here and not in
+      # .cargo/config.toml so test builds and their caches stay as they were. RUSTFLAGS replaces the config's
+      # target rustflags, so the Windows linker flavor is repeated.
+      - name: strip build paths
+        shell: bash
+        run: |
+          flags="--remap-path-prefix=$GITHUB_WORKSPACE=nova --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo --remap-path-prefix=$(rustc --print sysroot)=rust"
+          if [ "$RUNNER_OS" = Windows ]; then flags="-Clinker-flavor=lld-link $flags"; fi
+          echo "RUSTFLAGS=$flags" >> "$GITHUB_ENV"
       - name: seqd and the native app
         shell: bash
         run: |
@@ -93,6 +103,7 @@ jobs:
         shell: bash
         run: |
           docker run --rm -v "$PWD:/src" -w /src -e CARGO_TARGET_DIR=/src/target \
+            -e RUSTFLAGS="--remap-path-prefix=/src=nova --remap-path-prefix=/usr/local/cargo=cargo --remap-path-prefix=/usr/local/rustup=rust" \
             -e CFLAGS_aarch64_unknown_linux_musl=-mno-outline-atomics "rust:${RUSTUP_TOOLCHAIN}-alpine" sh -euc '
               apk add -q musl-dev build-base perl pkgconf linux-headers cmake
               cargo build --locked --release --target ${{ matrix.triple }} -p seq-shell --features peers,static-node --bin seq-node'
@@ -103,6 +114,12 @@ jobs:
         with:
           toolchain: "1.100.1"
           targets: ${{ matrix.triple }}
+      - name: strip build paths (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          flags="--remap-path-prefix=$GITHUB_WORKSPACE=nova --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo --remap-path-prefix=$(rustc --print sysroot)=rust"
+          echo "RUSTFLAGS=$flags" >> "$GITHUB_ENV"
       - name: Build (macOS)
         if: runner.os == 'macOS'
         run: cargo build --locked --release --target ${{ matrix.triple }} -p seq-shell --features peers --bin seq-node

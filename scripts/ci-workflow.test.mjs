@@ -147,6 +147,46 @@ test("the public repository's CI is one workflow, ci.yml, beside windows-tests.y
   }
 });
 
+/**
+ * The release builds in `doc` (a step that runs `cargo build --locked --release`) that would ship build paths: neither the
+ * step itself nor an earlier step of its job sets RUSTFLAGS with a --remap-path-prefix to each of nova, cargo and rust.
+ */
+function unmappedReleaseBuilds(doc) {
+  const remaps = (run) => /RUSTFLAGS/.test(run) && ["nova", "cargo", "rust"].every((to) => new RegExp(`--remap-path-prefix=[^\\n]*?=${to}\\b`).test(run));
+  const found = [];
+  for (const [job, j] of Object.entries(doc.jobs)) {
+    j.steps.forEach((st, i) => {
+      if (!/cargo build --locked --release/.test(st.run ?? "")) return;
+      if (!j.steps.slice(0, i + 1).some((e) => remaps(e.run ?? ""))) found.push(`${job}: ${st.name ?? i + 1}`);
+    });
+  }
+  return found;
+}
+
+test("release: every release build remaps its build paths, so no binary carries the build machine's user name", () => {
+  const rel = loadPublic("release.yml");
+  const builds = Object.values(rel.jobs).flatMap((j) => j.steps).filter((st) => /cargo build --locked --release/.test(st.run ?? ""));
+  assert.ok(builds.length >= 3, `found the release builds: ${builds.length}`);
+  assert.deepEqual(unmappedReleaseBuilds(rel), [], "each release build sets RUSTFLAGS with --remap-path-prefix");
+  // RUSTFLAGS replaces .cargo/config.toml's target rustflags, so the Windows job repeats them.
+  const cfg = fs.readFileSync(path.join(ROOT, ".cargo", "config.toml"), "utf8");
+  const win = /\[target\.x86_64-pc-windows-msvc\][^[]*?rustflags = \["([^"]+)"\]/.exec(cfg)?.[1];
+  assert.ok(win, "the config's Windows rustflags");
+  assert.ok(rel.jobs.build.steps.some((st) => /RUSTFLAGS/.test(st.run ?? "") && (st.run ?? "").includes(win)), `the build job keeps ${win}`);
+  // Negative controls: the same check goes red on a workflow without the flag, and on one whose build comes first.
+  const copy = () => JSON.parse(JSON.stringify(rel));
+  const bare = copy();
+  for (const j of Object.values(bare.jobs)) for (const st of j.steps) if (st.run) st.run = st.run.replaceAll("--remap-path-prefix", "--cfg");
+  assert.ok(unmappedReleaseBuilds(bare).length >= 3, "no remap flag: every build is reported");
+  const late = copy();
+  late.jobs.build.steps.sort((a, b) => /cargo build/.test(a.run ?? "") - /cargo build/.test(b.run ?? ""));
+  late.jobs.build.steps.reverse();
+  assert.ok(unmappedReleaseBuilds(late).some((x) => x.startsWith("build:")), "a remap set after the build does not count");
+  const noRustflags = copy();
+  for (const j of Object.values(noRustflags.jobs)) for (const st of j.steps) if (st.run) st.run = st.run.replaceAll("RUSTFLAGS", "FLAGS");
+  assert.ok(unmappedReleaseBuilds(noRustflags).length >= 3, "a flag that is not RUSTFLAGS does not count");
+});
+
 /** Whether a `permissions` value lets a token write. None given is the repository's default, which may. */
 const mayWrite = (perms) => perms === undefined || perms === "write-all" || (typeof perms === "object" && Object.values(perms).some((v) => v === "write"));
 
