@@ -91,6 +91,11 @@ pub fn scoped_results(items: &[Item], query: &str) -> Vec<Result> {
     out
 }
 
+/// Matches of `query` in the thread view `v` shows.
+pub fn thread_results(v: &ThreadView, query: &str, _cx: &App) -> Vec<Result> {
+    scoped_results(&v.model.items, query)
+}
+
 /// `text` with each case-insensitive match of the query's words in 600 weight.
 pub fn emphasised(text: &str, query: &str) -> StyledText {
     let lower = text.to_lowercase();
@@ -138,7 +143,7 @@ pub fn scoped(v: &ThreadView, view: Entity<ThreadView>, window: &mut Window, cx:
         }
     }
     let query = v.search.read(cx).text().to_string();
-    let results = scoped_results(&v.model.items, &query);
+    let results = thread_results(v, &query, cx);
     let hl = v.search_hl.min(results.len().saturating_sub(1));
     let close = view.clone();
     let mut list = div().flex().flex_col().p(u(6.)).pt(u(sp_3));
@@ -146,7 +151,7 @@ pub fn scoped(v: &ThreadView, view: Entity<ThreadView>, window: &mut Window, cx:
         let id = gpui::ElementId::Name(format!("scoped-{i}").into());
         let hs = hover_state(id.clone(), window, cx);
         let h = if i == hl { 1.0 } else { hover_mix(&hs, window, cx) };
-        let (pick, item) = (view.clone(), r.item);
+        let (pick, hit) = (view.clone(), r.clone());
         list = list.child(
             div()
                 .id(id)
@@ -161,10 +166,7 @@ pub fn scoped(v: &ThreadView, view: Entity<ThreadView>, window: &mut Window, cx:
                 .on_hover(fade_listener(hs))
                 .on_click(move |_, _, cx| pick.update(cx, |v, cx| {
                     v.search_open = false;
-                    if let Some(ix) = item {
-                        v.list.scroll_to_reveal_item(ix);
-                    }
-                    cx.notify();
+                    v.reveal(&hit, cx);
                 }))
                 .child(div().w(u(20.)).flex().justify_center().child(face(&r.face, 16., mix(t.raised, t.hover, h), &t)))
                 .child(
@@ -233,7 +235,7 @@ pub fn scoped(v: &ThreadView, view: Entity<ThreadView>, window: &mut Window, cx:
         );
     let (up, down, enter) = (view.clone(), view.clone(), view.clone());
     let count = results.len();
-    let targets: Vec<Option<usize>> = results.iter().map(|r| r.item).collect();
+    let targets = results.clone();
     div()
         .absolute()
         .left(-u(nova_kit::units::sidebar_w() + 1.))
@@ -253,10 +255,10 @@ pub fn scoped(v: &ThreadView, view: Entity<ThreadView>, window: &mut Window, cx:
             cx.notify();
         }))
         .capture_action(move |_: &text_area::Submit, _, cx| enter.update(cx, |v, cx| {
-            if let Some(Some(ix)) = targets.get(v.search_hl) {
-                v.list.scroll_to_reveal_item(*ix);
-            }
             v.search_open = false;
+            if let Some(r) = targets.get(v.search_hl) {
+                v.reveal(r, cx);
+            }
             cx.stop_propagation();
             cx.notify();
         }))

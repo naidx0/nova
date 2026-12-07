@@ -1256,6 +1256,14 @@ impl ThreadView {
         cx.notify();
     }
 
+    /// A search result in view: the list scrolls to its item.
+    pub fn reveal(&mut self, r: &super::search::Result, cx: &mut Context<Self>) {
+        if let Some(ix) = r.item {
+            self.list.scroll_to_reveal_item(ix);
+        }
+        cx.notify();
+    }
+
     /// Replaces the items (scene staging) and resets the list.
     pub fn set_items(&mut self, items: Vec<Item>) {
         self.swap_items(items);

@@ -230,3 +230,248 @@ fn a_view_let_go_trims_to_the_newest_page(cx: &mut TestAppContext) {
     }
     assert!(view.read_with(cx, |v, _| drawn_rows(&v.model.items).len()) <= FIRST_PAGE, "the view let go keeps one page");
 }
+
+// ---- Review of PR 304 (adapted from the reviewer's throwaway tests) ----
+
+fn full_read(api: &nova_data::Api, view: &Entity<ThreadView>, cx: &mut VisualTestContext) -> Vec<Item> {
+    let (from, id, dm, base) = view.read_with(cx, |v, _| (v.from, v.model.real.as_ref().and_then(|r| r.thread_id).unwrap(), v.model.kind == super::data::Kind::Dm, v.base_mark()));
+    let mut full = super::real::items_range(api, id, dm, base, None, from, super::real::PAGE).unwrap().0;
+    super::items::settle_waits(&mut full);
+    full
+}
+
+fn quote_of(items: &[Item], text: &str) -> Option<Option<data::Quote>> {
+    items.iter().find_map(|i| match i {
+        Item::Message { quote, .. } | Item::Bubble { quote, .. } if format!("{i:?}").contains(text) => Some(quote.clone()),
+        _ => None,
+    })
+}
+
+fn row_ids(api: &nova_data::Api, t: i64, from: usize, to: usize) -> Vec<i64> {
+    let s = api.store.lock().unwrap();
+    (from..to).map(|i| s.add_message(t, if i % 2 == 0 { "user" } else { "agent" }, "text", &format!("row-{i:05}")).unwrap()).collect()
+}
+
+/// A turn starts on the view: its Thinking row, the person's line (when given) and a live reply, none of them stored.
+fn start_turn(view: &Entity<ThreadView>, cx: &mut VisualTestContext, sent: Option<&str>) {
+    view.update(cx, |v, cx| {
+        let thinking = Item::Thinking { mark: nova_kit::icons::Mark::Shipper, state: nova_kit::MarkState::Thinking, label: "Thinking".into(), subs: vec![] };
+        v.turn_move(super::view::TurnGo::Start { task: cx.spawn(async move |_, _| ()), thinking }, cx).unwrap();
+        if let Some(s) = sent {
+            v.push(Item::message(super::data::Who::Person { name: "You".into(), initials: "Y".into(), fill: 0 }, "11:44", vec![super::data::Span::Text(s.to_string().into())]), cx);
+        }
+        v.push(Item::message(super::data::Who::Pilot(nova_kit::icons::Mark::Shipper), "11:44", vec![super::data::Span::Text("REPLY-LIVE".into())]), cx);
+    });
+}
+
+/// 300 rows, the person's line, then a run of `steps` steps (and its answer when `answered`): the newest page holds no
+/// line the person sent.
+fn long_run(api: &nova_data::Api, steps: usize, answered: bool) -> i64 {
+    let t = api.create_thread("Long".into(), "claude".into(), None, None, None).unwrap();
+    rows(api, t, 0, 300);
+    let s = api.store.lock().unwrap();
+    s.add_message(t, "user", "text", "row-turn0 check every file").unwrap();
+    for i in 0..steps {
+        let step = serde_json::json!({ "type": "step", "kind": "read", "label": "Read", "target": format!("step-{i:03}.md"), "status": "done", "id": format!("s{i}") });
+        s.add_message(t, "agent", "step", &step.to_string()).unwrap();
+    }
+    if answered {
+        s.add_message(t, "agent", "text", "row-turn1 all read").unwrap();
+    }
+    t
+}
+
+/// A reply that quotes a row older than the page quotes it on open and after "Load earlier", as a full read does.
+#[gpui::test]
+fn a_reply_quotes_a_row_outside_the_page(cx: &mut TestAppContext) {
+    let api = init(cx, "a2-quote");
+    let t = api.create_thread("Long".into(), "claude".into(), None, None, None).unwrap();
+    let ids = row_ids(&api, t, 0, 300);
+    {
+        let s = api.store.lock().unwrap();
+        s.add_message(t, "user", "reply", &serde_json::json!({ "reply_to": ids[10] }).to_string()).unwrap();
+        s.add_message(t, "user", "text", "QUOTING-REPLY").unwrap();
+    }
+    rows(&api, t, 302, 320);
+    let (view, cx) = open(crate::real::thread_key(t), cx);
+    let opened = view.read_with(cx, |v, _| quote_of(&v.model.items, "QUOTING-REPLY")).flatten();
+    assert!(opened.is_some_and(|q| q.text.contains("row-00010")), "the quote is drawn on open");
+    view.update(cx, |v, cx| v.load_earlier(cx));
+    frames(cx);
+    let items = view.read_with(cx, |v, _| v.model.items.clone());
+    assert!(format!("{items:?}").contains("row-00010"), "control: the quoted row is drawn now");
+    let full = full_read(&api, &view, cx);
+    assert!(quote_of(&full, "QUOTING-REPLY").flatten().is_some(), "control: a full read quotes it");
+    assert_eq!(quote_of(&items, "QUOTING-REPLY"), quote_of(&full, "QUOTING-REPLY"), "the reply quotes its row after Load earlier");
+}
+
+/// A walk-away plan the person answered, in the earlier page: its Go card stays closed, as a full read draws it.
+#[gpui::test]
+fn an_answered_plan_card_in_the_earlier_page_stays_closed(cx: &mut TestAppContext) {
+    let api = init(cx, "a2-plan");
+    let t = api.create_thread("Long".into(), "claude".into(), None, None, None).unwrap();
+    rows(&api, t, 0, 100);
+    {
+        let s = api.store.lock().unwrap();
+        s.add_message(t, "agent", "text", "PLAN-REPLY here is the plan").unwrap();
+        s.add_message(t, "agent", "report", &serde_json::json!({ "type": "report", "text": "", "leave_plan": { "thread_id": t } }).to_string()).unwrap();
+        s.add_message(t, "user", "text", "go ahead").unwrap();
+    }
+    rows(&api, t, 103, 360);
+    let (view, cx) = open(crate::real::thread_key(t), cx);
+    view.update(cx, |v, cx| v.load_earlier(cx));
+    frames(cx);
+    let items = view.read_with(cx, |v, _| v.model.items.clone());
+    assert!(format!("{items:?}").contains("PLAN-REPLY"), "control: the plan's page is drawn");
+    let cards = |items: &[Item]| items.iter().filter(|i| matches!(i, Item::PilotLine { question: Some(q), .. } if super::leave::is_card(q))).count();
+    let full = full_read(&api, &view, cx);
+    assert_eq!(cards(&full), 0, "control: a full read closes the answered plan");
+    assert_eq!(cards(&items), 0, "the answered plan stays closed after Load earlier");
+}
+
+/// The reader at the very top of a page whose first rows are the tail of a turn that began above it: the row on top
+/// keeps its y within 1 px when the earlier page lands.
+#[gpui::test]
+fn the_top_row_stays_put_when_it_is_a_runs_fragment(cx: &mut TestAppContext) {
+    let api = init(cx, "a2-anchor");
+    let t = api.create_thread("Long".into(), "claude".into(), None, None, None).unwrap();
+    rows(&api, t, 0, 200);
+    {
+        let s = api.store.lock().unwrap();
+        s.add_message(t, "user", "text", "row-turn0 check every file").unwrap();
+        for i in 0..200 {
+            let step = serde_json::json!({ "type": "step", "kind": "read", "label": "Read", "target": format!("step-{i:03}.md"), "status": "done", "id": format!("s{i}") });
+            s.add_message(t, "agent", "step", &step.to_string()).unwrap();
+        }
+        s.add_message(t, "agent", "text", "ANCHOR-REPLY all read").unwrap();
+    }
+    rows(&api, t, 300, 310);
+    let (view, cx) = open(crate::real::thread_key(t), cx);
+    view.update(cx, |v, _| v.list.scroll_to(gpui::ListOffset { item_ix: 0, offset_in_item: gpui::px(0.) }));
+    frames(cx);
+    let at = |view: &Entity<ThreadView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            let g = v.model.items.iter().position(|i| format!("{i:?}").contains("ANCHOR-REPLY"))?;
+            Some(f32::from(v.list.bounds_for_item(g)?.origin.y))
+        })
+    };
+    let before = at(&view, cx).expect("drawn before");
+    view.update(cx, |v, cx| v.load_earlier(cx));
+    frames(cx);
+    let after = at(&view, cx);
+    assert!(after.is_some_and(|a| (a - before).abs() <= 1.), "the reply on screen stays put: {before} -> {after:?}");
+}
+
+/// A load while a turn runs, then the turn's end as turn.rs appends it: the reply is drawn once.
+#[gpui::test]
+fn a_load_during_a_turn_does_not_draw_the_turn_twice(cx: &mut TestAppContext) {
+    let api = init(cx, "a2-turn");
+    let t = api.create_thread("Long".into(), "claude".into(), None, None, None).unwrap();
+    rows(&api, t, 0, 1001);
+    let (view, cx) = open(crate::real::thread_key(t), cx);
+    start_turn(&view, cx, Some("SENT-LIVE"));
+    {
+        let s = api.store.lock().unwrap();
+        s.add_message(t, "user", "text", "SENT-LIVE").unwrap();
+        s.add_message(t, "agent", "text", "REPLY-LIVE").unwrap();
+    }
+    view.update(cx, |v, cx| v.load_earlier(cx));
+    frames(cx);
+    let (mut items, d, id, base) = view.read_with(cx, |v, _| (v.model.items.clone(), v.model.real.as_ref().and_then(|r| r.drawn), v.model.real.as_ref().and_then(|r| r.thread_id).unwrap(), v.base_mark()));
+    let d = d.expect("a cursor");
+    let more = super::real::items_drawn(&api, id, false, base, Some(d)).expect("the rows after the cursor");
+    assert!(items.len() >= d.kept(), "turn.rs appends only when the list still holds what the cursor drew");
+    super::real::append_drawn(&mut items, d, more);
+    let n = items.iter().filter(|i| format!("{i:?}").contains("REPLY-LIVE")).count();
+    assert_eq!(n, 1, "the turn's reply is drawn once at its end: {d:?}");
+    assert!(!items.iter().any(|i| matches!(i, Item::Thinking { .. })), "no Thinking row is left");
+}
+
+/// A long run fills the page (no line the person sent in it): a load while a turn runs keeps the live rows.
+#[gpui::test]
+fn a_load_during_a_turn_with_no_seam_keeps_the_live_rows(cx: &mut TestAppContext) {
+    let api = init(cx, "a2-turn-noseam");
+    let t = long_run(&api, 400, false);
+    let (view, cx) = open(crate::real::thread_key(t), cx);
+    start_turn(&view, cx, None);
+    view.update(cx, |v, cx| v.load_earlier(cx));
+    frames(cx);
+    let after = view.read_with(cx, |v, _| (v.model.items.iter().filter(|i| matches!(i, Item::Thinking { .. })).count(), v.model.items.iter().filter(|i| format!("{i:?}").contains("REPLY-LIVE")).count(), v.from));
+    assert!(after.2.is_some(), "control: the load widened the view");
+    assert_eq!((after.0, after.1), (1, 1), "the live turn's thinking row and reply stay on screen");
+}
+
+/// With no line the person sent in the page and nothing running, the earlier page lands over the drawn rows as a
+/// full read of the range draws it, the run cut by the edge folded once.
+#[gpui::test]
+fn a_page_with_no_line_the_person_sent_still_loads_earlier(cx: &mut TestAppContext) {
+    let api = init(cx, "a2-noseam");
+    let t = long_run(&api, 400, true);
+    let (view, cx) = open(crate::real::thread_key(t), cx);
+    let before = view.read_with(cx, |v, _| v.model.items.len());
+    view.update(cx, |v, cx| v.load_earlier(cx));
+    frames(cx);
+    let items = view.read_with(cx, |v, _| v.model.items.clone());
+    assert!(view.read_with(cx, |v, _| v.from).is_some() && items.len() > before, "the load widened the view");
+    let holding = |s: &str| items.iter().filter(|i| format!("{i:?}").contains(s)).count();
+    assert_eq!((holding("step-000.md"), holding("step-399.md")), (1, 1), "the run's steps are drawn once each");
+    let full = full_read(&api, &view, cx);
+    assert_eq!(format!("{items:?}"), format!("{full:?}"), "the same as a full read of the range");
+}
+
+/// What the view holds by item (an opened run, a picked answer, the open session) stays on its item when the
+/// earlier page lands.
+#[gpui::test]
+fn what_the_view_holds_by_item_moves_with_it(cx: &mut TestAppContext) {
+    let api = init(cx, "a2-shift");
+    let t = api.create_thread("Long".into(), "claude".into(), None, None, None).unwrap();
+    rows(&api, t, 0, 1000);
+    let (view, cx) = open(crate::real::thread_key(t), cx);
+    let find = |v: &ThreadView| v.model.items.iter().position(|i| format!("{i:?}").contains("row-00990")).unwrap();
+    let ix = view.read_with(cx, |v, _| find(v));
+    view.update(cx, |v, _| {
+        v.opened.insert(ix);
+        v.answers.insert(ix, 1);
+        v.active_session = Some(ix);
+        v.peek_at = Some((0, ix));
+    });
+    view.update(cx, |v, cx| v.load_earlier(cx));
+    let (opened, answer, session, peek, now) = view.read_with(cx, |v, _| (v.opened.iter().copied().collect::<Vec<_>>(), v.answers.get(&find(v)).copied(), v.active_session, v.peek_at, find(v)));
+    assert_ne!(now, ix, "control: the row moved down the list");
+    assert_eq!((opened, answer, session, peek), (vec![now], Some(1), Some(now), Some((0, now))));
+}
+
+/// A view resting on its tail with a reaction picker open is not trimmed under it.
+#[gpui::test]
+fn a_view_with_a_picker_open_is_not_trimmed(cx: &mut TestAppContext) {
+    let api = init(cx, "a2-trim-picker");
+    let t = api.create_thread("Long".into(), "claude".into(), None, None, None).unwrap();
+    rows(&api, t, 0, 1000);
+    let (view, cx) = open(crate::real::thread_key(t), cx);
+    view.update(cx, |v, cx| v.load_earlier(cx));
+    frames(cx);
+    let wide = view.read_with(cx, |v, _| drawn_rows(&v.model.items).len());
+    view.update(cx, |v, _| {
+        v.list.scroll_to_end();
+        v.reacting = Some(v.model.items.len() - 2);
+    });
+    frames(cx);
+    cx.executor().advance_clock(std::time::Duration::from_secs(31));
+    frames(cx);
+    assert_eq!(view.read_with(cx, |v, _| drawn_rows(&v.model.items).len()), wide, "nothing is trimmed under an open picker");
+}
+
+/// "Search this channel" finds a row outside the drawn page, and picking it loads the rows up to it.
+#[gpui::test]
+fn search_finds_a_row_outside_the_page_and_loads_up_to_it(cx: &mut TestAppContext) {
+    let api = init(cx, "a2-search");
+    let t = api.create_thread("Long".into(), "claude".into(), None, None, None).unwrap();
+    rows(&api, t, 0, 1000);
+    let (view, cx) = open(crate::real::thread_key(t), cx);
+    let results = view.read_with(cx, |v, cx| super::search::thread_results(v, "row-00042", cx));
+    assert_eq!(results.len(), 1, "the stored row is found: {results:?}");
+    view.update(cx, |v, cx| v.reveal(&results[0], cx));
+    frames(cx);
+    let items = view.read_with(cx, |v, _| v.model.items.clone());
+    assert!(format!("{items:?}").contains("row-00042"), "the rows up to it are drawn");
+}
