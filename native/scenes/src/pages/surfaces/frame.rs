@@ -71,9 +71,9 @@ thread_local! {
     static SLIDING_IN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The pane each window drew open on its last frame: shut on this one, it slides out ([`slide_out`]).
     static DRAWN_OPEN: std::cell::RefCell<std::collections::HashMap<gpui::AnyWindowHandle, gpui::EntityId>> = std::cell::RefCell::new(Default::default());
-    /// The shut pane is sliding out to the right edge at this width (its width as it was open), the chat widening on
-    /// [`DRAWN_W`] behind it.
-    static SLIDING_OUT: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
+    /// Each window's shut pane sliding out to the right edge, and its width as it was open, the chat widening on
+    /// [`DRAWN_W`] behind it. Another pane on that window (another thread) ends it; another window never sees it.
+    static SLIDING_OUT: std::cell::RefCell<std::collections::HashMap<gpui::AnyWindowHandle, (gpui::EntityId, f32)>> = std::cell::RefCell::new(Default::default());
     static PAGE_REDRAWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -123,7 +123,7 @@ fn slide_in(window: &Window, cx: &App) {
     let (page_w, _) = page_span(window);
     let target = chat_w(window, cx);
     // Opened again while it slides out: it turns back from where it is.
-    let from = match SLIDING_OUT.with(|s| s.take()) {
+    let from = match SLIDING_OUT.with_borrow_mut(|m| m.remove(&window.window_handle())) {
         Some(_) => DRAWN_W.with(|d| d.borrow().map(|tw| tw.value())).unwrap_or(page_w),
         None => page_w,
     };
@@ -138,7 +138,8 @@ fn slide_in(window: &Window, cx: &App) {
 /// once it is out (or at once under reduced motion, in a scene at rest, or where the pane covered the chat).
 fn slide_out(st: &Entity<PaneState>, window: &mut Window, cx: &App) -> Option<f32> {
     use nova_kit::motion::{self, ease, Tween};
-    let was_open = DRAWN_OPEN.with_borrow_mut(|m| m.remove(&window.window_handle())) == Some(st.entity_id());
+    let win = window.window_handle();
+    let was_open = DRAWN_OPEN.with_borrow_mut(|m| m.remove(&win)) == Some(st.entity_id());
     if was_open {
         let (page_w, _) = page_span(window);
         let w = DRAWN_W.with(|d| d.borrow().map(|tw| tw.value()));
@@ -148,18 +149,21 @@ fn slide_out(st: &Entity<PaneState>, window: &mut Window, cx: &App) -> Option<f3
                 tw.to(page_w, ease::DRAWER.dur, ease::DRAWER.curve);
                 DRAWN_W.with(|d| *d.borrow_mut() = Some(tw));
                 SLIDING_IN.with(|s| s.set(false));
-                SLIDING_OUT.with(|s| s.set(Some(page_w - w)));
+                SLIDING_OUT.with_borrow_mut(|m| m.insert(win, (st.entity_id(), page_w - w)));
             }
-            _ => SLIDING_OUT.with(|s| s.set(None)),
+            _ => {
+                SLIDING_OUT.with_borrow_mut(|m| m.remove(&win));
+            }
         }
     }
-    let pane_w = SLIDING_OUT.with(|s| s.get())?;
-    if DRAWN_W.with(|d| d.borrow().is_some_and(|tw| tw.active())) {
+    let (of, pane_w) = SLIDING_OUT.with_borrow(|m| m.get(&win).copied())?;
+    if of == st.entity_id() && DRAWN_W.with(|d| d.borrow().is_some_and(|tw| tw.active())) {
         window.request_animation_frame();
         return Some(pane_w);
     }
-    // Out: the chat's width starts afresh at its split the next time the pane opens.
-    SLIDING_OUT.with(|s| s.set(None));
+    // Out, or another thread's pane on this window: the chat's width starts afresh at its split the next time the pane
+    // opens.
+    SLIDING_OUT.with_borrow_mut(|m| m.remove(&win));
     DRAWN_W.with(|d| *d.borrow_mut() = None);
     None
 }
@@ -174,10 +178,11 @@ fn pane_leaving(st: &Entity<PaneState>, open: bool, window: &mut Window, cx: &Ap
     slide_out(st, window, cx)
 }
 
-/// The pane is sliding in. Its Preview shows the pane's ground until it settles: a web view made on the slide's first
-/// frame stalled it, so a coding thread's first page arrived with no motion and jumped.
-pub fn pane_sliding() -> bool {
-    SLIDING_IN.with(|s| s.get())
+/// The pane `st` is sliding in or out. Its Preview shows the pane's ground meanwhile: a web view made on the slide's
+/// first frame stalled it, so a coding thread's first page arrived with no motion and jumped; one shown as the pane left
+/// was moved by every frame of the slide.
+pub fn pane_sliding(st: &Entity<PaneState>, window: &Window) -> bool {
+    SLIDING_IN.with(|s| s.get()) || SLIDING_OUT.with_borrow(|m| m.get(&window.window_handle()).is_some_and(|(of, _)| *of == st.entity_id()))
 }
 
 /// The chat column's width to draw now: `target` at once while dragging, on first draw, on a resize and under reduced
@@ -1140,7 +1145,9 @@ fn pane(st: &Entity<PaneState>, ws: &dyn Workspace, window: &mut Window, cx: &mu
         let s = st.read(cx);
         (s.tab, s.preview, s.remote_desktop)
     };
-    // A webview lives only while the surface that opened it is shown.
+    let settling = pane_sliding(st, window);
+    // A webview lives only while the surface that opened it is shown; the Preview's waits on the ground while the pane
+    // slides in or out.
     #[cfg(feature = "webview")]
     {
         let file = st.read(cx).file.clone();
@@ -1152,7 +1159,7 @@ fn pane(st: &Entity<PaneState>, ws: &dyn Workspace, window: &mut Window, cx: &mu
                 super::data::Kind::Page if !st.read(cx).page_source => Some(format!("page:{file}")),
                 _ => None,
             },
-            Tab::Preview if preview_of != PreviewOf::Tool => Some("preview".to_string()),
+            Tab::Preview if preview_of != PreviewOf::Tool && !settling => Some("preview".to_string()),
             Tab::Remote => browser_url.as_ref().map(|u| format!("url:{u}")),
             _ => None,
         };
@@ -1163,7 +1170,7 @@ fn pane(st: &Entity<PaneState>, ws: &dyn Workspace, window: &mut Window, cx: &mu
         Tab::Changes => code::changes(st, ws, window, cx),
         Tab::Preview => match preview_of {
             PreviewOf::Tool => preview::tool(st, window, cx),
-            _ if pane_sliding() => div().debug_selector(|| "preview-settling".into()).size_full().into_any_element(),
+            _ if settling => div().debug_selector(|| "preview-settling".into()).size_full().into_any_element(),
             _ => preview::web(st, window, cx),
         },
         Tab::Files => files::view(st, ws, window, cx),
