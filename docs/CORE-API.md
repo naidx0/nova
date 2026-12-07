@@ -4586,7 +4586,10 @@ the new host (a friend of the owner's old computer only): it dials it at the ros
 with `host_moved` instead. What the owner said and shared before the move stays theirs: the old key is kept among the
 owner's `earlier` keys with the range of log entries it held, so a history page from the new host shows the owner's
 entries from before the move and the new host counts the files they shared as its own, while an entry a key signed for
-a place outside the ranges it held is refused as any stranger's. Members fetch the owner's files from the new host as before; only the
+a place outside the ranges it held is refused as any stranger's. On restore or take-over (`HostSession::restore`,
+`HostSession::take_over`), any missing owner `earlier` ranges and `key_from` (such as from a move made by an earlier
+build) are rebuilt in the roster and its snapshots from the `move_host` entries still in the kept log, stopping at an
+ownership transfer and never widening a range beyond what the kept log proves. Members fetch the owner's files from the new host as before; only the
 owner's files ship, since a file a member added is served only until its host restarts (an announcement alone is no
 proof after one). A team chat moves when this computer runs its team (the person owns it). The retirement first checks
 that the team would take the team op `move_host` naming the new host (a refusal changes nothing), and the save carries

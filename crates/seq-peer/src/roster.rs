@@ -114,6 +114,21 @@ fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 
+/// One owner-changing entry in a chat's kept log, for [`Roster::rebuild_earlier`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OwnerStep {
+    Move { seq: u64, from: KeyId, to: KeyId },
+    Transfer { seq: u64 },
+}
+
+impl OwnerStep {
+    fn seq(&self) -> u64 {
+        match *self {
+            OwnerStep::Move { seq, .. } | OwnerStep::Transfer { seq } => seq,
+        }
+    }
+}
+
 impl Person {
     /// Whether `key` spoke for this person in log entry `host_seq`.
     pub fn spoke_with(&self, key: &KeyId, host_seq: u64) -> bool {
@@ -717,11 +732,12 @@ impl Roster {
     }
 
     /// The person `key` spoke for in log entry `host_seq`: one it was the key of for a range of entries before a move,
-    /// else the one it is the key of now, from the move that gave it to them.
+    /// else the one it is the key of now, from the move that gave it to them (or an earlier range of theirs if the chat
+    /// moved back to this key).
     pub fn person_at(&self, key: &KeyId, host_seq: u64) -> Option<&Person> {
         (self.people.iter())
             .find(|p| p.key != *key && p.spoke_with(key, host_seq))
-            .or_else(|| (self.person_by_key(key)).filter(|p| host_seq >= p.key_from))
+            .or_else(|| (self.person_by_key(key)).filter(|p| p.spoke_with(key, host_seq)))
     }
 
     /// [`Roster::speaks_for`] in log entry `host_seq` ([`Roster::person_at`]).
@@ -759,6 +775,95 @@ impl Roster {
             }
         }
         Ok(changes)
+    }
+
+    /// Rebuild the owner's missing `earlier` ranges and `key_from` as of entry `at` from `steps` (verified owner moves
+    /// and transfers in ascending order from the kept log starting at `first_seq`). Never widens a range beyond what
+    /// the kept log proves, stops at an ownership transfer, and narrows an over-wide existing range when an earlier
+    /// move or transfer in the log bounds it.
+    pub(crate) fn rebuild_earlier(&mut self, at: u64, first_seq: Option<u64>, steps: &[OwnerStep]) {
+        let Some(first) = first_seq else {
+            return;
+        };
+        let Some(owner) = self.people.iter_mut().find(|p| p.role == Role::Owner) else {
+            return;
+        };
+        let mut cur_key = owner.key;
+        let mut cur_until: Option<u64> = None;
+        let mut newest_move: Option<u64> = None;
+        let mut proven: Vec<(EarlierKey, bool)> = Vec::new();
+        let mut hit_transfer: Option<u64> = None;
+        let mut broken = false;
+        for step in steps.iter().rev().filter(|s| s.seq() <= at) {
+            match *step {
+                OwnerStep::Transfer { seq } => {
+                    hit_transfer = Some(seq);
+                    break;
+                }
+                OwnerStep::Move { seq, from, to } => {
+                    if to != cur_key {
+                        broken = true;
+                        break;
+                    }
+                    if newest_move.is_none() {
+                        newest_move = Some(seq);
+                    }
+                    if let Some(until) = cur_until {
+                        if seq < until {
+                            proven.push((
+                                EarlierKey {
+                                    key: cur_key,
+                                    from: seq,
+                                    until,
+                                },
+                                true,
+                            ));
+                        }
+                    }
+                    cur_key = from;
+                    cur_until = Some(seq);
+                }
+            }
+        }
+        if !broken {
+            if let Some(until) = cur_until {
+                let (from, bound_by_op) = match hit_transfer {
+                    Some(t) => (t, true),
+                    None if first == 1 => (0, false),
+                    None => (first, false),
+                };
+                if from < until {
+                    proven.push((
+                        EarlierKey {
+                            key: cur_key,
+                            from,
+                            until,
+                        },
+                        bound_by_op,
+                    ));
+                }
+            }
+        }
+        if let Some(m) = newest_move {
+            owner.key_from = owner.key_from.max(m);
+        }
+        for (range, bound_by_op) in proven {
+            if let Some(ex) = owner
+                .earlier
+                .iter_mut()
+                .find(|e| e.key == range.key && e.until == range.until)
+            {
+                if bound_by_op {
+                    ex.from = ex.from.max(range.from);
+                }
+            } else {
+                owner.earlier.push(range);
+            }
+        }
+        owner.earlier.sort_by_key(|e| (e.from, e.until));
+        while owner.earlier.len() > EARLIER_KEPT {
+            owner.earlier.remove(0);
+        }
     }
 
     pub fn open_invites(&self) -> usize {
@@ -1344,7 +1449,9 @@ mod tests {
         assert!(r.spoke_for(&a, "alex", 4));
         assert!(!r.spoke_for(&a, "alex", 8));
         assert!(r.spoke_for(&a, "alex", 10));
+        assert!(r.spoke_for(&b, "alex", 6));
         assert!(!r.spoke_for(&b, "alex", 3));
+        assert!(!r.spoke_for(&b, "alex", 10));
         assert!(!r.spoke_for(&a, "alex", 12));
         let back: Roster = crate::json_from_str(&crate::json_to_string(&r).unwrap()).unwrap();
         assert_eq!(back, r);
