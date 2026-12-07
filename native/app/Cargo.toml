@@ -36,10 +36,11 @@ nova-data.workspace = true
 # A render keeps its secrets in a throwaway profile (main.rs `isolate_render`), chosen by seq-vault's own rule.
 seq-vault = { path = "../../crates/seq-vault" }
 image = { workspace = true, optional = true }
-# No logger or subscriber is ever installed in the app, so dependencies' debug and trace
-# callsites are dead code: compile them out in release (dev builds keep them).
-log = { version = "0.4", features = ["release_max_level_info"] }
-tracing = { version = "0.1", features = ["release_max_level_info"] }
+# No logger or subscriber is ever installed in the app, so every log and tracing callsite in its
+# dependencies is dead code, errors and warnings included: compile them all out in release (dev builds
+# keep them). crates/seq-guards/tests/native_release_features.rs fails if something installs one.
+log = { version = "0.4", features = ["release_max_level_off"] }
+tracing = { version = "0.1", features = ["release_max_level_off"] }
 
 [features]
 default = ["terminal", "webview"]
@@ -86,7 +87,7 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Thre
 gpui_platform = { workspace = true, features = ["font-kit"] }
 libc = "0.2"
 
-# `log` and `tracing` are here for their release_max_level_info feature only (compiles dependencies' debug and trace logging out
-# of release), never called from the app, so cargo machete would call them unused.
+# `log` and `tracing` are here for their release_max_level_off feature only (compiles dependencies' logging out of
+# release), never called from the app, so cargo machete would call them unused.
 [package.metadata.cargo-machete]
 ignored = ["log", "tracing"]
