@@ -107,6 +107,8 @@ pub fn person_id_for(name: &str) -> String {
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
     let s: String = s.trim_matches('-').chars().take(40).collect();
+    // The owner's own id: unchanged for existing chats. A peer's id is reserved where it is stored
+    // (`seq_peer::peer_person_id`).
     if s.is_empty() {
         "me".into()
     } else {
@@ -4526,5 +4528,22 @@ mod transport_status_tests {
             !evs.iter().any(|(n, _)| n == "devices://changed"),
             "nothing but the transport moved: {evs:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod reserved_id_tests {
+    /// The owner's own person id is computed from their name when none is stored yet: it stays what it always was
+    /// ("me" for a name that makes none), so existing chats keep it. Only a peer's id is reserved
+    /// (`seq_peer::peer_person_id`).
+    #[test]
+    fn the_owners_own_id_never_changes_and_a_peers_is_never_me() {
+        assert_eq!(super::person_id_for(""), "me");
+        assert_eq!(super::person_id_for("Me"), "me");
+        assert_eq!(super::person_id_for("Ada"), "ada");
+        for id in ["me", "Me", " me ", "ME"] {
+            assert_eq!(seq_peer::peer_person_id(id), "me-2", "{id:?}");
+        }
+        assert_eq!(seq_peer::peer_person_id("ada"), "ada");
     }
 }

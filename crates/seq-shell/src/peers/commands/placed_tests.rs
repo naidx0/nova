@@ -303,12 +303,27 @@ fn a_placed_folder_swapped_while_its_run_waits_for_a_slot_never_starts() {
 }
 
 /// A placed run a usage limit ended starts again by itself at the reset (`resume_due`), not through the runner's door:
-/// that start is vetted too, so a folder swapped meanwhile starts nothing.
+/// that start is vetted too, so a folder swapped meanwhile starts nothing. The run is the person's own, from their linked
+/// computer (the Device seat): a friend's limited run sets no resume, as the resume is the owner's own held turn
+/// (`limit_resume::a_friends_limited_turn_is_never_resumed_as_the_owners`).
 #[test]
 fn a_placed_run_resumed_after_a_usage_limit_is_vetted_again() {
     let h = host(&[("FAKE_LIMIT", "1")]);
-    h.start(ask("r1", &h.site, true));
-    let t = h.thread();
+    let asker = seq_peer::id::Identity::from_seed(&[2; 32]).key();
+    let chat = (h.peers.with(|m| {
+        m.social.link_device(seq_peer::social::DeviceLink {
+            key: asker,
+            name: "Laptop".into(),
+            since: now_ms(),
+            host: false,
+            kind: Default::default(),
+            expires_at: None,
+        });
+        Ok(m.device_chat(&asker))
+    }))
+    .unwrap();
+    h.start(in_chat(&chat, ask("r1", &h.site, true)));
+    let t = h.thread_in(&chat);
     until("the limited run started", || h.spawned_in().len() == 1);
     h.settled(t);
     until("the reset is kept", || {
@@ -322,6 +337,22 @@ fn a_placed_run_resumed_after_a_usage_limit_is_vetted_again() {
         vec![h.site.clone()],
         "the resume started nothing"
     );
+}
+
+/// The negative control of the test above: the same placed request from a key no computer of the person's is linked
+/// with is a friend's run (the Peer seat), so a usage limit ending it arms no resume, which would send its words again
+/// as the owner's own held turn.
+#[test]
+fn a_placed_request_from_a_key_not_linked_arms_no_resume() {
+    let h = host(&[("FAKE_LIMIT", "1")]);
+    h.start(ask("r1", &h.site, true));
+    let t = h.thread();
+    until("the limited run started", || h.spawned_in().len() == 1);
+    h.settled(t);
+    until("the run settled", || {
+        !(h.api.store.lock().unwrap().turn_outcomes(t).unwrap()).is_empty()
+    });
+    assert_eq!(h.api.turn_next_get(t).unwrap().resume_at, None);
 }
 
 /// A placed run that fails before its agent opens leaves nothing behind: the thread's next run, not placed, runs in the
