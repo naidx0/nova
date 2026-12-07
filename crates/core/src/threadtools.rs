@@ -427,6 +427,26 @@ impl Store {
         Ok(None)
     }
 
+    /// The picks stored for `approval_ask` cards after `after_id`: card message id to the option picked.
+    pub fn card_picks_after(
+        &self,
+        thread_id: i64,
+        after_id: i64,
+    ) -> rusqlite::Result<std::collections::HashMap<i64, String>> {
+        let mut s = self.conn.prepare_cached(
+            "SELECT body FROM messages WHERE thread_id=?1 AND id>?2 AND kind='card_answer' ORDER BY id",
+        )?;
+        let rows = s.query_map(params![thread_id, after_id], |r| r.get::<_, String>(0))?;
+        let mut out = std::collections::HashMap::new();
+        for body in rows {
+            let v: Value = crate::json_from_str(&body?).unwrap_or_default();
+            if let (Some(ask), Some(pick)) = (v["ask"].as_i64(), v["pick"].as_str()) {
+                out.insert(ask, pick.to_string());
+            }
+        }
+        Ok(out)
+    }
+
     /// `approval_ask`: the kit question card in the calling thread, tagged so the person's pick comes back to the
     /// Pilot. Full autonomy answers it on its own (its first option) and logs it as the other approvals are logged
     /// ([`crate::approval::ON_ITS_OWN`]). Returns `{ask_id, answer}` (`answer` null until the person picks).

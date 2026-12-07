@@ -699,3 +699,209 @@ fn the_views_other_item_marks_move_with_a_load(cx: &mut TestAppContext) {
     assert_ne!(now, ix, "control: the row moved down the list");
     assert_eq!((pop, anchored, closing), (Some(now), true, Some((Some((0, now)), Some(now)))));
 }
+
+// ---- A2b: per-page store reads stay bounded to the page range ----
+
+/// Count every SQLite VM step on both the writer and UI reader connections while `f` runs.
+fn count_sql_steps<T>(api: &nova_data::Api, f: impl FnOnce() -> T) -> (T, u64) {
+    let ui = api.ui_store();
+    let s1 = api.store.lock().unwrap().count_steps().unwrap();
+    let s2 = ui.lock().unwrap().count_steps().unwrap();
+    let out = f();
+    let total = s1.get() + s2.get();
+    (out, total)
+}
+
+/// Build a thread of `rounds` messages with replies, reactions, products, edited files (including a sub-thread edit),
+/// and a second person member. Returns `(thread_id, last_id_before_tail)`.
+fn rich_thread(api: &nova_data::Api, rounds: usize) -> (i64, i64) {
+    let t = api.create_thread("Rich".into(), "claude".into(), None, None, None).unwrap();
+    let s = api.store.lock().unwrap();
+    let cid = super::real::chat_id(t);
+    s.create_chat(&cid, "Rich").unwrap();
+    s.add_chat_member(&cid, &nova_data::sequence_core::group::ChatMember::person("ana", "Ana")).unwrap();
+    let sub = s.create_thread("Sub", "claude", Some(t)).unwrap();
+    let edit_step = |path: &str| serde_json::json!({ "type": "step", "kind": "edit", "label": "Edited", "target": path, "status": "done" }).to_string();
+    s.add_message(sub, "agent", "step", &edit_step("/repo/sub_edited.rs")).unwrap();
+    let mut ids = Vec::with_capacity(rounds);
+    let page_cut = rounds.saturating_sub(FIRST_PAGE + 10);
+    for i in 0..rounds {
+        if i == page_cut {
+            // Separate early artifacts from the newest page's timestamps so `since` excludes them cleanly.
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let id = match i % 10 {
+            0 => s.add_message_by(t, "user", "text", &format!("row-{i:05}"), Some("me")).unwrap(),
+            1 => {
+                let path = if i == 11 { "/repo/early_edited.rs".to_string() } else { format!("/repo/file-{i:05}.rs") };
+                s.add_message_by(t, "agent", "step", &edit_step(&path), Some("agent:claude")).unwrap()
+            }
+            2 if !ids.is_empty() => {
+                let target = ids[ids.len() - 1];
+                s.note_reply(t, target, "me").unwrap();
+                s.add_message_by(t, "user", "text", &format!("reply-{i:05}"), Some("me")).unwrap()
+            }
+            _ => s.add_message_by(t, "agent", "text", &format!("row-{i:05}"), Some("agent:claude")).unwrap(),
+        };
+        ids.push(id);
+        if i % 10 == 4 {
+            s.toggle_reaction(t, id, "me", "👍").unwrap();
+        }
+        if i % 10 == 5 {
+            s.add_artifact(t, &format!("doc-{i:05}.md"), &format!("Doc {i}"), &format!("/repo/doc-{i:05}.md"), "doc", "markdown", "body").unwrap();
+        }
+    }
+    // On the newest page: a reply quoting an old row, a reaction on a new row, a late reaction on an old row,
+    // a fresh product chip, and two artifacts for previously edited files (main thread + sub-thread).
+    let quote_target = ids[10];
+    s.note_reply(t, quote_target, "me").unwrap();
+    let qline = s.add_message_by(t, "user", "text", "PAGE-QUOTING-OLD", Some("me")).unwrap();
+    s.toggle_reaction(t, qline, "me", "🔥").unwrap();
+    s.toggle_reaction(t, ids[20], "me", "🎉").unwrap();
+    s.add_artifact(t, "fresh-plan.md", "Fresh plan", "/repo/fresh-plan.md", "doc", "markdown", "plan").unwrap();
+    s.add_artifact(t, "early_edited.rs", "early_edited.rs", "/repo/early_edited.rs", "code", "rust", "fn a(){}").unwrap();
+    s.add_artifact(t, "sub_edited.rs", "sub_edited.rs", "/repo/sub_edited.rs", "code", "rust", "fn b(){}").unwrap();
+    let last = s.add_message_by(t, "agent", "text", "PAGE-FINAL-ANSWER", Some("agent:claude")).unwrap();
+    (t, last)
+}
+
+/// Building the first page of a 5,000-row thread with many replies, reactions, products and edited files stays
+/// bounded to the page range (never scanning the whole thread) and matches the whole-thread read for that page.
+#[gpui::test]
+fn a_5k_row_thread_page_build_reads_only_the_page_and_matches_full_read(cx: &mut TestAppContext) {
+    let api = init(cx, "a2b-5k-page");
+    let (t_small, _) = rich_thread(&api, 500);
+    let (t_large, _) = rich_thread(&api, 5_000);
+
+    let t0 = std::time::Instant::now();
+    let ((items_small, d_small), steps_small) = count_sql_steps(&api, || super::real::items_drawn(&api, t_small, false, nova_kit::icons::Mark::Shipper, None).unwrap());
+    let ms_small = t0.elapsed().as_secs_f64() * 1e3;
+
+    let t1 = std::time::Instant::now();
+    let ((items_large, d_large), steps_large) = count_sql_steps(&api, || super::real::items_drawn(&api, t_large, false, nova_kit::icons::Mark::Shipper, None).unwrap());
+    let ms_large = t1.elapsed().as_secs_f64() * 1e3;
+
+    eprintln!(
+        "PERF range_page_build rows=500 steps={steps_small} read={} side={} items={} ms={ms_small:.2}",
+        d_small.read,
+        d_small.side,
+        items_small.len()
+    );
+    eprintln!(
+        "PERF range_page_build rows=5000 steps={steps_large} read={} side={} items={} ms={ms_large:.2}",
+        d_large.read,
+        d_large.side,
+        items_large.len()
+    );
+
+    assert!(d_large.read <= FIRST_PAGE + 1, "page read {} rows", d_large.read);
+    assert!(pill(&items_large), "older rows wait under the pill");
+    // SQLite work must not scale linearly with the 4,850 rows before the page.
+    assert!(
+        steps_large <= steps_small * 2 + 2_000,
+        "page build on 5,000-row thread touched rows outside the page: 500-row={steps_small} steps vs 5000-row={steps_large} steps"
+    );
+
+    // Verify page content: quote of old row, reaction on new row, fresh product chip, and edited files suppressed.
+    let q = quote_of(&items_large, "PAGE-QUOTING-OLD").flatten();
+    assert!(q.as_ref().is_some_and(|q| q.text.contains("row-00010")), "quote of old row is preserved: {q:?}");
+    let got = format!("{items_large:?}");
+    assert!(got.contains("Fresh plan"), "fresh product chip is drawn");
+    assert!(!got.contains("early_edited.rs"), "artifact of file edited on earlier page stays suppressed");
+    assert!(!got.contains("sub_edited.rs"), "artifact of file edited in sub-thread stays suppressed");
+    let has_fire = items_large.iter().any(|i| match i {
+        Item::Message { reactions, .. } | Item::Bubble { reactions, .. } => reactions.iter().any(|r| r.emoji.as_ref() == "🔥" && r.count == 1 && r.mine),
+        _ => false,
+    });
+    assert!(has_fire, "reaction on page message is preserved");
+
+    // Row-for-row equality against a full-thread read for the same page (from the first person message in the page on).
+    let (full_items, _) = super::real::items_range(&api, t_large, false, nova_kit::icons::Mark::Shipper, None, None, 20_000).unwrap();
+    let anchor = items_large
+        .iter()
+        .find_map(|i| match i {
+            Item::Message { who: super::data::Who::Person { .. }, id: Some(k), .. } => Some(*k),
+            _ => None,
+        })
+        .expect("a person message on the page");
+    let pos = |list: &[Item]| list.iter().position(|i| matches!(i, Item::Message { id: Some(k), .. } if *k == anchor)).unwrap();
+    assert_eq!(
+        format!("{:?}", &items_large[pos(&items_large)..]),
+        format!("{:?}", &full_items[pos(&full_items)..]),
+        "paged read matches the whole-thread read row-for-row from the first turn boundary on the page"
+    );
+}
+
+/// `tool_rows_after` reads only the `(after, upto]` range, never the whole thread's authors or messages.
+#[gpui::test]
+fn tool_rows_after_on_a_5k_row_thread_reads_only_the_new_range(cx: &mut TestAppContext) {
+    let api = init(cx, "a2b-tool-rows");
+    let (t_small, after_small) = rich_thread(&api, 500);
+    let (t_large, after_large) = rich_thread(&api, 5_000);
+
+    let add_tail = |t: i64| -> i64 {
+        let s = api.store.lock().unwrap();
+        s.add_message_by(t, "assistant", "activity", r#"{"type":"activity","tool":"thread_post","text":"posted"}"#, Some("agent:claude")).unwrap();
+        s.add_message_by(t, "user", "text", "TAIL-BY-ANA", Some("ana")).unwrap()
+    };
+    let upto_small = add_tail(t_small);
+    let upto_large = add_tail(t_large);
+
+    let mut out_small = Vec::new();
+    let (_, steps_small) = count_sql_steps(&api, || {
+        super::real::tool_rows_after(&api, t_small, &mut out_small, nova_kit::icons::Mark::Shipper, after_small, upto_small);
+    });
+    let mut out_large = Vec::new();
+    let (_, steps_large) = count_sql_steps(&api, || {
+        super::real::tool_rows_after(&api, t_large, &mut out_large, nova_kit::icons::Mark::Shipper, after_large, upto_large);
+    });
+    eprintln!("PERF tool_rows_after rows=500 steps={steps_small} rows=5000 steps={steps_large}");
+
+    assert!(format!("{out_large:?}").contains("Ana") && format!("{out_large:?}").contains("TAIL-BY-ANA"), "person member name drawn: {out_large:?}");
+    assert_eq!(out_large.len(), out_small.len(), "same items built for 500 and 5000 rows");
+    assert!(
+        steps_large <= steps_small * 2 + 1_000,
+        "tool_rows_after scaled with thread length: 500-row={steps_small} steps vs 5000-row={steps_large} steps"
+    );
+}
+
+/// Boundary cases across "Load earlier": a `reply` event sitting just before the page's first row still quotes that
+/// row, and a reaction added late (after the newest page) targeting an earlier-page row still appears when that page loads.
+#[gpui::test]
+fn load_earlier_keeps_boundary_replies_and_late_reactions(cx: &mut TestAppContext) {
+    let api = init(cx, "a2b-boundary");
+    let t = api.create_thread("Boundary".into(), "claude".into(), None, None, None).unwrap();
+    let mut ids = Vec::new();
+    {
+        let s = api.store.lock().unwrap();
+        for i in 0..250 {
+            let role = if i % 2 == 0 { "user" } else { "agent" };
+            ids.push(s.add_message(t, role, "text", &format!("row-{i:04}")).unwrap());
+        }
+        // Place a reply event at the exact boundary just before the newest PAGE (150) rows:
+        // 1 reply row + 1 user text + 148 rows + 1 late reaction = 150 rows after the reply event!
+        s.note_reply(t, ids[5], "me").unwrap();
+        s.add_message(t, "user", "text", "BOUNDARY-REPLY-FIRST-ROW").unwrap();
+        for i in 252..400 {
+            let role = if i % 2 == 0 { "user" } else { "agent" };
+            s.add_message(t, role, "text", &format!("row-{i:04}")).unwrap();
+        }
+        // Late reaction at the tail targeting an earlier-page message (ids[200]).
+        s.toggle_reaction(t, ids[200], "me", "🚀").unwrap();
+    }
+    let (view, cx) = open(crate::real::thread_key(t), cx);
+    let opened = view.read_with(cx, |v, _| v.model.items.clone());
+    let bq = quote_of(&opened, "BOUNDARY-REPLY-FIRST-ROW").flatten();
+    assert!(bq.as_ref().is_some_and(|q| q.text.contains("row-0005")), "boundary reply event at lo-1 still quotes row-0005: {bq:?}");
+
+    view.update(cx, |v, cx| v.load_earlier(cx));
+    frames(cx);
+    let widened = view.read_with(cx, |v, _| v.model.items.clone());
+    let has_rocket = widened.iter().any(|i| match i {
+        Item::Message { id: Some(k), reactions, .. } if *k == ids[200] => reactions.iter().any(|r| r.emoji.as_ref() == "🚀" && r.mine),
+        _ => false,
+    });
+    assert!(has_rocket, "late reaction targeting earlier-page message is preserved after Load earlier");
+    let full = full_read(&api, &view, cx);
+    assert_eq!(format!("{widened:?}"), format!("{full:?}"), "widened view matches full read row-for-row");
+}

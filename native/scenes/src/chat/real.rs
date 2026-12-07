@@ -1778,7 +1778,7 @@ fn earlier_rows(api: &Api, id: i64, first: i64, to: Option<i64>) -> Option<(Vec<
 fn quote_row(api: &Api, id: i64, dm: bool, base: Mark, row: i64) -> Option<super::data::Quote> {
     let m = ui_read(api, |s| s.messages(id, row - 1, 1).ok()).into_iter().flatten().find(|m| m.id == row)?;
     let (items, _) = items_in(api, id, dm, base, None, None, 0, Some(Given { rows: vec![m], older: None, top: true, quotes: false }))?;
-    items.iter().find_map(super::data::Quote::of).filter(|q| q.id == Some(row))
+    items.iter().filter_map(super::data::Quote::of).find(|q| q.id == Some(row))
 }
 
 /// Where a view trims back to its newest page (A2): the item of the first message the person sent among the newest
@@ -1844,17 +1844,37 @@ fn items_in(api: &Api, id: i64, dm: bool, base: Mark, after: Option<Drawn>, from
     if after.is_none() && cursor.is_some() {
         items.push(Item::System(OLDER.into()));
     }
-    // Products made beside rows still under the pill wait with them.
+    // Products made beside rows still under the pill wait with them. A single-row quote read (`!quotes`) needs none.
     let since = if after.is_none() && cursor.is_some() { messages.first().map_or(last, |m| m.created_at - 1) } else { last };
     // The top of a range draws the products up to its last row; the rows after it draw the rest.
     let until = if top { messages.last().map_or(i64::MAX, |m| m.created_at) } else { i64::MAX };
-    let products = ui_read(api, |s| s.thread_products_in(id, since, until).unwrap_or_default());
+    let products = if quotes { ui_read(api, |s| s.thread_products_in(id, since, until).unwrap_or_default()) } else { Vec::new() };
     side += products.len();
-    let mut products = products.into_iter().peekable();
     let read = messages.len();
-    // An edit's artifact is stored before its step row, and a sub-thread's report copies its artifacts up: the files this
-    // thread and its sub-threads edited are known before the products.
-    b.edited.extend(ui_read(api, |s| s.edited_files(id).unwrap_or_default()));
+    // An edit's artifact is stored before its step row, and a sub-thread's report copies its artifacts up: check only
+    // the artifact paths this page draws, never every edited file in the whole thread (A2b).
+    if quotes {
+        let mut paths: Vec<String> = products.iter().filter(|p| !p.path.is_empty()).map(|p| p.path.clone()).collect();
+        for m in &messages {
+            if (m.kind == "artifact" || (m.role != "user" && m.body.contains("\"artifact\""))) && !m.body.is_empty() {
+                if let Ok(v) = crate::json_from_str::<Value>(&m.body) {
+                    if v["type"] == "artifact" {
+                        if let Some(p) = v["path"].as_str().filter(|p| !p.is_empty()) {
+                            paths.push(p.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        paths.sort();
+        paths.dedup();
+        if !paths.is_empty() {
+            let edited = ui_read(api, |s| s.edited_files_for(id, &paths).unwrap_or_default());
+            side += edited.len();
+            b.edited.extend(edited);
+        }
+    }
+    let mut products = products.into_iter().peekable();
     // The agent's text last: a reply a later fold can move, with the rows after it, into a newer row's id (1198).
     let open = messages.iter().max_by_key(|m| m.id).is_some_and(|m| m.role == "agent" && m.kind == "text");
     let older =|m: &nova_data::sequence_core::store::Message| {
@@ -1931,8 +1951,9 @@ fn items_in(api: &Api, id: i64, dm: bool, base: Mark, after: Option<Drawn>, from
     // The items the rows made: the next read keeps these and draws the rest (`Drawn::tail`) again. What is removed from
     // among them below comes off this count.
     let mut body = items.len();
-    // A reply line quotes the message it answers (core `thread_replies`).
-    let replies = ui_read(api, |s| s.thread_replies(id).unwrap_or_default());
+    // A reply line quotes the message it answers (core `thread_replies_in`, bounded to this page's rows).
+    let replies = if quotes && lo <= hi { ui_read(api, |s| s.thread_replies_in(id, lo, hi).unwrap_or_default()) } else { Default::default() };
+    side += replies.len();
     if !replies.is_empty() {
         let by_id: HashMap<i64, super::data::Quote> = items
             .iter()
@@ -1944,21 +1965,24 @@ fn items_in(api: &Api, id: i64, dm: bool, base: Mark, after: Option<Drawn>, from
             }
         }
     }
-    let mut reactions = ui_read(api, |s| s.thread_reactions(id, "me").unwrap_or_default());
-    // A pill marks the agents holding its emoji (ticket 463): the chat's members by id.
-    let marks: HashMap<String, Mark> = member_marks(api, id).into_iter().collect();
-    for item in items.iter_mut() {
-        if let Item::Message { id: Some(k), reactions: on, .. } | Item::Bubble { id: Some(k), reactions: on, .. } | Item::PilotLine { id: Some(k), reactions: on, .. } = item {
-            if let Some(list) = reactions.remove(k) {
-                *on = list
-                    .into_iter()
-                    .map(|r| super::data::Reaction {
-                        emoji: r.emoji.into(),
-                        count: r.count,
-                        mine: r.mine,
-                        agents: r.who.iter().filter_map(|w| marks.get(w).copied()).collect(),
-                    })
-                    .collect();
+    let mut reactions = if quotes && lo <= hi { ui_read(api, |s| s.thread_reactions_in(id, "me", lo, hi).unwrap_or_default()) } else { Default::default() };
+    side += reactions.values().map(Vec::len).sum::<usize>();
+    if !reactions.is_empty() {
+        // A pill marks the agents holding its emoji (ticket 463): the chat's members by id.
+        let marks: HashMap<String, Mark> = member_marks(api, id).into_iter().collect();
+        for item in items.iter_mut() {
+            if let Item::Message { id: Some(k), reactions: on, .. } | Item::Bubble { id: Some(k), reactions: on, .. } | Item::PilotLine { id: Some(k), reactions: on, .. } = item {
+                if let Some(list) = reactions.remove(k) {
+                    *on = list
+                        .into_iter()
+                        .map(|r| super::data::Reaction {
+                            emoji: r.emoji.into(),
+                            count: r.count,
+                            mine: r.mine,
+                            agents: r.who.iter().filter_map(|w| marks.get(w).copied()).collect(),
+                        })
+                        .collect();
+                }
             }
         }
     }
@@ -1967,7 +1991,7 @@ fn items_in(api: &Api, id: i64, dm: bool, base: Mark, after: Option<Drawn>, from
     }
     // A10: a message whose turn started side threads carries the replies card (core `thread_replies_summary`);
     // the card opens the newest of them beside the chat. Skip the per-message lookup when the thread has no children.
-    let summaries: HashMap<i64, nova_data::sequence_core::unread::Replies> = if ui_read(api, |s| s.has_child_threads(id).unwrap_or(true)) {
+    let summaries: HashMap<i64, nova_data::sequence_core::unread::Replies> = if quotes && ui_read(api, |s| s.has_child_threads(id).unwrap_or(true)) {
         let said: Vec<i64> = items.iter().filter_map(|i| match i { Item::Message { id: Some(k), replies: None, .. } => Some(*k), _ => None }).collect();
         if said.is_empty() {
             HashMap::new()
@@ -2259,15 +2283,24 @@ pub fn own_prompts(api: &Api, id: i64) -> Vec<String> {
 /// The rows the thread tools wrote in `(after, upto]`, drawn onto `items` without reading the thread again: what
 /// `thread://tools` brings while the thread is open (Nova MCP slice 2). A Pilot's post among them reads as its line.
 pub fn tool_rows_after(api: &Api, id: i64, items: &mut Vec<Item>, base: Mark, after: i64, upto: i64) {
-    let rows = ui_read(api, |s| s.messages(id, after, (upto - after).clamp(1, 500)).unwrap_or_default());
-    let authors = group_authors(api, id, &ui_read(api, |s| s.message_authors(id).unwrap_or_default()));
-    // A card's answer comes after it: the picks for these rows are among the rows after them (1056).
-    let picks = ui_read(api, |s| picks_of(&s.messages(id, after, 4000).unwrap_or_default()));
+    let mut rows = ui_read(api, |s| s.messages(id, after, (upto - after).clamp(1, 500)).unwrap_or_default());
+    rows.retain(|m| m.id <= upto);
+    let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
+        return;
+    };
+    let raw_said = ui_read(api, |s| s.message_authors_in(id, first.id, last.id).unwrap_or_default());
+    let authors = group_authors(api, id, &raw_said);
+    // A card's answer comes after it: read card_answer picks only when these rows carry a card (1056, A2b).
+    let picks = if rows.iter().any(|m| m.kind == "card") {
+        ui_read(api, |s| s.card_picks_after(id, after).unwrap_or_default())
+    } else {
+        HashMap::new()
+    };
     let mut b = Builder::of_thread(api, id, false, base);
     // A shared thread's member writes under their own name (share-thread S3), as `items_range` draws them.
     let people: HashMap<String, String> = chat_of(api, id).into_iter().filter(|m| m.kind == MemberKind::Person && m.id != "me").map(|m| (m.id, m.name)).collect();
-    let said: HashMap<i64, String> = if people.is_empty() { HashMap::new() } else { ui_read(api, |s| s.message_authors(id).unwrap_or_default()).into_iter().collect() };
-    for m in rows.into_iter().filter(|m| m.id <= upto) {
+    let said: HashMap<i64, String> = if people.is_empty() { HashMap::new() } else { raw_said.into_iter().collect() };
+    for m in rows {
         b.row(m.run_id.as_deref());
         let by = authors.get(&m.id).map(|x| x.0);
         if let Some(mark) = by {

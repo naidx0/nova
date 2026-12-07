@@ -897,7 +897,7 @@ pub trait Harness: Send + Sync {
         ))
     }
     /// Computer use (`ComputerArgs` as JSON): see or drive one window of this person's screen. The harness resolves the
-    /// window, asks the person (`approval::Class::Control`, every mode), scales coordinates and runs the action. A
+    /// window, asks the hub (a run the person is at gets it at once, any other run is refused), scales coordinates and runs the action. A
     /// harness without a screen refuses (fail closed).
     async fn computer(&self, caller: &Caller, args: &Value) -> Result<ComputerOut, HarnessError> {
         let _ = (caller, args);
