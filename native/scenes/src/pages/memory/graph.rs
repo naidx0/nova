@@ -5,6 +5,8 @@
 //! cluster. Hovered, a dot shows its note; pressed, it opens it. Painted on one canvas, so a page of 200 notes costs
 //! one element, not 200. Reduced motion: no parallax and no easing.
 
+use std::rc::Rc;
+
 use gpui::prelude::FluentBuilder;
 use gpui::{canvas, div, point, px, App, Bounds, Div, Hsla, InteractiveElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathBuilder, Pixels, Point, SharedString, StatefulInteractiveElement, Styled, Window};
 use nova_kit::motion::{ease, Tween};
@@ -100,6 +102,8 @@ pub fn dot_size(uses: i64) -> f32 {
 /// spiral around it pushed apart until no two overlap, each cluster's dots on a sunflower spiral inside it, then the
 /// whole scaled to fit. Pure: the same notes on the same canvas lay out the same.
 pub fn layout(notes: &[NoteRow], team: Option<&TeamRow>, w: f32, h: f32) -> (Vec<Dot>, Vec<Cluster>) {
+    #[cfg(test)]
+    RUNS.with(|c| c.set((c.get().0 + 1, c.get().1)));
     if notes.is_empty() || w <= 0. || h <= 0. {
         return (vec![], vec![]);
     }
@@ -193,6 +197,8 @@ pub fn layout(notes: &[NoteRow], team: Option<&TeamRow>, w: f32, h: f32) -> (Vec
 /// The lines the graph draws: one chat or one topic anywhere, one author only inside a cluster (across clusters it
 /// would join nearly everything).
 pub fn soft_links(notes: &[NoteRow], dots: &[Dot]) -> Vec<(usize, usize)> {
+    #[cfg(test)]
+    RUNS.with(|c| c.set((c.get().0, c.get().1 + 1)));
     links(notes).into_iter().filter(|(a, b, k)| *k != Link::Author || dots[*a].cluster == dots[*b].cluster).map(|(a, b, _)| (a, b)).collect()
 }
 
@@ -211,12 +217,14 @@ struct State {
     dragged: bool,
     off: (Tween, Tween),
     key: u64,
+    /// The layout last drawn, and the key of what it was laid out from ([`layout_key`]).
+    laid: Option<(u64, Rc<Laid>)>,
 }
 impl gpui::Global for State {}
 
 impl Default for State {
     fn default() -> Self {
-        State { bounds: None, painted: vec![], hover: None, press: None, dragged: false, off: (Tween::new(0.), Tween::new(0.)), key: 0 }
+        State { bounds: None, painted: vec![], hover: None, press: None, dragged: false, off: (Tween::new(0.), Tween::new(0.)), key: 0, laid: None }
     }
 }
 
@@ -248,7 +256,7 @@ fn place(d: &Dot, b: Bounds<Pixels>, off: (f32, f32)) -> (f32, f32, f32) {
     (x, y, d.r * (0.7 + 0.6 * d.z))
 }
 
-fn fingerprint(notes: &[NoteRow]) -> u64 {
+fn fingerprint(notes: &[&NoteRow]) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     for n in notes {
@@ -256,6 +264,51 @@ fn fingerprint(notes: &[NoteRow]) -> u64 {
         n.uses.hash(&mut h);
     }
     h.finish()
+}
+
+/// What [`layout`] and [`soft_links`] read: each note's uid, use count, topic, place, side, chat and author, the
+/// team's name and the canvas width.
+fn layout_key(notes: &[&NoteRow], team: Option<&TeamRow>, w: f32) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for n in notes {
+        (&n.uid, n.uses, &n.topic, &n.place, &n.workspace, n.thread, &n.added_by).hash(&mut h);
+    }
+    team.map(|t| &t.name).hash(&mut h);
+    w.to_bits().hash(&mut h);
+    h.finish()
+}
+
+/// The graph laid out for one set of notes on one width: its dots and clusters, its soft lines, the order the dots
+/// paint in (far first), the most used dot, and each dot's note.
+struct Laid {
+    dots: Vec<Dot>,
+    clusters: Vec<Cluster>,
+    joins: Vec<(usize, usize)>,
+    back: Vec<usize>,
+    top: Option<Dot>,
+    uids: Vec<String>,
+}
+
+/// `notes` laid out on a `w` wide canvas: the last frame's while the notes and width are the same, so a hover, a drag
+/// or a parallax frame only moves and paints the dots.
+fn laid_out(notes: &[&NoteRow], team: Option<&TeamRow>, w: f32, cx: &mut App) -> Rc<Laid> {
+    let key = layout_key(notes, team, w);
+    if let Some((k, l)) = &cx.default_global::<State>().laid {
+        if *k == key {
+            return l.clone();
+        }
+    }
+    let owned: Vec<NoteRow> = notes.iter().map(|n| (*n).clone()).collect();
+    let (dots, clusters) = layout(&owned, team, w, GRAPH_H);
+    let joins = soft_links(&owned, &dots);
+    let mut back: Vec<usize> = (0..dots.len()).collect();
+    nova_data::sequence_core::sort::by(&mut back, &|a, b| dots[*a].z.total_cmp(&dots[*b].z));
+    let top = dots.iter().enumerate().max_by_key(|(i, _)| (owned[*i].uses, std::cmp::Reverse(*i))).map(|(_, d)| *d);
+    let uids = owned.into_iter().map(|n| n.uid).collect();
+    let l = Rc::new(Laid { dots, clusters, joins, back, top, uids });
+    cx.default_global::<State>().laid = Some((key, l.clone()));
+    l
 }
 
 /// The graph tilted as a drag of (`dx`, `dy`) leaves it, then easing back to rest as a release does (the bench's
@@ -274,7 +327,7 @@ pub fn tilt(dx: f32, dy: f32, window: &mut Window, cx: &mut App) {
 pub fn graph(notes: &[&NoteRow], team: Option<&TeamRow>, window: &mut Window, cx: &mut App) -> Div {
     let t = cx.theme().clone();
     let reduce = cx.reduce_motion();
-    let notes: Vec<NoteRow> = notes.iter().take(GRAPH_MAX).map(|n| (*n).clone()).collect();
+    let notes: Vec<&NoteRow> = notes.iter().take(GRAPH_MAX).copied().collect();
     let key = fingerprint(&notes);
     {
         let s = cx.default_global::<State>();
@@ -286,23 +339,23 @@ pub fn graph(notes: &[&NoteRow], team: Option<&TeamRow>, window: &mut Window, cx
     }
     let bounds = cx.default_global::<State>().bounds;
     let w = bounds.map_or(super::COLUMN_W, |b| f32::from(b.size.width));
-    let (dots, clusters) = layout(&notes, team, w, GRAPH_H);
-    let joins = soft_links(&notes, &dots);
-    let hover = cx.default_global::<State>().hover.filter(|h| *h < dots.len());
+    let laid = laid_out(&notes, team, w, cx);
+    let hover = cx.default_global::<State>().hover.filter(|h| *h < laid.dots.len());
     let moving = cx.default_global::<State>().off.0.active() || cx.default_global::<State>().off.1.active();
     if moving {
         window.request_animation_frame();
     }
     let ground = t.bg;
-    let paint_dots = dots.clone();
+    let paint = laid.clone();
     let pt = t.clone();
     let lines = canvas(
         |_, _, _| {},
         move |b, _, window, cx: &mut App| {
             let off = offset(cx.default_global::<State>());
+            let (paint_dots, joins) = (&paint.dots, &paint.joins);
             let at: Vec<(f32, f32, f32)> = paint_dots.iter().map(|d| place(d, b, off)).collect();
             // Lines first, under every dot, fainter the farther their ends.
-            for (i, j) in &joins {
+            for (i, j) in joins {
                 let (a, c) = (at[*i], at[*j]);
                 let near = (paint_dots[*i].z + paint_dots[*j].z) / 2.;
                 let lit = hover.is_some_and(|h| h == *i || h == *j);
@@ -319,9 +372,7 @@ pub fn graph(notes: &[&NoteRow], team: Option<&TeamRow>, window: &mut Window, cx
                 }
             }
             // Far dots first, so a near one covers a far one.
-            let mut back: Vec<usize> = (0..paint_dots.len()).collect();
-            nova_data::sequence_core::sort::by(&mut back, &|a, b| paint_dots[*a].z.total_cmp(&paint_dots[*b].z));
-            for i in back {
+            for &i in &paint.back {
                 let d = &paint_dots[i];
                 let (x, y, r) = at[i];
                 let base = tint(d.cluster, &pt);
@@ -383,7 +434,7 @@ pub fn graph(notes: &[&NoteRow], team: Option<&TeamRow>, window: &mut Window, cx
             w.refresh();
         })
         .on_mouse_up(MouseButton::Left, {
-            let uids: Vec<String> = notes.iter().map(|n| n.uid.clone()).collect();
+            let laid = laid.clone();
             move |e: &MouseUpEvent, w, cx| {
                 let s = cx.default_global::<State>();
                 let (dragged, pressed) = (s.dragged, s.press.take());
@@ -394,7 +445,7 @@ pub fn graph(notes: &[&NoteRow], team: Option<&TeamRow>, window: &mut Window, cx
                 s.off.1.to(0., back, ease::DEEPER.curve);
                 if pressed.is_some() && !dragged {
                     if let Some(i) = hit(s, e.position) {
-                        if let Some(uid) = uids.get(i).cloned() {
+                        if let Some(uid) = laid.uids.get(i).cloned() {
                             super::open_item(&uid, w, cx);
                         }
                     }
@@ -409,11 +460,11 @@ pub fn graph(notes: &[&NoteRow], team: Option<&TeamRow>, window: &mut Window, cx
             }
         });
     // An anchor on the most used note's dot, at rest, for a script or a test to point at (`hover memory-graph-top`).
-    if let Some(d) = dots.iter().enumerate().max_by_key(|(i, _)| (notes[*i].uses, std::cmp::Reverse(*i))).map(|(_, d)| *d) {
+    if let Some(d) = laid.top {
         g = g.child(div().debug_selector(|| "memory-graph-top".into()).absolute().left(gpui::relative(d.x)).top(u(d.y * GRAPH_H - ANCHOR / 2.)).size(u(ANCHOR)).ml(u(-ANCHOR / 2.)));
     }
     // The clusters' names, above each, the biggest in full ink; a cluster of one has none (its dot says it).
-    for (k, c) in clusters.iter().enumerate().filter(|(_, c)| c.size > 1) {
+    for (k, c) in laid.clusters.iter().enumerate().filter(|(_, c)| c.size > 1) {
         let sel = format!("memory-cluster-{k}");
         let ink = if k == 0 { t.text2 } else { t.text3 };
         g = g.child(
@@ -431,8 +482,8 @@ pub fn graph(notes: &[&NoteRow], team: Option<&TeamRow>, window: &mut Window, cx
     }
     // The hovered note: its words, who and when, beside its dot.
     if let (Some(i), Some(b)) = (hover, bounds) {
-        let n = &notes[i];
-        let (x, y, r) = place(&dots[i], b, offset(cx.default_global::<State>()));
+        let n = notes[i];
+        let (x, y, r) = place(&laid.dots[i], b, offset(cx.default_global::<State>()));
         let (lx, ly) = (x - f32::from(b.origin.x), y - f32::from(b.origin.y));
         let right = lx + r + sp_3 + TIP_W < f32::from(b.size.width);
         let left = if right { lx + r + sp_3 } else { (lx - r - sp_3 - TIP_W).max(0.) };
@@ -454,6 +505,12 @@ pub fn graph(notes: &[&NoteRow], team: Option<&TeamRow>, window: &mut Window, cx
         g = g.child(tip);
     }
     div().w_full().child(g)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: how many times [`layout`] and [`soft_links`] ran.
+    static RUNS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
 }
 
 #[cfg(test)]
@@ -538,5 +595,79 @@ mod tests {
         assert!(got.contains(&(0, 1)), "one chat across clusters");
         assert!(got.contains(&(1, 2)), "one topic");
         assert!(!got.iter().any(|(x, y)| (*x, *y) == (2, 3) || (*x, *y) == (0, 3)), "one author across clusters: no line: {got:?}");
+    }
+
+    struct Graph(Vec<NoteRow>);
+    impl gpui::Render for Graph {
+        fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+            let notes: Vec<&NoteRow> = self.0.iter().collect();
+            div().size_full().child(graph(&notes, None, window, cx))
+        }
+    }
+
+    /// Every hover, drag and parallax frame over a 400-note graph re-ran the cluster layout (its repulsion passes)
+    /// and the soft lines. The notes and the canvas did not change, so neither runs again: a frame only moves and
+    /// paints the dots where they already are.
+    #[gpui::test]
+    fn hover_drag_and_tilt_reuse_the_laid_out_graph(cx: &mut gpui::TestAppContext) {
+        cx.update(nova_kit::theme::init);
+        let notes: Vec<NoteRow> = (0..GRAPH_MAX)
+            .map(|i| {
+                let mut n = note(&format!("{i:032x}"), ["deploys", "style", "tests", "", "release"][i % 5], (i % 9) as i64);
+                n.thread = Some((i % 23) as i64);
+                n
+            })
+            .collect();
+        let (_v, vcx) = cx.add_window_view(move |_, _| Graph(notes));
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        let canvas = vcx.debug_bounds("memory-graph").expect("the canvas");
+        assert!(RUNS.with(|c| c.get()).0 > 0, "control: the first frame lays the graph out");
+        RUNS.with(|c| c.set((0, 0)));
+        let at = |fx: f32, fy: f32| gpui::point(canvas.origin.x + canvas.size.width * fx, canvas.origin.y + canvas.size.height * fy);
+        // Hover across it, drag it (parallax), let go, and tilt it as the bench does.
+        for k in 0..30 {
+            vcx.simulate_mouse_move(at(0.1 + k as f32 / 40., 0.5), None, gpui::Modifiers::none());
+        }
+        vcx.simulate_mouse_down(at(0.5, 0.5), MouseButton::Left, gpui::Modifiers::none());
+        for k in 0..20 {
+            vcx.simulate_mouse_move(at(0.5 + k as f32 / 100., 0.5), Some(MouseButton::Left), gpui::Modifiers::none());
+        }
+        vcx.simulate_mouse_up(at(0.7, 0.5), MouseButton::Left, gpui::Modifiers::none());
+        vcx.update(|w, cx| tilt(40., -20., w, cx));
+        for _ in 0..10 {
+            vcx.update(|w, cx| {
+                w.refresh();
+                w.draw(cx).clear(cx)
+            });
+        }
+        assert_eq!(RUNS.with(|c| c.get()), (0, 0), "no layout and no soft lines while the notes and canvas stay the same");
+        assert!(vcx.debug_bounds("memory-graph").is_some(), "the graph still draws");
+    }
+
+    /// The cache keys on what the layout reads: another note, a note moved to another topic, or another width lays
+    /// the graph out again.
+    #[gpui::test]
+    fn the_graph_lays_out_again_when_its_notes_or_width_change(cx: &mut gpui::TestAppContext) {
+        cx.update(nova_kit::theme::init);
+        let (view, vcx) = cx.add_window_view(|_, _| Graph((0..20).map(|i| note(&format!("n{i}"), "deploys", 0)).collect()));
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        let redraw = |vcx: &mut gpui::VisualTestContext| {
+            RUNS.with(|c| c.set((0, 0)));
+            vcx.update(|w, cx| {
+                w.refresh();
+                w.draw(cx).clear(cx)
+            });
+            RUNS.with(|c| c.get()).0
+        };
+        assert_eq!(redraw(vcx), 0, "control: the same notes reuse the layout");
+        vcx.update(|_, cx| view.update(cx, |g, _| g.0[3].topic = "style".into()));
+        assert!(redraw(vcx) > 0, "a note on another topic lays out again");
+        vcx.update(|_, cx| view.update(cx, |g, _| g.0.push(note("n99", "deploys", 0))));
+        assert!(redraw(vcx) > 0, "another note lays out again");
+        vcx.simulate_resize(gpui::size(gpui::px(700.), gpui::px(900.)));
+        assert!(redraw(vcx) > 0 || redraw(vcx) > 0, "another width lays out again");
+        assert_eq!(redraw(vcx), 0, "and then holds");
     }
 }

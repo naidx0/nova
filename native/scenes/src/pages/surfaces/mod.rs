@@ -308,6 +308,8 @@ pub struct PaneState {
     pub slash_open: bool,
     /// The Files tab's list of workspace files, opened from the path.
     pub picker_open: bool,
+    /// What the open file list shows: the workspace's files as read when it opened, and that workspace's folder.
+    pub picker_files: Option<(Option<std::path::PathBuf>, std::sync::Arc<[SharedString]>)>,
     /// The Files tab shows what the thread made (T52) instead of a file; the earlier threads' fold is open.
     pub outputs_list: bool,
     /// The file tree lists past its first 500 entries.
@@ -412,6 +414,7 @@ impl PaneState {
             playing: false,
             slash_open: false,
             picker_open: false,
+            picker_files: None,
             outputs_list: false,
             tree_all: false,
             beside: false,

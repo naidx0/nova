@@ -100,7 +100,13 @@ pub fn view(
                 .h(u(PATH_FIELD_H))
                 .rounded(u(nova_kit::units::radius::INPUT))
                 .cursor_pointer()
-                .on_click(move |_, w, cx| update(&st2, w, cx, |s| s.picker_open = !s.picker_open)),
+                .on_click(move |_, w, cx| {
+                    update(&st2, w, cx, |s| {
+                        // Each opening reads the workspace afresh.
+                        s.picker_open = !s.picker_open;
+                        s.picker_files = None;
+                    })
+                }),
         )
         .when(open, |d| d.child(picker(st, ws, &file, window, cx)))
         .into_any_element()
@@ -398,6 +404,8 @@ fn open_output(st: &Entity<PaneState>, o: &ThreadOutput, window: &mut Window, cx
 
 /// Every file in the workspace, depth first, folders before files.
 pub fn all_files(ws: &dyn Workspace) -> Vec<gpui::SharedString> {
+    #[cfg(test)]
+    WALKS.with(|c| c.set(c.get() + 1));
     let mut out = Vec::new();
     let mut stack: Vec<super::data::Entry> = ws.list("").into_iter().rev().collect();
     while let Some(e) = stack.pop() {
@@ -413,51 +421,73 @@ pub fn all_files(ws: &dyn Workspace) -> Vec<gpui::SharedString> {
     out
 }
 
+/// The workspace's files for the open list: read once when it opens (and again for another workspace), not on every
+/// frame it is drawn.
+fn picker_files(st: &Entity<PaneState>, ws: &dyn Workspace, cx: &mut App) -> Arc<[gpui::SharedString]> {
+    let root = ws.abs("");
+    if let Some((r, files)) = &st.read(cx).picker_files {
+        if *r == root {
+            return files.clone();
+        }
+    }
+    let files: Arc<[gpui::SharedString]> = all_files(ws).into();
+    st.update(cx, |s, _| s.picker_files = Some((root, files.clone())));
+    files
+}
+
+/// The list of the workspace's files under the path: only the rows in view are built.
 fn picker(
     st: &Entity<PaneState>,
     ws: &dyn Workspace,
     current: &str,
-    window: &mut Window,
+    _window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
-    let t = cx.theme().clone();
-    let mut list = div()
+    let files = picker_files(st, ws, cx);
+    let list_h = (files.len() as f32 * PICKER_ROW_H).min(PICKER_MAX_H - 2. * sp_3);
+    let (st, current) = (st.clone(), gpui::SharedString::from(current.to_string()));
+    let rows = gpui::uniform_list("file-picker-rows", files.len(), move |range, window, cx| {
+        let t = cx.theme().clone();
+        range
+            .map(|i| {
+                let path = files[i].clone();
+                let (st2, p) = (st.clone(), path.clone());
+                let on = path == current;
+                super::widgets::hover_box(
+                    ElementId::Name(format!("pick-{i}").into()),
+                    t.hover,
+                    window,
+                    cx,
+                )
+                .debug_selector(move || format!("pick-{i}"))
+                .h(u(PICKER_ROW_H))
+                .px(u(sp_4))
+                .rounded(u(nova_kit::controls::menu::ROW_RADIUS))
+                .flex()
+                .items_center()
+                .when(on, |d| d.bg(t.hover))
+                .on_click(move |_, w, cx| {
+                    let p = p.clone();
+                    update(&st2, w, cx, |s| {
+                        s.picker_open = false;
+                        s.picker_files = None;
+                        s.open_file(p)
+                    })
+                })
+                .child(icon(Kind::of(&path).glyph(), 14., t.text2))
+                .child(label(path.clone(), TEXT13, t.text1).ml(u(8.)))
+            })
+            .collect::<Vec<_>>()
+    })
+    .h(u(list_h));
+    let list = div()
         .id("file-picker")
         .debug_selector(|| "file-picker".into())
         .max_h(u(PICKER_MAX_H))
-        .overflow_y_scroll()
         .p(u(sp_3))
         .flex()
-        .flex_col();
-    for (i, path) in all_files(ws).into_iter().enumerate() {
-        let st2 = st.clone();
-        let p = path.clone();
-        let on = path.as_ref() == current;
-        list = list.child(
-            super::widgets::hover_box(
-                ElementId::Name(format!("pick-{i}").into()),
-                t.hover,
-                window,
-                cx,
-            )
-            .debug_selector(move || format!("pick-{i}"))
-            .h(u(PICKER_ROW_H))
-            .px(u(sp_4))
-            .rounded(u(nova_kit::controls::menu::ROW_RADIUS))
-            .flex()
-            .items_center()
-            .when(on, |d| d.bg(t.hover))
-            .on_click(move |_, w, cx| {
-                let p = p.clone();
-                update(&st2, w, cx, |s| {
-                    s.picker_open = false;
-                    s.open_file(p)
-                })
-            })
-            .child(icon(Kind::of(&path).glyph(), 14., t.text2))
-            .child(label(path.clone(), TEXT13, t.text1).ml(u(8.))),
-        );
-    }
+        .flex_col()
+        .child(rows);
     nova_kit::controls::popover(cx)
         .absolute()
         .left(u(10.))
@@ -1397,8 +1427,49 @@ pub(crate) fn set_decoded_budget(bytes: usize) {
 }
 
 #[cfg(test)]
+thread_local! {
+    /// Tests: how many times [`all_files`] walked a workspace.
+    static WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The open file picker walked the whole workspace (up to 2,000 files) on every frame it was drawn. It walks once
+    /// when it opens; a reopen walks again, so a file made meanwhile shows.
+    #[gpui::test]
+    fn the_open_file_picker_walks_the_workspace_once(cx: &mut gpui::TestAppContext) {
+        cx.update(nova_kit::theme::init);
+        let route = super::super::scene_route("file/docs/launch-plan.md");
+        let (_nova, vcx) = cx.add_window_view(move |_, _| crate::Nova::new(route, nova_shell::Chrome::Mac));
+        vcx.run_until_parked();
+        let click = |vcx: &mut gpui::VisualTestContext, sel: &'static str| {
+            let b = vcx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel} is drawn"));
+            vcx.simulate_click(b.center(), gpui::Modifiers::none());
+            vcx.run_until_parked();
+        };
+        let frames = |vcx: &mut gpui::VisualTestContext| {
+            WALKS.with(|c| c.set(0));
+            for _ in 0..10 {
+                vcx.update(|w, cx| {
+                    w.refresh();
+                    w.draw(cx).clear(cx)
+                });
+            }
+            WALKS.with(std::cell::Cell::get)
+        };
+        WALKS.with(|c| c.set(0));
+        click(vcx, "file-path");
+        assert!(vcx.debug_bounds("file-picker").is_some() && vcx.debug_bounds("pick-0").is_some(), "control: the list is open");
+        assert!(WALKS.with(std::cell::Cell::get) > 0, "control: opening it reads the workspace");
+        assert_eq!(frames(vcx), 0, "ten more frames of the open list walk nothing");
+        click(vcx, "file-path");
+        assert!(vcx.debug_bounds("file-picker").is_none(), "closed");
+        WALKS.with(|c| c.set(0));
+        click(vcx, "file-path");
+        assert!(WALKS.with(std::cell::Cell::get) > 0, "opened again, it reads the workspace afresh");
+    }
 
     #[test]
     fn json_tree_prints_like_the_fixture_file_and_folds() {
