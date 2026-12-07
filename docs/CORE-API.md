@@ -4575,7 +4575,7 @@ checked (`HostSaved::checked`) and that the host still holds under its hash serv
 without a pull; a hash cached on this computer for another chat is never proof. It pulls `MAX_UPLOADS_PER_MEMBER` at a
 time, within half the in-flight budget (`InFlightBlobBudget::reserve_background`), and starts the next as each ends, so
 every file the member shared comes back; a new file that member shares meanwhile takes the place of their newest such
-pull, which waits its turn. A member asked for a file it no longer has answers `BlobCancel` and the pull ends at once;
+pull, which waits its turn. A member asked for a file it shared and no longer has answers `BlobCancel` (any other hash, nothing) and the pull ends at once;
 one that fails is not asked of that key again until its next Hello, and one that gives up unanswered sends the member
 no `BlobCancel`, so it keeps its copy for that Hello. A team chat moves when this computer runs its team (the person owns it). The retirement first checks
 that the team would take the team op `move_host` naming the new host (a refusal changes nothing), and the save carries
