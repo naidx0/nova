@@ -60,6 +60,11 @@ pub const POP: Recipe = Recipe { scale_from: 0.96, rise: 0.0, out: 1.0, spring_i
 /// Sheets, dialogs and modal cards: they rise [`SHEET_RISE`] into place as they fade in, and drop [`SHEET_DROP`] as they
 /// fade away, faster than they came.
 pub const SHEET: Recipe = Recipe { scale_from: 1.0, rise: SHEET_RISE, out: SHEET_DROP / SHEET_RISE, spring_in: spring::SHEET_IN, spring_out: spring::SHEET_OUT, fade_in: ease::SHEET_IN, fade_out: ease::SHEET_OUT };
+/// How far a pill over the chat box (Scroll to end, New messages) rises as it comes in, and drops as it goes (CSS px).
+pub const PILL_RISE: f32 = 8.0;
+/// A pill over the chat box: it rises [`PILL_RISE`] into place on the `arrive` spring as it fades in like a toast, and
+/// drops back as it fades out, faster than it came.
+pub const PILL: Recipe = Recipe { scale_from: 1.0, rise: PILL_RISE, out: 1.0, spring_in: spring::ARRIVE, spring_out: spring::POP_OUT, fade_in: ease::TOAST, fade_out: ease::TOAST_OUT };
 /// A row arriving in a list or leaving it: its height opens as it fades in, and closes as it fades out.
 pub const ROW: Recipe = Recipe { scale_from: 1.0, rise: 0.0, out: 1.0, spring_in: spring::SIZE, spring_out: spring::POP_OUT, fade_in: ease::INSERT, fade_out: ease::REMOVE };
 
@@ -510,7 +515,11 @@ impl Relabel {
     }
     /// How far the new word has come in, 0 to 1, while it sweeps; `None` at rest.
     pub fn sweep(&self) -> Option<f32> {
-        self.sweep.as_ref().filter(|t| t.active()).map(|t| t.progress().clamp(0.0, 1.0))
+        self.swept().map(|t| t.progress().clamp(0.0, 1.0))
+    }
+    /// The sweep while it runs; `None` at rest.
+    pub fn swept(&self) -> Option<Transition> {
+        self.sweep.filter(|t| t.active())
     }
 }
 
@@ -530,20 +539,26 @@ thread_local! {
 
 /// The sweep of the word drawn as `key`, given the word it reads now; asks for the next frame while it moves.
 pub fn relabel(key: &str, word: &str, window: &mut Window, cx: &App) -> Option<f32> {
+    let sweep = relabeled(key, word, cx);
+    if sweep.is_some() {
+        window.request_animation_frame();
+    }
+    sweep.map(|t| t.progress().clamp(0.0, 1.0))
+}
+
+/// [`relabel`]'s sweep as a transition, asking for no frame: whoever draws the word asks for its frames where it draws
+/// (on a cached view's stage, [`crate::controls::shimmer_swept`]), so the sweep redraws the word alone.
+pub fn relabeled(key: &str, word: &str, cx: &App) -> Option<Transition> {
     let reduce = cx.reduce_motion();
-    let sweep = RELABELS.with(|r| {
+    RELABELS.with(|r| {
         let mut r = r.borrow_mut();
         if r.len() > REVEALS_KEPT && !r.contains_key(key) {
             r.retain(|_, v| v.sweep().is_some());
         }
         let v = r.entry(key.to_string()).or_default();
         v.set(word, reduce);
-        v.sweep()
-    });
-    if sweep.is_some() {
-        window.request_animation_frame();
-    }
-    sweep
+        v.swept()
+    })
 }
 
 #[cfg(test)]

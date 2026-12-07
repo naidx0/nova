@@ -3706,13 +3706,14 @@ fn staged_line(
     // A stage change streams in rather than snapping: a new first word (Thinking to
     // Working) sweeps in letter by letter on the kit's motion under the shimmer; under reduced motion it swaps.
     let stage = words.split_whitespace().next().unwrap_or_default().to_string();
-    let sweep = (live && sweeps).then(|| nova_kit::motion::present::relabel(&id, &stage, window, cx)).flatten();
+    // The sweep asks for its frames where it draws: on the cached view's stage, so they redraw the words alone.
+    let sweep = (live && sweeps).then(|| nova_kit::motion::present::relabeled(&id, &stage, cx)).flatten();
     // Zero-size marks name the stage and the sweep for tests, so no named box crosses the line's words.
     let says = format!("{id}-says-{stage}");
     let swept = sweep.is_some().then(|| format!("{id}-sweep"));
     let marks = [Some(says), swept].into_iter().flatten().map(|sel| div().absolute().size_0().debug_selector(move || sel));
     let words = match live {
-        true => nova_kit::controls::shimmer_swept(words, WORK_ROLE, t.text3, t.text1, true, sweep.map(|p| (p, stage.chars().count())), window, cx),
+        true => nova_kit::controls::shimmer_swept(words, WORK_ROLE, t.text3, t.text1, true, sweep.map(|tr| (tr, stage.chars().count())), window, cx),
         false => label(words, WORK_ROLE, mix(t.text3, t.text2, h)),
     };
     // The kit's label never shrinks on its own, so long words ran past the row and the window: they sit in a box that
@@ -3874,7 +3875,7 @@ pub fn work_row(
         gpui::ElementId::Name(sel.clone().into()),
         !collapsed,
         turn_live,
-        |window, cx| drop_rows(work_steps(ix, steps, coding, track, window, cx), &t).into_any_element(),
+        |window, cx| drop_rows(work_steps(ix, steps, coding, turn_live, track, window, cx), &t).into_any_element(),
         window,
         cx,
     )
@@ -3886,7 +3887,7 @@ pub fn work_row(
 
 /// An open run's rows: each step with the screenshot it took under it, and steps in a row that drove the
 /// computer or the browser as one "Used the computer, 3 steps" row that opens on them.
-fn work_steps(ix: usize, steps: &[Step], coding: bool, track: &Track, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+fn work_steps(ix: usize, steps: &[Step], coding: bool, live: bool, track: &Track, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let mut out = Vec::new();
     let all = pieces(steps, coding);
     let mut p = 0;
@@ -3915,7 +3916,7 @@ fn work_steps(ix: usize, steps: &[Step], coding: bool, track: &Track, window: &m
                     super::data::Drove::Computer => "monitor",
                     super::data::Drove::Browser => super::shots::BROWSER_GLYPH,
                 };
-                (fold_row(ix, r.start, "fold", glyph, words, &steps[r.clone()], open, track, window, cx), open.then_some(r))
+                (fold_row(ix, r.start, "fold", glyph, words, &steps[r.clone()], open, track, window, cx), Some(("fold", open, r)))
             }
             // As T3 Code draws it: a coding run's tool steps in a row are one group row, "Ran 2
             // commands", closed until pressed. Only a press opens or closes it: a group that stood open while one of its
@@ -3924,17 +3925,32 @@ fn work_steps(ix: usize, steps: &[Step], coding: bool, track: &Track, window: &m
             Piece::Group(r) => {
                 let open = (track.is)(TrackOpen::Fold(ix, r.start), cx);
                 let group = &steps[r.clone()];
-                (fold_row(ix, r.start, "group", group_glyph(group), group_words(group), group, open, track, window, cx), open.then_some(r))
+                (fold_row(ix, r.start, "group", group_glyph(group), group_words(group), group, open, track, window, cx), Some(("group", open, r)))
             }
         };
-        let Some(r) = r else {
+        let Some((kind, open, r)) = r else {
             out.push(head);
             continue;
         };
-        // A group's call repeated in the same words anywhere in it is one row with its count, where it first stood.
-        let rows: Vec<AnyElement> = merged(steps, r).into_iter().map(|(k, s)| shot_step(ix, k, &s, coding, track, window, cx)).collect();
+        // Its rows fold open and shut under it on the kit's motion, as the run's own steps do, never all at once; the
+        // box stays drawn while shut (no height, no rows built) so the next press moves from where it rests. While the
+        // turn streams an open group takes each new row at once, as the run's steps do.
+        let sel = format!("step-{kind}-rows-{ix}-{}", r.start);
         let t = cx.theme().clone();
-        out.push(div().flex().flex_col().min_w(px(0.)).child(head).child(drop_rows(rows, &t)).into_any_element());
+        let rows = nova_kit::motion::present::fold_live(
+            gpui::ElementId::Name(sel.clone().into()),
+            open,
+            live,
+            |window, cx| {
+                // A group's call repeated in the same words anywhere in it is one row with its count, where it first stood.
+                let rows: Vec<AnyElement> = merged(steps, r).into_iter().map(|(k, s)| shot_step(ix, k, &s, coding, track, window, cx)).collect();
+                drop_rows(rows, &t).into_any_element()
+            },
+            window,
+            cx,
+        )
+        .debug_selector(move || sel);
+        out.push(div().flex().flex_col().min_w(px(0.)).child(head).child(rows).into_any_element());
     }
     out
 }

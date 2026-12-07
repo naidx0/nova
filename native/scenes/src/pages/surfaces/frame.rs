@@ -69,6 +69,11 @@ thread_local! {
     static PANE_SHUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The pane is sliding in ([`slide_in`]): its Preview waits for it to settle ([`pane_sliding`]).
     static SLIDING_IN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The pane each window drew open on its last frame: shut on this one, it slides out ([`slide_out`]).
+    static DRAWN_OPEN: std::cell::RefCell<std::collections::HashMap<gpui::AnyWindowHandle, gpui::EntityId>> = std::cell::RefCell::new(Default::default());
+    /// The shut pane is sliding out to the right edge at this width (its width as it was open), the chat widening on
+    /// [`DRAWN_W`] behind it.
+    static SLIDING_OUT: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
     static PAGE_REDRAWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -117,10 +122,46 @@ fn slide_in(window: &Window, cx: &App) {
     }
     let (page_w, _) = page_span(window);
     let target = chat_w(window, cx);
-    let mut tw = Tween::new(page_w.max(target));
+    // Opened again while it slides out: it turns back from where it is.
+    let from = match SLIDING_OUT.with(|s| s.take()) {
+        Some(_) => DRAWN_W.with(|d| d.borrow().map(|tw| tw.value())).unwrap_or(page_w),
+        None => page_w,
+    };
+    let mut tw = Tween::new(from.max(target));
     tw.to(target, ease::DRAWER.dur, ease::DRAWER.curve);
     DRAWN_W.with(|d| *d.borrow_mut() = Some(tw));
     SLIDING_IN.with(|s| s.set(true));
+}
+
+/// The pane `st` drawn shut this frame: if this window drew it open last frame, it starts sliding out to the right edge on
+/// the drawer token, the chat column easing to the page's width behind it. The pane's width while it slides; `None`
+/// once it is out (or at once under reduced motion, in a scene at rest, or where the pane covered the chat).
+fn slide_out(st: &Entity<PaneState>, window: &mut Window, cx: &App) -> Option<f32> {
+    use nova_kit::motion::{self, ease, Tween};
+    let was_open = DRAWN_OPEN.with_borrow_mut(|m| m.remove(&window.window_handle())) == Some(st.entity_id());
+    if was_open {
+        let (page_w, _) = page_span(window);
+        let w = DRAWN_W.with(|d| d.borrow().map(|tw| tw.value()));
+        match w.filter(|w| *w > 0.5 && *w < page_w - 0.5) {
+            Some(w) if !cx.reduce_motion() && !motion::resting() => {
+                let mut tw = Tween::new(w);
+                tw.to(page_w, ease::DRAWER.dur, ease::DRAWER.curve);
+                DRAWN_W.with(|d| *d.borrow_mut() = Some(tw));
+                SLIDING_IN.with(|s| s.set(false));
+                SLIDING_OUT.with(|s| s.set(Some(page_w - w)));
+            }
+            _ => SLIDING_OUT.with(|s| s.set(None)),
+        }
+    }
+    let pane_w = SLIDING_OUT.with(|s| s.get())?;
+    if DRAWN_W.with(|d| d.borrow().is_some_and(|tw| tw.active())) {
+        window.request_animation_frame();
+        return Some(pane_w);
+    }
+    // Out: the chat's width starts afresh at its split the next time the pane opens.
+    SLIDING_OUT.with(|s| s.set(None));
+    DRAWN_W.with(|d| *d.borrow_mut() = None);
+    None
 }
 
 /// The pane is sliding in. Its Preview shows the pane's ground until it settles: a web view made on the slide's first
@@ -336,6 +377,20 @@ fn split(chat: gpui::Div, pane: gpui::Div, window: &mut Window, cx: &mut App) ->
         .child(divider)
 }
 
+/// The pane sliding out ([`slide_out`]): the chat column at its eased width and the pane beside it at the width it had
+/// open, so the pane moves off the page's right edge (clipped there) instead of squeezing its content.
+fn sliding_out(chat: gpui::Div, pane: gpui::Div, pane_w: f32) -> gpui::Div {
+    let w = DRAWN_W.with(|d| d.borrow().map(|tw| tw.value())).unwrap_or_default();
+    div()
+        .size_full()
+        .relative()
+        .flex()
+        .flex_row()
+        .overflow_hidden()
+        .child(chat.flex_none().w(u(w)).overflow_hidden().debug_selector(|| "pane-chat".into()))
+        .child(pane.flex_none().w(u(pane_w)))
+}
+
 /// "signup-form" reads "Signup form" in the header.
 pub fn title_of(thread: &str) -> String {
     let s = thread.replace('-', " ");
@@ -464,15 +519,22 @@ pub fn coding(channel: &str, thread: &str, st: &Entity<PaneState>, ws: &dyn Work
     if !open {
         PANE_SHUT.with(|p| p.set(true));
     }
+    // Shut this frame after it was drawn open: it slides out at its own width while the chat widens behind it.
+    let leaving = if open { None } else { slide_out(st, window, cx) };
+    if open {
+        DRAWN_OPEN.with_borrow_mut(|m| m.insert(window.window_handle(), st.entity_id()));
+    }
     let key = match &real {
         Some((_, _, id, _)) if !sample => Some(crate::real::thread_key(*id)),
         _ if sample && thread != channel => Some(thread.to_string()),
         _ => None,
     }
     .filter(|k| crate::chat::pilot_dm(k, cx).is_none());
-    let body = if open {
+    let body = if open || leaving.is_some() {
         // Before the pane is built, so it knows it is sliding in.
-        slide_in(window, cx);
+        if open {
+            slide_in(window, cx);
+        }
         let pane = pane(st, ws, window, cx);
         // Where the thread runs (computer, channel, branch, state) reads under the chat box,
         // not in a bar over the chat.
@@ -511,7 +573,10 @@ pub fn coding(channel: &str, thread: &str, st: &Entity<PaneState>, ws: &dyn Work
                     // The + with them, as with the pane shut: in the pane's own header it took its tabs' room.
                     .child(super::panels::plus(st, nova_kit::overlays::Align::End, window, cx))
             }));
-        split(chat, side, window, cx).into_any_element()
+        match leaving {
+            Some(pane_w) => sliding_out(chat, side, pane_w).into_any_element(),
+            None => split(chat, side, window, cx).into_any_element(),
+        }
     } else if (real.is_some() && !sample) || (sample && real.is_none() && thread != channel) {
         // Minimised, the thread gets the whole body back, as on its own page (T88: it kept the 429 column); the sample
         // thread too, so what is reviewed is what runs and its column is the coding thread's 800.
