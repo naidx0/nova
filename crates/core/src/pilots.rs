@@ -318,7 +318,7 @@ pub fn profile_block(t: &Teammate, skills: &[crate::skills::Skill]) -> String {
         head.push(format!("Done means: {done}"));
     }
     if c.permission == Some(Permission::ReadOnly) {
-        head.push("You read and search; you never change files.".into());
+        head.push("You read and search; no shell, no file changes.".into());
     }
     let asks = ask_before(t);
     let gerunds: Vec<&str> = [
@@ -1189,7 +1189,7 @@ mod tests {
             "{b}"
         );
         assert!(b.contains("at most 120 words in a channel reply; ask when something is unclear; cite the source of each claim; tone: plain."), "{b}");
-        assert!(b.contains("You read and search; you never change files."));
+        assert!(b.contains("You read and search; no shell, no file changes."));
         assert!(
             b.contains("Skills you can open: page-watch; summaries."),
             "an unknown skill is named alone: {b}"

@@ -973,12 +973,13 @@ yes is for that run only and nothing is written.
 **Asking instead of switching on**. `Caps.ask_tools` is true while the app has a browser or
 a screen that is still off for the run; then the lead's list carries one small tool, `request_tools {tool: "browser" |
 "computer"}` (about 4 tokens of description, inside the ceilings the list already had; `browser` and `computer` stay out).
-The call goes to the host (socket op `request_tool` `{caller, tool}`), which asks the person through the approval hub
-(`ApprovalHub::request_tools`): an `Approval` event with `tool: "request_tools"`, `input: {tool}` and `label: "Allow browser
-for this run"`, asked in Ask and Auto (Skip approves it at once with no event), never stored as an "Always allow" rule. A yes turns the tool on for that run
-only (the next `caps` lists it, and the server sends `notifications/tools/list_changed`); the answer is `{on: <tool>}`.
-A no, a tool this computer lacks, or computer use for an unattended or peer run is an error result. `computer` still asks
-per app inside each call.
+The call goes to the host (socket op `request_tool` `{caller, tool}`), which asks the approval hub
+(`ApprovalHub::request_tools`). A run the person is at, or their own paired computer's, gets the tool at once with no card (a
+run on its own logs an `Allow <tool> for this run` row); a friend's run asks the owner with an `Approval` event (`tool:
+"request_tools"`, `input: {tool}`, `label: "Allow browser for this run"`) whose yes covers that call only. A yes turns the tool on
+for that run only (the next `caps` lists it, and the server sends `notifications/tools/list_changed`) and is never stored as a rule;
+the answer is `{on: <tool>}`. A no, a tool this computer lacks, a name but `browser` and `computer`, or `computer` for a run the
+person is not at is an error result. A read only run's list has no `request_tools`. A `computer` call after a yes asks nothing.
 
 ```jsonc
 // A live turn's prompt starts with this block (context::with_preamble); pack_handoff unwraps it, so a failover or a
@@ -1920,15 +1921,14 @@ the side threads it starts with `delegate` inherit that). Nothing the person see
 an agent has no access level of its own, since every run of the person's own is full auto. The hub forgets a run's mode when the run ends.
 
 **Computer use (the tool comes later).** A tool named `computer` under any server prefix
-(`mcp__seq__computer`) is its own class, `Class::Control`, keyed by `input.action` (`screenshot`, `zoom`, `cursor_position`,
+(`mcp__seq__computer`, `approval::is_computer_tool`) takes `input.action` (`screenshot`, `zoom`, `cursor_position`,
 `windows`, `wait`, `click` (alias `left_click`), `double_click`, `right_click`, `middle_click`, `drag` (alias `left_click_drag`),
-`move` (alias `mouse_move`), `scroll`, `type`, `key`, `hold_key`, `focus_window`) and the app `input.target.exe`, else
-`target.app`, `exe`, `app` (lower case). The first call for an app asks in Ask and Auto; Skip allows it at once with no event,
-the harness `approve` tool included. The person's answer grants or denies that app for the run, never as a rule ("Always
-allow" is a yes for the run). After a grant, Ask still asks for every input action and lets the five read actions pass,
-Auto runs known actions; an unknown action or a call naming no app asks in Ask and Auto. A denied app is denied without a
-question for the rest of the run. An unattended or peer run is denied without a question. The approval event is the usual
-`{ type: "approval", id, label, tool, input }` with `label` `"<tool>: <action> in <app>"`.
+`move` (alias `mouse_move`), `scroll`, `type`, `key`, `hold_key`, `focus_window`) and names its app in `input.target.exe`, else
+`target.app`, `exe`, `app` (lower case; `approval::computer_app`). The hub has no class and no per-app grant for it:
+`ApprovalHub::request_why` allows it at once, in every mode, with no question, no event and no rule, for a run the person is at
+or their own paired computer's, and refuses it for every other run (unattended, held, declining or a friend's) with
+`Forbidden::ComputerUse`; a read only run is refused it too (`SEQ_ONLY_WRITES`). What still holds is the harness's own check of
+each call, below.
 
 ## Screenshot to chat
 
@@ -2059,12 +2059,12 @@ the call is refused). One window at a time, never the whole desktop.
 - **Coordinates.** The window is captured at its native size and scaled to fit 1280x720 (never enlarged); every
   coordinate is mapped back against where the window is now. A window that changed size, a point outside the picture,
   or a click before a screenshot of that window is refused.
-- **Asking.** The call is checked and its window found first, then the hub asks (`approval::Class::Control`) with the
-  args and a `target` of what was found: `{window_id, app, exe, publisher, product, title}`; the grant key is
-  `publisher/product/exe` (the exe's version information; on macOS the bundle id, the app's name and its executable). The
-  first call for an app asks in Ask and Auto,
-  never in Skip; `wait` and `cursor_position` never ask. The permission prompt (`approve`) passes `mcp__seq__computer` on to
-  the call; any other server's `computer` asks there.
+- **Checking.** The call is checked and its window found first, then `run_computer` puts it to the hub
+  (`ApprovalHub::request`) with the args and a `target` of what was found: `{window_id, app, exe, publisher, product, title}`
+  (`computer_app` keys it `publisher/product/exe`: the exe's version information; on macOS the bundle id, the app's name and its
+  executable). The hub answers as above, so no call asks the person; `wait` and `cursor_position` never reach it. The permission
+  prompt (`approve`) passes `mcp__seq__computer` on to the call (`asks_inside`); any other server's `computer` is judged by the hub
+  the same way.
 - **Refused without a question:** this app's own window; windows on the capture hidden list (password managers,
   credential prompts); input into terminals or elevated windows; a point another window covers; a window that does not
   come to the front; typing into a password field (or one UI Automation or Accessibility cannot check); key combos that
@@ -2866,10 +2866,13 @@ it; seqd loads the header values only to scrub replies. The row's count uses `se
   is unchanged. A `structuredContent` whose value a text block already carries is sent once (the text block);
   kept, it stays an object.
 
-**Approval class** (`approval::Class::Connector`): judged like network or terminal (Ask and Auto ask, Skip runs it), except
-that the first call of each connector in a run asks in Ask and Auto (Skip allows it at once, also through the harness `approve` tool).
-"Always allow" is a yes for that call only.
-The CLI's own check of a connector tool (Claude `mcp__seqc_*`) passes: the wrapper asks with the call in hand.
+**Approval** (`connectors::APPROVAL_TOOL`, the harness tool `connector`; there is no approval class): the app stamps the call's
+`scope` from the connector's stored row for that tool, never from what the asker sent, and refuses a tool the row's grants turn
+off before the hub sees it. The hub then allows the call at once for the person's own run (their own paired computer's included)
+in every mode, asks the owner for a friend's run (a yes covers that call only, `ONCE_REMOTE`), and for a read only run or a run
+outside a coding thread allows only a call stamped `read` (`read_only_allows`). No call asks because it is a connector's or the
+first of its run, and no rule is kept. The CLI's own check of a connector tool (Claude `mcp__seqc_*`) passes: the wrapper asks
+with the call in hand.
 
 Tool search (system design slice 9; `sequence_core::toolsearch`). Every tool's card costs the model tokens in every
 turn. When a connector's whole `tools/list` reply, after the schema trim, is over the wrapper's `--search-over <bytes>`,
@@ -2899,23 +2902,9 @@ call is allowed, before it goes out, and writes the answer onto it when an HTTP 
 error clears its thread's steps; a turn that was stopped, failed, or cut by the app closing leaves them. When a later
 turn of that thread makes the same call: with a stored answer, the answer is returned with the new request's `id` and
 nothing is sent, once (the same call again in that turn is sent); with no stored answer, nobody knows whether it went
-through, so the approval input is stamped `"repeat": true` and the hub asks the person in every mode, under every
-"Always allow" rule and with "Never ask for sends" on. The card's label ends ": begun before the last turn was cut,
-it may already have happened"; a run nobody can answer is refused. A no leaves the step, so the next try asks again.
-If the step cannot be written down, the call is denied. Reads are never steps.
-Outside content (system design slice 8; `approval::outside`). A run that was let read from outside this computer (a
-`WebFetch` or `WebSearch`, a browser `open`, a shell command classed as a network call, a connector read) may have read
-an instruction somebody planted. The next call of that run that acts somewhere else is asked, in Ask and Auto, whatever
-"Always allow" rule or earlier yes of the run would have answered it: a shell command that is not known safe, a tool of
-an MCP server that is not Nova's, and a connector's draft, write or send. A connector's own content does not hold that
-connector's own calls, so reading and then writing in one connector follows its rule. The card's label ends ": this
-run has read outside content, so a yes covers this call only"; the yes saves no rule and lifts the hold until the run
-reads from outside again, a no leaves it on, and a run nobody can answer is refused. Reads, edits in the folder, safe
-commands and further web calls are not held. Skip and a Pilot on its own are unchanged. A sub-agent
-starts held for what its lead had read (`inherit_run`). When the app drops a run it keeps where the run read from under
-the store key `thread.read_outside.<thread id>` (a JSON list: a connector's id, `""` for the web), and the next turn the
-app opens for that chat starts held for it, since its agent still has that content in front of it; a yes to a held
-call empties it.
+through, so the approval input is stamped `"repeat": true`. The hub reads no stamp: the call goes out like any
+connector call, and only a card a friend's run raises ends its label ": begun before the last turn was cut, it may already have
+happened". If the step cannot be written down, the call is denied. Reads are never steps.
 A handoff (`handoff` tool, `inbox::send_in`) is a step too, keyed by its recipient, stage and body, and stored with the
 handoff in one transaction, so it has no unknown state: a later turn's same handoff after a cut returns the id of the
 one already sent, once, and the recipient has it once. `thread_message`, `delegate` and `agent_spawn` are not steps:
@@ -2939,7 +2928,7 @@ definitions, RESEARCH-harness-performance.md section 8).
 - A server echoing its token: scrubbed from every line before the agent sees it (a value under 4 bytes is not searched).
 - Prompt injection in tool output: fenced as untrusted data, as the browser tool's page text.
 - A newly added or changed server acting before the person trusts it: enabled for nobody until switched on; the first call per
-  connector per run asks in Ask and Auto.
+  connector's tools carry only the grants its row stores, and a scope turned off mid-run is refused.
 - Processes left behind by a count or a run: own process tree, killed on exit or timeout (test with a server that starts a
   grandchild).
 - Not held: a malicious server can still exfiltrate what it is given in a call's arguments, and it runs with the person's
