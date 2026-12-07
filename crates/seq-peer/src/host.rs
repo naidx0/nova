@@ -3798,6 +3798,25 @@ impl HostSession {
         true
     }
 
+    /// Whether the kept log holds any move of this chat from `from` to this computer's key.
+    pub fn ever_took_over_from(&self, from: &KeyId) -> bool {
+        let me = self.key();
+        self.log.iter().any(|k| {
+            let bytes = String::from_utf8_lossy(&k.bytes);
+            open_saved(&bytes, &me, &self.roster.chat_id, k.seq)
+                .ok()
+                .flatten()
+                .and_then(|inner| inner.verify().ok())
+                .is_some_and(|o| {
+                    o.key == *from
+                        && matches!(
+                            o.payload.frame,
+                            Frame::MemberOp { op: MemberOp::MoveHost { key, .. } } if key == me
+                        )
+                })
+        })
+    }
+
     /// Whether this chat is a copy taken by move ([`HostSession::take_over`]) from `from` that no member ever followed
     /// and that has sequenced nothing past the move: safe to drop only when `from` took that move back.
     pub fn stale_takeover_from(&self, from: &KeyId) -> bool {

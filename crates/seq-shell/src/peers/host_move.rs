@@ -218,9 +218,9 @@ impl Machine {
     }
 
     /// Whether this computer may ask `to` to drop a stale copy of `chat`: `Some(Some(seq))` when this computer recorded
-    /// taking back a move of `chat` to `to` at entry `seq`, `Some(None)` when this computer's own copy is not a stale
-    /// takeover from `to` (covers moves taken back by a previous build), and `None` otherwise so a stale copy never
-    /// drops the real chat.
+    /// taking back a move of `chat` to `to` at entry `seq`, `Some(None)` when this computer never took `chat` from `to`
+    /// in its kept log (covers moves taken back by a previous build), and `None` otherwise so a stale copy never drops
+    /// the real chat.
     pub(crate) fn may_drop_stale(&self, chat: &str, to: KeyId) -> Option<Option<u64>> {
         if let Some(seq) = (self.moves_undone().into_iter())
             .filter(|(c, k, _)| c == chat && *k == to)
@@ -229,10 +229,10 @@ impl Machine {
         {
             return Some(Some(seq));
         }
-        let own_stale = self
+        let own_takeover = self
             .hosted(chat)
-            .is_some_and(|s| s.stale_takeover_from(&to));
-        (!own_stale).then_some(None)
+            .is_some_and(|s| s.stale_takeover_from(&to) || s.ever_took_over_from(&to));
+        (!own_takeover).then_some(None)
     }
 
     /// Step 2: log the move of chat `chat` to computer `to` and store it retired. Nothing to do when it is retired
@@ -487,8 +487,8 @@ impl Machine {
     }
 
     /// Drop a copy of `chat` only when it is provably stale: `from` is one of this person's computers, this computer
-    /// took `chat` by move from `from`, no member ever followed it, it has sequenced nothing past that move (at `seq`
-    /// when given), and no turn runs in it.
+    /// took `chat` by move from `from`, this computer took no move to `from` back, no member ever followed it, it has
+    /// sequenced nothing past that move (at `seq` when given), and no turn runs in it.
     fn host_move_drop(&mut self, from: KeyId, chat: &str, args: &Value) -> Result<Value, Refusal> {
         if !self.answering_keys().contains(&from) {
             return Err(Refusal::new("forbidden", seq_peer::env::NOT_YOURS));
@@ -511,9 +511,12 @@ impl Machine {
         if self.turn_runs(chat) {
             return Err(refused("a turn runs in that chat"));
         }
-        let stale = self
-            .hosted(chat)
-            .is_some_and(|s| s.stale_takeover_from(&from) && seq.is_none_or(|n| s.head() == n));
+        let move_taken_back =
+            (self.moves_undone().into_iter()).any(|(c, k, _)| c == chat && k == from);
+        let stale = !move_taken_back
+            && self
+                .hosted(chat)
+                .is_some_and(|s| s.stale_takeover_from(&from) && seq.is_none_or(|n| s.head() == n));
         if !stale {
             return Err(Refusal::new(
                 "already_hosted",

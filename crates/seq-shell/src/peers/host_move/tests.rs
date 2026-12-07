@@ -1871,3 +1871,149 @@ fn a_stale_copy_never_drops_the_real_chat_even_after_a_move_back() {
     );
     assert_eq!(Rig::state(&r.home), Some(HostState::Active));
 }
+
+/// After the same chat has moved both ways, a stale copy that sequenced a message of its own must not make the real
+/// host drop its live chat. The caller has no undone-move record in this direction, and the real host has one for the
+/// caller, so both sides refuse the drop.
+#[test]
+fn a_stale_copy_that_ran_on_never_drops_the_real_chat_after_a_move_back() {
+    let r = Rig::new();
+    let (laptop, home) = (key(&r.laptop), key(&r.home));
+    r.net.cut(laptop, r.bo.key());
+    r.net.cut(home, r.bo.key());
+    // Move laptop -> home -> laptop while Bo is offline.
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    r.host_on(&r.laptop.clone());
+    let laptop_peers = r.laptop.clone();
+    move_hosts(&r.home, &mut |_, method, args| {
+        answer(&laptop_peers, home, method, &args).unwrap()
+    });
+    // Move laptop -> home with the last answer lost, then take it back on the laptop.
+    r.host_on(&r.home.clone());
+    let home_peers = r.home.clone();
+    move_hosts(
+        &r.laptop,
+        &mut |_, method, args| match answer(&home_peers, laptop, method, &args).unwrap() {
+            Ok(v) if v["done"] == true => {
+                Err(Refusal::new("offline", "That computer did not answer."))
+            }
+            a => a,
+        },
+    );
+    r.laptop.with(|m| m.host_move_back(CHAT)).unwrap();
+    assert_eq!(Rig::state(&r.laptop), Some(HostState::Active));
+    assert_eq!(Rig::state(&r.home), Some(HostState::Active));
+    r.home
+        .with(|m| {
+            m.with_host(CHAT, |s, sink| {
+                s.local_text("stale copy ran", &[], sink, T0)
+            })?
+            .map_err(|e| format!("{e:?}"))?;
+            Ok(())
+        })
+        .unwrap();
+    let before = r
+        .laptop
+        .with_quiet(|m| Ok(m.hosted(CHAT).unwrap().head()))
+        .unwrap();
+
+    // The stale copy has no undone-move record, but its kept log proves it previously took this chat from the laptop.
+    r.host_on(&r.laptop.clone());
+    let mut asked = vec![];
+    move_hosts(&r.home, &mut |_, method, args| {
+        asked.push(method.to_string());
+        answer(&laptop_peers, home, method, &args).unwrap()
+    });
+    assert_eq!(asked, [PREPARE], "the stale copy never asks for a drop");
+    assert_eq!(Rig::state(&r.laptop), Some(HostState::Active));
+    assert_eq!(Rig::state(&r.home), Some(HostState::Active));
+    let after = r
+        .laptop
+        .with_quiet(|m| Ok(m.hosted(CHAT).unwrap().head()))
+        .unwrap();
+    assert_eq!(after, before, "the live chat was not replaced");
+
+    // Even a direct request cannot make the real host drop the chat it took back from this caller.
+    let refused = answer(&r.laptop, home, DROP, &json!({ "chat": CHAT }))
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(refused.code, "already_hosted");
+    assert_eq!(Rig::state(&r.laptop), Some(HostState::Active));
+    let head = r
+        .laptop
+        .with_quiet(|m| Ok(m.hosted(CHAT).unwrap().head()))
+        .unwrap();
+    assert_eq!(head, before);
+}
+
+/// A drop recorded for one move cannot drop a copy at another log entry. The matching entry still can be dropped.
+#[test]
+fn a_drop_with_the_wrong_log_entry_is_refused() {
+    let r = Rig::new();
+    let laptop = key(&r.laptop);
+    r.host_on(&r.home.clone());
+    let home_peers = r.home.clone();
+    move_hosts(
+        &r.laptop,
+        &mut |_, method, args| match answer(&home_peers, laptop, method, &args).unwrap() {
+            Ok(v) if v["done"] == true => {
+                Err(Refusal::new("offline", "That computer did not answer."))
+            }
+            a => a,
+        },
+    );
+    let head = r
+        .home
+        .with_quiet(|m| Ok(m.hosted(CHAT).unwrap().head()))
+        .unwrap();
+    let refused = answer(
+        &r.home,
+        laptop,
+        DROP,
+        &json!({ "chat": CHAT, "seq": head + 1 }),
+    )
+    .unwrap()
+    .unwrap_err();
+    assert_eq!(refused.code, "already_hosted");
+    assert_eq!(Rig::state(&r.home), Some(HostState::Active));
+
+    let dropped = answer(&r.home, laptop, DROP, &json!({ "chat": CHAT, "seq": head }))
+        .unwrap()
+        .unwrap();
+    assert_eq!(dropped["dropped"], true);
+    assert_eq!(Rig::state(&r.home), None);
+}
+
+/// A move taken back by a previous build has no undone-move record: a provably stale copy is dropped without `seq`.
+#[test]
+fn a_stale_copy_without_an_undone_record_is_dropped_without_a_seq() {
+    let r = Rig::new();
+    let (home, laptop) = (key(&r.home), key(&r.laptop));
+    r.host_on(&r.home.clone());
+    let home_peers = r.home.clone();
+    move_hosts(
+        &r.laptop,
+        &mut |_, method, args| match answer(&home_peers, laptop, method, &args).unwrap() {
+            Ok(v) if v["done"] == true => {
+                Err(Refusal::new("offline", "That computer did not answer."))
+            }
+            a => a,
+        },
+    );
+    r.laptop.with(|m| m.host_move_back(CHAT)).unwrap();
+    r.laptop.with(|m| m.clear_move_undone(CHAT, home)).unwrap();
+    let mut drops = vec![];
+    move_hosts(&r.laptop, &mut |_, method, args| {
+        if method == DROP {
+            drops.push(args.clone());
+        }
+        answer(&home_peers, laptop, method, &args).unwrap()
+    });
+    assert_eq!(drops, [json!({ "chat": CHAT })]);
+    assert_eq!(
+        Rig::state(&r.laptop),
+        Some(HostState::Retired { host: home })
+    );
+    assert_eq!(Rig::state(&r.home), Some(HostState::Active));
+}
