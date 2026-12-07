@@ -350,44 +350,6 @@ fn editing_profile_name_drops_the_field_when_finished(cx: &mut TestAppContext) {
     assert!(!nova_shell::sidebar::name_field_alive(), "profile name TextArea leaked after Escape closed editing");
 }
 
-/// Contract change (`heard` drops a replaced screenshot at once, nothing queues it): replacing a browser
-/// tab's screenshot hands the old one back, and dropping it as `heard` does takes it out of the GPU sprite atlas.
-#[gpui::test]
-fn browser_tabs_drops_replaced_screenshot_from_atlas(cx: &mut TestAppContext) {
-    use crate::pages::surfaces::real::Frame;
-    cx.update(nova_kit::theme::init);
-    let make_img = |seed: u8| {
-        let mut rgba = image::RgbaImage::new(32, 24);
-        for p in rgba.pixels_mut() {
-            *p = image::Rgba([seed, seed.wrapping_mul(3), 200, 255]);
-        }
-        Arc::new(RenderImage::new(vec![image::Frame::new(rgba)]))
-    };
-    let img1 = make_img(11);
-    let img2 = make_img(22);
-    struct Host(gpui::Entity<crate::pages::surfaces::PaneState>);
-    impl Render for Host {
-        fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
-            div().size_full().child(crate::pages::surfaces::remote::browser_in_pane(&self.0, window, cx))
-        }
-    }
-    let (host, vcx) = cx.add_window_view(|_, cx| {
-        let mut s = crate::pages::surfaces::PaneState::with(None, false);
-        let _ = s.browser_tabs.step("run-1", || nova_kit::icons::Mark::Lead, Frame { url: "https://a.test".into(), title: "A".into(), action: "open".into(), image: Some(img1.clone()) }, 1);
-        Host(cx.new(|_| s))
-    });
-    vcx.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(vcx.update(|window, _| window.has_image_atlas_entry(&img1)), "control: first browser shot in atlas");
-    let (landed, old) = vcx.update(|_, cx| host.read(cx).0.clone().update(cx, |s, _| s.browser_tabs.shot("run-1", 1, Some(img2.clone()))));
-    assert!(landed && old.as_ref().is_some_and(|o| Arc::ptr_eq(o, &img1)), "the replaced screenshot comes back to the caller");
-    vcx.update(|window, cx| {
-        cx.drop_image(old.unwrap(), Some(window));
-        window.draw(cx).clear(cx);
-    });
-    let still_in_atlas = vcx.update(|window, _| window.has_image_atlas_entry(&img1));
-    assert!(!still_in_atlas, "replaced browser tab screenshot stayed in the GPU sprite atlas");
-}
-
 /// Redraws every view. No platform frame follows (a window the OS does not draw gets none): a cache's sweep must run
 /// on the draw alone.
 fn redraw(vcx: &mut gpui::VisualTestContext) {
@@ -413,8 +375,10 @@ fn a_doc_page_with_twelve_images_decodes_each_once(cx: &mut TestAppContext) {
         .collect();
     struct Host(Value, crate::pages::surfaces::doc::Ctx);
     impl Render for Host {
-        fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
-            div().size_full().child(crate::pages::surfaces::doc::view("twelve", &self.0, &self.1, cx))
+        fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+            let page = crate::pages::surfaces::doc::view("twelve", &self.0, &self.1, cx);
+            crate::pages::surfaces::files::after_frame(window, cx);
+            div().size_full().child(page)
         }
     }
     // Over budget from the first image: what the frame draws is the floor.
@@ -457,4 +421,187 @@ fn twenty_step_shots_on_screen_decode_each_once(cx: &mut TestAppContext) {
     assert_eq!(first, 20, "control: each shot decodes on the first draw");
     redraw(vcx);
     assert_eq!(super::shots::thumb_decodes() - first, 0, "the second draw of the same run decoded its shots again");
+}
+
+/// REV307B: the PNG goes A, B, then back to A while B still decodes: the card must end on A.
+#[gpui::test]
+fn rev307b_bot_frame_back_to_a_while_b_decodes(cx: &mut TestAppContext) {
+    cx.update(nova_kit::theme::init);
+    struct Host {
+        frame: super::bot_cards::Frame,
+    }
+    impl Render for Host {
+        fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+            let cards = super::bot_cards::Cards { frame: Some(self.frame.clone()), ..Default::default() };
+            let redraw: super::bot_cards::Redraw = Rc::new(|_, _| {});
+            div().size_full().children(super::bot_cards::grid("scout", "Scout", &cards, redraw, cx))
+        }
+    }
+    let make_frame = |png: Vec<u8>| super::bot_cards::Frame { working: true, png: Some(png), at: "9:41".into(), caption: "Working".into() };
+    let draw = |vcx: &mut gpui::VisualTestContext| vcx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx)
+    });
+    let (a, b) = (tiny_png(10), tiny_png(200));
+    let (host, vcx) = cx.add_window_view(|_, _| Host { frame: make_frame(a.clone()) });
+    draw(vcx);
+    vcx.run_until_parked();
+    draw(vcx);
+    let shown_a = super::bot_cards::shown_frame("scout").expect("A shown");
+    vcx.update(|_, cx| host.update(cx, |h, _| h.frame = make_frame(b.clone())));
+    draw(vcx);
+    vcx.update(|_, cx| host.update(cx, |h, _| h.frame = make_frame(a.clone())));
+    draw(vcx);
+    vcx.run_until_parked();
+    draw(vcx);
+    let now = super::bot_cards::shown_frame("scout").expect("a frame shown");
+    assert!(Arc::ptr_eq(&now, &shown_a), "the card's data is A again, but it shows the late-decoded B");
+}
+
+/// REV307B: an idle cached view's on-screen picture is evicted and decoded again whenever a sibling view draws alone.
+#[gpui::test]
+fn rev307b_cached_sibling_thrashes(cx: &mut TestAppContext) {
+    cx.update(nova_kit::theme::init);
+    let dir = temp_dir("rev307b-thrash");
+    std::fs::write(dir.join("a.png"), tiny_png(1)).unwrap();
+    std::fs::write(dir.join("b.png"), tiny_png(2)).unwrap();
+    struct Pic(std::path::PathBuf);
+    impl Render for Pic {
+        fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+            let ws = crate::pages::surfaces::DiskWorkspace::new(self.0.parent().unwrap().to_path_buf());
+            let r = crate::pages::surfaces::files::picture(&ws, self.0.file_name().unwrap().to_str().unwrap());
+            crate::pages::surfaces::files::after_frame(window, cx);
+            div().size_full().children(r.map(|r| gpui::img(r.0).size_full()))
+        }
+    }
+    struct Root(gpui::Entity<Pic>, gpui::Entity<Pic>);
+    impl Render for Root {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            div().size_full().flex().child(div().size(gpui::px(100.)).child(self.0.clone())).child(gpui::AnyView::from(self.1.clone()).cached(gpui::StyleRefinement::default().size_full()))
+        }
+    }
+    crate::pages::surfaces::files::set_decoded_budget(32 * 24 * 4);
+    let (a_path, b_path) = (dir.join("a.png"), dir.join("b.png"));
+    let (root, vcx) = cx.add_window_view(|_, cx| Root(cx.new(|_| Pic(a_path)), cx.new(|_| Pic(b_path))));
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    let start = crate::pages::surfaces::files::decodes();
+    let busy = root.read_with(vcx, |r, _| r.0.clone());
+    for _ in 0..10 {
+        vcx.update(|window, cx| {
+            busy.update(cx, |_, cx| cx.notify());
+            window.draw(cx).clear(cx);
+        });
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    let again = crate::pages::surfaces::files::decodes() - start;
+    assert_eq!(again, 0, "10 frames of the busy view decoded the idle cached view's on-screen picture {again} more times");
+}
+
+/// Pictures that fail to decode count against the budget too: drawn once and then no more, 1,500 of them in the files
+/// cache (64 MiB) and the thumbnail cache (32 MiB) come back within each budget at 64 KiB a failed decode.
+#[gpui::test]
+fn failed_decodes_count_against_the_real_budgets(cx: &mut TestAppContext) {
+    cx.update(nova_kit::theme::init);
+    let dir = temp_dir("failed-decodes");
+    for i in 0..1500 {
+        std::fs::write(dir.join(format!("bad{i}.png")), b"not a picture").unwrap();
+    }
+    struct Many(usize, std::path::PathBuf);
+    impl Render for Many {
+        fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+            let ws = crate::pages::surfaces::DiskWorkspace::new(self.1.clone());
+            for i in 0..self.0 {
+                assert!(crate::pages::surfaces::files::picture(&ws, &format!("bad{i}.png")).is_none());
+                assert!(super::shots::file_thumb(&self.1.join(format!("gone{i}.png"))).is_none());
+            }
+            crate::pages::surfaces::files::after_frame(window, cx);
+            super::shots::after_frame(window, cx);
+            div().size_full()
+        }
+    }
+    let (view, vcx) = cx.add_window_view(|_, _| Many(1500, dir.clone()));
+    redraw(vcx);
+    vcx.update(|_, cx| view.update(cx, |v, _| v.0 = 0));
+    for _ in 0..3 {
+        redraw(vcx);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    let (files, thumbs) = (crate::pages::surfaces::files::decoded_len(), super::shots::file_thumbs_len());
+    assert!(files <= (64 << 20) / (64 << 10), "{files} failed decodes kept in the files cache");
+    assert!(thumbs <= (32 << 20) / (64 << 10), "{thumbs} failed decodes kept in the thumbnail cache");
+}
+
+/// A bot card whose frame goes away lets its decoded picture go, from memory and the atlas.
+#[gpui::test]
+fn bot_card_forgets_its_frame_when_it_goes(cx: &mut TestAppContext) {
+    cx.update(nova_kit::theme::init);
+    struct Host(Option<super::bot_cards::Frame>);
+    impl Render for Host {
+        fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+            let cards = super::bot_cards::Cards { frame: self.0.clone(), ..Default::default() };
+            let redraw: super::bot_cards::Redraw = Rc::new(|_, _| {});
+            let _ = window;
+            div().size_full().children(super::bot_cards::grid("scout", "Scout", &cards, redraw, cx))
+        }
+    }
+    let frame = super::bot_cards::Frame { working: true, png: Some(tiny_png(10)), at: "9:41".into(), caption: "Working".into() };
+    let (host, vcx) = cx.add_window_view(|_, _| Host(Some(frame)));
+    vcx.run_until_parked();
+    redraw(vcx);
+    let a = super::bot_cards::shown_frame("scout").expect("control: the frame is drawn");
+    assert!(vcx.update(|window, _| window.has_image_atlas_entry(&a)), "control: in the atlas");
+    vcx.update(|_, cx| host.update(cx, |h, _| h.0 = None));
+    redraw(vcx);
+    vcx.run_until_parked();
+    assert_eq!(super::bot_cards::frames_held(), 0, "the card holds a frame it no longer has");
+    assert!(!vcx.update(|window, _| window.has_image_atlas_entry(&a)), "the gone frame stayed in the atlas");
+}
+
+/// A decoded bot frame redraws the view that shows the card, not every view in the window: a cached sibling does not
+/// draw again.
+#[gpui::test]
+fn a_decoded_bot_frame_redraws_only_its_card(cx: &mut TestAppContext) {
+    cx.update(nova_kit::theme::init);
+    struct Card(Option<super::bot_cards::Frame>);
+    impl Render for Card {
+        fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+            let cards = super::bot_cards::Cards { frame: self.0.clone(), ..Default::default() };
+            // As the chat's own Redraw does: the owner and the whole window.
+            let redraw: super::bot_cards::Redraw = Rc::new(|w, _| w.refresh());
+            let _ = window;
+            div().size_full().children(super::bot_cards::grid("scout", "Scout", &cards, redraw, cx))
+        }
+    }
+    struct Sibling(Rc<std::cell::Cell<usize>>);
+    impl Render for Sibling {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            self.0.set(self.0.get() + 1);
+            div().size_full()
+        }
+    }
+    struct Root(gpui::Entity<Card>, gpui::Entity<Sibling>);
+    impl Render for Root {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            div().size_full().flex().child(gpui::AnyView::from(self.0.clone()).cached(gpui::StyleRefinement::default().size_full())).child(gpui::AnyView::from(self.1.clone()).cached(gpui::StyleRefinement::default().size_full()))
+        }
+    }
+    let renders = Rc::new(std::cell::Cell::new(0));
+    let r = renders.clone();
+    let (root, vcx) = cx.add_window_view(|_, cx| Root(cx.new(|_| Card(None)), cx.new(|_| Sibling(r))));
+    let frame = super::bot_cards::Frame { working: true, png: Some(tiny_png(10)), at: "9:41".into(), caption: "Working".into() };
+    let card = root.read_with(vcx, |r, _| r.0.clone());
+    vcx.update(|window, cx| {
+        card.update(cx, |c, cx| {
+            c.0 = Some(frame);
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    assert!(super::bot_cards::shown_frame("scout").is_none(), "control: nothing decoded yet");
+    let before = renders.get();
+    vcx.run_until_parked();
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(super::bot_cards::shown_frame("scout").is_some(), "control: the frame decoded");
+    assert_eq!(renders.get(), before, "the decoded frame redrew a cached sibling view");
 }

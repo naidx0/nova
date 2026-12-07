@@ -1390,6 +1390,11 @@ fn other(ws: &dyn Workspace, file: &str, cx: &App) -> AnyElement {
 }
 
 #[cfg(test)]
+pub(crate) fn decoded_len() -> usize {
+    DECODED.with_borrow(FrameCache::len)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

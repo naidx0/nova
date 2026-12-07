@@ -353,6 +353,28 @@ fn replaced_browser_shots_are_let_go_with_the_panel_hidden(cx: &mut TestAppConte
     assert_eq!(held, 0, "{held} replaced screenshots still held with the panel hidden");
 }
 
+/// A Pilot's next browser step replaces the drawn screenshot: the app itself drops the old one from the GPU atlas.
+#[gpui::test]
+fn a_replaced_browser_shot_leaves_the_atlas(cx: &mut TestAppContext) {
+    let api = boot(cx, "surfaces-browser-atlas");
+    let id = api.create_thread("Check the site".into(), "claude".into(), None, None, None).unwrap();
+    let (host, cx) = open(cx, real_route(id, &Open::Browser));
+    let step = |url: &str| {
+        let ev = json!({"type": "widget", "kind": "browser", "data": {"action": "screenshot", "url": url, "title": "", "run": "t1-claude-1", "src": format!("data:image/png;base64,{PNG_4X2}")}});
+        api.events.emit("thread://event", json!({ "thread_id": id, "event": ev }));
+    };
+    let shot = |p: &PaneState, url: &str| p.browser_tabs.list.first().and_then(|t| t.frame.as_ref()).filter(|f| f.url == url).and_then(|f| f.image.clone());
+    step("https://example.com/1");
+    wait(cx, &host, "the first decoded screenshot", |p| shot(p, "https://example.com/1").is_some());
+    cx.run_until_parked();
+    let first = pane(cx, &host).read_with(cx, |p, _| shot(p, "https://example.com/1")).unwrap();
+    assert!(cx.update(|window, _| window.has_image_atlas_entry(&first)), "control: the drawn screenshot is in the atlas");
+    step("https://example.com/2");
+    wait(cx, &host, "the next decoded screenshot", |p| shot(p, "https://example.com/2").is_some_and(|i| !std::sync::Arc::ptr_eq(&i, &first)));
+    cx.run_until_parked();
+    assert!(!cx.update(|window, _| window.has_image_atlas_entry(&first)), "the replaced screenshot stayed in the GPU atlas");
+}
+
 /// A Page with every block kind core accepts.
 fn every_block_page() -> nova_data::serde_json::Value {
     json!({"title": "Launch report", "type": "Report", "updated": "Nov 20", "blocks": [
