@@ -158,3 +158,13 @@ pub(crate) fn json_from_str<T: serde::de::DeserializeOwned>(s: &str) -> serde_js
 /// Whether this build trusts a run's own relay root (the `local-relay-ca` feature): only a debug build. A shipped binary asserts
 /// it is off.
 pub const LOCAL_RELAY_CA: bool = cfg!(feature = "local-relay-ca");
+
+/// A peer's person id as a computer keeps it: "me" is a store's word for its own person, so a peer's id that reads
+/// as it (any case, any spaces around it) is "me-2". Every path that stores a peer's id goes through this.
+pub fn peer_person_id(id: &str) -> String {
+    if id.trim().eq_ignore_ascii_case("me") {
+        "me-2".into()
+    } else {
+        id.to_string()
+    }
+}
