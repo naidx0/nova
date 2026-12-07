@@ -371,6 +371,21 @@ fn drawn_value(handle: gpui::WindowHandle<nova_scenes::Nova>, prefix: &str, cx: 
     .flatten()
 }
 
+/// The window's pixels without their alpha, made in the RGBA's own buffer: an RGB copy beside it was a second 14.6 MB
+/// block, and macOS malloc keeps freed large blocks resident for 20 to 60 s, so a run reading idle memory after a shot
+/// read both (`tests/script_shot_footprint.rs`).
+#[cfg(feature = "shot")]
+fn rgb_in_place(img: image::RgbaImage) -> image::RgbImage {
+    let (w, h) = img.dimensions();
+    let mut px = img.into_raw();
+    let n = px.len() / 4;
+    for i in 1..n {
+        px.copy_within(i * 4..i * 4 + 3, i * 3);
+    }
+    px.truncate(n * 3);
+    image::RgbImage::from_raw(w, h, px).expect("an RGBA image's pixels fit its own size in RGB")
+}
+
 #[cfg(feature = "shot")]
 fn act(handle: gpui::WindowHandle<nova_scenes::Nova>, step: &Step, out: &Path, cx: &mut gpui::App) -> Result<(), String> {
     use gpui::{Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput};
@@ -388,7 +403,7 @@ fn act(handle: gpui::WindowHandle<nova_scenes::Nova>, step: &Step, out: &Path, c
             .map_err(|e| e.to_string())?;
         std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
         let path = out.join(format!("{name}.png"));
-        return image::DynamicImage::ImageRgba8(img).to_rgb8().save(&path).map_err(|e| e.to_string());
+        return rgb_in_place(img).save(&path).map_err(|e| e.to_string());
     }
     let os = cx.platform_info().os;
     let key = |s: &str| Keystroke::parse_with_os(s, os).map_err(|e| format!("{s}: {e}"));
@@ -621,6 +636,14 @@ mod tests {
         assert_eq!(requested(env(&relaunched)), Some(PathBuf::from("/tmp/after.txt")), "Restart now's launch runs the second");
         assert_eq!(out_dir(Path::new("/tmp/s/walk.txt"), env(&[])), PathBuf::from("/tmp/s"));
         assert_eq!(out_dir(Path::new("/tmp/s/walk.txt"), env(&[(OUT_ENV, "/tmp/o")])), PathBuf::from("/tmp/o"));
+    }
+
+    /// The shot's RGB, made in place, is the window's RGBA with its alpha dropped, as `to_rgb8` made it.
+    #[cfg(feature = "shot")]
+    #[test]
+    fn a_shot_drops_only_the_alpha() {
+        let rgba = image::RgbaImage::from_fn(5, 3, |x, y| image::Rgba([x as u8 * 40, y as u8 * 70, (x * y) as u8, 128 + x as u8]));
+        assert_eq!(rgb_in_place(rgba.clone()), image::DynamicImage::ImageRgba8(rgba).to_rgb8());
     }
 
     /// A step at an element's centre moves the window's pointer there, so it goes through the
