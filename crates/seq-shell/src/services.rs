@@ -317,6 +317,27 @@ mod tests {
         );
     }
 
+    /// Let the events loop finish what it began. Its feed pass runs on the blocking pool in real time while
+    /// this clock is paused, so a fixed number of yields can count before the pull lands (Linux CI saw 0).
+    /// Settled once every iteration it began has parked again, on two looks in a row, within 10 real seconds.
+    async fn settle(counts: &crate::live::EventsPollCounts) {
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        let mut quiet = 0;
+        while quiet < 2 && std::time::Instant::now() < end {
+            for _ in 0..4 {
+                tokio::task::yield_now().await;
+            }
+            let checks = counts.checks.load(Ordering::SeqCst);
+            if checks > 0 && counts.parked.load(Ordering::SeqCst) == checks {
+                quiet += 1;
+            } else {
+                quiet = 0;
+                // Blocks this runtime thread on purpose: the blocking pool runs on, the paused clock does not.
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+    }
+
     /// corpus.db and its WAL churn on every pull (cursor, sync stamps, dedupe). Those writes are the
     /// poll's own output, not a reason to pull again: with a feed whose connector always fails, ten
     /// idle minutes stay at the one-a-minute cadence instead of spinning on its own writes (review MUST1).
@@ -340,21 +361,12 @@ mod tests {
         let counts = Arc::new(crate::live::EventsPollCounts::default());
         let (stop_tx, stop_rx) = watch::channel(false);
         let task = tokio::spawn(Live::run_events_poll_loop(live, counts.clone(), stop_rx));
-        for _ in 0..8 {
-            tokio::task::yield_now().await;
-        }
+        settle(&counts).await;
         let base = counts.pulls.load(Ordering::SeqCst);
         for _ in 0..20 {
             tokio::time::advance(Duration::from_secs(30)).await;
-            for _ in 0..20 {
-                tokio::task::yield_now().await;
-            }
+            settle(&counts).await;
         }
-        // feed_pass runs on spawn_blocking; give the last pull time to land before counting.
-        for _ in 0..20 {
-            tokio::task::yield_now().await;
-        }
-        std::thread::sleep(Duration::from_millis(50));
         let delta = counts.pulls.load(Ordering::SeqCst) - base;
         let _ = stop_tx.send(true);
         let _ = task.await;
