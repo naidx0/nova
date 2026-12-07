@@ -720,7 +720,7 @@ fn rich_thread(api: &nova_data::Api, rounds: usize) -> (i64, i64) {
     let cid = super::real::chat_id(t);
     s.create_chat(&cid, "Rich").unwrap();
     s.add_chat_member(&cid, &nova_data::sequence_core::group::ChatMember::person("ana", "Ana")).unwrap();
-    let sub = s.create_thread("Sub".into(), "claude", Some(t)).unwrap();
+    let sub = s.create_thread("Sub", "claude", Some(t)).unwrap();
     let edit_step = |path: &str| serde_json::json!({ "type": "step", "kind": "edit", "label": "Edited", "target": path, "status": "done" }).to_string();
     s.add_message(sub, "agent", "step", &edit_step("/repo/sub_edited.rs")).unwrap();
     let mut ids = Vec::with_capacity(rounds);
