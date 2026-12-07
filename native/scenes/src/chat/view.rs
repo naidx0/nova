@@ -2505,10 +2505,11 @@ impl ThreadView {
     }
 
     /// The waiting approval card the person is looking at, and its tag: the newest, nearest the composer (PR 1261:
-    /// never an older Ship card above it). Only the last turn's: a send declines the card that waits.
+    /// never an older Ship card above it). It reads the whole thread: a send declines only the newest of two waiting
+    /// cards, so an older one can sit above the person's line.
     fn shown_approval(&self) -> Option<(usize, SharedString)> {
         let ask = nova_data::sequence_core::threadtools::ASK_TAG;
-        items::last_turn(&self.model.items).find_map(|(ix, i)| match i {
+        self.model.items.iter().enumerate().rev().find_map(|(ix, i)| match i {
             Item::PilotLine {
                 question: Some(q), ..
             } if q.picked.is_none() && (is_approval_id(&q.other) || (q.other.starts_with(ask) && items::is_approval(q))) => Some((ix, q.other.clone())),

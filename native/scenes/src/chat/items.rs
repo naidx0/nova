@@ -3143,17 +3143,17 @@ pub(crate) fn rate_limit_shelf(ix: usize, r: &RateLimit, view: &Entity<ThreadVie
     super::notice("clock", line, "rate-limit-line", actions, cx).debug_selector(|| "rate-limit".into()).into_any_element()
 }
 
-/// The newest message's rate limit that still waits for an answer, with its item: the shelf on the chat box. Only the
-/// last turn's: a send supersedes the resume an earlier pause scheduled (seq-shell `turn`).
+/// The newest message's rate limit that still waits for an answer, with its item: the shelf on the chat box. It can
+/// sit above the person's line (a send refused before it was stored still posts it), so it reads the whole thread.
 pub fn waiting_limit(items: &[Item]) -> Option<(usize, &RateLimit)> {
-    last_turn(items).find_map(|(i, it)| match it {
+    items.iter().enumerate().rev().find_map(|(i, it)| match it {
         Item::Message { rate_limit: Some(r), .. } => Some((i, r)),
         _ => None,
     })
 }
 
-/// The thread's last turn, newest row first: the rows after the person's own newest send. A frame's tail scans read
-/// these, not the whole thread.
+/// The thread's last turn, newest row first: the rows after the person's own newest send. The question dock's scan
+/// reads these, not the whole thread.
 pub fn last_turn(items: &[Item]) -> impl Iterator<Item = (usize, &Item)> {
     let me = Who::me().name();
     items.iter().enumerate().rev().take_while(move |(_, i)| {
