@@ -4540,7 +4540,7 @@ value, and an error is the words to show (a refusal's `message`, "That is not on
 is none, "Your other computers are not connected on this one yet." before the channel runs).
 
 **Moving the host** (`seq_shell::peers::host_move`). When `device_host` names another computer of the person, every group
-chat with other people this computer hosts moves there (never a link's chat, `dev-…`; a team chat as below). Three calls
+chat with other people this computer hosts moves there (never a link's chat, `dev-…`; a team chat as below). Four calls
 on this channel, answered by the peer node rather than `envapi` (so not in the table above): `host_move_prepare { chat }`
 answers `{ ok: true, team: true, addr }` (`addr`: where the new host can be reached now) when the new host can take the
 chat (refused when it is a member of the chat, or when it runs the chat already, and without the risk notice
@@ -4558,7 +4558,7 @@ already took answers `done: true` at once. A `done` answer names in `want` the f
 the new host keeps no bytes of (`HostSession::files_missing`), and `host_move_file { chat, hash, part, parts, data }`
 carries each one's bytes as base64 in the same pieces, answering `{ ok: true, done }`: at the last piece the new host
 checks them against the file's hash and keeps them (`HostSession::take_file`), and a file it does not lack answers
-`done: true` at once. The answering computer buffers parts of at most four chats at once (a file counts as its chat) and refuses past that. The steps, each safe to run again: the old host checks the save it will ship, its move entry and
+`done: true` at once. `host_move_drop { chat, seq? }` drops a stale copy of `chat` left behind on a computer that took a move the old host later took back (and was linked again), answering `{ ok: true, dropped }`: honoured only when the authenticated caller is one of the person's own computers (`answering_keys`), this computer took `chat` by move from that caller (`HostSession::stale_takeover_from`, matching `seq` when given), no member ever followed it (`acked < head`, none online), it has sequenced nothing past the move, and no turn runs in it; any other call is refused (`forbidden` for a key outside the circle, `already_hosted` for a copy that members follow or that ran on). The answering computer buffers parts of at most four chats at once (a file counts as its chat) and refuses past that. The steps, each safe to run again: the old host checks the save it will ship, its move entry and
 roster snapshot included, fits in the parts (at most 1024) and that the owner's files it keeps come to at most 256 MiB
 (what a host keeps of one chat in memory), and prepare is asked (a refusal of any changes nothing), then, while the move
 is still due to that computer, the old host logs `move_host` (with the `addr` prepare answered, else the last one that
@@ -4575,8 +4575,7 @@ another host meanwhile. A move not told whose new host is no longer one of the p
 retirement, or before its `done` was told) is taken back (`HostSession::undo_move`): the chat runs on the old host again
 as before, what members wrote meanwhile lands there, and the next pass moves it on when `device_host` names another of
 the person's computers. No member followed the removed computer, so a copy it took up reaches nobody: members take log
-entries only from the host they talk to. That copy refuses the chat if asked again (it runs it already), and the old
-host refuses the copy's own move the same way, so neither replaces the other. A chat with an agent turn running on the old host (a prompt's run or the owner's own turn,
+entries only from the host they talk to. The old host remembers the taken-back move (`host_moves_undone`): if that computer is linked again and refuses `host_move_prepare` with `already_hosted`, the old host asks it to drop the stale copy (`host_move_drop`) and retries the move, while the stale copy's own move to the old host is still refused so it never replaces the live chat. A chat with an agent turn running on the old host (a prompt's run or the owner's own turn,
 started or waiting to start, including a prompt held only because this machine cannot run it yet) is not asked about nor retired until the turn ends, so its answer lands in the chat it
 runs in; it moves at the next pass after. A retired host never releases a held prompt or opens a run stream, so nothing starts there after the move. The retired chat stays on the old computer: it answers late frames with `host_moved` and still
 welcomes members with its log, so one that was away takes the `host_moved` entry and follows. A member follows when the
@@ -4611,8 +4610,7 @@ host has that chain, the chat runs there with the team as the save had it. From 
 new host. The hand-over lasts 30 days from the move (`teams::HAND_OVER_MS`, `Team::host_moved_at` by the chain's clock):
 meanwhile the new host also sends the chain to the person's other computers, and the old one takes it and follows the
 team (someone the new host removes is no teammate of the old computer's either); then the old computer lets the team
-go, unless a chat of that team still runs there or holds an unfinished move (and even if the new host was later removed). Not covered: a computer that kept a copy of a move taken back is never given the chat
-again while it holds it (the move to it is refused each pass); a move an earlier build retired, which it told at once,
+go, unless a chat of that team still runs there or holds an unfinished move (and even if the new host was later removed). Not covered: a move an earlier build retired, which it told at once,
 whose new host is removed before it took the chat still leaves the chat on neither; a team chat whose team another
 person runs stays where it is (only that person's machine appends to the team, and it does not hear from this one), and
 so does a shared workspace's chat (its host keeps the workspace's invites as well as the chain); a teammate that stays out

@@ -617,3 +617,107 @@ fn a_team_chat_moves_to_the_host_over_the_channel_with_its_team() {
         .unwrap();
     assert_eq!(name, "Acme Inc");
 }
+
+/// Over the sealed env channel, `host_move_drop` is refused to a friend outside the circle and to another circle
+/// computer that did not move the chat here, while the old host that took the move back drops the stale copy and
+/// completes the move.
+#[test]
+fn a_stale_copy_drops_over_the_channel_only_for_the_old_host() {
+    use crate::peers::host_move::{move_hosts, DROP};
+    use seq_peer::HostState;
+    let net = MemNetwork::new();
+    let (laptop, studio, desk, bo) = (
+        pc("Laptop", &net),
+        pc("Studio", &net),
+        pc("Desk", &net),
+        pc("Bo", &net),
+    );
+    circle(&[&laptop, &studio, &desk]);
+    befriend(&studio, &bo, "Bo");
+    befriend(&bo, &studio, "Studio");
+    for p in [&laptop, &studio, &desk] {
+        p.peers
+            .with_quiet(|m| {
+                m.acknowledge(now_ms())?;
+                m.set_device_host(Some(studio.key));
+                Ok(())
+            })
+            .unwrap();
+    }
+    let mode = sequence_core::approval::Mode::Ask;
+    laptop
+        .peers
+        .with(|m| m.host_chat("c1", "Docs", None, &[], mode, None, now_ms()))
+        .unwrap();
+    let here = start(&laptop);
+    let _there = start(&studio);
+    let desk_env = start(&desk);
+    let bo_env = start(&bo);
+    // Studio takes c1 up, but its done answer is lost; laptop takes the move back.
+    move_hosts(
+        &laptop.peers,
+        &mut |to, method, args| match here.call(to, method, args, WAIT) {
+            Ok(v) if v["done"] == true => {
+                Err(Refusal::new("offline", "That computer did not answer."))
+            }
+            other => other,
+        },
+    );
+    laptop.peers.with(|m| m.host_move_back("c1")).unwrap();
+    let state = |p: &Pc| {
+        p.peers
+            .with_quiet(|m| Ok(m.hosted("c1").map(|s| s.state().clone())))
+            .unwrap()
+    };
+    assert_eq!(state(&laptop), Some(HostState::Active));
+    assert_eq!(state(&studio), Some(HostState::Active));
+    // A friend outside the circle cannot drop the copy: dropped at the network gate, and forbidden at the channel gate
+    // even if a hostile node claims studio in its own circle and studio's network lets its frames through.
+    let bo_id = bo.peers.with_quiet(|m| Ok(m.identity().clone())).unwrap();
+    let mut claim = Circle::found(&bo_id, "Bo", 1);
+    claim.add(&bo_id, studio.key, "Studio", 2).unwrap();
+    bo.peers
+        .with_quiet(|m| {
+            assert!(m.social.set_circle(claim.entries()));
+            m.net.restrict(seq_peer::env::CHANNEL, vec![studio.key]);
+            Ok(())
+        })
+        .unwrap();
+    let err = bo_env
+        .call(
+            studio.key,
+            DROP,
+            json!({ "chat": "c1" }),
+            Duration::from_secs(1),
+        )
+        .unwrap_err();
+    assert_eq!(err.code, "offline");
+    studio
+        .peers
+        .with_quiet(|m| {
+            m.net
+                .restrict(seq_peer::env::CHANNEL, vec![laptop.key, desk.key, bo.key]);
+            Ok(())
+        })
+        .unwrap();
+    let err = bo_env
+        .call(studio.key, DROP, json!({ "chat": "c1" }), WAIT)
+        .unwrap_err();
+    assert_eq!(err.code, "forbidden");
+    assert_eq!(state(&studio), Some(HostState::Active));
+    // Another circle computer that did not move the chat here cannot drop it either.
+    let err = desk_env
+        .call(studio.key, DROP, json!({ "chat": "c1" }), WAIT)
+        .unwrap_err();
+    assert_eq!(err.code, "already_hosted");
+    assert_eq!(state(&studio), Some(HostState::Active));
+    // The old host drops the stale copy and moves the chat to studio over the env channel.
+    move_hosts(&laptop.peers, &mut |to, method, args| {
+        here.call(to, method, args, WAIT)
+    });
+    assert_eq!(
+        state(&laptop),
+        Some(HostState::Retired { host: studio.key })
+    );
+    assert_eq!(state(&studio), Some(HostState::Active));
+}

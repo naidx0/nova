@@ -3798,6 +3798,41 @@ impl HostSession {
         true
     }
 
+    /// Whether this chat is a copy taken by move ([`HostSession::take_over`]) from `from` that no member ever followed
+    /// and that has sequenced nothing past the move: safe to drop only when `from` took that move back.
+    pub fn stale_takeover_from(&self, from: &KeyId) -> bool {
+        let me = self.key();
+        if self.state != HostState::Active
+            || *from == me
+            || self.head == 0
+            || self.roster.owner().map(|o| o.key) != Some(me)
+            || !self.runs.is_empty()
+            || !self.inbound.is_empty()
+            || !self.uploads.is_empty()
+            || self
+                .peers
+                .values()
+                .any(|p| p.online || p.acked >= self.head)
+        {
+            return false;
+        }
+        let Some(last) = self.log.back().filter(|k| k.seq == self.head) else {
+            return false;
+        };
+        let bytes = String::from_utf8_lossy(&last.bytes);
+        open_saved(&bytes, &me, &self.roster.chat_id, self.head)
+            .ok()
+            .flatten()
+            .and_then(|inner| inner.verify().ok())
+            .is_some_and(|o| {
+                o.key == *from
+                    && matches!(
+                        o.payload.frame,
+                        Frame::MemberOp { op: MemberOp::MoveHost { key, .. } } if key == me
+                    )
+            })
+    }
+
     /// The owner's own note for the chat's shared brain: sealed like a member's, ordered into the same log.
     /// `uid` is the sender's own id (an outbox row's, say): a retried send materializes once.
     pub fn send_team_note(
