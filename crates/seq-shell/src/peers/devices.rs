@@ -3262,7 +3262,7 @@ impl Machine {
                 add(*until);
             }
         }
-        if let Some(at) = super::github_link::rejoin_deadline(self) {
+        if let Some(at) = super::github_link::rejoin_deadline(self, now) {
             add(at);
         }
         let online: Vec<KeyId> = self.net.peers().into_iter().map(|p| p.key).collect();

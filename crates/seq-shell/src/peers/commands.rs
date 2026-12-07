@@ -578,9 +578,16 @@ fn spawn_pump_with(
         .ok()
 }
 
-/// How long the pump sleeps for a deadline at `at` (Unix ms) when it is `now`.
+/// How long the pump sleeps for a deadline at `at` (Unix ms) when it is `now`: a deadline still past after the pass
+/// that was due for it waits the floor ([`crate::services::PAST_DUE_FLOOR_MS`]), never a 1 ms spin.
 fn deadline_wait(at: i64, now: i64) -> Duration {
-    Duration::from_millis(at.saturating_sub(now).max(1) as u64)
+    let left = at.saturating_sub(now);
+    let ms = if left > 0 {
+        left
+    } else {
+        crate::services::PAST_DUE_FLOOR_MS
+    };
+    Duration::from_millis(ms as u64)
 }
 
 /// What a linked computer's events mean here (17d): a run asked of it shows in its side thread and ends it; a new link

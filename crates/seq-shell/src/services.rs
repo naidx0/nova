@@ -8,6 +8,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::sync::watch;
 
+/// The shortest a background loop sleeps for a deadline already past. A pass that ran and left its deadline past due
+/// (a blocked row, a failed query, a hold that outlives it) would otherwise wake again at once and spin; this floor
+/// keeps it at four checks a second at most until something changes.
+pub(crate) const PAST_DUE_FLOOR_MS: i64 = 250;
+
 /// Starts it all, once per process. `cli_updates` also starts the CLI update check, which reads PATH and asks the npm
 /// registry: tests leave it off (never a real CLI or the network).
 pub fn start(live: Arc<Live>, store_dir: &Path, cli_updates: bool) {

@@ -632,12 +632,15 @@ pub(crate) fn end_ask(m: &mut Machine, newer: impl Fn(&str, &str) -> bool, now: 
 /// When the ask `end_ask` waits on ends by the code's life alone, in Unix ms (`None` while no ask waits or the
 /// state is not `Asked`). The pump's deadline read cannot run `kept` (it may write), so it reads the raw value:
 /// one that does not parse simply gives no deadline, and `end_ask` still ends it on the next pass for any reason.
-pub(crate) fn rejoin_deadline(m: &Machine) -> Option<i64> {
+/// `None` too once that life has passed at `now`: only a held yes keeps such an ask, and the hold's own end is its
+/// deadline; a past one here would wake the pump with nothing to do.
+pub(crate) fn rejoin_deadline(m: &Machine, now: i64) -> Option<i64> {
     if m.rejoin() != Some(Rejoin::Asked) {
         return None;
     }
     let ask: Option<(String, String, i64)> = m.db.get(ASKED).ok().flatten();
     ask.map(|(_, _, at)| at + seq_peer::codes::DEVICE_TTL_MS)
+        .filter(|end| *end > now)
 }
 
 /// Where a computer asking to link again keeps the code it asked on (the hex key of the computer that left it, the code,
@@ -4809,7 +4812,7 @@ mod tests {
         m.save(ASKED, &("aa".to_string(), "code-1".to_string(), T0))
             .unwrap();
         assert_eq!(
-            rejoin_deadline(&m),
+            rejoin_deadline(&m, T0),
             Some(T0 + seq_peer::codes::DEVICE_TTL_MS)
         );
         // While the code lives the ask still waits.
