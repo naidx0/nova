@@ -245,12 +245,9 @@ fn uid_known(
     kind: &str,
     local: &str,
 ) -> rusqlite::Result<Option<String>> {
-    c.query_row(
-        "SELECT uid FROM sync_uids WHERE kind=?1 AND local=?2",
-        [kind, local],
-        |r| r.get(0),
-    )
-    .optional()
+    c.prepare_cached("SELECT uid FROM sync_uids WHERE kind=?1 AND local=?2")?
+        .query_row([kind, local], |r| r.get(0))
+        .optional()
 }
 
 fn uid_of(c: &rusqlite::Connection, kind: &str, local: &str) -> rusqlite::Result<String> {
@@ -449,13 +446,12 @@ const THREADS_BACKFILLED: &str = "sync.threads";
 
 /// The Pilot whose DM local thread `id` is (`teammates::dm_thread_key`).
 fn dm_pilot(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<String>> {
-    Ok(c.query_row(
-        "SELECT value FROM app_kv WHERE key=?1",
-        [crate::teammates::dm_thread_key(id)],
-        |r| r.get::<_, String>(0),
-    )
-    .optional()?
-    .filter(|v| !v.is_empty()))
+    Ok(c.prepare_cached("SELECT value FROM app_kv WHERE key=?1")?
+        .query_row([crate::teammates::dm_thread_key(id)], |r| {
+            r.get::<_, String>(0)
+        })
+        .optional()?
+        .filter(|v| !v.is_empty()))
 }
 
 /// Thread `id` as its `thread` op carries it; `None` for a thread that is gone or imported (read-only, never synced).
@@ -1089,53 +1085,80 @@ fn thread_fold(c: &rusqlite::Connection, uid: &str, body: &str) -> rusqlite::Res
 }
 
 /// Record one message's `msg` operation inside the caller's transaction: a uid on the row (minted once) and the op,
-/// so the log carries this device's chats to the person's other computers as an append-only union (S10).
-pub(crate) fn msg_logged(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<()> {
+/// so the log carries this device's chats to the person's other computers as an append-only union (S10). `tail` is
+/// this device's chain, read once per sweep; `threads` holds what each thread's messages carry, read on its first one.
+fn msg_logged(
+    c: &rusqlite::Connection,
+    id: i64,
+    tail: &mut Tail,
+    threads: &mut HashMap<i64, MsgThread>,
+) -> rusqlite::Result<()> {
     // The row takes the uid bound when it was written (its live event carried it); a streamed reply's, the one row it was
     // folded into, or its first row when it was not folded. A row from before the binding gets a new one.
-    c.execute(
-        "UPDATE messages SET uid=COALESCE((SELECT uid FROM sync_msg_uid WHERE msg_id=?1), lower(hex(randomblob(16))))
-         WHERE id=?1 AND (uid IS NULL OR uid='')",
-        [id],
-    )?;
-    c.execute("DELETE FROM sync_msg_uid WHERE msg_id=?1", [id])?;
-    let (uid, tid, role, kind, body, at): (String, i64, String, String, String, i64) = c
-        .query_row(
-            "SELECT uid, thread_id, role, kind, body, created_at FROM messages WHERE id=?1",
-            [id],
-            |r| {
-                Ok((
-                    r.get(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get(3)?,
-                    r.get(4)?,
-                    r.get(5)?,
-                ))
-            },
-        )?;
-    let (title, agent): (String, String) = c
-        .query_row("SELECT title, agent FROM threads WHERE id=?1", [tid], |r| {
-            Ok((r.get(0)?, r.get(1)?))
+    // The sweep picked the row for its missing uid in this transaction, so the update always takes; one that did not
+    // (a uid already set) is a row logged before, and gets no second op.
+    let row: Option<(String, i64, String, String, String, i64)> = c
+        .prepare_cached(
+            "UPDATE messages SET uid=COALESCE((SELECT uid FROM sync_msg_uid WHERE msg_id=?1), lower(hex(randomblob(16))))
+             WHERE id=?1 AND (uid IS NULL OR uid='') RETURNING uid, thread_id, role, kind, body, created_at",
+        )?
+        .query_row([id], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
         })
-        .unwrap_or_default();
-    append(
+        .optional()?;
+    c.prepare_cached("DELETE FROM sync_msg_uid WHERE msg_id=?1")?
+        .execute([id])?;
+    let Some((uid, tid, role, kind, body, at)) = row else {
+        return Ok(());
+    };
+    let t = match threads.entry(tid) {
+        std::collections::hash_map::Entry::Occupied(t) => t.into_mut(),
+        std::collections::hash_map::Entry::Vacant(v) => {
+            let (title, agent): (String, String) = c
+                .prepare_cached("SELECT title, agent FROM threads WHERE id=?1")?
+                .query_row([tid], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap_or_default();
+            v.insert(MsgThread {
+                uid: uid_of(c, "thread", &tid.to_string())?,
+                title,
+                agent,
+                dm: dm_pilot(c, tid)?,
+            })
+        }
+    };
+    // A message's uid is its own: no note's create or edit op names it, so its op has no parent to look up.
+    tail.push(
         c,
         &uid,
-        false,
         "msg",
+        String::new(),
         crate::json_to_string(&MsgBody {
-            thread: uid_of(c, "thread", &tid.to_string())?,
-            title,
-            agent,
+            thread: t.uid.clone(),
+            title: t.title.clone(),
+            agent: t.agent.clone(),
             role,
             kind,
             body,
             created_at: at,
-            dm: dm_pilot(c, tid)?,
+            dm: t.dm.clone(),
         })
         .unwrap_or_default(),
     )
+}
+
+/// What every `msg` op of one thread carries of it ([`MsgBody`]).
+struct MsgThread {
+    uid: String,
+    title: String,
+    agent: String,
+    dm: Option<String>,
 }
 
 /// A `msg` operation for every message the log does not carry yet, oldest first: rows written before the log, or
@@ -1171,14 +1194,34 @@ pub(crate) fn msg_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
         piece!("m"),
         piece!("y")
     );
-    let ids: Vec<i64> = c
-        .prepare(&sql)?
-        .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    for id in ids {
-        msg_logged(c, id)?;
+    let pending = || -> rusqlite::Result<Vec<i64>> {
+        c.prepare(&sql)?.query_map([], |r| r.get(0))?.collect()
+    };
+    let mut ids = pending()?;
+    if ids.is_empty() {
+        return Ok(());
     }
-    Ok(())
+    // One sweep is one run of appends in one transaction: the chain's tail and each thread's fields are read once and
+    // carried, not read again for every row, so a backlog of thousands holds the writer for its own writes and no more.
+    // A caller with no transaction of its own (`add_message`, an offer) gets one, so no other process appends to the
+    // chain between two rows; the rows are read again inside it, in case another sweep logged them first.
+    let tx = match c.is_autocommit() {
+        true => {
+            let tx = rusqlite::Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
+            ids = pending()?;
+            Some(tx)
+        }
+        false => None,
+    };
+    let mut tail = Tail::read(c, false)?;
+    let mut threads = HashMap::new();
+    for id in ids {
+        msg_logged(c, id, &mut tail, &mut threads)?;
+    }
+    match tx {
+        Some(tx) => tx.commit(),
+        None => Ok(()),
+    }
 }
 
 /// The local thread id a `msg` body's thread names; a thread first seen here materializes with the title and agent
@@ -1345,15 +1388,12 @@ fn stored_doc(
 }
 
 pub(super) fn device(c: &rusqlite::Connection) -> rusqlite::Result<String> {
-    c.execute(
+    c.prepare_cached(
         "INSERT OR IGNORE INTO app_kv(key,value) VALUES('sync.device',lower(hex(randomblob(16))))",
-        [],
-    )?;
-    c.query_row(
-        "SELECT value FROM app_kv WHERE key='sync.device'",
-        [],
-        |r| r.get(0),
-    )
+    )?
+    .execute([])?;
+    c.prepare_cached("SELECT value FROM app_kv WHERE key='sync.device'")?
+        .query_row([], |r| r.get(0))
 }
 
 pub(super) fn op_hash(o: &MemOp) -> String {
@@ -1566,46 +1606,84 @@ fn append(
     kind: &str,
     body: String,
 ) -> rusqlite::Result<()> {
-    // A local-only note's operations stay on this device, and so does the snapshot that folds them: never sent to a peer.
-    let device = if local_only { LOCAL.into() } else { device(c)? };
-    let (seq, prev_hash) = c
-        .query_row(
-            "SELECT seq, hash FROM mem_ops WHERE device=?1 ORDER BY seq DESC LIMIT 1",
-            [&device],
-            |r| Ok((r.get::<_, i64>(0)?, r.get(1)?)),
-        )
-        .optional()?
-        .unwrap_or_default();
-    let last: i64 = c.query_row("SELECT IFNULL(max(hlc),0) FROM mem_ops", [], |r| r.get(0))?;
+    // The note's newest text version, which this op was made from.
     let parent = c
-        .query_row(
+        .prepare_cached(
             "SELECT hash FROM mem_ops WHERE uid=?1 AND kind IN ('create','edit') ORDER BY hlc DESC, device DESC LIMIT 1",
-            [uid],
-            |r| r.get(0),
-        )
+        )?
+        .query_row([uid], |r| r.get(0))
         .optional()?
         .unwrap_or_default();
-    let mut o = MemOp {
-        device,
-        seq: seq + 1,
-        hlc: (now() << 16).max(last + 1),
-        uid: uid.into(),
-        kind: kind.into(),
-        parent,
-        body_hash: crate::proof::sha256_hex(body.as_bytes()),
-        body,
-        prev_hash,
-        hash: String::new(),
-    };
-    o.hash = op_hash(&o);
-    insert(c, &o)
+    Tail::read(c, local_only)?.push(c, uid, kind, parent, body)
+}
+
+/// The end of one device's chain: the next op takes `seq + 1`, names `prev_hash` and is later than `last` (the newest
+/// op of any device). Read from the log, then moved past each op [`Tail::push`] appends, so a run of appends in one
+/// transaction reads the log once and writes what reading it before each op would.
+struct Tail {
+    device: String,
+    seq: i64,
+    prev_hash: String,
+    last: i64,
+}
+
+impl Tail {
+    fn read(c: &rusqlite::Connection, local_only: bool) -> rusqlite::Result<Tail> {
+        // A local-only note's operations stay on this device, and so does the snapshot that folds them: never sent to a
+        // peer.
+        let device = if local_only { LOCAL.into() } else { device(c)? };
+        let (seq, prev_hash) = c
+            .prepare_cached(
+                "SELECT seq, hash FROM mem_ops WHERE device=?1 ORDER BY seq DESC LIMIT 1",
+            )?
+            .query_row([&device], |r| Ok((r.get::<_, i64>(0)?, r.get(1)?)))
+            .optional()?
+            .unwrap_or_default();
+        let last: i64 = c
+            .prepare_cached("SELECT IFNULL(max(hlc),0) FROM mem_ops")?
+            .query_row([], |r| r.get(0))?;
+        Ok(Tail {
+            device,
+            seq,
+            prev_hash,
+            last,
+        })
+    }
+
+    fn push(
+        &mut self,
+        c: &rusqlite::Connection,
+        uid: &str,
+        kind: &str,
+        parent: String,
+        body: String,
+    ) -> rusqlite::Result<()> {
+        let mut o = MemOp {
+            device: self.device.clone(),
+            seq: self.seq + 1,
+            hlc: (now() << 16).max(self.last + 1),
+            uid: uid.into(),
+            kind: kind.into(),
+            parent,
+            body_hash: crate::proof::sha256_hex(body.as_bytes()),
+            body,
+            prev_hash: std::mem::take(&mut self.prev_hash),
+            hash: String::new(),
+        };
+        o.hash = op_hash(&o);
+        insert(c, &o)?;
+        self.seq = o.seq;
+        self.last = o.hlc;
+        self.prev_hash = o.hash;
+        Ok(())
+    }
 }
 
 fn insert(c: &rusqlite::Connection, o: &MemOp) -> rusqlite::Result<()> {
-    c.execute(
+    c.prepare_cached(
         "INSERT INTO mem_ops(device,seq,hlc,uid,kind,parent,body,body_hash,prev_hash,hash) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-        params![o.device, o.seq, o.hlc, o.uid, o.kind, o.parent, o.body, o.body_hash, o.prev_hash, o.hash],
-    )?;
+    )?
+    .execute(params![o.device, o.seq, o.hlc, o.uid, o.kind, o.parent, o.body, o.body_hash, o.prev_hash, o.hash])?;
     Ok(())
 }
 
