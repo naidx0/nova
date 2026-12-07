@@ -4,6 +4,11 @@
 
 /// The picture in `bytes`, its first frame when it moves; `None` when it is not a picture the app reads.
 pub fn decode(bytes: &[u8]) -> Option<image::DynamicImage> {
+    #[cfg(target_os = "macos")]
+    if matches!(image::guess_format(bytes), Ok(image::ImageFormat::Gif | image::ImageFormat::WebP)) {
+        let first = gpui::decode_with_system(bytes)?.into_iter().next()?;
+        return Some(image::DynamicImage::ImageRgba8(first.into_buffer()));
+    }
     image::load_from_memory(bytes).ok()
 }
 

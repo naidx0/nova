@@ -846,7 +846,7 @@ pub(super) fn decoded(path: &std::path::Path) -> Option<Arc<RenderImage>> {
         c.borrow_mut()
             .entry(path.to_path_buf())
             .or_insert_with(|| {
-                let mut rgba = image::open(path).ok()?.to_rgba8();
+                let mut rgba = crate::pictures::open(path)?.to_rgba8();
                 // GPUI's RenderImage is BGRA.
                 for p in rgba.pixels_mut() {
                     p.0.swap(0, 2);
