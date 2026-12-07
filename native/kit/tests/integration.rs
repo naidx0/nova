@@ -102,6 +102,7 @@ fn every_test_file_is_registered() {
         "controls.rs",
         "face_stack.rs",
         "file_links.rs",
+        "infer_list.rs",
         "focus.rs",
         "fonts.rs",
         "frames.rs",
