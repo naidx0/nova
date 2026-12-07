@@ -5340,4 +5340,134 @@ Signup form shipped; copy review open."
             "Settings keeps no level with its default"
         );
     }
+
+    /// Build a thread with `total` messages, plus replies, reactions, products and edited files
+    /// spread across the thread, returning `(thread_id, page_lo, page_hi, page_since, page_until)`.
+    fn build_large_chat_thread(s: &Store, total: usize) -> (i64, i64, i64, i64, i64) {
+        let t = s.create_thread("Large", "claude", None).unwrap();
+        let sub = s.create_thread("Sub", "claude", Some(t)).unwrap();
+        let edit_step = |path: &str| {
+            serde_json::json!({
+                "type": "step", "kind": "edit", "label": "Edited",
+                "target": path, "status": "done"
+            })
+            .to_string()
+        };
+        s.add_message(sub, "agent", "step", &edit_step("/repo/sub_edited.rs"))
+            .unwrap();
+        let mut ids = Vec::with_capacity(total);
+        for i in 0..total {
+            let id = match i % 10 {
+                0 => s
+                    .add_message_by(t, "user", "text", &format!("row-{i:05}"), Some("me"))
+                    .unwrap(),
+                1 => s
+                    .add_message_by(
+                        t,
+                        "agent",
+                        "step",
+                        &edit_step(&format!("/repo/file-{i:05}.rs")),
+                        Some("agent:claude"),
+                    )
+                    .unwrap(),
+                2 if !ids.is_empty() => {
+                    let target = ids[ids.len() - 1];
+                    s.note_reply(t, target, "me").unwrap();
+                    s.add_message_by(t, "user", "text", &format!("reply-{i:05}"), Some("me"))
+                        .unwrap()
+                }
+                _ => s
+                    .add_message_by(
+                        t,
+                        "agent",
+                        "text",
+                        &format!("row-{i:05}"),
+                        Some("agent:claude"),
+                    )
+                    .unwrap(),
+            };
+            ids.push(id);
+            if i % 10 == 4 {
+                s.toggle_reaction(t, id, "me", "👍").unwrap();
+            }
+            if i % 10 == 5 {
+                let ts = 1_700_000_000_000i64 + (i as i64) * 1000;
+                s.conn
+                    .execute(
+                        "INSERT INTO artifacts(thread_id,key,version,title,path,kind,language,content,created_at) \
+                         VALUES(?1,?2,1,?3,?4,'doc','markdown','body',?5)",
+                        params![t, format!("doc-{i:05}.md"), format!("Doc {i}"), format!("/repo/doc-{i:05}.md"), ts],
+                    )
+                    .unwrap();
+            }
+        }
+        let all = s.messages_before(t, i64::MAX, 150).unwrap();
+        let lo = all.first().unwrap().id;
+        let hi = all.last().unwrap().id;
+        let since = 1_700_000_000_000i64 + ((total.saturating_sub(150)) as i64) * 1000;
+        (t, lo, hi, since, i64::MAX)
+    }
+
+    #[test]
+    fn thread_products_in_stays_bounded_on_5k_rows() {
+        let mut s_small = Store::memory_db().unwrap();
+        let (t_s, lo_s, hi_s, since_s, until_s) = build_large_chat_thread(&s_small, 500);
+        let mut s_large = Store::memory_db().unwrap();
+        let (t_l, lo_l, hi_l, since_l, until_l) = build_large_chat_thread(&s_large, 5_000);
+
+        let measure = |s: &mut Store,
+                       label: &str,
+                       t: i64,
+                       lo: i64,
+                       hi: i64,
+                       since: i64,
+                       until: i64| {
+            let st_authors = s.count_steps().unwrap();
+            let a = s.message_authors_in(t, lo, hi).unwrap();
+            let authors_steps = st_authors.get();
+            drop(st_authors);
+
+            let st_prod = s.count_steps().unwrap();
+            let p = s.thread_products_in(t, since, until).unwrap();
+            let prod_steps = st_prod.get();
+            drop(st_prod);
+
+            let st_edit = s.count_steps().unwrap();
+            let e = s.edited_files(t).unwrap();
+            let edit_steps = st_edit.get();
+            drop(st_edit);
+
+            let st_rep = s.count_steps().unwrap();
+            let r = s.thread_replies(t).unwrap();
+            let rep_steps = st_rep.get();
+            drop(st_rep);
+
+            let st_rx = s.count_steps().unwrap();
+            let rx = s.thread_reactions(t, "me").unwrap();
+            let rx_steps = st_rx.get();
+            drop(st_rx);
+
+            eprintln!(
+                "PROBE {label}: authors=({} rows, {} steps) products=({} rows, {} steps) edited=({} rows, {} steps) replies=({} rows, {} steps) reactions=({} rows, {} steps)",
+                a.len(),
+                authors_steps,
+                p.len(),
+                prod_steps,
+                e.len(),
+                edit_steps,
+                r.len(),
+                rep_steps,
+                rx.len(),
+                rx_steps
+            );
+            prod_steps
+        };
+
+        let prod_small = measure(&mut s_small, "500", t_s, lo_s, hi_s, since_s, until_s);
+        let prod_large = measure(&mut s_large, "5000", t_l, lo_l, hi_l, since_l, until_l);
+        assert!(
+            prod_large <= prod_small * 2 + 200,
+            "thread_products_in scaled linearly with thread size: 500-row={prod_small} steps vs 5000-row={prod_large} steps (missing index on artifacts(thread_id, created_at, id))"
+        );
+    }
 }
