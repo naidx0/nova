@@ -987,6 +987,33 @@ pub struct Friend {
 }
 
 /// Every friend (`list_friends`) as a Direct row.
+/// A teammate who had not taken the team's moved chain when its hand-over ended: they keep the old team until a new
+/// team code brings them the current one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Behind {
+    pub key: String,
+    pub name: String,
+    /// Their role in the team, the role a new code for them gives.
+    pub role: String,
+}
+
+/// The teammates behind in the team view `view` (`Api::team_view`) at `now`: once the hand-over of the team's last host
+/// move has ended, the people the owner's computer has not heard caught up (only the owner's view says who has).
+pub fn behind_in(view: &Value, now: i64) -> Vec<Behind> {
+    if view["hand_over_ends_at"].as_i64().is_none_or(|end| now < end) {
+        return vec![];
+    }
+    let people = view["people"].as_array().into_iter().flatten();
+    people
+        .filter(|p| p["caught_up"] == false)
+        .map(|p| {
+            let key = p["key"].as_str().unwrap_or_default();
+            let short: String = key.chars().take(8).collect();
+            Behind { key: key.into(), name: views::clean_name(p["name"].as_str().unwrap_or_default(), &short, 32), role: p["role"].as_str().unwrap_or("member").into() }
+        })
+        .collect()
+}
+
 pub fn friends(p: &Peers) -> Vec<Friend> {
     let v = commands::list_friends(p).unwrap_or_default();
     v["friends"]

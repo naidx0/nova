@@ -3157,6 +3157,21 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
+    // The owner's Team after their team moved to another of their computers and its hand-over ended: Bo never caught
+    // up, so one line tells them and offers a new code; Cy caught up and has none.
+    Scene {
+        id: "612o",
+        name: "settings-team-behind",
+        route: || {
+            let (view, now) = crate::pages::settings::team::behind_sample();
+            crate::pages::settings::team::stage_team(view, now);
+            Route::Page("team".into())
+        },
+        width: WINDOW_W,
+        height: WINDOW_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
     // Memory, Home's fourth view (its scene keeps its old name: the fidelity map knows it by it).
     Scene {
         id: "613",

@@ -3239,6 +3239,9 @@ impl Machine {
                     team_id,
                     chats,
                 } => self.on_team_chats(from, team_id, chats),
+                SocialEvent::TeamHeld {
+                    key, team_id, len, ..
+                } => self.on_team_held(key, team_id, len),
                 SocialEvent::Circle => {
                     if let Err(e) = self.save_devices() {
                         self.note_error(e);
