@@ -208,7 +208,10 @@ fn streaming_costs_one_small_frame_a_delta_however_long_the_reply(cx: &mut TestA
         };
         let (early, late) = (median(&costs[50..150]), median(&costs[500..600]));
         let worst = costs.iter().cloned().fold(0.0, f64::max);
-        println!("PERF stream {what} rows={rows} deltas={} early_floor_ms={early:.2} late_floor_ms={late:.2} worst_ms={worst:.2}", costs.len());
+        let mut sorted = costs.clone();
+        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let p95 = sorted[sorted.len() * 95 / 100];
+        println!("PERF stream {what} rows={rows} deltas={} early_floor_ms={early:.2} late_floor_ms={late:.2} p95_ms={p95:.2} worst_ms={worst:.2}", costs.len());
         assert!(late <= early * 3.0 + 2.0, "{what}: a late delta costs {late:.2} ms against {early:.2} ms early: the reply re-lays out whole");
     }
 }
@@ -270,4 +273,65 @@ fn a_live_runs_new_rows_cost_one_frame_each(cx: &mut TestAppContext) {
     println!("PERF live_run_growth frames_asked_per_row={per_row:?}");
     assert!(per_row.iter().all(|n| *n <= 2), "each new row of a live run asks for at most two more frames: {per_row:?}");
     motion::set_virtual_now(None);
+}
+
+/// A 2,000-row thread whose newest turn is a reply streaming in, drawn on its tail.
+fn long_stream(coding: bool, cx: &mut TestAppContext) -> (Entity<ThreadView>, &mut VisualTestContext) {
+    cx.update(|cx| {
+        nova_kit::theme::init(cx);
+        nova_kit::controls::text_area::bind_keys(cx);
+    });
+    let (view, cx): (Entity<ThreadView>, _) = cx.add_window_view(move |_, cx| {
+        let mut v = ThreadView::new(data::source(cx).thread("site-launch"), cx);
+        v.coding = coding;
+        let mut items = rows(2000);
+        items.push(Item::bubble("explain the parser"));
+        v.set_items(items);
+        v
+    });
+    cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+    for i in 0..3 {
+        cx.update(|_, cx| view.update(cx, |v, cx| v.bench_text(&format!("word{i} "), cx)));
+        frame(cx);
+    }
+    (view, cx)
+}
+
+/// A streaming frame builds each drawn row once: the list's height pass (Infer) laid the visible rows out, then its
+/// paint pass laid them out again, so every row on screen was built twice a frame while a reply streamed.
+#[gpui::test]
+fn a_streaming_frame_builds_each_drawn_row_once(cx: &mut TestAppContext) {
+    let (view, cx) = long_stream(false, cx);
+    for i in 0..5 {
+        cx.update(|_, cx| view.update(cx, |v, cx| v.bench_text(&format!("more{i} "), cx)));
+        super::view::take_row_builds();
+        frame(cx);
+        let built = super::view::take_row_builds();
+        let last = view.read_with(cx, |v, _| v.model.items.len() - 1);
+        assert!(built.contains(&last), "control: the streaming reply is built this frame: {built:?}");
+        let mut twice: Vec<usize> = built.iter().copied().filter(|ix| built.iter().filter(|b| *b == ix).count() > 1).collect();
+        twice.sort_unstable();
+        twice.dedup();
+        assert!(twice.is_empty(), "rows built more than once in one streaming frame: {twice:?} of {built:?}");
+    }
+}
+
+/// The per-frame tail scans (the docked question, a waiting approval, the rate-limit shelf) read the thread's last
+/// turn, back to the person's newest send, not the whole thread: a send answers the docked question, declines a
+/// waiting approval and supersedes a scheduled resume, so nothing they look for lies above it.
+#[gpui::test]
+fn the_tail_scans_read_only_the_last_turn(cx: &mut TestAppContext) {
+    let (view, cx) = long_stream(true, cx);
+    view.read_with(cx, |v, _| {
+        let items = &v.model.items;
+        let turn = items.len() - items.iter().rposition(|i| matches!(i, Item::Bubble { .. })).unwrap();
+        super::items::take_touched();
+        assert_eq!(v.docked_question(), None);
+        let q = super::items::take_touched();
+        assert!(!v.approval_open());
+        let a = super::items::take_touched();
+        assert!(super::items::waiting_limit(items).is_none());
+        let l = super::items::take_touched();
+        assert!(q <= turn && a <= turn && l <= turn, "a {}-row thread whose last turn is {turn} rows: the question read {q}, the approval {a}, the shelf {l}", items.len());
+    });
 }

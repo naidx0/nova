@@ -2508,11 +2508,14 @@ impl ThreadView {
     /// never an older Ship card above it).
     fn shown_approval(&self) -> Option<(usize, SharedString)> {
         let ask = nova_data::sequence_core::threadtools::ASK_TAG;
-        self.model.items.iter().enumerate().rev().find_map(|(ix, i)| match i {
-            Item::PilotLine {
-                question: Some(q), ..
-            } if q.picked.is_none() && (is_approval_id(&q.other) || (q.other.starts_with(ask) && items::is_approval(q))) => Some((ix, q.other.clone())),
-            _ => None,
+        self.model.items.iter().enumerate().rev().find_map(|(ix, i)| {
+            items::touched();
+            match i {
+                Item::PilotLine {
+                    question: Some(q), ..
+                } if q.picked.is_none() && (is_approval_id(&q.other) || (q.other.starts_with(ask) && items::is_approval(q))) => Some((ix, q.other.clone())),
+                _ => None,
+            }
         })
     }
 
@@ -2677,7 +2680,10 @@ impl ThreadView {
     /// The open question the person is asked now (approvals and walk-away cards keep their pills in the timeline): the
     /// newest unanswered one, the paged one when a turn asked several.
     pub(crate) fn open_question(&self) -> Option<usize> {
-        let open = |i: usize| matches!(&self.model.items[i], Item::PilotLine { question: Some(q), .. } if q.picked.is_none() && !items::is_approval(q) && !super::leave::is_card(q));
+        let open = |i: usize| {
+            items::touched();
+            matches!(&self.model.items[i], Item::PilotLine { question: Some(q), .. } if q.picked.is_none() && !items::is_approval(q) && !super::leave::is_card(q))
+        };
         let last = (0..self.model.items.len()).rev().find(|&i| open(i))?;
         Some(
             items::questions(&self.model.items, last)
@@ -3560,6 +3566,14 @@ impl ThreadView {
 #[cfg(test)]
 thread_local! {
     static RENDERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Each row the list built since the last take, by index, as often as it built it.
+    static ROW_BUILDS: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The rows the list built since the last call, in build order.
+#[cfg(test)]
+pub(crate) fn take_row_builds() -> Vec<usize> {
+    ROW_BUILDS.with(|b| std::mem::take(&mut *b.borrow_mut()))
 }
 
 /// The "Load earlier" pill over a long thread's drawn rows (1057): small, centred, on a hairline.
@@ -3864,6 +3878,8 @@ impl Render for ThreadView {
             self.composer.update(cx, |c, cx| c.set_folded(up, cx));
         }
         let list_el = list(self.list.clone(), move |ix, window, cx| {
+            #[cfg(test)]
+            ROW_BUILDS.with(|b| b.borrow_mut().push(ix));
             let Some(view) = view.upgrade() else {
                 return div().into_any_element();
             };

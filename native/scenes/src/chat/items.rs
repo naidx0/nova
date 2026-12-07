@@ -3145,10 +3145,31 @@ pub(crate) fn rate_limit_shelf(ix: usize, r: &RateLimit, view: &Entity<ThreadVie
 
 /// The newest message's rate limit that still waits for an answer, with its item: the shelf on the chat box.
 pub fn waiting_limit(items: &[Item]) -> Option<(usize, &RateLimit)> {
-    items.iter().enumerate().rev().find_map(|(i, it)| match it {
-        Item::Message { rate_limit: Some(r), .. } => Some((i, r)),
-        _ => None,
+    items.iter().enumerate().rev().find_map(|(i, it)| {
+        touched();
+        match it {
+            Item::Message { rate_limit: Some(r), .. } => Some((i, r)),
+            _ => None,
+        }
     })
+}
+
+#[cfg(test)]
+thread_local! {
+    static TOUCHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts one row a per-frame tail scan read (tests only).
+#[inline(always)]
+pub(crate) fn touched() {
+    #[cfg(test)]
+    TOUCHED.with(|t| t.set(t.get() + 1));
+}
+
+/// The rows the tail scans read since the last call.
+#[cfg(test)]
+pub(crate) fn take_touched() -> usize {
+    TOUCHED.with(|t| t.replace(0))
 }
 
 /// A message that carries a rate limit and nothing else: its limit is the shelf on the chat box, so the thread draws
