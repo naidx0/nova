@@ -4513,12 +4513,13 @@ already took answers `done: true` at once. A `done` answer names in `want` the f
 the new host keeps no bytes of (`HostSession::files_missing`), and `host_move_file { chat, hash, part, parts, data }`
 carries each one's bytes as base64 in the same pieces, answering `{ ok: true, done }`: at the last piece the new host
 checks them against the file's hash and keeps them (`HostSession::take_file`), and a file it does not lack answers
-`done: true` at once. The steps, each safe to run again: the old host checks the save fits in the parts (at most 1024)
-and that the owner's files it keeps come to at most 256 MiB (what a host keeps of one chat in memory), and prepare is
-asked (a refusal of any changes nothing), then, while the picked host is still that computer, the old host logs `move_host`
-held from the members (`HostSession::move_host`, kept as `HostSaved::moving`) and stores the chat retired (from here it
-never sequences again, so there is never a second active host; a store that fails takes the move back in memory, so a
-failed save is no retirement and nothing ships), then the save ships with the move last (`HostSession::move_save`) until
+`done: true` at once. The answering computer buffers parts of at most four chats at once (a file counts as its chat) and refuses past that. The steps, each safe to run again: the old host checks the save it will ship, its move entry and
+roster snapshot included, fits in the parts (at most 1024) and that the owner's files it keeps come to at most 256 MiB
+(what a host keeps of one chat in memory), and prepare is asked (a refusal of any changes nothing), then, while the picked
+host is still that computer, the old host logs `move_host` held from the members (`HostSession::move_host`, kept as
+`HostSaved::moving`) and stores the chat retired (from here it never sequences again, so there is never a second active
+host; a save too large with its move or a store that fails takes the move back in memory, so the chat is not retired and
+nothing ships), then the save ships with the move last (`HostSession::move_save`) until
 a `done`, then each file in its `want` that the old host keeps (one kept nowhere is gone already), then the old host
 tells the move (`HostSession::release_move`: the entry joins its log and goes to the
 members) and remembers it (`host_moves_done` in its peer state) and ships it no more. Until the move is told, the old
@@ -4530,8 +4531,8 @@ as before, what members wrote meanwhile lands there, and the next pass moves it 
 the person's computers. No member followed the removed computer, so a copy it took up reaches nobody: members take log
 entries only from the host they talk to. That copy refuses the chat if asked again (it runs it already), and the old
 host refuses the copy's own move the same way, so neither replaces the other. A chat with an agent turn running on the old host (a prompt's run or the owner's own turn,
-started or waiting to start) is not asked about nor retired until the turn ends, so its answer lands in the chat it
-runs in; it moves at the next pass after. The retired chat stays on the old computer: it answers late frames with `host_moved` and still
+started or waiting to start, including a prompt held only because this machine cannot run it yet) is not asked about nor retired until the turn ends, so its answer lands in the chat it
+runs in; it moves at the next pass after. A retired host never releases a held prompt or opens a run stream, so nothing starts there after the move. The retired chat stays on the old computer: it answers late frames with `host_moved` and still
 welcomes members with its log, so one that was away takes the `host_moved` entry and follows. A member follows when the
 roster's owner keeps their id and changes key (`MemberEvent::HostFollowed`, `peer://host_moved`): it talks to the new
 key from its place in the log, with its replay marks, and resends what the old host refused. An older build ends the chat

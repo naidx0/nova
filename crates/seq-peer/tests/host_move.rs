@@ -6,9 +6,10 @@ use seq_peer::history::{HistoryItem, Past};
 use seq_peer::host::RestoreError;
 use seq_peer::id::Identity;
 use seq_peer::member::{Ended, MemberEvent};
+use seq_peer::prompt::VecSink;
 use seq_peer::roster::{Access, Change, Denied, MemberOp};
 use seq_peer::transport::Route;
-use seq_peer::wire::{Frame, Payload, ReceiptState, SignedEnvelope};
+use seq_peer::wire::{Frame, Payload, ReceiptState, Refusal, SignedEnvelope};
 use seq_peer::{Consent, HostSession, HostState, Policy, Transport};
 
 fn texts(evs: &[MemberEvent]) -> Vec<(u64, String, String)> {
@@ -58,6 +59,33 @@ fn history(on: bool) -> Access {
         history: on,
         mode: None,
     }
+}
+
+/// A retired host never starts a turn: a prompt it still holds is not released to its runner, and a run asked to
+/// begin on it is refused as the chat is gone from it.
+#[test]
+fn a_retired_host_never_releases_a_prompt_or_starts_a_run() {
+    let mut w = World::new(Policy::hold_prompts());
+    w.host_agent("claude");
+    let ana = w.add(2, "ana", "Ana");
+    w.peers[ana]
+        .s
+        .send_text("@claude run it", &["claude".to_string()], w.now)
+        .unwrap();
+    w.settle();
+    assert_eq!(w.host.held().len(), 1);
+    let held = w.host.held()[0].id;
+    w.move_host(9);
+    let old = &mut w.retired[0].0;
+    assert!(matches!(old.state(), HostState::Retired { .. }));
+    let mut sink = VecSink::default();
+    assert!(old.release(held, &mut sink, w.now).is_err());
+    assert!(sink.0.is_empty(), "nothing was released to the runner");
+    assert_eq!(old.held().len(), 1, "the prompt stays held");
+    assert_eq!(
+        old.agent_started("run-1", "claude"),
+        Err(Refusal::ChatDeleted)
+    );
 }
 
 #[test]

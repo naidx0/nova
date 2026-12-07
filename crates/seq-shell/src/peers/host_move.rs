@@ -52,6 +52,8 @@ const MAX_FILES: u64 = if cfg!(test) {
 const PART: usize = if cfg!(test) { 4 * 1024 } else { 128 * 1024 };
 /// Most parts one save may have (a chat's save is a few MiB at most).
 const MAX_PARTS: usize = if cfg!(test) { 32 } else { 1024 };
+/// Most chats whose parts this computer buffers at once (a file's key is its chat's, before the slash).
+const MAX_TAKING_CHATS: usize = 4;
 /// How often the pump looks for a move due, and how long a move that failed waits to be tried again.
 const EVERY_MS: i64 = 10_000;
 /// Where the moves this computer finished are kept: chat and the log entry of its move.
@@ -70,6 +72,10 @@ struct Bundle {
 #[derive(Default)]
 pub(crate) struct Taking(HashMap<String, Vec<Option<String>>>);
 
+fn taking_chat(key: &str) -> &str {
+    key.split_once('/').map_or(key, |(chat, _)| chat)
+}
+
 impl Taking {
     /// Keep part `part` of `parts` (in `args`) under `key`: the whole text once every part is here.
     fn put(&mut self, key: &str, args: &Value) -> Result<Option<String>, Refusal> {
@@ -80,6 +86,11 @@ impl Taking {
         let (part, parts) = (part as usize, parts as usize);
         if parts == 0 || parts > MAX_PARTS || part >= parts {
             return Err(Refusal::new("invalid", "not a part of a chat"));
+        }
+        let chat = taking_chat(key);
+        let moving: BTreeSet<&str> = self.0.keys().map(|key| taking_chat(key)).collect();
+        if !moving.contains(chat) && moving.len() >= MAX_TAKING_CHATS {
+            return Err(refused("too many chats are moving here"));
         }
         let got = self.0.entry(key.to_string()).or_default();
         if got.len() != parts {
@@ -167,6 +178,11 @@ impl Machine {
         }
         self.with_host(chat, |s, _| s.move_host(to, now))?
             .map_err(super::ops::refusal_text)?;
+        if let Err(e) = self.host_move_parts(chat) {
+            // Not shipped, so not done: the move goes back before the point of no return.
+            let _ = self.with_host(chat, |s, _| s.undo_move());
+            return Err(e);
+        }
         if let Err(e) = self.persist() {
             // Not stored, so not done: the chat runs here as before, and no member heard of the move (held).
             let _ = self.with_host(chat, |s, _| s.undo_move());
