@@ -1892,7 +1892,7 @@ impl PeerView {
         }).collect();
         let grid = arts.iter().filter(|a| self.file_thumb(a.1, a.3).is_some()).count() > 1;
         let items = arts.into_iter().map(|(k, name, size, hash)| (self.file_thumb(name, hash).is_some(), self.file_chip(k, name, size, hash, grid, window, cx))).collect();
-        super::shots::flush_evicted(window);
+        super::shots::after_frame(window);
         nova_kit::controls::attachment::arrange(format!("peer-files-{i}"), items).debug_selector(move || format!("peer-files-{i}")).mt(u(sp_2))
     }
     /// An overlay opens: an open reaction picker closes first, fading out on the menus' close curve.

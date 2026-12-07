@@ -1499,11 +1499,13 @@ pub fn rename_me(name: &str) {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static LAST_NAME_FIELD: std::cell::RefCell<Option<gpui::WeakEntity<nova_kit::controls::TextArea>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Whether the last sidebar profile-name editor entity is still alive (tests check it drops on close).
+#[cfg(any(test, feature = "test-support"))]
 pub fn name_field_alive() -> bool {
     LAST_NAME_FIELD.with(|f| f.borrow().as_ref().is_some_and(|w| w.upgrade().is_some()))
 }
@@ -1517,6 +1519,7 @@ fn edit_name(slot: gpui::Entity<Option<NameEdit>>, name: SharedString, window: &
         a.set_text(name.to_string(), cx);
         a
     });
+    #[cfg(any(test, feature = "test-support"))]
     LAST_NAME_FIELD.with(|f| *f.borrow_mut() = Some(area.downgrade()));
     let s = slot.clone();
     let sub_area = cx.subscribe(&area, {

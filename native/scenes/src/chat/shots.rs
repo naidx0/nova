@@ -2,13 +2,13 @@
 //! browser step took, small under its row and full size on a press, and steps in a row that drove the same thing as
 //! one "Used the computer, 3 steps" row that opens on them.
 use std::cell::RefCell;
-use std::collections::VecDeque;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{div, img, px, AnyElement, App, ImageSource, InteractiveElement, IntoElement, ParentElement, RenderImage, SharedString, StatefulInteractiveElement, Styled, Window};
 use nova_data::serde_json::Value;
+use nova_kit::frame_cache::FrameCache;
 use nova_kit::overlays::{self, Overlay};
 use nova_kit::typeface::{label, Role};
 use nova_kit::units::{hair, radius, sp_2, sp_4};
@@ -30,8 +30,8 @@ const FULL_EDGE: f32 = 48.0;
 const CAPTION_H: f32 = 40.0;
 /// The most an event's own picture may hold; a bigger one is no shot.
 const MAX_SHOT_BYTES: usize = 4 * 1024 * 1024;
-/// Small copies kept decoded; the oldest leaves the GPU when more come.
-const KEEP_THUMBS: usize = 16;
+/// Small copies kept decoded beyond those drawn now; what a frame draws is never evicted ([`nova_kit::frame_cache`]).
+const THUMB_BYTES: usize = 32 << 20;
 
 /// The shot a `screen` (computer use) or `browser` widget carries: a saved frame of a run with a plain id, or the
 /// browser's own picture. `None` for anything else, a run id that is not plain, or a picture too big.
@@ -236,7 +236,7 @@ fn shown(r: &RenderImage) -> (f32, f32) {
 }
 
 thread_local! {
-    static THUMBS: RefCell<VecDeque<(u64, Option<Arc<RenderImage>>)>> = const { RefCell::new(VecDeque::new()) };
+    static THUMBS: RefCell<FrameCache<u64, Option<Arc<RenderImage>>>> = RefCell::new(FrameCache::new(THUMB_BYTES));
 }
 
 /// The data folder a frame lives under (the app's, or none off real data).
@@ -254,28 +254,13 @@ fn key(shot: &Shot, root: Option<&Path>) -> u64 {
     h.finish()
 }
 
-/// `shot`'s small copy, decoded once and kept while it is among the newest [`KEEP_THUMBS`].
+/// `shot`'s small copy, decoded once and kept while it is drawn (and beyond, within [`THUMB_BYTES`]).
 fn thumb(shot: &Shot, window: &mut Window, cx: &App) -> Option<Arc<RenderImage>> {
     let root = root(cx);
     let k = key(shot, root.as_deref());
-    THUMBS.with(|c| {
-        let mut c = c.borrow_mut();
-        if let Some(entry) = c.iter().position(|(x, _)| *x == k).and_then(|pos| c.remove(pos)) {
-            let out = entry.1.clone();
-            c.push_back(entry);
-            return out;
-        }
-        #[cfg(test)]
-        THUMB_DECODES.with(|d| d.set(d.get() + 1));
-        let r = small(shot, root.as_deref()).map(render);
-        c.push_back((k, r.clone()));
-        while c.len() > KEEP_THUMBS {
-            if let Some((_, Some(old))) = c.pop_front() {
-                let _ = window.drop_image(old);
-            }
-        }
-        r
-    })
+    let r = THUMBS.with_borrow_mut(|c| c.entry(k, || small(shot, root.as_deref()).map(render)).clone());
+    nova_kit::frame_cache::after_frame(&THUMBS, window);
+    r
 }
 
 /// A run's frames folder: never outside `<data>/computer` (the run is a plain id).
@@ -316,52 +301,23 @@ fn whole(shot: &Shot, root: Option<&Path>) -> Option<image::DynamicImage> {
 }
 
 thread_local! {
-    static FILE_THUMBS: RefCell<VecDeque<(PathBuf, Option<Arc<RenderImage>>)>> = const { RefCell::new(VecDeque::new()) };
-    static FILE_THUMBS_EVICTED: RefCell<Vec<Arc<RenderImage>>> = const { RefCell::new(Vec::new()) };
+    static FILE_THUMBS: RefCell<FrameCache<PathBuf, Option<Arc<RenderImage>>>> = RefCell::new(FrameCache::new(THUMB_BYTES));
 }
 
-/// Drops any evicted file thumbnails from `window`'s GPU sprite atlas.
-pub fn flush_evicted(window: &mut Window) {
-    let gone = FILE_THUMBS_EVICTED.with(|e| std::mem::take(&mut *e.borrow_mut()));
-    for old in gone {
-        let _ = window.drop_image(old);
-    }
+/// Call while drawing attachment thumbnails: past its budget, the frame after evicts the ones it did not draw.
+pub fn after_frame(window: &Window) {
+    nova_kit::frame_cache::after_frame(&FILE_THUMBS, window);
 }
 
-/// Releases all cached shot and attachment thumbnails from CPU RAM and `window`'s GPU sprite atlas.
-pub(crate) fn release_images(window: &mut Window) {
-    flush_evicted(window);
-    for (_, img) in THUMBS.with(|c| std::mem::take(&mut *c.borrow_mut())) {
-        if let Some(old) = img {
-            let _ = window.drop_image(old);
-        }
-    }
-    for (_, img) in FILE_THUMBS.with(|c| std::mem::take(&mut *c.borrow_mut())) {
-        if let Some(old) = img {
-            let _ = window.drop_image(old);
-        }
-    }
-}
-
-/// An image file's small copy for its attachment card, decoded once and kept while among the newest [`KEEP_THUMBS`];
-/// `None` when it cannot be read as a picture (the card then draws the file).
+/// An image file's small copy for its attachment card, decoded once and kept while it is drawn (and beyond, within
+/// [`THUMB_BYTES`]); `None` when it cannot be read as a picture (the card then draws the file).
 pub fn file_thumb(path: &Path) -> Option<Arc<RenderImage>> {
-    FILE_THUMBS.with(|c| {
-        let mut c = c.borrow_mut();
-        if let Some(entry) = c.iter().position(|(p, _)| p == path).and_then(|pos| c.remove(pos)) {
-            let out = entry.1.clone();
-            c.push_back(entry);
-            return out;
-        }
-        let (w, h) = ((nova_kit::controls::attachment::IMAGE_MAX_W * 2.) as u32, (nova_kit::controls::attachment::IMAGE_MAX_H * 2.) as u32);
-        let r = frame_file(path).map(|i| if i.width() > w || i.height() > h { i.resize(w, h, image::imageops::FilterType::Triangle) } else { i }).map(render);
-        c.push_back((path.to_path_buf(), r.clone()));
-        while c.len() > KEEP_THUMBS {
-            if let Some((_, Some(old))) = c.pop_front() {
-                FILE_THUMBS_EVICTED.with(|e| e.borrow_mut().push(old));
-            }
-        }
-        r
+    FILE_THUMBS.with_borrow_mut(|c| {
+        c.entry(path.to_path_buf(), || {
+            let (w, h) = ((nova_kit::controls::attachment::IMAGE_MAX_W * 2.) as u32, (nova_kit::controls::attachment::IMAGE_MAX_H * 2.) as u32);
+            frame_file(path).map(|i| if i.width() > w || i.height() > h { i.resize(w, h, image::imageops::FilterType::Triangle) } else { i }).map(render)
+        })
+        .clone()
     })
 }
 
@@ -374,33 +330,11 @@ fn render(img: image::DynamicImage) -> Arc<RenderImage> {
     Arc::new(RenderImage::new(vec![image::Frame::new(rgba)]))
 }
 
-#[cfg(test)]
-thread_local! {
-    static THUMB_DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// How many step shots have been cut down to their small copy (tests).
-#[cfg(test)]
-pub(crate) fn thumb_decodes() -> usize {
-    THUMB_DECODES.with(std::cell::Cell::get)
-}
-
-#[cfg(test)]
-thread_local! {
-    static LAST_FULL: RefCell<Option<Arc<RenderImage>>> = const { RefCell::new(None) };
-}
-
-#[cfg(test)]
-pub(crate) fn take_last_full_image() -> Option<Arc<RenderImage>> {
-    LAST_FULL.with(|f| f.borrow_mut().take())
-}
-
 /// The shot full size over the page, at most its own size and as large as the window allows, its step's words under
 /// it. Escape or a click outside closes it, and its picture leaves the GPU.
 pub fn open_full(shot: &Shot, caption: SharedString, window: &mut Window, cx: &mut App) {
     let Some(r) = whole(shot, root(cx).as_deref()).map(render) else { return };
-    #[cfg(test)]
-    LAST_FULL.with(|f| *f.borrow_mut() = Some(r.clone()));
+    note_full(&r);
     let s = r.size(0);
     let (pw, ph) = (s.width.0.max(1) as f32, s.height.0.max(1) as f32);
     let z = nova_kit::zoom();
@@ -501,3 +435,34 @@ pub fn scene_items(computer: bool) -> Vec<super::data::Item> {
 
 /// The run's row in [`scene_items`].
 pub const SCENE_RUN: usize = 2;
+
+// Test hooks, after the drawing code (source scans read a file up to its first `cfg(test)`).
+#[cfg(test)]
+thread_local! {
+    static LAST_FULL: RefCell<Option<Arc<RenderImage>>> = const { RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn note_full(r: &Arc<RenderImage>) {
+    LAST_FULL.with(|f| *f.borrow_mut() = Some(r.clone()));
+}
+
+#[cfg(not(test))]
+fn note_full(_: &Arc<RenderImage>) {}
+
+#[cfg(test)]
+pub(crate) fn take_last_full_image() -> Option<Arc<RenderImage>> {
+    LAST_FULL.with(|f| f.borrow_mut().take())
+}
+
+/// How many step shots have been cut down to their small copy.
+#[cfg(test)]
+pub(crate) fn thumb_decodes() -> usize {
+    THUMBS.with_borrow(FrameCache::made)
+}
+
+#[cfg(test)]
+pub(crate) fn set_thumb_budget(bytes: usize) {
+    THUMBS.with_borrow_mut(|c| c.set_budget(bytes));
+    FILE_THUMBS.with_borrow_mut(|c| c.set_budget(bytes));
+}

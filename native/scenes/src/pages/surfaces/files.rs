@@ -13,6 +13,7 @@ use gpui::{
 };
 use nova_data::sequence_core::artifacts::{ThreadOutput, ThreadOutputs};
 use nova_kit::controls::{Button, Segmented};
+use nova_kit::frame_cache::FrameCache;
 use nova_kit::icons::icon;
 use nova_kit::typeface::{label, Role};
 use nova_kit::units::{sp_12, sp_16, sp_3, sp_4, sp_5, sp_6, sp_7, sp_8};
@@ -837,75 +838,41 @@ pub(super) fn md_blocks(key: &str, blocks: &[Block], cx: &App) -> Div {
 // ---------------------------------------------------------------------------------------------
 // Image (205): the image at its 2x size centred on the well, radius 6; fits the pane.
 
-/// Decoded full-size images kept at once; older entries leave RAM and the GPU sprite atlas.
-const KEEP_IMAGES: usize = 8;
+/// Decoded images kept beyond those drawn now; what a frame draws is never evicted ([`nova_kit::frame_cache`]).
+const DECODED_BYTES: usize = 64 << 20;
 
 thread_local! {
-    static DECODED_CACHE: std::cell::RefCell<std::collections::VecDeque<(std::path::PathBuf, Option<Arc<RenderImage>>)>> = Default::default();
-    static DECODED_EVICTED: std::cell::RefCell<Vec<Arc<RenderImage>>> = const { std::cell::RefCell::new(Vec::new()) };
+    static DECODED: std::cell::RefCell<FrameCache<std::path::PathBuf, Option<Arc<RenderImage>>>> = std::cell::RefCell::new(FrameCache::new(DECODED_BYTES));
 }
 
-#[cfg(test)]
-pub(crate) fn decoded_cache_len() -> usize {
-    DECODED_CACHE.with(|c| c.borrow().len())
-}
-
-#[cfg(test)]
-thread_local! {
-    static DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// How many images [`decoded`] has read from disk (tests).
+/// How many images [`decoded`] has read from disk, and what the decoded ones hold (tests).
 #[cfg(test)]
 pub(crate) fn decodes() -> usize {
-    DECODES.with(std::cell::Cell::get)
+    DECODED.with_borrow(FrameCache::made)
 }
 
-/// Drops any evicted decoded images from `window`'s GPU sprite atlas.
-pub(crate) fn flush_evicted(window: &mut Window) {
-    let gone = DECODED_EVICTED.with(|e| std::mem::take(&mut *e.borrow_mut()));
-    for old in gone {
-        let _ = window.drop_image(old);
-    }
+#[cfg(test)]
+pub(crate) fn set_decoded_budget(bytes: usize) {
+    DECODED.with_borrow_mut(|c| c.set_budget(bytes));
 }
 
-/// Releases all decoded files-viewer images when leaving a screen.
-pub(crate) fn release_images(window: &mut Window) {
-    flush_evicted(window);
-    let kept = DECODED_CACHE.with(|c| std::mem::take(&mut *c.borrow_mut()));
-    for (_, img) in kept {
-        if let Some(old) = img {
-            let _ = window.drop_image(old);
-        }
-    }
+/// Call while drawing decoded images: past its budget, the frame after evicts the ones it did not draw.
+pub(crate) fn after_frame(window: &Window) {
+    nova_kit::frame_cache::after_frame(&DECODED, window);
 }
 
-/// Decoded images by path, bounded LRU so opening many images never grows RAM or GPU atlas without bound.
+/// An image file decoded once, kept while it is drawn (and beyond, within [`DECODED_BYTES`]).
 pub(super) fn decoded(path: &std::path::Path) -> Option<Arc<RenderImage>> {
-    DECODED_CACHE.with(|c| {
-        let mut c = c.borrow_mut();
-        if let Some(entry) = c.iter().position(|(p, _)| p == path).and_then(|pos| c.remove(pos)) {
-            let out = entry.1.clone();
-            c.push_back(entry);
-            return out;
-        }
-        #[cfg(test)]
-        DECODES.with(|d| d.set(d.get() + 1));
-        let img = image::open(path).ok().map(|i| {
-            let mut rgba = i.to_rgba8();
+    DECODED.with_borrow_mut(|c| {
+        c.entry(path.to_path_buf(), || {
+            let mut rgba = image::open(path).ok()?.to_rgba8();
             // GPUI's RenderImage is BGRA.
             for p in rgba.pixels_mut() {
                 p.0.swap(0, 2);
             }
-            Arc::new(RenderImage::new(vec![image::Frame::new(rgba)]))
-        });
-        c.push_back((path.to_path_buf(), img.clone()));
-        while c.len() > KEEP_IMAGES {
-            if let Some((_, Some(old))) = c.pop_front() {
-                DECODED_EVICTED.with(|e| e.borrow_mut().push(old));
-            }
-        }
-        img
+            Some(Arc::new(RenderImage::new(vec![image::Frame::new(rgba)])))
+        })
+        .clone()
     })
 }
 
@@ -924,7 +891,7 @@ pub fn picture(ws: &dyn Workspace, file: &str) -> Option<(ImageSource, f32, f32)
 fn image(ws: &dyn Workspace, file: &str, window: &mut Window, cx: &mut App) -> AnyElement {
     let s = tokens(cx);
     let pic = picture(ws, file);
-    flush_evicted(window);
+    after_frame(window);
     let body: AnyElement = match pic {
         Some((src, w, h)) => div()
             .size_full()

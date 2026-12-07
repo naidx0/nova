@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{div, img, AppContext, ImageSource, IntoElement, ParentElement, Render, RenderImage, Styled, TestAppContext, Window};
+use gpui::{div, AppContext, ImageSource, IntoElement, ParentElement, Render, RenderImage, Styled, TestAppContext, Window};
 
 use super::data::ChatSource as _;
 
@@ -26,86 +26,59 @@ fn temp_dir(tag: &str) -> std::path::PathBuf {
     p
 }
 
-/// Opening more images than the files viewer cache holds evicts old entries and drops them from the GPU sprite atlas.
+/// Contract change (review 307: a cache never evicts what the frame draws, a byte budget bounds the rest, so the count
+/// cap is gone): with the files viewer's budget spent, an image no longer drawn leaves the cache and the GPU's atlas in
+/// the frames after; the one drawn now stays.
 #[gpui::test]
 fn files_decoded_cache_evicts_and_drops_atlas_entries(cx: &mut TestAppContext) {
     cx.update(nova_kit::theme::init);
     let dir = temp_dir("files-cache");
-    for i in 0..12u8 {
+    for i in 0..3u8 {
         std::fs::write(dir.join(format!("p{i:02}.png")), tiny_png(i + 1)).unwrap();
     }
     struct Host {
         ws: crate::pages::surfaces::DiskWorkspace,
-        file: String,
         pane: gpui::Entity<crate::pages::surfaces::PaneState>,
     }
     impl Render for Host {
         fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
-            let f = self.file.clone();
-            self.pane.update(cx, |s, _| {
-                s.sample = false;
-                s.file = f.into();
-            });
             div().size_full().child(crate::pages::surfaces::files::view(&self.pane, &self.ws, window, cx))
         }
     }
+    crate::pages::surfaces::files::set_decoded_budget(0);
     let ws = crate::pages::surfaces::DiskWorkspace::new(dir.clone());
     let (host, vcx) = cx.add_window_view(|_, cx| {
-        let mut s = crate::pages::surfaces::PaneState::with(None, false);
-        s.sample = true;
+        let mut s = crate::pages::surfaces::PaneState::with(None, true);
         s.file = "p00.png".into();
-        let pane = cx.new(|_| s);
-        Host { ws, file: "p00.png".into(), pane }
+        Host { ws, pane: cx.new(|_| s) }
     });
-    let first = vcx.update(|window, cx| {
-        let pane = host.read(cx).pane.clone();
-        pane.update(cx, |s, _| s.sample = true);
-        host.update(cx, |h, _| h.file = "p00.png".into());
-        // Use picture() through files::view so p00.png enters the cache and GPU sprite atlas.
-        let src = crate::pages::surfaces::files::picture(&host.read(cx).ws, "p00.png").expect("p00 decoded");
-        let ImageSource::Render(r) = src.0 else { panic!("expected RenderImage") };
-        window.draw(cx).clear(cx);
+    redraw(vcx);
+    let pic = |vcx: &mut gpui::VisualTestContext, name: &str| {
+        let src = vcx.update(|_, cx| crate::pages::surfaces::files::picture(&host.read(cx).ws, name)).expect("decoded").0;
+        let ImageSource::Render(r) = src else { panic!("expected RenderImage") };
         r
-    });
-    // Render p00 directly once so we are sure it uploaded to the sprite atlas.
-    struct Show(Option<Arc<RenderImage>>);
-    impl Render for Show {
-        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-            match &self.0 {
-                Some(r) => div().size_full().child(img(ImageSource::Render(r.clone())).size_full()),
-                None => div().size_full(),
-            }
-        }
-    }
-    let (show, vcx2) = cx.add_window_view(|_, _| Show(Some(first.clone())));
-    vcx2.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(vcx2.update(|window, _| window.has_image_atlas_entry(&first)), "control: first image is in the atlas");
-
-    // Now open 11 more distinct images in the same window via files::view.
-    let ws2 = crate::pages::surfaces::DiskWorkspace::new(dir.clone());
-    for i in 1..12u8 {
-        let name = format!("p{i:02}.png");
-        vcx2.update(|window, cx| {
-            let mut s = crate::pages::surfaces::PaneState::with(None, true);
-            s.file = name.clone().into();
-            let pane = cx.new(|_| s);
-            let _ = crate::pages::surfaces::files::view(&pane, &ws2, window, cx);
-            let img_r = crate::pages::surfaces::files::picture(&ws2, &name).map(|(src, _, _)| match src {
-                ImageSource::Render(r) => r,
-                _ => panic!("expected RenderImage"),
-            });
-            show.update(cx, |v, _| v.0 = img_r);
-            window.draw(cx).clear(cx);
+    };
+    let first = pic(vcx, "p00.png");
+    assert!(vcx.update(|window, _| window.has_image_atlas_entry(&first)), "control: the drawn image is in the atlas");
+    let made = crate::pages::surfaces::files::decodes();
+    for name in ["p01.png", "p02.png"] {
+        vcx.update(|_, cx| {
+            let pane = host.read(cx).pane.clone();
+            pane.update(cx, |s, _| s.file = name.into());
         });
+        redraw(vcx);
+        redraw(vcx);
     }
-    let len = crate::pages::surfaces::files::decoded_cache_len();
-    let still_in_atlas = vcx2.update(|window, _| window.has_image_atlas_entry(&first));
+    let last = pic(vcx, "p02.png");
+    let (first_in, last_in) = vcx.update(|window, _| (window.has_image_atlas_entry(&first), window.has_image_atlas_entry(&last)));
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(len <= 8, "files::decoded cache grew unboundedly to {len} entries");
-    assert!(!still_in_atlas, "evicted files::decoded image stayed in the GPU sprite atlas");
+    assert_eq!(crate::pages::surfaces::files::decodes() - made, 2, "control: each image decoded once, the drawn one never again");
+    assert!(last_in, "the image drawn now stays in the atlas, over budget or not");
+    assert!(!first_in, "an image no longer drawn stayed in the GPU sprite atlas");
 }
 
-/// Evicting old attachment thumbnails from `shots::file_thumb` drops them from the GPU sprite atlas.
+/// Contract change (review 307, as above): with the thumbnails' budget spent, an attachment thumbnail no longer drawn
+/// leaves the GPU's atlas in the frames after.
 #[gpui::test]
 fn file_thumb_eviction_drops_atlas_entries(cx: &mut TestAppContext) {
     cx.update(|cx| {
@@ -113,7 +86,7 @@ fn file_thumb_eviction_drops_atlas_entries(cx: &mut TestAppContext) {
         nova_kit::controls::text_area::bind_keys(cx);
     });
     let dir = temp_dir("file-thumbs");
-    let paths: Vec<std::path::PathBuf> = (0..54u8)
+    let paths: Vec<std::path::PathBuf> = (0..3u8)
         .map(|i| {
             let p = dir.join(format!("th{i:02}.png"));
             std::fs::write(&p, tiny_png(i.wrapping_add(40))).unwrap();
@@ -134,22 +107,24 @@ fn file_thumb_eviction_drops_atlas_entries(cx: &mut TestAppContext) {
         }
         msg
     };
+    super::shots::set_thumb_budget(0);
     let (view, vcx) = cx.add_window_view(|_, cx| {
         let mut m = super::data::Fixtures.thread("site-launch");
         m.items = vec![chip_item(&paths[0])];
         super::view::ThreadView::new(m, cx)
     });
-    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    redraw(vcx);
     let first = super::shots::file_thumb(&paths[0]).expect("first thumb cached");
     assert!(vcx.update(|window, _| window.has_image_atlas_entry(&first)), "control: first thumb is in atlas");
     for p in &paths[1..] {
-        vcx.update(|window, cx| {
+        vcx.update(|_, cx| {
             view.update(cx, |v, cx| {
                 v.set_items(vec![chip_item(p)]);
                 cx.notify();
             });
-            window.draw(cx).clear(cx);
         });
+        redraw(vcx);
+        redraw(vcx);
     }
     let still_in_atlas = vcx.update(|window, _| window.has_image_atlas_entry(&first));
     let _ = std::fs::remove_dir_all(&dir);
@@ -224,18 +199,18 @@ fn bot_card_frame_drops_old_frames_from_asset_cache_and_atlas(cx: &mut TestAppCo
     draw(vcx);
     vcx.run_until_parked();
     draw(vcx);
-    let mut prev = super::bot_cards::shown_frame().expect("control: the first frame is drawn");
+    let mut prev = super::bot_cards::shown_frame("scout").expect("control: the first frame is drawn");
     assert!(in_atlas(vcx, &prev), "control: the first frame is in the atlas");
     // Feed 6 newer distinct PNG frames.
     for k in 1..7u8 {
         let png_k = tiny_png(10 + k);
         vcx.update(|_, cx| host.update(cx, |h, _| h.frame = make_frame(png_k)));
         draw(vcx);
-        let now = super::bot_cards::shown_frame();
+        let now = super::bot_cards::shown_frame("scout");
         assert!(now.as_ref().is_some_and(|n| Arc::ptr_eq(n, &prev)), "frame {k}: the card keeps the previous frame while the new one decodes off the UI thread");
         vcx.run_until_parked();
         draw(vcx);
-        let now = super::bot_cards::shown_frame().expect("the new frame is drawn");
+        let now = super::bot_cards::shown_frame("scout").expect("the new frame is drawn");
         assert!(!Arc::ptr_eq(&now, &prev), "frame {k}: the decoded frame replaces the previous one");
         assert!(in_atlas(vcx, &now), "frame {k}: control: the new frame is in the atlas");
         assert!(!in_atlas(vcx, &prev), "frame {k}: the previous frame left the atlas");
@@ -375,7 +350,8 @@ fn editing_profile_name_drops_the_field_when_finished(cx: &mut TestAppContext) {
     assert!(!nova_shell::sidebar::name_field_alive(), "profile name TextArea leaked after Escape closed editing");
 }
 
-/// Replacing a browser tab's screenshot drops the previous `RenderImage` from the GPU sprite atlas.
+/// Contract change (review 307: `heard` drops a replaced screenshot at once, nothing queues it): replacing a browser
+/// tab's screenshot hands the old one back, and dropping it as `heard` does takes it out of the GPU sprite atlas.
 #[gpui::test]
 fn browser_tabs_drops_replaced_screenshot_from_atlas(cx: &mut TestAppContext) {
     use crate::pages::surfaces::real::Frame;
@@ -397,16 +373,15 @@ fn browser_tabs_drops_replaced_screenshot_from_atlas(cx: &mut TestAppContext) {
     }
     let (host, vcx) = cx.add_window_view(|_, cx| {
         let mut s = crate::pages::surfaces::PaneState::with(None, false);
-        s.browser_tabs.step("run-1", || nova_kit::icons::Mark::Lead, Frame { url: "https://a.test".into(), title: "A".into(), action: "open".into(), image: Some(img1.clone()) }, 1);
+        let _ = s.browser_tabs.step("run-1", || nova_kit::icons::Mark::Lead, Frame { url: "https://a.test".into(), title: "A".into(), action: "open".into(), image: Some(img1.clone()) }, 1);
         Host(cx.new(|_| s))
     });
     vcx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(vcx.update(|window, _| window.has_image_atlas_entry(&img1)), "control: first browser shot in atlas");
+    let (landed, old) = vcx.update(|_, cx| host.read(cx).0.clone().update(cx, |s, _| s.browser_tabs.shot("run-1", 1, Some(img2.clone()))));
+    assert!(landed && old.as_ref().is_some_and(|o| Arc::ptr_eq(o, &img1)), "the replaced screenshot comes back to the caller");
     vcx.update(|window, cx| {
-        let pane = host.read(cx).0.clone();
-        pane.update(cx, |s, _| {
-            s.browser_tabs.shot("run-1", 1, Some(img2.clone()));
-        });
+        cx.drop_image(old.unwrap(), Some(window));
         window.draw(cx).clear(cx);
     });
     let still_in_atlas = vcx.update(|window, _| window.has_image_atlas_entry(&img1));
@@ -442,6 +417,8 @@ fn a_doc_page_with_twelve_images_decodes_each_once(cx: &mut TestAppContext) {
             div().size_full().child(crate::pages::surfaces::doc::view("twelve", &self.0, &self.1, cx))
         }
     }
+    // Over budget from the first image: what the frame draws is the floor.
+    crate::pages::surfaces::files::set_decoded_budget(0);
     let ctx = crate::pages::surfaces::doc::Ctx { folder: Some(dir.clone()), ..Default::default() };
     let (_, vcx) = cx.add_window_view(|_, _| Host(json!({"title": "Shots", "blocks": blocks}), ctx));
     vcx.update(|window, cx| window.simulate_next_frame(cx));
@@ -474,6 +451,8 @@ fn twenty_step_shots_on_screen_decode_each_once(cx: &mut TestAppContext) {
             div().size_full().flex().flex_col().children(shots)
         }
     }
+    // Over budget from the first shot: what the frame draws is the floor.
+    super::shots::set_thumb_budget(0);
     let (_, vcx) = cx.add_window_view(|_, _| Host(steps));
     vcx.update(|window, cx| window.simulate_next_frame(cx));
     let first = super::shots::thumb_decodes();

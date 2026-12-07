@@ -324,13 +324,6 @@ fn mesh_of(ws: &dyn Workspace, file: &str) -> Arc<Result<Mesh, String>> {
     v
 }
 
-/// Releases the cached 3D model render from RAM and `window`'s GPU sprite atlas.
-pub(crate) fn release_images(window: &mut Window) {
-    if let Some((_, old)) = FRAME.lock().unwrap_or_else(|e| e.into_inner()).take() {
-        let _ = window.drop_image(old);
-    }
-}
-
 fn frame_of(file: &str, mesh: &Mesh, turn: (f32, f32), ink: gpui::Hsla) -> (Arc<RenderImage>, Option<Arc<RenderImage>>) {
     let rgba = gpui::Rgba::from(ink);
     let ink8 = [rgba.r, rgba.g, rgba.b].map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);

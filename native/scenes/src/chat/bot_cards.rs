@@ -7,12 +7,12 @@
 //! adapter per card is where its Api lands.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{canvas, div, prelude::FluentBuilder, relative, AnyElement, App, Div, ImageSource, InteractiveElement, IntoElement, ParentElement, RenderImage, SharedString, StatefulInteractiveElement, Styled, Window};
+use gpui::{div, prelude::FluentBuilder, relative, AnyElement, App, Div, ImageSource, InteractiveElement, IntoElement, ParentElement, RenderImage, SharedString, StatefulInteractiveElement, Styled, Window};
 use nova_kit::controls::{dot, pill_tag, Button, PillSize};
 use nova_kit::typeface::{clip_line, label, Role};
 use nova_kit::units::{hair, radius, sp_2, sp_3, sp_4, sp_6, sp_8};
@@ -302,7 +302,7 @@ fn cells(slug: &str, name: &str, data: &Cards, redraw: Redraw, open: bool, cx: &
         cells.push(morning_card(m, open, cx).into_any_element());
     }
     if let Some(f) = &data.frame {
-        cells.push(frame_card(f, open, cx).into_any_element());
+        cells.push(frame_card(slug, f, open, cx).into_any_element());
     }
     if let Some(t) = data.teach {
         cells.push(teach_card(slug, name, t, redraw.clone(), open, cx).into_any_element());
@@ -380,93 +380,77 @@ fn morning_card(m: &Morning, open: bool, cx: &App) -> Div {
         .child(rows)
 }
 
-/// Decoded Pilot computer frames kept at once; evicted frames leave RAM and the GPU sprite atlas.
-const KEEP_FRAMES: usize = 4;
+/// A Pilot's screen as its card draws it: the decoded frame and its PNG's hash, and the hash being decoded.
+#[derive(Default)]
+struct Screen {
+    shown: Option<(u64, Option<Arc<RenderImage>>)>,
+    decoding: Option<u64>,
+}
 
 thread_local! {
-    static FRAMES: RefCell<VecDeque<(u64, Option<Arc<RenderImage>>)>> = const { RefCell::new(VecDeque::new()) };
-    static FRAMES_EVICTED: RefCell<Vec<Arc<RenderImage>>> = const { RefCell::new(Vec::new()) };
+    static SCREENS: RefCell<HashMap<String, Screen>> = RefCell::new(HashMap::new());
 }
 
-fn flush_evicted(window: &mut Window) {
-    for old in FRAMES_EVICTED.with(|e| std::mem::take(&mut *e.borrow_mut())) {
-        let _ = window.drop_image(old);
-    }
-}
-
-/// Releases all cached Pilot computer-card frames from CPU RAM and `window`'s GPU sprite atlas.
-pub(crate) fn release_images(window: &mut Window) {
-    flush_evicted(window);
-    for (_, img) in FRAMES.with(|f| std::mem::take(&mut *f.borrow_mut())) {
-        if let Some(old) = img {
-            let _ = window.drop_image(old);
-        }
-    }
-}
-
-fn decode_frame(png: &[u8]) -> Option<Arc<RenderImage>> {
+fn png_key(png: &[u8]) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     png.hash(&mut h);
-    let key = h.finish();
-    FRAMES.with(|c| {
-        let mut c = c.borrow_mut();
-        if let Some(entry) = c.iter().position(|(k, _)| *k == key).and_then(|pos| c.remove(pos)) {
-            let out = entry.1.clone();
-            c.push_back(entry);
-            return out;
+    h.finish()
+}
+
+fn decode_png(png: &[u8]) -> Option<Arc<RenderImage>> {
+    let mut rgba = image::load_from_memory(png).ok()?.to_rgba8();
+    // GPUI's RenderImage is BGRA.
+    for p in rgba.pixels_mut() {
+        p.0.swap(0, 2);
+    }
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(rgba)])))
+}
+
+/// `slug`'s screen to draw for `png`: a new PNG decodes off the UI thread, as the browser panel's frames do, while the
+/// card keeps the frame before; once decoded it replaces that frame, which leaves the GPU, and every window redraws.
+fn screen(slug: &str, png: &[u8], cx: &App) -> Option<Arc<RenderImage>> {
+    let key = png_key(png);
+    SCREENS.with_borrow_mut(|m| {
+        let s = m.entry(slug.to_string()).or_default();
+        let shown = s.shown.as_ref().and_then(|(_, r)| r.clone());
+        if s.shown.as_ref().is_some_and(|(k, _)| *k == key) || s.decoding == Some(key) {
+            return shown;
         }
-        let img = image::load_from_memory(png).ok().map(|i| {
-            let mut rgba = i.to_rgba8();
-            // GPUI's RenderImage is BGRA.
-            for p in rgba.pixels_mut() {
-                p.0.swap(0, 2);
-            }
-            Arc::new(RenderImage::new(vec![image::Frame::new(rgba)]))
-        });
-        c.push_back((key, img.clone()));
-        while c.len() > KEEP_FRAMES {
-            if let Some((_, Some(old))) = c.pop_front() {
-                FRAMES_EVICTED.with(|e| e.borrow_mut().push(old));
-            }
-        }
-        img
+        s.decoding = Some(key);
+        let (bytes, slug) = (png.to_vec(), slug.to_string());
+        let decode = cx.background_executor().spawn(async move { decode_png(&bytes) });
+        cx.spawn(async move |cx| {
+            let image = decode.await;
+            cx.update(|cx| {
+                let old = SCREENS.with_borrow_mut(|m| {
+                    let s = m.get_mut(&slug).filter(|s| s.decoding == Some(key))?;
+                    s.decoding = None;
+                    s.shown.replace((key, image)).and_then(|(_, r)| r)
+                });
+                if let Some(old) = old {
+                    cx.drop_image(old, None);
+                }
+                cx.refresh_windows();
+            });
+        })
+        .detach();
+        shown
     })
 }
 
-/// The computer frame the card draws now, and how many decoded frames are held (tests).
-#[cfg(test)]
-pub(crate) fn shown_frame() -> Option<Arc<RenderImage>> {
-    SHOWN.with(|s| s.borrow().clone())
-}
-
-#[cfg(test)]
-pub(crate) fn frames_held() -> usize {
-    FRAMES.with(|f| f.borrow().iter().filter(|(_, i)| i.is_some()).count())
-}
-
-#[cfg(test)]
-thread_local! {
-    static SHOWN: RefCell<Option<Arc<RenderImage>>> = const { RefCell::new(None) };
-}
-
-fn frame_card(f: &Frame, open: bool, cx: &App) -> Div {
+fn frame_card(slug: &str, f: &Frame, open: bool, cx: &App) -> Div {
     let t = cx.theme().clone();
     let pill = pill_tag(if f.working { "Working" } else { "Idle" }, None, cx);
-    let decoded = f.png.as_deref().and_then(decode_frame);
-    #[cfg(test)]
-    SHOWN.with(|s| *s.borrow_mut() = decoded.clone());
-    let screen: AnyElement = match decoded {
+    let screen: AnyElement = match f.png.as_deref().and_then(|png| screen(slug, png, cx)) {
         Some(r) => gpui::img(ImageSource::Render(r)).size_full().into_any_element(),
         None => placeholder(cx).into_any_element(),
     };
-    let flush = canvas(|_, window, _| flush_evicted(window), |_, _, _, _| ()).absolute().size_0();
     card("bot-card-computer", open, cx)
         .child(head("Own computer", Some(pill.into_any_element()), cx))
         .child(
             div()
                 .debug_selector(|| "bot-computer-frame".into())
-                .relative()
                 .when(!open, |d| d.w_full())
                 .when(open, |d| d.w(u(OPEN_FRAME_W)).max_w_full())
                 .aspect_ratio(FRAME_RATIO)
@@ -474,8 +458,7 @@ fn frame_card(f: &Frame, open: bool, cx: &App) -> Div {
                 .border(hair(0.5))
                 .border_color(t.border_card)
                 .overflow_hidden()
-                .child(screen)
-                .child(flush),
+                .child(screen),
         )
         .child(
             div()
@@ -772,4 +755,15 @@ mod tests {
             assert!(cx.debug_bounds(sel).is_none(), "{sel} does not draw on real data");
         }
     }
+}
+
+/// The computer frame `slug`'s card draws now, and how many decoded frames all cards hold.
+#[cfg(test)]
+pub(crate) fn shown_frame(slug: &str) -> Option<Arc<RenderImage>> {
+    SCREENS.with_borrow(|m| m.get(slug).and_then(|s| s.shown.as_ref()).and_then(|(_, r)| r.clone()))
+}
+
+#[cfg(test)]
+pub(crate) fn frames_held() -> usize {
+    SCREENS.with_borrow(|m| m.values().filter(|s| s.shown.as_ref().is_some_and(|(_, r)| r.is_some())).count())
 }

@@ -172,6 +172,7 @@ pub fn web(st: &Entity<PaneState>, window: &mut Window, cx: &mut App) -> AnyElem
             st.update(cx, |s, _| s.pen = Some(sample_pen()));
         }
         let title = page["title"].as_str().unwrap_or_default().to_string();
+        super::files::after_frame(window);
         return div()
             .size_full()
             .flex()
@@ -300,7 +301,7 @@ fn real(st: &Entity<PaneState>, window: &mut Window, cx: &mut App) -> AnyElement
         // A Page is drawn natively, with no web view.
         (None, Page::Doc(title, v)) => {
             let el = super::doc::view(title, v, &doc_ctx(st, cx), cx);
-            super::files::flush_evicted(window);
+            super::files::after_frame(window);
             el
         }
         // The web view is a native child that takes every press over it: it stands clear of the divider's grab strip
@@ -723,7 +724,7 @@ fn live(st: &Entity<PaneState>, page: Page, window: &mut Window, cx: &mut App) -
         }
         Page::Doc(title, v) => {
             let el = super::doc::view(&title, &v, &doc_ctx(st, cx), cx);
-            super::files::flush_evicted(window);
+            super::files::after_frame(window);
             return el;
         }
     };

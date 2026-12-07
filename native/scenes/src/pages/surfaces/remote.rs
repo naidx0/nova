@@ -281,7 +281,6 @@ pub fn url_in_pane(st: &Entity<PaneState>, window: &mut Window, cx: &mut App) ->
 
 /// The Browser panel by its open tab: a blank one's address field, the live picture, or the agent's last step.
 pub fn browser_in_pane(st: &Entity<PaneState>, window: &mut Window, cx: &mut App) -> AnyElement {
-    super::browser_tabs::flush_evicted(window);
     let open = st.read(cx).browser_tabs.active().cloned();
     if open.as_ref().is_some_and(|t| t.shows == super::browser_tabs::Shows::Blank) {
         return super::browser_tabs::blank(st, window, cx);

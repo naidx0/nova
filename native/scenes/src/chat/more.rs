@@ -55,11 +55,6 @@ struct Buttons(HashMap<EntityId, Bounds<Pixels>>);
 
 impl Global for Buttons {}
 
-#[cfg(test)]
-pub(crate) fn buttons_len(cx: &App) -> usize {
-    cx.try_global::<Buttons>().map_or(0, |b| b.0.len())
-}
-
 pub(crate) fn forget(id: EntityId, cx: &mut App) {
     if cx.has_global::<Buttons>() {
         cx.global_mut::<Buttons>().0.remove(&id);
@@ -306,4 +301,9 @@ mod tests {
         cx.run_until_parked();
         assert!(cx.debug_bounds("details-pane").is_none(), "the toggle closes it again");
     }
+}
+
+#[cfg(test)]
+pub(crate) fn buttons_len(cx: &App) -> usize {
+    cx.try_global::<Buttons>().map_or(0, |b| b.0.len())
 }

@@ -49,6 +49,8 @@ pub struct OverlayLayer {
     /// A timer is pending for the next toast deadline at this instant.
     wake: Option<Instant>,
     settled: bool,
+    /// A ghost [`Self::settle`] dropped leaves through its `on_gone` as the layer draws next (settle has no window).
+    gone: Vec<OnClose>,
 }
 
 /// What content needs to know about the layer while the layer itself is rendering (the entity
@@ -310,6 +312,7 @@ impl OverlayLayer {
             focus_after: None,
             wake: None,
             settled: false,
+            gone: Vec::new(),
         }
     }
 
@@ -408,7 +411,7 @@ impl OverlayLayer {
 
     pub(super) fn settle(&mut self) {
         self.settled = true;
-        self.closing = None;
+        self.gone.extend(self.closing.take().and_then(|mut o| o.overlay.on_gone.take()));
         motion::set_rest(true);
         let past = motion::now() - motion::SETTLE_PAST;
         for o in self.open.iter_mut().chain(self.under.iter_mut()) {
@@ -417,22 +420,30 @@ impl OverlayLayer {
         self.toasts.settle(past);
     }
 
-    /// The overlay that just closed, leaving from where it was; a catcher over it takes the pointer while it fades, so
-    /// its rows cannot be picked again. Dropped once it is gone.
-    fn ghost(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    /// The closing overlay's pose while it still fades; once its fade is over it is dropped, through its `on_gone`.
+    /// Ticked while another overlay is open over it too, so an open menu never holds it.
+    fn fading(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Appear> {
         let o = self.closing.as_ref()?;
         let pose = o.pose.unwrap_or(Appear::hidden(recipe(&o.overlay.kind)));
         pose.tick(window);
-        if pose.gone() {
-            if let Some(f) = self.closing.take().and_then(|mut o| o.overlay.on_gone.take()) {
-                f(window, cx);
-            }
-            // One more frame, so a window's checks see the ghost gone (a native view hidden under it shows again).
-            if HOOKS.with_borrow(|h| !h.is_empty()) {
-                window.request_animation_frame();
-            }
-            return None;
+        if !pose.gone() {
+            return Some(pose);
         }
+        if let Some(f) = self.closing.take().and_then(|mut o| o.overlay.on_gone.take()) {
+            f(window, cx);
+        }
+        // One more frame, so a window's checks see the ghost gone (a native view hidden under it shows again).
+        if HOOKS.with_borrow(|h| !h.is_empty()) {
+            window.request_animation_frame();
+        }
+        None
+    }
+
+    /// The overlay that just closed, leaving from where it was; a catcher over it takes the pointer while it fades, so
+    /// its rows cannot be picked again. Dropped once it is gone.
+    fn ghost(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let pose = self.fading(window, cx)?;
+        let o = self.closing.as_ref()?;
         let a = pose.alpha();
         // The ghost re-runs the closed overlay's content to draw it fading; content that records something as it
         // draws (Settings' page used last) asks `drawing_ghost` and skips that, so a closed sheet changes nothing.
@@ -588,10 +599,15 @@ impl Render for OverlayLayer {
             .size_full()
         });
 
+        for f in std::mem::take(&mut self.gone) {
+            f(window, cx);
+        }
         if self.open.is_none() {
             if let Some(g) = self.ghost(window, cx) {
                 root = root.child(g);
             }
+        } else {
+            self.fading(window, cx);
         }
         for under in &self.under {
             // What the top overlay stacks over, drawn as it was; the top's click-away catcher covers it.

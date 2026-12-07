@@ -2608,11 +2608,6 @@ thread_local! {
     static LINK_VIEWS: std::cell::RefCell<std::collections::HashMap<u64, gpui::WeakEntity<ThreadView>>> = Default::default();
 }
 
-#[cfg(test)]
-pub(crate) fn link_views_len() -> usize {
-    LINK_VIEWS.with(|m| m.borrow().len())
-}
-
 pub(crate) fn forget_link_view(id: gpui::EntityId) {
     LINK_VIEWS.with(|m| {
         m.borrow_mut().remove(&id.as_u64());
@@ -5797,7 +5792,7 @@ fn product_files(products: &[DocChip], skip: &[usize], ui: &ItemUi, view: &Entit
             (image, el)
         })
         .collect();
-    super::shots::flush_evicted(window);
+    super::shots::after_frame(window);
     Some(nova_kit::controls::attachment::arrange(format!("made-{ix}"), items))
 }
 
@@ -9137,4 +9132,9 @@ mod stream_fade_tests {
         assert!(faint(&draw(cx, "Good. I'll run on your plan, signed in by you")).is_empty(), "reduced motion: whole at once");
         set_virtual_now(None);
     }
+}
+
+#[cfg(test)]
+pub(crate) fn link_views_len() -> usize {
+    LINK_VIEWS.with(|m| m.borrow().len())
 }

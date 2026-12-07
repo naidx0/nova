@@ -16,11 +16,12 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
     canvas, div, linear_color_stop, linear_gradient, point, px, size, AnyElement, App, AppContext, Bounds, Div, ElementId, Entity, FocusHandle,
-    Hsla, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
+    Hsla, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, RenderImage, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
     Window,
 };
 use nova_kit::controls::{fade_listener, hover_mix, hover_state, mix, Button, TextField};
@@ -216,16 +217,17 @@ impl Tabs {
     }
 
     /// Closes tab `ix`; when it was the open one its right neighbour opens (the left one at the end), as a browser does.
-    pub fn close(&mut self, ix: usize) {
+    /// Returns its screenshot, for the caller to drop from the GPU.
+    pub fn close(&mut self, ix: usize) -> Option<Arc<RenderImage>> {
         if ix >= self.list.len() {
-            return;
+            return None;
         }
         let gone = self.list.remove(ix);
-        queue_drop(gone.frame.and_then(|f| f.image), None);
         if ix < self.active || (ix == self.active && ix == self.list.len()) {
             self.active = self.active.saturating_sub(1);
         }
         self.activate(self.active);
+        gone.frame.and_then(|f| f.image)
     }
 
     /// Ctrl+Tab: the next tab, round to the first (back with `by` -1).
@@ -237,14 +239,12 @@ impl Tabs {
     }
 
     /// One step of an agent's browser: its run's tab follows it, a run's first page opens a tab of its own, and its
-    /// `close` closes it. A new tab opens in front unless the person is on a tab of their own.
-    pub fn step(&mut self, run: &str, by: impl FnOnce() -> Mark, frame: Frame, seq: u64) {
+    /// `close` closes it. A new tab opens in front unless the person is on a tab of their own. Returns the screenshot it
+    /// replaced, for the caller to drop from the GPU.
+    pub fn step(&mut self, run: &str, by: impl FnOnce() -> Mark, frame: Frame, seq: u64) -> Option<Arc<RenderImage>> {
         let at = self.list.iter().position(|t| t.run.as_deref() == Some(run));
         if frame.action == "close" {
-            if let Some(ix) = at {
-                self.close(ix);
-            }
-            return;
+            return at.and_then(|ix| self.close(ix));
         }
         let ix = match at {
             Some(ix) => ix,
@@ -259,40 +259,26 @@ impl Tabs {
         tab.title = frame.title.clone().into();
         tab.url = frame.url.clone().into();
         let old = tab.frame.replace(frame).and_then(|f| f.image);
-        queue_drop(old, tab.frame.as_ref().and_then(|f| f.image.as_ref()));
         tab.seq = seq;
+        replaced(old, tab.frame.as_ref().and_then(|f| f.image.as_ref()))
     }
 
     /// A screenshot decoded off the UI thread: it lands on its run's tab only while that tab still shows its step.
-    pub fn shot(&mut self, run: &str, seq: u64, image: Option<std::sync::Arc<gpui::RenderImage>>) -> bool {
+    /// Whether it landed, and the screenshot it replaced, for the caller to drop from the GPU.
+    pub fn shot(&mut self, run: &str, seq: u64, image: Option<Arc<RenderImage>>) -> (bool, Option<Arc<RenderImage>>) {
         match self.list.iter_mut().find(|t| t.run.as_deref() == Some(run) && t.seq == seq).and_then(|t| t.frame.as_mut()) {
             Some(f) => {
                 let old = std::mem::replace(&mut f.image, image);
-                queue_drop(old, f.image.as_ref());
-                true
+                (true, replaced(old, f.image.as_ref()))
             }
-            None => false,
+            None => (false, None),
         }
     }
 }
 
-thread_local! {
-    static EVICTED_SHOTS: RefCell<Vec<std::sync::Arc<gpui::RenderImage>>> = const { RefCell::new(Vec::new()) };
-}
-
-fn queue_drop(old: Option<std::sync::Arc<gpui::RenderImage>>, keep: Option<&std::sync::Arc<gpui::RenderImage>>) {
-    if let Some(old) = old {
-        if keep.is_none_or(|k| !std::sync::Arc::ptr_eq(k, &old)) {
-            EVICTED_SHOTS.with(|e| e.borrow_mut().push(old));
-        }
-    }
-}
-
-/// Drops replaced or closed browser tab screenshots from `window`'s GPU sprite atlas.
-pub(crate) fn flush_evicted(window: &mut Window) {
-    for old in EVICTED_SHOTS.with(|e| std::mem::take(&mut *e.borrow_mut())) {
-        let _ = window.drop_image(old);
-    }
+/// `old`, unless it is the picture still kept.
+fn replaced(old: Option<Arc<RenderImage>>, keep: Option<&Arc<RenderImage>>) -> Option<Arc<RenderImage>> {
+    old.filter(|o| keep.is_none_or(|k| !Arc::ptr_eq(k, o)))
 }
 
 impl PaneState {
@@ -315,6 +301,15 @@ impl PaneState {
     fn tabs(&mut self, f: impl FnOnce(&mut Tabs)) {
         f(&mut self.browser_tabs);
         self.tabs_moved();
+    }
+}
+
+/// The person closes tab `ix`: its screenshot leaves the GPU with it.
+fn close_tab(st: &Entity<PaneState>, ix: usize, window: &mut Window, cx: &mut App) {
+    let mut gone = None;
+    update(st, window, cx, |s| s.tabs(|t| gone = t.close(ix)));
+    if let Some(old) = gone {
+        cx.drop_image(old, Some(window));
     }
 }
 
@@ -579,7 +574,7 @@ fn menu_rows(st: &Entity<PaneState>, lit: &Rc<Cell<Option<usize>>>, width: f32, 
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(move |_, w, cx| {
                                 cx.stop_propagation();
-                                update(&st, w, cx, |s| s.tabs(|t| t.close(i)));
+                                close_tab(&st, i, w, cx);
                                 if st.read(cx).browser_tabs.list.is_empty() {
                                     nova_kit::overlays::close(w, cx);
                                 }
@@ -857,7 +852,7 @@ fn chip(
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(move |_, w, cx| {
                 cx.stop_propagation();
-                update(&st, w, cx, |s| s.tabs(|t| t.close(i)));
+                close_tab(&st, i, w, cx);
                 hold(&st, w, cx);
             })
     };
@@ -1064,8 +1059,8 @@ mod tests {
         t.activate(1);
         t.step("run-2", || Mark::Lead, frame("https://b.example/", "open"), 3);
         assert_eq!((t.list.len(), t.active), (3, 2), "another run opens its own, in front of an agent's");
-        assert!(!t.shot("run-2", 2, None), "a late screenshot from an older step lands nowhere");
-        assert!(t.shot("run-2", 3, None), "its own does");
+        assert!(!t.shot("run-2", 2, None).0, "a late screenshot from an older step lands nowhere");
+        assert!(t.shot("run-2", 3, None).0, "its own does");
         t.step("run-1", || Mark::Lead, frame("", "close"), 4);
         assert_eq!(t.list.len(), 2, "the run's close closes its tab");
         assert!(t.list.iter().all(|x| x.run.as_deref() != Some("run-1")));

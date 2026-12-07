@@ -314,7 +314,9 @@ pub fn heard(st: &mut PaneState, ev: &AppEvent, cx: &mut Context<PaneState>) {
             f.image = st.browser_tabs.list.iter().find(|t| t.run.as_deref() == Some(run.as_str())).and_then(|t| t.frame.as_ref()?.image.clone());
         }
         let who = st.real.as_ref().map(|r| (r.api.clone(), r.thread_id));
-        st.browser_tabs.step(&run, || who.map_or(nova_kit::icons::Mark::Lead, |(api, id)| opener(&api, id)), f, seq);
+        if let Some(old) = st.browser_tabs.step(&run, || who.map_or(nova_kit::icons::Mark::Lead, |(api, id)| opener(&api, id)), f, seq) {
+            cx.drop_image(old, None);
+        }
         st.tabs_moved();
         cx.notify();
         if let Some(src) = src {
@@ -322,7 +324,10 @@ pub fn heard(st: &mut PaneState, ev: &AppEvent, cx: &mut Context<PaneState>) {
             cx.spawn(async move |this, cx| {
                 let image = decode.await;
                 let _ = this.update(cx, |st, cx| {
-                    let mut moved = st.browser_tabs.shot(&run, seq, image.clone());
+                    let (mut moved, old) = st.browser_tabs.shot(&run, seq, image.clone());
+                    if let Some(old) = old {
+                        cx.drop_image(old, None);
+                    }
                     if let Some(r) = st.real.as_mut() {
                         if r.browser_seq == seq {
                             if let Some(frame) = r.browser.as_mut() {

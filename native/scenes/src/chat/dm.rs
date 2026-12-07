@@ -719,11 +719,6 @@ pub(crate) fn trigger(id: gpui::EntityId, cx: &mut App) -> overlays::AnchorSlot 
     cx.default_global::<Triggers>().0.entry(id).or_default().clone()
 }
 
-#[cfg(test)]
-pub(crate) fn triggers_len(cx: &App) -> usize {
-    cx.try_global::<Triggers>().map_or(0, |t| t.0.len())
-}
-
 pub(crate) fn forget(id: gpui::EntityId, cx: &mut App) {
     if cx.has_global::<Triggers>() {
         cx.global_mut::<Triggers>().0.remove(&id);
@@ -1637,4 +1632,9 @@ mod rev1093 {
         let picked = api.turn_next_get(id).unwrap().model;
         assert_eq!((after.as_deref(), picked.as_deref()), (Some("opus"), Some("opus")), "row {row:?}: saved, picked");
     }
+}
+
+#[cfg(test)]
+pub(crate) fn triggers_len(cx: &App) -> usize {
+    cx.try_global::<Triggers>().map_or(0, |t| t.0.len())
 }

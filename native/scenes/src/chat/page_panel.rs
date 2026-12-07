@@ -338,7 +338,10 @@ pub fn pane(
         // The pane slides in on the page's ground; its web view opens once it is in place (`side::sliding`).
         Some(_) if super::side::sliding() => div().debug_selector(|| "page-panel-settling".into()).size_full().bg(cx.theme().bg).into_any_element(),
         Some(html) => web_body(&panel, &html, window, cx),
-        None => crate::pages::surfaces::doc::view(&panel.key, &panel.page, &ctx, cx).into_any_element(),
+        None => {
+            crate::pages::surfaces::files::after_frame(window);
+            crate::pages::surfaces::doc::view(&panel.key, &panel.page, &ctx, cx).into_any_element()
+        }
     };
     // A PDF, image or video dropped on a Page goes in at its end.
     let (drop_host, html) = (host_view.clone(), panel.html.is_some());
