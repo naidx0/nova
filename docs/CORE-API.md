@@ -2246,10 +2246,10 @@ run, so the pieces joined are exactly the whole text scrubbed and no piece carri
 the chat is that scrubbed text. A file the run writes is scrubbed whole, then shared as a blob (`md`, `csv`, `json`, `txt`
 as themselves; anything active, a page, an SVG, code, as `text/plain` named `<name>.txt`, so it is read, never run).
 
-Each person's permission mode. The chat's owner sets, per person and per chat,
-the mode that person's prompts run with on the owner's agents: Auto or Skip from the app when adding them (the
-add-person flow) and changed from the roster; Ask (the owner approves every call) is the fallback when none is set
-and is not offered in the UI. It is `Access::mode` in the signed roster, so the host enforces it and every copy agrees:
+Each person's permission mode. The roster keeps, per person and per chat, a mode for that person's prompts on the
+owner's agents, but the hub asks the owner about every tool call of a friend's run whatever it says (`Seat::Peer`, "A
+friend's run asks on every tool call" below), so the app offers no mode: the add-person flow invites with Ask, and no
+menu changes it (`peer_set_mode` stays on the wire, unused by the app). Ask is also the fallback when none is set. It is `Access::mode` in the signed roster, so the host enforces it and every copy agrees:
 on the owner's machine a peer prompt runs with the mode the owner set for its author (`prompt::peer_mode`), never the
 author's own choice nor another person's; the owner prompting a member's agent gets that member's own mode for it; a
 member prompting another member's agent gets the stricter of the two. Only the owner decides a mode (`Action::SetMode`):
@@ -2606,7 +2606,7 @@ from then on that computer changes the team and the old one does not.
 | `approve_join` | `{ request, yes: bool, mode? }` | `{ ok: true }`. One click. `mode`: the permission mode the chat's owner gives the person let into a chat (a friend code takes none; without it the chat's default, Ask). A friend code's yes adds the friend on both machines; an invitation code's yes is the maker's `admit` into the chat (or the team invite and the joiner's own enrollment appended to the team's chain, both or neither, stored before the chain is sent; someone in the team already is added nothing and sent the chain); a chat request's yes is `admit`. `no` declines (the joiner is told "declined"). |
 | `list_friends` | `{}` | `{ friends: FriendView[], teammates: FriendView[] }` (humans only; agents are chat members, not friends) |
 | `remove_friend` | `{ key }` | `bool`. Nothing more goes to them; their profile is forgotten here; their machine is never let in automatically again. |
-| `invite_to_chat` | `{ chat_id, key, mode? }` | `{ ok: true }`. Only a friend or teammate (`MemberOp::AddKnown` to the host, then a signed `ChatInvitation` to them, sealed). Anyone else needs an invitation code. `mode`: the permission mode the chat's owner picked for them in the add-person flow (Auto or Skip); from anyone but the owner the host refuses an invitation that names one. Without it: the chat's default, Ask. |
+| `invite_to_chat` | `{ chat_id, key, mode? }` | `{ ok: true }`. Only a friend or teammate (`MemberOp::AddKnown` to the host, then a signed `ChatInvitation` to them, sealed). Anyone else needs an invitation code. `mode`: the permission mode the chat's owner names for them (the app's add-person flow always names Ask; a friend's run asks on every call whatever it is); from anyone but the owner the host refuses an invitation that names one. Without it: the chat's default, Ask. |
 | `accept_invite` | `{ chat_id, yes: bool }` | `PeerStatus` when `yes` (this machine connects to the chat's host and is in at once), else `{ ok: true }` |
 | `request_access` | `{ chat_id }` | `{ seq }`. Team owners, admins and technical staff only; the receipt is `held { why: "awaiting_access" }` until the chat owner answers (then `stored` and a welcome, or `declined`). |
 | `resolve_request` | `{ chat_id, request, accept: bool, mode? }` | `Change[]`. The chat owner only. `mode`: the permission mode the person let in gets. |

@@ -145,9 +145,8 @@ sidebar and choose the workspace's name, or **Invite people** to open Team with 
 let in can use your agents. Then **Add friend**, or **Create a code** for a friend to type. Requests wait under
 **Needs you**.
 
-When you **Add people** to a chat, you can pick Ask, Auto or Skip for them, but Nova asks you for each tool call of
-their prompts whichever you pick, a read and a shell command included, and a yes covers that one call. Nova does not
-read the command to decide.
+When you **Add people** to a chat, Nova asks you for each tool call of their prompts, a read and a shell command
+included, and a yes covers that one call. There is no mode to pick for them. Nova does not read the command to decide.
 
 **Copy guest link** lets one person in for 24 hours, and their prompts wait for your OK.
 

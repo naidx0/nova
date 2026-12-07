@@ -106,13 +106,14 @@ fn sources(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
 }
 
 /// Ask first is the shield, one icon for one idea: Ask, Auto and Full access read shield, shield-check and zap in the
-/// composer's access menu and the share menu (both `access_icon`), and the peer chat's mode mark says the same.
+/// composer's access menu (`access_icon`), and the peer chat's person mark is Ask's shield, as every call of a friend's run
+/// asks.
 #[test]
 fn ask_first_is_the_shield_everywhere() {
     use nova_data::sequence_core::approval::Mode;
     let access = crate::pages::foundations::composer::access_icon;
     assert_eq!([Mode::Ask, Mode::Auto, Mode::Skip].map(access), ["shield", "shield-check", "zap"]);
-    assert_eq!(["ask", "auto", "skip", ""].map(super::peer::mode_icon), ["shield", "shield-check", "zap", "shield"], "the peer chat's mark");
+    assert_eq!(super::peer::person_icon(), "shield", "the peer chat's mark");
     assert!(nova_kit::icons::path("shield").is_some(), "shield is drawn");
 }
 
