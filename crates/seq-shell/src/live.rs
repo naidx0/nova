@@ -886,6 +886,9 @@ impl Live {
         self.runs.lock().unwrap().remove(run_id);
         self.notify_alwayson();
         self.idle_archive_wake.notify_one();
+        // A timed resume its thread could not take while it worked is due again now (`next_resume_at` skips
+        // working threads, so nothing else would wake the loop for it).
+        self.resume_wake.notify_one();
         self.secrets.lock().unwrap().remove(run_id);
         self.connector_runs.lock().unwrap().remove(run_id);
         self.connector_tokens.lock().unwrap().retain(

@@ -455,10 +455,15 @@ impl Store {
         Ok(out)
     }
 
-    /// Earliest scheduled `resume_at` in Unix milliseconds across all threads (`None` when none is scheduled).
+    /// Earliest scheduled `resume_at` in Unix milliseconds the shell's resume loop can act on (`None` when none is
+    /// scheduled). A resume on a thread that is working, stopped, archived or gone is not a wake: [`Store::turns_due`]
+    /// skips or lapses it, and a past-due row here would spin the loop's wait to a millisecond. The loop's bounded
+    /// reconciliation and its wake on a run's end cover the row once its thread can take it.
     pub fn next_resume_at(&self) -> Result<Option<i64>, ApiError> {
         let next: Option<i64> = self.conn.query_row(
-            "SELECT MIN(resume_at) FROM turn_next WHERE resume_at IS NOT NULL",
+            "SELECT MIN(tn.resume_at) FROM turn_next tn JOIN threads t ON t.id=tn.thread_id \
+             WHERE tn.resume_at IS NOT NULL AND t.archived=0 AND t.status<>'stopped' \
+             AND t.status NOT IN ('queued','running','waiting')",
             [],
             |r| r.get(0),
         )?;
