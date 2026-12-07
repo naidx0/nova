@@ -187,7 +187,8 @@ impl Machine {
 
     /// A team code was approved (or auto-accepted) here: the invite for its secret and the joiner's own signed
     /// enrollment go into the chain, in that order (until then the chain has no invite, so nobody enrolls
-    /// themselves).
+    /// themselves), together or not at all. Someone in the team already (a teammate who missed a move's hand-over) is
+    /// added nothing and sent the chain.
     pub(crate) fn enroll(&mut self, a: Admission, now: i64) -> R<()> {
         let Some(seq_peer::codes::Target::Team { team_id, role, .. }) = a.target.clone() else {
             return Err("not a team code".into());
@@ -198,7 +199,15 @@ impl Machine {
             .ok_or("the team code's secret is gone")?;
         let enroll = a.enroll.clone().ok_or("no enrollment in the card")?;
         let id = self.id.clone();
-        let log = self.teams.get_mut(&team_id).ok_or("no such team here")?;
+        let mut log = self
+            .teams
+            .get(&team_id)
+            .cloned()
+            .ok_or("no such team here")?;
+        if log.team().person_by_key(&a.key).is_some() {
+            self.team_changed(&team_id);
+            return Ok(());
+        }
         let invite = TeamLog::request(
             &id,
             &team_id,
@@ -213,9 +222,16 @@ impl Machine {
             .map_err(|e| format!("{e:?}"))?;
         log.append(&id, &enroll, now)
             .map_err(|e| format!("{e:?}"))?;
+        // Stored before this run acts on it: a save that fails puts the chain in memory back as it was.
         let team = log.team().clone();
+        let was = self.teams.insert(team_id.clone(), log);
+        if let Err(e) = self.save_teams() {
+            if let Some(w) = was {
+                self.teams.insert(team_id, w);
+            }
+            return Err(e);
+        }
         self.social.set_team(&team);
-        self.save_teams()?;
         self.team_changed(&team_id);
         self.sync_links();
         Ok(())

@@ -1325,9 +1325,10 @@ fn a_teammate_reached_during_the_hand_over_follows_the_team_to_the_new_host() {
 
 /// Bo is out of the laptop's reach for the whole hand-over, and the laptop lets the team go. Home is no key Bo trusts
 /// (a former host of the team could fork its chain as well as home extends it), so Bo keeps the chain he holds even
-/// once he follows the moved chat to home: he needs a new team code.
+/// once he follows the moved chat to home. A new team code from home brings him its chain: he is in it already, so the
+/// yes adds nothing to it, and home's later changes, after a restart too, reach him.
 #[test]
-fn a_teammate_out_of_reach_for_the_whole_hand_over_keeps_the_chain_he_holds() {
+fn a_teammate_out_of_reach_for_the_whole_hand_over_takes_the_team_again_with_a_new_code() {
     let mut r = Rig::new();
     r.team();
     let (laptop, home, bo) = (key(&r.laptop), key(&r.home), r.bo.key());
@@ -1357,6 +1358,101 @@ fn a_teammate_out_of_reach_for_the_whole_hand_over_keeps_the_chain_he_holds() {
         Some(laptop),
         "Bo takes no chain from a key he does not trust"
     );
+    let entries = |p: &Peers| {
+        p.with_quiet(|m| Ok(m.teams.get("acme").map(|l| l.entries().len())))
+            .unwrap()
+    };
+    let held = entries(&r.home);
+    let now = r.now;
+    let into = json!({ "into": "team", "team_id": "acme", "role": "member" });
+    let made = (r.home)
+        .with(|m| m.create_invite("invitation", Some(into), false, None, now))
+        .unwrap();
+    let code = made["code"].as_str().unwrap().to_string();
+    let maker = r.home.clone();
+    let redeemed = (r.bo)
+        .redeem_blocking(&code, true, now, || {
+            maker.with_quiet(|m| m.pump(now)).unwrap()
+        })
+        .unwrap();
+    assert_eq!(redeemed["reply"], "pending", "{redeemed}");
+    r.run(3);
+    let joins = r.home.with_quiet(|m| Ok(m.pending_joins())).unwrap();
+    let req = joins[0]["request"].as_str().unwrap().to_string();
+    let now = r.now;
+    r.home
+        .with(|m| m.approve_join(&req, true, now))
+        .expect("the yes to someone in the team already");
+    assert_eq!(entries(&r.home), held, "nothing is added for someone in it");
+    r.now += REDEEM_RETRY_MS;
+    r.until("Bo hears the yes", |r| {
+        r.bo.expected_teams.contains_key("acme")
+    });
+    // The chain home sent with its yes came before it was waited for: the next one is taken.
+    r.now += crate::peers::teams::TEAM_RESEND_MS;
+    r.until("Bo takes the team from home", |r| {
+        (r.bo.teams.get("acme")).and_then(|l| l.team().owner().map(|o| o.key)) == Some(home)
+    });
+    restart(&r.home, &r.net, r.now);
+    let rename = json!({ "op": "rename", "name": "Acme Inc" });
+    let now = r.now;
+    r.home.with(|m| m.team_op(&rename, now)).unwrap();
+    r.until("Bo has the team as home changed it", |r| {
+        (r.bo.team_view()).is_some_and(|v| v["name"] == "Acme Inc")
+    });
+}
+
+/// A yes whose enrollment the team refuses (it names another code) changes nothing: the code's invite is not left in
+/// the chain the laptop holds, stores and sends, and the next change still extends what Bo holds.
+#[test]
+fn a_team_enrollment_the_team_refuses_leaves_the_chain_as_it_was() {
+    use seq_peer::code::CodeKind;
+    use seq_peer::codes::{Admission, Target};
+    let mut r = Rig::new();
+    r.team();
+    let entries = |p: &Peers| {
+        p.with_quiet(|m| Ok(m.teams.get("acme").map(|l| l.entries().to_vec())))
+            .unwrap()
+    };
+    let held = entries(&r.laptop);
+    let zed = seq_peer::Identity::from_seed(&[7; 32]);
+    let op = TeamOp::Enroll {
+        id: "zed".into(),
+        name: "Zed".into(),
+        code: "another code".into(),
+    };
+    let enroll = TeamLog::request(&zed, "acme", op, r.now);
+    let a = Admission {
+        code: "c9".into(),
+        kind: CodeKind::Invitation,
+        target: Some(Target::Team {
+            team_id: "acme".into(),
+            name: "Acme".into(),
+            role: seq_peer::TeamRole::Member,
+        }),
+        key: zed.key(),
+        person_id: "zed".into(),
+        name: "Zed".into(),
+        addr: None,
+        card: enroll.clone(),
+        enroll: Some(enroll),
+        team_secret: Some("this code".into()),
+    };
+    let now = r.now;
+    assert!(r.laptop.with(|m| m.enroll(a, now)).is_err());
+    assert_eq!(
+        entries(&r.laptop),
+        held,
+        "the refused yes left nothing behind"
+    );
+    restart(&r.laptop, &r.net, r.now);
+    assert_eq!(entries(&r.laptop), held, "and stored nothing");
+    let rename = json!({ "op": "rename", "name": "Acme Inc" });
+    let now = r.now;
+    r.laptop.with(|m| m.team_op(&rename, now)).unwrap();
+    r.until("Bo has the team as the laptop changed it", |r| {
+        (r.bo.team_view()).is_some_and(|v| v["name"] == "Acme Inc")
+    });
 }
 
 /// A team chat retired on the laptop with its move still held keeps the team chain past the hand-over window until
