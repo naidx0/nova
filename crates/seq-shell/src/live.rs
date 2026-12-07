@@ -19416,6 +19416,64 @@ for line in sys.stdin:
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A re-read of a request already in play must not wake the poll: `thread_pr_status` runs inside the
+    /// poll's own pass, so a notify on every read spins it. The wake is for a thread that becomes newly
+    /// eligible — here one whose stored state said `merged` while `gh` says open.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn pr_status_wakes_the_poll_only_when_a_thread_newly_opens() {
+        let dir = scratch("pr-wake");
+        let project = wt_project(&dir);
+        let json = r#"{"number":9,"title":"Add the form","url":"https://example.test/o/r/pull/9","state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","createdAt":"2026-11-17T10:00:00Z","headRefName":"seq/4","baseRefName":"main","reviewDecision":"APPROVED","body":"Does it.","statusCheckRollup":[]}"#;
+        let (_bin, path) = fake_gh_view(&dir, json, None);
+        let app = live_app(&dir, vec![]);
+        let live = app.live.clone();
+        let folder = project.to_string_lossy().into_owned();
+        let mk = |title: &str, state: Option<&str>| {
+            let tid = live
+                .store
+                .lock()
+                .unwrap()
+                .create_thread_as(title, "codex", None, "chat", Some(&folder))
+                .unwrap();
+            let s = live.store.lock().unwrap();
+            s.set_session_pr(tid, "https://example.test/o/r/pull/9")
+                .unwrap();
+            s.set_session_pr_state(tid, state).unwrap();
+            tid
+        };
+        let open = mk("Open", Some("open"));
+        let was_merged = mk("Landed then reopened", Some("merged"));
+
+        // Arm a waiter, spend any stored permit first, read, then see whether the read woke the poll.
+        async fn read_and_watched(live: &Arc<Live>, tid: i64, path: std::ffi::OsString) -> bool {
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_millis(10),
+                live.pr_wake.notified(),
+            )
+            .await;
+            let notified = live.pr_wake.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            live.thread_pr_status(tid, path).await;
+            tokio::time::timeout(std::time::Duration::from_millis(200), &mut notified)
+                .await
+                .is_ok()
+        }
+
+        // Control: the merged-stored thread's read wakes the poll (it is newly eligible).
+        assert!(
+            read_and_watched(&live, was_merged, path.clone()).await,
+            "a thread becoming newly eligible wakes the poll"
+        );
+        // The already-open thread's identical read must not.
+        assert!(
+            !read_and_watched(&live, open, path.clone()).await,
+            "a re-read of an open request stays quiet"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// "Work on this" seeds a chat from the request: the new thread sits in the source's project on the source's
     /// agent, carries the request's URL and last read state, and opens with a message that names it — number,
     /// title, url and branches as `gh` reads them.
