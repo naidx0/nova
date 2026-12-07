@@ -318,7 +318,7 @@ pub fn profile_block(t: &Teammate, skills: &[crate::skills::Skill]) -> String {
         head.push(format!("Done means: {done}"));
     }
     if c.permission == Some(Permission::ReadOnly) {
-        head.push("You read and search; you never change files.".into());
+        head.push("You read and search; no shell, no file changes.".into());
     }
     let asks = ask_before(t);
     let gerunds: Vec<&str> = [

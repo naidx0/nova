@@ -343,8 +343,8 @@ fn read_only_allows(tool: &str, input: &Value) -> bool {
 
 /// What a read only Pilot's run is told when an ask that is not a read ([`READ_ASKS`]) is refused, in every mode.
 pub const READ_ONLY_PILOT: &str =
-    "This Pilot is read only, so it did not run: it may read, search and run the \
-project's checks, never change files. Say what should change instead.";
+    "This Pilot is read only, so it did not run: no shell, no edits. It can read, search, show, \
+make artifacts and delegate read-only children. Say what should change.";
 
 /// The tools an agent CLI asks the person a question with (`asks::VENDOR_ASK_TOOLS`): only the person answers them.
 pub const VENDOR_ASKS: &[&str] = &crate::asks::VENDOR_ASK_TOOLS;
