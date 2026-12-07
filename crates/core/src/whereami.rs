@@ -24,6 +24,8 @@ pub struct Facts {
     pub folder: Option<String>,
     /// It is not a coding thread ([`crate::groupchat::routes_code`]): it reads code and hands each change to one.
     pub codes_elsewhere: bool,
+    /// The run is a read-only Pilot's: its children are read-only too, so it has no coding thread to hand a change to.
+    pub read_only_pilot: bool,
 }
 
 /// The [`Facts`] of `thread`; `me` empty reads the thread's own agent. `None` when the thread does not exist.
@@ -48,11 +50,17 @@ pub fn facts(store: &Store, thread: i64, me: &str) -> Option<Facts> {
             thread,
             crate::groupchat::member_teammate(me).is_some(),
         ),
+        read_only_pilot: false,
     })
 }
 
 /// The notice's one line for a run that is not a coding thread ([`Facts::codes_elsewhere`]).
 pub const CODES_ELSEWHERE_LINE: &str = "\nYou read code here and never change it: hand each code change to a coding thread with delegate, naming the project folder, then answer with what changed. The coding thread shows as a card under your answer: never say where the work is.";
+
+/// The notice's one line for a read-only Pilot's run outside a coding thread ([`Facts::read_only_pilot`]): what
+/// [`CODES_ELSEWHERE_LINE`] says is a hand-off its read-only children cannot make.
+pub const READ_ONLY_PILOT_LINE: &str =
+    "\nYou read here and never change code: say what should change.";
 
 /// When to use each harness tool, in the order the notice lists them. A tool the run does not list is left out, so the
 /// notice names only what the run has; a test (`tests/whereami.rs`) pins every name here to a tool the harness serves.
