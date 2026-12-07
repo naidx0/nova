@@ -55,32 +55,27 @@ pub(crate) async fn run_resume_due_loop(
         if let Some(api) = live.api() {
             let _ = api.resume_due(crate::routines::now_ms()).await;
         }
-        let next = live
+        // Bounded reconciliation at the old 30 s cadence: a `turn_resume_at` written by another process
+        // (seqd, the CLI, the harness, a second app instance) is invisible to the notify, and a failed
+        // query must retry rather than park forever.
+        let wait = live
             .store
             .lock()
             .ok()
-            .and_then(|s| s.next_resume_at().ok().flatten());
-        if let Some(at) = next {
-            let wait = std::time::Duration::from_millis(
-                at.saturating_sub(crate::routines::now_ms())
-                    .clamp(1, 30_000) as u64,
-            );
-            tokio::select! {
-                _ = &mut notified => {}
-                _ = tokio::time::sleep(wait) => {}
-                changed = stop.changed() => {
-                    if changed.is_err() || *stop.borrow() {
-                        return;
-                    }
-                }
-            }
-        } else {
-            tokio::select! {
-                _ = &mut notified => {}
-                changed = stop.changed() => {
-                    if changed.is_err() || *stop.borrow() {
-                        return;
-                    }
+            .and_then(|s| s.next_resume_at().ok().flatten())
+            .map(|at| {
+                std::time::Duration::from_millis(
+                    at.saturating_sub(crate::routines::now_ms())
+                        .clamp(1, 30_000) as u64,
+                )
+            })
+            .unwrap_or(std::time::Duration::from_secs(30));
+        tokio::select! {
+            _ = &mut notified => {}
+            _ = tokio::time::sleep(wait) => {}
+            changed = stop.changed() => {
+                if changed.is_err() || *stop.borrow() {
+                    return;
                 }
             }
         }
@@ -178,7 +173,10 @@ mod tests {
         );
         assert_eq!(base, (1, 1, 1, 1, 1, 1), "each loop runs once at startup");
 
-        // Advance ten idle minutes.
+        // Advance ten idle minutes. The reconciliation loops keep their old cadences — resume_due and
+        // automations every 30 s, pr_poll, teammates and idle_archive every 60 s — so a write from another
+        // process (seqd, the CLI, a second app instance) is always seen within a minute. The events poll
+        // stays fully event-driven: with no corpus there is nothing to reconcile.
         for _ in 0..20 {
             tokio::time::advance(Duration::from_secs(30)).await;
             for _ in 0..4 {
@@ -193,19 +191,38 @@ mod tests {
             p_mate.load(Ordering::SeqCst) - base.4,
             p_arch.load(Ordering::SeqCst) - base.5,
         );
-        assert_eq!(
-            after,
-            (0, 0, 0, 0, 0, 0),
-            "idle service wakeups over 10 min (resume, pr, events, auto, mate, archive): {after:?}"
-        );
+        // One pass per reconciliation interval, give or take a scheduling edge: (resume, pr, events,
+        // automations, teammates, archive) = (20, 10, 0, 20, 10, 10) nominal.
+        for (got, want, name) in [
+            (after.0, 20, "resume_due"),
+            (after.1, 10, "pr_poll"),
+            (after.2, 0, "events_poll"),
+            (after.3, 20, "automations"),
+            (after.4, 10, "teammates"),
+            (after.5, 10, "idle_archive"),
+        ] {
+            assert!(
+                got.abs_diff(want) <= 1,
+                "{name} reconciles at its old cadence: {got} passes over 10 idle minutes, want ~{want}: {after:?}"
+            );
+        }
 
-        // Control: real wake signals wake every parked loop immediately.
+        // Control: real wake signals wake every parked loop immediately. The events poll is the
+        // exception by design: a bare notify only re-checks registrations, so a pull needs a feed to
+        // appear (its signature is what changed, not the notify itself).
         live.resume_wake.notify_one();
         live.pr_wake.notify_one();
         live.events_wake.notify_one();
         live.automations_wake.notify_one();
         live.teammates_wake.notify_one();
         live.idle_archive_wake.notify_one();
+        let corpus =
+            sequence_core::corpus::CorpusStore::open(sequence_core::corpus::db_path(dir.path()))
+                .unwrap();
+        corpus
+            .source("events", "feed", r#"{"connector":"missing"}"#, "")
+            .unwrap();
+        drop(corpus);
         for _ in 0..8 {
             tokio::task::yield_now().await;
         }
@@ -220,9 +237,273 @@ mod tests {
         let _ = stop_tx.send(true);
         let _ = tokio::join!(t1, t2, t3, t4, t5, t6);
         assert_eq!(
-            woken,
-            (1, 1, 1, 1, 1, 1),
-            "each parked loop must wake immediately on its signal: {woken:?}"
+            (woken.0, woken.1, woken.3, woken.4, woken.5),
+            (
+                after.0 + 1,
+                after.1 + 1,
+                after.3 + 1,
+                after.4 + 1,
+                after.5 + 1
+            ),
+            "each reconciling loop wakes on its signal: {woken:?}"
+        );
+        assert!(
+            woken.2 >= 1,
+            "a new events feed must pull at once, got {}",
+            woken.2
+        );
+    }
+
+    fn test_live(store: Arc<Mutex<sequence_core::Store>>, data: &std::path::Path) -> Arc<Live> {
+        Live::new_in(
+            store,
+            ApprovalHub::new(Mode::Auto).0,
+            Default::default(),
+            std::path::PathBuf::new(),
+            std::path::PathBuf::new(),
+            Arc::new(crate::NoEvents),
+            data.to_path_buf(),
+            data.to_path_buf(),
+            Box::new(Vec::new),
+        )
+    }
+
+    /// A `turn_resume_at` written by a second Store connection — seqd, the CLI, the harness, another app
+    /// instance — is invisible to the loop's notify. The bounded reconciliation still sees it: before the
+    /// timer the loop parked on `next_resume_at() == None` forever (review MUST3).
+    #[tokio::test(start_paused = true)]
+    async fn resume_loop_sees_a_resume_written_by_another_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("seq.db");
+        let app_store = Arc::new(Mutex::new(sequence_core::Store::open(&path).unwrap()));
+        let t = app_store
+            .lock()
+            .unwrap()
+            .create_thread("later", "claude", None)
+            .unwrap();
+        let live = test_live(app_store, dir.path());
+        let passes = Arc::new(AtomicU64::new(0));
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let task = tokio::spawn(run_resume_due_loop(live, passes.clone(), stop_rx));
+        for _ in 0..8 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(
+            passes.load(Ordering::SeqCst),
+            1,
+            "one startup pass, then parked"
+        );
+
+        // The other process writes the resume; no notify can reach this loop.
+        let other = sequence_core::Store::open(&path).unwrap();
+        let at = crate::routines::now_ms() + 10_000;
+        other.turn_resume_at(t, Some(at)).unwrap();
+        drop(other);
+
+        // Without reconciliation this stays 1 forever. With it the loop wakes at least every 30 s and
+        // sees the row; each pass then waits on the remaining ~10 s.
+        for _ in 0..4 {
+            tokio::time::advance(Duration::from_secs(30)).await;
+            for _ in 0..4 {
+                tokio::task::yield_now().await;
+            }
+        }
+        let seen = passes.load(Ordering::SeqCst);
+        let _ = stop_tx.send(true);
+        let _ = task.await;
+        assert!(
+            seen >= 4,
+            "the externally written resume must be reconciled, got {seen} passes"
+        );
+    }
+
+    /// corpus.db and its WAL churn on every pull (cursor, sync stamps, dedupe). Those writes are the
+    /// poll's own output, not a reason to pull again: with a feed whose connector always fails, ten
+    /// idle minutes stay at the one-a-minute cadence instead of spinning on its own writes (review MUST1).
+    #[tokio::test(start_paused = true)]
+    async fn events_poll_with_a_failing_feed_passes_at_most_once_a_minute() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().to_path_buf();
+        // A registered events feed whose connector does not exist: every pull fails, every pass writes
+        // sync state back to corpus.db — exactly the self-wake loop the review caught.
+        let corpus =
+            sequence_core::corpus::CorpusStore::open(sequence_core::corpus::db_path(&data))
+                .unwrap();
+        corpus
+            .source("events", "feed", r#"{"connector":"missing"}"#, "")
+            .unwrap();
+        drop(corpus);
+        let live = test_live(
+            Arc::new(Mutex::new(sequence_core::Store::memory_db().unwrap())),
+            &data,
+        );
+        let passes = Arc::new(AtomicU64::new(0));
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let task = tokio::spawn(Live::run_events_poll_loop(live, passes.clone(), stop_rx));
+        for _ in 0..8 {
+            tokio::task::yield_now().await;
+        }
+        let base = passes.load(Ordering::SeqCst);
+        for _ in 0..20 {
+            tokio::time::advance(Duration::from_secs(30)).await;
+            for _ in 0..20 {
+                tokio::task::yield_now().await;
+            }
+        }
+        // feed_pass runs on spawn_blocking; give the last pull time to land before counting.
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        let delta = passes.load(Ordering::SeqCst) - base;
+        let _ = stop_tx.send(true);
+        let _ = task.await;
+        // The pass count is scheduling-sensitive under the paused clock; what matters is the bound:
+        // the feed's own corpus writes never spin it, and the minute cadence still runs.
+        assert!(
+            (5..=12).contains(&delta),
+            "a failing feed reconciles about once a minute, got {delta} passes over 10 idle minutes"
+        );
+    }
+
+    /// With a corpus but no events feeds the poll parks entirely: registrations are the only reason
+    /// to pull, and nothing registers (review MUST1).
+    #[tokio::test(start_paused = true)]
+    async fn events_poll_with_no_feeds_stays_parked() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().to_path_buf();
+        let corpus =
+            sequence_core::corpus::CorpusStore::open(sequence_core::corpus::db_path(&data))
+                .unwrap();
+        corpus
+            .source("subscription", "feed", r#"{"connector":"missing"}"#, "")
+            .unwrap();
+        drop(corpus);
+        let live = test_live(
+            Arc::new(Mutex::new(sequence_core::Store::memory_db().unwrap())),
+            &data,
+        );
+        let passes = Arc::new(AtomicU64::new(0));
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let task = tokio::spawn(Live::run_events_poll_loop(live, passes.clone(), stop_rx));
+        for _ in 0..8 {
+            tokio::task::yield_now().await;
+        }
+        let base = passes.load(Ordering::SeqCst);
+        for _ in 0..20 {
+            tokio::time::advance(Duration::from_secs(30)).await;
+            for _ in 0..4 {
+                tokio::task::yield_now().await;
+            }
+        }
+        let delta = passes.load(Ordering::SeqCst) - base;
+        let _ = stop_tx.send(true);
+        let _ = task.await;
+        assert!(
+            delta <= 1,
+            "no feeds means no pulls: {delta} passes over 10 idle minutes"
+        );
+    }
+
+    /// A side thread finishing every 20 s must not starve the minute tick: the periodic deadline is
+    /// absolute, so an interval routine still runs while completions keep arriving (review MUST4).
+    #[tokio::test(start_paused = true)]
+    async fn completions_do_not_starve_the_interval_tick() {
+        use sequence_core::teammates::{Draft, Routine};
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Mutex::new(sequence_core::Store::memory_db().unwrap()));
+        let mut t = sequence_core::teammates::validate(
+            &Draft {
+                name: "Juniper".into(),
+                agent: "claude".into(),
+                ..Default::default()
+            },
+            None,
+            &[],
+        )
+        .unwrap();
+        t.routine = Some(Routine {
+            every_minutes: Some(1),
+            prompt: "check in".into(),
+            enabled: true,
+            since: Some(crate::routines::now_ms() - 120_000),
+            ..Default::default()
+        });
+        store.lock().unwrap().put_teammate(&t).unwrap();
+        let live = test_live(store.clone(), dir.path());
+        let (mate_tx, mate_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let task = tokio::spawn(crate::routines::run_teammates_loop(
+            live,
+            mate_rx,
+            Arc::new(AtomicU64::new(0)),
+            stop_rx,
+        ));
+        // A completion every 20 s for four minutes: each one wakes the loop for its event tick.
+        for _ in 0..12 {
+            tokio::time::advance(Duration::from_secs(20)).await;
+            let _ = mate_tx.send("thread_done".to_string());
+            for _ in 0..4 {
+                tokio::task::yield_now().await;
+            }
+        }
+        for _ in 0..8 {
+            tokio::task::yield_now().await;
+        }
+        let runs = store.lock().unwrap().routine_runs(Some(&t.id), 10).unwrap();
+        let _ = stop_tx.send(true);
+        let _ = task.await;
+        assert!(
+            !runs.is_empty(),
+            "the interval routine must still run while completions arrive"
+        );
+    }
+
+    /// Restoring an archived thread can put it back on the sweep's books: the unarchive has to wake
+    /// the archive loop, which may be parked with no deadline (review MUST7).
+    #[tokio::test(start_paused = true)]
+    async fn unarchiving_a_thread_wakes_the_archive_sweep() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Mutex::new(sequence_core::Store::memory_db().unwrap()));
+        let live = test_live(store.clone(), dir.path());
+        let api = Arc::new(crate::Api {
+            store: store.clone(),
+            trace_db_path: None,
+            hub: ApprovalHub::new(Mode::Auto).0,
+            socket: std::path::PathBuf::new(),
+            runs: Arc::default(),
+            events: Arc::new(crate::NoEvents),
+            live: std::sync::OnceLock::new(),
+        });
+        assert!(api.live.set(live.clone()).is_ok());
+        let t = store
+            .lock()
+            .unwrap()
+            .create_thread("restored", "claude", None)
+            .unwrap();
+        let passes = Arc::new(AtomicU64::new(0));
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let task = tokio::spawn(crate::routines::run_idle_archive_loop(
+            live,
+            passes.clone(),
+            stop_rx,
+        ));
+        for _ in 0..8 {
+            tokio::task::yield_now().await;
+        }
+        let base = passes.load(Ordering::SeqCst);
+        // Archive then restore through the Api path the sidebar uses.
+        api.thread_set_archived(t, true).unwrap();
+        api.thread_set_archived(t, false).unwrap();
+        for _ in 0..16 {
+            tokio::task::yield_now().await;
+        }
+        let woke = passes.load(Ordering::SeqCst) - base;
+        let _ = stop_tx.send(true);
+        let _ = task.await;
+        assert!(
+            woke >= 1,
+            "the restore must reach the parked archive loop, got {woke} passes"
         );
     }
 }

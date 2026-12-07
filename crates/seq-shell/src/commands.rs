@@ -282,6 +282,13 @@ impl Api {
                 "thread://archived",
                 crate::archived_event(thread_id, archived, source),
             );
+            // A restored thread can be swept again once it idles out: the archive loop may be parked
+            // with no deadline, so the restore has to reach it.
+            if !archived {
+                if let Some(live) = self.live.get() {
+                    live.idle_archive_wake.notify_one();
+                }
+            }
         }
         Ok(changed)
     }

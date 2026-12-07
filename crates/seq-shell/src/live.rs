@@ -6344,7 +6344,9 @@ impl Live {
         self.thread_tools_changed(tid, first - 1, last);
     }
 
-    /// Poll open pull-request threads on a timer only while at least one PR thread is open; park at idle.
+    /// Poll open pull-request threads on a bounded timer at the old minute cadence, plus the notify for an
+    /// immediate local read: a request stored by another process (a second app instance, seqd) is invisible
+    /// to the notify, so the timer never parks.
     pub(crate) async fn run_pr_poll_loop(
         live: Arc<Live>,
         path: std::ffi::OsString,
@@ -6357,30 +6359,13 @@ impl Live {
             notified.as_mut().enable();
             passes.fetch_add(1, Ordering::SeqCst);
             live.pr_poll_pass(path.clone()).await;
-            let has_open = live
-                .store
-                .lock()
-                .ok()
-                .and_then(|s| s.pr_threads_open().ok())
-                .is_some_and(|tids| !tids.is_empty());
-            if has_open {
-                tokio::select! {
-                    _ = &mut notified => {}
-                    // wait: production poll cadence while open PR threads exist
-                    _ = tokio::time::sleep(std::time::Duration::from_secs(60)) => {}
-                    changed = stop.changed() => {
-                        if changed.is_err() || *stop.borrow() {
-                            return;
-                        }
-                    }
-                }
-            } else {
-                tokio::select! {
-                    _ = &mut notified => {}
-                    changed = stop.changed() => {
-                        if changed.is_err() || *stop.borrow() {
-                            return;
-                        }
+            tokio::select! {
+                _ = &mut notified => {}
+                // wait: production poll cadence; pr_poll_pass itself skips threads with nothing in play
+                _ = tokio::time::sleep(std::time::Duration::from_secs(60)) => {}
+                changed = stop.changed() => {
+                    if changed.is_err() || *stop.borrow() {
+                        return;
                     }
                 }
             }
@@ -6401,7 +6386,33 @@ impl Live {
         });
     }
 
-    /// Poll registered events-plugin feeds on a timer only while at least one exists; park on corpus.db changes at idle.
+    /// The events feeds' registration signature and whether any exist: `(hash of each events source's
+    /// id/name/config, any)`. Cursor, sync stamps and errors are excluded — our own pulls rewrite them,
+    /// and they are no reason to pull again. `Err` when the corpus cannot be read.
+    fn feed_registrations(&self) -> Result<(u64, bool), ()> {
+        use std::hash::{Hash, Hasher};
+        let db = sequence_core::corpus::db_path(&self.data);
+        if !db.is_file() {
+            return Ok((0, false));
+        }
+        let corpus = sequence_core::corpus::CorpusStore::open(db).map_err(|_| ())?;
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let mut feeds = false;
+        for s in corpus
+            .sources()
+            .map_err(|_| ())?
+            .iter()
+            .filter(|s| s.kind == "events")
+        {
+            feeds = true;
+            (s.id, &s.name, &s.config).hash(&mut h);
+        }
+        Ok((h.finish(), feeds))
+    }
+
+    /// Poll registered events-plugin feeds on a timer only while at least one exists; park at idle.
+    /// corpus.db file events only wake the signature check — the poll's own cursor and document writes
+    /// touch the same files, so raw events must not count as a pull.
     pub(crate) async fn run_events_poll_loop(
         live: Arc<Live>,
         passes: Arc<AtomicU64>,
@@ -6429,37 +6440,60 @@ impl Live {
                 .map(|()| w)
         });
         let watcher_failed = watcher.is_none();
+        // The signature at the last pull, and when the next bounded pull is due (`None` parks until a
+        // registration change, a notify, or stop). A feed keeps the old minute cadence; a corpus that
+        // cannot be read retries with backoff.
+        let mut last_sig: Option<u64> = None;
+        let mut pull_at: Option<tokio::time::Instant> = None;
+        let mut failures = 0u32;
         loop {
             let notified = live.events_wake.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            passes.fetch_add(1, Ordering::SeqCst);
-            live.events_poll_pass().await;
-            let has_feeds = {
-                let db = sequence_core::corpus::db_path(&live.data);
-                db.is_file()
-                    && sequence_core::corpus::CorpusStore::open(db)
-                        .and_then(|s| s.sources())
-                        .is_ok_and(|srcs| srcs.iter().any(|s| s.kind == "events"))
-            };
-            if has_feeds || watcher_failed {
-                tokio::select! {
-                    _ = &mut notified => {}
-                    // wait: production poll cadence while event feeds exist (or file watcher unavailable)
-                    _ = tokio::time::sleep(std::time::Duration::from_secs(60)) => {}
-                    changed = stop.changed() => {
-                        if changed.is_err() || *stop.borrow() {
-                            return;
-                        }
+            let now = tokio::time::Instant::now();
+            let reg = live.feed_registrations();
+            let sig = reg.as_ref().ok().map(|(s, _)| *s);
+            let changed = sig.is_some() && sig != last_sig;
+            let due = pull_at.is_some_and(|at| now >= at);
+            if changed || due {
+                passes.fetch_add(1, Ordering::SeqCst);
+                live.events_poll_pass().await;
+                match &reg {
+                    Ok((s, feeds)) => {
+                        last_sig = Some(*s);
+                        failures = 0;
+                        pull_at = (*feeds || watcher_failed)
+                            .then(|| now + std::time::Duration::from_secs(60));
+                    }
+                    Err(()) => {
+                        failures = failures.saturating_add(1);
+                        let shift = failures.min(4);
+                        pull_at = Some(
+                            now + std::time::Duration::from_secs(5 << shift)
+                                .min(std::time::Duration::from_secs(60)),
+                        );
                     }
                 }
-            } else {
-                tokio::select! {
-                    _ = &mut notified => {}
-                    changed = stop.changed() => {
-                        if changed.is_err() || *stop.borrow() {
-                            return;
+            } else if reg.is_err() && pull_at.is_none() {
+                failures = failures.saturating_add(1);
+                pull_at = Some(now + std::time::Duration::from_secs(5));
+            }
+            tokio::select! {
+                _ = &mut notified => {}
+                _ = async {
+                    match pull_at {
+                        Some(at) => {
+                            tokio::time::sleep(
+                                at.saturating_duration_since(tokio::time::Instant::now()),
+                            )
+                            .await
                         }
+                        None => std::future::pending::<()>().await,
+                    }
+                } => {}
+                changed = stop.changed() => {
+                    if changed.is_err() || *stop.borrow() {
+                        return;
                     }
                 }
             }
@@ -7887,6 +7921,9 @@ impl Harness for AppHarness {
                 sequence_core::store::ArchiveSource::Tool,
             ),
         );
+        if !archived {
+            self.0.idle_archive_wake.notify_one();
+        }
         Ok(t)
     }
 
@@ -8068,6 +8105,7 @@ impl Harness for AppHarness {
                 "thread://archived",
                 json!({ "thread_id": thread_id, "archived": false }),
             );
+            live.idle_archive_wake.notify_one();
         }
         let permit = live.slots.try_acquire(parent);
         if permit.is_some() {

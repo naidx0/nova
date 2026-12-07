@@ -343,43 +343,18 @@ pub(crate) async fn run_automations_loop(
         notified.as_mut().enable();
         passes.fetch_add(1, Ordering::SeqCst);
         tick_automations(&live);
-        let needs_timer = automations_need_timer(&live);
-        if needs_timer {
-            tokio::select! {
-                _ = &mut notified => {}
-                _ = tokio::time::sleep(std::time::Duration::from_secs(30)) => {}
-                changed = stop.changed() => {
-                    if changed.is_err() || *stop.borrow() {
-                        return;
-                    }
-                }
-            }
-        } else {
-            tokio::select! {
-                _ = &mut notified => {}
-                changed = stop.changed() => {
-                    if changed.is_err() || *stop.borrow() {
-                        return;
-                    }
+        // Bounded reconciliation at the old 30 s cadence: a schedule written by another process (seqd, the
+        // CLI, a second app instance) is invisible to the notify.
+        tokio::select! {
+            _ = &mut notified => {}
+            _ = tokio::time::sleep(std::time::Duration::from_secs(30)) => {}
+            changed = stop.changed() => {
+                if changed.is_err() || *stop.borrow() {
+                    return;
                 }
             }
         }
     }
-}
-
-fn automations_need_timer(live: &Live) -> bool {
-    let Ok(s) = live.store.lock() else {
-        return true;
-    };
-    let has_scheduled = match s.scheduled_automations() {
-        Ok(due) => !due.is_empty(),
-        Err(_) => true,
-    };
-    let has_queued = match s.queued_automation_runs(1) {
-        Ok(q) => !q.is_empty(),
-        Err(_) => true,
-    };
-    has_scheduled || has_queued
 }
 
 pub fn scheduler_error(live: &Live, error: String) {
@@ -1155,25 +1130,6 @@ pub fn start(live: Arc<Live>) {
     });
 }
 
-fn teammates_need_timer(live: &Live) -> bool {
-    if ROUTINE_APPROVAL_STATUS
-        .lock()
-        .is_ok_and(|s| s.startup_recovery_pending)
-    {
-        return true;
-    }
-    let Ok(s) = live.store.lock() else {
-        return true;
-    };
-    let has_routine = s
-        .teammates()
-        .unwrap_or_default()
-        .iter()
-        .any(|t| t.routine.as_ref().is_some_and(|r| r.enabled));
-    let has_held = s.held_pending_count().unwrap_or(0) > 0;
-    has_routine || has_held
-}
-
 pub(crate) async fn run_teammates_loop(
     live: Arc<Live>,
     mut rx: mpsc::UnboundedReceiver<String>,
@@ -1191,45 +1147,31 @@ pub(crate) async fn run_teammates_loop(
     }
     tick(&live, Some("app_start"));
     passes.fetch_add(1, Ordering::SeqCst);
+    // The periodic tick keeps an absolute deadline: event wakes must not push it out, or routines starve
+    // while completions keep arriving. It is also the bounded reconciliation at the old 60 s cadence — a
+    // routine or held question written by another process is invisible to the notify.
+    let mut tick_at = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
         let notified = live.teammates_wake.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
-        let needs_timer = teammates_need_timer(&live);
-        if needs_timer {
-            tokio::select! {
-                _ = tokio::time::sleep(std::time::Duration::from_secs(60)) => {
-                    passes.fetch_add(1, Ordering::SeqCst);
-                    tick(&live, None);
-                }
-                _ = &mut notified => {
-                    passes.fetch_add(1, Ordering::SeqCst);
-                    tick(&live, None);
-                }
-                Some(ev) = rx.recv() => {
-                    passes.fetch_add(1, Ordering::SeqCst);
-                    tick(&live, Some(&ev));
-                }
-                changed = stop.changed() => {
-                    if changed.is_err() || *stop.borrow() {
-                        return;
-                    }
-                }
+        tokio::select! {
+            _ = tokio::time::sleep_until(tick_at) => {
+                passes.fetch_add(1, Ordering::SeqCst);
+                tick(&live, None);
+                tick_at = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
             }
-        } else {
-            tokio::select! {
-                _ = &mut notified => {
-                    passes.fetch_add(1, Ordering::SeqCst);
-                    tick(&live, None);
-                }
-                Some(ev) = rx.recv() => {
-                    passes.fetch_add(1, Ordering::SeqCst);
-                    tick(&live, Some(&ev));
-                }
-                changed = stop.changed() => {
-                    if changed.is_err() || *stop.borrow() {
-                        return;
-                    }
+            _ = &mut notified => {
+                passes.fetch_add(1, Ordering::SeqCst);
+                tick(&live, None);
+            }
+            Some(ev) = rx.recv() => {
+                passes.fetch_add(1, Ordering::SeqCst);
+                tick(&live, Some(&ev));
+            }
+            changed = stop.changed() => {
+                if changed.is_err() || *stop.borrow() {
+                    return;
                 }
             }
         }
@@ -1269,33 +1211,33 @@ pub(crate) async fn run_idle_archive_loop(
                 crate::archived_event(id, true, sequence_core::store::ArchiveSource::Sweep),
             );
         }
-        let next = if minutes == 0 {
-            None
+        // Bounded reconciliation at the old 60 s cadence: a thread finishing in another process, or an
+        // unarchive the notify missed, is invisible until the next pass. `next` still wakes it sooner when
+        // an archive falls due.
+        let wait = if minutes == 0 {
+            std::time::Duration::from_secs(60)
         } else {
-            live.store.lock().ok().and_then(|s| {
-                s.next_idle_archive_at(i64::from(minutes) * 60_000)
-                    .ok()
-                    .flatten()
-            })
+            live.store
+                .lock()
+                .ok()
+                .and_then(|s| {
+                    s.next_idle_archive_at(i64::from(minutes) * 60_000)
+                        .ok()
+                        .flatten()
+                })
+                .map(|at| {
+                    std::time::Duration::from_millis(
+                        at.saturating_sub(now_ms()).clamp(1, 60_000) as u64
+                    )
+                })
+                .unwrap_or(std::time::Duration::from_secs(60))
         };
-        if let Some(at) = next {
-            let wait = std::time::Duration::from_millis(at.saturating_sub(now_ms()).max(1) as u64);
-            tokio::select! {
-                _ = &mut notified => {}
-                _ = tokio::time::sleep(wait) => {}
-                changed = stop.changed() => {
-                    if changed.is_err() || *stop.borrow() {
-                        return;
-                    }
-                }
-            }
-        } else {
-            tokio::select! {
-                _ = &mut notified => {}
-                changed = stop.changed() => {
-                    if changed.is_err() || *stop.borrow() {
-                        return;
-                    }
+        tokio::select! {
+            _ = &mut notified => {}
+            _ = tokio::time::sleep(wait) => {}
+            changed = stop.changed() => {
+                if changed.is_err() || *stop.borrow() {
+                    return;
                 }
             }
         }
