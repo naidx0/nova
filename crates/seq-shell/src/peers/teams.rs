@@ -18,6 +18,16 @@ use serde_json::{json, Value};
 /// acknowledged, so a lost one is simply sent again).
 pub const TEAM_RESEND_MS: i64 = 60_000;
 
+/// How long the computer a team's owner moved from hands the move over to the team's people ([`Machine::sends_chain`]);
+/// meanwhile the new host sends the chain to the person's other computers too, so that one follows the team.
+pub const HAND_OVER_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+
+/// The team host moved to another of the owner's computers less than [`HAND_OVER_MS`] ago.
+fn handing_over(team: &Team, now: i64) -> bool {
+    team.host_moved_at
+        .is_some_and(|at| now < at.saturating_add(HAND_OVER_MS))
+}
+
 fn team_send_due(last: Option<i64>, now: i64) -> bool {
     last.is_none_or(|at| now.saturating_sub(at) >= TEAM_RESEND_MS)
 }
@@ -48,6 +58,15 @@ impl Machine {
                     now,
                 );
                 next = Some(next.map_or(at, |old: i64| old.min(at)));
+            }
+            if team.owner().map(|o| o.key) == Some(me) && handing_over(team, now) {
+                for k in self.social.device_keys() {
+                    if self.social.is_online(&k) {
+                        let sent = self.team_sent.get(&(k, team.id.clone())).copied();
+                        let at = team_send_deadline(sent, now);
+                        next = Some(next.map_or(at, |old: i64| old.min(at)));
+                    }
+                }
             }
         }
         next
@@ -82,13 +101,11 @@ impl Machine {
         Ok(self.team_current().unwrap_or(Value::Null))
     }
 
+    /// Store the chains in one write with every chat change waiting: a team op made with a chat's move is never stored
+    /// without it.
     pub(crate) fn save_teams(&mut self) -> R<()> {
-        let all: std::collections::BTreeMap<String, Vec<seq_peer::team::Signed>> = self
-            .teams
-            .iter()
-            .map(|(k, l)| (k.clone(), l.entries().to_vec()))
-            .collect();
-        self.save("teams", &all)
+        self.teams_dirty = true;
+        self.persist()
     }
 
     /// The teams the Team page shows: every team but a shared workspace's.
@@ -170,7 +187,8 @@ impl Machine {
 
     /// A team code was approved (or auto-accepted) here: the invite for its secret and the joiner's own signed
     /// enrollment go into the chain, in that order (until then the chain has no invite, so nobody enrolls
-    /// themselves).
+    /// themselves), together or not at all. Someone in the team already (a teammate who missed a move's hand-over) is
+    /// added nothing and sent the chain.
     pub(crate) fn enroll(&mut self, a: Admission, now: i64) -> R<()> {
         let Some(seq_peer::codes::Target::Team { team_id, role, .. }) = a.target.clone() else {
             return Err("not a team code".into());
@@ -181,7 +199,15 @@ impl Machine {
             .ok_or("the team code's secret is gone")?;
         let enroll = a.enroll.clone().ok_or("no enrollment in the card")?;
         let id = self.id.clone();
-        let log = self.teams.get_mut(&team_id).ok_or("no such team here")?;
+        let mut log = self
+            .teams
+            .get(&team_id)
+            .cloned()
+            .ok_or("no such team here")?;
+        if log.team().person_by_key(&a.key).is_some() {
+            self.team_changed(&team_id);
+            return Ok(());
+        }
         let invite = TeamLog::request(
             &id,
             &team_id,
@@ -196,9 +222,16 @@ impl Machine {
             .map_err(|e| format!("{e:?}"))?;
         log.append(&id, &enroll, now)
             .map_err(|e| format!("{e:?}"))?;
+        // Stored before this run acts on it: a save that fails puts the chain in memory back as it was.
         let team = log.team().clone();
+        let was = self.teams.insert(team_id.clone(), log);
+        if let Err(e) = self.save_teams() {
+            if let Some(w) = was {
+                self.teams.insert(team_id, w);
+            }
+            return Err(e);
+        }
         self.social.set_team(&team);
-        self.save_teams()?;
         self.team_changed(&team_id);
         self.sync_links();
         Ok(())
@@ -211,23 +244,30 @@ impl Machine {
         self.sync_links();
     }
 
-    /// A chain arrived: kept only if it checks out whole, is run by its sender (or by whoever runs the chain held here,
-    /// handing over its move to a new host), has this machine in it, and extends the chain this machine has (a
-    /// shorter, forked or rewritten chain is refused).
+    /// A chain arrived: kept only if it checks out whole, is run by its sender (or by whoever runs the chain held here
+    /// or the host a team code came from, handing over its move to a new host), has this machine in it, and extends the
+    /// chain this machine has (a shorter, forked or rewritten chain is refused). A first chain comes from the host a
+    /// team code came from, and the code's host signed part of it; the social layer hands on a chain from the host it
+    /// moved the team to only when that is a key this machine already knows.
     pub(crate) fn on_team_chain(&mut self, from: KeyId, entries: Vec<seq_peer::team::Signed>) {
         let Ok(log) = TeamLog::from_entries(&entries) else {
             return;
         };
         let t = log.team();
         let held = (self.teams.get(&t.id)).and_then(|l| l.team().owner().map(|o| o.key));
-        if t.owner().map(|o| o.key) != Some(from) && held != Some(from) {
+        let waited = self.expected_teams.get(&t.id).copied();
+        let ran = |k: KeyId| entries.iter().any(|e| e.key == k);
+        let hands_over = waited == Some(from) && ran(from);
+        if t.owner().map(|o| o.key) != Some(from) && held != Some(from) && !hands_over {
             return;
         }
-        if t.person_by_key(&self.key()).is_none() {
+        // The computer the owner's place moved from follows the team while it hands the move over.
+        let follows = self.social.hands_over(t) && self.teams.contains_key(&t.id);
+        if t.person_by_key(&self.key()).is_none() && !follows {
             return self.on_ws_left(from, log);
         }
         let tid = t.id.clone();
-        let expected = self.expected_teams.get(&tid) == Some(&from);
+        let expected = waited.is_some_and(ran);
         match self.teams.get(&tid) {
             Some(old) => {
                 let extends = old.entries().len() <= entries.len()
@@ -298,9 +338,45 @@ impl Machine {
         self.feed_team(team_id);
     }
 
+    /// The hand-overs this computer is done with: a team the owner's place moved from here goes [`HAND_OVER_MS`] after
+    /// the move, unless a chat of it still runs here or holds an unfinished move.
+    fn end_hand_overs(&mut self, now: i64) {
+        let me = self.key();
+        let runs = |m: &Machine, tid: &str| {
+            m.hosted_ids().iter().any(|c| {
+                m.hosted(c).is_some_and(|s| {
+                    s.roster().team.as_deref() == Some(tid)
+                        && (*s.state() == HostState::Active || s.move_held())
+                })
+            })
+        };
+        let over: Vec<String> = (self.teams.values())
+            .map(TeamLog::team)
+            .filter(|t| t.host_moved_at.is_some() && !handing_over(t, now))
+            .filter(|t| t.person_by_key(&me).is_none() && !runs(self, &t.id))
+            .map(|t| t.id.clone())
+            .collect();
+        if over.is_empty() {
+            return;
+        }
+        for tid in &over {
+            self.teams.remove(tid);
+            self.social.leave_team(tid);
+            self.emit("peers://team", json!({ "team_id": tid }));
+        }
+        if let Err(e) = self.save_teams() {
+            self.note_error(e);
+        }
+        self.sync_links();
+    }
+
     /// Send the chains this machine runs and its team chat lists to the teammates online (now and then again).
     pub(crate) fn team_tick(&mut self, now: i64) {
+        if self.teams_dirty {
+            return;
+        }
         let me = self.key();
+        self.end_hand_overs(now);
         let mut sends: Vec<(KeyId, String, Vec<seq_peer::team::Signed>)> = vec![];
         let mut lists: Vec<(KeyId, String, Vec<TeamChatCard>)> = vec![];
         for log in self.teams.values() {
@@ -336,6 +412,17 @@ impl Machine {
                 }
                 if mine || !cards.is_empty() {
                     self.team_sent.insert(k, now);
+                }
+            }
+            if t.owner().map(|o| o.key) == Some(me) && handing_over(t, now) {
+                for k in self.social.device_keys() {
+                    let at = (k, t.id.clone());
+                    if self.social.is_online(&k)
+                        && team_send_due(self.team_sent.get(&at).copied(), now)
+                    {
+                        sends.push((k, t.id.clone(), log.entries().to_vec()));
+                        self.team_sent.insert(at, now);
+                    }
                 }
             }
         }

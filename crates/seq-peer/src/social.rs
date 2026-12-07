@@ -2739,6 +2739,92 @@ mod tests {
         assert!(matches!(s.take_events()[..], [SocialEvent::Dropped { .. }]));
     }
 
+    /// The team moved from the laptop to the studio, and the studio appends an entry of its own to that chain: the
+    /// chain verifies whole, names the studio as owner, and carries the laptop's entries, as a fork by a former host
+    /// would (one the team has since moved on from). A teammate or a pending enrollee that does not know the studio
+    /// drops it, or it would refuse the honest chain after; the same bytes from the host the teammate holds go through.
+    #[test]
+    fn a_former_owner_computers_forked_chain_is_refused_by_a_teammate_that_does_not_know_it() {
+        let laptop = Identity::from_seed(&[1; 32]);
+        let studio = Identity::from_seed(&[5; 32]);
+        let bo = Identity::from_seed(&[2; 32]);
+        let carol = Identity::from_seed(&[3; 32]);
+        let ack = |id: &Identity| crate::Consent::acknowledge(id, 1);
+        let mut log =
+            crate::team::TeamLog::create(&laptop, &ack(&laptop), "acme", "Acme", "alex", "Alex", 1)
+                .unwrap();
+        let inv = crate::team::TeamLog::request(
+            &laptop,
+            "acme",
+            crate::team::TeamOp::Invite {
+                code_hash: crate::roster::invite_hash("c1"),
+                expires_at: 100,
+                role: crate::team::TeamRole::Member,
+            },
+            2,
+        );
+        log.append(&laptop, &inv, 2).unwrap();
+        let enroll = crate::team::TeamLog::request(
+            &bo,
+            "acme",
+            crate::team::TeamOp::Enroll {
+                id: "bo".into(),
+                name: "Bo".into(),
+                code: "c1".into(),
+            },
+            3,
+        );
+        log.append(&laptop, &enroll, 3).unwrap();
+        let before = log.team().clone();
+        let mv = crate::team::TeamLog::request(
+            &laptop,
+            "acme",
+            crate::team::TeamOp::MoveHost { key: studio.key() },
+            4,
+        );
+        log.append(&laptop, &mv, 4).unwrap();
+        let fork = crate::team::TeamLog::request(
+            &studio,
+            "acme",
+            crate::team::TeamOp::Rename {
+                name: "Forked".into(),
+            },
+            5,
+        );
+        log.append(&studio, &fork, 5).unwrap();
+        assert_eq!(log.team().owner().map(|o| o.key), Some(studio.key()));
+        let forked = crate::json_to_vec(&SocialFrame::Team {
+            entries: log.entries().to_vec(),
+        })
+        .unwrap();
+        let dropped = |s: &mut Social| matches!(s.take_events()[..], [SocialEvent::Dropped { .. }]);
+
+        // Bo holds the team from the laptop and has never known the studio.
+        let mut s_bo = Social::new(bo, Profile::new("Bo", 1), None).unwrap();
+        s_bo.set_team(&before);
+        s_bo.handle(studio.key(), &forked, 6);
+        assert!(
+            dropped(&mut s_bo),
+            "a teammate drops a chain from a key it does not know"
+        );
+
+        // Carol's team code came from the laptop: the studio is no host she waits on.
+        let mut s_carol = Social::new(carol, Profile::new("Carol", 1), None).unwrap();
+        s_carol.expect_team("acme", laptop.key());
+        s_carol.handle(studio.key(), &forked, 6);
+        assert!(
+            dropped(&mut s_carol),
+            "an enrollee drops a chain from a key it does not know"
+        );
+
+        // Control: the same bytes from the host Bo holds reach him.
+        s_bo.handle(laptop.key(), &forked, 6);
+        assert!(
+            matches!(&s_bo.take_events()[..], [SocialEvent::Team { from, .. }] if *from == laptop.key()),
+            "the host a teammate holds still hands a chain on"
+        );
+    }
+
     /// A code's maker connects on its yes a moment before this machine hears the yes: what it sends meanwhile is kept
     /// while it is awaited and taken once it is a friend; a maker no longer awaited and not a friend has it dropped,
     /// and a stranger's frame is dropped as always.

@@ -538,8 +538,8 @@ fn a_hosted_chat_moves_to_the_host_over_the_channel_in_parts() {
 }
 
 /// The person runs a team on the laptop and hosts a chat in it there. The studio becomes the host: the chat goes there
-/// over this channel with the team's chain, the person's place in the team (and with it the team host) goes too, and
-/// from then on the studio changes the team and the laptop does not.
+/// over this channel with the team's chain, then the person's place in the team (and with it the team host) goes too,
+/// the laptop handing the chain over, and from then on the studio changes the team and the laptop does not.
 #[test]
 fn a_team_chat_moves_to_the_host_over_the_channel_with_its_team() {
     use seq_peer::team::TeamRole;
@@ -591,6 +591,15 @@ fn a_team_chat_moves_to_the_host_over_the_channel_with_its_team() {
             .with_quiet(|m| Ok(m.team_view().map(|v| v["me"].clone())))
             .unwrap()
     };
+    for _ in 0..500 {
+        if role(&studio) == Some(json!("owner")) {
+            break;
+        }
+        for p in [&laptop, &studio] {
+            p.peers.with_quiet(|m| m.pump(now_ms())).unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     assert_eq!(role(&studio), Some(json!("owner")));
     assert_eq!(role(&laptop), None);
     let in_chat = (studio.peers)

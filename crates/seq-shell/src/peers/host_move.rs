@@ -1,27 +1,29 @@
 //! Moving the host: when the person picks another of their computers as the host (`device_host`), the group chats
 //! with other people that this computer hosts move there, so shared work keeps running on the computer that stays on.
 //! A link's chat between the person's own computers (`dev-…`) never moves. A team chat moves when this computer runs
-//! its team: the person's place in the team (and with it the team host) goes first, and the team's chain goes with the
-//! chat. One whose team another person runs, or a shared workspace's, stays.
+//! its team: the team's chain goes with the chat, and once the move is told the person's place in the team (and with it
+//! the team host) follows. One whose team another person runs, or a shared workspace's, stays.
 //!
 //! One chat moves in four steps, each safe to run again after a crash:
 //! 1. ask: the save and the files the owner shared fit what a move ships, and the new host says it can take the chat
 //!    ([`PREPARE`]); a refusal changes nothing here.
 //! 2. retire: this computer logs `MemberOp::MoveHost` (the owner's machine key becomes the new host's), held from the
-//!    members (`HostSession::move_host`), and stores the chat retired; for a team chat it first appends
-//!    `TeamOp::MoveHost` to the team's chain. A store that fails takes the move back, so it did not happen. From here
-//!    on it sequences nothing more: there is never a second active host.
+//!    members (`HostSession::move_host`), and stores the chat retired; for a team chat it first checks the team can
+//!    follow. A store that fails takes the move back, so it did not happen. From here on it sequences nothing more:
+//!    there is never a second active host.
 //! 3. ship: the retired chat's save and log, the move last (and a team chat's chain), go to the new host in parts
 //!    ([`TAKE`], each well under the `env` channel's 512 KiB frame). The new host takes it up
 //!    (`HostSession::take_over`) and stores it before it answers; a chat it already took answers yes again, with the
 //!    files the owner shared that it lacks: each goes the same way ([`FILE`]), since the old computer may be off for
 //!    good once the chat runs on the new one.
-//! 4. done: the move is told (members follow the new host) and remembered here (`host_moves_done`), not shipped again.
-//!    The retired chat still answers its members with its log and `host_moved`, so one that was away learns where the
-//!    chat went.
+//! 4. done: the move is told (members follow the new host); for a team chat this computer, the team host until then,
+//!    then appends `TeamOp::MoveHost` to the team's chain, so a move taken back never moved the team. The move is
+//!    remembered here (`host_moves_done`), not shipped again. The retired chat still answers its members with its log
+//!    and `host_moved`, so one that was away learns where the chat went.
 //!
 //! A move stopped before step 2 starts again from step 1; one stopped after it goes on from step 3 (a retired chat whose
-//! new host is one of this person's computers and whose move is not done). A move not told whose new host is no longer
+//! new host is one of this person's computers and whose move is not done), a team chat's after asking again whether the
+//! new host takes its team. A move not told whose new host is no longer
 //! one of this person's computers is taken back: no member followed it, so the chat runs here again, and a copy that
 //! computer took reaches nobody. A chat with an agent turn running here moves once the turn ends, so the turn answers
 //! in the chat it runs in.
@@ -32,7 +34,6 @@ use base64::Engine as _;
 use seq_peer::env::Refusal;
 use seq_peer::host::{HostSaved, SavedEntry};
 use seq_peer::id::KeyId;
-use seq_peer::roster::MemberOp;
 use seq_peer::team::{Signed, TeamLog, TeamOp};
 use seq_peer::transport::PeerAddr;
 use seq_peer::ws_invite::is_workspace_team;
@@ -174,17 +175,21 @@ impl Machine {
     }
 
     /// Where an active team chat goes: to the computer the team now names its owner with, when that is another of this
-    /// person's (the place moved first, the chat follows it whatever the host is now); to the host when this computer
-    /// runs the team and is still that place (the place moves with the chat). Nowhere when another person runs the team
-    /// (only that machine appends to it) or it is a shared workspace (whose host keeps more than the chain).
+    /// person's (the place moved with another of the team's chats, so this one follows it whatever the host is now); to
+    /// the host when this computer runs the team and is still that place (the place follows the chat). Nowhere when
+    /// another person runs the team (only that machine appends to it) or it is a shared workspace (whose host keeps more
+    /// than the chain), and not while the chat's own team does not name its owner here: a chat moved here holds the
+    /// team it came with, naming the computer it left, until that computer hands the team's move over.
     fn team_move(&self, s: &HostSession, to: Option<KeyId>, mine: &[KeyId]) -> Option<KeyId> {
         let team = self.teams.get(s.roster().team.as_deref()?)?.team();
         if team.deleted || is_workspace_team(team) {
             return None;
         }
-        let place = team.person(&s.roster().owner()?.id)?.key;
+        let owner = s.roster().owner()?;
+        let place = team.person(&owner.id)?.key;
         if place != self.key() {
-            return mine.contains(&place).then_some(place);
+            let current = s.team_role(&owner.key).is_some();
+            return (current && mine.contains(&place)).then_some(place);
         }
         to.filter(|_| team.owner().map(|o| o.key) == Some(place))
     }
@@ -205,24 +210,8 @@ impl Machine {
         if self.turn_runs(chat) {
             return Err("a turn runs in that chat".into());
         }
-        let (team, owner) = (
-            s.roster().team.clone(),
-            s.roster().owner().map(|o| o.id.clone()),
-        );
-        if let Some(tid) = team {
-            // The chat's move is checked before the team's, so the team never names a host the chat does not go to.
-            (s.roster().clone())
-                .apply(
-                    &self.key(),
-                    &MemberOp::MoveHost {
-                        key: to,
-                        addr: None,
-                    },
-                    now,
-                )
-                .map_err(super::ops::refusal_text)?;
-            self.team_place_move(&tid, &owner.unwrap_or_default(), to, now)?;
-        }
+        // Checked now, appended once the move is told ([`Machine::host_move_done`]).
+        self.team_place(chat, to, now)?;
         // Where the new host said it can be reached: members that never met it dial it there once they follow.
         let addr = self.dev.addrs.get(&to).cloned();
         self.with_host(chat, |s, _| s.move_host(to, addr, now))?
@@ -240,17 +229,23 @@ impl Machine {
         Ok(())
     }
 
-    /// A team chat's owner `person` moves to `to` in team `tid` before the chat does (a team chat's owner key is the
-    /// one the team names): appended here, the team host. Nothing to do when the team names `to` already.
-    fn team_place_move(&mut self, tid: &str, person: &str, to: KeyId, now: i64) -> R<()> {
-        let log = self.teams.get(tid).ok_or("that chat's team is not here")?;
-        match log.team().person(person).map(|p| p.key) {
-            Some(k) if k == to => Ok(()),
+    /// Team chat `chat`'s team with its owner moved to `to` (a team chat's owner key is the one the team names): the
+    /// chain held here with the team op this computer, the team host, appends. `None` for a chat without a team, or when
+    /// the team names `to` already.
+    fn team_place(&self, chat: &str, to: KeyId, now: i64) -> R<Option<(String, TeamLog)>> {
+        let s = self.hosted(chat).ok_or("that chat is not hosted here")?;
+        let Some(tid) = s.roster().team.clone() else {
+            return Ok(None);
+        };
+        let person = s.roster().owner().map(|o| o.id.clone()).unwrap_or_default();
+        let log = self.teams.get(&tid).ok_or("that chat's team is not here")?;
+        match log.team().person(&person).map(|p| p.key) {
+            Some(k) if k == to => Ok(None),
             Some(k) if k == self.key() => {
-                let req = TeamLog::request(&self.id, tid, TeamOp::MoveHost { key: to }, now);
-                self.append_team_request(tid, &req, now)?;
-                self.emit("peers://team", json!({ "team_id": tid }));
-                Ok(())
+                let req = TeamLog::request(&self.id, &tid, TeamOp::MoveHost { key: to }, now);
+                let mut moved = log.clone();
+                (moved.append(&self.id, &req, now)).map_err(|e| format!("{e:?}"))?;
+                Ok(Some((tid, moved)))
             }
             _ => Err("the team does not name this computer for that chat's owner".into()),
         }
@@ -304,13 +299,40 @@ impl Machine {
         Ok(Some(parts))
     }
 
-    /// Step 4. Not to a computer that is no longer the person's: that move is taken back instead.
-    pub(crate) fn host_move_done(&mut self, chat: &str, to: KeyId) -> R<()> {
+    /// Step 4. Not to a computer that is no longer the person's: that move is taken back instead. A team chat's team
+    /// op goes with the release, in the same write, so a told move always moved its team and one taken back never did;
+    /// a move its team can no longer follow is taken back.
+    pub(crate) fn host_move_done(&mut self, chat: &str, to: KeyId, now: i64) -> R<()> {
         if !self.social.device_keys().contains(&to) {
             return Err("that computer is no longer one of yours".into());
         }
-        if self.with_host(chat, |s, _| s.release_move())? {
-            self.persist()?;
+        let mut moved_team: Option<String> = None;
+        if self.hosted(chat).is_some_and(HostSession::move_held) {
+            let team = match self.team_place(chat, to, now) {
+                Ok(team) => team,
+                Err(e) => {
+                    self.host_move_back(chat)?;
+                    return Err(e);
+                }
+            };
+            self.with_host(chat, |s, _| s.release_move())?;
+            if let Some((tid, log)) = team {
+                self.teams.insert(tid.clone(), log);
+                self.teams_dirty = true;
+                moved_team = Some(tid);
+            }
+        } else if self.teams_dirty {
+            moved_team = self.hosted(chat).and_then(|s| s.roster().team.clone());
+        }
+        // Nothing to store when the release is stored already.
+        self.persist()?;
+        if let Some(tid) = moved_team {
+            if let Some(t) = self.teams.get(&tid).map(|l| l.team().clone()) {
+                self.social.set_team(&t);
+                self.team_changed(&tid);
+                self.sync_links();
+                self.emit("peers://team", json!({ "team_id": tid }));
+            }
         }
         let head = self.hosted(chat).map(HostSession::head).unwrap_or(0);
         let mut done = self.moves_done();
@@ -353,6 +375,10 @@ impl Machine {
         }
         if method == FILE {
             return self.host_move_file(&chat, args);
+        }
+        if method == PREPARE && args["retired"] == true {
+            // A move going on asks only whether this build takes a team chat's chain, whether it took the chat or not.
+            return Ok(json!({ "ok": true, "team": true }));
         }
         if self.taken(&chat) {
             // Only the computer that runs the chat asks to prepare: two running means one is a copy of a move taken
@@ -425,7 +451,7 @@ impl Machine {
         let team = (b.saved.roster.team.clone()).zip(b.team);
         let s = HostSession::take_over(self.id.clone(), &consent, b.saved, b.log, now)
             .map_err(|e| e.to_string())?;
-        // The team before the chat: a chat taken here is never without the chain that names this computer.
+        // The team before the chat: a chat taken here is never without its team's chain.
         if let Some((tid, entries)) = &team {
             self.take_team(tid, &owner.unwrap_or_default(), entries)?;
         }
@@ -441,14 +467,17 @@ impl Machine {
         Ok(())
     }
 
-    /// A team chat's chain from the computer it moves from: kept when it checks out whole, is team `tid`'s, names this
-    /// computer for the chat's owner `person`, and is the chain held here or ahead of it (this computer may have taken
-    /// the team with another of its chats already, and gone on since).
+    /// A team chat's chain from the computer it moves from: kept when it checks out whole, is team `tid`'s, names the
+    /// chat's owner `person` at this computer or another of this person's (the old one names itself until the move is
+    /// told), and is the chain held here or ahead of it (this computer may have taken the team with another of its chats
+    /// already, and gone on since).
     fn take_team(&mut self, tid: &str, person: &str, entries: &[Signed]) -> R<()> {
         let log = TeamLog::from_entries(entries).map_err(|e| format!("its team: {e:?}"))?;
         let t = log.team();
-        if t.id != tid || t.person(person).map(|p| p.key) != Some(self.key()) {
-            return Err("its team does not name this computer".into());
+        let at = t.person(person).map(|p| p.key);
+        let ours = at.is_some_and(|k| k == self.key() || self.social.device_keys().contains(&k));
+        if t.id != tid || !ours {
+            return Err("its team does not name this person's computers".into());
         }
         if let Some(held) = self.teams.get(tid) {
             let n = held.entries().len().min(entries.len());
@@ -541,7 +570,14 @@ fn move_one(peers: &Peers, chat: &str, to: KeyId, ask: &mut Ask<'_>) -> R<()> {
         // and never taken up there would run nowhere.
         peers.with_quiet(|m| m.host_move_parts(chat))?;
         peers.with_quiet(|m| m.host_move_files_fit(chat))?;
-        let ok = ask(to, PREPARE, json!({ "chat": chat })).map_err(|r| r.message)?;
+    }
+    if active || team {
+        // A team chat's move going on asks again: the new host may run an older build by now.
+        let mut args = json!({ "chat": chat });
+        if !active {
+            args["retired"] = json!(true);
+        }
+        let ok = ask(to, PREPARE, args).map_err(|r| r.message)?;
         if team && ok["team"] != true {
             return Err("that computer cannot take a team chat yet".into());
         }
@@ -554,6 +590,8 @@ fn move_one(peers: &Peers, chat: &str, to: KeyId, ask: &mut Ask<'_>) -> R<()> {
                 Ok(())
             })?;
         }
+    }
+    if active {
         let due = |m: &Machine| m.host_moves().contains(&(chat.to_string(), to));
         peers.with(|m| match due(m) {
             true => m.host_move_retire(chat, to, now_ms()),
@@ -569,7 +607,7 @@ fn move_one(peers: &Peers, chat: &str, to: KeyId, ask: &mut Ask<'_>) -> R<()> {
             // Taken up and stored there (a chat taken before says so at its first part); then the files it lacks,
             // before the move is told, so members that follow find them there.
             ship_files(peers, chat, to, &took["want"], ask)?;
-            return peers.with(|m| m.host_move_done(chat, to));
+            return peers.with(|m| m.host_move_done(chat, to, now_ms()));
         }
     }
     Err("the new host did not take every part".into())
