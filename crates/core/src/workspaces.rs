@@ -482,6 +482,39 @@ impl Store {
         Ok(self.workspace(&w.id)?.expect("just made"))
     }
 
+    /// The local row of a shared workspace this computer hosts (shared here or moved here from another of this
+    /// person's computers): leaves an existing row for `team` intact (flipping `joined` off if it was joined before),
+    /// or makes a fresh local row with `joined = 0` so workspace management commands work on the new host.
+    pub fn hosted_workspace(&self, team: &str, name: &str) -> R<Workspace> {
+        let have: Option<(String, bool)> = (self.conn)
+            .query_row(
+                "SELECT workspace, joined FROM workspace_teams WHERE team=?1",
+                [team],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        if let Some((id, joined)) = have {
+            if joined {
+                self.conn.execute(
+                    "UPDATE workspace_teams SET joined=0 WHERE workspace=?1",
+                    [&id],
+                )?;
+            }
+            if let Some(w) = self.workspace(&id)? {
+                return Ok(w);
+            }
+        }
+        let label = name_ok(name).unwrap_or("Workspace");
+        let tx = self.conn.unchecked_transaction()?;
+        let w = self.create_workspace(label, "me")?;
+        tx.execute(
+            "INSERT INTO workspace_teams(workspace,team,joined) VALUES(?1,?2,0)",
+            params![w.id, team],
+        )?;
+        tx.commit()?;
+        Ok(self.workspace(&w.id)?.expect("just made"))
+    }
+
     /// This computer is no longer in a shared workspace it joined: its local row goes. One it shares is never dropped.
     pub fn drop_joined_workspace(&self, team: &str) -> R<bool> {
         let ws: Option<String> = (self.conn)

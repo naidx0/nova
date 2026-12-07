@@ -4522,29 +4522,35 @@ value, and an error is the words to show (a refusal's `message`, "That is not on
 is none, "Your other computers are not connected on this one yet." before the channel runs).
 
 **Moving the host** (`seq_shell::peers::host_move`). When `device_host` names another computer of the person, every group
-chat with other people this computer hosts moves there (never a link's chat, `dev-…`; a team chat as below), and so does
-a team this computer runs with no chat of it here. Five calls on this channel, answered by the peer node rather than
-`envapi` (so not in the table above): `host_move_prepare { chat }`
-answers `{ ok: true, team: true, addr }` (`addr`: where the new host can be reached now) when the new host can take the
-chat (`refused` when it is a member of the chat, `already_hosted` when it runs the chat already, and `refused` without the risk notice
-acknowledged there unless it is the host the person picked (`device_host`): then the yes the person gave on the asking
-computer, which hosts the chat, counts there too, and it signs its own record of it (`Machine::acknowledge`) before it
-answers, so a move never waits on a notice nothing on that computer shows; `team`: it takes a team chat's chain too, and a
-team chat goes only to a computer that says so; a team chat's move going on asks again with `retired: true`, answered
-`{ ok: true, team: true }` whether that computer took the chat or not, and ships nothing to one that does not say
-`team`, since it may run an older build by now), `host_move_take { chat, part, parts, data }` carries the retired chat's
-save (`HostSaved`, its kept log, its `ChatMeta` without the project folder and, for a team chat, `team`: the team's
-chain) as JSON in `parts` pieces of at most 128 KiB, answering
+chat with other people this computer hosts moves there (never a link's chat, `dev-…`; a team or shared-workspace chat as
+below), and so does a team or shared workspace this computer runs with no chat of it here. Five calls on this channel,
+answered by the peer node rather than `envapi` (so not in the table above): `host_move_prepare { chat }`
+answers `{ ok: true, team: true, workspace: true, addr }` (`addr`: where the new host can be reached now) when the new
+host can take the chat (`refused` when it is a member of the chat, `already_hosted` when it runs the chat already, and
+`refused` without the risk notice acknowledged there unless it is the host the person picked (`device_host`): then the yes
+the person gave on the asking computer, which hosts the chat, counts there too, and it signs its own record of it
+(`Machine::acknowledge`) before it answers, so a move never waits on a notice nothing on that computer shows; `team`: it
+takes a team chat's chain too, and a team chat goes only to a computer that says so; `workspace`: it also takes a shared
+workspace's chain, open workspace invites and open join codes, and a shared workspace's chat goes only to a computer that
+says so; a team or workspace chat's move going on asks again with `retired: true`, answered
+`{ ok: true, team: true, workspace: true }` whether that computer took the chat or not, and ships nothing to one that does
+not advertise the required capability, since it may run an older build by now), `host_move_take { chat, part, parts, data }`
+carries the retired chat's save (`HostSaved`, its kept log, its `ChatMeta` without the project folder and, for a team or
+shared-workspace chat, `team`: the team's chain; when the target advertised `workspace: true`, also `ws_invites`: open
+unexpired workspace invites `{ to, role, expires_at }`, and `codes`: open unexpired `Target::Team` join codes `{ code,
+role, auto_accept, created_at, expires_at }`, kept in memory only) as JSON in `parts` pieces of at most 128 KiB, answering
 `{ ok: true, done }`; at the last piece the new host takes it up (`HostSession::take_over`: every log entry the old host
 signed is signed again by the new one, same number and time) and stores it before it answers `done: true`. A copy this computer already hosts is replaced only when every overlapping current and incoming entry is the same signed inner entry at the same number. Entries before the incoming log's first kept number may have been trimmed there; with no overlap, only a retired copy is replaced, and only by the computer it moved to or by a save whose owner took that computer's key at this copy's own move (so a chat moved on through a third computer comes back, and an older fork that ran past the kept log does not). A take that does not continue the copy here is refused with `diverged`: the old host takes its held move back without keeping it as a taken-back move (the new host never took it, so nothing there is dropped for it), the chat runs there as before, and it asks again only once the chat's head or the picked host changed. A copy here that took that very move already and has gone on or moved on since (the old host's answer was lost) answers `done: true` with an empty `want`: the old host tells its move, and members follow on through it. A chat it
 already took answers `done: true` at once. A `done` answer names in `want` the files the owner shared in the chat that
 the new host keeps no bytes of (`HostSession::files_missing`), and `host_move_file { chat, hash, part, parts, data }`
 carries each one's bytes as base64 in the same pieces, answering `{ ok: true, done }`: at the last piece the new host
 checks them against the file's hash and keeps them (`HostSession::take_file`), and a file it does not lack answers
-`done: true` at once. `host_move_drop { chat, seq? }` drops a stale copy of `chat` left behind on a computer that took a move the old host later took back (and was linked again), answering `{ ok: true, dropped }`: honoured only when the authenticated caller is one of the person's own computers (`answering_keys`), this computer took `chat` by move from that caller (`HostSession::stale_takeover_from`, matching `seq` when given), no member ever followed it (`acked < head`, none online), it has sequenced nothing past the move, and no turn runs in it; a drop is also refused when this computer took back a move of `chat` to the caller; any other call is refused (`invalid` for a bad chat id or a bad `seq`, `unavailable` when its machine lock fails, `forbidden` for a key outside the circle, `refused` for a running turn or a member of the chat, `already_hosted` for a caller that is not the computer the chat moved from, a caller to which this computer took back a move, a `seq` mismatch, or a copy that members follow or that ran on). `host_move_team { team }` answers `{ ok: true }` when the computer can take a team on its own
-(asked as prepare is, the risk notice included), and `host_move_team { team, part, parts, data }` carries the team's
-chain as JSON in the same pieces, answering `{ ok: true, done }`: at the last piece it keeps the chain when it verifies
-whole, names that computer the team's owner, and is the chain it holds or ahead of it. The answering computer buffers parts of at most four chats or teams at once (a file counts as its chat, each team on its
+`done: true` at once. `host_move_drop { chat, seq? }` drops a stale copy of `chat` left behind on a computer that took a move the old host later took back (and was linked again), answering `{ ok: true, dropped }`: honoured only when the authenticated caller is one of the person's own computers (`answering_keys`), this computer took `chat` by move from that caller (`HostSession::stale_takeover_from`, matching `seq` when given), no member ever followed it (`acked < head`, none online), it has sequenced nothing past the move, and no turn runs in it; a drop is also refused when this computer took back a move of `chat` to the caller; any other call is refused (`invalid` for a bad chat id or a bad `seq`, `unavailable` when its machine lock fails, `forbidden` for a key outside the circle, `refused` for a running turn or a member of the chat, `already_hosted` for a caller that is not the computer the chat moved from, a caller to which this computer took back a move, a `seq` mismatch, or a copy that members follow or that ran on). `host_move_team { team }` answers `{ ok: true, workspace: true }` when the computer can take a team
+or shared workspace on its own (asked on every try, including retries, the risk notice included; a shared workspace goes
+only to a computer that says `workspace: true`), and `host_move_team { team, part, parts, data }` carries either
+the team's chain (`Vec<Signed>`, for older builds or teams with no invites/codes) or `{ entries, ws_invites, codes }` as
+JSON in the same pieces, answering `{ ok: true, done }`: at the last piece it keeps the chain when it verifies whole,
+names that computer the team's owner, and is the chain it holds or ahead of it. The answering computer buffers parts of at most four chats or teams at once (a file counts as its chat, each team on its
 own) and refuses past that. The steps, each safe to run again: the old host checks the save it will ship, its move entry and
 roster snapshot included, fits in the parts (at most 1024) and that the owner's files it keeps come to at most 256 MiB
 (what a host keeps of one chat in memory), and prepare is asked (a refusal of any changes nothing), then, while the move
@@ -4653,15 +4659,32 @@ carries that chain, and the new host takes it and the team host as a teammate). 
 answers leaves the chat running here, and the request goes on. The request is dropped once the team names the new host,
 the person picks another host (that one is asked for next), or no chat of the team runs here. Meanwhile the chat's
 `PeerStatus` says on whom it waits (`move_waiting`). The team names the new host from the team host's append until the
-chat moves; the chat moves at the next pass after this computer has the chain, a restart in between included. Not
+chat moves; the chat moves at the next pass after this computer has the chain, a restart in between included. A shared
+workspace (`ws-…`) moves the same way as a team, both with its chats and on its own (and one another person runs moves
+via `SocialFrame::PlaceMove` like any other team): at the point of no return (`host_move_done` or `team_host_move`, and
+self-healed on `ws_tick` after a crash) the old host withdraws its open friend-link `WsInvite`s (`WsWhy::Withdrawn`) so
+invitees are never left waiting on a computer that can no longer admit them, closes and revokes open `Target::Team` join
+codes (snapshotting both while `host_move_team` finishes shipping), declines pending join requests on the old host
+(returning `Declined` instead of hanging), and keeps the workspace chain during hand-over while any `parting` removal
+chain is still owed (`WsBook::has_parting`). The new host stages received `ws_invites` (persisted in `WsBook`) and open
+`codes` (in memory only) — replacing any earlier staged state for that team so a taken-back move's revoked codes or
+withdrawn invites never activate later — and activates them only once the chain names it as owner (so a move taken back
+never sends an invite or opens a code): open join codes whose hash is not already on the team's chain reopen with the
+same rendezvous key and secret (`CodeBook::import_team_code`) so codes and links already handed out keep working even
+while the old computer sleeps, friends of the new host (`ws_peer`) receive a fresh `WsInvite` preserving role and capped
+expiry, and when a shared workspace move lands here as owner `ws_reconcile` creates a local hosted row once
+(`Store::hosted_workspace`, never recreating a workspace deleted in Settings). Not
 covered: a chat that moved on more than 8 times and ran past the kept log since a computer retired its copy does not move back to that computer while it keeps that copy (refused as `diverged`, so it runs where it is); when a move's answer was lost and the new host moved the chat on before this computer asked
 again, the move completes but the owner's files this computer shared never reach the chat's current host; a stale copy that moved the chat on to a third computer is not dropped by the old host (its head
 is signed by the second computer), so the move to it keeps being refused; a move an earlier build retired, which it told at once,
-whose new host is removed before it took the chat still leaves the chat on neither; a shared workspace's chat stays where
-it is (its host keeps the workspace's invites as well as the chain); a new host that said it takes a team chat and then
+whose new host is removed before it took the chat still leaves the chat on neither; a new host that said it takes a team chat and then
 refuses it once the team host moved the place there leaves the team naming it until it takes the chat; a teammate that stays out
 of reach for the whole 30-day hand-over keeps the old chain until a new team code from the new host brings it the current
-one.
+one; an open friend-link workspace invite (`ws_invite`) to someone who is not a friend of the new host cannot be re-sent
+by the new host (the old host withdraws it cleanly so they are not left waiting, and the person invites them again from
+the new host or with a join code); a `Pending` join code already submitted to the old host before the move is bound to
+the old host's maker card and is declined rather than moved (and open codes live in memory only, so a crash before
+hand-off drops them like any restart).
 
 **A thread on another computer.** Each of the person's threads runs in a thread of its own on the computer it runs on,
 in the folder it was started in there. A device ask (`SocialFrame::DeviceAsk`, own linked computers only) carries an

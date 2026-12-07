@@ -416,6 +416,11 @@ impl Team {
         self.invites.iter().filter(|i| !i.used).count()
     }
 
+    /// Whether `code_hash` (`invite_hash(&code.team_secret())`) was already recorded on this team's chain.
+    pub fn has_invite_hash(&self, code_hash: &str) -> bool {
+        self.invites.iter().any(|i| i.hash == code_hash)
+    }
+
     fn person_mut(&mut self, id: &str) -> &mut TeamPerson {
         self.people
             .iter_mut()

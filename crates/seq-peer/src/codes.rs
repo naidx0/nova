@@ -546,6 +546,52 @@ impl CodeBook {
         Ok((code, open))
     }
 
+    /// Take over an open team invitation code made on another of this person's computers (host move): keeps its
+    /// secret, rendezvous key, auto-accept setting and capped expiry; returns `None` when expired or already present.
+    pub fn import_team_code(
+        &mut self,
+        code: Code,
+        target: Target,
+        auto_accept: bool,
+        created_at: i64,
+        expires_at: i64,
+        now: i64,
+    ) -> Result<Option<OpenCode>, CodeBookError> {
+        self.tick(now);
+        if code.kind() != CodeKind::Invitation || !matches!(target, Target::Team { .. }) {
+            return Err(CodeBookError::BadTarget);
+        }
+        let expires_at = expires_at.min(now.saturating_add(MAX_TTL_MS));
+        if expires_at <= now {
+            return Ok(None);
+        }
+        let th = token_hash(&code.token());
+        let id = code_id(&th);
+        if self.codes.iter().any(|c| c.id == id) {
+            return Ok(None);
+        }
+        if self.open_codes() >= MAX_OPEN_CODES {
+            return Err(CodeBookError::TooMany);
+        }
+        let open = OpenCode {
+            id: id.clone(),
+            kind: CodeKind::Invitation,
+            target: Some(target),
+            auto_accept,
+            created_at: created_at.min(now),
+            expires_at,
+            state: CodeState::Open,
+            failures: 0,
+            rendezvous: code.rendezvous_key(),
+            uses: 1,
+            taken: vec![],
+            token_hash: th,
+        };
+        self.secrets.push((id, code));
+        self.codes.push(open.clone());
+        Ok(Some(open))
+    }
+
     /// Codes still open or waiting for this machine's yes.
     pub fn open_codes(&self) -> usize {
         self.codes
@@ -1631,5 +1677,93 @@ mod tests {
                 .all(|r| r.ends_with(&id(2).key().to_hex()) || r.ends_with(&id(3).key().to_hex())),
             "the whole key is in the id: {ids:?}"
         );
+    }
+
+    #[test]
+    fn imported_team_code_keeps_rendezvous_and_secret_and_is_idempotent() {
+        let mut old = CodeBook::new(id(1), "alex", "Alex");
+        let target = Target::Team {
+            team_id: "ws-0123456789abcdef0123456789abcdef".into(),
+            name: "Studio".into(),
+            role: TeamRole::Member,
+        };
+        let (code, open) = old
+            .create(CodeSpec::invitation(target.clone()).auto_accept(true), 0, T)
+            .unwrap();
+        let mut moved = CodeBook::new(id(9), "alex", "Alex");
+        let imported = moved
+            .import_team_code(
+                code.clone(),
+                target.clone(),
+                true,
+                open.created_at,
+                open.expires_at,
+                T + 10,
+            )
+            .unwrap()
+            .expect("imported");
+        assert_eq!(imported.id, open.id);
+        assert_eq!(imported.rendezvous, open.rendezvous);
+        assert_eq!(
+            moved
+                .import_team_code(
+                    code.clone(),
+                    target.clone(),
+                    true,
+                    open.created_at,
+                    open.expires_at,
+                    T + 10,
+                )
+                .unwrap(),
+            None,
+            "idempotent"
+        );
+        assert_eq!(
+            moved
+                .import_team_code(
+                    code.clone(),
+                    target.clone(),
+                    true,
+                    open.created_at,
+                    T,
+                    T + 10,
+                )
+                .unwrap(),
+            None,
+            "expired ignored"
+        );
+        let friend_code = Code::generate(CodeKind::Friend, 0).unwrap();
+        assert_eq!(
+            moved.import_team_code(friend_code, target, false, T, T + 1000, T),
+            Err(CodeBookError::BadTarget)
+        );
+        // Joining the moved code on the new host succeeds with the original secret.
+        let consent = crate::consent::Consent::acknowledge(&id(2), T);
+        let enroll = crate::team::TeamLog::enroll_request(
+            &id(2),
+            &consent,
+            "ws-0123456789abcdef0123456789abcdef",
+            "bo",
+            "Bo",
+            &code.team_secret(),
+            T + 20,
+        )
+        .unwrap();
+        let card = Card {
+            code: code.rendezvous_key(),
+            person_id: "bo".into(),
+            name: "Bo".into(),
+            addr: None,
+            at: T + 20,
+            enroll: Some(enroll),
+        }
+        .sign(&id(2));
+        let reply = moved.redeem(
+            &imported.id,
+            id(2).key(),
+            &RedeemStep::join(&code, card),
+            T + 20,
+        );
+        assert!(matches!(reply, RedeemReply::Accepted { .. }), "{reply:?}");
     }
 }

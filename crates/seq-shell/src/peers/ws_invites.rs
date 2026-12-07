@@ -82,6 +82,24 @@ struct Closed {
     until: i64,
 }
 
+/// An open workspace invite moving from the old host to the new host (`peers/host_move.rs`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct MovedWsInvite {
+    pub(crate) to: KeyId,
+    pub(crate) role: TeamRole,
+    pub(crate) expires_at: i64,
+}
+
+/// An open workspace invite staged on the new host (waiting until it owns the chain) or snapshotted on the old host
+/// (while `host_move_team` ships its parts).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct PendingMoveInvite {
+    team: String,
+    to: KeyId,
+    role: TeamRole,
+    expires_at: i64,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct WsBook {
     out: Vec<Out>,
@@ -94,6 +112,13 @@ pub(crate) struct WsBook {
     /// The member side: shared workspaces this machine asked to leave, until the host's chain without it comes.
     #[serde(default)]
     leaving: Vec<String>,
+    /// The new host side: open invites carried with a moved workspace, activated once the moved chain names this
+    /// computer as owner (so a move taken back never sends an invite).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    staged: Vec<PendingMoveInvite>,
+    /// The old host side: open invites snapshotted at `team_host_move` until `host_move_team` finishes shipping.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    handing_over: Vec<PendingMoveInvite>,
     /// Invites refused because a known id came with another body, since this machine opened.
     #[serde(skip)]
     pub(crate) refused: u32,
@@ -113,6 +138,11 @@ struct Parting {
 const UNREAD: &str = "the saved workspace invites do not read, so nothing is saved over them";
 
 impl WsBook {
+    /// Whether this host still owes a removal chain to anyone removed from workspace `team`.
+    pub(crate) fn has_parting(&self, team: &str) -> bool {
+        self.parting.iter().any(|p| p.team == team)
+    }
+
     /// The host side: `key` was taken out of `team`; its chain goes to that key until `until`. One entry per pair:
     /// taken out again, it parts until the later time.
     fn part(&mut self, team: &str, key: KeyId, until: i64) {
@@ -298,7 +328,15 @@ impl WsBook {
             .retain(|o| o.invite.expires_at.saturating_add(WS_INVITE_TTL_MS) > now);
         let gone = self.close_inc(|i| i.invite.expires_at <= now);
         self.closed.retain(|c| c.until > now);
-        changed || gone || n != self.out.len()
+        let staged_n = self.staged.len();
+        self.staged.retain(|s| s.expires_at > now);
+        let hand_n = self.handing_over.len();
+        self.handing_over.retain(|s| s.expires_at > now);
+        changed
+            || gone
+            || n != self.out.len()
+            || staged_n != self.staged.len()
+            || hand_n != self.handing_over.len()
     }
 
     /// What is owed to each friend until it is answered: (to, invite id, frame).
@@ -844,10 +882,227 @@ impl Machine {
         }
     }
 
+    /// Open, unexpired workspace invites held here for `team_id` (both live `out` and any snapshotted in
+    /// `handing_over` while `host_move_team` finishes shipping).
+    pub(crate) fn ws_open_invites_for(&self, team_id: &str, now: i64) -> Vec<MovedWsInvite> {
+        let mut out: Vec<MovedWsInvite> = self
+            .ws
+            .out
+            .iter()
+            .filter(|o| o.invite.team == team_id && o.state.open() && o.invite.expires_at > now)
+            .map(|o| MovedWsInvite {
+                to: o.invite.to,
+                role: o.invite.role,
+                expires_at: o.invite.expires_at,
+            })
+            .collect();
+        for h in self
+            .ws
+            .handing_over
+            .iter()
+            .filter(|h| h.team == team_id && h.expires_at > now)
+        {
+            if !out.iter().any(|x| x.to == h.to) {
+                out.push(MovedWsInvite {
+                    to: h.to,
+                    role: h.role,
+                    expires_at: h.expires_at,
+                });
+            }
+        }
+        out.truncate(MAX_SENT);
+        out
+    }
+
+    /// Workspace `team_id` moved to another of this person's computers: withdraw every open invite signed by this
+    /// computer (`WsWhy::Withdrawn`) so invitees are never left waiting on a host that can no longer admit them.
+    /// With `snapshot`, keeps a copy in `handing_over` until `host_move_team` confirms receipt.
+    pub(crate) fn ws_withdraw_moved(&mut self, team_id: &str, snapshot: bool, now: i64) {
+        if self.ws.unread {
+            return;
+        }
+        let id = self.id.clone();
+        let mut changed = false;
+        let mut cleared = vec![];
+        for o in &mut self.ws.out {
+            if o.invite.team == team_id && o.state.open() {
+                if snapshot
+                    && o.invite.expires_at > now
+                    && !self
+                        .ws
+                        .handing_over
+                        .iter()
+                        .any(|h| h.team == team_id && h.to == o.invite.to)
+                {
+                    self.ws.handing_over.push(PendingMoveInvite {
+                        team: team_id.into(),
+                        to: o.invite.to,
+                        role: o.invite.role,
+                        expires_at: o.invite.expires_at,
+                    });
+                }
+                o.state = Sent::Withdrawing;
+                o.close = Some(close(&id, &o.invite.id, WsWhy::Withdrawn, now));
+                cleared.push(o.invite.id.clone());
+                changed = true;
+            }
+        }
+        for inv_id in cleared {
+            self.ws_sent.remove(&inv_id);
+        }
+        if changed {
+            self.ws_changed();
+            self.ws_tick(now);
+        }
+    }
+
+    /// The new host confirmed receipt of `team_id`'s move: drop its snapshotted invites.
+    pub(crate) fn ws_clear_handing_over(&mut self, team_id: &str) {
+        if self.ws.unread {
+            return;
+        }
+        let n = self.ws.handing_over.len();
+        self.ws.handing_over.retain(|h| h.team != team_id);
+        if self.ws.handing_over.len() != n {
+            if let Err(e) = self.save_ws() {
+                self.note_error(e);
+            }
+        }
+    }
+
+    /// Stage open workspace invites carried with a move onto this computer, replacing any earlier staged invites for
+    /// `team_id` (so a taken-back move's withdrawn invites cannot activate later); activated once this computer owns
+    /// `team_id` (`ws_activate_staged`).
+    pub(crate) fn ws_stage_moved(&mut self, team_id: &str, invites: Vec<MovedWsInvite>, now: i64) {
+        if self.ws.unread {
+            return;
+        }
+        let before = self.ws.staged.clone();
+        self.ws.staged.retain(|s| s.team != team_id);
+        for m in invites.into_iter().take(MAX_SENT) {
+            let expires_at = m.expires_at.min(now.saturating_add(WS_INVITE_TTL_MS));
+            if expires_at <= now || !matches!(m.role, TeamRole::Member | TeamRole::Admin) {
+                continue;
+            }
+            if !self
+                .ws
+                .staged
+                .iter()
+                .any(|s| s.team == team_id && s.to == m.to)
+                && self.ws.staged.len() < MAX_SENT
+            {
+                self.ws.staged.push(PendingMoveInvite {
+                    team: team_id.into(),
+                    to: m.to,
+                    role: m.role,
+                    expires_at,
+                });
+            }
+        }
+        if self.ws.staged != before {
+            if let Err(e) = self.save_ws() {
+                self.note_error(e);
+            }
+        }
+    }
+
+    /// Activate any staged workspace invites for `team_id` now that this computer owns it: re-issues a fresh invite
+    /// signed by this computer for each invitee who is a friend here (`ws_peer`), and drops the staged entries.
+    pub(crate) fn ws_activate_staged(&mut self, team_id: &str, now: i64) {
+        if self.ws.unread {
+            return;
+        }
+        let Some(team) = self.teams.get(team_id).map(|l| l.team().clone()) else {
+            return;
+        };
+        if !is_workspace_team(&team) || team.owner().map(|o| o.key) != Some(self.key()) {
+            return;
+        }
+        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.ws.staged)
+            .into_iter()
+            .partition(|s| s.team == team_id);
+        self.ws.staged = rest;
+        if mine.is_empty() {
+            return;
+        }
+        let mut any_sent = false;
+        for m in mine {
+            let expires_at = m.expires_at.min(now.saturating_add(WS_INVITE_TTL_MS));
+            if expires_at <= now
+                || !self.social.ws_peer(&m.to)
+                || !matches!(m.role, TeamRole::Member | TeamRole::Admin)
+                || team.person_by_key(&m.to).is_some()
+            {
+                continue;
+            }
+            let open_count = self.ws.out.iter().filter(|o| o.state.open()).count();
+            if open_count >= MAX_SENT {
+                break;
+            }
+            let already = self
+                .ws
+                .out
+                .iter()
+                .any(|o| o.invite.team == team_id && o.invite.to == m.to && o.state.open());
+            if already {
+                continue;
+            }
+            let Ok(inv_id) = new_invite_id() else {
+                continue;
+            };
+            let invite = WsInvite {
+                id: inv_id,
+                team: team_id.into(),
+                name: team.name.clone(),
+                role: m.role,
+                to: m.to,
+                created_at: now,
+                expires_at,
+            };
+            let signed = invite.sign(&self.id);
+            self.ws.out.push(Out {
+                invite,
+                signed,
+                state: Sent::Sending,
+                close: None,
+            });
+            any_sent = true;
+        }
+        self.ws_changed();
+        if any_sent {
+            self.ws_tick(now);
+        }
+    }
+
     /// Send what is owed to friends online: at once to a friend that just came online, else every
     /// [`TEAM_RESEND_MS`]. Nothing is sent, and nothing waits, for a friend that is offline.
     pub(crate) fn ws_tick(&mut self, now: i64) {
         let me = self.key();
+        // Self-heal after a crash between persisting a workspace move and withdrawing its old invites: any open
+        // outgoing invite for a workspace this computer no longer owns becomes Withdrawing.
+        let mut withdrew = false;
+        if !self.ws.unread {
+            let id = self.id.clone();
+            let mut cleared = vec![];
+            for o in &mut self.ws.out {
+                if o.state.open() {
+                    let owns = self
+                        .teams
+                        .get(&o.invite.team)
+                        .and_then(|l| l.team().owner())
+                        .is_some_and(|ow| ow.key == me);
+                    if !owns {
+                        o.state = Sent::Withdrawing;
+                        o.close = Some(close(&id, &o.invite.id, WsWhy::Withdrawn, now));
+                        cleared.push(o.invite.id.clone());
+                        withdrew = true;
+                    }
+                }
+            }
+            for inv_id in cleared {
+                self.ws_sent.remove(&inv_id);
+            }
+        }
         let teams = &self.teams;
         let is_in = |t: &str| {
             teams
@@ -855,7 +1110,7 @@ impl Machine {
                 .is_some_and(|l| l.team().person_by_key(&me).is_some())
         };
         let joined = self.ws.joined(is_in);
-        if self.ws.expire(now) || joined {
+        if withdrew || self.ws.expire(now) || joined {
             self.ws_changed();
         }
         self.ws_tick_teams(now);
@@ -941,32 +1196,38 @@ pub fn ws_sentence(state: &str, friend: &str, workspace: &str, role: &str) -> St
 }
 
 /// The shared workspaces this machine is in, read from the team chains it holds ([`Machine::ws_held`]): the only
-/// input the store's joined rows follow, so nothing else can hand it entries that drop a row.
+/// input the store's joined rows follow, so nothing else can hand it entries that drop a row. `moved_in` names only
+/// workspaces whose host move just landed here, so a hosted workspace deleted in Settings is never recreated.
 pub(super) struct WsHeld {
     me: String,
     rows: Vec<Value>,
+    moved_in: Vec<(String, String)>,
 }
 
 impl Machine {
-    pub(super) fn ws_held(&self) -> WsHeld {
+    pub(super) fn ws_held(&mut self) -> WsHeld {
         WsHeld {
             me: self.key().to_hex(),
             rows: self.ws_workspaces(),
+            moved_in: std::mem::take(&mut self.ws_moved_in),
         }
     }
 }
 
 impl WsHeld {
-    /// Make the store's joined rows follow these chains.
+    /// Make the store's joined rows follow these chains, and create hosted rows for moves that just landed here.
     pub(super) fn reconcile(&self, s: &Store) -> R<()> {
         ws_reconcile(s, self)
     }
 }
 
 /// The shared workspaces this machine joined (the held ones it does not host) made local rows of the store, renamed
-/// when the host renames them, and the rows of ones it is no longer in dropped. Ones this machine shares are never
-/// touched.
+/// when the host renames them, and the rows of ones it is no longer in dropped. Hosted rows are created only for
+/// shared workspaces whose move just landed here (`held.moved_in`), never recreating a workspace the host deleted.
 fn ws_reconcile(s: &Store, held: &WsHeld) -> R<()> {
+    for (team, name) in &held.moved_in {
+        s.hosted_workspace(team, name).map_err(|e| e.to_string())?;
+    }
     let me = held.me.as_str();
     let joined: Vec<(&str, &str)> = (held.rows.iter())
         .filter(|w| w["host"].as_str() != Some(me))
@@ -975,8 +1236,8 @@ fn ws_reconcile(s: &Store, held: &WsHeld) -> R<()> {
     for (team, name) in &joined {
         s.joined_workspace(team, name).map_err(|e| e.to_string())?;
     }
-    let held = s.workspaces(None).map_err(|e| e.to_string())?;
-    for w in held.iter().filter(|w| w.joined) {
+    let stored = s.workspaces(None).map_err(|e| e.to_string())?;
+    for w in stored.iter().filter(|w| w.joined) {
         let team = w.team.as_deref().unwrap_or_default();
         if !joined.iter().any(|(t, _)| *t == team) {
             s.drop_joined_workspace(team).map_err(|e| e.to_string())?;
@@ -1362,6 +1623,7 @@ mod tests {
         WsHeld {
             me: me.to_hex(),
             rows: rows.into(),
+            moved_in: vec![],
         }
     }
 
@@ -1400,7 +1662,7 @@ mod tests {
             "Main",
             "this person's own keeps its name"
         );
-        ws_reconcile(&s, &held(&me, [mine])).unwrap();
+        ws_reconcile(&s, &held(&me, [mine.clone()])).unwrap();
         assert!(
             s.workspaces(None).unwrap().iter().all(|w| !w.joined),
             "out, so dropped"
@@ -1411,6 +1673,55 @@ mod tests {
                 .is_some_and(|w| w.team.is_some()),
             "the shared one stays"
         );
+        // A shared workspace moved onto this computer (hosted here, landed via move) gets its own hosted row.
+        let moved = json!({
+            "team": "ws-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "name": "Moved Studio",
+            "host": me.to_hex(),
+        });
+        let arrived = WsHeld {
+            moved_in: vec![(
+                "ws-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(),
+                "Moved Studio".into(),
+            )],
+            ..held(&me, [mine, moved])
+        };
+        ws_reconcile(&s, &arrived).unwrap();
+        let hosted_moved = s
+            .workspaces(None)
+            .unwrap()
+            .into_iter()
+            .find(|w| w.team.as_deref() == Some("ws-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"))
+            .expect("hosted row created for moved workspace");
+        assert!(!hosted_moved.joined);
+        assert_eq!(hosted_moved.name, "Moved Studio");
+    }
+
+    /// Deleting a shared workspace this computer hosts stays deleted across subsequent team reconciles: `ws_reconcile`
+    /// only creates a hosted row when a workspace move just landed here.
+    #[test]
+    fn a_deleted_hosted_workspace_stays_deleted_on_reconcile() {
+        let me = who(2).key();
+        let s = Store::memory_db().unwrap();
+        s.create_workspace("Other", "me").unwrap();
+        let main = s.create_workspace("Studio", "me").unwrap().id;
+        s.share_workspace(&main, "ws-cccccccccccccccccccccccccccccccc")
+            .unwrap();
+        s.delete_workspace(&main, "me").unwrap();
+        let mine = json!({
+            "team": "ws-cccccccccccccccccccccccccccccccc",
+            "name": "Studio",
+            "host": me.to_hex(),
+        });
+        ws_reconcile(&s, &held(&me, [mine])).unwrap();
+        let back: Vec<_> = s
+            .workspaces(None)
+            .unwrap()
+            .into_iter()
+            .filter(|w| w.team.as_deref() == Some("ws-cccccccccccccccccccccccccccccccc"))
+            .map(|w| w.name)
+            .collect();
+        assert!(back.is_empty(), "deleted workspace came back: {back:?}");
     }
 
     /// Every state has its own sentence, each names the friend where it is about them, and none says it was sent,

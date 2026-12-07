@@ -420,4 +420,25 @@ fn a_joined_shared_workspace_is_its_own_row_and_never_touches_this_persons_main_
         "never one this computer shared"
     );
     assert!(s.workspace(&main.id).unwrap().is_some() && s.workspace(&personal).unwrap().is_some());
+
+    // A shared workspace moved onto this computer gets a fresh hosted row without touching existing ones.
+    let moved_team = "ws-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let hosted = s.hosted_workspace(moved_team, "Main").unwrap();
+    assert_ne!(hosted.id, main.id);
+    assert_eq!(
+        (hosted.name.as_str(), hosted.team.as_deref(), hosted.joined),
+        ("Main", Some(moved_team), false)
+    );
+    assert_eq!(
+        s.hosted_workspace(moved_team, "Renamed").unwrap().id,
+        hosted.id,
+        "idempotent and keeps existing owned name"
+    );
+    assert_eq!(
+        s.hosted_workspace("ws-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "Other")
+            .unwrap()
+            .id,
+        main.id,
+        "an already-shared local workspace keeps its row"
+    );
 }
