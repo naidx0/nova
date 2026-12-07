@@ -774,4 +774,23 @@ mod tests {
             "the lapsed timers do not come back"
         );
     }
+
+    /// An overdue resume on a thread that is working is not a wake time: the shell's resume loop sleeps
+    /// until `next_resume_at`, and a past-due blocked row would spin it at a millisecond. The row wakes the
+    /// loop once its thread can take the turn again (the run's end tells the loop).
+    #[test]
+    fn next_resume_at_skips_a_thread_that_is_working() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("busy", "claude", None).unwrap();
+        s.add_message(t, "user", "text", "again").unwrap();
+        s.turn_resume_at(t, Some(1_000)).unwrap();
+        s.set_status(t, "running").unwrap();
+        assert_eq!(
+            s.next_resume_at().unwrap(),
+            None,
+            "a working thread's overdue resume is not a wake"
+        );
+        s.set_status(t, "done").unwrap();
+        assert_eq!(s.next_resume_at().unwrap(), Some(1_000));
+    }
 }
