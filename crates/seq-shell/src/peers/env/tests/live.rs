@@ -3283,3 +3283,38 @@ async fn whatever_happened_nothing_is_served_unheld_nothing_spins_and_no_window_
     );
     assert!(failed.is_empty(), "{}", failed.join("\n\n"));
 }
+
+/// The count of a channel that spins, controlled: a quiet circle counts calm, and a channel whose every pass wakes the
+/// next, or one woken every 300 ms (three passes a second), fails it, named.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_idle_count_passes_a_quiet_circle_and_catches_a_channel_that_wakes_itself() {
+    let w = World::new(false);
+    w.idle().await.expect("control: a quiet circle counts calm");
+    for every in [None, Some(300)] {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (env, stopped) = (w.envs[1].clone(), stop.clone());
+        let spin = std::thread::spawn(move || {
+            while !stopped.load(SeqCst) {
+                let p = env.passes.load(SeqCst);
+                env.wake.notify();
+                match every {
+                    // Each pass wakes the next.
+                    None => {
+                        while env.passes.load(SeqCst) == p && !stopped.load(SeqCst) {
+                            std::thread::sleep(Duration::from_millis(1));
+                        }
+                    }
+                    Some(ms) => std::thread::sleep(Duration::from_millis(ms)),
+                }
+            }
+        });
+        let counted = w.idle().await;
+        stop.store(true, SeqCst);
+        spin.join().unwrap();
+        let why = counted.expect_err("the studio's channel spins");
+        assert!(
+            why.starts_with("the studio's channel made"),
+            "{every:?}: {why}"
+        );
+    }
+}
