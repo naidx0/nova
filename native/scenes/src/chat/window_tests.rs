@@ -688,13 +688,14 @@ fn the_views_other_item_marks_move_with_a_load(cx: &mut TestAppContext) {
     let (view, cx) = open(crate::real::thread_key(t), cx);
     let find = |v: &ThreadView| v.model.items.iter().position(|i| format!("{i:?}").contains("row-00990")).unwrap();
     let ix = view.read_with(cx, |v, _| find(v));
-    view.update(cx, |v, _| {
+    // The opened handoff is taken at the next draw: it is set and read around the load in one update.
+    let (now, pop, anchored, closing) = view.update(cx, |v, cx| {
         v.switch_pop = Some(ix);
         v.anchors.borrow_mut().insert((1, ix), gpui::Bounds::default());
         v.closing = Some(super::view::Closing { cards: [Some((0, ix)), None, None], reacting: Some(ix), minimap: None, pose: nova_kit::motion::present::Appear::shown(nova_kit::motion::present::POP) });
+        v.load_earlier(cx);
+        (find(v), v.switch_pop, v.anchors.borrow().contains_key(&(1, find(v))), v.closing.map(|c| (c.cards[0], c.reacting)))
     });
-    view.update(cx, |v, cx| v.load_earlier(cx));
-    let (now, pop, anchored, closing) = view.read_with(cx, |v, _| (find(v), v.switch_pop, v.anchors.borrow().contains_key(&(1, find(v))), v.closing.map(|c| (c.cards[0], c.reacting))));
     assert_ne!(now, ix, "control: the row moved down the list");
     assert_eq!((pop, anchored, closing), (Some(now), true, Some((Some((0, now)), Some(now)))));
 }
