@@ -1992,3 +1992,42 @@ fn teams_on_their_way_here_each_count_toward_the_buffered_moves() {
         "a team already on its way goes on"
     );
 }
+
+/// Bo's machine runs an older build: its chain says nothing of taking a place move (the last one the laptop hears from
+/// it), so the laptop never asks it. The team still names the laptop, the chat keeps running there and says it waits
+/// on Bo.
+#[test]
+fn a_team_host_of_an_older_build_is_never_asked_to_move_a_place() {
+    let mut r = Rig::new();
+    r.bo_team();
+    let (laptop, bo) = (key(&r.laptop), r.bo.key());
+    let heard = |r: &Rig| {
+        (r.laptop)
+            .with_quiet(|m| Ok(m.place_hosts.contains(&bo)))
+            .unwrap()
+    };
+    assert!(heard(&r), "this build's host says it takes one");
+    r.net.lose(bo, laptop, "social", usize::MAX);
+    let entries = r.bo.teams["crew"].entries().to_vec();
+    (r.laptop)
+        .with_quiet(|m| {
+            m.on_team_chain(bo, entries, false);
+            Ok(())
+        })
+        .unwrap();
+    assert!(!heard(&r));
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    for _ in 0..4 {
+        r.now += ASK_MAX_MS;
+        r.run(3);
+    }
+    assert_eq!(
+        place_ask(&r.laptop).map(|(tries, _)| tries),
+        Some(0),
+        "never asked"
+    );
+    assert_eq!(bo_place(&r), Some(laptop));
+    assert_eq!(state_of(&r.laptop, TEAM_CHAT), Some(HostState::Active));
+    assert_eq!(move_waiting(&r.laptop), json!({ "on": "Bo" }));
+}

@@ -314,6 +314,11 @@ pub enum SocialFrame {
     /// chain itself (`TeamLog::from_entries`): the sender can deliver it, never forge it.
     Team {
         entries: Vec<Signed>,
+        /// The sender, as the team's host, takes a teammate's request to move their place to another of their
+        /// computers (`TeamOp::MoveHost`) and sends the chain on to the computer it left. Absent from an older build,
+        /// which would apply the request and leave that computer never hearing of it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        place_moves: bool,
     },
     /// The team chats a machine hosts, for teammates who may see the team's chat list (titles only).
     TeamChats {
@@ -570,6 +575,8 @@ pub enum SocialEvent {
     Team {
         from: KeyId,
         entries: Vec<Signed>,
+        /// The sender takes a teammate's place move ([`SocialFrame::Team`]).
+        place_moves: bool,
     },
     /// A teammate lists the team chats it hosts.
     TeamChats {
@@ -794,6 +801,7 @@ impl Social {
     pub fn send_team(&mut self, to: KeyId, entries: &[Signed]) {
         let frame = SocialFrame::Team {
             entries: entries.to_vec(),
+            place_moves: true,
         };
         self.queue(to, &frame);
     }
@@ -1913,12 +1921,19 @@ impl Social {
             return;
         }
         match frame {
-            SocialFrame::Team { entries } => {
+            SocialFrame::Team {
+                entries,
+                place_moves,
+            } => {
                 if entries.is_empty() {
                     self.events.push(drop("malformed"));
                     return;
                 }
-                self.events.push(SocialEvent::Team { from, entries });
+                self.events.push(SocialEvent::Team {
+                    from,
+                    entries,
+                    place_moves,
+                });
             }
             SocialFrame::TeamRequest { request } => {
                 // Only a teammate, and only for itself: the request's signer is the machine that sent it.
@@ -2744,6 +2759,7 @@ mod tests {
         let mut s = Social::new(bo, Profile::new("Bo", 1), None).unwrap();
         let chain = crate::json_to_vec(&SocialFrame::Team {
             entries: vec![Signed::make(&alex, b"x", "{}".into())],
+            place_moves: true,
         })
         .unwrap();
         // Not expected yet: dropped like any stranger's frame.
@@ -2829,6 +2845,7 @@ mod tests {
         assert_eq!(log.team().owner().map(|o| o.key), Some(studio.key()));
         let forked = crate::json_to_vec(&SocialFrame::Team {
             entries: log.entries().to_vec(),
+            place_moves: true,
         })
         .unwrap();
         let dropped = |s: &mut Social| matches!(s.take_events()[..], [SocialEvent::Dropped { .. }]);
@@ -3010,6 +3027,43 @@ mod tests {
         s_bo.set_moved_from("acme", vec![left("acme")]);
         s_bo.leave_team("acme");
         assert!(!s_bo.is_teammate(&laptop.key()), "the team is gone");
+    }
+
+    /// A team host of this build says with its chain that it takes a teammate's place move; an older build's chain
+    /// says nothing, and is heard as not taking one.
+    #[test]
+    fn a_team_chain_says_whether_its_host_takes_a_place_move() {
+        let (bo, alex) = (Identity::from_seed(&[2; 32]), Identity::from_seed(&[1; 32]));
+        let entry = Signed::make(
+            &alex,
+            b"seq-peer/v1/test
+",
+            "{}".into(),
+        );
+        let mut s = Social::new(bo, Profile::new("Bo", 1), None).unwrap();
+        s.expect_team("acme", alex.key());
+        let old = serde_json::json!({ "kind": "team", "entries": [entry.clone()] });
+        s.handle(alex.key(), &serde_json::to_vec(&old).unwrap(), 5);
+        assert!(matches!(
+            &s.take_events()[..],
+            [SocialEvent::Team {
+                place_moves: false,
+                ..
+            }]
+        ));
+        let sent = crate::json_to_vec(&SocialFrame::Team {
+            entries: vec![entry],
+            place_moves: true,
+        })
+        .unwrap();
+        s.handle(alex.key(), &sent, 6);
+        assert!(matches!(
+            &s.take_events()[..],
+            [SocialEvent::Team {
+                place_moves: true,
+                ..
+            }]
+        ));
     }
 
     #[test]

@@ -675,6 +675,7 @@ fn a_remote_may_only_prompt_and_answer_everything_else_is_dropped() {
         },
         SocialFrame::Team {
             entries: vec![sign.clone()],
+            place_moves: true,
         },
         SocialFrame::TeamChats {
             team_id: "t".into(),
