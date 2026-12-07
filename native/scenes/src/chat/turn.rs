@@ -79,6 +79,53 @@ impl<F: FnMut()> Drop for OnDrop<F> {
     }
 }
 
+/// The first row a turn's end replaces: a thinking row, a split reply's later row, a "From your brain" card (the newest
+/// reply's replaces it) or any row after the person's last line (the turn's own). Above it only a row whose steps still
+/// went changes (`done` finishes every step in the thread), and that row is measured again ([`EndRows::going`]).
+fn end_from(items: &[Item]) -> usize {
+    let turn = items.iter().rposition(|i| matches!(i, Item::Bubble { .. } | Item::Message { who: Who::Person { .. }, .. })).map_or(0, |p| p + 1);
+    let first = items.iter().position(|i| matches!(i, Item::Thinking { .. } | Item::Message { brain: Some(_), .. }) || super::real::split_tail(i));
+    first.map_or(turn, |k| k.min(turn))
+}
+
+/// What a turn's end reads before it changes anything ([`ThreadView::end_rows`]).
+pub(super) struct EndRows {
+    /// [`end_from`].
+    from: usize,
+    /// Where the reader's top line is once the turn's end has run ([`ThreadView::end_place`]); None on the tail.
+    place: Option<gpui::ListOffset>,
+    /// The rows above `from` whose steps still go: `done` finishes them, so their measured heights are stale.
+    going: Vec<usize>,
+    fix: Option<EndFix>,
+    /// The reader's row as the turn's end leaves it (a split reply merged): the rows read again from the store find it
+    /// by its words ([`same_row`]).
+    key: Option<Item>,
+}
+
+/// Whether `a` and `b` are one row read twice: a message's speaker's words (a stored row has an id a live one lacks),
+/// else the whole row.
+fn same_row(a: &Item, b: &Item) -> bool {
+    let words = |body: &[super::data::Span]| -> String {
+        body.iter().map(|s| match s { super::data::Span::Text(t) => t.to_string(), super::data::Span::Mention { name, .. } => format!("@{name}") }).collect()
+    };
+    match (a, b) {
+        (Item::Message { body: x, .. }, Item::Message { body: y, .. }) => words(x).trim() == words(y).trim(),
+        _ => a == b,
+    }
+}
+
+/// A reader in a split reply's later row. Their line sits in the merged reply where the reply laid out up to the end of
+/// their row puts it, less the part of their row under the line: both are laid out on the next draw, before the list
+/// ([`ThreadView::end_probe`]). No height the list may not have measured is read.
+pub(crate) struct EndFix {
+    /// Where the list waits until then: the merged reply, at the reader's offset in their row.
+    at: gpui::ListOffset,
+    /// The reply's words up to the end of the reader's row, laid out in the merged reply's own row.
+    upto: Vec<super::data::Span>,
+    /// The reader's row, as it was drawn.
+    row: (Item, super::items::ItemUi),
+}
+
 /// The last answer's text (T56: an Auto run of turns ends when it says DONE).
 fn last_reply(items: &[Item]) -> String {
     items
@@ -1175,7 +1222,11 @@ impl ThreadView {
                 _ => None,
             };
             this.update(cx, |v, cx| {
+                // Where the reader is, read before the stored rows take the live ones' place.
+                let at = v.end_rows();
+                let mut same = None;
                 if let Some((api, base, (drawn, (mut items, mut now)))) = stored {
+                    let mut kept = 0;
                     let dm = v.model.kind.direct();
                     // A /btw asked live keeps its row (its question and side thread) over the stored answer's.
                     let asking: Vec<Item> = v.model.items.iter().filter(|i| matches!(i, Item::Aside { .. })).cloned().collect();
@@ -1184,6 +1235,7 @@ impl ThreadView {
                         // The list still holds what the cursor drew: nothing redrew it or took a kept item out while the
                         // rows were read (1198). Else the whole thread is read again.
                         if v.model.real.as_ref().and_then(|r| r.drawn) == Some(d) && v.model.items.len() >= d.kept() {
+                            kept = d.kept();
                             let mut all = std::mem::take(&mut v.model.items);
                             now = super::real::append_drawn(&mut all, d, (items, now));
                             items = all;
@@ -1198,13 +1250,14 @@ impl ThreadView {
                         let mut b = Builder::new(dm, first);
                         b.event(&mut items, &serde_json::json!({ "type": "error", "message": e }), nova_data::now_ms());
                     }
-                    v.set_items(items);
+                    // The rows the cursor kept are the list's own: the list hears only the rows after them change.
+                    same = Some(v.swap_items(items).max(kept));
                     // What was drawn holds while nothing was added after it.
                     if let Some(r) = v.model.real.as_mut().filter(|_| plain) {
                         r.drawn = Some(now);
                     }
                 }
-                v.end_turn(cx);
+                v.end_turn_read(at, same, cx);
             })
             .ok();
         });
@@ -1508,17 +1561,150 @@ impl ThreadView {
         }
     }
 
+    /// What the list needs to hear a turn's end, read before it changes anything ([`EndRows`]).
+    pub(super) fn end_rows(&self) -> EndRows {
+        let items = &self.model.items;
+        let from = end_from(items);
+        let (place, fix, key) = self.end_place();
+        EndRows { from, place, going: (0..from).filter(|&i| super::items::working(&items[i])).collect(), fix, key }
+    }
+
+    /// Where the reader's top line is once the turn's end drops its thinking rows and folds a split reply's later rows
+    /// into its first: the same line of the same row, its index moved up past the rows that go. A reader in a later
+    /// row is left at their offset in the merged reply until the next draw measures their line ([`EndFix`]).
+    fn end_place(&self) -> (Option<gpui::ListOffset>, Option<EndFix>, Option<Item>) {
+        if self.follows_tail() {
+            return (None, None, None);
+        }
+        let items = &self.model.items;
+        let top = self.list.logical_scroll_top();
+        let gone = |i: &Item| matches!(i, Item::Thinking { .. }) || super::real::split_tail(i);
+        let (mut ix, mut offset, mut fix) = (top.item_ix.min(items.len()), top.offset_in_item, None);
+        match items.get(ix) {
+            Some(Item::Thinking { .. }) => offset = gpui::px(0.),
+            Some(i) if super::real::split_tail(i) => {
+                if let Some(head) = items[..ix].iter().rposition(|i| matches!(i, Item::Message { .. }) && !gone(i)) {
+                    let mut upto: Vec<Item> = items[head..=ix].iter().filter(|i| matches!(i, Item::Message { .. })).cloned().collect();
+                    super::real::merge_tails(&mut upto);
+                    let ui = self.item_ui_with(ix, self.docked_question(), super::items::one_voice(items));
+                    fix = upto.pop().and_then(|i| match i { Item::Message { body, .. } => Some(body), _ => None }).map(|upto| (upto, (items[ix].clone(), ui)));
+                    ix = head;
+                }
+            }
+            _ => {}
+        }
+        // The row the reader is on once the turn ends: past a thinking row, a reply with its split rows merged in.
+        let k = (ix..items.len()).find(|&k| !matches!(items[k], Item::Thinking { .. }));
+        let key = k.map(|k| {
+            let mut row: Vec<Item> = std::iter::once(items[k].clone()).chain(items[k + 1..].iter().take_while(|i| super::real::split_tail(i)).cloned()).collect();
+            super::real::merge_tails(&mut row);
+            row.swap_remove(0)
+        });
+        let at = gpui::ListOffset { item_ix: ix - items[..ix].iter().filter(|i| gone(i)).count(), offset_in_item: offset };
+        (Some(at), fix.map(|(upto, row)| EndFix { at, upto, row }), key)
+    }
+
+    /// The list hears a turn's end once: the rows from `from` on are replaced and the row before is measured again (its
+    /// look can hang on the one after it), as are the rows `done` finished. The rows above keep their measured heights,
+    /// and the reader keeps their place ([`Self::end_place`]), where a reset would forget every height and the replaced
+    /// rows would take a reader in them to the range's top. A reader on the tail stays on it. `fresh` is the thread read
+    /// again ([`Self::relist_from`]). The tests' way in; the app reads the rows itself (`end_turn_read`).
+    #[cfg(test)]
+    pub(super) fn relist(&mut self, rows: EndRows, fresh: Option<Vec<Item>>) {
+        let same = fresh.map(|items| self.swap_items(items));
+        self.relist_from(rows, same)
+    }
+
+    /// [`Self::relist`] once the rows were read again from the store, their first `same` the rows the list holds. A
+    /// reader at or past them stays on their row found again among the new rows (by its words, [`same_row`]); one whose
+    /// row is gone (a step folded into the reply) goes to the end.
+    fn relist_from(&mut self, rows: EndRows, same: Option<usize>) {
+        let EndRows { mut from, mut place, going, mut fix, key } = rows;
+        if let Some(same) = same {
+            from = from.min(same);
+            if let Some(p) = place.filter(|p| p.item_ix >= same) {
+                let found = key.and_then(|key| self.model.items.iter().skip(same).position(|i| same_row(&key, i))).map(|j| same + j);
+                place = found.map(|j| gpui::ListOffset { item_ix: j, ..p });
+                fix = fix.filter(|_| found.is_some()).map(|f| EndFix { at: gpui::ListOffset { item_ix: found.unwrap_or_default(), ..f.at }, ..f });
+            }
+        }
+        let (now, old) = (self.model.items.len(), self.list.item_count());
+        let from = from.min(now).min(old);
+        // A row still arriving from `from` on is not the row there now (the merged reply would fade in again).
+        self.settle_arrivals(from);
+        if from < old || now > old {
+            self.list.splice(from..old, now - from);
+            if from > 0 {
+                self.list.remeasure_items(from - 1..from);
+            }
+        }
+        for ix in going.into_iter().filter(|&ix| ix < from) {
+            self.list.remeasure_items(ix..ix + 1);
+        }
+        match place {
+            Some(p) => self.list.scroll_to(p),
+            None => self.list.scroll_to_end(),
+        }
+        // A second turn end before the draw leaves the reader where the first put them: its measure still stands.
+        let kept = self.end_fix.take().filter(|f| place == Some(f.at));
+        self.end_fix = fix.or(kept);
+    }
+
+    /// The draw after a turn's end that left a reader in a split reply's later row ([`EndFix`]): laid out ahead of the
+    /// list and as wide (no height, in the list's column), it measures where their line sits in the merged reply and puts the list there before the list is drawn.
+    /// Nothing moves when the list has moved since.
+    pub(super) fn end_probe(&self, cx: &mut Context<Self>) -> Option<impl gpui::IntoElement> {
+        use gpui::Styled;
+        let fix = self.end_fix.as_ref()?;
+        // The merged reply as it is now, cut to the words up to the end of the reader's row (no "From your brain" card).
+        let mut upto = self.model.items.get(fix.at.item_ix).filter(|i| matches!(i, Item::Message { .. }))?.clone();
+        if let Item::Message { body, brain, .. } = &mut upto {
+            (*body, *brain) = (fix.upto.clone(), None);
+        }
+        let ui = self.item_ui_with(fix.at.item_ix, self.docked_question(), super::items::one_voice(&self.model.items));
+        let (at, (row, row_ui)) = (fix.at, fix.row.clone());
+        let (view, list) = (cx.entity(), self.list.clone());
+        let probe = gpui::canvas(
+            move |bounds, window, cx| {
+                view.update(cx, |v, _| v.end_fix = None);
+                // The probe is as wide as the list this draw, so a resize since the turn's end is measured at the new
+                // width.
+                let w = bounds.size.width;
+                if list.logical_scroll_top() != at || w <= gpui::px(0.) {
+                    return;
+                }
+                // As the list lays out its rows: its width, as tall as they are.
+                let space = gpui::size(gpui::AvailableSpace::Definite(w), gpui::AvailableSpace::MinContent);
+                let tall = |n: u64, item: &Item, ui: &super::items::ItemUi, window: &mut Window, cx: &mut App| {
+                    window.with_id(gpui::ElementId::NamedInteger("turn-end-probe".into(), n), |window| super::items::render(item, ui, &view, window, cx).layout_as_root(space, window, cx).height)
+                };
+                let y = tall(0, &upto, &ui, window, cx) - tall(1, &row, &row_ui, window, cx) + at.offset_in_item;
+                list.scroll_to(gpui::ListOffset { item_ix: at.item_ix, offset_in_item: y.max(gpui::px(0.)) });
+            },
+            |_, _, _, _| {},
+        );
+        Some(probe.w_full().h(gpui::px(0.)))
+    }
+
     /// The turn ended: the thinking row goes, running steps stop, and the next queued message is sent.
     pub(crate) fn end_turn(&mut self, cx: &mut Context<Self>) {
+        let at = self.end_rows();
+        self.end_turn_read(at, None, cx)
+    }
+
+    /// [`Self::end_turn`] with `at` read before the turn's rows changed: `same` when the rows were already read again
+    /// from the store (a group turn's end), their first `same` the rows the list holds.
+    fn end_turn_read(&mut self, at: EndRows, same: Option<usize>, cx: &mut Context<Self>) {
         if self.turn_move(TurnGo::End(TurnRest::Done), cx).is_err() {
+            if same.is_some() {
+                self.relist_from(at, same);
+            }
             return;
         }
         // The streamed reply's rows are one message again (copy, quote and reactions take all of it).
-        if super::real::merge_tails(&mut self.model.items) {
-            self.list.reset(self.model.items.len());
-        }
+        super::real::merge_tails(&mut self.model.items);
         self.adopt_folder(cx);
-        let (Some(api), Some(id)) = (Self::api(cx), self.real_thread()) else { return };
+        let (Some(api), Some(id)) = (Self::api(cx), self.real_thread()) else { return self.relist_from(at, same) };
         if let Some((_, prompt, made)) = self.name_after.take().filter(|n| n.0 == id) {
             self.name_thread(api.clone(), id, prompt, last_reply(&self.model.items), made, cx);
         }
@@ -1526,11 +1712,15 @@ impl ThreadView {
         super::real::attach_brain(&mut self.model.items, super::real::brain_of(&api, id));
         // The setup thread (T44): the picked agent's setup is brought, then the next step's card.
         let data = nova_data::data_dir(cx).unwrap_or_else(std::env::temp_dir);
-        if crate::pages::settings::setup::after_turn(&api, id, &crate::pages::settings::setup::home(cx), &data, crate::pages::settings::setup::folder(cx).as_deref()) {
+        let fresh = crate::pages::settings::setup::after_turn(&api, id, &crate::pages::settings::setup::home(cx), &data, crate::pages::settings::setup::folder(cx).as_deref()).then(|| {
             let (dm, base) = (self.model.kind.direct(), self.base_mark());
-            self.set_items(super::real::items_range(&api, id, dm, base, None, self.from, super::real::PAGE).map(|x| x.0).unwrap_or_default());
-        }
-        self.list.reset(self.model.items.len());
+            super::real::items_range(&api, id, dm, base, None, self.from, super::real::PAGE).map(|x| x.0).unwrap_or_default()
+        });
+        let same = match fresh {
+            Some(items) => Some(same.unwrap_or(usize::MAX).min(self.swap_items(items))),
+            None => same,
+        };
+        self.relist_from(at, same);
         self.reload_goal(cx);
         // The store settles the thread just after the last event: take the next queued message once it is idle.
         cx.spawn(async move |this, cx| {
@@ -2104,9 +2294,15 @@ impl ThreadView {
                 }
                 if let (Some(api), Some(id)) = (Self::api(cx), self.real_thread()) {
                     if let Some(item) = super::real::receipt_item(&api, id) {
-                        // The receipt sums the whole log: the one under an older turn is replaced.
-                        self.model.items.retain(|i| !matches!(i, Item::Receipt(_)));
-                        self.list.reset(self.model.items.len());
+                        // The receipt sums the whole log: the one under an older turn goes. The list hears only that
+                        // row leave, so the reader keeps their place (and a turn end's pending measure, `end_probe`).
+                        while let Some(ix) = self.model.items.iter().rposition(|i| matches!(i, Item::Receipt(_))) {
+                            self.model.items.remove(ix);
+                            self.list.splice(ix..ix + 1, 0);
+                            if let Some(f) = self.end_fix.as_mut().filter(|f| f.at.item_ix > ix) {
+                                f.at.item_ix -= 1;
+                            }
+                        }
                         self.push(item, cx);
                     }
                 }
@@ -4876,5 +5072,445 @@ mod tests {
         });
         coding.update(vcx, |v, cx| v.on_turn(usage(150_000, 200_000), cx));
         assert_eq!(coding.read_with(vcx, |v, _| v.context), said, "a coding thread keeps it");
+    }
+
+    /// A 120-row thread of short posts in a window of its own, drawn twice, every arrival drawn at rest.
+    fn posts(cx: &mut TestAppContext) -> (gpui::Entity<ThreadView>, &mut VisualTestContext) {
+        let (view, vcx, _) = posts_in(false, cx);
+        (view, vcx)
+    }
+
+    /// [`posts`], on a stored thread when `real`: its run log holds a call, so its settlement brings a receipt row, and
+    /// row 100 is an older turn's receipt, which that one replaces. The thread's id when `real`.
+    fn posts_in(real: bool, cx: &mut TestAppContext) -> (gpui::Entity<ThreadView>, &mut VisualTestContext, Option<i64>) {
+        use nova_data::sequence_core::event::{StepKind, StepStatus};
+        use nova_data::sequence_core::runlog::{self, RunLog};
+        init(cx);
+        nova_kit::motion::set_rest(true);
+        let id = real.then(|| {
+            cx.update(|cx| nova_data::install(nova_data::testing::boot_temp("turn-end-settles"), cx));
+            let api = cx.update(|cx| nova_data::api(cx).unwrap());
+            let s = api.store.lock().unwrap();
+            let t = s.create_thread("Run", "claude", None).unwrap();
+            let step = AgentEvent::Step { place: None, kind: StepKind::Tool, label: "Wrote".into(), target: "a.rs".into(), status: StepStatus::Running, id: None, detail: None, added: None, removed: None, patch: None, exit_code: None, output_hash: None, duration_ms: None, output: None, output_bytes: None, tool: None };
+            RunLog::at(s.runlog_root().expect("the store keeps run logs")).append(t, runlog::from_event("claude", &step).unwrap()).unwrap();
+            t
+        });
+        let (view, vcx) = cx.add_window_view(|_, cx| {
+            let key = id.map_or_else(|| "site-launch".to_string(), crate::real::thread_key);
+            let mut v = ThreadView::new(data::source(cx).thread(&key), cx);
+            v.set_items(
+                (0..120)
+                    .map(|i| match i {
+                        100 if real => Item::Receipt("1 tool call".into()),
+                        _ => Item::message(if i % 2 == 0 { Who::priya() } else { Who::me() }, "11:42", data::spans(&format!("Message {i}"))),
+                    })
+                    .collect(),
+            );
+            v
+        });
+        draw(vcx);
+        draw(vcx);
+        (view, vcx, id)
+    }
+
+    /// How a test's turn ends: `end_turn` alone, the run's settlement event (which ends the turn, then brings the run's
+    /// receipt), or two turns ending before the window draws again.
+    #[derive(Clone, Copy, PartialEq)]
+    enum End {
+        Turn,
+        Settled,
+        Twice,
+    }
+
+    /// The turn ends as `end` says.
+    fn end(view: &gpui::Entity<ThreadView>, end: End, id: Option<i64>, vcx: &mut VisualTestContext) {
+        vcx.update(|_, cx| {
+            view.update(cx, |v, cx| match end {
+                End::Turn => v.end_turn(cx),
+                End::Settled => v.on_app_event(&AppEvent { topic: "thread://settlement".into(), payload: serde_json::json!({ "thread_id": id }) }, cx),
+                End::Twice => {
+                    v.end_turn(cx);
+                    start(v, cx);
+                    v.end_turn(cx);
+                }
+            })
+        });
+    }
+
+    fn draw(vcx: &mut VisualTestContext) {
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    fn start(v: &mut ThreadView, cx: &mut Context<ThreadView>) {
+        let thinking = Item::Thinking { mark: Mark::Lead, state: MarkState::Thinking, label: "Thinking".into(), subs: vec![] };
+        let task = cx.spawn(async move |_, _| ());
+        assert!(v.turn_move(TurnGo::Start { task, thinking }, cx).is_ok());
+    }
+
+    /// A live reply's later row, split off the row before it.
+    fn split(mut item: Item) -> Item {
+        if let Item::Message { id, .. } = &mut item {
+            *id = Some(i64::MIN);
+        }
+        item
+    }
+
+    /// A thread drawn as turns, mid-turn: its thinking row (120), a long reply's head (121) and the two rows split off it (122 and
+    /// 123), 32 paragraphs each, with the reply's one heading 8 paragraphs into row `row`. The reader's top line is 10 px
+    /// into row `row` (after a window resize when `resize`, which forgets every measured height). The turn ends as `ending`
+    /// says: where the heading was on screen before and after.
+    fn heading_over_turn_end(row: usize, resize: bool, ending: End, cx: &mut TestAppContext) -> (f32, f32) {
+        let (view, vcx, id) = posts_in(ending == End::Settled, cx);
+        vcx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                // A thread drawn as turns: the rows of one reply stand a turn's gap apart, wider than a paragraph's.
+                v.turns = true;
+                start(v, cx);
+                for k in 0..3 {
+                    let text: String = (0..32).map(|p| if 121 + k == row && p == 8 { "## The line read\n\n".to_string() } else { format!("Paragraph {p} of part {k}.\n\n") }).collect();
+                    let part = Item::message(Who::Pilot(Mark::Lead), "11:44", data::spans(&text));
+                    v.push(if k == 0 { part } else { split(part) }, cx);
+                }
+            })
+        });
+        draw(vcx);
+        if resize {
+            let was = vcx.update(|_, cx| view.read(cx).list.viewport_bounds().size.width);
+            vcx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(900.)));
+            draw(vcx);
+            let now = vcx.update(|_, cx| view.read(cx).list.viewport_bounds().size.width);
+            assert_ne!(was, now, "control: the list's width changed");
+        }
+        let at = gpui::ListOffset { item_ix: row, offset_in_item: gpui::px(10.) };
+        vcx.update(|_, cx| view.update(cx, |v, _| v.list.scroll_to(at)));
+        draw(vcx);
+        assert_eq!(vcx.update(|_, cx| view.read(cx).list.logical_scroll_top()), at, "control: the reader is 10 px into row {row}");
+        let before = vcx.debug_bounds("md-heading").map(|b| f32::from(b.top())).expect("control: the heading is on screen");
+        end(&view, ending, id, vcx);
+        draw(vcx);
+        draw(vcx);
+        let items = vcx.update(|_, cx| view.read(cx).model.items.clone());
+        let receipts = items.iter().filter(|i| matches!(i, Item::Receipt(_))).count();
+        assert_eq!((items.len(), receipts), (121, usize::from(ending == End::Settled)), "the thinking row goes, the reply is one message again and one receipt stands");
+        let after = vcx.debug_bounds("md-heading").map(|b| f32::from(b.top())).expect("the heading is still on screen");
+        (before, after)
+    }
+
+    /// A reader in a split reply's second row stays on their line (within 1 px) when the turn ends and the rows become
+    /// one message, whose paragraphs sit closer than the rows did.
+    #[gpui::test]
+    fn a_turn_end_keeps_a_reader_in_a_replys_second_row_on_their_line(cx: &mut TestAppContext) {
+        let (before, after) = heading_over_turn_end(122, false, End::Turn, cx);
+        assert!((after - before).abs() <= 1.0, "the line read stays put: {before} to {after}");
+    }
+
+    /// A reader in a split reply's third row stays on their line (within 1 px), though the reply's first row is too far
+    /// above to have been measured.
+    #[gpui::test]
+    fn a_turn_end_keeps_a_reader_in_a_replys_third_row_on_their_line(cx: &mut TestAppContext) {
+        let (before, after) = heading_over_turn_end(123, false, End::Turn, cx);
+        assert!((after - before).abs() <= 1.0, "the line read stays put: {before} to {after}");
+    }
+
+    /// After a window resize, which forgets every row's measured height, a reader in a split reply's later row still
+    /// stays on their line (within 1 px) when the turn ends.
+    #[gpui::test]
+    fn a_turn_end_after_a_resize_keeps_a_reader_in_a_split_reply_on_their_line(cx: &mut TestAppContext) {
+        let (before, after) = heading_over_turn_end(123, true, End::Turn, cx);
+        assert!((after - before).abs() <= 1.0, "the line read stays put: {before} to {after}");
+    }
+
+    /// The setup thread mid-turn (rows 120 to 122: the thinking row, a step and a long reply) with the reader `at` row
+    /// 121 or 122, `offset` px in. The turn ends and the store's read folds the step into the reply, with the next step's
+    /// card and a line under it: where the list puts the reader, and the rows' count.
+    fn setup_read_again(at: usize, offset: f32, cx: &mut TestAppContext) -> (gpui::ListOffset, usize) {
+        let (view, vcx) = posts(cx);
+        let reply = || Item::message(Who::Pilot(Mark::Lead), "11:44", data::spans(&(0..40).map(|p| format!("Paragraph {p} of the reply.\n\n")).collect::<String>()));
+        vcx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                start(v, cx);
+                v.push(Item::System("Read the setup guide".into()), cx);
+                v.push(reply(), cx);
+            })
+        });
+        draw(vcx);
+        let at = gpui::ListOffset { item_ix: at, offset_in_item: gpui::px(offset) };
+        vcx.update(|_, cx| view.update(cx, |v, _| v.list.scroll_to(at)));
+        draw(vcx);
+        assert_eq!(vcx.update(|_, cx| view.read(cx).list.logical_scroll_top()), at, "control: the reader is placed");
+        let top = vcx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                let rows = v.end_rows();
+                assert!(v.turn_move(TurnGo::End(TurnRest::Done), cx).is_ok());
+                super::super::real::merge_tails(&mut v.model.items);
+                let mut fresh = v.model.items[..120].to_vec();
+                fresh.push(reply());
+                fresh.push(Item::message(Who::Pilot(Mark::Lead), "11:45", data::spans("Next, pick a folder to work in.")));
+                fresh.push(Item::message(Who::Pilot(Mark::Lead), "11:45", data::spans("Or skip it for now.")));
+                v.relist(rows, Some(fresh));
+                (v.list.logical_scroll_top(), v.model.items.len())
+            })
+        });
+        draw(vcx);
+        top
+    }
+
+    /// Contract change: a reader in the turn's reply was taken to the end when the
+    /// store's read changed the rows from theirs on. The reply is found again among the new rows (row 120, the step
+    /// folded into it), and the reader stays on it at their offset, not on row 121 (the next step's card).
+    #[gpui::test]
+    fn a_setup_turn_end_read_again_keeps_a_reader_on_their_reply_in_the_new_rows(cx: &mut TestAppContext) {
+        let (top, _) = setup_read_again(122, 300., cx);
+        assert_eq!(top, gpui::ListOffset { item_ix: 120, offset_in_item: gpui::px(300.) }, "the reader stays on their reply");
+    }
+
+    /// A reader on a row the store's read no longer has (the step it folded into the reply) goes to the thread's end,
+    /// never to that row's index in the new rows.
+    #[gpui::test]
+    fn a_setup_turn_end_read_again_takes_a_reader_on_a_folded_row_to_the_end(cx: &mut TestAppContext) {
+        let (top, len) = setup_read_again(121, 0., cx);
+        assert_eq!(top, gpui::ListOffset { item_ix: len, offset_in_item: gpui::px(0.) }, "the reader goes to the end");
+    }
+
+    /// The turn's end finishes every running step in the thread (`done`), so a coding thread's run from an earlier turn
+    /// that still went folds. Its row is above the rows the end replaces, yet its height is measured again: a row in the
+    /// list's leading overdraw keeps no stale height.
+    #[gpui::test]
+    fn a_turn_end_measures_again_an_earlier_run_it_finishes(cx: &mut TestAppContext) {
+        let (view, vcx) = posts(cx);
+        let step = |text: &str| data::Step { glyph: "terminal", text: text.to_string().into(), meta: None, running: true, failed: false, opens: None, call: None };
+        let r = 90;
+        vcx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                v.coding = true;
+                // Row 90: an earlier answer whose run never heard its end, its steps open; 119 is the person's last line.
+                let mut item = Item::message(Who::Pilot(Mark::Lead), "11:40", data::spans("Ran the checks."));
+                if let Item::Message { work, .. } = &mut item {
+                    *work = Some(data::Work { duration: "4s".into(), steps: (0..8).map(|i| step(&format!("Ran check {i}"))).collect(), collapsed: true, turn: None });
+                }
+                v.model.items[r] = item;
+                v.list.splice(r..r + 1, 1);
+                start(v, cx);
+                v.push(Item::message(Who::Pilot(Mark::Lead), "11:44", data::spans("Done.")), cx);
+            })
+        });
+        draw(vcx);
+        // The run's row in the leading overdraw, just above the reader's top row.
+        let at = gpui::ListOffset { item_ix: r + 1, offset_in_item: gpui::px(0.) };
+        vcx.update(|_, cx| view.update(cx, |v, _| v.list.scroll_to(at)));
+        draw(vcx);
+        // The run's height as the list holds it: the scroll distance between its top and the next row's.
+        let held = |vcx: &mut VisualTestContext| {
+            vcx.update(|_, cx| {
+                let v = view.read(cx);
+                let keep = v.list.logical_scroll_top();
+                let y = |ix| {
+                    v.list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: gpui::px(0.) });
+                    -f32::from(v.list.scroll_px_offset_for_scrollbar().y)
+                };
+                let h = y(r + 1) - y(r);
+                v.list.scroll_to(keep);
+                h
+            })
+        };
+        let open = held(vcx);
+        vcx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                v.live = Some(super::super::real::Builder::new(false, Mark::Lead));
+                v.end_turn(cx);
+            })
+        });
+        draw(vcx);
+        let kept = held(vcx);
+        vcx.update(|_, cx| view.update(cx, |v, _| v.list.scroll_to(gpui::ListOffset { item_ix: r, offset_in_item: gpui::px(0.) })));
+        draw(vcx);
+        let folded = vcx.update(|_, cx| view.read(cx).list.bounds_for_item(r).map(|b| f32::from(b.size.height))).expect("the run is drawn");
+        assert!(open - folded > 1.0, "control: the finished run folds ({open} to {folded})");
+        assert!((kept - folded).abs() <= 1.0, "the list measured the run again: it held {kept}, the run is {folded}");
+    }
+
+    /// The run's settlement ends the turn and brings its receipt, which replaces an older turn's above the reader: a
+    /// reader in a split reply's later row still stays on their line (within 1 px).
+    #[gpui::test]
+    fn a_settlement_keeps_a_reader_in_a_split_reply_on_their_line(cx: &mut TestAppContext) {
+        let (before, after) = heading_over_turn_end(123, false, End::Settled, cx);
+        assert!((after - before).abs() <= 1.0, "the line read stays put: {before} to {after}");
+    }
+
+    /// A second turn that ends before the window draws again keeps the first one's measure of a reader's line.
+    #[gpui::test]
+    fn a_second_turn_end_before_a_draw_keeps_a_reader_in_a_split_reply_on_their_line(cx: &mut TestAppContext) {
+        let (before, after) = heading_over_turn_end(123, false, End::Twice, cx);
+        assert!((after - before).abs() <= 1.0, "the line read stays put: {before} to {after}");
+    }
+
+    /// The run's settlement leaves a reader up the thread where they are, and one on the tail on it, with the run's
+    /// receipt under the turn.
+    #[gpui::test]
+    fn a_settlement_keeps_a_reader_up_the_thread_and_one_on_the_tail(cx: &mut TestAppContext) {
+        let (view, vcx, id) = posts_in(true, cx);
+        let run = |vcx: &mut VisualTestContext| {
+            vcx.update(|_, cx| {
+                view.update(cx, |v, cx| {
+                    start(v, cx);
+                    v.push(Item::message(Who::Pilot(Mark::Lead), "11:44", data::spans("Done.")), cx);
+                })
+            });
+            draw(vcx);
+        };
+        run(vcx);
+        vcx.update(|_, cx| view.update(cx, |v, _| v.list.scroll_by(gpui::px(-2000.))));
+        draw(vcx);
+        let at = vcx.update(|_, cx| view.read(cx).list.logical_scroll_top().item_ix);
+        assert!(at < 100, "control: the reader is above the older receipt, row {at}");
+        let y = |vcx: &mut VisualTestContext| vcx.update(|_, cx| view.read(cx).list.bounds_for_item(at).map(|b| f32::from(b.top())));
+        let before = y(vcx).expect("control: the reader's row is drawn");
+        end(&view, End::Settled, id, vcx);
+        draw(vcx);
+        draw(vcx);
+        let last = vcx.update(|_, cx| view.read(cx).model.items.last().cloned());
+        assert!(matches!(last, Some(Item::Receipt(_))), "the run's receipt is under the turn: {last:?}");
+        assert_eq!(vcx.update(|_, cx| view.read(cx).list.logical_scroll_top().item_ix), at, "the reader's row is still the top one");
+        let after = y(vcx).expect("the reader's row is drawn");
+        assert!((after - before).abs() <= 1.0, "the reader's row stays put: {before} to {after}");
+        vcx.update(|_, cx| view.update(cx, |v, _| v.list.scroll_to_end()));
+        draw(vcx);
+        run(vcx);
+        assert!(vcx.update(|_, cx| view.read(cx).follows_tail()), "control: the reader is on the tail");
+        end(&view, End::Settled, id, vcx);
+        draw(vcx);
+        draw(vcx);
+        assert!(vcx.update(|_, cx| view.read(cx).follows_tail()), "a reader on the tail stays on it");
+    }
+
+    /// With motion on, a turn that ends while its rows still arrive leaves no arrival on the rows its end replaced: the
+    /// merged reply is drawn whole, never faded in again on another row's arrival.
+    #[gpui::test]
+    fn a_turn_end_while_rows_arrive_leaves_the_merged_reply_still(cx: &mut TestAppContext) {
+        let (view, vcx) = posts(cx);
+        nova_kit::motion::set_rest(false);
+        nova_kit::motion::set_virtual_now(Some(std::time::Instant::now()));
+        vcx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                start(v, cx);
+                for k in 0..3 {
+                    let part = Item::message(Who::Pilot(Mark::Lead), "11:44", data::spans(&format!("Part {k} of the reply.\n\n")));
+                    v.push(if k == 0 { part } else { split(part) }, cx);
+                }
+            })
+        });
+        draw(vcx);
+        let arriving = |vcx: &mut VisualTestContext| vcx.debug_selectors().iter().filter(|(s, _)| s == "arriving").count();
+        assert!(arriving(vcx) > 0, "control: the turn's rows are still arriving");
+        end(&view, End::Turn, None, vcx);
+        draw(vcx);
+        assert_eq!(arriving(vcx), 0, "no row arrives once the turn has ended");
+        nova_kit::motion::set_virtual_now(None);
+    }
+
+    /// A coding thread with a Pilot on the fake Claude, `rows` stored lines in it, open in its own window with every
+    /// arrival drawn at rest: its turns are group turns, which read the thread from the store when they end. The view,
+    /// and the file that lets a held stream run out.
+    fn coding_with_pilot<'a>(tag: &str, rows: usize, cx: &'a mut TestAppContext) -> (gpui::Entity<ThreadView>, &'a mut VisualTestContext, std::path::PathBuf) {
+        use nova_data::sequence_core::teammates::Draft;
+        init(cx);
+        cx.executor().allow_parking();
+        nova_kit::motion::set_rest(true);
+        cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes(tag), cx));
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let dir = std::env::temp_dir().join(format!("{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("code")).unwrap();
+        let mate = api.pilot_create(&Draft { name: "Ada".into(), agent: "claude".into(), ..Default::default() }).unwrap().id;
+        let id = {
+            let s = api.store.lock().unwrap();
+            let c = s.create_thread_as("Header fix", "claude", None, "chat", Some(&dir.join("code").to_string_lossy())).unwrap();
+            s.add_thread_person(c, "me", "Jordan Lee").unwrap();
+            s.add_thread_teammate(c, &mate, "me").unwrap().expect("the Pilot joins");
+            for n in 0..rows {
+                s.add_message(c, "user", "text", &format!("Earlier line {n}")).unwrap();
+            }
+            c
+        };
+        let key = crate::real::thread_key(id);
+        let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&key), cx));
+        draw(vcx);
+        draw(vcx);
+        (view, vcx, dir.join("release"))
+    }
+
+    /// Sends a turn whose reply streams a long answer (a heading per section) until `release` exists, and draws until the
+    /// reply has `tails` rows split off it.
+    fn stream_held(view: &gpui::Entity<ThreadView>, release: &std::path::Path, tails: usize, vcx: &mut VisualTestContext) {
+        let composer = view.read_with(vcx, |v, _| v.composer.clone());
+        composer.update(vcx, |c, cx| {
+            c.set_text(&format!("Fix the header\nSTREAM 4000 10 UNTIL {}", release.display()), cx);
+            c.send(cx);
+        });
+        for _ in 0..600 {
+            vcx.run_until_parked();
+            draw(vcx);
+            if view.read_with(vcx, |v, _| v.model.items.iter().filter(|i| super::super::real::split_tail(i)).count()) >= tails {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("the reply did not split: {:?}", view.read_with(vcx, |v, _| v.model.items.clone()));
+    }
+
+    /// Lets the held stream run out and draws until the turn has ended, stored rows read again.
+    fn release_and_end(view: &gpui::Entity<ThreadView>, release: &std::path::Path, vcx: &mut VisualTestContext) {
+        std::fs::write(release, "").unwrap();
+        wait(vcx, view, |v| v.turn.is_idle());
+        draw(vcx);
+        draw(vcx);
+    }
+
+    /// The top of the first section heading drawn on screen.
+    fn first_heading(vcx: &mut VisualTestContext) -> Option<f32> {
+        vcx.debug_selectors().into_iter().filter(|(s, b)| s == "md-heading" && f32::from(b.top()) >= 0.0).map(|(_, b)| f32::from(b.top())).reduce(f32::min)
+    }
+
+    /// A group turn (a coding thread with its Pilot) reads the thread from the store at its end. A reader in a later
+    /// row of its split reply stays on their line (within 1 px), the reply found again among the stored rows.
+    #[gpui::test]
+    fn a_group_turn_end_keeps_a_reader_in_its_split_reply_on_their_line(cx: &mut TestAppContext) {
+        let (view, vcx, release) = coding_with_pilot("group-end-split", 0, cx);
+        stream_held(&view, &release, 4, vcx);
+        let tail = view.read_with(vcx, |v, _| v.model.items.iter().position(super::super::real::split_tail).expect("a split row"));
+        vcx.update(|_, cx| view.update(cx, |v, _| v.list.scroll_to(gpui::ListOffset { item_ix: tail, offset_in_item: gpui::px(10.) })));
+        draw(vcx);
+        let before = first_heading(vcx).expect("control: a heading is on screen");
+        release_and_end(&view, &release, vcx);
+        assert!(!view.read_with(vcx, |v, _| v.model.items.iter().any(super::super::real::split_tail)), "the reply is one message again");
+        let after = first_heading(vcx).expect("a heading is still on screen");
+        assert!((after - before).abs() <= 1.0, "the line read stays put: {before} to {after}");
+    }
+
+    /// A group turn's end leaves a reader up the thread on their row, where they were on screen (within 1 px).
+    #[gpui::test]
+    fn a_group_turn_end_keeps_a_reader_up_the_thread(cx: &mut TestAppContext) {
+        let (view, vcx, release) = coding_with_pilot("group-end-up", 60, cx);
+        stream_held(&view, &release, 1, vcx);
+        let at = 20;
+        vcx.update(|_, cx| view.update(cx, |v, _| v.list.scroll_to(gpui::ListOffset { item_ix: at, offset_in_item: gpui::px(0.) })));
+        draw(vcx);
+        let y = |vcx: &mut VisualTestContext| vcx.update(|_, cx| view.read(cx).list.bounds_for_item(at).map(|b| f32::from(b.top())));
+        let before = y(vcx).expect("control: the reader's row is drawn");
+        release_and_end(&view, &release, vcx);
+        assert_eq!(vcx.update(|_, cx| view.read(cx).list.logical_scroll_top().item_ix), at, "the reader's row is still the top one");
+        let after = y(vcx).expect("the reader's row is drawn");
+        assert!((after - before).abs() <= 1.0, "the reader's row stays put: {before} to {after}");
+    }
+
+    /// A reader on the tail of a group turn stays on it when the turn ends.
+    #[gpui::test]
+    fn a_group_turn_end_keeps_a_reader_on_the_tail(cx: &mut TestAppContext) {
+        let (view, vcx, release) = coding_with_pilot("group-end-tail", 60, cx);
+        stream_held(&view, &release, 1, vcx);
+        assert!(view.read_with(vcx, |v, _| v.follows_tail()), "control: the reader is on the tail");
+        release_and_end(&view, &release, vcx);
+        assert!(view.read_with(vcx, |v, _| v.follows_tail()), "a reader on the tail stays on it");
     }
 }
