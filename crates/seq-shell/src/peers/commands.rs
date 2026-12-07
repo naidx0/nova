@@ -964,6 +964,8 @@ pub fn keep_shared_line(
         .ok()?;
     let _ = s.set_kv(&mark, &host_seq.to_string());
     let _ = s.set_kv(&kept_key(thread, from), &id.to_string());
+    // The owner's resume is over once a friend has spoken: it would send the newest prompt, theirs, as the owner's.
+    let _ = s.turn_resume_at(thread, None);
     Some((thread, before, id))
 }
 

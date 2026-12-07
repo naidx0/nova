@@ -109,6 +109,9 @@ pub struct NextSend {
     /// Who queued it ([`sequence_core::turnqueue::QueueItem::who`]): `None` for the person's own message. One the app
     /// queued is sent held ([`Api::send_held`]), never as the person's.
     pub who: Option<String>,
+    /// The run an app-queued message was sent for ([`sequence_core::approval::Origin`], a lead's wake): its turn keeps
+    /// that run's seat and limits.
+    pub origin: Option<sequence_core::approval::Origin>,
 }
 
 fn auto_key(thread_id: i64) -> String {
@@ -529,15 +532,48 @@ impl Api {
         Ok(item)
     }
 
+    /// A queued message's Steer now or Auto pill (T56) on row `id`, which stays the row it is: who queued it and the run
+    /// it was sent for go with it, so a lead's wake is never sent again as the person's own message. Steer puts it first
+    /// and stops the running turn; Auto puts it first and lets the Pilot go on after it; Queue leaves it.
+    pub fn queue_send_queued(&self, thread_id: i64, id: i64, verb: SendVerb) -> C<()> {
+        {
+            let s = self.store.lock().unwrap();
+            let mut ids: Vec<i64> = s.queue_list(thread_id)?.iter().map(|q| q.id).collect();
+            if !ids.contains(&id) {
+                return Err(ApiError::conflict("That message was sent or removed."));
+            }
+            if verb == SendVerb::Queue {
+                return Ok(());
+            }
+            ids.retain(|i| *i != id);
+            ids.insert(0, id);
+            s.queue_reorder(thread_id, &ids)?;
+            if verb == SendVerb::Auto {
+                s.set_kv(&auto_key(thread_id), &(AUTO_TURNS - 1).to_string())
+                    .map_err(|e| ApiError::invalid(e.to_string()))?;
+            }
+        }
+        if verb == SendVerb::Steer {
+            self.runs.stop_thread(thread_id);
+        }
+        Ok(())
+    }
+
     /// Send `text`, a message `who` queued (a part of the app, not the person: [`NextSend::who`]), as a held turn on the
     /// thread's agent and folder, as the app's own fix and wake turns start (`Live::send_turn_as`): its calls run,
     /// questions wait up to the hold and computer use is refused. An open chat calls it for such a queue head. `queued`
     /// or `started`; `None` with no live app.
-    pub fn send_held(&self, thread_id: i64, text: String, who: String) -> Option<&'static str> {
+    pub fn send_held(
+        &self,
+        thread_id: i64,
+        text: String,
+        who: String,
+        origin: Option<sequence_core::approval::Origin>,
+    ) -> Option<&'static str> {
         Some(
             self.live
                 .get()?
-                .send_turn_as(thread_id, text, who, None, None),
+                .send_turn_as(thread_id, text, who, None, origin),
         )
     }
 
@@ -545,12 +581,18 @@ impl Api {
     /// the continue prompt while turns are left and the reply did not end with [`AUTO_DONE`]. `None` while the thread
     /// still runs, and when there is nothing to send.
     pub fn queue_after_turn(&self, thread_id: i64, last_reply: &str) -> C<Option<NextSend>> {
-        if let Some(q) = self.queue_take_next(thread_id)? {
+        let taken = self
+            .store
+            .lock()
+            .unwrap()
+            .queue_take_next_with_origin(thread_id)?;
+        if let Some((q, origin)) = taken {
             return Ok(Some(NextSend {
                 text: q.text,
                 auto: false,
                 turn: 0,
                 who: q.who,
+                origin,
             }));
         }
         let s = self.store.lock().unwrap();
@@ -578,6 +620,7 @@ impl Api {
             auto: true,
             turn: AUTO_TURNS - left,
             who: None,
+            origin: None,
         }))
     }
 
@@ -670,8 +713,11 @@ impl Api {
             };
             // Nobody reads this turn's events as they come; its rows are stored, as every turn's are.
             let quiet: crate::Emit = Arc::new(|_| false);
+            // A message the app queued goes as who queued it, for the run it was sent for: a friend's lead's wake stays
+            // a friend's.
+            let sent_for = next.who.clone().map(|w| (w, next.origin.clone()));
             let ran = self
-                .run_agent(
+                .run_agent_as(
                     thread_id,
                     next.text.clone(),
                     agent.clone(),
@@ -683,6 +729,8 @@ impl Api {
                     None,
                     teammate.clone(),
                     quiet,
+                    false,
+                    sent_for,
                 )
                 .await;
             if let Err(why) = ran {
@@ -720,7 +768,13 @@ impl Api {
         if stored {
             return;
         }
-        if let Ok(item) = s.queue_add(thread_id, &next.text) {
+        // Back as what it was: an app-queued message keeps who queued it and the run it was sent for, never becoming
+        // the owner's own message that the next send runs on the owner's seat.
+        let item = match &next.who {
+            Some(w) => s.queue_add_in(thread_id, &next.text, Some(w), None, next.origin.as_ref()),
+            None => s.queue_add(thread_id, &next.text),
+        };
+        if let Ok(item) = item {
             let mut ids: Vec<i64> = s
                 .queue_list(thread_id)
                 .map(|l| l.iter().map(|q| q.id).filter(|i| *i != item.id).collect())
@@ -827,6 +881,7 @@ impl Api {
                     None,
                     quiet,
                     true,
+                    None,
                 )
                 .await
                 .is_err()

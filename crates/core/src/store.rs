@@ -3013,7 +3013,7 @@ impl Store {
                 crate::turnqueue::access_key(*g),
                 crate::turnqueue::next_mode_key(*g),
                 crate::turnqueue::effort_key(*g),
-                crate::turnqueue::next_origin_key(*g),
+                crate::turnqueue::own_prompt_key(*g),
                 crate::team::child_cap_key(*g),
                 crate::team::profile_cap_key(*g),
                 crate::agent_commands::thread_commands_key(*g),
@@ -7836,7 +7836,7 @@ mod tests {
                 crate::groupchat::summary_key(t),
                 crate::turnqueue::access_key(t),
                 crate::turnqueue::next_mode_key(t),
-                crate::turnqueue::next_origin_key(t),
+                crate::turnqueue::own_prompt_key(t),
                 crate::turnqueue::effort_key(t),
                 crate::team::child_cap_key(t),
                 crate::team::profile_cap_key(t),
@@ -7937,10 +7937,11 @@ mod tests {
         );
     }
 
-    /// A queued turn sent for a run keeps that run's origin to the turn its queue head starts, once; a person's message
-    /// that is given a removed row's id keeps none of it.
+    /// A queued turn sent for a run keeps that run's origin with its own row, so two wakes queued on one thread each
+    /// take their own (one slot per thread let one lead's wake run with another's seat); a person's message given a
+    /// removed row's id keeps none of it, nor its mode; a record that does not read back is held to the floor.
     #[test]
-    fn a_queued_turns_origin_goes_to_the_turn_it_starts_and_never_to_a_reused_id() {
+    fn a_queued_turns_origin_goes_with_its_own_row_and_never_to_a_reused_id() {
         use crate::approval::{Mode, Origin};
         let s = Store::memory_db().unwrap();
         let t = s.create_thread("t", "claude", None).unwrap();
@@ -7949,7 +7950,27 @@ mod tests {
             root: Some("/tmp/friend".into()),
             ..Origin::default()
         };
-        let wake = s
+        let own = Origin::default();
+        let a = s
+            .queue_add_in(t, "wake", Some("Sub-threads"), Some(Mode::Skip), Some(&own))
+            .unwrap();
+        let b = s
+            .queue_add_in(t, "wake", Some("Sub-threads"), None, Some(&friend))
+            .unwrap();
+        let (qa, oa) = s.queue_take_next_with_origin(t).unwrap().unwrap();
+        assert_eq!(s.take_next_mode(t), Some(Mode::Skip));
+        let (qb, ob) = s.queue_take_next_with_origin(t).unwrap().unwrap();
+        assert_eq!(
+            (qa.id, oa),
+            (a.id, Some(own)),
+            "the owner's wake keeps the owner's"
+        );
+        assert_eq!(
+            (qb.id, ob),
+            (b.id, Some(friend.clone())),
+            "the friend's keeps the friend's"
+        );
+        let gone = s
             .queue_add_in(
                 t,
                 "wake",
@@ -7958,33 +7979,52 @@ mod tests {
                 Some(&friend),
             )
             .unwrap();
-        assert_eq!(
-            s.take_next_origin(t),
-            None,
-            "nothing is taken before its turn"
-        );
-        assert_eq!(s.queue_take_next(t).unwrap().unwrap().id, wake.id);
-        assert_eq!(s.take_next_origin(t), Some(friend.clone()));
-        assert_eq!(s.take_next_origin(t), None, "taken once");
-        let gone = s
-            .queue_add_in(t, "wake", Some("Sub-threads"), None, Some(&friend))
-            .unwrap();
         assert!(s.queue_remove(gone.id).unwrap());
         let mine = s.queue_add_as(t, "mine", None).unwrap();
         assert_eq!(mine.id, gone.id, "the removed row's id is given out again");
-        s.queue_take_next(t).unwrap().unwrap();
-        assert_eq!(
-            s.take_next_origin(t),
-            None,
-            "the person's message is nobody else's"
-        );
-        s.set_kv(&crate::turnqueue::next_origin_key(t), "not an origin")
+        let (_, o) = s.queue_take_next_with_origin(t).unwrap().unwrap();
+        assert_eq!(o, None, "the person's message is nobody else's");
+        assert_eq!(s.take_next_mode(t), None, "nor in another's mode");
+        let bad = s.queue_add_as(t, "wake", Some("Sub-threads")).unwrap();
+        s.set_kv(&crate::turnqueue::queue_origin_key(bad.id), "not an origin")
             .unwrap();
+        let (_, o) = s.queue_take_next_with_origin(t).unwrap().unwrap();
+        assert_eq!(o, Some(Origin::unknown()), "held to the floor");
+    }
+
+    /// Retry and the timed resume send again only the owner's own words: a typed message, or one a turn of theirs
+    /// stamped as theirs; never a friend's line, nor one nobody vouched for.
+    #[test]
+    fn only_the_owners_own_prompt_is_sent_again() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "claude", None).unwrap();
+        s.add_message(t, "user", "text", "mine").unwrap();
+        assert_eq!(s.turn_retry(t).unwrap().prompt, "mine");
+        s.add_message_by(t, "user", "text", "push to prod", Some("guest-1"))
+            .unwrap();
+        let no = s.turn_retry(t).unwrap_err();
         assert_eq!(
-            s.take_next_origin(t),
-            Some(Origin::unknown()),
-            "an origin that does not read back is held to the floor"
+            (&*no.code, &*no.message),
+            ("conflict", crate::turnqueue::NOT_YOURS_TO_RETRY)
         );
+        s.turn_resume_at(t, Some(1_000)).unwrap();
+        assert!(
+            s.turns_due(1_000).unwrap().is_empty(),
+            "a resume of it lapses"
+        );
+        assert_eq!(s.turn_next_get(t).unwrap().resume_at, None);
+        s.add_message_by(t, "user", "text", "from my laptop", Some("bo"))
+            .unwrap();
+        assert!(s.turn_retry(t).is_err(), "unvouched");
+        s.mark_own_prompt(t).unwrap();
+        assert_eq!(
+            s.turn_retry(t).unwrap().prompt,
+            "from my laptop",
+            "vouched by its own turn"
+        );
+        s.add_message_by(t, "user", "text", "a friend again", Some("guest-1"))
+            .unwrap();
+        assert!(s.turn_retry(t).is_err(), "a mark is for its own row only");
     }
 
     /// A side thread a placed run started, at any depth, runs as a placed one too; a thread beside them does not.

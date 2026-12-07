@@ -191,9 +191,6 @@ impl Live {
             if let Some(m) = mode {
                 let _ = s.set_next_mode(tid, m);
             }
-            if let Some(o) = &origin {
-                let _ = s.set_next_origin(tid, o);
-            }
         }
         let events = self.events.clone();
         let emit: crate::Emit = std::sync::Arc::new(move |event| {
@@ -219,7 +216,7 @@ impl Live {
             class: seq_usage::RunClass::ChatTurn,
         };
         crate::rt::spawn(async move {
-            if let Err(e) = crate::turn::start_turn_by(&api, turn, &who, emit, None).await {
+            if let Err(e) = crate::turn::start_turn_from(&api, turn, &who, emit, origin).await {
                 eprintln!("{who} could not start the fix turn: {e}");
             }
         });

@@ -119,16 +119,17 @@ impl Store {
             params![thread_id, text, last + 1, now(), who],
         )?;
         let id = self.conn.last_insert_rowid();
-        // A removed row's id is given out again: what it was queued for is not this one's.
+        // A removed row's id is given out again: what it was queued for, and in, is not this one's.
         self.delete_kv(&queue_origin_key(id))?;
+        self.delete_kv(&queue_mode_key(id))?;
         self.changed(Change::Queue { thread_id });
         self.queue_item(id)
     }
 
     /// [`Self::queue_add_as`] for a turn that runs in `mode` whoever sends it (a lead's wake turn,
     /// queued behind the person's turn, keeps the mode the lead delegated in, not the mode the queue is sent with).
-    /// With `origin`, the turn also keeps the run it is sent for ([`crate::approval::Origin`]), as
-    /// [`Self::set_next_origin`] keeps it for a turn that starts at once.
+    /// With `origin`, the turn also keeps the run it is sent for ([`crate::approval::Origin`]): it goes to the turn with
+    /// the row ([`Self::queue_take_next_with_origin`]), never through a slot of the thread's another turn could take.
     pub fn queue_add_in(
         &self,
         thread_id: i64,
@@ -145,27 +146,6 @@ impl Store {
             self.set_kv(&queue_origin_key(item.id), &o)?;
         }
         Ok(item)
-    }
-
-    /// The next turn the app starts on `thread_id` keeps the run `origin` describes ([`Self::take_next_origin`]).
-    pub fn set_next_origin(
-        &self,
-        thread_id: i64,
-        origin: &crate::approval::Origin,
-    ) -> Result<(), ApiError> {
-        if let Ok(o) = serde_json::to_string(origin) {
-            self.set_kv(&next_origin_key(thread_id), &o)?;
-        }
-        Ok(())
-    }
-
-    /// The run the app's next turn on `thread_id` is started for ([`Self::queue_add_in`], [`Self::set_next_origin`]),
-    /// once. One that does not read back is [`crate::approval::Origin::unknown`]: never wider than it was.
-    pub fn take_next_origin(&self, thread_id: i64) -> Option<crate::approval::Origin> {
-        let k = next_origin_key(thread_id);
-        let v = self.kv(&k).ok().flatten()?;
-        let _ = self.delete_kv(&k);
-        Some(serde_json::from_str(&v).unwrap_or_else(|_| crate::approval::Origin::unknown()))
     }
 
     /// The next turn of `thread_id` runs in `mode`, whatever it is started with ([`Self::take_next_mode`]).
@@ -267,6 +247,15 @@ impl Store {
     /// The next message to send, taken off the queue: `None` while the thread runs, waits on a question or is queued for
     /// a slot, while its goal is paused, or when nothing is queued. A shell calls it when a turn ends.
     pub fn queue_take_next(&self, thread_id: i64) -> Result<Option<QueueItem>, ApiError> {
+        Ok(self.queue_take_next_with_origin(thread_id)?.map(|(q, _)| q))
+    }
+
+    /// [`Self::queue_take_next`], with the run the message was queued for ([`Self::queue_add_in`]); one whose record
+    /// does not read back is [`crate::approval::Origin::unknown`], never wider than it was.
+    pub fn queue_take_next_with_origin(
+        &self,
+        thread_id: i64,
+    ) -> Result<Option<(QueueItem, Option<crate::approval::Origin>)>, ApiError> {
         let t = self.thread_or_refuse(thread_id)?;
         if working(&t) || self.goal_paused(thread_id)? {
             return Ok(None);
@@ -289,14 +278,20 @@ impl Store {
             self.delete_kv(&k)?;
         }
         let k = queue_origin_key(head.id);
-        if let Some(o) = self.kv(&k)? {
-            self.set_kv(&next_origin_key(thread_id), &o)?;
+        let origin = self.kv(&k)?.map(|o| {
+            serde_json::from_str(&o).unwrap_or_else(|_| crate::approval::Origin::unknown())
+        });
+        if origin.is_some() {
             self.delete_kv(&k)?;
         }
         self.changed(Change::Queue { thread_id });
-        Ok(Some(head))
+        Ok(Some((head, origin)))
     }
 }
+
+/// Why [`Store::turn_retry`] refuses a newest prompt that is not the owner's own.
+pub const NOT_YOURS_TO_RETRY: &str =
+    "The last message is a friend's: it is theirs to send again, never yours on your seat.";
 
 pub(crate) fn queue_mode_key(id: i64) -> String {
     format!("queue.mode.{id}")
@@ -306,8 +301,8 @@ pub(crate) fn queue_origin_key(id: i64) -> String {
     format!("queue.origin.{id}")
 }
 
-pub(crate) fn next_origin_key(thread_id: i64) -> String {
-    format!("turn.origin_next.{thread_id}")
+pub(crate) fn own_prompt_key(thread_id: i64) -> String {
+    format!("turn.own_prompt.{thread_id}")
 }
 
 pub(crate) fn access_key(thread_id: i64) -> String {
@@ -439,15 +434,22 @@ impl Store {
         if working(&t) {
             return Err(ApiError::conflict("The turn is still running."));
         }
-        let prompt: String = self
+        let (id, prompt, author): (i64, String, Option<String>) = self
             .conn
             .query_row(
-                "SELECT body FROM messages WHERE thread_id=?1 AND role='user' AND kind='text' ORDER BY id DESC LIMIT 1",
+                "SELECT id, body, author FROM messages WHERE thread_id=?1 AND role='user' AND kind='text' ORDER BY id DESC LIMIT 1",
                 [thread_id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?
             .ok_or_else(|| ApiError::conflict("There is no message to send again."))?;
+        // Only the owner's own words are sent again, on the owner's seat: typed here (no author), or a turn of theirs
+        // that stamped one ([`Self::mark_own_prompt`]). A friend's line, or one nobody vouched for, is theirs to send.
+        let typed = author.as_deref().is_none_or(|a| a.is_empty() || a == "me");
+        let marked = self.kv(&own_prompt_key(thread_id))?.as_deref() == Some(&id.to_string());
+        if !typed && !marked {
+            return Err(ApiError::conflict(NOT_YOURS_TO_RETRY));
+        }
         let next = self.turn_next_get(thread_id)?;
         let last = self.last_turn_identity(thread_id);
         let (agent, model) = match (next.agent, next.model) {
@@ -462,6 +464,23 @@ impl Store {
             agent,
             model,
         })
+    }
+
+    /// The thread's newest prompt is the owner's own, sent by a turn of theirs that stamped an author (their linked
+    /// computer's, or one the app sent for their run): [`Self::turn_retry`] may send it again on their seat.
+    pub fn mark_own_prompt(&self, thread_id: i64) -> Result<(), ApiError> {
+        let id: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM messages WHERE thread_id=?1 AND role='user' AND kind='text' ORDER BY id DESC LIMIT 1",
+                [thread_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(id) = id {
+            self.set_kv(&own_prompt_key(thread_id), &id.to_string())?;
+        }
+        Ok(())
     }
 
     /// Every timed resume due at `now_ms` whose thread is not running, as the retry to send; each is taken (its time

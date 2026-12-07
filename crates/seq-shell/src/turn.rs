@@ -664,7 +664,7 @@ pub async fn start_turn(
     emit: Emit,
     on_end: Option<Box<dyn FnOnce(Option<seq_providers::failover::Outcome>) + Send>>,
 ) -> R<()> {
-    start_turn_inner(app, t, emit, on_end, None, None).await
+    start_turn_inner(app, t, emit, on_end, None, None, None).await
 }
 
 /// `start_turn` that stamps `who` on the stored prompt message (J1: a session prompt keeps who asked).
@@ -675,7 +675,19 @@ pub async fn start_turn_by(
     emit: Emit,
     on_end: Option<Box<dyn FnOnce(Option<seq_providers::failover::Outcome>) + Send>>,
 ) -> R<()> {
-    start_turn_inner(app, t, emit, on_end, None, Some(who)).await
+    start_turn_inner(app, t, emit, on_end, None, Some(who), None).await
+}
+
+/// [`start_turn_by`] for a turn the app sends on a run's behalf (a lead's wake): it keeps `origin`, that run's seat and
+/// limits ([`sequence_core::approval::Origin`]), carried with the turn itself.
+pub async fn start_turn_from(
+    app: &Api,
+    t: Turn,
+    who: &str,
+    emit: Emit,
+    origin: Option<sequence_core::approval::Origin>,
+) -> R<()> {
+    start_turn_inner(app, t, emit, None, None, Some(who), origin).await
 }
 
 pub async fn finalize_open_failure(
@@ -735,7 +747,7 @@ pub async fn start_turn_with_run_id(
     on_end: Option<Box<dyn FnOnce(Option<seq_providers::failover::Outcome>) + Send>>,
     run_id: String,
 ) -> R<()> {
-    start_turn_inner(app, t, emit, on_end, Some(run_id), None).await
+    start_turn_inner(app, t, emit, on_end, Some(run_id), None, None).await
 }
 
 /// Why a friend's lead's wake turn whose folder is not known does not run.
@@ -753,6 +765,7 @@ pub async fn start_turn_inner(
     on_end: Option<Box<dyn FnOnce(Option<seq_providers::failover::Outcome>) + Send>>,
     supplied_run_id: Option<String>,
     who: Option<&str>,
+    origin: Option<sequence_core::approval::Origin>,
 ) -> R<()> {
     let Turn {
         thread_id,
@@ -769,17 +782,12 @@ pub async fn start_turn_inner(
         teammate,
         class,
     } = t;
-    // A turn the app starts on a run's behalf (a lead's wake, started at once, sent held or from a closed chat's queue)
-    // keeps that run ([`sequence_core::approval::Origin`]): a friend's is a friend's run in the friend's folder, never the
-    // owner's held seat. A wake that lost its origin is held to the floor. The person's own typed turn never takes it.
-    let origin = (who.is_some() || unattended)
-        .then(|| {
-            let s = app.store.lock().unwrap_or_else(|e| e.into_inner());
-            s.take_next_origin(thread_id).or_else(|| {
-                (who == Some(live::LEAD_WAKE_WHO)).then(sequence_core::approval::Origin::unknown)
-            })
-        })
-        .flatten();
+    // A turn the app sends on a run's behalf (a lead's wake) keeps that run ([`sequence_core::approval::Origin`]), carried
+    // with the turn: a friend's is a friend's run in the friend's folder, never the owner's held seat. A wake with no
+    // record of its run is held to the floor.
+    let origin = origin.or_else(|| {
+        (who == Some(live::LEAD_WAKE_WHO)).then(sequence_core::approval::Origin::unknown)
+    });
     let (peer, device, unattended, project) = match &origin {
         Some(o) if o.friend => {
             let Some(root) = &o.root else {
@@ -1216,6 +1224,11 @@ pub async fn start_turn_inner(
                     .map_err(e)?,
                 None => record_turn_by(&s, thread_id, &agent, &prompt, &run_id, who).map_err(e)?,
             },
+        }
+        // The owner's own turn vouches for its prompt, so Retry and the timed resume may send it again on their seat;
+        // a friend's never does.
+        if !(peer && !device) {
+            s.mark_own_prompt(thread_id).map_err(|x| x.message)?;
         }
         // The seat's session holds the thread up to this message once it has it: when its CLI opened, or when a handed
         // prompt lands.
