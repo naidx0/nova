@@ -560,14 +560,10 @@ fn spawn_pump_with(
                 .flatten()
                 .min();
                 let timeout = match (next_at, bridge_failed || outbox_watch_failed) {
-                    (Some(at), true) => Some(
-                        Duration::from_millis(at.saturating_sub(clock.now_ms()).max(1) as u64)
-                            .min(FALLBACK),
-                    ),
-                    (Some(at), false) => Some(
-                        Duration::from_millis(at.saturating_sub(clock.now_ms()).max(1) as u64)
-                            .min(DEADLINE_RECONCILE),
-                    ),
+                    (Some(at), true) => Some(deadline_wait(at, clock.now_ms()).min(FALLBACK)),
+                    (Some(at), false) => {
+                        Some(deadline_wait(at, clock.now_ms()).min(DEADLINE_RECONCILE))
+                    }
                     (None, true) => Some(FALLBACK),
                     (None, false) => None,
                 };
@@ -580,6 +576,11 @@ fn spawn_pump_with(
             }
         })
         .ok()
+}
+
+/// How long the pump sleeps for a deadline at `at` (Unix ms) when it is `now`.
+fn deadline_wait(at: i64, now: i64) -> Duration {
+    Duration::from_millis(at.saturating_sub(now).max(1) as u64)
 }
 
 /// What a linked computer's events mean here (17d): a run asked of it shows in its side thread and ends it; a new link
@@ -3137,6 +3138,16 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
+    }
+
+    /// A deadline the pass just made did not clear stays in the past: waiting the 1 ms it used to spun the pump
+    /// (review round 2 MUST-B). A past-due deadline waits at least the floor; a future one waits exactly its time.
+    #[test]
+    fn a_past_due_deadline_waits_the_floor_not_one_millisecond() {
+        let now = 1_700_000_000_000;
+        assert!(deadline_wait(now - 60_000, now) >= Duration::from_millis(250));
+        assert!(deadline_wait(now, now) >= Duration::from_millis(250));
+        assert_eq!(deadline_wait(now + 40, now), Duration::from_millis(40));
     }
 
     fn wait_passes(passes: &std::sync::atomic::AtomicU64, want: u64) {

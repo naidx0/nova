@@ -4824,4 +4824,32 @@ mod tests {
         end_ask(&mut m, |_, _| false, T0 + seq_peer::codes::DEVICE_TTL_MS).unwrap();
         assert_eq!(m.rejoin(), Some(crate::peers::devices::Rejoin::Out));
     }
+
+    /// A yes held from the computer asked keeps the ask waiting past its code's life. The pump's deadline must not
+    /// name that passed life then: a deadline in the past made the pump wait 1 ms and spin for up to the hold's ten
+    /// minutes (review round 2 MUST-B). The held yes's own end is the next deadline.
+    #[test]
+    fn a_rejoin_ask_kept_by_a_held_yes_names_no_past_deadline() {
+        let net = MemNetwork::new();
+        let host = machine(&net, "Host").key();
+        let mut m = machine(&net, "Rae");
+        m.set_rejoin(crate::peers::devices::Rejoin::Asked).unwrap();
+        m.save(ASKED, &(host.to_hex(), "code-1".to_string(), T0))
+            .unwrap();
+        let held_at = T0 + 9 * 60_000;
+        m.hold_link(host, "Host", true, held_at).unwrap();
+        let now = T0 + 11 * 60_000;
+        end_ask(&mut m, |_, _| false, now).unwrap();
+        assert_eq!(
+            m.rejoin(),
+            Some(crate::peers::devices::Rejoin::Asked),
+            "the held yes keeps the ask"
+        );
+        let next = m.device_next_deadline(now);
+        assert!(
+            next.is_some_and(|at| at > now),
+            "the next deadline is after now, got {next:?} at {now}"
+        );
+        assert_eq!(next, Some(held_at + seq_peer::codes::DEVICE_TTL_MS));
+    }
 }
