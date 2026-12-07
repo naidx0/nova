@@ -81,7 +81,7 @@ fn acp_where_block(
         store
             .lock()
             .ok()
-            .and_then(|store| seq_mcp::thread::scope_block(&store, &scope))
+            .and_then(|store| seq_mcp::thread::scope_block(&store, &scope, true))
     })
 }
 

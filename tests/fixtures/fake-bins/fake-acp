@@ -213,7 +213,7 @@ while True:
             tools = c.tools()
             chunk(sid, " tools=" + json.dumps(tools))
             args = {"agent": "claude", "prompt": "Draw a tree in the project", "title": "tree drawing", "model": os.environ.get("FAKE_ACP_DELEGATE_MODEL", "Sonnet 5.5"), "effort": "high"}
-            update(sid, {"sessionUpdate": "tool_call", "toolCallId": "td", "title": "mcp__seq__delegate", "kind": "other", "status": "pending", "rawInput": args})
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": "td", "title": "mcp__seq__delegate", "name": "mcp__seq__delegate", "kind": "other", "status": "pending", "rawInput": args})
             out({"id": 930, "method": "session/request_permission", "params": {"sessionId": sid,
                  "toolCall": {"toolCallId": "td", "title": "mcp__seq__delegate", "kind": "other", "rawInput": args},
                  "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}, {"optionId": "reject", "name": "Deny", "kind": "reject_once"}]}})
@@ -290,6 +290,35 @@ while True:
                 if _kind == "edit": open(_f, "w", encoding="utf-8").write("made\n")
                 elif os.path.isfile(_f): os.remove(_f)
             chunk(sid, f" {_kind}=" + sel)
+        # "perm-seq": the same `inbox` read asked three ways — bound to the seq server by the name the call
+        # reported and asked with a read kind (`seqread`), with only its title and no kind (`seqtitle`), and
+        # bound but asked with a write kind (`seqdel`). A read only run allows the first alone; an allowed one
+        # really calls `inbox` and its text is said as " inbox=<the reply>".
+        if "perm-seq" in text:
+            import fake_mcp
+            c = fake_mcp.Client([mcp[0]["command"]] + mcp[0].get("args", []), fake_mcp.configured_env(mcp[0].get("env")))
+            for _tag, _id, _tc in (
+                ("seqread", 960, {"toolCallId": "tc_sr", "title": "mcp__seq__inbox", "name": "mcp__seq__inbox", "kind": "read"}),
+                ("seqtitle", 961, {"toolCallId": "tc_st", "title": "mcp__seq__inbox", "kind": "other"}),
+                ("seqdel", 962, {"toolCallId": "tc_sd", "title": "mcp__seq__inbox", "name": "mcp__seq__inbox", "kind": "delete"}),
+            ):
+                update(sid, {"sessionUpdate": "tool_call", **_tc, "status": "pending"})
+                _req = dict(_tc); _req.pop("name", None)
+                out({"id": _id, "method": "session/request_permission", "params": {"sessionId": sid,
+                     "toolCall": _req,
+                     "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}, {"optionId": "reject", "name": "Deny", "kind": "reject_once"}]}})
+                while True:
+                    r = read()
+                    if r is None: break
+                    if r.get("id") == _id and "method" not in r: break
+                    pending.append(r)
+                sel = (r or {}).get("result", {}).get("outcome", {})
+                sel = sel.get("optionId", sel.get("outcome", ""))
+                chunk(sid, f" {_tag}={sel}")
+                if sel == "allow":
+                    ok, v = c.tool("inbox", {})
+                    chunk(sid, " inbox=" + (v if isinstance(v, str) else json.dumps(v, sort_keys=True)))
+            c.close()
         if "conform" in text:
             # The cross-provider conformance turn: the seq server's tool list, then two `seq` calls in one turn, both
             # announced as tool calls and both asked about (request_permission, as an ACP agent asks) before either
@@ -300,7 +329,7 @@ while True:
             c = fake_mcp.Client([mcp[0]["command"]] + mcp[0].get("args", []), fake_mcp.configured_env(mcp[0].get("env")))
             chunk(sid, " tools=" + json.dumps(c.tools()))
             for cid, tool, args, kind in calls:
-                update(sid, {"sessionUpdate": "tool_call", "toolCallId": cid, "title": f"mcp__seq__{tool}", "kind": kind, "status": "pending", "rawInput": args})
+                update(sid, {"sessionUpdate": "tool_call", "toolCallId": cid, "title": f"mcp__seq__{tool}", "name": f"mcp__seq__{tool}", "kind": kind, "status": "pending", "rawInput": args})
             for k, (cid, tool, args, kind) in enumerate(calls):
                 out({"id": 900 + k, "method": "session/request_permission", "params": {"sessionId": sid,
                      "toolCall": {"toolCallId": cid, "title": f"mcp__seq__{tool}", "kind": kind},
@@ -333,7 +362,7 @@ while True:
             chunk(sid, f" tools {srv}=" + (json.dumps(listed) if c else listed))
             if not c: continue
             title = f"mcp__{srv}__{tool}"
-            update(sid, {"sessionUpdate": "tool_call", "toolCallId": "mx", "title": title, "kind": "other", "status": "pending", "rawInput": args})
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": "mx", "title": title, "name": title, "kind": "other", "status": "pending", "rawInput": args})
             out({"id": 940, "method": "session/request_permission", "params": {"sessionId": sid,
                  "toolCall": {"toolCallId": "mx", "title": title, "kind": "other", "rawInput": args},
                  "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}, {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]}})

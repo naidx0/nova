@@ -51,7 +51,8 @@ fn run(route_name: &'static str, route: fn() -> Route, cx: &mut TestAppContext) 
     let mut idle: Vec<f64> = (0..20).map(|_| frame(cx)).collect();
     report("idle", route_name, &mut idle, 0);
 
-    // Theme switch: Light -> Dark through the 260 ms crossfade, frames on the 16 ms clock.
+    // Theme switch: Light -> Dark through the 260 ms crossfade, a display frame every 16 ms (it steps on the display's
+    // frames, not a timer).
     let r0 = nova_scenes::page_renders();
     cx.update(|window, cx| {
         use nova_scenes::pages::foundations::settings::{choose_theme, ThemeChoice};
@@ -65,6 +66,7 @@ fn run(route_name: &'static str, route: fn() -> Route, cx: &mut TestAppContext) 
         at(t0, ms);
         cx.executor().advance_clock(Duration::from_millis(16));
         cx.run_until_parked();
+        cx.update(|window, cx| window.simulate_next_frame(cx));
         fade.push(frame(cx));
         if std::env::var("PERF_TRACE").is_ok() { let bg = cx.update(|_, cx| { use nova_kit::ActiveTheme; format!("{:?}", cx.theme().bg) }); println!("  t={ms} bg={bg} renders={}", nova_scenes::page_renders()); }
     }

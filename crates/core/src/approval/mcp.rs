@@ -109,8 +109,7 @@ pub async fn ask_over_socket_why(
         path: &std::path::Path,
         line: String,
     ) -> std::io::Result<(Decision, Option<String>)> {
-        let (r, mut w) = crate::ipc::connect(path).await?;
-        w.write_all(line.as_bytes()).await?;
+        let (r, _w) = crate::ipc::connect_and_write(path, line.as_bytes()).await?;
         let mut l = tokio::io::BufReader::new(r).lines();
         let resp = l.next_line().await?.unwrap_or_default();
         let v: Value = crate::json_from_str(&resp).unwrap_or_default();

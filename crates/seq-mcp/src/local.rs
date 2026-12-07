@@ -1179,13 +1179,20 @@ impl Harness for Arc<LocalHarness> {
             .unwrap()
             .insert(task_id.clone(), run_id.clone());
         run_cleanup.armed = false;
+        // The session-start card stays byte-stable for the provider's prompt cache, so it no longer
+        // names sibling sessions; the helper hears them once, in its task prompt.
+        let siblings = sequence_core::whereami::siblings(&self.store.lock().unwrap(), thread);
+        let prompt = match siblings.is_empty() {
+            true => prompt.into(),
+            false => format!("Other sessions here: {}.\n\n{prompt}", siblings.join(", ")),
+        };
         self.run_turn(
             Turn {
                 thread,
                 lead,
                 task_id: task_id.clone(),
                 spawn,
-                prompt: prompt.into(),
+                prompt,
                 title,
                 label: run.label,
                 permit,

@@ -678,6 +678,11 @@ const TAIL: i64 = i64::MIN;
 /// How far back from the newest row a screenshot looks for its call's step: the turn's work is among the last rows.
 const SHOT_REACH: usize = 64;
 
+/// A live reply's later row, split off its first ([`TAIL_SPLIT`]).
+pub fn split_tail(item: &Item) -> bool {
+    matches!(item, Item::Message { id: Some(TAIL), .. })
+}
+
 /// A live reply's later rows go back into its first: one message, its whole text, for copy, quote and reactions.
 pub fn merge_tails(items: &mut Vec<Item>) -> bool {
     let mut merged = false;

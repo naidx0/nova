@@ -42,20 +42,42 @@ pub fn warm_cap_for(ram_bytes: u64, cap: usize) -> usize {
 
 /// This machine's RAM in bytes (8 GiB when it cannot be read).
 pub fn ram_bytes() -> u64 {
-    #[cfg(unix)]
-    {
-        // SAFETY: sysconf only reads system configuration.
-        let (pages, size) = unsafe {
-            (
-                libc::sysconf(libc::_SC_PHYS_PAGES),
-                libc::sysconf(libc::_SC_PAGESIZE),
-            )
-        };
-        if pages > 0 && size > 0 {
-            return pages as u64 * size as u64;
-        }
-    }
-    8 * GIB
+    ram_or_default(read_ram())
+}
+
+/// The RAM to size by: what the OS reported, or 8 GiB when the read failed.
+fn ram_or_default(read: Option<u64>) -> u64 {
+    read.filter(|&b| b > 0).unwrap_or(8 * GIB)
+}
+
+#[cfg(unix)]
+fn read_ram() -> Option<u64> {
+    // SAFETY: sysconf only reads system configuration.
+    let (pages, size) = unsafe {
+        (
+            libc::sysconf(libc::_SC_PHYS_PAGES),
+            libc::sysconf(libc::_SC_PAGESIZE),
+        )
+    };
+    (pages > 0 && size > 0).then(|| pages as u64 * size as u64)
+}
+
+#[cfg(windows)]
+fn read_ram() -> Option<u64> {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut status = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `status` is a live MEMORYSTATUSEX whose dwLength is its own size, as the call requires.
+    unsafe { GlobalMemoryStatusEx(&mut status) }
+        .ok()
+        .map(|()| status.ullTotalPhys)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn read_ram() -> Option<u64> {
+    None
 }
 
 /// The app's limiter, sized from this machine's cores and RAM.
@@ -340,6 +362,20 @@ mod tests {
         assert_eq!(warm_cap_for(64 * GIB, 16), 16);
         assert_eq!(warm_cap_for(128 * GIB, 10), 10, "never more than the cap");
         assert!(ram_bytes() >= GIB);
+    }
+
+    #[test]
+    fn the_ram_read_from_the_os_sizes_the_cap_and_8_gib_stands_in_only_when_it_failed() {
+        // A 16-core, 64 GiB Windows PC sized as 8 GiB ran 4 CLIs and kept 4 warm, not 16 and 16.
+        assert_eq!(ram_or_default(Some(64 * GIB)), 64 * GIB);
+        assert_eq!(cap_for(16, ram_or_default(Some(64 * GIB))), 16);
+        assert_eq!(warm_cap_for(ram_or_default(Some(64 * GIB)), 16), 16);
+        assert_eq!(ram_or_default(None), 8 * GIB);
+        assert_eq!(
+            ram_or_default(Some(0)),
+            8 * GIB,
+            "a zero read is a failed one"
+        );
     }
 
     #[tokio::test]

@@ -76,11 +76,14 @@ pub fn start(st: &Entity<PaneState>, cwd: Option<std::path::PathBuf>, window: &m
             while let Some(c) = changed.take() {
                 c.await;
                 changed = cx
-                    .update(|window, cx| {
-                        let live = weak.upgrade()?.read(cx).live.clone()?;
+                    .update(|_, cx| {
+                        let st = weak.upgrade()?;
+                        let live = st.read(cx).live.clone()?;
                         let l = live.borrow();
+                        // The pane's state is keyed to the view that draws it: notifying it redraws that view, not
+                        // the window (a refresh at 60 Hz rebuilt the open chat and every other cached view).
                         if l.session.take_dirty() {
-                            window.refresh();
+                            st.update(cx, |_, cx| cx.notify());
                         }
                         Some(l.session.changed())
                     })
