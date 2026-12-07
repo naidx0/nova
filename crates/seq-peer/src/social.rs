@@ -1832,6 +1832,33 @@ impl Social {
         }
     }
 
+    /// A team's chain from a host this computer does not know yet, after the team moved to it:
+    /// accepted only when it verifies whole, `from` is its current owner, and a key this computer
+    /// already holds for that team (a known teammate of it, or the expected host of a team code)
+    /// signed an earlier entry in it.
+    fn team_hand_over_from(&self, from: &KeyId, bytes: &[u8]) -> Option<Vec<Signed>> {
+        if (self.teams.is_empty() && self.expected.is_empty()) || bytes.len() > MAX_SOCIAL_FRAME {
+            return None;
+        }
+        let Ok(SocialFrame::Team { entries }) = crate::json_from_slice::<SocialFrame>(bytes) else {
+            return None;
+        };
+        let log = crate::team::TeamLog::from_entries(&entries).ok()?;
+        let t = log.team();
+        if t.owner().map(|o| o.key) != Some(*from) {
+            return None;
+        }
+        let known = self
+            .teams
+            .get(&t.id)
+            .is_some_and(|mates| mates.iter().any(|m| entries.iter().any(|e| e.key == m.key)))
+            || self
+                .expected
+                .get(&t.id)
+                .is_some_and(|h| entries.iter().any(|e| e.key == *h));
+        known.then_some(entries)
+    }
+
     /// One frame from `from` (the key the transport proved).
     pub fn handle(&mut self, from: KeyId, bytes: &[u8], now: i64) {
         let drop = |why| SocialEvent::Dropped { from, why };
@@ -1848,6 +1875,10 @@ impl Social {
                     self.early.pop_front();
                 }
                 self.early.push_back((from, bytes.to_vec()));
+                return;
+            }
+            if let Some(entries) = self.team_hand_over_from(&from, bytes) {
+                self.events.push(SocialEvent::Team { from, entries });
                 return;
             }
             self.events.push(drop("not a friend or teammate"));
@@ -2737,6 +2768,98 @@ mod tests {
         s.forget_expected("acme");
         s.handle(alex.key(), &chain, 5);
         assert!(matches!(s.take_events()[..], [SocialEvent::Dropped { .. }]));
+    }
+
+    /// After a team moves to another of its owner's computers, a teammate (or a pending enrollee) takes the moved chain
+    /// straight from the new host even before knowing that key: the chain's earlier entries are signed by the host this
+    /// machine already trusted. A stranger's chain or any non-chain frame from the new host is still dropped.
+    #[test]
+    fn a_moved_team_chain_from_the_new_host_is_taken_by_a_teammate_or_enrollee() {
+        let laptop = Identity::from_seed(&[1; 32]);
+        let studio = Identity::from_seed(&[5; 32]);
+        let bo = Identity::from_seed(&[2; 32]);
+        let carol = Identity::from_seed(&[3; 32]);
+        let eve = Identity::from_seed(&[9; 32]);
+        let ack = |id: &Identity| crate::Consent::acknowledge(id, 1);
+        let mut log =
+            crate::team::TeamLog::create(&laptop, &ack(&laptop), "acme", "Acme", "alex", "Alex", 1)
+                .unwrap();
+        let inv = crate::team::TeamLog::request(
+            &laptop,
+            "acme",
+            crate::team::TeamOp::Invite {
+                code_hash: crate::roster::invite_hash("c1"),
+                expires_at: 100,
+                role: crate::team::TeamRole::Member,
+            },
+            2,
+        );
+        log.append(&laptop, &inv, 2).unwrap();
+        let enroll = crate::team::TeamLog::request(
+            &bo,
+            "acme",
+            crate::team::TeamOp::Enroll {
+                id: "bo".into(),
+                name: "Bo".into(),
+                code: "c1".into(),
+            },
+            3,
+        );
+        log.append(&laptop, &enroll, 3).unwrap();
+        let before = log.team().clone();
+        let mv = crate::team::TeamLog::request(
+            &laptop,
+            "acme",
+            crate::team::TeamOp::MoveHost { key: studio.key() },
+            4,
+        );
+        log.append(&laptop, &mv, 4).unwrap();
+        let moved_chain = crate::json_to_vec(&SocialFrame::Team {
+            entries: log.entries().to_vec(),
+        })
+        .unwrap();
+
+        // Bo holds the pre-move team (knows laptop, not studio) and takes the moved chain straight from studio.
+        let mut s_bo = Social::new(bo, Profile::new("Bo", 1), None).unwrap();
+        s_bo.set_team(&before);
+        s_bo.handle(studio.key(), &moved_chain, 5);
+        assert!(
+            matches!(&s_bo.take_events()[..], [SocialEvent::Team { from, .. }] if *from == studio.key()),
+            "teammate takes moved chain from the new host"
+        );
+        // Non-team frames from studio are still dropped until Bo applies the chain.
+        let profile = crate::json_to_vec(&SocialFrame::Profile {
+            profile: Profile::new("Studio", 5).sign(&studio),
+        })
+        .unwrap();
+        s_bo.handle(studio.key(), &profile, 5);
+        assert!(matches!(
+            s_bo.take_events()[..],
+            [SocialEvent::Dropped { .. }]
+        ));
+
+        // Eve's own valid chain for the same team id was never signed by laptop: dropped.
+        let forged =
+            crate::team::TeamLog::create(&eve, &ack(&eve), "acme", "Acme", "eve", "Eve", 1)
+                .unwrap();
+        let forged_chain = crate::json_to_vec(&SocialFrame::Team {
+            entries: forged.entries().to_vec(),
+        })
+        .unwrap();
+        s_bo.handle(eve.key(), &forged_chain, 5);
+        assert!(matches!(
+            s_bo.take_events()[..],
+            [SocialEvent::Dropped { .. }]
+        ));
+
+        // Carol expected the team from laptop: she also takes the moved chain straight from studio.
+        let mut s_carol = Social::new(carol, Profile::new("Carol", 1), None).unwrap();
+        s_carol.expect_team("acme", laptop.key());
+        s_carol.handle(studio.key(), &moved_chain, 5);
+        assert!(
+            matches!(&s_carol.take_events()[..], [SocialEvent::Team { from, .. }] if *from == studio.key()),
+            "enrollee takes moved chain from the new host"
+        );
     }
 
     /// A code's maker connects on its yes a moment before this machine hears the yes: what it sends meanwhile is kept

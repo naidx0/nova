@@ -4561,11 +4561,11 @@ chat's owner at the new host or at another of the person's computers, and is the
 old computer, the team host until then, appends the team op as it tells the move, and stores both in one write (the
 team chains are stored with the chats, always together), so the person's place in the team and the team host move to
 the new host (a team chat's owner key is the one the team names) exactly when the move is told: a write that fails
-keeps neither, and a crash between them cannot happen. A move taken back was never told, so it never moved the team,
+keeps neither (and sends no team chain while unpersisted), and a crash between them cannot happen. A move taken back was never told, so it never moved the team,
 and a move whose team op the team no longer takes by its release (another of the team's chats took the team elsewhere
 meanwhile) is taken back: the team names the computer its chat runs on. A team chat whose team names its owner on another of the person's computers already goes there, whatever the
 host is now, but not while the chat's own team does not name its owner where it runs: a chat just moved holds the team
-it came with, which names the computer it left, until that computer hands the team's move over. Teammates take a chain only from a key they know, so the old computer hands the move over: while the
+it came with, which names the computer it left, until that computer hands the team's move over. Teammates take a chain from a key they know, or directly from the new host when it connects (its chain verifies whole, names it as owner, and carries earlier entries signed by a host they already hold for that team). The old computer also hands the move over: while the
 team's owner is another of the person's computers and the old one is out of the team without having been removed
 (`Social::hands_over`), it keeps the team's people as teammates and sends them the chain it holds, the new host among
 them, and they take it from the team host they hold (the old computer) and from then on from the new one. Someone the
@@ -4576,7 +4576,7 @@ host has that chain, the chat runs there with the team as the save had it. From 
 new host. The hand-over lasts 30 days from the move (`teams::HAND_OVER_MS`, `Team::host_moved_at` by the chain's clock):
 meanwhile the new host also sends the chain to the person's other computers, and the old one takes it and follows the
 team (someone the new host removes is no teammate of the old computer's either); then the old computer lets the team
-go, unless a chat of that team still runs there. Not covered: a computer that kept a copy of a move taken back is never given the chat
+go, unless a chat of that team still runs there or holds an unfinished move (and even if the new host was later removed). Not covered: a computer that kept a copy of a move taken back is never given the chat
 again while it holds it (the move to it is refused each pass); a move an earlier build retired, which it told at once,
 whose new host is removed before it took the chat still leaves the chat on neither; a team chat whose team another
 person runs stays where it is (only that person's machine appends to the team, and it does not hear from this one), and

@@ -303,6 +303,7 @@ impl Machine {
         if !self.social.device_keys().contains(&to) {
             return Err("that computer is no longer one of yours".into());
         }
+        let mut moved_team: Option<String> = None;
         if self.hosted(chat).is_some_and(HostSession::move_held) {
             let team = match self.team_place(chat, to, now) {
                 Ok(team) => team,
@@ -313,17 +314,23 @@ impl Machine {
             };
             self.with_host(chat, |s, _| s.release_move())?;
             if let Some((tid, log)) = team {
-                let t = log.team().clone();
                 self.teams.insert(tid.clone(), log);
                 self.teams_dirty = true;
+                moved_team = Some(tid);
+            }
+        } else if self.teams_dirty {
+            moved_team = self.hosted(chat).and_then(|s| s.roster().team.clone());
+        }
+        // Nothing to store when the release is stored already.
+        self.persist()?;
+        if let Some(tid) = moved_team {
+            if let Some(t) = self.teams.get(&tid).map(|l| l.team().clone()) {
                 self.social.set_team(&t);
                 self.team_changed(&tid);
                 self.sync_links();
                 self.emit("peers://team", json!({ "team_id": tid }));
             }
         }
-        // Nothing to store when the release is stored already.
-        self.persist()?;
         let head = self.hosted(chat).map(HostSession::head).unwrap_or(0);
         let mut done = self.moves_done();
         done.insert((chat.to_string(), head));

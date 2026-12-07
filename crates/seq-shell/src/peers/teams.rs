@@ -322,19 +322,21 @@ impl Machine {
     }
 
     /// The hand-overs this computer is done with: a team the owner's place moved from here goes [`HAND_OVER_MS`] after
-    /// the move, unless a chat of it still runs here.
+    /// the move, unless a chat of it still runs here or holds an unfinished move.
     fn end_hand_overs(&mut self, now: i64) {
+        let me = self.key();
         let runs = |m: &Machine, tid: &str| {
             m.hosted_ids().iter().any(|c| {
                 m.hosted(c).is_some_and(|s| {
-                    s.roster().team.as_deref() == Some(tid) && *s.state() == HostState::Active
+                    s.roster().team.as_deref() == Some(tid)
+                        && (*s.state() == HostState::Active || s.move_held())
                 })
             })
         };
         let over: Vec<String> = (self.teams.values())
             .map(TeamLog::team)
             .filter(|t| t.host_moved_at.is_some() && !handing_over(t, now))
-            .filter(|t| self.social.hands_over(t) && !runs(self, &t.id))
+            .filter(|t| t.person_by_key(&me).is_none() && !runs(self, &t.id))
             .map(|t| t.id.clone())
             .collect();
         if over.is_empty() {
@@ -353,6 +355,9 @@ impl Machine {
 
     /// Send the chains this machine runs and its team chat lists to the teammates online (now and then again).
     pub(crate) fn team_tick(&mut self, now: i64) {
+        if self.teams_dirty {
+            return;
+        }
         let me = self.key();
         self.end_hand_overs(now);
         let mut sends: Vec<(KeyId, String, Vec<seq_peer::team::Signed>)> = vec![];

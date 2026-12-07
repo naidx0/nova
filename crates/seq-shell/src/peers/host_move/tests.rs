@@ -1296,3 +1296,116 @@ fn the_computer_a_team_moved_from_follows_it_then_lets_it_go() {
         .unwrap();
     assert!(!held, "the hand-over is over");
 }
+
+/// Bo misses the laptop's whole hand-over window (the laptop already dropped the team chain). When Bo comes back and
+/// follows the moved chat to home, home sends him the moved chain directly and he updates to home.
+#[test]
+fn a_teammate_who_missed_the_hand_over_takes_the_team_from_the_new_host() {
+    let mut r = Rig::new();
+    r.team();
+    let (laptop, home, bo) = (key(&r.laptop), key(&r.home), r.bo.key());
+    r.net.cut(laptop, bo);
+    r.host_on(&r.home.clone());
+    r.move_to_home();
+    r.until("home runs the team", |r| place(&r.home) == Some(home));
+    r.now = crate::peers::commands::now_ms() + crate::peers::teams::HAND_OVER_MS;
+    r.run(2);
+    assert!(
+        !(r.laptop)
+            .with_quiet(|m| Ok(m.teams.contains_key("acme")))
+            .unwrap(),
+        "laptop dropped the team chain"
+    );
+    assert_eq!(
+        r.bo.teams
+            .get("acme")
+            .and_then(|l| l.team().owner().map(|o| o.key)),
+        Some(laptop),
+        "Bo never heard the hand-over from laptop"
+    );
+    r.net.mend(laptop, bo);
+    r.until("Bo follows the team chat to home", |r| {
+        r.bo.joined_session(TEAM_CHAT)
+            .is_some_and(|s| s.host() == home)
+    });
+    r.now += 65_000;
+    r.until("Bo takes the moved team straight from home", |r| {
+        r.bo.teams
+            .get("acme")
+            .and_then(|l| l.team().owner().map(|o| o.key))
+            == Some(home)
+    });
+}
+
+/// A team chat retired on the laptop with its move still held keeps the team chain past the hand-over window until
+/// that chat's move finishes.
+#[test]
+fn a_held_team_chat_move_keeps_the_team_past_the_hand_over_window() {
+    let mut r = Rig::new();
+    r.team();
+    const OPS: &str = "t0";
+    let now = r.now;
+    (r.laptop)
+        .with(|m| m.host_chat(OPS, "Ops", None, &[], Mode::Ask, Some("acme"), now))
+        .unwrap();
+    let home = key(&r.home);
+    r.host_on(&r.home.clone());
+    let home_peers = r.home.clone();
+    // Move OPS completely (moves the team to home), but stall TEAM_CHAT with its move held.
+    move_hosts(&r.laptop, &mut |_, method, args| {
+        if args["chat"] == TEAM_CHAT && method == TAKE {
+            return Err(Refusal::new("offline", "That computer did not answer."));
+        }
+        answer(&home_peers, method, &args).unwrap()
+    });
+    assert_eq!(place(&r.laptop), Some(home));
+    assert_eq!(
+        state_of(&r.laptop, TEAM_CHAT),
+        Some(HostState::Retired { host: home })
+    );
+    // Past the hand-over window, the laptop still keeps the team while TEAM_CHAT's move is held.
+    r.now = crate::peers::commands::now_ms() + crate::peers::teams::HAND_OVER_MS;
+    r.run(2);
+    assert!(
+        (r.laptop)
+            .with_quiet(|m| Ok(m.teams.contains_key("acme")))
+            .unwrap(),
+        "held move keeps the team chain"
+    );
+    // Once TEAM_CHAT finishes moving, the laptop lets the team go.
+    r.move_to_home();
+    assert_eq!(state_of(&r.home, TEAM_CHAT), Some(HostState::Active));
+    r.run(2);
+    assert!(
+        !(r.laptop)
+            .with_quiet(|m| Ok(m.teams.contains_key("acme")))
+            .unwrap(),
+        "team chain is dropped once no team chat is active or held"
+    );
+}
+
+/// When storing the release and team op fails, the unpersisted team chain is not sent until a write succeeds.
+#[test]
+fn an_unpersisted_team_move_is_not_sent_before_it_is_stored() {
+    let mut r = Rig::new();
+    r.team();
+    let (laptop, home) = (key(&r.laptop), key(&r.home));
+    r.host_on(&r.home.clone());
+    let full = "CREATE TRIGGER teams_i BEFORE INSERT ON kv WHEN NEW.key = 'teams' BEGIN SELECT RAISE(FAIL, 'disk full'); END;
+                CREATE TRIGGER teams_u BEFORE UPDATE ON kv WHEN NEW.key = 'teams' BEGIN SELECT RAISE(FAIL, 'disk full'); END;";
+    r.laptop.with_quiet(|m| m.db.test_sql(full)).unwrap();
+    r.move_to_home();
+    r.run(3);
+    assert_eq!(
+        place(&r.home),
+        Some(laptop),
+        "unpersisted team move must not be sent before disk write succeeds"
+    );
+    (r.laptop)
+        .with_quiet(|m| m.db.test_sql("DROP TRIGGER teams_i; DROP TRIGGER teams_u;"))
+        .unwrap();
+    r.run(3);
+    r.until("home receives the team once stored", |r| {
+        place(&r.home) == Some(home)
+    });
+}
