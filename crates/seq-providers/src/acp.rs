@@ -2626,11 +2626,11 @@ mod tests {
         );
     }
 
-    /// On a read only run the `name` a call reported is metadata, not proof: a seq-named ask keeps its name only
-    /// when the kind is a read kind and the named call is one `seq_call_read` serves. A write kind on an allowed
-    /// read is judged as the write it claims, a name the allow-list does not serve keeps the name and the refusal
-    /// it carries — never reclassified by a kind — and an unbound, untyped ask is only an action whatever its
-    /// title spells.
+    /// On a read only run the `name` a call reported is judged by the allow-list first: a seq-named ask on a call
+    /// `seq_call_read` serves keeps its name unless the kind claims a write (`other` or no kind claims nothing —
+    /// the bound name is the call itself). A write kind on an allowed read is judged as the write it claims, a
+    /// name the allow-list does not serve keeps the name and the refusal it carries — never reclassified by a
+    /// kind — and an unbound, untyped ask is only an action whatever its title spells.
     #[test]
     fn a_read_only_runs_acp_ask_needs_a_read_kind_on_an_allowed_seq_call() {
         let bound = sequence_core::StepTool::new("seq", "inbox");
@@ -2653,15 +2653,31 @@ mod tests {
             permission_tool("read the inbox", "execute", bound.as_ref(), true, &no_args),
             "execute"
         );
-        // A missing or ambiguous kind grants nothing from a name: only an action.
+        // An untyped kind claims nothing against a bound call the run may make: `other` is a display
+        // hint, never a tool's name, so the name the call reported stands — a Pilot DM's delegate ask
+        // comes this way, and the allow-list already judged the call.
         assert_eq!(
             permission_tool("read the inbox", "other", bound.as_ref(), true, &no_args),
-            "action"
+            "mcp__seq__inbox"
         );
         assert_eq!(
             permission_tool("read the inbox", "", bound.as_ref(), true, &no_args),
-            "action"
+            "mcp__seq__inbox"
         );
+        let delegate = sequence_core::StepTool::new("seq", "delegate");
+        for kind in ["other", ""] {
+            assert_eq!(
+                permission_tool(
+                    "start a thread",
+                    kind,
+                    delegate.as_ref(),
+                    true,
+                    &json!({"title": "t", "prompt": "p"})
+                ),
+                "mcp__seq__delegate",
+                "{kind}"
+            );
+        }
         // A call the allow-list does not serve keeps its seq name — refused outright by the allow-list,
         // never reclassified by a kind (a read kind once took "read" and got approved).
         let write = sequence_core::StepTool::new("seq", "tickets_create");
