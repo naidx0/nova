@@ -63,6 +63,8 @@ pub struct Ctx {
     pub st: Option<gpui::Entity<super::PaneState>>,
     /// The chat a card is shown in: a link to a ticket, Page or file opens beside it.
     pub chat: Option<gpui::WeakEntity<crate::chat::ThreadView>>,
+    /// The view drawing the page, which its pictures are kept for; with none, a picture draws as missing.
+    pub drawer: Option<nova_kit::frame_cache::Drawer>,
 }
 
 impl Ctx {
@@ -370,6 +372,7 @@ pub fn card(
             folder: None,
             st: None,
             chat,
+            drawer: None,
         },
         &t,
         &s,
@@ -735,7 +738,7 @@ fn tile(glyph: &'static str, t: &Theme) -> Div {
 fn image(i: usize, d: &Value, ctx: &Ctx, t: &Theme, _cx: &App) -> AnyElement {
     let path = str_of(d, "path");
     let caption = str_of(d, "caption");
-    let Some(img) = super::files::decoded(&ctx.resolve(path)) else {
+    let Some(img) = ctx.drawer.and_then(|by| super::files::decoded(&ctx.resolve(path), by)) else {
         return missing(i, "image", path, t);
     };
     let sz = img.size(0);

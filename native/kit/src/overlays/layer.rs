@@ -49,6 +49,8 @@ pub struct OverlayLayer {
     /// A timer is pending for the next toast deadline at this instant.
     wake: Option<Instant>,
     settled: bool,
+    /// A ghost [`Self::settle`] dropped leaves through its `on_gone` as the layer draws next (settle has no window).
+    gone: Vec<OnClose>,
 }
 
 /// What content needs to know about the layer while the layer itself is rendering (the entity
@@ -293,6 +295,12 @@ fn entering(recipe: Recipe, reduce: bool) -> Appear {
     a
 }
 
+pub(super) struct Closed {
+    pub(super) on_close: Option<OnClose>,
+    pub(super) on_gone: Option<OnClose>,
+    pub(super) restore: Option<FocusHandle>,
+}
+
 impl OverlayLayer {
     pub(super) fn new(cx: &mut Context<Self>) -> Self {
         Self {
@@ -304,23 +312,25 @@ impl OverlayLayer {
             focus_after: None,
             wake: None,
             settled: false,
+            gone: Vec::new(),
         }
     }
 
-    pub(super) fn set_open(&mut self, overlay: Overlay, restore: Option<FocusHandle>, reduce: bool) {
+    pub(super) fn set_open(&mut self, overlay: Overlay, restore: Option<FocusHandle>, reduce: bool) -> Option<OnClose> {
         // People open things several times in a row, or close and open them at once: the same surface opened again
         // while it still leaves turns back in from where it is, keeping its measured size and place, so it never
         // replays its entrance or blanks for a measuring frame.
-        let (pose, measured, placed) = match self.closing.take_if(|o| o.overlay.id == overlay.id) {
-            Some(o) => (
+        let (pose, measured, placed, gone) = match self.closing.take_if(|o| o.overlay.id == overlay.id) {
+            Some(mut o) => (
                 o.pose.map(|mut p| {
                     p.show(reduce);
                     p
                 }),
                 o.measured,
                 o.placed,
+                o.overlay.on_gone.take(),
             ),
-            None => (matches!(overlay.kind, Kind::Sheet { .. } | Kind::Free).then(|| entering(recipe(&overlay.kind), reduce)), None, None),
+            None => (matches!(overlay.kind, Kind::Sheet { .. } | Kind::Free).then(|| entering(recipe(&overlay.kind), reduce)), None, None, None),
         };
         // Only a popover over a modal ([`super::open`]) or anything over anything ([`super::open_over`]) reaches here
         // with something open: it stacks.
@@ -329,24 +339,28 @@ impl OverlayLayer {
         if self.settled {
             self.settle();
         }
+        gone
     }
 
-    pub(super) fn take_open(&mut self, reduce: bool) -> Option<(Option<OnClose>, Option<FocusHandle>)> {
+    pub(super) fn take_open(&mut self, reduce: bool) -> Option<Closed> {
         self.focus_after = None;
         let mut o = self.open.take()?;
-        let out = (o.overlay.on_close.take(), o.restore.take());
+        let on_close = o.overlay.on_close.take();
+        let restore = o.restore.take();
         // A popover that was never shown (or a scene at rest) leaves at once; one on screen leaves from where it is in
         // its entrance (shrinking back as it fades, never from whole), a modal card too.
         let shown = match o.overlay.kind {
             Kind::Popover { .. } => o.placed.is_some(),
             Kind::Sheet { .. } | Kind::Free => true,
         };
-        if let (Some(pose), true, false, true) = (o.pose.as_mut(), shown, self.settled, self.under.is_empty()) {
+        let on_gone = if let (Some(pose), true, false, true) = (o.pose.as_mut(), shown, self.settled, self.under.is_empty()) {
             pose.hide(reduce);
-            self.closing = Some(o);
-        }
+            self.closing.replace(o).and_then(|mut old| old.overlay.on_gone.take())
+        } else {
+            o.overlay.on_gone.take()
+        };
         self.open = self.under.pop();
-        Some(out)
+        Some(Closed { on_close, on_gone, restore })
     }
 
     /// The live toasts' texts, oldest first (tests).
@@ -397,7 +411,7 @@ impl OverlayLayer {
 
     pub(super) fn settle(&mut self) {
         self.settled = true;
-        self.closing = None;
+        self.gone.extend(self.closing.take().and_then(|mut o| o.overlay.on_gone.take()));
         motion::set_rest(true);
         let past = motion::now() - motion::SETTLE_PAST;
         for o in self.open.iter_mut().chain(self.under.iter_mut()) {
@@ -406,20 +420,30 @@ impl OverlayLayer {
         self.toasts.settle(past);
     }
 
-    /// The overlay that just closed, leaving from where it was; a catcher over it takes the pointer while it fades, so
-    /// its rows cannot be picked again. Dropped once it is gone.
-    fn ghost(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    /// The closing overlay's pose while it still fades; once its fade is over it is dropped, through its `on_gone`.
+    /// Ticked while another overlay is open over it too, so an open menu never holds it.
+    fn fading(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Appear> {
         let o = self.closing.as_ref()?;
         let pose = o.pose.unwrap_or(Appear::hidden(recipe(&o.overlay.kind)));
         pose.tick(window);
-        if pose.gone() {
-            self.closing = None;
-            // One more frame, so a window's checks see the ghost gone (a native view hidden under it shows again).
-            if HOOKS.with_borrow(|h| !h.is_empty()) {
-                window.request_animation_frame();
-            }
-            return None;
+        if !pose.gone() {
+            return Some(pose);
         }
+        if let Some(f) = self.closing.take().and_then(|mut o| o.overlay.on_gone.take()) {
+            f(window, cx);
+        }
+        // One more frame, so a window's checks see the ghost gone (a native view hidden under it shows again).
+        if HOOKS.with_borrow(|h| !h.is_empty()) {
+            window.request_animation_frame();
+        }
+        None
+    }
+
+    /// The overlay that just closed, leaving from where it was; a catcher over it takes the pointer while it fades, so
+    /// its rows cannot be picked again. Dropped once it is gone.
+    fn ghost(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let pose = self.fading(window, cx)?;
+        let o = self.closing.as_ref()?;
         let a = pose.alpha();
         // The ghost re-runs the closed overlay's content to draw it fading; content that records something as it
         // draws (Settings' page used last) asks `drawing_ghost` and skips that, so a closed sheet changes nothing.
@@ -575,10 +599,15 @@ impl Render for OverlayLayer {
             .size_full()
         });
 
+        for f in std::mem::take(&mut self.gone) {
+            f(window, cx);
+        }
         if self.open.is_none() {
             if let Some(g) = self.ghost(window, cx) {
                 root = root.child(g);
             }
+        } else {
+            self.fading(window, cx);
         }
         for under in &self.under {
             // What the top overlay stacks over, drawn as it was; the top's click-away catcher covers it.
@@ -754,6 +783,128 @@ mod tests {
 
     fn at(t0: Instant, ms: u64) {
         motion::set_virtual_now(Some(t0 + Duration::from_millis(ms)));
+    }
+
+    fn tally() -> std::rc::Rc<std::cell::Cell<usize>> {
+        std::rc::Rc::default()
+    }
+
+    /// An overlay whose `on_gone` counts its calls.
+    fn counted(id: &'static str, sheet: bool, n: &std::rc::Rc<std::cell::Cell<usize>>) -> Overlay {
+        let n = n.clone();
+        let body = |_: &mut Window, _: &mut gpui::App| div().w(u(120.)).h(u(60.)).into_any_element();
+        let o = if sheet { Overlay::sheet(id, 40., 400., body) } else { Overlay::popover(id, Rect::new(40., 40., 20., 20.), Placement::new(Side::Bottom, Align::Start), body) };
+        o.on_gone(move |_, _| n.set(n.get() + 1))
+    }
+
+    /// `on_gone` runs exactly once whichever way an overlay leaves: at once when it was never shown, after its fade,
+    /// when another closing overlay replaces its ghost, and when the same overlay opens again mid-fade.
+    #[gpui::test]
+    fn on_gone_runs_once_however_the_overlay_leaves(cx: &mut TestAppContext) {
+        cx.update(crate::theme::init);
+        let (_root, cx) = cx.add_window_view(|_, _| Root);
+        let t0 = Instant::now();
+        at(t0, 0);
+        // Never shown (closed before it was placed): gone at once.
+        let quick = tally();
+        cx.update(|window, cx| open(counted("quick", false, &quick), window, cx));
+        cx.update(close);
+        assert_eq!(quick.get(), 1, "a popover closed before it showed is gone at once");
+        frame(cx);
+        frame(cx);
+        assert_eq!(quick.get(), 1, "and only once");
+        // Shown: gone after its fade, not before.
+        let faded = tally();
+        cx.update(|window, cx| open(counted("faded", false, &faded), window, cx));
+        frame(cx);
+        frame(cx);
+        at(t0, 200);
+        cx.update(close);
+        at(t0, 240);
+        frame(cx);
+        assert_eq!(faded.get(), 0, "not gone while it still fades");
+        at(t0, 310);
+        frame(cx);
+        frame(cx);
+        assert_eq!(faded.get(), 1, "gone once its fade ends, once");
+        // Its ghost replaced by another closing overlay.
+        let (a, b) = (tally(), tally());
+        cx.update(|window, cx| open(counted("a", false, &a), window, cx));
+        frame(cx);
+        frame(cx);
+        at(t0, 600);
+        cx.update(close);
+        cx.update(|window, cx| open(counted("b", false, &b), window, cx));
+        frame(cx);
+        frame(cx);
+        cx.update(close);
+        assert_eq!(a.get(), 1, "a ghost replaced by the next one is gone");
+        at(t0, 1000);
+        frame(cx);
+        frame(cx);
+        assert_eq!((a.get(), b.get()), (1, 1), "each once");
+        // The same overlay opened again while its ghost fades.
+        let (first, again) = (tally(), tally());
+        cx.update(|window, cx| open(counted("same", false, &first), window, cx));
+        frame(cx);
+        frame(cx);
+        at(t0, 1400);
+        cx.update(close);
+        cx.update(|window, cx| open(counted("same", false, &again), window, cx));
+        assert_eq!(first.get(), 1, "the first opening is gone when the same overlay turns back in");
+        frame(cx);
+        cx.update(close);
+        at(t0, 2000);
+        frame(cx);
+        frame(cx);
+        assert_eq!((first.get(), again.get()), (1, 1), "each once");
+    }
+
+    /// A ghost dropped by `settle` (a scene coming to rest) still runs its `on_gone`.
+    #[gpui::test]
+    fn on_gone_runs_when_settle_drops_the_ghost(cx: &mut TestAppContext) {
+        cx.update(crate::theme::init);
+        let (_root, cx) = cx.add_window_view(|_, _| Root);
+        let t0 = Instant::now();
+        at(t0, 0);
+        let gone = tally();
+        cx.update(|window, cx| open(counted("s", true, &gone), window, cx));
+        frame(cx);
+        frame(cx);
+        at(t0, 600);
+        cx.update(close);
+        assert!(cx.update(|_, cx| layer(cx).read(cx).closing.is_some()), "control: it fades");
+        cx.update(|_, cx| super::super::settle(cx));
+        frame(cx);
+        frame(cx);
+        assert_eq!(gone.get(), 1, "settle dropped the ghost: it is gone, once");
+    }
+
+    /// A menu opened while a sheet fades out does not hold the sheet's ghost: it is gone when its fade ends, with the
+    /// menu still open.
+    #[gpui::test]
+    fn on_gone_runs_when_a_menu_opens_during_the_fade(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::theme::init(cx);
+            cx.set_reduce_motion(false);
+        });
+        let (_root, cx) = cx.add_window_view(|_, _| Root);
+        let t0 = Instant::now();
+        at(t0, 0);
+        let (sheet, menu) = (tally(), tally());
+        cx.update(|window, cx| open(counted("sheet", true, &sheet), window, cx));
+        frame(cx);
+        frame(cx);
+        at(t0, 600);
+        cx.update(close);
+        assert!(cx.update(|_, cx| layer(cx).read(cx).closing.is_some()), "control: the sheet fades");
+        cx.update(|window, cx| open(counted("menu", false, &menu), window, cx));
+        frame(cx);
+        at(t0, 3000);
+        frame(cx);
+        frame(cx);
+        assert!(cx.update(|_, cx| layer(cx).read(cx).open_id()).is_some_and(|id| id == "menu"), "control: the menu is still open");
+        assert_eq!((sheet.get(), menu.get()), (1, 0), "the sheet is gone once its fade ended, the menu is not");
     }
 
     /// A popover fades out over 100 ms where it was (under a catcher), then is gone; scenes at rest drop it at once.

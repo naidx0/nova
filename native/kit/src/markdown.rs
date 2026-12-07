@@ -258,8 +258,19 @@ struct Kept {
     lines: Vec<(f32, f32)>,
 }
 
+/// Remembered layouts kept beyond those on screen, so scrolling a long chat never grows `KEPT` without bound; what is
+/// drawn now is never forgotten ([`crate::frame_cache`]).
+const KEPT_CAP: usize = 512;
+
+impl crate::frame_cache::Held for Kept {
+    fn cost(&self) -> usize {
+        1
+    }
+    fn release(self, _: &mut App) {}
+}
+
 thread_local! {
-    static KEPT: std::cell::RefCell<std::collections::HashMap<SharedString, Kept>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    static KEPT: std::cell::RefCell<crate::frame_cache::FrameCache<SharedString, Kept>> = std::cell::RefCell::new(crate::frame_cache::FrameCache::new(KEPT_CAP));
 }
 
 /// What one inline text last painted, in window pixels: each code chip and each file link's icon (debug builds only;
@@ -653,7 +664,7 @@ pub fn inline(id: ElementId, runs: &[Run], size: f32, cx: &App) -> AnyElement {
 /// remembered, and the window draws again with the line ended before it. A new width forgets what an old one kept.
 fn keep_code_whole(key: SharedString, layout: gpui::TextLayout, short: Vec<(usize, usize, usize)>) -> impl IntoElement {
     gpui::canvas(
-        move |bounds, window, _| {
+        move |bounds, window, cx| {
             let width = f32::from(bounds.size.width);
             let lines: Vec<(f32, f32)> = short
                 .iter()
@@ -662,9 +673,8 @@ fn keep_code_whole(key: SharedString, layout: gpui::TextLayout, short: Vec<(usiz
                     (y(a), y(b))
                 })
                 .collect();
-            let again = KEPT.with(|k| {
-                let mut k = k.borrow_mut();
-                let kept = k.entry(key.clone()).or_default();
+            let by = crate::frame_cache::Drawer::new(window, cx);
+            let again = crate::frame_cache::read(&KEPT, key.clone(), by, Kept::default, |kept| {
                 let mut again = false;
                 if (kept.width - width).abs() > 0.5 {
                     again = !kept.before.is_empty();
@@ -1062,5 +1072,110 @@ mod tests {
         let mut same = d.clone();
         same.fade_tail(&[], ink);
         assert_eq!(same, d, "no tail, no change");
+    }
+
+    /// Contract change: paragraphs on screen are never forgotten, so the cap bounds what is kept beyond
+    /// them. 600 drawn at once are all kept; once only a few are drawn, the rest leave down to the cap.
+    #[gpui::test]
+    fn kept_code_layout_cache_stays_bounded(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::theme::init);
+        struct Many(usize);
+        impl gpui::Render for Many {
+            fn render(&mut self, _: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+                let runs = vec![Run::plain("call "), Run { text: "helper_fn()".into(), style: Style { code: true, ..Style::default() } }];
+                let mut col = gpui::div().w(gpui::px(240.)).flex().flex_col();
+                for i in 0..self.0 {
+                    col = col.child(inline(gpui::ElementId::Name(format!("leak-code-{i}").into()), &runs, 14., cx));
+                }
+                col
+            }
+        }
+        let (view, vcx) = cx.add_window_view(|_, _| Many(600));
+        let frame = |vcx: &mut gpui::VisualTestContext| {
+            vcx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            })
+        };
+        frame(vcx);
+        assert_eq!(KEPT.with(|k| k.borrow().len()), 600, "control: every paragraph on screen is kept");
+        vcx.update(|_, cx| view.update(cx, |v, _| v.0 = 10));
+        for _ in 0..3 {
+            frame(vcx);
+        }
+        let len = KEPT.with(|k| k.borrow().len());
+        assert!(len <= KEPT_CAP, "KEPT inline-code layout cache grew unboundedly to {len} entries");
+    }
+
+    struct Keys(Vec<usize>);
+    impl gpui::Render for Keys {
+        fn render(&mut self, _: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+            let code = Style { code: true, ..Default::default() };
+            let mut col = gpui::div().flex().flex_col();
+            for &i in &self.0 {
+                let runs = [
+                    Run { text: format!("Run {}then ", "word ".repeat(i % 40)), style: Style::default() },
+                    Run { text: "cargo nextest run -p kit".into(), style: code.clone() },
+                    Run { text: " and the list.".into(), style: Style::default() },
+                ];
+                col = col.child(gpui::div().w(gpui::px(420.)).child(paragraph(format!("rev-{i}").into(), &runs, Look { size: 15., line: 22., color: cx.theme().text1 }, cx)));
+            }
+            col
+        }
+    }
+    fn split(i: usize) -> bool {
+        code_lines(&format!("rev-{i}")).iter().any(|(t, b)| b > t)
+    }
+    fn kept_whole(i: usize) -> bool {
+        KEPT.with(|k| k.borrow().get(&SharedString::from(format!("rev-{i}"))).is_some_and(|x| !x.before.is_empty()))
+    }
+    fn frame(vcx: &mut gpui::VisualTestContext) {
+        vcx.update(|w, cx| {
+            w.refresh();
+            w.draw(cx).clear(cx)
+        });
+        vcx.run_until_parked();
+    }
+
+    /// REV307: a paragraph on screen whose code span was kept whole must not lay out split again when other
+    /// paragraphs fill the cache.
+    #[gpui::test]
+    fn rev307_visible_code_span_never_resplits(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::theme::init);
+        let (view, vcx) = cx.add_window_view(|_, _| Keys((0..40).collect()));
+        for _ in 0..3 {
+            frame(vcx);
+        }
+        let p = (0..40).find(|&i| kept_whole(i)).expect("control: some code span straddled a line and is kept whole");
+        assert!(!split(p), "control: P settled whole");
+        let mut keys = vec![p];
+        keys.extend(2000..2472);
+        vcx.update(|_, cx| view.update(cx, |v, _| v.0 = keys));
+        frame(vcx);
+        frame(vcx);
+        assert!(kept_whole(p) && !split(p), "control: P still whole with the cache full");
+        // A new paragraph Q scrolls in under P.
+        vcx.update(|_, cx| view.update(cx, |v, _| v.0 = vec![p, 5000]));
+        frame(vcx);
+        frame(vcx);
+        assert!(!split(p), "P, still on screen, laid out with its code span split again (one-frame reflow)");
+    }
+
+    /// REV307: more keepers on screen than the cap: the layout never settles.
+    #[gpui::test]
+    fn rev307_many_code_spans_settle(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::theme::init);
+        let (view, vcx) = cx.add_window_view(|_, _| Keys((0..40).collect()));
+        for _ in 0..3 {
+            frame(vcx);
+        }
+        let classes: Vec<usize> = (0..40).filter(|&i| kept_whole(i)).collect();
+        assert!(!classes.is_empty(), "control: some spans straddle and are kept whole");
+        vcx.update(|_, cx| view.update(cx, |v, _| v.0 = (0..600).collect()));
+        for _ in 0..8 {
+            frame(vcx);
+        }
+        let still = (0..600).filter(|&i| classes.contains(&(i % 40)) && (split(i) || !kept_whole(i))).count();
+        assert_eq!(still, 0, "{still} of 600 paragraphs still lay out split after 8 frames");
     }
 }

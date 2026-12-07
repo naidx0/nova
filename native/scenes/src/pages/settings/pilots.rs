@@ -452,7 +452,7 @@ pub fn detail(slug: &str, window: &mut Window, cx: &mut App) -> Div {
     });
     // Keyed as its DM is: by id on the person's data, by name in the sample.
     let key = if real_d.is_some() { c.slug.to_string() } else { c.name.to_string() };
-    let does = does_card(&key, &c.name, cx);
+    let does = does_card(&key, &c.name, window, cx);
     // Two or three things at a time, so nothing is shoved in the person's face: the page shows one part of the
     // Pilot at a time, picked from one segment under its head.
     let at = detail_tab(cx);
@@ -523,10 +523,10 @@ pub fn tab_from_route(slug: &str, cx: &mut App) {
 
 /// "What <name> does": the four cards a Pilot's empty DM shows (`chat::bot_cards`), under a section head of its own
 /// since each is a card already. Nothing when no card has data (the person's data, until their Api lands).
-fn does_card(key: &str, name: &str, cx: &mut App) -> Option<Div> {
+fn does_card(key: &str, name: &str, window: &mut Window, cx: &mut App) -> Option<Div> {
     let data = crate::chat::bot_cards::cards(key, cx);
     let redraw: crate::chat::bot_cards::Redraw = std::rc::Rc::new(|w: &mut Window, cx: &mut App| update(w, cx, |_| {}));
-    let grid = crate::chat::bot_cards::open_list(key, name, &data, redraw, cx)?;
+    let grid = crate::chat::bot_cards::open_list(key, name, &data, redraw, window, cx)?;
     let t = cx.theme();
     let title = crate::chat::bot_cards::title(name);
     // Open rows: the same quiet head and hairline as every other section, the parts flush under it.

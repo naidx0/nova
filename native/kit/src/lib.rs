@@ -9,6 +9,7 @@ pub mod assets;
 pub mod catalog;
 pub mod center;
 pub mod controls;
+pub mod frame_cache;
 pub mod glass;
 pub mod icons;
 pub mod keys;

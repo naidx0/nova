@@ -47,6 +47,7 @@ mod window_tests;
 mod run_track_tests;
 mod turn_track_tests;
 mod view_cache_tests;
+mod memory_leak_tests;
 mod sub_thread_rows_tests;
 mod thread_panel_fit_tests;
 mod session_layout_tests;
@@ -508,6 +509,14 @@ pub fn thread(key: &str, cx: &mut App) -> Entity<ThreadView> {
         data::source(cx).thread(key)
     };
     let view = cx.new(|cx| ThreadView::new(model, cx));
+    let id = view.entity_id();
+    cx.observe_release(&view, move |_, cx| {
+        crate::pages::factory::split::forget(id, cx);
+        more::forget(id, cx);
+        dm::forget(id, cx);
+        items::forget_link_view(id);
+    })
+    .detach();
     if let Some(m) = STAGED.with(|s| s.get()) {
         if moment_key(m) == key {
             apply(m, &view, cx);
@@ -2855,7 +2864,7 @@ fn dm_hero(
                     }
                     w.refresh();
                 });
-            bot_cards::grid(&slug, &model.name, &data, redraw, cx)
+            bot_cards::grid(&slug, &model.name, &data, redraw, window, cx)
         })
         .flatten();
     let hero = div()

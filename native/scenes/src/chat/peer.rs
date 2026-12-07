@@ -531,6 +531,7 @@ fn open_people(view: Entity<PeerView>, chat: String, window: &mut Window, cx: &m
         content: std::rc::Rc::new(content),
         on_key: None,
         on_close: Some(std::rc::Rc::new(on_close)),
+        on_gone: None,
         restore: None,
         on_text: None,
         follow: None,
@@ -599,6 +600,7 @@ fn open_search_panel(view: Entity<PeerView>, chat: String, window: &mut Window, 
         content: std::rc::Rc::new(content),
         on_key: None,
         on_close: Some(std::rc::Rc::new(on_close)),
+        on_gone: None,
         restore: None,
         on_text: None,
         follow: None,
@@ -1902,7 +1904,7 @@ impl PeerView {
     fn file_chip(&self, i: usize, name: &str, size: i64, hash: &str, grid: bool, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let (glyph, word) = super::products::kind_of(name).unwrap_or(("file", "File"));
         let meta = if self.fetching.contains(hash) { "Fetching".into() } else { nova_kit::controls::attachment::meta(word, u64::try_from(size).ok()) };
-        let a = nova_kit::controls::Attachment { glyph, name: name.to_string().into(), meta, thumb: self.file_thumb(name, hash), grid };
+        let a = nova_kit::controls::Attachment { glyph, name: name.to_string().into(), meta, thumb: self.file_thumb(name, hash, nova_kit::frame_cache::Drawer::new(window, cx)), grid };
         let fill = super::items::dm_ink(cx.theme()).pilot;
         let (v, fhash) = (cx.entity().clone(), hash.to_string());
         nova_kit::controls::attachment(format!("peer-file-chip-{i}"), &a, fill, window, cx)
@@ -1914,8 +1916,8 @@ impl PeerView {
     }
 
     /// A shared image's picture once its blob is on this machine.
-    fn file_thumb(&self, name: &str, hash: &str) -> Option<std::sync::Arc<gpui::RenderImage>> {
-        (super::products::kind_of(name).map(|k| k.1) == Some("Image")).then(|| self.files_at.get(hash)).flatten().and_then(|p| super::shots::file_thumb(p))
+    fn file_thumb(&self, name: &str, hash: &str, by: nova_kit::frame_cache::Drawer) -> Option<std::sync::Arc<gpui::RenderImage>> {
+        (super::products::kind_of(name).map(|k| k.1) == Some("Image")).then(|| self.files_at.get(hash)).flatten().and_then(|p| super::shots::file_thumb(p, by))
     }
 
     /// The files under message `i` (entries `ks`): the kit's arrangement, images on their own row over the cards.
@@ -1924,8 +1926,9 @@ impl PeerView {
             Entry::Artifact { name, size, hash, .. } => Some((k, name.as_str(), *size, hash.as_str())),
             _ => None,
         }).collect();
-        let grid = arts.iter().filter(|a| self.file_thumb(a.1, a.3).is_some()).count() > 1;
-        let items = arts.into_iter().map(|(k, name, size, hash)| (self.file_thumb(name, hash).is_some(), self.file_chip(k, name, size, hash, grid, window, cx))).collect();
+        let by = nova_kit::frame_cache::Drawer::new(window, cx);
+        let grid = arts.iter().filter(|a| self.file_thumb(a.1, a.3, by).is_some()).count() > 1;
+        let items = arts.into_iter().map(|(k, name, size, hash)| (self.file_thumb(name, hash, by).is_some(), self.file_chip(k, name, size, hash, grid, window, cx))).collect();
         nova_kit::controls::attachment::arrange(format!("peer-files-{i}"), items).debug_selector(move || format!("peer-files-{i}")).mt(u(sp_2))
     }
     /// An overlay opens: an open reaction picker closes first, fading out on the menus' close curve.

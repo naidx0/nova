@@ -11,3 +11,7 @@ name = "nova_shell"
 [dependencies]
 gpui.workspace = true
 nova-kit.workspace = true
+
+[features]
+# Hooks the app's tests read (nova-scenes enables it for its tests only).
+test-support = []
