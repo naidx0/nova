@@ -304,8 +304,9 @@ thread_local! {
     static FILE_THUMBS: RefCell<FrameCache<PathBuf, Option<Arc<RenderImage>>>> = RefCell::new(FrameCache::new(THUMB_BYTES));
 }
 
-/// Call while drawing attachment thumbnails: past its budget, the frame after evicts the ones it did not draw.
-pub fn after_frame(window: &Window, cx: &mut App) {
+/// Call after a view asked for attachment thumbnails: they belong to that view, and the cache is swept once the frame
+/// is drawn ([`nova_kit::frame_cache::after_frame`]).
+pub fn after_frame(window: &mut Window, cx: &mut App) {
     nova_kit::frame_cache::after_frame(&FILE_THUMBS, window, cx);
 }
 

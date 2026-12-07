@@ -943,6 +943,11 @@ fn panel(view: &Entity<ThreadView>, window: &mut Window, cx: &mut App) -> AnyEle
 }
 
 #[cfg(test)]
+pub(crate) fn triggers_len(cx: &App) -> usize {
+    cx.try_global::<Triggers>().map_or(0, |t| t.0.len())
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use nova_data::sequence_core::approval::Mode;
@@ -1632,9 +1637,4 @@ mod rev1093 {
         let picked = api.turn_next_get(id).unwrap().model;
         assert_eq!((after.as_deref(), picked.as_deref()), (Some("opus"), Some("opus")), "row {row:?}: saved, picked");
     }
-}
-
-#[cfg(test)]
-pub(crate) fn triggers_len(cx: &App) -> usize {
-    cx.try_global::<Triggers>().map_or(0, |t| t.0.len())
 }

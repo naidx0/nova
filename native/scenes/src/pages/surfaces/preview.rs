@@ -172,22 +172,23 @@ pub fn web(st: &Entity<PaneState>, window: &mut Window, cx: &mut App) -> AnyElem
             st.update(cx, |s, _| s.pen = Some(sample_pen()));
         }
         let title = page["title"].as_str().unwrap_or_default().to_string();
+        let doc = super::doc::view(
+            "sample",
+            &page,
+            &super::doc::Ctx {
+                folder: Some(sample_folder()),
+                st: Some(st.clone()),
+                chat: None,
+            },
+            cx,
+        );
         super::files::after_frame(window, cx);
         return div()
             .size_full()
             .flex()
             .flex_col()
             .child(sub_toolbar("layout", title, Some(pen_tools(st, cx)), cx))
-            .child(div().flex_1().min_h(px(0.)).child(super::doc::view(
-                "sample",
-                &page,
-                &super::doc::Ctx {
-                    folder: Some(sample_folder()),
-                    st: Some(st.clone()),
-                    chat: None,
-                },
-                cx,
-            )))
+            .child(div().flex_1().min_h(px(0.)).child(doc))
             .into_any_element();
     }
     let mobile = st.read(cx).preview == PreviewOf::Mobile;

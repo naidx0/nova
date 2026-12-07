@@ -65,11 +65,6 @@ pub fn state(view: &Entity<ThreadView>, cx: &App) -> Option<State> {
     cx.try_global::<Splits>().and_then(|s| s.by.get(&view.entity_id()).cloned())
 }
 
-#[cfg(test)]
-pub(crate) fn subs_len(cx: &App) -> usize {
-    cx.try_global::<Splits>().map_or(0, |s| s.subs.len())
-}
-
 /// Drops the subscription and card state of a `ThreadView` that was released.
 pub(crate) fn forget(id: EntityId, cx: &mut App) {
     if cx.has_global::<Splits>() {
@@ -369,6 +364,11 @@ fn card_for(view: &Entity<ThreadView>, s: State, window: &mut Window, cx: &mut A
         .child(rows)
         .child(kcard::decision_footer("split-foot", cells))
         .into_any_element()
+}
+
+#[cfg(test)]
+pub(crate) fn subs_len(cx: &App) -> usize {
+    cx.try_global::<Splits>().map_or(0, |s| s.subs.len())
 }
 
 #[cfg(test)]

@@ -2857,7 +2857,7 @@ fn dm_hero(
                     }
                     w.refresh();
                 });
-            bot_cards::grid(&slug, &model.name, &data, redraw, cx)
+            bot_cards::grid(&slug, &model.name, &data, redraw, window, cx)
         })
         .flatten();
     let hero = div()

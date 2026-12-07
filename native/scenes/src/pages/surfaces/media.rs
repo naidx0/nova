@@ -197,6 +197,7 @@ pub fn player(st: &Entity<PaneState>, ws: &dyn Workspace, file: &str, window: &m
     let total = mp4_duration(&bytes).unwrap_or(0);
     let at_secs = 42.min(total);
     let poster = picture(ws, &format!("{}.poster.png", file.trim_end_matches(".mp4")));
+    super::files::after_frame(window, cx);
     #[cfg(feature = "webview")]
     let live = super::web::slot(st, &format!("video:{file}"), cx);
     let st2 = st.clone();

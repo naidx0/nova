@@ -8402,6 +8402,11 @@ pub fn label_row(text: impl Into<SharedString>, role: Role, color: Hsla) -> Div 
 }
 
 #[cfg(test)]
+pub(crate) fn link_views_len() -> usize {
+    LINK_VIEWS.with(|m| m.borrow().len())
+}
+
+#[cfg(test)]
 mod route_tests {
     use super::*;
     use crate::chat::data::{ChatSource, Fixtures, RealRef};
@@ -9132,9 +9137,4 @@ mod stream_fade_tests {
         assert!(faint(&draw(cx, "Good. I'll run on your plan, signed in by you")).is_empty(), "reduced motion: whole at once");
         set_virtual_now(None);
     }
-}
-
-#[cfg(test)]
-pub(crate) fn link_views_len() -> usize {
-    LINK_VIEWS.with(|m| m.borrow().len())
 }

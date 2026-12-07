@@ -845,19 +845,9 @@ thread_local! {
     static DECODED: std::cell::RefCell<FrameCache<std::path::PathBuf, Option<Arc<RenderImage>>>> = std::cell::RefCell::new(FrameCache::new(DECODED_BYTES));
 }
 
-/// How many images [`decoded`] has read from disk, and what the decoded ones hold (tests).
-#[cfg(test)]
-pub(crate) fn decodes() -> usize {
-    DECODED.with_borrow(FrameCache::made)
-}
-
-#[cfg(test)]
-pub(crate) fn set_decoded_budget(bytes: usize) {
-    DECODED.with_borrow_mut(|c| c.set_budget(bytes));
-}
-
-/// Call while drawing decoded images: past its budget, the frame after evicts the ones it did not draw.
-pub(crate) fn after_frame(window: &Window, cx: &mut App) {
+/// Call after a view asked for decoded images: they belong to that view, and the cache is swept once the frame is
+/// drawn ([`nova_kit::frame_cache::after_frame`]).
+pub(crate) fn after_frame(window: &mut Window, cx: &mut App) {
     nova_kit::frame_cache::after_frame(&DECODED, window, cx);
 }
 
@@ -1392,6 +1382,17 @@ fn other(ws: &dyn Workspace, file: &str, cx: &App) -> AnyElement {
 #[cfg(test)]
 pub(crate) fn decoded_len() -> usize {
     DECODED.with_borrow(FrameCache::len)
+}
+
+/// How many images [`decoded`] has read from disk, and what the decoded ones hold (tests).
+#[cfg(test)]
+pub(crate) fn decodes() -> usize {
+    DECODED.with_borrow(FrameCache::made)
+}
+
+#[cfg(test)]
+pub(crate) fn set_decoded_budget(bytes: usize) {
+    DECODED.with_borrow_mut(|c| c.set_budget(bytes));
 }
 
 #[cfg(test)]

@@ -33,8 +33,10 @@ fn frames() -> DiskWorkspace {
 }
 
 /// A frame image filling the area from its top-left (the frame is 2x, so 706 CSS wide).
-fn frame_image(name: &str) -> AnyElement {
-    match picture(&frames(), name) {
+fn frame_image(name: &str, window: &mut Window, cx: &mut App) -> AnyElement {
+    let pic = picture(&frames(), name);
+    super::files::after_frame(window, cx);
+    match pic {
         Some((src, w, h)) => div().size_full().overflow_hidden().child(img(src).w(u(w)).h(u(h))).into_any_element(),
         None => div().size_full().into_any_element(),
     }
@@ -134,7 +136,7 @@ fn browser(st: &Entity<PaneState>, outside: f32, window: &mut Window, cx: &mut A
                 .min_h(px(0.))
                 .relative()
                 .bg(gpui::rgb(0x08090a))
-                .child(frame_image("staging-signup.png"))
+                .child(frame_image("staging-signup.png", window, cx))
                 .when(!taken, |d| d.child(target(cx))),
         )
 }
@@ -316,7 +318,7 @@ pub fn browser_beside_dm(_name: &str, st: &Entity<PaneState>, win: bool, window:
 }
 
 /// 216: the remote screen with "Shipper is using this screen" and Take over.
-pub fn desktop(st: &Entity<PaneState>, _window: &mut Window, cx: &mut App) -> AnyElement {
+pub fn desktop(st: &Entity<PaneState>, window: &mut Window, cx: &mut App) -> AnyElement {
     if let Some(e) = idle(st, true, cx) {
         return e;
     }
@@ -326,6 +328,6 @@ pub fn desktop(st: &Entity<PaneState>, _window: &mut Window, cx: &mut App) -> An
         .flex()
         .flex_col()
         .child(sub_toolbar("monitor", "Mac mini, screen", Some(right), cx))
-        .child(div().flex_1().min_h(px(0.)).relative().bg(gpui::rgb(0x3b4766)).child(frame_image("mac-mini.png")))
+        .child(div().flex_1().min_h(px(0.)).relative().bg(gpui::rgb(0x3b4766)).child(frame_image("mac-mini.png", window, cx)))
         .into_any_element()
 }

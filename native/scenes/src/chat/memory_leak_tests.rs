@@ -177,10 +177,10 @@ fn bot_card_frame_drops_old_frames_from_asset_cache_and_atlas(cx: &mut TestAppCo
         frame: super::bot_cards::Frame,
     }
     impl Render for Host {
-        fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
             let cards = super::bot_cards::Cards { frame: Some(self.frame.clone()), ..Default::default() };
             let redraw: super::bot_cards::Redraw = Rc::new(|_, _| {});
-            div().size_full().children(super::bot_cards::grid("scout", "Scout", &cards, redraw, cx))
+            div().size_full().children(super::bot_cards::grid("scout", "Scout", &cards, redraw, window, cx))
         }
     }
     let png0 = tiny_png(10);
@@ -431,10 +431,10 @@ fn rev307b_bot_frame_back_to_a_while_b_decodes(cx: &mut TestAppContext) {
         frame: super::bot_cards::Frame,
     }
     impl Render for Host {
-        fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
             let cards = super::bot_cards::Cards { frame: Some(self.frame.clone()), ..Default::default() };
             let redraw: super::bot_cards::Redraw = Rc::new(|_, _| {});
-            div().size_full().children(super::bot_cards::grid("scout", "Scout", &cards, redraw, cx))
+            div().size_full().children(super::bot_cards::grid("scout", "Scout", &cards, redraw, window, cx))
         }
     }
     let make_frame = |png: Vec<u8>| super::bot_cards::Frame { working: true, png: Some(png), at: "9:41".into(), caption: "Working".into() };
@@ -496,6 +496,7 @@ fn rev307b_cached_sibling_thrashes(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(&dir);
     let again = crate::pages::surfaces::files::decodes() - start;
     assert_eq!(again, 0, "10 frames of the busy view decoded the idle cached view's on-screen picture {again} more times");
+    assert_eq!(crate::pages::surfaces::files::decoded_len(), 2, "the idle cached view's on-screen picture left the cache");
 }
 
 /// Pictures that fail to decode count against the budget too: drawn once and then no more, 1,500 of them in the files
@@ -541,8 +542,7 @@ fn bot_card_forgets_its_frame_when_it_goes(cx: &mut TestAppContext) {
         fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
             let cards = super::bot_cards::Cards { frame: self.0.clone(), ..Default::default() };
             let redraw: super::bot_cards::Redraw = Rc::new(|_, _| {});
-            let _ = window;
-            div().size_full().children(super::bot_cards::grid("scout", "Scout", &cards, redraw, cx))
+            div().size_full().children(super::bot_cards::grid("scout", "Scout", &cards, redraw, window, cx))
         }
     }
     let frame = super::bot_cards::Frame { working: true, png: Some(tiny_png(10)), at: "9:41".into(), caption: "Working".into() };
@@ -569,8 +569,7 @@ fn a_decoded_bot_frame_redraws_only_its_card(cx: &mut TestAppContext) {
             let cards = super::bot_cards::Cards { frame: self.0.clone(), ..Default::default() };
             // As the chat's own Redraw does: the owner and the whole window.
             let redraw: super::bot_cards::Redraw = Rc::new(|w, _| w.refresh());
-            let _ = window;
-            div().size_full().children(super::bot_cards::grid("scout", "Scout", &cards, redraw, cx))
+            div().size_full().children(super::bot_cards::grid("scout", "Scout", &cards, redraw, window, cx))
         }
     }
     struct Sibling(Rc<std::cell::Cell<usize>>);

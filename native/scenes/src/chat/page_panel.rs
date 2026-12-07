@@ -339,8 +339,9 @@ pub fn pane(
         Some(_) if super::side::sliding() => div().debug_selector(|| "page-panel-settling".into()).size_full().bg(cx.theme().bg).into_any_element(),
         Some(html) => web_body(&panel, &html, window, cx),
         None => {
+            let doc = crate::pages::surfaces::doc::view(&panel.key, &panel.page, &ctx, cx).into_any_element();
             crate::pages::surfaces::files::after_frame(window, cx);
-            crate::pages::surfaces::doc::view(&panel.key, &panel.page, &ctx, cx).into_any_element()
+            doc
         }
     };
     // A PDF, image or video dropped on a Page goes in at its end.
