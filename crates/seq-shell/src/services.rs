@@ -68,12 +68,7 @@ pub(crate) async fn run_resume_due_loop(
             .lock()
             .ok()
             .and_then(|s| s.next_resume_at().ok().flatten())
-            .map(|at| {
-                std::time::Duration::from_millis(
-                    at.saturating_sub(crate::routines::now_ms())
-                        .clamp(1, 30_000) as u64,
-                )
-            })
+            .map(|at| due_wait(at, crate::routines::now_ms(), 30_000))
             .unwrap_or(std::time::Duration::from_secs(30));
         tokio::select! {
             _ = &mut notified => {}
@@ -85,6 +80,11 @@ pub(crate) async fn run_resume_due_loop(
             }
         }
     }
+}
+
+/// How long a background loop sleeps for a row due at `at` (Unix ms) when it is `now`, at most `cap_ms`.
+pub(crate) fn due_wait(at: i64, now: i64, cap_ms: i64) -> std::time::Duration {
+    std::time::Duration::from_millis(at.saturating_sub(now).clamp(1, cap_ms) as u64)
 }
 
 /// What [`start`] wires before it starts any background work: a limit a connector's call meets is kept in the store
@@ -341,6 +341,50 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(2));
             }
         }
+    }
+
+    /// A resume this process cannot take stays overdue after its pass (here no Api; in the app a pass that errors
+    /// or a thread it skips): the loop must not wake again 1 ms later and spin (review round 2 SHOULD-2). One
+    /// second on the paused clock is at most the startup pass and four at the floor.
+    #[tokio::test(start_paused = true)]
+    async fn resume_loop_waits_the_floor_for_an_overdue_resume_it_cannot_take() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Mutex::new(
+            sequence_core::Store::open(dir.path().join("seq.db")).unwrap(),
+        ));
+        {
+            let s = store.lock().unwrap();
+            let t = s.create_thread("later", "claude", None).unwrap();
+            s.turn_resume_at(t, Some(crate::routines::now_ms() - 60_000))
+                .unwrap();
+        }
+        let live = test_live(store, dir.path());
+        let passes = Arc::new(AtomicU64::new(0));
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let task = tokio::spawn(run_resume_due_loop(live, passes.clone(), stop_rx));
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let seen = passes.load(Ordering::SeqCst);
+        let _ = stop_tx.send(true);
+        let _ = task.await;
+        assert!(
+            seen <= 5,
+            "{seen} resume passes in one second with one overdue row"
+        );
+    }
+
+    /// Both minute loops wait for an overdue row through [`due_wait`]: a past row waits the floor, never 1 ms, and a
+    /// row far off waits the cap.
+    #[test]
+    fn due_wait_floors_a_past_row_and_caps_a_far_one() {
+        let now = 1_700_000_000_000;
+        let floor = Duration::from_millis(PAST_DUE_FLOOR_MS as u64);
+        assert_eq!(due_wait(now - 60_000, now, 30_000), floor);
+        assert_eq!(due_wait(now, now, 60_000), floor);
+        assert_eq!(due_wait(now + 10_000, now, 30_000), Duration::from_secs(10));
+        assert_eq!(
+            due_wait(now + 600_000, now, 60_000),
+            Duration::from_secs(60)
+        );
     }
 
     /// corpus.db and its WAL churn on every pull (cursor, sync stamps, dedupe). Those writes are the

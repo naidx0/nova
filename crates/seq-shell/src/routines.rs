@@ -1225,11 +1225,7 @@ pub(crate) async fn run_idle_archive_loop(
                         .ok()
                         .flatten()
                 })
-                .map(|at| {
-                    std::time::Duration::from_millis(
-                        at.saturating_sub(now_ms()).clamp(1, 60_000) as u64
-                    )
-                })
+                .map(|at| crate::services::due_wait(at, now_ms(), 60_000))
                 .unwrap_or(std::time::Duration::from_secs(60))
         };
         tokio::select! {
