@@ -2,6 +2,7 @@
 //! other workspaces. A workspace invite covers its linked projects and repos; a project invite covers that project.
 use crate::{Api, R};
 use sequence_core::members::{Invite, Member, MemberTransport, Role};
+use sequence_core::sync::Mutex;
 use sequence_core::workspace_policy::WorkspacePolicy;
 use sequence_core::workspaces::{LinkKind, Workspace};
 use sequence_core::Store;
@@ -36,13 +37,17 @@ pub fn invite_in(
 }
 
 fn with<T>(app: &Api, f: impl FnOnce(&Store) -> R<T>) -> R<T> {
-    f(&app.store.lock().unwrap())
+    on(&app.store, f)
+}
+
+fn on<T>(store: &Mutex<Store>, f: impl FnOnce(&Store) -> R<T>) -> R<T> {
+    f(&store.lock().unwrap())
 }
 
 impl Api {
     /// A plain read on the UI's reader (ticket 1055): the sidebar lists them on the main thread while a turn writes.
     pub fn workspaces_list(&self, person: Option<String>) -> R<Vec<Workspace>> {
-        list_in(&self.ui_store().lock().unwrap(), person.as_deref())
+        on(&self.ui_store(), |s| list_in(s, person.as_deref()))
     }
     pub fn workspace_teammates(&self, workspace: String, person: String) -> R<Vec<Member>> {
         with(self, |s| teammates_in(s, &workspace, &person))
