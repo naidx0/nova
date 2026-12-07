@@ -4654,7 +4654,8 @@ answers leaves the chat running here, and the request goes on. The request is dr
 the person picks another host (that one is asked for next), or no chat of the team runs here. Meanwhile the chat's
 `PeerStatus` says on whom it waits (`move_waiting`). The team names the new host from the team host's append until the
 chat moves; the chat moves at the next pass after this computer has the chain, a restart in between included. Not
-covered: a chat that moved on more than 8 times and ran past the kept log since a computer retired its copy does not move back to that computer while it keeps that copy (refused as `diverged`, so it runs where it is); a stale copy that moved the chat on to a third computer is not dropped by the old host (its head
+covered: a chat that moved on more than 8 times and ran past the kept log since a computer retired its copy does not move back to that computer while it keeps that copy (refused as `diverged`, so it runs where it is); when a move's answer was lost and the new host moved the chat on before this computer asked
+again, the move completes but the owner's files this computer shared never reach the chat's current host; a stale copy that moved the chat on to a third computer is not dropped by the old host (its head
 is signed by the second computer), so the move to it keeps being refused; a move an earlier build retired, which it told at once,
 whose new host is removed before it took the chat still leaves the chat on neither; a shared workspace's chat stays where
 it is (its host keeps the workspace's invites as well as the chain); a new host that said it takes a team chat and then
