@@ -4536,7 +4536,7 @@ team chat goes only to a computer that says so; a team chat's move going on asks
 save (`HostSaved`, its kept log, its `ChatMeta` without the project folder and, for a team chat, `team`: the team's
 chain) as JSON in `parts` pieces of at most 128 KiB, answering
 `{ ok: true, done }`; at the last piece the new host takes it up (`HostSession::take_over`: every log entry the old host
-signed is signed again by the new one, same number and time) and stores it before it answers `done: true`. A copy this computer already hosts is replaced only when the incoming log carries every entry the current copy keeps (the same signed inner entry at the same number); at the current head, only the caller's own move to this computer may differ. A chat it
+signed is signed again by the new one, same number and time) and stores it before it answers `done: true`. A copy this computer already hosts is replaced only when every overlapping current and incoming entry is the same signed inner entry at the same number; at the current head, only the caller's own move to this computer may differ. Entries before the incoming log's first kept number may have been trimmed there; with no overlap, only a copy retired to the caller may move back. A chat it
 already took answers `done: true` at once. A `done` answer names in `want` the files the owner shared in the chat that
 the new host keeps no bytes of (`HostSession::files_missing`), and `host_move_file { chat, hash, part, parts, data }`
 carries each one's bytes as base64 in the same pieces, answering `{ ok: true, done }`: at the last piece the new host

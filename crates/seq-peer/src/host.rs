@@ -3809,8 +3809,9 @@ impl HostSession {
                 .is_some_and(|o| o.key == me && o.earlier.iter().any(|e| e.key == *from))
     }
 
-    /// Whether an incoming move from `from` carries every entry this copy keeps: the same signed inner entry at the
-    /// same number. At the current head only `from`'s own move to this computer may differ.
+    /// Whether an incoming move from `from` continues this copy: every overlapping entry is the same signed inner
+    /// entry at the same number, with only `from`'s own move here allowed to differ at the current head. Current
+    /// entries the caller has trimmed do not block it. With no overlap, only a copy retired to `from` may move back.
     pub fn takeover_continues(&self, from: &KeyId, log: &[SavedEntry]) -> bool {
         let me = self.key();
         let chat = &self.roster.chat_id;
@@ -3821,7 +3822,13 @@ impl HostSession {
             };
             incoming.insert(e.seq, inner);
         }
-        self.log.iter().all(|k| {
+        let Some(first) = log.first().map(|e| e.seq) else {
+            return false;
+        };
+        if !self.log.iter().any(|k| k.seq >= first) {
+            return matches!(&self.state, HostState::Retired { host } if host == from);
+        }
+        self.log.iter().filter(|k| k.seq >= first).all(|k| {
             let Some(next) = incoming.get(&k.seq) else {
                 return false;
             };

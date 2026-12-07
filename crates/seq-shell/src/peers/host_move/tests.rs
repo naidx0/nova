@@ -2182,6 +2182,63 @@ fn fork_setup(r: &mut Rig, desk: &Peers) -> u64 {
     fork_at
 }
 
+/// A move back is a continuation even when the new host has trimmed every entry the retired copy still keeps. The
+/// retired copy names the incoming host, so there is no earlier entry a comparison could reject.
+#[test]
+fn a_move_back_continues_when_the_new_host_has_trimmed_the_log() {
+    let r = Rig::new();
+    let (laptop, home) = (key(&r.laptop), key(&r.home));
+    r.host_on(&r.home);
+    r.move_to_home();
+    let moved = head_of(&r.laptop).unwrap();
+    for i in 0..seq_peer::host::LOG_KEEP {
+        say(&r.home, &format!("line {i}"));
+    }
+    assert_eq!(
+        head_of(&r.home),
+        Some(moved + seq_peer::host::LOG_KEEP as u64)
+    );
+    let incoming_first = r
+        .home
+        .with_quiet(|m| Ok(m.hosted(CHAT).unwrap().log_after(0).first().unwrap().seq))
+        .unwrap();
+    assert!(
+        incoming_first > moved,
+        "the logs have no overlapping entry: first {incoming_first}, retired head {moved}"
+    );
+    assert_eq!(
+        Rig::state(&r.laptop),
+        Some(HostState::Retired { host: home })
+    );
+    r.host_on(&r.laptop);
+    // Build the same bundle directly: the test-only part cap is deliberately smaller than a full kept log.
+    let text = r
+        .home
+        .with(|m| {
+            m.with_host(CHAT, |s, _| s.move_host(laptop, None, T0))?
+                .map_err(|e| format!("{e:?}"))?;
+            let (saved, log) = m.hosted(CHAT).unwrap().move_save();
+            crate::json_to_string(&Bundle {
+                saved,
+                log,
+                meta: ChatMeta::default(),
+                team: None,
+            })
+            .map_err(|e| e.to_string())
+        })
+        .unwrap();
+    r.laptop.with(|m| m.take_up(home, CHAT, &text, T0)).unwrap();
+    assert_eq!(Rig::state(&r.laptop), Some(HostState::Active));
+    assert_eq!(
+        Rig::state(&r.home),
+        Some(HostState::Retired { host: laptop })
+    );
+    assert_eq!(
+        head_of(&r.laptop),
+        Some(moved + seq_peer::host::LOG_KEEP as u64 + 1)
+    );
+}
+
 /// An older fork must not replace a retired copy and then make the live host drop its newer history through a no-seq
 /// drop meant for moves taken back by older builds.
 #[test]
