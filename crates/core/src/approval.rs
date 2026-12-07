@@ -2011,6 +2011,37 @@ mod tests {
         assert!(asks.try_recv().is_err(), "nobody was asked");
     }
 
+    /// What a read only Pilot is told when refused must be what its run does: a project check is a shell command, and
+    /// the hub refuses every shell by tool name, so the text promises no check and no shell and names what is allowed
+    /// (a read, its own `show` and `artifact`, a read only child through `delegate`). Each name it lists is allowed.
+    #[tokio::test]
+    async fn the_read_only_pilots_refusal_promises_no_shell_and_names_what_it_may_do() {
+        let (hub, _asks) = ApprovalHub::new(Mode::Skip);
+        hub.set_run_mode("pilot", Mode::Skip);
+        hub.set_run_pilot("pilot", true, &[]);
+        for command in ["cargo test", "npm test", "node scripts/verify.mjs touched"] {
+            for tool in ["Bash", "PowerShell"] {
+                assert_eq!(
+                    hub.request_why("pilot", tool, json!({ "command": command }))
+                        .await,
+                    (Decision::Deny, Some(READ_ONLY_PILOT.to_string())),
+                    "{tool} {command}"
+                );
+            }
+        }
+        let said = READ_ONLY_PILOT.to_lowercase();
+        for promise in ["check", "test", "run the", "run a"] {
+            assert!(!said.contains(promise), "promises `{promise}`: {said}");
+        }
+        assert!(said.contains("no shell"), "{said}");
+        assert!(is_read_ask("read") && is_read_ask("search"));
+        for name in ["show", "artifact", "delegate"] {
+            assert!(said.contains(name), "does not name `{name}`: {said}");
+            assert!(seq_call_read(name, &json!({})), "{name} is not allowed");
+        }
+        assert!(said.contains("read-only children"), "{said}");
+    }
+
     /// A read only Pilot's run and a plan turn allow only reads and refuse everything else, so an ask the hub cannot
     /// name fails closed: an ACP title that is a shell under any name, a bare action, a mode switch, an MCP server's
     /// tool, a connector call that is not a read. Reads still run: ACP's read kinds, the read tools, the harness's own
