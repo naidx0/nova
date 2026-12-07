@@ -1749,7 +1749,8 @@ test("every hk step written in POSIX sh names its shell, so hk on Windows does n
 // pushed commits, a real name or a key in them). What builds or tests runs on GitHub, where `checks` blocks a merge.
 // Contract change: a third step, traps, reads the pushed Rust for the lint traps CI's clippy kept failing (a ~20 minute
 // round trip each). It is a text scan in node, never cargo or clippy, and advisory (exit 0), so HEAVY still holds.
-const PRE_PUSH = { authorship: "node scripts/authorship.mjs check --push", public: "node scripts/public-audit.mjs --push", traps: "node scripts/lint-traps.mjs --push" };
+// `|| true` keeps it advisory even when node is missing or the scanner throws: only `--strict` by hand blocks.
+const PRE_PUSH = { authorship: "node scripts/authorship.mjs check --push", public: "node scripts/public-audit.mjs --push", traps: "node scripts/lint-traps.mjs --push || true" };
 const HEAVY = /\bcargo\b|nextest|clippy|node --test|verify\.mjs|touched\.mjs|rustfmt/;
 /** What is wrong with hk.pkl's pre-push hook: a step beyond PRE_PUSH, or a step whose command builds or tests. */
 function prePushProblems(pkl) {
