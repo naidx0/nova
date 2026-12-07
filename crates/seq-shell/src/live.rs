@@ -7642,7 +7642,9 @@ impl Harness for AppHarness {
                 )
             }
         };
-        // Polish 3.1 (D2): a writing child works in its own worktree; a reader shares the lead's folder.
+        // Polish 3.1 (D2): a writing child works in its own worktree; a reader shares the lead's folder. The
+        // restriction is the child's own — a read only caller's child inherits read only — not the `readonly`
+        // field the caller wrote, so a read only run's delegation never makes a branch or a worktree.
         live.spawn_side_at(
             SideSpawn {
                 parent,
@@ -7655,7 +7657,7 @@ impl Harness for AppHarness {
                 teammate: mate,
                 capped: true,
             },
-            !task.readonly,
+            !task.readonly && !live.hub.run_read_only(&caller.run_id),
             folder,
         )
         .map(|(_, task_id)| task_id)
@@ -7953,15 +7955,17 @@ impl Harness for AppHarness {
         let tx = live.register_task(&task_id, thread_id, &t.agent, run.label.as_deref());
         // A new turn asked for: it lifts the thread's own earlier stop, and a Stop from now on holds while it queues.
         live.children.queue(thread_id, parent);
-        // A writer keeps working in its own worktree (made again when a merge removed it).
-        let isolate = live
-            .store
-            .lock()
-            .unwrap()
-            .thread_worktree(thread_id)
-            .ok()
-            .flatten()
-            .is_some();
+        // A writer keeps working in its own worktree (made again when a merge removed it). A read only
+        // caller's turn inherits read only (`inherit_run` above): it makes no worktree and keeps none.
+        let isolate = !live.hub.run_read_only(&run_id)
+            && live
+                .store
+                .lock()
+                .unwrap()
+                .thread_worktree(thread_id)
+                .ok()
+                .flatten()
+                .is_some();
         live.clone().run_child(ChildTurn {
             tid: thread_id,
             parent,
@@ -15389,6 +15393,84 @@ first ask"
             }
             drop(opened);
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A read only lead's `delegate` gets no worktree: the placement took the self-asserted `readonly` field,
+    /// so a child that did not ask for one got a branch and a checkout it must not touch. It now derives from
+    /// the caller's effective restriction — a plan turn's or a read only Pilot's child inherits read only and
+    /// shares the lead's folder — and the exception stands: a run outside a coding thread hands coding off,
+    /// so its child writes and gets a worktree.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_read_only_leads_delegate_gets_no_worktree() {
+        let dir = scratch("wt-ro");
+        let project = wt_project(&dir);
+        let folder = project.to_string_lossy().into_owned();
+        let app = live_app(&dir, vec![("codex", fake_bin("fake-codex"))]);
+        let live = &app.live;
+        let lead = live
+            .store
+            .lock()
+            .unwrap()
+            .create_thread_as("lead", "codex", None, "chat", Some(&folder))
+            .unwrap();
+        for run in ["ro-lead", "ro-chat"] {
+            live.runs.lock().unwrap().insert(run.into(), lead);
+            live.hub.set_run_mode(run, Mode::Auto);
+        }
+        live.hub.set_run_plan("ro-lead");
+        live.hub.set_run_codes_elsewhere("ro-chat");
+        let h = AppHarness(live.clone());
+        let at = |run: &str| Caller {
+            run_id: run.into(),
+            depth: 0,
+        };
+        // A plan turn's child inherits read only: it works in the lead's folder, no branch or worktree is made.
+        let id = h
+            .delegate(&at("ro-lead"), &DelegateArgs::new("codex", "save notes"))
+            .await
+            .unwrap();
+        let tid = sequence_core::team::task_thread(&id).unwrap();
+        let r = h.await_task(&at("ro-lead"), &id, 60_000).await.unwrap();
+        assert_eq!(r.status, TaskStatus::Done, "{r:?}");
+        assert!(
+            live.store
+                .lock()
+                .unwrap()
+                .thread_worktree(tid)
+                .unwrap()
+                .is_none(),
+            "a read only child got a worktree"
+        );
+        assert!(
+            r.result.contains("read-only"),
+            "the child did not inherit the read only hold: {}",
+            r.result
+        );
+        // The exception: a run outside a coding thread hands coding off — its child may write, so it keeps
+        // the worktree and the checkout it was made from stays clean.
+        // Folder and model are named: a handoff with either unanswered asks the person on a card, and there
+        // is nobody to answer one here.
+        let to_project = DelegateArgs {
+            folder: Some(folder.clone()),
+            model: Some("gpt-6-luna".into()),
+            ..DelegateArgs::new("codex", "save notes")
+        };
+        let id = h.delegate(&at("ro-chat"), &to_project).await.unwrap();
+        let tid = sequence_core::team::task_thread(&id).unwrap();
+        let r = h.await_task(&at("ro-chat"), &id, 60_000).await.unwrap();
+        assert_eq!(r.status, TaskStatus::Done, "{r:?}");
+        let (work, _) = live
+            .store
+            .lock()
+            .unwrap()
+            .thread_worktree(tid)
+            .unwrap()
+            .expect("a coding child's worktree");
+        assert!(
+            PathBuf::from(work).join("notes.md").exists(),
+            "the coding child did not write in its worktree"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

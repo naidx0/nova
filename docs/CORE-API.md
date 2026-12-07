@@ -1358,7 +1358,9 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   merged, removes the worktree (`removed: true`), and `discard` refuses uncommitted changes: the schema has no way to force.
   A harness without worktrees (the daemon's) refuses. Over the socket the op is `worktree` with `args`.
 - **Delegate** takes `readonly` (default false): a reader shares the lead's folder; a writer in a git project gets its own
-  worktree. `await` adds `branch` and `diff` (the stat) for a writer's result; a reader's result carries neither key.
+  worktree — a worktree is made only when the child's effective restriction allows writes, so `readonly` asks for the
+  shared folder but the child of a run that only reads never gets a branch or a checkout either way. `await` adds
+  `branch` and `diff` (the stat) for a writer's result; a reader's result carries neither key.
 - **In the app** (`crates/seq-shell/src/live.rs`). A writing side thread's worktree is made when it starts (after its slot in
   the batch), from its lead's working folder: the lead's project, or the lead's own worktree when the lead is a writer
   itself. The thread records it, runs there, and its edits are judged against that folder (the run root). Its later turns,
