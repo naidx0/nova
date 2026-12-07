@@ -91,8 +91,8 @@ reads "Guest link copied. It lets one person in for 24 hours; their prompts wait
   sky plate.
 - MUST use one picture as the app icon everywhere (the Dock, the taskbar, the installer, the favicon, the app's own onboarding preview):
   `nova-icon-day.svg`, and `nova-icon-night.svg` in dark contexts. It is four rounded seats with an open
-  four-point star between them, the seats washed with the sky (the plate's own swirl and streaks) on a plain
-  paper or night tile. `site/scripts/make-icon.mjs` draws every copy of it; never redraw or export it by hand.
+  four-point star between them, the seats washed with the sky (the plate's own swirl and streaks), floating
+  full-bleed with no outer tile. `site/scripts/make-icon.mjs` draws every copy of it; never redraw or export it by hand.
 - MUST use `nova-eyes.svg` (two pills on a sky tile) for the wordmark's n under 32 px. The eyes are
   also the typing and loading indicator.
 - MUST keep clear space of one o on every side. Smallest wordmark is 64 px wide. Live from 40 px.
