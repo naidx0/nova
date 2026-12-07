@@ -6483,6 +6483,7 @@ impl Live {
                 _ = async {
                     match pull_at {
                         Some(at) => {
+                            // wait: bounded reconciliation — feeds pull once a minute, unreadable corpus backs off
                             tokio::time::sleep(
                                 at.saturating_duration_since(tokio::time::Instant::now()),
                             )
