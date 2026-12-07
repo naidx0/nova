@@ -467,7 +467,7 @@ pub fn record_turn(
     agent: &str,
     prompt: &str,
 ) -> sequence_core::store::Result<()> {
-    record_turn_inner(s, thread_id, agent, prompt, None, None)
+    record_turn_inner(s, thread_id, agent, prompt, None, None).map(|_| ())
 }
 
 pub fn record_turn_for_run(
@@ -477,10 +477,11 @@ pub fn record_turn_for_run(
     prompt: &str,
     run_id: &str,
 ) -> sequence_core::store::Result<()> {
-    record_turn_inner(s, thread_id, agent, prompt, Some(run_id), None)
+    record_turn_inner(s, thread_id, agent, prompt, Some(run_id), None).map(|_| ())
 }
 
-/// `record_turn_for_run` that stamps `who` on the stored prompt (J1: a session prompt keeps who asked).
+/// `record_turn_for_run` that stamps `who` on the stored prompt (J1: a session prompt keeps who asked). The stored
+/// prompt's message id.
 pub fn record_turn_by(
     s: &Store,
     thread_id: i64,
@@ -488,7 +489,7 @@ pub fn record_turn_by(
     prompt: &str,
     run_id: &str,
     who: Option<&str>,
-) -> sequence_core::store::Result<()> {
+) -> sequence_core::store::Result<i64> {
     record_turn_inner(s, thread_id, agent, prompt, Some(run_id), who)
 }
 
@@ -499,9 +500,9 @@ pub fn record_turn_inner(
     prompt: &str,
     run_id: Option<&str>,
     who: Option<&str>,
-) -> sequence_core::store::Result<()> {
+) -> sequence_core::store::Result<i64> {
     let lead = s.thread(thread_id)?.map(|t| t.agent);
-    match (run_id, who) {
+    let id = match (run_id, who) {
         (Some(run_id), who @ Some(_)) => {
             s.add_run_message_by(run_id, thread_id, "user", "text", prompt, who)
         }
@@ -515,7 +516,7 @@ pub fn record_turn_inner(
         let who = serde_json::json!({ "type": "who", "agent": agent }).to_string();
         s.add_message(thread_id, "agent", "who", &who)?;
     }
-    Ok(())
+    Ok(id)
 }
 
 /// One agent turn in a thread: the UI's (`run_agent`, its events to the page's Channel) or a peer prompt's (its
@@ -1212,23 +1213,26 @@ pub async fn start_turn_inner(
                 .to_string_lossy()
                 .replace('\\', "/")
         });
-        match &mate {
+        let prompt_id = match &mate {
             Some(t) => teammates::record_direct_turn_by(&s, thread_id, t, &prompt, &run_id, who)
                 .map_err(e)?,
             None => match who
                 .filter(|_| peer)
                 .and_then(|w| crate::peers::commands::take_kept_line(&s, thread_id, w))
             {
-                Some(line) => s
-                    .associate_run_message(&run_id, thread_id, line)
-                    .map_err(e)?,
+                Some(line) => {
+                    s.associate_run_message(&run_id, thread_id, line)
+                        .map_err(e)?;
+                    line
+                }
                 None => record_turn_by(&s, thread_id, &agent, &prompt, &run_id, who).map_err(e)?,
             },
-        }
-        // The owner's own turn vouches for its prompt, so Retry and the timed resume may send it again on their seat;
-        // a friend's never does.
+        };
+        // The owner's own turn vouches for the prompt it recorded (that row, by its id), so Retry and the timed resume
+        // may send it again on their seat; a friend's never does.
         if !(peer && !device) {
-            s.mark_own_prompt(thread_id).map_err(|x| x.message)?;
+            s.mark_own_prompt(thread_id, prompt_id)
+                .map_err(|x| x.message)?;
         }
         // The seat's session holds the thread up to this message once it has it: when its CLI opened, or when a handed
         // prompt lands.

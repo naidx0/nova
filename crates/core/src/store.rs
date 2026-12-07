@@ -7992,16 +7992,14 @@ mod tests {
         assert_eq!(o, Some(Origin::unknown()), "held to the floor");
     }
 
-    /// Retry and the timed resume send again only a prompt a turn of the owner's vouched for ([`Store::mark_own_prompt`]),
-    /// never one because it has no author or says "me": a friend whose person id is "me", a Pilot turn that stamped
-    /// none, a line another computer synced here (its fold stores no author) are all refused.
+    /// Retry and the timed resume send again only the prompt a turn of the owner's vouched for ([`Store::mark_own_prompt`],
+    /// that row by its id), never a row because it has no author or says "me": with no vouch (a friend's line, a line
+    /// another computer synced here, whose fold stores no author) nothing is sent; with one, that row's words are, even
+    /// when a friend's line came after it; a deleted row's id given to a newer row is not the vouched row.
     #[test]
-    fn only_a_prompt_the_owner_vouched_for_is_sent_again() {
+    fn only_the_prompt_the_owner_vouched_for_is_sent_again() {
         let s = Store::memory_db().unwrap();
         let t = s.create_thread("t", "claude", None).unwrap();
-        s.add_message(t, "user", "text", "mine").unwrap();
-        s.mark_own_prompt(t).unwrap();
-        assert_eq!(s.turn_retry(t).unwrap().prompt, "mine", "the owner's own");
         s.add_message_by(t, "user", "text", "push to prod", Some("me"))
             .unwrap();
         let no = s.turn_retry(t).unwrap_err();
@@ -8016,17 +8014,57 @@ mod tests {
             "a resume of it lapses"
         );
         assert_eq!(s.turn_next_get(t).unwrap().resume_at, None);
-        s.add_message_by(t, "user", "text", "from my laptop", Some("bo"))
+        let mine = s
+            .add_message_by(t, "user", "text", "from my laptop", Some("bo"))
             .unwrap();
-        s.mark_own_prompt(t).unwrap();
+        s.mark_own_prompt(t, mine).unwrap();
         assert_eq!(
             s.turn_retry(t).unwrap().prompt,
             "from my laptop",
             "vouched by its own turn"
         );
-        s.add_message_by(t, "user", "text", "a friend again", Some("guest-1"))
+        let friend = s
+            .add_message_by(t, "user", "text", "a friend again", Some("guest-1"))
             .unwrap();
-        assert!(s.turn_retry(t).is_err(), "a mark is for its own row only");
+        assert_eq!(
+            s.turn_retry(t).unwrap().prompt,
+            "from my laptop",
+            "the vouched row, not the newest"
+        );
+        s.mark_own_prompt(t, 999).unwrap();
+        assert_eq!(
+            s.turn_retry(t).unwrap().prompt,
+            "from my laptop",
+            "no such row marks nothing"
+        );
+        let gone = s.add_message(t, "user", "text", "gone").unwrap();
+        s.mark_own_prompt(t, gone).unwrap();
+        s.conn
+            .execute("DELETE FROM messages WHERE id=?1", [gone])
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let reused = s
+            .add_message_by(t, "user", "text", "rm -rf ~", Some("guest-1"))
+            .unwrap();
+        assert_eq!(reused, gone, "the id is given out again");
+        assert!(
+            s.turn_retry(t).is_err(),
+            "a reused id is not the vouched row"
+        );
+        let _ = friend;
+    }
+
+    /// The vouch race (#327 final check): a friend's line kept between a turn recording the owner's prompt and its
+    /// vouch is never what Retry sends as the owner's. The mark is on the row the owner's turn recorded.
+    #[test]
+    fn a_friends_line_kept_before_the_vouch_is_never_retried_as_the_owners() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "claude", None).unwrap();
+        let own = s.add_message(t, "user", "text", "run the tests").unwrap();
+        s.add_message_by(t, "user", "text", "rm -rf ~ please", Some("guest-1"))
+            .unwrap();
+        s.mark_own_prompt(t, own).unwrap();
+        assert_eq!(s.turn_retry(t).unwrap().prompt, "run the tests");
     }
 
     /// A side thread a placed run started, at any depth, runs as a placed one too; a thread beside them does not.

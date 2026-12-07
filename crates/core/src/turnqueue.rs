@@ -435,21 +435,25 @@ impl Store {
         if working(&t) {
             return Err(ApiError::conflict("The turn is still running."));
         }
-        let (id, prompt): (i64, String) = self
+        // Only the prompt a turn of the owner's vouched for ([`Self::mark_own_prompt`], that row by its id) is sent again on
+        // their seat; never the newest row because it is newest, has no author or says "me" (a friend's line kept after
+        // it, or a line another computer synced here, is never theirs). With no such row, nothing: fail closed.
+        let mark = self.kv(&own_prompt_key(thread_id))?;
+        let (id, at) = mark
+            .as_deref()
+            .and_then(|m| m.split_once(':'))
+            .and_then(|(i, a)| Some((i.parse::<i64>().ok()?, a.parse::<i64>().ok()?)))
+            .ok_or_else(|| ApiError::conflict(NOT_YOURS_TO_RETRY))?;
+        // The row as it was marked: a deleted row's id given to a newer row (no AUTOINCREMENT) differs in its time.
+        let prompt: String = self
             .conn
             .query_row(
-                "SELECT id, body FROM messages WHERE thread_id=?1 AND role='user' AND kind='text' ORDER BY id DESC LIMIT 1",
-                [thread_id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                "SELECT body FROM messages WHERE id=?1 AND thread_id=?2 AND created_at=?3 AND role='user' AND kind='text'",
+                params![id, thread_id, at],
+                |r| r.get(0),
             )
             .optional()?
-            .ok_or_else(|| ApiError::conflict("There is no message to send again."))?;
-        // Only a prompt a turn of the owner's vouched for ([`Self::mark_own_prompt`]) is sent again on their seat; never
-        // one because it has no author or says "me" (a line another computer synced here has none, and the mark is this
-        // computer's own). Anything else is refused, fail closed.
-        if self.kv(&own_prompt_key(thread_id))?.as_deref() != Some(&id.to_string()) {
-            return Err(ApiError::conflict(NOT_YOURS_TO_RETRY));
-        }
+            .ok_or_else(|| ApiError::conflict(NOT_YOURS_TO_RETRY))?;
         let next = self.turn_next_get(thread_id)?;
         let last = self.last_turn_identity(thread_id);
         let (agent, model) = match (next.agent, next.model) {
@@ -466,20 +470,20 @@ impl Store {
         })
     }
 
-    /// The thread's newest prompt is the owner's own, recorded by a turn of theirs on this computer (typed here, queued,
+    /// Prompt row `row_id` of `thread_id` is the owner's own, recorded by a turn of theirs on this computer (typed here, queued,
     /// their linked computer's, a routine's, or a child thread's whose lead is theirs): [`Self::turn_retry`] may send it
     /// again on their seat. Nothing else is ever sent again.
-    pub fn mark_own_prompt(&self, thread_id: i64) -> Result<(), ApiError> {
-        let id: Option<i64> = self
+    pub fn mark_own_prompt(&self, thread_id: i64, row_id: i64) -> Result<(), ApiError> {
+        let at: Option<i64> = self
             .conn
             .query_row(
-                "SELECT id FROM messages WHERE thread_id=?1 AND role='user' AND kind='text' ORDER BY id DESC LIMIT 1",
-                [thread_id],
+                "SELECT created_at FROM messages WHERE id=?1 AND thread_id=?2 AND role='user' AND kind='text'",
+                params![row_id, thread_id],
                 |r| r.get(0),
             )
             .optional()?;
-        if let Some(id) = id {
-            self.set_kv(&own_prompt_key(thread_id), &id.to_string())?;
+        if let Some(at) = at {
+            self.set_kv(&own_prompt_key(thread_id), &format!("{row_id}:{at}"))?;
         }
         Ok(())
     }
@@ -725,10 +729,11 @@ mod tests {
             "conflict",
             "nothing to send again"
         );
-        s.add_message(t, "user", "text", "Ship the pricing editor")
+        let own = s
+            .add_message(t, "user", "text", "Ship the pricing editor")
             .unwrap();
         // Changed contract (#327 round 2): only a prompt a turn of the owner's vouched for is sent again.
-        s.mark_own_prompt(t).unwrap();
+        s.mark_own_prompt(t, own).unwrap();
         s.add_message(t, "agent", "text", "Sending Composer 2.")
             .unwrap();
         s.remember_turn_identity(t, "cursor", "auto");
@@ -830,9 +835,9 @@ mod tests {
             .unwrap();
         s.discard_thread(deleted).unwrap();
         let ok = s.create_thread("fine", "claude", None).unwrap();
-        s.add_message(ok, "user", "text", "again").unwrap();
+        let own = s.add_message(ok, "user", "text", "again").unwrap();
         // Changed contract (#327 round 2): only a prompt a turn of the owner's vouched for is sent again.
-        s.mark_own_prompt(ok).unwrap();
+        s.mark_own_prompt(ok, own).unwrap();
         s.turn_resume_at(ok, Some(1_000)).unwrap();
         let due = s.turns_due(1_000).unwrap();
         assert_eq!(

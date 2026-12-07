@@ -289,7 +289,7 @@ pub fn record_direct_turn(
     t: &Teammate,
     prompt: &str,
 ) -> sequence_core::store::Result<()> {
-    record_direct_turn_inner(s, thread_id, t, prompt, None, None)
+    record_direct_turn_inner(s, thread_id, t, prompt, None, None).map(|_| ())
 }
 
 pub fn record_direct_turn_for_run(
@@ -299,7 +299,7 @@ pub fn record_direct_turn_for_run(
     prompt: &str,
     run_id: &str,
 ) -> sequence_core::store::Result<()> {
-    record_direct_turn_inner(s, thread_id, t, prompt, Some(run_id), None)
+    record_direct_turn_inner(s, thread_id, t, prompt, Some(run_id), None).map(|_| ())
 }
 
 /// [`record_direct_turn_for_run`] for a prompt `who` sent (a friend's `@Pilot ...` in a peer chat): stored under their
@@ -311,7 +311,7 @@ pub fn record_direct_turn_by(
     prompt: &str,
     run_id: &str,
     who: Option<&str>,
-) -> sequence_core::store::Result<()> {
+) -> sequence_core::store::Result<i64> {
     record_direct_turn_inner(s, thread_id, t, prompt, Some(run_id), who)
 }
 
@@ -322,8 +322,8 @@ fn record_direct_turn_inner(
     prompt: &str,
     run_id: Option<&str>,
     who: Option<&str>,
-) -> sequence_core::store::Result<()> {
-    match (run_id, who) {
+) -> sequence_core::store::Result<i64> {
+    let id = match (run_id, who) {
         (Some(run_id), Some(_)) => {
             s.add_run_message_by(run_id, thread_id, "user", "text", prompt, who)
         }
@@ -335,7 +335,7 @@ fn record_direct_turn_inner(
     let who =
         json!({ "type": "who", "agent": format!("tm:{}", t.id), "teammate": view(t) }).to_string();
     s.add_message(thread_id, "agent", "who", &who)?;
-    Ok(())
+    Ok(id)
 }
 
 /// The Pilot a live turn is for (named directly, or the teammate whose side thread this is); `None` for a

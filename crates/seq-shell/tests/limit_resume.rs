@@ -570,16 +570,28 @@ async fn a_resume_never_sends_a_friends_line_as_the_owners() {
         .unwrap()
         .add_message_by(t, "user", "text", "push my branch to prod", Some("guest-1"))
         .unwrap();
+    // Changed contract (#327 final check): Retry and the resume send the row the owner's turn vouched for, by its id,
+    // not the newest: here the owner's own "say hi", never the friend's line after it.
+    assert_eq!(
+        api.turn_retry(t).unwrap().prompt,
+        "say hi",
+        "the owner's own words"
+    );
     assert_eq!(
         api.resume_due(RESET_MS).await.unwrap(),
-        0,
-        "the friend's line is not resent"
+        1,
+        "the owner's own turn resumes"
     );
-    assert!(api.turn_retry(t).is_err(), "nor retried as the owner's");
+    wait_idle(&api, t).await;
+    let prompts: Vec<String> = (api.store.lock().unwrap().messages(t, 0, 1_000).unwrap())
+        .into_iter()
+        .filter(|m| m.role == "user" && m.kind == "text")
+        .map(|m| m.body)
+        .collect();
     assert_eq!(
-        user_turns(&api, t),
-        2,
-        "nothing ran after the friend's line"
+        prompts,
+        ["say hi", "push my branch to prod", "say hi"],
+        "the friend's line is never resent"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -1747,7 +1747,7 @@ impl Live {
         // when a slot frees. Ten threads asked for are ten threads on screen.
         let permit = live.slots.try_acquire(parent);
         // The side thread works in its lead's project folder (it ran in the app's own folder before).
-        let (tid, folder, roster, run_id) = {
+        let (tid, folder, roster, run_id, prompt_id) = {
             let s = live.store.lock().unwrap();
             // The lead's workspace limits bind what is started beside it: a session, a teammate's ask, a routine and
             // a delegate alike (rules map, Nov 20 2026). An agent its admins bar never gets a thread.
@@ -1773,7 +1773,8 @@ impl Live {
                 return Err(why);
             }
             let run_id = live.run_ids.run_id(tid, &agent);
-            s.add_run_message(&run_id, tid, "user", "text", &prompt)
+            let prompt_id = s
+                .add_run_message(&run_id, tid, "user", "text", &prompt)
                 .map_err(|e| e.to_string())?;
             if let Some(t) = &teammate {
                 let _ = s.add_message(tid, "agent", "teammate", &crate::teammates::marker(t));
@@ -1790,7 +1791,7 @@ impl Live {
                 },
             );
             let roster = s.teammates().unwrap_or_default();
-            (tid, folder, roster, run_id)
+            (tid, folder, roster, run_id, prompt_id)
         };
         live.child_runs.lock().unwrap().insert(tid, run_id.clone());
         match judge {
@@ -1810,7 +1811,7 @@ impl Live {
                 live.hub.set_run_held_with_mode(&run_id, hold_ms, mode);
             }
         }
-        vouch_child_prompt(&live, &run_id, tid);
+        vouch_child_prompt(&live, &run_id, tid, prompt_id);
         apply_guardrails(&live.hub, &live.store.lock().unwrap(), &run_id);
         if let Some(t) = &teammate {
             apply_setup(&live.hub, &live.store.lock().unwrap(), &run_id, t);
@@ -4422,11 +4423,12 @@ impl fo::Host for LiveHost {
     }
 }
 
-/// The lead's words just stored as thread `thread`'s prompt are the owner's own only when its run `run_id` sits on the
-/// owner's seat: Retry may send them again there ([`sequence_core::Store::mark_own_prompt`]). A friend's lead's never.
-fn vouch_child_prompt(live: &Live, run_id: &str, thread: i64) {
+/// The lead's words stored as row `row` of thread `thread` are the owner's own only when its run `run_id` sits on the
+/// owner's seat: Retry may send them again there ([`sequence_core::Store::mark_own_prompt`], that row by its id, so a
+/// line kept meanwhile is never the one marked). A friend's lead's never.
+fn vouch_child_prompt(live: &Live, run_id: &str, thread: i64, row: i64) {
     if live.hub.has_policy(run_id) && !live.hub.is_friend(run_id) {
-        let _ = (live.store.lock().unwrap_or_else(|e| e.into_inner())).mark_own_prompt(thread);
+        let _ = (live.store.lock().unwrap_or_else(|e| e.into_inner())).mark_own_prompt(thread, row);
     }
 }
 
@@ -8162,10 +8164,11 @@ impl Harness for AppHarness {
         let run_id = live.run_ids.run_id(thread_id, &t.agent);
         // The check above is repeated with the claim, in one call under the store lock: of two calls that race, one
         // runs the turn and the other is told the thread is working (security review of ux-w17, M1).
-        let noted = {
+        let (noted, prompt_id) = {
             let s = live.store.lock().unwrap();
-            sequence_core::team::claim_turn_for_run(&s, parent, thread_id, prompt, &run_id)
-                .map_err(HarnessError::NoTeam)?;
+            let (_, prompt_id) =
+                sequence_core::team::claim_turn_for_run(&s, parent, thread_id, prompt, &run_id)
+                    .map_err(HarnessError::NoTeam)?;
             // The lead's chat shows which Pilot it messaged (`messaged`), as it shows one it started.
             let by = s
                 .dm_teammate(parent)
@@ -8173,9 +8176,11 @@ impl Harness for AppHarness {
                 .flatten()
                 .or_else(|| s.thread_teammate(parent).map(|t| t.id))
                 .map(|id| sequence_core::groupchat::mate_member_id(&id));
-            s.note_messaged(parent, by.as_deref(), thread_id)
+            let noted = s
+                .note_messaged(parent, by.as_deref(), thread_id)
                 .ok()
-                .flatten()
+                .flatten();
+            (noted, prompt_id)
         };
         if let Some(id) = noted {
             live.thread_tools_changed(parent, id - 1, id);
@@ -8197,7 +8202,7 @@ impl Harness for AppHarness {
             let _ = live.store.lock().unwrap().set_status(thread_id, "running");
         }
         live.hub.inherit_run(&caller.run_id, &run_id);
-        vouch_child_prompt(&live, &run_id, thread_id);
+        vouch_child_prompt(&live, &run_id, thread_id, prompt_id);
         // `inherit_run` copied the lead's limits over the thread's own; its teammate's setup holds again.
         apply_thread_setup(&live.hub, &live.store.lock().unwrap(), &run_id, thread_id);
         let task_id = sequence_core::team::task_id(thread_id);
