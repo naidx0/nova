@@ -14,10 +14,6 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 /// can start another after one finishes). A chat can lower or raise it with [`set_child_cap`].
 pub const TEAM_LIMIT: usize = 3;
 
-/// The most one `read` page's message text weighs together; joined messages past it are dropped
-/// oldest-first and `note` says how many.
-pub const READ_PAGE_BYTES: usize = 64 * 1024;
-
 /// How many sub-threads one turn of a lead may start in all, and for how long after its first, so a lead never
 /// opens sub-threads without end. Past either, `delegate` is refused and says how
 /// to reopen one it already has (`thread_message`), or to report and let the person ask again.
@@ -328,13 +324,30 @@ pub fn list(store: &Store, lead: i64) -> crate::store::Result<Vec<TeamThread>> {
 /// One of `lead`'s side threads with the newest `limit` lines of its conversation. A thread that is not the lead's is
 /// refused (a lead reads its own team, not every chat in the app).
 pub fn read(store: &Store, lead: i64, thread: i64, limit: usize) -> Result<TeamTranscript, String> {
+    read_page(store, lead, thread, limit, 0)
+}
+
+/// [`read`] past the newest `offset` lines (an earlier page's). C1c: the page spends one
+/// [`crate::connectors::RESULT_BODY_MAX`] budget newest first on the lines as sent (`connectors::cap_items`): a line
+/// that does not fit waits for the next page whole, only a first line over the budget alone is cut and marked, and
+/// `note` says how many earlier lines are not shown and the `offset` that reads them.
+pub fn read_page(
+    store: &Store,
+    lead: i64,
+    thread: i64,
+    limit: usize,
+    offset: usize,
+) -> Result<TeamTranscript, String> {
     let t = owned(store, lead, thread)?;
+    let limit = limit.clamp(1, 200);
     // Streamed text arrives as many adjacent rows. Read enough recent rows to reconstruct the
     // requested number of conversation messages, while preserving non-text rows as boundaries.
-    let row_limit = (limit.clamp(1, 200) * 100).min(20_000) as i64;
+    let row_limit = limit.saturating_add(offset).saturating_mul(100).min(20_000);
     let rows = store
-        .messages_before(thread, i64::MAX, row_limit)
+        .messages_before(thread, i64::MAX, row_limit as i64)
         .map_err(|e| e.to_string())?;
+    // A full window may have begun inside a line, and may not reach the first one.
+    let more = rows.len() >= row_limit;
     let mut msgs: Vec<(String, String)> = Vec::new();
     let mut boundary = true;
     for row in rows {
@@ -350,36 +363,67 @@ pub fn read(store: &Store, lead: i64, thread: i64, limit: usize) -> Result<TeamT
         }
         boundary = false;
     }
-    if msgs.len() > limit.clamp(1, 200) {
-        msgs.drain(..msgs.len() - limit.clamp(1, 200));
+    if more && !msgs.is_empty() {
+        msgs.remove(0);
     }
-    let mut texts: Vec<TeamMessage> = msgs
+    let reach = msgs.len();
+    if offset > 0 && offset >= reach {
+        return Ok(TeamTranscript {
+            thread: view(store, t),
+            messages: vec![],
+            note: Some(format!(
+                "no lines at offset {offset}; the thread has {reach}"
+            )),
+        });
+    }
+    msgs.truncate(reach - offset);
+    let older = msgs.len().saturating_sub(limit);
+    msgs.drain(..older);
+    msgs.reverse();
+    let mut page: Vec<TeamMessage> = msgs
         .into_iter()
-        .map(|(role, body)| TeamMessage {
+        .map(|(role, text)| TeamMessage {
             role: if role == "user" { "lead" } else { "agent" }.into(),
-            text: body.chars().take(6000).collect(),
+            text,
         })
         .collect();
-    // The page is bounded: past READ_PAGE_BYTES the oldest joined messages go and `note` says how many.
-    let mut used = 0usize;
-    let mut keep = texts.len();
-    for m in texts.iter().rev() {
-        // ~the serialized row: {"role":"agent","text":"..."}.
-        let size = m.text.len() + 32;
-        if used + size > READ_PAGE_BYTES && keep < texts.len() {
-            break;
-        }
-        used += size;
-        keep -= 1;
+    let frame: Vec<usize> = page
+        .iter()
+        .map(|m| {
+            let row = TeamMessage {
+                role: m.role.clone(),
+                text: String::new(),
+            };
+            crate::json_to_string(&row).map_or(64, |j| j.len() + 1)
+        })
+        .collect();
+    let mut texts: Vec<String> = page
+        .iter_mut()
+        .map(|m| std::mem::take(&mut m.text))
+        .collect();
+    let (kept, _) = crate::connectors::cap_items(&mut texts, &frame);
+    let dropped = older + page.len() - kept;
+    page.truncate(kept);
+    for (m, text) in page.iter_mut().zip(texts) {
+        m.text = text;
     }
-    let dropped = keep;
-    texts.drain(..keep);
+    page.reverse();
+    let next = offset + kept;
     Ok(TeamTranscript {
         thread: view(store, t),
-        messages: texts,
-        note: (dropped > 0).then(|| {
-            format!("page capped near 64 KB: {dropped} earlier messages not shown; message the thread to ask about them")
-        }),
+        messages: page,
+        note: match (dropped, more) {
+            (0, false) => None,
+            (0, true) => Some(format!(
+                "earlier messages may exist; read again with offset {next}"
+            )),
+            (n, false) => Some(format!(
+                "{n} earlier messages not shown; read again with offset {next}"
+            )),
+            (n, true) => Some(format!(
+                "{n} or more earlier messages not shown; read again with offset {next}"
+            )),
+        },
     })
 }
 
@@ -1119,8 +1163,10 @@ mod tests {
         }
         let t = read(&s, lead, child, 200).unwrap();
         let text_bytes: usize = t.messages.iter().map(|m| m.text.len()).sum();
+        // C1c: the page's budget is the connector result cap's (32 KiB, was 64 KiB here), the marker on the cut
+        // line past it.
         assert!(
-            text_bytes <= READ_PAGE_BYTES,
+            text_bytes <= crate::connectors::RESULT_BODY_MAX + 64,
             "one page is bounded: {text_bytes} bytes of text"
         );
         assert!(

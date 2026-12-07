@@ -1862,6 +1862,71 @@ fn reply_cap(bodies: &[&str]) -> ReplyCap {
     }
 }
 
+/// The marker line after a string the budget cut, counting the original bytes it lost.
+fn truncated(cut: usize) -> String {
+    format!("\n[truncated {cut} bytes; ask for a narrower range]")
+}
+
+/// The marker line counting the strings the budget left out whole, and how to reach them.
+pub fn left_out(blocks: usize, bytes: usize, how: &str) -> String {
+    format!("\n[truncated {blocks} blocks and {bytes} bytes left out; {how}]")
+}
+
+/// Bytes one character takes inside a JSON string as serde_json writes it.
+fn escaped_len(c: char) -> usize {
+    match c {
+        '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
+        c if (c as u32) < 0x20 => 6,
+        c => c.len_utf8(),
+    }
+}
+
+/// C1c for the harness's own paged reads: [`RESULT_BODY_MAX`] spent over `items` in the order given (newest or best
+/// first), each costing its text's escaped JSON bytes plus `frame[i]`, the rest of its row as sent (other fields,
+/// quotes, comma). Items that fit go whole; the first that does not is left out with every item after it, so the
+/// next page starts at it. Only a first item over the budget alone is cut: its head 2/3 and tail 1/3 kept round a
+/// `[truncated N bytes]` line (N original bytes). Returns how many are kept and the original bytes of the rest.
+pub fn cap_items(items: &mut [String], frame: &[usize]) -> (usize, usize) {
+    let mut left = RESULT_BODY_MAX;
+    let mut kept = 0;
+    for (t, f) in items.iter_mut().zip(frame) {
+        let cost = f + t.chars().map(escaped_len).sum::<usize>();
+        if cost <= left {
+            left -= cost;
+        } else if kept == 0 {
+            // Room for the text: the budget less its row and the marker line (at most 40 bytes escaped).
+            let room = RESULT_BODY_MAX.saturating_sub(f + 40);
+            let (mut head, mut used) = (0, 0);
+            for (at, c) in t.char_indices() {
+                if used + escaped_len(c) > room * 2 / 3 {
+                    break;
+                }
+                used += escaped_len(c);
+                head = at + c.len_utf8();
+            }
+            let mut tail = t.len();
+            for (at, c) in t[head..].char_indices().rev() {
+                if used + escaped_len(c) > room {
+                    break;
+                }
+                used += escaped_len(c);
+                tail = head + at;
+            }
+            *t = format!(
+                "{}\n[truncated {} bytes]\n{}",
+                &t[..head],
+                tail - head,
+                &t[tail..]
+            );
+            left = 0;
+        } else {
+            break;
+        }
+        kept += 1;
+    }
+    (kept, items[kept..].iter().map(String::len).sum())
+}
+
 /// Every string [`fence_reply`] fences, in the order it fences them: the budget's plan walks the same order.
 fn reply_bodies<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
     fn strings<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
@@ -1929,13 +1994,10 @@ fn fence_capped(t: &mut String, name: &str, tool: &str, st: &mut Apply) {
     };
     let mut notes = String::new();
     if cut > 0 {
-        notes = format!("\n[truncated {cut} bytes; ask for a narrower range]");
+        notes = truncated(cut);
     }
     if i == st.last && st.blocks + st.bytes > 0 {
-        notes += &format!(
-            "\n[truncated {} blocks and {} bytes left out; ask for a narrower range]",
-            st.blocks, st.bytes
-        );
+        notes += &left_out(st.blocks, st.bytes, "ask for a narrower range");
     }
     let body = defuse(shown);
     *t = fence(name, tool, &body, &notes);

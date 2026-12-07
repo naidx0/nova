@@ -1217,11 +1217,27 @@ impl Harness for Arc<LocalHarness> {
         thread_id: i64,
         limit: u32,
     ) -> Result<TeamTranscript, HarnessError> {
+        self.thread_read_page(caller, thread_id, limit, 0).await
+    }
+
+    async fn thread_read_page(
+        &self,
+        caller: &Caller,
+        thread_id: i64,
+        limit: u32,
+        offset: u32,
+    ) -> Result<TeamTranscript, HarnessError> {
         let lead = self
             .known_thread_of(&caller.run_id)
             .ok_or_else(|| HarnessError::NoTeam("you have started no sub-agents".into()))?;
-        team::read(&self.store.lock().unwrap(), lead, thread_id, limit as usize)
-            .map_err(HarnessError::NoTeam)
+        team::read_page(
+            &self.store.lock().unwrap(),
+            lead,
+            thread_id,
+            limit as usize,
+            offset as usize,
+        )
+        .map_err(HarnessError::NoTeam)
     }
 
     async fn thread_archive(
