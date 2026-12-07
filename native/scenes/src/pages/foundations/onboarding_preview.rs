@@ -970,12 +970,9 @@ mod tests {
     }
 
     #[test]
-    fn the_app_icon_is_the_dock_icon() {
-        // One picture everywhere: the preview's icon is the bytes the Dock's 32 px at 2x frame is made of
-        // (site/scripts/make-icon.mjs writes both), and it decodes.
-        let book = |m: &str| std::fs::read(format!("{}/../../docs/brand/nova/app-icon/nova-icon-{m}-macos-64.png", env!("CARGO_MANIFEST_DIR"))).unwrap();
-        assert_eq!(ICON_DAY_PNG, book("day").as_slice(), "day");
-        assert_eq!(ICON_NIGHT_PNG, book("night").as_slice(), "night");
+    fn the_app_icon_decodes_in_both_modes() {
+        // The bytes are the Dock's own frame (kit/tests/shared_mark.rs pins that); here they must decode, or the
+        // preview's head would draw an empty slot.
         assert_ne!(ICON_DAY_PNG, ICON_NIGHT_PNG, "control: the two modes are different pictures");
         for png in [ICON_DAY_PNG, ICON_NIGHT_PNG] {
             assert!(decode(png).is_some(), "the icon decodes");

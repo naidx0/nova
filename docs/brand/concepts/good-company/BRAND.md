@@ -89,7 +89,7 @@ reads "Guest link copied. It lets one person in for 24 hours; their prompts wait
 - MUST use the files in `logo/`. Never retype the word in any font.
 - MUST pick eye colour by ground: sky eyes on paper and on night; white eyes on sky and on the day
   sky plate.
-- MUST use one picture as the app icon everywhere (the Dock, the taskbar, the installer, the favicon):
+- MUST use one picture as the app icon everywhere (the Dock, the taskbar, the installer, the favicon, the app's own onboarding preview):
   `nova-icon-day.svg`, and `nova-icon-night.svg` in dark contexts. It is four rounded seats with an open
   four-point star between them, the seats washed with the sky (the plate's own swirl and streaks) on a plain
   paper or night tile. `site/scripts/make-icon.mjs` draws every copy of it; never redraw or export it by hand.
