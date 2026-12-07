@@ -629,6 +629,17 @@ pub(crate) fn end_ask(m: &mut Machine, newer: impl Fn(&str, &str) -> bool, now: 
     }
 }
 
+/// When the ask `end_ask` waits on ends by the code's life alone, in Unix ms (`None` while no ask waits or the
+/// state is not `Asked`). The pump's deadline read cannot run `kept` (it may write), so it reads the raw value:
+/// one that does not parse simply gives no deadline, and `end_ask` still ends it on the next pass for any reason.
+pub(crate) fn rejoin_deadline(m: &Machine) -> Option<i64> {
+    if m.rejoin() != Some(Rejoin::Asked) {
+        return None;
+    }
+    let ask: Option<(String, String, i64)> = m.db.get(ASKED).ok().flatten();
+    ask.map(|(_, _, at)| at + seq_peer::codes::DEVICE_TTL_MS)
+}
+
 /// Where a computer asking to link again keeps the code it asked on (the hex key of the computer that left it, the code,
 /// and when it asked by its own clock): its ask is held there until that computer leaves it a newer code or the code's
 /// life has passed.
@@ -4786,5 +4797,31 @@ mod tests {
             line.relay, None,
             "a relay that is not https is dropped as it is read"
         );
+    }
+
+    /// An ask to link again that waits ends at its code's life even with no list read: the pump's
+    /// deadline names that instant so `end_ask` runs on time (review MUST5).
+    #[test]
+    fn a_rejoin_ask_ends_at_its_code_life_on_the_pump_deadline() {
+        let net = MemNetwork::new();
+        let mut m = machine(&net, "Rae");
+        m.set_rejoin(crate::peers::devices::Rejoin::Asked).unwrap();
+        m.save(ASKED, &("aa".to_string(), "code-1".to_string(), T0))
+            .unwrap();
+        assert_eq!(
+            rejoin_deadline(&m),
+            Some(T0 + seq_peer::codes::DEVICE_TTL_MS)
+        );
+        // While the code lives the ask still waits.
+        end_ask(
+            &mut m,
+            |_, _| false,
+            T0 + seq_peer::codes::DEVICE_TTL_MS - 1,
+        )
+        .unwrap();
+        assert_eq!(m.rejoin(), Some(crate::peers::devices::Rejoin::Asked));
+        // At the code's life the ask is over, with no list read.
+        end_ask(&mut m, |_, _| false, T0 + seq_peer::codes::DEVICE_TTL_MS).unwrap();
+        assert_eq!(m.rejoin(), Some(crate::peers::devices::Rejoin::Out));
     }
 }
