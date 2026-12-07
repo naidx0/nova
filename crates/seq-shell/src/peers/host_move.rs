@@ -140,6 +140,15 @@ impl Taking {
     }
 }
 
+/// A team's chain in parts, or refused when it is more than a move ships.
+fn team_chain_parts(log: &TeamLog) -> R<Vec<String>> {
+    let parts = split(&crate::json_to_string(log.entries()).map_err(|e| e.to_string())?);
+    if parts.len() > MAX_PARTS {
+        return Err("that team is too large to move".into());
+    }
+    Ok(parts)
+}
+
 /// `text` in pieces of at most [`PART`] bytes, cut on character boundaries.
 fn split(text: &str) -> Vec<String> {
     let mut parts = vec![];
@@ -388,6 +397,16 @@ impl Machine {
             return Err("the host changed while it was asked".into());
         }
         let req = TeamLog::request(&self.id, tid, TeamOp::MoveHost { key: to }, now);
+        // The chain with its team op must ship: past the append only `to` changes the team.
+        let mut moved = self
+            .teams
+            .get(tid)
+            .cloned()
+            .ok_or("that team is not here")?;
+        moved
+            .append(&self.id, &req, now)
+            .map_err(|e| format!("{e:?}"))?;
+        team_chain_parts(&moved)?;
         self.append_team_request(tid, &req, now)?;
         self.emit("peers://team", json!({ "team_id": tid }));
         Ok(())
@@ -395,12 +414,7 @@ impl Machine {
 
     /// Team `tid`'s chain in parts, for the computer it moved to.
     pub(crate) fn team_parts(&self, tid: &str) -> R<Vec<String>> {
-        let log = self.teams.get(tid).ok_or("that team is not here")?;
-        let parts = split(&crate::json_to_string(log.entries()).map_err(|e| e.to_string())?);
-        if parts.len() > MAX_PARTS {
-            return Err("that team is too large to move".into());
-        }
-        Ok(parts)
+        team_chain_parts(self.teams.get(tid).ok_or("that team is not here")?)
     }
 
     /// The computer team `tid` moved to has its chain as it stands here: nothing more goes.
@@ -843,6 +857,9 @@ fn move_team(peers: &Peers, tid: &str, to: KeyId, ask: &mut Ask<'_>) -> R<()> {
         Ok(owner.is_some_and(|o| o.key == m.key()))
     })?;
     if runs {
+        // Everything that can refuse the move is asked before the team op: a team named on a computer that never gets
+        // its chain runs nowhere.
+        peers.with_quiet(|m| m.team_parts(tid))?;
         ask(to, TEAM, json!({ "team": tid })).map_err(|r| r.message)?;
         peers.with(|m| m.team_host_move(tid, to, now_ms()))?;
     }

@@ -4606,7 +4606,8 @@ meanwhile the new host also sends the chain to the person's other computers, and
 team (someone the new host removes is no teammate of the old computer's either); then the old computer lets the team
 go, unless a chat of that team still runs there or holds an unfinished move (and even if the new host was later removed). A
 team this computer runs whose chats do not run here (none runs here or holds an unfinished move) goes to the host on its
-own: `host_move_team` asks it first (a refusal changes nothing), then this computer appends the team op `move_host`
+own: the chain with its team op must fit the parts (at most 1024) and `host_move_team` asks it first (a chain too large
+or a refusal changes nothing: the team stays where it runs), then this computer appends the team op `move_host`
 naming it and stores it (`Machine::append_team_request`, as any team change: from here only the new host changes the
 team, and this computer hands the move over to the team's people as above), and then ships the chain until the new host
 answers `done`, remembered (`host_team_moves_done` in its peer state) so it goes no more; a stop in between ships it at

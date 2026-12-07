@@ -1938,3 +1938,36 @@ fn the_team_host_lets_the_computer_a_place_left_go_after_the_hand_over() {
     r.run(2);
     assert!(!r.bo.social.is_teammate(&laptop), "and after a restart");
 }
+
+/// The laptop runs the team "acme", with no chat of it here, and its chain has outgrown the parts a move ships: the
+/// team stays where it runs. Home is asked nothing of it and no team op names home, so the laptop still changes it.
+#[test]
+fn a_team_too_large_to_move_stays_where_it_runs() {
+    let mut r = Rig::new();
+    let now = r.now;
+    (r.laptop)
+        .with(|m| m.team_create("acme", "Acme", now))
+        .unwrap();
+    let mut n = 0;
+    while (r.laptop.with_quiet(|m| m.team_parts("acme"))).is_ok() {
+        let rename = json!({ "op": "rename", "name": format!("Acme {n} {}", "x".repeat(60)) });
+        r.laptop.with(|m| m.team_op(&rename, now)).unwrap();
+        n += 1;
+    }
+    let laptop = key(&r.laptop);
+    r.host_on(&r.home.clone());
+    let home = r.home.clone();
+    let mut asked = vec![];
+    move_hosts(&r.laptop, &mut |_, method, args| {
+        asked.push(method.to_string());
+        answer(&home, method, &args).unwrap()
+    });
+    assert!(!asked.iter().any(|m| m == TEAM), "{asked:?}");
+    assert_eq!(
+        place(&r.laptop),
+        Some(laptop),
+        "the team stays where it runs"
+    );
+    let rename = json!({ "op": "rename", "name": "Acme Inc" });
+    r.laptop.with(|m| m.team_op(&rename, now)).unwrap();
+}
